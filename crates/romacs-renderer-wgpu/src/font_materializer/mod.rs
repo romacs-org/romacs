@@ -12,7 +12,7 @@ pub mod raster_sources;
 mod sources;
 
 pub use color_glyph::{
-    ColorGlyphError, ColorGlyphRaster, ColorGlyphRasterizer, ColorGlyphRequest, Tag,
+    ColorGlyphRaster, ColorGlyphRasterizer, ColorGlyphRequest, Tag,
 };
 pub use exact_face::{ExactFace, ExactFaceCache};
 pub use raster_sources::{

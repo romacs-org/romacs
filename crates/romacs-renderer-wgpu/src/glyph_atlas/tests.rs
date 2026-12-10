@@ -34,7 +34,7 @@ fn file_replay_for(identity: &ResolvedFontIdentity) -> FontReplay {
 }
 
 /// Glyph ID at SIZE, unbinned and in coverage-mask mode.
-fn exact_glyph(glyph_id: u16, font_size: f32) -> super::ExactGlyph {
+pub(super) fn exact_glyph(glyph_id: u16, font_size: f32) -> super::ExactGlyph {
     super::ExactGlyph {
         glyph_id,
         font_size,
@@ -45,7 +45,7 @@ fn exact_glyph(glyph_id: u16, font_size: f32) -> super::ExactGlyph {
 }
 
 /// The first glyph TEXT shapes to in FONT's exact face.
-fn first_exact_glyph(atlas: &mut WgpuGlyphAtlas, font: &ResolvedFont, text: &str) -> u16 {
+pub(super) fn first_exact_glyph(atlas: &mut WgpuGlyphAtlas, font: &ResolvedFont, text: &str) -> u16 {
     let exact = atlas.exact_face(font).expect("renderer opens the exact face");
     super::exact_shaping::shape_in_exact_face(&exact, font, text, 16.0)
         .and_then(|glyphs| glyphs.first()?.glyph_id.as_u16())
@@ -348,7 +348,7 @@ fn try_test_device_and_atlas() -> Option<(wgpu::Device, wgpu::Queue, WgpuGlyphAt
     Some((device, queue, atlas))
 }
 
-fn try_test_atlas() -> Option<WgpuGlyphAtlas> {
+pub(super) fn try_test_atlas() -> Option<WgpuGlyphAtlas> {
     try_test_device_and_atlas().map(|(_, _, mut atlas)| {
         let frame = romacs_display_protocol::FrameGlyphBuffer::default();
         atlas.set_current_frame_fonts(frame.font_bindings());
@@ -1074,8 +1074,9 @@ fn colrv1_file_face_paints_through_a_derived_asset() {
         .color_asset(fontdb_id)
         .expect("a file face has a derived asset");
 
+    let exact = atlas.exact_faces.load(&asset).expect("the file face opens").clone();
     let image = atlas
-        .color_glyph_image(&asset, exact_glyph(glyph, 16.0), None, &[])
+        .color_glyph_image(&exact, exact_glyph(glyph, 16.0), None, &[])
         .expect("a file face paints through a derived asset");
     assert_eq!(image.content, super::RasterContent::Color);
 }

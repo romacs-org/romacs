@@ -55,14 +55,11 @@ impl WgpuGlyphAtlas {
         glyph: ExactGlyph,
         face: Option<&Face>,
     ) -> Option<RasterGlyphImage> {
-        let FontReplay::Swash { asset } = &font.replay else {
-            return None;
-        };
+        let exact = self.exact_face(font)?;
         let variations = variation_settings(font.identity.variation_coords.as_slice(), font.weight);
-        if let Some(image) = self.color_glyph_image(asset, glyph, face, &variations) {
+        if let Some(image) = self.color_glyph_image(&exact, glyph, face, &variations) {
             return Some(image);
         }
-        let exact = self.exact_face(font)?;
         let request = OutlineRequest {
             glyph_id: glyph.glyph_id,
             px_size: glyph.font_size * self.scale_factor,
@@ -123,3 +120,7 @@ impl WgpuGlyphAtlas {
             .map(|result| vec![result])
     }
 }
+
+#[cfg(test)]
+#[path = "exact/tests.rs"]
+mod tests;

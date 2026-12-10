@@ -179,7 +179,8 @@ impl WgpuGlyphAtlas {
         let glyph = ExactGlyph { glyph_id: cache_key.glyph_id, font_size, x_bin: cache_key.x_bin, y_bin: cache_key.y_bin, enable_subpixel };
         let variations = variation_settings(&[], cache_key.font_weight.0);
         if let Some(asset) = self.emergency.color_asset(cache_key.font_id)
-            && let Some(image) = self.color_glyph_image(&asset, glyph, face, &variations)
+            && let Ok(exact) = self.exact_faces.load(&asset).cloned()
+            && let Some(image) = self.color_glyph_image(&exact, glyph, face, &variations)
         {
             return Some(image);
         }

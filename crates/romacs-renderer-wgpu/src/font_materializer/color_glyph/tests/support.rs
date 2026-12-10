@@ -2,9 +2,14 @@
 //! synthetic-table serializer, and the rasterizer harness.
 
 use super::*;
-use crate::font_materializer::standalone_sfnt_from_tables;
+use crate::font_materializer::{ExactFaceCache, standalone_sfnt_from_tables};
 use romacs_display_protocol::font::{FontMemoryAsset, FontOutlineAsset};
 use std::sync::Arc;
+
+/// ASSET's exact face, as the atlas hands it to the color stage.
+pub(in super::super) fn exact(asset: &FontOutlineAsset) -> ExactFace {
+    ExactFaceCache::new().load(asset).expect("exact face opens").clone()
+}
 
 /// The monochrome outline fixture every synthetic color table is attached to.
 pub(super) fn outline_fixture() -> Vec<u8> {
@@ -84,7 +89,7 @@ pub(super) fn rasterize_at(
     let mut rasterizer = ColorGlyphRasterizer::new();
     rasterizer
         .rasterize(
-            &asset,
+            &exact(&asset),
             &ColorGlyphRequest {
                 glyph_id: glyph,
                 px_size,
@@ -92,5 +97,4 @@ pub(super) fn rasterize_at(
                 ..ColorGlyphRequest::default()
             },
         )
-        .expect("synthetic source opens")
 }

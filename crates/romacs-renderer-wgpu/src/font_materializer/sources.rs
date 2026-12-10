@@ -11,11 +11,11 @@ use allsorts::binary::read::ReadScope;
 use allsorts::font_data::FontData;
 use allsorts::tables::{FontTableProvider, SfntVersion};
 use flate2::read::GzDecoder;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::raster_sources::{SfntFaceRasterSources, classify_sfnt_face, classify_table_directory};
+use super::raster_sources::{SfntFaceRasterSources, classify_sfnt_face};
 
 const HEAD_TAG: u32 = u32::from_be_bytes(*b"head");
 const TTCF_TAG: u32 = u32::from_be_bytes(*b"ttcf");
@@ -125,62 +125,6 @@ pub fn standalone_sfnt_from_tables(mut tables: Vec<(u32, Vec<u8>)>) -> Option<Ve
     Some(WebFont::serialize_sfnt(sfnt_version, tables))
 }
 
-/// What a streaming read saw at the head of a font source.
-pub(crate) enum StreamedSfntSource {
-    /// An SFNT face, classified from its table directory alone.  `None` means
-    /// the requested face index does not exist in the collection.
-    Sfnt(Option<SfntFaceRasterSources>),
-    /// Not an SFNT container: the caller must read the payload to decide.
-    NotSfnt,
-}
-
-/// Classify the SFNT face at `source`'s current position from `header` bytes.
-///
-/// Only the header and the selected face's table directory are read, so a
-/// multi-megabyte font costs a few hundred bytes here; a caller that needs the
-/// payload reads it afterwards.  `header` holds what a `take(12)` read
-/// returned, which is shorter than 12 for a truncated file.
-pub(crate) fn classify_sfnt_stream(
-    source: &mut (impl Read + Seek),
-    header: &[u8],
-    face_index: u32,
-) -> std::io::Result<StreamedSfntSource> {
-    if !is_sfnt(header) {
-        return Ok(StreamedSfntSource::NotSfnt);
-    }
-    let raster: std::io::Result<Option<SfntFaceRasterSources>> = (|| {
-        let directory = if header.starts_with(b"ttcf") {
-            if read_be_u32(header, 8).is_none_or(|count| face_index >= count) {
-                return Ok(None);
-            }
-            source.seek(SeekFrom::Start(12 + u64::from(face_index) * 4))?;
-            let mut offset = [0; 4];
-            source.read_exact(&mut offset)?;
-            u64::from(u32::from_be_bytes(offset))
-        } else if face_index == 0 {
-            0
-        } else {
-            return Ok(None);
-        };
-        source.seek(SeekFrom::Start(directory))?;
-        let mut table_directory = vec![0; 12];
-        source.read_exact(&mut table_directory)?;
-        let count = read_be_u16(&table_directory, 4).unwrap() as usize;
-        table_directory.resize(12 + count * 16, 0);
-        source.read_exact(&mut table_directory[12..])?;
-        Ok(classify_table_directory(&table_directory, 0))
-    })();
-    match raster {
-        Ok(raster) => Ok(StreamedSfntSource::Sfnt(raster)),
-        // Preserve the slice classifier's handling of truncated SFNT: the
-        // outline parser remains responsible for accepting or rejecting it.
-        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-            Ok(StreamedSfntSource::Sfnt(None))
-        }
-        Err(error) => Err(error),
-    }
-}
-
 impl FontContainer {
     /// Select the adapter that can replay this face exactly.
     ///
@@ -240,18 +184,6 @@ fn is_sfnt(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"ttcf")
         || bytes.starts_with(b"true")
         || bytes.starts_with(b"typ1")
-}
-
-fn read_be_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    Some(u16::from_be_bytes(
-        bytes.get(offset..offset + 2)?.try_into().ok()?,
-    ))
-}
-
-fn read_be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(
-        bytes.get(offset..offset + 4)?.try_into().ok()?,
-    ))
 }
 
 /// WOFF/WOFF2 decoding and SFNT serialization.

@@ -30,11 +30,11 @@ use cosmic_text::SubpixelBin;
 use bitmap_fonts::BitmapFontReplayCache;
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::font::{
-    CharFontTable, FontCatalogGeneration, FontOutlineAsset, FontReplay,
+    CharFontTable, FontCatalogGeneration, FontReplay,
     FrameFontBindings, ResolvedFont, ResolvedFontId, ResolvedFontTable, ResolvedGlyph,
     ShapedClusterTable,
 };
-use crate::font_materializer::ExactFaceCache;
+use crate::font_materializer::{ExactFace, ExactFaceCache};
 use crate::font_materializer::{ColorGlyphRaster, ColorGlyphRasterizer, ColorGlyphRequest, Tag};
 use emergency::EmergencyFonts;
 use exact::ExactGlyph;
@@ -1086,7 +1086,7 @@ impl WgpuGlyphAtlas {
     /// Swash path free of table checks.
     fn color_glyph_image(
         &mut self,
-        asset: &FontOutlineAsset,
+        exact: &ExactFace,
         glyph: ExactGlyph,
         face: Option<&Face>,
         variations: &[(Tag, f32)],
@@ -1111,29 +1111,16 @@ impl WgpuGlyphAtlas {
             offset: (glyph.x_bin.as_float(), glyph.y_bin.as_float()),
             variations,
         };
-        match self.color_glyph_rasterizer.rasterize(asset, &request) {
-            Ok(Some(raster)) => {
-                tracing::debug!(
-                    target: "font_boundary",
-                    glyph_id,
-                    source = ?raster.source,
-                    width = raster.width,
-                    height = raster.height,
-                    "painted a glyph from a layered color source"
-                );
-                Some(RasterGlyphImage::from_color(raster))
-            }
-            Ok(None) => None,
-            Err(error) => {
-                tracing::warn!(
-                    target: "font_boundary",
-                    glyph_id,
-                    %error,
-                    "layered color glyph rasterization failed"
-                );
-                None
-            }
-        }
+        let raster = self.color_glyph_rasterizer.rasterize(exact, &request)?;
+        tracing::debug!(
+            target: "font_boundary",
+            glyph_id,
+            source = ?raster.source,
+            width = raster.width,
+            height = raster.height,
+            "painted a glyph from a layered color source"
+        );
+        Some(RasterGlyphImage::from_color(raster))
     }
 
     /// Reset the per-character table at the start of a render pass.
@@ -1202,8 +1189,8 @@ impl WgpuGlyphAtlas {
             self.clear();
         }
         for font in fonts {
-            if let Some(asset) = font.replay.outline_asset()
-                && self.color_glyph_rasterizer.has_color_sources(asset)
+            if let Some(exact) = self.exact_face(font)
+                && self.color_glyph_rasterizer.has_color_sources(&exact)
             {
                 self.color_font_ids.insert(font.id);
             }
