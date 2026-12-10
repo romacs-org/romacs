@@ -983,3 +983,25 @@ fn a_bare_modifier_edge_carries_its_own_bit() {
     assert_eq!(got, [(Some("ControlLeft"), true, ctrl), (Some("ControlLeft"), false, 0), (Some("AltRight"), true, alt),
                      (Some("ShiftLeft"), true, alt | ctrl | shift)]);
 }
+
+/// Both of a family's keys down, one let go: the family is still held,
+/// until the other goes too; focus loss forgets what was held.
+#[test]
+fn a_family_stays_held_while_either_key_is_down() {
+    let (mut app, emacs) = make_test_app_with_input(200, 100, 1.0);
+    app.handle_config(crate::thread_comm::ConfigCommand::KeyEdges(true));
+    let ctrl = TransportModifierBit::Ctrl.mask();
+    for (key, pressed) in [(KeyCode::ControlLeft, true), (KeyCode::ControlRight, true), (KeyCode::ControlLeft, false), (KeyCode::ControlRight, false)] {
+        app.send_key_edge(PhysicalKey::Code(key), pressed, false);
+        app.modifiers = ctrl;
+    }
+    let got: Vec<(Option<&str>, bool, u32)> = key_edges(&emacs).into_iter().map(|edge| (edge.code, edge.pressed, edge.modifiers)).collect();
+    assert_eq!(got, [(Some("ControlLeft"), true, ctrl), (Some("ControlRight"), true, ctrl),
+                     (Some("ControlLeft"), false, ctrl), (Some("ControlRight"), false, 0)]);
+    app.modifiers = 0;
+    app.send_key_edge(PhysicalKey::Code(KeyCode::ShiftRight), true, false);
+    app.forget_held_keys();
+    app.send_key_edge(PhysicalKey::Code(KeyCode::ShiftLeft), false, false);
+    let got: Vec<u32> = key_edges(&emacs).into_iter().map(|edge| edge.modifiers).collect();
+    assert_eq!(got, [TransportModifierBit::Shift.mask(), 0, 0], "the reset, then a release after it holds nothing");
+}

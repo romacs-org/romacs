@@ -35,6 +35,14 @@ impl From<String> for Refusal {
     fn from(error: String) -> Self { Refusal::Dropped(error) }
 }
 
+impl Refusal {
+    fn text(self) -> String {
+        match self {
+            Refusal::Dropped(error) | Refusal::Unfinished(error) => error,
+        }
+    }
+}
+
 /// A DMA-BUF a paint names, whichever class carried it: SIZE pixels of
 /// FOURCC with MODIFIER, each plane's (offset, stride) beside its
 /// descriptor in FDS.
@@ -94,9 +102,9 @@ impl<W: Fn()> Importer<W> {
     /// Do what EVENT asks; the ack it gets, when it is a paint.
     ///
     /// # Errors
-    /// The GPU did not finish with a paint's buffer in time
-    /// ([`Refusal::Unfinished`]): the paint is not acked, and the stream
-    /// must end.
+    /// The GPU did not finish with a `surface-frames` paint's buffer in
+    /// time ([`Refusal::Unfinished`]): the paint is not acked, and the
+    /// stream must end.
     pub fn handle(&mut self, event: Event) -> Result<Option<Ack>, String> {
         let result = match &event {
             Event::Paint(paint, fds) => self.paint(self.key(paint.page), &Buffer::browser(paint, fds)),
@@ -104,11 +112,17 @@ impl<W: Fn()> Importer<W> {
             Event::Shm(paint) => self.shm(paint),
             Event::Dmabuf(paint, fds) => self.paint(self.key(paint.producer), &Buffer::surface(paint, fds)),
             Event::Invalid(_, error) => Err(Refusal::Dropped(error.clone())),
-            Event::Hide(_) | Event::Map(..) | Event::Unmap(_) => return self.note(event).map(|()| None),
+            Event::Hide(_) | Event::Map(..) | Event::Unmap(_) => {
+                self.note(event);
+                return Ok(None);
+            }
         };
+        // A browser paint the GPU did not finish is dropped and acked, as
+        // ever: the helper paints no more once its one frame socket closes.
+        let browser = matches!(event, Event::Paint(..) | Event::Popup(..));
         let result = match result {
-            Err(Refusal::Unfinished(error)) => return Err(error),
-            Err(Refusal::Dropped(error)) => Err(error),
+            Err(Refusal::Unfinished(error)) if !browser => return Err(error),
+            Err(refusal) => Err(refusal.text()),
             Ok(delivered) => Ok(delivered),
         };
         let ack = ack_of(&event);
@@ -120,16 +134,9 @@ impl<W: Fn()> Importer<W> {
     }
 
     /// Do what EVENT, which is no paint, asks.
-    ///
-    /// # Errors
-    /// The GPU did not finish restoring a page under its popup in time.
-    fn note(&mut self, event: Event) -> Result<(), String> {
+    fn note(&mut self, event: Event) {
         let result = match event {
-            Event::Hide(page) => match self.hide(page) {
-                Err(Refusal::Unfinished(error)) => return Err(error),
-                Err(Refusal::Dropped(error)) => Err(error),
-                Ok(_) => Ok(()),
-            },
+            Event::Hide(page) => self.hide(page).map(drop).map_err(Refusal::text),
             Event::Map(map, fd) => self.regions.map(map, &fd),
             Event::Unmap(region) => self.regions.unmap(region).then_some(()).ok_or_else(|| format!("region {region} is not mapped")),
             _ => Ok(()),
@@ -137,7 +144,6 @@ impl<W: Fn()> Importer<W> {
         if let Err(error) = result {
             tracing::warn!(stream = self.stream.0, %error, "external frame record not applied");
         }
-        Ok(())
     }
 
     /// Where KEY's paint of SIZE goes: its binding and the device; `None`

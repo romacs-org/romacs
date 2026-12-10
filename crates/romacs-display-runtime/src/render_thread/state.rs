@@ -109,6 +109,8 @@ pub(super) struct RenderApp {
     pub(super) modifiers: u32,
     /// Whether each key's edges go to the evaluator (`ConfigCommand::KeyEdges`).
     pub(super) key_edges: bool,
+    /// The modifier keys the key edges saw down (`input::MODIFIER_KEYS`).
+    pub(super) edge_modifier_keys: u8,
     /// The compiled NS modifier policy (issue #442).
     ///
     /// Defaults to GNU's `syms_of_nsterm` values so a session where Lisp has
@@ -282,6 +284,7 @@ impl RenderApp {
             device_lost: super::device_loss::DeviceLossDetector::new(),
             modifiers: 0,
             key_edges: false,
+            edge_modifier_keys: 0,
             modifier_policy: romacs_display_protocol::ModifierPolicy::gnu_ns_default(),
             modifier_state: winit::keyboard::ModifiersState::empty(),
             modifier_sides: super::modifier_sides::ModifierSides::default(),

@@ -340,19 +340,27 @@ const KEY_CODES: &[(KeyCode, &str)] = &[
     (KeyCode::F10, "F10"), (KeyCode::F11, "F11"), (KeyCode::F12, "F12"),
 ];
 
-/// The modifiers HELD as a key edge of CODE says them: a modifier key's
-/// own bit set as it is pressed and clear as it is released, whenever the
-/// platform's `ModifiersChanged` comes (on Wayland, after the key). Alt is
-/// meta, as GNU's default makes it.
-fn edge_modifiers(held: u32, code: &str, pressed: bool) -> u32 {
-    let bit = match code {
-        "ShiftLeft" | "ShiftRight" => TransportModifierBit::Shift,
-        "ControlLeft" | "ControlRight" => TransportModifierBit::Ctrl,
-        "AltLeft" | "AltRight" => TransportModifierBit::Meta,
-        "SuperLeft" | "SuperRight" => TransportModifierBit::Super,
-        _ => return held,
-    };
-    if pressed { held | bit.mask() } else { held & !bit.mask() }
+/// The modifier keys a key edge names, each a bit of the set of those
+/// held, beside the modifier its family is. Alt is meta, as GNU's default
+/// makes it.
+const MODIFIER_KEYS: [(&str, TransportModifierBit); 8] = [
+    ("ShiftLeft", TransportModifierBit::Shift), ("ShiftRight", TransportModifierBit::Shift),
+    ("ControlLeft", TransportModifierBit::Ctrl), ("ControlRight", TransportModifierBit::Ctrl),
+    ("AltLeft", TransportModifierBit::Meta), ("AltRight", TransportModifierBit::Meta),
+    ("SuperLeft", TransportModifierBit::Super), ("SuperRight", TransportModifierBit::Super),
+];
+
+/// The modifiers a key edge of CODE says held, from MASK, the platform's,
+/// and HELD, the modifier keys the edges saw down; and HELD after it. A
+/// modifier key's edge sets its family's bit while either of its keys is
+/// down, and clears it once neither is, whenever the platform's
+/// `ModifiersChanged` comes (on Wayland, after the key).
+fn edge_modifiers(mask: u32, held: u8, code: &str, pressed: bool) -> (u32, u8) {
+    let Some(index) = MODIFIER_KEYS.iter().position(|(name, _)| *name == code) else { return (mask, held) };
+    let held = if pressed { held | 1 << index } else { held & !(1 << index) };
+    let family = MODIFIER_KEYS[index].1;
+    let down = MODIFIER_KEYS.iter().enumerate().any(|(other, (_, bit))| *bit == family && held & 1 << other != 0);
+    (if down { mask | family.mask() } else { mask & !family.mask() }, held)
 }
 
 /// KEY's W3C `KeyboardEvent.code`, for a key edge: `None` for a key the
@@ -366,12 +374,13 @@ impl RenderApp {
     /// KEY's press or release, a REPEAT one or not, as a key edge for the
     /// evaluator: only while it asked for them, and of a key the table
     /// names. It goes besides the key's ordinary event.
-    pub(super) fn send_key_edge(&self, key: PhysicalKey, pressed: bool, repeat: bool) {
+    pub(super) fn send_key_edge(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) {
         if !self.key_edges {
             return;
         }
         let Some(code) = physical_key_code(key) else { return };
-        let modifiers = edge_modifiers(self.modifiers, code, pressed);
+        let (modifiers, held) = edge_modifiers(self.modifiers, self.edge_modifier_keys, code, pressed);
+        self.edge_modifier_keys = held;
         self.comms.send_input(InputEvent::KeyEdge(KeyEdge { code: Some(code), pressed, repeat, modifiers }));
     }
 
@@ -388,6 +397,7 @@ impl RenderApp {
     /// left value" rule, and the evaluator lets every key edge go.
     pub(super) fn forget_held_keys(&mut self) {
         self.modifier_sides.reset();
+        self.edge_modifier_keys = 0;
         self.reset_key_edges();
     }
 }
