@@ -56,6 +56,8 @@ known! {
     InterpretedFunction = "interpreted-function",
     // The list heads `functionp` and the hook walk test for.
     Lambda = "lambda",
+    // A macro's function cell head (`Vm::define_function`).
+    Macro = "macro",
     Autoload = "autoload",
     // What window queries and window-change read (window.rs, window_change.rs).
     ModeLineFormat = "mode-line-format",

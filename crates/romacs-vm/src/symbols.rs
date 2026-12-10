@@ -3,11 +3,33 @@
 use crate::{GeneratedName, Result, Slot, SpecialKind, Value, Vm, data, known, names, obarray, prim, slots};
 pub(crate) mod with_pos;
 
+/// Whether a function cell's definition is a macro, and its `(macro .
+/// EXPANDER)` cons, which `symbol-function` returns (`Vm::define_function`).
+#[derive(Clone, Copy)]
+pub(crate) enum MacroCell {
+    /// Not a macro.
+    No,
+    /// A macro whose cons its definer was given (`fset`, `defalias`), kept
+    /// as GNU's function cell keeps it.
+    Given(Value),
+    /// A macro defined natively (`defmacro`): its cons is made once, here.
+    Made,
+}
+
 impl Vm {
     /// Publish a semantic function-cell write atomically with both invalidators.
     /// Slot stamps retain precise source-macro dependencies; the world epoch
     /// guards speculative dispatch, including intervening writes to other slots.
-    pub(crate) fn define_function(&mut self, slot: usize, value: Value, is_macro: bool) -> Result<()> {
+    /// VALUE is the callable or the macro's expander; `MACRO_CELL` its cons.
+    pub(crate) fn define_function(&mut self, slot: usize, value: Value, macro_cell: MacroCell) -> Result<()> {
+        let macro_cell = match macro_cell {
+            MacroCell::No => Value::NIL,
+            MacroCell::Given(cell) => cell,
+            MacroCell::Made => {
+                let tag = self.known_symbol(known::Known::Macro);
+                self.alloc_cons(tag, value)
+            }
+        };
         if self.tracking.is_some() {
             self.tracked_function(slot);
         }
@@ -22,7 +44,8 @@ impl Vm {
         let old = std::mem::replace(&mut self.slots[slot].function, value);
         self.charge_definition(old, value);
         let previous = std::mem::replace(&mut self.slots[slot].version, version);
-        self.slots[slot].is_macro = is_macro;
+        self.slots[slot].is_macro = macro_cell != Value::NIL;
+        self.slots[slot].macro_cell = macro_cell;
         self.world_version = world;
         self.command_set.changed(slot);
         if self.macro_record.named(slot) {

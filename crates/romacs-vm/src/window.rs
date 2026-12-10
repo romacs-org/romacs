@@ -17,6 +17,7 @@ mod placement;
 pub(crate) use placement::HeaderPlacement;
 mod primitives;
 mod selection;
+mod shown;
 mod tree;
 
 pub(crate) use config::WindowConfiguration;
@@ -398,7 +399,7 @@ impl Vm {
             return Ok(());
         }
         let scratch = self.create_named_buffer("*scratch*", false)?;
-        let root = self.allocate_window(scratch)?;
+        let root = self.allocate_window_showing(scratch)?;
         let mini_buffer = self.create_named_buffer(" *Minibuf-0*", false)?;
         let mini = self.allocate_window(mini_buffer)?;
         self.allocate_initial_frame(root, mini)?;

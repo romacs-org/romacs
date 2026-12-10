@@ -181,14 +181,11 @@ fn frame_alist(cx: &mut Leaf<'_>, frame: Value, font: bool) -> std::result::Resu
         }
         store(&mut alist, cx.intern("menu-bar-lines"), Value::integer(0).unwrap());
         store(&mut alist, cx.intern("tab-bar-lines"), Value::integer(0).unwrap());
-        store(&mut alist, cx.intern("buffer-list"), Value::NIL);
-        store(&mut alist, cx.intern("buried-buffer-list"), Value::NIL);
+        for (key, value) in cx.windows().frame_buffer_parameters(frame)? { store(&mut alist, key, value); }
         return Ok(alist);
     }
     store(&mut alist, cx.intern("unsplittable"), Value::NIL);
-    // VM2 keeps no per-frame buffer selection history (VM2-FRAME1).
-    store(&mut alist, cx.intern("buffer-list"), Value::NIL);
-    store(&mut alist, cx.intern("buried-buffer-list"), Value::NIL);
+    for (key, value) in cx.windows().frame_buffer_parameters(frame)? { store(&mut alist, key, value); }
     // make_initial_frame: one menu-bar line while menu-bar-mode is on.
     let menu = cx.intern("menu-bar-mode");
     let lines = if cx.variable_value(menu)?.is_some_and(|v| v != Value::NIL) { 1 } else { 0 };

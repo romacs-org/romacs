@@ -194,7 +194,7 @@ impl Vm {
                 captures: vec![],
                 metadata: vec![], document: Value::NIL,
             });
-            self.define_function(slot, value, false)
+            self.define_function(slot, value, crate::symbols::MacroCell::No)
                 .expect("built-in annotation function publication");
         }
     }

@@ -1583,8 +1583,7 @@ impl Vm {
         for name in self.slots.collector_names_mut().chain(&mut self.constant_names) { rewrite(name); }
         for s in self.slots.collector_iter_mut() {
             rewrite(s.raw_value_mut());
-            rewrite(&mut s.function);
-            rewrite(&mut s.plist);
+            for v in [&mut s.function, &mut s.plist, &mut s.macro_cell] { rewrite(v); }
         }
         self.visit_runtime_tables(&mut |v| rewrite(v));
         for v in &mut self.standard_case_tables { rewrite(v); }
@@ -2231,7 +2230,7 @@ impl Vm {
             let slot = v.payload() as usize - 1;
             if self.reclaimable(slot) && state.obarray_symbols_live.insert(slot) {
                 let s = &self.slots[slot];
-                pending.extend([self.slots.names()[slot], s.raw_value(), s.function, s.plist]);
+                pending.extend([self.slots.names()[slot], s.raw_value(), s.function, s.plist, s.macro_cell]);
                 if let Some(Some(VariableRedirect::Alias(target))) = self.variable_redirects.get(slot) {
                     pending.push(Value::reference(target + 1, 7));
                 }

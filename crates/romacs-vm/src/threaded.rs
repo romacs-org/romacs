@@ -5929,7 +5929,7 @@ fn cold_step(e: &mut Engine<'_>, pc: Pc<'_>) -> Option<bool> {
                 // A native `defun` is GNU's defalias (autoload queue record).
                 e.vm.autoload_note_defalias(slot);
                 let value = e.reg(reg);
-                e.vm.define_function(slot, value, matches!(op, Op::DefineMacro(..)))?;
+                e.vm.define_function(slot, value, if matches!(op, Op::DefineMacro(..)) { crate::symbols::MacroCell::Made } else { crate::symbols::MacroCell::No })?;
             }
             Op::Const(..) | Op::Move(..) | Op::Cell(..) | Op::SetGlobal(..) | Op::Bind(..)
             | Op::Unbind(..) | Op::Closure(..) | Op::ReadCell(..) | Op::WriteCell(..)
@@ -6061,10 +6061,10 @@ mod register_tests {
         assert_eq!(vm.execute_raw(function).unwrap().as_integer().unwrap(), 6);
         let plus = vm.names["+"];
         let primitive = vm.slots[plus].function;
-        vm.define_function(plus, vm.slots[vm.names["replacement"]].function, false)
+        vm.define_function(plus, vm.slots[vm.names["replacement"]].function, crate::symbols::MacroCell::No)
             .unwrap();
         assert_eq!(vm.execute_raw(function).unwrap().as_integer().unwrap(), 42);
-        vm.define_function(plus, primitive, false).unwrap();
+        vm.define_function(plus, primitive, crate::symbols::MacroCell::No).unwrap();
         assert_eq!(vm.execute_raw(function).unwrap().as_integer().unwrap(), 6);
     }
 

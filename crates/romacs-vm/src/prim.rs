@@ -1646,11 +1646,10 @@ mod leaf {
         /// Leaf allocation cannot compact, so RAW stays valid until returned.
         pub fn symbol_definition(&mut self, v: Value) -> std::result::Result<Value, Fault> {
             let raw = self.symbol_function(v)?;
-            if self.cell_slot(v)?.is_some_and(|slot| self.vm.is_macro(slot)) {
-                let tag = self.intern("macro");
-                Ok(self.cons(tag, raw))
-            } else {
-                Ok(raw)
+            // A macro's cell is the `(macro . EXPANDER)` cons it was defined with.
+            match self.cell_slot(v)? {
+                Some(slot) if self.vm.is_macro(slot) => Ok(self.vm.slots[slot].macro_cell),
+                _ => Ok(raw),
             }
         }
         /// Writes a function cell without executing or validating a callable descriptor.
@@ -1688,8 +1687,9 @@ mod leaf {
                 target = self.vm.sympos_bare(self.symbol_function(target)?);
             }
             // Keep compiler/dispatch cache invalidation identical to defalias.
+            let cell = if is_macro { crate::symbols::MacroCell::Given(value) } else { crate::symbols::MacroCell::No };
             self.vm
-                .define_function(slot, definition, is_macro)
+                .define_function(slot, definition, cell)
                 .expect("function version exhausted");
             Ok(value)
         }

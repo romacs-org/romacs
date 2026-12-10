@@ -122,7 +122,7 @@ fn renamed(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
 defsubr! { name = "bury-buffer-internal", gnu = "buffer.c:2251", effect = Global,
 fn bury_buffer_internal(cx, buffer: Value) -> Step {
     if !matches!(cx.kind(buffer), Kind::Buffer | Kind::ByteBuffer) { return Err(Fault::Wrong("bufferp", buffer)); }
-    cx.bury_buffer_model(buffer);
+    cx.bury_buffer_model(buffer)?;
     if cx.buffer_state(buffer).is_some_and(|s| !s.inhibit_buffer_hooks) {
         let hook = cx.intern("buffer-list-update-hook");
         return Ok(Step::Call { f: cx.intern("run-hooks"), args: vec![hook], then: done_nil, saved: vec![] });
