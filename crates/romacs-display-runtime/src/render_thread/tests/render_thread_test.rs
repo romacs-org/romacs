@@ -542,13 +542,10 @@ fn installing_frame_emits_activation_before_replaced_presentation_retirement() {
     let events = emacs.input_rx.try_iter().collect::<Vec<_>>();
     assert!(matches!(
         events.as_slice(),
-        [
-            crate::thread_comm::InputEvent::PresentationActivated {
-                presentation: 42,
-                emacs_frame_id,
-            },
-            crate::thread_comm::InputEvent::PresentationRetired { presentation: 41 },
-        ] if *emacs_frame_id == primary
+        [crate::thread_comm::InputEvent::PresentationActivated {
+            presentation: 42,
+            emacs_frame_id,
+        }] if *emacs_frame_id == primary
     ));
 }
 

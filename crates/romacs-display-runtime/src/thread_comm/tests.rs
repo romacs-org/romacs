@@ -125,7 +125,7 @@ fn thread_comms_input_channel_bounded_capacity() {
 }
 
 #[test]
-fn presentation_lifecycle_events_roundtrip_without_losing_frame_identity() {
+fn presentation_activation_roundtrips_without_losing_frame_identity() {
     let comms = ThreadComms::new();
 
     comms
@@ -135,25 +135,11 @@ fn presentation_lifecycle_events_roundtrip_without_losing_frame_identity() {
             emacs_frame_id: 0x1_0000_0000,
         })
         .unwrap();
-    comms
-        .input_tx
-        .send(InputEvent::PresentationDiscarded {
-            presentation: 42,
-            emacs_frame_id: 0x1_0000_0000,
-        })
-        .unwrap();
 
     assert!(matches!(
         comms.input_rx.try_recv().unwrap(),
         InputEvent::PresentationActivated {
             presentation: 41,
-            emacs_frame_id: 0x1_0000_0000,
-        }
-    ));
-    assert!(matches!(
-        comms.input_rx.try_recv().unwrap(),
-        InputEvent::PresentationDiscarded {
-            presentation: 42,
             emacs_frame_id: 0x1_0000_0000,
         }
     ));
@@ -380,29 +366,6 @@ fn input_event_window_focus_construction() {
         } => {
             assert!(!focused);
             assert_eq!(emacs_frame_id, 5);
-        }
-        _ => panic!("Wrong variant"),
-    }
-}
-
-#[test]
-fn a_file_drop_reports_the_dropped_paths_and_nothing_that_stands_in_for_a_posn() {
-    // A drop's position is GNU's `make_lispy_position` posn, resolved against
-    // the presentation the way `PositionedPointer`'s target resolves a click. If this
-    // variant regained a bare coordinate pair, the day drops are wired to a
-    // window position the nearest thing to hand would be the pointer's raw
-    // surface coordinates, which name no presentation.
-    let event = InputEvent::FileDrop {
-        paths: vec![
-            "/home/user/file.txt".to_string(),
-            "/tmp/image.png".to_string(),
-        ],
-    };
-    match event {
-        InputEvent::FileDrop { paths } => {
-            assert_eq!(paths.len(), 2);
-            assert_eq!(paths[0], "/home/user/file.txt");
-            assert_eq!(paths[1], "/tmp/image.png");
         }
         _ => panic!("Wrong variant"),
     }

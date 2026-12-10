@@ -1,7 +1,7 @@
 //! Window and chrome render commands.
 
 use super::RenderApp;
-use crate::thread_comm::{InputEvent, WindowCommand};
+use crate::thread_comm::WindowCommand;
 use winit::window::UserAttentionType;
 
 impl RenderApp {
@@ -22,18 +22,10 @@ impl RenderApp {
     }
 
     /// Remove child FRAME_ID and its descendants from every top-level
-    /// window, retiring their presentations.
+    /// window.
     pub(super) fn remove_child_frame(&mut self, frame_id: u64) {
-        let mut retirements = Vec::new();
-        self.frame_windows.for_each_top_level_window_mut(|window| {
-            retirements.extend(window.render.child_subtree_presentations(frame_id));
-        });
         self.frame_windows
             .remove_child_frame_from_top_level_windows(frame_id);
-        for presentation in retirements {
-            self.comms
-                .send_input(InputEvent::PresentationRetired { presentation });
-        }
     }
 
     pub(super) fn handle_window(&mut self, cmd: WindowCommand) {
@@ -193,17 +185,8 @@ impl RenderApp {
                     request.emacs_frame_id != emacs_frame_id
                 });
                 self.frame_windows.reject_ready(emacs_frame_id, "Native frame creation cancelled");
-                let mut retirements = Vec::new();
                 if let Some(window) = self.frame_windows.get_mut(emacs_frame_id) {
-                    // Destruction cancels pointer interaction before retiring
-                    // the buffers still shown.
                     window.render.cancel_pointer_interaction();
-                    retirements.extend(window.render.displayed_presentations());
-                    retirements.sort_unstable();
-                }
-                for presentation in retirements {
-                    self.comms
-                        .send_input(InputEvent::PresentationRetired { presentation });
                 }
                 if self.frame_windows.is_primary_frame_id(emacs_frame_id) {
                     self.cancel_gpu_startup();

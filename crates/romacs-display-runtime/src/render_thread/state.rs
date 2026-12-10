@@ -132,7 +132,6 @@ pub(super) struct RenderApp {
     pub(super) busy_toast: super::busy_toast::BusyToast,
     /// How far the last scene from the evaluator got (`draw_fresh_scene').
     pub(super) scene: SceneDraw,
-    pub(super) pending_file_drops: std::collections::HashSet<winit::event_loop::AsyncRequestSerial>,
 
     pub(super) requested_visual_config: VisualConfig,
 
@@ -307,7 +306,6 @@ impl RenderApp {
             stats_lines: super::frame_stats::StatsLines::default(),
             busy_toast: super::busy_toast::BusyToast::default(),
             scene: SceneDraw::Drawn,
-            pending_file_drops: Default::default(),
             requested_visual_config,
             frame_windows,
             scene_children: Vec::new(),

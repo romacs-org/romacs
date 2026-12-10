@@ -115,15 +115,6 @@ pub enum InputEvent {
         /// Emacs frame_id of the window that gained/lost focus
         emacs_frame_id: u64,
     },
-    /// A shader surface failed to build on the render thread AFTER the Lisp
-    /// thread's naga pre-validation accepted it (the naga-accepts /
-    /// wgpu-rejects edge, e.g. a device limit). Carries the surface id and the
-    /// renderer's error so the evaluator can surface it to Lisp instead of the
-    /// failure only living in a log line + a silently-blank quad.
-    SurfaceCreateFailed {
-        id: u32,
-        error: String,
-    },
     /// Something the render thread reports about document view `id`.
     Document {
         id: u32,
@@ -135,35 +126,12 @@ pub enum InputEvent {
         id: u32,
         event: romacs_display_protocol::model::ModelEvent,
     },
-    /// File(s) dropped onto the window.
-    ///
-    /// Carries no position. GNU builds a drop's position with
-    /// `make_lispy_position` (src/keyboard.c, `DRAG_N_DROP_EVENT`) — the same
-    /// posn a mouse click gets, naming the window, the part of it, and the
-    /// buffer position under the pointer — so the eventual target here is the
-    /// presentation-qualified `PointerTarget` that `PositionedPointer` carries,
-    /// not a pair of surface coordinates. A pair sitting here would be the wrong
-    /// answer waiting to be used: it is the pointer's position on the root
-    /// surface, while everything a drop has to be resolved against belongs to
-    /// the presentation.
-    FileDrop {
-        paths: Vec<String>,
-    },
     /// Renderer installed this presentation as its drawing and hit-test source.
     /// This editor-snapshot lifetime event is neither GPU submission nor native
     /// display confirmation. Ingestion emits it independently of frame pacing.
     PresentationActivated {
         presentation: u64,
         emacs_frame_id: u64,
-    },
-    /// Renderer rejected or superseded this presentation before activation.
-    PresentationDiscarded {
-        presentation: u64,
-        emacs_frame_id: u64,
-    },
-    /// Renderer no longer displays or generates hits for this presentation.
-    PresentationRetired {
-        presentation: u64,
     },
 }
 
@@ -262,25 +230,20 @@ pub(crate) fn is_lossy_input_event(event: &InputEvent) -> bool {
     }
 }
 
-/// Whether `discard-input` drops EVENT: user key, pointer, menu and file-drop
-/// events are discardable; window, focus, resize, surface, model,
-/// document and presentation notifications stay queued.
+/// Whether `discard-input` drops EVENT: user key and pointer events are
+/// discardable; window, focus, resize, model, document and presentation
+/// notifications stay queued.
 #[must_use]
 pub fn is_discardable_user_input(event: &InputEvent) -> bool {
     match event {
         InputEvent::Tracked { event, .. } => is_discardable_user_input(event),
-        InputEvent::Key { .. }
-        | InputEvent::PositionedPointer(_)
-        | InputEvent::FileDrop { .. } => true,
+        InputEvent::Key { .. } | InputEvent::PositionedPointer(_) => true,
         InputEvent::WindowResize { .. }
         | InputEvent::WindowClose { .. }
         | InputEvent::WindowFocus { .. }
-        | InputEvent::SurfaceCreateFailed { .. }
         | InputEvent::Document { .. }
         | InputEvent::Model { .. }
-        | InputEvent::PresentationActivated { .. }
-        | InputEvent::PresentationDiscarded { .. }
-        | InputEvent::PresentationRetired { .. } => false,
+        | InputEvent::PresentationActivated { .. } => false,
     }
 }
 
@@ -704,13 +667,9 @@ impl RenderComms {
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowClose { .. } => "window-close",
             InputEvent::WindowFocus { .. } => "window-focus",
-            InputEvent::SurfaceCreateFailed { .. } => "surface-create-failed",
             InputEvent::Model { .. } => "model",
             InputEvent::Document { .. } => "document",
-            InputEvent::FileDrop { .. } => "file-drop",
             InputEvent::PresentationActivated { .. } => "presentation-activated",
-            InputEvent::PresentationDiscarded { .. } => "presentation-discarded",
-            InputEvent::PresentationRetired { .. } => "presentation-retired",
         }
     }
 

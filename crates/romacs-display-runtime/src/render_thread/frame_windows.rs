@@ -188,25 +188,13 @@ fn request_ime_cursor_area(window: &dyn Window, position: Position, size: Size) 
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ActivePresentationTransition {
-    pub activated: romacs_display_protocol::PresentationId,
-    pub replaced: Option<romacs_display_protocol::PresentationId>,
-}
-
-impl ActivePresentationTransition {
-    pub(super) fn between(
-        previous: Option<romacs_display_protocol::PresentationId>,
-        current: romacs_display_protocol::PresentationId,
-    ) -> Option<Self> {
-        if current.get() == 0 || previous == Some(current) {
-            return None;
-        }
-        Some(Self {
-            activated: current,
-            replaced: previous.filter(|presentation| presentation.get() != 0),
-        })
-    }
+/// CURRENT, when it newly replaces PREVIOUS as the active presentation;
+/// presentation 0 is untagged and never activates.
+pub(super) fn newly_active_presentation(
+    previous: Option<romacs_display_protocol::PresentationId>,
+    current: romacs_display_protocol::PresentationId,
+) -> Option<romacs_display_protocol::PresentationId> {
+    (current.get() != 0 && previous != Some(current)).then_some(current)
 }
 
 /// Frame-owned render, input, overlay, and transient visual state.
@@ -636,16 +624,15 @@ impl GuiFrameRenderState {
     pub(super) fn set_current_frame(
         &mut self,
         frame: Option<romacs_display_protocol::frame_glyphs::FrameGlyphBuffer>,
-    ) -> Option<ActivePresentationTransition> {
+    ) -> Option<romacs_display_protocol::PresentationId> {
         let previous_presentation = self
             .compositor
             .current_frame
             .as_ref()
             .map(|frame| frame.presentation_id);
         let next_presentation = frame.as_ref().map(|frame| frame.presentation_id);
-        let transition = next_presentation.and_then(|current| {
-            ActivePresentationTransition::between(previous_presentation, current)
-        });
+        let transition = next_presentation
+            .and_then(|current| newly_active_presentation(previous_presentation, current));
         self.compositor.child_frames.set_root_frame(frame.as_ref());
         if romacs_display_protocol::present_trace::enabled() {
             let detail = format!(

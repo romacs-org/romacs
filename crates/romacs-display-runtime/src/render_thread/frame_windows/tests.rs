@@ -383,7 +383,7 @@ fn frame_render_state_remove_child_frame_marks_dirty_when_removed() {
 }
 
 #[test]
-fn displayed_presentations_include_root_and_children_for_atomic_retirement() {
+fn child_presentation_reads_the_child_frame_beside_the_root() {
     let Some(device) = make_test_device() else {
         return;
     };
@@ -398,10 +398,6 @@ fn displayed_presentations_include_root_and_children_for_atomic_retirement() {
     child.presentation_id = romacs_display_protocol::PresentationId::new(8);
     render.compositor.child_frames.update_frame(child);
 
-    assert_eq!(
-        render.displayed_presentations(),
-        std::collections::HashSet::from([7, 8])
-    );
     assert_eq!(render.child_presentation(0x99), Some(8));
 }
 

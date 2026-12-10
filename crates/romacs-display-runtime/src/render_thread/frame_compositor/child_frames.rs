@@ -3,8 +3,6 @@
 //! These methods own `FrameCompositor::hidden_child_frames`, which is why they
 //! live inside this module rather than in `frame_windows`.
 
-use std::collections::HashSet;
-
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use crate::render_thread::frame_windows::GuiFrameRenderState;
 
@@ -43,28 +41,6 @@ impl GuiFrameRenderState {
         self.compositor.dirty = true;
     }
 
-    pub(in crate::render_thread) fn displayed_presentations(&self) -> HashSet<u64> {
-        let mut presentations = HashSet::new();
-        if let Some(presentation) = self
-            .compositor
-            .current_frame
-            .as_ref()
-            .map(|frame| frame.presentation_id.get())
-            .filter(|presentation| *presentation != 0)
-        {
-            presentations.insert(presentation);
-        }
-        presentations.extend(
-            self.compositor
-                .child_frames
-                .frames
-                .values()
-                .map(|entry| entry.frame.presentation_id.get())
-                .filter(|presentation| *presentation != 0),
-        );
-        presentations
-    }
-
     #[cfg(test)]
     pub(in crate::render_thread) fn child_presentation(&self, frame_id: u64) -> Option<u64> {
         self.compositor
@@ -73,10 +49,6 @@ impl GuiFrameRenderState {
             .get(&frame_id)
             .map(|entry| entry.frame.presentation_id.get())
             .filter(|presentation| *presentation != 0)
-    }
-
-    pub(in crate::render_thread) fn child_subtree_presentations(&self, frame_id: u64) -> Vec<u64> {
-        self.compositor.child_frames.subtree_presentations(frame_id)
     }
 
     pub(in crate::render_thread) fn show_child_frame(&mut self, frame_id: u64) -> bool {

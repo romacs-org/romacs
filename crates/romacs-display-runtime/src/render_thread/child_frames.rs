@@ -252,19 +252,6 @@ impl ChildFrameManager {
         }
     }
 
-    pub(crate) fn subtree_presentations(&self, frame_id: u64) -> Vec<u64> {
-        let mut presentations = self
-            .subtree_frame_ids(frame_id)
-            .into_iter()
-            .filter_map(|id| self.frames.get(&id))
-            .map(|entry| entry.frame.presentation_id.get())
-            .filter(|presentation| *presentation != 0)
-            .collect::<Vec<_>>();
-        presentations.sort_unstable();
-        presentations.dedup();
-        presentations
-    }
-
     /// Remove child frames not updated in the last `max_age` poll cycles.
     #[cfg(test)]
     pub(crate) fn prune_stale(&mut self, max_age: u64) {
