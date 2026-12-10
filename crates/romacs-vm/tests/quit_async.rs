@@ -705,6 +705,45 @@ fn a_quit_ending_a_wait_is_the_next_key() {
     assert!(!vm.take_quit_key(), "once");
 }
 
+/// A wait C-g ends through an unwind-protect: a cleanup's own error that
+/// replaces the quit is the wait's error and leaves no quit for the next
+/// read (romacs#144), and a quit the cleanup itself raises, or resumes,
+/// still ends the wait as one.
+#[test]
+fn a_cleanup_error_replacing_a_quit_is_the_waits_error() {
+    let (mut vm, signal) = busy_vm();
+    let wait = |vm: &mut Vm, source: &str| {
+        let presser = press(&signal, Duration::from_millis(100), 1);
+        let outcome = vm.eval_as_wait(source).map(|value| value.map(|value| value.display().unwrap()));
+        presser.join().unwrap();
+        (outcome, vm.take_quit_key())
+    };
+    for replaced in ["(unwind-protect (while t) (error \"cleanup\"))",
+                     "(unwind-protect (unwind-protect (while t) (error \"cleanup\")) (ignore))"] {
+        let (outcome, quit) = wait(&mut vm, replaced);
+        assert!(outcome.as_ref().is_err_and(|e| e.contains("cleanup")), "{replaced}: {outcome:?}");
+        assert!(!quit, "{replaced}: no quit pending");
+    }
+    for quit in ["(unwind-protect (while t) (ignore))", "(unwind-protect nil (while t))",
+                 "(unwind-protect (error \"body\") (while t))"] {
+        assert_eq!(wait(&mut vm, quit), (Ok(None), true), "{quit}");
+    }
+}
+
+/// A macro a quit interrupts whose cleanup signals: the cleanup's error
+/// leaves the expansion, raised at the form's reach without running the
+/// macro again, as pinned GNU (45b0f769) gives `((error "cleanup") 1)`.
+#[test]
+fn a_cleanup_error_replacing_a_quit_in_an_expansion_runs_the_macro_once() {
+    let (mut vm, _signal) = busy_vm();
+    let source = r#"(progn (defvar rt-n 0)
+      (defmacro rt-m () (setq rt-n (1+ rt-n))
+        (unwind-protect (let ((i 0)) (while t (when (> (setq i (1+ i)) 1000) (setq quit-flag t))))
+          (error "cleanup")))
+      (list (condition-case e (eval '(rt-m) t) (error e) (quit 'quit)) rt-n))"#;
+    assert_eq!(eval(&mut vm, source), "((error \"cleanup\") 1)");
+}
+
 /// Text long enough that one motion over it outlasts the press.
 const LONG_BUFFER: &str = "(progn (insert (make-string 30000000 ?\\n)) (goto-char 1))";
 

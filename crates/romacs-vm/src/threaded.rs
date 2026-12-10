@@ -251,6 +251,7 @@ mod control_tests {
                 ControlKind::Resume {
                     exit: Escape::Normal(Value::TRUE),
                     diagnostic: None,
+                    replaced: false,
                 },
                 "invalid image resume depth",
             ),
@@ -334,6 +335,7 @@ mod control_tests {
                 kind: ControlKind::Resume {
                     exit: Escape::Throw(tag, payload),
                     diagnostic: None,
+                    replaced: false,
                 },
                 dest: 0,
                 target: 0,
@@ -369,6 +371,7 @@ mod control_tests {
                 kind: ControlKind::Resume {
                     exit: Escape::Normal(payload),
                     diagnostic: None,
+                    replaced: false,
                 },
                 dest: 0,
                 target: 0,
@@ -380,6 +383,7 @@ mod control_tests {
             kind: ControlKind::Resume {
                 exit: Escape::Signal(conditions, payload),
                 diagnostic: None,
+                replaced: false,
             },
             dest: 0,
             target: 0,
@@ -1130,10 +1134,8 @@ enum ControlKind {
     Protect {
         end: usize,
     },
-    Resume {
-        exit: Escape,
-        diagnostic: Option<String>,
-    },
+    /// REPLACED: `quit_replaced` as the cleanup found it, which its resume restores.
+    Resume { exit: Escape, diagnostic: Option<String>, replaced: bool },
 }
 impl Control {
     fn is_cleanup(&self) -> bool {
@@ -1338,15 +1340,10 @@ fn land(e: &mut Engine<'_>, original: &Option<String>) -> Option<usize> {
     match control.kind {
         ControlKind::Protect { end } => {
             // Its cleanup runs until `Op::ResumeExit' pops the record.
+            let replaced = e.vm.mutator.cleanup_begins();
             e.controls.push(Control {
-                kind: ControlKind::Resume {
-                    exit: escape,
-                    diagnostic: original.clone(),
-                },
-                dest: control.dest,
-                target: end,
-                dynamic: control.dynamic,
-                registry: None,
+                kind: ControlKind::Resume { exit: escape, diagnostic: original.clone(), replaced },
+                dest: control.dest, target: end, dynamic: control.dynamic, registry: None,
             });
         }
         ControlKind::Catch(_) | ControlKind::Condition(_) => {
@@ -2435,7 +2432,7 @@ fn poll_quit(e: &mut Engine<'_>, word: u32) -> bool {
     crate::gap_probe::safepoint(Some(e.vm));
     if word & crate::quit::TURN_EXIT != 0 && !e.in_cleanup() && !e.vm.aftermath_held() {
         if word & crate::quit::TURN_CLOSED != 0 { e.vm.note_owner_terminal_closed(); }
-        e.vm.mutator.quit_unwinding = true;
+        e.vm.mutator.mark_quit();
         raise(e, "quit", &[]);
         return true;
     }
@@ -2449,7 +2446,7 @@ fn poll_quit(e: &mut Engine<'_>, word: u32) -> bool {
 fn interrupt_quit(e: &mut Engine<'_>) -> Option<Value> {
     if e.vm.process_interrupt_pending() && e.vm.isolate_quit_taken() {
         // A signal, not an engine failure: `condition-case' catches it.
-        e.vm.mutator.quit_unwinding = true;
+        e.vm.mutator.mark_quit();
         return Some(raise(e, "quit", &[]));
     }
     let escape = e.vm.maybe_quit()?;
@@ -4068,9 +4065,8 @@ fn take_step<'x>(
             // goes on, as `Op::ResumeExit` resumes a protect region's.
             if pc.is_k(1) && e.controls.len() > e.controls_base
                 && e.controls.last().is_some_and(Control::is_cleanup) {
-                let Some(Control { kind: ControlKind::Resume { exit, diagnostic }, .. }) = e.controls.pop() else {
-                    unreachable!("a cleanup's record resumes");
-                };
+                let Some(Control { kind: ControlKind::Resume { exit, diagnostic, replaced }, .. }) = e.controls.pop() else { unreachable!("a cleanup's record resumes") };
+                e.vm.mutator.quit_replaced = replaced;
                 e.escape = Some(exit);
                 e.escape_hooked = true;
                 e.error = diagnostic;
@@ -5829,9 +5825,10 @@ fn cold_exit_control(e: &mut Engine<'_>, op: Op) -> Result<()> {
             let Some(control) = e.controls.pop() else {
                 return Err("invalid image resume depth".into());
             };
-            let ControlKind::Resume { exit, diagnostic } = control.kind else {
+            let ControlKind::Resume { exit, diagnostic, replaced } = control.kind else {
                 return Err("invalid image resume region".into());
             };
+            e.vm.mutator.quit_replaced = replaced;
             match exit {
                 Escape::Normal(value) => {
                     e.set_reg(control.dest, value);
