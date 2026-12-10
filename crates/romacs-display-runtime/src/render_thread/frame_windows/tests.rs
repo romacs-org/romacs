@@ -4,6 +4,7 @@ use romacs_display_protocol::frame_glyphs::{
 };
 use crate::render_thread::cursor::CursorTarget;
 use romacs_display_protocol::types::Color;
+use romacs_display_protocol::PresentationId;
 
 #[test]
 fn deferred_gui_native_ready_requires_realized_frame() {
