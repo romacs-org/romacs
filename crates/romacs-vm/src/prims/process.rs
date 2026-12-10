@@ -557,10 +557,13 @@ fn proc_status_message(cx, process: Value) { cx.update_status(process); cx.statu
 defsubr! { name = "romacs--proc-reap", gnu = "process.c:7701", effect = Global,
 fn proc_reap(cx) { cx.reap_children(); Ok(Value::NIL) }}
 
+// Write BYTES (nil: only what PROCESS holds) to PROCESS: t when all is written. What is left
+// waits for the next send, or with NOWAIT for any wait, to write it (`Writer`).
 defsubr! { name = "romacs--proc-send", gnu = "process.c:6740", effect = Global,
-fn proc_send(cx, process: Value, bytes: Value) {
+fn proc_send(cx, process: Value, bytes: Value; optional nowait: Value) {
     let bytes = if bytes == Value::NIL { None } else { Some(cx.string_view(bytes)?.bytes().to_vec()) };
-    cx.process_send(process, bytes)
+    let writer = if nowait == Value::NIL { crate::subprocess::Writer::Send } else { crate::subprocess::Writer::Waits };
+    cx.process_send(process, bytes, writer)
 }}
 
 // Frame PROCESS's output by KIND (lines, content-length or nil), each frame at most LIMIT
