@@ -254,13 +254,11 @@ fn internal_get_lisp_face_attribute(cx, face: Value, attribute: Value; optional 
     if vector == Value::NIL { return Err(signal(cx, "Invalid face", resolved)); }
     if cx.kind(face) != Kind::Symbol { return Err(Fault::Wrong("symbolp", face)); }
     if cx.kind(attribute) != Kind::Symbol { return Err(Fault::Wrong("symbolp", attribute)); }
-    for (index, name) in LFACE_ATTRIBUTES.iter().enumerate() {
-        if attribute == cx.intern(name) {
-            let value = cx.vector_get(vector, Value::integer((index + 1) as i64).unwrap())?;
-            return Ok(if value == cx.intern(":ignore-defface") { cx.intern("unspecified") } else { value });
-        }
-    }
-    Err(signal(cx, "Invalid face attribute name", attribute))
+    let keys = cx.face_keys();
+    let Some(slot) = keys.slot_of(attribute) else { return Err(signal(cx, "Invalid face attribute name", attribute)) };
+    let index = i64::try_from(slot).ok().and_then(Value::fixnum).ok_or(Fault::Wrong("fixnump", attribute))?;
+    let value = cx.vector_get(vector, index)?;
+    Ok(if value == keys.ignore_defface { keys.unspecified } else { value })
 }}
 
 defsubr! { name = "face-attribute-relative-p", gnu = "xfaces.c:4193", effect = Pure,
