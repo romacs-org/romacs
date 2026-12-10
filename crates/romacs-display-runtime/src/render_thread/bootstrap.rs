@@ -1,6 +1,4 @@
-use super::startup::{
-    self, InitialWindow, InitialWindowReceiver, RenderLoopError,
-};
+use super::startup::{self, InitialWindowSize, RenderLoopError};
 use super::{RenderApp, surface_readback};
 use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameNativeWindowState};
 use crate::render_thread::state::RenderGpuContext;
@@ -401,49 +399,25 @@ pub(crate) fn build_render_event_loop_wayland_stream(
         .map_err(|error| format!("Cannot open Wayland socket {}: {error}", socket.display()))
 }
 
-fn run_render_loop_with_startup(
+/// Run the render loop on the current OS thread, opening its first window
+/// at SIZE. Product GUI startup uses this path so winit ownership stays on
+/// the process main thread; evaluator-to-render traffic must wake it via
+/// EventLoopProxy.
+pub(crate) fn run_render_loop_current_thread(
     event_loop: EventLoop,
     comms: RenderComms,
-    initial: InitialWindow,
+    size: InitialWindowSize,
     title: String,
 ) -> Result<super::RenderLoopExit, RenderLoopError> {
-    tracing::info!("Render thread starting");
-
-
     tracing::info!("Render thread entering winit event loop");
     let exit_input = comms.input_tx.clone();
     let interrupt = comms.input_interrupt.clone();
-    let result = startup::run(event_loop, initial, move |size| {
-        RenderApp::new(
-            comms,
-            size.width,
-            size.height,
-            title,
-        )
-    });
+    let result = startup::run(event_loop, RenderApp::new(comms, size.width, size.height, title));
     // Notify Emacs that the render thread is exiting so it can shut down gracefully.
     // This handles cases like Wayland connection loss (ExitFailure(1)) where the
     // window disappears without an explicit close request.
     tracing::info!("Render thread exiting, sending WindowClose to Emacs");
     if let Some(hook) = interrupt { hook.window_closed(); }
     let _ = exit_input.send(InputEvent::WindowClose { emacs_frame_id: 0 });
-
     result
-}
-
-/// Run the render loop on the current OS thread. Product GUI startup uses
-/// this path so winit ownership stays on the process main
-/// thread; evaluator-to-render traffic must wake it via EventLoopProxy.
-pub(crate) fn run_render_loop_current_thread(
-    event_loop: EventLoop,
-    comms: RenderComms,
-    initial: InitialWindowReceiver,
-    title: String,
-) -> Result<super::RenderLoopExit, RenderLoopError> {
-    run_render_loop_with_startup(
-        event_loop,
-        comms,
-        InitialWindow::Waiting(initial),
-        title,
-    )
 }
