@@ -1,8 +1,11 @@
 //! A buffer's parsers when its text changes under them with no edit their
 //! trees could follow: `set-buffer-multibyte` takes the text away from them
-//! (romacs#389).
+//! (romacs#389), and `buffer-swap-text` gives their buffer another text
+//! (romacs#393).
 
-use super::{Core, Object, Parser};
+use super::{BOB_LINECOL, Core, Linecol, Object, Parser, linecol_of_pos};
+use crate::coordinates::CharOffset;
+use crate::text::Text;
 use crate::{Value, Vm, data};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -38,6 +41,88 @@ impl Vm {
         }
     }
 
+    /// After `buffer-swap-text` traded the texts of the buffers at A and B
+    /// (an index and its buffer): each buffer's parsers go back with it, as
+    /// its name does, each text's early parse staying with the text. GNU
+    /// swaps `ts_parser_list` with the text (buffer.c:2661), where each
+    /// parser then takes the other text's edits while it reads its own.
+    pub(crate) fn treesit_swapped(&mut self, a: (usize, Value), b: (usize, Value)) {
+        let (of_b, of_a) = (self.treesit_take_parsers(a.0), self.treesit_take_parsers(b.0));
+        self.treesit_rejoin(a, of_a);
+        self.treesit_rejoin(b, of_b);
+    }
+    fn treesit_take_parsers(&mut self, index: usize) -> Parsers {
+        match self.objects.entry_mut(index) {
+            data::Object::Buffer(text) => std::mem::take(&mut text.treesit.parsers),
+            _ => Parsers::new(),
+        }
+    }
+    /// Make O the object at INDEX, `insert-file-contents` toggling empty
+    /// BUFFER's representation while it decides the coding: BUFFER's
+    /// parsers wait with the multibyte text it holds aside, and rejoin the
+    /// text the toggle back leaves, which they never saw.
+    pub(crate) fn treesit_toggle_held(&mut self, index: usize, buffer: Value, o: data::Object) {
+        let parsers = match std::mem::replace(self.objects.entry_mut(index), o) {
+            data::Object::Buffer(mut text) => std::mem::take(&mut text.treesit.parsers),
+            data::Object::ByteBuffer(mut b) => b.held.as_mut().map(|held| std::mem::take(&mut held.treesit.parsers)).unwrap_or_default(),
+            _ => Parsers::new(),
+        };
+        if let data::Object::ByteBuffer(b) = self.objects.entry_mut(index) && let Some(held) = b.held.as_mut() {
+            held.treesit.parsers = parsers;
+        } else {
+            self.treesit_rejoin((index, buffer), parsers);
+        }
+    }
+    /// PARSERS back with the buffer at OWNER, whose text they never saw:
+    /// each drops its tree, any parse on a thread and any wait for one, to
+    /// parse that text whole when next asked, reads the ranges its Lisp set
+    /// in that text, and its nodes go out of date. A unibyte buffer's are
+    /// deleted instead.
+    fn treesit_rejoin(&mut self, (index, buffer): (usize, Value), parsers: Parsers) {
+        let data::Object::Buffer(text) = self.objects.entry_mut(index) else {
+            return self.treesit_retire(buffer, parsers);
+        };
+        let tracks = parsers.iter().any(|(_, core)| core.borrow().linecols.is_some());
+        let (visible, linecols) = view(text, tracks);
+        for (_, core) in &parsers {
+            let mut core = core.borrow_mut();
+            let tracking = core.linecols.is_some();
+            *core = Core::new(visible, linecols.filter(|_| tracking));
+        }
+        let values: Vec<Value> = parsers.iter().map(|(parser, _)| *parser).collect();
+        text.treesit.parsers = parsers;
+        for &parser in &values {
+            self.treesit_reread_ranges(index, parser, visible.0);
+            if let Some(p) = self.treesit_parser_mut(parser) {
+                p.timestamp += 1;
+            }
+        }
+    }
+    /// PARSER's native included ranges anew from the character ranges its
+    /// Lisp set (`treesit_make_ts_ranges`), in the text of the buffer at
+    /// INDEX from where the parser's view begins: the bytes they were are
+    /// another text's.
+    fn treesit_reread_ranges(&self, index: usize, parser: Value, visible_beg: i64) {
+        let Some(data::Object::Buffer(text)) = self.objects.get(index) else { return };
+        let Some(data::Object::Treesit(object)) = parser.object_index_if().and_then(|i| self.objects.get(i)) else { return };
+        let Object::Parser(p) = &**object else { return };
+        if p.last_set_ranges == Value::NIL {
+            return;
+        }
+        let byte = |pos: Value| {
+            let pos = usize::try_from(pos.integer_value().unwrap_or(1) - 1).unwrap_or(0).min(text.len_chars());
+            let at = text.byte_of_char(CharOffset(pos)).map_or(0, |b| b.0);
+            u32::try_from(i64::try_from(at).unwrap_or(i64::MAX).saturating_add(1) - visible_beg).unwrap_or(0)
+        };
+        let (mut ranges, mut bytes) = (p.last_set_ranges, Vec::new());
+        while let Some((range, rest)) = self.cons_pair_if(ranges) {
+            if let Some((b, e)) = self.cons_pair_if(range) {
+                bytes.push((byte(b), byte(e)));
+            }
+            ranges = rest;
+        }
+        p.native.borrow_mut().set_included_ranges(&bytes);
+    }
     fn treesit_parser_mut(&mut self, parser: Value) -> Option<&mut Parser> {
         match self.objects.entry_mut(parser.object_index_if()?) {
             data::Object::Treesit(object) => match &mut **object {
@@ -47,4 +132,21 @@ impl Vm {
             _ => None,
         }
     }
+}
+
+/// TEXT's accessible region as a parser's view (1-based bytes), and with
+/// TRACKS its line and column there, TEXT tracking them from then on as
+/// `treesit-parser-create` starts a tracking parser.
+fn view(text: &mut Text, tracks: bool) -> ((i64, i64), Option<(Linecol, Linecol)>) {
+    if tracks && text.ts_linecols[0].bytepos == 0 {
+        text.ts_linecols = [BOB_LINECOL; 3];
+    }
+    let byte = |offset: usize| i64::try_from(offset).unwrap_or(i64::MAX).saturating_add(1);
+    let region = text.accessible();
+    let visible = (byte(region.start.0), byte(region.end.0));
+    let linecols = tracks.then(|| {
+        let beg = linecol_of_pos(text, visible.0, BOB_LINECOL);
+        (beg, linecol_of_pos(text, visible.1, beg))
+    });
+    (visible, linecols)
 }

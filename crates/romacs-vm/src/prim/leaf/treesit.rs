@@ -581,9 +581,7 @@ impl Leaf<'_> {
             let n = o.native.borrow();
             (n.language() == native.language() && n.sees_all(length)).then(|| {
                 let mut copy = tree.duplicate();
-                // buffer-swap-text moves the registry with the text, while
-                // parser Lisp objects keep their buffer identities.
-                if c.linecols != core.linecols || !parsers.iter().any(|(member, _)| *member == parser) {
+                if c.linecols != core.linecols {
                     copy.forget_revision();
                 }
                 copy

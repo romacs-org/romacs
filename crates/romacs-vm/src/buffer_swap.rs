@@ -132,10 +132,7 @@ impl Vm {
         members.sort_unstable();
         members.dedup();
         if ia != ib {
-            self.objects.swap(ia, ib);
-            let (a, b) = (take_identity(self.objects.entry_mut(ia)), take_identity(self.objects.entry_mut(ib)));
-            put_identity(self.objects.entry_mut(ia), b);
-            put_identity(self.objects.entry_mut(ib), a);
+            self.trade_texts((ia, current), (ib, other));
             // The identities came back; the text's variables go with it.
             let slots: Vec<u16> = TEXT_VARIABLES.iter().filter_map(|name| match crate::forwarded::Forwarded::lookup(name) {
                 Some(crate::forwarded::Fwd::Buffer(i)) => Some(i),
@@ -207,7 +204,7 @@ impl Vm {
         members.sort_unstable();
         members.dedup();
         let snapshots = self.snapshot_indirects(&indirect)?;
-        self.swap_buffer_storage(ia, ib, &indirect);
+        self.swap_buffer_storage((ia, primary), (ib, dormant), &indirect);
         let mut outgoing = self.anchor_outgoing_indirects(dormant, snapshots)?;
         self.retarget_terminal_referrers(&members, primary, dormant, &mut outgoing, &incoming_indirects);
         self.rebind_indirect_buffers(ia, &indirect, &mut incoming_indirects)?;
@@ -368,11 +365,20 @@ impl Vm {
         }
     }
 
-    fn swap_buffer_storage(&mut self, ia: usize, ib: usize, indirect: &[Value]) {
-        self.objects.swap(ia, ib);
-        let (a, b) = (take_identity(self.objects.entry_mut(ia)), take_identity(self.objects.entry_mut(ib)));
-        put_identity(self.objects.entry_mut(ia), b);
-        put_identity(self.objects.entry_mut(ib), a);
+    /// Trade the texts of the buffers at A and B (an index and its buffer):
+    /// the two objects trade places in the arena, and their identities and
+    /// tree-sitter parsers go back.
+    fn trade_texts(&mut self, a: (usize, Value), b: (usize, Value)) {
+        self.objects.swap(a.0, b.0);
+        let (of_b, of_a) = (take_identity(self.objects.entry_mut(a.0)), take_identity(self.objects.entry_mut(b.0)));
+        put_identity(self.objects.entry_mut(a.0), of_a);
+        put_identity(self.objects.entry_mut(b.0), of_b);
+        self.treesit_swapped(a, b);
+    }
+
+    fn swap_buffer_storage(&mut self, a: (usize, Value), b: (usize, Value), indirect: &[Value]) {
+        let (ia, ib) = (a.0, b.0);
+        self.trade_texts(a, b);
         if let Object::Buffer(buf) = self.objects.entry_mut(ia) {
             buf.indirect = indirect.to_vec();
         }

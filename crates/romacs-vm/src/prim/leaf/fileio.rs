@@ -454,7 +454,7 @@ impl Leaf<'_> {
             }
             _ => return Ok(()),
         };
-        *self.vm.objects.entry_mut(index) = replacement;
+        self.vm.treesit_toggle_held(index, self.vm.buffer_cell(), replacement);
         Ok(())
     }
 

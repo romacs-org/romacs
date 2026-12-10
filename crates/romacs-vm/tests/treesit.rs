@@ -1773,3 +1773,111 @@ fn a_buffer_made_unibyte_deletes_its_parsers() {
                   {fresh}))))")).and_then(romacs_vm::Local::display);
     assert_eq!(answer.as_deref(), Ok("(treesit-parser-deleted treesit-node-outdated error error treesit-parser-deleted nil t)"));
 }
+
+/// `insert-file-contents` into an empty buffer holds it unibyte while it
+/// decides the coding: the buffer's parsers wait with its multibyte text,
+/// and parse what the insertion leaves whole (romacs#393).
+#[test]
+fn a_parser_of_an_empty_buffer_parses_the_file_inserted_into_it() {
+    let mut vm = gnu_lisp(&[]);
+    vm.set_gc_stress(0);
+    vm.eval_source("(require 'treesit)").unwrap();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fileio/close-fault.c");
+    let fresh = root_is_a_parse("parser");
+    let answer = vm.eval_source(&format!("(progn {SYSTEM_SETUP} \
+        (with-current-buffer (get-buffer-create \"ts-inserted\") \
+          (let ((parser (treesit-parser-create 'c))) \
+            (treesit-parser-root-node parser) \
+            (insert-file-contents {file:?}) \
+            (list (treesit-parser-list) {fresh} \
+                  (progn (goto-char (point-min)) (search-forward \"int\") (replace-match \"chr\") {fresh})))))"))
+        .and_then(romacs_vm::Local::display);
+    assert_eq!(answer.as_deref(), Ok("((#<treesit-parser for c>) t t)"));
+}
+
+/// Two buffers "ra" and "rb" of equal length that differ in one token, a
+/// C parser in each made at the point ORDER says, and each buffer edited
+/// twice after `buffer-swap-text`: whether each root equals a parse of its
+/// buffer's text after each edit.
+fn swapped_roots(order: &str) -> String {
+    let mut vm = gnu_lisp(&[]);
+    vm.set_gc_stress(0);
+    vm.eval_source("(require 'treesit)").unwrap();
+    let fresh = root_is_a_parse("(cdr pair)");
+    vm.eval_source(&format!("(progn {SYSTEM_SETUP} \
+        (dolist (token '((\"ra\" . \"1\") (\"rb\" . \"b\"))) \
+          (with-current-buffer (get-buffer-create (car token)) \
+            (insert (format \"int f (int a) {{ return %s; }}\\n\" (cdr token))) \
+            (dotimes (_ 2000) (insert \"int g (int a) {{ return 0; }}\\n\")))) \
+        (defun ts-swap-parse (buffer) \
+          (with-current-buffer buffer (let ((p (treesit-parser-create 'c))) (treesit-parser-root-node p) p))) \
+        (defun ts-swap-check (pairs) \
+          (let (out) \
+            (dolist (pair pairs (nreverse out)) \
+              (with-current-buffer (car pair) \
+                (goto-char (point-max)) (search-backward \"0\") (delete-char 1) (insert \"7\") \
+                (push {fresh} out) \
+                (goto-char (point-min)) (search-forward \"return \") (insert \"x\") \
+                (push {fresh} out))))))")).unwrap();
+    vm.eval_source(order).and_then(romacs_vm::Local::display).unwrap()
+}
+
+/// `buffer-swap-text` leaves each parser with its buffer, which reads the
+/// other text now: its tree is dropped and it parses that text whole, so
+/// the edits after give the trees a parse of the text gives, whether the
+/// parsers were made before the swap or during it (romacs#393).
+#[test]
+fn a_parser_reparses_its_buffers_swapped_text_whole() {
+    let before = "(let ((pairs (list (cons \"ra\" (ts-swap-parse \"ra\")) (cons \"rb\" (ts-swap-parse \"rb\"))))) \
+        (with-current-buffer \"ra\" (buffer-swap-text (get-buffer \"rb\"))) (ts-swap-check pairs))";
+    assert_eq!(swapped_roots(before), "(t t t t)", "parsers made before the swap");
+    let during = "(progn (with-current-buffer \"ra\" (buffer-swap-text (get-buffer \"rb\"))) \
+        (let ((pairs (list (cons \"ra\" (ts-swap-parse \"ra\")) (cons \"rb\" (ts-swap-parse \"rb\"))))) \
+          (with-current-buffer \"ra\" (buffer-swap-text (get-buffer \"rb\"))) (ts-swap-check pairs)))";
+    assert_eq!(swapped_roots(during), "(t t t t)", "parsers made while swapped");
+}
+
+/// A parser of included ranges reads them, characters as its Lisp set
+/// them, in the text a swap gave its buffer: its tree is the one a new
+/// parser of the same ranges parses there (romacs#393).
+#[test]
+fn a_swapped_parser_reads_its_ranges_in_the_new_text() {
+    let mut vm = gnu_lisp(&[]);
+    vm.set_gc_stress(0);
+    vm.eval_source("(require 'treesit)").unwrap();
+    let answer = vm.eval_source(&format!("(progn {SYSTEM_SETUP} \
+        (with-current-buffer (get-buffer-create \"qa\") (insert \"int a;\\nint b;\\nint c;\\n\")) \
+        (with-current-buffer (get-buffer-create \"qb\") (insert \"/* \u{e9}\u{e9}\u{e9}\u{e9}\u{e9} */\\nint x;\\nint y;\\n\")) \
+        (with-current-buffer \"qa\" \
+          (let ((parser (treesit-parser-create 'c)) \
+                (string (lambda (p) (treesit-parser-set-included-ranges p '((8 . 22))) (treesit-node-string (treesit-parser-root-node p))))) \
+            (funcall string parser) \
+            (buffer-swap-text (get-buffer \"qb\")) \
+            (equal (funcall string parser) (funcall string (treesit-parser-create 'c nil t))))))"))
+        .and_then(romacs_vm::Local::display);
+    assert_eq!(answer.as_deref(), Ok("t"));
+}
+
+/// A buffer whose swap leaves it unibyte has its parsers deleted, as
+/// `set-buffer-multibyte` does, killed then or not (romacs#389's second
+/// path); the unibyte buffer it swapped with gets none of them, and parses
+/// with a parser of its own.
+#[test]
+fn a_swap_with_a_unibyte_buffer_deletes_the_parsers_it_leaves_unibyte() {
+    let mut vm = gnu_lisp(&[]);
+    vm.set_gc_stress(0);
+    vm.eval_source("(require 'treesit)").unwrap();
+    let fresh = root_is_a_parse("(treesit-parser-create 'c)");
+    let answer = vm.eval_source(&format!("(progn {SYSTEM_SETUP} \
+        (with-current-buffer (get-buffer-create \"ru\") (set-buffer-multibyte nil) (insert \"int u;\\n\")) \
+        (with-current-buffer (get-buffer-create \"rm\") \
+          (insert \"int f (int a) {{ return 1; }}\\n\") \
+          (let ((parser (treesit-parser-create 'c))) \
+            (treesit-parser-root-node parser) \
+            (buffer-swap-text (get-buffer \"ru\")) \
+            (list (condition-case e (treesit-parser-root-node parser) (error (car e))) \
+                  (with-current-buffer \"ru\" (list (treesit-parser-list) {fresh})) \
+                  (progn (kill-buffer \"rm\") (condition-case e (treesit-parser-root-node parser) (error (car e))))))))"))
+        .and_then(romacs_vm::Local::display);
+    assert_eq!(answer.as_deref(), Ok("(treesit-parser-deleted (nil t) treesit-parser-deleted)"));
+}
