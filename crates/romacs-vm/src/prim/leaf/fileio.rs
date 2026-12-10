@@ -408,13 +408,10 @@ impl Leaf<'_> {
     /// no markers, so the empty multibyte buffer, whose markers and overlays
     /// all stay at BEG, is held aside until the toggle back.
     pub fn fileio_set_multibyte_flag(&mut self, multibyte: bool) -> std::result::Result<(), Fault> {
+        if !multibyte { self.fileio_refuse_shared()?; }
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
         let replacement = match &self.vm.objects[index] {
             data::Object::Buffer(t) if !multibyte => {
-                // DIVERGENCES.md VM2-INDIRECT1.
-                if t.base != Value::NIL || !t.indirect.is_empty() {
-                    return Err(fileio_refusal("insert-file-contents unibyte toggle of a buffer sharing its text"));
-                }
                 if t.len_bytes() != 0 {
                     return Err(fileio_refusal("insert-file-contents unibyte toggle of a buffer with text"));
                 }
@@ -466,6 +463,49 @@ impl Leaf<'_> {
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
         self.vm.treesit_retire_held(index, self.vm.buffer_cell());
         Ok(())
+    }
+
+    /// The coding decision's exchange (fileio.c:5044 `insert_from_gap_1`):
+    /// the file's BYTES (`FileChunks`, a unibyte string, or nil for none)
+    /// read at point become the current buffer's unibyte text. Text a
+    /// change hook inserted since the read began stays around them as its
+    /// bytes, point before them; `decide_coding_unwind` takes all back.
+    pub fn fileio_fill_decision(&mut self, bytes: Value) -> std::result::Result<(), Fault> {
+        let kept = if self.buffer_shape()?.empty { None } else { Some(self.fileio_take_bytes()?) };
+        self.fileio_set_multibyte_flag(false)?;
+        let file = match (bytes, self.take_file_chunks(bytes)) {
+            (Value::NIL, _) => None,
+            (_, Some(piece)) => Some(piece),
+            (_, None) => Some(romacs_store::Piece::octets(self.string_view(bytes)?.bytes())),
+        };
+        let Some((mut text, at)) = kept else {
+            return file.map_or(Ok(()), |piece| self.fileio_fill_piece(piece));
+        };
+        text.splice(at..at, file.map(|piece| piece.to_raw_vec()).unwrap_or_default());
+        self.fileio_fill_raw(&text)?;
+        self.vm.current_text_mut().map(|mut t| t.set_point(ByteOffset(at))).map_err(Fault::Error)
+    }
+
+    /// The unibyte toggle's refusal of a multibyte current buffer that
+    /// shares its text, before anything changes (DIVERGENCES.md VM2-INDIRECT1).
+    pub fn fileio_refuse_shared(&mut self) -> std::result::Result<(), Fault> {
+        let index = self.vm.buffer_index().map_err(Fault::Error)?;
+        match &self.vm.objects[index] {
+            data::Object::Buffer(t) if t.base != Value::NIL || !t.indirect.is_empty() =>
+                Err(fileio_refusal("insert-file-contents unibyte toggle of a buffer sharing its text")),
+            _ => Ok(()),
+        }
+    }
+
+    /// The current buffer's text taken out whole as its bytes, the internal
+    /// ones of a multibyte buffer, with point's byte offset in them.
+    fn fileio_take_bytes(&mut self) -> std::result::Result<(Vec<u8>, usize), Fault> {
+        let at = self.vm.current_text().map(|t| t.point().0).map_err(Fault::Error)?;
+        let text = match self.fileio_take_piece()? {
+            crate::text_access::TakenBufferText::Multibyte(bytes) => bytes,
+            crate::text_access::TakenBufferText::Unibyte(piece) => piece.to_raw_vec(),
+        };
+        Ok((text, at))
     }
 
     /// GNU insert_from_gap_1 into the empty current unibyte buffer from a store PIECE.
