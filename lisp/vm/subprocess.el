@@ -775,7 +775,9 @@ wait, given PROC as SEND-PROC, ends once PROC can take more."
           (romacs--wait-reading-process-output 0.02 nil 0 nil proc)))))
 
 (defun process-send-string (process string)
-  "Send PROCESS the contents of STRING as input.  GNU process.c Fprocess_send_string."
+  "Send PROCESS the contents of STRING as input.  GNU process.c Fprocess_send_string.
+As GNU's, it waits while PROCESS's channel is full (a command's turn parks
+there); `romacs-process-send-nowait' never waits."
   (or (stringp string) (signal 'wrong-type-argument (list 'stringp string)))
   (romacs--send-process (romacs--get-process process) string)
   nil)

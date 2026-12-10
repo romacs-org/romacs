@@ -377,5 +377,31 @@ PROCESS, a listener, has no output of its own to wait for."
           (should-not (process-live-p process)))
       (delete-process process))))
 
+;; romacs#324's reproduction: 8 MiB to a local socket peer that stopped
+;; reading is held, never waited for, and written once the peer reads.
+(ert-deftest process-framing-a-send-to-an-unread-socket-never-waits ()
+  (let* ((socket (make-temp-name (expand-file-name "pf-unread-" temporary-file-directory)))
+         (conn nil)
+         (got 0)
+         (server (make-network-process :name "process-framing-unread" :family 'local :service socket
+                                       :server t :noquery t :coding 'no-conversion
+                                       :log (lambda (_server p _m) (setq conn p))))
+         (client (make-network-process :name "process-framing-unread-peer" :family 'local :service socket
+                                       :noquery t :coding 'no-conversion
+                                       :filter (lambda (_p s) (setq got (+ got (length s))))))
+         (chunk (make-string (* 64 1024) ?x)))
+    (unwind-protect
+        (progn
+          (process-framing-tests--until server (lambda () conn))
+          (stop-process client)
+          (dotimes (_ 128) (romacs-process-send-nowait conn chunk))
+          (should (> (romacs-process-unsent-bytes conn) 0))
+          (continue-process client)
+          (process-framing-tests--until server (lambda () (= got (* 128 64 1024))))
+          (should (= (romacs-process-unsent-bytes conn) 0)))
+      (delete-process client)
+      (delete-process server)
+      (ignore-errors (delete-file socket)))))
+
 (provide 'process-framing-tests)
 ;;; process-framing-tests.el ends here
