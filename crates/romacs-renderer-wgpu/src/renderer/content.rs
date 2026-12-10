@@ -4,7 +4,7 @@
 //! into an existing surface. Used by child frame rendering for full parity with
 //! the main frame's glyph handling.
 //!
-//! Handles: Char (with overstrike, composed, decorations), Stretch,
+//! Handles: Char (composed, decorations), Stretch,
 //! Background, Border, Cursor (all styles), Image, Surface.
 
 use super::super::glyph_atlas::{
@@ -376,7 +376,7 @@ impl WgpuRenderer {
         }
         let cursor_inverse_video = self.active_cursor_inverse_video(frame, cursor_visible);
 
-        // --- Step 2: Collect text glyphs (with overstrike and composed) ---
+        // --- Step 2: Collect text glyphs (composed too) ---
         let mut mask_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])> = Vec::new();
         let mut subpixel_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])> = Vec::new();
         let mut color_data: Vec<(AnyAtlasEntry, [GlyphVertex; 6])> = Vec::new();
@@ -400,7 +400,7 @@ impl WgpuRenderer {
                 ..
             } = glyph
             {
-                // Resolve the face-derived attributes (fg/bg/font_size/overstrike)
+                // Resolve the face-derived attributes (fg/bg/font_size)
                 // that used to be inlined on the glyph. A one-entry cache reuses
                 // the resolve across runs of glyphs sharing a face.
                 let paint = super::clip::FacePaint::new(
@@ -420,7 +420,6 @@ impl WgpuRenderer {
                 let fg = &rf.fg;
                 let bg: Option<Color> = Some(rf.bg);
                 let font_size = rf.font_size;
-                let overstrike = rf.overstrike;
 
                 let face = faces.get(&face_id);
 
@@ -577,61 +576,15 @@ impl WgpuRenderer {
                         },
                     ];
 
-                    let overstrike_vertices = if overstrike {
-                        let ox = 1.0 / sf;
-                        super::clip::clip_glyph_quad(
-                            [
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y],
-                                    tex_coords: [tex_u_min, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y],
-                                    tex_coords: [tex_u_max, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_max, tex_v_max],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y],
-                                    tex_coords: [tex_u_min, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_max, tex_v_max],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_min, tex_v_max],
-                                    color,
-                                },
-                            ],
-                            effective_clip.as_ref(),
-                        )
-                    } else {
-                        None
-                    };
-
                     if is_color {
                         color_data.push((entry, vertices));
-                        if let Some(ov) = overstrike_vertices {
-                            color_data.push((entry, ov));
-                        }
                         continue;
                     }
                     let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut subpixel_data } else { &mut mask_data };
                     let strict = clip_rect.map(|clip| Rect { x: clip.x + offset_x, y: clip.y + offset_y, ..clip });
-                    for ox in [Some(0.0), overstrike.then_some(1.0 / sf)].into_iter().flatten() {
-                        let quad = build_coverage_vertices(glyph_x + ox, glyph_y, glyph_w, glyph_h,
-                            tex_u_min, tex_u_max, tex_v_min, tex_v_max, subpixel_fg, subpixel_bg);
-                        push_coverage((entry, quad), (strict, effective_clip), opaque, &mut overhang_data);
-                    }
+                    let quad = build_coverage_vertices(glyph_x, glyph_y, glyph_w, glyph_h,
+                        tex_u_min, tex_u_max, tex_v_min, tex_v_max, subpixel_fg, subpixel_bg);
+                    push_coverage((entry, quad), (strict, effective_clip), opaque, &mut overhang_data);
                 }
             }
         }

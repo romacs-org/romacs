@@ -636,8 +636,6 @@ fn layout_child(snapshot: &FrameSnapshot, child: &ChildFrameSnapshot, presentati
     frame.background_alpha = child.background_alpha;
     frame.border_width = child.border as f32;
     frame.border_color = color(child.border_color);
-    frame.undecorated = true;
-    frame.no_accept_focus = true;
     frame.frame_placement = PresentedFramePlacement::new(
         DisplayFrameId::new(child.id), frame.presentation_id, Some(DisplayFrameId::new(1)),
         ParentFrameRect::new(child.x as f32, child.y as f32, frame.width, frame.height).map_err(|e| e.to_string())?, z,

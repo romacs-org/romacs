@@ -104,14 +104,9 @@ impl FrameGlyphBuffer {
             char_height: 16.0,
             font_pixel_size: 14.0,
             background: Color::BLACK,
-            undecorated: false,
             border_width: 0.0,
             border_color: Color::BLACK,
-            outer_border_width: 0.0,
-            outer_border_color: Color::BLACK,
             background_alpha: 1.0,
-            frame_alpha: [-1.0; 2],
-            no_accept_focus: false,
             layer: crate::layer::Layer::default(),
             layout_identity: 0,
             glyphs: Glyphs::default(),
@@ -128,7 +123,6 @@ impl FrameGlyphBuffer {
             current_face_id: FaceId::new(0),
             current_font_family: "monospace".to_string(),
             current_font_size: 14.0,
-            current_overstrike: false,
             current_window_id: DisplayWindowId::new(0),
             current_row_role: GlyphRowRole::Text,
             current_clip_rect: None,
@@ -165,10 +159,10 @@ impl FrameGlyphBuffer {
         parent_x: f32,
         parent_y: f32,
         z_order: i32,
-        undecorated: bool,
+        _undecorated: bool,
         border_width: f32,
         border_color: Color,
-        no_accept_focus: bool,
+        _no_accept_focus: bool,
         background_alpha: f32,
     ) {
         self.frame_placement = crate::presented_frame::PresentedFramePlacement::new(
@@ -184,10 +178,8 @@ impl FrameGlyphBuffer {
             .expect("frame identity placement is valid"),
             z_order,
         );
-        self.undecorated = undecorated;
         self.border_width = border_width;
         self.border_color = border_color;
-        self.no_accept_focus = no_accept_focus;
         self.background_alpha = background_alpha;
     }
 
@@ -211,12 +203,11 @@ impl FrameGlyphBuffer {
         strike_through_color: Option<Color>,
         overline: u8,
         overline_color: Option<Color>,
-        overstrike: bool,
+        _overstrike: bool,
     ) {
         self.current_face_id = face_id;
         self.current_font_family = font_family.to_string();
         self.current_font_size = font_size;
-        self.current_overstrike = overstrike;
         self.faces.insert(
             face_id,
             self.synthesize_face(
@@ -233,7 +224,7 @@ impl FrameGlyphBuffer {
                 strike_through_color,
                 overline,
                 overline_color,
-                overstrike,
+                false,
             ),
         );
     }
@@ -273,7 +264,7 @@ impl FrameGlyphBuffer {
                 strike_through_color,
                 overline,
                 overline_color,
-                self.current_overstrike,
+                false,
             ),
         );
     }
@@ -312,7 +303,6 @@ impl FrameGlyphBuffer {
                 strike_through_color: face.strike_through_color,
                 overline: face.attributes.contains(FaceAttributes::OVERLINE),
                 overline_color: face.overline_color,
-                overstrike: false,
             }
         } else {
             MaterializedFaceData {
@@ -328,7 +318,6 @@ impl FrameGlyphBuffer {
                 strike_through_color: None,
                 overline: false,
                 overline_color: None,
-                overstrike: false,
             }
         }
     }
@@ -375,7 +364,6 @@ impl FrameGlyphBuffer {
             clip_rect: self.current_clip_rect,
             ink_clip: None,
             slot_id: DisplaySlotId { window_id: self.current_window_id, row, col },
-            bidi_level: 0,
             char,
             composed: None,
             x,
@@ -409,7 +397,6 @@ impl FrameGlyphBuffer {
             clip_rect: self.current_clip_rect,
             ink_clip: None,
             slot_id: self.current_slot_id(x, y),
-            bidi_level: 0,
             char: base_char,
             composed: Some(text.into()),
             x,
@@ -477,7 +464,6 @@ impl FrameGlyphBuffer {
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,
             slot_id: self.current_slot_id(x, y),
-            bidi_level: 0,
             x,
             y,
             width,

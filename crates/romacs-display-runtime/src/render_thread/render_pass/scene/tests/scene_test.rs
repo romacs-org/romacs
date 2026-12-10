@@ -77,8 +77,7 @@ fn mixed_policy_child_admission_tracks_applied_highlight_under_held_pressure() {
     );
     root.background_alpha = 0.0;
     render.set_current_frame(Some(root.clone()));
-    let mut child = picture(43, 42, 64.0);
-    child.frame_alpha = [1.0, 0.5];
+    let child = picture(43, 42, 64.0);
     assert!(render.compositor.child_frames.update_frame(child.clone()));
     // A topmost opaque sibling must remain in its original geometry and z-order.
     let mut sibling = picture(44, 42, 16.0);
@@ -187,14 +186,6 @@ fn mixed_policy_child_admission_tracks_applied_highlight_under_held_pressure() {
     controls.focus(42, false);
     controls.accept(43, [-1.0; 2], 0.0);
     render.apply_frame_opacity(&controls);
-    render
-        .compositor
-        .child_frames
-        .frames
-        .get_mut(&43)
-        .unwrap()
-        .frame
-        .frame_alpha = [-1.0; 2];
     assert_eq!(
         render.compositor.child_frames.frames[&43].applied_frame_alpha,
         0.5

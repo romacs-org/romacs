@@ -278,7 +278,6 @@ impl TextTessellator<'_, '_> {
                 let fg = &rf.fg;
                 let bg: Option<Color> = Some(rf.bg);
                 let font_size = rf.font_size;
-                let overstrike = rf.overstrike;
 
                 let face = self.params.faces.get(&face_id);
 
@@ -381,9 +380,7 @@ impl TextTessellator<'_, '_> {
                     let glyph_w = content_rect.width() as f32 / sf;
                     let glyph_h = content_rect.height() as f32 / sf;
                     let raster_bounds = Rect::new(glyph_x, glyph_y, glyph_w, glyph_h);
-                    // An overstruck glyph is drawn a device pixel right again.
-                    let struck = if overstrike { 1.0 / sf } else { 0.0 };
-                    let ink = Rect::new(glyph_x, glyph_y, glyph_w + struck, glyph_h);
+                    let ink = Rect::new(glyph_x, glyph_y, glyph_w, glyph_h);
                     super::root_picture::reach::note(
                         slot_id.window_id.get(),
                         Rect::new(*x, *y, *width, *height),
@@ -593,64 +590,14 @@ impl TextTessellator<'_, '_> {
                         },
                     ];
 
-                    // Overstrike: simulate bold by drawing the
-                    // glyph a second time shifted 1px right.
-                    // This matches official Emacs behavior when
-                    // a bold font variant is unavailable.
-                    let overstrike_vertices = if overstrike {
-                        let ox = 1.0 / self.renderer.scale_factor;
-                        super::clip::clip_glyph_quad(
-                            [
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y],
-                                    tex_coords: [tex_u_min, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y],
-                                    tex_coords: [tex_u_max, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_max, tex_v_max],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y],
-                                    tex_coords: [tex_u_min, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_max, tex_v_max],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_min, tex_v_max],
-                                    color,
-                                },
-                            ],
-                            effective_clip.as_ref(),
-                        )
-                    } else {
-                        None
-                    };
-
                     if is_color {
                         out.color.push((entry, vertices));
-                        if let Some(ov) = overstrike_vertices {
-                            out.color.push((entry, ov));
-                        }
                         continue;
                     }
                     let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
-                    for ox in [Some(0.0), overstrike.then_some(1.0 / sf)].into_iter().flatten() {
-                        let quad = build_coverage_vertices(glyph_x + ox, glyph_y, glyph_w, glyph_h,
-                            tex_u_min, tex_u_max, tex_v_min, tex_v_max, subpixel_fg, subpixel_bg);
-                        push_coverage((entry, quad), (*clip_rect, effective_clip), opaque, &mut out.overhang);
-                    }
+                    let quad = build_coverage_vertices(glyph_x, glyph_y, glyph_w, glyph_h,
+                        tex_u_min, tex_u_max, tex_v_min, tex_v_max, subpixel_fg, subpixel_bg);
+                    push_coverage((entry, quad), (*clip_rect, effective_clip), opaque, &mut out.overhang);
                 }
             }
         }

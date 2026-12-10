@@ -428,9 +428,8 @@ fn a_filled_box_matches_whole_over_adjacent_ink() {
             FaceId::new(1),
             BoxVerticalEdges::Both,
         );
-        if let Some(FrameGlyph::Char { composed, bidi_level, .. }) = frame.glyphs.last_mut() {
+        if let Some(FrameGlyph::Char { composed, .. }) = frame.glyphs.last_mut() {
             *composed = Some("ffi".into());
-            *bidi_level = 1;
         }
         frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
         frame.add_stretch(20.0, 25.0, 4.0, 5.0, Color::new(0.2, 0.7, 0.2, 0.53), FaceId::new(1), false);

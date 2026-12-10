@@ -115,7 +115,6 @@ pub struct MaterializedFaceData {
     pub strike_through_color: Option<Color>,
     pub overline: bool,
     pub overline_color: Option<Color>,
-    pub overstrike: bool,
 }
 
 /// A single glyph to render
@@ -136,10 +135,6 @@ pub enum FrameGlyph {
         ink_clip: Option<Rect>,
         /// Stable identity of the covered display slot.
         slot_id: DisplaySlotId,
-        /// Bidirectional resolved level for this displayed glyph.
-        ///
-        /// 0 is the default LTR level; odd values indicate RTL runs.
-        bidi_level: u8,
         /// Character to render (base character for single-codepoint glyphs)
         char: char,
         /// Composed text for multi-codepoint grapheme clusters (emoji ZWJ, combining marks).
@@ -190,10 +185,6 @@ pub enum FrameGlyph {
         clip_rect: Option<Rect>,
         /// Stable identity of the covered display slot.
         slot_id: DisplaySlotId,
-        /// Bidirectional resolved level for this displayed slot.
-        ///
-        /// 0 is the default LTR level; odd values indicate RTL runs.
-        bidi_level: u8,
         x: f32,
         y: f32,
         width: f32,
@@ -313,16 +304,6 @@ impl FrameGlyph {
             FrameGlyph::Char { slot_id, .. } | FrameGlyph::Stretch { slot_id, .. } => Some(slot_id),
             FrameGlyph::Image { slot_id, .. }
             | FrameGlyph::Surface { slot_id, .. } => slot_id.as_mut(),
-            _ => None,
-        }
-    }
-
-    /// Bidirectional resolved level for displayed character/stretch slots.
-    pub fn bidi_level(&self) -> Option<u8> {
-        match self {
-            FrameGlyph::Char { bidi_level, .. } | FrameGlyph::Stretch { bidi_level, .. } => {
-                Some(*bidi_level)
-            }
             _ => None,
         }
     }

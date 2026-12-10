@@ -80,7 +80,6 @@ fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
         false,
         1.0,
     );
-    child.frame_alpha = [0.8, 0.4];
     let mut controls = crate::thread_comm::FrameOpacityState::default();
     controls.accept(0x42, [-1.0; 2], 0.2);
     controls.accept(0x43, [0.8, 0.4], 0.2);

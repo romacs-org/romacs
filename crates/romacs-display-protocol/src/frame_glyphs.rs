@@ -42,22 +42,12 @@ pub struct FrameGlyphBuffer {
     /// Frame background color
     pub background: Color,
 
-    /// Whether child-frame decorations are suppressed.
-    pub undecorated: bool,
     /// Child frame border width (pixels)
     pub border_width: f32,
     /// Child frame border color
     pub border_color: Color,
-    /// Child frame outer border width (pixels)
-    pub outer_border_width: f32,
-    /// Child frame outer border color
-    pub outer_border_color: Color,
     /// Background opacity (1.0 = opaque, 0.0 = transparent)
     pub background_alpha: f32,
-    /// GNU whole-frame active/inactive opacity; negative means leave unchanged.
-    pub frame_alpha: [f32; 2],
-    /// Whether this frame should not accept keyboard focus
-    pub no_accept_focus: bool,
     /// How a child frame shown as a layer looks.
     pub layer: crate::layer::Layer,
     /// The producer's identity for this frame's glyphs: two buffers with
@@ -101,7 +91,6 @@ pub struct FrameGlyphBuffer {
     current_face_id: FaceId,
     current_font_family: String,
     current_font_size: f32,
-    current_overstrike: bool,
     current_window_id: DisplayWindowId,
     current_row_role: GlyphRowRole,
     current_clip_rect: Option<Rect>,
@@ -185,18 +174,12 @@ impl FrameGlyphBuffer {
             // Drawn over the frame after its glyph pass.
             motion_overlays: _,
             layer: _,
-            frame_alpha: _,
-            no_accept_focus: _,
-            undecorated: _,
             border_width: _,
             border_color: _,
-            outer_border_width: _,
-            outer_border_color: _,
             // The builder's state while glyphs are added.
             current_face_id: _,
             current_font_family: _,
             current_font_size: _,
-            current_overstrike: _,
             current_window_id: _,
             current_row_role: _,
             current_clip_rect: _,

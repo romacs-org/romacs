@@ -41,7 +41,6 @@ fn new_has_correct_defaults() {
     assert_eq!(buf.frame_placement.frame().get(), 0);
     assert_eq!(buf.frame_placement.parent(), None);
     assert_eq!(buf.background_alpha, 1.0);
-    assert!(!buf.no_accept_focus);
 }
 
 #[test]
@@ -673,10 +672,8 @@ fn set_frame_identity_stores_all_fields() {
     assert_eq!(buf.frame_placement.outer_in_parent().x(), 50.0);
     assert_eq!(buf.frame_placement.outer_in_parent().y(), 75.0);
     assert_eq!(buf.frame_placement.z_order(), 5);
-    assert!(buf.undecorated);
     assert_eq!(buf.border_width, 2.0);
     assert_color_eq(&buf.border_color, &border_color);
-    assert!(buf.no_accept_focus);
     assert_eq!(buf.background_alpha, 0.85);
 }
 
@@ -698,8 +695,6 @@ fn set_frame_identity_root_frame() {
 
     assert_eq!(buf.frame_placement.frame().get(), 0x100);
     assert_eq!(buf.frame_placement.parent(), None);
-    assert!(!buf.undecorated);
-    assert!(!buf.no_accept_focus);
     assert_eq!(buf.background_alpha, 1.0);
 }
 
