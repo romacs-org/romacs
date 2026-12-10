@@ -25,6 +25,9 @@ pub(crate) struct FrameCompositor {
     pub current_frame: Option<std::sync::Arc<FrameGlyphBuffer>>,
     /// Text animations drawn over the current frame at every draw.
     pub(in crate::render_thread) text_animations: super::text_animations::TextAnimations,
+    /// Text easing into the face it changed to, drawn over the current
+    /// frame at every draw.
+    pub(in crate::render_thread) face_transitions: super::face_transitions::FaceTransitions,
     /// Unique generation of the composed editor scene. Frame replacement and
     /// renderer-owned terminal replacement both advance it, so face
     /// aggregation cannot observe stale state.
@@ -45,15 +48,17 @@ pub(crate) struct FrameCompositor {
 }
 
 impl FrameCompositor {
-    /// Halt or resume the motion of the text animations as the window loses
-    /// or regains focus.
+    /// Halt or resume the motion of the text animations, and settle the face
+    /// transitions, as the window loses or regains focus.
     pub(in crate::render_thread) fn focus_animations(&mut self, focused: bool) {
         self.text_animations.focus(focused);
+        self.face_transitions.focus(focused);
     }
 
     /// The same, as the window is occluded or exposed.
     pub(in crate::render_thread) fn occlude_animations(&mut self, occluded: bool) {
         self.text_animations.occlude(occluded);
+        self.face_transitions.occlude(occluded);
     }
 
     /// A compositor holding no scene yet.
@@ -65,6 +70,7 @@ impl FrameCompositor {
         Self {
             current_frame: None,
             text_animations: Default::default(),
+            face_transitions: Default::default(),
             current_scene_generation: 0,
             child_frames: ChildFrameManager::new(),
             hidden_child_frames: HashSet::new(),

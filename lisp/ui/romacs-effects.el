@@ -83,6 +83,15 @@ desktop's own setting at startup when it asks for less motion."
          (if (eq operation 'makunbound) t value)
        (if (boundp 'romacs-animation) romacs-animation t)))))
 
+;;;; Face transitions
+
+(defcustom romacs-motion-face-transition-ms 90
+  "How long, in milliseconds, text that changes face in place takes to
+settle into its new colour: a keyword fontified, Org emphasis closed.
+0 changes it at once, as does `romacs-motion-reduced'.  At most 500."
+  :type 'natnum
+  :group 'romacs)
+
 ;;;; The desktop's motion
 
 (defun romacs-motion--desktop-reduced-p ()
@@ -154,7 +163,9 @@ would leave an option that silently does nothing; this reports it instead."
   (romacs-effects--publish-motion (bound-and-true-p romacs-motion-reduced)
                                  (if (boundp 'romacs-animation) romacs-animation t))
   (dolist (option '(romacs-motion-reduced romacs-animation))
-    (add-variable-watcher option #'romacs-effects--motion-changed)))
+    (add-variable-watcher option #'romacs-effects--motion-changed))
+  (put 'romacs-motion-face-transition-ms 'romacs-effect '(motion :face-transition-ms))
+  (add-variable-watcher 'romacs-motion-face-transition-ms #'romacs-effects--watch))
 
 (provide 'romacs-effects)
 

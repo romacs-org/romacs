@@ -33,6 +33,9 @@ impl EffectProperty for bool {
 impl EffectProperty for f32 {
     const KIND: PropertyKind = PropertyKind::Number;
 }
+impl EffectProperty for u32 {
+    const KIND: PropertyKind = PropertyKind::Number;
+}
 impl EffectProperty for std::time::Duration {
     const KIND: PropertyKind = PropertyKind::Seconds;
 }

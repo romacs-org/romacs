@@ -449,6 +449,10 @@ impl GuiFrameRenderState {
         _acquired: &crate::render_thread::render_pass::surface::SurfaceAcquired,
     ) -> Option<Arc<FrameGlyphBuffer>> {
         let mut frame = Arc::clone(self.compositor.current_frame.as_ref()?);
+        if self.compositor.face_transitions.is_active() {
+            let now = romacs_display_protocol::frame_time::observe_platform_now().into_instant();
+            self.compositor.face_transitions.paint(&mut frame, now);
+        }
         if self.compositor.text_animations.is_running() {
             self.compositor.text_animations.paint(Arc::make_mut(&mut frame));
         }

@@ -90,6 +90,22 @@ fn busy_badge_motion_is_published_when_either_option_changes() {
     assert!(!motion(&sent), "unbinding restores the preference");
 }
 
+/// `romacs-motion-face-transition-ms' reaches the display however it is
+/// set, and a value the renderer refuses leaves the option as it was.
+#[test]
+fn face_transition_time_is_published_and_bounded() {
+    let (mut vm, sent) = session();
+    let ms = |sent: &Rc<RefCell<Vec<VisualConfig>>>| sent.borrow().last().map(|c| c.motion.face_transition_ms);
+    assert_eq!(printed(&mut vm, "romacs-motion-face-transition-ms"), "90");
+    printed(&mut vm, "(setopt romacs-motion-face-transition-ms 0)");
+    assert_eq!(ms(&sent), Some(0), "0 turns it off");
+    printed(&mut vm, "(let ((romacs-motion-face-transition-ms 200)) t)");
+    assert_eq!(ms(&sent), Some(0), "let's exit restores it");
+    let refused = printed(&mut vm, "(list (condition-case e (setq romacs-motion-face-transition-ms 900) (user-error (cadr e)))
+      romacs-motion-face-transition-ms)");
+    assert!(refused.contains("from 0 to 500") && refused.ends_with(" 0)"), "{refused}");
+}
+
 /// `romacs-cursor-shape-mode': the bar in every buffer by default; with
 /// `romacs-cursor-view-type' set, a read-only or special buffer gets that
 /// instead, set as a buffer's mode or read-only state changes. A cursor
