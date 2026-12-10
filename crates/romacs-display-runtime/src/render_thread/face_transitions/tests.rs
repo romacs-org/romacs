@@ -245,3 +245,52 @@ fn a_bulk_refontification_keeps_at_most_the_cap_of_candidates() {
     transitions.observe(&frame(1, &recoloured), t0, DURATION);
     assert!(!transitions.is_active());
 }
+
+#[test]
+fn a_settled_scene_drawn_after_observe_owes_no_more_redraws() {
+    let t0 = Instant::now();
+    let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
+    assert!(transitions.tick(t0 + 83 * MS));
+    // An unchanged scene arrives after the end: observing it settles the
+    // transition, and drawing it shows the settled colours.
+    transitions.observe(&frame(1, &[("ab", 2)]), t0 + 95 * MS, DURATION);
+    assert!(!transitions.is_active());
+    let scene = frame(1, &[("ab", 2)]);
+    let mut drawn = Arc::clone(&scene);
+    assert!(!transitions.paint(&mut drawn, t0 + 95 * MS));
+    assert!(Arc::ptr_eq(&drawn, &scene), "drawn without a copy");
+    assert!(!transitions.tick(t0 + 100 * MS));
+    assert_eq!(transitions.deadline(), None);
+}
+
+/// One frame of window 1's ROWS beside window 2's OTHER.
+fn panes(rows: &[(&str, u32)], other: &[(&str, u32)]) -> Arc<FrameGlyphBuffer> {
+    let mut both = frame(1, rows);
+    let second = frame(2, other);
+    Arc::make_mut(&mut both).glyphs.extend(second.glyphs.iter().cloned());
+    both
+}
+
+#[test]
+fn a_scrolling_pane_does_not_stop_a_stable_one_easing() {
+    let t0 = Instant::now();
+    // Window 1 scrolled: a long run of the same character lands recoloured
+    // where it was (170 of 270 cells kept, under three quarters), past the
+    // cap on its own.  Window 2 recoloured one word.
+    let run = "x".repeat(170);
+    let before = panes(&[(&run, 1), (&"a".repeat(100), 1)], &[("let", 1)]);
+    let after = panes(&[(&run, 2), (&"b".repeat(100), 1)], &[("let", 2)]);
+    let transitions = observed(&[(before, t0), (after, t0)]);
+    assert_eq!(transitions.active.len(), 3);
+    assert!(transitions.active.keys().all(|(window, ..)| *window == 2));
+}
+
+#[test]
+fn back_to_back_batches_never_ease_more_than_the_cap() {
+    let t0 = Instant::now();
+    let (x, y) = ("x".repeat(MAX_BULK_CELLS), "y".repeat(MAX_BULK_CELLS));
+    let mut transitions = observed(&[(frame(1, &[(&x, 1), (&y, 1)]), t0), (frame(1, &[(&x, 2), (&y, 1)]), t0)]);
+    assert_eq!(transitions.active.len(), MAX_BULK_CELLS);
+    transitions.observe(&frame(1, &[(&x, 2), (&y, 2)]), t0 + 10 * MS, DURATION);
+    assert!(transitions.active.len() <= MAX_BULK_CELLS, "{}", transitions.active.len());
+}

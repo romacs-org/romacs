@@ -451,9 +451,8 @@ impl GuiFrameRenderState {
         sample: romacs_display_protocol::frame_time::FrameSample,
     ) -> Option<Arc<FrameGlyphBuffer>> {
         let mut frame = Arc::clone(self.compositor.current_frame.as_ref()?);
-        if self.compositor.face_transitions.is_active() {
-            self.compositor.face_transitions.paint(&mut frame, sample.frame_time().into_instant());
-        }
+        // Every draw, so one that shows the settled colours owes no more.
+        self.compositor.face_transitions.paint(&mut frame, sample.frame_time().into_instant());
         if self.compositor.text_animations.is_running() {
             self.compositor.text_animations.paint(Arc::make_mut(&mut frame));
         }

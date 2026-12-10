@@ -96,11 +96,13 @@ enum Fate {
 
 /// What comparing two frames found.
 struct Changes {
-    /// Transitions to start, at most `MAX_BULK_CELLS` + 1 of them.
+    /// Transitions to start, at most `MAX_BULK_CELLS` + 1 of them, all in
+    /// stable windows.
     started: Vec<(CellKey, Transition)>,
     /// Running transitions whose cells still show their target.
     kept: Vec<(CellKey, Transition)>,
-    /// More than `MAX_BULK_CELLS` cells changed face: none eases.
+    /// More than `MAX_BULK_CELLS` cells would ease at once, running and
+    /// new together: none does.
     bulk: bool,
 }
 
@@ -139,37 +141,35 @@ impl FaceTransitions {
     }
 
     /// What changed from the last cells to the new (`scratch`) at NOW, in
-    /// windows that kept their text in place.
+    /// windows that kept their text in place: only their cells count
+    /// towards the bulk cap, and no more than it plus one are collected.
     fn compare(&self, now: Instant, duration: Duration) -> Changes {
-        let mut counts = window_counts(&self.cells);
+        let stable = stable_windows(&self.cells, &self.scratch);
         let mut changes = Changes { started: Vec::new(), kept: Vec::new(), bulk: false };
         join(&self.cells, &self.scratch, |key, prev, new| {
-            let count = window_count(&mut counts, key.0);
-            count.now += 1;
+            if !stable.contains(&key.0) { return; }
             let Some(prev) = prev.filter(|prev| prev.ch == new.ch) else { return };
-            count.kept += 1;
             let running = if self.active.is_empty() { None } else { self.active.get(&key) };
             match fate(prev, new) {
                 Fate::Instant => {}
                 Fate::Same => changes.kept.extend(running.filter(|t| t.to == new.fg).map(|t| (key, *t))),
-                Fate::From(_) if changes.bulk => {}
+                Fate::From(_) if changes.started.len() > MAX_BULK_CELLS => {}
                 Fate::From(from) => {
                     let from = running.map_or(from, |t| t.color(now));
                     changes.started.push((key, Transition { ch: new.ch, from, to: new.fg, start: now, duration }));
-                    changes.bulk = changes.started.len() > MAX_BULK_CELLS;
                 }
             }
         });
-        let stable: Vec<i64> = counts.iter().filter(|c| c.stable()).map(|c| c.window).collect();
-        changes.started.retain(|(key, _)| stable.contains(&key.0));
-        changes.kept.retain(|(key, _)| stable.contains(&key.0));
+        // Running and new together: more than the cap easing at once is bulk.
+        changes.bulk = changes.started.len() + changes.kept.len() > MAX_BULK_CELLS;
         changes
     }
 
-    /// Recolour FRAME's transitioning cells as they look at NOW.  FRAME is
-    /// copied only when one is drawn; whether one was.  A draw that finds
-    /// every transition settled draws the settled colours itself, so no
-    /// further redraw is owed.
+    /// Recolour FRAME, a frame about to be drawn, where its cells are
+    /// transitioning at NOW.  FRAME is copied only when one is drawn; whether
+    /// one was.  Every draw comes here: one that finds every transition
+    /// settled draws the settled colours itself, so no further redraw is
+    /// owed.
     pub(crate) fn paint(&mut self, frame: &mut Arc<FrameGlyphBuffer>, now: Instant) -> bool {
         self.prune(now);
         if self.active.is_empty() {
@@ -310,13 +310,18 @@ fn fate(prev: &Cell, new: &Cell) -> Fate {
     }
 }
 
-/// Each window's cells in OLD, the last frame.
-fn window_counts(old: &[(CellKey, Cell)]) -> Vec<WindowCount> {
+/// The windows of NEW that kept most of OLD's characters in place.
+fn stable_windows(old: &[(CellKey, Cell)], new: &[(CellKey, Cell)]) -> Vec<i64> {
     let mut counts: Vec<WindowCount> = Vec::new();
     for ((window, ..), _) in old {
         window_count(&mut counts, *window).before += 1;
     }
-    counts
+    join(old, new, |(window, ..), prev, cell| {
+        let count = window_count(&mut counts, window);
+        count.now += 1;
+        count.kept += usize::from(prev.is_some_and(|prev| prev.ch == cell.ch));
+    });
+    counts.iter().filter(|c| c.stable()).map(|c| c.window).collect()
 }
 
 /// A window's text cells in the last frame and this one, and how many kept
