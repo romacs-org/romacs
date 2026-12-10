@@ -73,12 +73,9 @@ impl FrameGlyphBuffer {
             font_file_path: None,
             font_ascent: 0,
             font_descent: 0,
-            underline_position: 1,
             underline_thickness: 1,
-            background_gradient: None,
             lisp_name: None,
             default_resolved_font_id: None,
-            stipple: None,
             underline_placement: crate::face::UnderlinePosition::default(),
         }
     }

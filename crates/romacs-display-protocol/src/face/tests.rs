@@ -110,7 +110,6 @@ fn test_default_face_values() {
     assert!(face.font_file_path.is_none());
     assert_eq!(face.font_ascent, 0);
     assert_eq!(face.font_descent, 0);
-    assert_eq!(face.underline_position, 1);
     assert_eq!(face.underline_placement, UnderlinePosition::default());
     assert_eq!(face.underline_thickness, 1);
 }
@@ -277,14 +276,12 @@ fn test_font_metrics() {
     let mut face = Face::new(FaceId::new(20));
     face.font_ascent = 14;
     face.font_descent = 4;
-    face.underline_position = 2;
     face.underline_placement = UnderlinePosition::FontMetric {
         offset_from_baseline: 2,
     };
     face.underline_thickness = 1;
     assert_eq!(face.font_ascent, 14);
     assert_eq!(face.font_descent, 4);
-    assert_eq!(face.underline_position, 2);
     assert_eq!(
         face.underline_placement,
         UnderlinePosition::FontMetric {

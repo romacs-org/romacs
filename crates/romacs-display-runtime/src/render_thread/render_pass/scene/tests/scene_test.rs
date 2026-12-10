@@ -241,7 +241,6 @@ fn mixed_policy_child_admission_tracks_applied_highlight_under_held_pressure() {
     .unwrap();
     let data = pixels(&renderer, &target);
     assert!((127..=129).contains(&px(&data, 48, 40)[3]));
-    assert_eq!(px(&data, 25, 25), [255; 4], "foreground remains opaque");
     assert_eq!(px(&data, 60, 40), [0, 0, 255, 255]);
 }
 
@@ -301,7 +300,7 @@ use super::super::tests::in_gpu_budget_child;
 use romacs_display_protocol::frame_time::{FrameSample, observe_platform_now};
 use romacs_display_protocol::{
     Color, DeviceScale, DisplayWindowId, FaceId, FrameGlyphBuffer, GeometrySize, GlyphRowRole,
-    LogicalPixels, PresentMapping, PresentationExtent, StipplePattern, SurfaceState,
+    LogicalPixels, PresentMapping, PresentationExtent, SurfaceState,
 };
 use romacs_renderer_wgpu::SnapshotSize;
 use std::time::Duration;
@@ -349,11 +348,6 @@ fn picture(id: u64, parent: u64, width: f32) -> FrameGlyphBuffer {
         0,
         None,
     );
-    frame.faces.get_mut(&FaceId::new(1)).unwrap().stipple = Some(Box::new(StipplePattern {
-        width: 1,
-        height: 1,
-        bits: vec![1],
-    }));
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     frame.add_stretch(12.0, 12.0, 16.0, 16.0, Color::GREEN, FaceId::new(1), false);
     frame

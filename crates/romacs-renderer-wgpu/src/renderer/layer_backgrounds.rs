@@ -1,11 +1,6 @@
 //! Background collection and overlay-background draw phases of
 //! `render_frame_glyphs` (z-order steps 1 and 5).
 
-// `bg` is an `Option<Color>` consumed by an `is_some()` guard above; by the
-// `unwrap_or` it is provably `Some`, but the fallback is retained alongside the
-// Option typing, so the literal-unwrap lint is allowed module-wide.
-#![allow(clippy::unnecessary_literal_unwrap)]
-
 use std::collections::HashMap;
 
 use romacs_display_protocol::FrameFaceMap;
@@ -206,32 +201,13 @@ impl WgpuRenderer {
                 ) {
                     continue;
                 }
-                let face = faces.get(&face_id);
-                self.add_face_paint_background(
+                self.add_paint_rect(
                     &mut non_overlay_rect_vertices,
-                    face,
                     bg,
                     paint,
                     0.0,
                     0.0,
                 );
-                // Draw the face's own `:stipple` over the stretch background,
-                // 1-bits in the face foreground (GNU `stippled_p`). A run of
-                // indentation whitespace carrying a stipple face (indent-bars /
-                // highlight-indent-guides) may be emitted as a Stretch, so —
-                // like the Char background path below — the stretch honors
-                // `face.stipple` (the single source of truth for stipples).
-                if let Some(pat) = face.and_then(|f| f.stipple.as_deref()) {
-                    let rf = frame_glyphs.resolved_face(face_id);
-                    self.add_stipple_paint(
-                        &mut foreground_rect_vertices,
-                        &rf.fg,
-                        pat,
-                        paint,
-                        0.0,
-                        0.0,
-                    );
-                }
             }
         }
         // Non-overlay char backgrounds (skip boxed chars — they get rounded bg instead)
@@ -246,53 +222,26 @@ impl WgpuRenderer {
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
                 let face_id = paint.face_id();
                 let effective_clip = paint.clip();
-                let bg: Option<Color> = Some(rf.bg);
-                let face = faces.get(&face_id);
-                let has_gradient = face
-                    .and_then(|resolved| resolved.background_gradient.as_deref())
-                    .is_some();
-                let has_solid_bg = face.map(|f| f.background.a > f32::EPSILON).unwrap_or(false);
-                if bg.is_some() || has_gradient || has_solid_bg {
-                    if Self::paint_has_rounded_box_span(
-                        *x,
-                        *y,
-                        *width,
-                        *height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
-                    let fallback = bg.unwrap_or(
-                        face.map(|resolved| resolved.background)
-                            .unwrap_or(Color::TRANSPARENT),
-                    );
-                    self.add_face_paint_background(
-                        &mut non_overlay_rect_vertices,
-                        face,
-                        &fallback,
-                        paint,
-                        0.0,
-                        0.0,
-                    );
-                    // Stipple: tile the face's `:stipple` bitmap over the
-                    // glyph background, 1-bits in the face foreground (GNU
-                    // `stippled_p`). This is how `indent-bars` /
-                    // `highlight-indent-guides` draw their vertical bars.
-                    if let Some(pat) = face.and_then(|f| f.stipple.as_deref()) {
-                        self.add_stipple_paint(
-                            &mut foreground_rect_vertices,
-                            &rf.fg,
-                            pat,
-                            paint,
-                            0.0,
-                            0.0,
-                        );
-                    }
+                if Self::paint_has_rounded_box_span(
+                    *x,
+                    *y,
+                    *width,
+                    *height,
+                    face_id,
+                    effective_clip.as_ref(),
+                    *row_role,
+                    box_spans,
+                    faces,
+                ) {
+                    continue;
                 }
+                self.add_paint_rect(
+                    &mut non_overlay_rect_vertices,
+                    &rf.bg,
+                    paint,
+                    0.0,
+                    0.0,
+                );
             }
         }
 
@@ -329,49 +278,26 @@ impl WgpuRenderer {
                         data
                     }
                 };
-                let bg: Option<Color> = Some(rf.bg);
-                let face = faces.get(&face_id);
-                let has_gradient = face
-                    .and_then(|resolved| resolved.background_gradient.as_deref())
-                    .is_some();
-                let has_solid_bg = face.map(|f| f.background.a > f32::EPSILON).unwrap_or(false);
-                if bg.is_some() || has_gradient || has_solid_bg {
-                    if Self::paint_has_rounded_box_span(
-                        x,
-                        y,
-                        width,
-                        height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
-                    let fallback = bg.unwrap_or(
-                        face.map(|resolved| resolved.background)
-                            .unwrap_or(Color::TRANSPARENT),
-                    );
-                    self.add_face_paint_background(
-                        &mut non_overlay_rect_vertices,
-                        face,
-                        &fallback,
-                        paint,
-                        0.0,
-                        0.0,
-                    );
-                    if let Some(pat) = face.and_then(|f| f.stipple.as_deref()) {
-                        self.add_stipple_paint(
-                            &mut foreground_rect_vertices,
-                            &rf.fg,
-                            pat,
-                            paint,
-                            0.0,
-                            0.0,
-                        );
-                    }
+                if Self::paint_has_rounded_box_span(
+                    x,
+                    y,
+                    width,
+                    height,
+                    face_id,
+                    effective_clip.as_ref(),
+                    *row_role,
+                    box_spans,
+                    faces,
+                ) {
+                    continue;
                 }
+                self.add_paint_rect(
+                    &mut non_overlay_rect_vertices,
+                    &rf.bg,
+                    paint,
+                    0.0,
+                    0.0,
+                );
             }
         }
 
@@ -462,10 +388,8 @@ impl WgpuRenderer {
                 ) {
                     continue;
                 }
-                let face = faces.get(&face_id);
-                self.add_face_paint_background(
+                self.add_paint_rect(
                     &mut overlay_rect_vertices,
-                    face,
                     bg,
                     paint,
                     0.0,
@@ -504,39 +428,26 @@ impl WgpuRenderer {
                         data
                     }
                 };
-                let bg: Option<Color> = Some(rf.bg);
-                let face = faces.get(&face_id);
-                let has_gradient = face
-                    .and_then(|resolved| resolved.background_gradient.as_deref())
-                    .is_some();
-                let has_solid_bg = face.map(|f| f.background.a > f32::EPSILON).unwrap_or(false);
-                if bg.is_some() || has_gradient || has_solid_bg {
-                    if Self::paint_has_rounded_box_span(
-                        *x,
-                        *y,
-                        *width,
-                        *height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
-                    let fallback = bg.unwrap_or(
-                        face.map(|resolved| resolved.background)
-                            .unwrap_or(Color::TRANSPARENT),
-                    );
-                    self.add_face_paint_background(
-                        &mut overlay_rect_vertices,
-                        face,
-                        &fallback,
-                        paint,
-                        0.0,
-                        0.0,
-                    );
+                if Self::paint_has_rounded_box_span(
+                    *x,
+                    *y,
+                    *width,
+                    *height,
+                    face_id,
+                    effective_clip.as_ref(),
+                    *row_role,
+                    box_spans,
+                    faces,
+                ) {
+                    continue;
                 }
+                self.add_paint_rect(
+                    &mut overlay_rect_vertices,
+                    &rf.bg,
+                    paint,
+                    0.0,
+                    0.0,
+                );
             }
         }
 

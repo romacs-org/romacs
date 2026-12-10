@@ -489,7 +489,7 @@ impl TextTessellator<'_, '_> {
                     // cursor_fg (inverse video) when cursor is visible.
                     let mut effective_fg = *fg;
                     let mut effective_bg =
-                        WgpuRenderer::sample_face_paint_background(face, bg, paint)
+                        WgpuRenderer::face_background(face, bg)
                             .unwrap_or(Color::rgb(1.0, 1.0, 1.0));
                     if self.params.cursor_visible
                         && let Some(inverse) = self.params.cursor_inverse_video

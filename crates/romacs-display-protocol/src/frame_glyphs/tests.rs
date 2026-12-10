@@ -1048,31 +1048,3 @@ fn full_frame_simulation() {
     assert_eq!(chrome_count, 1); // just the mode-line stretch
 }
 
-// --- StipplePattern: built-in bitmaps + XBM parsing --------------------
-
-#[test]
-fn stipple_builtin_named_bitmaps_match_x11() {
-    // Values verified against X11 /usr/include/X11/bitmaps and GNU src/bitmaps.
-    assert_eq!(
-        StipplePattern::builtin("gray3"),
-        Some(StipplePattern {
-            width: 4,
-            height: 4,
-            bits: vec![0x01, 0x00, 0x04, 0x00]
-        })
-    );
-    assert_eq!(
-        StipplePattern::builtin("gray1"),
-        Some(StipplePattern {
-            width: 2,
-            height: 2,
-            bits: vec![0x01, 0x02]
-        })
-    );
-    assert_eq!(
-        StipplePattern::builtin("light_gray").map(|p| (p.width, p.height)),
-        Some((4, 2))
-    );
-    assert_eq!(StipplePattern::builtin("not-a-bitmap"), None);
-}
-

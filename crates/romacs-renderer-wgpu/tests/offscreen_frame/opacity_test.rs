@@ -277,65 +277,6 @@ fn colored_uncovered_child_fill_matches_square_and_rounded() {
     }
 }
 
-#[test]
-fn child_char_and_stretch_stipple_is_foreground_at_zero_background() {
-    use romacs_display_protocol::StipplePattern;
-    let mut h = try_harness().expect("GPU adapter required for stipple regression");
-    let mut parent = FrameGlyphBuffer::with_size(W as f32, H as f32);
-    parent.background_alpha = 0.0;
-    for stretch in [false, true] {
-        for background_alpha in [0.0, 0.5] {
-            let mut child = parent.clone();
-            child.background = Color::BLACK;
-            child.background_alpha = background_alpha;
-            child.set_face(
-                FaceId::new(1),
-                Color::WHITE,
-                Some(Color::BLACK),
-                400,
-                false,
-                0,
-                None,
-                0,
-                None,
-                0,
-                None,
-            );
-            child.faces.get_mut(&FaceId::new(1)).unwrap().stipple =
-                Some(Box::new(StipplePattern {
-                    width: 1,
-                    height: 1,
-                    bits: vec![1],
-                }));
-            child.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-            if stretch {
-                child.add_stretch(20.0, 16.0, 20.0, 20.0, Color::BLACK, FaceId::new(1), false);
-            } else {
-                child.add_char(' ', 20.0, 16.0, 20.0, 20.0, 16.0, false);
-            }
-            for radius in [0.0, 8.0] {
-                for alpha in [1.0, 0.5] {
-                    let view = h.view.clone();
-                    render(&mut h, &parent, &view);
-                    draw_popup(&mut h, &child, radius, alpha);
-                    let pixels = read_back(&h);
-                    let p = px(&pixels, 25, 20);
-                    let expected = if alpha == 1.0 { 255 } else { 187 };
-                    assert!(
-                        p[0].abs_diff(expected) <= 1 && p[1] == p[0] && p[2] == p[0],
-                        "{stretch}/{background_alpha}/{radius}/{alpha}: {p:?}"
-                    );
-                    assert!(p[3].abs_diff((255.0_f32 * alpha).round() as u8) <= 1);
-                    assert_eq!(
-                        px(&pixels, 10, 10)[3],
-                        (255.0 * background_alpha * alpha).round() as u8
-                    );
-                }
-            }
-        }
-    }
-}
-
 /// Run the test named `exact` in a child test process under a 1 MiB GPU
 /// budget. Returns true inside that child, where the caller runs its body.
 /// In the parent it requires the child to have run exactly one test and

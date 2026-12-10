@@ -408,8 +408,7 @@ fn reads_y(frame: &FrameGlyphBuffer, glyph: &FrameGlyph) -> bool {
         return frame.fringe_bitmaps.get(bitmap_index).is_some_and(|bitmap| bitmap.period > 0);
     }
     face(glyph).and_then(|id| frame.faces.get(&id)).is_some_and(|face| {
-        face.background_gradient.is_some()
-            || face.attributes.contains(FaceAttributes::STRIKE_THROUGH)
+        face.attributes.contains(FaceAttributes::STRIKE_THROUGH)
             || (face.attributes.contains(FaceAttributes::UNDERLINE) && face.underline_style == UnderlineStyle::Wave)
     })
 }

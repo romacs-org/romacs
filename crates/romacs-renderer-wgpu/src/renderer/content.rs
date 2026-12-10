@@ -4,7 +4,7 @@
 //! into an existing surface. Used by child frame rendering for full parity with
 //! the main frame's glyph handling.
 //!
-//! Handles: Char (with overstrike, composed, decorations), Stretch (with stipple),
+//! Handles: Char (with overstrike, composed, decorations), Stretch,
 //! Background, Border, Cursor (all styles), Image, Surface.
 
 use super::super::glyph_atlas::{
@@ -259,7 +259,6 @@ impl WgpuRenderer {
         //   5. Inline media (images, videos, webkit)
         //   6. Cursors, borders, scroll bars (on top)
         let mut bg_vertices: Vec<RectVertex> = Vec::new();
-        let mut stipple_vertices: Vec<RectVertex> = Vec::new();
         let mut cursor_bg_vertices: Vec<RectVertex> = Vec::new();
         let mut cursor_vertices: Vec<RectVertex> = Vec::new();
         let mut fringe_vertices: Vec<RectVertex> = Vec::new();
@@ -297,32 +296,13 @@ impl WgpuRenderer {
                     ) {
                         continue;
                     }
-                    self.add_face_paint_background(
+                    self.add_paint_rect(
                         &mut bg_vertices,
-                        frame.faces.get(&face_id),
                         &bg,
                         paint,
                         offset_x,
                         offset_y,
                     );
-                    // Draw the face's own `:stipple` over the stretch
-                    // background (GNU `stippled_p`), mirroring the Char arm
-                    // below. A run of stipple-faced whitespace (indent-bars /
-                    // highlight-indent-guides) may be a Stretch. `face.stipple`
-                    // is the single source of truth for stipples.
-                    if let Some(pat) =
-                        frame.faces.get(&face_id).and_then(|f| f.stipple.as_deref())
-                    {
-                        let fg = frame.resolved_face(face_id).fg;
-                        self.add_stipple_paint(
-                            &mut stipple_vertices,
-                            &fg,
-                            pat,
-                            paint,
-                            offset_x,
-                            offset_y,
-                        );
-                    }
                 }
                 FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, row_role, clip_rect, .. } => {
                     let bg_color = frame.resolved_face(*face_id).bg;
@@ -343,34 +323,13 @@ impl WgpuRenderer {
                     ) {
                         continue;
                     }
-                    self.add_face_paint_background(
+                    self.add_paint_rect(
                         &mut bg_vertices,
-                        frame.faces.get(&face_id),
                         &bg_color,
                         paint,
                         offset_x,
                         offset_y,
                     );
-                    // Stipple pattern behind the glyph. GNU sets
-                    // `s->stippled_p = face->stipple != 0` for text glyph
-                    // strings (xterm.c) and fills the background rect with
-                    // the tiled bitmap in the face foreground (0-bits leave
-                    // the solid bg painted above). Key it off the face so a
-                    // `:stipple` face (e.g. indent-bars) paints on ordinary
-                    // buffer-text glyphs.
-                    if let Some(pat) =
-                        frame.faces.get(&face_id).and_then(|f| f.stipple.as_deref())
-                    {
-                        let fg = frame.resolved_face(face_id).fg;
-                        self.add_stipple_paint(
-                            &mut stipple_vertices,
-                            &fg,
-                            pat,
-                            paint,
-                            offset_x,
-                            offset_y,
-                        );
-                    }
                 }
                 _ => {}
             }
@@ -591,7 +550,7 @@ impl WgpuRenderer {
 
                     let mut effective_fg = *fg;
                     let mut effective_bg =
-                        WgpuRenderer::sample_face_paint_background(face, bg, paint)
+                        WgpuRenderer::face_background(face, bg)
                             .unwrap_or(Color::rgb(1.0, 1.0, 1.0));
                     if cursor_visible
                         && let Some(inverse) = cursor_inverse_video
@@ -1114,19 +1073,6 @@ impl WgpuRenderer {
                 pass.set_bind_group(0, draw.binding(), &[]);
                 pass.set_vertex_buffer(0, upload.buffer_slice());
                 pass.draw(0..bg_vertices.len() as u32, 0..1);
-            }
-
-            // Stipple 1-bits are foreground, with the same stencil and
-            // pre-text draw order as root stipples, unaffected by background alpha.
-            if let Some(upload) =
-                self.arenas
-                    .rect
-                    .upload(&self.device, &self.queue, &stipple_vertices)
-            {
-                pass.set_pipeline(rect_pl);
-                pass.set_bind_group(0, draw.binding(), &[]);
-                pass.set_vertex_buffer(0, upload.buffer_slice());
-                pass.draw(0..stipple_vertices.len() as u32, 0..1);
             }
 
             // --- Draw fringe bitmaps (own column, above backgrounds, below
