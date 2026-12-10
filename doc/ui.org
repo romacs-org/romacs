@@ -585,9 +585,10 @@ which keeps a =romacs-ui-section-heading= chevron true.
     =-----<RET>=, title/heading/block commit washes on =RET=, and subtle
     GPU flashes on unfold and checkbox/TODO completion.
   - =#+title:= is a property like =#+author:= and =#+date:=: it stays
-    visible and directly editable, its bold title at body height
-    (=romacs-org-modern-title=, in place of the theme's taller
-    =org-document-title=) while headings keep their stepped heights;
+    visible and directly editable, its title in the theme's title colour
+    and weight at body height (=romacs-org-modern-title=, in place of the
+    theme's taller =org-document-title=; a buffer's own title remaps come
+    back when the mode lets it go) while headings keep their stepped heights;
     metadata keywords, =#+title:= among them, and block labels share
     one theme-derived dimmed face (=romacs-org-chrome-meta-label=), and
     =romacs-org-modern-level-1= / =romacs-org-modern-level-2= harmonize

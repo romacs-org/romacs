@@ -147,7 +147,6 @@ mode lets the buffer go."
   ;; that height multiplies in, keeps it bold, and gives it back after.
   (should (eq (face-attribute 'romacs-org-modern-title :height) 'unspecified))
   (should (eq (face-attribute 'romacs-org-modern-title :weight) 'bold))
-  (should (eq (face-attribute 'romacs-org-modern-title :inherit) 'org-document-info))
   (romacs-org-modern-tests--with-mode t
     (romacs-org-modern-tests--in-org
       (should (equal (assq 'org-document-title face-remapping-alist)
@@ -156,6 +155,39 @@ mode lets the buffer go."
       (romacs-org-modern-mode -1)
       (should-not (assq 'org-document-title face-remapping-alist))
       (should-not (assq 'org-level-1 face-remapping-alist)))))
+
+(ert-deftest romacs-org-modern-title-keeps-the-themes-title-colour ()
+  ;; Modus draws the title (fg-heading-0) and `#+author:' in different
+  ;; colours; the body-height title keeps the title's own.
+  (let ((title-fg (face-attribute 'org-document-title :foreground))
+        (info-fg (face-attribute 'org-document-info :foreground)))
+    (unwind-protect
+        (progn
+          (set-face-attribute 'org-document-title nil :foreground "#0077cc")
+          (set-face-attribute 'org-document-info nil :foreground "#884400")
+          (romacs-org-modern-tests--with-mode t
+            (romacs-org-modern-tests--in-org
+              (should (equal (face-foreground 'romacs-org-modern-title) "#0077cc"))
+              (should (eq (face-attribute 'romacs-org-modern-title :height) 'unspecified))
+              (should (eq (face-attribute 'romacs-org-modern-title :weight) 'bold)))))
+      (set-face-attribute 'org-document-title nil :foreground title-fg)
+      (set-face-attribute 'org-document-info nil :foreground info-fg)
+      (romacs-org-modern--title-face))))
+
+(ert-deftest romacs-org-modern-gives-back-a-users-own-title-remaps ()
+  ;; A buffer's own base and relative remaps of the title survive the
+  ;; mode styling it and letting it go.
+  (romacs-org-modern-tests--with-mode nil
+    (romacs-org-modern-tests--in-org
+      (face-remap-add-relative 'org-document-title :slant 'italic)
+      (face-remap-set-base 'org-document-title '(:foreground "green" :height 1.3))
+      (let ((own (copy-tree (assq 'org-document-title face-remapping-alist))))
+        (romacs-org-modern-mode 1)
+        (should (equal (assq 'org-document-title face-remapping-alist)
+                       '(org-document-title (:slant italic) romacs-org-modern-title)))
+        (romacs-org-modern-mode -1)
+        (should (equal (assq 'org-document-title face-remapping-alist) own))
+        (should (equal own '(org-document-title (:slant italic) (:foreground "green" :height 1.3))))))))
 
 (ert-deftest romacs-org-modern-level-one-leads-level-two ()
   ;; A theme drawing level 1 in the text's colour and level 2 in amber

@@ -34,7 +34,8 @@
 ;;   rules, and a gently breathing GPU beacon on the active section
 ;;   (`romacs-org-chrome-mode'), replacing flat triangles;
 ;; - `#+title:' is a property like `#+author:' and `#+date:': a quiet
-;;   keyword beside a bold title at body height (`romacs-org-modern-title');
+;;   keyword beside its theme-coloured title at body height
+;;   (`romacs-org-modern-title');
 ;;   where a theme draws level 1 or 2 in plain text or near error red,
 ;;   they take non-error kit accents (`romacs-org-modern-level-1' / `-2').
 ;; Each option is set only while the user keeps its standard value.
@@ -99,6 +100,10 @@ Hides emphasis markers with reveal-at-point and prettifies prose arrows."
   "The remaps that lead this buffer's level 1 and 2 headings
 \=(`romacs-org-modern-level-1' / `-2'), while the mode styles it.")
 
+(defvar-local romacs-org-modern--title-base nil
+  "The user's own `org-document-title' base remap that `romacs-org-modern-title'
+replaced in this buffer, given back when the mode lets the buffer go.")
+
 (defvar-local romacs-org-modern--owned nil
   "Non-nil when `romacs-org-modern-mode' started this buffer's org-modern styling.")
 
@@ -119,9 +124,21 @@ Hides emphasis markers with reveal-at-point and prettifies prose arrows."
   (face-spec-set 'org-document-info-keyword '((t :inherit romacs-ui-kv-label :weight normal)) 'face-defface-spec)
   (romacs-org-modern--lead))
 
-(defface romacs-org-modern-title '((t :inherit org-document-info :weight bold))
+(defface romacs-org-modern-title '((t :weight bold))
   "A styled buffer's title in place of its theme's `org-document-title':
-the document info's colour at body height, bold.")
+that face's colour and weight (`romacs-org-modern--title-face'), at body
+height like `#+author:' and `#+date:'.")
+
+(defun romacs-org-modern--title-face (&rest _)
+  "Give `romacs-org-modern-title' the theme title's colour and weight, no height.
+A relative remap cannot drop the theme's height, so the face copies the rest."
+  (when (facep 'org-document-title)
+    (let ((weight (face-attribute 'org-document-title :weight nil t)))
+      (romacs-ui-faces--set 'romacs-org-modern-title
+                            (list :foreground (face-foreground 'org-document-title nil t)
+                                  :weight (if (eq weight 'unspecified) 'bold weight))))))
+
+(add-hook 'romacs-chrome-faces-functions #'romacs-org-modern--title-face)
 
 (defface romacs-org-modern-level-1 '((t))
   "What a styled buffer's level 1 headings take over their theme's face:
@@ -172,6 +189,22 @@ off plain-text or error-red theme slots so headings stay calm and cohesive."
 
 ;;;; Org buffers
 
+(defun romacs-org-modern--title (on)
+  "Base this buffer's `org-document-title' on `romacs-org-modern-title' when ON,
+saving a base of the user's own; else give that base back, if ours is on."
+  (let ((base (car (last (assq 'org-document-title face-remapping-alist)))))
+    (cond (on
+           (unless (eq base 'romacs-org-modern-title)
+             (setq romacs-org-modern--title-base
+                   (unless (memq base '(nil org-document-title)) base)))
+           (romacs-org-modern--title-face)
+           (face-remap-set-base 'org-document-title 'romacs-org-modern-title))
+          ((eq base 'romacs-org-modern-title)
+           (if romacs-org-modern--title-base
+               (face-remap-set-base 'org-document-title romacs-org-modern--title-base)
+             (face-remap-reset-base 'org-document-title))
+           (setq romacs-org-modern--title-base nil)))))
+
 (defun romacs-org-modern--standard-p (option)
   "Return non-nil when OPTION still holds its standard default value."
   (and (boundp option)
@@ -207,14 +240,13 @@ off plain-text or error-red theme slots so headings stay calm and cohesive."
 heading leads when ON, else restore every option and remap it touched."
   (mapc #'face-remap-remove-relative romacs-org-modern--remaps)
   (setq romacs-org-modern--remaps nil)
-  (when (eq (car (last (assq 'org-document-title face-remapping-alist))) 'romacs-org-modern-title)
-    (face-remap-reset-base 'org-document-title))
+  (romacs-org-modern--title nil)
   (if (not on)
       (progn
         (mapc #'kill-local-variable romacs-org-modern--set-options)
         (setq romacs-org-modern--set-options nil))
     (require 'org-modern)
-    (face-remap-set-base 'org-document-title 'romacs-org-modern-title)
+    (romacs-org-modern--title t)
     (setq romacs-org-modern--remaps
           (list (face-remap-add-relative 'org-level-1 'romacs-org-modern-level-1)
                 (face-remap-add-relative 'org-level-2 'romacs-org-modern-level-2)))
