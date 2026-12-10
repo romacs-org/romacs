@@ -231,7 +231,7 @@ It keeps the program's resume command (OSC 7577) to offer, never to run."
   (let* ((handle (plist-get misc :handle))
          (unreachable nil)
          (keeper (and (condition-case err (romacs-term--keeper)
-                        (romacs-keeper-unreachable (setq unreachable (error-message-string err)) nil))
+                        (romacs-keeper-error (setq unreachable (error-message-string err)) nil))
                       (equal (plist-get romacs-keeper-attachment :incarnation) (plist-get misc :incarnation))))
          (row nil))
     (when keeper

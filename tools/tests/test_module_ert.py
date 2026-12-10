@@ -376,14 +376,16 @@ signal.pause()
                                   'gnosis-test-schema-v8.el'})
 
     def recording_host(self, builds):
-        """A host that records each run's arguments and ROMACS_WORLD, and on
+        """A host that records each run's arguments, ROMACS_WORLD,
+        ROMACS_COMPILED_LISP and ROMACS_WORLD_STORE, and on
         `--world-build` makes a world in its store when BUILDS."""
         fake, record = self.home / 'recording-host', self.home / 'runs'
         fake.write_text(f'''#!{sys.executable}
 import json, os, pathlib, sys
 with open({str(record)!r}, 'a') as runs:
     runs.write(json.dumps([sys.argv[1:], os.environ.get('ROMACS_WORLD'),
-                           os.environ.get('ROMACS_COMPILED_LISP')]) + '\\n')
+                           os.environ.get('ROMACS_COMPILED_LISP'),
+                           os.environ.get('ROMACS_WORLD_STORE')]) + '\\n')
 if {builds!r} and '--world-build' in sys.argv:
     (pathlib.Path(sys.argv[sys.argv.index('--world-store') + 1]) / 'w.rwi').write_text('')
 ''')
@@ -394,11 +396,13 @@ if {builds!r} and '--world-build' in sys.argv:
         fake, record = self.recording_host(builds=True)
         result = self.invoke('--compiled', binary=fake)
         self.assertIn('ERT batch world: prepared', result.stdout)
-        (prepare, world, _), (run, run_world, compiled) = [json.loads(line) for line in record.read_text().splitlines()]
+        (prepare, world, _, _), (run, run_world, compiled, run_store) = [
+            json.loads(line) for line in record.read_text().splitlines()]
         store = prepare[prepare.index('--world-store') + 1]
         self.assertEqual(prepare[-2:], ['--world-build', '--batch'])
         self.assertEqual(run[:4], ['--world-store', store, '-Q', '--batch'])
         self.assertEqual((world, run_world), (None, None))
+        self.assertEqual(run_store, store, 'a Romacs the test starts inherits the world store')
         self.assertEqual(compiled, 'on', 'files load compiled Lisp through the store')
 
     def test_the_store_persists_for_the_next_run(self):
@@ -415,16 +419,18 @@ if {builds!r} and '--world-build' in sys.argv:
         record.unlink()
         fake, record = self.recording_host(builds=True)
         self.invoke(binary=fake)
-        _, (_, _, compiled) = [json.loads(line) for line in record.read_text().splitlines()]
+        _, (_, _, compiled, _) = [json.loads(line) for line in record.read_text().splitlines()]
         self.assertEqual(compiled, 'off', 'files load source unless asked to load compiled Lisp')
 
     def test_files_boot_from_source_when_no_world_is_built(self):
         fake, record = self.recording_host(builds=False)
-        result = self.invoke(binary=fake)
+        with patch.dict(os.environ, ROMACS_WORLD_STORE=str(self.home / 'outer')):
+            result = self.invoke(binary=fake)
         self.assertIn('ERT batch world: none', result.stdout)
-        _, (run, run_world, compiled) = [json.loads(line) for line in record.read_text().splitlines()]
+        _, (run, run_world, compiled, run_store) = [json.loads(line) for line in record.read_text().splitlines()]
         self.assertEqual(run[:2], ['-Q', '--batch'])
-        self.assertEqual((run_world, compiled), ('off', 'off'))
+        self.assertEqual((run_world, compiled, run_store), ('off', 'off', None),
+                         'no store, none inherited from the runner')
 
     def test_timeout_kills_the_process_group(self):
         fake = self.home / 'hanging-host'
