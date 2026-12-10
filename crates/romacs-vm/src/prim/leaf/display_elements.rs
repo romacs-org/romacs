@@ -9,7 +9,7 @@
 use super::*;
 use crate::coordinates::{ByteOffset, CharOffset};
 use crate::data::Object;
-use romacs_regex::emacs_char::{cat_eq, UnicodeCategory as Category};
+use unicode_general_category::{get_general_category, GeneralCategory as Category};
 use crate::overlay_order::{display_order, OverlayEntry};
 mod stretch;
 
@@ -612,9 +612,9 @@ impl<'l, 'a> Source<'l, 'a> {
         }
         let ascii_control = (c < 0x20 && c != 0x0a && c != 0x09) || c == 0x7f;
         let nonascii = c >= 0x80;
-        let category = romacs_regex::emacs_char::char_general_category(c);
+        let category = char::from_u32(c).map(get_general_category);
         let nobreak = nonascii && self.look.nobreak != Value::NIL;
-        let space = nobreak && category.is_some_and(|k| cat_eq(k, Category::SpaceSeparator));
+        let space = nobreak && category == Some(Category::SpaceSeparator);
         let hyphen = nobreak && matches!(c, 0xad | 0x2010 | 0x2011);
         let escape = self.table_glyph(2).unwrap_or(0x5c);
         // get_next_display_element: an escape or control sequence shows in
@@ -912,8 +912,8 @@ fn unibyte_char(b: u8) -> u32 {
 
 /// printablep (character.c): not a control, surrogate or unassigned
 /// character. Codes beyond Unicode have no category.
-fn printable(category: Option<i64>) -> bool {
-    category.is_some_and(|k| ![Category::Control, Category::Surrogate, Category::Unassigned].into_iter().any(|c| cat_eq(k, c)))
+fn printable(category: Option<Category>) -> bool {
+    category.is_some_and(|k| !matches!(k, Category::Control | Category::Surrogate | Category::Unassigned))
 }
 
 impl Source<'_, '_> {
@@ -967,9 +967,9 @@ impl Leaf<'_> {
             special.push(c);
         }
         for c in special {
-            let category = romacs_regex::emacs_char::char_general_category(c);
+            let category = char::from_u32(c).map(get_general_category);
             let nobreak = look.nobreak != Value::NIL
-                && (category.is_some_and(|k| cat_eq(k, Category::SpaceSeparator)) || matches!(c, 0xad | 0x2010 | 0x2011));
+                && (category == Some(Category::SpaceSeparator) || matches!(c, 0xad | 0x2010 | 0x2011));
             if nobreak || (0x80..0xa0).contains(&c) || !printable(category) { return Ok(true); }
             if let Some(table) = glyphless && self.vm.char_table_get(table, c as usize).map_err(Fault::Error)? != Value::NIL { return Ok(true); }
         }
