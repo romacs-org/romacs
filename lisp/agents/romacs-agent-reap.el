@@ -253,12 +253,13 @@ counts as kept)."
 
 (defun romacs-agent-tools--signal-host (unit pid harness)
   "Stop the supervisor PID: its UNIT, a job systemd takes or refuses; run
-detached, it, and its HARNESS when that is still its child.  Non-nil
+detached, it and what it started (`romacs-agent--term-detached'), and
+its HARNESS when that is still its child.  Non-nil
 when the stop was taken (a PID already gone is stopped)."
   (if unit
       (eql (call-process "systemctl" nil nil nil "--user" "--no-block" "stop" unit) 0)
     (let ((child (and (integerp harness) (eql (alist-get 'ppid (process-attributes harness)) pid))))
-      (prog1 (or (eql (signal-process pid 'TERM) 0) (not (eql (signal-process pid 0) 0)))
+      (prog1 (or (eql (romacs-agent--term-detached pid) 0) (not (eql (signal-process pid 0) 0)))
         (when child (ignore-errors (signal-process harness 'TERM)))))))
 
 (defun romacs-agent-tools--stop-host (session found)

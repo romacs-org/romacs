@@ -740,5 +740,69 @@ those with a message kept waiting, \"kept\"."
       (should-not systemctl)
       (should-not loaded))))
 
+;;; Whole process trees
+
+(defun romacs-agent-marks-reap-tests--pid-of (text)
+  "The pid of the process group leader whose command names TEXT, waited
+for, or nil."
+  (let ((end (+ (float-time) 5)) (found nil))
+    (while (and (not (setq found (cl-find-if (lambda (pid)
+                                               (let ((attributes (process-attributes pid)))
+                                                 (and (eql (alist-get 'pgrp attributes) pid)
+                                                      (string-search text (or (alist-get 'args attributes) "")))))
+                                             (list-system-processes))))
+                (< (float-time) end))
+      (accept-process-output nil 0.02))
+    found))
+
+(defun romacs-agent-marks-reap-tests--child-of (pid)
+  "The pid of a child of PID, waited for, or nil."
+  (let ((end (+ (float-time) 5)) (child nil))
+    (while (and (not (setq child (cl-find-if (lambda (p) (eql (alist-get 'ppid (process-attributes p)) pid))
+                                             (list-system-processes))))
+                (< (float-time) end))
+      (accept-process-output nil 0.02))
+    child))
+
+(defun romacs-agent-marks-reap-tests--gone-p (pid)
+  "Whether PID ends within a few seconds: gone, or a zombie."
+  (let ((end (+ (float-time) 5)) (state nil))
+    (while (and (setq state (alist-get 'state (process-attributes pid))) (not (equal state "Z"))
+                (< (float-time) end))
+      (accept-process-output nil 0.05))
+    (or (null state) (equal state "Z"))))
+
+(ert-deftest romacs-agent-marks-reap-a-detached-host-ends-with-its-whole-tree ()
+  ;; A supervisor run detached leads its own process group, as `setsid'
+  ;; starts it: what its harness started (an MCP server, its grandchild)
+  ;; ends with it, and nothing outside its group is touched.
+  (romacs-agent-marks-reap-tests--with
+    (let* ((b romacs-agent-marks-reap-tests--b)
+           (socket (romacs-agent--host-socket b))
+           (stranger (car (push (make-process :name "romacs-reap-other" :command '("sleep" "30") :noquery t)
+                                children)))
+           ;; Through pipes, as its launch runs it: no terminal to hang up.
+           (host (progn (push (make-process :name "romacs-reap-setsid" :noquery t :connection-type 'pipe
+                                            :command (list "setsid" "--fork" "sh" "-c"
+                                                           "sh -c 'sleep 30 & wait' & wait" socket))
+                              children)
+                        (romacs-agent-marks-reap-tests--pid-of socket)))
+           (harness (and host (romacs-agent-marks-reap-tests--child-of host)))
+           (server (and harness (romacs-agent-marks-reap-tests--child-of harness))))
+      (unwind-protect
+          (progn
+            (should (and host harness server))
+            (romacs-agent-marks-reap-tests--dir b :pid host :harness harness
+                                                :settled romacs-agent--inactive-settlement)
+            (should (eq (romacs-agent-tools--reap-host b) 'reaped))
+            (should (romacs-agent-marks-reap-tests--gone-p host))
+            (should (romacs-agent-marks-reap-tests--gone-p harness))
+            (should (romacs-agent-marks-reap-tests--gone-p server))
+            (should (process-live-p stranger))
+            (should-not systemctl))
+        ;; Left running by a failure: its group, while it is still this one.
+        (when (and host (string-search socket (or (alist-get 'args (process-attributes host)) "")))
+          (signal-process (- host) 'KILL))))))
+
 (provide 'romacs-agent-marks-reap-tests)
 ;;; romacs-agent-marks-reap-tests.el ends here
