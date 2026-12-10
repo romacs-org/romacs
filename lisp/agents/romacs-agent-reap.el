@@ -26,16 +26,17 @@
 ;; stopped to sleep (`romacs-agent-stop' REAPED) and it reads idle; its
 ;; next message, a romacs_task_send or a watch's, resumes its
 ;; conversation.  Sleep is lossless, no cap: kept awake, a day's finished
-;; tasks once held 17 GiB.  One settled (`romacs-agent-settle') sleeps as
+;; tasks once held 17 GiB.  One settled (`romacs-agent-settle'), or a task
+;; whose parent was let go (`romacs-agent-tools--let-go-p'), sleeps as
 ;; soon as it is idle, loaded or not.  One its harness still works for (a
 ;; shell it started runs on, a build in the background) is kept.  A
 ;; harness idle for days also holds a sign-in that may be renewed under
 ;; it, and its own failed renewal has been seen to sign its account out.
 ;; One timer looks at every session, and only while a harness the reaper
 ;; watches runs: never a timer a session.  A watch outlives a sleep: an
-;; interval of ten minutes or less keeps its task awake (each tick's turn
-;; ends less than a period before the next); a longer one's tick resumes
-;; it (`romacs-agent-tools--tell').
+;; interval of ten minutes or less keeps a task awake whose parent goes
+;; on (each tick's turn ends less than a period before the next); else
+;; its tick resumes it (`romacs-agent-tools--tell').
 
 (defun romacs-agent-tools--reap-option-set (symbol value)
   "Set SYMBOL to VALUE and run the reaper anew at the period it asks
@@ -45,10 +46,10 @@
 
 (defcustom romacs-agent-reap-after 600
   "Seconds a delegated task may sit idle after a turn before its harness
-is stopped to sleep, or nil to keep it unless it is settled
-\=(`romacs-agent-settle').  Its conversation stays, and its next message
-resumes it.  Set by `setopt' or `romacs-option-set', it applies at
-once."
+is stopped to sleep, or nil to keep it unless it is settled or its parent
+was let go (`romacs-agent-tools--let-go-p').  Its conversation stays, and
+its next message resumes it.  Set by `setopt' or `romacs-option-set', it
+applies at once."
   :type '(choice (const :tag "Never" nil) number)
   :initialize #'custom-initialize-default
   :set #'romacs-agent-tools--reap-option-set
@@ -69,10 +70,27 @@ keeps a sign-in that may be renewed under it.  Set by `setopt' or
 (defconst romacs-agent-tools--shells '("bash" "sh" "zsh" "dash" "fish" "ksh")
   "What a harness runs its commands in: one running means work goes on.")
 
+(defun romacs-agent-tools--let-go-p (parent)
+  "Whether the session PARENT, an id, was let go: settled, cancelled or
+stopped by its user, by its row when it is not loaded (never loaded for
+that).  A parent no longer recorded, or asleep, is none."
+  (when-let* ((session (and parent (ignore-error romacs-agent-store-unread (romacs-agent-get parent t)))))
+    (or (romacs-agent-settled-p session) (romacs-agent-cancelled session)
+        (when-let* ((dir (romacs-agent-dir session)))
+          (or (file-exists-p (expand-file-name "cancelled" dir))
+              (eq (romacs-agent--stopped-state dir) 'ended))))))
+
+(defun romacs-agent-tools--idle-time (parent)
+  "Seconds a session may sit idle, or nil to keep it: a user's own (no
+PARENT) `romacs-agent-sleep-after'; a task `romacs-agent-reap-after', or
+none once PARENT, an id, was let go (`romacs-agent-tools--let-go-p')."
+  (cond ((not parent) romacs-agent-sleep-after)
+        ((romacs-agent-tools--let-go-p parent) 0)
+        (t romacs-agent-reap-after)))
+
 (defun romacs-agent-tools--reap-delay (session)
-  "Seconds SESSION may sit idle, or nil to keep it: a delegated task's
-`romacs-agent-reap-after', a user's own session's `romacs-agent-sleep-after'."
-  (if (plist-get (romacs-agent-options session) :parent) romacs-agent-reap-after romacs-agent-sleep-after))
+  "Seconds SESSION may sit idle, or nil (`romacs-agent-tools--idle-time')."
+  (romacs-agent-tools--idle-time (plist-get (romacs-agent-options session) :parent)))
 
 (defun romacs-agent-tools--idle-p (session)
   "Whether SESSION's harness runs and has nothing to do: no turn, nothing
@@ -190,16 +208,27 @@ or a session's whole idle time when that is shorter."
                  (seq-filter #'numberp (list romacs-agent-reap-after romacs-agent-sleep-after)))))
 
 (defun romacs-agent-tools--reap-on-event (session event)
-  "A session's turn ended: it may be done, so the reaper runs.  One
-settled is stopped to sleep at once when idle
-\(`romacs-agent-tools--reap-settled')."
+  "A session's turn ended: it may be done, so the reaper runs, as for the
+tasks of one settled, stopped or cancelled (`romacs-agent-tools--let-go-p').
+One settled sleeps at once when idle (`romacs-agent-tools--reap-settled')."
   (pcase (plist-get event :type)
     ('done (when (or (romacs-agent-tools--reap-delay session) (romacs-agent-settled-p session))
              (romacs-agent-tools--reap-watch)))
-    ('settled (if (romacs-agent-settled-p session) (romacs-agent-tools--reap-settled session)
-                (remhash (romacs-agent-id session) romacs-agent--settled-live)))))
+    ('settled (if (not (romacs-agent-settled-p session))
+                  (remhash (romacs-agent-id session) romacs-agent--settled-live)
+                (romacs-agent-tools--reap-settled session)
+                (romacs-agent-tools--reap-watch)))
+    ('status (when (member (plist-get event :text) '("stopped" "cancelled"))
+               (romacs-agent-tools--reap-watch)))))
+
+(defun romacs-agent-tools--reap-caught-up (session)
+  "SESSION's replay is over: run the reaper when it watches SESSION, one
+attached late (loaded when asked for) whose replay raised no turn end."
+  (when (romacs-agent-tools--reap-watched-p session)
+    (romacs-agent-tools--reap-watch)))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--reap-on-event)
+(add-hook 'romacs-agent-caught-up-functions #'romacs-agent-tools--reap-caught-up)
 ;; After a restart, tasks may be idle already: its first look finds them.
 (add-hook 'romacs-agent-restored-hook #'romacs-agent-tools--reap-watch)
 
@@ -298,12 +327,11 @@ looked at again, as is one that could not be asked (no systemctl)."
 
 (defun romacs-agent-tools--time-up (manifest status)
   "Whether an unsettled unloaded session, by its MANIFEST and STATUS, has
-been idle its time (`romacs-agent-reap-after' for a task, else
-`romacs-agent-sleep-after'): t, nil while it is not, `none' when no
-time is set for it."
+been idle its time (`romacs-agent-tools--idle-time'): t, nil while it
+is not, `none' when no time is set for it."
   (let* ((options (gethash "options" manifest))
-         (delay (if (and (hash-table-p options) (romacs-agent--value (gethash "parent" options)))
-                    romacs-agent-reap-after romacs-agent-sleep-after))
+         (delay (romacs-agent-tools--idle-time
+                 (and (hash-table-p options) (romacs-agent--value (gethash "parent" options)))))
          (updated (gethash "updated" status)))
     (cond ((not (numberp delay)) 'none)
           ((>= (- (float-time) (if (numberp updated) updated 0)) delay) t))))
