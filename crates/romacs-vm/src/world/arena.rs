@@ -241,12 +241,6 @@ static FIRST_ARENA: Slot = Slot::new();
 /// from then on, in place of the first.
 static IMAGE_ARENA: Slot = Slot::new();
 
-/// The arena allocations come from, once one is published: the image,
-/// once one is adopted.
-#[inline]
-fn current_arena() -> Option<Published> {
-    IMAGE_ARENA.published().or_else(|| FIRST_ARENA.published())
-}
 /// A builder's arena is a shared mapping of this unlinked file, and an
 /// image is copied from the file (`write_image`); unset elsewhere.
 static BACKING: std::sync::OnceLock<OwnedFd> = std::sync::OnceLock::new();
@@ -879,7 +873,6 @@ fn refuse(step: u8, errno: i32, reserved: bool) -> Restore {
     Restore::Map
 }
 
-
 /// What refused the image's range, once `adopt` has (`Restore::Map`): the
 /// step, the error number of the moment, 0 for none, and whether the range
 /// was within this process's reservation of the window.
@@ -887,7 +880,6 @@ pub fn map_failure() -> Option<(&'static str, i32, bool)> {
     let step = MAP_STEP.load(Ordering::Acquire);
     (step != 0).then(|| (STEPS[step as usize], MAP_ERRNO.load(Ordering::Relaxed), MAP_RESERVED.load(Ordering::Relaxed)))
 }
-
 
 /// The key of the image FILE names, read from its header before anything of
 /// it is mapped: None when it is no image of this format.
@@ -1093,10 +1085,11 @@ fn started() -> bool {
     STATE.load(Ordering::Acquire) == ARENA
 }
 
-/// The range the arena's allocations come from: where it starts and how
-/// much address space it holds. None when the heap is the system's.
+/// The arena's range, the image's once one is adopted: where it starts and
+/// how much address space it holds. None when the heap is the system's.
 pub fn current_range() -> Option<(usize, usize)> {
-    if active() { current_arena().map(|arena| (arena.base, arena.reserve)) } else { None }
+    let arena = IMAGE_ARENA.published().or_else(|| FIRST_ARENA.published());
+    if active() { arena.map(|arena| (arena.base, arena.reserve)) } else { None }
 }
 
 /// Where the arena's bytes are: the span handed out from its start
@@ -1457,13 +1450,16 @@ pub fn mapped_image() -> Option<ImageFields> {
     Locked::take().heap(&IMAGE_ARENA).map(|heap| heap.image)
 }
 
-/// A block for LAYOUT from the current arena, 0 when it is spent, with the
-/// zero mark as it was: memory at or above it was never handed out.
+/// A block for LAYOUT from the first arena, 0 when it is spent, with the
+/// zero mark as it was: memory at or above it was never handed out. A
+/// thread that waited for the lock while an image was adopted takes the
+/// first arena's, never the image's (`adopted_image`): free, where a
+/// fallback to the platform's cost 1% of a boot from source.
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "every allocation runs it: plain #[inline] cost 0.95% more instructions:u on a boot from source, 17.65 G against 17.49 G")]
 fn allocate(layout: Layout) -> (usize, usize) {
     let mut locked = Locked::take();
-    let Some(arena) = current_arena() else { return (0, 0) };
+    let Some(arena) = FIRST_ARENA.published() else { return (0, 0) };
     allocate_with(&mut locked, arena, layout)
 }
 

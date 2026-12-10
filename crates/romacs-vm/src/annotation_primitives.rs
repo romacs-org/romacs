@@ -2051,25 +2051,12 @@ impl Vm {
         byte: ByteOffset,
     ) -> std::result::Result<i64, crate::prim::Fault> {
         use crate::prim::Fault;
-        if let Some(string) = self.str_view(object) {
-            if !string.is_multibyte() {
-                return Ok(byte.0 as i64);
-            }
-            let mut prefix = string
-                .bytes()
-                .get(..byte.0)
-                .ok_or_else(|| Fault::Error("invalid property boundary".into()))?;
-            let mut count = 0;
-            while !prefix.is_empty() {
-                let (_, width) = crate::lstring::decode_char(prefix).ok_or_else(|| {
-                    Fault::Error("property boundary is not a character boundary".into())
-                })?;
-                prefix = &prefix[width..];
-                count += 1;
-            }
-            return Ok(count);
-        }
         match self.object(object).map_err(Fault::Error)? {
+            // From the string's cursors, which the walk's last lookup left
+            // near BYTE: not by decoding the string from its start.
+            Object::String(s) | Object::RawString(s) => s.char_of_byte(byte.0).and_then(|c| i64::try_from(c).ok())
+                .ok_or_else(|| Fault::Error("property boundary is not a character boundary".into())),
+            Object::Bytes(_) => Ok(byte.0 as i64),
             Object::Buffer(buffer) => Ok(buffer.char_of_byte(byte).map_err(Fault::Error)?.0 as i64 + 1),
             Object::ByteBuffer(_) => Ok(byte.0 as i64 + 1),
             _ => unreachable!(),
