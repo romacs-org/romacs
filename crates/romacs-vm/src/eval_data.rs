@@ -503,7 +503,7 @@ impl Vm {
                         crate::symkey::ESC => { out.push(c); out.push(c); }
                         _ => out.push(c),
                     }
-                } else { return Err("not-unicode-string: printer extended character".into()); }
+                } else { crate::symkey::push_char(&mut out, code); hex = false; }
             }
         }
         if quoted { out.push('\"'); }
