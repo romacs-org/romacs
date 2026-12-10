@@ -1,7 +1,7 @@
 //! Pure text geometry the glyph pass draws by: where a glyph's origin
 //! snaps to, and where its underline goes.
 
-use cosmic_text::SubpixelBin;
+use crate::glyph_atlas::SubpixelBin;
 use romacs_display_protocol::face::{UnderlineGeometry, UnderlinePosition, UnderlineStyle};
 
 /// Snap a glyph origin's physical-pixel position to the nearest whole pixel with

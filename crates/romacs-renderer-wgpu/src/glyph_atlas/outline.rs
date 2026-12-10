@@ -1,10 +1,10 @@
 //! Outline glyph rasterization through Swash.
 //!
-//! Exact faces and the emergency font path hand a [`swash::FontRef`] here,
-//! so the two cannot drift in hinting, variation, emboldening, skew or
+//! Exact faces hand a [`swash::FontRef`] here, whether layout or the
+//! fallback resolver chose them, so no two paths can drift in hinting, variation, emboldening, skew or
 //! subpixel policy.
 
-use cosmic_text::SubpixelBin;
+use super::SubpixelBin;
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};

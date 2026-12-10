@@ -2,7 +2,7 @@
 
 use super::geometric::{self, GeometricCellBox};
 use super::{GlyphKey, GlyphPixelKind, RasterizeResult, WgpuGlyphAtlas};
-use cosmic_text::SubpixelBin;
+use super::SubpixelBin;
 use romacs_display_protocol::{BoxVerticalEdges, DeviceScale};
 use romacs_display_protocol::face::{BoxLineWidth, BoxType, Face};
 use romacs_display_protocol::font::GlyphSampling;

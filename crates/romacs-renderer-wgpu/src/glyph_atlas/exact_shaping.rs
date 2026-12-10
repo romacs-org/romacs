@@ -10,19 +10,20 @@ use romacs_display_protocol::font::{ResolvedFont, ResolvedGlyph, ResolvedGlyphId
 use super::variations::variation_settings;
 use crate::font_materializer::ExactFace;
 
-/// Shape TEXT at FONT_SIZE logical pixels in FACE, the exact face of FONT.
+/// Shape TEXT at FONT_SIZE logical pixels in FACE, the exact face of FONT,
+/// in DIRECTION, else the direction its script reads in.
 ///
 /// `None` when the face cannot be shaped or lacks a glyph the text needs:
-/// a cluster drawn half in `.notdef` is left to the emergency path, which can
+/// a cluster drawn half in `.notdef` is left to the fallback resolver, which can
 /// still find a covering font.
 pub(super) fn shape_in_exact_face(
     face: &ExactFace,
     font: &ResolvedFont,
     text: &str,
     font_size: f32,
+    direction: Option<harfrust::Direction>,
 ) -> Option<Vec<ResolvedGlyph>> {
-    let font_ref = harfrust::FontRef::from_index(face.bytes(), face.index()).ok()?;
-    let data = harfrust::ShaperData::new(&font_ref);
+    let (font_ref, data) = face.shaper_font()?;
     let settings = variation_settings(font.identity.variation_coords.as_slice(), font.weight);
     let instance = harfrust::ShaperInstance::from_variations(
         &font_ref,
@@ -31,6 +32,9 @@ pub(super) fn shape_in_exact_face(
     let shaper = data.shaper(&font_ref).instance(Some(&instance)).build();
     let mut buffer = harfrust::UnicodeBuffer::new();
     buffer.push_str(text);
+    if let Some(direction) = direction {
+        buffer.set_direction(direction);
+    }
     buffer.guess_segment_properties();
     let shaped = shaper.shape(buffer, &[]);
     let units_per_em = shaper.units_per_em();

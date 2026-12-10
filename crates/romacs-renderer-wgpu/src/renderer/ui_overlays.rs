@@ -5,7 +5,7 @@ use super::super::glyph_atlas::{
 };
 use super::super::vertex::{GlyphVertex, RectVertex, Uniforms};
 use super::WgpuRenderer;
-use cosmic_text::SubpixelBin;
+use crate::glyph_atlas::SubpixelBin;
 use romacs_display_protocol::font::GlyphSampling;
 use romacs_display_protocol::types::{Color, FaceId};
 
@@ -26,6 +26,15 @@ impl BadgeLine {
     pub(super) fn center_from_baseline(&self) -> f32 {
         (self.top + self.bottom) / 2.0
     }
+}
+
+/// The face text asked for with none draws in, with the face id and size
+/// bits its glyph keys carry.
+fn default_face_key(atlas: &WgpuGlyphAtlas) -> (Option<std::sync::Arc<romacs_display_protocol::Face>>, FaceId, u32) {
+    let face = atlas.default_face();
+    let (face_id, font_size_bits) =
+        face.as_deref().map_or((FaceId::new(0), 0.0_f32.to_bits()), |face| (face.id, face.font_size.to_bits()));
+    (face, face_id, font_size_bits)
 }
 
 impl WgpuRenderer {
@@ -251,18 +260,19 @@ impl WgpuRenderer {
         };
         let draw = self.parameters(uniforms.screen_size, uniforms.time);
 
-        let font_size_bits = 0.0_f32.to_bits();
         // A preedit update is one replaceable Unicode text run.  Shape it as
         // a whole, just like ordinary frame text: advancing once per Rust
         // `char` is incorrect for fallback CJK fonts, combining marks,
-        // ligatures, emoji sequences, and bidirectional scripts.
+        // ligatures, emoji sequences, and bidirectional scripts.  It draws in
+        // the frame's default face, in the font layout resolved for it.
+        let (face, face_id, font_size_bits) = default_face_key(glyph_atlas);
         let shaped_preedit = glyph_atlas.get_or_create_composed_atlas(
             &self.device,
             &self.queue,
             preedit_text,
-            FaceId::new(0),
+            face_id,
             font_size_bits,
-            None,
+            face.as_deref(),
             SubpixelBin::Zero,
             SubpixelBin::Zero,
             SubpixelRequest::Disabled,
