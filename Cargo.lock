@@ -3761,6 +3761,7 @@ dependencies = [
  "flate2",
  "fontdb",
  "freetype-rs",
+ "harfrust",
  "image",
  "jpeg-encoder",
  "kurbo",

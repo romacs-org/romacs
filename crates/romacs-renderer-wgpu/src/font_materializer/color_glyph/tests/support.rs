@@ -2,7 +2,7 @@
 //! synthetic-table serializer, and the rasterizer harness.
 
 use super::*;
-use crate::font_materializer::FontFileCache;
+use crate::font_materializer::standalone_sfnt_from_tables;
 use romacs_display_protocol::font::{FontMemoryAsset, FontOutlineAsset};
 use std::sync::Arc;
 
@@ -39,7 +39,7 @@ pub(super) fn fixture_with_tables(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         records.retain(|(existing, _)| *existing != tag);
         records.push((tag, payload.clone()));
     }
-    FontFileCache::standalone_sfnt_from_tables(records).expect("serialize synthetic font")
+    standalone_sfnt_from_tables(records).expect("serialize synthetic font")
 }
 
 pub(super) fn asset(bytes: Vec<u8>, key: &str) -> FontOutlineAsset {

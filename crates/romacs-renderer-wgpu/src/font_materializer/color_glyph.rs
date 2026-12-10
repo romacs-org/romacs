@@ -101,9 +101,9 @@ fn classify_file(
         .take(12)
         .read_to_end(&mut header)
         .map_err(read_error)?;
-    match super::fontdb::classify_sfnt_stream(&mut file, &header, face_index).map_err(read_error)? {
-        super::fontdb::StreamedSfntSource::Sfnt(sources) => Ok(sources),
-        super::fontdb::StreamedSfntSource::NotSfnt => Ok(None),
+    match super::sources::classify_sfnt_stream(&mut file, &header, face_index).map_err(read_error)? {
+        super::sources::StreamedSfntSource::Sfnt(sources) => Ok(sources),
+        super::sources::StreamedSfntSource::NotSfnt => Ok(None),
     }
 }
 

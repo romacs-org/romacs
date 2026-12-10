@@ -1,0 +1,96 @@
+//! Outline glyph rasterization through Swash.
+//!
+//! Exact faces and the emergency font path hand a [`swash::FontRef`] here,
+//! so the two cannot drift in hinting, variation, emboldening, skew or
+//! subpixel policy.
+
+use cosmic_text::SubpixelBin;
+use swash::scale::image::{Content, Image};
+use swash::scale::{Render, ScaleContext, Source, StrikeWith};
+use swash::zeno::{Angle, Format, Transform, Vector};
+
+use super::{RasterContent, RasterGlyphImage, synthetic_bold};
+
+const WGHT: swash::Tag = swash::Tag::from_be_bytes(*b"wght");
+
+/// How one outline glyph is drawn.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OutlineRequest {
+    pub glyph_id: u16,
+    /// Device pixels per em.
+    pub px_size: f32,
+    pub x_bin: SubpixelBin,
+    pub y_bin: SubpixelBin,
+    /// The weight a variable face's `wght` axis is set to.
+    pub weight: u16,
+    /// The weight the face asked for, which decides synthetic emboldening
+    /// against [`Self::face_weight`].
+    pub requested_weight: u16,
+    /// The font's own weight class.
+    pub face_weight: u16,
+    /// Skew upright outlines for an italic request.
+    pub fake_italic: bool,
+    pub hint: bool,
+    /// Snap a pixel font's offset to whole pixels.
+    pub pixel_font: bool,
+    pub subpixel: bool,
+}
+
+/// Rasterize REQUEST from FONT: embedded color strikes first, then outlines.
+///
+/// Layered color outlines are not in this chain: Swash implements only COLR
+/// version 0, so every COLR face is painted by the color stage before this is
+/// reached. Keeping one implementation for both versions is the only way they
+/// cannot drift.
+pub(super) fn render_outline(
+    context: &mut ScaleContext,
+    font: swash::FontRef<'_>,
+    request: &OutlineRequest,
+) -> Option<RasterGlyphImage> {
+    let weight_axis = font.variations().find_by_tag(WGHT);
+    // A bold face set in a family with no bold one is emboldened, as
+    // fontconfig's `embolden' has cairo do for GNU: by an em/24 stroke.
+    let embolden = if weight_axis.is_none() && synthetic_bold(request.requested_weight, request.face_weight) {
+        request.px_size / 24.0
+    } else {
+        0.0
+    };
+    let mut builder = context.builder(font).size(request.px_size).hint(request.hint);
+    if let Some(axis) = weight_axis {
+        builder = builder.variations(std::iter::once(swash::Setting {
+            tag: WGHT,
+            value: f32::from(request.weight).clamp(axis.min_value(), axis.max_value()),
+        }));
+    }
+    let mut scaler = builder.build();
+    let offset = if request.pixel_font {
+        Vector::new(request.x_bin.as_float().round() + 1.0, request.y_bin.as_float().round())
+    } else {
+        Vector::new(request.x_bin.as_float(), request.y_bin.as_float())
+    };
+    let skew = request
+        .fake_italic
+        .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0)));
+    Render::new(&[Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
+        .format(if request.subpixel { Format::Subpixel } else { Format::Alpha })
+        .offset(offset)
+        .transform(skew)
+        .embolden(embolden)
+        .render(&mut scaler, request.glyph_id)
+        .map(raster_image)
+}
+
+fn raster_image(image: Image) -> RasterGlyphImage {
+    RasterGlyphImage {
+        left: image.placement.left,
+        top: image.placement.top,
+        width: image.placement.width,
+        height: image.placement.height,
+        data: image.data,
+        content: match image.content {
+            Content::Mask => RasterContent::Mask,
+            Content::SubpixelMask => RasterContent::SubpixelMask,
+            Content::Color => RasterContent::Color,
+        },
+    }
+}

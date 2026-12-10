@@ -202,6 +202,9 @@ cosmic-text = "0.18.2"
 # 0.2.9 has both fixes.
 swash = "0.2.9"
 fontdb = "0.23"
+# Exact-face shaping of clusters layout leaves to the renderer; the same
+# shaper cosmic-text runs.
+harfrust = "0.5.2"
 ttf-parser = "0.25"
 arboard = "3.4"
 smithay-clipboard = "0.7.3"

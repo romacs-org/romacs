@@ -6,14 +6,17 @@
 //! selection, and pixel-format normalization remain implementation details.
 
 pub mod color_glyph;
-mod fontdb;
+mod exact_face;
 pub mod raster_sources;
+mod sources;
 
 pub use color_glyph::{
     ColorGlyphError, ColorGlyphRaster, ColorGlyphRasterizer, ColorGlyphRequest, Tag,
 };
-pub use fontdb::{
-    FontDbLoadOutcome, FontDbSourceError, FontFileCache, LegacyBitmapFormat, PinnedFontFace,
+pub use exact_face::{ExactFace, ExactFaceCache};
+pub use sources::{
+    FontSourceError, LegacyBitmapFormat, OutlineSource, outline_source, read_outline_source,
+    standalone_sfnt_from_tables,
 };
 pub use raster_sources::{
     ColorGlyphSource, SfntFaceRasterSources, classify_sfnt_face, classify_table_directory,
