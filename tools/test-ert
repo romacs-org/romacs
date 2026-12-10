@@ -108,8 +108,10 @@ def driver(path, selector):
 
 def host_environment(home, runtime_dir, binary, store, compiled=False):
     """A file's private HOME, with worlds off unless the run has a world STORE: a
-    throwaway HOME would only start a world builder of its own.  COMPILED loads
-    libraries compiled, through the store's compiled-Lisp store."""
+    throwaway HOME would only start a world builder of its own.  The STORE is
+    also in ROMACS_WORLD_STORE, so a Romacs a test starts restores the same
+    world.  COMPILED loads libraries compiled, through the store's compiled-Lisp
+    store."""
     env = {k: v for k, v in os.environ.items() if k not in SCRUBBED}
     runtime = binary.parent / 'lisp'
     env.setdefault('ROMACS_LISP_DIR', str(runtime if runtime.is_dir() else ROOT / 'lisp'))
@@ -118,8 +120,10 @@ def host_environment(home, runtime_dir, binary, store, compiled=False):
                ROMACS_COMPILED_LISP='on' if compiled and store else 'off')
     if store is None:
         env['ROMACS_WORLD'] = 'off'
+        env.pop('ROMACS_WORLD_STORE', None)
     else:
         env.pop('ROMACS_WORLD', None)
+        env['ROMACS_WORLD_STORE'] = str(store)
     for key in XDG:
         directory = home / key.lower()
         directory.mkdir()
