@@ -348,6 +348,9 @@ impl RenderApp {
         if let Some(animation) = self.service_text_animations(now.into_instant()) {
             deadline = Some(deadline.map_or(animation, |d| d.min(animation)));
         }
+        if let Some(face) = self.service_face_transitions(now.into_instant()) {
+            deadline = Some(deadline.map_or(face, |d| d.min(face)));
+        }
         if let Some(busy) = self.busy_toast_deadline() {
             let busy = busy.into_instant();
             deadline = Some(deadline.map_or(busy, |d| d.min(busy)));
@@ -358,6 +361,19 @@ impl RenderApp {
             deadline = Some(deadline.map_or(stats, |d| d.min(stats)));
         }
         deadline
+    }
+
+    /// Redraw the primary window when its face transitions are due a frame;
+    /// when the next one is due.
+    fn service_face_transitions(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let window = self.frame_windows.primary_window_mut()?;
+        let compositor = &mut window.render.compositor;
+        if compositor.face_transitions.tick(now) {
+            compositor.current_scene_generation = super::frame_state::next_scene_generation();
+            window.render.mark_dirty();
+            window.request_redraw();
+        }
+        window.render.compositor.face_transitions.deadline()
     }
 
     /// Draw a scene the evaluator just sent, now. The platform holds a redraw

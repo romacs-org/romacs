@@ -17,6 +17,7 @@ mod cursor_runtime;
 mod deferred_gui_native_test;
 mod device_loss;
 mod display_selection;
+mod face_transitions;
 mod frame_compositor;
 mod frame_cost;
 mod frame_ingest;

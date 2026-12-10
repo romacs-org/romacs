@@ -443,12 +443,16 @@ impl GuiFrameRenderState {
     /// change the frame copies nothing.
     ///
     /// Takes the acquisition proof so the frame is not taken, and painted,
-    /// for a surface that is then lost.
+    /// for a surface that is then lost; SAMPLE is the draw's, the time its
+    /// motion is painted at.
     pub(in crate::render_thread) fn take_current_frame_for_render(
         &mut self,
         _acquired: &crate::render_thread::render_pass::surface::SurfaceAcquired,
+        sample: romacs_display_protocol::frame_time::FrameSample,
     ) -> Option<Arc<FrameGlyphBuffer>> {
         let mut frame = Arc::clone(self.compositor.current_frame.as_ref()?);
+        // Every draw, so one that shows the settled colours owes no more.
+        self.compositor.face_transitions.paint(&mut frame, sample.frame_time().into_instant());
         if self.compositor.text_animations.is_running() {
             self.compositor.text_animations.paint(Arc::make_mut(&mut frame));
         }
