@@ -165,6 +165,62 @@
   "Editing a block keeps the frame's other windows."
   (should (eq (eval (car (get 'org-src-window-setup 'standard-value)) t) 'split-window-below)))
 
+(defun romacs-org-native-tests--edit-round-trip (arrange)
+  "Edit a block in its own buffer and exit; return what the Org buffer then holds.
+ARRANGE is called with `edit' in the Org window before the block is
+edited, and with `exit' in the edit buffer before leaving it.  Return
+\(TEXT ORG-SHOWN WINDOWS-BEFORE WINDOWS-AFTER)."
+  (let ((config (current-window-configuration))
+        (org (generate-new-buffer "*romacs-org-native-edit*"))
+        (org-src-window-setup 'split-window-below)
+        (org-src-preserve-indentation t)
+        (org-src-ask-before-returning-to-edit-buffer nil)
+        windows)
+    (unwind-protect
+        (progn
+          (switch-to-buffer org)
+          (delete-other-windows)
+          (insert "#+begin_src python\nx = 1\n#+end_src\n")
+          (org-mode)
+          (goto-char (point-min))
+          (forward-line 1)
+          (funcall arrange 'edit)
+          (setq windows (count-windows))
+          (org-edit-special)
+          (goto-char (point-max))
+          (insert "y = 2\n")
+          (funcall arrange 'exit)
+          (org-edit-src-exit)
+          (list (with-current-buffer org (buffer-string))
+                (eq (window-buffer) org) windows (count-windows)))
+      (set-window-configuration config)
+      (kill-buffer org))))
+
+(ert-deftest romacs-org-native-src-edit-from-a-short-window ()
+  "A window too small to split edits its block in place and writes it back."
+  (pcase-let ((`(,text ,shown ,before ,after)
+               (romacs-org-native-tests--edit-round-trip
+                (lambda (step)
+                  (when (eq step 'edit)
+                    (split-window nil 4)
+                    ;; The path under test: this window cannot be split.
+                    (should-error (split-window nil nil 'below)))))))
+    (should (equal text "#+begin_src python\nx = 1\ny = 2\n#+end_src\n"))
+    (should shown)
+    (should (= before after))))
+
+(ert-deftest romacs-org-native-src-exit-from-a-lone-edit-window ()
+  "Leaving an edit buffer the user made the frame's only window writes it back."
+  (pcase-let ((`(,text ,shown ,before ,after)
+               (romacs-org-native-tests--edit-round-trip
+                (lambda (step)
+                  (when (eq step 'exit)
+                    (delete-other-windows)
+                    (should (one-window-p)))))))
+    (should (equal text "#+begin_src python\nx = 1\ny = 2\n#+end_src\n"))
+    (should shown)
+    (should (= before after))))
+
 (ert-deftest romacs-org-native-src-blocks-fontify-natively ()
   "Rust and Python blocks show their language's faces."
   (should (memq 'font-lock-keyword-face

@@ -1057,6 +1057,20 @@ Raise an error when current buffer is not a source editing buffer."
   (unless (org-src-edit-buffer-p) (error "Not in a source buffer"))
   org-src--source-type)
 
+(defun org-src--switch-in-split (buffer context side)
+  "Switch to BUFFER in a window split off the selected one on SIDE.
+On exit (CONTEXT `exit'), delete the selected window instead, which the
+edit buffer split off.  A window too small to split shows BUFFER itself,
+and a window that cannot be deleted (the user left the edit buffer alone
+in its frame) stays: the layout saved on entry is restored after the
+edit is written back either way."
+  (if (eq context 'exit)
+      (unless (one-window-p)
+        (ignore-errors (delete-window)))
+    (let ((window (ignore-errors (split-window nil nil side))))
+      (when window (select-window window))))
+  (pop-to-buffer-same-window buffer))
+
 (defun org-src-switch-to-buffer (buffer context)
   "Switch to BUFFER considering CONTEXT and `org-src-window-setup'."
   (pcase org-src-window-setup
@@ -1068,16 +1082,8 @@ Raise an error when current buffer is not a source editing buffer."
      (let ((cur-win (selected-window)))
        (switch-to-buffer-other-window buffer)
        (when (eq context 'exit) (quit-restore-window cur-win))))
-    (`split-window-below
-     (if (eq context 'exit)
-	 (delete-window)
-       (select-window (split-window-vertically)))
-     (pop-to-buffer-same-window buffer))
-    (`split-window-right
-     (if (eq context 'exit)
-	 (delete-window)
-       (select-window (split-window-horizontally)))
-     (pop-to-buffer-same-window buffer))
+    (`split-window-below (org-src--switch-in-split buffer context 'below))
+    (`split-window-right (org-src--switch-in-split buffer context 'right))
     (`other-frame
      (pcase context
        (`exit
