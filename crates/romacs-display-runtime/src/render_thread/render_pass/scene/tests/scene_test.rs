@@ -4,8 +4,6 @@
 mod native_boundary;
 #[path = "pane_size_boundary_test.rs"]
 mod pane_size_boundary;
-#[path = "retained_owner_test.rs"]
-mod retained_owner;
 #[path = "frame_submission_test.rs"]
 mod frame_submission;
 #[path = "root_picture_reset_test.rs"]

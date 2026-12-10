@@ -16,7 +16,7 @@ use winit::window::{
 };
 
 use super::cursor::{CursorState, CursorTarget};
-pub(crate) use super::frame_compositor::{FrameCompositor, RetainedStatic};
+pub(crate) use super::frame_compositor::FrameCompositor;
 use super::PixelPolicy;
 use super::state::ImeCursorArea;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
@@ -1573,8 +1573,7 @@ impl GuiFrameWindowManager {
             render.compositor.glyph_atlas = None;
             // The rebuilt atlas reports the presentation drawn again.
             render.reported_presentation = 0;
-            // Retained cursorless scene: texture + view + bind group.
-            render.compositor.retained_static = None;
+            // Retained cursorless root picture: texture + view + bind group.
             render.compositor.root_picture = None;
             render.native_content_src = None;
             render.compositor.dirty = true;

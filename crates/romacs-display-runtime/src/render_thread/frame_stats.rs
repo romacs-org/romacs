@@ -56,12 +56,6 @@ pub(super) static PLAN_NONE: AtomicU64 = AtomicU64::new(0);
 pub(super) static PLAN_COMPOSITE_ONLY: AtomicU64 = AtomicU64::new(0);
 pub(super) static PLAN_REPAINT_LAYERS: AtomicU64 = AtomicU64::new(0);
 pub(super) static PLAN_REBUILD_SCENE: AtomicU64 = AtomicU64::new(0);
-/// Retained static-scene rebuilds — one per scene generation while the
-/// cursor-only fast path is active (frame scheduling plan, Stage 4).
-pub(super) static RETAINED_STATIC_BUILDS: AtomicU64 = AtomicU64::new(0);
-/// Frames served by the retained-static composite fast path (blit + cursor,
-/// no glyph pipeline).
-pub(super) static COMPOSITE_ONLY_FRAMES: AtomicU64 = AtomicU64::new(0);
 /// Root glyph passes the root picture served without repainting any of it.
 pub(super) static RETAINED_ROOT_BLITS: AtomicU64 = AtomicU64::new(0);
 /// Full-frame textures the GPU budget refused. Each one costs that frame its
@@ -209,8 +203,6 @@ pub struct FrameSchedSnapshot {
     pub plan_composite_only: u64,
     pub plan_repaint_layers: u64,
     pub plan_rebuild_scene: u64,
-    pub retained_static_builds: u64,
-    pub composite_only_frames: u64,
     /// Latest commit-to-submission latency; historical diagnostic field name.
     pub last_commit_to_present_us: u64,
     /// Maximum commit-to-submission latency; historical diagnostic field name.
@@ -254,8 +246,6 @@ pub fn snapshot() -> FrameSchedSnapshot {
         plan_composite_only: PLAN_COMPOSITE_ONLY.load(Ordering::Relaxed),
         plan_repaint_layers: PLAN_REPAINT_LAYERS.load(Ordering::Relaxed),
         plan_rebuild_scene: PLAN_REBUILD_SCENE.load(Ordering::Relaxed),
-        retained_static_builds: RETAINED_STATIC_BUILDS.load(Ordering::Relaxed),
-        composite_only_frames: COMPOSITE_ONLY_FRAMES.load(Ordering::Relaxed),
         last_commit_to_present_us: LAST_COMMIT_TO_SUBMISSION_US.load(Ordering::Relaxed),
         max_commit_to_present_us: MAX_COMMIT_TO_SUBMISSION_US.load(Ordering::Relaxed),
         frame_time_buckets: std::array::from_fn(|i| FRAME_TIME_BUCKETS[i].load(Ordering::Relaxed)),
@@ -364,7 +354,6 @@ fn line(snap: &FrameSchedSnapshot, at_us: u64) -> serde_json::Value {
         "plan_repaint_layers": snap.plan_repaint_layers,
         "plan_rebuild_scene": snap.plan_rebuild_scene,
         "root_glyph_passes": snap.root_glyph_passes,
-        "composite_only_frames": snap.composite_only_frames,
         "full_frame_texture_refusals": FULL_FRAME_TEXTURE_REFUSALS.load(Ordering::Relaxed),
         "unattributed_present_attempts": snap.unattributed_present_attempts,
         "planned": by_reason(&snap.demand_reasons),

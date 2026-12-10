@@ -7,8 +7,8 @@
 //!
 //! - `surface` — getting the swapchain texture, and naming how that fails.
 //! - `composition_targets` — the offscreen textures a frame composes through.
-//! - `retained_static`, `full_render` — the two composition strategies: the
-//!   compositor-only fast path, and the one that runs the glyph pipeline.
+//! - `full_render` — the composition: the glyph pipeline, whose root pass
+//!   blits its retained cursorless picture when its rows are unchanged.
 //! - `scene` — the editor's own picture: glyphs, child frames, content overlays.
 //! - `chrome` — the window-level overlays drawn over it.
 //! - `present` — handing the result to the platform and publishing what it
@@ -28,7 +28,6 @@ pub(in crate::render_thread) mod chrome;
 mod composition_targets;
 mod full_render;
 mod present;
-pub(in crate::render_thread) mod retained_static;
 mod scene;
 pub(in crate::render_thread) mod surface;
 
@@ -49,15 +48,10 @@ struct RenderedFrameSurface {
 }
 
 /// The inputs one frame's content draw needs that are fixed for the whole
-/// frame, whichever composition strategy runs.
-///
-/// The flag that genuinely differs per call, `cursor_visible`, stays an
-/// explicit argument: it is the choice, not the context.
+/// frame.
 struct FrameDrawInputs<'a> {
     present_mapping: romacs_display_protocol::PresentMapping,
     child_frame_style: &'a ChildFrameStyle,
-    /// What every native model's texture shows for this frame.
-    models: &'a super::models::ModelPicture,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -68,8 +62,8 @@ fn render_frame_window_contents(
     surface_view: &wgpu::TextureView,
     frame: &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
     inputs: &FrameDrawInputs<'_>,
-    cursor_visible: bool,
 ) -> Result<(), FrameRenderFailure> {
+    let cursor_visible = true;
     scene::render_frame_root_glyphs(
         renderer,
         render,
@@ -117,7 +111,6 @@ fn composition_surface(
 fn render_frame_window_contents_to_surface(
     renderer: &mut WgpuRenderer,
     window_state: &mut GuiFrameWindowState,
-    compositor_only_hint: bool,
     device_lost: &mut crate::render_thread::device_loss::DeviceLossDetector,
     models: &super::models::ModelPicture,
 ) -> Result<RenderedFrameSurface, FrameRenderFailure> {
@@ -130,18 +123,13 @@ fn render_frame_window_contents_to_surface(
     if !window_state.render.has_current_frame() {
         return Err(FrameRenderFailure::AwaitingContent);
     }
-    let targets = composition_targets::prepare_frame_targets_for_scene(
-        renderer,
-        &mut window_state.render,
-        surface,
-        compositor_only_hint,
-    )?;
+    let targets =
+        composition_targets::prepare_frame_targets(renderer, &mut window_state.render, surface)?;
     window_state.render.child_opacity_src = targets.picture;
     renderer.collect_referenced_surfaces();
     let result = render_frame_window_contents_reserved(
         renderer,
         window_state,
-        compositor_only_hint,
         device_lost,
         targets.native,
         models,
@@ -157,7 +145,6 @@ fn render_frame_window_contents_to_surface(
 fn render_frame_window_contents_reserved(
     renderer: &mut WgpuRenderer,
     window_state: &mut GuiFrameWindowState,
-    compositor_only_hint: bool,
     device_lost: &mut crate::render_thread::device_loss::DeviceLossDetector,
     native_content: Option<romacs_renderer_wgpu::SnapshotLease>,
     models: &super::models::ModelPicture,
@@ -248,49 +235,7 @@ fn render_frame_window_contents_reserved(
     let inputs = FrameDrawInputs {
         present_mapping,
         child_frame_style: &CHILD_FRAME_STYLE,
-        models,
     };
-
-    // The retained-static fast path is a whole composition strategy; it
-    // owns its own eligibility rule and its own draw. What the draw order
-    // keeps is the decision to take it and the tail every strategy shares.
-    if retained_static::is_eligible(compositor_only_hint, render) {
-        let draw_result = retained_static::draw(
-            renderer,
-            native,
-            render,
-            &surface_view,
-            &frame,
-            &inputs,
-        );
-        let models = match draw_result {
-            Ok(models) => models,
-            Err(error) => {
-                // Submit what was drawn into `output` before it is dropped.
-                renderer.flush_frame_submission();
-                renderer.set_scale_factor(old_scale_factor);
-                renderer.resize(old_width, old_height);
-                render.mark_dirty();
-                return Err(error);
-            }
-        };
-        let _non_root = romacs_renderer_wgpu::diagnostics::Span::new(
-            romacs_display_protocol::present_trace::Stage::NonRootStart,
-            romacs_display_protocol::present_trace::Stage::NonRootEnd,
-            render.emacs_frame_id,
-            frame.presentation_id,
-        );
-        if let Some(placement) = native_placement {
-            renderer.place_native_content_with_opacity(
-                placement,
-                frame.background,
-                render.applied_frame_alpha,
-            );
-        }
-        renderer.set_scale_factor(old_scale_factor);
-        renderer.resize(old_width, old_height);
-        return Ok(RenderedFrameSurface { output, frame, models });
-    }
 
     let draw_result = full_render::onto_target(
         renderer,
