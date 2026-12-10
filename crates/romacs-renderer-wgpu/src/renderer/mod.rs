@@ -127,8 +127,6 @@ pub struct WgpuRenderer {
     /// Whether the frame has the focus, which lights its cursor; the
     /// compositor sets it before each frame.
     pub cursor_focused: bool,
-    /// The renderer's epoch, which the shaders' time counts from.
-    pub(super) render_start_time: romacs_display_protocol::frame_time::EventTime,
     pub glyph_stats: GlyphRenderStats,
     /// Absolute time this frame's animation samples target (the frame tick's
     /// target presentation time). Set by the runtime before each render so
@@ -767,7 +765,6 @@ impl WgpuRenderer {
             scale_factor,
             cursor_look: romacs_display_protocol::CursorLookConfig::default(),
             cursor_focused: true,
-            render_start_time,
             glyph_stats: GlyphRenderStats::new(),
             frame_sample: romacs_display_protocol::frame_time::FrameSample::new(
                 render_start_time,

@@ -1,4 +1,7 @@
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+};
 use wgpu::util::DeviceExt;
 
 use crate::vertex::Uniforms;
@@ -22,6 +25,9 @@ impl DrawParameters {
 pub(in crate::renderer) struct DrawParameterCache {
     layout: wgpu::BindGroupLayout,
     entries: RefCell<VecDeque<([u32; 4], DrawParameters)>>,
+    /// Snapshots created since the last `take_created`: each one a buffer
+    /// and a bind group, which a steady frame must not need.
+    created: Cell<usize>,
 }
 
 impl DrawParameterCache {
@@ -29,7 +35,13 @@ impl DrawParameterCache {
         Self {
             layout,
             entries: RefCell::new(VecDeque::new()),
+            created: Cell::new(0),
         }
+    }
+
+    /// How many snapshots were created since the last call.
+    pub(in crate::renderer) fn take_created(&self) -> usize {
+        self.created.replace(0)
     }
 
     pub(in crate::renderer) fn get(
@@ -72,6 +84,7 @@ impl DrawParameterCache {
                 }],
             }),
         };
+        self.created.set(self.created.get() + 1);
         if entries.len() == 64 {
             entries.pop_front();
         }

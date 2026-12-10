@@ -1,7 +1,7 @@
 //! Glyphs methods for WgpuRenderer.
 
 use super::super::glyph_atlas::WgpuGlyphAtlas;
-use super::super::vertex::{CoverageGlyphVertex, RectVertex, Uniforms};
+use super::super::vertex::{CoverageGlyphVertex, RectVertex};
 use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, ResolvedCursorPaint};
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::glyph_pass::GlyphPassOptions;
@@ -923,7 +923,7 @@ impl WgpuRenderer {
         // The panes over everything the windows drew (VM2-PANE-CHROME).
         self.pane_quads += self.draw_panes(&mut ctx.pass, frame_glyphs, &draw);
         drop(ctx);
-        stats.buffers_created = self.arenas.buffers_created_since_snapshot() as usize;
+        stats.buffers_created = self.arenas.buffers_created_since_snapshot() as usize + self.draw_parameters.take_created();
         self.glyph_stats = stats.clone();
         stats.log_if_enabled();
         self.submit_root_glyphs(encoder, root_gpu_timing, frame_glyphs);
@@ -1049,16 +1049,9 @@ impl WgpuRenderer {
         let logical_size = mapping.surface_logical_size();
         let logical_w = logical_size.width();
         let logical_h = logical_size.height();
-        let elapsed = self
-            .frame_sample
-            .since_at_presentation(self.render_start_time)
-            .as_secs_f32();
-        let uniforms = Uniforms {
-            screen_size: [logical_w, logical_h],
-            time: elapsed,
-            content_alpha: 1.0,
-        };
-        let draw = self.parameters(uniforms.screen_size, uniforms.time);
+        // No glyph-pass shader reads `time`: a live clock here would key a
+        // new parameter buffer and bind group into the cache every frame.
+        let draw = self.parameters([logical_w, logical_h], 0.0);
         (logical_w, logical_h, draw)
     }
 
