@@ -134,7 +134,8 @@ pub(crate) struct Options {
     pub multibyte_syntax_as_symbol: bool,
     pub open_paren_in_column_0_is_defun_start: bool,
     pub comment_use_syntax_ppss: bool,
-    /// `syntax-propertize--done' when `parse-sexp-lookup-properties' is set.
+    /// `syntax-propertize--done` when `parse-sexp-lookup-properties` is set,
+    /// `i64::MAX` where the live ZV, which GNU reads, leaves nothing pending.
     pub propertize_done: Option<i64>,
 }
 
@@ -418,9 +419,7 @@ impl<T: Text> Scanner<'_, T> {
     pub(crate) fn update_forward(&self, charpos: i64) -> R<()> {
         // UPDATE_SYNTAX_TABLE_FORWARD's just-in-time parse_sexp_propertize.
         match self.options.propertize_done {
-            Some(done) if done <= charpos && done < self.zv.char => {
-                Err(Halt::Propertize(self.zv.char.min(charpos + 1), charpos))
-            }
+            Some(done) if done <= charpos && done < self.zv.char => Err(Halt::Propertize(self.zv.char.min(charpos + 1), charpos)),
             _ => Ok(()),
         }
     }
