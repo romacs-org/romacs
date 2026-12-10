@@ -2,6 +2,7 @@
 editor's runtime directory, where every file is memory-only to the editor
 (lisp/session/romacs-ram-files.el): no backup, no auto-save, no place in a
 restart's session image (romacs#371)."""
+import importlib
 from pathlib import Path
 import re
 import sys
@@ -64,6 +65,15 @@ class Harnesses(unittest.TestCase):
                 session = perkey_live.Session(types.SimpleNamespace(tools=None, home=home), Path(base) / 'tree', False)
                 env = session.env()
                 self.assert_apart(env, session.root / 'work', Path(env['TMPDIR']), Path(env['XDG_STATE_HOME']))
+
+    def test_every_migrated_harness_binds_the_helper_by_its_name(self):
+        # An import put beside another must not take that one's alias.
+        for name in MIGRATED:
+            module = importlib.import_module(name)
+            self.assertIs(getattr(module, 'private_runtime', None), private_runtime, name)
+            aliases = [key for key, value in vars(module).items() if value is private_runtime]
+            self.assertEqual(aliases, ['private_runtime'], name)
+        self.assertIs(importlib.import_module('user_shadowing_live').ff, importlib.import_module('find_file_live'))
 
     def test_no_migrated_harness_names_a_runtime_of_its_own(self):
         for name in MIGRATED:

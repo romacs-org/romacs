@@ -32,8 +32,8 @@ import tempfile
 import time
 
 import fileio_live as fio
-import find_file_live
-import private_runtime as ff
+import find_file_live as ff
+import private_runtime
 import live_oracle as live
 
 SHADOWED = (('romacs-agent-diff', 'lisp/agents/romacs-agent-diff.el'), ('hexl', 'lisp/hexl.el'))

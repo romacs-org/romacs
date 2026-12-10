@@ -486,8 +486,7 @@ class Session:
         log = (self.root / 'compositor.log').open('w')
         self.compositor = subprocess.Popen([shutil.which('labwc', path=env['PATH']) or 'labwc', '-C', str(config)],
                                            env=private_runtime.compositor_env(env, self.root), stdout=log, stderr=log)
-        self.wait(lambda: any(p.is_socket() for p in self.root.glob('wayland-*')), 20, 'compositor')
-        env['WAYLAND_DISPLAY'] = str(next(p for p in self.root.glob('wayland-*') if p.is_socket()))
+        env['WAYLAND_DISPLAY'] = str(self.wait(lambda: next((p for p in self.root.glob('wayland-*') if p.is_socket()), None), 20, 'compositor'))
         subprocess.run([shutil.which('wlr-randr', path=env['PATH']) or 'wlr-randr', '--output', 'HEADLESS-1',
                         '--custom-mode', self.args.mode], env=env, check=True, timeout=15)
         # A held key gives the seat a keyboard before the client starts.
@@ -626,8 +625,8 @@ class Session:
     def wait(self, pred, timeout, what):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            if pred():
-                return
+            if value := pred():
+                return value
             if self.process is not None and self.process.poll() is not None:
                 raise Invalid(f'{what}: binary exited {self.process.returncode}')
             time.sleep(.05)
