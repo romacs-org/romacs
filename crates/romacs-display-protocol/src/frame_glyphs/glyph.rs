@@ -118,35 +118,6 @@ pub struct MaterializedFaceData {
     pub overstrike: bool,
 }
 
-/// Which scroll bar, of all the ones a presentation draws.
-///
-/// A window draws at most one scroll bar per axis, so naming the window and
-/// the axis names the bar. Two crates need this vocabulary: the compositor
-/// answers "which scroll bar is the pointer over" against the projection that
-/// placed the panes, and the renderer recognises the same bar while walking
-/// the glyphs. Neither can pass the other a pointer position instead — the
-/// glyph rects are in the destination presentation and a pointer position is
-/// on the root surface, and while a pane is in motion those are different
-/// pixels.
-#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
-pub struct ScrollBarIdentity {
-    window: DisplayWindowId,
-    /// Matches `FrameGlyph::ScrollBar::horizontal`; a window's two bars differ
-    /// in nothing else.
-    horizontal: bool,
-}
-
-impl ScrollBarIdentity {
-    /// Deliberately the whole surface: this is an identity, and the only thing
-    /// anyone does with it is compare it to another one. Accessors for the
-    /// window and the axis would be a second way to describe a bar, which is
-    /// how the two sides come to disagree.
-    #[must_use]
-    pub const fn new(window: DisplayWindowId, horizontal: bool) -> Self {
-        Self { window, horizontal }
-    }
-}
-
 /// A single glyph to render
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum FrameGlyph {
@@ -321,36 +292,6 @@ pub enum FrameGlyph {
         color: Color,
     },
 
-    /// Scroll bar (GPU-rendered)
-    ScrollBar {
-        /// Window identifier this scroll bar belongs to.
-        window_id: DisplayWindowId,
-        /// Layout row role for ordering.
-        row_role: GlyphRowRole,
-        /// Authoritative clip rect in frame coordinates.
-        clip_rect: Option<Rect>,
-        /// True for horizontal, false for vertical
-        horizontal: bool,
-        /// Frame-absolute position and dimensions of the scroll bar track
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        /// GNU-compatible scroll-bar semantic position.
-        position: i64,
-        /// GNU-compatible visible portion size.
-        portion: i64,
-        /// GNU-compatible whole buffer/content size.
-        whole: i64,
-        /// Thumb start position (pixels from track start)
-        thumb_start: f32,
-        /// Thumb size (pixels)
-        thumb_size: f32,
-        /// Track background color
-        track_color: Color,
-        /// Thumb color
-        thumb_color: Color,
-    },
 }
 
 impl FrameGlyph {
@@ -455,24 +396,6 @@ impl FrameGlyph {
         matches!(self, FrameGlyph::Image { .. })
     }
 
-    /// This glyph's identity as a scroll bar, if it is one.
-    ///
-    /// The producer and the drawing adapter both need to name "that scroll
-    /// bar" without sharing a pointer position: the compositor resolves which
-    /// one a pointer is over, and the renderer has to recognise the same bar
-    /// while walking the glyphs. Deriving both from this one accessor is what
-    /// keeps them from disagreeing about what identity means.
-    pub fn scroll_bar_identity(&self) -> Option<ScrollBarIdentity> {
-        match self {
-            FrameGlyph::ScrollBar {
-                window_id,
-                horizontal,
-                ..
-            } => Some(ScrollBarIdentity::new(*window_id, *horizontal)),
-            _ => None,
-        }
-    }
-
     /// Owning window id for any window-attached glyph. `None` for the
     /// frame-level background and detached terminal glyphs.
     pub fn window_id(&self) -> Option<DisplayWindowId> {
@@ -482,8 +405,7 @@ impl FrameGlyph {
             | FrameGlyph::Image { window_id, .. }
             | FrameGlyph::Surface { window_id, .. }
             | FrameGlyph::FringeBitmap { window_id, .. }
-            | FrameGlyph::Border { window_id, .. }
-            | FrameGlyph::ScrollBar { window_id, .. } => Some(*window_id),
+            | FrameGlyph::Border { window_id, .. } => Some(*window_id),
             FrameGlyph::Background { .. } => None,
         }
     }
@@ -497,8 +419,7 @@ impl FrameGlyph {
             | FrameGlyph::Image { window_id, .. }
             | FrameGlyph::Surface { window_id, .. }
             | FrameGlyph::FringeBitmap { window_id, .. }
-            | FrameGlyph::Border { window_id, .. }
-            | FrameGlyph::ScrollBar { window_id, .. } => Some(window_id),
+            | FrameGlyph::Border { window_id, .. } => Some(window_id),
             FrameGlyph::Background { .. } => None,
         }
     }
@@ -511,8 +432,7 @@ impl FrameGlyph {
             | FrameGlyph::Image { row_role, .. }
             | FrameGlyph::Surface { row_role, .. }
             | FrameGlyph::FringeBitmap { row_role, .. }
-            | FrameGlyph::Border { row_role, .. }
-            | FrameGlyph::ScrollBar { row_role, .. } => Some(*row_role),
+            | FrameGlyph::Border { row_role, .. } => Some(*row_role),
             FrameGlyph::Background { .. } => None,
         }
     }
@@ -525,8 +445,7 @@ impl FrameGlyph {
             | FrameGlyph::Image { clip_rect, .. }
             | FrameGlyph::Surface { clip_rect, .. }
             | FrameGlyph::FringeBitmap { clip_rect, .. }
-            | FrameGlyph::Border { clip_rect, .. }
-            | FrameGlyph::ScrollBar { clip_rect, .. } => *clip_rect,
+            | FrameGlyph::Border { clip_rect, .. } => *clip_rect,
             FrameGlyph::Background { .. } => None,
         }
     }
@@ -552,7 +471,6 @@ impl FrameGlyph {
             | FrameGlyph::Image { x, y, width, height, .. }
             | FrameGlyph::Surface { x, y, width, height, .. }
             | FrameGlyph::Border { x, y, width, height, .. }
-            | FrameGlyph::ScrollBar { x, y, width, height, .. }
             | FrameGlyph::FringeBitmap { x, y, width, height, .. } => {
                 Some(Rect::new(*x, *y, *width, *height))
             }

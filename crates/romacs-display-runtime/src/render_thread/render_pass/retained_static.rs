@@ -56,7 +56,6 @@ pub(super) fn is_valid(render: &GuiFrameRenderState, size: SnapshotSize) -> bool
 /// choice and the frame-post step that follows.
 ///
 /// Answers what the retained frame pictures of the native models.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     renderer: &mut WgpuRenderer,
     native: &GuiFrameNativeWindowState,
@@ -64,7 +63,6 @@ pub(super) fn draw(
     composition_view: &wgpu::TextureView,
     frame: &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
     inputs: &FrameDrawInputs<'_>,
-    hovered_scroll_bar: Option<romacs_display_protocol::ScrollBarIdentity>,
 ) -> Result<ModelPicture, super::surface::FrameRenderFailure> {
     let Some(native_size) = SnapshotSize::new(native.content_size().0, native.content_size().1)
     else {
@@ -131,7 +129,7 @@ pub(super) fn draw(
             ))
             .blit_retained(&rs.bind_group);
     }
-    draw_front(renderer, native, render, composition_view, frame, inputs, hovered_scroll_bar);
+    draw_front(renderer, native, render, composition_view, frame, inputs);
     frame_stats::count(&frame_stats::COMPOSITE_ONLY_FRAMES);
     Ok(retained_frame_picture(
         render.compositor.retained_static.as_ref().map(|rs| &rs.models),
@@ -146,10 +144,9 @@ fn draw_front(
     view: &wgpu::TextureView,
     frame: &FrameGlyphBuffer,
     mapping: &FrameDrawInputs<'_>,
-    hovered_scroll_bar: Option<romacs_display_protocol::ScrollBarIdentity>,
 ) {
     renderer.cursor_focused = render.cursor.focused();
-    renderer.render_cursor_only(view, frame, mapping.present_mapping, true, hovered_scroll_bar);
+    renderer.render_cursor_only(view, frame, mapping.present_mapping, true);
     super::chrome::transient_overlays::draw_busy(renderer, render, view, frame, native.content_size());
 }
 

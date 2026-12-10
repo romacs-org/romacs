@@ -10,7 +10,7 @@ use super::scissor::SurfaceScissor;
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::frame_glyphs::{
-    CursorStyle, DisplaySlotId, FrameGlyph, FrameGlyphBuffer, GlyphRowRole, ScrollBarIdentity,
+    CursorStyle, DisplaySlotId, FrameGlyph, FrameGlyphBuffer, GlyphRowRole,
 };
 use romacs_display_protocol::gradient::{ColorStop, Gradient};
 use romacs_display_protocol::types::FaceId;
@@ -1143,7 +1143,9 @@ impl WgpuRenderer {
         glyph_atlas: &mut WgpuGlyphAtlas,
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
-        hovered_scroll_bar: Option<ScrollBarIdentity>,
+        // Was the hovered scroll bar; scroll bars are gone. Kept until
+        // romacs-font's render_scripts test stops passing it.
+        _no_scroll_bar: Option<std::convert::Infallible>,
     ) {
         self.render_frame_glyphs_impl(
             view,
@@ -1151,7 +1153,6 @@ impl WgpuRenderer {
             glyph_atlas,
             mapping,
             cursor_visible,
-            hovered_scroll_bar,
             false,
             None,
         );
@@ -1165,7 +1166,6 @@ impl WgpuRenderer {
         glyph_atlas: &mut WgpuGlyphAtlas,
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
-        hovered_scroll_bar: Option<ScrollBarIdentity>,
         load_existing: bool,
         scissor: Option<(u32, u32, u32, u32)>,
     ) {
@@ -1264,7 +1264,6 @@ impl WgpuRenderer {
             faces,
             cursor_visible,
             cursor_inverse_video: self.active_cursor_inverse_video(frame_glyphs, cursor_visible),
-            hovered_scroll_bar,
             logical_w,
             device_scale: surface.device_scale(),
             glyph_cull_bounds: scissor.map(|clip| clip.cull_bounds(surface.device_scale())),
@@ -1420,14 +1419,12 @@ impl WgpuRenderer {
     /// for clean top-layer cursor styles (bar/hbar/hollow); the filled-box
     /// inverse-video cursor paints through the ordinary scene path.
     /// See `CursorStyle::is_clean_top_layer`.
-    #[allow(clippy::too_many_arguments)]
     pub fn render_cursor_only(
         &mut self,
         view: &wgpu::TextureView,
         frame_glyphs: &FrameGlyphBuffer,
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
-        hovered_scroll_bar: Option<ScrollBarIdentity>,
     ) {
         assert_frame_mapping(mapping, frame_glyphs);
         let (logical_w, _, draw) = self.prepare_frame_uniforms(mapping);
@@ -1436,7 +1433,6 @@ impl WgpuRenderer {
             faces: &frame_glyphs.faces,
             cursor_visible,
             cursor_inverse_video: None,
-            hovered_scroll_bar,
             logical_w,
             device_scale: mapping.surface().device_scale(),
             glyph_cull_bounds: None,

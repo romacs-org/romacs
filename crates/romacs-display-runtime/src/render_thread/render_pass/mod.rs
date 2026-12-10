@@ -290,7 +290,6 @@ fn render_frame_window_contents_reserved(
         .root_frame_point_from_surface(render.mouse_pos.0, render.mouse_pos.1)
         .unwrap_or((-1.0, -1.0));
     if retained_static::is_eligible(compositor_only_hint, render) {
-        let hovered_scroll_bar = render.hovered_scroll_bar(&frame);
         let draw_result = retained_static::draw(
             renderer,
             native,
@@ -298,7 +297,6 @@ fn render_frame_window_contents_reserved(
             &composition_view,
             &frame,
             &inputs,
-            hovered_scroll_bar,
         );
         let models = match draw_result {
             Ok(models) => models,

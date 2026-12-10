@@ -5,8 +5,7 @@
 //! the main frame's glyph handling.
 //!
 //! Handles: Char (with overstrike, composed, decorations), Stretch (with stipple),
-//! Background, Border, Cursor (all styles), ScrollBar (with rounded
-//! thumbs), Image, Surface.
+//! Background, Border, Cursor (all styles), Image, Surface.
 
 use super::super::glyph_atlas::{
     AnyAtlasEntry, ComposedGlyphKey, GlyphKey, SubpixelRequest, WgpuGlyphAtlas,
@@ -264,7 +263,6 @@ impl WgpuRenderer {
         let mut cursor_bg_vertices: Vec<RectVertex> = Vec::new();
         let mut cursor_vertices: Vec<RectVertex> = Vec::new();
         let mut fringe_vertices: Vec<RectVertex> = Vec::new();
-        let mut scroll_bar_thumbs: Vec<(f32, f32, f32, f32, f32, Color)> = Vec::new();
 
         // --- Step 1: Collect backgrounds ---
         let row_bands = super::layer_backgrounds::RowBgBands::collect(frame, faces);
@@ -407,72 +405,25 @@ impl WgpuRenderer {
             }
         }
 
-        // --- Collect cursors, borders, scroll bars ---
+        // --- Collect cursors and borders ---
         for glyph in &frame.glyphs {
-            match glyph {
-                FrameGlyph::Border {
-                    x,
-                    y,
-                    width,
-                    height,
+            if let FrameGlyph::Border {
+                x,
+                y,
+                width,
+                height,
+                color,
+                ..
+            } = glyph
+            {
+                self.add_rect(
+                    &mut cursor_vertices,
+                    *x + offset_x,
+                    *y + offset_y,
+                    *width,
+                    *height,
                     color,
-                    ..
-                } => {
-                    self.add_rect(
-                        &mut cursor_vertices,
-                        *x + offset_x,
-                        *y + offset_y,
-                        *width,
-                        *height,
-                        color,
-                    );
-                }
-                FrameGlyph::ScrollBar {
-                    window_id: _,
-                    row_role: _,
-                    clip_rect: _,
-                    horizontal,
-                    x,
-                    y,
-                    width,
-                    height,
-                    position: _,
-                    portion: _,
-                    whole: _,
-                    thumb_start,
-                    thumb_size,
-                    track_color,
-                    thumb_color,
-                } => {
-                    // Track
-                    self.add_rect(
-                        &mut cursor_vertices,
-                        *x + offset_x,
-                        *y + offset_y,
-                        *width,
-                        *height,
-                        track_color,
-                    );
-                    // Thumb (rounded)
-                    let (tx, ty, tw, th) = if *horizontal {
-                        (
-                            *x + offset_x + *thumb_start,
-                            *y + offset_y,
-                            *thumb_size,
-                            *height,
-                        )
-                    } else {
-                        (
-                            *x + offset_x,
-                            *y + offset_y + *thumb_start,
-                            *width,
-                            *thumb_size,
-                        )
-                    };
-                    let radius = tw.min(th) * super::layer_chrome::SCROLL_BAR_THUMB_RADIUS;
-                    scroll_bar_thumbs.push((tx, ty, tw, th, radius, *thumb_color));
-                }
-                _ => {}
+                );
             }
         }
 
@@ -1432,33 +1383,6 @@ impl WgpuRenderer {
                 pass.set_bind_group(0, draw.binding(), &[]);
                 pass.set_vertex_buffer(0, upload.buffer_slice());
                 pass.draw(0..cursor_vertices.len() as u32, 0..1);
-            }
-
-            // --- Draw scroll bar thumbs (rounded) ---
-            if !scroll_bar_thumbs.is_empty() {
-                let mut rounded_verts: Vec<RoundedRectVertex> = Vec::new();
-                for (tx, ty, tw, th, radius, color) in &scroll_bar_thumbs {
-                    self.add_rounded_rect(
-                        &mut rounded_verts,
-                        *tx,
-                        *ty,
-                        *tw,
-                        *th,
-                        0.0,
-                        *radius,
-                        color,
-                    );
-                }
-                if let Some(upload) =
-                    self.arenas
-                        .rounded
-                        .upload(&self.device, &self.queue, &rounded_verts)
-                {
-                    pass.set_pipeline(rounded_rect_pl);
-                    pass.set_bind_group(0, draw.binding(), &[]);
-                    pass.set_vertex_buffer(0, upload.buffer_slice());
-                    pass.draw(0..rounded_verts.len() as u32, 0..1);
-                }
             }
         }
 

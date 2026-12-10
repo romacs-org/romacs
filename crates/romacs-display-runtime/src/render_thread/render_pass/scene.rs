@@ -35,7 +35,6 @@ pub(super) fn render_frame_root_glyphs(
     cursor_visible: bool,
 ) {
     frame_stats::count(&frame_stats::ROOT_GLYPH_PASSES);
-    let hovered_scroll_bar = render.hovered_scroll_bar(frame);
     if let Some(atlas) = render.compositor.glyph_atlas.as_mut() {
         atlas.set_current_frame_fonts(frame.font_bindings());
     }
@@ -43,7 +42,7 @@ pub(super) fn render_frame_root_glyphs(
     // child frame drawn after the root reads it too.
     renderer.cursor_focused = render.cursor.focused();
     let size = romacs_renderer_wgpu::SnapshotSize::new(renderer.width(), renderer.height())
-        .filter(|_| pictured(render, frame, hovered_scroll_bar.is_some()));
+        .filter(|_| pictured(render, frame));
     if let Some(size) = size
         && render.compositor.root_picture.as_ref().is_none_or(|picture| !picture.fits(size))
     {
@@ -69,7 +68,7 @@ pub(super) fn render_frame_root_glyphs(
                 atlas,
                 present_mapping,
                 cursor_visible,
-                hovered_scroll_bar,
+                None,
             ),
         }
     });
@@ -79,7 +78,7 @@ pub(super) fn render_frame_root_glyphs(
 
 /// Whether FRAME's root pass is drawn through the root picture: whether its
 /// pixels, cursors apart, are a function of its glyphs, tables and settings
-/// alone. Not under a pointer's highlight (a HOVERED scroll bar), a box border that animates, or with media glyphs, whose textures
+/// alone. Not under a box border that animates, or with media glyphs, whose textures
 /// change under the frame; nor under `ROMACS_DISABLE_RETAINED_ROOT`.  A
 /// translucent frame is pictured too: through the picture it holds the same
 /// pixels, alpha and all, as its whole pass draws (root_picture_test,
@@ -87,7 +86,6 @@ pub(super) fn render_frame_root_glyphs(
 fn pictured(
     render: &GuiFrameRenderState,
     frame: &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
-    hovered: bool,
 ) -> bool {
     use romacs_display_protocol::frame_glyphs::FrameGlyph;
     let plain = |glyph: &FrameGlyph| {
@@ -98,11 +96,9 @@ fn pictured(
                 | FrameGlyph::Background { .. }
                 | FrameGlyph::Border { .. }
                 | FrameGlyph::FringeBitmap { .. }
-                | FrameGlyph::ScrollBar { .. }
         )
     };
-    !hovered
-        && !render.compositor.renderer_effects.needs_redraw()
+    !render.compositor.renderer_effects.needs_redraw()
         && !frame.faces.values().any(|face| face.box_corner_radius > 0 && face.box_border_style.is_fancy())
         && frame.glyphs.iter().all(plain)
         && std::env::var_os("ROMACS_DISABLE_RETAINED_ROOT").is_none()

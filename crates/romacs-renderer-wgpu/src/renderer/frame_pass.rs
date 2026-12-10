@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use romacs_display_protocol::DeviceScale;
 use romacs_display_protocol::face::{BoxType, BoxVerticalEdges};
 use romacs_display_protocol::frame_glyphs::{
-    FrameGlyphBuffer, GlyphRowRole, ScrollBarIdentity,
+    FrameGlyphBuffer, GlyphRowRole,
 };
 use romacs_display_protocol::types::{Color, Rect};
 
@@ -35,13 +35,6 @@ pub(super) struct FrameParams<'a> {
     pub(super) cursor_visible: bool,
     /// The glyph the active filled-box cursor covers, drawn in inverse video.
     pub(super) cursor_inverse_video: Option<InverseVideoCell>,
-    /// Which scroll bar the pointer is over, resolved by the compositor.
-    ///
-    /// An identity rather than a position: the pointer's position is on the
-    /// root surface and every rect in this buffer is in the presentation being
-    /// drawn, and while a pane is in motion those name different pixels. A
-    /// draw phase has no way to tell them apart, so it is given the answer.
-    pub(super) hovered_scroll_bar: Option<ScrollBarIdentity>,
     /// Logical frame width from `prepare_frame_uniforms`.
     pub(super) logical_w: f32,
     /// Native pixels per logical pixel for device-defined decoration widths.

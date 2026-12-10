@@ -50,7 +50,6 @@ impl WgpuRenderer {
             faces: &frame.faces,
             cursor_visible: false,
             cursor_inverse_video: None,
-            hovered_scroll_bar: None,
             logical_w: frame.width,
             device_scale,
             glyph_cull_bounds: Some(area),

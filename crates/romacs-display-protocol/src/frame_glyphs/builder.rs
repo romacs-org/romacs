@@ -627,41 +627,6 @@ impl FrameGlyphBuffer {
         });
     }
 
-    /// Add a scroll bar glyph (GPU-rendered)
-    pub fn add_scroll_bar(
-        &mut self,
-        horizontal: bool,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        position: i64,
-        portion: i64,
-        whole: i64,
-        thumb_start: f32,
-        thumb_size: f32,
-        track_color: Color,
-        thumb_color: Color,
-    ) {
-        self.glyphs.push(FrameGlyph::ScrollBar {
-            window_id: self.current_window_id,
-            row_role: self.current_row_role,
-            clip_rect: self.current_clip_rect,
-            horizontal,
-            x,
-            y,
-            width,
-            height,
-            position,
-            portion,
-            whole,
-            thumb_start,
-            thumb_size,
-            track_color,
-            thumb_color,
-        });
-    }
-
     /// Get glyph count
     pub fn len(&self) -> usize {
         self.glyphs.len()

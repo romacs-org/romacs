@@ -1049,7 +1049,7 @@ fn composite_matches_full_render() {
         ))
         .blit_retained(&bg);
     h.renderer
-        .render_cursor_only(&vc, &frame, mapping_for(&frame, W, H), true, None);
+        .render_cursor_only(&vc, &frame, mapping_for(&frame, W, H), true);
     let comp = read_tex(&h.renderer, &tc);
 
     // Compare: allow tiny per-channel tolerance for the sRGB blit round-trip.
@@ -1101,7 +1101,7 @@ fn composite_cursor_colors(h: &mut Harness) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             .begin_draw(romacs_renderer_wgpu::renderer::RenderTarget::new(&view, mapping_for(&frame_a, W, H).surface()))
             .blit_retained(&bg);
         if let Some(frame) = frame {
-            h.renderer.render_cursor_only(&view, frame, mapping_for(frame, W, H), true, None);
+            h.renderer.render_cursor_only(&view, frame, mapping_for(frame, W, H), true);
         }
         read_tex(&h.renderer, &texture)
     };

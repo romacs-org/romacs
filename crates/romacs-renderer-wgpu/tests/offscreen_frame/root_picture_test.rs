@@ -54,7 +54,6 @@ fn face(frame: &mut FrameGlyphBuffer, id: u32, fg: Color, bg: Color) {
 #[expect(
     clippy::too_many_lines,
     clippy::cast_precision_loss,
-    clippy::cast_possible_wrap,
     reason = "one scene's whole frame, built in one place from a test's few rows and columns"
 )]
 fn scene_frame(scene: &Scene, scale: f32, shared_slots: bool) -> FrameGlyphBuffer {
@@ -148,20 +147,6 @@ fn scene_frame(scene: &Scene, scale: f32, shared_slots: bool) -> FrameGlyphBuffe
         );
         frame.push_fringe_bitmap(SPLIT + 2.0, 1.0 + 3.0 * ROW, 2.0, ROW, 1, FaceId::new(NORMAL), FringeSide::Left);
     }
-    frame.add_scroll_bar(
-        false,
-        W as f32 - 4.0,
-        0.0,
-        4.0,
-        52.0,
-        scene.first as i64,
-        4,
-        10,
-        scene.first as f32 * 5.0,
-        20.0,
-        Color::rgb(0.2, 0.2, 0.2),
-        Color::rgb(0.6, 0.6, 0.6),
-    );
     // The mode line shows point's line and column, as a status bar does.
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
     frame.add_stretch(
