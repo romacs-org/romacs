@@ -11,9 +11,10 @@ use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::RectInstance;
 use super::frame_pass::{BoxSpanSet, ChromeLayerVertices, FrameParams, FramePassCtx};
 use super::scissor::SurfaceScissor;
+use super::layer_text::TextStreams;
 use super::{GlyphRenderStats, PassPipelines, WgpuRenderer};
 use romacs_display_protocol::DeviceScale;
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
+use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 
 /// How a glyph pass meets its target.
 pub(super) struct GlyphPassOptions {
@@ -40,28 +41,27 @@ pub(crate) struct ChildContent {
     pub(crate) stencil: bool,
 }
 
-/// The vertex layers a glyph pass collects before it draws.
+mod walk;
+
+/// The layers a glyph pass collects before it draws.
 pub(super) struct GlyphLayers {
-    box_spans: BoxSpanSet,
+    pub(super) box_spans: BoxSpanSet,
     /// Window, stretch, character and image backgrounds of the text rows.
     backgrounds: Vec<RectInstance>,
     /// Fringe bitmaps, over the backgrounds and under the text.
     fringes: Vec<RectInstance>,
     /// Chrome rows' backgrounds, drawn before their text.
-    overlay_backgrounds: Vec<RectInstance>,
+    pub(super) overlay_backgrounds: Vec<RectInstance>,
     chrome: ChromeLayerVertices,
+    /// The text rows' glyph quads, then the chrome rows'.
+    pub(super) text: [TextStreams; 2],
+    /// The text rows' underlines, overlines and strike-throughs, then the chrome rows'.
+    pub(super) lines: [Vec<RectInstance>; 2],
+    /// The frame's glyph counts, before any is drawn.
+    stats: GlyphRenderStats,
 }
 
 impl WgpuRenderer {
-    /// Collect every layer PARAMS' frame draws.
-    pub(super) fn collect_glyph_layers(&mut self, params: &FrameParams<'_>) -> GlyphLayers {
-        let box_spans = self.collect_box_spans(params);
-        let (backgrounds, fringes) = self.collect_non_overlay_backgrounds(params);
-        let overlay_backgrounds = self.collect_overlay_backgrounds(params);
-        let chrome = self.collect_chrome_layers(params);
-        GlyphLayers { box_spans, backgrounds, fringes, overlay_backgrounds, chrome }
-    }
-
     /// Begin a glyph pass on VIEW in ENCODER as OPTIONS say, with DRAW's
     /// uniforms bound for every layer it draws.
     pub(super) fn begin_glyph_pass<'e>(
@@ -112,27 +112,17 @@ impl WgpuRenderer {
     pub(super) fn draw_glyph_layers(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
-        layers: &GlyphLayers,
+        mut layers: GlyphLayers,
         atlas: &mut WgpuGlyphAtlas,
     ) -> GlyphRenderStats {
-        let frame = ctx.params.frame_glyphs;
-        let mut stats = text_stats(frame);
-        let mut seen = super::stats::stats_enabled().then(super::layer_text::SeenGlyphKeys::default);
-        self.draw_background_rects(ctx, &layers.backgrounds, frame.background_alpha);
+        let mut stats = std::mem::take(&mut layers.stats);
+        self.draw_background_rects(ctx, &layers.backgrounds, ctx.params.frame_glyphs.background_alpha);
         self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &layers.fringes);
         self.draw_box_backgrounds(ctx, &layers.box_spans.spans);
         self.draw_pre_text_cursor_layers(ctx, &layers.chrome.cursor_bg);
         self.draw_selection_band(ctx);
-        self.draw_text_and_overlay_passes(
-            ctx,
-            &layers.box_spans,
-            &layers.overlay_backgrounds,
-            atlas,
-            &mut stats,
-            seen.as_mut(),
-        );
+        self.draw_text_and_overlay_passes(ctx, &layers, atlas, &mut stats);
         self.draw_cursor_layer(ctx, &layers.chrome);
-        (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
         stats.cache_hits = atlas.cache_hits_this_frame;
         stats.cache_misses = atlas.cache_misses_this_frame;
         stats.glyph_texture_uploads = atlas.cache_misses_this_frame;
@@ -175,12 +165,12 @@ impl WgpuRenderer {
             face_debug_call_id: 0,
             offset: content.offset,
         };
-        let layers = self.collect_glyph_layers(&params);
+        let layers = self.collect_glyph_layers(&params, atlas);
         let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor, stencil: content.stencil };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
         let pass = self.begin_glyph_pass(&mut encoder, view, &options, &draw, None);
         let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines, content.stencil) };
-        let stats = self.draw_glyph_layers(&mut ctx, &layers, atlas);
+        let stats = self.draw_glyph_layers(&mut ctx, layers, atlas);
         drop(ctx);
         stats.log_if_enabled();
         self.submit_commands([encoder.finish()]);
@@ -215,18 +205,4 @@ impl WgpuRenderer {
         };
         self.render_child_content(view, frame, glyph_atlas, cursor_visible, &content);
     }
-}
-
-/// FRAME's glyph counts, before any is drawn.
-fn text_stats(frame: &FrameGlyphBuffer) -> GlyphRenderStats {
-    let mut stats = GlyphRenderStats::new();
-    stats.total_frame_glyphs = frame.glyphs.len();
-    crate::cost::add(crate::cost::GLYPHS_WALKED, frame.glyphs.len());
-    for glyph in &frame.glyphs {
-        if let FrameGlyph::Char { composed, .. } = glyph {
-            stats.text_glyphs += 1;
-            stats.composed_glyphs += usize::from(composed.is_some());
-        }
-    }
-    stats
 }

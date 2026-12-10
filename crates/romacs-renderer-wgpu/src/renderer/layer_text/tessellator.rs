@@ -89,13 +89,18 @@ pub(in crate::renderer) struct TextTessellator<'r, 'p> {
     pub(in crate::renderer) renderer: &'r WgpuRenderer,
     pub(in crate::renderer) atlas: &'r mut WgpuGlyphAtlas,
     pub(in crate::renderer) params: &'r FrameParams<'p>,
-    pub(in crate::renderer) want_overlay: bool,
     pub(in crate::renderer) enable_subpixel: bool,
     /// Where the looked-up keys are counted, when the stats count them.
     pub(in crate::renderer) seen: Option<&'r mut SeenGlyphKeys>,
     pub(in crate::renderer) glyph_face_cache: Option<(FaceId, MaterializedFaceData)>,
     /// Collect [`RenderedCharBounds`] for the geometry diagnostics.
     pub(in crate::renderer) geometry_diagnostics: bool,
+}
+
+/// Whether FRAME's text may draw subpixel masks through ATLAS: only over
+/// an opaque frame, whose background the mask blends against.
+pub(in crate::renderer) fn subpixel_allowed(atlas: &WgpuGlyphAtlas, frame: &romacs_display_protocol::FrameGlyphBuffer) -> bool {
+    atlas.subpixel_enabled() && frame.background_alpha == 1.0
 }
 
 impl TextTessellator<'_, '_> {
@@ -118,16 +123,27 @@ impl TextTessellator<'_, '_> {
         true
     }
 
-    /// Tessellate the pass's characters into OUT, in glyph order.
-    pub(in crate::renderer) fn tessellate<const INK_ONLY: bool>(&mut self, out: &mut TextStreams) {
+    /// Tessellate the characters of one pass, the chrome rows' or the
+    /// text rows', into OUT, in glyph order.
+    pub(in crate::renderer) fn tessellate<const INK_ONLY: bool>(&mut self, out: &mut TextStreams, want_overlay: bool) {
         let glyphs = &self.params.frame_glyphs.glyphs;
         for (index, glyph) in glyphs.iter().enumerate() {
             if let FrameGlyph::Char { row_role, .. } = glyph
-                && row_role.is_chrome() == self.want_overlay
+                && row_role.is_chrome() == want_overlay
                 && let Some(paint) = self.char_paint(index, glyph)
             {
                 self.tessellate_char::<INK_ONLY>(out, &paint);
             }
+        }
+    }
+
+    /// Tessellate GLYPH, glyph INDEX, when a character, into its pass's
+    /// streams of OUT: the text rows', then the chrome rows'.
+    pub(in crate::renderer) fn tessellate_glyph(&mut self, out: &mut [TextStreams; 2], index: usize, glyph: &FrameGlyph) {
+        if let FrameGlyph::Char { row_role, .. } = glyph
+            && let Some(paint) = self.char_paint(index, glyph)
+        {
+            self.tessellate_char::<false>(&mut out[usize::from(row_role.is_chrome())], &paint);
         }
     }
 
