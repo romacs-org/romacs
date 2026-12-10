@@ -1356,13 +1356,6 @@ impl WgpuRenderer {
         self.surface_format
     }
 
-    /// The image cache, for a caller that needs a texture's own state rather
-    /// than the draw path's view of it — how much of it holds pixels, say, or
-    /// the texture itself.
-    pub fn image_cache(&self) -> &ImageCache {
-        &self.caches.image
-    }
-
     fn parameters(&self, size: [f32; 2], time: f32) -> draw::DrawParameters {
         self.parameters_with_alpha(size, time, 1.0)
     }

@@ -7,7 +7,7 @@
 
 use romacs_display_protocol::image_diagnostic::ImageDiagnostic;
 use romacs_display_protocol::{
-    ImageCacheUsage, ImageId, ImageLayoutExtent, ImageLoadToken, ImageRasterExtent, RetainedImageSet,
+    ImageCacheUsage, ImageId, ImageLoadToken, ImageRasterExtent, RetainedImageSet,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -22,14 +22,12 @@ const MAX_CACHE_MEMORY: usize = 64 * 1024 * 1024;
 
 /// Cached image with GPU texture
 pub struct CachedImage {
-    pub texture: wgpu::Texture,
+    /// The texture the bind group samples, owned here for the entry's life.
+    _texture: wgpu::Texture,
     pub view: wgpu::TextureView,
     pub bind_group: wgpu::BindGroup,
-    /// Uploaded texture dimensions in physical device pixels.
-    pub raster: ImageRasterExtent,
-    pub metadata: ImageMetadata,
     /// Memory size in bytes
-    pub memory_size: usize,
+    memory_size: usize,
     /// Monotonic access stamp for LRU eviction; refreshed by `get` (a `Cell`
     /// so draw-path lookups stay `&self`).
     last_access: Cell<u64>,
@@ -84,10 +82,6 @@ impl ImageResidencyLifecycle {
             self.retiring.remove(image);
         }
         releasable
-    }
-
-    fn clear(&mut self) {
-        self.retiring.clear();
     }
 }
 
@@ -284,11 +278,9 @@ impl ImageCache {
             size_bytes: memory_size,
         });
         let cached = CachedImage {
-            texture,
+            _texture: texture,
             view,
             bind_group,
-            raster,
-            metadata: decoded.metadata.clone(),
             memory_size,
             last_access: Cell::new(self.next_access_stamp()),
         };
@@ -333,11 +325,6 @@ impl ImageCache {
         Some(cached)
     }
 
-    /// Layout dimensions of a resident image.
-    pub(crate) fn get_dimensions(&self, image: ImageId) -> Option<ImageLayoutExtent> {
-        self.textures.get(&image).map(|cached| cached.metadata.layout)
-    }
-
     /// Whether the image is resident and not retiring.
     pub(crate) fn is_ready(&self, image: ImageId) -> bool {
         self.textures.contains_key(&image) && !self.residency.is_retiring(image)
@@ -373,14 +360,6 @@ impl ImageCache {
     /// Drain budget accounting events accumulated since the last call.
     pub(crate) fn drain_accounting(&mut self) -> Vec<crate::media_budget::MediaAccounting> {
         std::mem::take(&mut self.accounting)
-    }
-
-    /// Clear entire cache
-    pub fn clear(&mut self) {
-        self.residency.clear();
-        self.retained_images = RetainedImageSet::default();
-        self.textures.clear();
-        self.total_memory = 0;
     }
 }
 

@@ -25,6 +25,7 @@ struct DecodedSequenceFrame {
 
 impl DecodedImageSequence {
     /// Assemble a uniform-delay sequence from already-decoded frames.
+    #[cfg(test)]
     pub fn from_frames(
         frames: Vec<(u32, u32, Vec<u8>)>,
         delay: ImageFrameDelay,
@@ -207,7 +208,7 @@ impl ImageSequenceCacheState {
     }
 }
 
-/// Decoder/compositor cache shared by the image worker pool.
+/// Decoder/compositor cache shared by the semantic image decode jobs.
 ///
 /// It owns CPU-side composited animation frames only. GPU textures remain in
 /// `ImageCache`, keyed by `ImageId`; this separation matches GNU's independent
@@ -406,6 +407,7 @@ impl ImageSequenceCache {
         );
     }
 
+    #[cfg(test)]
     pub fn resident_bytes(&self) -> usize {
         self.state
             .lock()

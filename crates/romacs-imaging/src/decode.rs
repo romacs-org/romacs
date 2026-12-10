@@ -375,7 +375,7 @@ impl SemanticImageDecoder {
 
     /// Fully decode and realize pixels using the production decoder chain.
     /// Admission and decoding use the same byte snapshot. Metadata is computed
-    /// only after the whole decode finishes; bands and headers are not answers.
+    /// only after the whole decode finishes; a header is not an answer.
     pub fn decode(&self, request: SemanticImageRequest) -> Result<ImageMetadata, ImageDiagnostic> {
         self.decode_pixels(request).map(|decoded| decoded.metadata)
     }

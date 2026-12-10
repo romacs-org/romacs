@@ -19,14 +19,6 @@ impl WgpuRenderer {
         self.caches.image.memory_usage()
     }
 
-    /// Layout dimensions of a resident image
-    pub fn get_image_size(&self, image: ImageId) -> Option<(u32, u32)> {
-        self.caches
-            .image
-            .get_dimensions(image)
-            .map(|extent| extent.dimensions())
-    }
-
     /// Check if image is ready for rendering
     pub fn is_image_ready(&self, image: ImageId) -> bool {
         self.caches.image.is_ready(image)
