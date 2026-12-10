@@ -69,20 +69,16 @@ impl Media {
 /// glyph lent out mutable may change kind, so lending one forgets the
 /// count, and the glyphs are looked through instead; [`Self::update`]
 /// changes one and keeps it.
-#[derive(Clone)]
+#[derive(Default, Clone)]
 pub struct Glyphs {
     body: Arc<Vec<FrameGlyph>>,
     bars: Arc<Vec<FrameGlyph>>,
     /// Whether a glyph added now is a bar's.
     at_bars: bool,
-    /// The body's media glyphs, then the bars'; none while unknown.
-    media: Option<[Media; 2]>,
-}
-
-impl Default for Glyphs {
-    fn default() -> Self {
-        Self { body: Arc::default(), bars: Arc::default(), at_bars: false, media: Some([Media::default(); 2]) }
-    }
+    /// The body's media glyphs, then the bars': meant only while not
+    /// `uncounted`, since a glyph was lent out mutable.
+    media: [Media; 2],
+    uncounted: bool,
 }
 
 impl Glyphs {
@@ -102,32 +98,45 @@ impl Glyphs {
     /// the windows' stay shared.
     pub fn drop_bars(&mut self) {
         (self.bars, self.at_bars) = (Arc::default(), false);
-        if let Some(media) = &mut self.media { media[1] = Media::default(); }
+        self.media[1] = Media::default();
     }
 
     /// The media glyphs: as counted, or looked for when the count is unknown.
     fn media(&self) -> Media {
-        let Some([mut media, bars]) = self.media else { return Media::tally(self.iter()) };
+        if self.uncounted { return Media::tally(self.iter()) }
+        let [mut media, bars] = self.media;
         media.add(bars);
         debug_assert_eq!(media, Media::tally(self.iter()), "media glyphs miscounted");
         media
     }
 
-    /// Change the glyph at INDEX with CHANGE, its kind too, keeping the
-    /// media count: unknown while CHANGE runs, so a panic in it leaves the
-    /// glyphs looked through instead.
-    pub fn update(&mut self, index: usize, change: impl FnOnce(&mut FrameGlyph)) {
+    /// Change each glyph of RANGE with CHANGE, given its index, keeping
+    /// the media count: unknown while CHANGE runs, so a panic in it leaves
+    /// the glyphs looked through instead.
+    ///
+    /// # Panics
+    ///
+    /// Past the end, as a slice's index.
+    #[inline]
+    pub fn update(&mut self, range: std::ops::Range<usize>, mut change: impl FnMut(usize, &mut FrameGlyph)) {
+        assert!(
+            range.start <= range.end && range.end <= self.len(),
+            "glyph update range {}..{} out of bounds for len {}",
+            range.start,
+            range.end,
+            self.len(),
+        );
+        let uncounted = std::mem::replace(&mut self.uncounted, true);
         let body = self.body.len();
-        let (part, at) = if index < body { (0, index) } else { (1, index - body) };
-        let counted = self.media.take();
-        let Some(glyph) = Arc::make_mut(if part == 0 { &mut self.body } else { &mut self.bars }).get_mut(at) else {
-            self.media = counted;
-            return;
-        };
-        let was = Media::of(glyph);
-        change(glyph);
-        let is = Media::of(glyph);
-        self.media = counted.map(|mut media| { media[part].sub(was); media[part].add(is); media });
+        let (start, end) = (range.start.min(body), range.end.min(body));
+        if start < end {
+            change_each(&mut Arc::make_mut(&mut self.body)[start..end], start, &mut self.media[0], uncounted, &mut change);
+        }
+        let (start, end) = (range.start.max(body) - body, range.end.max(body) - body);
+        if start < end {
+            change_each(&mut Arc::make_mut(&mut self.bars)[start..end], body + start, &mut self.media[1], uncounted, &mut change);
+        }
+        self.uncounted = uncounted;
     }
 
     /// Whether any glyph draws media: an image or a shader surface.
@@ -187,7 +196,7 @@ impl Glyphs {
 
     #[inline]
     pub fn get_mut(&mut self, index: usize) -> Option<&mut FrameGlyph> {
-        self.media = None;
+        self.uncounted = true;
         let body = self.body.len();
         if index < body { Arc::make_mut(&mut self.body).get_mut(index) } else { Arc::make_mut(&mut self.bars).get_mut(index - body) }
     }
@@ -211,7 +220,7 @@ impl Glyphs {
 
     #[inline]
     pub fn iter_mut(&mut self) -> std::iter::Chain<std::slice::IterMut<'_, FrameGlyph>, std::slice::IterMut<'_, FrameGlyph>> {
-        self.media = None;
+        self.uncounted = true;
         Arc::make_mut(&mut self.body).iter_mut().chain(Arc::make_mut(&mut self.bars).iter_mut())
     }
 
@@ -229,7 +238,7 @@ impl Glyphs {
     /// The last glyph.
     #[inline]
     pub fn last_mut(&mut self) -> Option<&mut FrameGlyph> {
-        self.media = None;
+        self.uncounted = true;
         if self.bars.is_empty() { Arc::make_mut(&mut self.body).last_mut() } else { Arc::make_mut(&mut self.bars).last_mut() }
     }
 
@@ -242,7 +251,7 @@ impl Glyphs {
         let body = self.body.len();
         let (part, at) = if index < body { (0, index) } else { (1, index - body) };
         let glyph = Arc::make_mut(if part == 0 { &mut self.body } else { &mut self.bars }).remove(at);
-        if let Some(media) = &mut self.media { media[part].sub(Media::of(&glyph)); }
+        if !self.uncounted { self.media[part].sub(Media::of(&glyph)); }
         glyph
     }
 
@@ -251,11 +260,11 @@ impl Glyphs {
     pub fn push(&mut self, glyph: FrameGlyph) {
         let added = Media::of(&glyph);
         self.adding().push(glyph);
-        if let Some(media) = &mut self.media { media[usize::from(self.at_bars)].add(added); }
+        self.media[usize::from(self.at_bars)].add(added);
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&FrameGlyph) -> bool) {
-        self.media = None;
+        self.uncounted = true;
         Arc::make_mut(&mut self.body).retain(&mut keep);
         Arc::make_mut(&mut self.bars).retain(keep);
         self.recount();
@@ -263,7 +272,7 @@ impl Glyphs {
 
     /// Count the media glyphs anew.
     fn recount(&mut self) {
-        self.media = Some([Media::tally(self.body.iter()), Media::tally(self.bars.iter())]);
+        (self.media, self.uncounted) = ([Media::tally(self.body.iter()), Media::tally(self.bars.iter())], false);
     }
 
     pub fn clear(&mut self) {
@@ -291,6 +300,21 @@ impl std::fmt::Debug for Glyphs {
     }
 }
 
+/// [`Glyphs::update`] over one part's GLYPHS, the first at index FROM,
+/// keeping MEDIA when it is COUNTED and a glyph changes kind.
+#[inline]
+fn change_each(glyphs: &mut [FrameGlyph], from: usize, media: &mut Media, uncounted: bool, change: &mut impl FnMut(usize, &mut FrameGlyph)) {
+    for (k, glyph) in (from..).zip(glyphs) {
+        let kind = std::mem::discriminant(glyph);
+        let was = if uncounted { Media::default() } else { Media::of(glyph) };
+        change(k, glyph);
+        if !uncounted && std::mem::discriminant(glyph) != kind {
+            media.sub(was);
+            media.add(Media::of(glyph));
+        }
+    }
+}
+
 impl std::ops::Index<usize> for Glyphs {
     type Output = FrameGlyph;
     #[inline]
@@ -303,7 +327,7 @@ impl std::ops::Index<usize> for Glyphs {
 impl std::ops::IndexMut<usize> for Glyphs {
     #[inline]
     fn index_mut(&mut self, index: usize) -> &mut FrameGlyph {
-        self.media = None;
+        self.uncounted = true;
         let body = self.body.len();
         if index < body { &mut Arc::make_mut(&mut self.body)[index] } else { &mut Arc::make_mut(&mut self.bars)[index - body] }
     }
@@ -311,7 +335,7 @@ impl std::ops::IndexMut<usize> for Glyphs {
 
 impl Extend<FrameGlyph> for Glyphs {
     fn extend<I: IntoIterator<Item = FrameGlyph>>(&mut self, glyphs: I) {
-        self.media = None;
+        self.uncounted = true;
         self.adding().extend(glyphs);
         self.recount();
     }
@@ -326,7 +350,7 @@ impl PartialEq for Glyphs {
 
 impl From<Vec<FrameGlyph>> for Glyphs {
     fn from(glyphs: Vec<FrameGlyph>) -> Self {
-        let media = Some([Media::tally(&glyphs), Media::default()]);
+        let media = [Media::tally(&glyphs), Media::default()];
         Self { body: Arc::new(glyphs), media, ..Self::default() }
     }
 }

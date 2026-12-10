@@ -51,11 +51,9 @@ pub(crate) fn extend_stretches(frame: &mut romacs_display_protocol::FrameGlyphBu
         }
         return;
     }
-    for k in from..frame.glyphs.len() {
-        frame.glyphs.update(k, |glyph| if let romacs_display_protocol::FrameGlyph::Stretch { y, height: h, tree: Some(_), .. } = glyph {
-            (*y, *h) = (top, height);
-        });
-    }
+    frame.glyphs.update(from..frame.glyphs.len(), |_, glyph| if let romacs_display_protocol::FrameGlyph::Stretch { y, height: h, tree: Some(_), .. } = glyph {
+        (*y, *h) = (top, height);
+    });
 }
 
 /// Stretch every tree connector in OPS to span the row's full HEIGHT from

@@ -209,10 +209,10 @@ fn a_glyph_lent_out_mutable_leaves_the_media_looked_for() {
     frame.glyphs[1] = surface.clone();
     assert!(frame.glyphs.has_surfaces());
     // Changed through update, a glyph keeps the count.
-    frame.glyphs.update(2, |glyph| *glyph = image.clone());
-    frame.glyphs.update(0, |glyph| *glyph = surface);
+    frame.glyphs.update(2..3, |_, glyph| *glyph = image.clone());
+    frame.glyphs.update(0..1, |_, glyph| *glyph = surface.clone());
     assert_eq!(frame.referenced_images().collect::<Vec<_>>(), [ImageId::new(4)]);
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame.glyphs.update(2, |_| panic!("mid-change"))));
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame.glyphs.update(2..3, |_, _| panic!("mid-change"))));
     assert!(caught.is_err() && frame.glyphs.has_images() && frame.glyphs.has_surfaces());
 }
 
