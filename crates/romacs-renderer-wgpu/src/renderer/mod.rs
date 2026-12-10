@@ -15,7 +15,8 @@ const DEFAULT_MEDIA_LIMIT: usize = 256 * 1024 * 1024;
 mod box_tessellation;
 mod child_frames;
 pub use child_frames::{ChildPreparationError, PreparedChildFrame};
-mod content;
+mod glyph_pass;
+mod text_geometry;
 mod cursor_look;
 pub use cursor_look::cursor_light_outset;
 mod cursor_presentation;
@@ -90,7 +91,7 @@ pub struct WgpuRenderer {
     pub(crate) queue: Arc<wgpu::Queue>,
     pub(super) surface_format: wgpu::TextureFormat,
     /// Render pipelines (base + stencil-clipped variants)
-    pub(super) pipelines: Pipelines,
+    pub(super) pipelines: Arc<Pipelines>,
     /// Stencil texture/view for child frame rounded-corner clipping
     pub(super) stencil: StencilTargets,
     draw_parameters: draw::DrawParameterCache,
@@ -569,7 +570,6 @@ impl WgpuRenderer {
             "fs_copy",
         );
 
-
         // Opaque image pipeline — for XRGB/BGRX DMA-BUF textures where alpha=0x00.
         // Uses fs_main_opaque which ignores texture alpha and uses vertex alpha instead.
         let opaque_image_pipeline =
@@ -649,8 +649,6 @@ impl WgpuRenderer {
             Some(stencil_read_state),
         );
 
-
-
         // Stencil-write pipeline: writes shape to stencil, no color output
         let stencil_write_pipeline = {
             let device = device.clone();
@@ -725,7 +723,7 @@ impl WgpuRenderer {
             device,
             queue,
             surface_format: target_format,
-            pipelines: Pipelines {
+            pipelines: Arc::new(Pipelines {
                 rect: rect_pipeline,
                 background_rect: background_rect_pipeline,
                 background_rounded_rect: background_rounded_rect_pipeline,
@@ -751,7 +749,7 @@ impl WgpuRenderer {
                 stencil_image: stencil_image_pipeline,
                 stencil_composition: stencil_composition_pipeline,
                 stencil_write: stencil_write_pipeline,
-            },
+            }),
             stencil,
             draw_parameters: draw::DrawParameterCache::new(bind_group_layout),
             submissions: Default::default(),

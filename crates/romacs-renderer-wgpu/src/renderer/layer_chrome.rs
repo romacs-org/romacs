@@ -24,7 +24,7 @@ impl WgpuRenderer {
         params: &FrameParams<'_>,
     ) -> ChromeLayerVertices {
         let frame_glyphs = params.frame_glyphs;
-        let cursor_visible = params.cursor_visible;
+        let (cursor_visible, (dx, dy)) = (params.cursor_visible, params.offset);
         // === Collect cursor bg rect for inverse video (drawn before text) ===
         // For filled box cursor (style 0), we draw the cursor background BEFORE text
         // so the character under the cursor can be re-drawn with inverse colors on top.
@@ -69,7 +69,7 @@ impl WgpuRenderer {
                     }
                 }
                 if draw_h > 0.0 {
-                    self.add_rect(&mut cursor_vertices, *x, draw_y, *width, draw_h, color);
+                    self.add_rect(&mut cursor_vertices, *x + dx, draw_y + dy, *width, draw_h, color);
                 }
             }
         }
@@ -82,20 +82,22 @@ impl WgpuRenderer {
         // One entry per window (selected window's entry is `active`), each
         // drawn at the exact rect layout gave it.
         for cursor in &frame_glyphs.window_cursors {
-            self.emit_window_cursor(cursor, cursor_visible, &mut layers);
+            self.emit_window_cursor(cursor, cursor_visible, params.offset, &mut layers);
         }
         layers
     }
 
-    /// CURSOR's visuals into LAYERS.
+    /// CURSOR's visuals, moved by OFFSET, into LAYERS.
     fn emit_window_cursor(
         &mut self,
         cursor: &romacs_display_protocol::frame_glyphs::WindowCursor,
         cursor_visible: bool,
+        (dx, dy): (f32, f32),
         layers: &mut ChromeLayerVertices,
     ) {
+        let (x, y, width, height) = cursor.rect();
         self.emit_cursor_visual(
-            cursor.rect(),
+            (x + dx, y + dy, width, height),
             cursor.style,
             &cursor.color,
             cursor.cursor_fg,
@@ -124,7 +126,7 @@ impl WgpuRenderer {
                     cursor_glow: Vec::new(),
                     cursors: Vec::new(),
                 };
-                self.emit_window_cursor(cursor, cursor_visible, &mut layers);
+                self.emit_window_cursor(cursor, cursor_visible, (0.0, 0.0), &mut layers);
                 bounding_box(
                     layers
                         .cursor_bg
@@ -137,14 +139,11 @@ impl WgpuRenderer {
             .collect()
     }
 
-    pub(super) fn draw_pre_text_cursor_layers(
-        &mut self,
-        render_pass: &mut wgpu::RenderPass<'_>,
-        cursor_bg_vertices: &[RectVertex],
-    ) {
-        // Drawn after window/char backgrounds but before text, so the cursor
-        // background color is visible behind the inverse-video character.
-        self.draw_rect_vertex_layer(render_pass, cursor_bg_vertices);
+    /// Draw the filled-box cursors' bodies after window and char
+    /// backgrounds but before text, so the inverse-video character shows
+    /// over them.
+    pub(super) fn draw_pre_text_cursor_layers(&mut self, ctx: &mut FramePassCtx<'_, '_>, cursor_bg_vertices: &[RectVertex]) {
+        self.draw_rect_vertex_layer(&mut ctx.pass, ctx.pipes.rect(), cursor_bg_vertices);
     }
 
     /// The light around lit cursors, drawn with the cursors, after text: the
@@ -164,24 +163,8 @@ impl WgpuRenderer {
     }
 
     /// Draw front cursors and window borders (after text).
-    pub(super) fn draw_cursor_layer(
-        &mut self,
-        ctx: &mut FramePassCtx<'_, '_>,
-        chrome: &ChromeLayerVertices,
-    ) {
-        let render_pass = &mut ctx.pass;
-        let rounded = wgpu::RenderPipeline::clone(&self.pipelines.rounded_rect);
-        self.draw_cursor_glow(render_pass, &rounded, &chrome.cursor_glow);
-        let cursor_vertices = &chrome.cursors;
-        // Draw cursors and borders (after text)
-        if let Some(upload) = self
-            .arenas
-            .rect
-            .upload(&self.device, &self.queue, &chrome.cursors)
-        {
-            render_pass.set_pipeline(&self.pipelines.rect);
-            render_pass.set_vertex_buffer(0, upload.buffer_slice());
-            render_pass.draw(0..cursor_vertices.len() as u32, 0..1);
-        }
+    pub(super) fn draw_cursor_layer(&mut self, ctx: &mut FramePassCtx<'_, '_>, chrome: &ChromeLayerVertices) {
+        self.draw_cursor_glow(&mut ctx.pass, ctx.pipes.rounded_rect(), &chrome.cursor_glow);
+        self.draw_rect_vertex_layer(&mut ctx.pass, ctx.pipes.rect(), &chrome.cursors);
     }
 }

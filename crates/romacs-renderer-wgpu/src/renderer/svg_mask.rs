@@ -210,7 +210,8 @@ impl WgpuRenderer {
                 pass.set_vertex_buffer(0, upload.buffer_slice());
                 pass.draw(0..layers.rounded.len() as u32, 0..1);
             }
-            self.draw_rect_vertex_layer(&mut pass, &layers.rects);
+            let rect = wgpu::RenderPipeline::clone(&self.pipelines.rect);
+            self.draw_rect_vertex_layer(&mut pass, &rect, &layers.rects);
             if let Some((upload, mask)) = quads {
                 pass.set_pipeline(&self.pipelines.image);
                 pass.set_bind_group(1, mask, &[]);

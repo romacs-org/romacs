@@ -231,7 +231,7 @@ impl WgpuRenderer {
     /// Draw inline images on top of text: chrome rows' (CHROME) over
     /// chrome backgrounds, or the others'.
     pub(super) fn draw_inline_images(&mut self, ctx: &mut FramePassCtx<'_, '_>, chrome: bool) {
-        let frame_glyphs = ctx.params.frame_glyphs;
+        let (frame_glyphs, (dx, dy)) = (ctx.params.frame_glyphs, ctx.params.offset);
         // Gather quads for images with a ready texture (same skip logic the
         // per-quad draw used), then upload once and draw per-image ranges.
         let mut quads = Vec::new();
@@ -345,8 +345,8 @@ impl WgpuRenderer {
                 quads.push(MediaQuad {
                     id: *image_id,
                     vertices: textured_quad_vertices_uv(
-                        draw_x,
-                        draw_y,
+                        draw_x + dx,
+                        draw_y + dy,
                         clipped_width,
                         clipped_height,
                         tex_u_min,
@@ -370,7 +370,7 @@ impl WgpuRenderer {
         // Pipeline + uniforms are set even with zero images: the surface
         // phase that follows inherits this pipeline state.
         let render_pass = &mut ctx.pass;
-        render_pass.set_pipeline(&self.pipelines.image);
+        render_pass.set_pipeline(ctx.pipes.image());
         let Some(upload) = upload else {
             return;
         };
@@ -393,7 +393,7 @@ impl WgpuRenderer {
     /// calls `surface_mouse_hover`.
     pub(super) fn draw_inline_surfaces(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
         self.caches.surface.note_composite();
-        let quads = surface_quads(&mut self.caches.surface, ctx.params.frame_glyphs, (0.0, 0.0), self.scale_factor);
+        let quads = surface_quads(&mut self.caches.surface, ctx.params.frame_glyphs, ctx.params.offset, self.scale_factor);
         for quad in &quads {
             self.caches.surface.charges.touch(quad.id);
         }
@@ -415,9 +415,9 @@ impl WgpuRenderer {
         for (i, quad) in quads.iter().enumerate() {
             if let Some(cached) = self.caches.surface.get(quad.id) {
                 render_pass.set_pipeline(if cached.premultiplied {
-                    &self.pipelines.composition
+                    ctx.pipes.composition()
                 } else {
-                    &self.pipelines.image
+                    ctx.pipes.image()
                 });
                 render_pass.set_bind_group(1, &cached.composite_bind_group, &[]);
                 render_pass.draw((i * 6) as u32..(i * 6 + 6) as u32, 0..1);
