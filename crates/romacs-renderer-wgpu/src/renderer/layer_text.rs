@@ -15,7 +15,7 @@ use super::text_geometry::{UnderlineRun, underline_segments};
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 
 use super::super::glyph_atlas::{ComposedGlyphKey, GlyphKey, WgpuGlyphAtlas};
-use super::super::vertex::{QUAD_VERTICES, RectVertex};
+use super::super::vertex::{QUAD_VERTICES, RectInstance};
 use super::frame_pass::{BoxSpanSet, FrameParams, FramePassCtx};
 use super::overhang::draw_page_runs;
 use super::glyphs::{glyph_geometry_diagnostics_enabled, log_rendered_char_overlaps, trace_face_debug_enabled};
@@ -66,7 +66,7 @@ impl WgpuRenderer {
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
         spans: &BoxSpanSet,
-        overlay_rect_vertices: &[RectVertex],
+        overlay_rect_vertices: &[RectInstance],
         glyph_atlas: &mut WgpuGlyphAtlas,
         stats: &mut GlyphRenderStats,
         seen_single_keys: &mut HashSet<GlyphKey>,
@@ -215,16 +215,16 @@ impl WgpuRenderer {
     /// Draw underline/overline/strike-through decorations for one text pass,
     /// over its glyphs. Box borders draw apart, from merged box spans.
     fn draw_text_decorations(&mut self, ctx: &mut FramePassCtx<'_, '_>, want_overlay: bool) {
-        let mut vertices: Vec<RectVertex> = Vec::new();
+        let mut vertices: Vec<RectInstance> = Vec::new();
         self.add_char_decorations(&mut vertices, ctx.params, want_overlay);
         // Stretches (align-to gaps in a mode line) take their face's lines too.
         self.add_stretch_decorations(&mut vertices, ctx.params, want_overlay);
-        self.draw_rect_vertex_layer(&mut ctx.pass, ctx.pipes.rect(), &vertices);
+        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &vertices);
     }
 
     /// Add to VERTICES the lines of PARAMS' characters of one text pass
     /// (chrome rows' when `want_overlay`), each clipped as its glyph is.
-    fn add_char_decorations(&self, vertices: &mut Vec<RectVertex>, params: &FrameParams<'_>, want_overlay: bool) {
+    fn add_char_decorations(&self, vertices: &mut Vec<RectInstance>, params: &FrameParams<'_>, want_overlay: bool) {
         let frame = params.frame_glyphs;
         let (dx, dy) = params.offset;
         let mut face_cache: Option<(FaceId, MaterializedFaceData)> = None;
@@ -263,16 +263,16 @@ impl WgpuRenderer {
                 let color = rf.strike_through_color.unwrap_or(rf.fg);
                 self.add_rect(vertices, gx, baseline_y - *ascent / 3.0, *width, ul_thick.max(1.0), &color);
             }
-            super::clip::clip_new_rect_vertices(vertices, start, moved(paint.clip(), params.offset).as_ref());
+            super::clip::clip_new_rects(vertices, start, moved(paint.clip(), params.offset).as_ref());
             // A wave or a low underline can leave the cell.
             super::root_picture::reach::note_points(window_id.get(), Rect::new(gx, gy, *width, *height),
-                                                    vertices[start..].iter().map(|v| v.position));
+                                                    vertices[start..].iter().flat_map(RectInstance::corners));
         }
     }
 
     /// Add to VERTICES the lines PARAMS' stretches of one text pass (chrome
     /// rows' when `want_overlay`) take from their faces, each clipped as it is.
-    fn add_stretch_decorations(&self, vertices: &mut Vec<RectVertex>, params: &FrameParams<'_>, want_overlay: bool) {
+    fn add_stretch_decorations(&self, vertices: &mut Vec<RectInstance>, params: &FrameParams<'_>, want_overlay: bool) {
         let frame = params.frame_glyphs;
         let (dx, dy) = params.offset;
         for glyph in &frame.glyphs {
@@ -306,24 +306,24 @@ impl WgpuRenderer {
                 let color = face.strike_through_color.unwrap_or(fg);
                 self.add_rect(vertices, gx, baseline_y - ascent / 3.0, *width, ul_thick.max(1.0), &color);
             }
-            super::clip::clip_new_rect_vertices(vertices, start, moved(paint.clip(), params.offset).as_ref());
+            super::clip::clip_new_rects(vertices, start, moved(paint.clip(), params.offset).as_ref());
             super::root_picture::reach::note_points(window_id.get(), Rect::new(gx, gy, *width, *height),
-                                                    vertices[start..].iter().map(|v| v.position));
+                                                    vertices[start..].iter().flat_map(RectInstance::corners));
         }
     }
 
     /// Draw merged box-span borders for one text pass.
     fn draw_box_borders(&mut self, ctx: &mut FramePassCtx<'_, '_>, want_overlay: bool, spans: &BoxSpanSet) {
         let (faces, (dx, dy)) = (ctx.params.faces, ctx.params.offset);
-        let mut vertices: Vec<RectVertex> = Vec::new();
+        let mut vertices: Vec<RectInstance> = Vec::new();
         for span in spans.spans.iter().filter(|span| span.row_role.is_chrome() == want_overlay) {
             let start = vertices.len();
             if let Some(face) = faces.get(&span.face_id) {
                 self.append_box_border_geometry(&mut vertices, span, face, ctx.params.device_scale, dx, dy);
             }
             super::root_picture::reach::note_points(span.window, Rect::new(span.x + dx, span.y + dy, span.width, span.height),
-                                                    vertices[start..].iter().map(|v| v.position));
+                                                    vertices[start..].iter().flat_map(RectInstance::corners));
         }
-        self.draw_rect_vertex_layer(&mut ctx.pass, ctx.pipes.rect(), &vertices);
+        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &vertices);
     }
 }

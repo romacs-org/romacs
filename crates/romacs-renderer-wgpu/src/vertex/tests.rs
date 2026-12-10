@@ -540,3 +540,24 @@ fn coverage_glyph_instance_is_one_compact_record_per_glyph() {
     let offsets: Vec<_> = desc.attributes.iter().map(|a| (a.shader_location, a.offset)).collect();
     assert_eq!(offsets, [(0, 0), (1, 16), (2, 32), (3, 48)]);
 }
+
+#[test]
+fn rect_instance_is_one_compact_record_per_rect() {
+    assert_eq!(size_of::<RectInstance>(), 32, "two 16-byte attributes, not six 24-byte vertices");
+    let desc = RectInstance::desc();
+    assert_eq!(desc.step_mode, wgpu::VertexStepMode::Instance);
+    let offsets: Vec<_> = desc.attributes.iter().map(|a| (a.shader_location, a.offset)).collect();
+    assert_eq!(offsets, [(0, 0), (1, 16)]);
+}
+
+#[test]
+fn a_solid_rect_is_six_list_vertices_or_one_instance_with_the_same_corners() {
+    let (bounds, color) = ([1.0, 2.0, 5.0, 9.0], [0.5; 4]);
+    let (mut vertices, mut instances) = (Vec::<RectVertex>::new(), Vec::<RectInstance>::new());
+    RectVertex::push_solid(&mut vertices, bounds, color);
+    RectInstance::push_solid(&mut instances, bounds, color);
+    assert_eq!(instances, [RectInstance { bounds, color }]);
+    let positions: Vec<_> = vertices.iter().map(|v| v.position).collect();
+    assert_eq!(positions, [[1.0, 2.0], [5.0, 2.0], [1.0, 9.0], [5.0, 2.0], [5.0, 9.0], [1.0, 9.0]]);
+    assert_eq!(instances[0].corners(), [[1.0, 2.0], [5.0, 9.0]]);
+}

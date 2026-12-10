@@ -7,7 +7,7 @@ use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, MaterializedFaceData};
 use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId, Rect};
 
-use super::super::vertex::{RectVertex, RoundedRectVertex};
+use super::super::vertex::{RectInstance, RoundedRectVertex};
 use super::WgpuRenderer;
 use super::dynamic_buffer::FrameVertexArena;
 use super::frame_pass::{BoxSpan, BoxSpanSet, FrameParams, FramePassCtx, collect_frame_box_spans};
@@ -158,13 +158,13 @@ impl WgpuRenderer {
     pub(super) fn collect_non_overlay_backgrounds(
         &self,
         params: &FrameParams<'_>,
-    ) -> (Vec<RectVertex>, Vec<RectVertex>) {
+    ) -> (Vec<RectInstance>, Vec<RectInstance>) {
         let frame_glyphs = params.frame_glyphs;
         let (faces, (dx, dy)) = (params.faces, params.offset);
         let row_bands = RowBgBands::collect(frame_glyphs, faces);
         // --- Collect non-overlay backgrounds ---
-        let mut non_overlay_rect_vertices: Vec<RectVertex> = Vec::new();
-        let mut foreground_rect_vertices: Vec<RectVertex> = Vec::new();
+        let mut non_overlay_rect_vertices: Vec<RectInstance> = Vec::new();
+        let mut foreground_rect_vertices: Vec<RectInstance> = Vec::new();
 
         // Window backgrounds
         for glyph in &frame_glyphs.glyphs {
@@ -285,7 +285,7 @@ impl WgpuRenderer {
                 super::root_picture::reach::note_points(
                     window_id.get(),
                     romacs_display_protocol::types::Rect::new(*x + dx, *y + dy, *width, *height),
-                    foreground_rect_vertices[start..].iter().map(|v| v.position),
+                    foreground_rect_vertices[start..].iter().flat_map(RectInstance::corners),
                 );
             }
         }
@@ -297,10 +297,10 @@ impl WgpuRenderer {
     pub(super) fn collect_overlay_backgrounds(
         &self,
         params: &FrameParams<'_>,
-    ) -> Vec<RectVertex> {
+    ) -> Vec<RectInstance> {
         let (frame_glyphs, (dx, dy)) = (params.frame_glyphs, params.offset);
         // --- Collect overlay backgrounds ---
-        let mut overlay_rect_vertices: Vec<RectVertex> = Vec::new();
+        let mut overlay_rect_vertices: Vec<RectInstance> = Vec::new();
 
         // Overlay stretches
         for glyph in &frame_glyphs.glyphs {
@@ -374,25 +374,19 @@ impl WgpuRenderer {
         overlay_rect_vertices
     }
 
-    /// Draw background VERTICES at OPACITY, the frame's: replacing what is
+    /// Draw background RECTS at OPACITY, the frame's: replacing what is
     /// under them where it is below one rather than blending over it.
-    pub(super) fn draw_background_rects(&mut self, ctx: &mut FramePassCtx<'_, '_>, vertices: &[RectVertex], opacity: f32) {
+    pub(super) fn draw_background_rects(&mut self, ctx: &mut FramePassCtx<'_, '_>, rects: &[RectInstance], opacity: f32) {
         if opacity == 1.0 {
-            self.draw_rect_vertex_layer(&mut ctx.pass, ctx.pipes.rect(), vertices);
+            self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), rects);
             return;
         }
-        let mut vertices = vertices.to_vec();
-        for vertex in &mut vertices {
-            for channel in &mut vertex.color[..3] {
-                *channel *= opacity;
-            }
-        }
-        if let Some(upload) = self.arenas.rect.upload(&self.device, &self.queue, &vertices) {
-            ctx.pass.set_blend_constant(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: opacity as f64 });
-            ctx.pass.set_pipeline(ctx.pipes.background_rect());
-            ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
-            ctx.pass.draw(0..u32::try_from(vertices.len()).unwrap_or(u32::MAX), 0..1);
-        }
+        let rects: Vec<RectInstance> = rects.iter().map(|rect| {
+            let [r, g, b, a] = rect.color;
+            RectInstance { color: [r * opacity, g * opacity, b * opacity, a], ..*rect }
+        }).collect();
+        ctx.pass.set_blend_constant(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: f64::from(opacity) });
+        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.background_quad(), &rects);
     }
 
     /// Draw rounded background VERTICES at OPACITY, as `draw_background_rects`.
@@ -415,7 +409,7 @@ impl WgpuRenderer {
     /// that need one, at the frame's opacity.
     pub(super) fn draw_box_backgrounds(&mut self, ctx: &mut FramePassCtx<'_, '_>, box_spans: &[BoxSpan]) {
         let ((dx, dy), opacity) = (ctx.params.offset, ctx.params.frame_glyphs.background_alpha);
-        let mut fills: Vec<RectVertex> = Vec::new();
+        let mut fills: Vec<RectInstance> = Vec::new();
         for span in box_spans.iter().filter(|span| !span.row_role.is_chrome()) {
             self.append_required_box_background_fill_geometry(&mut fills, span, dx, dy);
         }
@@ -465,14 +459,14 @@ impl WgpuRenderer {
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
         spans: &BoxSpanSet,
-        overlay_rect_vertices: &[RectVertex],
+        overlay_rect_vertices: &[RectInstance],
     ) {
         let (frame, offset) = (ctx.params.frame_glyphs, ctx.params.offset);
         let opacity = frame.background_alpha;
         self.draw_background_rects(ctx, overlay_rect_vertices, opacity);
 
         // Image textures leave their GNU margin/row-sized box slot uncovered.
-        let mut required_box_fill: Vec<RectVertex> = Vec::new();
+        let mut required_box_fill: Vec<RectInstance> = Vec::new();
         for span in spans.spans.iter().filter(|span| span.row_role.is_chrome()) {
             self.append_required_box_background_fill_geometry(&mut required_box_fill, span, offset.0, offset.1);
         }

@@ -1,7 +1,7 @@
 //! Paint clipping shared by every renderer layer: a primitive's face paint
 //! over its domain, and clipping of newly appended vertices to a rectangle.
 
-use super::super::vertex::{RectVertex, RoundedRectVertex};
+use super::super::vertex::{RectInstance, RoundedRectVertex};
 use romacs_display_protocol::FaceId;
 use romacs_display_protocol::types::Rect;
 
@@ -110,14 +110,20 @@ fn clip_new_quads<V: Copy>(
     vertices.truncate(write);
 }
 
-/// Clip rect primitives appended since `start` without changing their layer
-/// order. Every renderer rect is encoded as six vertices.
-pub(super) fn clip_new_rect_vertices(
-    vertices: &mut Vec<RectVertex>,
-    start: usize,
-    clip: Option<&Rect>,
-) {
-    clip_new_quads(vertices, start, clip, |v| v.position, |v, position| RectVertex { position, ..v });
+/// Clip the rects appended since `start` to CLIP without changing their
+/// layer order, dropping those wholly outside it.
+pub(super) fn clip_new_rects(rects: &mut Vec<RectInstance>, start: usize, clip: Option<&Rect>) {
+    let Some(clip) = clip else { return };
+    let mut write = start;
+    for read in start..rects.len() {
+        let rect = rects[read];
+        let [left, top, right, bottom] = rect.bounds;
+        if let Some((x, y, width, height)) = clip_geometry(left, top, right - left, bottom - top, Some(clip)) {
+            rects[write] = RectInstance { bounds: [x, y, x + width, y + height], ..rect };
+            write += 1;
+        }
+    }
+    rects.truncate(write);
 }
 
 pub(super) fn clip_new_rounded_vertices(

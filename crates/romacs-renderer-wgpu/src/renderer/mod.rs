@@ -6,7 +6,7 @@ use romacs_display_protocol::frame_glyphs::FringeBitmapData;
 use romacs_display_protocol::types::Color;
 
 use super::image_cache::ImageCache;
-use super::vertex::{RectVertex, RoundedRectVertex};
+use super::vertex::{RectInstance, RoundedRectVertex, SolidRect};
 
 /// The media budget unless `ROMACS_MEDIA_BUDGET_MB` sets one: 256 MiB.
 const DEFAULT_MEDIA_LIMIT: usize = 256 * 1024 * 1024;
@@ -309,50 +309,9 @@ impl WgpuRenderer {
         self.frame_sample = sample;
     }
 
-    /// Add a rectangle to the vertex list (6 vertices = 2 triangles).
-    fn add_rect(
-        &self,
-        vertices: &mut Vec<RectVertex>,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        color: &Color,
-    ) {
-        let color_arr = [color.r, color.g, color.b, color.a];
-
-        let x0 = x;
-        let y0 = y;
-        let x1 = x + width;
-        let y1 = y + height;
-
-        // First triangle (top-left, top-right, bottom-left)
-        vertices.push(RectVertex {
-            position: [x0, y0],
-            color: color_arr,
-        });
-        vertices.push(RectVertex {
-            position: [x1, y0],
-            color: color_arr,
-        });
-        vertices.push(RectVertex {
-            position: [x0, y1],
-            color: color_arr,
-        });
-
-        // Second triangle (top-right, bottom-right, bottom-left)
-        vertices.push(RectVertex {
-            position: [x1, y0],
-            color: color_arr,
-        });
-        vertices.push(RectVertex {
-            position: [x1, y1],
-            color: color_arr,
-        });
-        vertices.push(RectVertex {
-            position: [x0, y1],
-            color: color_arr,
-        });
+    /// Add a rectangle to VERTICES: six list vertices or one instance.
+    fn add_rect<R: SolidRect>(&self, vertices: &mut Vec<R>, x: f32, y: f32, width: f32, height: f32, color: &Color) {
+        R::push_solid(vertices, [x, y, x + width, y + height], [color.r, color.g, color.b, color.a]);
     }
 
     /// Render a monochrome fringe bitmap into a window's fringe column.
@@ -371,7 +330,7 @@ impl WgpuRenderer {
     #[allow(clippy::too_many_arguments)]
     fn render_fringe_bitmap(
         &self,
-        vertices: &mut Vec<RectVertex>,
+        vertices: &mut Vec<RectInstance>,
         column_x: f32,
         row_y: f32,
         column_width: f32,

@@ -31,6 +31,50 @@ impl RectVertex {
     }
 }
 
+/// One solid rectangle, drawn as an instanced quad: four strip vertices the
+/// vertex shader places from its bounds, where a vertex list needs six.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct RectInstance {
+    /// `[left, top, right, bottom]` in logical pixels.
+    pub bounds: [f32; 4],
+    pub color: [f32; 4],
+}
+
+impl RectInstance {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        instance_layout::<Self>(&Self::ATTRIBUTES)
+    }
+
+    /// Its top-left and bottom-right corners.
+    pub fn corners(&self) -> [[f32; 2]; 2] {
+        let [left, top, right, bottom] = self.bounds;
+        [[left, top], [right, bottom]]
+    }
+}
+
+/// How a stream encodes a solid rectangle: as six triangle-list vertices,
+/// or as one instance.
+pub(crate) trait SolidRect: Sized {
+    /// Append the rectangle BOUNDS, `[left, top, right, bottom]`, in COLOR.
+    fn push_solid(out: &mut Vec<Self>, bounds: [f32; 4], color: [f32; 4]);
+}
+
+impl SolidRect for RectVertex {
+    fn push_solid(out: &mut Vec<Self>, [x0, y0, x1, y1]: [f32; 4], color: [f32; 4]) {
+        let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y0], [x1, y1], [x0, y1]];
+        out.extend(corners.map(|position| Self { position, color }));
+    }
+}
+
+impl SolidRect for RectInstance {
+    fn push_solid(out: &mut Vec<Self>, bounds: [f32; 4], color: [f32; 4]) {
+        out.push(Self { bounds, color });
+    }
+}
+
 /// Vertex for textured quads (images, video, webkit).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]

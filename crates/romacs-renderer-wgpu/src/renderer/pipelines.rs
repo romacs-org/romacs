@@ -4,7 +4,7 @@
 
 use super::deferred_resource::DeferredResource;
 use super::resources::Pipelines;
-use crate::vertex::{CoverageGlyphInstance, GlyphVertex, RectVertex, RoundedRectVertex};
+use crate::vertex::{CoverageGlyphInstance, GlyphVertex, RectInstance, RectVertex, RoundedRectVertex};
 use std::sync::Arc;
 
 type Pipeline = DeferredResource<wgpu::RenderPipeline>;
@@ -125,7 +125,8 @@ impl PipelineKit {
         let srgb_native = if self.format.is_srgb() { "fs_native" } else { "fs_copy" };
         Pipelines {
             rect: self.rect("rect", alpha, None),
-            background_rect: self.rect("background_rect", background_blend(false), None),
+            quad: self.quad("quad", alpha, None),
+            background_quad: self.quad("background_quad", background_blend(false), None),
             background_rounded_rect: self.rounded("background_rounded_rect", background_blend(true), None),
             transparent_glyph: self.coverage(GlyphCoverageMask::Grayscale, true, None),
             rounded_rect: self.rounded("rounded_rect", alpha, None),
@@ -140,10 +141,11 @@ impl PipelineKit {
             composition: self.image(Some(premultiplied), "fs_copy", None),
             // XRGB/BGRX DMA-BUF textures carry alpha 0: the vertex alpha stands in.
             opaque_image: self.image(Some(alpha), "fs_main_opaque", None),
-            stencil_background_rect: self.rect("Stencil background_rect", background_blend(false), clip.clone()),
+            stencil_background_quad: self.quad("Stencil background_quad", background_blend(false), clip.clone()),
             stencil_background_rounded_rect: self.rounded("Stencil background_rounded_rect", background_blend(true), clip.clone()),
             stencil_transparent_glyph: self.coverage(GlyphCoverageMask::Grayscale, true, clip.clone()),
             stencil_rect: self.rect("Stencil rect", alpha, clip.clone()),
+            stencil_quad: self.quad("Stencil quad", alpha, clip.clone()),
             stencil_rounded_rect: self.rounded("Stencil rounded_rect", alpha, clip.clone()),
             stencil_rounded_fill: self.rounded("Stencil rounded_fill", premultiplied, clip.clone()),
             stencil_grayscale_glyph: self.coverage(GlyphCoverageMask::Grayscale, false, clip.clone()),
@@ -187,6 +189,12 @@ impl PipelineKit {
 
     fn rect(&self, label: &'static str, blend: wgpu::BlendState, stencil: Option<wgpu::DepthStencilState>) -> Pipeline {
         self.build(Spec::new((label, &self.plain, &self.shaders.rect), RectVertex::desc(), ("fs_main", Some(blend)), stencil))
+    }
+
+    /// Solid rectangles drawn as instanced quads.
+    fn quad(&self, label: &'static str, blend: wgpu::BlendState, stencil: Option<wgpu::DepthStencilState>) -> Pipeline {
+        let spec = Spec::new((label, &self.plain, &self.shaders.rect), RectInstance::desc(), ("fs_main", Some(blend)), stencil);
+        self.build(Spec { vertex: ("vs_instance", RectInstance::desc()), topology: wgpu::PrimitiveTopology::TriangleStrip, ..spec })
     }
 
     fn rounded(&self, label: &'static str, blend: wgpu::BlendState, stencil: Option<wgpu::DepthStencilState>) -> Pipeline {

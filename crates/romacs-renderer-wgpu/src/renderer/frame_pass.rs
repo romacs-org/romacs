@@ -25,7 +25,7 @@ use romacs_display_protocol::frame_glyphs::{
 };
 use romacs_display_protocol::types::{Color, Rect};
 
-use super::super::vertex::RectVertex;
+use super::super::vertex::RectInstance;
 use super::cursor_presentation::InverseVideoCell;
 
 /// Immutable per-frame inputs shared by every render phase.
@@ -206,8 +206,8 @@ pub(super) struct BoxSpanSet {
 /// `cursor_bg` draws before text (inverse-video filled box cursor); `cursors`
 /// draws after text.
 pub(super) struct ChromeLayerVertices {
-    pub(super) cursor_bg: Vec<RectVertex>,
+    pub(super) cursor_bg: Vec<RectInstance>,
     /// The light around cursors (`romacs-cursor-look-glow-*'), behind text.
     pub(super) cursor_glow: Vec<crate::vertex::RoundedRectVertex>,
-    pub(super) cursors: Vec<RectVertex>,
+    pub(super) cursors: Vec<RectInstance>,
 }

@@ -8,7 +8,7 @@ use super::dynamic_buffer::FrameVertexArena;
 use super::full_frame_texture::FullFrameTexture;
 use super::gpu_budget::UnpooledTexture;
 use super::snapshot_pool::SnapshotSize;
-use crate::vertex::{CoverageGlyphInstance, GlyphVertex, RectVertex, RoundedRectVertex};
+use crate::vertex::{CoverageGlyphInstance, GlyphVertex, RectInstance, RectVertex, RoundedRectVertex};
 use std::sync::Arc;
 
 /// All render pipelines. The `stencil_*` variants are identical to their base
@@ -16,7 +16,9 @@ use std::sync::Arc;
 /// buffer was written (child frame rounded-corner clipping).
 pub(crate) struct Pipelines {
     pub(crate) rect: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) background_rect: DeferredResource<wgpu::RenderPipeline>,
+    /// Solid rectangles as instanced quads: the glyph pass's.
+    pub(crate) quad: DeferredResource<wgpu::RenderPipeline>,
+    pub(crate) background_quad: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) background_rounded_rect: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) transparent_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) rounded_rect: DeferredResource<wgpu::RenderPipeline>,
@@ -29,10 +31,11 @@ pub(crate) struct Pipelines {
     pub(super) native_copy: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) composition: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) opaque_image: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_background_rect: DeferredResource<wgpu::RenderPipeline>,
+    pub(crate) stencil_background_quad: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_background_rounded_rect: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_transparent_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_rect: DeferredResource<wgpu::RenderPipeline>,
+    pub(crate) stencil_quad: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_rounded_rect: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_rounded_fill: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_grayscale_glyph: DeferredResource<wgpu::RenderPipeline>,
@@ -64,8 +67,9 @@ impl PassPipelines {
     }
 
     pub(crate) fn rect(&self) -> &wgpu::RenderPipeline { self.pick(&self.all.rect, &self.all.stencil_rect) }
-    pub(crate) fn background_rect(&self) -> &wgpu::RenderPipeline {
-        self.pick(&self.all.background_rect, &self.all.stencil_background_rect)
+    pub(crate) fn quad(&self) -> &wgpu::RenderPipeline { self.pick(&self.all.quad, &self.all.stencil_quad) }
+    pub(crate) fn background_quad(&self) -> &wgpu::RenderPipeline {
+        self.pick(&self.all.background_quad, &self.all.stencil_background_quad)
     }
     pub(crate) fn rounded_rect(&self) -> &wgpu::RenderPipeline {
         self.pick(&self.all.rounded_rect, &self.all.stencil_rounded_rect)
@@ -180,8 +184,10 @@ pub(crate) struct VertexArenas {
     /// Textured quads drawn through the image pipelines (inline/floating
     /// images, videos, WebViews, blits, transition quads).
     pub(crate) image: FrameVertexArena<GlyphVertex>,
-    /// Solid-color quads (backgrounds, cursors, decorations, effects).
+    /// Solid-color vertex quads (overlays, rules, panes, effects).
     pub(crate) rect: FrameVertexArena<RectVertex>,
+    /// Solid-color instanced quads (backgrounds, cursors, decorations).
+    pub(crate) quad: FrameVertexArena<RectInstance>,
     /// SDF rounded-rect quads (box fills/borders, scroll thumbs, masks).
     pub(crate) rounded: FrameVertexArena<RoundedRectVertex>,
     /// `buffers_created` total at the previous per-frame snapshot.
@@ -195,6 +201,7 @@ impl VertexArenas {
             coverage: FrameVertexArena::new("Coverage Glyph Vertex Arena"),
             image: FrameVertexArena::new("Image Vertex Arena"),
             rect: FrameVertexArena::new("Rect Vertex Arena"),
+            quad: FrameVertexArena::new("Rect Instance Arena"),
             rounded: FrameVertexArena::new("Rounded Rect Vertex Arena"),
             created_snapshot: 0,
         }
@@ -205,6 +212,7 @@ impl VertexArenas {
         self.coverage.begin_frame();
         self.image.begin_frame();
         self.rect.begin_frame();
+        self.quad.begin_frame();
         self.rounded.begin_frame();
     }
 
@@ -213,6 +221,7 @@ impl VertexArenas {
             + self.coverage.buffers_created()
             + self.image.buffers_created()
             + self.rect.buffers_created()
+            + self.quad.buffers_created()
             + self.rounded.buffers_created()
     }
 
@@ -236,7 +245,8 @@ mod deferred_tests {
         let renderer = crate::gpu_policy::test_gpu::renderer(80, 40).expect("hardware/offscreen renderer");
         let pipelines = [
             ("rect", &renderer.pipelines.rect),
-            ("background_rect", &renderer.pipelines.background_rect),
+            ("quad", &renderer.pipelines.quad),
+            ("background_quad", &renderer.pipelines.background_quad),
             (
                 "background_rounded_rect",
                 &renderer.pipelines.background_rounded_rect,
@@ -253,8 +263,8 @@ mod deferred_tests {
             ("composition", &renderer.pipelines.composition),
             ("opaque_image", &renderer.pipelines.opaque_image),
             (
-                "stencil_background_rect",
-                &renderer.pipelines.stencil_background_rect,
+                "stencil_background_quad",
+                &renderer.pipelines.stencil_background_quad,
             ),
             (
                 "stencil_background_rounded_rect",
@@ -265,6 +275,7 @@ mod deferred_tests {
                 &renderer.pipelines.stencil_transparent_glyph,
             ),
             ("stencil_rect", &renderer.pipelines.stencil_rect),
+            ("stencil_quad", &renderer.pipelines.stencil_quad),
             (
                 "stencil_rounded_rect",
                 &renderer.pipelines.stencil_rounded_rect,

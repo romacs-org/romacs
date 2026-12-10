@@ -3,7 +3,7 @@
 
 use romacs_display_protocol::frame_glyphs::FrameGlyph;
 
-use super::super::vertex::RectVertex;
+use super::super::vertex::RectInstance;
 use super::WgpuRenderer;
 use super::frame_pass::{ChromeLayerVertices, FrameParams, FramePassCtx};
 
@@ -28,13 +28,13 @@ impl WgpuRenderer {
         // === Collect cursor bg rect for inverse video (drawn before text) ===
         // For filled box cursor (style 0), we draw the cursor background BEFORE text
         // so the character under the cursor can be re-drawn with inverse colors on top.
-        let cursor_bg_vertices: Vec<RectVertex> = Vec::new();
+        let cursor_bg_vertices: Vec<RectInstance> = Vec::new();
         let cursor_glow_vertices = Vec::new();
 
         // === Collect front cursors and borders (drawn after text) ===
         // Bar (1), hbar (2), hollow (3), borders — all drawn on top of text.
         // Filled box (0) is EXCLUDED here — handled by bg rect + fg swap.
-        let mut cursor_vertices: Vec<RectVertex> = Vec::new();
+        let mut cursor_vertices: Vec<RectInstance> = Vec::new();
 
         for glyph in &frame_glyphs.glyphs {
             if let FrameGlyph::Border {
@@ -132,7 +132,7 @@ impl WgpuRenderer {
                         .cursor_bg
                         .iter()
                         .chain(&layers.cursors)
-                        .map(|v| v.position)
+                        .flat_map(RectInstance::corners)
                         .chain(layers.cursor_glow.iter().map(|v| v.position)),
                 )
             })
@@ -142,8 +142,8 @@ impl WgpuRenderer {
     /// Draw the filled-box cursors' bodies after window and char
     /// backgrounds but before text, so the inverse-video character shows
     /// over them.
-    pub(super) fn draw_pre_text_cursor_layers(&mut self, ctx: &mut FramePassCtx<'_, '_>, cursor_bg_vertices: &[RectVertex]) {
-        self.draw_rect_vertex_layer(&mut ctx.pass, ctx.pipes.rect(), cursor_bg_vertices);
+    pub(super) fn draw_pre_text_cursor_layers(&mut self, ctx: &mut FramePassCtx<'_, '_>, cursor_bg_vertices: &[RectInstance]) {
+        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), cursor_bg_vertices);
     }
 
     /// The light around lit cursors, drawn with the cursors, after text: the
@@ -165,6 +165,6 @@ impl WgpuRenderer {
     /// Draw front cursors and window borders (after text).
     pub(super) fn draw_cursor_layer(&mut self, ctx: &mut FramePassCtx<'_, '_>, chrome: &ChromeLayerVertices) {
         self.draw_cursor_glow(&mut ctx.pass, ctx.pipes.rounded_rect(), &chrome.cursor_glow);
-        self.draw_rect_vertex_layer(&mut ctx.pass, ctx.pipes.rect(), &chrome.cursors);
+        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &chrome.cursors);
     }
 }

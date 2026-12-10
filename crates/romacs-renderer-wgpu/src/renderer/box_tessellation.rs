@@ -8,7 +8,7 @@ use romacs_display_protocol::DeviceScale;
 use romacs_display_protocol::face::{BoxType, Face};
 use romacs_display_protocol::types::{Color, Rect};
 
-use super::super::vertex::RectVertex;
+use super::super::vertex::RectInstance;
 use super::WgpuRenderer;
 use super::frame_pass::BoxSpan;
 
@@ -62,7 +62,7 @@ fn lighter_color(color: Color, factor: f64, delta: i64) -> Color {
 impl WgpuRenderer {
     pub(super) fn append_required_box_background_fill_geometry(
         &self,
-        vertices: &mut Vec<RectVertex>,
+        vertices: &mut Vec<RectInstance>,
         span: &BoxSpan,
         offset_x: f32,
         offset_y: f32,
@@ -82,7 +82,7 @@ impl WgpuRenderer {
             span.height,
             background,
         );
-        super::clip::clip_new_rect_vertices(
+        super::clip::clip_new_rects(
             vertices,
             start,
             offset_clip(span.clip, offset_x, offset_y).as_ref(),
@@ -92,7 +92,7 @@ impl WgpuRenderer {
     /// Append one span's border.
     pub(super) fn append_box_border_geometry(
         &self,
-        sharp: &mut Vec<RectVertex>,
+        sharp: &mut Vec<RectInstance>,
         span: &BoxSpan,
         face: &Face,
         device_scale: DeviceScale,
@@ -137,7 +137,7 @@ impl WgpuRenderer {
                 &bottom_right,
             );
         }
-        super::clip::clip_new_rect_vertices(sharp, start, clip.as_ref());
+        super::clip::clip_new_rects(sharp, start, clip.as_ref());
     }
 }
 

@@ -1,7 +1,7 @@
 //! Glyphs methods for WgpuRenderer.
 
 use super::super::glyph_atlas::WgpuGlyphAtlas;
-use super::super::vertex::RectVertex;
+use super::super::vertex::{QUAD_VERTICES, RectInstance, RectVertex};
 use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, ResolvedCursorPaint};
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::glyph_pass::GlyphPassOptions;
@@ -621,9 +621,9 @@ impl WgpuRenderer {
         cursor_fg: Color,
         cursor_visible: bool,
         active: bool,
-        cursor_bg_vertices: &mut Vec<RectVertex>,
+        cursor_bg_vertices: &mut Vec<RectInstance>,
         cursor_glow_vertices: &mut Vec<crate::vertex::RoundedRectVertex>,
-        cursor_vertices: &mut Vec<RectVertex>,
+        cursor_vertices: &mut Vec<RectInstance>,
     ) {
         let paint = PresentedCursorPaint::resolve(ResolvedCursorPaint::new(*color, cursor_fg));
         // The look: an unfocused frame's box shows as its outline, a cursor
@@ -668,7 +668,7 @@ impl WgpuRenderer {
     /// PAINT's clip.
     pub(super) fn add_paint_rect(
         &self,
-        vertices: &mut Vec<RectVertex>,
+        vertices: &mut Vec<RectInstance>,
         color: &Color,
         paint: super::clip::FacePaint,
         offset_x: f32,
@@ -689,7 +689,7 @@ impl WgpuRenderer {
             y: clip.y + offset_y,
             ..clip
         });
-        super::clip::clip_new_rect_vertices(vertices, start, clip.as_ref());
+        super::clip::clip_new_rects(vertices, start, clip.as_ref());
     }
 
     /// Render the root frame's glyphs onto VIEW whole, placed by MAPPING.
@@ -854,15 +854,8 @@ impl WgpuRenderer {
             render_pass.set_bind_group(0, draw.binding(), &[]);
             let rounded = wgpu::RenderPipeline::clone(&self.pipelines.rounded_rect);
             self.draw_cursor_glow(&mut render_pass, &rounded, &chrome.cursor_glow);
-            if let Some(upload) =
-                self.arenas
-                    .rect
-                    .upload(&self.device, &self.queue, &chrome.cursors)
-            {
-                render_pass.set_pipeline(&self.pipelines.rect);
-                render_pass.set_vertex_buffer(0, upload.buffer_slice());
-                render_pass.draw(0..chrome.cursors.len() as u32, 0..1);
-            }
+            let quad = wgpu::RenderPipeline::clone(&self.pipelines.quad);
+            self.draw_quad_layer(&mut render_pass, &quad, &chrome.cursors);
         }
         self.submit_commands(std::iter::once(encoder.finish()));
     }
@@ -898,6 +891,14 @@ impl WgpuRenderer {
         render_pass.set_pipeline(pipeline);
         render_pass.set_vertex_buffer(0, upload.buffer_slice());
         render_pass.draw(0..rect_vertices.len() as u32, 0..1);
+    }
+
+    /// Draw RECTS into the render pass as instanced quads through PIPELINE.
+    pub(super) fn draw_quad_layer(&mut self, render_pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, rects: &[RectInstance]) {
+        let Some(upload) = self.arenas.quad.upload(&self.device, &self.queue, rects) else { return };
+        render_pass.set_pipeline(pipeline);
+        render_pass.set_vertex_buffer(0, upload.buffer_slice());
+        render_pass.draw(QUAD_VERTICES, 0..u32::try_from(rects.len()).unwrap_or(u32::MAX));
     }
 }
 

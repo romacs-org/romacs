@@ -8,7 +8,7 @@
 //! same layers, so a child frame's content looks as the root frame's does.
 
 use super::super::glyph_atlas::WgpuGlyphAtlas;
-use super::super::vertex::RectVertex;
+use super::super::vertex::RectInstance;
 use super::frame_pass::{BoxSpanSet, ChromeLayerVertices, FrameParams, FramePassCtx};
 use super::scissor::SurfaceScissor;
 use super::{GlyphRenderStats, PassPipelines, WgpuRenderer};
@@ -45,11 +45,11 @@ pub(crate) struct ChildContent {
 pub(super) struct GlyphLayers {
     box_spans: BoxSpanSet,
     /// Window, stretch, character and image backgrounds of the text rows.
-    backgrounds: Vec<RectVertex>,
+    backgrounds: Vec<RectInstance>,
     /// Fringe bitmaps, over the backgrounds and under the text.
-    fringes: Vec<RectVertex>,
+    fringes: Vec<RectInstance>,
     /// Chrome rows' backgrounds, drawn before their text.
-    overlay_backgrounds: Vec<RectVertex>,
+    overlay_backgrounds: Vec<RectInstance>,
     chrome: ChromeLayerVertices,
 }
 
@@ -120,7 +120,7 @@ impl WgpuRenderer {
         let mut stats = text_stats(frame);
         let (mut single_keys, mut composed_keys) = (HashSet::new(), HashSet::new());
         self.draw_background_rects(ctx, &layers.backgrounds, frame.background_alpha);
-        self.draw_rect_vertex_layer(&mut ctx.pass, ctx.pipes.rect(), &layers.fringes);
+        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &layers.fringes);
         self.draw_box_backgrounds(ctx, &layers.box_spans.spans);
         self.draw_pre_text_cursor_layers(ctx, &layers.chrome.cursor_bg);
         self.draw_selection_band(ctx);
