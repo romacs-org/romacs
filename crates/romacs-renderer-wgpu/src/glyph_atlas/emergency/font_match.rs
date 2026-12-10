@@ -1,12 +1,9 @@
-//! Shared font matching helpers.
-//!
-//! Keeps layout and rasterization behavior consistent.
+//! Family and weight matching for the emergency path's cosmic-text database.
 
 use cosmic_text::FontSystem;
 use fontdb::{Database, Style as DbStyle};
-use once_cell::sync::Lazy;
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{LazyLock, RwLock};
 use ttf_parser::{Face as TtfFace, Tag};
 
 #[derive(Clone, Debug, Default)]
@@ -32,8 +29,8 @@ struct CacheKey {
 
 // Cache family/style weight support because querying/parsing font metadata is expensive
 // when done for every glyph.
-static FAMILY_WEIGHT_CACHE: Lazy<RwLock<HashMap<CacheKey, FamilyWeightInfo>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static FAMILY_WEIGHT_CACHE: LazyLock<RwLock<HashMap<CacheKey, FamilyWeightInfo>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CosmicFamilySelection<'a> {
@@ -199,7 +196,7 @@ fn family_weight_info_for_style(db: &Database, family: &str, style: DbStyle) -> 
                 });
                 if let Some((file, index)) = face_file_and_index(face) {
                     named_instance_weights
-                        .extend(crate::probe::named_instance_wght_values(&file, index));
+                        .extend(romacs_font::probe::named_instance_wght_values(&file, index));
                 }
             }
         }

@@ -12,9 +12,6 @@ description = "Evaluator-free font resolution for Romacs: plain-data faces and f
 # dependency graph, not discipline, enforces it.
 
 [dependencies]
-cosmic-text.workspace = true
-fontdb.workspace = true
-once_cell.workspace = true
 romacs-display-protocol.workspace = true
 romacs-layout-input = { path = "../romacs-layout-input" }
 rustc-hash.workspace = true

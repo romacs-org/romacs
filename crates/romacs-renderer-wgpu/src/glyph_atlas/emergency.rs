@@ -8,6 +8,9 @@
 //! Those are drawn by family name through cosmic-text's own database, and
 //! counted (design §10 "emergency fallback").
 
+mod font_match;
+mod system;
+
 use std::collections::HashMap;
 
 use cosmic_text::{Attrs, AttrsOwned, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Style, SubpixelBin, Weight};
@@ -40,9 +43,9 @@ impl EmergencyFonts {
     /// The platform catalog; REPLACING rereads it after a catalog change.
     pub(super) fn from_catalog(replacing: bool) -> Self {
         Self::with(if replacing {
-            romacs_font::system::reload_font_system()
+            system::reload_font_system()
         } else {
-            romacs_font::system::new_font_system()
+            system::new_font_system()
         })
     }
 
@@ -250,7 +253,7 @@ impl WgpuGlyphAtlas {
     /// the closest the family has, so a missing weight stays in the family
     /// instead of jumping to an unrelated fallback.
     fn semantic_attrs(&self, family: &str, weight: u16, style: Option<Style>) -> AttrsOwned {
-        use romacs_font::font_match::{CosmicFamilySelection, resolve_weight_in_family, select_cosmic_family};
+        use font_match::{CosmicFamilySelection, resolve_weight_in_family, select_cosmic_family};
         let font_system = &self.emergency.font_system;
         let mut attrs = Attrs::new().family(match select_cosmic_family(font_system, family) {
             CosmicFamilySelection::Name(name) => Family::Name(name),

@@ -3513,11 +3513,8 @@ dependencies = [
 name = "romacs-font"
 version = "0.1.2"
 dependencies = [
- "cosmic-text",
  "fontconfig",
- "fontdb",
  "freetype-rs",
- "once_cell",
  "romacs-display-protocol",
  "romacs-layout-input",
  "romacs-renderer-wgpu",
