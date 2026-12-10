@@ -168,6 +168,29 @@ fn frame_reports_the_distinct_image_assets_its_presentation_keeps_alive() {
 }
 
 #[test]
+fn glyphs_count_their_media_as_they_are_added_and_taken() {
+    let mut frame = FrameGlyphBuffer::new();
+    let mut frame_b = FrameGlyphBuilder::new(&mut frame);
+    frame_b.add_char('A', (0.0, 0.0, 0), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
+    assert!(!frame_b.glyphs.has_media());
+    frame_b.glyphs.begin_bars();
+    frame_b.add_surface(crate::types::SurfaceId::new(3), (8.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
+    assert!(frame_b.glyphs.has_surfaces() && !frame_b.glyphs.has_images());
+    frame_b.glyphs.drop_bars();
+    assert!(!frame_b.glyphs.has_media());
+    frame_b.add_image((ImageId::new(9), crate::image::ImageSourceRect::FULL), (0.0, 0.0, 0), (16.0, 16.0), crate::types::Rect::new(0.0, 0.0, 16.0, 16.0), FaceId::new(0));
+    let copy = frame_b.glyphs.clone();
+    frame_b.glyphs.retain(|glyph| glyph.image_id().is_none());
+    assert!(!frame_b.glyphs.has_images() && copy.has_images());
+    let mut rebuilt = Glyphs::from(copy.to_vec());
+    assert!(rebuilt.has_images());
+    rebuilt.remove(1);
+    assert!(!rebuilt.has_media());
+    rebuilt.extend(copy.to_vec());
+    assert!(rebuilt.has_images());
+}
+
+#[test]
 fn add_char_resolves_its_face_from_the_table() {
     let mut buf = FrameGlyphBuffer::new();
     let fg = Color::rgb(1.0, 0.0, 0.0);

@@ -125,6 +125,9 @@ pub(super) fn surface_quads(
     scale: f32,
 ) -> Vec<MediaQuad<u32>> {
     let mut quads = Vec::new();
+    if !frame.glyphs.has_surfaces() {
+        return quads;
+    }
     for glyph in &frame.glyphs {
         let FrameGlyph::Surface { surface_id, x, y, width, height, clip_rect, .. } = glyph else {
             continue;
@@ -224,7 +227,8 @@ impl WgpuRenderer {
     /// floating pane header's pill shows over a browser or a document):
     /// its images, then its shader surfaces.
     pub(super) fn draw_buffer_media(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
-        self.draw_inline_images(ctx, false);
+        // A frame without images is not looked through.
+        if ctx.params.frame_glyphs.glyphs.has_images() { self.draw_inline_images(ctx, false); }
         self.draw_inline_surfaces(ctx);
     }
 

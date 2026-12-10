@@ -251,7 +251,9 @@ impl FrameGlyphBuffer {
 
     /// Image assets whose lifetime is extended by this immutable frame.
     pub fn referenced_images(&self) -> impl Iterator<Item = ImageId> + '_ {
-        self.glyphs.iter().filter_map(FrameGlyph::image_id)
+        // A frame without images is not looked through.
+        let looked = if self.glyphs.has_images() { self.glyphs.len() } else { 0 };
+        self.glyphs.iter().take(looked).filter_map(FrameGlyph::image_id)
     }
 
     /// Return a mutable reference to the active (selected window's) cursor.
