@@ -15,23 +15,12 @@
 
 (require 'romacs-agent)
 
-(defvar romacs-agent-idle--timer nil)
-
-(defun romacs-agent-idle--set (symbol value)
-  "Set SYMBOL to VALUE, with the tick running while VALUE is non-nil."
-  (set-default symbol value)
-  (cond ((and value (not (timerp romacs-agent-idle--timer)))
-         (setq romacs-agent-idle--timer (run-at-time 30 30 #'romacs-agent-idle--tick)))
-        ((and (not value) (timerp romacs-agent-idle--timer))
-         (cancel-timer romacs-agent-idle--timer)
-         (setq romacs-agent-idle--timer nil))))
-
 (defcustom romacs-agent-idle-compaction nil
   "Whether a large idle thread is compacted just before its
 prompt cache expires: its last request's time and the cache's life that
-request reported (an hour, or five minutes).  Set it with `setopt' or
-Customize: they start and stop the tick that compacts."
-  :type 'boolean :group 'romacs-agent :set #'romacs-agent-idle--set)
+request reported (an hour, or five minutes).  Setting it, `setq' too,
+starts or stops the tick that compacts."
+  :type 'boolean :group 'romacs-agent)
 
 (defconst romacs-agent-idle--min-tokens 200000
   "The least context worth compacting: below it a cold read is cheap.")
@@ -83,6 +72,25 @@ to start while it is still warm.")
       (when (romacs-agent-idle-due-p session now)
         (condition-case err (romacs-agent-idle--compact session)
           (error (message "Romacs could not compact %s: %s" (romacs-agent-title session) (error-message-string err))))))))
+
+(defvar romacs-agent-idle--timer nil)
+
+(defun romacs-agent-idle--schedule (on)
+  "Run the compaction tick while ON, and only then."
+  (cond ((and on (not (timerp romacs-agent-idle--timer)))
+         (setq romacs-agent-idle--timer (run-at-time 30 30 #'romacs-agent-idle--tick)))
+        ((and (not on) (timerp romacs-agent-idle--timer))
+         (cancel-timer romacs-agent-idle--timer)
+         (setq romacs-agent-idle--timer nil))))
+
+(defun romacs-agent-idle--watch (_symbol value operation where)
+  "Start or stop the tick as OPERATION gives the option's global VALUE;
+a buffer-local binding (WHERE) leaves it."
+  (unless where (romacs-agent-idle--schedule (and (not (eq operation 'makunbound)) value))))
+
+;; Off by default: loading starts nothing, unless the option was set before.
+(add-variable-watcher 'romacs-agent-idle-compaction #'romacs-agent-idle--watch)
+(romacs-agent-idle--schedule romacs-agent-idle-compaction)
 
 (provide 'romacs-agent-idle)
 ;;; romacs-agent-idle.el ends here

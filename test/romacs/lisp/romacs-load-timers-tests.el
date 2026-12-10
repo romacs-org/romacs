@@ -54,13 +54,22 @@ load armed: measured as this file loads, before any test loads more.")
 (ert-deftest romacs-load-timers-idle-compaction-ticks-while-on ()
   (require 'romacs-agent-idle)
   (should-not romacs-agent-idle--timer)
+  ;; Off, a reload starts nothing either.
+  (should-not (romacs-load-timers-tests--new (lambda () (load "romacs-agent-idle" nil t))))
   (unwind-protect
       (progn
+        ;; A plain `setq' after the load starts and stops it, as `setopt' does.
+        (setq romacs-agent-idle-compaction t)
+        (should (memq romacs-agent-idle--timer timer-list))
+        (setq romacs-agent-idle-compaction nil)
+        (should-not romacs-agent-idle--timer)
         (setopt romacs-agent-idle-compaction t)
-        (should (timerp romacs-agent-idle--timer))
         (should (memq romacs-agent-idle--timer timer-list))
         (setopt romacs-agent-idle-compaction nil)
+        (should-not romacs-agent-idle--timer)
+        ;; A buffer-local binding is not the option.
+        (with-temp-buffer (setq-local romacs-agent-idle-compaction t))
         (should-not romacs-agent-idle--timer))
-    (setopt romacs-agent-idle-compaction nil)))
+    (setq romacs-agent-idle-compaction nil)))
 
 ;;; romacs-load-timers-tests.el ends here
