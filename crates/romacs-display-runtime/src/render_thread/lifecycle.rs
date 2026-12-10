@@ -368,7 +368,7 @@ impl RenderApp {
     /// redraw already asked for still brings its tick, which this draw has
     /// served (`FrameCoordinator::tick_served_ahead`).
     fn draw_fresh_scene(&mut self, now: EventTime) {
-        use super::frame_sched::{Cadence, Damage, DemandReason, FrameDemand, Invalidation, LayerMask, NativeWindowId, SceneArrival};
+        use super::frame_sched::{Cadence, DemandReason, FrameDemand, Invalidation, NativeWindowId, SceneArrival};
         use super::state::SceneDraw;
         let SceneDraw::Arrived { input } = self.scene else {
             return;
@@ -391,10 +391,7 @@ impl RenderApp {
         self.frame_coordinator.submit_demand(
             id,
             FrameDemand {
-                invalidation: Invalidation::RepaintLayers {
-                    layers: LayerMask::all(),
-                    damage: Damage::FullLayer,
-                },
+                invalidation: Invalidation::Repaint,
                 cadence: Cadence::NextPresentation,
                 reason: DemandReason::Redisplay,
             },
@@ -414,17 +411,13 @@ impl RenderApp {
     /// active poll.
     fn declare_frame_demands(&mut self, now: EventTime) {
         use super::frame_sched::{
-            Cadence, Damage, DemandReason, FrameDemand, Invalidation, LayerMask, NativeWindowId,
-            PacingAction,
+            Cadence, DemandReason, FrameDemand, Invalidation, NativeWindowId, PacingAction,
         };
 
         // The coordinator is keyed by the event frame id: 0 for the primary
         // window before Emacs adopts it, the Emacs frame id afterwards
         // (matching RedrawRequested dispatch).
-        let legacy_repaint = Invalidation::RepaintLayers {
-            layers: LayerMask::all(),
-            damage: Damage::FullLayer,
-        };
+        let legacy_repaint = Invalidation::Repaint;
 
         // Shader-surface signals remain process-wide. Video is
         // presentation-indexed below and never wakes unrelated windows.

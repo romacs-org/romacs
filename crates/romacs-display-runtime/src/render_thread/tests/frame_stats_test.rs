@@ -1,6 +1,6 @@
 use super::*;
 use crate::render_thread::frame_sched::{
-    ClockSource, DemandReason, DemandReasonSet, FrameTick, RenderWork,
+    ClockSource, DemandReason, DemandReasonSet, FrameTick, Invalidation,
 };
 
 fn at(start: EventTime, ms: u64) -> EventTime {
@@ -17,7 +17,7 @@ fn plan(reasons: &[DemandReason]) -> FramePlan {
             estimated_interval: Duration::from_millis(16),
             source: ClockSource::Synthetic,
         },
-        work: RenderWork::RebuildScene,
+        work: Invalidation::Repaint,
         should_present: true,
         reasons: reasons.iter().copied().collect::<DemandReasonSet>(),
     }
@@ -64,9 +64,10 @@ fn a_presented_frame_counts_under_each_of_its_reasons() {
 
 #[test]
 fn a_frame_that_did_not_reach_the_surface_is_not_presented() {
-    // No other test presents a debug capture, so its count is this test's own.
-    let capture = plan(&[DemandReason::DebugCapture]);
-    let presented = || snapshot().presented_reasons[DemandReason::DebugCapture.index()];
+    // No other test presents a shader-surface frame, so its count is this
+    // test's own.
+    let capture = plan(&[DemandReason::ShaderSurface]);
+    let presented = || snapshot().presented_reasons[DemandReason::ShaderSurface.index()];
     let before = presented();
     for failed in [
         SubmissionResult::AwaitingContent,

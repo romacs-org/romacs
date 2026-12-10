@@ -27,19 +27,17 @@ fn tick_at(at: EventTime) -> FrameTick {
 
 fn composite_overlay() -> FrameDemand {
     FrameDemand {
-        invalidation: Invalidation::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        },
+        invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::NextPresentation,
-        reason: DemandReason::Terminal,
+        reason: DemandReason::BusyLogo,
     }
 }
 
 fn editor_commit() -> FrameDemand {
     FrameDemand {
-        invalidation: Invalidation::RebuildScene,
+        invalidation: Invalidation::Repaint,
         cadence: Cadence::NextPresentation,
-        reason: DemandReason::EditorCommit,
+        reason: DemandReason::Redisplay,
     }
 }
 
@@ -49,7 +47,7 @@ fn no_demand_means_sleep_and_no_deadline() {
     assert_eq!(c.next_wake_deadline(), None);
     // A platform-initiated tick with no demand plans no work.
     let plan = c.begin_frame(win(1), tick_at(t0()));
-    assert_eq!(plan.work, RenderWork::None);
+    assert_eq!(plan.work, Invalidation::None);
     assert!(!plan.should_present);
 }
 
@@ -84,32 +82,29 @@ fn editor_commit_dominates_compositor_only_demand() {
     c.submit_demand(win(1), composite_overlay(), now);
     c.submit_demand(win(1), editor_commit(), now);
     let plan = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
-    assert_eq!(plan.work, RenderWork::RebuildScene);
+    assert_eq!(plan.work, Invalidation::Repaint);
     assert!(plan.should_present);
 }
 
 #[test]
-fn composite_layers_union() {
+fn composite_demands_merge_with_both_reasons() {
     let mut c = FrameCoordinator::new();
     let now = t0();
     c.submit_demand(win(1), composite_overlay(), now);
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::MEDIA,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::NextPresentation,
             reason: DemandReason::ShaderSurface,
         },
         now,
     );
     let plan = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
+    assert_eq!(plan.work, Invalidation::CompositeOnly);
     assert_eq!(
-        plan.work,
-        RenderWork::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS | LayerMask::MEDIA,
-        }
+        plan.reasons.iter().collect::<Vec<_>>(),
+        vec![DemandReason::ShaderSurface, DemandReason::BusyLogo]
     );
 }
 
@@ -120,20 +115,16 @@ fn earliest_deadline_wins() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::CHILD_FRAMES,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(500))),
-            reason: DemandReason::Terminal,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(200))),
             reason: DemandReason::FiniteEffect,
         },
@@ -151,23 +142,19 @@ fn deadline_not_consumed_before_it_is_ripe() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(500))),
-            reason: DemandReason::Terminal,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );
     let early = c.begin_frame(win(1), tick_at(now.plus(ms(100))));
-    assert_eq!(early.work, RenderWork::None);
+    assert_eq!(early.work, Invalidation::None);
     assert_eq!(c.next_wake_deadline(), Some(now.plus(ms(500))));
     let ripe = c.begin_frame(win(1), tick_at(now.plus(ms(500))));
     assert_eq!(
         ripe.work,
-        RenderWork::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        }
+        Invalidation::CompositeOnly
     );
     assert_eq!(c.next_wake_deadline(), None);
 }
@@ -179,21 +166,16 @@ fn late_tick_consumes_backlog_as_one_plan() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(100))),
-            reason: DemandReason::Terminal,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::RepaintLayers {
-                layers: LayerMask::CHROME,
-                damage: Damage::FullLayer,
-            },
+            invalidation: Invalidation::Repaint,
             cadence: Cadence::At(now.plus(ms(200))),
             reason: DemandReason::FiniteEffect,
         },
@@ -203,14 +185,11 @@ fn late_tick_consumes_backlog_as_one_plan() {
     let plan = c.begin_frame(win(1), tick_at(now.plus(ms(5000))));
     assert_eq!(
         plan.work,
-        RenderWork::RepaintLayers {
-            layers: LayerMask::CHROME,
-            damage: Damage::FullLayer,
-        }
+        Invalidation::Repaint
     );
     assert_eq!(c.next_wake_deadline(), None);
     let next = c.begin_frame(win(1), tick_at(now.plus(ms(5016))));
-    assert_eq!(next.work, RenderWork::None);
+    assert_eq!(next.work, Invalidation::None);
 }
 
 #[test]
@@ -230,19 +209,17 @@ fn occluded_window_retains_demand_and_does_not_present() {
     );
     let plan = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
     assert!(!plan.should_present);
-    assert_eq!(plan.work, RenderWork::None);
+    assert_eq!(plan.work, Invalidation::None);
     // Demand survives occlusion.
     assert_eq!(
         c.active_reasons(win(1)),
-        vec![DemandReason::Terminal]
+        vec![DemandReason::BusyLogo]
     );
     // Occluded windows contribute no wake deadline.
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(100))),
             reason: DemandReason::FiniteEffect,
         },
@@ -284,11 +261,9 @@ fn max_rate_phase_survives_interleaved_commits() {
         c.submit_demand(
             win(1),
             FrameDemand {
-                invalidation: Invalidation::CompositeOnly {
-                    layers: LayerMask::TRANSIENT_OVERLAYS,
-                },
+                invalidation: Invalidation::CompositeOnly,
                 cadence: Cadence::MaxRate(rate),
-                reason: DemandReason::Terminal,
+                reason: DemandReason::BusyLogo,
             },
             at,
         )
@@ -307,7 +282,7 @@ fn max_rate_phase_survives_interleaved_commits() {
     // An editor commit interleaves at t+30ms and renders its own frame.
     c.submit_demand(win(1), editor_commit(), now.plus(ms(30)));
     let commit_plan = c.begin_frame(win(1), tick_at(now.plus(ms(31))));
-    assert_eq!(commit_plan.work, RenderWork::RebuildScene);
+    assert_eq!(commit_plan.work, Invalidation::Repaint);
 
     // The ambient deadline is still the original grid point, not 30ms+100ms.
     assert_eq!(c.next_wake_deadline(), Some(now.plus(ms(100))));
@@ -316,9 +291,7 @@ fn max_rate_phase_survives_interleaved_commits() {
     let ambient_plan = c.begin_frame(win(1), tick_at(now.plus(ms(101))));
     assert_eq!(
         ambient_plan.work,
-        RenderWork::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        }
+        Invalidation::CompositeOnly
     );
     assert_eq!(
         ambient(&mut c, now.plus(ms(102))),
@@ -331,9 +304,7 @@ fn changing_max_rate_reanchors_without_waiting_for_the_old_period() {
     let mut c = FrameCoordinator::new();
     let now = t0();
     let demand = |rate| FrameDemand {
-        invalidation: Invalidation::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        },
+        invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::MaxRate(NonZeroU16::new(rate).unwrap()),
         reason: DemandReason::BusyLogo,
     };
@@ -368,9 +339,7 @@ fn max_rate_preserves_its_phase_after_a_year_of_missed_frames() {
     let now = t0();
     let rate = std::num::NonZeroU16::new(1).unwrap();
     let demand = FrameDemand {
-        invalidation: Invalidation::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        },
+        invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::MaxRate(rate),
         reason: DemandReason::BusyLogo,
     };
@@ -403,9 +372,7 @@ fn late_reconciliation_consumes_the_expired_schedule_exactly_once() {
     let mut c = FrameCoordinator::new();
     let now = t0();
     let demand = FrameDemand {
-        invalidation: Invalidation::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        },
+        invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::MaxRate(std::num::NonZeroU16::new(1).unwrap()),
         reason: DemandReason::BusyLogo,
     };
@@ -441,11 +408,9 @@ fn commit_wakes_immediately_despite_future_deadline() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(400))),
-            reason: DemandReason::Terminal,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );
@@ -466,9 +431,7 @@ fn windows_are_independent() {
     c.submit_demand(
         win(2),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::MEDIA,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(300))),
             reason: DemandReason::ShaderSurface,
         },
@@ -476,20 +439,12 @@ fn windows_are_independent() {
     );
     // Window 1's tick consumes only window 1's demand.
     let plan1 = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
-    assert_eq!(
-        plan1.work,
-        RenderWork::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        }
-    );
+    assert_eq!(plan1.work, Invalidation::CompositeOnly);
+    assert_eq!(plan1.reasons.iter().collect::<Vec<_>>(), vec![DemandReason::BusyLogo]);
     assert_eq!(c.next_wake_deadline(), Some(now.plus(ms(300))));
     let plan2 = c.begin_frame(win(2), tick_at(now.plus(ms(300))));
-    assert_eq!(
-        plan2.work,
-        RenderWork::CompositeOnly {
-            layers: LayerMask::MEDIA,
-        }
-    );
+    assert_eq!(plan2.work, Invalidation::CompositeOnly);
+    assert_eq!(plan2.reasons.iter().collect::<Vec<_>>(), vec![DemandReason::ShaderSurface]);
 }
 
 #[test]
@@ -505,7 +460,7 @@ fn demand_submitted_during_render_requests_followup() {
     let action = c.finish_frame(win(1), &plan, SubmissionResult::Submitted, now.plus(ms(3)));
     assert_eq!(action, PacingAction::Sleep);
     let next = c.begin_frame(win(1), tick_at(now.plus(ms(17))));
-    assert_eq!(next.work, RenderWork::RebuildScene);
+    assert_eq!(next.work, Invalidation::Repaint);
 }
 
 #[test]
@@ -526,9 +481,7 @@ fn timeout_backs_off_instead_of_retrying_immediately() {
     let retry = c.begin_frame(win(1), tick_at(deadline));
     assert_eq!(
         retry.work,
-        RenderWork::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        }
+        Invalidation::CompositeOnly
     );
 }
 
@@ -571,10 +524,7 @@ fn surface_lost_requeues_full_repaint() {
     let next = c.begin_frame(win(1), tick_at(now.plus(ms(10))));
     assert_eq!(
         next.work,
-        RenderWork::RepaintLayers {
-            layers: LayerMask::all(),
-            damage: Damage::FullLayer,
-        }
+        Invalidation::Repaint
     );
 }
 
@@ -584,11 +534,11 @@ fn skipped_present_requeues_work() {
     let now = t0();
     c.submit_demand(win(1), editor_commit(), now);
     let plan = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
-    assert_eq!(plan.work, RenderWork::RebuildScene);
+    assert_eq!(plan.work, Invalidation::Repaint);
     let action = c.finish_frame(win(1), &plan, SubmissionResult::Skipped, now.plus(ms(2)));
     assert_eq!(action, PacingAction::RequestRedraw);
     let next = c.begin_frame(win(1), tick_at(now.plus(ms(17))));
-    assert_eq!(next.work, RenderWork::RebuildScene);
+    assert_eq!(next.work, Invalidation::Repaint);
 }
 
 #[test]
@@ -598,50 +548,15 @@ fn retract_withdraws_standing_deadline() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(250))),
-            reason: DemandReason::Terminal,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );
     assert_eq!(c.next_wake_deadline(), Some(now.plus(ms(250))));
-    c.retract(win(1), DemandReason::Terminal);
+    c.retract(win(1), DemandReason::BusyLogo);
     assert_eq!(c.next_wake_deadline(), None);
-}
-
-#[test]
-fn on_demand_folds_into_next_frame_without_driving_one() {
-    let mut c = FrameCoordinator::new();
-    let now = t0();
-    assert_eq!(
-        c.submit_demand(
-            win(1),
-            FrameDemand {
-                invalidation: Invalidation::RepaintLayers {
-                    layers: LayerMask::CHROME,
-                    damage: Damage::FullLayer,
-                },
-                cadence: Cadence::OnDemand,
-                reason: DemandReason::DebugCapture,
-            },
-            now,
-        ),
-        PacingAction::Sleep
-    );
-    assert!(!c.request_pending(win(1)));
-    assert_eq!(c.next_wake_deadline(), None);
-    // A driving demand arrives; the OnDemand work rides along.
-    c.submit_demand(win(1), composite_overlay(), now.plus(ms(1)));
-    let plan = c.begin_frame(win(1), tick_at(now.plus(ms(2))));
-    assert_eq!(
-        plan.work,
-        RenderWork::RepaintLayers {
-            layers: LayerMask::CHROME,
-            damage: Damage::FullLayer,
-        }
-    );
 }
 
 #[test]
@@ -656,9 +571,7 @@ fn set_occluded_issues_single_recovery() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(50))),
             reason: DemandReason::FiniteEffect,
         },
@@ -690,11 +603,9 @@ fn removed_window_contributes_nothing() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(100))),
-            reason: DemandReason::Terminal,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );
@@ -720,10 +631,7 @@ fn a_platform_redraw_presents_with_an_explicit_reason() {
     assert!(plan.should_present);
     assert_eq!(
         plan.work,
-        RenderWork::RepaintLayers {
-            layers: LayerMask::all(),
-            damage: Damage::FullLayer
-        },
+        Invalidation::Repaint,
         "nothing survives a surface invalidation, so the repaint is full"
     );
     assert_eq!(
@@ -741,7 +649,7 @@ fn a_platform_redraw_presents_nothing_while_ineligible() {
     c.set_occluded(win(1), true);
     let plan = c.platform_redraw_plan(win(1), tick_at(now), false);
     assert!(!plan.should_present);
-    assert_eq!(plan.work, RenderWork::None);
+    assert_eq!(plan.work, Invalidation::None);
     assert!(plan.reasons.is_empty());
 }
 
@@ -757,13 +665,11 @@ fn a_planned_frame_with_real_demand_never_reaches_the_platform_redraw_path() {
     assert!(plan.should_present);
     assert_eq!(
         plan.work,
-        RenderWork::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS
-        }
+        Invalidation::CompositeOnly
     );
     assert_eq!(
         plan.reasons.iter().collect::<Vec<_>>(),
-        vec![DemandReason::Terminal]
+        vec![DemandReason::BusyLogo]
     );
 }
 
@@ -778,18 +684,15 @@ fn demand_reason_names_are_an_explicit_golden_in_index_order() {
             .map(DemandReason::name)
             .collect::<Vec<_>>(),
         vec![
-            "editor_commit",
             "finite_effect",
             "shader_surface",
-            "terminal",
             "expose",
             "platform_redraw",
-            "debug_capture",
             "redisplay",
             "busy_logo",
         ]
     );
-    assert_eq!(DemandReason::COUNT, 9);
+    assert_eq!(DemandReason::COUNT, 6);
 }
 
 #[test]
@@ -812,11 +715,11 @@ fn plan_attributes_the_frame_to_its_driving_reasons() {
     c.submit_demand(win(1), composite_overlay(), now);
     c.submit_demand(win(1), editor_commit(), now);
     let plan = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
-    assert!(plan.reasons.contains(DemandReason::Terminal));
-    assert!(plan.reasons.contains(DemandReason::EditorCommit));
+    assert!(plan.reasons.contains(DemandReason::BusyLogo));
+    assert!(plan.reasons.contains(DemandReason::Redisplay));
     assert_eq!(
         plan.reasons.iter().collect::<Vec<_>>(),
-        vec![DemandReason::EditorCommit, DemandReason::Terminal]
+        vec![DemandReason::Redisplay, DemandReason::BusyLogo]
     );
     // Consumed demand is not re-attributed to the next frame.
     let next = c.begin_frame(win(1), tick_at(now.plus(ms(2))));
@@ -830,9 +733,7 @@ fn an_ambient_24_hz_demand_attributes_every_frame_it_drives() {
     let mut c = FrameCoordinator::new();
     let now = t0();
     let cycle = FrameDemand {
-        invalidation: Invalidation::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        },
+        invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::MaxRate(std::num::NonZeroU16::new(24).unwrap()),
         reason: DemandReason::BusyLogo,
     };
@@ -890,9 +791,7 @@ fn an_elapsed_recovery_deadline_becomes_a_redraw_request() {
     let retry = c.begin_frame(win(1), tick_at(woke));
     assert_eq!(
         retry.work,
-        RenderWork::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        }
+        Invalidation::CompositeOnly
     );
 }
 
@@ -907,10 +806,7 @@ fn servicing_never_leaves_an_elapsed_wake_deadline() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::RepaintLayers {
-                layers: LayerMask::all(),
-                damage: Damage::FullLayer,
-            },
+            invalidation: Invalidation::Repaint,
             cadence: Cadence::At(now.plus(ms(10))),
             reason: DemandReason::Redisplay,
         },
@@ -919,9 +815,7 @@ fn servicing_never_leaves_an_elapsed_wake_deadline() {
     c.submit_demand(
         win(2),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::MaxRate(std::num::NonZeroU16::new(60).unwrap()),
             reason: DemandReason::BusyLogo,
         },
@@ -953,11 +847,9 @@ fn a_ripe_at_demand_does_not_leave_its_old_deadline_behind() {
     let now = t0();
     let at = now.plus(ms(10));
     let demand = FrameDemand {
-        invalidation: Invalidation::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        },
+        invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::At(at),
-        reason: DemandReason::Terminal,
+        reason: DemandReason::BusyLogo,
     };
     assert_eq!(
         c.submit_demand(win(1), demand, now),
@@ -994,11 +886,9 @@ fn a_deadline_just_after_the_service_time_defers_and_arms_the_wake() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(deadline),
-            reason: DemandReason::Terminal,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );
@@ -1019,11 +909,9 @@ fn the_deferred_deadline_is_serviced_on_the_next_pass() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(deadline),
-            reason: DemandReason::Terminal,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );
@@ -1045,11 +933,9 @@ fn servicing_twice_at_one_timestamp_is_idempotent() {
     c.submit_demand(
         win(1),
         FrameDemand {
-            invalidation: Invalidation::CompositeOnly {
-                layers: LayerMask::TRANSIENT_OVERLAYS,
-            },
+            invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(5))),
-            reason: DemandReason::Terminal,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );
@@ -1077,7 +963,7 @@ fn demand_reason_sets_deduplicate_and_iterate_in_declaration_order() {
     let empty = DemandReasonSet::default();
     assert!(empty.is_empty());
     assert!(empty.iter().next().is_none());
-    assert!(!empty.contains(DemandReason::EditorCommit));
+    assert!(!empty.contains(DemandReason::Redisplay));
 }
 
 #[test]
