@@ -16,6 +16,34 @@
 
 ;;; Code:
 
+(defvar romacs-custom--settling nil
+  "While an outermost theme operation runs (`romacs-custom--settle'), a
+cons whose cdr lists the functions deferred to its end.")
+
+(defun romacs-custom-when-settled (function)
+  "Call FUNCTION once the outermost `load-theme', `enable-theme' or
+`disable-theme' in progress has run, however often it is asked meanwhile;
+outside one, now.  Their hooks run for `user', for the themes a hook
+disables and for a reloaded theme's old copy, so a function deriving
+faces from the themes', asked by each, runs once."
+  (cond ((null romacs-custom--settling) (funcall function))
+        ((not (memq function (cdr romacs-custom--settling)))
+         (setcdr romacs-custom--settling (append (cdr romacs-custom--settling) (list function))))))
+
+(defun romacs-custom--settle (thunk)
+  "Call THUNK, then what theme hooks deferred meanwhile
+\(`romacs-custom-when-settled'), even if it fails, unless an outer call
+runs them."
+  (let ((deferred (and (null romacs-custom--settling) (list 'settling))))
+    (unwind-protect
+        (let ((romacs-custom--settling (or romacs-custom--settling deferred)))
+          (funcall thunk))
+      (mapc #'funcall (cdr deferred)))))
+
+(defun romacs-custom--settle-load-theme (orig &rest args)
+  "Run ORIG (`load-theme') with ARGS inside `romacs-custom--settle'."
+  (romacs-custom--settle (lambda () (apply orig args))))
+
 (defun enable-theme (theme)
   "Reenable all variable and face settings defined by THEME.
 THEME should be either `user', or a theme loaded via `load-theme'.
@@ -326,6 +354,7 @@ what the reader chose, `load-theme' goes on to load."
               (completing-read prompt names))))))
      nil nil)))
 
+(advice-add 'load-theme :around #'romacs-custom--settle-load-theme)
 (put 'load-theme 'interactive-form '(interactive (romacs-theme-preview-read)))
 
 (provide 'romacs-custom)

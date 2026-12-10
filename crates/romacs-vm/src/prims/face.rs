@@ -256,7 +256,7 @@ fn internal_get_lisp_face_attribute(cx, face: Value, attribute: Value; optional 
     if cx.kind(attribute) != Kind::Symbol { return Err(Fault::Wrong("symbolp", attribute)); }
     let keys = cx.face_keys();
     let Some(slot) = keys.slot_of(attribute) else { return Err(signal(cx, "Invalid face attribute name", attribute)) };
-    let index = i64::try_from(slot).ok().and_then(Value::fixnum).ok_or(Fault::Wrong("fixnump", attribute))?;
+    let index = i64::try_from(slot).ok().and_then(Value::fixnum).ok_or_else(|| Fault::Wrong("fixnump", attribute))?;
     let value = cx.vector_get(vector, index)?;
     Ok(if value == keys.ignore_defface { keys.unspecified } else { value })
 }}

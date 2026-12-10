@@ -31,7 +31,7 @@
 
 (require 'romacs-faces)
 
-(declare-function romacs-custom-when-settled "custom" (function))
+(declare-function romacs-custom-when-settled "romacs-custom" (function))
 
 (defgroup romacs-chrome nil
   "How the root frame's windows are drawn as panes."
@@ -312,7 +312,10 @@ window system only."
     (unless (equal romacs-chrome--last-dim next-dim)
       (setq romacs-chrome--last-dim next-dim)
       ;; A theme's `romacs-pane-dim' derives with its faces, once it settles.
-      (unless romacs-chrome--deriving (romacs-custom-when-settled #'romacs-chrome--set-faces)))))
+      (unless romacs-chrome--deriving
+        (if (fboundp 'romacs-custom-when-settled)
+            (romacs-custom-when-settled #'romacs-chrome--set-faces)
+          (romacs-chrome--set-faces))))))
 
 (defun romacs-chrome--style-sync (&rest _)
   "Publish the style in force, if it changed: once a theme's faces are
@@ -385,7 +388,9 @@ window's edges know nothing of."
   "Run from `enable-theme-functions' and `disable-theme-functions':
 `romacs-chrome--set-faces' once the theme switch in progress has settled
 \(`romacs-custom-when-settled'), at once outside one."
-  (romacs-custom-when-settled #'romacs-chrome--set-faces))
+  (if (fboundp 'romacs-custom-when-settled)
+      (romacs-custom-when-settled #'romacs-chrome--set-faces)
+    (romacs-chrome--set-faces)))
 
 (add-hook 'enable-theme-functions #'romacs-chrome--theme-changed)
 (add-hook 'disable-theme-functions #'romacs-chrome--theme-changed)
