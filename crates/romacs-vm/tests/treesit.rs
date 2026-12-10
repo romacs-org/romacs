@@ -1795,6 +1795,27 @@ fn a_parser_of_an_empty_buffer_parses_the_file_inserted_into_it() {
     assert_eq!(answer.as_deref(), Ok("((#<treesit-parser for c>) t t)"));
 }
 
+/// Visiting a file by a for-unibyte coding (`raw-text`) leaves the empty
+/// buffer it fills unibyte for good: the parsers that waited out the
+/// decision with its multibyte text are deleted, as `set-buffer-multibyte`
+/// deletes them (romacs#389).
+#[test]
+fn a_raw_text_visit_deletes_the_parsers_of_the_empty_buffer_it_fills() {
+    let mut vm = gnu_lisp(&[]);
+    vm.set_gc_stress(0);
+    vm.eval_source("(require 'treesit)").unwrap();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fileio/close-fault.c");
+    let answer = vm.eval_source(&format!("(progn {SYSTEM_SETUP} \
+        (with-current-buffer (get-buffer-create \"ts-raw\") \
+          (let ((parser (treesit-parser-create 'c))) \
+            (treesit-parser-root-node parser) \
+            (let ((coding-system-for-read 'raw-text)) (insert-file-contents {file:?} t)) \
+            (list enable-multibyte-characters (> (buffer-size) 0) \
+                  (condition-case e (treesit-parser-root-node parser) (error (car e)))))))"))
+        .and_then(romacs_vm::Local::display);
+    assert_eq!(answer.as_deref(), Ok("(nil t treesit-parser-deleted)"));
+}
+
 /// Two buffers "ra" and "rb" of equal length that differ in one token, a
 /// C parser in each made at the point ORDER says, and each buffer edited
 /// twice after `buffer-swap-text`: whether each root equals a parse of its

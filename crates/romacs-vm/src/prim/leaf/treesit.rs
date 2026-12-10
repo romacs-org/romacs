@@ -734,7 +734,7 @@ impl Leaf<'_> {
 
     /// treesit_ensure_parsed up to its notifiers: the changed ranges when it
     /// parsed, None when no parse was due. A parse leaves the parser
-    /// `within_reparse' for its notifiers (`ts_reparse_done').
+    /// `within_reparse' for its notifiers (`ts_reparse_done'); an error, not.
     pub(crate) fn ts_reparse(&mut self, parser: Value) -> R<Option<Value>> {
         if self.ts_reparse_clean(parser) || self.ts_parser(parser)?.within_reparse {
             return Ok(None);
@@ -742,16 +742,16 @@ impl Leaf<'_> {
         let buffer = self.ts_parser(parser)?.buffer;
         self.ts_check_size(self.ts_base(buffer))?;
         self.ts_sync_visible(parser)?;
-        self.ts_parser_mut(parser).within_reparse = true;
         let core = self.ts_parser(parser)?.core.clone();
-        if !core.borrow().need_reparse {
-            self.ts_parser_mut(parser).within_reparse = false;
-            return Ok(None);
-        }
-        if let Err(quit) = self.ts_wait_threads(parser) {
-            self.ts_parser_mut(parser).within_reparse = false;
-            return Err(quit);
-        }
+        if !core.borrow().need_reparse { return Ok(None); }
+        self.ts_parser_mut(parser).within_reparse = true;
+        let parsed = self.ts_reparse_within(parser, buffer, &core);
+        if parsed.is_err() { self.ts_parser_mut(parser).within_reparse = false; }
+        parsed.map(Some)
+    }
+    /// `ts_reparse` past its checks, PARSER of BUFFER `within_reparse`.
+    fn ts_reparse_within(&mut self, parser: Value, buffer: Value, core: &Rc<RefCell<ts::Core>>) -> R<Value> {
+        self.ts_wait_threads(parser)?;
         // A copy of the old tree to parse from and compare with (its subtrees
         // shared, its included ranges copied), and the
         // core keeps its own until the new one replaces it.
@@ -775,7 +775,7 @@ impl Leaf<'_> {
             c.waiting_slot = false;
         }
         self.ts_parser_mut(parser).timestamp += 1;
-        Ok(Some(self.ts_reparse_ranges(buffer, visible.0, changed)?))
+        self.ts_reparse_ranges(buffer, visible.0, changed)
     }
 
     fn ts_reparse_tree(&mut self, parser: Value, buffer: Value, visible: (i64, i64),

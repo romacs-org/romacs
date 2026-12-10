@@ -17,6 +17,7 @@ pub(crate) fn needs_multibyte() -> crate::prim::Fault {
 }
 
 /// The parsers of a text, as its registry holds them.
+// CELL(Plain): Tree-sitter's native state; the Lisp Values sit beside it, outside the cell.
 pub(crate) type Parsers = Vec<(Value, Rc<RefCell<Core>>)>;
 
 impl Vm {
@@ -73,30 +74,40 @@ impl Vm {
             self.treesit_rejoin((index, buffer), parsers);
         }
     }
-    /// PARSERS back with the buffer at OWNER, whose text they never saw:
-    /// each drops its tree, any parse on a thread and any wait for one, to
-    /// parse that text whole when next asked, reads the ranges its Lisp set
-    /// in that text, and its nodes go out of date. A unibyte buffer's are
-    /// deleted instead.
+    /// The parsers waiting in the multibyte text the unibyte BUFFER at INDEX
+    /// holds aside (`treesit_toggle_held`), the buffer now unibyte for good:
+    /// deleted, as `treesit_retire` deletes them.
+    pub(crate) fn treesit_retire_held(&mut self, index: usize, buffer: Value) {
+        let parsers = match self.objects.entry_mut(index) {
+            data::Object::ByteBuffer(b) => b.held.as_mut().map(|held| std::mem::take(&mut held.treesit.parsers)).unwrap_or_default(),
+            _ => Parsers::new(),
+        };
+        self.treesit_retire(buffer, parsers);
+    }
+    /// PARSERS back with the buffer at INDEX, BUFFER, whose text they never
+    /// saw (`treesit_restart`). A unibyte buffer's are deleted instead.
     fn treesit_rejoin(&mut self, (index, buffer): (usize, Value), parsers: Parsers) {
         let data::Object::Buffer(text) = self.objects.entry_mut(index) else {
             return self.treesit_retire(buffer, parsers);
         };
-        let tracks = parsers.iter().any(|(_, core)| core.borrow().linecols.is_some());
-        let (visible, linecols) = view(text, tracks);
-        for (_, core) in &parsers {
-            let mut core = core.borrow_mut();
-            let tracking = core.linecols.is_some();
-            *core = Core::new(visible, linecols.filter(|_| tracking));
+        text.treesit.parsers.clone_from(&parsers);
+        for (parser, core) in parsers {
+            self.treesit_restart(index, parser, &core);
         }
-        let values: Vec<Value> = parsers.iter().map(|(parser, _)| *parser).collect();
-        text.treesit.parsers = parsers;
-        for &parser in &values {
-            self.treesit_reread_ranges(index, parser, visible.0);
-            if let Some(p) = self.treesit_parser_mut(parser) {
-                p.timestamp += 1;
-            }
-        }
+    }
+    /// PARSER, with CORE, on the text its own buffer now shows, narrowing
+    /// included (else the buffer's at INDEX): it drops its tree, any parse
+    /// on a thread and any wait for one, to parse that text whole when next
+    /// asked, reads the ranges its Lisp set in that text, and its nodes go
+    /// out of date.
+    fn treesit_restart(&mut self, index: usize, parser: Value, core: &Rc<RefCell<Core>>) {
+        let Some(owner) = self.treesit_parser_mut(parser).map(|p| { p.timestamp += 1; p.buffer }) else { return };
+        let own = owner.object_index_if().filter(|&i| matches!(self.objects.get(i), Some(data::Object::Buffer(_))));
+        let at = own.unwrap_or(index);
+        let data::Object::Buffer(text) = self.objects.entry_mut(at) else { return };
+        let (visible, linecols) = view(text, core.borrow().linecols.is_some());
+        *core.borrow_mut() = Core::new(visible, linecols);
+        self.treesit_reread_ranges(at, parser, visible.0);
     }
     /// PARSER's native included ranges anew from the character ranges its
     /// Lisp set (`treesit_make_ts_ranges`), in the text of the buffer at

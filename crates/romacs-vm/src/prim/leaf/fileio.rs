@@ -458,6 +458,16 @@ impl Leaf<'_> {
         Ok(())
     }
 
+    /// `fileio_set_multibyte_flag` to unibyte for good, as visiting by a
+    /// for-unibyte coding leaves the buffer: the parsers its held multibyte
+    /// text kept are deleted (`Vm::treesit_retire_held`).
+    pub fn fileio_commit_unibyte(&mut self) -> std::result::Result<(), Fault> {
+        self.fileio_set_multibyte_flag(false)?;
+        let index = self.vm.buffer_index().map_err(Fault::Error)?;
+        self.vm.treesit_retire_held(index, self.vm.buffer_cell());
+        Ok(())
+    }
+
     /// GNU insert_from_gap_1 into the empty current unibyte buffer from a store PIECE.
     pub fn fileio_fill_piece(&mut self, piece: romacs_store::Piece) -> std::result::Result<(), Fault> {
         self.vm.current_text_mut().and_then(|mut t| t.fill_raw_piece(piece)).map_err(Fault::Error)
