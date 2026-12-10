@@ -33,10 +33,10 @@
 ;; - Headings use crisp GPU geometric nodes, level-1 trailing hairline
 ;;   rules, and a gently breathing GPU beacon on the active section
 ;;   (`romacs-org-chrome-mode'), replacing flat triangles;
-;; - `#+title:' stays visible as a quiet keyword beside a bold masthead
-;;   title sized above level 1 (`romacs-org-modern-title-height'); where a
-;;   theme draws level 1 or 2 in plain text or near error red, they take
-;;   non-error kit accents (`romacs-org-modern-level-1' / `-2').
+;; - `#+title:' is a property like `#+author:' and `#+date:': a quiet
+;;   keyword beside a bold title at body height (`romacs-org-modern-title');
+;;   where a theme draws level 1 or 2 in plain text or near error red,
+;;   they take non-error kit accents (`romacs-org-modern-level-1' / `-2').
 ;; Each option is set only while the user keeps its standard value.
 ;;
 ;; `romacs-defaults-mode' turns it on (`romacs-defaults-settings');
@@ -68,12 +68,6 @@
 (require 'romacs-ui-faces)
 (require 'face-remap)
 
-(defcustom romacs-org-modern-title-height 1.28
-  "How much larger than its theme makes it a styled buffer's title is
-drawn (`org-document-title'): above the first heading level."
-  :type 'number
-  :group 'org-modern)
-
 (defcustom romacs-org-modern-tables t
   "When non-nil, render Org tables with responsive Romacs UI surfaces."
   :type 'boolean
@@ -102,8 +96,8 @@ Hides emphasis markers with reveal-at-point and prettifies prose arrows."
   :group 'org-modern)
 
 (defvar-local romacs-org-modern--remaps nil
-  "The remaps that size this buffer's title and lead its level 1 headings
-\=(`romacs-org-modern-level-1'), while the mode styles it.")
+  "The remaps that lead this buffer's level 1 and 2 headings
+\=(`romacs-org-modern-level-1' / `-2'), while the mode styles it.")
 
 (defvar-local romacs-org-modern--owned nil
   "Non-nil when `romacs-org-modern-mode' started this buffer's org-modern styling.")
@@ -124,6 +118,10 @@ Hides emphasis markers with reveal-at-point and prettifies prose arrows."
   (face-spec-set 'org-modern-block-name '((t :inherit romacs-ui-kv-label :height 1.0 :weight normal)) 'face-defface-spec)
   (face-spec-set 'org-document-info-keyword '((t :inherit romacs-ui-kv-label :weight normal)) 'face-defface-spec)
   (romacs-org-modern--lead))
+
+(defface romacs-org-modern-title '((t :inherit org-document-info :weight bold))
+  "A styled buffer's title in place of its theme's `org-document-title':
+the document info's colour at body height, bold.")
 
 (defface romacs-org-modern-level-1 '((t))
   "What a styled buffer's level 1 headings take over their theme's face:
@@ -205,18 +203,20 @@ off plain-text or error-red theme slots so headings stay calm and cohesive."
     (nreverse opts)))
 
 (defun romacs-org-modern--options (on)
-  "Give this buffer Romacs's Org styling options, title size, and level-1
-lead when ON, else restore every option and remap it touched."
+  "Give this buffer Romacs's Org styling options, body-height title, and
+heading leads when ON, else restore every option and remap it touched."
   (mapc #'face-remap-remove-relative romacs-org-modern--remaps)
   (setq romacs-org-modern--remaps nil)
+  (when (eq (car (last (assq 'org-document-title face-remapping-alist))) 'romacs-org-modern-title)
+    (face-remap-reset-base 'org-document-title))
   (if (not on)
       (progn
         (mapc #'kill-local-variable romacs-org-modern--set-options)
         (setq romacs-org-modern--set-options nil))
     (require 'org-modern)
+    (face-remap-set-base 'org-document-title 'romacs-org-modern-title)
     (setq romacs-org-modern--remaps
-          (list (face-remap-add-relative 'org-document-title :height romacs-org-modern-title-height)
-                (face-remap-add-relative 'org-level-1 'romacs-org-modern-level-1)
+          (list (face-remap-add-relative 'org-level-1 'romacs-org-modern-level-1)
                 (face-remap-add-relative 'org-level-2 'romacs-org-modern-level-2)))
     (setq romacs-org-modern--set-options nil)
     (pcase-dolist (`(,option . ,value) (romacs-org-modern--option-values))

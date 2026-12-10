@@ -113,7 +113,8 @@ mode lets the buffer go."
       (goto-char (point-min))
       (search-forward "title:")
       (should-not (get-text-property (match-beginning 0) 'invisible))
-      (should (cl-some (lambda (o) (eq (overlay-get o 'romacs-org-chrome) 'title))
+      (should (cl-some (lambda (o) (and (eq (overlay-get o 'romacs-org-chrome) 'title)
+                                        (eq (overlay-get o 'face) 'romacs-org-chrome-meta-label)))
                        (overlays-at (line-beginning-position))))
       (romacs-org-modern-mode -1)
       (should-not (bound-and-true-p romacs-org-chrome-mode))
@@ -140,16 +141,21 @@ mode lets the buffer go."
       (romacs-org-modern-tests--in-org
         (should-not (local-variable-p 'org-modern-fold-stars))))))
 
-(ert-deftest romacs-org-modern-title-is-sized-above-level-one ()
-  ;; The typography draws the title (heading 0) at 1.15 and level 1 at
-  ;; 1.35; a styled buffer lifts its title past that, and lets it go.
-  (should (> (* 1.15 romacs-org-modern-title-height) 1.35))
+(ert-deftest romacs-org-modern-title-is-at-body-height ()
+  ;; Themes draw the title taller (Modus: 1.15) than `#+author:' and
+  ;; `#+date:'.  A styled buffer replaces the title's face, so nothing of
+  ;; that height multiplies in, keeps it bold, and gives it back after.
+  (should (eq (face-attribute 'romacs-org-modern-title :height) 'unspecified))
+  (should (eq (face-attribute 'romacs-org-modern-title :weight) 'bold))
+  (should (eq (face-attribute 'romacs-org-modern-title :inherit) 'org-document-info))
   (romacs-org-modern-tests--with-mode t
     (romacs-org-modern-tests--in-org
-      (should (member (list :height romacs-org-modern-title-height)
-                      (cdr (assq 'org-document-title face-remapping-alist))))
+      (should (equal (assq 'org-document-title face-remapping-alist)
+                     '(org-document-title romacs-org-modern-title)))
+      (should (assq 'org-level-1 face-remapping-alist))
       (romacs-org-modern-mode -1)
-      (should-not (cdr (assq 'org-document-title face-remapping-alist))))))
+      (should-not (assq 'org-document-title face-remapping-alist))
+      (should-not (assq 'org-level-1 face-remapping-alist)))))
 
 (ert-deftest romacs-org-modern-level-one-leads-level-two ()
   ;; A theme drawing level 1 in the text's colour and level 2 in amber
