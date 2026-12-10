@@ -1,7 +1,7 @@
 //! The offscreen textures a frame composes *through*, and the accounting for
 //! the ones the pool does not own.
 //!
-//! Owns: the frame-post source lease, the native content lease, the single
+//! Owns: the native content lease, the single
 //! place a refused GPU-budget lease is counted and logged, and the per-frame
 //! census of this window's unpooled full-frame textures.
 //!
@@ -52,39 +52,6 @@ pub(super) fn native_content_target(
         })?);
     }
     Ok(render.native_content_src.clone())
-}
-
-/// Lease the intermediate composition texture for the full-frame post
-/// shader at the window's physical size; returns its view.
-///
-/// `None` means the budget refused the lease, and the caller composes
-/// straight to the swapchain without the post shader: one unshaded frame
-/// is a better answer than a dropped one.
-pub(super) fn ensure_frame_post_src(
-    renderer: &mut WgpuRenderer,
-    render: &mut GuiFrameRenderState,
-    size: SnapshotSize,
-) -> Option<wgpu::TextureView> {
-    if !render
-        .frame_post_src
-        .as_ref()
-        .is_some_and(|lease| lease.size() == size)
-    {
-        // Dropped before the acquire so the pool can re-cut the old-size
-        // slot rather than allocate beside it.
-        render.frame_post_src = None;
-        match renderer.acquire_snapshot(size) {
-            Ok(lease) => render.frame_post_src = Some(lease),
-            Err(exceeded) => {
-                note_refused_full_frame_texture(&exceeded, "frame post source");
-                return None;
-            }
-        }
-    }
-    render
-        .frame_post_src
-        .as_ref()
-        .map(|lease| lease.view().clone())
 }
 
 fn note_refused_full_frame_texture(exceeded: &BudgetExceeded, what: &'static str) {
@@ -144,28 +111,18 @@ pub(super) fn prepare_frame_targets(
     renderer: &mut WgpuRenderer,
     render: &mut GuiFrameRenderState,
     surface: romacs_display_protocol::DrawableSurface,
-    plan: &crate::render_thread::render_quality::RenderFeaturePlan,
 ) -> Result<FrameTargets, super::surface::FrameRenderFailure> {
-    prepare_frame_targets_for_scene(renderer, render, surface, plan, true)
+    prepare_frame_targets_for_scene(renderer, render, surface, true)
 }
 
 pub(super) fn prepare_frame_targets_for_scene(
     renderer: &mut WgpuRenderer,
     render: &mut GuiFrameRenderState,
     surface: romacs_display_protocol::DrawableSurface,
-    plan: &crate::render_thread::render_quality::RenderFeaturePlan,
     compositor_only_hint: bool,
 ) -> Result<FrameTargets, super::surface::FrameRenderFailure> {
     let size =
         SnapshotSize::new(surface.device_width().get(), surface.device_height().get()).unwrap();
-    if !plan.apply_frame_post
-        || render
-            .frame_post_src
-            .as_ref()
-            .is_some_and(|lease| lease.size() != size)
-    {
-        render.frame_post_src = None;
-    }
     if !super::retained_static::is_valid(render, size)
         || !super::retained_static::is_eligible(compositor_only_hint, render)
     {

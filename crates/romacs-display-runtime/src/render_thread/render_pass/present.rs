@@ -104,7 +104,6 @@ impl RenderApp {
             window_state,
             &self.child_frame_style,
             compositor_only_hint,
-            &self.render_policy,
             &mut self.device_lost,
             &model_picture,
         );

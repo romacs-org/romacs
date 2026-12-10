@@ -258,8 +258,8 @@ impl RenderApp {
                 window_state.render.set_dirty(false);
             }
             // Stage 4: any compositor-only plan can use the retained
-            // static scene and sample just its dynamic layers (cursor,
-            // frame post, and later compositor effects). Any stronger
+            // static scene and sample just its dynamic layers (cursor and
+            // later compositor effects). Any stronger
             // work class renders fully.
             let result = self.render_frame_window_hinted(emacs_fid, &plan);
             let finished = romacs_display_protocol::frame_time::observe_platform_now();

@@ -135,13 +135,6 @@ pub enum InputEvent {
         id: u32,
         event: romacs_display_protocol::model::ModelEvent,
     },
-    /// A current full-frame shader request passed evaluator-side validation
-    /// but was rejected later by the active device or a concurrently changed
-    /// quality policy. The evaluator reports this through
-    /// `romacs-frame-shader-error-functions`.
-    FrameShaderFailed {
-        error: String,
-    },
     /// File(s) dropped onto the window.
     ///
     /// Carries no position. GNU builds a drop's position with
@@ -215,7 +208,7 @@ pub enum Fact {
     /// The wgpu device was lost (user shader hang → driver reset) and the
     /// render thread rebuilt its GPU state from scratch. Every renderer-side
     /// media object (decoded images, videos, shader
-    /// surfaces, the frame post shader) is gone; the evaluator must
+    /// surfaces) is gone; the evaluator must
     /// re-resolve them and force a full redisplay.
     DisplayReset,
     /// The renderer evicted this image though nothing retired it.
@@ -285,7 +278,6 @@ pub fn is_discardable_user_input(event: &InputEvent) -> bool {
         | InputEvent::SurfaceCreateFailed { .. }
         | InputEvent::Document { .. }
         | InputEvent::Model { .. }
-        | InputEvent::FrameShaderFailed { .. }
         | InputEvent::PresentationActivated { .. }
         | InputEvent::PresentationDiscarded { .. }
         | InputEvent::PresentationRetired { .. } => false,
@@ -715,7 +707,6 @@ impl RenderComms {
             InputEvent::SurfaceCreateFailed { .. } => "surface-create-failed",
             InputEvent::Model { .. } => "model",
             InputEvent::Document { .. } => "document",
-            InputEvent::FrameShaderFailed { .. } => "frame-shader-failed",
             InputEvent::FileDrop { .. } => "file-drop",
             InputEvent::PresentationActivated { .. } => "presentation-activated",
             InputEvent::PresentationDiscarded { .. } => "presentation-discarded",

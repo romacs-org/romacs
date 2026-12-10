@@ -265,88 +265,20 @@ impl WgpuRenderer {
     }
 
     /// Whether any animated shader surface was composited recently — drives
-    /// `DemandReason::ShaderSurface` pacing. A frame post shader is always
-    /// animated while installed.
+    /// `DemandReason::ShaderSurface` pacing.
     pub fn has_active_shader_surfaces(&self) -> bool {
-        self.caches.surface.has_active_surfaces() || self.frame_post.is_some()
+        self.caches.surface.has_active_surfaces()
     }
 
     /// The cadence the `DemandReason::ShaderSurface` demand should run at,
-    /// given the window's display refresh as the ceiling. The frame post
-    /// shader re-shades the whole composited frame (cursor blink, transitions)
-    /// so it forces the full rate; otherwise the rate is the max of the active
-    /// surfaces' `:fps` caps (uncapped active surfaces also force full rate).
-    /// Result is clamped to `[1, display_rate]`.
+    /// given the window's display refresh as the ceiling: the max of the
+    /// active surfaces' `:fps` caps (uncapped active surfaces force full
+    /// rate), clamped to `[1, display_rate]`.
     pub fn shader_surface_demand_rate(&self, display_rate: u32) -> u32 {
         let ceiling = display_rate.max(1);
-        if self.frame_post.is_some() {
-            return ceiling;
-        }
         match self.caches.surface.active_animation_max_fps() {
             Some(cap) => cap.clamp(1, ceiling),
             None => ceiling,
-        }
-    }
-
-    // =========== Frame post shader (docs/display-engine/SHADER_SURFACES.md) ===========
-
-    /// Install (or replace) the full-frame post shader from an
-    /// already-composed WGSL module (the host validates + composes on the
-    /// Lisp thread, uniform accessors included; `uniforms` carries the
-    /// name -> slot table and initial values in slot order).
-    pub fn set_frame_post(
-        &mut self,
-        language: crate::shader_surface::SurfaceShaderLanguage,
-        composed_source: &str,
-        uniforms: &[crate::shader_surface::SurfaceUniformInit],
-    ) -> Result<(), String> {
-        let post = crate::frame_post::FramePost::new(
-            &self.device,
-            self.surface_format,
-            language,
-            composed_source,
-            uniforms,
-        )?;
-        self.frame_post = Some(post);
-        tracing::info!("frame post shader installed");
-        Ok(())
-    }
-
-    /// Whether a frame post shader is installed.
-    pub fn has_frame_post(&self) -> bool {
-        self.frame_post.is_some()
-    }
-
-    /// Run the post pass: shade `src_view` (the rendered frame) into
-    /// `dst_view`. `mouse` is the pointer in logical px (y-down, window
-    /// coords); converted here to the physical y-up contract.
-    pub fn frame_post_to_view(
-        &mut self,
-        src_view: &wgpu::TextureView,
-        dst_view: &wgpu::TextureView,
-        width_px: u32,
-        height_px: u32,
-        mouse: (f32, f32),
-    ) {
-        let scale = self.scale_factor;
-        let mouse_px = (
-            (mouse.0 * scale).clamp(0.0, width_px as f32),
-            (height_px as f32 - mouse.1 * scale).clamp(0.0, height_px as f32),
-        );
-        let sample = self.frame_sample;
-        if let Some(post) = self.frame_post.as_mut() {
-            let commands = post.run(
-                &self.device,
-                &self.queue,
-                src_view,
-                dst_view,
-                width_px,
-                height_px,
-                scale,
-                mouse_px,
-                sample,
-            );
-            self.submit_commands([commands]);
         }
     }
 }

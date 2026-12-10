@@ -110,8 +110,6 @@ pub struct WgpuRenderer {
     pub(super) height: u32,
     /// Display scale factor (physical pixels / logical pixels)
     pub(super) scale_factor: f32,
-    /// User full-frame post shader (docs/display-engine/SHADER_SURFACES.md).
-    pub(super) frame_post: Option<crate::frame_post::FramePost>,
     /// Unified media memory accounting + surface eviction (media_budget.rs).
     pub(super) media_budget: crate::media_budget::MediaBudget,
     /// The single owner of every pooled full-frame texture, and the one
@@ -763,7 +761,6 @@ impl WgpuRenderer {
             models: models::ModelCache::new(),
             documents: documents::DocumentCache::default(),
             scene_placements: Default::default(),
-            frame_post: None,
             media_budget: crate::media_budget::MediaBudget::new(),
             snapshots: SnapshotPool::new(GpuBudget::new()),
             surface_recreatable: std::collections::HashMap::new(),

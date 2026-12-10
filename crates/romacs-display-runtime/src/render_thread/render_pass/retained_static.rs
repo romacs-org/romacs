@@ -51,9 +51,7 @@ pub(super) fn is_valid(render: &GuiFrameRenderState, size: SnapshotSize) -> bool
 /// window size has moved on — that rebuild is the one place this path runs
 /// the glyph pipeline, once per generation rather than once per frame.
 ///
-/// Draws onto `composition_view`, which is the frame-post source when the
-/// post shader is on and the swapchain view otherwise; the caller owns that
-/// choice and the frame-post step that follows.
+/// Draws onto the caller's surface view.
 ///
 /// Answers what the retained frame pictures of the native models.
 pub(super) fn draw(

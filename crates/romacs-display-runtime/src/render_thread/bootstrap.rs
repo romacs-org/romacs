@@ -281,7 +281,7 @@ impl RenderApp {
         );
 
         // Renderer first: pipelines and every media cache (image, video,
-        // shader surfaces, frame post shader) hold old-device
+        // shader surfaces) hold old-device
         // objects.
         self.renderer = None;
         self.note_renderer_lost();
@@ -345,7 +345,7 @@ impl RenderApp {
 
         // Tell the evaluator: declarative surfaces re-create on the
         // next redisplay walk, video memo IDs remain stable for the restored
-        // native sessions, the frame shader/images are re-uploaded, and a
+        // native sessions, images are re-uploaded, and a
         // full redisplay is forced.
         self.comms.tell(crate::thread_comm::Fact::DisplayReset);
         true

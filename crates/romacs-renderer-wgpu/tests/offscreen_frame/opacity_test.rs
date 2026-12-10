@@ -5,10 +5,7 @@ mod child_result;
 
 use super::*;
 
-use romacs_renderer_wgpu::{
-    SnapshotSize,
-    shader_surface::{SurfaceContract, SurfaceShaderLanguage, compose_surface_wgsl},
-};
+use romacs_renderer_wgpu::SnapshotSize;
 
 #[test]
 fn native_content_keeps_completed_content_opacity() {
@@ -142,33 +139,6 @@ fn opaque_text(buf: &[u8]) -> usize {
             p[0] > 245 && p[1] > 245 && p[2] > 245 && p[3] == 255
         })
         .count()
-}
-
-#[test]
-fn background_alpha_survives_identity_frame_post() {
-    let Some(mut h) = try_harness() else {
-        eprintln!("SKIP: no GPU adapter");
-        return;
-    };
-    let frame = picture();
-    let src = h
-        .renderer
-        .acquire_snapshot(SnapshotSize::new(W, H).unwrap())
-        .unwrap();
-    render(&mut h, &frame, src.view());
-    let source = compose_surface_wgsl(
-        "fn mainImage(p: vec2<f32>) -> vec4<f32> { return textureSample(iChannel0, iChannel0Sampler, vec2<f32>(p.x, u.iResolution.y-p.y)/u.iResolution.xy); }",
-        &[],
-        SurfaceContract::V1,
-    );
-    h.renderer
-        .set_frame_post(SurfaceShaderLanguage::Wgsl, &source, &[])
-        .unwrap();
-    h.renderer
-        .frame_post_to_view(src.view(), &h.view, W, H, (0.0, 0.0));
-    let pixels = read_back(&h);
-    assert!((127..=129).contains(&px(&pixels, 80, 50)[3]));
-    assert!(opaque_text(&pixels) > 0);
 }
 
 #[test]

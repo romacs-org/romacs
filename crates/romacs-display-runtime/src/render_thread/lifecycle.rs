@@ -433,10 +433,6 @@ impl RenderApp {
         // Shader-surface signals remain process-wide. Video is
         // presentation-indexed below and never wakes unrelated windows.
         let surfaces_active = self.has_active_shader_surfaces();
-        let frame_shader_installed = self
-            .renderer
-            .as_ref()
-            .is_some_and(|renderer| renderer.has_frame_post());
         // Destroyed windows must not keep waking the loop.
         let live: std::collections::HashSet<NativeWindowId> = self
             .frame_windows
@@ -457,11 +453,6 @@ impl RenderApp {
                 continue;
             }
             let max_rate = Self::window_max_rate(window_state);
-            let frame_shader_active = self.render_policy.frame_post_scheduler_active(
-                frame_shader_installed,
-                window_state.render.compositor.current_frame.is_some()
-                    && window_state.render.present_mapping().is_some(),
-            );
 
             // Stage 6: each active animation family (and dirty content)
             // submits its own typed demand so diagnostics can attribute the
@@ -522,30 +513,6 @@ impl RenderApp {
                 } else {
                     self.frame_coordinator.retract(id, reason);
                 }
-            }
-
-            // A full-frame shader samples the retained scene at a new
-            // presentation time; editor content and glyph geometry have not
-            // changed. Keep that demand compositor-only so animated post
-            // processing never rebuilds the scene at display cadence.
-            if frame_shader_active {
-                let shader_action = self.frame_coordinator.submit_demand(
-                    id,
-                    FrameDemand {
-                        invalidation: Invalidation::CompositeOnly {
-                            layers: LayerMask::FRAME_POST,
-                        },
-                        cadence: Cadence::MaxRate(max_rate),
-                        reason: DemandReason::FrameShader,
-                    },
-                    now,
-                );
-                if shader_action == PacingAction::RequestRedraw {
-                    action = PacingAction::RequestRedraw;
-                }
-            } else {
-                self.frame_coordinator
-                    .retract(id, DemandReason::FrameShader);
             }
 
             if action == PacingAction::RequestRedraw {

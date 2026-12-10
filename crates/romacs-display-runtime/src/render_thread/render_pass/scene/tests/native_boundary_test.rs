@@ -2,11 +2,6 @@
 use super::super::super::composition_targets::{native_content_target, prepare_frame_targets};
 use super::*;
 use romacs_renderer_wgpu::renderer::{NativeContentPlacement, RenderTarget};
-pub(super) fn full_plan() -> crate::render_thread::render_quality::RenderFeaturePlan {
-    crate::render_thread::render_quality::RenderFeaturePlan {
-        apply_frame_post: false,
-    }
-}
 
 #[test]
 fn obsolete_native_owner_retires_before_required_child_under_same_pressure() {
@@ -110,7 +105,7 @@ fn obsolete_native_owner_retires_before_required_child_under_same_pressure() {
         render.native_content_src.as_ref().map(|p| p.id())
     );
     assert!(matches!(
-        prepare_frame_targets(&mut renderer, &mut render, surface, &full_plan()),
+        prepare_frame_targets(&mut renderer, &mut render, surface),
         Err(super::super::super::surface::FrameRenderFailure::WindowNotReady)
     ));
     assert_eq!(render.native_content_src.as_ref().unwrap().id(), old_id);
@@ -121,7 +116,7 @@ fn obsolete_native_owner_retires_before_required_child_under_same_pressure() {
         let super::super::super::composition_targets::FrameTargets {
             picture,
             native,
-        } = prepare_frame_targets(&mut renderer, &mut render, surface, &full_plan())
+        } = prepare_frame_targets(&mut renderer, &mut render, surface)
             .expect("obsolete native owner must retire BEFORE mandatory child reservation");
         assert!(native.is_none() && render.native_content_src.is_none());
         let picture = picture.expect("fractional child must never be omitted");

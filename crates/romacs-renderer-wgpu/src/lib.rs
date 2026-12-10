@@ -12,7 +12,6 @@ pub mod gpu_policy;
 pub mod cost;
 pub mod diagnostics;
 pub mod font_materializer;
-pub(crate) mod frame_post;
 pub mod glyph_atlas;
 pub mod image_cache;
 pub use romacs_imaging::{image_probe, image_sequence, svg, xbm, xpm};

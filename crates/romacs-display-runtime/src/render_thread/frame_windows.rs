@@ -223,10 +223,6 @@ pub(crate) struct GuiFrameRenderState {
     present_state: GuiFramePresentState,
     /// Transient renderer-owned overlays (IME preedit, busy mark).
     pub overlays: OverlayState,
-    /// Intermediate composition target while a full-frame post shader is
-    /// installed: the whole frame renders here, then the post pass shades it
-    /// into the swapchain as the final step. Recreated on resize.
-    pub(super) frame_post_src: Option<romacs_renderer_wgpu::SnapshotLease>,
     pub(super) native_content_src: Option<romacs_renderer_wgpu::SnapshotLease>,
     pub(super) child_opacity_src: Option<romacs_renderer_wgpu::SnapshotLease>,
     pub(super) applied_frame_alpha: f32,
@@ -398,7 +394,6 @@ impl GuiFrameRenderState {
                 busy_motion: false,
                 busy_plate: Default::default(),
             },
-            frame_post_src: None,
             native_content_src: None,
             child_opacity_src: None,
             applied_frame_alpha: 1.0,
@@ -1631,8 +1626,6 @@ impl GuiFrameWindowManager {
             // Retained cursorless scene: texture + view + bind group.
             render.compositor.retained_static = None;
             render.compositor.root_picture = None;
-            // Full-frame post shader composition target.
-            render.frame_post_src = None;
             render.native_content_src = None;
             render.compositor.dirty = true;
         });
