@@ -157,6 +157,9 @@ image-extras = { version = "0.1", default-features = false, features = ["xpm"] }
 # no second copy.
 png = "0.18"
 imagesize = "0.15"
+# Tests only: `image`'s JPEG encoder writes baseline frames, and the decoder's
+# progressive-JPEG test needs a progressive one.
+jpeg-encoder = "0.7"
 allsorts = "0.17.0"
 
 # Compression

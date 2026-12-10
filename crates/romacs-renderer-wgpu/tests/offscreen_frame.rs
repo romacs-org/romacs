@@ -1212,4 +1212,3 @@ fn filled_box_frame() -> FrameGlyphBuffer {
     });
     frame
 }
-

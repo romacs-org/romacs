@@ -319,6 +319,39 @@ fn semantic_decoder_realizes_large_png_and_jpeg_whole() {
     }
 }
 
+/// A progressive JPEG over four megapixels decodes to the colours it was
+/// encoded from, through the crates.io `zune-jpeg` that `image` decodes with.
+#[test]
+fn semantic_decoder_decodes_a_large_progressive_jpeg_to_its_colours() {
+    let (width, height) = (2200_u32, 2000_u32);
+    let colour = |x: u32, y: u32| [(x * 255 / width) as u8, (y * 255 / height) as u8, 0x80];
+    let rgb: Vec<u8> = (0..height).flat_map(|y| (0..width).flat_map(move |x| colour(x, y))).collect();
+    let mut bytes = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, 95);
+    encoder.set_progressive(true);
+    encoder
+        .encode(&rgb, width as u16, height as u16, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    assert!(bytes.windows(2).any(|marker| marker == [0xff, 0xc2]), "a progressive (SOF2) frame");
+
+    let decoded = SemanticImageDecoder::default()
+        .decode_pixels(semantic_request(bytes))
+        .unwrap();
+    assert_eq!(decoded.geometry.raster().dimensions(), (width, height));
+    assert_eq!(decoded.metadata.mask, ImageMaskKind::None);
+    let mut total_error = 0_u64;
+    for (index, (pixel, source)) in decoded.data.chunks_exact(4).zip(rgb.chunks_exact(3)).enumerate() {
+        assert_eq!(pixel[3], 255);
+        for channel in 0..3 {
+            let error = pixel[channel].abs_diff(source[channel]);
+            assert!(error <= 8, "pixel {index} channel {channel}: {pixel:?} vs {source:?}");
+            total_error += u64::from(error);
+        }
+    }
+    let mean = total_error as f64 / f64::from(width * height * 3);
+    assert!(mean < 1.5, "mean channel error {mean}");
+}
+
 #[test]
 fn semantic_decoder_completes_animation_metadata_and_retires_sequences() {
     let decoder = SemanticImageDecoder::default();

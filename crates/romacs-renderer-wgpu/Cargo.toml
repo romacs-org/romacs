@@ -51,6 +51,7 @@ romacs-infra.workspace = true
 romacs-test-fonts.workspace = true
 tracing-test.workspace = true
 image.workspace = true
+jpeg-encoder.workspace = true
 png.workspace = true
 rustix.workspace = true
 
