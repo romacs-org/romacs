@@ -219,7 +219,7 @@ impl Vm {
         self.ensure_windows()?;
         let parent_frame = self.frame(parent)?;
         let (minibuffer, terminal) = (parent_frame.minibuffer, parent_frame.terminal);
-        let root = self.allocate_window(buffer)?;
+        let root = self.allocate_window_showing(buffer)?;
         self.window_state.next_frame += 1;
         let id = self.window_state.next_frame;
         let frame = self.allocate_object(Object::Frame(Box::new(Frame {
@@ -244,7 +244,7 @@ impl Vm {
                                      parameters: Vec<(Value, Value)>) -> Result<Value> {
         self.ensure_windows()?;
         let terminal = self.frame(self.selected_top_frame())?.terminal;
-        let root = self.allocate_window(buffer)?;
+        let root = self.allocate_window_showing(buffer)?;
         let minibuffer = match mini {
             Some(window) => window,
             None => {

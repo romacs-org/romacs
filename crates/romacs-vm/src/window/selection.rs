@@ -63,6 +63,7 @@ impl Vm {
         }
         self.discard_buffer_from_window(buffer, v)?;
         self.show_in_window(v, buffer)?;
+        self.note_buffer_shown(buffer)?;
         let w = self.window_mut(v)?;
         w.end_distance = 0;
         w.end_valid = false;
