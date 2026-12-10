@@ -111,9 +111,9 @@ impl<'a> FrameGlyphBuilder<'a> {
     /// made of it.
     pub fn set_char_bytes(&mut self, from: usize, byte: Option<u32>) {
         for k in from..self.frame.glyphs.len() {
-            if let Some(FrameGlyph::Char { byte: at, .. }) = self.frame.glyphs.get_mut(k) {
+            self.frame.glyphs.update(k, |glyph| if let FrameGlyph::Char { byte: at, .. } = glyph {
                 *at = byte;
-            }
+            });
         }
     }
 

@@ -107,7 +107,7 @@ impl WgpuRenderer {
             // Underlines, overlines and strike-throughs, over the glyphs.
             self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), lines);
         }
-        self.draw_inline_images(ctx, true);
+        if ctx.params.frame_glyphs.glyphs.has_images() { self.draw_inline_images(ctx, true); }
     }
 }
 

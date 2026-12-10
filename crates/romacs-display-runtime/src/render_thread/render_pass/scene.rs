@@ -77,26 +77,16 @@ pub(super) fn render_frame_root_glyphs(
 /// Whether FRAME's root pass is drawn through the root picture: whether its
 /// pixels, cursors apart, are a function of its glyphs, tables and settings
 /// alone. Not with media glyphs, whose textures
-/// change under the frame; nor under `ROMACS_DISABLE_RETAINED_ROOT`.  A
-/// translucent frame is pictured too: through the picture it holds the same
-/// pixels, alpha and all, as its whole pass draws (root_picture_test,
-/// translucent).
+/// change under the frame; nor under `ROMACS_DISABLE_RETAINED_ROOT`, read
+/// once.  A translucent frame is pictured too: through the picture it holds
+/// the same pixels, alpha and all, as its whole pass draws
+/// (root_picture_test, translucent).
 fn pictured(
     frame: &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
 ) -> bool {
-    use romacs_display_protocol::frame_glyphs::FrameGlyph;
-    let plain = |glyph: &FrameGlyph| {
-        matches!(
-            glyph,
-            FrameGlyph::Char { .. }
-                | FrameGlyph::Stretch { .. }
-                | FrameGlyph::Background { .. }
-                | FrameGlyph::Border { .. }
-                | FrameGlyph::FringeBitmap { .. }
-        )
-    };
-    frame.glyphs.iter().all(plain)
-        && std::env::var_os("ROMACS_DISABLE_RETAINED_ROOT").is_none()
+    static DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !frame.glyphs.has_media()
+        && !*DISABLED.get_or_init(|| std::env::var_os("ROMACS_DISABLE_RETAINED_ROOT").is_some())
 }
 
 #[allow(clippy::too_many_arguments)]

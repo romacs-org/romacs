@@ -48,7 +48,7 @@ pub(crate) fn clip_row(frame: &mut FrameGlyphBuffer, from: usize, area: Rect, ro
     let (dl, dr) = (if left { room.left } else { 0.0 }, if right { room.right } else { 0.0 });
     let widened = Rect::new(area.x - dl, area.y, area.width + dl + dr, area.height);
     for at in from..end {
-        if let FrameGlyph::Char { clip_rect: Some(clip), ink_clip, .. } = &mut frame.glyphs[at] && *clip == area { *ink_clip = Some(widened); }
+        frame.glyphs.update(at, |glyph| if let FrameGlyph::Char { clip_rect: Some(clip), ink_clip, .. } = glyph && *clip == area { *ink_clip = Some(widened); });
     }
 }
 
