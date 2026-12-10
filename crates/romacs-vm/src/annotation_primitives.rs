@@ -1298,14 +1298,12 @@ impl Vm {
                 "raw text-property interval boundaries (LIMIT t) are not implemented".into(),
             ));
         }
-        let limit = if limit == Value::NIL {
-            None
-        } else {
-            Some(self.text_property_position(limit)?)
-        };
+        let limit = self.property_limit(limit)?;
         let object = self.property_query_object(object)?;
-        let (_, bytes, _) = self.property_query_cursor(object, position, false)?;
-        let next = self.property_next_text_boundary(object, bytes.start, bytes.end);
+        let (pos, bytes, end) = self.property_query_cursor(object, position, false)?;
+        // The walk stops at LIMIT, as GNU's does, not at the end of OBJECT.
+        let stop = limit.and_then(|l| self.property_run_bytes(object, pos, l.clamp(pos, end))).map_or(bytes.end, |r| r.end);
+        let next = self.property_next_text_boundary(object, bytes.start, stop);
         let next = self.property_query_scalar(object, next)?;
         let end = self.property_query_scalar(object, bytes.end)?;
         if next < end && limit.is_none_or(|limit| next < limit) {
@@ -1913,6 +1911,7 @@ impl Vm {
         let (low, start) = self.property_text_start(object)?;
         let lower = limit.unwrap_or(start);
         if pos <= start { return none(); }
+        let low = limit.and_then(|l| self.property_run_bytes(object, l.clamp(start, pos), pos)).map_or(low, |r| r.start);
         if let Some(prop) = prop
             && let Some(runs) = self.object_prop_runs(object)
         {
