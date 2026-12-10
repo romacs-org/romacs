@@ -1,7 +1,7 @@
 //! Paint clipping shared by every renderer layer: a primitive's face paint
 //! over its domain, and clipping of newly appended vertices to a rectangle.
 
-use super::super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
+use super::super::vertex::{RectInstance, RoundedRectVertex};
 use romacs_display_protocol::FaceId;
 use romacs_display_protocol::types::Rect;
 
@@ -110,14 +110,20 @@ fn clip_new_quads<V: Copy>(
     vertices.truncate(write);
 }
 
-/// Clip rect primitives appended since `start` without changing their layer
-/// order. Every renderer rect is encoded as six vertices.
-pub(super) fn clip_new_rect_vertices(
-    vertices: &mut Vec<RectVertex>,
-    start: usize,
-    clip: Option<&Rect>,
-) {
-    clip_new_quads(vertices, start, clip, |v| v.position, |v, position| RectVertex { position, ..v });
+/// Clip the rects appended since `start` to CLIP without changing their
+/// layer order, dropping those wholly outside it.
+pub(super) fn clip_new_rects(rects: &mut Vec<RectInstance>, start: usize, clip: Option<&Rect>) {
+    let Some(clip) = clip else { return };
+    let mut write = start;
+    for read in start..rects.len() {
+        let rect = rects[read];
+        let [left, top, right, bottom] = rect.bounds;
+        if let Some((x, y, width, height)) = clip_geometry(left, top, right - left, bottom - top, Some(clip)) {
+            rects[write] = RectInstance { bounds: [x, y, x + width, y + height], ..rect };
+            write += 1;
+        }
+    }
+    rects.truncate(write);
 }
 
 pub(super) fn clip_new_rounded_vertices(
@@ -128,53 +134,6 @@ pub(super) fn clip_new_rounded_vertices(
     clip_new_quads(vertices, start, clip, |v| v.position, |v, position| {
         RoundedRectVertex { position, ..v }
     });
-}
-
-/// Clip a glyph quad, cutting its texture coordinates in the same proportion.
-pub(super) fn clip_glyph_quad(
-    quad: [GlyphVertex; 6],
-    clip: Option<&Rect>,
-) -> Option<[GlyphVertex; 6]> {
-    let Some(clip) = clip else { return Some(quad) };
-    let (min, max) = bounds(quad.iter().map(|v| v.position));
-    let (width, height) = (max[0] - min[0], max[1] - min[1]);
-    let (x, y, draw_width, draw_height) = clip_geometry(min[0], min[1], width, height, Some(clip))?;
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    let (tex_min, tex_max) = bounds(quad.iter().map(|v| v.tex_coords));
-    let tex_at = |[px, py]: [f32; 2]| {
-        [
-            tex_min[0] + (tex_max[0] - tex_min[0]) * ((px - min[0]) / width),
-            tex_min[1] + (tex_max[1] - tex_min[1]) * ((py - min[1]) / height),
-        ]
-    };
-    let color = quad[0].color;
-    Some(quad_corners(x, y, draw_width, draw_height).map(|position| GlyphVertex {
-        position,
-        tex_coords: tex_at(position),
-        color,
-    }))
-}
-
-pub(super) fn clip_subpixel_quad(
-    quad: [CoverageGlyphVertex; 6],
-    clip: Option<&Rect>,
-) -> Option<[CoverageGlyphVertex; 6]> {
-    let glyph_quad = quad.map(|vertex| GlyphVertex {
-        position: vertex.position,
-        tex_coords: vertex.tex_coords,
-        color: vertex.fg_color,
-    });
-    let clipped = clip_glyph_quad(glyph_quad, clip)?;
-    let fg_color = quad[0].fg_color;
-    let bg_color = quad[0].bg_color;
-    Some(clipped.map(|vertex| CoverageGlyphVertex {
-        position: vertex.position,
-        tex_coords: vertex.tex_coords,
-        fg_color,
-        bg_color,
-    }))
 }
 
 #[cfg(test)]
