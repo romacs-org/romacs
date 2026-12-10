@@ -40,9 +40,20 @@ runs them."
           (funcall thunk))
       (mapc #'funcall (cdr deferred)))))
 
-(defun romacs-custom--settle-load-theme (orig &rest args)
-  "Run ORIG (`load-theme') with ARGS inside `romacs-custom--settle'."
-  (romacs-custom--settle (lambda () (apply orig args))))
+(defvar romacs-custom--orig-load-theme
+  (if (boundp 'romacs-custom--orig-load-theme)
+      romacs-custom--orig-load-theme
+    (symbol-function 'load-theme))
+  "GNU `load-theme' function saved before `romacs-custom' wraps it.")
+
+(defun load-theme (theme &optional no-confirm no-enable)
+  "Load Custom theme named THEME from its file and possibly enable it.
+Runs GNU `load-theme' inside `romacs-custom--settle' so derived faces
+rebuild once, and reads THEME interactively with `romacs-theme-preview-read'."
+  (interactive (romacs-theme-preview-read))
+  (romacs-custom--settle
+   (lambda ()
+     (funcall romacs-custom--orig-load-theme theme no-confirm no-enable))))
 
 (defun enable-theme (theme)
   "Reenable all variable and face settings defined by THEME.
@@ -353,9 +364,6 @@ what the reader chose, `load-theme' goes on to load."
             (minibuffer-with-setup-hook (:append #'romacs-theme-preview--setup)
               (completing-read prompt names))))))
      nil nil)))
-
-(advice-add 'load-theme :around #'romacs-custom--settle-load-theme)
-(put 'load-theme 'interactive-form '(interactive (romacs-theme-preview-read)))
 
 (provide 'romacs-custom)
 ;;; romacs-custom.el ends here
