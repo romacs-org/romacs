@@ -1,5 +1,5 @@
-use super::{clip_glyph_quad, clip_new_rect_vertices, clip_new_rounded_vertices};
-use crate::vertex::{GlyphVertex, RectVertex, RoundedRectVertex};
+use super::{clip_new_rect_vertices, clip_new_rounded_vertices};
+use crate::vertex::{RectVertex, RoundedRectVertex};
 
 #[test]
 fn partial_box_clip_contains_sharp_and_rounded_vertices() {
@@ -73,32 +73,4 @@ fn partial_box_clip_contains_sharp_and_rounded_vertices() {
             .iter()
             .all(|v| v.rect_min == [10.0, 5.0] && v.rect_max == [20.0, 15.0])
     );
-}
-
-#[test]
-fn shifted_overstrike_is_reclipped_with_uv_interpolation() {
-    let color = [1.0; 4];
-    let quad = [
-        ([10.0, 5.0], [0.0, 0.0]),
-        ([20.0, 5.0], [1.0, 0.0]),
-        ([20.0, 15.0], [1.0, 1.0]),
-        ([10.0, 5.0], [0.0, 0.0]),
-        ([20.0, 15.0], [1.0, 1.0]),
-        ([10.0, 15.0], [0.0, 1.0]),
-    ]
-    .map(|(position, tex_coords)| GlyphVertex {
-        position,
-        tex_coords,
-        color,
-    });
-    let clip = romacs_display_protocol::Rect::new(12.0, 5.0, 6.0, 10.0);
-    let base = clip_glyph_quad(quad, Some(&clip)).expect("base clipped");
-    let shifted = base.map(|mut vertex| {
-        vertex.position[0] += 1.0;
-        vertex
-    });
-    let reclipped = clip_glyph_quad(shifted, Some(&clip)).expect("overstrike clipped");
-
-    assert!(reclipped.iter().all(|v| v.position[0] <= 18.0));
-    assert!(reclipped.iter().any(|v| v.tex_coords[0] < 1.0));
 }

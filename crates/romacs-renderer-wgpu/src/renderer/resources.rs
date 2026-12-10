@@ -8,7 +8,7 @@ use super::dynamic_buffer::FrameVertexArena;
 use super::full_frame_texture::FullFrameTexture;
 use super::gpu_budget::UnpooledTexture;
 use super::snapshot_pool::SnapshotSize;
-use crate::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
+use crate::vertex::{CoverageGlyphInstance, GlyphVertex, RectVertex, RoundedRectVertex};
 use std::sync::Arc;
 
 /// All render pipelines. The `stencil_*` variants are identical to their base
@@ -176,7 +176,7 @@ pub(crate) struct RenderCaches {
 /// may reset them at its start.
 pub(crate) struct VertexArenas {
     pub(crate) glyph: FrameVertexArena<GlyphVertex>,
-    pub(crate) coverage: FrameVertexArena<CoverageGlyphVertex>,
+    pub(crate) coverage: FrameVertexArena<CoverageGlyphInstance>,
     /// Textured quads drawn through the image pipelines (inline/floating
     /// images, videos, WebViews, blits, transition quads).
     pub(crate) image: FrameVertexArena<GlyphVertex>,

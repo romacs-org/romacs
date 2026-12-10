@@ -1,14 +1,13 @@
 //! Glyphs methods for WgpuRenderer.
 
 use super::super::glyph_atlas::WgpuGlyphAtlas;
-use super::super::vertex::{CoverageGlyphVertex, RectVertex};
+use super::super::vertex::RectVertex;
 use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, ResolvedCursorPaint};
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::glyph_pass::GlyphPassOptions;
 use super::{PassPipelines, WgpuRenderer};
 use super::scissor::SurfaceScissor;
 use romacs_display_protocol::FrameFaceMap;
-use romacs_display_protocol::face::Face;
 use romacs_display_protocol::frame_glyphs::{
     CursorStyle, DisplaySlotId, FrameGlyph, FrameGlyphBuffer, GlyphRowRole,
 };
@@ -443,58 +442,6 @@ pub(super) fn coverage_background_color(bg: Color) -> [f32; 4] {
     [bg.r, bg.g, bg.b, bg.a]
 }
 
-pub(super) fn build_coverage_vertices(
-    glyph_x: f32,
-    glyph_y: f32,
-    glyph_w: f32,
-    glyph_h: f32,
-    tex_u_min: f32,
-    tex_u_max: f32,
-    tex_v_min: f32,
-    tex_v_max: f32,
-    fg_color: [f32; 4],
-    bg_color: [f32; 4],
-) -> [CoverageGlyphVertex; 6] {
-    [
-        CoverageGlyphVertex {
-            position: [glyph_x, glyph_y],
-            tex_coords: [tex_u_min, tex_v_min],
-            fg_color,
-            bg_color,
-        },
-        CoverageGlyphVertex {
-            position: [glyph_x + glyph_w, glyph_y],
-            tex_coords: [tex_u_max, tex_v_min],
-            fg_color,
-            bg_color,
-        },
-        CoverageGlyphVertex {
-            position: [glyph_x + glyph_w, glyph_y + glyph_h],
-            tex_coords: [tex_u_max, tex_v_max],
-            fg_color,
-            bg_color,
-        },
-        CoverageGlyphVertex {
-            position: [glyph_x, glyph_y],
-            tex_coords: [tex_u_min, tex_v_min],
-            fg_color,
-            bg_color,
-        },
-        CoverageGlyphVertex {
-            position: [glyph_x + glyph_w, glyph_y + glyph_h],
-            tex_coords: [tex_u_max, tex_v_max],
-            fg_color,
-            bg_color,
-        },
-        CoverageGlyphVertex {
-            position: [glyph_x, glyph_y + glyph_h],
-            tex_coords: [tex_u_min, tex_v_max],
-            fg_color,
-            bg_color,
-        },
-    ]
-}
-
 pub(super) fn trace_face_debug_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("ROMACS_TRACE_FACE_COLORS").is_some())
@@ -715,11 +662,6 @@ impl WgpuRenderer {
                 self.add_rect(cursor_vertices, cx + cw - 1.0, cy, 1.0, ch, effective_color);
             }
         }
-    }
-
-    /// The background FACE paints where no explicit FALLBACK is given.
-    pub(super) fn face_background(face: Option<&Face>, fallback: Option<Color>) -> Option<Color> {
-        fallback.or_else(|| face.map(|resolved| resolved.background))
     }
 
     /// Fill PAINT's domain, moved by (OFFSET_X, OFFSET_Y), with COLOR under

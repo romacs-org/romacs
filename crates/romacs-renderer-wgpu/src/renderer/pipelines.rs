@@ -4,7 +4,7 @@
 
 use super::deferred_resource::DeferredResource;
 use super::resources::Pipelines;
-use crate::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
+use crate::vertex::{CoverageGlyphInstance, GlyphVertex, RectVertex, RoundedRectVertex};
 use std::sync::Arc;
 
 type Pipeline = DeferredResource<wgpu::RenderPipeline>;
@@ -33,6 +33,8 @@ struct Spec<'a> {
     fragment: &'static str,
     blend: Option<wgpu::BlendState>,
     write_mask: wgpu::ColorWrites,
+    /// A triangle list of vertices, or a strip per instanced quad.
+    topology: wgpu::PrimitiveTopology,
     depth_stencil: Option<wgpu::DepthStencilState>,
 }
 
@@ -44,7 +46,7 @@ impl<'a> Spec<'a> {
         (fragment, blend): (&'static str, Option<wgpu::BlendState>),
         depth_stencil: Option<wgpu::DepthStencilState>,
     ) -> Self {
-        Self { label, layout, shader, vertex: ("vs_main", vertex), fragment, blend, write_mask: wgpu::ColorWrites::ALL, depth_stencil }
+        Self { label, layout, shader, vertex: ("vs_main", vertex), fragment, blend, write_mask: wgpu::ColorWrites::ALL, topology: wgpu::PrimitiveTopology::TriangleList, depth_stencil }
     }
 }
 
@@ -156,7 +158,7 @@ impl PipelineKit {
     fn build(&self, spec: Spec<'_>) -> Pipeline {
         let (device, format) = (Arc::clone(&self.device), self.format);
         let (layout, shader) = (spec.layout.clone(), spec.shader.clone());
-        let Spec { label, vertex: (vertex_entry, buffer), fragment, blend, write_mask, depth_stencil, .. } = spec;
+        let Spec { label, vertex: (vertex_entry, buffer), fragment, blend, write_mask, topology, depth_stencil, .. } = spec;
         DeferredResource::new(move || {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -173,7 +175,7 @@ impl PipelineKit {
                     targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask })],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 }),
-                primitive: wgpu::PrimitiveState::default(),
+                primitive: wgpu::PrimitiveState { topology, ..wgpu::PrimitiveState::default() },
                 depth_stencil,
                 multisample: wgpu::MultisampleState::default(),
                 cache: None,
@@ -204,7 +206,8 @@ impl PipelineKit {
         let blend = transparent.then_some(wgpu::BlendState::ALPHA_BLENDING);
         let shader = &self.shaders.coverage;
         let label = "Coverage Glyph Pipeline";
-        self.build(Spec::new((label, &self.glyph, shader), CoverageGlyphVertex::desc(), (fragment, blend), stencil))
+        let spec = Spec::new((label, &self.glyph, shader), CoverageGlyphInstance::desc(), (fragment, blend), stencil);
+        self.build(Spec { topology: wgpu::PrimitiveTopology::TriangleStrip, ..spec })
     }
 
     /// Textured quads in the glyph vertex format: images and copies of pictures.

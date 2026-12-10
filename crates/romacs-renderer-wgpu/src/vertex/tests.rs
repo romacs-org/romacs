@@ -528,3 +528,15 @@ fn rounded_rect_vertex_bytemuck_cast_roundtrip() {
     assert_eq!(v2.style_params, v.style_params);
     assert_eq!(v2.color2, v.color2);
 }
+
+// ---- Instanced quads ----
+
+#[test]
+fn coverage_glyph_instance_is_one_compact_record_per_glyph() {
+    assert_eq!(size_of::<CoverageGlyphInstance>(), 64, "a quarter of six 48-byte vertices");
+    let desc = CoverageGlyphInstance::desc();
+    assert_eq!(desc.array_stride, 64);
+    assert_eq!(desc.step_mode, wgpu::VertexStepMode::Instance);
+    let offsets: Vec<_> = desc.attributes.iter().map(|a| (a.shader_location, a.offset)).collect();
+    assert_eq!(offsets, [(0, 0), (1, 16), (2, 32), (3, 48)]);
+}
