@@ -1489,11 +1489,6 @@ impl WgpuGlyphAtlas {
         self.default_font_size
     }
 
-    /// Get the default line height
-    pub(crate) fn default_line_height(&self) -> f32 {
-        self.default_line_height
-    }
-
     /// Get the default font's character width (logical pixels).
     /// Measured from the first rasterized face_id=0 glyph.
     /// Falls back to `font_size * 0.6` until a glyph is rasterized.

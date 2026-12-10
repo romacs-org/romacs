@@ -29,7 +29,7 @@ fn wrong_size_required_native_owner_retires_before_child_under_same_pressure() {
         return;
     }
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("real GPU required");
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = pane_frame();
     root.background_alpha = 0.5;
     render.set_current_frame(Some(root.clone()));

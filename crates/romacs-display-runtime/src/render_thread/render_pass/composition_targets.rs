@@ -18,12 +18,8 @@ use romacs_renderer_wgpu::{
 
 /// Only provably opaque native output may bypass encoded-premultiplied
 /// conversion. This same pure proof governs early obsolete-owner retirement.
-fn native_content_required(
-    render: &GuiFrameRenderState,
-    surface: romacs_display_protocol::DrawableSurface,
-) -> bool {
-    surface.content_insets() != Default::default()
-        || render.applied_frame_alpha != 1.0
+fn native_content_required(render: &GuiFrameRenderState) -> bool {
+    render.applied_frame_alpha != 1.0
         || render
             .compositor
             .current_frame
@@ -38,15 +34,12 @@ pub(super) fn native_content_target(
     render: &mut GuiFrameRenderState,
     surface: romacs_display_protocol::DrawableSurface,
 ) -> Result<Option<SnapshotLease>, super::surface::FrameRenderFailure> {
-    if !native_content_required(render, surface) {
+    if !native_content_required(render) {
         render.native_content_src = None;
         return Ok(None);
     }
-    let content = surface
-        .content_surface()
-        .ok_or(super::surface::FrameRenderFailure::WindowNotReady)?;
     let size =
-        SnapshotSize::new(content.device_width().get(), content.device_height().get()).unwrap();
+        SnapshotSize::new(surface.device_width().get(), surface.device_height().get()).unwrap();
     if !render
         .native_content_src
         .as_ref()
@@ -163,11 +156,8 @@ pub(super) fn prepare_frame_targets_for_scene(
     plan: &crate::render_thread::render_quality::RenderFeaturePlan,
     compositor_only_hint: bool,
 ) -> Result<FrameTargets, super::surface::FrameRenderFailure> {
-    let content = surface
-        .content_surface()
-        .ok_or(super::surface::FrameRenderFailure::WindowNotReady)?;
     let size =
-        SnapshotSize::new(content.device_width().get(), content.device_height().get()).unwrap();
+        SnapshotSize::new(surface.device_width().get(), surface.device_height().get()).unwrap();
     if !plan.apply_frame_post
         || render
             .frame_post_src
@@ -186,7 +176,7 @@ pub(super) fn prepare_frame_targets_for_scene(
     report_unpooled_gpu_textures(renderer, render);
     // Reclaim only ownership proven obsolete, before mandatory child admission.
     // No surface, motion sample or interactive projection is consumed.
-    if !native_content_required(render, surface)
+    if !native_content_required(render)
         || render
             .native_content_src
             .as_ref()

@@ -28,7 +28,7 @@ fn ink(picture: &[u8]) -> Vec<(u32, u32)> {
 fn busy_logo_changes_only_during_a_burst_and_restores_the_still_pixels() {
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H)
         .expect("GPU required for the busy logo");
-    let mut render = GuiFrameRenderState::new_without_device(42, false);
+    let mut render = GuiFrameRenderState::new_without_device(42);
     render.overlays.busy_motion = true;
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.char_width = 8.0;
@@ -70,7 +70,7 @@ fn busy_logo_changes_only_during_a_burst_and_restores_the_still_pixels() {
 fn busy_logo_plate_covers_cut_cells_on_both_edges() {
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H)
         .expect("GPU required for the busy logo");
-    let mut render = GuiFrameRenderState::new_without_device(42, false);
+    let mut render = GuiFrameRenderState::new_without_device(42);
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.char_width = 8.0;
     frame.background = Color::BLACK;

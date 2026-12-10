@@ -18,7 +18,7 @@ fn columns(data: &[u8], y: u32, fill: [u8; 4]) -> Vec<u32> {
 #[test]
 fn overlays_draw_over_the_root_and_a_child_frame_at_its_origin_and_clip() {
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
     root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
     root.motion_overlays.push(rule(Rect::new(0.0, 56.0, 40.0, 8.0), [255, 0, 0]));
@@ -51,7 +51,7 @@ fn overlays_draw_over_the_root_and_a_child_frame_at_its_origin_and_clip() {
 #[test]
 fn a_faded_childs_overlays_fade_with_it_once() {
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
     root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
     render.set_current_frame(Some(root.clone()));
@@ -81,7 +81,7 @@ fn a_dismissed_childs_ghost_fades_with_its_overlays_then_draws_nothing() {
     use romacs_display_protocol::frame_time::observe_platform_now;
     use std::time::Duration;
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
     root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
     render.set_current_frame(Some(root.clone()));
@@ -137,7 +137,7 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     use romacs_display_protocol::text_animation::{MarkStyle, TextAnimation};
     use std::time::Duration;
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
     root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
     render.set_current_frame(Some(root.clone()));
@@ -189,7 +189,7 @@ fn only_a_child_drawn_on_the_target_by_a_pass_that_succeeds_is_recorded() {
     use romacs_display_protocol::frame_time::observe_platform_now;
     use std::time::Duration;
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     // A root larger than the target it is drawn on.
     let mut root = FrameGlyphBuffer::with_size(400.0, 400.0);
     root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);

@@ -242,12 +242,7 @@ pub(in crate::render_thread) fn retained_scene_is_current(
 /// Whether any dynamic overlay is active. Overlays are not part of the
 /// retained static scene, so their presence forces the full render path.
 pub(super) fn window_has_active_overlays(render: &GuiFrameRenderState) -> bool {
-    render.overlays.visual_bell_start.is_some()
-        || render.has_ime_preedit()
-        // The FPS counter is redrawn from a live timer every frame; the
-        // retained scene would freeze it, so a full render is required
-        // while it is shown.
-        || render.overlays.fps.enabled
+    render.has_ime_preedit()
         // A floater rising into place, or a ghost fading out, moves with no
         // new scene generation.
         || render.compositor.child_frames.animating()

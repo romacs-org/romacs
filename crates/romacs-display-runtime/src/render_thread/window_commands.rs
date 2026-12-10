@@ -56,11 +56,7 @@ impl RenderApp {
             }
             WindowCommand::SetWindowTitle { frame, title } => {
                 if let Some(window_state) = self.frame_windows.get_mut(frame.raw_id()) {
-                    window_state.chrome_mut().title = title.clone();
                     window_state.set_title(title);
-                    if !window_state.chrome().decorations_enabled {
-                        window_state.render.mark_dirty();
-                    }
                 }
             }
             WindowCommand::SetFrameGeometryHints {

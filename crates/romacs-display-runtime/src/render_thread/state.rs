@@ -1,9 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Instant;
 
-use romacs_display_protocol::frame_time::EventTime;
 
 use winit::dpi::{LogicalSize, PhysicalSize, Size};
 
@@ -142,100 +140,6 @@ pub(super) fn emacs_pixels_from_window_size(
         (f64::from(width) / effective_scale).round() as u32,
         (f64::from(height) / effective_scale).round() as u32,
     )
-}
-
-/// FPS counter and frame time tracking state.
-#[derive(Clone)]
-pub(super) struct FpsCounter {
-    pub(super) enabled: bool,
-    pub(super) last_instant: EventTime,
-    pub(super) frame_count: u32,
-    pub(super) display_value: f32,
-    pub(super) frame_time_ms: f32,
-    /// Wall-clock start of this frame's CPU render span. Not frame time:
-    /// this measures work, and a frame-domain clock would read zero.
-    pub(super) cpu_span_start: Instant,
-}
-
-impl Default for FpsCounter {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            last_instant: romacs_display_protocol::frame_time::observe_platform_now(),
-            frame_count: 0,
-            display_value: 0.0,
-            frame_time_ms: 0.0,
-            // CLOCK: seeds the stopwatch over CPU render work
-            // (`begin_fps_cpu_span`), which a frame sample cannot measure.
-            cpu_span_start: Instant::now(),
-        }
-    }
-}
-
-/// One resolved native cursor policy, ordered from strongest to weakest by
-/// [`Self::resolve`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum PointerCursorIntent {
-    Default,
-    ChromeAction,
-    NativeFrameResize(winit::window::ResizeDirection),
-}
-
-impl PointerCursorIntent {
-    #[must_use]
-    pub(super) const fn resolve(
-        native_resize: Option<winit::window::ResizeDirection>,
-        chrome_action: bool,
-    ) -> Self {
-        if let Some(direction) = native_resize {
-            Self::NativeFrameResize(direction)
-        } else if chrome_action {
-            Self::ChromeAction
-        } else {
-            Self::Default
-        }
-    }
-
-    #[must_use]
-    pub(super) fn icon(self) -> winit::cursor::CursorIcon {
-        match self {
-            Self::Default => winit::cursor::CursorIcon::Default,
-            Self::ChromeAction => winit::cursor::CursorIcon::Pointer,
-            Self::NativeFrameResize(direction) => winit::cursor::CursorIcon::from(direction),
-        }
-    }
-}
-
-/// Borderless native-window chrome state (title bar, resize edges, decorations).
-#[derive(Clone)]
-pub(super) struct WindowChrome {
-    pub(super) decorations_enabled: bool,
-    pub(super) resize_edge: Option<winit::window::ResizeDirection>,
-    pub(super) cursor_intent: PointerCursorIntent,
-    pub(super) title: String,
-    pub(super) titlebar_height: f32,
-    pub(super) titlebar_hover: u32,
-    /// When the titlebar was last clicked, for double-click detection.
-    /// `None` until the first click: a window has not been clicked at creation,
-    /// and pretending otherwise made the first click within the double-click
-    /// interval of opening a window maximize it instead of dragging it.
-    pub(super) last_titlebar_click: Option<EventTime>,
-    pub(super) corner_radius: f32,
-}
-
-impl Default for WindowChrome {
-    fn default() -> Self {
-        Self {
-            decorations_enabled: true,
-            resize_edge: None,
-            cursor_intent: PointerCursorIntent::Default,
-            title: String::from("romacs"),
-            titlebar_height: 30.0,
-            titlebar_hover: 0,
-            last_titlebar_click: None,
-            corner_radius: 0.0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -476,16 +380,10 @@ impl RenderApp {
                     mouse_hidden_for_typing: false,
                     ime_enabled: false,
                     last_ime_cursor_area: None,
-                    chrome: WindowChrome {
-                        title,
-                        ..WindowChrome::default()
-                    },
+                    title,
                     geometry_hints: None,
                 },
-                render: GuiFrameRenderState::new_without_device(
-                    0,
-                    false,
-                ),
+                render: GuiFrameRenderState::new_without_device(0),
             });
         }
         frame_windows

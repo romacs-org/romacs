@@ -35,7 +35,6 @@ pub mod submission;
 pub mod text_animation;
 pub mod types;
 pub(crate) mod visual_config;
-pub mod window_chrome;
 pub mod x11_colors;
 
 pub use effect_command::*;
@@ -48,7 +47,6 @@ pub use image::*;
 pub use modifier_policy::*;
 pub use present_mapping::*;
 pub use presentation_point::PresentationFramePoint;
-pub use window_chrome::*;
 
 pub use layer::*;
 pub use presented_frame::*;

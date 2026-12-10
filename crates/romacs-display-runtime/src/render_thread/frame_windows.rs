@@ -18,9 +18,7 @@ use winit::window::{
 use super::cursor::{CursorState, CursorTarget};
 pub(crate) use super::frame_compositor::{FrameCompositor, RetainedStatic};
 use super::{PixelPolicy, geometry_hints::apply_window_geometry_hints};
-use super::state::{
-    FpsCounter, ImeCursorArea, WindowChrome,
-};
+use super::state::ImeCursorArea;
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
 use crate::host_types::GuiFrameGeometryHints;
 use romacs_display_protocol::{
@@ -31,14 +29,8 @@ use romacs_display_protocol::{
 use romacs_renderer_wgpu::WgpuGlyphAtlas;
 
 
-/// How close together two titlebar clicks must be to count as a double click.
-const TITLEBAR_DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
-
-
 /// Native window/surface state for a top-level GUI frame.
 pub(crate) struct GuiFrameNativeWindowState {
-    pub(super) window_chrome: crate::window_chrome::WindowChromeController,
-    pub(super) content_insets: romacs_display_protocol::ContentInsets,
     pub window: Arc<dyn Window>,
     /// Absent during device-loss recovery; the retained native window stays live.
     pub surface: Option<wgpu::Surface<'static>>,
@@ -49,8 +41,6 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
-    /// Borderless native-window chrome state for this frame window.
-    pub(super) chrome: WindowChrome,
     /// Hints last applied to `window`, if known.  GNU
     /// `xg_wm_set_size_hint` skips a request identical to the last one; here
     /// a repeat is not free either, because winit's Wayland backend requests
@@ -72,37 +62,20 @@ impl GuiFrameNativeWindowState {
         crate::presentation::pacing::replaces_queued(self.surface_config.present_mode)
     }
 
-    pub(super) fn content_insets(&self) -> romacs_display_protocol::ContentInsets {
-        self.content_insets
-    }
-
-    pub(super) fn refresh_content_geometry(&mut self) {
-        self.content_insets = crate::window_chrome::WindowChromeController::insets(
-            self.window.as_ref(),
-            self.chrome.decorations_enabled,
-        );
-    }
-
     pub(super) fn content_size(&self) -> (u32, u32) {
-        self.content_insets().content_size(self.width, self.height)
+        (self.width, self.height)
     }
 
     pub(super) fn surface_state(&self) -> SurfaceState {
         if self.surface.is_none() {
             return SurfaceState::Suspended;
         }
-        match SurfaceState::from_device_size(
+        SurfaceState::from_device_size(
             self.width,
             self.height,
             DeviceScale::new(self.scale_factor as f32).expect("validated native scale"),
         )
         .expect("validated native surface")
-        {
-            SurfaceState::Drawable(surface) => {
-                SurfaceState::Drawable(surface.with_content_insets(self.content_insets()))
-            }
-            SurfaceState::Suspended => SurfaceState::Suspended,
-        }
     }
 
     /// Bring the present surface to `surface_config`'s geometry after a
@@ -248,7 +221,7 @@ pub(crate) struct GuiFrameRenderState {
     /// The one resolved relationship between the live root surface and the
     /// immutable root presentation. Updated only at surface/presentation edges.
     present_state: GuiFramePresentState,
-    /// Transient renderer-owned overlays (popup, tooltip, bell, fps, typing, idle).
+    /// Transient renderer-owned overlays (IME preedit, busy mark).
     pub overlays: OverlayState,
     /// Intermediate composition target while a full-frame post shader is
     /// installed: the whole frame renders here, then the post pass shades it
@@ -287,9 +260,8 @@ enum GuiFramePresentState {
 }
 
 /// Transient overlay state for a frame window.
+#[expect(clippy::struct_field_names, reason = "the busy mark is the one overlay left")]
 pub(crate) struct OverlayState {
-    pub visual_bell_start: Option<romacs_display_protocol::frame_time::EventTime>,
-    pub(super) fps: FpsCounter,
     /// The start of the visible busy mark (busy_toast.rs).
     pub busy_since: Option<romacs_display_protocol::frame_time::EventTime>,
     pub busy_owners: Vec<u64>,
@@ -361,7 +333,8 @@ pub(super) enum FrameLifecycle {
         mouse_hidden_for_typing: bool,
         ime_enabled: bool,
         last_ime_cursor_area: Option<ImeCursorArea>,
-        chrome: WindowChrome,
+        /// The title the native window is made with.
+        title: String,
         geometry_hints: Option<GuiFrameGeometryHints>,
     },
     /// Window with a live winit native window and wgpu surface.
@@ -388,12 +361,10 @@ impl GuiFrameRenderState {
         emacs_frame_id: u64,
         device: &wgpu::Device,
         scale_factor: f64,
-        fps_enabled: bool,
     ) -> Self {
         Self::with_glyph_atlas(
             emacs_frame_id,
             Some(WgpuGlyphAtlas::new_with_scale(device, scale_factor as f32)),
-            fps_enabled,
         )
     }
 
@@ -404,11 +375,8 @@ impl GuiFrameRenderState {
     /// is filled in later by `populate_glyph_atlas`. Device loss takes the same
     /// path in reverse (`clear_gpu_resident_state`), so the atlas-less state is
     /// a permanent part of the frame lifecycle, not a test affordance.
-    pub(super) fn new_without_device(
-        emacs_frame_id: u64,
-        fps_enabled: bool,
-    ) -> Self {
-        Self::with_glyph_atlas(emacs_frame_id, None, fps_enabled)
+    pub(super) fn new_without_device(emacs_frame_id: u64) -> Self {
+        Self::with_glyph_atlas(emacs_frame_id, None)
     }
 
     /// The one construction path shared by the device and device-less
@@ -416,7 +384,6 @@ impl GuiFrameRenderState {
     fn with_glyph_atlas(
         emacs_frame_id: u64,
         glyph_atlas: Option<WgpuGlyphAtlas>,
-        fps_enabled: bool,
     ) -> Self {
         Self {
             emacs_frame_id,
@@ -425,11 +392,6 @@ impl GuiFrameRenderState {
             compositor: FrameCompositor::new(glyph_atlas),
             present_state: GuiFramePresentState::Suspended,
             overlays: OverlayState {
-                visual_bell_start: None,
-                fps: FpsCounter {
-                    enabled: fps_enabled,
-                    ..FpsCounter::default()
-                },
                 busy_since: None,
                 busy_owners: Vec::new(),
                 busy_glitched: false,
@@ -470,8 +432,7 @@ impl GuiFrameRenderState {
 
     pub(super) fn set_surface_state(&mut self, state: SurfaceState) {
         if let GuiFramePresentState::Drawable { surface, .. } = self.present_state {
-            let compatible = matches!(state, SurfaceState::Drawable(next)
-                if surface.content_surface() == next.content_surface());
+            let compatible = matches!(state, SurfaceState::Drawable(next) if surface == next);
             if !compatible {
                 self.mark_dirty();
             }
@@ -515,7 +476,7 @@ impl GuiFrameRenderState {
 
     pub(super) fn surface_point_from_frame(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         let point = romacs_display_protocol::PresentedFramePoint::from_px(x, y).ok()?;
-        let point = self.present_mapping()?.surface_from_frame(point).ok()?;
+        let point = self.present_mapping()?.surface_from_frame(point);
         Some((point.x(), point.y()))
     }
 
@@ -801,17 +762,11 @@ impl FrameLifecycle {
         }
     }
 
-    pub fn chrome(&self) -> &WindowChrome {
+    /// The title a window still waiting for its native window is made with.
+    pub(super) fn pending_title(&self) -> Option<&str> {
         match self {
-            Self::Active { native, .. } => &native.chrome,
-            Self::Pending { chrome, .. } => chrome,
-        }
-    }
-
-    pub(crate) fn chrome_mut(&mut self) -> &mut WindowChrome {
-        match self {
-            Self::Active { native, .. } => &mut native.chrome,
-            Self::Pending { chrome, .. } => chrome,
+            Self::Active { .. } => None,
+            Self::Pending { title, .. } => Some(title),
         }
     }
 
@@ -888,27 +843,6 @@ impl FrameLifecycle {
 }
 
 impl GuiFrameWindowState {
-    /// Redraw is also winit's safe-area-change notification. Observe native
-    /// chrome here so an inset-only change reaches layout without requiring
-    /// a surface resize event.
-    pub(super) fn synchronize_window_chrome(&mut self) -> Option<(u32, u32)> {
-        let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
-            return None;
-        };
-        let previous_size = native.content_size();
-        if let Some(frame) = self.render.compositor.current_frame.as_ref() {
-            native.window_chrome.synchronize(
-                native.window.as_ref(),
-                native.chrome.decorations_enabled,
-                frame.background,
-            );
-        }
-        native.refresh_content_geometry();
-        self.render.set_surface_state(native.surface_state());
-        let size = native.content_size();
-        (size != previous_size).then_some(size)
-    }
-
     pub(super) fn content_size(&self) -> (u32, u32) {
         match &self.lifecycle {
             FrameLifecycle::Active { native, .. } => native.content_size(),
@@ -927,7 +861,6 @@ impl GuiFrameWindowState {
             FrameLifecycle::Active { native, .. } => {
                 native.width = width;
                 native.height = height;
-                native.refresh_content_geometry();
                 native.surface_state()
             }
             FrameLifecycle::Pending {
@@ -976,7 +909,6 @@ impl GuiFrameWindowState {
         match &mut self.lifecycle {
             FrameLifecycle::Active { native, .. } => {
                 native.scale_factor = effective_scale;
-                native.refresh_content_geometry();
                 if let Some(atlas) = self.render.compositor.glyph_atlas.as_mut() {
                     atlas.set_scale_factor(effective_scale as f32);
                 }
@@ -1002,8 +934,8 @@ impl GuiFrameWindowState {
     /// Replay retained cosmetic state onto this frame's owner-held window.
     /// Never request a size: primary adoption must preserve native host geometry.
     pub(super) fn replay_pending_native_state(&self, pixels: PixelPolicy, window: &dyn Window) {
-        if let FrameLifecycle::Pending { chrome, .. } = &self.lifecycle {
-            window.set_title(&chrome.title);
+        if let FrameLifecycle::Pending { title, .. } = &self.lifecycle {
+            window.set_title(title);
             if let Some(hints) = self.lifecycle.geometry_hints() {
                 apply_window_geometry_hints(pixels, window, hints);
             }
@@ -1012,16 +944,8 @@ impl GuiFrameWindowState {
 
     pub(super) fn set_title(&mut self, title: String) {
         match &mut self.lifecycle {
-            FrameLifecycle::Active { native, .. } => {
-                native.chrome.title = title.clone();
-                native.window.set_title(&title);
-                if !native.chrome.decorations_enabled {
-                    self.render.compositor.dirty = true;
-                }
-            }
-            FrameLifecycle::Pending { chrome, .. } => {
-                chrome.title = title;
-            }
+            FrameLifecycle::Active { native, .. } => native.window.set_title(&title),
+            FrameLifecycle::Pending { title: pending, .. } => *pending = title,
         }
     }
 
@@ -1135,67 +1059,12 @@ impl GuiFrameWindowState {
         self.render.show_child_frame(frame_id)
     }
 
-    pub(super) fn drag_resize_for_current_edge(&self) -> bool {
-        let FrameLifecycle::Active { native, .. } = &self.lifecycle else {
-            return false;
-        };
-        let Some(dir) = native.chrome.resize_edge else {
-            return false;
-        };
-        let _ = native.window.drag_resize_window(dir);
-        true
-    }
-
-    pub(super) fn handle_titlebar_action(&mut self, action: u32) -> bool {
-        let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
-            return false;
-        };
-        match action {
-            1 => {
-                let now = romacs_display_protocol::frame_time::observe_platform_now();
-                let is_double_click = native.chrome.last_titlebar_click.is_some_and(|previous| {
-                    now.saturating_since(previous) < TITLEBAR_DOUBLE_CLICK_INTERVAL
-                });
-                if is_double_click {
-                    native.window.set_maximized(!native.window.is_maximized());
-                } else {
-                    let _ = native.window.drag_window();
-                }
-                native.chrome.last_titlebar_click = Some(now);
-                true
-            }
-            3 => {
-                native.window.set_maximized(!native.window.is_maximized());
-                true
-            }
-            4 => {
-                native.window.set_minimized(true);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    pub(super) fn drag_window(&self) {
-        if let Some(native) = self.lifecycle.native() {
-            let _ = native.window.drag_window();
-        }
-    }
-
     pub fn native_size(&self) -> (u32, u32) {
         self.lifecycle.native_size()
     }
 
     pub fn scale_factor(&self) -> f64 {
         self.lifecycle.scale_factor()
-    }
-
-    pub(super) fn chrome(&self) -> &WindowChrome {
-        self.lifecycle.chrome()
-    }
-
-    pub(super) fn chrome_mut(&mut self) -> &mut WindowChrome {
-        self.lifecycle.chrome_mut()
     }
 
     pub(crate) fn ime_enabled(&self) -> bool {
@@ -1267,10 +1136,6 @@ pub(crate) struct GuiFrameWindowManager {
     ready_replies: HashMap<u64, u64>,
     /// Readiness answers to send, by request (`take_answers`).
     answers: Vec<(u64, Result<(), String>)>,
-    /// Native chrome defaults applied to future secondary frame windows.
-    pub(super) chrome_defaults: WindowChrome,
-    /// Whether future secondary frame windows should start with FPS enabled.
-    pub(super) fps_enabled: bool,
 }
 
 /// A request to create a new OS window.
@@ -1293,8 +1158,6 @@ impl GuiFrameWindowManager {
             pending_destroys: Vec::new(),
             ready_replies: HashMap::new(),
             answers: Vec::new(),
-            chrome_defaults: WindowChrome::default(),
-            fps_enabled: false,
         }
     }
 
@@ -1350,8 +1213,7 @@ impl GuiFrameWindowManager {
         self.sync_primary_mapping();
     }
 
-    pub(super) fn populate_primary_native(&mut self, pixels: PixelPolicy, mut native: GuiFrameNativeWindowState) {
-        native.refresh_content_geometry();
+    pub(super) fn populate_primary_native(&mut self, pixels: PixelPolicy, native: GuiFrameNativeWindowState) {
         let key = self.primary_frame_key();
         if let Some(window_state) = self.windows.get_mut(&key) {
             window_state.replay_pending_native_state(pixels, native.window.as_ref());
@@ -1477,12 +1339,7 @@ impl GuiFrameWindowManager {
             let attrs = winit::window::WindowAttributes::default()
                 .with_title(&req.title)
                 .with_surface_size(comms.pixel_policy.window_size(req.width, req.height))
-                .with_transparent(true)
-                .with_decorations(self.chrome_defaults.decorations_enabled);
-            let attrs = crate::window_chrome::WindowChromeController::prepare(
-                attrs,
-                self.chrome_defaults.decorations_enabled,
-            );
+                .with_transparent(true);
             let attrs = crate::window_identity::apply_platform_window_identity(attrs, event_loop);
 
             match event_loop.create_window(attrs).map_err(|error| error.to_string()) {
@@ -1491,13 +1348,7 @@ impl GuiFrameWindowManager {
                     window_icon.apply(window.as_ref(), &event_loop.owned_display_handle());
                     let raw_scale_factor = window.scale_factor();
                     let scale_factor = comms.pixel_policy.effective_scale(raw_scale_factor);
-                    let phys =
-                        crate::window_chrome::WindowChromeController::request_initial_content_size(
-                            window.as_ref(),
-                            self.chrome_defaults.decorations_enabled,
-                            comms.pixel_policy.window_size(req.width, req.height)
-                                .to_physical(raw_scale_factor),
-                        );
+                    let phys = window.surface_size();
 
                     // Create surface for this window using the primary display-bound instance.
                     let surface = match instance.create_surface(window.clone()) {
@@ -1558,19 +1409,8 @@ impl GuiFrameWindowManager {
                     if self.primary_emacs_frame_id == Some(req.emacs_frame_id) {
                         self.primary_winit_id = Some(winit_id);
                     }
-                    let chrome = WindowChrome {
-                        title: req.title.clone(),
-                        titlebar_hover: 0,
-                        resize_edge: None,
-                        last_titlebar_click: None,
-                        ..self.chrome_defaults.clone()
-                    };
-                    let mut render = GuiFrameRenderState::new(
-                        req.emacs_frame_id,
-                        device,
-                        scale_factor,
-                        self.fps_enabled,
-                    );
+                    let mut render =
+                        GuiFrameRenderState::new(req.emacs_frame_id, device, scale_factor);
                     render.set_surface_state(
                         SurfaceState::from_device_size(
                             phys.width,
@@ -1587,8 +1427,6 @@ impl GuiFrameWindowManager {
                             pending_scale_factor: None,
                             lifecycle: FrameLifecycle::Active {
                                 native: GuiFrameNativeWindowState {
-                                    window_chrome: Default::default(),
-                                    content_insets: Default::default(),
                                     window,
                                     surface: Some(surface),
                                     surface_backend: adapter.get_info().backend,
@@ -1596,7 +1434,6 @@ impl GuiFrameWindowManager {
                                     width: phys.width,
                                     height: phys.height,
                                     scale_factor,
-                                    chrome: chrome.clone(),
                                     applied_geometry_hints: Some(req.geometry_hints),
                                 },
                                 mouse_hidden_for_typing: false,
@@ -1606,27 +1443,6 @@ impl GuiFrameWindowManager {
                             render,
                         },
                     );
-                    if let Some(state) =
-                        self.windows.get_mut(&FrameKey::Adopted(req.emacs_frame_id))
-                        && let FrameLifecycle::Active { native, .. } = &mut state.lifecycle
-                    {
-                        native.refresh_content_geometry();
-                        state.render.set_surface_state(native.surface_state());
-                        if native.content_insets != Default::default() {
-                            let (width, height) = native.content_size();
-                            let (width, height) = super::state::emacs_pixels_from_window_size(
-                                width,
-                                height,
-                                native.scale_factor,
-                            );
-                            comms.send_input(crate::thread_comm::InputEvent::WindowResize {
-                                width,
-                                height,
-                                scale_factor: native.scale_factor,
-                                emacs_frame_id: req.emacs_frame_id,
-                            });
-                        }
-                    }
                 }
                 Err(e) => {
                     tracing::error!(
@@ -1663,16 +1479,10 @@ impl GuiFrameWindowManager {
                 mouse_hidden_for_typing: false,
                 ime_enabled: false,
                 last_ime_cursor_area: None,
-                chrome: WindowChrome {
-                    title,
-                    ..WindowChrome::default()
-                },
+                title,
                 geometry_hints,
             },
-            render: GuiFrameRenderState::new_without_device(
-                frame,
-                false,
-            ),
+            render: GuiFrameRenderState::new_without_device(frame),
         });
         self.adopt_primary_frame_id(frame);
     }

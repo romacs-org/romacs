@@ -1,12 +1,10 @@
-//! Input translation and window chrome hit-testing.
+//! Input translation.
 
 use crate::host_types::FrontendKey;
 use romacs_display_protocol::TransportModifierBit;
 use winit::keyboard::{Key, NamedKey, NativeKey};
 
 use super::RenderApp;
-use super::frame_windows::GuiFrameWindowState;
-use super::state::WindowChrome;
 
 impl RenderApp {
     /// Preserve the toolkit's distinction between text and key identities.
@@ -310,138 +308,6 @@ impl RenderApp {
             _ => None,
         };
         Some(printable.map_or(FrontendKey::Keysym(ch as u32), FrontendKey::Character))
-    }
-
-    /// Detect if the mouse is on a resize edge of a borderless window.
-    /// Returns the resize direction if within the border zone, or None.
-    pub(super) fn detect_resize_edge_for_chrome(
-        chrome: &WindowChrome,
-        logical_width: f32,
-        logical_height: f32,
-        x: f32,
-        y: f32,
-    ) -> Option<winit::window::ResizeDirection> {
-        use winit::window::ResizeDirection;
-        if chrome.decorations_enabled {
-            return None;
-        }
-        let w = logical_width;
-        let h = logical_height;
-        let border = 5.0_f32;
-        let on_left = x < border;
-        let on_right = x >= w - border;
-        let on_top = y < border;
-        let on_bottom = y >= h - border;
-        match (on_left, on_right, on_top, on_bottom) {
-            (true, _, true, _) => Some(ResizeDirection::NorthWest),
-            (_, true, true, _) => Some(ResizeDirection::NorthEast),
-            (true, _, _, true) => Some(ResizeDirection::SouthWest),
-            (_, true, _, true) => Some(ResizeDirection::SouthEast),
-            (true, _, _, _) => Some(ResizeDirection::West),
-            (_, true, _, _) => Some(ResizeDirection::East),
-            (_, _, true, _) => Some(ResizeDirection::North),
-            (_, _, _, true) => Some(ResizeDirection::South),
-            _ => None,
-        }
-    }
-
-    /// Detect if the mouse is on a resize edge of the primary borderless window.
-    /// Returns the resize direction if within the border zone, or None.
-    #[cfg(test)]
-    pub(super) fn detect_resize_edge(
-        &self,
-        x: f32,
-        y: f32,
-    ) -> Option<winit::window::ResizeDirection> {
-        let (logical_width, logical_height) =
-            self.frame_windows
-                .primary_window()
-                .map_or((0.0, 0.0), |ws| {
-                    let (w, h) = ws.native_size();
-                    let s = ws.scale_factor() as f32;
-                    (w as f32 / s, h as f32 / s)
-                });
-        Self::detect_resize_edge_for_chrome(
-            self.frame_windows
-                .primary_window()
-                .expect("primary window state")
-                .chrome(),
-            logical_width,
-            logical_height,
-            x,
-            y,
-        )
-    }
-
-    /// Title bar button width in logical pixels.
-    pub(super) const TITLEBAR_BUTTON_WIDTH: f32 = 46.0;
-
-    /// Check if a point is in the custom title bar area.
-    /// Returns: 0 = not in title bar, 1 = drag area, 2 = close, 3 = maximize, 4 = minimize
-    pub(super) fn titlebar_hit_test_for_chrome(
-        chrome: &WindowChrome,
-        logical_width: f32,
-        x: f32,
-        y: f32,
-    ) -> u32 {
-        if chrome.decorations_enabled || chrome.titlebar_height <= 0.0 {
-            return 0;
-        }
-        let w = logical_width;
-        let tb_h = chrome.titlebar_height;
-        if y >= tb_h {
-            return 0; // Below title bar
-        }
-        // Buttons are on the right: [minimize] [maximize] [close]
-        let btn_w = Self::TITLEBAR_BUTTON_WIDTH;
-        let close_x = w - btn_w;
-        let max_x = w - btn_w * 2.0;
-        let min_x = w - btn_w * 3.0;
-        if x >= close_x {
-            2 // Close
-        } else if x >= max_x {
-            3 // Maximize
-        } else if x >= min_x {
-            4 // Minimize
-        } else {
-            1 // Drag area
-        }
-    }
-
-    /// Check if a point is in the primary custom title bar area.
-    /// Returns: 0 = not in title bar, 1 = drag area, 2 = close, 3 = maximize, 4 = minimize
-    #[cfg(test)]
-    pub(super) fn titlebar_hit_test(&self, x: f32, y: f32) -> u32 {
-        let (logical_width, _) = self
-            .frame_windows
-            .primary_window()
-            .map_or((0.0, 0.0), |ws| {
-                let (w, h) = ws.native_size();
-                let s = ws.scale_factor() as f32;
-                (w as f32 / s, h as f32 / s)
-            });
-        Self::titlebar_hit_test_for_chrome(
-            self.frame_windows
-                .primary_window()
-                .expect("primary window state")
-                .chrome(),
-            logical_width,
-            x,
-            y,
-        )
-    }
-
-    pub(super) fn frame_window_titlebar_hit_test(
-        window_state: &GuiFrameWindowState,
-        x: f32,
-        y: f32,
-    ) -> u32 {
-        Self::titlebar_hit_test_for_chrome(
-            window_state.chrome(),
-            window_state.native_size().0 as f32 / window_state.scale_factor() as f32,
-            x,
-            y,
-        )
     }
 }
 

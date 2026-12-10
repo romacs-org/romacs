@@ -1103,11 +1103,6 @@ impl WgpuRenderer {
         } else {
             &self.pipelines.composition
         };
-        let _opaque_image_pl = if use_stencil {
-            &self.pipelines.stencil_opaque_image
-        } else {
-            &self.pipelines.opaque_image
-        };
 
         let stencil_attachment = if use_stencil {
             Some(wgpu::RenderPassDepthStencilAttachment {

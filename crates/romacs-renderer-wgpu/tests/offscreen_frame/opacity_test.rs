@@ -11,10 +11,9 @@ use romacs_renderer_wgpu::{
 };
 
 #[test]
-fn native_inset_clear_matches_completed_content_opacity() {
-    use romacs_display_protocol::ContentInsets;
+fn native_content_keeps_completed_content_opacity() {
     use romacs_renderer_wgpu::renderer::{NativeContentPlacement, RenderTarget};
-    let seed = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for native inset regression");
+    let seed = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for native content regression");
     for format in [
         wgpu::TextureFormat::Bgra8UnormSrgb,
         wgpu::TextureFormat::Bgra8Unorm,
@@ -50,11 +49,9 @@ fn native_inset_clear_matches_completed_content_opacity() {
             atlas,
         };
         let surface = mapping_for(&FrameGlyphBuffer::with_size(W as f32, H as f32), W, H)
-            .surface()
-            .with_content_insets(ContentInsets::new(4, 8, 4, 4));
-        let content = surface.content_surface().unwrap();
-        let cw = content.device_width().get();
-        let ch = content.device_height().get();
+            .surface();
+        let cw = surface.device_width().get();
+        let ch = surface.device_height().get();
         let source = h
             .renderer
             .acquire_snapshot(SnapshotSize::new(cw, ch).unwrap())
@@ -77,15 +74,7 @@ fn native_inset_clear_matches_completed_content_opacity() {
                 h.renderer
                     .place_native_content_with_opacity(placement, frame.background, alpha);
                 let pixels = read_back(&h);
-                let inset = px(&pixels, 2, 2);
                 let center = px(&pixels, 48, 32);
-                eprintln!(
-                    "native inset {format:?} opacity {alpha}: inset {inset:?}, content {center:?}"
-                );
-                assert!(
-                    inset.iter().zip(center).all(|(a, b)| a.abs_diff(b) <= 1),
-                    "native inset and content must share storage convention: {format:?}/{alpha}: {inset:?} != {center:?}"
-                );
                 let straight = if format.is_srgb() {
                     background.linear_to_srgb()
                 } else {

@@ -229,8 +229,6 @@ impl RenderApp {
 
         self.frame_windows
             .populate_primary_native(self.comms.pixel_policy, GuiFrameNativeWindowState {
-                window_chrome: Default::default(),
-                content_insets: Default::default(),
                 window,
                 surface: Some(surface),
                 surface_backend: adapter_info.backend,
@@ -238,10 +236,6 @@ impl RenderApp {
                 width: pending_width,
                 height: pending_height,
                 scale_factor: pending_scale_factor,
-                chrome: {
-                    let primary = self.frame_windows.primary_window().unwrap();
-                    primary.lifecycle.chrome().clone()
-                },
                 // Hints may have changed while the GPU was starting, after
                 // the window was created; apply the next request regardless.
                 applied_geometry_hints: None,

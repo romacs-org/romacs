@@ -1,9 +1,6 @@
 use super::*;
 use crate::thread_comm::ThreadComms;
 use romacs_display_protocol::face::Face;
-use romacs_display_protocol::frame_glyphs::{
-    FrameGlyphBuffer,
-};
 use romacs_display_protocol::types::FaceId;
 use romacs_display_protocol::types::Color;
 use rustc_hash::FxHashMap as HashMap;
@@ -213,123 +210,9 @@ fn face_id_conflicts_are_sorted_and_bounded() {
     assert_eq!(details.conflicts[0].conflicting_frame_id, 20);
 }
 
-#[test]
-fn refresh_faces_rebuilds_from_primary_fallback_frames() {
-    let mut app = make_test_app();
-    let Some(device) = make_test_device() else {
-        return;
-    };
-    let __render = super::super::frame_windows::GuiFrameRenderState::new(
-        0,
-        &device,
-        app.frame_windows
-            .primary_window()
-            .map_or(1.0, |ws| ws.scale_factor()),
-        app.frame_windows.fps_enabled,
-    );
-    if let Some(window_state) = app.frame_windows.primary_window_mut() {
-        window_state.render = __render;
-    }
-    app.faces.insert(FaceId::new(99), face(FaceId::new(99)));
-
-    let mut root = FrameGlyphBuffer::with_size(80.0, 32.0);
-    root.faces.insert(FaceId::new(7), face(FaceId::new(7)));
-    if let Some(ws) = app.frame_windows.primary_window_mut() {
-        ws.render
-            .set_current_frame(Some(root));
-    };
-
-    let mut child = FrameGlyphBuffer::with_size(40.0, 16.0);
-    child.set_frame_identity(
-        romacs_display_protocol::types::DisplayFrameId::new(0x2000),
-        romacs_display_protocol::types::DisplayFrameId::new(0),
-        0.0,
-        0.0,
-        0,
-        false,
-        0.0,
-        Color::BLACK,
-        false,
-        1.0,
-    );
-    child.faces.insert(FaceId::new(8), face(FaceId::new(8)));
-    let mut conflicting_face = named_face(FaceId::new(7), "child-conflict");
-    conflicting_face.font_size = 18.0;
-    child.faces.insert(FaceId::new(7), conflicting_face);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary child frames mut")
-        .render
-        .compositor
-        .child_frames
-        .update_frame(child);
-
-    app.refresh_faces_from_frames();
-
-    assert!(app.faces.contains_key(&FaceId::new(7)));
-    assert!(app.faces.contains_key(&FaceId::new(8)));
-    assert!(!app.faces.contains_key(&FaceId::new(99)));
-
-    // An unchanged frame signature must skip the rebuild entirely.
-    app.refresh_faces_from_frames();
-    assert!(app.faces.contains_key(&FaceId::new(7)));
-
-    let conflicts = app.collect_face_id_conflicts(10);
-    assert_eq!(conflicts.conflicts.len(), 1);
-    assert_eq!(conflicts.conflicts[0].face_id, FaceId::new(7));
-    assert_eq!(conflicts.conflicts[0].conflicting_frame_id, 0x2000);
-}
-
 // =======================================================================
 // FPS counter: two clocks, deliberately separated
 // =======================================================================
-
-#[test]
-fn displayed_fps_is_exactly_frames_over_the_sample_span() {
-    use romacs_display_protocol::frame_time::{FrameSample, observe_platform_now};
-
-    // This assertion is exact, which was impossible while the counter read the
-    // wall clock: 60 frames spaced one 60Hz interval apart must read 60 fps.
-    let interval = std::time::Duration::from_secs_f64(1.0 / 60.0);
-    let start = observe_platform_now();
-    let mut fps = crate::render_thread::state::FpsCounter {
-        enabled: true,
-        last_instant: start,
-        ..Default::default()
-    };
-    fps.enabled = true;
-
-    for frame in 1..=60u32 {
-        let sample = FrameSample::new(start.plus(interval * frame), interval);
-        RenderApp::update_fps_counter(&mut fps, sample);
-    }
-
-    assert!(
-        (fps.display_value - 60.0).abs() < 1e-3,
-        "expected exactly 60 fps, got {}",
-        fps.display_value
-    );
-    assert_eq!(fps.frame_count, 0, "the window resets once it reports");
-}
-
-#[test]
-fn a_disabled_fps_counter_does_not_advance() {
-    use romacs_display_protocol::frame_time::{FrameSample, observe_platform_now};
-
-    let start = observe_platform_now();
-    let mut fps = crate::render_thread::state::FpsCounter {
-        enabled: false,
-        last_instant: start,
-        ..Default::default()
-    };
-    let sample = FrameSample::new(
-        start.plus(std::time::Duration::from_secs(2)),
-        interval_16ms(),
-    );
-    RenderApp::update_fps_counter(&mut fps, sample);
-    assert_eq!(fps.frame_count, 0);
-    assert_eq!(fps.display_value, 0.0);
-}
 
 fn interval_16ms() -> std::time::Duration {
     std::time::Duration::from_millis(16)

@@ -76,7 +76,7 @@ pub(crate) use startup::{
 };
 pub use startup::{RenderLoopError, RenderLoopExit};
 pub use state::RenderShutdownReason;
-use state::{FpsCounter, ImeCursorArea, RenderApp};
+use state::{ImeCursorArea, RenderApp};
 pub(crate) use state::{ImageDecodeTerminal, SharedImageRenderState, SharedMonitorInfo};
 #[cfg(test)]
 pub(crate) use state::ImageRenderState;

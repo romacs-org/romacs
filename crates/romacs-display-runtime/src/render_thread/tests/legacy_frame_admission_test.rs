@@ -14,7 +14,7 @@ fn legacy_readiness_replay_source_authority_is_exact_and_non_resizing() {
         .split("fn set_title")
         .next()
         .unwrap();
-    assert!(replay.contains("window.set_title(&chrome.title)"));
+    assert!(replay.contains("window.set_title(title)"));
     assert!(replay.contains("apply_window_geometry_hints(pixels, window, hints)"));
     assert!(!replay.contains("request_surface_size"));
     assert!(!replay.contains("request_inner_size"));

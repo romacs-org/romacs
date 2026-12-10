@@ -190,18 +190,13 @@ fn render_frame_window_contents_reserved(
     ) {
         return Err(FrameRenderFailure::WindowNotReady);
     }
-    RenderApp::begin_fps_cpu_span(&mut render.overlays.fps);
-    RenderApp::update_fps_counter(&mut render.overlays.fps, renderer.frame_sample());
 
     // Targets were admitted without draining the retained frame.
     // Validate geometry before acquisition; obscured content is not drawable.
     let native_mapping = render
         .present_mapping()
         .ok_or(FrameRenderFailure::AwaitingContent)?;
-    let content_surface = native_mapping
-        .surface()
-        .content_surface()
-        .ok_or(FrameRenderFailure::WindowNotReady)?;
+    let content_surface = native_mapping.surface();
 
     let present_mapping = romacs_display_protocol::PresentMapping::top_left_clip(
         content_surface,

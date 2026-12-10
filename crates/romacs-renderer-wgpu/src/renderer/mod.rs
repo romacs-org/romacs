@@ -338,66 +338,6 @@ impl WgpuRenderer {
         let background_rounded_rect_pipeline =
             make_rounded_pipeline("background_rounded_rect", background_blend(true), None);
 
-        // Corner mask pipeline: uses the same SDF rounded rect shader but with
-        // a blend mode that multiplies the destination by the source alpha.
-        // This clips window corners to a rounded shape.
-        let corner_mask_pipeline = {
-            let device = device.clone();
-            let pipeline_layout = pipeline_layout.clone();
-            let rounded_rect_shader = rounded_rect_shader.clone();
-            DeferredResource::new(move || {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("Corner Mask Pipeline"),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &rounded_rect_shader,
-                        entry_point: Some("vs_main"),
-                        buffers: &[Some(RoundedRectVertex::desc())],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &rounded_rect_shader,
-                        entry_point: Some("fs_main"),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: target_format,
-                            blend: Some(wgpu::BlendState {
-                                // dst = dst * src_alpha (mask mode)
-                                color: wgpu::BlendComponent {
-                                    src_factor: wgpu::BlendFactor::Zero,
-                                    dst_factor: wgpu::BlendFactor::SrcAlpha,
-                                    operation: wgpu::BlendOperation::Add,
-                                },
-                                alpha: wgpu::BlendComponent {
-                                    src_factor: wgpu::BlendFactor::Zero,
-                                    dst_factor: wgpu::BlendFactor::SrcAlpha,
-                                    operation: wgpu::BlendOperation::Add,
-                                },
-                            }),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        strip_index_format: None,
-                        front_face: wgpu::FrontFace::Ccw,
-                        cull_mode: None,
-                        polygon_mode: wgpu::PolygonMode::Fill,
-                        unclipped_depth: false,
-                        conservative: false,
-                    },
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState {
-                        count: 1,
-                        mask: !0,
-                        alpha_to_coverage_enabled: false,
-                    },
-                    cache: None,
-                    multiview_mask: None,
-                })
-            })
-        };
-
         // Load glyph shader
         let glyph_shader_source = include_str!("../shaders/glyph.wgsl");
         let glyph_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -712,16 +652,10 @@ impl WgpuRenderer {
         let stencil_composition_pipeline = make_image_pipeline_with(
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             "fs_copy",
-            Some(stencil_read_state.clone()),
-        );
-
-
-        // Stencil-read opaque image pipeline
-        let stencil_opaque_image_pipeline = make_image_pipeline_with(
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-            "fs_main_opaque",
             Some(stencil_read_state),
         );
+
+
 
         // Stencil-write pipeline: writes shape to stencil, no color output
         let stencil_write_pipeline = {
@@ -803,7 +737,6 @@ impl WgpuRenderer {
                 background_rounded_rect: background_rounded_rect_pipeline,
                 rounded_rect: rounded_rect_pipeline,
                 rounded_fill: rounded_fill_pipeline,
-                corner_mask: corner_mask_pipeline,
                 glyph: glyph_pipeline,
                 grayscale_glyph: grayscale_glyph_pipeline,
                 transparent_glyph: transparent_glyph_pipeline,
@@ -823,7 +756,6 @@ impl WgpuRenderer {
                 stencil_grayscale_glyph: stencil_grayscale_glyph_pipeline,
                 stencil_image: stencil_image_pipeline,
                 stencil_composition: stencil_composition_pipeline,
-                stencil_opaque_image: stencil_opaque_image_pipeline,
                 stencil_write: stencil_write_pipeline,
             },
             stencil,

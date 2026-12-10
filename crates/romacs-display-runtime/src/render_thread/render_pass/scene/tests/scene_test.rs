@@ -60,7 +60,7 @@ fn mixed_policy_child_admission_tracks_applied_highlight_under_held_pressure() {
     let mut renderer =
         romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for applied-alpha admission");
     let origin = observe_platform_now();
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = picture(42, 0, W as f32);
     root.height = H as f32;
     root.set_frame_identity(
@@ -254,7 +254,7 @@ fn a_layer_shows_its_full_glow_on_its_first_frame_and_asks_for_no_more() {
     let mut renderer =
         romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for layer glow regression");
     let origin = observe_platform_now();
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = FrameGlyphBuffer::with_size(W as f32, H as f32);
     root.set_frame_identity(
         DisplayFrameId::new(42),
@@ -415,7 +415,7 @@ fn px(data: &[u8], x: u32, y: u32) -> [u8; 4] {
 fn missing_child_scratch_returns_retry_without_drawing_and_recovers() {
     let mut renderer =
         romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for preparation regression");
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = picture(42, 0, W as f32);
     root.height = H as f32;
     root.set_frame_identity(

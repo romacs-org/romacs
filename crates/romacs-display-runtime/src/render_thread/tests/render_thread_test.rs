@@ -70,16 +70,6 @@ fn pending_native_recreation_retains_last_usable_editor_size() {
     content.observe_content(901, 0);
     content.observe_content(0, 0);
     assert_eq!((content.width, content.height), (901, 603));
-
-    let titlebar = romacs_display_protocol::ContentInsets::new(0, 32, 0, 0);
-    let surface = titlebar.surface_size(content.width, content.height);
-    assert_eq!(surface, (901, 635));
-    let observed = titlebar.content_size(surface.0, surface.1);
-    content.observe_content(observed.0, observed.1);
-    assert_eq!(
-        titlebar.surface_size(content.width, content.height),
-        surface
-    );
 }
 
 #[test]
@@ -508,7 +498,6 @@ fn adopt_primary_window_command_updates_existing_primary_render_state_identity()
         app.frame_windows
             .primary_window()
             .map_or(1.0, |ws| ws.scale_factor()),
-        app.frame_windows.fps_enabled,
     );
     if let Some(window_state) = app.frame_windows.primary_window_mut() {
         window_state.render = __render;
@@ -540,7 +529,6 @@ fn adopted_primary_pointer_target_uses_real_frame_id() {
         app.frame_windows
             .primary_window()
             .map_or(1.0, |ws| ws.scale_factor()),
-        app.frame_windows.fps_enabled,
     );
     if let Some(window_state) = app.frame_windows.primary_window_mut() {
         window_state.render = __render;

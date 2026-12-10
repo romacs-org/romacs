@@ -64,10 +64,7 @@ fn gui_text_input_policy_enables_native_ime_on_window_creation() {
 
 #[test]
 fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     let root = make_frame(0x42, 0);
     render.set_current_frame(Some(root));
     let mut child = FrameGlyphBuffer::with_size(96.0, 64.0);
@@ -147,10 +144,7 @@ fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
 
 #[test]
 fn gnu_frame_alpha_focus_and_nil_retains_last_native_opacity() {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     let mut controls = crate::thread_comm::FrameOpacityState::default();
     controls.accept(0x42, [0.8, 0.4], 0.2);
     controls.focus(0x42, true);
@@ -190,10 +184,7 @@ fn make_frame(frame_id: u64, parent_id: u64) -> FrameGlyphBuffer {
 
 #[test]
 fn root_present_mapping_refreshes_on_surface_and_presentation_edges() {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     let initial_surface =
         SurfaceState::from_device_size(1162, 1194, DeviceScale::new(1.75).unwrap()).unwrap();
     render.set_surface_state(initial_surface);
@@ -227,10 +218,7 @@ fn root_present_mapping_refreshes_on_surface_and_presentation_edges() {
 
 #[test]
 fn suspended_surface_cannot_retain_a_drawable_present_mapping() {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
     frame.presentation_id = PresentationId::new(7);
     render.set_current_frame(Some(frame));
@@ -256,13 +244,10 @@ fn zero_size_observation_stays_suspended_after_scale_refresh() {
             mouse_hidden_for_typing: false,
             ime_enabled: false,
             last_ime_cursor_area: None,
-            chrome: Default::default(),
+            title: String::new(),
             geometry_hints: None,
         },
-        render: GuiFrameRenderState::new_without_device(
-            42,
-            false,
-        ),
+        render: GuiFrameRenderState::new_without_device(42),
     };
     window.render.set_current_frame(Some(FrameGlyphBuffer::with_size(800.0, 600.0)));
     assert!(matches!(
@@ -330,9 +315,7 @@ fn dirty_render_state_without_current_frame_is_not_presentable() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
 
     render.mark_dirty();
 
@@ -351,9 +334,7 @@ fn dirty_render_state_with_current_frame_is_presentable() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
 
     render.set_current_frame(Some(make_frame(0x42, 0)));
     render.mark_dirty();
@@ -369,9 +350,7 @@ fn beginning_presentable_render_consumes_dirty_content() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
 
     render.set_current_frame(Some(make_frame(0x42, 0)));
     render.mark_dirty();
@@ -394,9 +373,7 @@ fn frame_render_state_remove_child_frame_marks_dirty_when_removed() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.set_current_frame(Some(make_frame(0x42, 0)));
     let mut child = make_frame(0x99, 0x42);
     set_parent_offset(&mut child, 10.0, 20.0);
@@ -416,9 +393,7 @@ fn displayed_presentations_include_root_and_children_for_atomic_retirement() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     let mut root = make_frame(0x42, 0);
     root.presentation_id = romacs_display_protocol::PresentationId::new(7);
     render.set_current_frame(Some(root));
@@ -441,9 +416,7 @@ fn frame_render_state_remove_child_frame_ignores_late_stale_update() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.set_current_frame(Some(make_frame(0x42, 0)));
     let mut child = make_frame(0x99, 0x42);
     set_parent_offset(&mut child, 10.0, 20.0);
@@ -470,9 +443,7 @@ fn frame_render_state_show_child_frame_allows_fresh_update_after_removal() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.set_current_frame(Some(make_frame(0x42, 0)));
     let mut child = make_frame(0x99, 0x42);
     set_parent_offset(&mut child, 10.0, 20.0);
@@ -496,9 +467,7 @@ fn frame_render_state_ignores_identical_child_frame_update() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.set_current_frame(Some(make_frame(0x42, 0)));
     let mut child = make_frame(0x99, 0x42);
     set_parent_offset(&mut child, 10.0, 20.0);
@@ -521,9 +490,7 @@ fn frame_render_state_remove_child_cursor_clears_preedit() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.cursor.set_target(CursorTarget::new(7, (1.0, 2.0, 3.0, 4.0), 0x99));
     render.set_ime_preedit("preedit".to_string(), Some((7, 7)));
 
@@ -542,9 +509,7 @@ fn frame_render_state_preedit_update_replaces_composition_and_preserves_cursor()
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
 
     render.set_ime_preedit("ni".to_string(), Some((2, 2)));
     render.set_ime_preedit("你".to_string(), Some((3, 3)));
@@ -977,19 +942,6 @@ fn many_pending_destroys_processed() {
 }
 
 // =======================================================================
-// Observation state: creation is not an event that already happened
-// =======================================================================
-
-#[test]
-fn a_new_window_has_never_had_its_titlebar_clicked() {
-    // Seeding this with the creation time made the first click within the
-    // double-click interval of opening a window maximize it instead of
-    // starting a drag. "Never clicked" is a distinct state, so it gets one.
-    let chrome = crate::render_thread::state::WindowChrome::default();
-    assert!(chrome.last_titlebar_click.is_none());
-}
-
-// =======================================================================
 // Scroll-bar hover: which bar the pointer is over
 // =======================================================================
 
@@ -1032,10 +984,7 @@ fn frame_with_two_scroll_bars(
 }
 
 fn render_at_pointer(frame: &FrameGlyphBuffer, x: f32, y: f32) -> GuiFrameRenderState {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     render.set_mouse_pos((x, y));
     render.set_surface_state(
         SurfaceState::from_device_size(800, 600, DeviceScale::new(1.0).unwrap()).unwrap(),
