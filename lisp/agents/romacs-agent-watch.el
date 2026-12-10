@@ -244,6 +244,7 @@ when it is omitted or empty."
     ('nil "no exit record")
     (`(,_ "unloaded" ,_ ,_)
      "succeeded or was stopped (no exit record: systemd unloaded the unit, as it does only for one that did not fail)")
+    (`(,result nil ,_ ,_) (format "%s (systemd's result; no main process exited)" result))
     (`(,_ ,(and code (or "killed" "dumped")) ,status ,_)
      (format "%s, signal=%s" code status))
     (`(,result ,code ,status ,_)

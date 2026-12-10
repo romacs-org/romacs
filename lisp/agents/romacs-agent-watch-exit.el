@@ -79,14 +79,15 @@ not to launch, and a unit without one is said to have none."
 (defun romacs-agent-watch--systemd-record (watch status)
   "The exit record of WATCH's invocation from systemd's STATUS of its unit
 \(`romacs-agent-watch--states'), or nil: what systemd kept of that
-invocation while the unit is loaded, or (RESULT \"unloaded\" nil ID)
+invocation while the unit is loaded, its CODE nil when no main process
+exited (an ExecStartPre that failed), or (RESULT \"unloaded\" nil ID)
 for one unloaded that systemd unloads only when it did not fail."
   (let ((invocation (plist-get watch :invocation)))
     (cond ((null invocation) nil)
           ((equal (plist-get status :invocation) invocation)
-           (when-let* ((code (cdr (assoc (plist-get status :code) romacs-agent-watch--exit-codes)))
-                       (result (plist-get status :result)))
-             (list result code (plist-get status :status) invocation)))
+           (when-let* ((result (plist-get status :result)))
+             (let ((code (cdr (assoc (plist-get status :code) romacs-agent-watch--exit-codes))))
+               (list result code (and code (plist-get status :status)) invocation))))
           ((and (equal (plist-get status :load) "not-found") (null (plist-get status :invocation))
                 (equal (plist-get watch :collect) "inactive"))
            (list "success" "unloaded" nil invocation)))))

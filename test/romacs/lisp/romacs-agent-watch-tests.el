@@ -45,7 +45,7 @@
   "BODY with the lead `lead' calling and its idle task `child', in a
 private directory `root'.  `told' collects (TASK . TEXT) a task is told,
 systemd reports `state', `invocation', `loaded', `result', `main-code',
-`main-status' and `collect' for each unit."
+`main-status' and `collect' for each unit; by default no result."
   (declare (indent 0))
   `(let* ((root (make-temp-file "romacs-watch-" t))
           (process-environment (copy-sequence process-environment))
@@ -58,7 +58,7 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
                                      :dir (expand-file-name "child" root) :options '(:parent "lead")))
           (caller "lead") (state "active")
           (invocation "76c58ced7ce741669e018765c54ff31a")
-          (loaded "loaded") (result "success") (main-code "0") (main-status "0")
+          (loaded "loaded") (result "") (main-code "0") (main-status "0")
           (collect "inactive-or-failed")
           (real-call-process (symbol-function 'call-process))
           (issues nil)
@@ -222,6 +222,9 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
   (pcase-dolist (`(,mode ,end ,text)
                  '(("inactive" ("loaded" "failed" t "exit-code" "1" "3") "exited, status=3 (exit-code)")
                    ("inactive" ("loaded" "failed" t "signal" "2" "9") "killed, signal=9")
+                   ;; An ExecStartPre that failed: no main process ran.
+                   ("inactive" ("loaded" "failed" t "exit-code" "0" "0")
+                    "exit-code (systemd's result; no main process exited)")
                    ;; Exited 0, or stopped: systemd shows both alike.
                    ("inactive" ("not-found" "inactive" nil "success" "0" "0")
                     "succeeded or was stopped (no exit record: systemd unloaded the unit")
