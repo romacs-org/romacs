@@ -4,6 +4,8 @@
 use super::*;
 #[path = "print_options.rs"]
 mod print_options;
+#[path = "print_shorthand.rs"]
+mod print_shorthand;
 use print_options::PrintOption;
 
 impl Vm {
@@ -550,32 +552,8 @@ impl Vm {
         if value.tag() == 3 {
             if options.level.is_some_and(|n| depth as i64 + 1 > n) { return Ok("...".into()); }
             let (car, cdr) = self.cons_pair(value)?;
-            if options.quoted {
-                if let Ok((arg, end)) = self.cons_pair(cdr) {
-                    if end == Value::NIL {
-                        // Only the interned `quote' and `function', not namesakes.
-                        let interned = |name: &str| self.names.get(name).is_some_and(|&slot| car == Value::reference(slot + 1, 7));
-                        let prefix = if interned("quote") { Some("'") } else if interned("function") { Some("#'") } else { None };
-                        if let Some(prefix) = prefix {
-                            // print.c's shorthand is tail recursion: the quoted
-                            // object takes this list's depth, so it is not on
-                            // the path, and a quote cycle is bounded by depth.
-                            let own = {
-                                let mut graph = options.graph.borrow_mut();
-                                graph.nesting -= 1;
-                                graph.quotes += 1;
-                                graph.path.pop()
-                            };
-                            let printed = self.print_object(arg, quoted, options, depth);
-                            let mut graph = options.graph.borrow_mut();
-                            graph.nesting += 1;
-                            graph.quotes -= 1;
-                            graph.path.extend(own);
-                            return Ok(format!("{prefix}{}", printed?));
-                        }
-                    }
-                }
-            }
+            if options.quoted && let Ok((arg, end)) = self.cons_pair(cdr) && end == Value::NIL
+                && let Some(printed) = self.print_shorthand(car, arg, quoted, options, depth) { return printed; }
             let mut parts = Vec::new();
             let mut tail = value;
             let mut seen = HashSet::default();
@@ -744,10 +722,11 @@ impl Vm {
 /// NESTING is the print depth; PATH the objects being printed at each depth
 /// (print.c being_printed), which a container met again prints as #DEPTH
 /// without print-circle; QUOTES counts the quote shorthands in progress,
-/// which take no depth of their own but still bound the recursion.
+/// which take no depth of their own but still bound the recursion;
+/// BACKQUOTES the backquotes being printed (print.c new_backquote_output).
 /// MARKS is print.c's number table for print-circle; INSERTED lists the
 /// Lisp keys preprocessing added to it, in order.
-struct PrintGraph { marks: HashMap<(u8, u64), CircleMark>, inserted: Vec<Value>, nesting: usize, path: Vec<u64>, quotes: usize }
+struct PrintGraph { marks: HashMap<(u8, u64), CircleMark>, inserted: Vec<Value>, nesting: usize, path: Vec<u64>, quotes: usize, backquotes: usize }
 /// A Vprint_number_table value: `t' seen once, -N shared and unprinted,
 /// N printed, or any other value a caller stored.
 #[derive(Clone, Copy, PartialEq)]
