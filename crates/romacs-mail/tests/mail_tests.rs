@@ -1983,3 +1983,93 @@ fn rescan_preserves_index_and_retries_after_transient_dir_read_error() {
     assert_eq!(f_after_id, f_orig_id);
     assert!(message_tags(&conn, "ufile@example.org").contains(&"keep-file".to_owned()));
 }
+
+const HTML_MAIL: &str = "Message-ID: <html1@example.test>\r\n\
+     From: Ann <ann@example.test>\r\n\
+     To: Bob <bob@example.test>\r\n\
+     Subject: Rich Mail\r\n\
+     Date: Fri, 05 Dec 2026 08:00:00 +0000\r\n\
+     Content-Type: multipart/related; boundary=\"r\"\r\n\r\n\
+     --r\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+     <html><head><meta http-equiv=\"refresh\" content=\"0;url=https://evil.example/\"></head>\
+     <body><p>rich_html_token</p><img src=\"cid:logo@example.test\">\
+     <script>alert(1)</script></body></html>\r\n\
+     --r\r\nContent-Type: image/png\r\nContent-ID: <logo@example.test>\r\n\
+     Content-Disposition: inline\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0K\r\n--r--\r\n";
+
+fn message_db_id(index: &Path, message_id: &str) -> i64 {
+    let conn = romacs_mail::db::schema::open_reader(index).expect("reader");
+    conn.query_row("SELECT id FROM messages WHERE message_id = ?1", [message_id], |r| r.get(0))
+        .expect("message row")
+}
+
+fn html_file(client: &mut MailClient, params: &Value) -> String {
+    let res = client.call("html", params).expect("html");
+    let path = Path::new(res["path"].as_str().expect("path")).to_owned();
+    let mode = std::fs::metadata(&path).expect("html file").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    std::fs::read_to_string(path).expect("read html")
+}
+
+#[test]
+fn daemon_show_has_html_and_html_renders_hardened_document() {
+    let tmp = TempDir::new().expect("tempdir");
+    let mail_root = tmp.path().join("Mail");
+    write_msg(&mail_root, "Inbox/cur", "3000.1:2,S", HTML_MAIL);
+    write_msg(
+        &mail_root,
+        "Inbox/cur",
+        "3001.2:2,S",
+        "Message-ID: <plain1@example.test>\r\nFrom: Ann <ann@example.test>\r\n\
+         Subject: Plain Mail\r\nDate: Fri, 05 Dec 2026 09:00:00 +0000\r\n\r\nJust text.\r\n",
+    );
+    let paths = ServerPaths {
+        index_path: tmp.path().join("data/index.sqlite"),
+        socket_path: tmp.path().join("run/mail.sock"),
+        tmp_dir: tmp.path().join("run/tmp"),
+    };
+    let handle = start_server(paths.clone()).expect("start").expect("bind");
+    let mut client = MailClient::connect(&paths.socket_path).expect("connect");
+    assert!(client.hello().capabilities.iter().any(|c| c == "html"));
+    let root = mail_root.to_string_lossy();
+    client.call("configure", &json!({ "root": root, "ignore": [], "readonly": true, "accounts": [] })).unwrap();
+    let indexed = (0..100).any(|_| {
+        let st = client.call("status", &json!({})).unwrap();
+        let done = st["index"]["messages"].as_i64() == Some(2) && st["index"]["indexing"].is_null();
+        if !done {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        done
+    });
+    assert!(indexed, "daemon did not index both messages");
+    let html_id = message_db_id(&paths.index_path, "html1@example.test");
+    let plain_id = message_db_id(&paths.index_path, "plain1@example.test");
+
+    let shown = client.call("show", &json!({ "message": html_id })).unwrap();
+    assert_eq!(shown["messages"][0]["has_html"], true);
+    let shown = client.call("show", &json!({ "message": plain_id })).unwrap();
+    assert_eq!(shown["messages"][0]["has_html"], false);
+
+    let strict = html_file(&mut client, &json!({ "message": html_id }));
+    assert!(strict.starts_with("<meta charset=\"utf-8\">"), "{strict}");
+    assert!(strict.contains("rich_html_token"));
+    assert!(strict.contains("<img src=\"data:image/png;base64,iVBORw0K\">"));
+    assert!(!strict.contains("refresh") && !strict.contains("<script"));
+    assert!(strict.contains("img-src data:; ") && strict.contains("script-src 'none'; form-action 'none'"));
+
+    let open = html_file(
+        &mut client,
+        &json!({ "message": html_id, "allow_scripts": true, "allow_remote_media": true, "block_forms": false }),
+    );
+    assert!(open.contains("<script>alert(1)</script>"));
+    assert!(open.contains("img-src data: https: http:"));
+    assert!(open.contains("script-src 'unsafe-inline' data: https: http:"));
+    assert!(!open.contains("form-action"));
+
+    let missing = client.call("html", &json!({ "message": plain_id })).unwrap_err();
+    assert_eq!(missing.kind(), "not_found");
+    let bad = client.call("html", &json!({ "message": html_id, "allow_scripts": "yes" })).unwrap_err();
+    assert_eq!(bad.kind(), "invalid");
+    assert_eq!(client.call("html", &json!({})).unwrap_err().kind(), "invalid");
+    handle.stop();
+}
