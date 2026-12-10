@@ -7,6 +7,7 @@
 
 use romacs_display_protocol::font::{ResolvedFont, ResolvedGlyph, ResolvedGlyphId};
 
+use super::variations::variation_settings;
 use crate::font_materializer::ExactFace;
 
 /// Shape TEXT at FONT_SIZE logical pixels in FACE, the exact face of FONT.
@@ -22,9 +23,10 @@ pub(super) fn shape_in_exact_face(
 ) -> Option<Vec<ResolvedGlyph>> {
     let font_ref = harfrust::FontRef::from_index(face.bytes(), face.index()).ok()?;
     let data = harfrust::ShaperData::new(&font_ref);
+    let settings = variation_settings(font.identity.variation_coords.as_slice(), font.weight);
     let instance = harfrust::ShaperInstance::from_variations(
         &font_ref,
-        [harfrust::Variation { tag: harfrust::Tag::new(b"wght"), value: f32::from(font.weight) }],
+        settings.iter().map(|&(tag, value)| harfrust::Variation { tag: harfrust::Tag::from_u32(tag.0), value }),
     );
     let shaper = data.shaper(&font_ref).instance(Some(&instance)).build();
     let mut buffer = harfrust::UnicodeBuffer::new();

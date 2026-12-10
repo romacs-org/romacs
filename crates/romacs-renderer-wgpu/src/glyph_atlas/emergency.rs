@@ -15,11 +15,12 @@ use std::collections::HashMap;
 
 use cosmic_text::{Attrs, AttrsOwned, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Style, SubpixelBin, Weight};
 use romacs_display_protocol::face::{Face, FaceAttributes};
-use romacs_display_protocol::font::{FontFileAsset, FontOutlineAsset, FontSlantKind, FontVariationSet, GlyphSampling, ResolvedFont};
+use romacs_display_protocol::font::{FontFileAsset, FontOutlineAsset, FontSlantKind, GlyphSampling, ResolvedFont};
 use rustc_hash::FxHashMap;
 
 use super::exact::ExactGlyph;
 use super::outline::{OutlineRequest, render_outline};
+use super::variations::variation_settings;
 use super::{RasterGlyphImage, RasterizeResult, SubGlyph, WgpuGlyphAtlas, effective_font_size};
 use crate::font_materializer::read_outline_source;
 
@@ -176,8 +177,9 @@ impl WgpuGlyphAtlas {
         enable_subpixel: bool,
     ) -> Option<RasterGlyphImage> {
         let glyph = ExactGlyph { glyph_id: cache_key.glyph_id, font_size, x_bin: cache_key.x_bin, y_bin: cache_key.y_bin, enable_subpixel };
+        let variations = variation_settings(&[], cache_key.font_weight.0);
         if let Some(asset) = self.emergency.color_asset(cache_key.font_id)
-            && let Some(image) = self.color_glyph_image(&asset, glyph, face, &FontVariationSet::default())
+            && let Some(image) = self.color_glyph_image(&asset, glyph, face, &variations)
         {
             return Some(image);
         }
@@ -189,7 +191,7 @@ impl WgpuGlyphAtlas {
             px_size: f32::from_bits(cache_key.font_size_bits),
             x_bin: cache_key.x_bin,
             y_bin: cache_key.y_bin,
-            weight: cache_key.font_weight.0,
+            variations: &variations,
             requested_weight: face.map_or(cache_key.font_weight.0, |face| face.font_weight),
             face_weight,
             fake_italic: cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC),

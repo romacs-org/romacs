@@ -11,6 +11,7 @@ use romacs_display_protocol::font::{FontReplay, ResolvedFont, ResolvedFontId, Re
 
 use super::exact_shaping::shape_in_exact_face;
 use super::outline::{OutlineRequest, render_outline};
+use super::variations::variation_settings;
 use super::{RasterGlyphImage, RasterizeResult, WgpuGlyphAtlas, effective_font_size, synthetic_italic};
 use crate::font_materializer::ExactFace;
 
@@ -57,7 +58,8 @@ impl WgpuGlyphAtlas {
         let FontReplay::Swash { asset } = &font.replay else {
             return None;
         };
-        if let Some(image) = self.color_glyph_image(asset, glyph, face, &font.identity.variation_coords) {
+        let variations = variation_settings(font.identity.variation_coords.as_slice(), font.weight);
+        if let Some(image) = self.color_glyph_image(asset, glyph, face, &variations) {
             return Some(image);
         }
         let exact = self.exact_face(font)?;
@@ -66,7 +68,7 @@ impl WgpuGlyphAtlas {
             px_size: glyph.font_size * self.scale_factor,
             x_bin: glyph.x_bin,
             y_bin: glyph.y_bin,
-            weight: font.weight,
+            variations: &variations,
             requested_weight: face.map_or(font.weight, |face| face.font_weight),
             face_weight: exact.weight(),
             fake_italic: synthetic_italic(face, font.slant),

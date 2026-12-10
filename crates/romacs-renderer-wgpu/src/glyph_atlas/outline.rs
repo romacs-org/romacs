@@ -9,20 +9,20 @@ use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
 
+use super::variations::WGHT;
 use super::{GlyphRenderMode, RasterContent, RasterGlyphImage, WgpuGlyphAtlas, synthetic_bold};
-
-const WGHT: swash::Tag = swash::Tag::from_be_bytes(*b"wght");
+use crate::font_materializer::Tag;
 
 /// How one outline glyph is drawn.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct OutlineRequest {
+pub(super) struct OutlineRequest<'a> {
     pub glyph_id: u16,
     /// Device pixels per em.
     pub px_size: f32,
     pub x_bin: SubpixelBin,
     pub y_bin: SubpixelBin,
-    /// The weight a variable face's `wght` axis is set to.
-    pub weight: u16,
+    /// The axis values a variable face is set to; axes it lacks are skipped.
+    pub variations: &'a [(Tag, f32)],
     /// The weight the face asked for, which decides synthetic emboldening
     /// against [`Self::face_weight`].
     pub requested_weight: u16,
@@ -56,9 +56,10 @@ impl WgpuGlyphAtlas {
 pub(super) fn render_outline(
     context: &mut ScaleContext,
     font: swash::FontRef<'_>,
-    request: &OutlineRequest,
+    request: &OutlineRequest<'_>,
 ) -> Option<RasterGlyphImage> {
-    let weight_axis = font.variations().find_by_tag(WGHT);
+    let font_axes = font.variations();
+    let weight_axis = font_axes.find_by_tag(WGHT.0);
     // A bold face set in a family with no bold one is emboldened, as
     // fontconfig's `embolden' has cairo do for GNU: by an em/24 stroke.
     let embolden = if weight_axis.is_none() && synthetic_bold(request.requested_weight, request.face_weight) {
@@ -67,10 +68,10 @@ pub(super) fn render_outline(
         0.0
     };
     let mut builder = context.builder(font).size(request.px_size).hint(request.hint);
-    if let Some(axis) = weight_axis {
-        builder = builder.variations(std::iter::once(swash::Setting {
-            tag: WGHT,
-            value: f32::from(request.weight).clamp(axis.min_value(), axis.max_value()),
+    if font_axes.len() > 0 {
+        builder = builder.variations(request.variations.iter().filter_map(|&(tag, value)| {
+            let axis = font_axes.find_by_tag(tag.0)?;
+            Some(swash::Setting { tag: tag.0, value: value.clamp(axis.min_value(), axis.max_value()) })
         }));
     }
     let mut scaler = builder.build();

@@ -992,7 +992,7 @@ fn colrv1_memory_asset_paints_through_the_color_stage() {
         px_size: 16.0,
         x_bin: SubpixelBin::Zero,
         y_bin: SubpixelBin::Zero,
-        weight: 400,
+        variations: &[],
         requested_weight: 400,
         face_weight: exact.weight(),
         fake_italic: false,
@@ -1075,7 +1075,7 @@ fn colrv1_file_face_paints_through_a_derived_asset() {
         .expect("a file face has a derived asset");
 
     let image = atlas
-        .color_glyph_image(&asset, exact_glyph(glyph, 16.0), None, &Default::default())
+        .color_glyph_image(&asset, exact_glyph(glyph, 16.0), None, &[])
         .expect("a file face paints through a derived asset");
     assert_eq!(image.content, super::RasterContent::Color);
 }
@@ -1270,28 +1270,6 @@ fn faceless_text_draws_in_the_frames_default_face() {
         );
     }
     assert_eq!(atlas.unresolved_face_text_total(), 1, "no font chosen on the render thread");
-}
-
-/// Resolved coordinates win over the weight fallback; an instance without
-/// coordinates keeps the one axis Swash scaling applies.
-#[test]
-fn color_variation_settings_prefer_resolved_coordinates() {
-    use romacs_display_protocol::font::{FontVariationCoord, FontVariationSet};
-
-    let tag = |bytes: &[u8; 4]| crate::font_materializer::Tag::from_bytes(bytes);
-    let empty = FontVariationSet::default();
-    assert_eq!(
-        super::color_variation_settings(&empty, 700),
-        vec![(tag(b"wght"), 700.0)]
-    );
-
-    let resolved = FontVariationSet::new(vec![
-        FontVariationCoord::try_new(u32::from_be_bytes(*b"EDPT"), 42.5).expect("finite value"),
-    ]);
-    assert_eq!(
-        super::color_variation_settings(&resolved, 700),
-        vec![(tag(b"EDPT"), 42.5)]
-    );
 }
 
 fn test_resolved_font(

@@ -10,6 +10,7 @@ mod exact_shaping;
 mod geometric;
 pub mod pages;
 mod outline;
+mod variations;
 mod procedural;
 pub mod types;
 
@@ -29,7 +30,7 @@ use cosmic_text::SubpixelBin;
 use bitmap_fonts::BitmapFontReplayCache;
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::font::{
-    CharFontTable, FontCatalogGeneration, FontOutlineAsset, FontReplay, FontVariationSet,
+    CharFontTable, FontCatalogGeneration, FontOutlineAsset, FontReplay,
     FrameFontBindings, ResolvedFont, ResolvedFontId, ResolvedFontTable, ResolvedGlyph,
     ShapedClusterTable,
 };
@@ -374,26 +375,6 @@ fn mix_foreground(identity: u64, foreground: u64) -> u64 {
     identity.hash(&mut hasher);
     foreground.hash(&mut hasher);
     hasher.finish()
-}
-
-/// The variation settings a color raster is painted with.
-///
-/// The resolved instance's own coordinates come first: they are the exact
-/// instance the outline path is scaled for, including axes beyond weight.  A
-/// face resolved without coordinates falls back to the one axis Swash scaling
-/// applies, `wght`, so a weight-only font behaves as before.
-fn color_variation_settings(
-    coordinates: &romacs_display_protocol::font::FontVariationSet,
-    weight: u16,
-) -> Vec<(Tag, f32)> {
-    if coordinates.as_slice().is_empty() {
-        return vec![(Tag::from_bytes(b"wght"), f32::from(weight))];
-    }
-    coordinates
-        .as_slice()
-        .iter()
-        .map(|coordinate| (Tag(coordinate.tag()), coordinate.value()))
-        .collect()
 }
 
 /// Hash every channel of a face foreground.
@@ -1108,7 +1089,7 @@ impl WgpuGlyphAtlas {
         asset: &FontOutlineAsset,
         glyph: ExactGlyph,
         face: Option<&Face>,
-        coordinates: &FontVariationSet,
+        variations: &[(Tag, f32)],
     ) -> Option<RasterGlyphImage> {
         let glyph_id = glyph.glyph_id;
         let foreground = face
@@ -1122,15 +1103,13 @@ impl WgpuGlyphAtlas {
                 ]
             })
             .unwrap_or([0, 0, 0, 255]);
-        let weight = face.map(|face| face.font_weight).unwrap_or(400);
-        let variations = color_variation_settings(coordinates, weight);
         let request = ColorGlyphRequest {
             glyph_id,
             px_size: glyph.font_size * self.scale_factor,
             palette: 0,
             foreground,
             offset: (glyph.x_bin.as_float(), glyph.y_bin.as_float()),
-            variations: &variations,
+            variations,
         };
         match self.color_glyph_rasterizer.rasterize(asset, &request) {
             Ok(Some(raster)) => {
