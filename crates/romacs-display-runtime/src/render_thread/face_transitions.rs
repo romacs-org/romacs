@@ -127,6 +127,8 @@ impl FaceTransitions {
             self.settle();
             return;
         }
+        // Finished ones neither go on nor count towards the cap.
+        self.prune(now);
         snapshot(frame, &mut self.scratch);
         let Changes { started, kept, bulk } = self.compare(now, duration);
         std::mem::swap(&mut self.cells, &mut self.scratch);
@@ -137,7 +139,6 @@ impl FaceTransitions {
             self.active.extend(started);
             self.next_frame = Some(now + FRAME);
         }
-        self.prune(now);
     }
 
     /// What changed from the last cells to the new (`scratch`) at NOW, in

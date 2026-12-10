@@ -294,3 +294,14 @@ fn back_to_back_batches_never_ease_more_than_the_cap() {
     transitions.observe(&frame(1, &[(&x, 2), (&y, 2)]), t0 + 10 * MS, DURATION);
     assert!(transitions.active.len() <= MAX_BULK_CELLS, "{}", transitions.active.len());
 }
+
+#[test]
+fn finished_transitions_do_not_count_towards_the_cap() {
+    let t0 = Instant::now();
+    let (x, word) = ("x".repeat(MAX_BULK_CELLS), "recolours");
+    let mut transitions = observed(&[(frame(1, &[(&x, 1), (word, 1)]), t0), (frame(1, &[(&x, 2), (word, 1)]), t0)]);
+    assert_eq!(transitions.active.len(), MAX_BULK_CELLS);
+    // Past their end, before a tick pruned them, a word is recoloured.
+    transitions.observe(&frame(1, &[(&x, 2), (word, 2)]), t0 + 95 * MS, DURATION);
+    assert_eq!(transitions.active.len(), word.len(), "the word eases");
+}
