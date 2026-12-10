@@ -44,9 +44,6 @@ Checks and runners for branches and builds.
   package with folded test targets (`all`, `gnu`) is asked for them
   (`impact.test_file`).
 - Use Git's NUL-delimited output (`-z`) when reusing paths to avoid Git quoting.
-- Two checkouts sharing a `CARGO_TARGET_DIR` can build one's folded tests
-  with the other's file list (`crates/romacs-vm-test-build/list.rs` reruns on
-  newer mtimes only): give each its own target, or touch both tests dirs first.
 
 ## Decisions
 - `tools/dev-check` runs what `impact.py` selects but `SLOW_RULES` (they run the compiler). For
