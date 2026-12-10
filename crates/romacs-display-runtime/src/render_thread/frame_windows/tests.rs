@@ -2,7 +2,6 @@ use super::*;
 use romacs_display_protocol::frame_glyphs::{
     CursorStyle, FrameGlyphBuffer,
 };
-use crate::host_types::GuiFrameGeometryHints;
 use crate::render_thread::cursor::CursorTarget;
 use romacs_display_protocol::types::Color;
 
@@ -11,7 +10,7 @@ fn deferred_gui_native_ready_requires_realized_frame() {
     let mut windows = GuiFrameWindowManager::new();
     windows.await_ready(42, 1);
     assert!(matches!(windows.take_answers()[..], [(1, Err(_))]));
-    windows.request_create(43, 320, 200, "deferred".into(), default_geometry_hints());
+    windows.request_create(43, 320, 200, "deferred".into());
     windows.await_ready(43, 2);
     assert!(windows.take_answers().is_empty(), "answered once the window is made");
     windows.pending_creates.clear(); // Native constructor failed: no realized window.
@@ -23,7 +22,7 @@ fn deferred_gui_native_ready_requires_realized_frame() {
 #[test]
 fn deferred_gui_pending_ready_is_cancelled_on_connection_shutdown() {
     let mut windows = GuiFrameWindowManager::new();
-    windows.request_create(43, 320, 200, "deferred".into(), default_geometry_hints());
+    windows.request_create(43, 320, 200, "deferred".into());
     windows.await_ready(43, 1);
     windows.destroy_all();
     assert!(matches!(windows.take_answers()[..], [(1, Err(_))]), "its waiter hears of it at once");
@@ -33,17 +32,6 @@ fn deferred_gui_pending_ready_is_cancelled_on_connection_shutdown() {
 // =======================================================================
 // Helper: create a FrameGlyphBuffer with specified identity fields
 // =======================================================================
-
-fn default_geometry_hints() -> GuiFrameGeometryHints {
-    GuiFrameGeometryHints {
-        base_width: 24,
-        base_height: 16,
-        min_width: 24,
-        min_height: 16,
-        width_inc: 8,
-        height_inc: 16,
-    }
-}
 
 #[test]
 fn gui_text_input_policy_enables_native_ime_on_window_creation() {
@@ -64,26 +52,21 @@ fn gui_text_input_policy_enables_native_ime_on_window_creation() {
 
 #[test]
 fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     let root = make_frame(0x42, 0);
     render.set_current_frame(Some(root));
     let mut child = FrameGlyphBuffer::with_size(96.0, 64.0);
-    child.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut child,
         romacs_display_protocol::DisplayFrameId::new(0x43),
         romacs_display_protocol::DisplayFrameId::new(0x42),
         0.0,
         0.0,
         1,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
-    child.frame_alpha = [0.8, 0.4];
     let mut controls = crate::thread_comm::FrameOpacityState::default();
     controls.accept(0x42, [-1.0; 2], 0.2);
     controls.accept(0x43, [0.8, 0.4], 0.2);
@@ -147,10 +130,7 @@ fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
 
 #[test]
 fn gnu_frame_alpha_focus_and_nil_retains_last_native_opacity() {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     let mut controls = crate::thread_comm::FrameOpacityState::default();
     controls.accept(0x42, [0.8, 0.4], 0.2);
     controls.focus(0x42, true);
@@ -171,16 +151,15 @@ fn gnu_frame_alpha_focus_and_nil_retains_last_native_opacity() {
 
 fn make_frame(frame_id: u64, parent_id: u64) -> FrameGlyphBuffer {
     let mut buf = FrameGlyphBuffer::with_size(800.0, 600.0);
-    buf.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut buf,
         romacs_display_protocol::types::DisplayFrameId::new(frame_id),
         romacs_display_protocol::types::DisplayFrameId::new(parent_id),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     buf
@@ -190,10 +169,7 @@ fn make_frame(frame_id: u64, parent_id: u64) -> FrameGlyphBuffer {
 
 #[test]
 fn root_present_mapping_refreshes_on_surface_and_presentation_edges() {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     let initial_surface =
         SurfaceState::from_device_size(1162, 1194, DeviceScale::new(1.75).unwrap()).unwrap();
     render.set_surface_state(initial_surface);
@@ -227,10 +203,7 @@ fn root_present_mapping_refreshes_on_surface_and_presentation_edges() {
 
 #[test]
 fn suspended_surface_cannot_retain_a_drawable_present_mapping() {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
     frame.presentation_id = PresentationId::new(7);
     render.set_current_frame(Some(frame));
@@ -256,13 +229,9 @@ fn zero_size_observation_stays_suspended_after_scale_refresh() {
             mouse_hidden_for_typing: false,
             ime_enabled: false,
             last_ime_cursor_area: None,
-            chrome: Default::default(),
-            geometry_hints: None,
+            title: String::new(),
         },
-        render: GuiFrameRenderState::new_without_device(
-            42,
-            false,
-        ),
+        render: GuiFrameRenderState::new_without_device(42),
     };
     window.render.set_current_frame(Some(FrameGlyphBuffer::with_size(800.0, 600.0)));
     assert!(matches!(
@@ -330,9 +299,7 @@ fn dirty_render_state_without_current_frame_is_not_presentable() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
 
     render.mark_dirty();
 
@@ -351,9 +318,7 @@ fn dirty_render_state_with_current_frame_is_presentable() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
 
     render.set_current_frame(Some(make_frame(0x42, 0)));
     render.mark_dirty();
@@ -369,9 +334,7 @@ fn beginning_presentable_render_consumes_dirty_content() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
 
     render.set_current_frame(Some(make_frame(0x42, 0)));
     render.mark_dirty();
@@ -394,9 +357,7 @@ fn frame_render_state_remove_child_frame_marks_dirty_when_removed() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.set_current_frame(Some(make_frame(0x42, 0)));
     let mut child = make_frame(0x99, 0x42);
     set_parent_offset(&mut child, 10.0, 20.0);
@@ -409,16 +370,14 @@ fn frame_render_state_remove_child_frame_marks_dirty_when_removed() {
 }
 
 #[test]
-fn displayed_presentations_include_root_and_children_for_atomic_retirement() {
+fn child_presentation_reads_the_child_frame_beside_the_root() {
     let Some(device) = make_test_device() else {
         return;
     };
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     let mut root = make_frame(0x42, 0);
     root.presentation_id = romacs_display_protocol::PresentationId::new(7);
     render.set_current_frame(Some(root));
@@ -426,10 +385,6 @@ fn displayed_presentations_include_root_and_children_for_atomic_retirement() {
     child.presentation_id = romacs_display_protocol::PresentationId::new(8);
     render.compositor.child_frames.update_frame(child);
 
-    assert_eq!(
-        render.displayed_presentations(),
-        std::collections::HashSet::from([7, 8])
-    );
     assert_eq!(render.child_presentation(0x99), Some(8));
 }
 
@@ -441,9 +396,7 @@ fn frame_render_state_remove_child_frame_ignores_late_stale_update() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.set_current_frame(Some(make_frame(0x42, 0)));
     let mut child = make_frame(0x99, 0x42);
     set_parent_offset(&mut child, 10.0, 20.0);
@@ -470,9 +423,7 @@ fn frame_render_state_show_child_frame_allows_fresh_update_after_removal() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.set_current_frame(Some(make_frame(0x42, 0)));
     let mut child = make_frame(0x99, 0x42);
     set_parent_offset(&mut child, 10.0, 20.0);
@@ -496,9 +447,7 @@ fn frame_render_state_ignores_identical_child_frame_update() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.set_current_frame(Some(make_frame(0x42, 0)));
     let mut child = make_frame(0x99, 0x42);
     set_parent_offset(&mut child, 10.0, 20.0);
@@ -521,9 +470,7 @@ fn frame_render_state_remove_child_cursor_clears_preedit() {
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
     render.cursor.set_target(CursorTarget::new(7, (1.0, 2.0, 3.0, 4.0), 0x99));
     render.set_ime_preedit("preedit".to_string(), Some((7, 7)));
 
@@ -542,9 +489,7 @@ fn frame_render_state_preedit_update_replaces_composition_and_preserves_cursor()
     let mut render = GuiFrameRenderState::new(
         0x42,
         &device,
-        1.0,
-        false,
-    );
+        1.0);
 
     render.set_ime_preedit("ni".to_string(), Some((2, 2)));
     render.set_ime_preedit("你".to_string(), Some((3, 3)));
@@ -605,8 +550,7 @@ fn request_create_adds_to_pending() {
         1,
         800,
         600,
-        "Test Window".to_string(),
-        default_geometry_hints(),
+        "Test Window".to_string()
     );
 
     assert_eq!(mgr.pending_creates.len(), 1);
@@ -623,22 +567,19 @@ fn request_create_multiple_preserves_order() {
         1,
         800,
         600,
-        "Window 1".to_string(),
-        default_geometry_hints(),
+        "Window 1".to_string()
     );
     mgr.request_create(
         2,
         1024,
         768,
-        "Window 2".to_string(),
-        default_geometry_hints(),
+        "Window 2".to_string()
     );
     mgr.request_create(
         3,
         1920,
         1080,
-        "Window 3".to_string(),
-        default_geometry_hints(),
+        "Window 3".to_string()
     );
 
     assert_eq!(mgr.pending_creates.len(), 3);
@@ -650,7 +591,7 @@ fn request_create_multiple_preserves_order() {
 #[test]
 fn request_create_does_not_modify_windows_map() {
     let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 800, 600, "Test".to_string(), default_geometry_hints());
+    mgr.request_create(1, 800, 600, "Test".to_string());
 
     // The window should NOT be in the windows map yet —
     // only in the pending queue until process_creates runs
@@ -661,13 +602,12 @@ fn request_create_does_not_modify_windows_map() {
 #[test]
 fn request_create_allows_duplicate_frame_ids() {
     let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 800, 600, "First".to_string(), default_geometry_hints());
+    mgr.request_create(1, 800, 600, "First".to_string());
     mgr.request_create(
         1,
         1024,
         768,
-        "Duplicate".to_string(),
-        default_geometry_hints(),
+        "Duplicate".to_string()
     );
 
     // Both are queued (process_creates will skip duplicates)
@@ -677,7 +617,7 @@ fn request_create_allows_duplicate_frame_ids() {
 #[test]
 fn request_create_zero_dimensions() {
     let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 0, 0, "Zero".to_string(), default_geometry_hints());
+    mgr.request_create(1, 0, 0, "Zero".to_string());
 
     assert_eq!(mgr.pending_creates.len(), 1);
     assert_eq!(mgr.pending_creates[0].width, 0);
@@ -687,7 +627,7 @@ fn request_create_zero_dimensions() {
 #[test]
 fn request_create_empty_title() {
     let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 800, 600, String::new(), default_geometry_hints());
+    mgr.request_create(1, 800, 600, String::new());
 
     assert_eq!(mgr.pending_creates[0].title, "");
 }
@@ -700,8 +640,7 @@ fn request_create_large_frame_id() {
         large_id,
         800,
         600,
-        "Max ID".to_string(),
-        default_geometry_hints(),
+        "Max ID".to_string()
     );
 
     assert_eq!(mgr.pending_creates[0].emacs_frame_id, large_id);
@@ -838,7 +777,6 @@ fn pending_window_stores_all_fields() {
         width: 1920,
         height: 1080,
         title: "My Emacs Frame".to_string(),
-        geometry_hints: default_geometry_hints(),
     };
 
     assert_eq!(pw.emacs_frame_id, 123);
@@ -854,7 +792,6 @@ fn pending_window_unicode_title() {
         width: 800,
         height: 600,
         title: "Emacs \u{2014} \u{1F680} Romacs".to_string(),
-        geometry_hints: default_geometry_hints(),
     };
 
     assert!(pw.title.contains('\u{2014}')); // em dash
@@ -869,8 +806,8 @@ fn pending_window_unicode_title() {
 fn create_and_destroy_queues_are_independent() {
     let mut mgr = GuiFrameWindowManager::new();
 
-    mgr.request_create(1, 800, 600, "Win1".to_string(), default_geometry_hints());
-    mgr.request_create(2, 1024, 768, "Win2".to_string(), default_geometry_hints());
+    mgr.request_create(1, 800, 600, "Win1".to_string());
+    mgr.request_create(2, 1024, 768, "Win2".to_string());
     mgr.request_destroy(3);
     mgr.request_destroy(4);
 
@@ -955,8 +892,7 @@ fn many_pending_creates() {
             i,
             800,
             600,
-            format!("Window {}", i),
-            default_geometry_hints(),
+            format!("Window {}", i)
         );
     }
     assert_eq!(mgr.pending_creates.len(), 1000);
@@ -974,99 +910,4 @@ fn many_pending_destroys_processed() {
 
     mgr.process_destroys();
     assert!(mgr.pending_destroys.is_empty());
-}
-
-// =======================================================================
-// Observation state: creation is not an event that already happened
-// =======================================================================
-
-#[test]
-fn a_new_window_has_never_had_its_titlebar_clicked() {
-    // Seeding this with the creation time made the first click within the
-    // double-click interval of opening a window maximize it instead of
-    // starting a drag. "Never clicked" is a distinct state, so it gets one.
-    let chrome = crate::render_thread::state::WindowChrome::default();
-    assert!(chrome.last_titlebar_click.is_none());
-}
-
-// =======================================================================
-// Scroll-bar hover: which bar the pointer is over
-// =======================================================================
-
-/// A window whose scroll bar is away from the pointer.
-const SCROLL_BAR_POINTED_AT: i64 = 1;
-/// The window whose scroll bar sits at the pointer's position.
-const SCROLL_BAR_AT_RAW_COORDINATES: i64 = 2;
-
-/// A frame with one vertical scroll bar per window, far enough apart that no
-/// point is inside both.
-fn frame_with_two_scroll_bars(
-    presentation: romacs_display_protocol::PresentationId,
-) -> FrameGlyphBuffer {
-    use romacs_display_protocol::frame_glyphs::GlyphRowRole;
-    use romacs_display_protocol::types::DisplayWindowId;
-
-    let mut frame = make_frame(0x42, 0);
-    frame.presentation_id = presentation;
-    for (window, x, width) in [
-        (SCROLL_BAR_POINTED_AT, 40.0, 20.0),
-        (SCROLL_BAR_AT_RAW_COORDINATES, 240.0, 80.0),
-    ] {
-        frame.set_draw_context(DisplayWindowId::new(window), GlyphRowRole::Text, None);
-        frame.add_scroll_bar(
-            false,
-            x,
-            20.0,
-            width,
-            400.0,
-            0,
-            40,
-            400,
-            0.0,
-            40.0,
-            Color::BLACK,
-            Color::WHITE,
-        );
-    }
-    frame
-}
-
-fn render_at_pointer(frame: &FrameGlyphBuffer, x: f32, y: f32) -> GuiFrameRenderState {
-    let mut render = GuiFrameRenderState::new_without_device(
-        0x42,
-        false,
-    );
-    render.set_mouse_pos((x, y));
-    render.set_surface_state(
-        SurfaceState::from_device_size(800, 600, DeviceScale::new(1.0).unwrap()).unwrap(),
-    );
-    render.set_current_frame(Some(frame.clone()));
-    render
-}
-
-#[test]
-fn a_frame_highlights_the_scroll_bar_at_the_pointers_own_coordinates() {
-    let presentation = romacs_display_protocol::PresentationId::new(11);
-    let frame = frame_with_two_scroll_bars(presentation);
-    let render = render_at_pointer(&frame, 250.0, 40.0);
-
-    assert_eq!(
-        render.hovered_scroll_bar(&frame),
-        Some(romacs_display_protocol::ScrollBarIdentity::new(
-            romacs_display_protocol::types::DisplayWindowId::new(SCROLL_BAR_AT_RAW_COORDINATES),
-            false,
-        )),
-        "the pointer is over the bar its own coordinates name"
-    );
-}
-
-#[test]
-fn a_pointer_outside_every_scroll_bar_highlights_none_of_them() {
-    // Guards the `None` the draw site needs: without it every thumb in the
-    // frame would match a "no bar" answer and light up at once.
-    let presentation = romacs_display_protocol::PresentationId::new(11);
-    let frame = frame_with_two_scroll_bars(presentation);
-    let render = render_at_pointer(&frame, 150.0, 40.0);
-
-    assert_eq!(render.hovered_scroll_bar(&frame), None);
 }

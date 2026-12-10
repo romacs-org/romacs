@@ -4,27 +4,11 @@ use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::types::Color;
 use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameRenderState};
 use crate::render_thread::pointer_events::PointerOwner;
-use crate::render_thread::state::PointerCursorIntent;
 use romacs_display_protocol::PresentationId;
 use winit::keyboard::{Key, NamedKey, NativeKey, SmolStr};
-use winit::window::ResizeDirection;
 
-#[test]
-fn native_frame_resize_cursor_intent_wins_over_chrome_action() {
-    use winit::cursor::CursorIcon;
-
-    assert_eq!(
-        PointerCursorIntent::resolve(Some(ResizeDirection::NorthWest), true).icon(),
-        CursorIcon::NwResize,
-        "native frame-edge resize must take precedence at the outer boundary"
-    );
-    assert_eq!(PointerCursorIntent::resolve(None, true).icon(), CursorIcon::Pointer);
-    assert_eq!(PointerCursorIntent::resolve(None, false).icon(), CursorIcon::Default);
-}
-
-/// Build a minimal `RenderApp` suitable for testing `detect_resize_edge`
-/// and `titlebar_hit_test`.  Only the fields those methods read are
-/// meaningful; everything else is set to harmless defaults.
+/// Build a minimal `RenderApp` for pointer and input tests; everything the
+/// tests do not read is set to harmless defaults.
 fn make_test_app(width: u32, height: u32, scale_factor: f64) -> RenderApp {
     make_test_app_with_input(width, height, scale_factor).0
 }
@@ -34,23 +18,17 @@ fn make_test_app_with_input(
     height: u32,
     scale_factor: f64,
 ) -> (RenderApp, crate::thread_comm::EmacsComms) {
-    use std::sync::{Arc, Mutex};
 
     use crate::thread_comm::ThreadComms;
 
     let comms = ThreadComms::new();
     let (emacs, render) = comms.split();
-    let image_metadata = Arc::new(crate::render_thread::ImageRenderState::default());
-    let shared_monitors = Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new()));
 
     let mut app = RenderApp::new(
         render,
         width,
         height,
-        "test".to_string(),
-        image_metadata,
-        shared_monitors,
-        true,
+        "test".to_string()
     );
     {
         let primary = app.frame_windows.primary_window_mut().unwrap();
@@ -212,30 +190,12 @@ fn continuous_x11_scroll_reaches_pixel_delivery_at_fractional_and_whole_units() 
 
 #[test]
 fn focus_cancellation_clears_pointer_presence() {
-    let mut render = GuiFrameRenderState::new_without_device(0x42, false);
+    let mut render = GuiFrameRenderState::new_without_device(0x42);
     render.pointer_inside = true;
 
     render.cancel_pointer_interaction();
 
     assert!(!render.pointer_inside);
-}
-
-#[test]
-fn frame_points_sit_below_a_native_titlebar_inset() {
-    use romacs_display_protocol::{ContentInsets, DeviceScale, SurfaceState};
-
-    let mut render = GuiFrameRenderState::new_without_device(42, false);
-    render.set_current_frame(Some(FrameGlyphBuffer::with_size(800.0, 572.0)));
-    let SurfaceState::Drawable(surface) =
-        SurfaceState::from_device_size(1600, 1200, DeviceScale::new(2.0).unwrap()).unwrap()
-    else {
-        unreachable!()
-    };
-    render.set_surface_state(SurfaceState::Drawable(
-        surface.with_content_insets(ContentInsets::new(0, 56, 0, 0)),
-    ));
-
-    assert_eq!(render.surface_point_from_frame(8.0, 0.0), Some((8.0, 28.0)));
 }
 
 #[test]
@@ -301,9 +261,7 @@ fn ensure_primary_frame(app: &mut RenderApp) -> Option<&mut GuiFrameRenderState>
             &device,
             app.frame_windows
                 .primary_window()
-                .map_or(1.0, |ws| ws.scale_factor()),
-            false,
-        );
+                .map_or(1.0, |ws| ws.scale_factor()));
         if let Some(window_state) = app.frame_windows.primary_window_mut() {
             window_state.render = __render;
         }
@@ -609,339 +567,37 @@ fn translate_control_text_ignores_printable_and_multi_char_text() {
 // detect_resize_edge — decorations enabled (always None)
 // ===================================================================
 
-#[test]
-fn resize_edge_returns_none_when_decorations_enabled() {
-    let app = make_test_app(800, 600, 1.0);
-    // Default chrome has decorations_enabled = true
-    assert!(
-        app.frame_windows
-            .primary_window()
-            .expect("primary window state")
-            .chrome()
-            .decorations_enabled
-    );
-    assert_eq!(app.detect_resize_edge(0.0, 0.0), None);
-    assert_eq!(app.detect_resize_edge(400.0, 300.0), None);
-}
-
 // ===================================================================
 // detect_resize_edge — corners (5px border zone)
 // ===================================================================
-
-#[test]
-fn resize_edge_top_left_corner() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    assert_eq!(
-        app.detect_resize_edge(0.0, 0.0),
-        Some(ResizeDirection::NorthWest)
-    );
-    assert_eq!(
-        app.detect_resize_edge(4.9, 4.9),
-        Some(ResizeDirection::NorthWest)
-    );
-}
-
-#[test]
-fn resize_edge_top_right_corner() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    // w=800, border=5 => on_right when x >= 795
-    assert_eq!(
-        app.detect_resize_edge(795.0, 0.0),
-        Some(ResizeDirection::NorthEast)
-    );
-    assert_eq!(
-        app.detect_resize_edge(799.0, 4.0),
-        Some(ResizeDirection::NorthEast)
-    );
-}
-
-#[test]
-fn resize_edge_bottom_left_corner() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    // h=600, border=5 => on_bottom when y >= 595
-    assert_eq!(
-        app.detect_resize_edge(0.0, 595.0),
-        Some(ResizeDirection::SouthWest)
-    );
-    assert_eq!(
-        app.detect_resize_edge(4.0, 599.0),
-        Some(ResizeDirection::SouthWest)
-    );
-}
-
-#[test]
-fn resize_edge_bottom_right_corner() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    assert_eq!(
-        app.detect_resize_edge(795.0, 595.0),
-        Some(ResizeDirection::SouthEast)
-    );
-    assert_eq!(
-        app.detect_resize_edge(799.0, 599.0),
-        Some(ResizeDirection::SouthEast)
-    );
-}
 
 // ===================================================================
 // detect_resize_edge — edges (not corners)
 // ===================================================================
 
-#[test]
-fn resize_edge_left() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    // Left edge, but not in top or bottom border zone
-    assert_eq!(
-        app.detect_resize_edge(0.0, 300.0),
-        Some(ResizeDirection::West)
-    );
-    assert_eq!(
-        app.detect_resize_edge(4.9, 300.0),
-        Some(ResizeDirection::West)
-    );
-}
-
-#[test]
-fn resize_edge_right() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    assert_eq!(
-        app.detect_resize_edge(795.0, 300.0),
-        Some(ResizeDirection::East)
-    );
-    assert_eq!(
-        app.detect_resize_edge(799.0, 300.0),
-        Some(ResizeDirection::East)
-    );
-}
-
-#[test]
-fn resize_edge_top() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    // Top edge, but not in left or right border zone
-    assert_eq!(
-        app.detect_resize_edge(400.0, 0.0),
-        Some(ResizeDirection::North)
-    );
-    assert_eq!(
-        app.detect_resize_edge(400.0, 4.9),
-        Some(ResizeDirection::North)
-    );
-}
-
-#[test]
-fn resize_edge_bottom() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    assert_eq!(
-        app.detect_resize_edge(400.0, 595.0),
-        Some(ResizeDirection::South)
-    );
-    assert_eq!(
-        app.detect_resize_edge(400.0, 599.0),
-        Some(ResizeDirection::South)
-    );
-}
-
 // ===================================================================
 // detect_resize_edge — interior (no edge)
 // ===================================================================
-
-#[test]
-fn resize_edge_interior_returns_none() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    // Center of the window — well inside border zone
-    assert_eq!(app.detect_resize_edge(400.0, 300.0), None);
-    // Just inside each border
-    assert_eq!(app.detect_resize_edge(5.0, 5.0), None);
-    assert_eq!(app.detect_resize_edge(794.9, 594.9), None);
-}
 
 // ===================================================================
 // detect_resize_edge — boundary values at exactly the border threshold
 // ===================================================================
 
-#[test]
-fn resize_edge_boundary_exact() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    // x=5.0 is NOT on_left (on_left requires x < 5.0)
-    assert_eq!(app.detect_resize_edge(5.0, 300.0), None);
-    // x=4.999... is still on_left
-    assert_eq!(
-        app.detect_resize_edge(4.999, 300.0),
-        Some(ResizeDirection::West)
-    );
-    // y=5.0 is NOT on_top
-    assert_eq!(app.detect_resize_edge(300.0, 5.0), None);
-    // x=795.0 IS on_right (on_right requires x >= 795.0)
-    assert_eq!(
-        app.detect_resize_edge(795.0, 300.0),
-        Some(ResizeDirection::East)
-    );
-    // x=794.9 is NOT on_right
-    assert_eq!(app.detect_resize_edge(794.9, 300.0), None);
-    // y=595.0 IS on_bottom
-    assert_eq!(
-        app.detect_resize_edge(300.0, 595.0),
-        Some(ResizeDirection::South)
-    );
-    // y=594.9 is NOT on_bottom
-    assert_eq!(app.detect_resize_edge(300.0, 594.9), None);
-}
-
 // ===================================================================
 // detect_resize_edge — small window where border zones might overlap
 // ===================================================================
-
-#[test]
-fn resize_edge_small_window() {
-    let mut app = make_test_app(10, 10, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    // At (0,0) — top-left corner (left and top overlap)
-    assert_eq!(
-        app.detect_resize_edge(0.0, 0.0),
-        Some(ResizeDirection::NorthWest)
-    );
-    // At (9,9) — bottom-right corner
-    assert_eq!(
-        app.detect_resize_edge(9.0, 9.0),
-        Some(ResizeDirection::SouthEast)
-    );
-    // At (5,5) — the center, which is also exactly at the border threshold
-    // on_left = 5 < 5 = false, on_right = 5 >= 5 = true
-    // on_top = 5 < 5 = false, on_bottom = 5 >= 5 = true
-    assert_eq!(
-        app.detect_resize_edge(5.0, 5.0),
-        Some(ResizeDirection::SouthEast)
-    );
-}
 
 // ===================================================================
 // titlebar_hit_test — decorations enabled (always 0)
 // ===================================================================
 
-#[test]
-fn titlebar_returns_zero_when_decorations_enabled() {
-    let app = make_test_app(800, 600, 1.0);
-    assert!(
-        app.frame_windows
-            .primary_window()
-            .expect("primary window state")
-            .chrome()
-            .decorations_enabled
-    );
-    assert_eq!(app.titlebar_hit_test(0.0, 0.0), 0);
-    assert_eq!(app.titlebar_hit_test(400.0, 10.0), 0);
-}
-
 // ===================================================================
 // titlebar_hit_test — zero titlebar height (always 0)
 // ===================================================================
 
-#[test]
-fn titlebar_returns_zero_when_height_is_zero() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 0.0;
-    assert_eq!(app.titlebar_hit_test(400.0, 10.0), 0);
-}
-
-#[test]
-fn titlebar_returns_zero_when_height_is_negative() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = -5.0;
-    assert_eq!(app.titlebar_hit_test(400.0, 0.0), 0);
-}
-
 // ===================================================================
 // titlebar_hit_test — below title bar (always 0)
 // ===================================================================
-
-#[test]
-fn titlebar_returns_zero_below_titlebar() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 30.0;
-    // y >= titlebar_height means below
-    assert_eq!(app.titlebar_hit_test(400.0, 30.0), 0);
-    assert_eq!(app.titlebar_hit_test(400.0, 100.0), 0);
-}
 
 // ===================================================================
 // titlebar_hit_test — button areas
@@ -952,184 +608,27 @@ fn titlebar_returns_zero_below_titlebar() {
 //   drag:     x < 662
 // ===================================================================
 
-#[test]
-fn titlebar_close_button() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 30.0;
-    assert_eq!(app.titlebar_hit_test(754.0, 15.0), 2);
-    assert_eq!(app.titlebar_hit_test(799.0, 0.0), 2);
-}
-
-#[test]
-fn titlebar_maximize_button() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 30.0;
-    assert_eq!(app.titlebar_hit_test(708.0, 15.0), 3);
-    assert_eq!(app.titlebar_hit_test(753.9, 15.0), 3);
-}
-
-#[test]
-fn titlebar_minimize_button() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 30.0;
-    assert_eq!(app.titlebar_hit_test(662.0, 15.0), 4);
-    assert_eq!(app.titlebar_hit_test(707.9, 15.0), 4);
-}
-
-#[test]
-fn titlebar_drag_area() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 30.0;
-    assert_eq!(app.titlebar_hit_test(0.0, 15.0), 1);
-    assert_eq!(app.titlebar_hit_test(300.0, 15.0), 1);
-    assert_eq!(app.titlebar_hit_test(661.9, 15.0), 1);
-}
-
 // ===================================================================
 // titlebar_hit_test — with scale_factor > 1
 // Logical width = physical_width / scale_factor = 1600 / 2.0 = 800
 // So button positions in logical pixels are the same as the 800px case.
 // ===================================================================
 
-#[test]
-fn titlebar_with_scale_factor() {
-    let mut app = make_test_app(1600, 1200, 2.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 30.0;
-    // Logical width = 1600/2.0 = 800
-    // close_x = 800-46 = 754, max_x = 708, min_x = 662
-    assert_eq!(app.titlebar_hit_test(760.0, 10.0), 2); // close
-    assert_eq!(app.titlebar_hit_test(720.0, 10.0), 3); // maximize
-    assert_eq!(app.titlebar_hit_test(670.0, 10.0), 4); // minimize
-    assert_eq!(app.titlebar_hit_test(100.0, 10.0), 1); // drag
-}
-
 // ===================================================================
 // titlebar_hit_test — boundary between buttons
 // ===================================================================
-
-#[test]
-fn titlebar_button_boundaries() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 30.0;
-    // Exact boundary: close_x = 754
-    assert_eq!(app.titlebar_hit_test(754.0, 15.0), 2); // close
-    assert_eq!(app.titlebar_hit_test(753.9, 15.0), 3); // maximize (just left of close)
-    // Exact boundary: max_x = 708
-    assert_eq!(app.titlebar_hit_test(708.0, 15.0), 3); // maximize
-    assert_eq!(app.titlebar_hit_test(707.9, 15.0), 4); // minimize (just left of maximize)
-    // Exact boundary: min_x = 662
-    assert_eq!(app.titlebar_hit_test(662.0, 15.0), 4); // minimize
-    assert_eq!(app.titlebar_hit_test(661.9, 15.0), 1); // drag (just left of minimize)
-}
 
 // ===================================================================
 // titlebar_hit_test — y boundary at titlebar_height
 // ===================================================================
 
-#[test]
-fn titlebar_y_boundary() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 30.0;
-    // Just inside (y=29.9 < 30.0)
-    assert_eq!(app.titlebar_hit_test(100.0, 29.9), 1);
-    // Exactly at boundary (y=30.0 >= 30.0)
-    assert_eq!(app.titlebar_hit_test(100.0, 30.0), 0);
-}
-
 // ===================================================================
 // titlebar_hit_test — custom titlebar height
 // ===================================================================
 
-#[test]
-fn titlebar_custom_height() {
-    let mut app = make_test_app(800, 600, 1.0);
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .decorations_enabled = false;
-    app.frame_windows
-        .primary_window_mut()
-        .expect("primary window state")
-        .chrome_mut()
-        .titlebar_height = 50.0;
-    // y=49 is in the titlebar
-    assert_eq!(app.titlebar_hit_test(100.0, 49.0), 1);
-    // y=50 is below
-    assert_eq!(app.titlebar_hit_test(100.0, 50.0), 0);
-}
-
 // ===================================================================
 // TITLEBAR_BUTTON_WIDTH constant
 // ===================================================================
-
-#[test]
-fn titlebar_button_width_constant() {
-    assert_eq!(RenderApp::TITLEBAR_BUTTON_WIDTH, 46.0);
-}
 
 // ===================================================================
 // translate_key — keys outside the old F1-F12 / navigation table
@@ -1358,7 +857,7 @@ fn a_pointer_over_a_surface_says_where_in_it_in_device_pixels() {
     let window = app.frame_windows.primary_window_mut().unwrap();
     window.render.set_emacs_frame_id(0x42);
     let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
-    frame.set_frame_identity(DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut frame, DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     frame.presentation_id = PresentationId::new(5);
     frame.add_surface(romacs_display_protocol::SurfaceId::new(9), 240.0, 20.0, 80.0, 40.0);
     window.render.set_current_frame(Some(frame));
@@ -1386,7 +885,7 @@ fn a_press_over_a_surface_reaches_the_evaluator_in_logical_pixels_at_any_scale()
         let window = app.frame_windows.primary_window_mut().unwrap();
         window.render.set_emacs_frame_id(0x42);
         let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
-        frame.set_frame_identity(DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+        crate::render_thread::place_frame(&mut frame, DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
         frame.presentation_id = PresentationId::new(5);
         frame.add_surface(romacs_display_protocol::SurfaceId::new(9), 240.0, 20.0, 80.0, 40.0);
         window.render.set_current_frame(Some(frame));

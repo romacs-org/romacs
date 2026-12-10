@@ -5,8 +5,8 @@
 //! Its target holds premultiplied colour over a transparent clear, so the
 //! frame composites it premultiplied: what the scene leaves undrawn shows the
 //! frame beneath at the frame's own opacity.
-//! Its targets are charged to media_budget's Surface accounting under the
-//! placement's id, never evictable.
+//! Its targets are charged to the shader-surface cache's media budget charges
+//! under the placement's id, never evictable.
 
 use rustc_hash::FxHashMap;
 
@@ -71,8 +71,7 @@ impl WgpuRenderer {
             self.caches.surface.install_prepared(id, prepared);
             *installed = Some(size);
             let bytes = pass.resident_bytes() as usize;
-            self.media_budget.unregister(crate::media_budget::MediaType::Surface, id);
-            self.media_budget.register(crate::media_budget::MediaType::Surface, id, bytes);
+            self.caches.surface.charges.charge(id, bytes, false);
         }
         Ok(stats)
     }

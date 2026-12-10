@@ -297,10 +297,10 @@ fn moved_char(old: &FrameGlyph, new: &FrameGlyph, dy: f32) -> Option<bool> {
     let same = |a: f32, b: f32| a.to_bits() == b.to_bits();
     match (old, new) {
         (
-            FrameGlyph::Char { window_id, row_role, clip_rect, ink_clip, slot_id: _, bidi_level, char, composed,
+            FrameGlyph::Char { window_id, row_role, clip_rect, ink_clip, slot_id: _, char, composed,
                                x, y, baseline, width, height, ascent, face_id, box_vertical_edges, byte },
             FrameGlyph::Char { window_id: window_id2, row_role: row_role2, clip_rect: clip_rect2, ink_clip: ink_clip2, slot_id: _,
-                               bidi_level: bidi_level2, char: char2, composed: composed2, x: x2, y: y2, baseline: baseline2,
+                               char: char2, composed: composed2, x: x2, y: y2, baseline: baseline2,
                                width: width2, height: height2, ascent: ascent2, face_id: face_id2, box_vertical_edges: box_vertical_edges2,
                                byte: byte2 },
         ) => Some(
@@ -316,7 +316,6 @@ fn moved_char(old: &FrameGlyph, new: &FrameGlyph, dy: f32) -> Option<bool> {
                 && row_role == row_role2
                 && clip_rect == clip_rect2
                 && ink_clip == ink_clip2
-                && bidi_level == bidi_level2
                 && composed == composed2
                 && box_vertical_edges == box_vertical_edges2
                 && byte == byte2,
@@ -335,7 +334,6 @@ fn moved_stretch(old: &FrameGlyph, new: &FrameGlyph, dy: f32) -> Option<bool> {
                 row_role,
                 clip_rect,
                 slot_id: _,
-                bidi_level,
                 x,
                 y,
                 width,
@@ -349,7 +347,6 @@ fn moved_stretch(old: &FrameGlyph, new: &FrameGlyph, dy: f32) -> Option<bool> {
                 row_role: row_role2,
                 clip_rect: clip_rect2,
                 slot_id: _,
-                bidi_level: bidi_level2,
                 x: x2,
                 y: y2,
                 width: width2,
@@ -368,7 +365,6 @@ fn moved_stretch(old: &FrameGlyph, new: &FrameGlyph, dy: f32) -> Option<bool> {
                 && window_id == window_id2
                 && row_role == row_role2
                 && clip_rect == clip_rect2
-                && bidi_level == bidi_level2
                 && box_vertical_edges == box_vertical_edges2 && tree == tree2 && rule == rule2,
         ),
         _ => None,
@@ -408,8 +404,7 @@ fn reads_y(frame: &FrameGlyphBuffer, glyph: &FrameGlyph) -> bool {
         return frame.fringe_bitmaps.get(bitmap_index).is_some_and(|bitmap| bitmap.period > 0);
     }
     face(glyph).and_then(|id| frame.faces.get(&id)).is_some_and(|face| {
-        face.background_gradient.is_some()
-            || face.attributes.contains(FaceAttributes::STRIKE_THROUGH)
+        face.attributes.contains(FaceAttributes::STRIKE_THROUGH)
             || (face.attributes.contains(FaceAttributes::UNDERLINE) && face.underline_style == UnderlineStyle::Wave)
     })
 }

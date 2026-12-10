@@ -5,9 +5,8 @@
 //! texture, keeps it drawable while a presentation still references it, and
 //! holds the textures under an LRU memory cap.
 
-use romacs_display_protocol::image_diagnostic::ImageDiagnostic;
 use romacs_display_protocol::{
-    ImageCacheUsage, ImageId, ImageLoadToken, ImageRasterExtent, RetainedImageSet,
+    ImageId, ImageLoadToken, ImageRasterExtent, RetainedImageSet,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -31,24 +30,6 @@ pub struct CachedImage {
     /// Monotonic access stamp for LRU eviction; refreshed by `get` (a `Cell`
     /// so draw-path lookups stay `&self`).
     last_access: Cell<u64>,
-}
-
-/// A renderer image-cache lifecycle event. Callers must handle eviction as
-/// well as terminal decode results so external catalogs cannot retain stale
-/// residency state.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ImageCacheEvent {
-    Ready {
-        load: ImageLoadToken,
-        metadata: ImageMetadata,
-    },
-    Failed {
-        load: ImageLoadToken,
-        error: ImageDiagnostic,
-    },
-    Evicted {
-        image: ImageId,
-    },
 }
 
 /// Separates logical cache invalidation from presentation-safe GPU release.
@@ -87,8 +68,6 @@ impl ImageResidencyLifecycle {
 
 /// GPU texture cache for decoded images.
 pub struct ImageCache {
-    /// Budget accounting events since the last drain (texture create/free).
-    accounting: Vec<crate::media_budget::MediaAccounting>,
     /// Cached textures: id -> CachedImage
     textures: HashMap<ImageId, CachedImage>,
     residency: ImageResidencyLifecycle,
@@ -185,7 +164,6 @@ impl ImageCache {
             residency: ImageResidencyLifecycle::default(),
             retained_images: RetainedImageSet::default(),
             bind_group_layout: image_bind_group_layout(device),
-            accounting: Vec::new(),
             sampler: image_sampler(device),
             total_memory: 0,
             access_clock: Cell::new(0),
@@ -209,10 +187,9 @@ impl ImageCache {
         &self.sampler
     }
 
-    /// Texture bytes resident in this cache.  Decoded animation sequences
-    /// live with the off-thread decoder, not here, so their domain is empty.
-    pub(crate) fn memory_usage(&self) -> ImageCacheUsage {
-        ImageCacheUsage::new(u64::try_from(self.total_memory).unwrap_or(u64::MAX), 0)
+    /// Texture bytes resident in this cache.
+    pub(crate) const fn texture_bytes(&self) -> usize {
+        self.total_memory
     }
 
     /// The texture, view and bind group every image in this cache is drawn
@@ -263,7 +240,7 @@ impl ImageCache {
         queue: &wgpu::Queue,
         load: ImageLoadToken,
         decoded: &SemanticImageDecoded,
-    ) -> ImageCacheEvent {
+    ) {
         let image = load.image();
         self.residency.cancel_retirement(image);
         self.release(image);
@@ -272,11 +249,6 @@ impl ImageCache {
         write_raster(queue, &texture, raster, &decoded.data);
         let memory_size = raster.width() as usize * raster.height() as usize * 4;
         self.total_memory += memory_size;
-        self.accounting.push(crate::media_budget::MediaAccounting::Registered {
-            media_type: crate::media_budget::MediaType::Image,
-            id: image.get(),
-            size_bytes: memory_size,
-        });
         let cached = CachedImage {
             _texture: texture,
             view,
@@ -292,16 +264,12 @@ impl ImageCache {
             raster.height(),
             memory_size / 1024
         );
-        ImageCacheEvent::Ready {
-            load,
-            metadata: decoded.metadata.clone(),
-        }
     }
 
     /// Evict least-recently-used textures no presentation retains until the
-    /// cache is under its memory limit.
-    pub(crate) fn evict_over_budget(&mut self) -> Vec<ImageCacheEvent> {
-        let mut events = Vec::new();
+    /// cache is under its memory limit, returning the evicted images.
+    pub(crate) fn evict_over_budget(&mut self) -> Vec<ImageId> {
+        let mut evicted = Vec::new();
         while self.total_memory > MAX_CACHE_MEMORY {
             let victim = lru_unpresented_victim(
                 self.textures.iter().map(|(&id, cached)| (id, cached.last_access.get())),
@@ -312,10 +280,10 @@ impl ImageCache {
             let Some(id) = victim else { break };
             self.residency.cancel_retirement(id);
             self.release(id);
-            events.push(ImageCacheEvent::Evicted { image: id });
+            evicted.push(id);
             tracing::debug!("Evicted image {} over the image cache budget", id);
         }
-        events
+        evicted
     }
 
     /// Get cached image if ready. Refreshes the entry's LRU access stamp.
@@ -350,16 +318,7 @@ impl ImageCache {
     fn release(&mut self, image: ImageId) {
         if let Some(cached) = self.textures.remove(&image) {
             self.total_memory -= cached.memory_size;
-            self.accounting.push(crate::media_budget::MediaAccounting::Freed {
-                media_type: crate::media_budget::MediaType::Image,
-                id: image.get(),
-            });
         }
-    }
-
-    /// Drain budget accounting events accumulated since the last call.
-    pub(crate) fn drain_accounting(&mut self) -> Vec<crate::media_budget::MediaAccounting> {
-        std::mem::take(&mut self.accounting)
     }
 }
 

@@ -3,92 +3,11 @@ use super::frame_windows::{FrameLifecycle, NativeTextInputPolicy};
 use super::state::{
     RenderGpuContext,
 };
-use crate::thread_comm::InputEvent;
 use romacs_display_protocol::frame_time::EventTime;
 use std::sync::Arc;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
 impl RenderApp {
-    fn collect_monitor_snapshot(
-        event_loop: &dyn ActiveEventLoop,
-    ) -> Vec<crate::thread_comm::MonitorInfo> {
-        let mut monitors = Vec::new();
-        for monitor in event_loop.available_monitors() {
-            let pos = monitor.position().unwrap_or_default();
-            let Some(mode) = monitor.current_video_mode() else {
-                continue;
-            };
-            let size = mode.size();
-            let scale = monitor.scale_factor();
-            let name = monitor.name().map(|name| name.into_owned());
-            let width_mm = if scale > 0.0 {
-                (size.width as f64 * 25.4 / (96.0 * scale)) as i32
-            } else {
-                0
-            };
-            let height_mm = if scale > 0.0 {
-                (size.height as f64 * 25.4 / (96.0 * scale)) as i32
-            } else {
-                0
-            };
-            monitors.push(crate::thread_comm::MonitorInfo {
-                x: pos.x,
-                y: pos.y,
-                width: size.width as i32,
-                height: size.height as i32,
-                scale,
-                width_mm,
-                height_mm,
-                name,
-            });
-        }
-        monitors
-    }
-
-    fn refresh_monitor_snapshot(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        emit_change_event: bool,
-    ) {
-        let snapshot = Self::collect_monitor_snapshot(event_loop);
-        let had_snapshot = self.monitors_populated;
-        let changed = !had_snapshot || self.last_monitor_snapshot != snapshot;
-
-        if !changed {
-            return;
-        }
-
-        self.last_monitor_snapshot = snapshot.clone();
-        self.monitors_populated = true;
-
-        for monitor in &snapshot {
-            tracing::info!(
-                "Monitor: {:?} pos=({},{}) size={}x{} scale={} mm={}x{}",
-                monitor.name,
-                monitor.x,
-                monitor.y,
-                monitor.width,
-                monitor.height,
-                monitor.scale,
-                monitor.width_mm,
-                monitor.height_mm
-            );
-        }
-
-        if let Some(ref shared) = self.shared_monitors {
-            let (ref lock, ref cvar) = **shared;
-            if let Ok(mut shared) = lock.lock() {
-                *shared = snapshot.clone();
-                cvar.notify_all();
-            }
-        }
-
-        if !had_snapshot || emit_change_event {
-            self.comms
-                .send_input(InputEvent::MonitorsChanged { monitors: snapshot });
-        }
-    }
-
     pub(super) fn handle_resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
         if !self.lifecycle_flags.resumed_seen {
             tracing::info!(
@@ -107,7 +26,7 @@ impl RenderApp {
                     .1,
                 self.frame_windows
                     .primary_window()
-                    .map(|primary| &primary.chrome().title)
+                    .and_then(|primary| primary.lifecycle.pending_title())
             );
             self.lifecycle_flags.resumed_seen = true;
         }
@@ -116,20 +35,16 @@ impl RenderApp {
             .primary_window()
             .is_some_and(|ws| !ws.lifecycle.is_active());
         if needs_native && self.gpu_startup.is_none() {
-            let (width, height, title, decorations_enabled) = {
+            let (width, height, title) = {
                 let primary = self.frame_windows.primary_window().unwrap();
                 let (w, h) = primary.lifecycle.native_size();
-                let chrome = primary.lifecycle.chrome();
-                (w, h, chrome.title.clone(), chrome.decorations_enabled)
+                (w, h, primary.lifecycle.pending_title().unwrap_or_default().to_owned())
             };
             let attrs = winit::window::WindowAttributes::default()
                 .with_title(&title)
                 .with_surface_size(self.comms.pixel_policy.window_size(width, height))
                 .with_maximized(self.comms.maximize_primary)
-                .with_decorations(decorations_enabled)
                 .with_transparent(true);
-            let attrs =
-                crate::window_chrome::WindowChromeController::prepare(attrs, decorations_enabled);
             let attrs = crate::window_identity::apply_platform_window_identity(attrs, event_loop);
 
             tracing::info!(
@@ -168,13 +83,7 @@ impl RenderApp {
                         effective_scale
                     );
 
-                    let phys =
-                        crate::window_chrome::WindowChromeController::request_initial_content_size(
-                            window.as_ref(),
-                            decorations_enabled,
-                            self.comms.pixel_policy.window_size(width, height)
-                                .to_physical(raw_scale_factor),
-                        );
+                    let phys = window.surface_size();
                     {
                         let primary = self.frame_windows.primary_window_mut().unwrap();
                         if let FrameLifecycle::Pending {
@@ -218,7 +127,6 @@ impl RenderApp {
             }
         }
 
-        self.refresh_monitor_snapshot(event_loop, false);
     }
 
     /// The loop wake's work for the surfaces other threads feed: models,
@@ -343,7 +251,6 @@ impl RenderApp {
             return;
         }
         self.service_surfaces(now);
-        self.refresh_monitor_snapshot(event_loop, true);
         self.complete_pending_scale_changes();
         self.presentation_observer.dispatch_pending();
         if self.process_commands_with_waker(Some(event_loop.create_proxy())) {
@@ -382,7 +289,6 @@ impl RenderApp {
         self.evict_images();
 
         self.update_overlay_motion(now);
-        self.frame_windows.mark_active_top_level_visuals_dirty();
 
         // Stage 2 of the frame scheduling plan: legacy activity latches are
         // reconciled into the persistent frame coordinator, which owns
@@ -511,10 +417,6 @@ impl RenderApp {
             Cadence, Damage, DemandReason, FrameDemand, Invalidation, LayerMask, NativeWindowId,
             PacingAction,
         };
-        const LEGACY_IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(16);
-        /// Loop-global demands (idle poll) with no specific frame window.
-        /// Compat-only; deleted when poll_when_idle's owners migrate.
-        const LOOP_WINDOW: NativeWindowId = NativeWindowId(u64::MAX);
 
         // The coordinator is keyed by the event frame id: 0 for the primary
         // window before Emacs adopts it, the Emacs frame id afterwards
@@ -527,10 +429,6 @@ impl RenderApp {
         // Shader-surface signals remain process-wide. Video is
         // presentation-indexed below and never wakes unrelated windows.
         let surfaces_active = self.has_active_shader_surfaces();
-        let frame_shader_installed = self
-            .renderer
-            .as_ref()
-            .is_some_and(|renderer| renderer.has_frame_post());
         // Destroyed windows must not keep waking the loop.
         let live: std::collections::HashSet<NativeWindowId> = self
             .frame_windows
@@ -539,7 +437,7 @@ impl RenderApp {
             .map(|key| key.native_id())
             .collect();
         self.frame_coordinator
-            .prune_windows(|id| id == LOOP_WINDOW || live.contains(&id));
+            .prune_windows(|id| live.contains(&id));
 
         for (key, window_state) in &self.frame_windows.windows {
             let id = key.native_id();
@@ -551,31 +449,15 @@ impl RenderApp {
                 continue;
             }
             let max_rate = Self::window_max_rate(window_state);
-            let dynamic_animation_rate = self.render_policy.dynamic_animation_rate(max_rate);
-            let dynamic_effects_allowed = dynamic_animation_rate.is_some();
-            let dynamic_animation_rate = dynamic_animation_rate.unwrap_or(max_rate);
-            let frame_shader_active = self.render_policy.frame_post_scheduler_active(
-                frame_shader_installed,
-                window_state.render.compositor.current_frame.is_some()
-                    && window_state.render.present_mapping().is_some(),
-            );
 
             // Stage 6: each active animation family (and dirty content)
             // submits its own typed demand so diagnostics can attribute the
             // demand, rather than one opaque catch-all.
-            let fx = &window_state.render.compositor.renderer_effects;
-            let effect_demands = [
-                (
-                    window_state.has_presentable_dirty_content(),
-                    DemandReason::Redisplay,
-                    max_rate,
-                ),
-                (
-                    dynamic_effects_allowed && fx.needs_redraw(),
-                    DemandReason::AnimatedBorder,
-                    dynamic_animation_rate,
-                ),
-            ];
+            let effect_demands = [(
+                window_state.has_presentable_dirty_content(),
+                DemandReason::Redisplay,
+                max_rate,
+            )];
             let mut action = PacingAction::Sleep;
             for (active, reason, rate) in effect_demands {
                 if active {
@@ -629,45 +511,9 @@ impl RenderApp {
                 }
             }
 
-            // A full-frame shader samples the retained scene at a new
-            // presentation time; editor content and glyph geometry have not
-            // changed. Keep that demand compositor-only so animated post
-            // processing never rebuilds the scene at display cadence.
-            if frame_shader_active {
-                let shader_action = self.frame_coordinator.submit_demand(
-                    id,
-                    FrameDemand {
-                        invalidation: Invalidation::CompositeOnly {
-                            layers: LayerMask::FRAME_POST,
-                        },
-                        cadence: Cadence::MaxRate(max_rate),
-                        reason: DemandReason::FrameShader,
-                    },
-                    now,
-                );
-                if shader_action == PacingAction::RequestRedraw {
-                    action = PacingAction::RequestRedraw;
-                }
-            } else {
-                self.frame_coordinator
-                    .retract(id, DemandReason::FrameShader);
-            }
-
             if action == PacingAction::RequestRedraw {
                 window_state.request_redraw();
             }
-        }
-
-        if self.lifecycle_flags.poll_when_idle {
-            self.frame_coordinator.submit_demand(
-                LOOP_WINDOW,
-                FrameDemand {
-                    invalidation: legacy_repaint,
-                    cadence: Cadence::At(now.plus(LEGACY_IDLE_POLL)),
-                    reason: DemandReason::Redisplay,
-                },
-                now,
-            );
         }
     }
 
@@ -704,17 +550,9 @@ impl RenderApp {
     pub(super) fn observe_pending_content(&mut self, surface: winit::dpi::PhysicalSize<u32>) {
         if let Some(pending) = &self.gpu_startup {
             let window = pending.window();
-            let decorated = self
-                .frame_windows
-                .primary_window()
-                .unwrap()
-                .chrome()
-                .decorations_enabled;
-            let insets = crate::window_chrome::WindowChromeController::insets(window, decorated);
-            let content = insets.content_size(surface.width, surface.height);
             let (width, height) = super::state::emacs_pixels_from_window_size(
-                content.0,
-                content.1,
+                surface.width,
+                surface.height,
                 self.comms.pixel_policy.effective_scale(window.scale_factor()),
             );
             self.pending_content_size.observe_content(width, height);

@@ -133,18 +133,21 @@ fn mapping_for_scale(
 fn boxed_stretch_frame(scale: f32, face_id: FaceId) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32 / scale, H as f32 / scale);
     frame.background = Color::BLACK;
-    frame.set_face(
+    frame.set_face_with_font(
         face_id,
         Color::WHITE,
         Some(Color::BLACK),
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
@@ -152,7 +155,7 @@ fn boxed_stretch_frame(scale: f32, face_id: FaceId) -> FrameGlyphBuffer {
     face.box_color = Some(Color::GREEN);
     face.box_line_width = 1.into();
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(10.0, 8.0, 20.0, 10.0, Color::BLACK, face_id, false);
+    frame.add_stretch(10.0, 8.0, 20.0, 10.0, Color::BLACK, face_id);
     frame
 }
 
@@ -514,18 +517,21 @@ fn stale_presentation_is_clipped_at_native_scale_after_surface_growth() {
     let mut frame = FrameGlyphBuffer::with_size((W / 2) as f32, H as f32);
     frame.presentation_id = PresentationId::new(501);
     frame.background = Color::BLACK;
-    frame.set_face(
+    frame.set_face_with_font(
         FaceId::new(1),
         Color::WHITE,
         Some(Color::RED),
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     frame.add_stretch(
@@ -535,7 +541,6 @@ fn stale_presentation_is_clipped_at_native_scale_after_surface_growth() {
         H as f32,
         Color::RED,
         FaceId::new(1),
-        false,
     );
 
     h.renderer.render_frame_glyphs(
@@ -639,18 +644,21 @@ fn negative_box_line_width_paints_an_inset_border() {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.background = Color::BLACK;
     let face_id = FaceId::new(20);
-    frame.set_face(
+    frame.set_face_with_font(
         face_id,
         Color::WHITE,
         Some(Color::BLACK),
+        "monospace",
         700,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
@@ -658,7 +666,7 @@ fn negative_box_line_width_paints_an_inset_border() {
     face.box_color = Some(Color::GREEN);
     face.box_line_width = (-2).into();
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::TabBar, None);
-    frame.add_stretch(20.0, 20.0, 40.0, 20.0, Color::BLACK, face_id, false);
+    frame.add_stretch(20.0, 20.0, 40.0, 20.0, Color::BLACK, face_id);
 
     h.renderer.render_frame_glyphs(
         &h.view,
@@ -685,18 +693,21 @@ fn boxed_one_cell_frame() -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.background = Color::BLACK;
     let face_id = FaceId::new(21);
-    frame.set_face(
+    frame.set_face_with_font(
         face_id,
         Color::WHITE,
         Some(Color::rgb(0.2, 0.2, 0.2)),
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
@@ -764,41 +775,37 @@ fn child_frame_negative_box_border_does_not_cover_a_one_cell_glyph() {
     );
 }
 
-fn open_ended_box_frame(corner_radius: i32) -> FrameGlyphBuffer {
+fn open_ended_box_frame() -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.background = Color::BLACK;
     let face_id = FaceId::new(22);
-    frame.set_face(
+    frame.set_face_with_font(
         face_id,
         Color::WHITE,
         Some(Color::BLUE),
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::RED);
     face.box_line_width = 2.into();
-    face.box_corner_radius = corner_radius;
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(20.0, 20.0, 8.0, 20.0, Color::BLUE, face_id, false);
-    frame.add_stretch_with_box_vertical_edges(
-        28.0,
-        20.0,
-        40.0,
-        20.0,
-        Color::BLUE,
-        face_id,
-        BoxVerticalEdges::Neither,
-        false,
-    );
+    frame.add_stretch(20.0, 20.0, 8.0, 20.0, Color::BLUE, face_id);
+    frame.add_stretch(28.0, 20.0, 40.0, 20.0, Color::BLUE, face_id);
+    if let Some(FrameGlyph::Stretch { box_vertical_edges, .. }) = frame.glyphs.last_mut() {
+        *box_vertical_edges = BoxVerticalEdges::Neither;
+    }
     frame
 }
 
@@ -821,50 +828,11 @@ fn assert_open_ended_box(buf: &[u8]) {
 }
 
 #[test]
-fn primary_frame_rounded_extend_box_has_no_terminal_vertical_edge() {
-    let Some(mut h) = try_harness() else {
-        return;
-    };
-    let frame = open_ended_box_frame(6);
-    h.renderer.render_frame_glyphs(
-        &h.view,
-        &frame,
-        &mut h.atlas,
-        mapping_for(&frame, W, H),
-        false,
-        None,
-    );
-    assert_open_ended_box(&read_back(&h));
-}
-
-#[test]
-fn child_frame_rounded_extend_box_has_no_terminal_vertical_edge() {
-    let Some(mut h) = try_harness() else {
-        return;
-    };
-    let frame = open_ended_box_frame(6);
-    h.renderer.render_frame_content(
-        &h.view,
-        &frame,
-        &mut h.atlas,
-        W,
-        H,
-        0.0,
-        0.0,
-        false,
-        0.0,
-        None,
-        1.0,
-    );
-    assert_open_ended_box(&read_back(&h));
-}
-
-#[test]
 fn primary_frame_sharp_extend_box_has_no_terminal_vertical_edge() {
     let Some(mut h) = try_harness() else {
         return;
     };
-    let frame = open_ended_box_frame(0);
+    let frame = open_ended_box_frame();
     h.renderer.render_frame_glyphs(
         &h.view,
         &frame,
@@ -881,7 +849,7 @@ fn child_frame_sharp_extend_box_has_no_terminal_vertical_edge() {
     let Some(mut h) = try_harness() else {
         return;
     };
-    let frame = open_ended_box_frame(0);
+    let frame = open_ended_box_frame();
     h.renderer.render_frame_content(
         &h.view,
         &frame,
@@ -1049,7 +1017,7 @@ fn composite_matches_full_render() {
         ))
         .blit_retained(&bg);
     h.renderer
-        .render_cursor_only(&vc, &frame, mapping_for(&frame, W, H), true, None);
+        .render_cursor_only(&vc, &frame, mapping_for(&frame, W, H), true);
     let comp = read_tex(&h.renderer, &tc);
 
     // Compare: allow tiny per-channel tolerance for the sRGB blit round-trip.
@@ -1101,7 +1069,7 @@ fn composite_cursor_colors(h: &mut Harness) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             .begin_draw(romacs_renderer_wgpu::renderer::RenderTarget::new(&view, mapping_for(&frame_a, W, H).surface()))
             .blit_retained(&bg);
         if let Some(frame) = frame {
-            h.renderer.render_cursor_only(&view, frame, mapping_for(frame, W, H), true, None);
+            h.renderer.render_cursor_only(&view, frame, mapping_for(frame, W, H), true);
         }
         read_tex(&h.renderer, &texture)
     };
@@ -1183,18 +1151,21 @@ fn filled_box_frame() -> FrameGlyphBuffer {
     use romacs_display_protocol::types::FaceId;
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.background = Color::rgb(0.10, 0.12, 0.16);
-    frame.set_face(
+    frame.set_face_with_font(
         FaceId::default(),
         Color::rgb(0.9, 0.9, 0.9),
         None,
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     frame.add_char('A', 20.0, 16.0, 10.0, 18.0, 14.0, false);

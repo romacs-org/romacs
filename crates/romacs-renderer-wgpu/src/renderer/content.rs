@@ -4,9 +4,8 @@
 //! into an existing surface. Used by child frame rendering for full parity with
 //! the main frame's glyph handling.
 //!
-//! Handles: Char (with overstrike, composed, decorations), Stretch (with stipple),
-//! Background, Border, Cursor (all styles), ScrollBar (with rounded
-//! thumbs), Image, Surface.
+//! Handles: Char (composed, decorations), Stretch,
+//! Background, Border, Cursor (all styles), Image, Surface.
 
 use super::super::glyph_atlas::{
     AnyAtlasEntry, ComposedGlyphKey, GlyphKey, SubpixelRequest, WgpuGlyphAtlas,
@@ -260,11 +259,9 @@ impl WgpuRenderer {
         //   5. Inline media (images, videos, webkit)
         //   6. Cursors, borders, scroll bars (on top)
         let mut bg_vertices: Vec<RectVertex> = Vec::new();
-        let mut stipple_vertices: Vec<RectVertex> = Vec::new();
         let mut cursor_bg_vertices: Vec<RectVertex> = Vec::new();
         let mut cursor_vertices: Vec<RectVertex> = Vec::new();
         let mut fringe_vertices: Vec<RectVertex> = Vec::new();
-        let mut scroll_bar_thumbs: Vec<(f32, f32, f32, f32, f32, Color)> = Vec::new();
 
         // --- Step 1: Collect backgrounds ---
         let row_bands = super::layer_backgrounds::RowBgBands::collect(frame, faces);
@@ -284,95 +281,25 @@ impl WgpuRenderer {
                     let bg = frame.resolved_face(*face_id).bg;
                     let (by, bh) = if row_role.is_chrome() { (*y, *height) } else { row_bands.stretch_span(*window_id, *face_id, faces, bg, *y, *height) };
                     let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
-                    let face_id = paint.face_id();
-                    let effective_clip = paint.clip();
-                    if Self::paint_has_rounded_box_span(
-                        *x,
-                        *y,
-                        *width,
-                        *height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        &box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
-                    self.add_face_paint_background(
+                    self.add_paint_rect(
                         &mut bg_vertices,
-                        frame.faces.get(&face_id),
                         &bg,
                         paint,
                         offset_x,
                         offset_y,
                     );
-                    // Draw the face's own `:stipple` over the stretch
-                    // background (GNU `stippled_p`), mirroring the Char arm
-                    // below. A run of stipple-faced whitespace (indent-bars /
-                    // highlight-indent-guides) may be a Stretch. `face.stipple`
-                    // is the single source of truth for stipples.
-                    if let Some(pat) =
-                        frame.faces.get(&face_id).and_then(|f| f.stipple.as_deref())
-                    {
-                        let fg = frame.resolved_face(face_id).fg;
-                        self.add_stipple_paint(
-                            &mut stipple_vertices,
-                            &fg,
-                            pat,
-                            paint,
-                            offset_x,
-                            offset_y,
-                        );
-                    }
                 }
                 FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, row_role, clip_rect, .. } => {
                     let bg_color = frame.resolved_face(*face_id).bg;
                     let (by, bh) = if row_role.is_chrome() { (*y, *height) } else { row_bands.char_span(*window_id, *face_id, faces, *baseline, bg_color, *y, *height) };
                     let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
-                    let face_id = paint.face_id();
-                    let effective_clip = paint.clip();
-                    if Self::paint_has_rounded_box_span(
-                        *x,
-                        *y,
-                        *width,
-                        *height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        &box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
-                    self.add_face_paint_background(
+                    self.add_paint_rect(
                         &mut bg_vertices,
-                        frame.faces.get(&face_id),
                         &bg_color,
                         paint,
                         offset_x,
                         offset_y,
                     );
-                    // Stipple pattern behind the glyph. GNU sets
-                    // `s->stippled_p = face->stipple != 0` for text glyph
-                    // strings (xterm.c) and fills the background rect with
-                    // the tiled bitmap in the face foreground (0-bits leave
-                    // the solid bg painted above). Key it off the face so a
-                    // `:stipple` face (e.g. indent-bars) paints on ordinary
-                    // buffer-text glyphs.
-                    if let Some(pat) =
-                        frame.faces.get(&face_id).and_then(|f| f.stipple.as_deref())
-                    {
-                        let fg = frame.resolved_face(face_id).fg;
-                        self.add_stipple_paint(
-                            &mut stipple_vertices,
-                            &fg,
-                            pat,
-                            paint,
-                            offset_x,
-                            offset_y,
-                        );
-                    }
                 }
                 _ => {}
             }
@@ -407,72 +334,25 @@ impl WgpuRenderer {
             }
         }
 
-        // --- Collect cursors, borders, scroll bars ---
+        // --- Collect cursors and borders ---
         for glyph in &frame.glyphs {
-            match glyph {
-                FrameGlyph::Border {
-                    x,
-                    y,
-                    width,
-                    height,
+            if let FrameGlyph::Border {
+                x,
+                y,
+                width,
+                height,
+                color,
+                ..
+            } = glyph
+            {
+                self.add_rect(
+                    &mut cursor_vertices,
+                    *x + offset_x,
+                    *y + offset_y,
+                    *width,
+                    *height,
                     color,
-                    ..
-                } => {
-                    self.add_rect(
-                        &mut cursor_vertices,
-                        *x + offset_x,
-                        *y + offset_y,
-                        *width,
-                        *height,
-                        color,
-                    );
-                }
-                FrameGlyph::ScrollBar {
-                    window_id: _,
-                    row_role: _,
-                    clip_rect: _,
-                    horizontal,
-                    x,
-                    y,
-                    width,
-                    height,
-                    position: _,
-                    portion: _,
-                    whole: _,
-                    thumb_start,
-                    thumb_size,
-                    track_color,
-                    thumb_color,
-                } => {
-                    // Track
-                    self.add_rect(
-                        &mut cursor_vertices,
-                        *x + offset_x,
-                        *y + offset_y,
-                        *width,
-                        *height,
-                        track_color,
-                    );
-                    // Thumb (rounded)
-                    let (tx, ty, tw, th) = if *horizontal {
-                        (
-                            *x + offset_x + *thumb_start,
-                            *y + offset_y,
-                            *thumb_size,
-                            *height,
-                        )
-                    } else {
-                        (
-                            *x + offset_x,
-                            *y + offset_y + *thumb_start,
-                            *width,
-                            *thumb_size,
-                        )
-                    };
-                    let radius = tw.min(th) * super::layer_chrome::SCROLL_BAR_THUMB_RADIUS;
-                    scroll_bar_thumbs.push((tx, ty, tw, th, radius, *thumb_color));
-                }
-                _ => {}
+                );
             }
         }
 
@@ -496,7 +376,7 @@ impl WgpuRenderer {
         }
         let cursor_inverse_video = self.active_cursor_inverse_video(frame, cursor_visible);
 
-        // --- Step 2: Collect text glyphs (with overstrike and composed) ---
+        // --- Step 2: Collect text glyphs (composed too) ---
         let mut mask_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])> = Vec::new();
         let mut subpixel_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])> = Vec::new();
         let mut color_data: Vec<(AnyAtlasEntry, [GlyphVertex; 6])> = Vec::new();
@@ -520,7 +400,7 @@ impl WgpuRenderer {
                 ..
             } = glyph
             {
-                // Resolve the face-derived attributes (fg/bg/font_size/overstrike)
+                // Resolve the face-derived attributes (fg/bg/font_size)
                 // that used to be inlined on the glyph. A one-entry cache reuses
                 // the resolve across runs of glyphs sharing a face.
                 let paint = super::clip::FacePaint::new(
@@ -540,7 +420,6 @@ impl WgpuRenderer {
                 let fg = &rf.fg;
                 let bg: Option<Color> = Some(rf.bg);
                 let font_size = rf.font_size;
-                let overstrike = rf.overstrike;
 
                 let face = faces.get(&face_id);
 
@@ -640,7 +519,7 @@ impl WgpuRenderer {
 
                     let mut effective_fg = *fg;
                     let mut effective_bg =
-                        WgpuRenderer::sample_face_paint_background(face, bg, paint)
+                        WgpuRenderer::face_background(face, bg)
                             .unwrap_or(Color::rgb(1.0, 1.0, 1.0));
                     if cursor_visible
                         && let Some(inverse) = cursor_inverse_video
@@ -697,61 +576,15 @@ impl WgpuRenderer {
                         },
                     ];
 
-                    let overstrike_vertices = if overstrike {
-                        let ox = 1.0 / sf;
-                        super::clip::clip_glyph_quad(
-                            [
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y],
-                                    tex_coords: [tex_u_min, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y],
-                                    tex_coords: [tex_u_max, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_max, tex_v_max],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y],
-                                    tex_coords: [tex_u_min, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_max, tex_v_max],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_min, tex_v_max],
-                                    color,
-                                },
-                            ],
-                            effective_clip.as_ref(),
-                        )
-                    } else {
-                        None
-                    };
-
                     if is_color {
                         color_data.push((entry, vertices));
-                        if let Some(ov) = overstrike_vertices {
-                            color_data.push((entry, ov));
-                        }
                         continue;
                     }
                     let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut subpixel_data } else { &mut mask_data };
                     let strict = clip_rect.map(|clip| Rect { x: clip.x + offset_x, y: clip.y + offset_y, ..clip });
-                    for ox in [Some(0.0), overstrike.then_some(1.0 / sf)].into_iter().flatten() {
-                        let quad = build_coverage_vertices(glyph_x + ox, glyph_y, glyph_w, glyph_h,
-                            tex_u_min, tex_u_max, tex_v_min, tex_v_max, subpixel_fg, subpixel_bg);
-                        push_coverage((entry, quad), (strict, effective_clip), opaque, &mut overhang_data);
-                    }
+                    let quad = build_coverage_vertices(glyph_x, glyph_y, glyph_w, glyph_h,
+                        tex_u_min, tex_u_max, tex_v_min, tex_v_max, subpixel_fg, subpixel_bg);
+                    push_coverage((entry, quad), (strict, effective_clip), opaque, &mut overhang_data);
                 }
             }
         }
@@ -1018,16 +851,8 @@ impl WgpuRenderer {
         for span in box_spans {
             if let Some(face) = faces.get(&span.face_id) {
                 self.append_required_box_background_fill_geometry(&mut bg_vertices, &span, offset_x, offset_y);
-                self.append_rounded_box_fill_geometry(
-                    &mut rounded_fill_vertices,
-                    &span,
-                    face,
-                    offset_x,
-                    offset_y,
-                );
                 self.append_box_border_geometry(
                     &mut sharp_border_vertices,
-                    &mut rounded_border_vertices,
                     &span,
                     face,
                     device_scale,
@@ -1103,11 +928,6 @@ impl WgpuRenderer {
         } else {
             &self.pipelines.composition
         };
-        let _opaque_image_pl = if use_stencil {
-            &self.pipelines.stencil_opaque_image
-        } else {
-            &self.pipelines.opaque_image
-        };
 
         let stencil_attachment = if use_stencil {
             Some(wgpu::RenderPassDepthStencilAttachment {
@@ -1168,19 +988,6 @@ impl WgpuRenderer {
                 pass.set_bind_group(0, draw.binding(), &[]);
                 pass.set_vertex_buffer(0, upload.buffer_slice());
                 pass.draw(0..bg_vertices.len() as u32, 0..1);
-            }
-
-            // Stipple 1-bits are foreground, with the same stencil and
-            // pre-text draw order as root stipples, unaffected by background alpha.
-            if let Some(upload) =
-                self.arenas
-                    .rect
-                    .upload(&self.device, &self.queue, &stipple_vertices)
-            {
-                pass.set_pipeline(rect_pl);
-                pass.set_bind_group(0, draw.binding(), &[]);
-                pass.set_vertex_buffer(0, upload.buffer_slice());
-                pass.draw(0..stipple_vertices.len() as u32, 0..1);
             }
 
             // --- Draw fringe bitmaps (own column, above backgrounds, below
@@ -1438,33 +1245,6 @@ impl WgpuRenderer {
                 pass.set_vertex_buffer(0, upload.buffer_slice());
                 pass.draw(0..cursor_vertices.len() as u32, 0..1);
             }
-
-            // --- Draw scroll bar thumbs (rounded) ---
-            if !scroll_bar_thumbs.is_empty() {
-                let mut rounded_verts: Vec<RoundedRectVertex> = Vec::new();
-                for (tx, ty, tw, th, radius, color) in &scroll_bar_thumbs {
-                    self.add_rounded_rect(
-                        &mut rounded_verts,
-                        *tx,
-                        *ty,
-                        *tw,
-                        *th,
-                        0.0,
-                        *radius,
-                        color,
-                    );
-                }
-                if let Some(upload) =
-                    self.arenas
-                        .rounded
-                        .upload(&self.device, &self.queue, &rounded_verts)
-                {
-                    pass.set_pipeline(rounded_rect_pl);
-                    pass.set_bind_group(0, draw.binding(), &[]);
-                    pass.set_vertex_buffer(0, upload.buffer_slice());
-                    pass.draw(0..rounded_verts.len() as u32, 0..1);
-                }
-            }
         }
 
         stats.unique_single_glyph_keys = seen_single_keys.len();
@@ -1480,9 +1260,6 @@ impl WgpuRenderer {
     }
 
     /// Merge adjacent boxed glyphs into spans for proper border rendering.
-    ///
-    /// All box faces get span-merged. Rounded boxes (corner_radius > 0) get SDF
-    /// treatment; standard boxes (corner_radius = 0) get rect borders.
     fn merge_box_spans(&self, frame: &FrameGlyphBuffer) -> Vec<BoxSpan> {
         collect_frame_box_spans(frame, &frame.faces)
     }

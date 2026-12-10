@@ -41,7 +41,6 @@ bitflags::bitflags! {
         const CHROME = 1 << 4;
         const MEDIA = 1 << 5;
         const TRANSITIONS = 1 << 6;
-        const FRAME_POST = 1 << 7;
     }
 }
 
@@ -147,9 +146,6 @@ pub(crate) enum DemandReason {
     /// Animated shader surfaces visible in a composited frame
     /// (docs/display-engine/SHADER_SURFACES.md).
     ShaderSurface,
-    /// Installed full-frame post shader whose time uniforms require a fresh
-    /// composite even when the editor scene is unchanged.
-    FrameShader,
     Terminal,
     Expose,
     /// A tick the coordinator did not ask for: the platform invalidated the
@@ -164,8 +160,6 @@ pub(crate) enum DemandReason {
     /// dirty while an animation it draws goes on. The scenes alone are
     /// `frame_stats::SCENE_COMMITS`.
     Redisplay,
-    /// A box border drawn in an animated style.
-    AnimatedBorder,
     /// Showing, pulsing or clearing the evaluator's busy mark.
     BusyLogo,
 }

@@ -1,6 +1,5 @@
 //! Real pooled/unpooled ownership through the production mandatory boundary.
 use super::super::super::{composition_targets as targets, retained_static};
-use super::native_boundary::full_plan;
 use super::pane_size_boundary::pane_frame;
 use super::*;
 use romacs_renderer_wgpu::SnapshotLease;
@@ -16,7 +15,7 @@ fn setup() -> (WgpuRenderer, GuiFrameRenderState, FrameGlyphBuffer) {
     assert_eq!(std::env::var("ROMACS_GPU_BUDGET_MB").as_deref(), Ok("1"));
     let renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("real Vulkan GPU required");
     let mut render =
-        GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+        GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let root = pane_frame();
     render.set_current_frame(Some(root.clone()));
     (renderer, render, root)
@@ -60,7 +59,6 @@ fn refused(
     renderer: &mut WgpuRenderer,
     render: &mut GuiFrameRenderState,
     root: &FrameGlyphBuffer,
-    plan: &crate::render_thread::render_quality::RenderFeaturePlan,
 ) {
     let current = render.compositor.current_frame.clone();
     for _ in 0..2 {
@@ -70,7 +68,6 @@ fn refused(
                     renderer,
                     render,
                     mapping(root, W, H).surface(),
-                    plan
                 ),
                 Err(super::super::super::surface::FrameRenderFailure::WindowNotReady)
             ),
@@ -83,11 +80,10 @@ fn admitted(
     renderer: &mut WgpuRenderer,
     render: &mut GuiFrameRenderState,
     root: &FrameGlyphBuffer,
-    plan: &crate::render_thread::render_quality::RenderFeaturePlan,
 ) -> targets::FrameTargets {
     let current = render.compositor.current_frame.clone();
     let result =
-        targets::prepare_frame_targets(renderer, render, mapping(root, W, H).surface(), plan)
+        targets::prepare_frame_targets(renderer, render, mapping(root, W, H).surface())
             .expect(
                 "obsolete owner must retire before mandatory admission under SAME held pressure",
             );
@@ -147,40 +143,6 @@ fn present(
     );
     render.child_opacity_src = None;
 }
-fn post(shrink: bool) {
-    let (mut renderer, mut render, root) = setup();
-    let old_size = SnapshotSize::new(if shrink { 128 } else { W }, H).unwrap();
-    let view = targets::ensure_frame_post_src(&mut renderer, &mut render, old_size).unwrap();
-    draw_root(&mut renderer, &mut render, &view, &root);
-    drop(view);
-    child(&mut render, 0.5);
-    let mut plan = full_plan();
-    plan.apply_frame_post = true;
-    let pressure = hold(&mut renderer, u64::from(W * H * 2));
-    if !shrink {
-        refused(&mut renderer, &mut render, &root, &plan);
-        plan.apply_frame_post = false;
-    }
-    let result = admitted(&mut renderer, &mut render, &root, &plan);
-    assert!(render.frame_post_src.is_none());
-    present(&mut renderer, &mut render, &root, result);
-    drop(pressure);
-}
-#[test]
-fn disabled_post_retires_under_held_pressure() {
-    if !budget_one("disabled_post_retires_under_held_pressure") {
-        return;
-    }
-    post(false)
-}
-#[test]
-fn wrong_size_post_retires_under_held_pressure() {
-    if !budget_one("wrong_size_post_retires_under_held_pressure") {
-        return;
-    }
-    post(true)
-}
-
 fn static_scene(shrink: bool) {
     let (mut renderer, mut render, root) = setup();
     child(&mut render, 0.5);
@@ -211,10 +173,10 @@ fn static_scene(shrink: bool) {
     );
     let pressure = hold(&mut renderer, u64::from(W * H * 2));
     if !shrink {
-        refused(&mut renderer, &mut render, &root, &full_plan());
+        refused(&mut renderer, &mut render, &root);
         child(&mut render, 0.7);
     }
-    let result = admitted(&mut renderer, &mut render, &root, &full_plan());
+    let result = admitted(&mut renderer, &mut render, &root);
     assert!(render.compositor.retained_static.is_none());
     assert_eq!(renderer.gpu_budget().unpooled_bytes(), u64::from(W * H)); // live stencil, not stale census
     present(&mut renderer, &mut render, &root, result);

@@ -93,6 +93,12 @@ impl<Space, Unit: GeometryUnit> GeometryPoint<Space, Unit> {
         })
     }
 
+    /// The same point named in space `Other`, for two spaces that coincide.
+    #[must_use]
+    pub(crate) const fn retag<Other>(self) -> GeometryPoint<Other, Unit> {
+        GeometryPoint { x: self.x, y: self.y, space: PhantomData }
+    }
+
     #[must_use]
     pub const fn x_unit(&self) -> Unit {
         self.x

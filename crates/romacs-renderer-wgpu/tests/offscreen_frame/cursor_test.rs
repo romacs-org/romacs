@@ -57,7 +57,7 @@ pub(super) fn tall_header_frame(style: CursorStyle, cursor_fg: Option<Color>) ->
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     (frame.char_width, frame.char_height) = (7.0, 12.0);
     frame.background = Color::rgb(0.10, 0.12, 0.16);
-    frame.set_face(FaceId::default(), Color::rgb(0.9, 0.9, 0.9), None, 400, false, 0, None, 0, None, 0, None);
+    frame.set_face_with_font(FaceId::default(), Color::rgb(0.9, 0.9, 0.9), None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
     frame.set_draw_context(window, GlyphRowRole::HeaderLine, None);
     frame.add_char('H', 0.0, 0.0, 7.0, 14.0, 11.0, false);
     frame.set_draw_context(window, GlyphRowRole::Text, None);
@@ -92,7 +92,7 @@ pub(super) fn scrolled_frame(cursor_fg: Color) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     (frame.char_width, frame.char_height) = (10.0, 12.0);
     frame.background = Color::rgb(0.10, 0.12, 0.16);
-    frame.set_face(FaceId::default(), Color::rgb(0.9, 0.9, 0.9), None, 400, false, 0, None, 0, None, 0, None);
+    frame.set_face_with_font(FaceId::default(), Color::rgb(0.9, 0.9, 0.9), None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
     frame.set_draw_context(window, GlyphRowRole::Text, Some(romacs_display_protocol::Rect::new(8.0, 0.0, W as f32 - 8.0, H as f32)));
     frame.add_char('M', 5.0, 16.0, 10.0, 12.0, 9.0, false);
     frame.add_char('M', 15.0, 16.0, 10.0, 12.0, 9.0, false);

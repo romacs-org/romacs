@@ -12,11 +12,9 @@ pub mod gpu_policy;
 pub mod cost;
 pub mod diagnostics;
 pub mod font_materializer;
-pub(crate) mod frame_post;
 pub mod glyph_atlas;
 pub mod image_cache;
 pub use romacs_imaging::{image_probe, image_sequence, svg, xbm, xpm};
-pub(crate) mod media_budget;
 pub mod model;
 pub mod document;
 pub mod renderer;
@@ -32,10 +30,10 @@ pub mod vertex;
 
 
 pub use gpu_policy::{choose_adapter, new_instance, request_renderer_device};
-pub use image_cache::{ImageCache, ImageCacheEvent, ImageMetadata};
+pub use image_cache::{ImageCache, ImageMetadata};
 pub use image_probe::{ImageProbeSource, admit, probe_image_layout};
 pub use renderer::{
-    BudgetExceeded, FullFrameTexture, GpuBudgetOwner, PaintTarget, Painted, RendererFrameEffects, RootPicture, SnapshotLease, SnapshotSize,
+    BudgetExceeded, FullFrameTexture, GpuBudgetOwner, PaintTarget, Painted, RootPicture, SnapshotLease, SnapshotSize,
     UnpooledTexture, WgpuRenderer, texture_bytes,
 };
 pub use shader_surface::{

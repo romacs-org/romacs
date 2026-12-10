@@ -258,8 +258,8 @@ impl RenderApp {
                 window_state.render.set_dirty(false);
             }
             // Stage 4: any compositor-only plan can use the retained
-            // static scene and sample just its dynamic layers (cursor,
-            // frame post, and later compositor effects). Any stronger
+            // static scene and sample just its dynamic layers (cursor and
+            // later compositor effects). Any stronger
             // work class renders fully.
             let result = self.render_frame_window_hinted(emacs_fid, &plan);
             let finished = romacs_display_protocol::frame_time::observe_platform_now();
@@ -735,37 +735,6 @@ impl RenderApp {
                 }
             },
 
-            WindowEvent::DragEntered { id, .. } => {
-                use winit::data_transfer::TypeHint;
-                use winit::event_loop::DndAction;
-                if event_loop
-                    .data_transfer(id)
-                    .is_ok_and(|data| data.has_type(&TypeHint::UriList))
-                {
-                    let _ = event_loop.set_valid_dnd_actions(id, &[DndAction::Copy]);
-                }
-            }
-            WindowEvent::DragDropped { id, .. } => {
-                if let Ok(serial) =
-                    event_loop.fetch_data_transfer(id, &winit::data_transfer::TypeHint::UriList)
-                {
-                    self.pending_file_drops.insert(serial);
-                }
-            }
-            WindowEvent::DataTransferReceived { serial, value, .. } => {
-                if self.pending_file_drops.remove(&serial)
-                    && let Ok(paths) = value.try_as_file_paths()
-                {
-                    let paths = paths
-                        .into_iter()
-                        .filter_map(|path| path.to_str().map(str::to_owned))
-                        .collect::<Vec<_>>();
-                    if !paths.is_empty() {
-                        self.comms.send_input(InputEvent::FileDrop { paths });
-                    }
-                }
-            }
-
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let effective_scale = self.comms.pixel_policy.effective_scale(scale_factor);
                 if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id) {
@@ -777,7 +746,6 @@ impl RenderApp {
                         effective_scale
                     );
                     ws.pending_scale_factor = Some(effective_scale);
-                    ws.forget_applied_geometry_hints();
                 }
             }
 

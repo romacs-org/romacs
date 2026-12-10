@@ -3,12 +3,14 @@
 use self::deferred_resource::DeferredResource;
 use std::sync::Arc;
 mod deferred_resource;
-use romacs_display_protocol::face::BoxVerticalEdges;
-use romacs_display_protocol::frame_glyphs::{FringeBitmapData, StipplePattern};
+use romacs_display_protocol::frame_glyphs::FringeBitmapData;
 use romacs_display_protocol::types::Color;
 
 use super::image_cache::ImageCache;
 use super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
+
+/// The media budget unless `ROMACS_MEDIA_BUDGET_MB` sets one: 256 MiB.
+const DEFAULT_MEDIA_LIMIT: usize = 256 * 1024 * 1024;
 
 mod box_tessellation;
 mod child_frames;
@@ -26,7 +28,6 @@ mod paint;
 mod panes;
 mod target;
 pub use target::{NativeContentPlacement, RenderTarget};
-mod frame_effects;
 mod frame_pass;
 mod full_frame_texture;
 pub use full_frame_texture::FullFrameTexture;
@@ -58,7 +59,6 @@ mod stats;
 mod svg_mask;
 mod tree_connector;
 mod ui_overlays;
-pub use frame_effects::RendererFrameEffects;
 pub(crate) use resources::*;
 pub use stats::*;
 
@@ -113,25 +113,19 @@ pub struct WgpuRenderer {
     pub(super) height: u32,
     /// Display scale factor (physical pixels / logical pixels)
     pub(super) scale_factor: f32,
-    /// User full-frame post shader (docs/display-engine/SHADER_SURFACES.md).
-    pub(super) frame_post: Option<crate::frame_post::FramePost>,
-    /// Unified media memory accounting + surface eviction (media_budget.rs).
-    pub(super) media_budget: crate::media_budget::MediaBudget,
+    /// The bytes images and charged shader surfaces may hold before an
+    /// over-budget surface charge evicts (`register_surface_bytes`).
+    pub(super) media_limit: usize,
     /// The single owner of every pooled full-frame texture, and the one
     /// ceiling every full-frame texture the render thread owns is measured
     /// against (snapshot_pool.rs, gpu_budget.rs).
     pub(super) snapshots: SnapshotPool,
-    /// Which shader surfaces the eviction driver may free (declarative specs
-    /// re-resolve on the next redisplay walk; imperative handles cannot).
-    pub(super) surface_recreatable: std::collections::HashMap<u32, bool>,
 
     /// How cursors are drawn (`romacs-cursor-look-*').
     pub cursor_look: romacs_display_protocol::CursorLookConfig,
     /// Whether the frame has the focus, which lights its cursor; the
     /// compositor sets it before each frame.
     pub cursor_focused: bool,
-    /// What the frame being drawn left animating (`with_frame_effects`).
-    pub(super) frame_effects: RendererFrameEffects,
     /// The renderer's epoch, which the shaders' time counts from.
     pub(super) render_start_time: romacs_display_protocol::frame_time::EventTime,
     pub glyph_stats: GlyphRenderStats,
@@ -337,66 +331,6 @@ impl WgpuRenderer {
         let rounded_fill_pipeline = make_rounded_pipeline("rounded_fill", wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING, None);
         let background_rounded_rect_pipeline =
             make_rounded_pipeline("background_rounded_rect", background_blend(true), None);
-
-        // Corner mask pipeline: uses the same SDF rounded rect shader but with
-        // a blend mode that multiplies the destination by the source alpha.
-        // This clips window corners to a rounded shape.
-        let corner_mask_pipeline = {
-            let device = device.clone();
-            let pipeline_layout = pipeline_layout.clone();
-            let rounded_rect_shader = rounded_rect_shader.clone();
-            DeferredResource::new(move || {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("Corner Mask Pipeline"),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &rounded_rect_shader,
-                        entry_point: Some("vs_main"),
-                        buffers: &[Some(RoundedRectVertex::desc())],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &rounded_rect_shader,
-                        entry_point: Some("fs_main"),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: target_format,
-                            blend: Some(wgpu::BlendState {
-                                // dst = dst * src_alpha (mask mode)
-                                color: wgpu::BlendComponent {
-                                    src_factor: wgpu::BlendFactor::Zero,
-                                    dst_factor: wgpu::BlendFactor::SrcAlpha,
-                                    operation: wgpu::BlendOperation::Add,
-                                },
-                                alpha: wgpu::BlendComponent {
-                                    src_factor: wgpu::BlendFactor::Zero,
-                                    dst_factor: wgpu::BlendFactor::SrcAlpha,
-                                    operation: wgpu::BlendOperation::Add,
-                                },
-                            }),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        strip_index_format: None,
-                        front_face: wgpu::FrontFace::Ccw,
-                        cull_mode: None,
-                        polygon_mode: wgpu::PolygonMode::Fill,
-                        unclipped_depth: false,
-                        conservative: false,
-                    },
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState {
-                        count: 1,
-                        mask: !0,
-                        alpha_to_coverage_enabled: false,
-                    },
-                    cache: None,
-                    multiview_mask: None,
-                })
-            })
-        };
 
         // Load glyph shader
         let glyph_shader_source = include_str!("../shaders/glyph.wgsl");
@@ -712,16 +646,10 @@ impl WgpuRenderer {
         let stencil_composition_pipeline = make_image_pipeline_with(
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             "fs_copy",
-            Some(stencil_read_state.clone()),
-        );
-
-
-        // Stencil-read opaque image pipeline
-        let stencil_opaque_image_pipeline = make_image_pipeline_with(
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-            "fs_main_opaque",
             Some(stencil_read_state),
         );
+
+
 
         // Stencil-write pipeline: writes shape to stencil, no color output
         let stencil_write_pipeline = {
@@ -803,7 +731,6 @@ impl WgpuRenderer {
                 background_rounded_rect: background_rounded_rect_pipeline,
                 rounded_rect: rounded_rect_pipeline,
                 rounded_fill: rounded_fill_pipeline,
-                corner_mask: corner_mask_pipeline,
                 glyph: glyph_pipeline,
                 grayscale_glyph: grayscale_glyph_pipeline,
                 transparent_glyph: transparent_glyph_pipeline,
@@ -823,7 +750,6 @@ impl WgpuRenderer {
                 stencil_grayscale_glyph: stencil_grayscale_glyph_pipeline,
                 stencil_image: stencil_image_pipeline,
                 stencil_composition: stencil_composition_pipeline,
-                stencil_opaque_image: stencil_opaque_image_pipeline,
                 stencil_write: stencil_write_pipeline,
             },
             stencil,
@@ -836,16 +762,13 @@ impl WgpuRenderer {
             models: models::ModelCache::new(),
             documents: documents::DocumentCache::default(),
             scene_placements: Default::default(),
-            frame_post: None,
-            media_budget: crate::media_budget::MediaBudget::new(),
+            media_limit: DEFAULT_MEDIA_LIMIT,
             snapshots: SnapshotPool::new(GpuBudget::new()),
-            surface_recreatable: std::collections::HashMap::new(),
             width,
             height,
             scale_factor,
             cursor_look: romacs_display_protocol::CursorLookConfig::default(),
             cursor_focused: true,
-            frame_effects: RendererFrameEffects::default(),
             render_start_time,
             glyph_stats: GlyphRenderStats::new(),
             frame_sample: romacs_display_protocol::frame_time::FrameSample::new(
@@ -913,7 +836,7 @@ impl WgpuRenderer {
         }
         // A monitor/DPI change: existing shader surfaces froze their physical
         // size at create, so resample them to the new scale to stay crisp,
-        // then re-account MediaBudget for each surface whose byte cost changed
+        // then re-charge each surface whose byte cost changed
         // (image cache owns the composite layout/sampler these surfaces use).
         let rescaled = self.caches.surface.rescale(
             &self.device,
@@ -923,7 +846,7 @@ impl WgpuRenderer {
             scale_factor,
         );
         for (id, width_px, height_px) in rescaled {
-            let recreatable = self.surface_recreatable.get(&id).copied().unwrap_or(false);
+            let recreatable = self.caches.surface.charges.is_recreatable(id);
             self.register_surface_bytes(id, width_px, height_px, recreatable);
         }
     }
@@ -986,74 +909,9 @@ impl WgpuRenderer {
         });
     }
 
-    /// Render a stipple pattern (XBM bitmap) tiled over a rectangular area.
-    /// Uses run-length encoding: consecutive set bits in each row are merged
-    /// into a single wider rect to reduce vertex count.
-    fn render_stipple_pattern(
-        &self,
-        vertices: &mut Vec<RectVertex>,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        fg: &Color,
-        pattern: &StipplePattern,
-    ) {
-        if pattern.width == 0 || pattern.height == 0 {
-            return;
-        }
-        let bytes_per_row = pattern.width.div_ceil(8) as usize;
-        // Round the fractional cell size UP so the tiled fill covers the whole
-        // domain: with a proportional font the per-glyph cell width is
-        // fractional (e.g. 16.25px), and truncating left a ~1px unfilled column
-        // at every glyph boundary. Any overdraw past the domain is clipped by
-        // the paint clip and overpainted by the next glyph's own fill.
-        let w_pixels = width.ceil() as u32;
-        let h_pixels = height.ceil() as u32;
-
-        // Tile the pattern over the area, merging horizontal runs
-        for py in 0..h_pixels {
-            let pat_y = py % pattern.height;
-            let mut px = 0u32;
-            while px < w_pixels {
-                let pat_x = px % pattern.width;
-                let byte_idx = pat_y as usize * bytes_per_row + (pat_x / 8) as usize;
-                let bit_idx = pat_x % 8;
-                let bit_set =
-                    byte_idx < pattern.bits.len() && (pattern.bits[byte_idx] >> bit_idx) & 1 != 0;
-                if !bit_set {
-                    px += 1;
-                    continue;
-                }
-                // Start of a run — find how far it extends
-                let run_start = px;
-                px += 1;
-                while px < w_pixels {
-                    let pat_x2 = px % pattern.width;
-                    let bi2 = pat_y as usize * bytes_per_row + (pat_x2 / 8) as usize;
-                    let bit2 = pat_x2 % 8;
-                    let set2 = bi2 < pattern.bits.len() && (pattern.bits[bi2] >> bit2) & 1 != 0;
-                    if !set2 {
-                        break;
-                    }
-                    px += 1;
-                }
-                let run_len = px - run_start;
-                self.add_rect(
-                    vertices,
-                    x + run_start as f32,
-                    y + py as f32,
-                    run_len as f32,
-                    1.0,
-                    fg,
-                );
-            }
-        }
-    }
-
     /// Render a monochrome fringe bitmap into a window's fringe column.
     ///
-    /// Reuses the stipple bits-to-quads technique (no texture/atlas): each set
+    /// Bits become quads (no texture/atlas): each set
     /// bit becomes a `scale`-sized foreground quad, with horizontal runs merged.
     /// `scale` is one logical pixel (`1.0`); the logical→physical projection in
     /// the rect pipeline then scales it by the device pixel ratio, so arrows are
@@ -1182,134 +1040,49 @@ impl WgpuRenderer {
         corner_radius: f32,
         color: &Color,
     ) {
-        self.add_rounded_rect_with_box_vertical_edges(
-            vertices,
-            x,
-            y,
-            width,
-            height,
-            border_width,
-            corner_radius,
-            color,
-            BoxVerticalEdges::Both,
-        );
+        self.push_rounded_rect(vertices, (x, y, width, height), border_width, corner_radius, color, (0, 1.0));
     }
 
-    /// Emit a solid rounded box while honoring GNU's independently owned
-    /// left/right box-run sides.
-    #[allow(clippy::too_many_arguments)]
-    fn add_rounded_rect_with_box_vertical_edges(
-        &self,
-        vertices: &mut Vec<RoundedRectVertex>,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        border_width: f32,
-        corner_radius: f32,
-        color: &Color,
-        box_vertical_edges: BoxVerticalEdges,
-    ) {
-        self.add_rounded_rect_styled_with_box_vertical_edges(
-            vertices,
-            x,
-            y,
-            width,
-            height,
-            border_width,
-            corner_radius,
-            color,
-            0,
-            1.0,
-            &Color::TRANSPARENT,
-            box_vertical_edges,
-        );
-    }
-
-    /// Emit a styled rounded box with explicit vertical terminal ownership.
-    ///
-    /// An unowned side is represented by extending the SDF's logical box past
-    /// that side while clipping the emitted quad at the layout boundary.  The
-    /// result retains square-ended top/bottom rails and the background fill,
-    /// but neither a vertical cap nor a rounded corner is rasterized there.
-    #[allow(clippy::too_many_arguments)]
+    /// Emit a rounded box drawn in style STYLE_ID at SPEED (the shader's
+    /// shadow sigma or glow reach; `rounded_rect.wgsl`).
     pub(super) fn add_rounded_rect_styled(
         &self,
         vertices: &mut Vec<RoundedRectVertex>,
-        (x, y, width, height): (f32, f32, f32, f32),
+        rect: (f32, f32, f32, f32),
         corner_radius: f32,
         color: &Color,
         style_id: u32,
         speed: f32,
     ) {
-        self.add_rounded_rect_styled_with_box_vertical_edges(
-            vertices, x, y, width, height, 0.0, corner_radius, color, style_id, speed,
-            &Color::TRANSPARENT, BoxVerticalEdges::Both,
-        );
+        self.push_rounded_rect(vertices, rect, 0.0, corner_radius, color, (style_id, speed));
     }
 
-    fn add_rounded_rect_styled_with_box_vertical_edges(
+    /// The quad of one rounded box, padded for the falloff its style draws
+    /// past the box.
+    fn push_rounded_rect(
         &self,
         vertices: &mut Vec<RoundedRectVertex>,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
+        (x, y, width, height): (f32, f32, f32, f32),
         border_width: f32,
         corner_radius: f32,
         color: &Color,
-        style_id: u32,
-        speed: f32,
-        color2: &Color,
-        box_vertical_edges: BoxVerticalEdges,
+        (style_id, speed): (u32, f32),
     ) {
-        // Extra padding: glow/neon effects need more room for falloff
         let padding = match style_id {
-            4 | 5 => 12.0,
             11 => speed * 3.0 + 1.0, // shadow: three sigma
             12 => speed + 1.0,       // glow: its reach
-            10 => border_width + 2.0, // heartbeat expands border
             _ => 1.0,
         };
-        let open_extension = corner_radius + padding + 2.0;
-        let rect_x = if box_vertical_edges.owns_left() {
-            x
-        } else {
-            x - open_extension
-        };
-        let rect_right = if box_vertical_edges.owns_right() {
-            x + width
-        } else {
-            x + width + open_extension
-        };
-        let x0 = if box_vertical_edges.owns_left() {
-            x - padding
-        } else {
-            x
-        };
-        let y0 = y - padding;
-        let x1 = if box_vertical_edges.owns_right() {
-            x + width + padding
-        } else {
-            x + width
-        };
-        let y1 = y + height + padding;
-
-        let rect_min = [rect_x, y];
-        let rect_max = [rect_right, y + height];
-        let params = [border_width, corner_radius];
-        let color_arr = [color.r, color.g, color.b, color.a];
-        let style_params = [style_id as f32, speed, 0.0, 0.0];
-        let color2_arr = [color2.r, color2.g, color2.b, color2.a];
-
+        let (x0, y0) = (x - padding, y - padding);
+        let (x1, y1) = (x + width + padding, y + height + padding);
         let v = |px: f32, py: f32| RoundedRectVertex {
             position: [px, py],
-            color: color_arr,
-            rect_min,
-            rect_max,
-            params,
-            style_params,
-            color2: color2_arr,
+            color: [color.r, color.g, color.b, color.a],
+            rect_min: [x, y],
+            rect_max: [x + width, y + height],
+            params: [border_width, corner_radius],
+            style_params: [style_id as f32, speed, 0.0, 0.0],
+            color2: [0.0; 4],
         };
 
         // Two triangles forming the quad

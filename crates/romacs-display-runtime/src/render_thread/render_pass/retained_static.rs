@@ -51,12 +51,9 @@ pub(super) fn is_valid(render: &GuiFrameRenderState, size: SnapshotSize) -> bool
 /// window size has moved on — that rebuild is the one place this path runs
 /// the glyph pipeline, once per generation rather than once per frame.
 ///
-/// Draws onto `composition_view`, which is the frame-post source when the
-/// post shader is on and the swapchain view otherwise; the caller owns that
-/// choice and the frame-post step that follows.
+/// Draws onto the caller's surface view.
 ///
 /// Answers what the retained frame pictures of the native models.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     renderer: &mut WgpuRenderer,
     native: &GuiFrameNativeWindowState,
@@ -64,7 +61,6 @@ pub(super) fn draw(
     composition_view: &wgpu::TextureView,
     frame: &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
     inputs: &FrameDrawInputs<'_>,
-    hovered_scroll_bar: Option<romacs_display_protocol::ScrollBarIdentity>,
 ) -> Result<ModelPicture, super::surface::FrameRenderFailure> {
     let Some(native_size) = SnapshotSize::new(native.content_size().0, native.content_size().1)
     else {
@@ -131,7 +127,7 @@ pub(super) fn draw(
             ))
             .blit_retained(&rs.bind_group);
     }
-    draw_front(renderer, native, render, composition_view, frame, inputs, hovered_scroll_bar);
+    draw_front(renderer, native, render, composition_view, frame, inputs);
     frame_stats::count(&frame_stats::COMPOSITE_ONLY_FRAMES);
     Ok(retained_frame_picture(
         render.compositor.retained_static.as_ref().map(|rs| &rs.models),
@@ -146,10 +142,9 @@ fn draw_front(
     view: &wgpu::TextureView,
     frame: &FrameGlyphBuffer,
     mapping: &FrameDrawInputs<'_>,
-    hovered_scroll_bar: Option<romacs_display_protocol::ScrollBarIdentity>,
 ) {
     renderer.cursor_focused = render.cursor.focused();
-    renderer.render_cursor_only(view, frame, mapping.present_mapping, true, hovered_scroll_bar);
+    renderer.render_cursor_only(view, frame, mapping.present_mapping, true);
     super::chrome::transient_overlays::draw_busy(renderer, render, view, frame, native.content_size());
 }
 
@@ -242,12 +237,7 @@ pub(in crate::render_thread) fn retained_scene_is_current(
 /// Whether any dynamic overlay is active. Overlays are not part of the
 /// retained static scene, so their presence forces the full render path.
 pub(super) fn window_has_active_overlays(render: &GuiFrameRenderState) -> bool {
-    render.overlays.visual_bell_start.is_some()
-        || render.has_ime_preedit()
-        // The FPS counter is redrawn from a live timer every frame; the
-        // retained scene would freeze it, so a full render is required
-        // while it is shown.
-        || render.overlays.fps.enabled
+    render.has_ime_preedit()
         // A floater rising into place, or a ghost fading out, moves with no
         // new scene generation.
         || render.compositor.child_frames.animating()

@@ -265,7 +265,7 @@ pub(crate) fn paint_band_glyphs(frame: &mut FrameGlyphBuffer, band: &Marked, cha
     let mut run: Vec<(usize, f32, f32, Option<romacs_layout_input::BoxLine>)> = vec![];
     let fill = |frame: &mut FrameGlyphBuffer, run: &mut Vec<_>, from: f32, to: f32| {
         if band_box.is_some() && to > from {
-            frame.add_stretch(from, bounds.y, to - from, bounds.height, color(background), band_id, false);
+            frame.add_stretch(from, bounds.y, to - from, bounds.height, color(background), band_id);
             run.push((frame.glyphs.len() - 1, from, to - from, band_box));
         }
     };

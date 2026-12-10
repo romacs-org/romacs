@@ -3,7 +3,6 @@
 //! a native window delivers, observed on the ordered input channel; and
 //! renderer loss published there at once (review MUST 9).
 
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use romacs_display_protocol::model::{ModelChange, ModelEvent, ModelMeshSpec, ModelView};
@@ -70,10 +69,7 @@ pub(super) fn app_with_channel() -> (RenderApp, EmacsComms) {
         render,
         800,
         600,
-        "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
-        true,
+        "test".to_string()
     );
     (app, emacs)
 }

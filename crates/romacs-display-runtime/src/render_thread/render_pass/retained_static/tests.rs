@@ -23,10 +23,7 @@ fn cursor_frame() -> FrameGlyphBuffer {
 
 #[test]
 fn the_retained_front_layer_excludes_filled_boxes() {
-    let mut render = super::GuiFrameRenderState::new_without_device(
-        42,
-        false,
-    );
+    let mut render = super::GuiFrameRenderState::new_without_device(42);
     let mut frame = cursor_frame();
     render.set_current_frame(Some(frame.clone()));
     assert!(!super::is_eligible(true, &render));
@@ -39,7 +36,7 @@ fn the_retained_front_layer_excludes_filled_boxes() {
 
 #[test]
 fn a_visible_busy_logo_can_use_the_retained_scene() {
-    let mut render = super::GuiFrameRenderState::new_without_device(42, false);
+    let mut render = super::GuiFrameRenderState::new_without_device(42);
     render.set_current_frame(Some(FrameGlyphBuffer::with_size(96.0, 64.0)));
     assert!(super::is_eligible(true, &render));
     render.overlays.busy_since = Some(romacs_display_protocol::frame_time::observe_platform_now());
@@ -167,9 +164,9 @@ fn a_surface_written_on_one_frame_leaves_the_other_frames_raster_and_blink_alone
     let raster_b = record(&[OTHER], &[OTHER], &none).with_revisions(revision(1));
 
     let mut windows = GuiFrameWindowManager::new();
-    windows.prepare_primary(A, 800, 600, "a".into(), None);
+    windows.prepare_primary(A, 800, 600, "a".into());
     let a = windows.windows.remove(&FrameKey::Adopted(A)).unwrap();
-    windows.prepare_primary(B, 800, 600, "b".into(), None);
+    windows.prepare_primary(B, 800, 600, "b".into());
     let b = windows.windows.remove(&FrameKey::Pending).or_else(|| windows.windows.remove(&FrameKey::Adopted(B))).unwrap();
     windows.windows.insert(FrameKey::Adopted(A), a);
     windows.windows.insert(FrameKey::Adopted(B), b);
@@ -209,10 +206,10 @@ fn a_fading_ghost_keeps_the_frame_off_the_retained_scene_until_it_ends() {
     use std::time::Duration;
     let placed = |id, parent| {
         let mut frame = FrameGlyphBuffer::with_size(20.0, 20.0);
-        frame.set_frame_identity(DisplayFrameId::new(id), DisplayFrameId::new(parent), 0.0, 0.0, 1, false, 0.0, Color::BLACK, false, 1.0);
+        crate::render_thread::place_frame(&mut frame, DisplayFrameId::new(id), DisplayFrameId::new(parent), 0.0, 0.0, 1, 0.0, Color::BLACK, 1.0);
         frame
     };
-    let mut render = super::GuiFrameRenderState::new_without_device(42, false);
+    let mut render = super::GuiFrameRenderState::new_without_device(42);
     render.set_current_frame(Some(placed(42, 0)));
     render.compositor.child_frames.set_motion(true);
     assert!(render.update_child_frame(placed(43, 42)));

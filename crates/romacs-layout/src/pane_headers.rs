@@ -129,7 +129,7 @@ fn hairline(frame: &mut FrameGlyphBuffer, band: &Marked, places: &[Option<(f32, 
     let Some((x, width)) = places.get(right_marker.start).copied().flatten().filter(|_| !right_marker.is_empty()) else { return };
     if width - 2.0 * HAIRLINE_INSET < HAIRLINE_LEAST { return; }
     let (text_box, background) = (band.text_box(), band.faces[band.face].background);
-    frame.add_stretch(text_box.x + x + HAIRLINE_INSET, text_box.y, width - 2.0 * HAIRLINE_INSET, text_box.height, color(background), face, false);
+    frame.add_stretch(text_box.x + x + HAIRLINE_INSET, text_box.y, width - 2.0 * HAIRLINE_INSET, text_box.height, color(background), face);
     if let Some(FrameGlyph::Stretch { rule, .. }) = frame.glyphs.last_mut() { *rule = Some(RuleStyle::Hairline); }
 }
 

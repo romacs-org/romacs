@@ -20,7 +20,6 @@ pub(crate) struct Pipelines {
     pub(crate) transparent_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) rounded_rect: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) rounded_fill: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) corner_mask: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) grayscale_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) subpixel_glyph: DeferredResource<wgpu::RenderPipeline>,
@@ -39,7 +38,6 @@ pub(crate) struct Pipelines {
     pub(crate) stencil_subpixel_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_image: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_composition: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_opaque_image: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_write: DeferredResource<wgpu::RenderPipeline>,
 }
 
@@ -196,7 +194,6 @@ mod deferred_tests {
             ("transparent_glyph", &renderer.pipelines.transparent_glyph),
             ("rounded_rect", &renderer.pipelines.rounded_rect),
             ("rounded_fill", &renderer.pipelines.rounded_fill),
-            ("corner_mask", &renderer.pipelines.corner_mask),
             ("glyph", &renderer.pipelines.glyph),
             ("grayscale_glyph", &renderer.pipelines.grayscale_glyph),
             ("subpixel_glyph", &renderer.pipelines.subpixel_glyph),
@@ -233,10 +230,6 @@ mod deferred_tests {
             ),
             ("stencil_image", &renderer.pipelines.stencil_image),
             ("stencil_composition", &renderer.pipelines.stencil_composition),
-            (
-                "stencil_opaque_image",
-                &renderer.pipelines.stencil_opaque_image,
-            ),
             ("stencil_write", &renderer.pipelines.stencil_write),
         ];
         for (name, pipeline) in &pipelines {

@@ -4,35 +4,37 @@ use super::*;
 
 fn stripe(x: f32, color: Color) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
-    frame.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut frame,
         DisplayFrameId::new(42),
         DisplayFrameId::new(0),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     frame.background = Color::BLACK;
     frame.background_alpha = 1.0;
-    frame.set_face(
+    frame.set_face_with_font(
         FaceId::new(1),
         Color::WHITE,
         Some(color),
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(x, 0.0, 16.0, H as f32, color, FaceId::new(1), false);
+    frame.add_stretch(x, 0.0, 16.0, H as f32, color, FaceId::new(1));
     frame
 }
 
@@ -74,7 +76,7 @@ fn frame_passes_share_one_submission_without_overwriting_earlier_uploads() {
     let mut renderer =
         romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for frame submission regression");
     let mut render =
-        GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+        GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let (first_alone, second_alone, standalone_submits) =
         two_passes(&mut renderer, &mut render, false);
     assert_eq!(standalone_submits, 2);
@@ -105,7 +107,7 @@ fn empty_frame_makes_no_submission_and_flush_keeps_it_open() {
     let mut renderer =
         romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for frame submission regression");
     let mut render =
-        GuiFrameRenderState::new(42, renderer.device(), 1.0, false);
+        GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let before = renderer.queue_submit_count();
     renderer.begin_frame_submission();
     renderer.finish_frame_submission();

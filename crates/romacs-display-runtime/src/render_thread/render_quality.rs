@@ -6,7 +6,6 @@
 //! and scheduling call sites from inventing their own `DeviceType::Cpu`
 //! behavior.
 
-use std::num::NonZeroU16;
 
 use romacs_display_protocol::VisualConfig;
 
@@ -74,25 +73,6 @@ pub(super) enum QualityMode {
     SoftwareCompatibility,
 }
 
-/// Whether an explicitly requested full-frame shader can be installed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FramePostDisposition {
-    Enabled,
-    SuppressedByQualityPolicy,
-}
-
-impl FramePostDisposition {
-    pub(super) const fn is_enabled(self) -> bool {
-        matches!(self, Self::Enabled)
-    }
-}
-
-/// Immutable decisions needed to execute one committed frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct RenderFeaturePlan {
-    pub(super) apply_frame_post: bool,
-}
-
 /// One negotiated policy is the source of truth for configuration, frame
 /// planning, scheduler eligibility, and asset capability.
 #[derive(Debug, Clone, PartialEq)]
@@ -128,53 +108,8 @@ impl RenderQualityPolicy {
         matches!(self.mode, QualityMode::Full)
     }
 
-    /// Policy-owned scheduler rate for dynamic visual work. `None` is the
-    /// software-compatibility bound: no standing animation demand. Keeping
-    /// the rate decision here prevents a future retained effect from silently
-    /// inheriting full display cadence at an unrelated lifecycle call site.
-    pub(super) const fn dynamic_animation_rate(
-        &self,
-        display_rate: NonZeroU16,
-    ) -> Option<NonZeroU16> {
-        match self.mode {
-            QualityMode::Full => Some(display_rate),
-            QualityMode::SoftwareCompatibility => None,
-        }
-    }
-
-    pub(super) const fn frame_post_disposition(&self) -> FramePostDisposition {
-        match self.mode {
-            QualityMode::Full => FramePostDisposition::Enabled,
-            QualityMode::SoftwareCompatibility => FramePostDisposition::SuppressedByQualityPolicy,
-        }
-    }
-
-    /// One predicate owns both execution and continuous scheduler demand for
-    /// the installed post shader, so suppression cannot stop drawing while
-    /// accidentally leaving its clock alive (or vice versa).
-    pub(super) const fn frame_post_active(&self, installed: bool) -> bool {
-        self.frame_post_disposition().is_enabled() && installed
-    }
-
-    /// A renderer-global post pipeline creates demand only for windows with a
-    /// complete retained presentation. Otherwise an `AwaitingContent` result
-    /// would be re-requested forever by the standing clock.
-    pub(super) const fn frame_post_scheduler_active(
-        &self,
-        installed: bool,
-        window_has_presentation: bool,
-    ) -> bool {
-        self.frame_post_active(installed) && window_has_presentation
-    }
-
     pub(super) const fn effective_visual_config(&self) -> &VisualConfig {
         &self.effective_visual_config
-    }
-
-    pub(super) fn plan_frame(&self, frame_post_installed: bool) -> RenderFeaturePlan {
-        RenderFeaturePlan {
-            apply_frame_post: self.frame_post_active(frame_post_installed),
-        }
     }
 }
 

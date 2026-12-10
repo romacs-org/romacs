@@ -33,7 +33,6 @@ pub mod thread_comm;
 mod wayland_guest;
 #[cfg(target_os = "linux")]
 mod wayland_toplevel_icon;
-mod window_chrome;
 mod window_icon;
 mod window_identity;
 

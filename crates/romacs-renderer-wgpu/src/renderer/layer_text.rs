@@ -12,7 +12,7 @@ use romacs_display_protocol::types::Color;
 use super::super::glyph_atlas::{
     AnyAtlasEntry, ComposedGlyphKey, GlyphKey, SubpixelRequest, WgpuGlyphAtlas,
 };
-use super::super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
+use super::super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex};
 use super::frame_pass::{BoxSpanSet, FrameParams, FramePassCtx};
 use super::overhang::{CoverageQuad, draw_coverage, push_coverage};
 use super::glyphs::{
@@ -50,7 +50,6 @@ impl WgpuRenderer {
             faces: &frame.faces,
             cursor_visible: false,
             cursor_inverse_video: None,
-            hovered_scroll_bar: None,
             logical_w: frame.width,
             device_scale,
             glyph_cull_bounds: Some(area),
@@ -279,7 +278,6 @@ impl TextTessellator<'_, '_> {
                 let fg = &rf.fg;
                 let bg: Option<Color> = Some(rf.bg);
                 let font_size = rf.font_size;
-                let overstrike = rf.overstrike;
 
                 let face = self.params.faces.get(&face_id);
 
@@ -382,9 +380,7 @@ impl TextTessellator<'_, '_> {
                     let glyph_w = content_rect.width() as f32 / sf;
                     let glyph_h = content_rect.height() as f32 / sf;
                     let raster_bounds = Rect::new(glyph_x, glyph_y, glyph_w, glyph_h);
-                    // An overstruck glyph is drawn a device pixel right again.
-                    let struck = if overstrike { 1.0 / sf } else { 0.0 };
-                    let ink = Rect::new(glyph_x, glyph_y, glyph_w + struck, glyph_h);
+                    let ink = Rect::new(glyph_x, glyph_y, glyph_w, glyph_h);
                     super::root_picture::reach::note(
                         slot_id.window_id.get(),
                         Rect::new(*x, *y, *width, *height),
@@ -490,7 +486,7 @@ impl TextTessellator<'_, '_> {
                     // cursor_fg (inverse video) when cursor is visible.
                     let mut effective_fg = *fg;
                     let mut effective_bg =
-                        WgpuRenderer::sample_face_paint_background(face, bg, paint)
+                        WgpuRenderer::face_background(face, bg)
                             .unwrap_or(Color::rgb(1.0, 1.0, 1.0));
                     if self.params.cursor_visible
                         && let Some(inverse) = self.params.cursor_inverse_video
@@ -594,64 +590,14 @@ impl TextTessellator<'_, '_> {
                         },
                     ];
 
-                    // Overstrike: simulate bold by drawing the
-                    // glyph a second time shifted 1px right.
-                    // This matches official Emacs behavior when
-                    // a bold font variant is unavailable.
-                    let overstrike_vertices = if overstrike {
-                        let ox = 1.0 / self.renderer.scale_factor;
-                        super::clip::clip_glyph_quad(
-                            [
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y],
-                                    tex_coords: [tex_u_min, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y],
-                                    tex_coords: [tex_u_max, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_max, tex_v_max],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y],
-                                    tex_coords: [tex_u_min, tex_v_min],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox + glyph_w, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_max, tex_v_max],
-                                    color,
-                                },
-                                GlyphVertex {
-                                    position: [glyph_x + ox, glyph_y + glyph_h],
-                                    tex_coords: [tex_u_min, tex_v_max],
-                                    color,
-                                },
-                            ],
-                            effective_clip.as_ref(),
-                        )
-                    } else {
-                        None
-                    };
-
                     if is_color {
                         out.color.push((entry, vertices));
-                        if let Some(ov) = overstrike_vertices {
-                            out.color.push((entry, ov));
-                        }
                         continue;
                     }
                     let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
-                    for ox in [Some(0.0), overstrike.then_some(1.0 / sf)].into_iter().flatten() {
-                        let quad = build_coverage_vertices(glyph_x + ox, glyph_y, glyph_w, glyph_h,
-                            tex_u_min, tex_u_max, tex_v_min, tex_v_max, subpixel_fg, subpixel_bg);
-                        push_coverage((entry, quad), (*clip_rect, effective_clip), opaque, &mut out.overhang);
-                    }
+                    let quad = build_coverage_vertices(glyph_x, glyph_y, glyph_w, glyph_h,
+                        tex_u_min, tex_u_max, tex_v_min, tex_v_max, subpixel_fg, subpixel_bg);
+                    push_coverage((entry, quad), (*clip_rect, effective_clip), opaque, &mut out.overhang);
                 }
             }
         }
@@ -1264,8 +1210,7 @@ impl WgpuRenderer {
         }
     }
 
-    /// Draw merged box-span borders (sharp rects and rounded SDF rings) for
-    /// one text pass.
+    /// Draw merged box-span borders for one text pass.
     fn draw_box_borders(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
@@ -1275,14 +1220,9 @@ impl WgpuRenderer {
         let render_pass = &mut ctx.pass;
         let faces = ctx.params.faces;
         let box_spans = &spans.spans;
-        // === Draw box borders (merged spans) ===
-        // Standard boxes (corner_radius=0): merged rect borders (top/bottom/left/right).
-        // Rounded boxes (corner_radius>0): SDF border ring.
+        // === Draw box borders (merged spans, top/bottom/left/right rects) ===
         {
-            // Sharp box borders as merged rect spans
             let mut sharp_border_vertices: Vec<RectVertex> = Vec::new();
-            // Rounded box borders via SDF
-            let mut rounded_border_vertices: Vec<RoundedRectVertex> = Vec::new();
 
             // Filter spans for this overlay pass
             let pass_spans: Vec<usize> = box_spans
@@ -1294,27 +1234,21 @@ impl WgpuRenderer {
 
             for &span_idx in &pass_spans {
                 let span = &box_spans[span_idx];
-                let (sharp_start, rounded_start) = (sharp_border_vertices.len(), rounded_border_vertices.len());
-                if let Some(face) = faces.get(&span.face_id)
-                    && self.append_box_border_geometry(
+                let sharp_start = sharp_border_vertices.len();
+                if let Some(face) = faces.get(&span.face_id) {
+                    self.append_box_border_geometry(
                         &mut sharp_border_vertices,
-                        &mut rounded_border_vertices,
                         span,
                         face,
                         ctx.params.device_scale,
                         0.0,
                         0.0,
-                    )
-                {
-                    self.frame_effects.animated_borders = true;
+                    );
                 }
                 super::root_picture::reach::note_points(
                     span.window,
                     Rect::new(span.x, span.y, span.width, span.height),
-                    sharp_border_vertices[sharp_start..]
-                        .iter()
-                        .map(|v| v.position)
-                        .chain(rounded_border_vertices[rounded_start..].iter().map(|v| v.position)),
+                    sharp_border_vertices[sharp_start..].iter().map(|v| v.position),
                 );
             }
 
@@ -1329,16 +1263,6 @@ impl WgpuRenderer {
                 render_pass.draw(0..sharp_border_vertices.len() as u32, 0..1);
             }
 
-            // Draw rounded box borders
-            if let Some(upload) =
-                self.arenas
-                    .rounded
-                    .upload(&self.device, &self.queue, &rounded_border_vertices)
-            {
-                render_pass.set_pipeline(&self.pipelines.rounded_rect);
-                render_pass.set_vertex_buffer(0, upload.buffer_slice());
-                render_pass.draw(0..rounded_border_vertices.len() as u32, 0..1);
-            }
         }
     }
 }

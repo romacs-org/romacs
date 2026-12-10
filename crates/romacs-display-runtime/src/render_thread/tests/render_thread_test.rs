@@ -2,13 +2,11 @@ use super::RenderApp;
 use super::render_quality::RenderBackendProfile;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::types::DisplayWindowId;
-use crate::host_types::GuiFrameGeometryHints;
 use crate::thread_comm::{ThreadComms, WindowCommand};
 use crate::thread_comm::FrameRef;
 use romacs_display_protocol::{
     Color, CursorStyle, WindowCursor,
 };
-use std::sync::{Arc, Mutex};
 use winit::keyboard::{Key, NamedKey};
 
 pub(super) fn make_test_app() -> RenderApp {
@@ -18,10 +16,7 @@ pub(super) fn make_test_app() -> RenderApp {
         render,
         800,
         600,
-        "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
-        true,
+        "test".to_string()
     )
 }
 
@@ -41,14 +36,6 @@ fn deferred_gui_pending_primary_close_rejects_exact_frame_and_recreates() {
         width: 901,
         height: 603,
         title: "replacement".into(),
-        geometry_hints: GuiFrameGeometryHints {
-            base_width: 0,
-            base_height: 0,
-            min_width: 1,
-            min_height: 1,
-            width_inc: 1,
-            height_inc: 1,
-        },
     });
     assert_eq!(app.frame_windows.primary_event_frame_id(), 0x43);
     assert_eq!(app.pending_content_size.width, 901);
@@ -70,50 +57,11 @@ fn pending_native_recreation_retains_last_usable_editor_size() {
     content.observe_content(901, 0);
     content.observe_content(0, 0);
     assert_eq!((content.width, content.height), (901, 603));
-
-    let titlebar = romacs_display_protocol::ContentInsets::new(0, 32, 0, 0);
-    let surface = titlebar.surface_size(content.width, content.height);
-    assert_eq!(surface, (901, 635));
-    let observed = titlebar.content_size(surface.0, surface.1);
-    content.observe_content(observed.0, observed.1);
-    assert_eq!(
-        titlebar.surface_size(content.width, content.height),
-        surface
-    );
 }
 
 #[test]
 fn child_frames_start_with_square_corners() {
-    let app = make_test_app();
-
-    assert_eq!(app.child_frame_style.corner_radius, 0.0);
-}
-
-#[test]
-fn entering_cpu_compatibility_mode_discards_retained_effect_demand() {
-    let mut app = make_test_app();
-    let renderer_effects = &mut app
-        .frame_windows
-        .primary_window_mut()
-        .expect("test app has a primary window")
-        .render
-        .compositor
-        .renderer_effects;
-    renderer_effects.animated_borders = true;
-    assert!(renderer_effects.needs_redraw());
-
-    app.install_backend_profile(RenderBackendProfile::software());
-
-    assert!(
-        !app.frame_windows
-            .primary_window()
-            .expect("test app has a primary window")
-            .render
-            .compositor
-            .renderer_effects
-            .needs_redraw(),
-        "disabled effects must not retain max-rate scheduler demand"
-    );
+    assert_eq!(crate::render_thread::state::CHILD_FRAME_STYLE.corner_radius, 0.0);
 }
 
 #[test]
@@ -185,7 +133,6 @@ fn a_cursor_move_is_drawn_where_it_lands_and_owes_no_second_frame() {
             app.refresh_frame_state();
             let render = &mut app.frame_windows.primary_window_mut().unwrap().render;
             assert!(!render.has_presentable_dirty_content(), "wake {wake} after a move to {x},{y} owes a frame");
-            assert!(!render.compositor.mark_active_visuals_dirty(), "nothing animates after a move to {x},{y}");
         }
     }
 }
@@ -283,16 +230,15 @@ fn s1b_visible_cursor_poll_preserves_preedit() {
 fn presentation_frame(frame_id: u64, parent_id: u64, presentation: u64) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
     frame.presentation_id = romacs_display_protocol::PresentationId::new(presentation);
-    frame.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut frame,
         romacs_display_protocol::DisplayFrameId::new(frame_id),
         romacs_display_protocol::DisplayFrameId::new(parent_id),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         romacs_display_protocol::Color::BLACK,
-        false,
         1.0,
     );
     frame
@@ -508,7 +454,6 @@ fn adopt_primary_window_command_updates_existing_primary_render_state_identity()
         app.frame_windows
             .primary_window()
             .map_or(1.0, |ws| ws.scale_factor()),
-        app.frame_windows.fps_enabled,
     );
     if let Some(window_state) = app.frame_windows.primary_window_mut() {
         window_state.render = __render;
@@ -540,7 +485,6 @@ fn adopted_primary_pointer_target_uses_real_frame_id() {
         app.frame_windows
             .primary_window()
             .map_or(1.0, |ws| ws.scale_factor()),
-        app.frame_windows.fps_enabled,
     );
     if let Some(window_state) = app.frame_windows.primary_window_mut() {
         window_state.render = __render;
@@ -564,10 +508,7 @@ fn installing_frame_emits_activation_before_replaced_presentation_retirement() {
         render,
         800,
         600,
-        "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
-        true,
+        "test".to_string()
     );
     let primary = crate::paint_host::INITIAL_FRAME;
     app.frame_windows.adopt_primary_frame_id(primary);
@@ -588,13 +529,10 @@ fn installing_frame_emits_activation_before_replaced_presentation_retirement() {
     let events = emacs.input_rx.try_iter().collect::<Vec<_>>();
     assert!(matches!(
         events.as_slice(),
-        [
-            crate::thread_comm::InputEvent::PresentationActivated {
-                presentation: 42,
-                emacs_frame_id,
-            },
-            crate::thread_comm::InputEvent::PresentationRetired { presentation: 41 },
-        ] if *emacs_frame_id == primary
+        [crate::thread_comm::InputEvent::PresentationActivated {
+            presentation: 42,
+            emacs_frame_id,
+        }] if *emacs_frame_id == primary
     ));
 }
 
@@ -606,10 +544,7 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
         render,
         800,
         600,
-        "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
-        true,
+        "test".to_string()
     );
     emacs
         .cmd_tx
@@ -634,15 +569,22 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
 fn a_blinked_off_cursor_keeps_the_drawn_ime_preedit() {
     let comms = ThreadComms::new();
     let (_emacs, render) = comms.split();
-    let mut app = RenderApp::new(render, 800, 600, "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())), true);
+    let mut app = RenderApp::new(render, 800, 600, "test".to_string());
     let id = crate::paint_host::INITIAL_FRAME;
     let frame = |presentation: u64, blinked_off: bool| {
         let mut frame = frame_with_cursor(CursorStyle::FilledBox);
         frame.presentation_id = romacs_display_protocol::PresentationId::new(presentation);
-        frame.set_frame_identity(romacs_display_protocol::DisplayFrameId::new(id), romacs_display_protocol::DisplayFrameId::new(0),
-            0.0, 0.0, 0, false, 0.0, romacs_display_protocol::Color::BLACK, false, 1.0);
+        crate::render_thread::place_frame(
+            &mut frame,
+            romacs_display_protocol::DisplayFrameId::new(id),
+            romacs_display_protocol::DisplayFrameId::new(0),
+            0.0,
+            0.0,
+            0,
+            0.0,
+            romacs_display_protocol::Color::BLACK,
+            1.0,
+        );
         if blinked_off {
             frame.window_cursors.clear();
             frame.cursor_blinked_off = true;

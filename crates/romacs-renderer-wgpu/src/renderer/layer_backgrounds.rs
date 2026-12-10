@@ -1,11 +1,6 @@
 //! Background collection and overlay-background draw phases of
 //! `render_frame_glyphs` (z-order steps 1 and 5).
 
-// `bg` is an `Option<Color>` consumed by an `is_some()` guard above; by the
-// `unwrap_or` it is provably `Some`, but the fallback is retained alongside the
-// Option typing, so the literal-unwrap lint is allowed module-wide.
-#![allow(clippy::unnecessary_literal_unwrap)]
-
 use std::collections::HashMap;
 
 use romacs_display_protocol::FrameFaceMap;
@@ -157,17 +152,15 @@ impl WgpuRenderer {
         }
     }
 
-    /// Collect the non-overlay background layer: background gradient, window
+    /// Collect the non-overlay background layer: window
     /// backgrounds, stretches, char backgrounds, fringe bitmaps, line
     /// highlight, indent guides, and whitespace dots.
     pub(super) fn collect_non_overlay_backgrounds(
         &self,
         params: &FrameParams<'_>,
-        spans: &BoxSpanSet,
     ) -> (Vec<RectVertex>, Vec<RectVertex>) {
         let frame_glyphs = params.frame_glyphs;
         let faces = params.faces;
-        let box_spans = &spans.spans;
         let row_bands = RowBgBands::collect(frame_glyphs, faces);
         // --- Collect non-overlay backgrounds ---
         let mut non_overlay_rect_vertices: Vec<RectVertex> = Vec::new();
@@ -186,55 +179,21 @@ impl WgpuRenderer {
                 );
             }
         }
-        // Non-overlay stretches (skip those inside a box span)
+        // Non-overlay stretches
         for glyph in &frame_glyphs.glyphs {
             if let FrameGlyph::Stretch { window_id, x, y, width, height, bg, face_id, row_role, clip_rect, .. } = glyph && !row_role.is_chrome() {
                 let (by, bh) = row_bands.stretch_span(*window_id, *face_id, faces, *bg, *y, *height);
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
-                let face_id = paint.face_id();
-                let effective_clip = paint.clip();
-                if Self::paint_has_rounded_box_span(
-                    *x,
-                    *y,
-                    *width,
-                    *height,
-                    face_id,
-                    effective_clip.as_ref(),
-                    *row_role,
-                    box_spans,
-                    faces,
-                ) {
-                    continue;
-                }
-                let face = faces.get(&face_id);
-                self.add_face_paint_background(
+                self.add_paint_rect(
                     &mut non_overlay_rect_vertices,
-                    face,
                     bg,
                     paint,
                     0.0,
                     0.0,
                 );
-                // Draw the face's own `:stipple` over the stretch background,
-                // 1-bits in the face foreground (GNU `stippled_p`). A run of
-                // indentation whitespace carrying a stipple face (indent-bars /
-                // highlight-indent-guides) may be emitted as a Stretch, so —
-                // like the Char background path below — the stretch honors
-                // `face.stipple` (the single source of truth for stipples).
-                if let Some(pat) = face.and_then(|f| f.stipple.as_deref()) {
-                    let rf = frame_glyphs.resolved_face(face_id);
-                    self.add_stipple_paint(
-                        &mut foreground_rect_vertices,
-                        &rf.fg,
-                        pat,
-                        paint,
-                        0.0,
-                        0.0,
-                    );
-                }
             }
         }
-        // Non-overlay char backgrounds (skip boxed chars — they get rounded bg instead)
+        // Non-overlay char backgrounds
         let mut bg_face_cache: Option<(FaceId, MaterializedFaceData)> = None;
         for glyph in &frame_glyphs.glyphs {
             if let FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, row_role, clip_rect, .. } = glyph && !row_role.is_chrome() {
@@ -244,55 +203,13 @@ impl WgpuRenderer {
                 };
                 let (by, bh) = row_bands.char_span(*window_id, *face_id, faces, *baseline, rf.bg, *y, *height);
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
-                let face_id = paint.face_id();
-                let effective_clip = paint.clip();
-                let bg: Option<Color> = Some(rf.bg);
-                let face = faces.get(&face_id);
-                let has_gradient = face
-                    .and_then(|resolved| resolved.background_gradient.as_deref())
-                    .is_some();
-                let has_solid_bg = face.map(|f| f.background.a > f32::EPSILON).unwrap_or(false);
-                if bg.is_some() || has_gradient || has_solid_bg {
-                    if Self::paint_has_rounded_box_span(
-                        *x,
-                        *y,
-                        *width,
-                        *height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
-                    let fallback = bg.unwrap_or(
-                        face.map(|resolved| resolved.background)
-                            .unwrap_or(Color::TRANSPARENT),
-                    );
-                    self.add_face_paint_background(
-                        &mut non_overlay_rect_vertices,
-                        face,
-                        &fallback,
-                        paint,
-                        0.0,
-                        0.0,
-                    );
-                    // Stipple: tile the face's `:stipple` bitmap over the
-                    // glyph background, 1-bits in the face foreground (GNU
-                    // `stippled_p`). This is how `indent-bars` /
-                    // `highlight-indent-guides` draw their vertical bars.
-                    if let Some(pat) = face.and_then(|f| f.stipple.as_deref()) {
-                        self.add_stipple_paint(
-                            &mut foreground_rect_vertices,
-                            &rf.fg,
-                            pat,
-                            paint,
-                            0.0,
-                            0.0,
-                        );
-                    }
-                }
+                self.add_paint_rect(
+                    &mut non_overlay_rect_vertices,
+                    &rf.bg,
+                    paint,
+                    0.0,
+                    0.0,
+                );
             }
         }
 
@@ -312,15 +229,12 @@ impl WgpuRenderer {
             } = glyph
                 && !row_role.is_chrome()
             {
-                let (x, y, width, height) =
-                    (box_rect.x, box_rect.y, box_rect.width, box_rect.height);
                 let paint = super::clip::FacePaint::new(
                     *face_id,
                     *box_rect,
                     *clip_rect,
                 );
                 let face_id = paint.face_id();
-                let effective_clip = paint.clip();
                 let rf = match bg_face_cache {
                     Some((id, ref data)) if id == face_id => *data,
                     _ => {
@@ -329,49 +243,13 @@ impl WgpuRenderer {
                         data
                     }
                 };
-                let bg: Option<Color> = Some(rf.bg);
-                let face = faces.get(&face_id);
-                let has_gradient = face
-                    .and_then(|resolved| resolved.background_gradient.as_deref())
-                    .is_some();
-                let has_solid_bg = face.map(|f| f.background.a > f32::EPSILON).unwrap_or(false);
-                if bg.is_some() || has_gradient || has_solid_bg {
-                    if Self::paint_has_rounded_box_span(
-                        x,
-                        y,
-                        width,
-                        height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
-                    let fallback = bg.unwrap_or(
-                        face.map(|resolved| resolved.background)
-                            .unwrap_or(Color::TRANSPARENT),
-                    );
-                    self.add_face_paint_background(
-                        &mut non_overlay_rect_vertices,
-                        face,
-                        &fallback,
-                        paint,
-                        0.0,
-                        0.0,
-                    );
-                    if let Some(pat) = face.and_then(|f| f.stipple.as_deref()) {
-                        self.add_stipple_paint(
-                            &mut foreground_rect_vertices,
-                            &rf.fg,
-                            pat,
-                            paint,
-                            0.0,
-                            0.0,
-                        );
-                    }
-                }
+                self.add_paint_rect(
+                    &mut non_overlay_rect_vertices,
+                    &rf.bg,
+                    paint,
+                    0.0,
+                    0.0,
+                );
             }
         }
 
@@ -419,15 +297,12 @@ impl WgpuRenderer {
     pub(super) fn collect_overlay_backgrounds(
         &self,
         params: &FrameParams<'_>,
-        spans: &BoxSpanSet,
     ) -> Vec<RectVertex> {
         let frame_glyphs = params.frame_glyphs;
-        let faces = params.faces;
-        let box_spans = &spans.spans;
         // --- Collect overlay backgrounds ---
         let mut overlay_rect_vertices: Vec<RectVertex> = Vec::new();
 
-        // Overlay stretches (skip those inside a box span)
+        // Overlay stretches
         for glyph in &frame_glyphs.glyphs {
             if let FrameGlyph::Stretch {
                 x,
@@ -447,25 +322,8 @@ impl WgpuRenderer {
                     romacs_display_protocol::Rect::new(*x, *y, *width, *height),
                     *clip_rect,
                 );
-                let face_id = paint.face_id();
-                let effective_clip = paint.clip();
-                if Self::paint_has_rounded_box_span(
-                    *x,
-                    *y,
-                    *width,
-                    *height,
-                    face_id,
-                    effective_clip.as_ref(),
-                    *row_role,
-                    box_spans,
-                    faces,
-                ) {
-                    continue;
-                }
-                let face = faces.get(&face_id);
-                self.add_face_paint_background(
+                self.add_paint_rect(
                     &mut overlay_rect_vertices,
-                    face,
                     bg,
                     paint,
                     0.0,
@@ -473,7 +331,7 @@ impl WgpuRenderer {
                 );
             }
         }
-        // Overlay char backgrounds (skip those inside a box span)
+        // Overlay char backgrounds
         let mut overlay_bg_face_cache: Option<(FaceId, MaterializedFaceData)> = None;
         for glyph in &frame_glyphs.glyphs {
             if let FrameGlyph::Char {
@@ -494,7 +352,6 @@ impl WgpuRenderer {
                     *clip_rect,
                 );
                 let face_id = paint.face_id();
-                let effective_clip = paint.clip();
                 // Background was inlined as `Some(face.background)`.
                 let rf = match overlay_bg_face_cache {
                     Some((id, ref data)) if id == face_id => *data,
@@ -504,39 +361,13 @@ impl WgpuRenderer {
                         data
                     }
                 };
-                let bg: Option<Color> = Some(rf.bg);
-                let face = faces.get(&face_id);
-                let has_gradient = face
-                    .and_then(|resolved| resolved.background_gradient.as_deref())
-                    .is_some();
-                let has_solid_bg = face.map(|f| f.background.a > f32::EPSILON).unwrap_or(false);
-                if bg.is_some() || has_gradient || has_solid_bg {
-                    if Self::paint_has_rounded_box_span(
-                        *x,
-                        *y,
-                        *width,
-                        *height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
-                    let fallback = bg.unwrap_or(
-                        face.map(|resolved| resolved.background)
-                            .unwrap_or(Color::TRANSPARENT),
-                    );
-                    self.add_face_paint_background(
-                        &mut overlay_rect_vertices,
-                        face,
-                        &fallback,
-                        paint,
-                        0.0,
-                        0.0,
-                    );
-                }
+                self.add_paint_rect(
+                    &mut overlay_rect_vertices,
+                    &rf.bg,
+                    paint,
+                    0.0,
+                    0.0,
+                );
             }
         }
 
@@ -618,33 +449,27 @@ impl WgpuRenderer {
         }
     }
 
-    /// Draw the filled backgrounds of the boxed spans in the windows' bodies,
-    /// rounded where their face asks for corners, at OPACITY.
+    /// Draw the filled backgrounds of the boxed spans in the windows' bodies
+    /// that need one, at OPACITY.
     pub(super) fn draw_box_backgrounds(
         &mut self,
         pass: &mut wgpu::RenderPass<'_>,
-        faces: &FrameFaceMap,
         box_spans: &[BoxSpan],
         opacity: f32,
     ) {
         let mut required_box_fill_vertices: Vec<RectVertex> = Vec::new();
-        let mut box_fill_vertices: Vec<RoundedRectVertex> = Vec::new();
         for span in box_spans {
             if span.row_role.is_chrome() {
                 continue;
             }
-            if let Some(face) = faces.get(&span.face_id) {
-                self.append_required_box_background_fill_geometry(
-                    &mut required_box_fill_vertices,
-                    span,
-                    0.0,
-                    0.0,
-                );
-                self.append_rounded_box_fill_geometry(&mut box_fill_vertices, span, face, 0.0, 0.0);
-            }
+            self.append_required_box_background_fill_geometry(
+                &mut required_box_fill_vertices,
+                span,
+                0.0,
+                0.0,
+            );
         }
         self.draw_background_rects(pass, &required_box_fill_vertices, opacity);
-        self.draw_background_rounded_rects(pass, &box_fill_vertices, opacity);
     }
 
     /// FILL, a chrome row's rounded background, moved OFFSET: filled, and
@@ -673,7 +498,7 @@ impl WgpuRenderer {
         opaque
     }
 
-    /// Draw the overlay background rects and rounded box fills. Runs at the
+    /// Draw the overlay background rects and rounded fills. Runs at the
     /// start of the overlay text pass so overlay text lands on top.
     pub(super) fn draw_overlay_background_layer(
         &mut self,
@@ -682,7 +507,6 @@ impl WgpuRenderer {
         overlay_rect_vertices: &[RectVertex],
     ) {
         let render_pass = &mut ctx.pass;
-        let faces = ctx.params.faces;
         let box_spans = &spans.spans;
         let opacity = ctx.params.frame_glyphs.background_alpha;
         self.draw_background_rects(render_pass, overlay_rect_vertices, opacity);
@@ -701,25 +525,10 @@ impl WgpuRenderer {
         }
         self.draw_background_rects(render_pass, &required_box_fill, opacity);
 
-        // Draw filled rounded rect backgrounds for overlay ROUNDED boxed spans.
+        // Chrome rows' rounded backgrounds (the pane headers' pills), the opaque apart.
         {
             let mut overlay_box_fill: Vec<RoundedRectVertex> = Vec::new();
-            // Chrome rows' rounded backgrounds (the pane headers' pills), the opaque apart.
             let opaque_fill = self.add_rounded_fills(&mut overlay_box_fill, &ctx.params.frame_glyphs.rounded_fills, (0.0, 0.0));
-            for span in box_spans {
-                if !span.row_role.is_chrome() {
-                    continue;
-                }
-                if let Some(face) = faces.get(&span.face_id) {
-                    self.append_rounded_box_fill_geometry(
-                        &mut overlay_box_fill,
-                        span,
-                        face,
-                        0.0,
-                        0.0,
-                    );
-                }
-            }
             self.draw_background_rounded_rects(render_pass, &overlay_box_fill, opacity);
             let pipelines = (&*self.pipelines.rounded_fill, &*self.pipelines.rounded_rect);
             opaque_fill.draw(render_pass, pipelines, None, (&*self.device, &*self.queue, &mut self.arenas.rounded));
@@ -760,8 +569,8 @@ mod row_bg_band_tests {
         boxed.box_type = romacs_display_protocol::face::BoxType::Line;
         boxed.box_line_width = 1.into();
         tab_frame.set_draw_context(wid, GlyphRowRole::Text, None);
-        tab_frame.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(1), false);
-        tab_frame.add_stretch(40.0, 3.0, 40.0, 25.0, hl, FaceId::new(3), false);
+        tab_frame.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(1));
+        tab_frame.add_stretch(40.0, 3.0, 40.0, 25.0, hl, FaceId::new(3));
         tab_frame.add_char_on_row('田', (80.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
         let tab_bands = RowBgBands::collect(&tab_frame, &tab_frame.faces);
         assert_eq!(tab_bands.stretch_span(wid, FaceId::new(1), &tab_frame.faces, hl, 3.0, 25.0), (0.0, 28.0));
@@ -774,7 +583,7 @@ mod row_bg_band_tests {
         boxed.box_type = romacs_display_protocol::face::BoxType::Line;
         boxed.box_line_width = 1.into();
         box_only.set_draw_context(wid, GlyphRowRole::Text, None);
-        box_only.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(3), false);
+        box_only.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(3));
         box_only.add_char_on_row('田', (40.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
         let box_bands = RowBgBands::collect(&box_only, &box_only.faces);
         assert_eq!(box_bands.stretch_span(wid, FaceId::new(3), &box_only.faces, hl, 3.0, 25.0), (3.0, 25.0));

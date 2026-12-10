@@ -357,7 +357,7 @@ fn cell_of(animation: &TextAnimation, (first_row, first_col): (u32, u16), slot: 
 
 /// Clear ANIMATION's block in FRAME for a scene drawn over it: a cell
 /// whose face paints nothing past the frame's own background (its
-/// background, and no box, line, inverse video, stipple or gradient) is
+/// background, and no box, line, or inverse video) is
 /// taken out; any other is blanked, its face kept, as `paint` with blank
 /// cells does.  The same pixels as blanking every cell, and a frame of the
 /// block's other glyphs alone where its faces are plain, not a glyph for

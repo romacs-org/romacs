@@ -33,6 +33,10 @@ fn options_reach_the_display_however_they_are_set() {
     // Loading the options sends nothing: their defaults are the renderer's.
     assert_eq!(sent.borrow().len(), 0);
     assert_eq!(printed(&mut vm, "(get-buffer \"*Warnings*\")"), "nil");
+    // The plist's keys come in the order Lisp has always seen them.
+    assert_eq!(printed(&mut vm, "(let ((p (romacs-effect-get 'cursor-look)) keys)
+      (while p (push (car p) keys) (setq p (cddr p))) (nreverse keys))"),
+               "(:ghost-opacity :glow-opacity :glow-reach :style)");
 
     assert_eq!(printed(&mut vm, "(progn (setq romacs-cursor-look-style 'plain) (plist-get (romacs-effect-get 'cursor-look) :style))"), "plain");
     assert_eq!(last(&sent).cursor_look.style, CursorLookStyle::Plain, "setq draws GNU's cursor");

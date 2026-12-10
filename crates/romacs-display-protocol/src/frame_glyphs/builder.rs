@@ -6,10 +6,10 @@ use super::{
 };
 use crate::cursor::CursorStyle;
 use crate::face::{
-    BoxBorderStyle, BoxType, BoxVerticalEdges, Face, FaceAttributes, UnderlineStyle,
+    BoxType, BoxVerticalEdges, Face, FaceAttributes, UnderlineStyle,
 };
 use crate::types::{
-    Color, DisplayFrameId, DisplayWindowId, FaceId, ImageId, Px, Rect, SurfaceId,
+    Color, DisplayWindowId, FaceId, ImageId, Px, Rect, SurfaceId,
 };
 use rustc_hash::FxHashMap as HashMap;
 
@@ -66,19 +66,12 @@ impl FrameGlyphBuffer {
             box_type: BoxType::None,
             box_line_width: Default::default(),
             box_vertical_line_width: None,
-            box_corner_radius: 0,
-            box_border_style: BoxBorderStyle::Solid,
-            box_border_speed: 1.0,
-            box_color2: None,
             font_file_path: None,
             font_ascent: 0,
             font_descent: 0,
-            underline_position: 1,
             underline_thickness: 1,
-            background_gradient: None,
             lisp_name: None,
             default_resolved_font_id: None,
-            stipple: None,
             underline_placement: crate::face::UnderlinePosition::default(),
         }
     }
@@ -103,7 +96,6 @@ impl FrameGlyphBuffer {
     // `new`'s body; `new` and `with_glyphs` build on it.
     fn unreserved() -> Self {
         Self {
-            scroll_input_policy: crate::ScrollInputPolicy::default(),
             presentation_id: crate::PresentationId::default(),
             frame_placement: crate::presented_frame::PresentedFramePlacement::default(),
             width: 0.0,
@@ -112,14 +104,9 @@ impl FrameGlyphBuffer {
             char_height: 16.0,
             font_pixel_size: 14.0,
             background: Color::BLACK,
-            undecorated: false,
             border_width: 0.0,
             border_color: Color::BLACK,
-            outer_border_width: 0.0,
-            outer_border_color: Color::BLACK,
             background_alpha: 1.0,
-            frame_alpha: [-1.0; 2],
-            no_accept_focus: false,
             layer: crate::layer::Layer::default(),
             layout_identity: 0,
             glyphs: Glyphs::default(),
@@ -134,9 +121,6 @@ impl FrameGlyphBuffer {
             window_cursors: Vec::new(),
             cursor_blinked_off: false,
             current_face_id: FaceId::new(0),
-            current_font_family: "monospace".to_string(),
-            current_font_size: 14.0,
-            current_overstrike: false,
             current_window_id: DisplayWindowId::new(0),
             current_row_role: GlyphRowRole::Text,
             current_clip_rect: None,
@@ -164,41 +148,6 @@ impl FrameGlyphBuffer {
         )
     }
 
-    /// Set frame identity for child frame support.
-    /// Called after begin_frame, before glyphs are added.
-    pub fn set_frame_identity(
-        &mut self,
-        frame_id: DisplayFrameId,
-        parent_id: DisplayFrameId,
-        parent_x: f32,
-        parent_y: f32,
-        z_order: i32,
-        undecorated: bool,
-        border_width: f32,
-        border_color: Color,
-        no_accept_focus: bool,
-        background_alpha: f32,
-    ) {
-        self.frame_placement = crate::presented_frame::PresentedFramePlacement::new(
-            frame_id,
-            self.presentation_id,
-            (parent_id.get() != 0).then_some(parent_id),
-            crate::presented_frame::ParentFrameRect::new(
-                parent_x,
-                parent_y,
-                self.width,
-                self.height,
-            )
-            .expect("frame identity placement is valid"),
-            z_order,
-        );
-        self.undecorated = undecorated;
-        self.border_width = border_width;
-        self.border_color = border_color;
-        self.no_accept_focus = no_accept_focus;
-        self.background_alpha = background_alpha;
-    }
-
     /// Set current face attributes for subsequent char glyphs (with font family).
     ///
     /// This also synthesizes a baseline `Face` entry for `face_id`, so the
@@ -219,12 +168,9 @@ impl FrameGlyphBuffer {
         strike_through_color: Option<Color>,
         overline: u8,
         overline_color: Option<Color>,
-        overstrike: bool,
+        _overstrike: bool,
     ) {
         self.current_face_id = face_id;
-        self.current_font_family = font_family.to_string();
-        self.current_font_size = font_size;
-        self.current_overstrike = overstrike;
         self.faces.insert(
             face_id,
             self.synthesize_face(
@@ -241,47 +187,7 @@ impl FrameGlyphBuffer {
                 strike_through_color,
                 overline,
                 overline_color,
-                overstrike,
-            ),
-        );
-    }
-
-    /// Set current face attributes for subsequent char glyphs.
-    ///
-    /// Uses the current font family and size when synthesizing the baseline
-    /// `Face` entry for `face_id`.
-    pub fn set_face(
-        &mut self,
-        face_id: FaceId,
-        fg: Color,
-        bg: Option<Color>,
-        font_weight: u16,
-        italic: bool,
-        underline: u8,
-        underline_color: Option<Color>,
-        strike_through: u8,
-        strike_through_color: Option<Color>,
-        overline: u8,
-        overline_color: Option<Color>,
-    ) {
-        self.current_face_id = face_id;
-        self.faces.insert(
-            face_id,
-            self.synthesize_face(
-                face_id,
-                fg,
-                bg,
-                &self.current_font_family,
-                font_weight,
-                italic,
-                self.current_font_size,
-                underline,
-                underline_color,
-                strike_through,
-                strike_through_color,
-                overline,
-                overline_color,
-                self.current_overstrike,
+                false,
             ),
         );
     }
@@ -320,7 +226,6 @@ impl FrameGlyphBuffer {
                 strike_through_color: face.strike_through_color,
                 overline: face.attributes.contains(FaceAttributes::OVERLINE),
                 overline_color: face.overline_color,
-                overstrike: false,
             }
         } else {
             MaterializedFaceData {
@@ -336,7 +241,6 @@ impl FrameGlyphBuffer {
                 strike_through_color: None,
                 overline: false,
                 overline_color: None,
-                overstrike: false,
             }
         }
     }
@@ -383,7 +287,6 @@ impl FrameGlyphBuffer {
             clip_rect: self.current_clip_rect,
             ink_clip: None,
             slot_id: DisplaySlotId { window_id: self.current_window_id, row, col },
-            bidi_level: 0,
             char,
             composed: None,
             x,
@@ -417,7 +320,6 @@ impl FrameGlyphBuffer {
             clip_rect: self.current_clip_rect,
             ink_clip: None,
             slot_id: self.current_slot_id(x, y),
-            bidi_level: 0,
             char: base_char,
             composed: Some(text.into()),
             x,
@@ -453,46 +355,19 @@ impl FrameGlyphBuffer {
         height: f32,
         bg: Color,
         face_id: FaceId,
-        _overlay_hint: bool,
-    ) {
-        self.add_stretch_with_box_vertical_edges(
-            x,
-            y,
-            width,
-            height,
-            bg,
-            face_id,
-            BoxVerticalEdges::Both,
-            _overlay_hint,
-        );
-    }
-
-    /// Add a stretch with explicit GNU box-run terminal-side ownership.
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_stretch_with_box_vertical_edges(
-        &mut self,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        bg: Color,
-        face_id: FaceId,
-        box_vertical_edges: BoxVerticalEdges,
-        _overlay_hint: bool,
     ) {
         let glyph = FrameGlyph::Stretch {
             window_id: self.current_window_id,
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,
             slot_id: self.current_slot_id(x, y),
-            bidi_level: 0,
             x,
             y,
             width,
             height,
             bg,
             face_id,
-            box_vertical_edges,
+            box_vertical_edges: BoxVerticalEdges::Both,
             tree: None,
             rule: None,
         };
@@ -625,41 +500,6 @@ impl FrameGlyphBuffer {
             width,
             height,
             color,
-        });
-    }
-
-    /// Add a scroll bar glyph (GPU-rendered)
-    pub fn add_scroll_bar(
-        &mut self,
-        horizontal: bool,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        position: i64,
-        portion: i64,
-        whole: i64,
-        thumb_start: f32,
-        thumb_size: f32,
-        track_color: Color,
-        thumb_color: Color,
-    ) {
-        self.glyphs.push(FrameGlyph::ScrollBar {
-            window_id: self.current_window_id,
-            row_role: self.current_row_role,
-            clip_rect: self.current_clip_rect,
-            horizontal,
-            x,
-            y,
-            width,
-            height,
-            position,
-            portion,
-            whole,
-            thumb_start,
-            thumb_size,
-            track_color,
-            thumb_color,
         });
     }
 

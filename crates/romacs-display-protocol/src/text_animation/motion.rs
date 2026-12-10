@@ -274,8 +274,7 @@ pub(super) fn plain_faces(frame: &FrameGlyphBuffer) -> std::collections::HashSet
         | FaceAttributes::INVERSE | FaceAttributes::BOX;
     let background = frame.background;
     frame.faces.iter()
-        .filter(|(_, face)| face.background == background && !face.attributes.intersects(decorated)
-                && face.stipple.is_none() && face.background_gradient.is_none())
+        .filter(|(_, face)| face.background == background && !face.attributes.intersects(decorated))
         .map(|(id, _)| *id).collect()
 }
 
