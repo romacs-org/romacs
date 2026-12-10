@@ -9,12 +9,6 @@ use romacs_layout_input::{BandMarks, BandStretches, CursorKinds, Decor, Face, Fa
     PaneHeaderSnapshot, PaneHeaders, PlacedWindowSnapshot, TextSlice, UnderlineRules, WindowChrome, WindowSnapshot};
 use std::sync::Arc;
 
-fn register_icons() {
-    // The GUI host registers Romacs Icons at startup (vm-gui fonts.rs).
-    let file = romacs_icon_font::file_in(&std::env::temp_dir().join("romacs-layout-icons")).unwrap();
-    assert!(romacs_font::register_font_file(&file));
-}
-
 fn face(family: &str) -> Face {
     Face { decor: Decor::default(), foreground: [220; 3], background: [10; 3], family: family.into(), pixel_size: 16.0, weight: 400, italic: false, width: 5 }
 }
@@ -71,7 +65,7 @@ fn measure(engine: &mut LayoutEngine, snapshot: &FrameSnapshot) -> Vec<(u32, u32
 
 #[test]
 fn an_ellipsis_painted_wider_than_its_column_takes_one() {
-    register_icons();
+    crate::test_fonts::icons();
     // Liberation Sans's ellipsis is an em wide, Liberation Mono's column 0.6.
     let snapshot = frame("a\u{2026}b", "Liberation Mono", ellipsis_from("Liberation Sans"));
     let mut engine = LayoutEngine::new().unwrap();
@@ -91,7 +85,7 @@ fn an_ellipsis_painted_wider_than_its_column_takes_one() {
 
 #[test]
 fn an_ellipsis_its_font_paints_in_a_column_or_in_proportional_text_is_its_own() {
-    register_icons();
+    crate::test_fonts::icons();
     let mut engine = LayoutEngine::new().unwrap();
     let (mono, _) = engine.layout_frame(&frame("a\u{2026}b", "Liberation Mono", Arc::default()), 1, None).unwrap();
     assert_eq!(ellipsis_family(&mono), "Liberation Mono");
@@ -105,8 +99,8 @@ fn an_ellipsis_its_font_paints_in_a_column_or_in_proportional_text_is_its_own() 
 /// 0.5 em, here 11 pixels. Romacs bundles it, as the GUI host registers it.
 #[test]
 fn iosevka_s_ellipsis_takes_one_column_and_no_taller_row() {
-    register_icons();
-    assert!(romacs_font::register_font_file(&std::path::Path::new(env!("CARGO_WORKSPACE_DIR")).join("assets/fonts/Iosevka-Regular.ttf")));
+    crate::test_fonts::icons();
+    crate::test_fonts::iosevka();
     let iosevka = |utf8: &str| {
         let mut snapshot = frame(utf8, "Iosevka", Arc::default());
         snapshot.windows[0].snapshot.faces[0].pixel_size = 22.0;

@@ -43,8 +43,8 @@ pub fn reload_font_system() -> FontSystem {
 }
 
 /// Each caller owns its own fontdb and cosmic shaping caches. Only the initial
-/// unmodified database is cloned; pinning a file in one service cannot leak
-/// synthetic family names, loaded fonts, or generation-local ids into another.
+/// unmodified database is cloned; a file primed in one atlas cannot leak its
+/// faces or generation-local ids into another.
 pub fn new_font_system() -> FontSystem {
     let epoch = EPOCH.load(Ordering::Acquire);
     SNAPSHOT

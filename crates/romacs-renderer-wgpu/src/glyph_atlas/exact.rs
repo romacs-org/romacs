@@ -1,0 +1,126 @@
+//! Drawing text in the exact faces layout resolved.
+//!
+//! Layout publishes each font as a durable face identity. The atlas opens
+//! that face's bytes once ([`crate::font_materializer::ExactFaceCache`]) and
+//! rasterizes, or shapes, from them directly: no font database, no second
+//! selection, no synthetic family standing in for the face.
+
+use cosmic_text::SubpixelBin;
+use romacs_display_protocol::face::Face;
+use romacs_display_protocol::font::{FontReplay, ResolvedFont, ResolvedFontId, ResolvedGlyph};
+
+use super::exact_shaping::shape_in_exact_face;
+use super::outline::{OutlineRequest, render_outline};
+use super::variations::variation_settings;
+use super::{RasterGlyphImage, RasterizeResult, WgpuGlyphAtlas, effective_font_size, synthetic_italic};
+use crate::font_materializer::ExactFace;
+
+/// One glyph of an exact face, as the atlas is asked to draw it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ExactGlyph {
+    pub glyph_id: u16,
+    /// Logical pixels per em.
+    pub font_size: f32,
+    pub x_bin: SubpixelBin,
+    pub y_bin: SubpixelBin,
+    pub enable_subpixel: bool,
+}
+
+impl WgpuGlyphAtlas {
+    /// The exact outline face of FONT, when it has one that opens.
+    pub(super) fn exact_face(&mut self, font: &ResolvedFont) -> Option<ExactFace> {
+        let FontReplay::Swash { asset } = &font.replay else {
+            return None;
+        };
+        self.exact_faces.load(asset).ok().cloned()
+    }
+
+    /// The exact outline face of the installed font ID.
+    pub(super) fn exact_face_for(&mut self, id: ResolvedFontId) -> Option<ExactFace> {
+        let font = self.frame_fonts.get(&id)?.clone();
+        self.exact_face(&font)
+    }
+
+    /// Rasterize GLYPH from FONT's exact face: its layered color source
+    /// first, then the Swash chain.
+    ///
+    /// Layered color outlines come first because Swash has no COLR version 1
+    /// implementation, and a version 1 face normally has no outline under its
+    /// emoji glyphs either; the Swash chain would return an empty bitmap.
+    /// The color sources ignore the synthetic-italic skew: engines skew
+    /// outlines, not color artwork.
+    pub(super) fn exact_glyph_image(
+        &mut self,
+        font: &ResolvedFont,
+        glyph: ExactGlyph,
+        face: Option<&Face>,
+    ) -> Option<RasterGlyphImage> {
+        let exact = self.exact_face(font)?;
+        let variations = variation_settings(font.identity.variation_coords.as_slice(), font.weight);
+        if let Some(image) = self.color_glyph_image(&exact, glyph, face, &variations) {
+            return Some(image);
+        }
+        let request = OutlineRequest {
+            glyph_id: glyph.glyph_id,
+            px_size: glyph.font_size * self.scale_factor,
+            x_bin: glyph.x_bin,
+            y_bin: glyph.y_bin,
+            variations: &variations,
+            requested_weight: face.map_or(font.weight, |face| face.font_weight),
+            face_weight: exact.weight(),
+            fake_italic: synthetic_italic(face, font.slant),
+            hint: true,
+            pixel_font: false,
+            format: self.outline_format(glyph.enable_subpixel),
+        };
+        render_outline(&mut self.scale_context, exact.swash(), &request)
+    }
+
+    /// The exact font layout resolved for TEXT under FACE: the font of the
+    /// cluster's representative character, else the face's own font.
+    ///
+    /// This is the same choice layout makes, so text the renderer shapes
+    /// itself lands in the face layout measured.
+    pub(super) fn exact_font_for_text(&self, text: &str, face: &Face) -> Option<&ResolvedFont> {
+        match romacs_font::cluster::representative_char_for_cluster(text) {
+            Some(ch) => self
+                .frame_char_fonts
+                .get(&face.id)
+                .and_then(|by_char| by_char.get(&ch))
+                .and_then(|binding| self.frame_fonts.get(&binding.resolved_font_id)),
+            None => self.face_resolved_font(face),
+        }
+    }
+
+    /// Shape TEXT in its exact font, when it has one that covers it.
+    fn shape_exact_text(&mut self, text: &str, face: &Face) -> Option<Vec<ResolvedGlyph>> {
+        let font = self.exact_font_for_text(text, face)?.clone();
+        let exact = self.exact_face(&font)?;
+        let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
+        shape_in_exact_face(&exact, &font, text, font_size)
+    }
+
+    /// Rasterize TEXT that layout did not shape: in its exact font when that
+    /// covers it, else through the emergency path.
+    pub(super) fn rasterize_unpublished_text(
+        &mut self,
+        text: &str,
+        face: Option<&Face>,
+        x_bin: SubpixelBin,
+        y_bin: SubpixelBin,
+        enable_subpixel: bool,
+    ) -> Option<Vec<RasterizeResult>> {
+        if let Some(face) = face
+            && let Some(glyphs) = self.shape_exact_text(text, face)
+        {
+            let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
+            return self.rasterize_resolved_cluster(&glyphs, Some(face), font_size, x_bin, y_bin, enable_subpixel);
+        }
+        self.rasterize_text(text, face, x_bin, y_bin, enable_subpixel)
+            .map(|result| vec![result])
+    }
+}
+
+#[cfg(test)]
+#[path = "exact/tests.rs"]
+mod tests;

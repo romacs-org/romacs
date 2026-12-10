@@ -202,6 +202,9 @@ cosmic-text = "0.18.2"
 # 0.2.9 has both fixes.
 swash = "0.2.9"
 fontdb = "0.23"
+# Exact-face shaping of clusters layout leaves to the renderer; the same
+# shaper cosmic-text runs.
+harfrust = "0.5.2"
 ttf-parser = "0.25"
 arboard = "3.4"
 smithay-clipboard = "0.7.3"
@@ -342,9 +345,6 @@ tree-sitter = { path = "crates/vendor/tree-sitter" }
 # Fork branch: patch (includes inherited fixes and explicit Wayland connections
 # with failed-construction retry; deferred daemon startup never mutates display env).
 winit = { git = "https://github.com/thanosapollo/winit", rev = "6884804b87b93c228b97ba683ddcc7d0acb4d023" }
-# Fork branch: patch (based on neomacs-variable-weight-match).
-# Scoped font-cache insertion is maintained in the cosmic-text fork.
-cosmic-text = { git = "https://github.com/eval-exec/cosmic-text", rev = "5951ae9b0a4c794e594c56f596ba04e5f57416a1" }
 # cef-rs's bindings at CEF 151, cut to the API floor the browser helper
 # checks for, and building and linking nothing: crates/vendor/cef/ROMACS.md.
 cef = { path = "crates/vendor/cef" }

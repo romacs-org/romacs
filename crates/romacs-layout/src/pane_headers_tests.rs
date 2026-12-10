@@ -1,7 +1,6 @@
 //! Pane headers painted in their windows' tab-line slots. Under
 //! `cfg(test)` a frame laid out from the last one is also laid out whole
 //! and the two must agree (`Store::check`).
-use crate::LayoutEngine;
 use romacs_display_protocol::frame_glyphs::{GlyphRowRole, RuleStyle};
 use romacs_display_protocol::{DisplayWindowId, FrameGlyph, FrameGlyphBuffer};
 use romacs_layout_input::{BandMarks, BandStretches, CursorKinds, Decor, Face, FaceHandle, FontAlternativeState, FontSelectionState, FontsetState,
@@ -55,7 +54,7 @@ fn frame(headers: Vec<PaneHeaderSnapshot>) -> FrameSnapshot {
 fn two_panes() -> FrameSnapshot { frame(vec![header(1, 0, 0, "main.rs"), header(2, 300, 1, "lib.rs")]) }
 
 fn paint(snapshot: &FrameSnapshot) -> FrameGlyphBuffer {
-    LayoutEngine::new().unwrap().layout_frame(snapshot, 1, None).unwrap().0
+    crate::test_fonts::engine().layout_frame(snapshot, 1, None).unwrap().0
 }
 
 /// The characters WINDOW's tab line draws.
@@ -190,7 +189,7 @@ fn shaped(mut snapshot: FrameSnapshot, shape: HeaderShape) -> FrameSnapshot {
 }
 
 fn moved_point_and_new_header(shape: HeaderShape) {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     engine.layout_frame(&shaped(two_panes(), shape), 1, None).unwrap();
     let mut next = shaped(frame(vec![header(1, 0, 1, "main.rs"), header(2, 300, 0, "lib.rs*")]), shape);
     next.windows[0].snapshot.point_byte = 2;
@@ -198,7 +197,7 @@ fn moved_point_and_new_header(shape: HeaderShape) {
     let (mut moved, _) = engine.layout_frame(&next, 2, None).unwrap();
     // Laid out from the last frame: the one kept is still the first's.
     assert_eq!(engine.last.as_ref().unwrap().frame.presentation_id.get(), 1);
-    let (whole, _) = LayoutEngine::new().unwrap().layout_frame(&next, 2, None).unwrap();
+    let (whole, _) = crate::test_fonts::engine().layout_frame(&next, 2, None).unwrap();
     moved.layout_identity = whole.layout_identity;
     assert_eq!(tab_line(&moved, 2), "lib.rs*vc");
     assert_eq!(moved.glyphs.bars(), whole.glyphs.bars());
@@ -288,7 +287,7 @@ fn a_floating_pills_width_is_its_band_measure() {
     pill.text = text(name);
     pill.marks.segments[0].bytes = 0..name.len();
     let snapshot = frame(vec![header(1, 0, 0, "main.rs"), pill]);
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let painted = engine.layout_frame(&snapshot, 1, None).unwrap().0;
     let pill = painted.rounded_fills.iter().find(|fill| fill.bounds.x >= 300.0).unwrap();
     let input = romacs_layout_input::MeasureInput { font_selection: FontSelectionState::default(), font_alternatives: FontAlternativeState::default(),
