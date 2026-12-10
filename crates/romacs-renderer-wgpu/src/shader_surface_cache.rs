@@ -33,10 +33,10 @@ pub(crate) fn build_surface_pipeline(
     label: &str,
 ) -> Result<wgpu::RenderPipeline, String> {
     const VS_WGSL: &str = "@vertex\n\
-        fn neo_vs_main(@builtin(vertex_index) neo_vi: u32) -> @builtin(position) vec4<f32> {\n\
-            var neo_pos = array<vec2<f32>, 3>(\n\
+        fn romacs_vs_main(@builtin(vertex_index) romacs_vi: u32) -> @builtin(position) vec4<f32> {\n\
+            var romacs_pos = array<vec2<f32>, 3>(\n\
                 vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));\n\
-            return vec4<f32>(neo_pos[neo_vi], 0.0, 1.0);\n\
+            return vec4<f32>(romacs_pos[romacs_vi], 0.0, 1.0);\n\
         }\n";
     let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let (vs_module, fs_module, fs_entry) = match language {
@@ -45,7 +45,7 @@ pub(crate) fn build_surface_pipeline(
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(composed_source.into()),
             });
-            (module.clone(), module, "neo_fs_main")
+            (module.clone(), module, "romacs_fs_main")
         }
         SurfaceShaderLanguage::Glsl => {
             let vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -73,7 +73,7 @@ pub(crate) fn build_surface_pipeline(
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &vs_module,
-            entry_point: Some("neo_vs_main"),
+            entry_point: Some("romacs_vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             buffers: &[],
         },
