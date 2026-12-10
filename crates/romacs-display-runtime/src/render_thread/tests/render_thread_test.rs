@@ -77,33 +77,6 @@ fn child_frames_start_with_square_corners() {
 }
 
 #[test]
-fn entering_cpu_compatibility_mode_discards_retained_effect_demand() {
-    let mut app = make_test_app();
-    let renderer_effects = &mut app
-        .frame_windows
-        .primary_window_mut()
-        .expect("test app has a primary window")
-        .render
-        .compositor
-        .renderer_effects;
-    renderer_effects.animated_borders = true;
-    assert!(renderer_effects.needs_redraw());
-
-    app.install_backend_profile(RenderBackendProfile::software());
-
-    assert!(
-        !app.frame_windows
-            .primary_window()
-            .expect("test app has a primary window")
-            .render
-            .compositor
-            .renderer_effects
-            .needs_redraw(),
-        "disabled effects must not retain max-rate scheduler demand"
-    );
-}
-
-#[test]
 fn reported_display_rate_is_a_hard_cap_even_below_30_hz() {
     assert_eq!(
         RenderApp::display_rate_limit(Some(24_000)),
@@ -172,7 +145,6 @@ fn a_cursor_move_is_drawn_where_it_lands_and_owes_no_second_frame() {
             app.refresh_frame_state();
             let render = &mut app.frame_windows.primary_window_mut().unwrap().render;
             assert!(!render.has_presentable_dirty_content(), "wake {wake} after a move to {x},{y} owes a frame");
-            assert!(!render.compositor.mark_active_visuals_dirty(), "nothing animates after a move to {x},{y}");
         }
     }
 }

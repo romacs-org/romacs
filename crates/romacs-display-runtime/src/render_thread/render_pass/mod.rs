@@ -84,8 +84,6 @@ fn render_frame_window_contents(
         render.emacs_frame_id,
         frame.presentation_id,
     );
-    let still_active = render.compositor.renderer_effects.needs_redraw();
-
     chrome::render_frame_window_overlays(
         renderer,
         native,
@@ -95,9 +93,6 @@ fn render_frame_window_contents(
         cursor_visible,
         inputs.child_frame_style,
     )?;
-    if still_active {
-        render.mark_dirty();
-    }
     Ok(())
 }
 

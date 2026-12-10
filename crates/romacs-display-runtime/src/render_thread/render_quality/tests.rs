@@ -26,11 +26,6 @@ fn software_compat_policy_preserves_request_and_owns_every_feature_decision() {
     let policy = RenderQualityPolicy::negotiate(RenderBackendProfile::software(), &requested);
 
     assert_eq!(policy.mode(), QualityMode::SoftwareCompatibility);
-    assert_eq!(
-        policy.dynamic_animation_rate(NonZeroU16::new(144).unwrap()),
-        None,
-        "software compatibility has a hard zero-cadence bound"
-    );
     assert_eq!(policy.effective_visual_config(), &requested, "the request stands as made");
     assert_eq!(
         policy.frame_post_disposition(),
@@ -60,10 +55,6 @@ fn full_policy_preserves_requested_features() {
     assert!(
         !policy.frame_post_scheduler_active(true, false),
         "an awaiting-content window must not inherit global shader demand"
-    );
-    assert_eq!(
-        policy.dynamic_animation_rate(NonZeroU16::new(144).unwrap()),
-        NonZeroU16::new(144)
     );
 }
 

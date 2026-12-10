@@ -764,7 +764,7 @@ fn child_frame_negative_box_border_does_not_cover_a_one_cell_glyph() {
     );
 }
 
-fn open_ended_box_frame(corner_radius: i32) -> FrameGlyphBuffer {
+fn open_ended_box_frame() -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.background = Color::BLACK;
     let face_id = FaceId::new(22);
@@ -786,7 +786,6 @@ fn open_ended_box_frame(corner_radius: i32) -> FrameGlyphBuffer {
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::RED);
     face.box_line_width = 2.into();
-    face.box_corner_radius = corner_radius;
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     frame.add_stretch(20.0, 20.0, 8.0, 20.0, Color::BLUE, face_id, false);
     frame.add_stretch_with_box_vertical_edges(
@@ -821,50 +820,11 @@ fn assert_open_ended_box(buf: &[u8]) {
 }
 
 #[test]
-fn primary_frame_rounded_extend_box_has_no_terminal_vertical_edge() {
-    let Some(mut h) = try_harness() else {
-        return;
-    };
-    let frame = open_ended_box_frame(6);
-    h.renderer.render_frame_glyphs(
-        &h.view,
-        &frame,
-        &mut h.atlas,
-        mapping_for(&frame, W, H),
-        false,
-        None,
-    );
-    assert_open_ended_box(&read_back(&h));
-}
-
-#[test]
-fn child_frame_rounded_extend_box_has_no_terminal_vertical_edge() {
-    let Some(mut h) = try_harness() else {
-        return;
-    };
-    let frame = open_ended_box_frame(6);
-    h.renderer.render_frame_content(
-        &h.view,
-        &frame,
-        &mut h.atlas,
-        W,
-        H,
-        0.0,
-        0.0,
-        false,
-        0.0,
-        None,
-        1.0,
-    );
-    assert_open_ended_box(&read_back(&h));
-}
-
-#[test]
 fn primary_frame_sharp_extend_box_has_no_terminal_vertical_edge() {
     let Some(mut h) = try_harness() else {
         return;
     };
-    let frame = open_ended_box_frame(0);
+    let frame = open_ended_box_frame();
     h.renderer.render_frame_glyphs(
         &h.view,
         &frame,
@@ -881,7 +841,7 @@ fn child_frame_sharp_extend_box_has_no_terminal_vertical_edge() {
     let Some(mut h) = try_harness() else {
         return;
     };
-    let frame = open_ended_box_frame(0);
+    let frame = open_ended_box_frame();
     h.renderer.render_frame_content(
         &h.view,
         &frame,

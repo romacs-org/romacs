@@ -6,7 +6,6 @@
 //! and scheduling call sites from inventing their own `DeviceType::Cpu`
 //! behavior.
 
-use std::num::NonZeroU16;
 
 use romacs_display_protocol::VisualConfig;
 
@@ -126,20 +125,6 @@ impl RenderQualityPolicy {
 
     pub(super) const fn allows_dynamic_effects(&self) -> bool {
         matches!(self.mode, QualityMode::Full)
-    }
-
-    /// Policy-owned scheduler rate for dynamic visual work. `None` is the
-    /// software-compatibility bound: no standing animation demand. Keeping
-    /// the rate decision here prevents a future retained effect from silently
-    /// inheriting full display cadence at an unrelated lifecycle call site.
-    pub(super) const fn dynamic_animation_rate(
-        &self,
-        display_rate: NonZeroU16,
-    ) -> Option<NonZeroU16> {
-        match self.mode {
-            QualityMode::Full => Some(display_rate),
-            QualityMode::SoftwareCompatibility => None,
-        }
     }
 
     pub(super) const fn frame_post_disposition(&self) -> FramePostDisposition {

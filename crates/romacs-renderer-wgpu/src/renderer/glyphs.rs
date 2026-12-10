@@ -5,7 +5,7 @@ use super::super::vertex::{CoverageGlyphVertex, RectVertex, Uniforms};
 use super::GlyphRenderStats;
 use super::WgpuRenderer;
 use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, ResolvedCursorPaint};
-use super::frame_pass::{BoxSpan, FrameParams, FramePassCtx};
+use super::frame_pass::{FrameParams, FramePassCtx};
 use super::scissor::SurfaceScissor;
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::face::Face;
@@ -938,8 +938,6 @@ impl WgpuRenderer {
             glyph_atlas.set_metrics(default_font_size, default_line_height);
         }
 
-        // Set while box borders are drawn, if any uses an animated style.
-        self.frame_effects.animated_borders = false;
         if trace_face_debug_enabled() {
             tracing::info!(
                 "face-debug call={} milestone=after_refresh",
@@ -993,8 +991,8 @@ impl WgpuRenderer {
 
         let box_spans = self.collect_box_spans(&params);
         let (non_overlay_rect_vertices, foreground_rect_vertices) =
-            self.collect_non_overlay_backgrounds(&params, &box_spans);
-        let overlay_rect_vertices = self.collect_overlay_backgrounds(&params, &box_spans);
+            self.collect_non_overlay_backgrounds(&params);
+        let overlay_rect_vertices = self.collect_overlay_backgrounds(&params);
         let chrome = self.collect_chrome_layers(&params);
 
         let mut stats = GlyphRenderStats::new();
@@ -1078,7 +1076,6 @@ impl WgpuRenderer {
 
             self.draw_box_backgrounds(
                 &mut ctx.pass,
-                faces,
                 &box_spans.spans,
                 frame_glyphs.background_alpha,
             );
@@ -1221,40 +1218,6 @@ impl WgpuRenderer {
         };
         let draw = self.parameters(uniforms.screen_size, uniforms.time);
         (logical_w, logical_h, draw)
-    }
-
-    fn face_has_rounded_box(faces: &FrameFaceMap, face_id: FaceId) -> bool {
-        faces
-            .get(&face_id)
-            .map(|f| f.box_corner_radius > 0)
-            .unwrap_or(false)
-    }
-
-    /// Whether this exact face paint is replaced by a rendered rounded fill.
-    /// Matching face, clip, row and primitive coverage keeps transient paint
-    /// complements independent even though their geometry is adjacent.
-    pub(super) fn paint_has_rounded_box_span(
-        gx: f32,
-        gy: f32,
-        width: f32,
-        height: f32,
-        face_id: FaceId,
-        clip: Option<&Rect>,
-        row_role: GlyphRowRole,
-        box_spans: &[BoxSpan],
-        faces: &FrameFaceMap,
-    ) -> bool {
-        let right = gx + width;
-        box_spans.iter().any(|s| {
-            s.face_id == face_id
-                && s.clip.as_ref() == clip
-                && s.row_role == row_role
-                && Self::face_has_rounded_box(faces, s.face_id)
-                && (s.y - gy).abs() < 0.5
-                && (s.height - height).abs() < 0.5
-                && gx >= s.x - 0.5
-                && right <= s.x + s.width + 0.5
-        })
     }
 
     pub(super) fn draw_rect_vertex_layer(

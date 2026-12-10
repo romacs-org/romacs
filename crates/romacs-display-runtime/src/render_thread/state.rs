@@ -229,9 +229,6 @@ impl RenderApp {
             quality_mode = ?next_policy.mode(),
             "applying render-quality policy"
         );
-        if !next_policy.allows_dynamic_effects() {
-            self.frame_windows.discard_top_level_renderer_effects();
-        }
         let effective = next_policy.effective_visual_config();
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.cursor_look = effective.cursor_look.clone();

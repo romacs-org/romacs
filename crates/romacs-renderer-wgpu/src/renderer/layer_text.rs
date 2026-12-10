@@ -12,7 +12,7 @@ use romacs_display_protocol::types::Color;
 use super::super::glyph_atlas::{
     AnyAtlasEntry, ComposedGlyphKey, GlyphKey, SubpixelRequest, WgpuGlyphAtlas,
 };
-use super::super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
+use super::super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex};
 use super::frame_pass::{BoxSpanSet, FrameParams, FramePassCtx};
 use super::overhang::{CoverageQuad, draw_coverage, push_coverage};
 use super::glyphs::{
@@ -1263,8 +1263,7 @@ impl WgpuRenderer {
         }
     }
 
-    /// Draw merged box-span borders (sharp rects and rounded SDF rings) for
-    /// one text pass.
+    /// Draw merged box-span borders for one text pass.
     fn draw_box_borders(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
@@ -1274,14 +1273,9 @@ impl WgpuRenderer {
         let render_pass = &mut ctx.pass;
         let faces = ctx.params.faces;
         let box_spans = &spans.spans;
-        // === Draw box borders (merged spans) ===
-        // Standard boxes (corner_radius=0): merged rect borders (top/bottom/left/right).
-        // Rounded boxes (corner_radius>0): SDF border ring.
+        // === Draw box borders (merged spans, top/bottom/left/right rects) ===
         {
-            // Sharp box borders as merged rect spans
             let mut sharp_border_vertices: Vec<RectVertex> = Vec::new();
-            // Rounded box borders via SDF
-            let mut rounded_border_vertices: Vec<RoundedRectVertex> = Vec::new();
 
             // Filter spans for this overlay pass
             let pass_spans: Vec<usize> = box_spans
@@ -1293,27 +1287,21 @@ impl WgpuRenderer {
 
             for &span_idx in &pass_spans {
                 let span = &box_spans[span_idx];
-                let (sharp_start, rounded_start) = (sharp_border_vertices.len(), rounded_border_vertices.len());
-                if let Some(face) = faces.get(&span.face_id)
-                    && self.append_box_border_geometry(
+                let sharp_start = sharp_border_vertices.len();
+                if let Some(face) = faces.get(&span.face_id) {
+                    self.append_box_border_geometry(
                         &mut sharp_border_vertices,
-                        &mut rounded_border_vertices,
                         span,
                         face,
                         ctx.params.device_scale,
                         0.0,
                         0.0,
-                    )
-                {
-                    self.frame_effects.animated_borders = true;
+                    );
                 }
                 super::root_picture::reach::note_points(
                     span.window,
                     Rect::new(span.x, span.y, span.width, span.height),
-                    sharp_border_vertices[sharp_start..]
-                        .iter()
-                        .map(|v| v.position)
-                        .chain(rounded_border_vertices[rounded_start..].iter().map(|v| v.position)),
+                    sharp_border_vertices[sharp_start..].iter().map(|v| v.position),
                 );
             }
 
@@ -1328,16 +1316,6 @@ impl WgpuRenderer {
                 render_pass.draw(0..sharp_border_vertices.len() as u32, 0..1);
             }
 
-            // Draw rounded box borders
-            if let Some(upload) =
-                self.arenas
-                    .rounded
-                    .upload(&self.device, &self.queue, &rounded_border_vertices)
-            {
-                render_pass.set_pipeline(&self.pipelines.rounded_rect);
-                render_pass.set_vertex_buffer(0, upload.buffer_slice());
-                render_pass.draw(0..rounded_border_vertices.len() as u32, 0..1);
-            }
         }
     }
 }

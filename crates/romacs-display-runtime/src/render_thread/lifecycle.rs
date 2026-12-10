@@ -289,7 +289,6 @@ impl RenderApp {
         self.evict_images();
 
         self.update_overlay_motion(now);
-        self.frame_windows.mark_active_top_level_visuals_dirty();
 
         // Stage 2 of the frame scheduling plan: legacy activity latches are
         // reconciled into the persistent frame coordinator, which owns
@@ -458,9 +457,6 @@ impl RenderApp {
                 continue;
             }
             let max_rate = Self::window_max_rate(window_state);
-            let dynamic_animation_rate = self.render_policy.dynamic_animation_rate(max_rate);
-            let dynamic_effects_allowed = dynamic_animation_rate.is_some();
-            let dynamic_animation_rate = dynamic_animation_rate.unwrap_or(max_rate);
             let frame_shader_active = self.render_policy.frame_post_scheduler_active(
                 frame_shader_installed,
                 window_state.render.compositor.current_frame.is_some()
@@ -470,19 +466,11 @@ impl RenderApp {
             // Stage 6: each active animation family (and dirty content)
             // submits its own typed demand so diagnostics can attribute the
             // demand, rather than one opaque catch-all.
-            let fx = &window_state.render.compositor.renderer_effects;
-            let effect_demands = [
-                (
-                    window_state.has_presentable_dirty_content(),
-                    DemandReason::Redisplay,
-                    max_rate,
-                ),
-                (
-                    dynamic_effects_allowed && fx.needs_redraw(),
-                    DemandReason::AnimatedBorder,
-                    dynamic_animation_rate,
-                ),
-            ];
+            let effect_demands = [(
+                window_state.has_presentable_dirty_content(),
+                DemandReason::Redisplay,
+                max_rate,
+            )];
             let mut action = PacingAction::Sleep;
             for (active, reason, rate) in effect_demands {
                 if active {

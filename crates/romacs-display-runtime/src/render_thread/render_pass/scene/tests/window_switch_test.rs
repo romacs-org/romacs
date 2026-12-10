@@ -50,14 +50,11 @@ fn two_windows(presentation: u64, selected: i64) -> FrameGlyphBuffer {
 
 /// One loop wake's frame-state work, as `handle_about_to_wait` does it
 /// before it declares demands; whether it left a demand: dirty content
-/// (`DemandReason::Redisplay`) or a renderer effect still drawing
-/// (`DemandReason::AnimatedBorder`). The test window has no native
-/// surface, so this reads its render state, not the window's.
+/// (`DemandReason::Redisplay`). The test window has no native surface, so
+/// this reads its render state, not the window's.
 fn wake_demands(app: &mut RenderApp) -> bool {
     app.refresh_frame_state();
-    app.frame_windows.mark_active_top_level_visuals_dirty();
-    let render = &app.frame_windows.primary_window().unwrap().render;
-    render.has_presentable_dirty_content() || render.compositor.renderer_effects.needs_redraw()
+    app.frame_windows.primary_window().unwrap().render.has_presentable_dirty_content()
 }
 
 /// Present the current frame as `draw_window` does, sampled at the time

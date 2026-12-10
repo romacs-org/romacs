@@ -164,8 +164,6 @@ pub(crate) enum DemandReason {
     /// dirty while an animation it draws goes on. The scenes alone are
     /// `frame_stats::SCENE_COMMITS`.
     Redisplay,
-    /// A box border drawn in an animated style.
-    AnimatedBorder,
     /// Showing, pulsing or clearing the evaluator's busy mark.
     BusyLogo,
 }

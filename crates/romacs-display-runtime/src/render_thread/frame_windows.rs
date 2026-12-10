@@ -1585,14 +1585,6 @@ impl GuiFrameWindowManager {
         });
     }
 
-    pub(super) fn mark_active_top_level_visuals_dirty(&mut self) -> bool {
-        let mut dirty = false;
-        self.for_each_top_level_window_mut(|window_state| {
-            dirty |= window_state.render.compositor.mark_active_visuals_dirty();
-        });
-        dirty
-    }
-
     pub(super) fn remove_child_frame_from_top_level_windows(&mut self, frame_id: u64) -> bool {
         let mut changed = false;
         self.for_each_top_level_window_mut(|window_state| {
@@ -1621,17 +1613,6 @@ impl GuiFrameWindowManager {
     pub(super) fn tick_top_level_child_frames(&mut self) {
         self.for_each_top_level_window_mut(|window_state| {
             window_state.render.compositor.child_frames.tick();
-        });
-    }
-
-    /// Discard renderer-owned animation timelines for every top-level window.
-    ///
-    /// A quality-policy downgrade must remove the state that advertises frame
-    /// demand, not merely disable the emitters that would eventually drain it.
-    pub(super) fn discard_top_level_renderer_effects(&mut self) {
-        self.for_each_top_level_window_mut(|window_state| {
-            window_state.render.compositor.renderer_effects =
-                romacs_renderer_wgpu::RendererFrameEffects::default();
         });
     }
 

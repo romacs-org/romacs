@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 use super::child_frames::ChildFrameManager;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
-use romacs_renderer_wgpu::{FullFrameTexture, RendererFrameEffects, WgpuGlyphAtlas};
+use romacs_renderer_wgpu::{FullFrameTexture, WgpuGlyphAtlas};
 
 mod child_frames;
 
@@ -35,7 +35,6 @@ pub(crate) struct FrameCompositor {
     pub glyph_atlas: Option<WgpuGlyphAtlas>,
     /// Content of the scene changed: the next frame must repaint layers.
     pub dirty: bool,
-    pub renderer_effects: RendererFrameEffects,
     /// Retained cursorless static scene for the compositor-only fast path
     /// (frame scheduling plan, Stage 4). Built lazily from the current frame
     /// and reused across cursor-only frames; invalidated on any full render.
@@ -50,16 +49,6 @@ pub(crate) struct FrameCompositor {
 }
 
 impl FrameCompositor {
-    /// Mark the scene dirty while a renderer effect still draws; whether one
-    /// does.
-    pub(in crate::render_thread) fn mark_active_visuals_dirty(&mut self) -> bool {
-        if !self.renderer_effects.needs_redraw() {
-            return false;
-        }
-        self.dirty = true;
-        true
-    }
-
     /// Halt or resume the motion of the text animations as the window loses
     /// or regains focus.
     pub(in crate::render_thread) fn focus_animations(&mut self, focused: bool) {
@@ -86,7 +75,6 @@ impl FrameCompositor {
             pending_child_frame_removals_to_present: Vec::new(),
             glyph_atlas,
             dirty: false,
-            renderer_effects: RendererFrameEffects::default(),
             retained_static: None,
             root_picture: None,
             shown_surfaces: HashSet::new(),

@@ -361,7 +361,7 @@ fn changing_max_rate_reanchors_without_waiting_for_the_old_period() {
             layers: LayerMask::TRANSIENT_OVERLAYS,
         },
         cadence: Cadence::MaxRate(NonZeroU16::new(rate).unwrap()),
-        reason: DemandReason::AnimatedBorder,
+        reason: DemandReason::BusyLogo,
     };
 
     assert_eq!(
@@ -398,7 +398,7 @@ fn max_rate_preserves_its_phase_after_a_year_of_missed_frames() {
             layers: LayerMask::TRANSIENT_OVERLAYS,
         },
         cadence: Cadence::MaxRate(rate),
-        reason: DemandReason::AnimatedBorder,
+        reason: DemandReason::BusyLogo,
     };
 
     c.submit_demand(win(1), demand, now);
@@ -433,7 +433,7 @@ fn late_reconciliation_consumes_the_expired_schedule_exactly_once() {
             layers: LayerMask::TRANSIENT_OVERLAYS,
         },
         cadence: Cadence::MaxRate(std::num::NonZeroU16::new(1).unwrap()),
-        reason: DemandReason::AnimatedBorder,
+        reason: DemandReason::BusyLogo,
     };
 
     assert_eq!(
@@ -452,7 +452,7 @@ fn late_reconciliation_consumes_the_expired_schedule_exactly_once() {
         PacingAction::RequestRedraw
     );
     let plan = c.begin_frame(win(1), tick_at(late));
-    assert!(plan.reasons.contains(DemandReason::AnimatedBorder));
+    assert!(plan.reasons.contains(DemandReason::BusyLogo));
     assert_eq!(
         c.submit_demand(win(1), demand, late.plus(Duration::from_nanos(1))),
         PacingAction::WakeAt(now.plus(Duration::from_secs(2))),
@@ -813,11 +813,10 @@ fn demand_reason_names_are_an_explicit_golden_in_index_order() {
             "platform_redraw",
             "debug_capture",
             "redisplay",
-            "animated_border",
             "busy_logo",
         ]
     );
-    assert_eq!(DemandReason::COUNT, 11);
+    assert_eq!(DemandReason::COUNT, 10);
 }
 
 #[test]
@@ -862,14 +861,14 @@ fn an_ambient_24_hz_demand_attributes_every_frame_it_drives() {
             layers: LayerMask::TRANSIENT_OVERLAYS,
         },
         cadence: Cadence::MaxRate(std::num::NonZeroU16::new(24).unwrap()),
-        reason: DemandReason::AnimatedBorder,
+        reason: DemandReason::BusyLogo,
     };
     let mut attributed = 0;
     for i in 0..10 {
         let at = now.plus(ms(42 * i));
         c.submit_demand(win(1), cycle, at);
         let plan = c.begin_frame(win(1), tick_at(at));
-        if plan.reasons.contains(DemandReason::AnimatedBorder) {
+        if plan.reasons.contains(DemandReason::BusyLogo) {
             attributed += 1;
         }
     }
@@ -951,7 +950,7 @@ fn servicing_never_leaves_an_elapsed_wake_deadline() {
                 layers: LayerMask::TRANSIENT_OVERLAYS,
             },
             cadence: Cadence::MaxRate(std::num::NonZeroU16::new(60).unwrap()),
-            reason: DemandReason::AnimatedBorder,
+            reason: DemandReason::BusyLogo,
         },
         now,
     );

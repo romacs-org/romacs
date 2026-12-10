@@ -3,7 +3,6 @@
 use self::deferred_resource::DeferredResource;
 use std::sync::Arc;
 mod deferred_resource;
-use romacs_display_protocol::face::BoxVerticalEdges;
 use romacs_display_protocol::frame_glyphs::FringeBitmapData;
 use romacs_display_protocol::types::Color;
 
@@ -26,7 +25,6 @@ mod paint;
 mod panes;
 mod target;
 pub use target::{NativeContentPlacement, RenderTarget};
-mod frame_effects;
 mod frame_pass;
 mod full_frame_texture;
 pub use full_frame_texture::FullFrameTexture;
@@ -58,7 +56,6 @@ mod stats;
 mod svg_mask;
 mod tree_connector;
 mod ui_overlays;
-pub use frame_effects::RendererFrameEffects;
 pub(crate) use resources::*;
 pub use stats::*;
 
@@ -130,8 +127,6 @@ pub struct WgpuRenderer {
     /// Whether the frame has the focus, which lights its cursor; the
     /// compositor sets it before each frame.
     pub cursor_focused: bool,
-    /// What the frame being drawn left animating (`with_frame_effects`).
-    pub(super) frame_effects: RendererFrameEffects,
     /// The renderer's epoch, which the shaders' time counts from.
     pub(super) render_start_time: romacs_display_protocol::frame_time::EventTime,
     pub glyph_stats: GlyphRenderStats,
@@ -777,7 +772,6 @@ impl WgpuRenderer {
             scale_factor,
             cursor_look: romacs_display_protocol::CursorLookConfig::default(),
             cursor_focused: true,
-            frame_effects: RendererFrameEffects::default(),
             render_start_time,
             glyph_stats: GlyphRenderStats::new(),
             frame_sample: romacs_display_protocol::frame_time::FrameSample::new(
@@ -1049,134 +1043,49 @@ impl WgpuRenderer {
         corner_radius: f32,
         color: &Color,
     ) {
-        self.add_rounded_rect_with_box_vertical_edges(
-            vertices,
-            x,
-            y,
-            width,
-            height,
-            border_width,
-            corner_radius,
-            color,
-            BoxVerticalEdges::Both,
-        );
+        self.push_rounded_rect(vertices, (x, y, width, height), border_width, corner_radius, color, (0, 1.0));
     }
 
-    /// Emit a solid rounded box while honoring GNU's independently owned
-    /// left/right box-run sides.
-    #[allow(clippy::too_many_arguments)]
-    fn add_rounded_rect_with_box_vertical_edges(
-        &self,
-        vertices: &mut Vec<RoundedRectVertex>,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        border_width: f32,
-        corner_radius: f32,
-        color: &Color,
-        box_vertical_edges: BoxVerticalEdges,
-    ) {
-        self.add_rounded_rect_styled_with_box_vertical_edges(
-            vertices,
-            x,
-            y,
-            width,
-            height,
-            border_width,
-            corner_radius,
-            color,
-            0,
-            1.0,
-            &Color::TRANSPARENT,
-            box_vertical_edges,
-        );
-    }
-
-    /// Emit a styled rounded box with explicit vertical terminal ownership.
-    ///
-    /// An unowned side is represented by extending the SDF's logical box past
-    /// that side while clipping the emitted quad at the layout boundary.  The
-    /// result retains square-ended top/bottom rails and the background fill,
-    /// but neither a vertical cap nor a rounded corner is rasterized there.
-    #[allow(clippy::too_many_arguments)]
+    /// Emit a rounded box drawn in style STYLE_ID at SPEED (the shader's
+    /// shadow sigma or glow reach; `rounded_rect.wgsl`).
     pub(super) fn add_rounded_rect_styled(
         &self,
         vertices: &mut Vec<RoundedRectVertex>,
-        (x, y, width, height): (f32, f32, f32, f32),
+        rect: (f32, f32, f32, f32),
         corner_radius: f32,
         color: &Color,
         style_id: u32,
         speed: f32,
     ) {
-        self.add_rounded_rect_styled_with_box_vertical_edges(
-            vertices, x, y, width, height, 0.0, corner_radius, color, style_id, speed,
-            &Color::TRANSPARENT, BoxVerticalEdges::Both,
-        );
+        self.push_rounded_rect(vertices, rect, 0.0, corner_radius, color, (style_id, speed));
     }
 
-    fn add_rounded_rect_styled_with_box_vertical_edges(
+    /// The quad of one rounded box, padded for the falloff its style draws
+    /// past the box.
+    fn push_rounded_rect(
         &self,
         vertices: &mut Vec<RoundedRectVertex>,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
+        (x, y, width, height): (f32, f32, f32, f32),
         border_width: f32,
         corner_radius: f32,
         color: &Color,
-        style_id: u32,
-        speed: f32,
-        color2: &Color,
-        box_vertical_edges: BoxVerticalEdges,
+        (style_id, speed): (u32, f32),
     ) {
-        // Extra padding: glow/neon effects need more room for falloff
         let padding = match style_id {
-            4 | 5 => 12.0,
             11 => speed * 3.0 + 1.0, // shadow: three sigma
             12 => speed + 1.0,       // glow: its reach
-            10 => border_width + 2.0, // heartbeat expands border
             _ => 1.0,
         };
-        let open_extension = corner_radius + padding + 2.0;
-        let rect_x = if box_vertical_edges.owns_left() {
-            x
-        } else {
-            x - open_extension
-        };
-        let rect_right = if box_vertical_edges.owns_right() {
-            x + width
-        } else {
-            x + width + open_extension
-        };
-        let x0 = if box_vertical_edges.owns_left() {
-            x - padding
-        } else {
-            x
-        };
-        let y0 = y - padding;
-        let x1 = if box_vertical_edges.owns_right() {
-            x + width + padding
-        } else {
-            x + width
-        };
-        let y1 = y + height + padding;
-
-        let rect_min = [rect_x, y];
-        let rect_max = [rect_right, y + height];
-        let params = [border_width, corner_radius];
-        let color_arr = [color.r, color.g, color.b, color.a];
-        let style_params = [style_id as f32, speed, 0.0, 0.0];
-        let color2_arr = [color2.r, color2.g, color2.b, color2.a];
-
+        let (x0, y0) = (x - padding, y - padding);
+        let (x1, y1) = (x + width + padding, y + height + padding);
         let v = |px: f32, py: f32| RoundedRectVertex {
             position: [px, py],
-            color: color_arr,
-            rect_min,
-            rect_max,
-            params,
-            style_params,
-            color2: color2_arr,
+            color: [color.r, color.g, color.b, color.a],
+            rect_min: [x, y],
+            rect_max: [x + width, y + height],
+            params: [border_width, corner_radius],
+            style_params: [style_id as f32, speed, 0.0, 0.0],
+            color2: [0.0; 4],
         };
 
         // Two triangles forming the quad

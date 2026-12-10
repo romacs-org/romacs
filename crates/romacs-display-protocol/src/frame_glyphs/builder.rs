@@ -6,7 +6,7 @@ use super::{
 };
 use crate::cursor::CursorStyle;
 use crate::face::{
-    BoxBorderStyle, BoxType, BoxVerticalEdges, Face, FaceAttributes, UnderlineStyle,
+    BoxType, BoxVerticalEdges, Face, FaceAttributes, UnderlineStyle,
 };
 use crate::types::{
     Color, DisplayFrameId, DisplayWindowId, FaceId, ImageId, Px, Rect, SurfaceId,
@@ -66,10 +66,6 @@ impl FrameGlyphBuffer {
             box_type: BoxType::None,
             box_line_width: Default::default(),
             box_vertical_line_width: None,
-            box_corner_radius: 0,
-            box_border_style: BoxBorderStyle::Solid,
-            box_border_speed: 1.0,
-            box_color2: None,
             font_file_path: None,
             font_ascent: 0,
             font_descent: 0,

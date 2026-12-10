@@ -299,55 +299,6 @@ impl From<i32> for BoxLineWidth {
     }
 }
 
-/// Fancy box border style — a Romacs extension to GNU's box faces.
-///
-/// The numeric codes are the wire values used by the C-side
-/// `fill_face_data()` (`FaceDataFFI::box_border_style`) and by the
-/// GPU border shader's style id.
-#[repr(u32)]
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Default,
-    IntoPrimitive,
-    TryFromPrimitive,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[non_exhaustive]
-pub enum BoxBorderStyle {
-    #[default]
-    Solid = 0,
-    Rainbow = 1,
-    AnimatedRainbow = 2,
-    Gradient = 3,
-    Glow = 4,
-    Neon = 5,
-    Dashed = 6,
-    Comet = 7,
-    Iridescent = 8,
-    Fire = 9,
-    Heartbeat = 10,
-}
-
-impl BoxBorderStyle {
-    pub fn from_gnu_code(code: u32) -> Option<Self> {
-        Self::try_from(code).ok()
-    }
-
-    pub fn gnu_code(self) -> u32 {
-        self.into()
-    }
-
-    /// True for any animated/fancy style (everything except plain solid).
-    pub fn is_fancy(self) -> bool {
-        self != Self::Solid
-    }
-}
-
 /// One past the last GNU basic face id; dynamic face ids start here.
 pub(crate) const FIRST_DYNAMIC_FACE_ID: u32 = 20;
 
@@ -409,18 +360,6 @@ pub struct Face {
     /// `box_line_width''s magnitude.
     pub box_vertical_line_width: Option<BoxLineWidth>,
 
-    /// Box corner radius (0 = sharp corners)
-    pub box_corner_radius: i32,
-
-    /// Fancy border style; see [`BoxBorderStyle`].
-    pub box_border_style: BoxBorderStyle,
-
-    /// Animation speed multiplier for fancy border effects (default 1.0)
-    pub box_border_speed: f32,
-
-    /// Secondary box color (for gradient, neon, etc.)
-    pub box_color2: Option<Color>,
-
     /// Absolute path to the resolved font file (from Fontconfig), if available.
     /// Used to pre-load the exact font file into cosmic-text's fontdb.
     pub font_file_path: Option<String>,
@@ -467,10 +406,6 @@ impl Default for Face {
             box_type: BoxType::None,
             box_line_width: BoxLineWidth::default(),
             box_vertical_line_width: None,
-            box_corner_radius: 0,
-            box_border_style: BoxBorderStyle::Solid,
-            box_border_speed: 1.0,
-            box_color2: None,
             font_file_path: None,
             font_ascent: 0,
             font_descent: 0,

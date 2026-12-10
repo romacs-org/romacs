@@ -281,21 +281,6 @@ impl WgpuRenderer {
                     let bg = frame.resolved_face(*face_id).bg;
                     let (by, bh) = if row_role.is_chrome() { (*y, *height) } else { row_bands.stretch_span(*window_id, *face_id, faces, bg, *y, *height) };
                     let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
-                    let face_id = paint.face_id();
-                    let effective_clip = paint.clip();
-                    if Self::paint_has_rounded_box_span(
-                        *x,
-                        *y,
-                        *width,
-                        *height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        &box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
                     self.add_paint_rect(
                         &mut bg_vertices,
                         &bg,
@@ -308,21 +293,6 @@ impl WgpuRenderer {
                     let bg_color = frame.resolved_face(*face_id).bg;
                     let (by, bh) = if row_role.is_chrome() { (*y, *height) } else { row_bands.char_span(*window_id, *face_id, faces, *baseline, bg_color, *y, *height) };
                     let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
-                    let face_id = paint.face_id();
-                    let effective_clip = paint.clip();
-                    if Self::paint_has_rounded_box_span(
-                        *x,
-                        *y,
-                        *width,
-                        *height,
-                        face_id,
-                        effective_clip.as_ref(),
-                        *row_role,
-                        &box_spans,
-                        faces,
-                    ) {
-                        continue;
-                    }
                     self.add_paint_rect(
                         &mut bg_vertices,
                         &bg_color,
@@ -928,16 +898,8 @@ impl WgpuRenderer {
         for span in box_spans {
             if let Some(face) = faces.get(&span.face_id) {
                 self.append_required_box_background_fill_geometry(&mut bg_vertices, &span, offset_x, offset_y);
-                self.append_rounded_box_fill_geometry(
-                    &mut rounded_fill_vertices,
-                    &span,
-                    face,
-                    offset_x,
-                    offset_y,
-                );
                 self.append_box_border_geometry(
                     &mut sharp_border_vertices,
-                    &mut rounded_border_vertices,
                     &span,
                     face,
                     device_scale,
@@ -1345,9 +1307,6 @@ impl WgpuRenderer {
     }
 
     /// Merge adjacent boxed glyphs into spans for proper border rendering.
-    ///
-    /// All box faces get span-merged. Rounded boxes (corner_radius > 0) get SDF
-    /// treatment; standard boxes (corner_radius = 0) get rect borders.
     fn merge_box_spans(&self, frame: &FrameGlyphBuffer) -> Vec<BoxSpan> {
         collect_frame_box_spans(frame, &frame.faces)
     }
