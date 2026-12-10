@@ -52,9 +52,9 @@ impl Vm {
         self.note_frame_listed(buffer);
         FrameBuffers { list: self.alloc_cons(buffer, Value::NIL), buried: Value::NIL }
     }
-    /// BUFFER is, or was, in a frame's list (`BufferState::frame_listed`).
+    /// BUFFER is, or was, in a frame's list (`KillHints::frame_listed`).
     fn note_frame_listed(&mut self, buffer: Value) {
-        if let Ok(state) = self.buffer_state_mut(buffer) { state.frame_listed = true; }
+        if let Ok(state) = self.buffer_state_mut(buffer) { state.kill_hints.set_frame_listed(); }
     }
     fn frame_buffers(&self, frame: Value) -> Result<FrameBuffers> {
         Ok(self.frame(frame)?.buffers)
@@ -95,7 +95,7 @@ impl Vm {
     /// live frame's lists. A buffer no list ever held, a temp buffer, has
     /// none to leave.
     fn discard_frame_buffer(&mut self, buffer: Value) -> Result<()> {
-        if !self.buffer_state(buffer).is_ok_and(|s| s.frame_listed) { return Ok(()); }
+        if !self.buffer_state(buffer).is_ok_and(|s| s.kill_hints.frame_listed()) { return Ok(()); }
         for frame in self.frames() {
             let FrameBuffers { list, buried } = self.frame_buffers(frame)?;
             let list = self.discard_buffer_from_list(buffer, list, false)?;
