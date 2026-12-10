@@ -4374,7 +4374,7 @@ fn t2_remember_leaf(e: &mut Engine<'_>, function: Value, target: Value, argc: us
 /// `None` after recording the fault.
 #[inline(always)]
 fn resolve_function(e: &mut Engine<'_>, target: Value) -> Option<Value> {
-    if !symbol_entry(target) {
+    if !symbol_entry(target) && target != Value::TRUE {
         return Some(target);
     }
     let Some((slot, _)) = remembered_slot(e, target) else {
@@ -4548,8 +4548,7 @@ fn remember_leaf(e: &mut Engine<'_>, site: usize, symbol: Value, target: Value, 
 fn t2_resolve(e: &mut Engine<'_>, target: Value) -> Option<Value> {
     let mut target = target;
     let mut aliases = 0;
-    while target.tag_is(7) && target != Value::UNBOUND {
-        let slot = target.payload() as usize - 1;
+    while let Some(slot) = called_slot(e.vm, target) {
         let Some(entry) = e.vm.slots.get(slot) else {
             fail(e, "invalid symbol");
             return None;
@@ -4566,6 +4565,12 @@ fn t2_resolve(e: &mut Engine<'_>, target: Value) -> Option<Value> {
         }
     }
     Some(target)
+}
+/// The slot whose function cell a call of TARGET reads: a symbol's, and
+/// `t`'s, which is no slot reference, by its name (`Leaf::cell_slot`).
+fn called_slot(vm: &Vm, target: Value) -> Option<usize> {
+    if target == Value::TRUE { return vm.names.get("t").copied(); }
+    (target.tag_is(7) && target != Value::UNBOUND).then(|| target.payload() as usize - 1)
 }
 /// Spread `apply`'s arguments at AT, the caller's end, where the callee's
 /// window will start; `None` after recording the error. A spread the file

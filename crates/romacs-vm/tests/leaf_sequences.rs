@@ -161,22 +161,18 @@ fn sort_native_path_takes_only_what_a_call_would_call() {
     }
     // Sol's round-3 case: `t`'s cell, which is no slot reference, holding
     // a macro wrapping the built-in subr; and `symbol-function` reading the
-    // macro flag back through the same slot lookup.
-    // The native path refuses it and the call signals. Which error is the
-    // dispatcher's: pinned GNU says invalid-function; Romacs's dispatcher
-    // does not read `t`'s cell at all yet, and says void-function.
+    // macro flag back through the same slot lookup. The native path refuses
+    // it, and the dispatcher signals invalid-function, as pinned GNU does.
     for op in ["<", ">"] {
         check(&format!("t_macro_{op}"),
-              &format!("(let ((old (symbol-function t))) (unwind-protect (progn (fset 't (cons 'macro (symbol-function '{op}))) (condition-case nil (progn (sort [1 3 2] t) 'sorted) (error 'signalled))) (fset 't old)))"),
-              "signalled");
+              &format!("(let ((old (symbol-function t))) (unwind-protect (progn (fset 't (cons 'macro (symbol-function '{op}))) (condition-case e (progn (sort [1 3 2] t) 'sorted) (error (car e)))) (fset 't old)))"),
+              "invalid-function");
     }
-    // `t` holding the plain `>`: the native path gives what the general
-    // path gives. That is void-function today, because the dispatcher
-    // doesn't read `t`'s cell (pinned GNU sorts); when romacs#309 is fixed,
-    // this and sort's nil/t fallback change together.
+    // `t` holding the plain `>`: the native path (fixnums) and the general
+    // path (a float among them) both sort by it, as pinned GNU does.
     check("t_plain_greater_matches_the_general_path",
           "(let ((old (symbol-function t))) (unwind-protect (progn (fset 't (symbol-function '>)) (list (condition-case e (sort [1 3 2] t) (error (car e))) (condition-case e (sort (list 1.5 3 2) t) (error (car e))))) (fset 't old)))",
-          "(void-function void-function)");
+          "([3 2 1] (3 2 1.5))");
     check("t_symbol_function_macro",
           "(let ((old (symbol-function t))) (unwind-protect (progn (fset 't (cons 'macro (symbol-function '>))) (car-safe (symbol-function 't))) (fset 't old)))",
           "macro");
@@ -186,5 +182,34 @@ fn sort_native_path_takes_only_what_a_call_would_call() {
         check(&format!("uninterned_macro_{op}"),
               &format!("(let ((p (make-symbol \"sort-macro\"))) (fset p (cons 'macro (symbol-function '{op}))) (condition-case e (sort [1 3 2] p) (error (car e))))"),
               "invalid-function");
+    }
+}
+
+/// SOURCE printed by pinned GNU (`ROMACS_GNU_ORACLE`).
+fn gnu(source: &str) -> String {
+    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
+    let output = std::process::Command::new(oracle).args(["-Q", "--batch", "--eval", &format!("(prin1 {source})")]).output().unwrap();
+    assert!(output.status.success(), "{source}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// A call whose function is `t` reads `t`'s function cell, as any symbol's
+/// is read: `funcall`, `apply` and `sort`'s two paths (romacs#309).
+#[test]
+fn a_call_of_t_reads_its_function_cell_as_gnu_does() {
+    for (setup, call) in [
+        ("(fset 't #'+)", "(funcall t 1 2)"),
+        ("(fset 't #'+)", "(apply t '(1 2))"),
+        ("(fset 't (symbol-function '>))", "(sort [1 3 2] t)"),
+        ("(fset 't (symbol-function '>))", "(sort (list 1.5 3 2) t)"),
+        ("(fset 't (cons 'macro (symbol-function '>)))", "(sort [1 3 2] t)"),
+        ("(fset 't (cons 'macro (symbol-function '>)))", "(funcall t 1 2)"),
+        ("nil", "(funcall nil 1 2)"),
+    ] {
+        let source = format!("(progn {setup} (condition-case e {call} (error (car e))))");
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let actual = vm.eval_source(&source).and_then(romacs_vm::Local::display).unwrap_or_else(|e| format!("ERROR: {e}"));
+        assert_eq!(actual, gnu(&source), "{source}");
     }
 }
