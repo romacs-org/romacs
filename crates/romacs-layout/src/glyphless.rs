@@ -153,7 +153,7 @@ impl Glyphless {
         let bg = frame.faces.get(&face).map(|f| f.background).unwrap_or_default();
         let fill = |frame: &mut FrameGlyphBuffer, face: FaceId, (x, y, w, h): (f32, f32, f32, f32)| {
             let bg = frame.faces.get(&face).map(|f| f.background).unwrap_or_default();
-            frame.add_stretch(x, y, w, h, bg, face, false);
+            frame.add_stretch(x, y, w, h, bg, face);
         };
         fill(frame, face, (x, y, width + trail, height));
         let cell = frame.glyphs.len() - 1;

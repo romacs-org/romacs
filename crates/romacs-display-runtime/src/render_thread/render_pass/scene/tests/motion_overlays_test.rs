@@ -20,7 +20,7 @@ fn overlays_draw_over_the_root_and_a_child_frame_at_its_origin_and_clip() {
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
     let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
-    root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     root.motion_overlays.push(rule(Rect::new(0.0, 56.0, 40.0, 8.0), [255, 0, 0]));
     render.set_current_frame(Some(root.clone()));
     let mut child = picture(43, 42, 64.0);
@@ -53,7 +53,7 @@ fn a_faded_childs_overlays_fade_with_it_once() {
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
     let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
-    root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     render.set_current_frame(Some(root.clone()));
     let mut child = picture(43, 42, 64.0);
     child.motion_overlays.push(rule(Rect::new(4.0, 30.0, 40.0, 8.0), [0, 0, 255]));
@@ -83,7 +83,7 @@ fn a_dismissed_childs_ghost_fades_with_its_overlays_then_draws_nothing() {
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
     let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
-    root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     render.set_current_frame(Some(root.clone()));
     let mut child = picture(43, 42, 64.0);
     child.motion_overlays.push(rule(Rect::new(4.0, 30.0, 40.0, 8.0), [0, 0, 255]));
@@ -139,7 +139,7 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
     let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
-    root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     render.set_current_frame(Some(root.clone()));
     // The card: window 7's text "ab R cd" on a row at Y 16.
     let mut card = picture(43, 42, 64.0);
@@ -192,10 +192,10 @@ fn only_a_child_drawn_on_the_target_by_a_pass_that_succeeds_is_recorded() {
     let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     // A root larger than the target it is drawn on.
     let mut root = FrameGlyphBuffer::with_size(400.0, 400.0);
-    root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     render.set_current_frame(Some(root.clone()));
     let mut away = picture(43, 42, 64.0);
-    away.set_frame_identity(DisplayFrameId::new(43), DisplayFrameId::new(42), 200.0, 200.0, 1, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut away, DisplayFrameId::new(43), DisplayFrameId::new(42), 200.0, 200.0, 1, 0.0, Color::BLACK, 1.0);
     render.compositor.child_frames.set_motion(true);
     assert!(render.update_child_frame(away));
     let start = observe_platform_now();
@@ -211,11 +211,11 @@ fn only_a_child_drawn_on_the_target_by_a_pass_that_succeeds_is_recorded() {
     // A pass that fails: the opaque child draws, the translucent one has no
     // opacity picture to composite through.
     let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
-    root.set_frame_identity(DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     render.set_current_frame(Some(root.clone()));
     assert!(render.update_child_frame(picture(44, 42, 32.0)));
     let mut over = picture(45, 42, 32.0);
-    over.set_frame_identity(DisplayFrameId::new(45), DisplayFrameId::new(42), 40.0, 8.0, 2, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut over, DisplayFrameId::new(45), DisplayFrameId::new(42), 40.0, 8.0, 2, 0.0, Color::BLACK, 1.0);
     assert!(render.update_child_frame(over));
     render.compositor.child_frames.advance_reveals(shown);
     render.compositor.child_frames.advance_reveals(shown.plus(Duration::from_millis(200)));

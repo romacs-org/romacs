@@ -14,16 +14,15 @@ const AT_RAW_COORDINATES: u32 = 2;
 
 fn blank_frame(presentation: PresentationId) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
-    frame.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut frame,
         DisplayFrameId::new(FRAME),
         DisplayFrameId::new(0),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     frame.presentation_id = presentation;

@@ -206,7 +206,7 @@ fn a_fading_ghost_keeps_the_frame_off_the_retained_scene_until_it_ends() {
     use std::time::Duration;
     let placed = |id, parent| {
         let mut frame = FrameGlyphBuffer::with_size(20.0, 20.0);
-        frame.set_frame_identity(DisplayFrameId::new(id), DisplayFrameId::new(parent), 0.0, 0.0, 1, false, 0.0, Color::BLACK, false, 1.0);
+        crate::render_thread::place_frame(&mut frame, DisplayFrameId::new(id), DisplayFrameId::new(parent), 0.0, 0.0, 1, 0.0, Color::BLACK, 1.0);
         frame
     };
     let mut render = super::GuiFrameRenderState::new_without_device(42);

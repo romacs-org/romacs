@@ -7,16 +7,15 @@ use romacs_renderer_wgpu::renderer::{NativeContentPlacement, RenderTarget};
 pub(super) fn pane_frame() -> FrameGlyphBuffer {
     let mut root = picture(42, 0, W as f32);
     root.height = H as f32;
-    root.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut root,
         DisplayFrameId::new(42),
         DisplayFrameId::new(0),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     root

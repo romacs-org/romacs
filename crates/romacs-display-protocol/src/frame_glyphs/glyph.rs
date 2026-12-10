@@ -155,10 +155,10 @@ pub enum FrameGlyph {
         /// Face ID for font lookup and all visual face attributes.
         ///
         /// Foreground/background colors, font weight/size, italic, and the
-        /// underline/strike-through/overline/overstrike decorations are NOT
+        /// underline/strike-through/overline decorations are NOT
         /// stored per glyph; they are resolved from the frame face table by
         /// this id at draw time via [`FrameGlyphBuffer::resolved_face`]. The
-        /// build path (`set_face`/`set_face_with_font`) populates
+        /// build path (`set_face_with_font`) populates
         /// `FrameGlyphBuffer::faces` for every emitted `face_id`, so the
         /// lookup is always valid.
         face_id: FaceId,

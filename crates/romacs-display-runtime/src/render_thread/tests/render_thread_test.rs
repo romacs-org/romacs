@@ -242,16 +242,15 @@ fn s1b_visible_cursor_poll_preserves_preedit() {
 fn presentation_frame(frame_id: u64, parent_id: u64, presentation: u64) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
     frame.presentation_id = romacs_display_protocol::PresentationId::new(presentation);
-    frame.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut frame,
         romacs_display_protocol::DisplayFrameId::new(frame_id),
         romacs_display_protocol::DisplayFrameId::new(parent_id),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         romacs_display_protocol::Color::BLACK,
-        false,
         1.0,
     );
     frame
@@ -592,8 +591,17 @@ fn a_blinked_off_cursor_keeps_the_drawn_ime_preedit() {
     let frame = |presentation: u64, blinked_off: bool| {
         let mut frame = frame_with_cursor(CursorStyle::FilledBox);
         frame.presentation_id = romacs_display_protocol::PresentationId::new(presentation);
-        frame.set_frame_identity(romacs_display_protocol::DisplayFrameId::new(id), romacs_display_protocol::DisplayFrameId::new(0),
-            0.0, 0.0, 0, false, 0.0, romacs_display_protocol::Color::BLACK, false, 1.0);
+        crate::render_thread::place_frame(
+            &mut frame,
+            romacs_display_protocol::DisplayFrameId::new(id),
+            romacs_display_protocol::DisplayFrameId::new(0),
+            0.0,
+            0.0,
+            0,
+            0.0,
+            romacs_display_protocol::Color::BLACK,
+            1.0,
+        );
         if blinked_off {
             frame.window_cursors.clear();
             frame.cursor_blinked_off = true;

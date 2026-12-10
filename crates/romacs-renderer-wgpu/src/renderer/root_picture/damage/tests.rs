@@ -14,18 +14,21 @@ const ROW: f32 = 20.0;
 fn frame(left: &[&str], right: &[&str]) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(400.0, 400.0);
     frame.background = Color::BLACK;
-    frame.set_face(
+    frame.set_face_with_font(
         FaceId::new(0),
         Color::WHITE,
         None,
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     for (window, x0, lines) in [(1, 0.0, left), (2, 200.0, right)] {
         frame.set_draw_context(DisplayWindowId::new(window), GlyphRowRole::Text, None);
@@ -70,7 +73,7 @@ fn an_equal_frame_repaints_nothing_whatever_its_cursors() {
 #[test]
 fn a_stretch_only_run_does_not_count_as_a_reused_row() {
     let mut f = frame(&[], &["x"]);
-    f.add_stretch(200.0, ROW, 10.0, ROW, Color::BLACK, FaceId::new(0), false);
+    f.add_stretch(200.0, ROW, 10.0, ROW, Color::BLACK, FaceId::new(0));
     assert_eq!(planned(&f, &f), Plan::Clean { rows: 1 });
 }
 
@@ -84,7 +87,7 @@ fn an_image_only_run_does_not_count_as_a_reused_row() {
 #[test]
 fn a_run_with_a_character_after_a_stretch_counts_as_a_reused_row() {
     let mut f = frame(&[], &[]);
-    f.add_stretch(200.0, 0.0, 10.0, ROW, Color::BLACK, FaceId::new(0), false);
+    f.add_stretch(200.0, 0.0, 10.0, ROW, Color::BLACK, FaceId::new(0));
     f.add_char('x', 210.0, 0.0, 10.0, ROW, 15.0, false);
     assert_eq!(planned(&f, &f), Plan::Clean { rows: 1 });
 }
@@ -195,18 +198,21 @@ fn a_change_of_setting_or_of_a_face_both_frames_name_repaints_whole() {
     face.faces.get_mut(&FaceId::new(0)).unwrap().foreground = Color::rgb(1.0, 0.0, 0.0);
     assert_eq!(planned(&old, &face), Plan::Whole);
     let mut added = old.clone();
-    added.set_face(
+    added.set_face_with_font(
         FaceId::new(7),
         Color::WHITE,
         None,
+        "monospace",
         700,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     assert_eq!(
         planned(&old, &added),
@@ -234,7 +240,7 @@ fn changes_on_too_many_runs_are_a_whole_repaint_before_they_are_joined() {
     // meeting, which joining would compare pairwise.
     let tall = |pick: bool| {
         let mut f = FrameGlyphBuffer::with_size(400.0, 20_000.0);
-        f.set_face(FaceId::new(0), Color::WHITE, None, 400, false, 0, None, 0, None, 0, None);
+        f.set_face_with_font(FaceId::new(0), Color::WHITE, None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
         f.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
         for row in 0..1000u16 {
             let ch = if pick && row % 2 == 0 { 'b' } else { 'a' };

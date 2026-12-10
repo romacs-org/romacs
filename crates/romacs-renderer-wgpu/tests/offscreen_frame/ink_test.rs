@@ -23,7 +23,7 @@ fn overhang_frame() -> FrameGlyphBuffer {
     let (boxed, text) = (FaceId::new(31), FaceId::new(32));
     // The last face set is the one characters take.
     for face in [boxed, text] {
-        frame.set_face(face, Color::WHITE, Some(Color::BLACK), 400, false, 0, None, 0, None, 0, None);
+        frame.set_face_with_font(face, Color::WHITE, Some(Color::BLACK), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
     }
     let face = frame.faces.get_mut(&boxed).unwrap();
     face.attributes |= FaceAttributes::BOX;
@@ -32,7 +32,7 @@ fn overhang_frame() -> FrameGlyphBuffer {
     face.box_line_width = (-1).into();
     face.box_vertical_line_width = Some((-8).into());
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(AREA));
-    frame.add_stretch(16.0, 4.0, 1.0, 16.0, Color::BLACK, boxed, false);
+    frame.add_stretch(16.0, 4.0, 1.0, 16.0, Color::BLACK, boxed);
     frame.add_char('M', 10.0, 34.0, 10.0, 18.0, 14.0, false);
     if let Some(FrameGlyph::Char { ink_clip, .. }) = frame.glyphs.last_mut() { *ink_clip = Some(INK); }
     frame
@@ -75,7 +75,7 @@ fn clear(h: &mut Harness, color: Color) {
 fn highlighted_frame() -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
     frame.background = Color::rgb(0.2, 0.2, 0.2);
-    frame.set_face(FaceId::new(33), Color::WHITE, Some(Color::rgb(0.0, 0.3, 1.0)), 400, false, 0, None, 0, None, 0, None);
+    frame.set_face_with_font(FaceId::new(33), Color::WHITE, Some(Color::rgb(0.0, 0.3, 1.0)), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(AREA));
     frame.add_char('W', 10.0, 34.0, 10.0, 18.0, 14.0, false);
     if let Some(FrameGlyph::Char { ink_clip, .. }) = frame.glyphs.last_mut() { *ink_clip = Some(INK); }
@@ -153,7 +153,7 @@ fn glass(h: &mut Harness, inked: bool) -> Vec<u8> {
     child.background = Color::rgb(0.1, 0.1, 0.3);
     child.layer.radius = 24.0;
     child.layer.outline = Some(Color::RED);
-    child.set_face(FaceId::new(0), Color::WHITE, None, 400, false, 0, None, 0, None, 0, None);
+    child.set_face_with_font(FaceId::new(0), Color::WHITE, None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
     child.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     for row in 0..8u8 {
         for col in 0..14u8 {

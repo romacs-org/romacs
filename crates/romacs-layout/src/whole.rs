@@ -212,7 +212,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
                     let to = snapshot.width as f32;
                     if !hidden && body_height > 0.0 && y < body_height && y + row_height > 0.0 && to > from {
                         frame.add_stretch(ox + from, oy + y, to - from, row_height, color(snapshot.faces[index].background),
-                                          FaceId::new(face_base + index as u32), false);
+                                          FaceId::new(face_base + index as u32));
                     }
                 }
                 if visible_end == row_start && fully_visible(y, row_height) { visible_end = byte + 1; }
@@ -353,7 +353,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
         let cursor = match &shown {
             Shown::Tab => {
                 if visible {
-                    frame.add_stretch(ox + x, oy + y, advance_px, height, color(snapshot.faces[index].background), id, false);
+                    frame.add_stretch(ox + x, oy + y, advance_px, height, color(snapshot.faces[index].background), id);
                     stretch_edges(frame);
                 }
                 // GNU's cursor on a stretch is no wider than a column
@@ -363,7 +363,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
             // A stretch that is not positive is no glyph (nglyphs 0).
             Shown::Stretch(_) => {
                 if visible && advance_px > 0.0 {
-                    frame.add_stretch(ox + x, oy + y, advance_px, height, color(snapshot.faces[index].background), id, false);
+                    frame.add_stretch(ox + x, oy + y, advance_px, height, color(snapshot.faces[index].background), id);
                     if let Some(romacs_display_protocol::FrameGlyph::Stretch { tree: to, rule, .. }) = frame.glyphs.last_mut() { (*to, *rule) = (tree.as_ref().map(|t| Box::new(crate::tree::connector(t))), ruled.map(crate::tree::rule)); } stretch_edges(frame);
                 }
                 advance_px.clamp(0.0, metrics[0].2)
@@ -371,7 +371,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
             // The slot in the face's background, the image's slice in it.
             Shown::Image(image) => {
                 if visible {
-                    frame.add_stretch(ox + x, oy + y, advance_px, height, color(snapshot.faces[index].background), id, false);
+                    frame.add_stretch(ox + x, oy + y, advance_px, height, color(snapshot.faces[index].background), id);
                     // The body: where the image, a surface, or a failed
                     // image's outline goes.
                     let (_, _, sw, sh) = image.source;
@@ -406,7 +406,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
                     if !shown {
                         let ink = color(snapshot.faces[index].foreground);
                         for (sx, sy, w, h) in [(bx, by, bw, 1.0), (bx, by + bh - 1.0, bw, 1.0), (bx, by, 1.0, bh), (bx + bw - 1.0, by, 1.0, bh)] {
-                            frame.add_stretch(sx, sy, w, h, ink, id, false);
+                            frame.add_stretch(sx, sy, w, h, ink, id);
                             row_images.push((frame.glyphs.len() - 1, ascent));
                         }
                     }
@@ -415,7 +415,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
                         u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
                     });
                     for (sx, sy, sw, sh, pixel) in relief_strips(image, ox + x, oy + y, base) {
-                        frame.add_stretch(sx, sy, sw, sh, Color::from_pixel(pixel), id, false);
+                        frame.add_stretch(sx, sy, sw, sh, Color::from_pixel(pixel), id);
                         row_images.push((frame.glyphs.len() - 1, ascent));
                     }
                 }
@@ -441,7 +441,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
                 // A side outside the text: the left a spacer before it, the
                 // right the last glyph's own (its cell, the cursor's width).
                 if visible && lead > 0.0 {
-                    frame.add_stretch(ox + x, oy + y, lead, height, color(snapshot.faces[index].background), id, false);
+                    frame.add_stretch(ox + x, oy + y, lead, height, color(snapshot.faces[index].background), id);
                     set_box_edges(frame, Edges::Left);
                 }
                 let (mut at, mut first) = (x + lead, None);
@@ -468,7 +468,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
                 // A sequence's glyph takes a box run's sides as a character's does.
                 if visible && x - shift < snapshot.width as f32 {
                     if lead > 0.0 {
-                        frame.add_stretch(ox + x, oy + y, lead, height, color(snapshot.faces[index].background), id, false);
+                        frame.add_stretch(ox + x, oy + y, lead, height, color(snapshot.faces[index].background), id);
                         set_box_edges(frame, Edges::Left);
                     }
                     publish_selected_glyph(frame, resolver, id, &text[byte..*end]);
@@ -533,7 +533,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
         let to = snapshot.width as f32;
         if to > from {
             frame.add_stretch(ox + from, oy + y, to - from, row_height, color(snapshot.faces[index].background),
-                              FaceId::new(face_base + index as u32), false);
+                              FaceId::new(face_base + index as u32));
         }
     }
     if end_byte == text.len() && y < body_height {

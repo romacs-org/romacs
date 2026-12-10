@@ -858,7 +858,7 @@ fn a_pointer_over_a_surface_says_where_in_it_in_device_pixels() {
     let window = app.frame_windows.primary_window_mut().unwrap();
     window.render.set_emacs_frame_id(0x42);
     let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
-    frame.set_frame_identity(DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+    crate::render_thread::place_frame(&mut frame, DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     frame.presentation_id = PresentationId::new(5);
     frame.add_surface(romacs_display_protocol::SurfaceId::new(9), 240.0, 20.0, 80.0, 40.0);
     window.render.set_current_frame(Some(frame));
@@ -886,7 +886,7 @@ fn a_press_over_a_surface_reaches_the_evaluator_in_logical_pixels_at_any_scale()
         let window = app.frame_windows.primary_window_mut().unwrap();
         window.render.set_emacs_frame_id(0x42);
         let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
-        frame.set_frame_identity(DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+        crate::render_thread::place_frame(&mut frame, DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
         frame.presentation_id = PresentationId::new(5);
         frame.add_surface(romacs_display_protocol::SurfaceId::new(9), 240.0, 20.0, 80.0, 40.0);
         window.render.set_current_frame(Some(frame));

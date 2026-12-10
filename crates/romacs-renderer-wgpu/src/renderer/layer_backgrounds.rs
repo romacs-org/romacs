@@ -569,8 +569,8 @@ mod row_bg_band_tests {
         boxed.box_type = romacs_display_protocol::face::BoxType::Line;
         boxed.box_line_width = 1.into();
         tab_frame.set_draw_context(wid, GlyphRowRole::Text, None);
-        tab_frame.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(1), false);
-        tab_frame.add_stretch(40.0, 3.0, 40.0, 25.0, hl, FaceId::new(3), false);
+        tab_frame.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(1));
+        tab_frame.add_stretch(40.0, 3.0, 40.0, 25.0, hl, FaceId::new(3));
         tab_frame.add_char_on_row('田', (80.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
         let tab_bands = RowBgBands::collect(&tab_frame, &tab_frame.faces);
         assert_eq!(tab_bands.stretch_span(wid, FaceId::new(1), &tab_frame.faces, hl, 3.0, 25.0), (0.0, 28.0));
@@ -583,7 +583,7 @@ mod row_bg_band_tests {
         boxed.box_type = romacs_display_protocol::face::BoxType::Line;
         boxed.box_line_width = 1.into();
         box_only.set_draw_context(wid, GlyphRowRole::Text, None);
-        box_only.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(3), false);
+        box_only.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(3));
         box_only.add_char_on_row('田', (40.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
         let box_bands = RowBgBands::collect(&box_only, &box_only.faces);
         assert_eq!(box_bands.stretch_span(wid, FaceId::new(3), &box_only.faces, hl, 3.0, 25.0), (3.0, 25.0));

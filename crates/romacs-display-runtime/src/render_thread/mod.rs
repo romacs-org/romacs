@@ -57,6 +57,32 @@ mod tests;
 #[path = "tests/texture_discipline_test.rs"]
 mod texture_discipline_test;
 
+/// Place FRAME as the given frame under the given parent (0 for a root), at
+/// the given offset in it and stacking order, with its border and
+/// background alpha.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place_frame(
+    frame: &mut romacs_display_protocol::FrameGlyphBuffer,
+    frame_id: romacs_display_protocol::DisplayFrameId,
+    parent_id: romacs_display_protocol::DisplayFrameId,
+    parent_x: f32,
+    parent_y: f32,
+    z_order: i32,
+    border_width: f32,
+    border_color: romacs_display_protocol::Color,
+    background_alpha: f32,
+) {
+    use romacs_display_protocol::{ParentFrameRect, PresentedFramePlacement};
+    let outer = ParentFrameRect::new(parent_x, parent_y, frame.width, frame.height)
+        .expect("a test frame's placement is valid");
+    let parent = (parent_id.get() != 0).then_some(parent_id);
+    frame.frame_placement = PresentedFramePlacement::new(frame_id, frame.presentation_id, parent, outer, z_order);
+    frame.border_width = border_width;
+    frame.border_color = border_color;
+    frame.background_alpha = background_alpha;
+}
+
 mod geometry_hints;
 mod surface_resize;
 #[cfg(test)]

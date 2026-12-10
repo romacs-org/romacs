@@ -68,16 +68,15 @@ fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
     let root = make_frame(0x42, 0);
     render.set_current_frame(Some(root));
     let mut child = FrameGlyphBuffer::with_size(96.0, 64.0);
-    child.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut child,
         romacs_display_protocol::DisplayFrameId::new(0x43),
         romacs_display_protocol::DisplayFrameId::new(0x42),
         0.0,
         0.0,
         1,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     let mut controls = crate::thread_comm::FrameOpacityState::default();
@@ -164,16 +163,15 @@ fn gnu_frame_alpha_focus_and_nil_retains_last_native_opacity() {
 
 fn make_frame(frame_id: u64, parent_id: u64) -> FrameGlyphBuffer {
     let mut buf = FrameGlyphBuffer::with_size(800.0, 600.0);
-    buf.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut buf,
         romacs_display_protocol::types::DisplayFrameId::new(frame_id),
         romacs_display_protocol::types::DisplayFrameId::new(parent_id),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     buf

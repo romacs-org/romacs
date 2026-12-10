@@ -158,7 +158,7 @@ fn a_block_over_a_tab_ends_where_its_last_character_does() {
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     frame.add_char_on_row('a', (0.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
     if let Some(FrameGlyph::Char { byte, .. }) = frame.glyphs.last_mut() { *byte = Some(0); }
-    frame.add_stretch(8.0, 100.0, 56.0, 16.0, crate::Color::new(0.0, 0.0, 0.0, 1.0), FaceId::new(0), false);
+    frame.add_stretch(8.0, 100.0, 56.0, 16.0, crate::Color::new(0.0, 0.0, 0.0, 1.0), FaceId::new(0));
     for (c, ch) in (0u16..).zip("bcdefgh".chars()) {
         frame.add_char_on_row(ch, (64.0 + f32::from(c) * 8.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
     }

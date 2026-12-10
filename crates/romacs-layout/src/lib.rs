@@ -773,7 +773,7 @@ fn paint_band(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, band: &Te
             let advance = stretch_advance(width, f64::from(x), f64::from(x), None) as f32;
             // Blank, but a face's lines and box run across it (produce_stretch_glyph).
             if x < bounds.width && advance > 0.0 && snapshot.faces[index].decor != Default::default() {
-                frame.add_stretch(bounds.x + x, bounds.y, advance.min(bounds.width - x), bounds.height, background, id, false);
+                frame.add_stretch(bounds.x + x, bounds.y, advance.min(bounds.width - x), bounds.height, background, id);
                 let at = frame.glyphs.len() - 1;
                 if step.boxed {
                     // No side spacer pads a stretch: it owns the left edge.
@@ -788,7 +788,7 @@ fn paint_band(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, band: &Te
         let advance = advance(frame, id, ch, cell);
         if x < bounds.width {
             if step.lead > 0.0 {
-                frame.add_stretch(bounds.x + x, bounds.y, step.lead, height, background, id, false);
+                frame.add_stretch(bounds.x + x, bounds.y, step.lead, height, background, id);
                 set_box_edges(frame, Edges::Left);
             }
             // The right side outside the text is the glyph's own; a
@@ -813,7 +813,7 @@ fn paint_band(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, band: &Te
     // spaces GNU fills it with; past the background, only its lines show.
     if x < bounds.width && snapshot.faces[default].decor != Default::default() {
         frame.add_stretch(bounds.x + x, bounds.y, bounds.width - x, bounds.height, background,
-                          FaceId::new(face_base + offset + default as u32), false);
+                          FaceId::new(face_base + offset + default as u32));
         if fill_boxed { set_box_edges(frame, if box_open { Edges::Right } else { Edges::Both }); }
     } else if let Some(at) = open_glyph {
         // Text that fills or passes the band: its last glyph shown closes

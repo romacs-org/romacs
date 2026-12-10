@@ -16,16 +16,15 @@ const CURSORS: [(i64, f32, f32); 2] = [(1, 12.0, 4.0), (2, 60.0, 52.0)];
 fn two_windows(presentation: u64, selected: i64) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.presentation_id = romacs_display_protocol::PresentationId::new(presentation);
-    frame.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut frame,
         DisplayFrameId::new(crate::paint_host::INITIAL_FRAME),
         DisplayFrameId::new(0),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     (frame.char_width, frame.char_height) = (6.0, 8.0);

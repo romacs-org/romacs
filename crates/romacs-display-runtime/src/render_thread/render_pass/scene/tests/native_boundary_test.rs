@@ -19,16 +19,15 @@ fn obsolete_native_owner_retires_before_required_child_under_same_pressure() {
     let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
     let mut root = picture(42, 0, W as f32);
     root.height = H as f32;
-    root.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut root,
         DisplayFrameId::new(42),
         DisplayFrameId::new(0),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     root.background = Color::BLACK;
@@ -38,16 +37,15 @@ fn obsolete_native_owner_retires_before_required_child_under_same_pressure() {
     assert!(render.compositor.child_frames.update_frame(child.clone()));
     let mut sibling = picture(44, 42, 16.0);
     sibling.background = Color::BLUE;
-    sibling.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut sibling,
         DisplayFrameId::new(44),
         DisplayFrameId::new(42),
         56.0,
         8.0,
         2,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     assert!(render.compositor.child_frames.update_frame(sibling.clone()));

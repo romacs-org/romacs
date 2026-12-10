@@ -33,18 +33,21 @@ const WAVY: u32 = 4;
 const UNDERLINED: u32 = 5;
 
 fn face(frame: &mut FrameGlyphBuffer, id: u32, fg: Color, bg: Color) {
-    frame.set_face(
+    frame.set_face_with_font(
         FaceId::new(id),
         fg,
         Some(bg),
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
 }
 
@@ -103,7 +106,6 @@ fn scene_frame(scene: &Scene, scale: f32, shared_slots: bool) -> FrameGlyphBuffe
                         ROW,
                         Color::rgb(0.2, 0.3, 0.6),
                         FaceId::new(SELECTED),
-                        false,
                     );
                 }
                 frame.add_char(ch, x, y, CELL, height, 9.0, false);
@@ -156,7 +158,6 @@ fn scene_frame(scene: &Scene, scale: f32, shared_slots: bool) -> FrameGlyphBuffe
         ROW,
         Color::rgb(0.35, 0.35, 0.4),
         FaceId::new(MODE),
-        false,
     );
     let (row, col, style) = scene.cursor;
     for (at, ch) in format!("L{row} C{col}").chars().enumerate() {
@@ -432,7 +433,7 @@ fn a_filled_box_matches_whole_over_adjacent_ink() {
             *composed = Some("ffi".into());
         }
         frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
-        frame.add_stretch(20.0, 25.0, 4.0, 5.0, Color::new(0.2, 0.7, 0.2, 0.53), FaceId::new(1), false);
+        frame.add_stretch(20.0, 25.0, 4.0, 5.0, Color::new(0.2, 0.7, 0.2, 0.53), FaceId::new(1));
         frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
 
         h.atlas.set_current_frame_fonts(frame.font_bindings());

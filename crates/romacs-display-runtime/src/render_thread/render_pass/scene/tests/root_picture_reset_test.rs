@@ -12,14 +12,14 @@ fn text(second: &str) -> FrameGlyphBuffer {
     (frame.char_width, frame.char_height) = (7.0, 12.0);
     frame.background = Color::rgb(0.1, 0.12, 0.16);
     let background = frame.background;
-    frame.set_face(FaceId::new(0), Color::rgb(0.9, 0.9, 0.85), Some(background), 400, false, 0, None, 0, None, 0, None);
+    frame.set_face_with_font(FaceId::new(0), Color::rgb(0.9, 0.9, 0.85), Some(background), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     frame.add_background(0.0, 0.0, W as f32, H as f32, background);
     for (row, line) in ["first", second, "third"].iter().enumerate() {
         for (col, ch) in line.chars().enumerate() {
             let shade = f32::from(u8::try_from(ch).unwrap() % 8) / 8.0;
             let (x, y) = (2.0 + 7.0 * f32::from(u8::try_from(col).unwrap()), 1.0 + 12.0 * f32::from(u8::try_from(row).unwrap()));
-            frame.add_stretch(x, y, 7.0, 12.0, Color::rgb(shade, 0.4, 1.0 - shade), FaceId::new(0), false);
+            frame.add_stretch(x, y, 7.0, 12.0, Color::rgb(shade, 0.4, 1.0 - shade), FaceId::new(0));
         }
     }
     frame.window_cursors.push(WindowCursor {

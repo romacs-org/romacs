@@ -89,8 +89,6 @@ pub struct FrameGlyphBuffer {
 
     /// Current face context (set before adding char glyphs).
     current_face_id: FaceId,
-    current_font_family: String,
-    current_font_size: f32,
     current_window_id: DisplayWindowId,
     current_row_role: GlyphRowRole,
     current_clip_rect: Option<Rect>,
@@ -178,8 +176,6 @@ impl FrameGlyphBuffer {
             border_color: _,
             // The builder's state while glyphs are added.
             current_face_id: _,
-            current_font_family: _,
-            current_font_size: _,
             current_window_id: _,
             current_row_role: _,
             current_clip_rect: _,

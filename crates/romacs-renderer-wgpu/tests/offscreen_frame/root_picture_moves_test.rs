@@ -82,7 +82,7 @@ fn height(at: usize) -> f32 {
 }
 
 fn text_face(frame: &mut FrameGlyphBuffer, id: u32, bg: Color) {
-    frame.set_face(FaceId::new(id), Color::rgb(0.9, 0.9, 0.85), Some(bg), 400, false, 0, None, 0, None, 0, None);
+    frame.set_face_with_font(FaceId::new(id), Color::rgb(0.9, 0.9, 0.85), Some(bg), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
     frame.faces.get_mut(&FaceId::new(id)).unwrap().font_size = 6.0;
 }
 
@@ -158,7 +158,7 @@ fn view_frame(view: View, scale: f32, extras: Extras) -> FrameGlyphBuffer {
         }
         let end = 2.0 + text.chars().count() as f32 * CELL;
         let right = if extras.cornered { width - 10.0 } else { width };
-        frame.add_stretch(end, y, (right - end).max(0.0), h, BG, FaceId::new(NORMAL), false);
+        frame.add_stretch(end, y, (right - end).max(0.0), h, BG, FaceId::new(NORMAL));
         if at == IMAGE_LINE {
             let x = 2.0 + 14.0 * CELL;
             frame.glyphs.push(FrameGlyph::Image {
@@ -200,7 +200,7 @@ fn view_frame(view: View, scale: f32, extras: Extras) -> FrameGlyphBuffer {
     if extras.cornered {
         frame.push_fringe_bitmap(0.0, body, 2.0, ROW, 1, FaceId::new(NORMAL), FringeSide::Left);
     }
-    frame.add_stretch(0.0, body, width, ROW, Color::rgb(0.35, 0.35, 0.4), FaceId::new(MODE), false);
+    frame.add_stretch(0.0, body, width, ROW, Color::rgb(0.35, 0.35, 0.4), FaceId::new(MODE));
     for (at, ch) in "-:-- scratch".chars().enumerate() {
         frame.add_char(ch, 2.0 + at as f32 * CELL, body, CELL, ROW, 6.0, false);
         if let Some(FrameGlyph::Char { face_id, .. }) = frame.glyphs.last_mut() {

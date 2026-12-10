@@ -102,18 +102,21 @@ fn picture() -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.background = Color::BLACK;
     frame.background_alpha = 0.5;
-    frame.set_face(
+    frame.set_face_with_font(
         FaceId::new(0),
         Color::WHITE,
         Some(Color::BLACK),
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     frame.add_char('M', 20.0, 16.0, 16.0, 24.0, 20.0, false);

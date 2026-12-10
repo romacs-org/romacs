@@ -107,56 +107,6 @@ fn set_face_with_font_registers_baseline_render_face() {
 }
 
 #[test]
-fn set_face_uses_current_font_context_for_face_entry() {
-    let mut buf = FrameGlyphBuffer::new();
-    let fg = Color::rgb(0.4, 0.5, 0.6);
-
-    buf.set_face_with_font(
-        FaceId::new(1),
-        fg,
-        None,
-        "Iosevka",
-        400,
-        false,
-        15.0,
-        0,
-        None,
-        0,
-        None,
-        0,
-        None,
-        false,
-    );
-    buf.set_face(
-        FaceId::new(2),
-        fg,
-        None,
-        600,
-        true,
-        0,
-        None,
-        0,
-        None,
-        1,
-        None,
-    );
-
-    let face = buf
-        .faces
-        .get(&FaceId::new(2))
-        .expect("face entry should exist");
-    assert_eq!(face.font_family, "Iosevka");
-    assert_eq!(face.font_size, 15.0);
-    assert_eq!(face.font_weight, 600);
-    assert!(face.attributes.contains(FaceAttributes::ITALIC));
-    assert!(face.attributes.contains(FaceAttributes::OVERLINE));
-}
-
-// =======================================================================
-// add_char()
-// =======================================================================
-
-#[test]
 fn add_char_appends_char_glyph() {
     let mut buf = FrameGlyphBuffer::new();
     buf.add_char('H', 10.0, 20.0, 8.0, 16.0, 12.0, false);
@@ -220,18 +170,21 @@ fn add_char_uses_current_face_attributes() {
     let mut buf = FrameGlyphBuffer::new();
     let fg = Color::rgb(1.0, 0.0, 0.0);
     let bg = Color::rgb(0.0, 0.0, 1.0);
-    buf.set_face(
+    buf.set_face_with_font(
         FaceId::new(42),
         fg,
         Some(bg),
+        "monospace",
         700,
         true,
+        14.0,
         1,
         Some(Color::GREEN), // underline
         1,
         Some(Color::RED), // strike-through
         1,
         Some(Color::BLUE), // overline
+        false,
     );
     buf.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
     buf.add_char('X', 0.0, 0.0, 8.0, 16.0, 12.0, true);
@@ -329,18 +282,21 @@ fn add_composed_char_stores_text_and_base() {
 fn add_composed_char_uses_current_face() {
     let mut buf = FrameGlyphBuffer::new();
     let fg = Color::rgb(0.5, 0.5, 0.5);
-    buf.set_face(
+    buf.set_face_with_font(
         FaceId::new(10),
         fg,
         None,
+        "monospace",
         400,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     buf.add_composed_char("e\u{0301}", 'e', 0.0, 0.0, 8.0, 16.0, 12.0, false);
 
@@ -469,7 +425,7 @@ fn cursor_visual_is_not_counted_as_overlay_glyph() {
 fn add_stretch_appends_stretch_glyph() {
     let mut buf = FrameGlyphBuffer::new();
     let bg = Color::rgb(0.2, 0.2, 0.2);
-    buf.add_stretch(0.0, 100.0, 800.0, 16.0, bg, FaceId::new(5), false);
+    buf.add_stretch(0.0, 100.0, 800.0, 16.0, bg, FaceId::new(5));
 
     assert_eq!(buf.len(), 1);
     match &buf.glyphs[0] {
@@ -498,12 +454,12 @@ fn add_stretch_appends_stretch_glyph() {
 fn add_stretch_overlay() {
     let mut buf = FrameGlyphBuffer::new();
     buf.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
-    buf.add_stretch(0.0, 0.0, 800.0, 20.0, Color::BLUE, FaceId::new(0), true);
+    buf.add_stretch(0.0, 0.0, 800.0, 20.0, Color::BLUE, FaceId::new(0));
     assert!(buf.glyphs[0].row_role().unwrap().is_chrome());
 }
 
 // =======================================================================
-// set_face() / set_face_with_font()
+// set_face_with_font()
 // =======================================================================
 
 #[test]
@@ -515,18 +471,21 @@ fn set_face_affects_subsequent_chars() {
 
     // Change face
     let red = Color::rgb(1.0, 0.0, 0.0);
-    buf.set_face(
+    buf.set_face_with_font(
         FaceId::new(5),
         red,
         None,
+        "monospace",
         700,
         true,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     buf.add_char('B', 8.0, 0.0, 8.0, 16.0, 12.0, false);
 
@@ -644,58 +603,6 @@ fn set_face_with_font_decoration_attributes() {
         }
         _ => panic!("Expected Char"),
     }
-}
-
-// =======================================================================
-// set_frame_identity()
-// =======================================================================
-
-#[test]
-fn set_frame_identity_stores_all_fields() {
-    let mut buf = FrameGlyphBuffer::new();
-    let border_color = Color::rgb(0.5, 0.5, 0.5);
-    buf.set_frame_identity(
-        DisplayFrameId::new(0x100),
-        DisplayFrameId::new(0x200),
-        50.0,
-        75.0,
-        5,
-        true,
-        2.0,
-        border_color,
-        true,
-        0.85,
-    );
-
-    assert_eq!(buf.frame_placement.frame().get(), 0x100);
-    assert_eq!(buf.frame_placement.parent().unwrap().get(), 0x200);
-    assert_eq!(buf.frame_placement.outer_in_parent().x(), 50.0);
-    assert_eq!(buf.frame_placement.outer_in_parent().y(), 75.0);
-    assert_eq!(buf.frame_placement.z_order(), 5);
-    assert_eq!(buf.border_width, 2.0);
-    assert_color_eq(&buf.border_color, &border_color);
-    assert_eq!(buf.background_alpha, 0.85);
-}
-
-#[test]
-fn set_frame_identity_root_frame() {
-    let mut buf = FrameGlyphBuffer::new();
-    buf.set_frame_identity(
-        DisplayFrameId::new(0x100),
-        DisplayFrameId::new(0), // parent_id 0 = root frame
-        0.0,
-        0.0,
-        0,
-        false,
-        0.0,
-        Color::BLACK,
-        false,
-        1.0,
-    );
-
-    assert_eq!(buf.frame_placement.frame().get(), 0x100);
-    assert_eq!(buf.frame_placement.parent(), None);
-    assert_eq!(buf.background_alpha, 1.0);
 }
 
 // =======================================================================
@@ -932,17 +839,12 @@ fn full_frame_simulation() {
     let frame_bg = Color::rgb(0.12, 0.12, 0.12);
     let mut buf = FrameGlyphBuffer::with_size(1920.0, 1080.0);
     buf.background = frame_bg;
-    buf.set_frame_identity(
+    buf.frame_placement = crate::presented_frame::PresentedFramePlacement::new(
         DisplayFrameId::new(0x1),
-        DisplayFrameId::new(0),
-        0.0,
-        0.0,
+        buf.presentation_id,
+        None,
+        crate::presented_frame::ParentFrameRect::new(0.0, 0.0, buf.width, buf.height).unwrap(),
         0,
-        false,
-        0.0,
-        Color::BLACK,
-        false,
-        1.0,
     );
 
     // Window 1: left pane background
@@ -1002,21 +904,24 @@ fn full_frame_simulation() {
 
     // Mode-line (overlay)
     let ml_bg = Color::rgb(0.2, 0.2, 0.3);
-    buf.set_face(
+    buf.set_face_with_font(
         FaceId::new(10),
         Color::WHITE,
         Some(ml_bg),
+        "monospace",
         700,
         false,
+        14.0,
         0,
         None,
         0,
         None,
         0,
         None,
+        false,
     );
     buf.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
-    buf.add_stretch(0.0, 1060.0, 1920.0, 20.0, ml_bg, FaceId::new(10), true);
+    buf.add_stretch(0.0, 1060.0, 1920.0, 20.0, ml_bg, FaceId::new(10));
 
     assert_eq!(
         buf.glyphs
