@@ -45,3 +45,18 @@ fn a_killed_buffers_replacement_is_counted_shown() {
               (- (buffer-local-value 'buffer-display-count (window-buffer)) (cdr (assq (window-buffer) before))))))"#;
     assert_eq!(vm.eval_source(source).unwrap().display().unwrap(), "(t 1)");
 }
+
+/// Pinned GNU X11 (`child_frames_oracle.py --probe`) gives `((1 t) (1 t) (1 t))`:
+/// a prompt shows its reused minibuffer afresh (minibuf.c:1068), so each
+/// `minibuffer-setup-hook` sees it shown once.
+#[test]
+fn each_prompt_shows_its_minibuffer_once() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let source = r#"(let (seen)
+      (let ((minibuffer-setup-hook (list (lambda () (push (list buffer-display-count (and buffer-display-time t)) seen)))))
+        (dotimes (_ 3)
+          (let ((unread-command-events (list ?\r)) (executing-kbd-macro t)) (read-from-minibuffer "P: "))))
+      (nreverse seen))"#;
+    assert_eq!(vm.eval_source(source).unwrap().display().unwrap(), "((1 t) (1 t) (1 t))");
+}

@@ -48,8 +48,13 @@ impl Vm {
     }
     /// A new frame's lists, BUFFER its first (frame.c `make_frame`).
     pub(super) fn frame_buffers_showing(&mut self, buffer: Value) -> FrameBuffers {
-        let list = if buffer == Value::NIL { Value::NIL } else { self.alloc_cons(buffer, Value::NIL) };
-        FrameBuffers { list, buried: Value::NIL }
+        if buffer == Value::NIL { return FrameBuffers::NONE; }
+        self.note_frame_listed(buffer);
+        FrameBuffers { list: self.alloc_cons(buffer, Value::NIL), buried: Value::NIL }
+    }
+    /// BUFFER is, or was, in a frame's list (`BufferState::frame_listed`).
+    fn note_frame_listed(&mut self, buffer: Value) {
+        if let Ok(state) = self.buffer_state_mut(buffer) { state.frame_listed = true; }
     }
     fn frame_buffers(&self, frame: Value) -> Result<FrameBuffers> {
         Ok(self.frame(frame)?.buffers)
@@ -64,6 +69,7 @@ impl Vm {
     fn record_frame_buffer(&mut self, buffer: Value) -> Result<()> {
         let frame = self.frame_value_peek();
         if frame == Value::UNBOUND { return Ok(()); }
+        self.note_frame_listed(buffer);
         let FrameBuffers { list, buried } = self.frame_buffers(frame)?;
         let first = self.cons_pair(list).is_ok_and(|(head, _)| head == buffer);
         let list = if first { list } else {
@@ -78,6 +84,7 @@ impl Vm {
     fn bury_frame_buffer(&mut self, buffer: Value) -> Result<()> {
         let frame = self.frame_value_peek();
         if frame == Value::UNBOUND { return Ok(()); }
+        self.note_frame_listed(buffer);
         let FrameBuffers { list, buried } = self.frame_buffers(frame)?;
         let list = self.discard_buffer_from_list(buffer, list, false)?;
         let rest = self.discard_buffer_from_list(buffer, buried, false)?;
@@ -85,8 +92,10 @@ impl Vm {
         self.set_frame_buffers(frame, FrameBuffers { list, buried })
     }
     /// `frames_discard_buffer` (frame.c:3795): BUFFER, killed, leaves every
-    /// live frame's lists.
+    /// live frame's lists. A buffer no list ever held, a temp buffer, has
+    /// none to leave.
     fn discard_frame_buffer(&mut self, buffer: Value) -> Result<()> {
+        if !self.buffer_state(buffer).is_ok_and(|s| s.frame_listed) { return Ok(()); }
         for frame in self.frames() {
             let FrameBuffers { list, buried } = self.frame_buffers(frame)?;
             let list = self.discard_buffer_from_list(buffer, list, false)?;
@@ -102,7 +111,10 @@ impl Vm {
         let mut live = Vec::new();
         let mut tail = value;
         while let Ok((buffer, rest)) = self.cons_pair(tail) {
-            if self.buffer_state(buffer).is_ok_and(|s| s.live) { live.push(buffer); }
+            if self.buffer_state(buffer).is_ok_and(|s| s.live) {
+                self.note_frame_listed(buffer);
+                live.push(buffer);
+            }
             tail = rest;
         }
         let list = self.list_value(&live);
@@ -129,10 +141,39 @@ impl Vm {
         Ok(first.iter().copied().chain(rest).chain(last).collect())
     }
     /// The buffers `other-buffer` of FRAME weighs, in order (buffer.c:1773):
-    /// FRAME's list, then the buffer list, live ones each time.
-    pub(crate) fn other_buffer_candidates(&self, frame: Value) -> Result<Vec<Value>> {
-        let list = self.list_values(self.frame_buffers(frame)?.list)?;
-        let live = |b: &Value| self.buffer_state(*b).is_ok_and(|s| s.live);
-        Ok(list.into_iter().chain(self.buffer_order.iter()).filter(live).collect())
+    /// FRAME's list, then the buffer list, read in place as the caller walks
+    /// them, so a scan ends at its choice. The caller skips dead ones.
+    pub(crate) fn other_buffer_candidates(&self, frame: Value) -> Result<impl Iterator<Item = Value> + '_> {
+        let mut tail = self.frame_buffers(frame)?.list;
+        let listed = std::iter::from_fn(move || {
+            let (buffer, rest) = self.cons_pair_if(tail)?;
+            tail = rest;
+            Some(buffer)
+        });
+        Ok(listed.chain(self.buffer_order.iter()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Vm;
+
+    /// The kill of a buffer no frame's list held walks no frame's lists: one
+    /// planted in the selected frame's list behind its flag's back is still
+    /// there after the kill, while a buried buffer's kill drops it.
+    #[test]
+    fn a_never_listed_buffers_kill_walks_no_frame_list() {
+        let mut vm = Vm::new();
+        vm.ensure_windows().unwrap();
+        let temp = vm.eval_source_raw("(setq fbl-temp (get-buffer-create \" *fbl-temp*\" t))").unwrap();
+        vm.eval_source_raw("(bury-buffer-internal (setq fbl-buried (get-buffer-create \"fbl-buried\")))").unwrap();
+        let frame = vm.selected_top_frame();
+        let buried = vm.frame(frame).unwrap().buffers.buried;
+        let planted = vm.alloc_cons(temp, buried);
+        vm.frame_mut(frame).unwrap().buffers.buried = planted;
+        vm.eval_source_raw("(progn (kill-buffer fbl-temp) (kill-buffer fbl-buried))").unwrap();
+        let temp = vm.eval_source_raw("fbl-temp").unwrap();
+        let frame = vm.selected_top_frame();
+        assert_eq!(vm.list_values(vm.frame(frame).unwrap().buffers.buried).unwrap(), vec![temp]);
     }
 }

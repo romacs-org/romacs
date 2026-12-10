@@ -20,6 +20,10 @@ pub(crate) struct BufferState {
     /// A kill that skips that walk for an unnamed buffer is safe only while no
     /// other Rust path makes a window name a buffer.
     pub(crate) window_named: bool,
+    /// A frame's buffer list or buried list has held it (`frame_buffers.rs`).
+    /// Sticky as `window_named` is: a kill of a buffer never listed, a temp
+    /// buffer's, walks no frame's lists.
+    pub(crate) frame_listed: bool,
     /// Its node in the buffer list's order (`Vm::buffer_order`), while it is
     /// in that list.
     pub(crate) order_node: Option<u32>,
@@ -39,7 +43,7 @@ pub(crate) struct BufferState {
 }
 impl Default for BufferState {
     fn default() -> Self {
-        Self { name: None, name_slot: None, display_id: 0, live: true, inhibit_buffer_hooks: false, window_named: false, order_node: None, modification: Default::default(), defun_start: None, terminal: None, mode_line_tick: 0 }
+        Self { name: None, name_slot: None, display_id: 0, live: true, inhibit_buffer_hooks: false, window_named: false, frame_listed: false, order_node: None, modification: Default::default(), defun_start: None, terminal: None, mode_line_tick: 0 }
     }
 }
 impl BufferState {

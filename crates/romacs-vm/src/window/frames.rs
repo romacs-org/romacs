@@ -212,7 +212,8 @@ impl Windows<'_> {
 
     /// The buffers `other-buffer` of live FRAME weighs, in order, a list.
     pub(crate) fn other_buffer_candidates(&mut self, frame: Value) -> Out {
-        let candidates = self.vm.other_buffer_candidates(frame).map_err(internal)?;
+        let vm = &*self.vm;
+        let candidates: Vec<Value> = vm.other_buffer_candidates(frame).map_err(internal)?.filter(|&b| vm.buffer_state(b).is_ok_and(|s| s.live)).collect();
         Ok(self.vm.list_value(&candidates))
     }
 
