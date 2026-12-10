@@ -885,5 +885,49 @@ for, or nil."
         (when (and host (string-search socket (or (alist-get 'args (process-attributes host)) "")))
           (signal-process (- host) 'KILL))))))
 
+(ert-deftest romacs-agent-marks-reap-a-detached-host-s-reparented-shell-keeps-it ()
+  ;; A shell its harness started through a subshell that exited is no
+  ;; descendant of its supervisor any more, but still in the process
+  ;; group a stop would end: work goes on, and it is not stopped.
+  (let ((working-p (symbol-function 'romacs-agent-tools--working-p)))
+    (romacs-agent-marks-reap-tests--with
+      (let* ((b romacs-agent-marks-reap-tests--b)
+             (socket (romacs-agent--host-socket b))
+             (host (progn (push (make-process
+                                 :name "romacs-reap-setsid" :noquery t :connection-type 'pipe
+                                 :command (list "setsid" "--fork" "python3" "-c"
+                                                (concat "import subprocess, time; "
+                                                        "subprocess.run(['sh', '-c', '(sh -c \"sleep 30; :\" &)']); "
+                                                        "time.sleep(30)")
+                                                socket))
+                                children)
+                          (romacs-agent-marks-reap-tests--pid-of socket)))
+             (shell (and host (romacs-agent-marks-reap-tests--in-group host "sh"))))
+        (unwind-protect
+            (cl-letf (((symbol-function 'romacs-agent-tools--working-p) working-p))
+              (should (and host shell))
+              (should-not (eql (alist-get 'ppid (process-attributes shell)) host))
+              (romacs-agent-marks-reap-tests--dir b :pid host :settled romacs-agent--inactive-settlement)
+              (should (romacs-agent-tools--working-p (romacs-agent--make :id b :dir (expand-file-name b (romacs-agent--state-root)))))
+              (should-not (romacs-agent-tools--reap-host b))
+              (should (eql (signal-process host 0) 0))
+              (should (eql (signal-process shell 0) 0)))
+          (when (and host (string-search socket (or (alist-get 'args (process-attributes host)) "")))
+            (signal-process (- host) 'KILL)))))))
+
+(defun romacs-agent-marks-reap-tests--in-group (leader comm)
+  "The pid of a process named COMM in LEADER's process group, not
+LEADER, waited for, or nil."
+  (let ((end (+ (float-time) 5)) (found nil))
+    (while (and (not (setq found (cl-find-if (lambda (pid)
+                                               (let ((attributes (process-attributes pid)))
+                                                 (and (/= pid leader) (eql (alist-get 'pgrp attributes) leader)
+                                                      (equal (alist-get 'comm attributes) comm)
+                                                      (not (equal (alist-get 'state attributes) "Z")))))
+                                             (list-system-processes))))
+                (< (float-time) end))
+      (accept-process-output nil 0.02))
+    found))
+
 (provide 'romacs-agent-marks-reap-tests)
 ;;; romacs-agent-marks-reap-tests.el ends here

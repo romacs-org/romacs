@@ -20,23 +20,20 @@
 
 ;;; Reaping finished tasks
 ;;
-;; A session whose turn has ended may keep no processes it does not use:
-;; after `romacs-agent-reap-after' (a delegated task) or
-;; `romacs-agent-sleep-after' (a user's own session) idle, its harness is
+;; A session whose turn has ended keeps no processes it does not use:
+;; idle `romacs-agent-reap-after' (a delegated task) or
+;; `romacs-agent-sleep-after' (a user's own session), its harness is
 ;; stopped to sleep (`romacs-agent-stop' REAPED) and it reads idle; its
-;; next message, a romacs_task_send or a watch's, resumes its
-;; conversation.  Sleep is lossless, no cap: kept awake, a day's finished
-;; tasks once held 17 GiB.  One settled (`romacs-agent-settle'), or a task
-;; whose parent was let go (`romacs-agent-tools--let-go-p'), sleeps as
-;; soon as it is idle, loaded or not.  One its harness still works for (a
-;; shell it started runs on, a build in the background) is kept.  A
-;; harness idle for days also holds a sign-in that may be renewed under
-;; it, and its own failed renewal has been seen to sign its account out.
-;; One timer looks at every session, and only while a harness the reaper
-;; watches runs: never a timer a session.  A watch outlives a sleep: an
-;; interval of ten minutes or less keeps a task awake whose parent goes
-;; on (each tick's turn ends less than a period before the next); else
-;; its tick resumes it (`romacs-agent-tools--tell').
+;; next message, a romacs_task_send or a watch's, resumes it.  Sleep is
+;; lossless, no cap: kept awake, a day's finished tasks once held 17 GiB.
+;; One settled, or a task whose parent was let go
+;; (`romacs-agent-tools--let-go-p'), sleeps once idle, loaded or not.
+;; One whose harness still works (a shell it started runs on) is kept.
+;; A harness idle for days also holds a sign-in that may be renewed
+;; under it, and its own failed renewal has signed its account out.  One
+;; timer looks at every session, only while a watched harness runs.  A
+;; watch outlives a sleep: an interval of ten minutes or less keeps a
+;; task whose parent goes on awake; a longer one's tick resumes it.
 
 (defun romacs-agent-tools--reap-option-set (symbol value)
   "Set SYMBOL to VALUE and run the reaper anew at the period it asks
@@ -57,10 +54,9 @@ applies at once."
 
 (defcustom romacs-agent-sleep-after 3600
   "Seconds a user's own session may sit idle after a turn before its
-harness is stopped to sleep, or nil to keep it unless it is settled.  Its
-conversation stays, and its next message resumes it.  An hour is as long
-as a harness's prompt cache lasts: one kept longer saves nothing, and
-keeps a sign-in that may be renewed under it.  Set by `setopt' or
+harness is stopped to sleep, or nil to keep it unless it is settled.  An
+hour is as long as a harness's prompt cache lasts: one kept longer saves
+nothing.  Its next message resumes it.  Set by `setopt' or
 `romacs-option-set', it applies at once."
   :type '(choice (const :tag "Never" nil) number)
   :initialize #'custom-initialize-default
@@ -71,9 +67,8 @@ keeps a sign-in that may be renewed under it.  Set by `setopt' or
   "What a harness runs its commands in: one running means work goes on.")
 
 (defun romacs-agent-tools--let-go-p (parent)
-  "Whether the session PARENT, an id, was let go: settled, cancelled or
-stopped by its user, by its row when it is not loaded (never loaded for
-that).  A parent no longer recorded, or asleep, is none."
+  "Whether session PARENT, an id, was let go: settled, cancelled or stopped
+by its user, by its row when not loaded (never loaded).  Asleep is not."
   (when-let* ((session (and parent (ignore-error romacs-agent-store-unread (romacs-agent-get parent t)))))
     (or (romacs-agent-settled-p session) (romacs-agent-cancelled session)
         (when-let* ((dir (romacs-agent-dir session)))
@@ -81,9 +76,8 @@ that).  A parent no longer recorded, or asleep, is none."
               (eq (romacs-agent--stopped-state dir) 'ended))))))
 
 (defun romacs-agent-tools--idle-time (parent)
-  "Seconds a session may sit idle, or nil to keep it: a user's own (no
-PARENT) `romacs-agent-sleep-after'; a task `romacs-agent-reap-after', or
-none once PARENT, an id, was let go (`romacs-agent-tools--let-go-p')."
+  "Seconds idle before sleep, or nil: `romacs-agent-sleep-after' with no
+PARENT, else `romacs-agent-reap-after', or 0 once PARENT was let go."
   (cond ((not parent) romacs-agent-sleep-after)
         ((romacs-agent-tools--let-go-p parent) 0)
         (t romacs-agent-reap-after)))
@@ -104,9 +98,9 @@ unanswered."
        (or (process-live-p (romacs-agent-connection session)) (romacs-agent-unit session))))
 
 (defun romacs-agent-tools--processes (unit pid)
-  "The pids a session's supervisor PID runs beside: its UNIT's (its
-cgroup) when it runs as that unit, else PID's descendants; a supervisor
-run detached shares the cgroup it was started in with others."
+  "The pids a session's supervisor PID runs beside: its UNIT's cgroup when
+it runs as that unit, else PID's descendants and the process group it
+leads (`romacs-agent--term-detached'); detached, it shares its cgroup."
   (let* ((line (and unit (ignore-errors (with-temp-buffer (insert-file-contents (format "/proc/%d/cgroup" pid))
                                                           (buffer-string)))))
          (group (and line (string-match (format "^0::\\(.*/%s\\.service\\)$" (regexp-quote unit)) line)
@@ -115,12 +109,15 @@ run detached shares the cgroup it was started in with others."
         (mapcan (lambda (procs) (mapcar #'string-to-number (split-string (with-temp-buffer (insert-file-contents procs)
                                                                                            (buffer-string)))))
                 (directory-files-recursively group "\\`cgroup\\.procs\\'"))
-      (let ((children (make-hash-table)) (found (list pid)) (todo (list pid)))
+      (let ((children (make-hash-table)) (found (list pid)) (todo (list pid))
+            (leader (eql (alist-get 'pgrp (process-attributes pid)) pid)))
         (dolist (p (list-system-processes))
-          (when-let* ((parent (alist-get 'ppid (process-attributes p)))) (push p (gethash parent children))))
+          (let ((attributes (process-attributes p)))
+            (when-let* ((parent (alist-get 'ppid attributes))) (push p (gethash parent children)))
+            (when (and leader (eql (alist-get 'pgrp attributes) pid)) (push p found))))
         (while todo
           (dolist (child (gethash (pop todo) children)) (push child found) (push child todo)))
-        found))))
+        (delete-dups found)))))
 
 (defun romacs-agent-tools--working-p (session)
   "Whether SESSION's harness still works for something after its turn: a
@@ -135,6 +132,9 @@ shell it started runs among its processes."
 (defvar romacs-agent-tools--reaper nil
   "The reaper, one timer for every task: it runs while some task's harness
 does (`romacs-agent-tools--reap-sweep'), and none runs at rest.")
+
+(defvar romacs-agent-tools--reap-asked nil
+  "Non-nil once the reaper is asked to run during its look: it runs on.")
 
 (defun romacs-agent-tools--reap-watched-p (session)
   "Whether SESSION is a task the reaper watches: one with an idle time
@@ -176,6 +176,7 @@ other task's harness left running, stop looking.  One a restart left
 unloaded, its supervisor running, is stopped from its own files, never
 loaded for it (`romacs-agent-tools--reap-unloaded')."
   (let ((due nil) (watched 0))
+    (setq romacs-agent-tools--reap-asked nil)
     (maphash (lambda (_id session)
                (when (romacs-agent-tools--reap-watched-p session)
                  (if (romacs-agent-tools--reap-due-p session) (push session due) (cl-incf watched))))
@@ -185,13 +186,14 @@ loaded for it (`romacs-agent-tools--reap-unloaded')."
     (dolist (session due)
       (when (and (romacs-agent-tools--reap-watched-p session) (romacs-agent-tools--reap-due-p session))
         (romacs-agent-stop session t)))
-    (when (and (zerop watched) (timerp romacs-agent-tools--reaper))
+    (when (and (zerop watched) (not romacs-agent-tools--reap-asked) (timerp romacs-agent-tools--reaper))
       (cancel-timer romacs-agent-tools--reaper)
       (setq romacs-agent-tools--reaper nil))))
 
 (defun romacs-agent-tools--reap-watch (&optional anew)
   "Run the reaper, unless it runs; ANEW, stopped first, at the period the
 idle times now ask (`romacs-agent-tools--reap-period')."
+  (setq romacs-agent-tools--reap-asked t)
   (when (and anew (timerp romacs-agent-tools--reaper))
     (cancel-timer romacs-agent-tools--reaper)
     (setq romacs-agent-tools--reaper nil))
@@ -208,9 +210,8 @@ or a session's whole idle time when that is shorter."
                  (seq-filter #'numberp (list romacs-agent-reap-after romacs-agent-sleep-after)))))
 
 (defun romacs-agent-tools--reap-on-event (session event)
-  "A session's turn ended: it may be done, so the reaper runs, as for the
-tasks of one settled, stopped or cancelled (`romacs-agent-tools--let-go-p').
-One settled sleeps at once when idle (`romacs-agent-tools--reap-settled')."
+  "A turn ended, or a session was settled, stopped or cancelled (its tasks
+let go): the reaper runs.  One settled sleeps now when idle."
   (pcase (plist-get event :type)
     ('done (when (or (romacs-agent-tools--reap-delay session) (romacs-agent-settled-p session))
              (romacs-agent-tools--reap-watch)))

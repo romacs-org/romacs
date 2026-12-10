@@ -322,6 +322,39 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
             (should (equal (sort (mapcar #'romacs-agent-id asleep) #'string<) '("l" "r"))))
         (setplist 'romacs-agent-reap-after plist)))))
 
+(ert-deftest romacs-agent-reap-a-sweep-keeps-a-reaper-asked-for-meanwhile ()
+  ;; While its stops run Lisp, the reaper is asked to run: an option set
+  ;; puts a new timer in place, a task attached late asks for the one
+  ;; running.  The sweep, which found nothing left to watch before, leaves
+  ;; it running.
+  (dolist (meanwhile
+           (list (lambda (_late) (customize-set-variable 'romacs-agent-reap-after 30))
+                 (lambda (late)
+                   (setf (romacs-agent-connection late)
+                         (make-process :name "romacs-reap-late" :command '("cat") :noquery t))
+                   (romacs-agent-tools--reap-caught-up late))))
+    (romacs-agent-reap-tests--with
+      (let ((plist (copy-sequence (symbol-plist 'romacs-agent-reap-after)))
+            (late (romacs-agent--make :id "late" :harness 'claude :state 'idle :caught-up t
+                                      :last-time (float-time) :options '(:parent "lead")))
+            (once nil))
+        (puthash "late" late romacs-agent--sessions)
+        (unwind-protect
+            (cl-letf (((symbol-function 'romacs-agent-stop)
+                       (lambda (s &optional _)
+                         (push s stopped)
+                         (unless once (setq once t) (funcall meanwhile late)))))
+              (romacs-agent-tools--reap-watch)
+              (romacs-agent-tools--reap-sweep)
+              (should stopped)
+              (should (timerp romacs-agent-tools--reaper))
+              ;; Its next look, asked for by none, finds none left and stops.
+              (setf (romacs-agent-last-time late) 0)
+              (romacs-agent-tools--reap-sweep)
+              (should-not romacs-agent-tools--reaper))
+          (when (processp (romacs-agent-connection late)) (delete-process (romacs-agent-connection late)))
+          (setplist 'romacs-agent-reap-after plist))))))
+
 (ert-deftest romacs-agent-reap-a-let-go-parent-s-idle-tasks-sleep ()
   ;; Its parent settled, cancelled or stopped by its user: its idle tasks
   ;; sleep at the reaper's next look, even with no idle time set; a
