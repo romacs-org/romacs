@@ -3711,7 +3711,6 @@ dependencies = [
 name = "romacs-regex"
 version = "0.1.2"
 dependencies = [
- "libc",
  "memchr",
  "num_enum",
  "regex-automata",

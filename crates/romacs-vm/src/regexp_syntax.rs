@@ -198,7 +198,6 @@ pub(crate) struct VmSyntax<'a> {
     /// a search reads the property and unset bounds from one cached reader.
     // CELL(Plain)
     reader: Option<(std::cell::Cell<usize>, crate::store_val::StoreKeyReader<'a>)>,
-    id: usize,
 }
 /// The current buffer's category table, else the standard one; none before
 /// either exists (a bare VM), when the built-in default stands in.
@@ -215,10 +214,6 @@ fn category_table(vm: &Vm) -> Option<Value> {
 
 impl<'a> VmSyntax<'a> {
     pub(crate) fn new(vm: &'a Vm, source: SyntaxSource) -> Self {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        // A fresh identity per call keeps the engine's TLS caches from
-        // confusing separate VMs or table contents.
-        static NEXT: AtomicUsize = AtomicUsize::new(1);
         // A source names a subject only when it has `syntax-table'
         // properties to read (`Vm::regexp_syntax_source').
         let reader = source.subject.and_then(|s| {
@@ -238,7 +233,6 @@ impl<'a> VmSyntax<'a> {
             ascii: [const { std::cell::Cell::new(None) }; 128],
             reader,
             categories: std::cell::OnceCell::new(),
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
         }
     }
     /// Rebase the `syntax-table` property reader to a new slice start without
@@ -304,18 +298,6 @@ impl SyntaxLookup for VmSyntax<'_> {
             Some(Object::BoolVector(bits)) => bits.get(cat as usize).unwrap_or(false),
             _ => false,
         }
-    }
-    fn word_boundary_between(&self, a: char, b: char) -> bool {
-        regex::DefaultSyntaxLookup.word_boundary_between(a, b)
-    }
-    fn cache_key(&self) -> regex::SyntaxCacheKey {
-        regex::SyntaxCacheKey::Table {
-            id: self.id,
-            epoch: 0,
-        }
-    }
-    fn table_write_tick(&self) -> u64 {
-        0
     }
     fn position_dependent(&self) -> bool {
         self.reader.is_some()

@@ -154,7 +154,7 @@ fn assert_all_tiers(src: &str, posix: bool, fold: bool, t: &[u8], bounds: &[usiz
             re_match(&pat, t, origin, t.len(), &syn, point),
         ))
     });
-    let _ = prime(&pat, &syn);
+    let _ = prime(&pat);
     let tiers = [
         ("dfa-on", DfaMode::On, RegexEngineOverride::Production, false),
         ("dfa-verify", DfaMode::Verify, RegexEngineOverride::Production, false),

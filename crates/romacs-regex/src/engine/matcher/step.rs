@@ -426,9 +426,6 @@ fn assert_word_boundary(
         .and_then(|p| re_char_and_syntax(text, p, target_multibyte, syntax));
     let current = re_char_and_syntax(text, d, target_multibyte, syntax);
     match (previous, current) {
-        (Some((c1, SyntaxClass::Word)), Some((c2, SyntaxClass::Word))) => {
-            syntax.emacs_word_boundary_between(c1, c2)
-        }
         (Some((_, previous)), Some((_, current))) => {
             (previous == SyntaxClass::Word) != (current == SyntaxClass::Word)
         }
@@ -444,20 +441,13 @@ fn assert_word_beg(
     target_multibyte: bool,
     syntax: &dyn SyntaxLookup,
 ) -> bool {
-    let Some((c2, SyntaxClass::Word)) = re_char_and_syntax(text, d, target_multibyte, syntax)
+    let Some((_, SyntaxClass::Word)) = re_char_and_syntax(text, d, target_multibyte, syntax)
     else {
         return false;
     };
-    let Some(previous) = re_prev_char_start(text, d, target_multibyte)
+    re_prev_char_start(text, d, target_multibyte)
         .and_then(|p| re_char_and_syntax(text, p, target_multibyte, syntax))
-    else {
-        return true;
-    };
-    match previous {
-        (_, class) if class != SyntaxClass::Word => true,
-        (c1, SyntaxClass::Word) => syntax.emacs_word_boundary_between(c1, c2),
-        _ => false,
-    }
+        .is_none_or(|(_, class)| class != SyntaxClass::Word)
 }
 
 /// `\>` word end.
@@ -473,17 +463,11 @@ fn assert_word_end(
     else {
         return false;
     };
-    let (c1, SyntaxClass::Word) = previous else {
+    let (_, SyntaxClass::Word) = previous else {
         return false;
     };
-    let Some(current) = re_char_and_syntax(text, d, target_multibyte, syntax) else {
-        return true;
-    };
-    match current {
-        (_, class) if class != SyntaxClass::Word => true,
-        (c2, SyntaxClass::Word) => syntax.emacs_word_boundary_between(c1, c2),
-        _ => false,
-    }
+    re_char_and_syntax(text, d, target_multibyte, syntax)
+        .is_none_or(|(_, class)| class != SyntaxClass::Word)
 }
 
 /// `\_<` symbol beginning.

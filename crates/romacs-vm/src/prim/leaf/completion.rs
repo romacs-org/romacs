@@ -23,9 +23,6 @@ impl CaseTable for CompletionCase {
     fn folds_into_ascii(&self, _: u64, _: bool) -> Option<bool> {
         Some(true)
     }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
 }
 
 impl Leaf<'_> {
