@@ -121,7 +121,6 @@ regex-automata = { version = "0.4", default-features = false, features = ["std",
 memchr = "2"
 rustc-hash = "2"
 num_enum = "0.7.6"
-enum_dispatch = "0.3.13"
 enumset = "1.1.14"
 enum-map = "3.1.0"
 strum = { version = "0.28", features = ["derive"] }
@@ -153,22 +152,13 @@ image = "0.25"
 # crates/romacs-renderer-wgpu/src/xpm.rs), so this is a smoke check and
 # never a runtime dependency; the restricted feature set adds no codecs.
 image-extras = { version = "0.1", default-features = false, features = ["xpm"] }
-# The renderer decodes PNG rows itself for banded decoding, instead of
-# handing the file to `image` and waiting for the whole frame. Same
-# version `image` itself builds against, so the tree gains no second copy.
+# The decoder reads a PNG's header itself to tell intrinsic alpha from a
+# `tRNS` mask. Same version `image` itself builds against, so the tree gains
+# no second copy.
 png = "0.18"
-# The renderer reads baseline JPEG one MCU row at a time, for the same reason
-# and through the same `image_bands` seam as `png` above. It is a direct
-# dependency only so this crate can name the reader; `[patch.crates-io]` is
-# what points the version at the fork that has one, and it is the same
-# `zune-jpeg` `image` builds against, so the tree gains no second copy. Its
-# `zune_core` is reached through `zune_jpeg::zune_core`, which is the only way
-# to be sure the two are the same types.
-zune-jpeg = "0.5"
 imagesize = "0.15"
-# Tests only: `image` 0.25's `jpeg` feature is decode-only, so the renderer's
-# JPEG tests encode their own fixtures — baseline and progressive, at sizes
-# either side of `BANDING_MIN_PIXELS`.
+# Tests only: `image`'s JPEG encoder writes baseline frames, and the decoder's
+# progressive-JPEG test needs a progressive one.
 jpeg-encoder = "0.7"
 allsorts = "0.17.0"
 
@@ -359,14 +349,3 @@ cosmic-text = { git = "https://github.com/eval-exec/cosmic-text", rev = "5951ae9
 # checks for, and building and linking nothing: crates/vendor/cef/ROMACS.md.
 cef = { path = "crates/vendor/cef" }
 cef-dll-sys = { path = "crates/vendor/cef-dll-sys" }
-# Fork branch: patch (based on the 0.5.15 release revision, 31d81fed).
-# Row-wise baseline JPEG: `McuRowReader` hands back one MCU row at a time, and
-# `is_progressive` is public so a progressive image can be routed to the
-# whole-image path instead. See `image_bands`'s JPEG arm. Both crates are
-# listed because the fork is a workspace and `zune-jpeg` reaches `zune-core` by
-# path, so patching only the decoder leaves `image` -- which names `zune-core`
-# itself -- holding a second copy whose `ZCursor` is a different type. That
-# revision's `crates/zune-jpeg` and `crates/zune-core` are otherwise identical
-# to the registry's `zune-jpeg` 0.5.15 and `zune-core` 0.5.1.
-zune-jpeg = { git = "https://github.com/eval-exec/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
-zune-core = { git = "https://github.com/eval-exec/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }

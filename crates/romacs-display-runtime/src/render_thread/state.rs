@@ -12,49 +12,23 @@ use crate::host_types::ResolvedImageMetadata;
 pub(crate) use crate::thread_comm::MonitorInfo;
 use crate::thread_comm::RenderComms;
 use romacs_display_protocol::{ImageCacheUsage, ImageId, ImageLoadToken, VisualConfig};
-use romacs_renderer_wgpu::{RowRange, WgpuRenderer};
+use romacs_renderer_wgpu::WgpuRenderer;
 
 use super::frame_windows::{
     FrameLifecycle, GuiFrameRenderState, GuiFrameWindowManager, GuiFrameWindowState,
 };
 use super::render_quality::{RenderBackendProfile, RenderQualityPolicy};
 
-/// Decoded image facts shared from the render thread to the evaluator.
-///
-/// Only [`Self::Ready`] and [`Self::Failed`] are *terminal*: they are the
-/// answers to "what happened to this load", and reading one consumes nothing
-/// because the renderer publishes each at most once. [`Self::Band`] is
-/// intermediate — rows of an image whose decode is still running, each
-/// superseding the last — so a reader asking for the terminal state keeps
-/// waiting past any number of bands.
+/// Decoded image facts shared from the render thread to the evaluator: the
+/// answers to "what happened to this load".  Reading one consumes nothing
+/// because the renderer publishes each at most once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ImageDecodeTerminal {
-    /// One band of a decode still running: rows that exist, in source-row
-    /// coordinates.
-    Band(RowRange),
     Ready(ResolvedImageMetadata),
     /// The decode ended without pixels.  It carries GNU's diagnostic rather
     /// than a bare string, because the consumer that shows it to a user is the
     /// same one that has to word it.
     Failed(romacs_display_protocol::image_diagnostic::ImageDiagnostic),
-}
-
-impl ImageDecodeTerminal {
-    #[cfg(test)]
-    /// Whether this publication ends a load, as opposed to advancing one.
-    #[must_use]
-    pub const fn is_terminal(&self) -> bool {
-        match self {
-            Self::Band(_) => false,
-            Self::Ready(_) | Self::Failed(_) => true,
-        }
-    }
-
-    #[cfg(test)]
-    /// The terminal state of a load, if the terminal one is what is published.
-    fn terminal(self) -> Option<Self> {
-        self.is_terminal().then_some(self)
-    }
 }
 
 /// Exclusive renderer publication capability for terminal image results.
@@ -70,15 +44,6 @@ pub(crate) struct ImageTerminalPublication<'a> {
 impl ImageTerminalPublication<'_> {
     pub fn publish(&mut self, load: ImageLoadToken, terminal: ImageDecodeTerminal) {
         self.terminals.insert(load, terminal);
-    }
-
-    /// Publish one band of a decode that is still running.
-    ///
-    /// A band replaces the load's previous band and is in turn replaced by the
-    /// terminal state, so a reader that never looks at bands costs one shared
-    /// buffer per in-flight load and nothing else.
-    pub fn publish_band(&mut self, load: ImageLoadToken, rows: RowRange) {
-        self.publish(load, ImageDecodeTerminal::Band(rows));
     }
 
     pub(crate) fn clear_image(&mut self, image: ImageId) {
@@ -122,15 +87,8 @@ impl ImageRenderState {
 
     #[cfg(test)]
     /// The terminal state of `load`, if it has one.
-    ///
-    /// A load whose decode is still running has bands published but no terminal
-    /// state, and reports `None` here — a band is not an answer to "how did
-    /// this load end".
     pub fn terminal(&self, load: ImageLoadToken) -> Option<ImageDecodeTerminal> {
-        self.lock_terminals()
-            .get(&load)
-            .cloned()
-            .and_then(ImageDecodeTerminal::terminal)
+        self.lock_terminals().get(&load).cloned()
     }
 
     pub(crate) fn begin_terminal_publication(&self) -> ImageTerminalPublication<'_> {
@@ -144,67 +102,8 @@ impl ImageRenderState {
         self.begin_terminal_publication().publish(load, terminal);
     }
 
-    /// Publish one band of a load whose decode is still running.
-    pub fn publish_band(&self, load: ImageLoadToken, rows: RowRange) {
-        self.begin_terminal_publication().publish_band(load, rows);
-    }
-
-    #[cfg(test)]
-    /// The newest band published for `load`, if one is.
-    ///
-    /// Only the newest: a band supersedes the one before it, so what is
-    /// observable is how far the decode has come, not its history. The
-    /// terminal state supersedes the bands in turn, so a load that has ended
-    /// reports `None` here even though it published bands on the way.
-    pub fn band(&self, load: ImageLoadToken) -> Option<RowRange> {
-        match self.lock_terminals().get(&load) {
-            Some(ImageDecodeTerminal::Band(rows)) => Some(*rows),
-            Some(ImageDecodeTerminal::Ready(_) | ImageDecodeTerminal::Failed(_)) | None => None,
-        }
-    }
-
     pub(crate) fn clear_image_terminals(&self, image: ImageId) {
         self.begin_terminal_publication().clear_image(image);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn wait_for_terminal(
-        &self,
-        load: ImageLoadToken,
-        timeout: std::time::Duration,
-    ) -> Option<ImageDecodeTerminal> {
-        // CLOCK: a Condvar::wait_timeout run on the Lisp thread, not the
-        // render loop: it bounds a wait, and samples nothing a frame shows.
-        let deadline = std::time::Instant::now() + timeout;
-        let mut terminals = self.lock_terminals();
-        loop {
-            // Bands are skipped, not returned: this waits for the load to end,
-            // and a decode that is emitting bands has not ended.
-            if let Some(terminal) = terminals
-                .get(&load)
-                .cloned()
-                .and_then(ImageDecodeTerminal::terminal)
-            {
-                return Some(terminal);
-            }
-            // CLOCK: what is left of that wait, on the Lisp thread.
-            let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
-            match self.terminal_changed.wait_timeout(terminals, remaining) {
-                Ok((guard, result)) => {
-                    terminals = guard;
-                    if result.timed_out() {
-                        return terminals
-                            .get(&load)
-                            .cloned()
-                            .and_then(ImageDecodeTerminal::terminal);
-                    }
-                }
-                Err(poisoned) => {
-                    let (guard, _) = poisoned.into_inner();
-                    terminals = guard;
-                }
-            }
-        }
     }
 
     pub(crate) fn publish_cache_usage(&self, usage: ImageCacheUsage) {

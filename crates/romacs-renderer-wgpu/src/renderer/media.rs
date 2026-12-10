@@ -1,10 +1,7 @@
 //! Media methods for WgpuRenderer.
 
 use super::WgpuRenderer;
-use romacs_display_protocol::{
-    ImageAnimationPolicy, ImageColorContext, ImageFrameIndex, ImageId, ImageLoadToken,
-    ImageMaskPolicy, ImageRealization, ImageRotation, ImageSequenceId, ImageSizeSpec,
-};
+use romacs_display_protocol::{ImageId, ImageLoadToken};
 
 impl WgpuRenderer {
     pub fn upload_semantic_image(
@@ -17,86 +14,14 @@ impl WgpuRenderer {
             .upload_semantic_image(&self.device, &self.queue, load, decoded)
     }
 
-    /// Retire completed timestamp queries and reserve one bounded slot for a
-    /// frame-content pass that can actually draw video.
-    ///
-    /// Root and child frames use different renderers, so this shared seam is
-    /// the only place allowed to begin the opt-in GPU timing transaction.
-
-    /// Resolve and submit one timed video-bearing frame-content pass.
-    ///
-    /// Keeping queue submission and presentation accounting together prevents
-    /// a render path from reporting submitted frames while silently omitting
-    /// the timestamp query that describes the same GPU work.
-
-    /// Exact image texture and decoded animation-sequence bytes currently
-    /// retained by the renderer.
+    /// Exact image texture bytes currently retained by the renderer.
     pub fn image_cache_usage(&self) -> romacs_display_protocol::ImageCacheUsage {
         self.caches.image.memory_usage()
-    }
-
-    /// Load image from data with pre-allocated ID (for threaded mode)
-    #[allow(clippy::too_many_arguments)]
-    pub fn load_image_data_with_id(
-        &mut self,
-        load: ImageLoadToken,
-        data: romacs_display_protocol::image::EncodedBytes,
-        size: ImageSizeSpec,
-        rotation: ImageRotation,
-        realization: ImageRealization,
-        colors: ImageColorContext,
-        mask: ImageMaskPolicy,
-        animation: ImageAnimationPolicy,
-        frame: ImageFrameIndex,
-        sequence: ImageSequenceId,
-        resources: crate::SvgResourceContext,
-        identity: romacs_display_protocol::image_diagnostic::ImageLoadIdentity,
-    ) {
-        self.caches.image.load_data_with_id(
-            load,
-            data,
-            size,
-            rotation,
-            realization,
-            colors,
-            mask,
-            animation,
-            frame,
-            sequence,
-            resources,
-            identity,
-        )
-    }
-
-    /// Load image from raw ARGB32 pixel data with pre-allocated ID (for threaded mode)
-    pub fn load_image_argb32_with_id(
-        &mut self,
-        load: ImageLoadToken,
-        data: &[u8],
-        width: u32,
-        height: u32,
-        stride: u32,
-    ) {
-        self.caches
-            .image
-            .load_raw_argb32_with_id(load, data, width, height, stride)
-    }
-
-    /// Get image dimensions (works for pending and loaded images)
-    pub fn get_image_size(&self, image: ImageId) -> Option<(u32, u32)> {
-        self.caches
-            .image
-            .get_dimensions(image)
-            .map(|extent| extent.dimensions())
     }
 
     /// Check if image is ready for rendering
     pub fn is_image_ready(&self, image: ImageId) -> bool {
         self.caches.image.is_ready(image)
-    }
-
-    pub fn has_pending_images(&self) -> bool {
-        self.caches.image.has_pending()
     }
 
     /// Begin presentation-safe retirement of an image texture.
@@ -113,52 +38,11 @@ impl WgpuRenderer {
         self.caches.image.synchronize_retained_images(retained);
     }
 
-    /// Process pending decoded images (call each frame before rendering)
-    pub fn process_pending_images(&mut self) -> Vec<crate::ImageCacheEvent> {
-        self.caches.image.process_pending(&self.device, &self.queue)
+    /// Evict least-recently-used image textures no presentation retains
+    /// while the image cache is over its memory limit.
+    pub fn evict_images(&mut self) -> Vec<crate::ImageCacheEvent> {
+        self.caches.image.evict_over_budget()
     }
-
-    /// Load video from file path (async - returns immediately)
-    /// Returns video ID, frames decode in background
-
-    /// Load video from file path with a pre-allocated ID.
-
-    /// Load video from URI with a pre-allocated ID.
-
-    /// Open one stable editor video session from a fully typed request.
-
-    /// Apply one typed playback transition to an existing video session.
-
-    /// Close one stable editor video session.
-
-    /// Snapshot the native video pipeline without exposing renderer handles.
-
-    /// Acknowledge a new native-video diagnostics measurement epoch.
-
-    /// Begin evidence collection for one swapchain-bound render transaction.
-
-    /// Discard pending submission evidence when the swapchain render did not finish.
-
-    /// Record surface handoff after queue.present returns for these video draws.
-
-    /// Get video dimensions
-
-    /// Get video state
-
-    /// Play video
-
-    /// Pause video
-
-    /// Stop video
-
-    /// Set video loop count (-1 for infinite)
-
-    /// Free a video from cache
-
-
-
-
-    /// Get cached video for rendering
 
     // =========== Shader surfaces (docs/display-engine/SHADER_SURFACES.md) ===========
 

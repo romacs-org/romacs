@@ -249,19 +249,13 @@ fn scrolls() -> Vec<(&'static str, View, Option<u64>)> {
 }
 
 fn load_image(h: &mut Harness) {
-    let mut argb = Vec::new();
+    let mut rgba = Vec::new();
     for y in 0..6u32 {
         for _ in 0..6 {
-            argb.extend_from_slice(if y < 3 { &[255, 255, 0, 0] } else { &[255, 0, 0, 255] });
+            rgba.extend_from_slice(if y < 3 { &[255, 0, 0, 255] } else { &[0, 0, 255, 255] });
         }
     }
-    h.renderer.load_image_argb32_with_id(test_image_load(IMAGE), &argb, 6, 6, 24);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while std::time::Instant::now() < deadline && !h.renderer.is_image_ready(ImageId::new(IMAGE)) {
-        h.renderer.process_pending_images();
-        std::thread::yield_now();
-    }
-    assert!(h.renderer.is_image_ready(ImageId::new(IMAGE)), "test image must decode");
+    upload_test_image(&mut h.renderer, IMAGE, (6, 6), rgba);
 }
 
 fn scrolled_through_picture_equals_whole(scale: f32, extras: Extras) {

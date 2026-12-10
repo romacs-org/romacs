@@ -1326,7 +1326,7 @@ impl WgpuRenderer {
                     clip_rect,
                     ..
                 } = glyph
-                    && let Some(cached) = self.caches.image.get(*image_id)
+                    && self.caches.image.get(*image_id).is_some()
                 {
                     let effective_clip = *clip_rect;
                     let Some(clipped) =
@@ -1338,13 +1338,10 @@ impl WgpuRenderer {
                     let iy = clipped.draw_y + offset_y;
                     let (u_min, v_min) = source_rect.map_uv(clipped.u_min, clipped.v_min);
                     let (u_max, v_max) = source_rect.map_uv(clipped.u_max, clipped.v_max);
-                    // A decode that is still arriving has only part of its
-                    // texture written; draw that part and no more.
-                    let Some((v_max, draw_height)) =
-                        cached.filled.clip_span(v_min, v_max, clipped.draw_height)
-                    else {
+                    if v_max <= v_min {
                         continue;
-                    };
+                    }
+                    let draw_height = clipped.draw_height;
                     tracing::debug!(
                         "render_frame_content: image {} at ({:.1},{:.1}) size {:.1}x{:.1}",
                         image_id,

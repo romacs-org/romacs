@@ -71,8 +71,8 @@ impl FromIterator<ImageId> for RetainedImageSet {
 /// One buffer, named by the Lisp side and read by the renderer, so the two are
 /// the same bytes rather than two copies of them: a request's identity holds a
 /// handle to what the decode job reads, and every hop between them — the load
-/// command, the decode queue, the row-wise decoders, the whole-image fallback
-/// an abandoned banded attempt takes — clones the handle instead of the image.
+/// command, the decode job, each format the decode chain falls back to —
+/// clones the handle instead of the image.
 ///
 /// A handle to the [`Vec`] rather than an `Arc<[u8]>`, which is the tidier type
 /// and is not reachable from an owned buffer without the copy this exists to

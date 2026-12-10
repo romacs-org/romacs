@@ -78,11 +78,6 @@ fn allowlist() -> BTreeMap<&'static str, &'static str> {
              and MAX_TEXTURE_EDGE, independent of document images.",
         ),
         (
-            "src/video_cache.rs",
-            "Sized to the decoded video frame, bounded by media_budget's Video \
-             accounting.",
-        ),
-        (
             "src/shader_surface_cache.rs",
             "Sized to the shader surface's own clamped extent (MAX_SURFACE_SIZE), \
              bounded by media_budget's Surface accounting and its eviction driver.",

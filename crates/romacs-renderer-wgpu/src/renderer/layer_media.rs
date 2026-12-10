@@ -323,20 +323,14 @@ impl WgpuRenderer {
                     continue;
                 }
                 // Check if image texture is ready
-                let Some(cached) = self.caches.image.get(*image_id) else {
+                if self.caches.image.get(*image_id).is_none() {
                     continue;
-                };
+                }
                 let (tex_u_min, tex_v_min) = source_rect.map_uv(tex_u_min, tex_v_min);
                 let (tex_u_max, tex_v_max) = source_rect.map_uv(tex_u_max, tex_v_max);
-                // A decode that is still arriving has only part of its texture
-                // written; draw that part and no more.
-                let Some((tex_v_max, clipped_height)) =
-                    cached
-                        .filled
-                        .clip_span(tex_v_min, tex_v_max, clipped_height)
-                else {
+                if tex_v_max <= tex_v_min {
                     continue;
-                };
+                }
 
                 tracing::debug!(
                     "Rendering image {} at ({}, {}) size {}x{} (clipped to {})",
