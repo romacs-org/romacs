@@ -62,9 +62,7 @@ fn connect_x11(display: &str, authority: &Path) -> Result<(RustConnection, usize
 }
 
 fn editor_binary() -> PathBuf {
-    let raw = std::env::var_os("ROMACS_TEST_BINARY")
-        .map_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_romacs-vm-gui")), PathBuf::from);
-    std::path::absolute(raw).expect("resolve editor binary")
+    std::path::absolute(env!("CARGO_BIN_EXE_romacs-vm-gui")).expect("resolve editor binary")
 }
 
 fn wtype() -> PathBuf {
@@ -142,9 +140,10 @@ fn editor_smoke(
 #[test]
 fn x11_editor_smoke_inserts_pastes_and_resizes() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
+    let explicit_display_tools = std::env::var_os("ROMACS_DISPLAY_TOOLS").is_some();
     let session = match start_xvfb(root.path()) {
         Ok(session) => session,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        Err(error) if !explicit_display_tools && error.kind() == io::ErrorKind::NotFound => {
             let _ = writeln!(io::stderr(), "skipped: {error}");
             return;
         }
@@ -193,8 +192,14 @@ fn x11_editor_smoke_inserts_pastes_and_resizes() {
 
 #[test]
 fn wayland_editor_smoke_inserts_pastes_and_resizes() {
+    let explicit_wtype = std::env::var_os("ROMACS_TEST_WTYPE").is_some();
     let wtype_bin = wtype();
     if !tool_present(&wtype_bin) {
+        assert!(
+            !explicit_wtype,
+            "ROMACS_TEST_WTYPE points to missing wtype: {}",
+            wtype_bin.display()
+        );
         let _ = writeln!(io::stderr(), "skipped: wtype not found ({})", wtype_bin.display());
         return;
     }
@@ -204,9 +209,10 @@ fn wayland_editor_smoke_inserts_pastes_and_resizes() {
         "<keyboard><keybind key=\"C-F11\"><action name=\"ToggleMaximize\"/></keybind></keyboard>",
         "</labwc_config>",
     );
+    let explicit_labwc = std::env::var_os("ROMACS_TEST_LABWC").is_some();
     let session = match start_labwc(root.path(), config) {
         Ok(session) => session,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        Err(error) if !explicit_labwc && error.kind() == io::ErrorKind::NotFound => {
             let _ = writeln!(io::stderr(), "skipped: labwc not found ({error})");
             return;
         }

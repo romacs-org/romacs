@@ -54,9 +54,10 @@ fn x11_session_owns_authenticated_tcp_display_below_artifact_root() {
         .join(format!("xvfb-contract-{}", std::process::id()));
     assert!(!root.exists(), "refusing pre-existing owned test root {root:?}");
 
+    let explicit_display_tools = std::env::var_os("ROMACS_DISPLAY_TOOLS").is_some();
     let session = match start_xvfb(&root) {
         Ok(session) => session,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        Err(error) if !explicit_display_tools && error.kind() == io::ErrorKind::NotFound => {
             let _ = writeln!(io::stderr(), "skipped: {error}");
             return;
         }

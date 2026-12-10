@@ -252,9 +252,10 @@ fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
     let artifacts = root.path().join(format!("present-contract-{backend_label}"));
     std::fs::create_dir_all(&artifacts).unwrap();
 
+    let explicit_display_tools = std::env::var_os("ROMACS_DISPLAY_TOOLS").is_some();
     let session = match start_xvfb(root.path()) {
         Ok(session) => session,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        Err(error) if !explicit_display_tools && error.kind() == io::ErrorKind::NotFound => {
             let _ = writeln!(io::stderr(), "skipped: {error}");
             return;
         }
