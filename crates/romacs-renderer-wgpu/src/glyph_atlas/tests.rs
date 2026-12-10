@@ -227,8 +227,8 @@ fn renderer_reopens_the_exact_physical_bitmap_strike_without_rescaling() {
         slant: FontSlantKind::Normal,
         width: 5,
         pixel_size: 16.0,
-        ascent_px: 13.0,
-        descent_px: 3.0,
+        ascent_px: 12.0,
+        descent_px: 4.0,
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
     };
