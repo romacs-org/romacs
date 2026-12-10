@@ -14,7 +14,6 @@ use super::scissor::SurfaceScissor;
 use super::{GlyphRenderStats, PassPipelines, WgpuRenderer};
 use romacs_display_protocol::DeviceScale;
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
-use std::collections::HashSet;
 
 /// How a glyph pass meets its target.
 pub(super) struct GlyphPassOptions {
@@ -118,7 +117,7 @@ impl WgpuRenderer {
     ) -> GlyphRenderStats {
         let frame = ctx.params.frame_glyphs;
         let mut stats = text_stats(frame);
-        let (mut single_keys, mut composed_keys) = (HashSet::new(), HashSet::new());
+        let mut seen = super::stats::stats_enabled().then(super::layer_text::SeenGlyphKeys::default);
         self.draw_background_rects(ctx, &layers.backgrounds, frame.background_alpha);
         self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &layers.fringes);
         self.draw_box_backgrounds(ctx, &layers.box_spans.spans);
@@ -130,12 +129,10 @@ impl WgpuRenderer {
             &layers.overlay_backgrounds,
             atlas,
             &mut stats,
-            &mut single_keys,
-            &mut composed_keys,
+            seen.as_mut(),
         );
         self.draw_cursor_layer(ctx, &layers.chrome);
-        stats.unique_single_glyph_keys = single_keys.len();
-        stats.unique_composed_glyph_keys = composed_keys.len();
+        (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
         stats.cache_hits = atlas.cache_hits_this_frame;
         stats.cache_misses = atlas.cache_misses_this_frame;
         stats.glyph_texture_uploads = atlas.cache_misses_this_frame;

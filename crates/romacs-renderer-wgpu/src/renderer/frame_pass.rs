@@ -16,7 +16,7 @@
 
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::types::FaceId;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use romacs_display_protocol::DeviceScale;
 use romacs_display_protocol::face::{BoxType, BoxVerticalEdges};
@@ -113,7 +113,7 @@ impl BoxGroupKey {
 #[derive(Default)]
 pub(super) struct BoxSpanAccumulator {
     spans: Vec<BoxSpan>,
-    open_group: HashMap<BoxGroupKey, usize>,
+    open_group: FxHashMap<BoxGroupKey, usize>,
 }
 
 impl BoxSpanAccumulator {

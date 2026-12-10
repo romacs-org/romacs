@@ -3,9 +3,9 @@
 //! overlay (mode-line/echo) text.
 
 use romacs_display_protocol::types::{FaceId, Rect};
-use std::collections::HashSet;
 
 mod tessellator;
+pub(super) use tessellator::SeenGlyphKeys;
 use tessellator::{TextStreams, TextTessellator};
 
 use romacs_display_protocol::face::{FaceAttributes, UnderlineStyle};
@@ -14,7 +14,7 @@ use super::clip::moved;
 use super::text_geometry::{UnderlineRun, underline_segments};
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 
-use super::super::glyph_atlas::{ComposedGlyphKey, GlyphKey, WgpuGlyphAtlas};
+use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{QUAD_VERTICES, RectInstance};
 use super::frame_pass::{BoxSpanSet, FrameParams, FramePassCtx};
 use super::overhang::draw_page_runs;
@@ -48,7 +48,7 @@ impl WgpuRenderer {
         let mut out = TextStreams { ink: Some(vec![None; frame.glyphs.len()]), ..Default::default() };
         TextTessellator {
             renderer: self, atlas, params: &params, want_overlay: false, enable_subpixel,
-            seen_single_keys: &mut HashSet::new(), seen_composed_keys: &mut HashSet::new(),
+            seen: None,
             glyph_face_cache: None, geometry_diagnostics: false,
         }.tessellate::<true>(&mut out);
         out.ink.unwrap_or_default()
@@ -69,8 +69,7 @@ impl WgpuRenderer {
         overlay_rect_vertices: &[RectInstance],
         glyph_atlas: &mut WgpuGlyphAtlas,
         stats: &mut GlyphRenderStats,
-        seen_single_keys: &mut HashSet<GlyphKey>,
-        seen_composed_keys: &mut HashSet<ComposedGlyphKey>,
+        mut seen: Option<&mut SeenGlyphKeys>,
     ) {
         let geometry_diagnostics = glyph_geometry_diagnostics_enabled();
         for overlay_pass in 0..2 {
@@ -83,7 +82,7 @@ impl WgpuRenderer {
             }
 
             let batches = self.build_text_glyph_batches(
-                ctx.params, want_overlay, glyph_atlas, seen_single_keys, seen_composed_keys, stats, geometry_diagnostics,
+                ctx.params, want_overlay, glyph_atlas, seen.as_deref_mut(), stats, geometry_diagnostics,
             );
 
             if geometry_diagnostics {
@@ -107,8 +106,7 @@ impl WgpuRenderer {
         params: &FrameParams<'_>,
         want_overlay: bool,
         glyph_atlas: &mut WgpuGlyphAtlas,
-        seen_single_keys: &mut HashSet<GlyphKey>,
-        seen_composed_keys: &mut HashSet<ComposedGlyphKey>,
+        seen: Option<&mut SeenGlyphKeys>,
         stats: &mut GlyphRenderStats,
         geometry_diagnostics: bool,
     ) -> TextStreams {
@@ -137,8 +135,7 @@ impl WgpuRenderer {
             params,
             want_overlay,
             enable_subpixel,
-            seen_single_keys,
-            seen_composed_keys,
+            seen,
             glyph_face_cache: None,
             geometry_diagnostics,
         }

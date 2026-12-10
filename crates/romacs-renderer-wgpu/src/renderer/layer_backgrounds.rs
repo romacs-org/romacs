@@ -1,7 +1,7 @@
 //! Background collection and overlay-background draw phases of
 //! `render_frame_glyphs` (z-order steps 1 and 5).
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, MaterializedFaceData};
@@ -60,8 +60,8 @@ type RowBandEntry = (u32, f32, f32, bool);
 /// whose glyphs share a background color across different font heights (e.g.
 /// CJK fallback + ASCII on a selected row), keeping highlight bands flush.
 pub(super) struct RowBgBands {
-    chars: HashMap<CharBandKey, (f32, f32)>,
-    stretches: HashMap<BgKey, Vec<(f32, f32)>>,
+    chars: FxHashMap<CharBandKey, (f32, f32)>,
+    stretches: FxHashMap<BgKey, Vec<(f32, f32)>>,
 }
 
 impl RowBgBands {
@@ -70,7 +70,7 @@ impl RowBgBands {
     }
 
     pub(super) fn collect(frame: &FrameGlyphBuffer, faces: &FrameFaceMap) -> Self {
-        let mut by_bg: HashMap<BgKey, Vec<RowBandEntry>> = HashMap::new();
+        let mut by_bg: FxHashMap<BgKey, Vec<RowBandEntry>> = FxHashMap::default();
         for glyph in &frame.glyphs {
             let FrameGlyph::Char { window_id, y, height, baseline, face_id, row_role, .. } = glyph else { continue };
             if row_role.is_chrome() || face_is_boxed(faces, *face_id) { continue; }
@@ -99,8 +99,8 @@ impl RowBgBands {
                 (*top, *bot) = (top.min(*y), bot.max(bottom));
             }
         }
-        let mut chars = HashMap::new();
-        let mut stretches: HashMap<BgKey, Vec<(f32, f32)>> = HashMap::new();
+        let mut chars = FxHashMap::default();
+        let mut stretches: FxHashMap<BgKey, Vec<(f32, f32)>> = FxHashMap::default();
         for ((wid, bg), rows) in by_bg {
             for (base, top, bot, mixed) in rows {
                 if mixed {

@@ -1,9 +1,9 @@
 //! One text pass's characters tessellated through the glyph atlas into
 //! quads, batched by pipeline and atlas page in glyph order.
 
-use std::collections::HashSet;
 
 use crate::glyph_atlas::SubpixelBin;
+use rustc_hash::FxHashSet;
 
 use romacs_display_protocol::frame_glyphs::{DisplaySlotId, FrameGlyph, GlyphRowRole, MaterializedFaceData};
 use romacs_display_protocol::present_trace::{self, Stage};
@@ -34,6 +34,21 @@ pub(in crate::renderer) struct TextStreams {
     pub(super) overhang: PageRuns<CoverageGlyphInstance>,
     pub(super) bounds: Vec<RenderedCharBounds>,
     pub(super) ink: Option<Vec<Option<Rect>>>,
+}
+
+/// The distinct glyph keys a frame looks up, kept only for the render
+/// stats (`ROMACS_RENDER_STATS`): hashing every key costs every frame.
+#[derive(Default)]
+pub(in crate::renderer) struct SeenGlyphKeys {
+    single: FxHashSet<GlyphKey>,
+    composed: FxHashSet<ComposedGlyphKey>,
+}
+
+impl SeenGlyphKeys {
+    /// How many distinct single and composed keys were seen.
+    pub(in crate::renderer) fn counts(&self) -> (usize, usize) {
+        (self.single.len(), self.composed.len())
+    }
 }
 
 /// What every atlas quad of one character shares: where its cell and
@@ -76,8 +91,8 @@ pub(in crate::renderer) struct TextTessellator<'r, 'p> {
     pub(in crate::renderer) params: &'r FrameParams<'p>,
     pub(in crate::renderer) want_overlay: bool,
     pub(in crate::renderer) enable_subpixel: bool,
-    pub(in crate::renderer) seen_single_keys: &'r mut HashSet<GlyphKey>,
-    pub(in crate::renderer) seen_composed_keys: &'r mut HashSet<ComposedGlyphKey>,
+    /// Where the looked-up keys are counted, when the stats count them.
+    pub(in crate::renderer) seen: Option<&'r mut SeenGlyphKeys>,
     pub(in crate::renderer) glyph_face_cache: Option<(FaceId, MaterializedFaceData)>,
     /// Collect [`RenderedCharBounds`] for the geometry diagnostics.
     pub(in crate::renderer) geometry_diagnostics: bool,
@@ -187,15 +202,17 @@ impl TextTessellator<'_, '_> {
         let subpixel = if self.enable_subpixel { SubpixelRequest::Enabled } else { SubpixelRequest::Disabled };
         let (font_size_bits, (x_bin, y_bin)) = (paint.font_size.to_bits(), paint.bins);
         if let Some(text) = composed {
-            self.seen_composed_keys.insert(ComposedGlyphKey {
-                text: text.clone(),
-                face_id: paint.face_id,
-                font_size_bits,
-                font_identity: self.atlas.glyph_font_identity_for_char(face, *char),
-                glyph_stream_identity: self.atlas.glyph_stream_identity_for_composed(face, text),
-                x_bin,
-                y_bin,
-            });
+            if let Some(seen) = self.seen.as_deref_mut() {
+                seen.composed.insert(ComposedGlyphKey {
+                    text: text.clone(),
+                    face_id: paint.face_id,
+                    font_size_bits,
+                    font_identity: self.atlas.glyph_font_identity_for_char(face, *char),
+                    glyph_stream_identity: self.atlas.glyph_stream_identity_for_composed(face, text),
+                    x_bin,
+                    y_bin,
+                });
+            }
             let handles = self.atlas.get_or_create_composed_atlas(
                 &renderer.device, &renderer.queue, text, paint.face_id, font_size_bits, face, x_bin, y_bin, subpixel,
             );
@@ -204,7 +221,9 @@ impl TextTessellator<'_, '_> {
         let edges = paint.glyph.box_vertical_edges().unwrap_or_default();
         let cell = (*width, *height, *baseline - *y, renderer.scale_factor);
         let key = GlyphKey::for_cell(*char, paint.face_id, font_size_bits, (x_bin, y_bin), (face, edges), cell);
-        self.seen_single_keys.insert(key.clone());
+        if let Some(seen) = self.seen.as_deref_mut() {
+            seen.single.insert(key.clone());
+        }
         (Vec::new(), self.atlas.get_or_create_atlas(&renderer.device, &renderer.queue, &key, face, subpixel))
     }
 
