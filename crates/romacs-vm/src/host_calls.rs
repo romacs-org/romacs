@@ -115,7 +115,7 @@ const SIDES: &[(&str, Side)] = &[
     // bridge keeps from the render thread are read here; frame sockets
     // and the (stream, producer) bindings are handed to the render thread.
     ("sender.browser_display", Own),
-    ("sender.attach_browser_frames", Cross), ("sender.attach_external_frames", Cross), ("sender.detach_external_frames", Cross),
+    ("sender.reattach_external_frames", Cross), ("sender.attach_external_frames", Cross), ("sender.detach_external_frames", Cross),
     ("sender.bind_external_surface", Cross), ("sender.unbind_external_surface", Cross),
 ];
 

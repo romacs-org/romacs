@@ -219,14 +219,13 @@ pub struct DmabufPaint {
 }
 
 impl DmabufPaint {
-    /// # Panics
-    /// When it has more than [`MAX_PLANES`] planes: the sender's error.
+    /// Its payload, of its first [`MAX_PLANES`] planes.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
-        let count = u8::try_from(self.planes.len()).ok().filter(|n| usize::from(*n) <= MAX_PLANES).expect("at most MAX_PLANES planes");
+        let count = self.planes.iter().take(MAX_PLANES).fold(0_u8, |n, _| n + 1);
         let mut w = Writer::default().u64(self.producer).u64(self.seq).u32(self.width).u32(self.height)
             .u32(self.fourcc).u64(self.modifier).u8(count);
-        for plane in &self.planes {
+        for plane in self.planes.iter().take(MAX_PLANES) {
             w = w.u32(plane.stride).u64(plane.offset).u64(plane.size);
         }
         w.finish()

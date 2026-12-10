@@ -10,15 +10,20 @@ use crate::external_frames::{Key, StreamId};
 use crate::thread_comm::AssetCommand;
 
 impl PaintSender {
-    /// The browser helper's frame socket: the display reads its paints on
-    /// the browser's stream from now on, and the last helper's thread
-    /// ends. False while the channel is full.
+    /// The browser helper's stream: the same for every helper the session
+    /// starts, so its pages' bindings outlive a helper's restart.
+    #[must_use]
+    pub fn browser_stream(&self) -> u64 { self.browser_stream.0 }
+
+    /// STREAM is stream `stream_id`'s socket from now on, a restarted
+    /// peer's (the browser helper's, on [`Self::browser_stream`]): the
+    /// last socket's thread ends. False while the channel is full.
     ///
     /// # Errors
     /// The render thread is gone.
-    pub fn attach_browser_frames(&self, stream: UnixStream) -> Result<bool, String> {
-        romacs_display_protocol::call_count::count("sender.attach_browser_frames");
-        self.attach_stream(self.browser_stream, stream)
+    pub fn reattach_external_frames(&self, stream_id: u64, stream: UnixStream) -> Result<bool, String> {
+        romacs_display_protocol::call_count::count("sender.reattach_external_frames");
+        self.attach_stream(StreamId(stream_id), stream)
     }
 
     /// A new stream on STREAM, another process's frame socket: its id. The
@@ -48,7 +53,7 @@ impl PaintSender {
         self.send_asset(AssetCommand::ExternalFramesAttach { stream_id: id.0, stream })
     }
 
-    /// Stream STREAM_ID is detached: its producers' paints are dropped at
+    /// Stream `stream_id` is detached: its producers' paints are dropped at
     /// once, and its socket closed. Whether it was attached; a command
     /// the full channel refused still ends the stream's thread when the
     /// peer hangs up.
@@ -63,7 +68,7 @@ impl PaintSender {
         self.send_asset(AssetCommand::ExternalFramesDetach { stream_id }).map(|_| true)
     }
 
-    /// Paints of PRODUCER on stream STREAM_ID draw as SURFACE, from the
+    /// Paints of PRODUCER on stream `stream_id` draw as SURFACE, from the
     /// next one on: bound here and now, so the producer, shown next,
     /// paints into it. A surface it showed as before goes to the render
     /// thread to be freed; false when the full channel refused it.
@@ -79,16 +84,7 @@ impl PaintSender {
         }
     }
 
-    /// Paints of browser PAGE draw as SURFACE, as
-    /// [`Self::bind_external_surface`] binds them on the browser's stream.
-    ///
-    /// # Errors
-    /// The render thread is gone.
-    pub fn bind_browser_surface(&self, page: u64, surface: u32) -> Result<bool, String> {
-        self.bind_external_surface(self.browser_stream.0, page, surface)
-    }
-
-    /// PRODUCER's paints on stream STREAM_ID are dropped from now on; the
+    /// PRODUCER's paints on stream `stream_id` are dropped from now on; the
     /// surface keeps its last picture until it is freed. The surface it
     /// was bound to.
     pub fn unbind_external_surface(&self, stream_id: u64, producer: u64) -> Option<u32> {

@@ -1,6 +1,14 @@
 //! Records off a frame socket, each with the descriptors that ride beside
 //! it: the browser's `browser-frames` class and the general
 //! `surface-frames` one (`romacs_record::surface`).
+//!
+//! `surface-frames` is the class for any producer: whole pictures, in
+//! shared memory or DMA-BUFs. `browser-frames` stays beside it for the
+//! browser helper alone, because a page's popup widgets (a `<select>`'s
+//! list, a date picker) come as paints of their own at a place in the
+//! page's view, and hide again: `super::popup` composes them over the
+//! page. That is CEF's model, not a general one, so it stays out of
+//! `surface-frames`, whose v1 is kept to pictures and acks.
 
 use std::collections::VecDeque;
 use std::os::fd::OwnedFd;

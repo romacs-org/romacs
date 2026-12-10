@@ -537,10 +537,7 @@ impl romacs_vm::DisplayHost for Display {
         let sender = self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?;
         sent(sender.update_document(id, change))
     }
-    fn bind_browser_surface(&mut self, page: u64, id: u32) -> Result<(), String> {
-        let sender = self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?;
-        sent(sender.bind_browser_surface(page, id))
-    }
+    fn bind_browser_surface(&mut self, page: u64, id: u32) -> Result<(), String> { self.bind_external_surface(self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.browser_stream(), page, id) }
     fn attach_surface_stream(&mut self, stream: std::os::unix::net::UnixStream) -> Result<u64, String> { self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.attach_external_frames(stream) }
     fn detach_surface_stream(&mut self, stream: u64) -> bool { self.models.as_ref().is_some_and(|sender| sender.detach_external_frames(stream).unwrap_or(false)) }
     fn bind_external_surface(&mut self, stream: u64, producer: u64, id: u32) -> Result<(), String> { sent(self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.bind_external_surface(stream, producer, id)) }
