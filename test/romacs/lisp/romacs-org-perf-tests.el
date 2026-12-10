@@ -169,6 +169,21 @@ target still opens it."
         (setq-local org-target-link-regexp "\\<prose\\>")
         (should-not (org--return-plain-p))))))
 
+;; L1-01: a bracket link's description may span lines with no bracket.
+(ert-deftest romacs-org-perf-return-follows-a-multiline-link ()
+  "RET on the middle line of a multi-line bracket link opens it; a
+paragraph after the link is plain again."
+  (let ((org-return-follows-link t) (opened 0))
+    (cl-letf (((symbol-function 'org-open-at-point) (lambda (&rest _) (interactive) (cl-incf opened))))
+      (romacs-org-perf-tests--in-org "[[https://orgmode.org][line one\nline two\nline three]]\n\nAfter it\n"
+        (search-forward "line tw")
+        (should-not (org--return-plain-p))
+        (org-return)
+        (should (= opened 1))
+        (should (string-prefix-p "[[https://orgmode.org][line one\nline two\n" (buffer-string)))
+        (search-forward "After")
+        (should (org--return-plain-p))))))
+
 ;;;; romacs-org-chrome
 
 (defun romacs-org-perf-tests--cap-display (n)
@@ -306,6 +321,35 @@ table rendered."
     (romacs-org-table-toggle-raw)
     (should romacs-org-table--editing)
     (should-not (romacs-org-perf-tests--table-overlay "| a"))))
+
+;; L1-02: a raw table split in two renders both halves on leaving.
+(ert-deftest romacs-org-perf-table-split-renders-both-halves ()
+  "RET at a row's start splits a raw table; leaving renders both parts."
+  (romacs-org-perf-tests--in-org "| a | b |\n| c | d |\n\nprose\n"
+    (search-forward "| c")
+    (beginning-of-line)
+    (let ((this-command 'org-return))
+      (run-hooks 'pre-command-hook)
+      (org-return)
+      (run-hooks 'post-command-hook))
+    (should (equal (buffer-substring 1 21) "| a | b |\n\n| c | d |"))
+    (should romacs-org-table--editing)
+    (search-forward "prose")
+    (romacs-org-perf-tests--command)
+    (should-not romacs-org-table--editing)
+    (should (romacs-org-perf-tests--table-overlay "| a"))
+    (should (romacs-org-perf-tests--table-overlay "| c"))))
+
+;; L1-03: turning the mode off while narrowed leaves no overlay behind.
+(ert-deftest romacs-org-perf-table-mode-off-while-narrowed ()
+  "Turning `romacs-org-table-mode' off in a narrowed buffer clears every table."
+  (romacs-org-perf-tests--in-org "| a | b |\n\nprose\n\n| c | d |\n"
+    (should (romacs-org-perf-tests--table-overlay "| c"))
+    (narrow-to-region (point-min) (line-end-position))
+    (romacs-org-table-mode -1)
+    (widen)
+    (should-not (cl-some (lambda (ov) (overlay-get ov 'romacs-org-table))
+                         (overlays-in (point-min) (point-max))))))
 
 (ert-deftest romacs-org-perf-table-inside-a-block-stays-raw ()
   "A table edited inside a `#+begin_' block is not rendered on leaving."

@@ -416,17 +416,10 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
 
 (defun romacs-org-table--header-cutoff (lines)
   "Index of the first interior hline in LINES (after header rows), or nil."
-  (let ((seen-row nil) (found nil) (idx 0) (total (length lines)))
-    (while (and (< idx total) (not found))
-      (let ((parsed (nth 2 (nth idx lines))))
-        (if (eq parsed 'hline)
-            (when (and seen-row
-                       (cl-some (lambda (l) (not (eq (nth 2 l) 'hline)))
-                                (nthcdr (1+ idx) lines)))
-              (setq found idx))
-          (setq seen-row t)))
-      (setq idx (1+ idx)))
-    found))
+  (let ((data (lambda (l) (not (eq (nth 2 l) 'hline)))) (seen nil))
+    (cl-loop for (line . rest) on lines for idx from 0
+             when (funcall data line) do (setq seen t)
+             when (and seen (not (funcall data line)) (cl-some data rest)) return idx)))
 
 (defun romacs-org-table--editing-contains-p (beg end)
   "Return non-nil if raw-editing range covers [BEG, END]."
@@ -512,8 +505,10 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
          lines rows)))))
 
 (defun romacs-org-table--clear (&optional beg end)
-  "Remove the Org table overlays over BEG..END, all of them by default."
-  (mapc #'delete-overlay (romacs-org-table--overlays-in (or beg (point-min)) (or end (point-max))))
+  "Remove the Org table overlays over BEG..END, by default all, narrowed or not."
+  (save-restriction
+    (unless beg (widen))
+    (mapc #'delete-overlay (romacs-org-table--overlays-in (or beg (point-min)) (or end (point-max)))))
   (unless (and romacs-org-table--active-row (overlay-buffer romacs-org-table--active-row))
     (setq romacs-org-table--active-row nil)))
 
@@ -521,11 +516,13 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
   "Rebuild all fitted Romacs UI Org table overlays in the current buffer."
   (interactive)
   (when (bound-and-true-p romacs-org-table-mode)
-    (let ((budget (romacs-org-table--budget)))
+    (save-restriction
+      (widen)
       (romacs-org-table--clear)
-      (setq romacs-org-table--last-width budget)
-      (dolist (block (romacs-org-table--scan-blocks)) (romacs-org-table--render-block block budget))
-      (romacs-org-table--update-active-row))))
+      (let ((budget (romacs-org-table--budget)))
+        (setq romacs-org-table--last-width budget)
+        (dolist (block (romacs-org-table--scan-blocks)) (romacs-org-table--render-block block budget))))
+    (romacs-org-table--update-active-row)))
 
 (defun romacs-org-table--refresh-range (beg end)
   "Re-render only the tables with a line in BEG..END; the rest keep their overlays.
@@ -616,6 +613,13 @@ O(1) off tables: a line not starting with `|' is never looked up."
     (set-marker (cdr romacs-org-table--editing) nil)
     (setq romacs-org-table--editing nil)))
 
+(defun romacs-org-table--grow-editing (bounds)
+  "Grow the raw-editing range to cover BOUNDS too.  It never shrinks, so
+every fragment of a table split while raw renders when point leaves."
+  (pcase-let ((`(,beg . ,end) romacs-org-table--editing))
+    (set-marker beg (min beg (car bounds)))
+    (set-marker end (max end (cdr bounds)))))
+
 (defun romacs-org-table--enter-editing (beg end &optional flash)
   "Mark table BEG..END as raw-editing and clear its overlays."
   (romacs-org-table--clear-editing)
@@ -688,17 +692,15 @@ O(1) off tables: a line not starting with `|' is never looked up."
     (let ((beg (car romacs-org-table--editing))
           (end (cdr romacs-org-table--editing)))
       (if (romacs-org-table--point-in-editing-p)
-          ;; Keep editing range synced as user inserts/deletes table rows.
+          ;; Keep editing range covering rows the user inserts.
           (when-let* ((bounds (romacs-org-table--block-bounds-at (point))))
-            (set-marker beg (car bounds))
-            (set-marker end (cdr bounds)))
+            (romacs-org-table--grow-editing bounds))
         (let ((flash-beg (and (marker-buffer beg) (marker-position beg)))
               (flash-end (and (marker-buffer end) (marker-position end))))
           (romacs-org-table--clear-editing)
-          (if (and flash-beg flash-end)
-              (romacs-org-table--refresh-range flash-beg flash-end)
-            (romacs-org-table-refresh))
-          (when (and flash-beg flash-end)
+          (if (not (and flash-beg flash-end))
+              (romacs-org-table-refresh)
+            (romacs-org-table--refresh-range flash-beg flash-end)
             (romacs-org-table--crystallize-pulse flash-beg flash-end))))))
   (romacs-org-table--update-active-row))
 
@@ -720,8 +722,7 @@ Prose typing arms nothing: only an edit that may change a table does."
         ;; Human is actively typing a new or existing table: keep it raw
         ;; until point leaves so overlays never jump under their cursor.
         (if romacs-org-table--editing
-            (progn (set-marker (car romacs-org-table--editing) (car bounds))
-                   (set-marker (cdr romacs-org-table--editing) (cdr bounds)))
+            (romacs-org-table--grow-editing bounds)
           (romacs-org-table--enter-editing (car bounds) (cdr bounds) nil))
       (when (and (not romacs-org-table--editing)
                  (romacs-org-table--may-change-tables-p beg end old-len))

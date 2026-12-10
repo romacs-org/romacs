@@ -18363,7 +18363,8 @@ INTERACTIVE, which can trigger indentation if
 The line is no table, headline or list item, nor, while point is not at
 its end, a possible item continuation (indented); when
 `org-return-follows-link' is set, it holds no link, timestamp or
-citation syntax and no radio target exists.  `org-return' then only
+citation syntax, is inside no bracket left open above it in its
+paragraph, and no radio target exists.  `org-return' then only
 inserts its newline, skipping the parse."
   (save-excursion
     (let ((eol (eolp)))
@@ -18372,7 +18373,18 @@ inserts its newline, skipping the parse."
            (or eol (not (or (looking-at-p "[ \t]") (looking-at-p (org-item-re)))))
            (not (and org-return-follows-link
                      (or org-target-link-regexp
-                         (re-search-forward "[][<>:@]" (line-end-position) t))))))))
+                         (re-search-forward "[][<>:@]" (line-end-position) t)
+                         (org--return-in-open-bracket-p))))))))
+
+(defun org--return-in-open-bracket-p ()
+  "Non-nil when a `[' opened earlier in point's paragraph is still open.
+A bracket link's description, or a citation, may span lines whose own
+text holds no bracket."
+  (save-excursion
+    (let ((origin (point)))
+      (skip-chars-backward "^][")
+      (and (eq (char-before) ?\[)
+           (not (re-search-forward "^[ \t]*$" origin t))))))
 
 (defun org--return-newline (indent arg interactive)
   "Insert `org-return''s plain newline with INDENT, ARG and INTERACTIVE.
