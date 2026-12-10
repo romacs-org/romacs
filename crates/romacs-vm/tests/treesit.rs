@@ -1735,3 +1735,41 @@ fn first_screen_node_at_line(prefix: &str, line: usize) -> String {
     while deferred_frame(&mut vm) {}
     first
 }
+
+/// Whether PARSER-FORM's root in the current buffer is the tree a parse of
+/// the buffer's text gives, parsed in a buffer of its own.
+fn root_is_a_parse(parser: &str) -> String {
+    format!("(equal (treesit-node-string (treesit-parser-root-node {parser})) \
+        (let ((text (buffer-string))) \
+          (with-temp-buffer (insert text) (treesit-node-string (treesit-parser-root-node (treesit-parser-create 'c))))))")
+}
+
+/// Romacs parses multibyte text only (VM2-TREESIT-RUNTIME): a buffer made
+/// unibyte has its parsers deleted, as `treesit-parser-delete` leaves them,
+/// and the nodes taken before go out of date. Nothing panics, a unibyte
+/// current buffer refuses what reads its text, and the buffer made
+/// multibyte again parses with a new parser (romacs#389).
+#[test]
+fn a_buffer_made_unibyte_deletes_its_parsers() {
+    let mut vm = gnu_lisp(&[]);
+    vm.set_gc_stress(0);
+    vm.eval_source("(require 'treesit)").unwrap();
+    let fresh = root_is_a_parse("(treesit-parser-create 'c)");
+    let answer = vm.eval_source(&format!("(progn {SYSTEM_SETUP} \
+        (with-current-buffer (get-buffer-create \"ts-unibyte\") \
+          (insert \"int f (int a) {{ return 1; }}\\n\") \
+          (let* ((parser (treesit-parser-create 'c)) \
+                 (node (treesit-parser-root-node parser)) \
+                 (other (with-current-buffer (get-buffer-create \"ts-unibyte-other\") (insert \"int a;\\n\") (treesit-parser-create 'c))) \
+                 (ask (lambda (f) (condition-case e (progn (funcall f) 'answered) (error (car e)))))) \
+            (set-buffer-multibyte nil) \
+            (list (funcall ask (lambda () (treesit-parser-root-node parser))) \
+                  (funcall ask (lambda () (treesit-node-start node))) \
+                  (funcall ask (lambda () (treesit-parser-set-included-ranges other '((1 . 2))))) \
+                  (funcall ask (lambda () (treesit--linecol-at 1))) \
+                  (progn (set-buffer-multibyte t) (goto-char (point-max)) (insert \"int g;\\n\") \
+                    (funcall ask (lambda () (treesit-parser-root-node parser)))) \
+                  (treesit-parser-list) \
+                  {fresh}))))")).and_then(romacs_vm::Local::display);
+    assert_eq!(answer.as_deref(), Ok("(treesit-parser-deleted treesit-node-outdated error error treesit-parser-deleted nil t)"));
+}
