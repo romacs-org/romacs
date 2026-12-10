@@ -185,13 +185,6 @@ Nil keeps it breathing while the buffer has focus."
       (3 (propertize (if folded "▫ " "▪ ") 'face face))
       (_ (propertize "· " 'face face)))))
 
-(defun romacs-org-chrome-heading-tail (_level folded _active hidden-lines &optional _tagged)
-  "Return trailing decoration string for a heading when FOLDED.
-Expanded headings stay free of trailing rules so typing stays clean."
-  (and folded hidden-lines (> hidden-lines 0)
-       (concat " " (propertize (format " +%d lines " hidden-lines)
-                               'face 'romacs-org-chrome-fold-badge))))
-
 ;;;; Heading overlays & active section tracking
 
 (defvar-local romacs-org-chrome--title-overlays nil
@@ -208,6 +201,12 @@ Expanded headings stay free of trailing rules so typing stays clean."
 
 (defvar-local romacs-org-chrome--active-l1 nil
   "Marker at the start of the active level-1 heading, or nil.")
+
+(defvar-local romacs-org-chrome--active-l1-end nil
+  "Marker at the next level-1 heading after point's cached section, or nil.")
+
+(defvar-local romacs-org-chrome--revealed-cap nil
+  "The `#+end_*' cap overlay currently showing its raw text, or nil.")
 
 (defvar-local romacs-org-chrome--beacon-settled nil
   "Non-nil once the current active section's entry beacon has settled.")
@@ -229,14 +228,46 @@ Expanded headings stay free of trailing rules so typing stays clean."
           (end (save-excursion (org-end-of-subtree t t) (point))))
       (max 0 (1- (count-lines eol end))))))
 
-(defun romacs-org-chrome--current-l1-bol ()
-  "Buffer position of the level-1 heading enclosing point, or nil."
+(defun romacs-org-chrome--overlay (beg end kind priority &rest props)
+  "Evaporating chrome overlay of KIND over BEG..END at PRIORITY with PROPS."
+  (let ((ov (make-overlay beg end nil t nil)))
+    (overlay-put ov 'romacs-org-chrome kind)
+    (overlay-put ov 'evaporate t)
+    (overlay-put ov 'priority priority)
+    (while props (overlay-put ov (pop props) (pop props)))
+    ov))
+
+(defun romacs-org-chrome--l1-section ()
+  "Return (BOL . END) of the level-1 section around point.
+BOL is nil before the first level-1 heading; END is the next one's start."
   (save-excursion
     (beginning-of-line)
-    (if (looking-at "^\\* ")
-        (point)
-      (when (re-search-backward "^\\* " nil t)
-        (point)))))
+    (let ((bol (if (looking-at-p "\\* ") (point)
+                 (and (re-search-backward "^\\* " nil t) (point)))))
+      (end-of-line)
+      (cons bol (if (re-search-forward "^\\* " nil t) (match-beginning 0) (point-max))))))
+
+(defun romacs-org-chrome--l1-at-p (pos)
+  "Non-nil when a level-1 heading starts at POS."
+  (and (or (= pos (point-min)) (eq (char-before pos) ?\n))
+       (eq (char-after pos) ?*) (eq (char-after (1+ pos)) ?\s)))
+
+(defun romacs-org-chrome--in-active-l1-p ()
+  "Non-nil when point is still in the cached level-1 section: O(1), no search."
+  (when-let* ((end romacs-org-chrome--active-l1-end)
+              (beg (or romacs-org-chrome--active-l1 (point-min))))
+    (and (marker-buffer end)
+         (<= beg (point))
+         (or (< (point) end) (= end (point-max)))
+         (or (not romacs-org-chrome--active-l1) (romacs-org-chrome--l1-at-p beg))
+         (or (= end (point-max)) (romacs-org-chrome--l1-at-p end)))))
+
+(defun romacs-org-chrome--cache-active-l1 (section)
+  "Cache SECTION, (BOL . END) from `romacs-org-chrome--l1-section'; nil forgets."
+  (dolist (m (list romacs-org-chrome--active-l1 romacs-org-chrome--active-l1-end))
+    (when m (set-marker m nil)))
+  (setq romacs-org-chrome--active-l1 (and (car section) (copy-marker (car section)))
+        romacs-org-chrome--active-l1-end (and section (copy-marker (cdr section) t))))
 
 (defun romacs-org-chrome--folded-last-base (pos eol)
   "Visible display string of the last character POS..EOL before a fold."
@@ -255,64 +286,44 @@ Expanded headings stay free of trailing rules so typing stays clean."
     (let* ((pos (1- eol))
            (base (romacs-org-chrome--folded-last-base pos eol))
            (badge (concat "  " (propertize (format " +%d lines " hidden-lines)
-                                           'face 'romacs-org-chrome-fold-badge)))
-           (ov (make-overlay pos eol nil t nil)))
-      (overlay-put ov 'romacs-org-chrome 'heading)
-      (overlay-put ov 'display (concat base badge))
-      (overlay-put ov 'evaporate t)
-      (overlay-put ov 'priority 15)
-      (push ov romacs-org-chrome--heading-overlays))))
+                                           'face 'romacs-org-chrome-fold-badge))))
+      (push (romacs-org-chrome--overlay pos eol 'heading 15 'display (concat base badge))
+            romacs-org-chrome--heading-overlays))))
 
 (defun romacs-org-chrome--space-overlay (beg end width-px)
   "Create a heading spacer overlay covering BEG..END of WIDTH-PX pixels."
-  (let ((ov (make-overlay beg end nil t nil)))
-    (overlay-put ov 'romacs-org-chrome 'heading)
-    (overlay-put ov 'display (list 'space :width (list width-px)))
-    (overlay-put ov 'evaporate t)
-    (overlay-put ov 'priority 12)
-    (push ov romacs-org-chrome--heading-overlays)))
+  (push (romacs-org-chrome--overlay beg end 'heading 12 'display (list 'space :width (list width-px)))
+        romacs-org-chrome--heading-overlays))
 
 (defun romacs-org-chrome--apply-heading-marker (bol stars-end level folded active)
   "Apply a fixed-slot GPU SDF node so all heading titles share one left x."
   (let* ((face (romacs-org-chrome--level-face level))
          (graphic (display-graphic-p))
          (star-only (max (1+ bol) (1- stars-end)))
-         (ov (make-overlay bol (if (and graphic (<= level 3)) star-only stars-end) nil t nil)))
-    (overlay-put ov 'romacs-org-chrome 'heading)
-    (overlay-put ov 'evaporate t)
-    (overlay-put ov 'priority 12)
-    (cond
-     ((and graphic (= level 1))
-      (let ((kind (cond (folded 'ring) (active 'match) (t 'filled))))
-        (overlay-put ov 'display (romacs-org-chrome--tree-node kind face 20 (if folded 16 14))))
+         (ov (romacs-org-chrome--overlay
+              bol (if (and graphic (<= level 3)) star-only stars-end) 'heading 12)))
+    (if (not (and graphic (<= level 3)))
+        (overlay-put ov 'display (romacs-org-chrome-heading-marker level folded active nil))
+      (overlay-put ov 'display
+                   (pcase level
+                     (1 (romacs-org-chrome--tree-node (cond (folded 'ring) (active 'match) (t 'filled))
+                                                      face 20 (if folded 16 14)))
+                     (2 (romacs-org-chrome--tree-node 'ring face 18 7))
+                     (_ (romacs-org-chrome--tree-node (if folded 'ring 'filled) face 16 6))))
+      ;; Levels 2 and 3 step in 2px and 4px on the shared axis.
+      (when (> level 1)
+        (overlay-put ov 'before-string (propertize " " 'display `(space :width (,(* 2 (1- level)))))))
       (romacs-org-chrome--space-overlay star-only stars-end 10))
-     ((and graphic (= level 2))
-      (overlay-put ov 'before-string (propertize " " 'display '(space :width (2))))
-      (overlay-put ov 'display (romacs-org-chrome--tree-node 'ring face 18 7))
-      (romacs-org-chrome--space-overlay star-only stars-end 10))
-     ((and graphic (= level 3))
-      (overlay-put ov 'before-string (propertize " " 'display '(space :width (4))))
-      (overlay-put ov 'display (romacs-org-chrome--tree-node (if folded 'ring 'filled) face 16 6))
-      (romacs-org-chrome--space-overlay star-only stars-end 10))
-     (t
-      (overlay-put ov 'display (romacs-org-chrome-heading-marker level folded active nil))))
     (push ov romacs-org-chrome--heading-overlays)))
 
 (defun romacs-org-chrome--apply-beacon-slot (bol stars-end)
-  "Align the live beacon's star slot to the exact 30px axis of static markers."
-  (let* ((star-only (max (1+ bol) (1- stars-end)))
-         (ov-pre (make-overlay bol star-only nil t nil))
-         (ov-sp (make-overlay star-only stars-end nil t nil)))
-    (overlay-put ov-pre 'romacs-org-chrome 'heading)
-    (overlay-put ov-pre 'before-string (propertize " " 'display '(space :width (3))))
-    (overlay-put ov-pre 'evaporate t)
-    (overlay-put ov-pre 'priority 12)
-    (overlay-put ov-sp 'romacs-org-chrome 'heading)
-    (overlay-put ov-sp 'display '(space :width (14)))
-    (overlay-put ov-sp 'evaporate t)
-    (overlay-put ov-sp 'priority 12)
-    (push ov-pre romacs-org-chrome--heading-overlays)
-    (push ov-sp romacs-org-chrome--heading-overlays)))
+  "Start the live beacon at BOL, its star slot on the 30px axis of static markers."
+  (let ((star-only (max (1+ bol) (1- stars-end))))
+    (push (romacs-org-chrome--overlay bol star-only 'heading 12
+                                      'before-string (propertize " " 'display '(space :width (3))))
+          romacs-org-chrome--heading-overlays)
+    (romacs-org-chrome--space-overlay star-only stars-end 14)
+    (romacs-org-chrome--start-beacon bol)))
 
 (defun romacs-org-chrome--start-beacon (bol)
   "Start the active-section GPU beacon at BOL and settle it after timeout."
@@ -340,9 +351,7 @@ Expanded headings stay free of trailing rules so typing stays clean."
                            (display-graphic-p)))
          (hidden (and folded (romacs-org-chrome--hidden-line-count bol))))
     (if live-beacon
-        (progn
-          (romacs-org-chrome--apply-beacon-slot bol stars-end)
-          (romacs-org-chrome--start-beacon bol))
+        (romacs-org-chrome--apply-beacon-slot bol stars-end)
       (romacs-org-chrome--apply-heading-marker bol stars-end level folded active))
     (when (and folded (> eol stars-end))
       (romacs-org-chrome--style-folded-tail eol level hidden))))
@@ -357,8 +366,9 @@ Expanded headings stay free of trailing rules so typing stays clean."
   "Rebuild architectural heading overlays and active section marker."
   (romacs-org-chrome--clear-headings)
   (when romacs-org-chrome-headings
-    (let ((active-bol (romacs-org-chrome--current-l1-bol)))
-      (setq romacs-org-chrome--active-l1 (and active-bol (copy-marker active-bol nil)))
+    (romacs-org-chrome--cache-active-l1 (romacs-org-chrome--l1-section))
+    (let ((active-bol (and romacs-org-chrome--active-l1
+                           (marker-position romacs-org-chrome--active-l1))))
       (save-excursion
         (goto-char (point-min))
         (while (re-search-forward "^\\(\\*+\\) " nil t)
@@ -383,26 +393,18 @@ Expanded headings stay free of trailing rules so typing stays clean."
       (goto-char (point-min))
       (let ((case-fold-search t))
         (when (re-search-forward "^\\([ \t]*#\\+title:\\)[ \t]*\\(.*\\)$" (min (point-max) 2048) t)
-          (let* ((ov-kw (make-overlay (match-beginning 0) (match-end 1) nil t nil)))
-            (overlay-put ov-kw 'romacs-org-chrome 'title)
-            (overlay-put ov-kw 'face 'romacs-org-chrome-title-keyword)
-            (overlay-put ov-kw 'evaporate t)
-            (overlay-put ov-kw 'priority 14)
-            (push ov-kw romacs-org-chrome--title-overlays)
-            (when (and shimmer (< (match-beginning 2) (match-end 0)))
-              (romacs-org-motion-flash-range
-               (match-beginning 2) (match-end 0) romacs-org-chrome-motion 'romacs-ui-flash 280))))))))
+          (push (romacs-org-chrome--overlay (match-beginning 0) (match-end 1) 'title 14
+                                            'face 'romacs-org-chrome-title-keyword)
+                romacs-org-chrome--title-overlays)
+          (when (and shimmer (< (match-beginning 2) (match-end 0)))
+            (romacs-org-motion-flash-range
+             (match-beginning 2) (match-end 0) romacs-org-chrome-motion 'romacs-ui-flash 280)))))))
 
 ;;;; Callout-style blocks
 
 (defconst romacs-org-chrome--block-tones
-  '(("note" . info)
-    ("info" . info)
-    ("tip" . info)
-    ("important" . warning)
-    ("warning" . warning)
-    ("caution" . warning)
-    ("danger" . error))
+  '(("note" . info) ("info" . info) ("tip" . info)
+    ("important" . warning) ("warning" . warning) ("caution" . warning) ("danger" . error))
   "Mapping from lowercase Org callout block type to `romacs-ui' tone.
 Quotes and source blocks use neutral theme surfaces rather than violet.")
 
@@ -422,16 +424,10 @@ Quotes and source blocks use neutral theme surfaces rather than violet.")
   (save-excursion
     (goto-char from)
     (while (< (point) to)
-      (let* ((bol (line-beginning-position))
-             (eol (min to (line-end-position)))
-             (ov (make-overlay bol (min to (1+ eol)) nil t nil)))
-        (overlay-put ov 'romacs-org-chrome 'block)
-        (overlay-put ov 'face band)
-        (overlay-put ov 'before-string prefix)
-        (overlay-put ov 'wrap-prefix prefix)
-        (overlay-put ov 'evaporate t)
-        (overlay-put ov 'priority 7)
-        (push ov romacs-org-chrome--block-overlays))
+      (push (romacs-org-chrome--overlay
+             (line-beginning-position) (min to (1+ (line-end-position))) 'block 7
+             'face band 'before-string prefix 'wrap-prefix prefix)
+            romacs-org-chrome--block-overlays)
       (forward-line 1))))
 
 (defun romacs-org-chrome--style-block (beg beg-eol end-bol end-eol type _rest)
@@ -443,34 +439,27 @@ quiet rail-only bottom cap on `#+end_' that reveals raw text at point."
     (add-face-text-property 0 (length prefix) band t prefix)
     (romacs-org-chrome--style-block-body beg (min (point-max) (1+ end-eol)) band prefix)
     (when (< beg beg-eol)
-      (let ((hdr (make-overlay beg beg-eol nil t nil)))
-        (overlay-put hdr 'romacs-org-chrome 'block)
-        (overlay-put hdr 'face 'romacs-org-chrome-meta-label)
-        (overlay-put hdr 'evaporate t)
-        (overlay-put hdr 'priority 9)
-        (push hdr romacs-org-chrome--block-overlays)))
+      (push (romacs-org-chrome--overlay beg beg-eol 'block 9 'face 'romacs-org-chrome-meta-label)
+            romacs-org-chrome--block-overlays))
     (when (< end-bol end-eol)
-      (let ((cap (make-overlay end-bol end-eol nil t nil)))
-        (overlay-put cap 'romacs-org-chrome 'block-end)
-        (unless (<= end-bol (point) end-eol) (overlay-put cap 'display " "))
-        (overlay-put cap 'evaporate t)
-        (overlay-put cap 'priority 11)
-        (push cap romacs-org-chrome--block-overlays)))))
+      (push (romacs-org-chrome--overlay end-bol end-eol 'block-end 11 'display " ")
+            romacs-org-chrome--block-overlays))))
 
 (defun romacs-org-chrome--update-block-caps ()
-  "Reveal raw `#+end_*' text when point enters a block's closing line."
-  (let ((pt (point)))
-    (dolist (ov romacs-org-chrome--block-overlays)
-      (when (and (overlay-buffer ov) (eq (overlay-get ov 'romacs-org-chrome) 'block-end))
-        (let* ((at-pt (<= (overlay-start ov) pt (overlay-end ov)))
-               (want (if at-pt nil " ")))
-          (unless (equal (overlay-get ov 'display) want)
-            (overlay-put ov 'display want)))))))
+  "Reveal raw `#+end_*' text when point enters a block's closing line.
+O(1): only the overlays on point's line and the one cap revealed before."
+  (let ((cap (cl-find 'block-end (overlays-in (line-beginning-position) (line-end-position))
+                      :key (lambda (ov) (overlay-get ov 'romacs-org-chrome)))))
+    (unless (eq cap romacs-org-chrome--revealed-cap)
+      (when (and romacs-org-chrome--revealed-cap (overlay-buffer romacs-org-chrome--revealed-cap))
+        (overlay-put romacs-org-chrome--revealed-cap 'display " "))
+      (when cap (overlay-put cap 'display nil))
+      (setq romacs-org-chrome--revealed-cap cap))))
 
 (defun romacs-org-chrome--clear-blocks ()
   "Remove all block overlays in this buffer."
   (mapc #'delete-overlay romacs-org-chrome--block-overlays)
-  (setq romacs-org-chrome--block-overlays nil))
+  (setq romacs-org-chrome--block-overlays nil romacs-org-chrome--revealed-cap nil))
 
 (defun romacs-org-chrome-refresh-blocks ()
   "Rebuild continuous-rail overlays for Org blocks in this buffer."
@@ -486,7 +475,8 @@ quiet rail-only bottom cap on `#+end_' that reveals raw text at point."
                 (rest (match-string-no-properties 2)))
             (when (re-search-forward (format "^[ \t]*#\\+end_%s\\b.*$" (regexp-quote type)) nil t)
               (romacs-org-chrome--style-block
-               beg beg-eol (match-beginning 0) (match-end 0) type rest))))))))
+               beg beg-eol (match-beginning 0) (match-end 0) type rest))))))
+    (romacs-org-chrome--update-block-caps)))
 
 ;;;; Study polish: emphasis reveal-at-point, done-item dimming & pathway arrows
 
@@ -552,10 +542,16 @@ quiet rail-only bottom cap on `#+end_' that reveals raw text at point."
             (setq found (cons beg end)))))
       found)))
 
+(defun romacs-org-chrome--on-emphasis-p ()
+  "Non-nil when point touches Org emphasis, the only text that hides markers."
+  (or (get-text-property (point) 'org-emphasis)
+      (and (> (point) (point-min)) (get-text-property (1- (point)) 'org-emphasis))))
+
 (defun romacs-org-chrome--update-reveal ()
   "Reveal hidden Org emphasis markers when point is inside an emphasis span."
   (let* ((bounds (and romacs-org-chrome-study-polish
                       (bound-and-true-p org-hide-emphasis-markers)
+                      (or romacs-org-chrome--reveal-range (romacs-org-chrome--on-emphasis-p))
                       (romacs-org-chrome--emphasis-bounds (point))))
          (prev (and romacs-org-chrome--reveal-range
                     (marker-buffer (nth 0 romacs-org-chrome--reveal-range))
@@ -643,12 +639,12 @@ quiet rail-only bottom cap on `#+end_' that reveals raw text at point."
 (defun romacs-org-chrome--post-command ()
   "Flush newline transitions, sync active beacon, and reveal markers at point."
   (romacs-org-chrome--flush-transition)
-  (when romacs-org-chrome-headings
-    (let ((cur (romacs-org-chrome--current-l1-bol))
+  (when (and romacs-org-chrome-headings (not (romacs-org-chrome--in-active-l1-p)))
+    (let ((section (romacs-org-chrome--l1-section))
           (prev (and romacs-org-chrome--active-l1
-                     (marker-buffer romacs-org-chrome--active-l1)
                      (marker-position romacs-org-chrome--active-l1))))
-      (unless (eql cur prev)
+      (if (eql (car section) prev)
+          (romacs-org-chrome--cache-active-l1 section)
         (setq romacs-org-chrome--beacon-settled nil)
         (romacs-org-chrome-refresh-headings))))
   (romacs-org-chrome--update-block-caps)
@@ -656,36 +652,47 @@ quiet rail-only bottom cap on `#+end_' that reveals raw text at point."
 
 (defun romacs-org-chrome--structural-change-p (beg end old-len)
   "Return non-nil if the edit BEG..END (replacing OLD-LEN chars) may affect
-heading stars, fold lines, or block fences."
-  (or (> old-len 0)
+heading stars, fold lines, or block fences.  An edit that splits or joins
+lines does so only beside a chrome overlay, where it inserts a heading or
+`#+' line, or deleting a line's start: a newline typed in prose does not."
+  (or (> old-len 1)
       (save-excursion
-        (goto-char beg)
-        (or (search-forward "\n" end t)
-            (progn (beginning-of-line)
-                   (let ((case-fold-search t))
-                     (or (looking-at-p "^[ \t]*#\\+\\(?:begin\\|end\\)_")
-                         (and (looking-at "^\\([ \t]*#\\+title:\\)")
-                              (<= beg (match-end 1)))
-                         (and (looking-at "^\\(\\*+\\)[ \t]*")
-                              (<= beg (+ (match-end 0) 1))))))))))
+        (let ((lines (or (= old-len 1) (progn (goto-char beg) (search-forward "\n" end t))))
+              (case-fold-search t))
+          (goto-char beg)
+          (beginning-of-line)
+          (or (looking-at-p "^[ \t]*#\\+\\(?:begin\\|end\\)_")
+              (and (looking-at "^\\([ \t]*#\\+title:\\)") (<= beg (match-end 1)))
+              (and (looking-at "^\\(\\*+\\)[ \t]*") (<= beg (+ (match-end 0) 1)))
+              (and lines
+                   (or (and (= old-len 1) (= beg (point)))
+                       (cl-some (lambda (ov) (overlay-get ov 'romacs-org-chrome))
+                                (overlays-in (max (point-min) (1- beg)) (min (point-max) (1+ end))))
+                       (and (zerop (forward-line 1)) (<= (point) end)
+                            (re-search-forward "^\\(?:\\*\\|[ \t]*#\\+\\)"
+                                               (save-excursion (goto-char end) (line-end-position)) t)))))))))
+
+(defun romacs-org-chrome--refresh-later ()
+  "Coalesce a full chrome refresh of this buffer into one idle timer."
+  (when (timerp romacs-org-chrome--refresh-timer) (cancel-timer romacs-org-chrome--refresh-timer))
+  (let ((buf (current-buffer)))
+    (setq romacs-org-chrome--refresh-timer
+          (run-with-idle-timer
+           0.15 nil
+           (lambda ()
+             (when (buffer-live-p buf)
+               (with-current-buffer buf
+                 (setq romacs-org-chrome--refresh-timer nil)
+                 (when romacs-org-chrome-mode (romacs-org-chrome-refresh)))))))))
 
 (defun romacs-org-chrome--schedule-refresh (beg end old-len)
-  "Queue newline commit transitions or coalesce chrome refresh after edits."
+  "Queue newline commit transitions or coalesce chrome refresh after edits.
+A structural edit also drops the cached active level-1 section."
   (when romacs-org-chrome-mode
-    (unless (romacs-org-motion-queue-newline beg end old-len)
-      (when (romacs-org-chrome--structural-change-p beg end old-len)
-        (when (timerp romacs-org-chrome--refresh-timer)
-          (cancel-timer romacs-org-chrome--refresh-timer))
-        (let ((buf (current-buffer)))
-          (setq romacs-org-chrome--refresh-timer
-                (run-with-idle-timer
-                 0.15 nil
-                 (lambda ()
-                   (when (buffer-live-p buf)
-                     (with-current-buffer buf
-                       (setq romacs-org-chrome--refresh-timer nil)
-                       (when romacs-org-chrome-mode
-                         (romacs-org-chrome-refresh))))))))))))
+    (let ((queued (romacs-org-motion-queue-newline beg end old-len)))
+      (when (or queued (romacs-org-chrome--structural-change-p beg end old-len))
+        (when romacs-org-chrome--active-l1-end (set-marker romacs-org-chrome--active-l1-end nil))
+        (unless queued (romacs-org-chrome--refresh-later))))))
 
 (defvar romacs-spell-exclude-faces)
 
@@ -755,9 +762,7 @@ heading stars, fold lines, or block fences."
   (remove-hook 'after-change-functions #'romacs-org-chrome--schedule-refresh t)
   (when (timerp romacs-org-chrome--refresh-timer) (cancel-timer romacs-org-chrome--refresh-timer))
   (setq romacs-org-chrome--refresh-timer nil)
-  (when romacs-org-chrome--active-l1
-    (set-marker romacs-org-chrome--active-l1 nil)
-    (setq romacs-org-chrome--active-l1 nil))
+  (romacs-org-chrome--cache-active-l1 nil)
   (romacs-org-motion-teardown)
   (romacs-org-chrome--clear-title)
   (romacs-org-chrome--clear-headings)
