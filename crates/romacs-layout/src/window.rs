@@ -353,7 +353,7 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut frame: Option<&mut Fr
         if let Some(ops) = &placed.row.ops { emit(frame, ops, origin, slots, ids, &kept.cache.line(placed.seen.key), kept.fonts); }
         ink::clip_row(frame, from, area, room, placed.shift > 0.0, !placed.row.continued && placed.row.truncated);
         if placed.left_mark {
-            crate::glyph(frame, left_glyph, ox + placed.x0, oy + placed.y, metrics[0], FaceId::new(face_base))?;
+            crate::glyph(frame, left_glyph, ox + placed.x0, oy + placed.y, metrics[0], FaceId::new(face_base));
         }
     }
     let rows = &view.end.rows;
@@ -372,7 +372,7 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut frame: Option<&mut Fr
             let mut at = 0.0;
             for c in label.unwrap_or(blanks.as_str()).chars() {
                 let width = crate::advance(frame, id, c, cell);
-                if at < px::of(snapshot.width) { crate::glyph_of(frame, c, ox + at, oy + row.y, width, (ascent, height), id)?; }
+                if at < px::of(snapshot.width) { crate::glyph_of(frame, c, ox + at, oy + row.y, width, (ascent, height), id); }
                 at += width;
             }
         }
@@ -450,9 +450,9 @@ fn emit(frame: &mut FrameGlyphBuffer, ops: &[Op], (ex, ey): (f32, f32), slots: &
             Op::Composed { text, ch, x, dy, width, height, ascent, slot, edges, byte: shows } => {
                 let id = ids.of(Ink::Face(*slot), slots);
                 if let Some(resolver) = fonts.resolver() { crate::publish_selected_glyph(frame, resolver, id, text); }
-                frame.add_composed_char(text, *ch, ex + x, ey, *width, *height, *ascent, false);
-                if let Some(FrameGlyph::Char { y, baseline, face_id, box_vertical_edges, byte, .. }) = frame.glyphs.last_mut() {
-                    (*face_id, *box_vertical_edges, *byte) = (id, *edges, *shows);
+                frame.add_composed_char((text, *ch), (ex + x, ey), (*width, *height, *ascent), id, *edges);
+                if let Some(FrameGlyph::Char { y, baseline, byte, .. }) = frame.glyphs.last_mut() {
+                    *byte = *shows;
                     if *dy != 0.0 { *y += dy; *baseline += dy; }
                 }
             }

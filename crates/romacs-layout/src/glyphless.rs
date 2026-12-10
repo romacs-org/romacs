@@ -162,7 +162,7 @@ impl Glyphless {
         let (top, inside) = if glyph.boxed { (y + 1.0, (height - 2.0).max(0.0)) } else { (y, height) };
         if one_glyph {
             let left = if glyph.boxed { 1.0 } else { 0.0 };
-            crate::glyph_of(frame, ' ', x + left, top, (width - 2.0 * left).max(0.0), (ascent - (top - y), inside), face)?;
+            crate::glyph_of(frame, ' ', x + left, top, (width - 2.0 * left).max(0.0), (ascent - (top - y), inside), face);
         }
         let Some(&Faces { digits, line, spare }) = self.faces.get(&index) else { return Ok(cell) };
         if glyph.boxed && width >= 1.0 && height >= 1.0 {
@@ -176,7 +176,7 @@ impl Glyphless {
             let mut at = x + half.x as f32;
             for c in half.text.chars() {
                 let advance = crate::advance(frame, digits, c, digit_cell);
-                crate::glyph_of(frame, c, at, top, advance, (ascent + half.y as f32 - (top - y), inside), digits)?;
+                crate::glyph_of(frame, c, at, top, advance, (ascent + half.y as f32 - (top - y), inside), digits);
                 at += advance;
             }
         }

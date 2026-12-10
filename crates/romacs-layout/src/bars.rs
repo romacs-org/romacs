@@ -50,8 +50,7 @@ fn paint_tab_bar(frame: &mut FrameGlyphBuffer, tab_bar: &TabBarSnapshot, width: 
                 cell
             }
             None => {
-                frame.add_char(ch, x, 0.0, advance, height, ascent, false);
-                *frame.glyphs.last_mut().and_then(|g| g.face_id_mut()).ok_or("missing tab bar face")? = id;
+                crate::glyph_of(frame, ch, x, 0.0, advance, (ascent, height), id);
                 frame.glyphs.len() - 1
             }
         };

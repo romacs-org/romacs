@@ -796,8 +796,7 @@ fn paint_band(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, band: &Te
             let at_cell = match glyphless.get(index, ch) {
                 Some(shown) => glyphless.paint(frame, index, shown, bounds.x + x + step.lead, bounds.y, (ascent, height), id, false, step.trail)?,
                 None => {
-                    frame.add_char(ch, bounds.x + x + step.lead, bounds.y, advance + step.trail, height, ascent, false);
-                    *frame.glyphs.last_mut().and_then(|g| g.face_id_mut()).ok_or("missing mode-line face")? = id;
+                    glyph_of(frame, ch, bounds.x + x + step.lead, bounds.y, advance + step.trail, (ascent, height), id);
                     frame.glyphs.len() - 1
                 }
             };
@@ -1030,17 +1029,16 @@ fn set_box_edges(frame: &mut FrameGlyphBuffer, edges: romacs_display_protocol::B
 
 /// Draw CH at X, Y in face ID, whose ascent, height and nominal advance
 /// METRICS gives.
-fn glyph(frame: &mut FrameGlyphBuffer, ch: char, x: f32, y: f32, metrics: (f32, f32, f32, f32), id: FaceId) -> Result<(), String> {
+fn glyph(frame: &mut FrameGlyphBuffer, ch: char, x: f32, y: f32, metrics: (f32, f32, f32, f32), id: FaceId) {
     let (ascent, height, cell, _) = metrics;
     let width = advance(frame, id, ch, cell);
-    glyph_of(frame, ch, x, y, width, (ascent, height), id)
+    glyph_of(frame, ch, x, y, width, (ascent, height), id);
 }
 
 /// Draw CH, WIDTH wide, at X, Y in face ID of ASCENT and HEIGHT.
-fn glyph_of(frame: &mut FrameGlyphBuffer, ch: char, x: f32, y: f32, width: f32, (ascent, height): (f32, f32), id: FaceId) -> Result<(), String> {
-    frame.add_char(ch, x, y, width, height, ascent, false);
-    *frame.glyphs.last_mut().and_then(|g| g.face_id_mut()).ok_or("missing character face")? = id;
-    Ok(())
+fn glyph_of(frame: &mut FrameGlyphBuffer, ch: char, x: f32, y: f32, width: f32, (ascent, height): (f32, f32), id: FaceId) {
+    let row = frame.slot_row(y);
+    frame.add_char_on_row(ch, (x, y, row), (width, height, ascent), id, romacs_display_protocol::BoxVerticalEdges::Both);
 }
 
 /// How a buffer character other than newline is drawn: a TAB as a

@@ -9,7 +9,7 @@
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuffer, GlyphRowRole};
 use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId};
 use romacs_display_protocol::{
-    DeviceScale, GeometrySize, LogicalPixels, PresentMapping, PresentationExtent, SurfaceState,
+    BoxVerticalEdges, DeviceScale, GeometrySize, LogicalPixels, PresentMapping, PresentationExtent, SurfaceState,
 };
 use romacs_font::{
     CharResolutionSource, FontDef, FontRequest, FontResolver, Fontset, FontsetMode, FontsetState,
@@ -209,14 +209,11 @@ fn scene(resolver: &mut FontResolver, lines: &[Vec<&str>]) -> Scene {
                 .map_or(cell, |glyph| glyph.advance_px.max(cell));
             if chars.next().is_some() {
                 frame.add_composed_char(
-                    cluster,
-                    first,
-                    x,
-                    y,
-                    advance,
-                    line_height,
-                    primary.ascent_px,
-                    false,
+                    (cluster, first),
+                    (x, y),
+                    (advance, line_height, primary.ascent_px),
+                    face,
+                    BoxVerticalEdges::Both,
                 );
             } else {
                 frame.add_char(first, x, y, advance, line_height, primary.ascent_px, false);

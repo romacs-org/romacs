@@ -1,5 +1,5 @@
 use super::*;
-use crate::face::{FaceAttributes, UnderlineStyle};
+use crate::face::{BoxVerticalEdges, FaceAttributes, UnderlineStyle};
 use crate::types::{DisplayFrameId, ImageId, Px};
 
 // -----------------------------------------------------------------------
@@ -251,14 +251,11 @@ fn add_composed_char_stores_text_and_base() {
     // Emoji ZWJ sequence: family emoji
     let composed_text = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
     buf.add_composed_char(
-        composed_text,
-        '\u{1F468}',
-        0.0,
-        0.0,
-        24.0,
-        16.0,
-        12.0,
-        false,
+        (composed_text, '\u{1F468}'),
+        (0.0, 0.0),
+        (24.0, 16.0, 12.0),
+        FaceId::new(0),
+        BoxVerticalEdges::Both,
     );
 
     assert_eq!(buf.len(), 1);
@@ -279,7 +276,7 @@ fn add_composed_char_stores_text_and_base() {
 }
 
 #[test]
-fn add_composed_char_uses_current_face() {
+fn add_composed_char_uses_its_face_and_edges() {
     let mut buf = FrameGlyphBuffer::new();
     let fg = Color::rgb(0.5, 0.5, 0.5);
     buf.set_face_with_font(
@@ -298,11 +295,12 @@ fn add_composed_char_uses_current_face() {
         None,
         false,
     );
-    buf.add_composed_char("e\u{0301}", 'e', 0.0, 0.0, 8.0, 16.0, 12.0, false);
+    buf.add_composed_char(("e\u{0301}", 'e'), (0.0, 0.0), (8.0, 16.0, 12.0), FaceId::new(10), BoxVerticalEdges::Left);
 
     match &buf.glyphs[0] {
-        FrameGlyph::Char { face_id, .. } => {
+        FrameGlyph::Char { face_id, box_vertical_edges, .. } => {
             assert_eq!(*face_id, FaceId::new(10));
+            assert_eq!(*box_vertical_edges, BoxVerticalEdges::Left);
             // Colors resolve from the face; a `None` background synthesizes a
             // transparent face background.
             let rf = buf.resolved_face(*face_id);

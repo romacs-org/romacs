@@ -29,7 +29,6 @@ impl FrameGlyphBuffer {
         strike_through_color: Option<Color>,
         overline: u8,
         overline_color: Option<Color>,
-        _overstrike: bool,
     ) -> Face {
         let mut attrs = FaceAttributes::empty();
         if font_weight >= 700 {
@@ -186,7 +185,6 @@ impl FrameGlyphBuffer {
                 strike_through_color,
                 overline,
                 overline_color,
-                false,
             ),
         );
     }
@@ -300,18 +298,17 @@ impl FrameGlyphBuffer {
         });
     }
 
-    /// Add a composed (multi-codepoint) character glyph.
-    /// Used for grapheme clusters like emoji ZWJ sequences, combining diacritics.
+    /// Add TEXT, a composed (multi-codepoint) character drawn through
+    /// BASE_CHAR's font, at X, Y in face FACE_ID owning box EDGES, WIDTH
+    /// wide, HEIGHT tall with its baseline ASCENT below Y. Used for
+    /// grapheme clusters like emoji ZWJ sequences, combining diacritics.
     pub fn add_composed_char(
         &mut self,
-        text: &str,
-        base_char: char,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        ascent: f32,
-        _overlay_hint: bool,
+        (text, base_char): (&str, char),
+        (x, y): (f32, f32),
+        (width, height, ascent): (f32, f32, f32),
+        face_id: FaceId,
+        box_vertical_edges: BoxVerticalEdges,
     ) {
         let glyph = FrameGlyph::Char {
             window_id: self.current_window_id,
@@ -327,8 +324,8 @@ impl FrameGlyphBuffer {
             width,
             height,
             ascent,
-            face_id: self.current_face_id,
-            box_vertical_edges: BoxVerticalEdges::Both,
+            face_id,
+            box_vertical_edges,
             byte: None,
         };
         self.glyphs.push(glyph);

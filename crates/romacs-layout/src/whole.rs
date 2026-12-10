@@ -223,7 +223,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
                 rows.push(Row { start: row_start, y, height: row_height });
                 marks.push(RowMarks { continued: false, continuation, truncated: hidden, truncated_left: shift > 0.0 });
                 if shift > 0.0 && left_mark(shift) > 0.0 && y < body_height && y + metrics[0].1 > 0.0 {
-                    glyph(frame, left_glyph, ox + x0, oy + y, metrics[0], default_id)?;
+                    glyph(frame, left_glyph, ox + x0, oy + y, metrics[0], default_id);
                     // The glyph is this row's: the next row settles its own.
                     row_glyphs = frame.glyphs.len();
                 }
@@ -290,7 +290,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
         let breaking = if word { breaks.at(byte, snapshot, frame, &metrics, face_base, last_x, &|byte| gutter(byte).0) }
                        else { !truncate && hpos > 0 && x + advance_px > last_x && !matches!(shown, Shown::Inside) };
         if breaking {
-            if glyphs_mark && drawing && y < body_height && y + metrics[0].1 > 0.0 { glyph(frame, special, ox + x, oy + y, metrics[0], default_id)?; }
+            if glyphs_mark && drawing && y < body_height && y + metrics[0].1 > 0.0 { glyph(frame, special, ox + x, oy + y, metrics[0], default_id); }
             if drawing {
                 if visible_end == row_start && fully_visible(y, row_height) { visible_end = byte; }
                 row_height = settle_row(frame, row_glyphs, oy + y, row_height, row_box_top > 0.0 || row_mixed, &row_images, &metrics, face_base, (&mut point_rect, y));
@@ -326,7 +326,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
         row_mixed |= own_mixed;
         let visible = drawing && body_height > 0.0 && y < body_height && (y + height > 0.0 || tree.is_some()) && x - shift < snapshot.width as f32;
         if truncate && x + advance_px > last_x + shift && !matches!(shown, Shown::Inside) {
-            if visible && glyphs_mark { glyph(frame, special, ox + x - shift, oy + y, metrics[0], default_id)?; }
+            if visible && glyphs_mark { glyph(frame, special, ox + x - shift, oy + y, metrics[0], default_id); }
             (hidden, cut) = (true, x);
             if at_point {
                 point_rect = Some((x - shift, y, metrics[0].2, row_height, ascent, Some(CharCell { x: x - shift, width: metrics[0].2, byte: None })));
@@ -429,7 +429,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
                     if visible && at - shift < snapshot.width as f32 {
                         match glyphless.get(index, c) {
                             Some(shown) => { glyphless.paint(frame, index, shown, ox + at, oy + y, (ascent, height), id, false, 0.0)?; }
-                            None => glyph_of(frame, c, ox + at, oy + y, width, (ascent, height), id)?,
+                            None => glyph_of(frame, c, ox + at, oy + y, width, (ascent, height), id),
                         }
                     }
                     first.get_or_insert(width);
@@ -453,7 +453,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
                         // A glyphless character's cell in the run is its background.
                         let at_cell = match glyphless.get(index, c) {
                             Some(shown) => glyphless.paint(frame, index, shown, ox + at, oy + y, (ascent, height), id, false, width - shown.width as f32)?,
-                            None => { glyph_of(frame, c, ox + at, oy + y, width, (ascent, height), id)?; frame.glyphs.len() - 1 }
+                            None => { glyph_of(frame, c, ox + at, oy + y, width, (ascent, height), id); frame.glyphs.len() - 1 }
                         };
                         set_glyph_box_edges(frame, at_cell, edges(step.side == 0.0 && n == 0 && opening, last && step.ends));
                     }
@@ -472,9 +472,8 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
                         set_box_edges(frame, Edges::Left);
                     }
                     publish_selected_glyph(frame, resolver, id, &text[byte..*end]);
-                    frame.add_composed_char(&text[byte..*end], ch, ox + x + lead, oy + y, *advance + trail, height, ascent, false);
-                    *frame.glyphs.last_mut().and_then(|g| g.face_id_mut()).ok_or("missing character face")? = id;
-                    if step.boxed { set_box_edges(frame, edges(step.side == 0.0 && opening, step.ends)); }
+                    let sides = if step.boxed { edges(step.side == 0.0 && opening, step.ends) } else { romacs_display_protocol::BoxVerticalEdges::Both };
+                    frame.add_composed_char((&text[byte..*end], ch), (ox + x + lead, oy + y), (*advance + trail, height, ascent), id, sides);
                     row_box_top = row_box_top.max(step.top);
                 }
                 composed = (x, *advance + lead, at_row);
@@ -542,7 +541,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
         ink::clip_row(frame, row_glyphs, area, room, shift > 0.0, hidden);
         rows.push(Row { start: row_start, y, height: row_height });
         marks.push(RowMarks { continued: false, continuation, truncated: hidden, truncated_left: scrolled });
-        if scrolled && left_mark(shift) > 0.0 && y + metrics[0].1 > 0.0 { glyph(frame, left_glyph, ox + x0, oy + y, metrics[0], default_id)?; }
+        if scrolled && left_mark(shift) > 0.0 && y + metrics[0].1 > 0.0 { glyph(frame, left_glyph, ox + x0, oy + y, metrics[0], default_id); }
     }
     fringe::paint(frame, snapshot, &rows, &marks, fringe::Area { ox, oy, body_height, line: metrics[0].1, text_len: text.len(), reached_end: end_byte == text.len(), face_base })?;
     // A row starting a numbered line shows its label; any other, blanks,
@@ -559,7 +558,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuf
             let mut at = 0.0;
             for c in label.unwrap_or(blanks.as_str()).chars() {
                 let width = advance(frame, id, c, cell);
-                if at < snapshot.width as f32 { glyph_of(frame, c, ox + at, oy + row.y, width, (ascent, height), id)?; }
+                if at < snapshot.width as f32 { glyph_of(frame, c, ox + at, oy + row.y, width, (ascent, height), id); }
                 at += width;
             }
         }
