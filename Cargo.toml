@@ -20,6 +20,7 @@ members = [
     "crates/romacs-relay",
     "crates/romacs-allocator",
     "crates/romacs-display-protocol",
+    "crates/romacs-model",
     "crates/romacs-display-runtime",
     "crates/romacs-face",
     "crates/romacs-font",
@@ -79,6 +80,7 @@ unsafe_op_in_unsafe_fn = "deny"
 # Internal crates
 romacs-allocator = { path = "crates/romacs-allocator" }
 romacs-display-protocol = { path = "crates/romacs-display-protocol" }
+romacs-model = { path = "crates/romacs-model" }
 romacs-logo = { path = "crates/romacs-logo" }
 romacs-font = { path = "crates/romacs-font" }
 romacs-test-fonts = { path = "crates/romacs-test-fonts" }

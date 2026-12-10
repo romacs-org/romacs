@@ -7,8 +7,8 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use super::{MODEL_ZOOM_RANGE, ModelView};
-use super::obj::ObjMesh;
+use romacs_display_protocol::model::{MODEL_ZOOM_RANGE, ModelView};
+use crate::obj::ObjMesh;
 
 /// Fraction of authored visibility a varied camera must retain.
 pub const CAMERA_KEEP: f64 = 0.7;
@@ -242,6 +242,7 @@ impl SightCone {
 ///
 /// # Errors
 /// Returns [`CameraCancelled`] if `cancelled` returns `true`.
+#[expect(clippy::too_many_arguments, reason = "the camera geometry parameters plus the cancel poll")]
 pub fn camera_occluders_cancellable(
     meshes: &[&ObjMesh],
     target_mesh: usize,
@@ -553,6 +554,7 @@ pub fn camera_views_cancellable(
 
 /// Return varied cameras within `bounds` of `view` keeping the target visible.
 #[must_use]
+#[expect(clippy::too_many_arguments, reason = "matches camera_views_cancellable geometry parameters")]
 pub fn camera_views(
     meshes: &[&ObjMesh],
     target_mesh: usize,
