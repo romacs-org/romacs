@@ -47,6 +47,27 @@ fn installed_quit_probe_aborts_a_backtracking_match() {
     host::set_quit_probe(previous);
 }
 
+/// `^\\|$` matches at its first start after one jump and no failure, as
+/// each attempt of a counted `re-search-forward` does: that jump's poll is
+/// the attempt's only one, so it must read the host's quit.
+#[test]
+fn installed_quit_probe_aborts_a_match_that_polls_once() {
+    let compiled = regex_compile("^\\|$", false, false).unwrap();
+    let text = b"ab\ncd";
+    let run = || {
+        with_backtracker_forced(|| {
+            dfa::filter::with_dfa_mode(dfa::filter::DfaMode::Off, || {
+                re_search(&compiled, text, 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0).map(|(at, _)| at)
+            })
+        })
+    };
+    let previous = host::set_quit_probe(None);
+    assert_eq!(run(), Some(0), "no probe: the match completes");
+    host::set_quit_probe(Some(|| true));
+    assert_eq!(run(), None, "a pending quit aborts the one-jump match");
+    host::set_quit_probe(previous);
+}
+
 thread_local! {
     static PROBES: Cell<u32> = const { Cell::new(0) };
 }
