@@ -191,6 +191,32 @@ fn glyphs_count_their_media_as_they_are_added_and_taken() {
 }
 
 #[test]
+fn a_glyph_lent_out_mutable_leaves_the_media_looked_for() {
+    let mut frame = FrameGlyphBuffer::new();
+    let mut frame_b = FrameGlyphBuilder::new(&mut frame);
+    for x in [0.0, 8.0, 16.0] {
+        frame_b.add_char('A', (x, 0.0, 0), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
+    }
+    frame_b.set_char_bytes(0, Some(0));
+    frame_b.add_image((ImageId::new(4), crate::image::ImageSourceRect::FULL), (24.0, 0.0, 0), (16.0, 16.0), crate::types::Rect::new(24.0, 0.0, 16.0, 16.0), FaceId::new(0));
+    frame_b.add_surface(crate::types::SurfaceId::new(3), (40.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
+    let (image, surface) = (frame.glyphs[3].clone(), frame.glyphs[4].clone());
+    frame.glyphs.retain(|glyph| matches!(glyph, FrameGlyph::Char { .. }));
+    assert!(!frame.glyphs.has_media() && frame.referenced_images().next().is_none());
+    frame.glyphs[0] = image.clone();
+    assert!(frame.glyphs.has_images() && !frame.glyphs.has_surfaces());
+    assert_eq!(frame.referenced_images().collect::<Vec<_>>(), [ImageId::new(4)]);
+    frame.glyphs[1] = surface.clone();
+    assert!(frame.glyphs.has_surfaces());
+    // Changed through update, a glyph keeps the count.
+    frame.glyphs.update(2, |glyph| *glyph = image.clone());
+    frame.glyphs.update(0, |glyph| *glyph = surface);
+    assert_eq!(frame.referenced_images().collect::<Vec<_>>(), [ImageId::new(4)]);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame.glyphs.update(2, |_| panic!("mid-change"))));
+    assert!(caught.is_err() && frame.glyphs.has_images() && frame.glyphs.has_surfaces());
+}
+
+#[test]
 fn add_char_resolves_its_face_from_the_table() {
     let mut buf = FrameGlyphBuffer::new();
     let fg = Color::rgb(1.0, 0.0, 0.0);

@@ -52,9 +52,9 @@ pub(crate) fn extend_stretches(frame: &mut romacs_display_protocol::FrameGlyphBu
         return;
     }
     for k in from..frame.glyphs.len() {
-        if let romacs_display_protocol::FrameGlyph::Stretch { y, height: h, tree: Some(_), .. } = &mut frame.glyphs[k] {
+        frame.glyphs.update(k, |glyph| if let romacs_display_protocol::FrameGlyph::Stretch { y, height: h, tree: Some(_), .. } = glyph {
             (*y, *h) = (top, height);
-        }
+        });
     }
 }
 

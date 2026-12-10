@@ -820,9 +820,9 @@ fn paint_band(frame: &mut FrameGlyphBuilder<'_>, snapshot: &WindowSnapshot, band
         set_glyph_box_edges(frame, at, closed);
         // Its cell ends at the band's edge, so the edge shows
         // (pgtkterm.c clamps the box's right to the area's).
-        if let romacs_display_protocol::FrameGlyph::Char { x, width, .. } | romacs_display_protocol::FrameGlyph::Stretch { x, width, .. } = &mut frame.glyphs[at] {
+        frame.glyphs.update(at, |glyph| if let romacs_display_protocol::FrameGlyph::Char { x, width, .. } | romacs_display_protocol::FrameGlyph::Stretch { x, width, .. } = glyph {
             *width = width.min(bounds.x + bounds.width - *x).max(0.0);
-        }
+        });
     }
     // One baseline for the band, a box's top included.
     if boxed_top { settle_row(frame, first_glyph, bounds.y, bounds.height, true, &[], metrics, face_base + offset, (&mut None, 0.0)); }
@@ -932,7 +932,7 @@ fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, top: f32, height: f32, 
     for k in from..frame.glyphs.len() {
         let Some(own) = ascent_of(k, &frame.glyphs[k]) else { continue };
         let shift = row_ascent - own;
-        match &mut frame.glyphs[k] {
+        frame.glyphs.update(k, |glyph| match glyph {
             FrameGlyph::Char { y, baseline, height: h, .. } => { *y += shift; *baseline += shift; bottom = bottom.max(*y + *h - top); }
             FrameGlyph::Stretch { y, height: h, .. } | FrameGlyph::Surface { y, height: h, .. } => {
                 *y += shift;
@@ -945,7 +945,7 @@ fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, top: f32, height: f32, 
                 bottom = bottom.max(slot_rect.y + slot_rect.height - top);
             }
             _ => {}
-        }
+        });
     }
     // The cursor sits on its glyph: down by as much, within this row.
     if let Some(cursor) = cursor.as_mut().filter(|c| c.1 == row_y) {
@@ -1013,9 +1013,9 @@ fn edges(left: bool, right: bool) -> romacs_display_protocol::BoxVerticalEdges {
 /// Which of its box run's vertical edges the glyph AT owns.
 fn set_glyph_box_edges(frame: &mut FrameGlyphBuffer, at: usize, edges: romacs_display_protocol::BoxVerticalEdges) {
     use romacs_display_protocol::FrameGlyph;
-    if let Some(FrameGlyph::Char { box_vertical_edges, .. } | FrameGlyph::Stretch { box_vertical_edges, .. }) = frame.glyphs.get_mut(at) {
+    frame.glyphs.update(at, |glyph| if let FrameGlyph::Char { box_vertical_edges, .. } | FrameGlyph::Stretch { box_vertical_edges, .. } = glyph {
         *box_vertical_edges = edges;
-    }
+    });
 }
 
 /// Draw CH at X, Y in face ID, whose ascent, height and nominal advance
