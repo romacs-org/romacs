@@ -29,11 +29,11 @@ fn exp(cx, arg: Value) {
 
 defsubr! { name = "number-to-string", gnu = "data.c:3067", effect = Reads,
 fn number_to_string(cx, arg: Value) {
-    // A fixnum's digits written straight into the string's own bytes.
+    // A fixnum's digits, formatted on the stack and copied once into the
+    // string's inline bytes.
     if let Some(n) = arg.integer_value() {
-        let mut bytes = crate::data::StrBytes::new();
-        std::fmt::Write::write_fmt(&mut bytes, format_args!("{n}")).expect("a string takes any digits");
-        return Ok(cx.make_string(bytes, false));
+        let mut digits = [0; 20];
+        return Ok(cx.make_string(crate::data::StrBytes::from_slice(decimal(n, &mut digits)), false));
     }
     let text = if let Some(n) = cx.bignum_ref(arg) { n.to_string() } else {
         let n = cx.float_value(arg).map_err(|_| Fault::Wrong("numberp", arg))?;
@@ -43,6 +43,24 @@ fn number_to_string(cx, arg: Value) {
     };
     Ok(cx.make_string(text.into_bytes(), false))
 }}
+
+/// N in decimal, written backwards from the end of DIGITS: an i64 takes
+/// at most 20 characters with its sign.
+fn decimal(n: i64, digits: &mut [u8; 20]) -> &[u8] {
+    let mut at = digits.len();
+    let mut rest = n.unsigned_abs();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 { break; }
+    }
+    if n < 0 {
+        at -= 1;
+        digits[at] = b'-';
+    }
+    &digits[at..]
+}
 
 fn scientific(n: f64, precision: usize) -> String {
     let raw = format!("{n:.precision$e}");
@@ -121,4 +139,15 @@ fn float_text(n: f64, custom: Option<&str>) -> String {
         }
     }
     unreachable!("17 digits round-trip binary64")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn decimal_writes_every_i64_as_display_does() {
+        for n in [0, 1, -1, 9, 10, -10, 1_000_000, i64::from(i32::MAX), (1 << 61) - 1, -(1 << 61), i64::MAX, i64::MIN] {
+            let mut digits = [0; 20];
+            assert_eq!(super::decimal(n, &mut digits), n.to_string().as_bytes(), "{n}");
+        }
+    }
 }
