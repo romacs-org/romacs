@@ -387,8 +387,18 @@ new position in `DIR/queued.json'."
               (dolist (item order) (romacs-agent--enqueue session item)))
             (romacs-agent--changed session))
           (romacs-agent--dispatch session)
+          (run-at-time 0 nil #'romacs-agent-store--resume-restored session)
           (when (cl-find romacs-agent--limit-continue kept :key #'romacs-agent-item-own :test #'equal)
             (romacs-agent--go-on session)))))))
+
+(defun romacs-agent-store--resume-restored (session)
+  "Resume SESSION, its kept messages restored, when it was stopped with
+them waiting (`romacs-agent--resume-promised'): a restart lost the resume
+its stop promised them.  One ended otherwise says they wait for a resume
+in its chat (romacs#313).  A resume refused is said on SESSION."
+  (when (eq (romacs-agent-loaded (romacs-agent-id session)) session)
+    (condition-case err (romacs-agent--resume-promised session)
+      (error (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))
 
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent-store--requeue)
 ;; A session with messages kept waiting is loaded as a restore runs.

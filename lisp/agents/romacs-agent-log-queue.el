@@ -31,6 +31,8 @@
   "The label over a chat's queue: what it is, read first.")
 (defface romacs-agent-log-queued-held '((t :inherit romacs-working-waiting :slant italic))
   "The queued message in the composer to edit, and its line.")
+(defface romacs-agent-log-queued-resume '((t :inherit romacs-working-waiting))
+  "The line under a chat's queue saying its messages wait for a resume.")
 
 ;;; The source's queue
 
@@ -137,6 +139,21 @@ rows says how it goes back."
                      'romacs-agent-log-queue-label t)
        ""))))
 
+(defun romacs-agent-log-queue--resume-line (session)
+  "The line under the messages waiting for SESSION, loaded, when its
+harness ended and nothing resumes it (`romacs-agent--ended-p'): they go
+once it is resumed, and the command that resumes it; else the empty
+string.  Said as long as it holds, whatever exits or replays said it."
+  (if (not (and session (romacs-agent-queue session) (romacs-agent--ended-p session))) ""
+    (propertize (concat "  " (propertize (concat (romacs-agent-glyph 'ended) " ended: delivery waits for a resume")
+                                         'face 'romacs-agent-log-queued-resume)
+                        (propertize " · " 'face 'romacs-agent-log-queued)
+                        (propertize (romacs-agent-log--key 'romacs-agent-chat-resume 'romacs-agent-log-mode-map)
+                                    'face 'help-key-binding)
+                        (propertize " resumes it" 'face 'romacs-agent-log-queued)
+                        "\n")
+                'romacs-agent-log-queue-label t)))
+
 (defvar-local romacs-agent-log-queue--drawn nil
   "The messages the rows were last drawn for, by identity.")
 
@@ -148,7 +165,9 @@ anew when the messages are others, even ones that read the same."
     (unless (and (= (length items) (length romacs-agent-log-queue--drawn))
                  (cl-every #'eq items romacs-agent-log-queue--drawn))
       (setq romacs-agent-log--rows nil romacs-agent-log-queue--drawn (copy-sequence items)))
-    (romacs-agent-log-queue-rows items romacs-agent-log-row-width romacs-agent-log-queue--editing)))
+    (concat (romacs-agent-log-queue-rows items romacs-agent-log-row-width romacs-agent-log-queue--editing)
+            (romacs-agent-log-queue--resume-line
+             (and items (romacs-agent-loaded (romacs-agent-id romacs-agent-log--session)))))))
 
 (setq romacs-agent-log-separator-rows-function #'romacs-agent-log-queue--shown)
 

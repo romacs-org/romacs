@@ -334,5 +334,75 @@
     (let ((small (max (funcall time 200) 1e-4)) (large (funcall time 2000)))
       (should (< large (* 40 small))))))
 
+;; romacs#313: messages left waiting by a harness's exit say, under the
+;; queue, that they go once it is resumed: as long as it holds, once
+;; however many exits or replays say it.
+
+(defun romacs-agent-log-queue-tests--resume-lines ()
+  "How many lines under the queue say its messages wait for a resume."
+  (let ((text (buffer-substring-no-properties romacs-agent-log--end romacs-agent-log--input)))
+    (cl-count-if (lambda (line) (string-search "delivery waits for a resume" line)) (split-string text "\n"))))
+
+(ert-deftest romacs-agent-log-queue-an-exit-says-delivery-waits-for-a-resume ()
+  (let* ((session (romacs-agent-test-attach
+                   (romacs-agent--make :id "c3c3c3c3-0000-4000-8000-000000000000" :harness 'claude
+                                       :state 'running :title "q" :dir (make-temp-file "q-" t))
+                   t)))
+    (unwind-protect
+        (romacs-agent-log-queue-tests--chat session
+          (romacs-agent-send-later session "after the turn")
+          (romacs-agent-log--separator)
+          (should (equal (romacs-agent-log-queue-tests--rows) '("after the turn")))
+          (should (= (romacs-agent-log-queue-tests--resume-lines) 0))
+          ;; Its harness exits live, its attachment goes: nothing resumes it.
+          (romacs-agent--raise session '(:type exit :status 0 :seq 7))
+          (delete-process (romacs-agent-connection session))
+          (setf (romacs-agent-connection session) nil)
+          (romacs-agent-log--separator)
+          (should (= (romacs-agent-log-queue-tests--resume-lines) 1))
+          ;; Its face is named, and the command says itself by its key.
+          (let ((line (romacs-agent-log-queue--resume-line session)))
+            (should (eq (get-text-property 4 'face line) 'romacs-agent-log-queued-resume))
+            (should (string-search (romacs-agent-log--key 'romacs-agent-chat-resume 'romacs-agent-log-mode-map) line)))
+          ;; The same exit replayed, and another: said once still.
+          (romacs-agent--raise session '(:type exit :status 0 :seq 7))
+          (romacs-agent--raise session '(:type exit :status 1 :seq 9))
+          (romacs-agent-log--separator)
+          (should (= (romacs-agent-log-queue-tests--resume-lines) 1))
+          ;; Resumed (starting), it is said no more.
+          (setf (romacs-agent-state session) 'starting)
+          (romacs-agent-log--separator)
+          (should (= (romacs-agent-log-queue-tests--resume-lines) 0)))
+      (delete-directory (romacs-agent-dir session) t))))
+
+(ert-deftest romacs-agent-log-queue-a-replayed-exit-says-delivery-waits ()
+  ;; Records read back with no attachment (a restart's), ending in an exit.
+  (let ((session (romacs-agent--make :id "c4c4c4c4-0000-4000-8000-000000000000" :harness 'claude
+                                     :state 'idle :title "q" :dir (make-temp-file "q-" t))))
+    (unwind-protect
+        (romacs-agent-log-queue-tests--chat session
+          (romacs-agent--enqueue session (romacs-agent-item "kept" :kind 'next))
+          (romacs-agent--raise session '(:type exit :status 0 :seq 3))
+          (romacs-agent-log--separator)
+          (should (= (romacs-agent-log-queue-tests--resume-lines) 1))
+          ;; Nothing waiting: nothing said.
+          (romacs-agent--dequeue session (car (romacs-agent-queue session)))
+          (romacs-agent-log--separator)
+          (should (= (romacs-agent-log-queue-tests--resume-lines) 0)))
+      (delete-directory (romacs-agent-dir session) t))))
+
+(ert-deftest romacs-agent-log-queue-a-stopped-session-promises-its-resume ()
+  ;; Stopped here, it resumes for them: no line says they wait.
+  (let ((session (romacs-agent--make :id "c5c5c5c5-0000-4000-8000-000000000000" :harness 'claude
+                                     :state 'idle :title "q" :dir (make-temp-file "q-" t))))
+    (unwind-protect
+        (romacs-agent-log-queue-tests--chat session
+          (romacs-agent--set-stopped session t)
+          (romacs-agent--enqueue session (romacs-agent-item "kept" :kind 'next))
+          (romacs-agent--raise session '(:type exit :status 0 :seq 3))
+          (romacs-agent-log--separator)
+          (should (= (romacs-agent-log-queue-tests--resume-lines) 0)))
+      (delete-directory (romacs-agent-dir session) t))))
+
 (provide 'romacs-agent-log-queue-tests)
 ;;; romacs-agent-log-queue-tests.el ends here
