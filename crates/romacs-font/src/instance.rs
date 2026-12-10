@@ -98,13 +98,4 @@ impl FontInstanceInterner {
             })
             .clone()
     }
-
-    /// Old frame snapshots retain their owned records; new observations reuse
-    /// the stable ID after a catalog change. Ordinary cache clears do not call
-    /// this, so request provenance cannot change a published record.
-    pub fn invalidate_catalog_records(&mut self) {
-        for instance in self.instances.values_mut() {
-            instance.record = None;
-        }
-    }
 }

@@ -77,6 +77,7 @@ impl State {
         if config.as_ref() != Some(&current) {
             *config = Some(current);
             *generation += 1;
+            crate::subpixel::invalidate_cache();
             for (_, added) in files.iter_mut() {
                 *added = false;
             }
@@ -133,6 +134,7 @@ pub(crate) fn register_font_file(path: &std::path::Path) -> bool {
     if added {
         state.files.push((file, true));
         state.generation += 1;
+        crate::subpixel::invalidate_cache();
     }
     added
 }
