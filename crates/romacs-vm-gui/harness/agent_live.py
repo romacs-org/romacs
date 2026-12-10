@@ -25,9 +25,10 @@ TMPDIR, with fake_harness.py speaking Claude Code's stream-json in place of
              unknown' and romacs_call_outcome says `unknown', and it ran
              once; a call made while no server listens is `not executed'
              and has no effect.
-  budget     `(while t)' under budgetMs 1000 is quit within 1.1 s, and the
-             next command is not; C-g during a 10 s agent evaluation quits
-             it at once.
+  budget     `(while t)' under budgetMs 1000 is quit within 1.1 s, its
+             answer saying the deadline fired (romacs#237), and the next
+             command is not; C-g during a 10 s agent evaluation quits it at
+             once.
   unit       with the user manager, a session's unit ends a grandchild the
              harness started when the session stops.
   host       the supervisor alone: a harness writing 4 MB and exiting
@@ -683,7 +684,7 @@ def budget(args, base):
         quit['seconds'] = quit['t'] - pressed
         result = {'budget_seconds': round(spent['seconds'], 3), 'budget_server_ms': server_ms, 'budget_text': spent['text'][:80], 'next_command': after,
                   'cg_seconds': round(quit['seconds'], 3), 'cg_text': quit['text'][:80]}
-        result['ok'] = (server_ms is not None and server_ms < 1100 and 'Quit' in spent['text'] and after == '2000000'
+        result['ok'] = (server_ms is not None and server_ms < 1100 and spent['text'].startswith('Deadline:') and after == '2000000'
                         and quit['seconds'] < .5 and 'Quit' in quit['text'])
         return result
     finally:

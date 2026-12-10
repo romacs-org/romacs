@@ -31,11 +31,7 @@
 (require 'romacs-agent-wake)
 (require 'romacs-agent-reap)
 (require 'romacs-agent-delegate)
-
-(defcustom romacs-agent-eval-budget 0
-  "Milliseconds an agent's `romacs_eval' may run before it is quit, as
-by C-g, at its next safepoint.  0 means no budget."
-  :type 'integer :group 'romacs-agent)
+(require 'romacs-agent-budget)
 
 ;; A session's calls are a log, calls.jsonl in its directory: one line per
 ;; state a call reaches, appended (no rewrite per call).  A new server
@@ -49,9 +45,6 @@ by C-g, at its next safepoint.  0 means no budget."
 (defvar romacs-agent-tools--calls (make-hash-table :test #'equal)
   "Session id to its calls: a table from a call's key to its record, and
 `:forgotten' t when older calls were dropped.")
-
-(defvar romacs-agent-tools--generation 0
-  "The last evaluation's deadline generation.")
 
 ;;; Call records
 
@@ -259,18 +252,10 @@ call stays running until its answer is ready."
 
 ;;; Evaluation
 
-(defun romacs-agent-tools--bounded (arguments run)
-  "Call RUN within ARGUMENTS' budget: quit, as by C-g, when it runs out."
-  (let ((budget (let ((b (gethash "budgetMs" arguments))) (if (integerp b) b romacs-agent-eval-budget)))
-        (generation (cl-incf romacs-agent-tools--generation)))
-    (when (> budget 0) (romacs--call-deadline generation budget))
-    (unwind-protect (funcall run)
-      (romacs--call-deadline nil))))
-
 (defun romacs-agent-tools--eval (arguments)
   "`romacs_eval' with a budget."
   (romacs-mcp--instance arguments)
-  (romacs-agent-tools--bounded
+  (romacs-agent-budget-call
    arguments
    ;; A command the agent's code starts gets no editor launch variable
    ;; either (`romacs-agent--editor-variable-p').
@@ -521,7 +506,7 @@ wake file says `verdict' is told by the restart's supervisor instead
 the user sees what an agent changed.  VERB names it."
   (romacs-mcp--instance arguments)
   (require 'romacs-option)
-  (let ((outcome (romacs-agent-tools--bounded
+  (let ((outcome (romacs-agent-budget-call
                   arguments
                   (lambda () (funcall write (romacs-agent-tools--option-symbol arguments)
                                       (romacs-agent-tools--option-value arguments))))))

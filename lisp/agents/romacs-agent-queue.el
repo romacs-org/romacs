@@ -257,12 +257,12 @@ delivery fail, the group is what failed (`romacs-agent--failed')."
   (pcase-let ((`(,parts . ,stale) (romacs-agent--validate-queue-group session next)))
     (condition-case err
         (progn
-          ;; A kept row restored after the write is skipped by its journaled id.
-          (unwind-protect (romacs-agent--write-queue-group session next parts)
-            ;; Get every accepted entry off the queue before a view or a quit can run.
-            (when (eq (romacs-agent-item-held (car parts)) 'written)
-              (let ((inhibit-quit t) (romacs-agent--queue-quiet t))
-                (dolist (part (append parts stale)) (romacs-agent--dequeue session part)))))
+          ;; A kept row restored after the write is skipped by its journaled id.  Every accepted
+          ;; entry goes off the queue before a view or a quit can run, the write quittable as its caller's.
+          (let ((caller inhibit-quit) (inhibit-quit t))
+            (unwind-protect (let ((inhibit-quit caller)) (romacs-agent--write-queue-group session next parts))
+              (when (eq (romacs-agent-item-held (car parts)) 'written)
+                (let ((romacs-agent--queue-quiet t)) (dolist (part (append parts stale)) (romacs-agent--dequeue session part))))))
           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session)))
           (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts))))
       ((error quit)
