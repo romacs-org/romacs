@@ -95,7 +95,7 @@ fn boot_vm(boot: Boot, socket: std::os::fd::OwnedFd) -> Result<(Vm, &'static str
             super::startup::drive_loadup(&mut vm, &super::startup::lisp_dir())?;
             Ok((vm, "source", socket))
         }
-        Boot::World(store, key) => match super::world::adopt(store, key) {
+        Boot::World(store, key) => match super::world::adopt(&store, key) {
             Ok((vm, _carry)) => Ok((world_ready(*vm)?, "world", socket)),
             Err(reason) => refused(socket, format!("isolate world unavailable: {reason}")),
         },

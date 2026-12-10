@@ -32,15 +32,16 @@
 //! the region's symbols are roots while it lives;
 //! weak-table entries whose frozen endpoint's region died are pruned; dead
 //! regions are dropped and their ids reused. Pressure: region bytes count
-//! toward the collection trigger (`Vm::heap_objects`), and at half the ids
-//! in use the next engine poll collects (a generated primitive that attached
-//! a region ends the engine's budget, so the poll is near); with every id
-//! live, attachment signals `(error "Too many frozen regions" N)`.
+//! toward the collection trigger (`Vm::heap_objects`), and once half the free
+//! ids are taken (`pressure.rs`) the next engine poll collects (a generated
+//! primitive that attached a region ends the engine's budget, so the poll is
+//! near); with every id live, attachment signals `(error "Too many frozen regions" N)`.
 use super::*;
 use crate::data::Object;
 use std::sync::Arc;
 
 mod code;
+mod pressure;
 mod seed;
 
 /// Tag bit distinguishing frozen-region values from private heap indices.
@@ -52,9 +53,6 @@ const REGION_BITS: u32 = 12;
 pub(crate) const INDEX_MASK: usize = (1 << REGION_SHIFT) - 1;
 /// Ids 0..MAX_REGIONS; 0 is the executable image.
 pub(crate) const MAX_REGIONS: usize = 1 << REGION_BITS;
-/// Half the ids live: the next engine poll collects, which a tight
-/// freeze loop reaches within a budget of a few thousand frozen values.
-const COLLECT_AT: usize = MAX_REGIONS / 2;
 /// Encoded bytes at or above this travel in a sealed memfd.
 pub(crate) const INLINE_LIMIT: usize = 4096;
 const MAGIC: &[u8; 8] = b"VM2FRZ01";
@@ -128,6 +126,8 @@ pub(crate) struct Regions {
     /// The regions placed since the last collection, which a minor frees
     /// when it does not reach them (`Vm::sweep_young_regions`).
     young: Vec<usize>,
+    /// The live regions at which an attachment asks for a full collection.
+    collect_at: usize,
 }
 
 /// What the attached regions add up to.
@@ -161,7 +161,7 @@ impl std::ops::Sub for Totals {
 
 impl Default for Regions {
     fn default() -> Self {
-        Self { slots: vec![None], totals: Totals::default(), free: Vec::new(), young: Vec::new() }
+        Self { slots: vec![None], totals: Totals::default(), free: Vec::new(), young: Vec::new(), collect_at: pressure::COLLECT_AT }
     }
 }
 
@@ -1061,7 +1061,7 @@ impl Vm {
             let table = self.table_from_entries(*test, &entries);
             self.regions.set_object(id, i, Object::HashTable(Box::new(table)));
         }
-        if self.region_count() >= COLLECT_AT { self.request_full_collection(); }
+        if self.region_count() >= self.regions.collect_at { self.request_full_collection(); }
         Ok(root)
     }
 
@@ -1123,12 +1123,11 @@ impl Vm {
 
     /// The region ids a collection found unmarked are dropped and reused.
     pub(crate) fn sweep_regions(&mut self, live: &[bool]) {
-        for id in 1..self.regions.len() {
-            if !live.get(id).copied().unwrap_or(false) {
-                self.regions.release(id);
-            }
+        for id in (1..self.regions.len()).filter(|&id| !live.get(id).copied().unwrap_or(false)) {
+            self.regions.release(id);
         }
         self.regions.age();
+        self.regions.collect_at = pressure::collect_at(self.region_count());
         self.allocation.collect_full = false;
     }
 
@@ -1138,10 +1137,8 @@ impl Vm {
     /// symbol slot or text only by a store since then, which the minor read.
     /// The older regions are a full's to judge.
     pub(crate) fn sweep_young_regions(&mut self, live: &[bool]) {
-        for id in std::mem::take(&mut self.regions.young) {
-            if !live.get(id).copied().unwrap_or(false) {
-                self.regions.release(id);
-            }
+        for id in std::mem::take(&mut self.regions.young).into_iter().filter(|&id| !live.get(id).copied().unwrap_or(false)) {
+            self.regions.release(id);
         }
     }
 
