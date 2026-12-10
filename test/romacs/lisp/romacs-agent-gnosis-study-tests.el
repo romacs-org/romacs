@@ -116,6 +116,42 @@
       (should-not (plist-get empty :fit))
       (should-error (romacs-agent-gnosis-study-tests--schedule "tag" "x") :type 'user-error))))
 
+(defun romacs-agent-gnosis-study-tests--bytes (file)
+  "Return FILE's bytes as a unibyte string."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (buffer-string)))
+
+(ert-deftest romacs-agent-gnosis-study-schedule-never-creates-or-writes ()
+  "With no open connection, `schedule' checks `limit' first, refuses a missing
+collection without creating it, and reads an existing one without writing."
+  (let* ((dir (make-temp-file "gnosis-schedule-" t))
+         (gnosis-dir (file-name-as-directory (expand-file-name "collection" dir)))
+         (file (expand-file-name "gnosis.db" gnosis-dir))
+         (gnosis-db nil)
+         (gnosis--id-cache nil)
+         (gnosis-save-hook nil))
+    (unwind-protect
+        (progn
+          (should-error (romacs-agent-gnosis-study-tests--schedule "limit" 0) :type 'user-error)
+          (should-not gnosis-db)
+          (should-not (file-exists-p gnosis-dir))
+          (should-error (romacs-agent-gnosis-study-tests--schedule) :type 'user-error)
+          (should-not gnosis-db)
+          (should-not (file-exists-p gnosis-dir))
+          ;; An existing, current collection opens without a single write.
+          (gnosis-sqlite-close (gnosis-db--open gnosis-dir))
+          (let ((mtime (file-attribute-modification-time (file-attributes file)))
+                (bytes (romacs-agent-gnosis-study-tests--bytes file)))
+            (should (eql 0 (plist-get (romacs-agent-gnosis-study-tests--schedule) :due)))
+            (should gnosis-db)
+            (should (eql 0 (caar (sqlite-select gnosis-db "SELECT total_changes()"))))
+            (should (equal mtime (file-attribute-modification-time (file-attributes file))))
+            (should (equal bytes (romacs-agent-gnosis-study-tests--bytes file)))))
+      (when gnosis-db (gnosis-sqlite-close gnosis-db))
+      (delete-directory dir t))))
+
 (ert-deftest romacs-agent-gnosis-study-schedule-matches-gnosis ()
   "`schedule' reports exactly what Gnosis's own functions return, and writes nothing."
   (romacs-agent-gnosis-study-tests--with-db

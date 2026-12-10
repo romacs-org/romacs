@@ -24,6 +24,8 @@
 
 (defvar gnosis-review--running)
 (defvar gnosis-nodes-dir)
+(defvar gnosis-dir)
+(defvar gnosis-db)
 (declare-function gnosis--ensure-db "gnosis-db" ())
 (declare-function gnosis-select "gnosis-db" (value table &optional restrictions flatten))
 (declare-function gnosis-weak-nodes "gnosis-weak" (&optional node-ids threshold today))
@@ -281,24 +283,35 @@ ACTION-ARGS maps each action name to its list of allowed argument keys."
   (list :parameters (plist-get fit :parameters) :items (plist-get fit :items)
         :fitted (symbol-name (plist-get fit :fitted))))
 
+(defun romacs-agent-gnosis--existing-db ()
+  "Return the Gnosis connection for a read-only query, creating no collection.
+Signal `user-error' when no connection is open and `gnosis-dir' holds no
+database yet."
+  (unless (or gnosis-db (file-exists-p (expand-file-name "gnosis.db" gnosis-dir)))
+    (user-error "No Gnosis collection in %s yet" gnosis-dir))
+  (gnosis--ensure-db))
+
 (defun romacs-agent-gnosis--study-schedule (arguments)
   "Handle `gnosis_study' action `schedule' with JSON ARGUMENTS.
-Read-only: every value is Gnosis's own function's.  The FSRS fit runs the
-optimizer over the whole review history, so it is computed only for `fit'."
-  (require 'gnosis-review)
-  (require 'gnosis-weak)
-  (let ((db (gnosis--ensure-db))
-        (weak (gnosis-weak-nodes)))
+Read-only: every value is Gnosis's own function's, and a missing collection
+is refused, not created.  The FSRS fit runs the optimizer over the whole
+review history, so it is computed only for `fit'."
+  (let ((limit (or (romacs-agent-gnosis--pos-limit arguments) romacs-agent-gnosis--schedule-weak)))
+    (require 'gnosis-review)
+    (require 'gnosis-weak)
+    (romacs-agent-gnosis--schedule (romacs-agent-gnosis--existing-db) limit
+                                   (eq (gethash "fit" arguments) t))))
+
+(defun romacs-agent-gnosis--schedule (db limit fit)
+  "Return open DB's schedule: LIMIT weakest nodes, and the fit when FIT."
+  (let ((weak (gnosis-weak-nodes)))
     (list :api-version 1 :today (gnosis--today-int)
           :due (gnosis-review-count-due) :overdue (gnosis-review-count-overdue)
           :retention (gnosis-scheduler-active-retention db)
           :exams (vconcat (gnosis-exam-status db))
           :weak-total (length weak)
-          :weak (romacs-agent-gnosis--weak-json
-                 weak (or (romacs-agent-gnosis--pos-limit arguments)
-                          romacs-agent-gnosis--schedule-weak))
-          :fit (and (eq (gethash "fit" arguments) t)
-                    (romacs-agent-gnosis--fit-json (gnosis-scheduler-fit-parameters db))))))
+          :weak (romacs-agent-gnosis--weak-json weak limit)
+          :fit (and fit (romacs-agent-gnosis--fit-json (gnosis-scheduler-fit-parameters db))))))
 
 (defun romacs-agent-gnosis--leech-item (item)
   "Convert one `gnosis-leeches' ITEM plist to JSON-safe API v1 data."
