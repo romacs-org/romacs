@@ -196,16 +196,13 @@ taffy = { version = "0.13", default-features = false, features = ["std", "taffy_
 tiny-skia = "0.12"
 svgtypes = "0.16.1"
 simplecss = "0.2.2"
-cosmic-text = "0.18.2"
 # >=0.2.9 required: 0.2.7 rebuilt the TrueType hinting instance for every
 # rasterized glyph (dfrg/swash#114 -- default-weight variation coords made the
 # hinting-cache key never match, ~7.7% of our redisplay CPU); 0.2.8 fixed that
 # but regressed to wrong-size glyphs after cache eviction (dfrg/swash#120);
 # 0.2.9 has both fixes.
 swash = "0.2.9"
-fontdb = "0.23"
-# Exact-face shaping of clusters layout leaves to the renderer; the same
-# shaper cosmic-text runs.
+# Exact-face shaping of clusters layout leaves to the renderer.
 harfrust = "0.5.2"
 ttf-parser = "0.25"
 arboard = "3.4"

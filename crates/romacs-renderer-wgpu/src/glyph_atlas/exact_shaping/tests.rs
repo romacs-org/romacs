@@ -53,7 +53,7 @@ fn shaped_glyphs_advance_along_the_run_in_logical_pixels() {
 }
 
 #[test]
-fn a_cluster_the_face_cannot_cover_is_left_to_the_emergency_path() {
+fn a_cluster_the_face_cannot_cover_is_left_to_the_fallback() {
     let (face, font) = spleen();
     assert!(shape_in_exact_face(&face, &font, "\u{1F347}", 16.0).is_none());
 }

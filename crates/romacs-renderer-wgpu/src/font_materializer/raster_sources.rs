@@ -2,7 +2,7 @@
 //!
 //! Two consumers share this classification and must never disagree about it:
 //!
-//! * container materialization (`fontdb`) decides whether fontdb/Swash can
+//! * container materialization decides whether Swash can
 //!   materialize the face at all, or whether only the exact FreeType replay
 //!   path owns it;
 //! * glyph rasterization decides which color source to try first for a glyph.
@@ -78,9 +78,9 @@ impl SfntFaceRasterSources {
         self.svg_documents
     }
 
-    /// Whether fontdb/Swash owns this face.
+    /// Whether Swash owns this face.
     ///
-    /// Scalable outlines and color strikes both rasterize through fontdb.  A
+    /// Scalable outlines and color strikes both rasterize through Swash.  A
     /// face with only monochrome strikes has no scalable outline to fall back
     /// on, and Swash cannot materialize its fixed strikes, so the exact
     /// FreeType replay path owns it.
@@ -110,7 +110,7 @@ impl SfntFaceRasterSources {
 /// Classify one SFNT face by reading its table directory.
 ///
 /// Handles standalone faces and `ttcf` collections; returns `None` when the
-/// bytes are not an SFNT face, which callers treat as "let fontdb decide".
+/// bytes are not an SFNT face, which callers treat as "let Swash decide".
 #[must_use]
 pub fn classify_sfnt_face(bytes: &[u8], face_index: u32) -> Option<SfntFaceRasterSources> {
     let directory = if bytes.starts_with(b"ttcf") {

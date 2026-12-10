@@ -258,8 +258,7 @@ fn effective_font_size_resolves_zero_sentinel_to_default() {
     // font_size 0.0 is the "unspecified" sentinel (see
     // key_uses_default_font_metrics): a face that inherits the frame default
     // font (minibuffer/echo-area) carries it, and it MUST resolve to the
-    // default. Feeding 0 into cosmic-text's Metrics panics ("line height
-    // cannot be 0").
+    // default: a zero size has no glyphs to scale to.
     assert_eq!(effective_font_size(Some(0.0), 13.0), 13.0);
     // A degenerate (negative / non-finite) size is equally unusable and falls
     // back to the default.
@@ -972,7 +971,7 @@ fn colrv1_variation_instances_paint_differently() {
     );
 }
 
-/// Regression for issue #542: a COLRv1 face materializes through fontdb, but
+/// Regression for issue #542: a COLRv1 face materializes through Swash, but
 /// nothing in the Swash source chain can paint it — its emoji glyphs have
 /// paint graphs in `BaseGlyphList` and empty `glyf` outlines, so the Swash
 /// chain returns an empty bitmap and the cell stays blank. The color stage
@@ -1045,40 +1044,6 @@ fn colrv1_cluster_shaped_by_the_renderer_paints_in_color() {
     assert_eq!(parts[0].pixel_kind, GlyphPixelKind::ColorRgba);
     assert!(parts[0].pixel_data.chunks_exact(4).any(|pixel| pixel[3] > 0));
     assert_eq!(atlas.unresolved_face_text_total(), 0, "exact text is no emergency");
-}
-
-/// A face that arrived through semantic fallback (`prime_file`) carries no
-/// recorded asset, so the color stage derives one from fontdb's own source: a
-/// face fontdb loaded from a file still names that file, which is all the
-/// rasterizer needs to classify and open it.
-#[test]
-fn colrv1_file_face_paints_through_a_derived_asset() {
-    let Some(mut atlas) = try_test_atlas() else {
-        return;
-    };
-    let path = romacs_test_fonts::noto_color_emoji_colrv1();
-    let ids = atlas
-        .emergency
-        .font_system
-        .db_mut()
-        .load_font_source(fontdb::Source::File(path.into()));
-    let fontdb_id = *ids.first().expect("fontdb loads the fixture");
-    let glyph = atlas
-        .emergency
-        .font_system
-        .get_font(fontdb_id, fontdb::Weight::NORMAL)
-        .map(|font| font.as_swash().charmap().map('\u{1F347}'))
-        .expect("the fixture face is openable");
-    let asset = atlas
-        .emergency
-        .color_asset(fontdb_id)
-        .expect("a file face has a derived asset");
-
-    let exact = atlas.exact_faces.load(&asset).expect("the file face opens").clone();
-    let image = atlas
-        .color_glyph_image(&exact, exact_glyph(glyph, 16.0), None, &[])
-        .expect("a file face paints through a derived asset");
-    assert_eq!(image.content, super::RasterContent::Color);
 }
 
 /// A color face's paint graph may resolve palette index 0xFFFF to the text
@@ -1273,7 +1238,7 @@ fn faceless_text_draws_in_the_frames_default_face() {
     assert_eq!(atlas.unresolved_face_text_total(), 1, "no font chosen on the render thread");
 }
 
-fn test_resolved_font(
+pub(super) fn test_resolved_font(
     id: ResolvedFontId,
     family: &str,
     ascent_px: f32,

@@ -2,7 +2,7 @@ use super::*;
 use crate::font_materializer::{ExactFace, ExactFaceCache};
 use crate::glyph_atlas::exact_shaping::shape_in_exact_face;
 use crate::glyph_atlas::outline::{OutlineRequest, render_outline};
-use cosmic_text::SubpixelBin;
+use crate::glyph_atlas::SubpixelBin;
 use romacs_display_protocol::font::{
     FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, ResolvedFont, ResolvedFontId,
     ResolvedFontIdentity,

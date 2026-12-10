@@ -13,7 +13,7 @@ use crate::font_materializer::ExactFace;
 /// Shape TEXT at FONT_SIZE logical pixels in FACE, the exact face of FONT.
 ///
 /// `None` when the face cannot be shaped or lacks a glyph the text needs:
-/// a cluster drawn half in `.notdef` is left to the emergency path, which can
+/// a cluster drawn half in `.notdef` is left to the fallback resolver, which can
 /// still find a covering font.
 pub(super) fn shape_in_exact_face(
     face: &ExactFace,
