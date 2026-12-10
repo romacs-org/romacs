@@ -7,7 +7,7 @@
 //! It hashes the workspace's files a build reads (`build_id::sources`: the
 //! crates, what they compile in, what their build scripts name, such as
 //! `etc/rgb.txt` and `assets/icons`, `Cargo.lock` and the root
-//! `Cargo.toml`), and the configuration a build
+//! `Cargo.toml`, path dependencies outside `crates/`), and the configuration a build
 //! takes from cargo: profile, target, features, cfg, `RUSTFLAGS`, the
 //! compiler's version and the environment native builds read (`CC`,
 //! `CFLAGS`, the bundled `SQLite`'s `SQLITE_*`). The libraries the process loads are not known here:
@@ -58,9 +58,15 @@ mod runtime_epoch_build;
 
 /// Hash the workspace's files into HASH, each a rerun trigger.
 fn hash_sources(workspace: &std::path::Path, hash: &mut sha2::Sha256) {
-    let sources = build_id::sources(workspace).unwrap_or_else(|error| panic!("ROMACS_BUILD_ID: {error}"));
+    println!("cargo:rerun-if-env-changed=CARGO_HOME");
+    let cargo_home = build_id::cargo_home(|name| env::var_os(name));
+    let sources = build_id::sources(workspace, cargo_home.as_deref()).unwrap_or_else(|error| panic!("ROMACS_BUILD_ID: {error}"));
     for path in sources.watched.iter().chain(sources.files.iter().map(|(_, path)| path)) {
         println!("cargo:rerun-if-changed={}", path.display());
+    }
+    for name in &sources.unseen {
+        println!("cargo:warning=ROMACS_BUILD_ID does not hash path package {name}'s sources: \
+                  name its path in a manifest or a Cargo configuration file");
     }
     build_id::feed(&sources, &mut |bytes| hash.update(bytes)).unwrap_or_else(|error| panic!("ROMACS_BUILD_ID: {error}"));
 }
