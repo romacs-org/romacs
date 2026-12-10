@@ -238,7 +238,7 @@ mod tests {
             source: SemanticImageSource::Data { data: EncodedBytes::new(svg), resources: romacs_imaging::SvgResourceContext::Isolated },
             size: ImageSizeSpec::new(AxisSize::resolve(None, None), AxisSize::resolve(None, None)), rotation: ImageRotation::None,
             realization: ImageRealization::new(1.0, 1.0, 1.0), colors: ImageColorContext::from_pixels(0, 0xffffff),
-            mask: ImageMaskPolicy::Preserve, animation: ImageAnimationPolicy::disabled(), frame: ImageFrameIndex::new(0),
+            mask: ImageMaskPolicy::Preserve, frame: ImageFrameIndex::new(0),
             sequence: ImageSequenceId::new(1).unwrap(), limit: ImageSizeLimit::UNLIMITED,
             identity: ImageLoadIdentity::new(ImageFormatName::from_lisp_type("svg"), ImageDiagnosticSubject::Spec("test".into())),
         }).unwrap()

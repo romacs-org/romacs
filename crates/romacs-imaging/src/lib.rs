@@ -8,7 +8,6 @@ pub mod decode;
 pub mod image_probe;
 pub mod image_sequence;
 pub mod svg;
-pub mod svg_animation;
 pub mod xbm;
 pub mod xpm;
 

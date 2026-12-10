@@ -5,7 +5,7 @@
 use romacs_display_protocol::image::EncodedBytes;
 use romacs_display_protocol::image_diagnostic::{ImageDiagnostic, ImageLoadIdentity};
 use romacs_display_protocol::{
-    ImageAnimationPolicy, ImageColorContext, ImageEmbeddedMetadata,
+    ImageColorContext, ImageEmbeddedMetadata,
     ImageFrameIndex, ImageHeuristicMask, ImageLayoutExtent, ImageMaskKind, ImageMaskPolicy, ImageNativeExtent,
     ImageRasterExtent, ImageRealization, ImageReportedExtent, ImageRotation, ImageSequenceId,
     ImageSequenceRetirement, ImageSizeSpec, ResolvedImageGeometry,
@@ -77,14 +77,6 @@ pub struct DecodedPixels {
     pub rgba: Vec<u8>,
     pub mask: ImageMaskKind,
     pub embedded: ImageEmbeddedMetadata,
-}
-
-/// Whether an opt-in computed sequence owns frame selection for this load.
-pub enum ComputedSequenceDecode {
-    NotAnimated,
-    Frame(DecodedPixels),
-    /// The sequence exists, but its requested frame cannot be realized.
-    Unavailable,
 }
 
 impl NativePixels {
@@ -320,7 +312,6 @@ pub struct SemanticImageRequest {
     pub realization: ImageRealization,
     pub colors: ImageColorContext,
     pub mask: ImageMaskPolicy,
-    pub animation: ImageAnimationPolicy,
     pub frame: ImageFrameIndex,
     pub sequence: ImageSequenceId,
     pub limit: romacs_display_protocol::ImageSizeLimit,
@@ -400,7 +391,6 @@ impl SemanticImageDecoder {
             realization,
             colors,
             mask,
-            animation,
             frame,
             sequence,
             limit,
@@ -433,7 +423,6 @@ impl SemanticImageDecoder {
                 colors,
                 realization,
                 mask,
-                animation,
                 frame,
                 resources,
                 &self.sequences,
@@ -535,7 +524,6 @@ impl Decode {
         colors: ImageColorContext,
         realization: ImageRealization,
         mask: ImageMaskPolicy,
-        animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
         resources: crate::svg::SvgResourceContext,
         sequence_cache: &ImageSequenceCache,
@@ -552,35 +540,6 @@ impl Decode {
             mask,
         ) {
             return Some(pixels);
-        }
-        // Computed animation: an SVG document under an enabled policy
-        // materializes its frames on the sample grid, and `frame` selects
-        // the slot exactly as `:index` selects a GIF frame.
-        //
-        // The policy gate is load-bearing, not an optimization: sequence
-        // identity follows the resolve source, not the policy, so an entry
-        // a previous `:animation` load warmed serves *animated* pixels on a
-        // cache hit. A disabled request must take the static path below
-        // unconditionally — cold or warm — or the GNU-compatible default
-        // would depend on load order.
-        if animation.is_enabled() {
-            match Self::decode_computed_sequence_data(
-                data.clone(),
-                frame,
-                sequence_cache,
-                sequence,
-                size,
-                rotation,
-                realization,
-                colors,
-                mask,
-                &resources,
-                animation,
-            ) {
-                ComputedSequenceDecode::Frame(pixels) => return Some(pixels),
-                ComputedSequenceDecode::Unavailable => return None,
-                ComputedSequenceDecode::NotAnimated => {}
-            }
         }
         if !frame.is_first() {
             return Self::decode_svg_data(
@@ -649,44 +608,6 @@ impl Decode {
             ImageSequenceResolution::NotAnimated => {
                 Self::decode_still_image(data, size, rotation, realization, mask_policy)
             }
-        }
-    }
-
-    /// Decode one frame of a computed animation through the sequence cache.
-    ///
-    /// The SVG sampler answers "not animated" for every document the
-    /// policy does not materialize (disabled policy, no plan, no loop), so
-    /// this arm falling through is the ordinary static path, and the
-    /// fallback ladder still ends at GNU's single-frame behavior.
-    #[allow(clippy::too_many_arguments, reason = "the realization quartet (size, rotation, realization, mask) travels separately through Decode; one request type across Decode's API is a follow-up")]
-    fn decode_computed_sequence_data(
-        data: EncodedBytes,
-        frame: ImageFrameIndex,
-        sequence_cache: &ImageSequenceCache,
-        sequence: ImageSequenceId,
-        size: ImageSizeSpec,
-        rotation: ImageRotation,
-        realization: ImageRealization,
-        colors: ImageColorContext,
-        mask: ImageMaskPolicy,
-        resources: &crate::svg::SvgResourceContext,
-        policy: ImageAnimationPolicy,
-    ) -> ComputedSequenceDecode {
-        match sequence_cache.resolve_svg(sequence, &data, frame, colors, resources, policy) {
-            ImageSequenceResolution::Frame(frame) => {
-                let (width, height) = frame.dimensions();
-                let (rgba, embedded) = frame.into_parts();
-                NativePixels {
-                    extent: ImageNativeExtent::new(width, height),
-                    rgba,
-                    embedded,
-                }
-                .realize_bitmap(size, rotation, realization, mask)
-                .map(ComputedSequenceDecode::Frame)
-                .unwrap_or(ComputedSequenceDecode::Unavailable)
-            }
-            ImageSequenceResolution::MissingFrame => ComputedSequenceDecode::Unavailable,
-            ImageSequenceResolution::NotAnimated => ComputedSequenceDecode::NotAnimated,
         }
     }
 
