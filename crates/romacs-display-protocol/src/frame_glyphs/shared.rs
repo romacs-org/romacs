@@ -31,12 +31,6 @@ pub struct Glyphs {
 }
 
 impl Glyphs {
-    /// No glyphs, with room for CAPACITY.
-    #[must_use]
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self { body: Arc::new(Vec::with_capacity(capacity)), ..Self::default() }
-    }
-
     /// Whether these are OTHER's very glyphs, not a copy, the bars aside.
     #[must_use]
     pub fn shares(&self, other: &Self) -> bool {
@@ -121,6 +115,11 @@ impl Glyphs {
     #[inline(always)]
     fn adding(&mut self) -> &mut Vec<FrameGlyph> {
         Arc::make_mut(if self.at_bars { &mut self.bars } else { &mut self.body })
+    }
+
+    /// Room for ADDITIONAL more glyphs where they are added now.
+    pub fn reserve(&mut self, additional: usize) {
+        self.adding().reserve(additional);
     }
 
     /// The last glyph.

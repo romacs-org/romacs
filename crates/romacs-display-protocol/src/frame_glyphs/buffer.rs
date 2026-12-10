@@ -68,12 +68,10 @@ impl FrameGlyphBuffer {
         }
     }
 
+    /// An empty buffer. It reserves nothing: its glyphs grow as a layout
+    /// adds them, so a small child frame never holds a full frame's room.
     pub fn new() -> Self {
-        Self {
-            glyphs: Glyphs::with_capacity(10000),
-            window_cursors: Vec::with_capacity(8),
-            ..Self::unreserved()
-        }
+        Self::unreserved()
     }
 
     /// A WIDTH by HEIGHT buffer of GLYPHS, moved in as they are: no room

@@ -27,10 +27,12 @@ impl Store {
     }
 }
 
-/// A frame WIDTH by HEIGHT, stamped as PRESENTATION under CATALOG.
-pub(super) fn new_frame(width: u32, height: u32, presentation: u64, catalog: FontCatalogGeneration) -> Result<FrameGlyphBuffer, String> {
+/// A frame WIDTH by HEIGHT, stamped as PRESENTATION under CATALOG, with
+/// room for ROOM glyphs: the last frame's count, which the next is mostly.
+pub(super) fn new_frame(width: u32, height: u32, presentation: u64, catalog: FontCatalogGeneration, room: usize) -> Result<FrameGlyphBuffer, String> {
     if width == 0 || height == 0 { return Err("invalid frame extent or presentation".into()); }
     let mut frame = FrameGlyphBuffer::with_size(width as f32, height as f32);
+    frame.glyphs.reserve(room);
     stamp(&mut frame, presentation, catalog)?;
     Ok(frame)
 }
