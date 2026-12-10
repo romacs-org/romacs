@@ -101,10 +101,8 @@ impl OpenedFace {
                 let glyph = face
                     .get_char_index(ch as usize)
                     .filter(|&glyph| glyph != 0)?;
-                // Cairo loads with FT_LOAD_TARGET_LIGHT under Fontconfig's
-                // default hintslight, as the frame metrics probe does.
-                face.load_glyph(glyph, freetype::face::LoadFlag::TARGET_LIGHT)
-                    .ok()?;
+                // TARGET_LIGHT: Cairo under hintslight, as the metrics probe.
+                face.load_glyph(glyph, freetype::face::LoadFlag::TARGET_LIGHT).ok()?;
                 // GNU's Cairo/FreeType backend rounds the hinted 26.6 advance
                 // to whole pixels (`ftcrfont_glyph_extents`, lround).
                 let advance = (face.glyph().metrics().horiAdvance + 32) >> 6;

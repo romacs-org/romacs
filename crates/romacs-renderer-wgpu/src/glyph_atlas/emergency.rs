@@ -20,7 +20,7 @@ use rustc_hash::FxHashMap;
 
 use super::exact::ExactGlyph;
 use super::outline::{OutlineRequest, render_outline};
-use super::{GlyphRenderMode, RasterGlyphImage, RasterizeResult, SubGlyph, WgpuGlyphAtlas, effective_font_size};
+use super::{RasterGlyphImage, RasterizeResult, SubGlyph, WgpuGlyphAtlas, effective_font_size};
 use crate::font_materializer::read_outline_source;
 
 /// cosmic-text's font database and what the emergency path keeps beside it.
@@ -195,7 +195,7 @@ impl WgpuGlyphAtlas {
             fake_italic: cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC),
             hint: !cache_key.flags.contains(CacheKeyFlags::DISABLE_HINTING),
             pixel_font: cache_key.flags.contains(CacheKeyFlags::PIXEL_FONT),
-            subpixel: self.render_mode(enable_subpixel) == GlyphRenderMode::Subpixel,
+            format: self.outline_format(enable_subpixel),
         };
         render_outline(&mut self.scale_context, font.as_swash(), &request)
     }

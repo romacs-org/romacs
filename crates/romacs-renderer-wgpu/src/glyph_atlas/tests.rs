@@ -998,7 +998,7 @@ fn colrv1_memory_asset_paints_through_the_color_stage() {
         fake_italic: false,
         hint: true,
         pixel_font: false,
-        subpixel: false,
+        format: swash::zeno::Format::Alpha,
     };
     let swash_only = super::outline::render_outline(&mut atlas.scale_context, exact.swash(), &request);
     assert!(

@@ -11,7 +11,7 @@ use romacs_display_protocol::font::{FontReplay, ResolvedFont, ResolvedFontId, Re
 
 use super::exact_shaping::shape_in_exact_face;
 use super::outline::{OutlineRequest, render_outline};
-use super::{GlyphRenderMode, RasterGlyphImage, RasterizeResult, WgpuGlyphAtlas, effective_font_size, synthetic_italic};
+use super::{RasterGlyphImage, RasterizeResult, WgpuGlyphAtlas, effective_font_size, synthetic_italic};
 use crate::font_materializer::ExactFace;
 
 /// One glyph of an exact face, as the atlas is asked to draw it.
@@ -72,7 +72,7 @@ impl WgpuGlyphAtlas {
             fake_italic: synthetic_italic(face, font.slant),
             hint: true,
             pixel_font: false,
-            subpixel: self.render_mode(glyph.enable_subpixel) == GlyphRenderMode::Subpixel,
+            format: self.outline_format(glyph.enable_subpixel),
         };
         render_outline(&mut self.scale_context, exact.swash(), &request)
     }

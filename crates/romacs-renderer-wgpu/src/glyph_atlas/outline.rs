@@ -9,7 +9,7 @@ use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
 
-use super::{RasterContent, RasterGlyphImage, synthetic_bold};
+use super::{GlyphRenderMode, RasterContent, RasterGlyphImage, WgpuGlyphAtlas, synthetic_bold};
 
 const WGHT: swash::Tag = swash::Tag::from_be_bytes(*b"wght");
 
@@ -33,7 +33,18 @@ pub(super) struct OutlineRequest {
     pub hint: bool,
     /// Snap a pixel font's offset to whole pixels.
     pub pixel_font: bool,
-    pub subpixel: bool,
+    pub format: Format,
+}
+
+impl WgpuGlyphAtlas {
+    /// The coverage format outlines are drawn in for ENABLE_SUBPIXEL.
+    pub(super) fn outline_format(&self, enable_subpixel: bool) -> Format {
+        if self.render_mode(enable_subpixel) == GlyphRenderMode::Subpixel {
+            Format::Subpixel
+        } else {
+            Format::Alpha
+        }
+    }
 }
 
 /// Rasterize REQUEST from FONT: embedded color strikes first, then outlines.
@@ -72,7 +83,7 @@ pub(super) fn render_outline(
         .fake_italic
         .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0)));
     Render::new(&[Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
-        .format(if request.subpixel { Format::Subpixel } else { Format::Alpha })
+        .format(request.format)
         .offset(offset)
         .transform(skew)
         .embolden(embolden)
