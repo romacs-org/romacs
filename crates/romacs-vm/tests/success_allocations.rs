@@ -202,4 +202,3 @@ fn searches_and_scans_allocate_nothing_per_call() {
         assert!(allocations <= 8, "{body}: {allocations} allocations for 1000 calls");
     }
 }
-

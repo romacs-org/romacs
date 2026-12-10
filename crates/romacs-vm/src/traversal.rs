@@ -10,7 +10,7 @@ impl Vm {
     pub(crate) fn get_property(&mut self, symbol: Value, key: Value) -> std::result::Result<Value, prim::Fault> {
         let slot = self.known_slot(crate::known::Known::OverridingPlistEnvironment);
         let environment = self.change_value(slot)?;
-        if let Some(entry) = self.text_property_find(environment, |entry| self.cons_pair(entry).is_ok_and(|(head, _)| head == symbol))? {
+        if let Some(entry) = self.text_property_find(environment, |entry| self.cons_pair(entry).is_ok_and(|(head, _)| self.lisp_eq(head, symbol)))? {
             let (_, plist) = self.cons_pair(entry).map_err(prim::Fault::Error)?;
             let value = self.plist_lookup(plist, key);
             if value != Value::NIL { return Ok(value); }

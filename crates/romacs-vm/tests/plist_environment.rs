@@ -36,3 +36,25 @@ fn get_reads_the_overriding_plist_environment_as_pinned_gnu() {
     let refused = vm.eval_source("(prin1-to-string (let ((overriding-plist-environment 5)) (condition-case e (get 'pe-sym 'p) (error e))))");
     assert_eq!(refused.and_then(romacs_vm::Local::display).as_deref(), Ok(r#""(wrong-type-argument listp 5)""#));
 }
+
+/// While a buffer compiles, `function-put` files its symbol as the reader
+/// positioned it; a `get` with another occurrence, positioned elsewhere or
+/// bare, is `eq` to it and finds the entry.
+const POSITIONED: &str = r#"(progn
+  (require 'bytecomp)
+  (defvar pe-seen nil)
+  (defmacro pe-probe (s) (setq pe-seen (list (get s 'p1) (get s 'p2) (function-get s 'p1) (get 'pe-pos 'p1))) nil)
+  (with-temp-buffer
+    (insert "(function-put 'pe-pos 'p1 t)\n(function-put 'pe-pos 'p2 t)\n(pe-probe pe-pos)\n")
+    (let ((byte-compile-warnings nil)) (byte-compile-from-buffer (current-buffer)))
+    pe-seen))"#;
+
+#[test]
+fn get_finds_a_positioned_symbol_entry_as_pinned_gnu() {
+    let expected = gnu_batch::outputs(&[format!("(prin1 {POSITIONED})")]).remove(0);
+    assert_eq!(expected, "(t t t t)");
+    let mut vm = gnu_lisp::gnu_lisp(&[]);
+    let actual = vm.eval_source(&format!("(prin1-to-string {POSITIONED})")).and_then(romacs_vm::Local::display)
+        .map(|s| serde_json::from_str::<String>(&s).unwrap_or(s));
+    assert_eq!(actual, Ok(expected));
+}
