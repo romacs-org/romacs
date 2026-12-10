@@ -864,9 +864,8 @@ impl Leaf<'_> {
         if let Some(bytes) = bytes {
             channel.pending.extend(&bytes);
         }
-        channel.writer = writer;
         self.process_flush(proc)?;
-        Ok(if self.channel(proc).is_some_and(|c| !c.unwritten()) { Value::TRUE } else { Value::NIL })
+        Ok(if self.channel_mut(proc).is_some_and(|c| c.settle(writer)) { Value::TRUE } else { Value::NIL })
     }
     pub(super) fn process_flush(&mut self, proc: Value) -> Result<()> {
         let Some(channel) = self.channel_mut(proc) else { return Ok(()) };
