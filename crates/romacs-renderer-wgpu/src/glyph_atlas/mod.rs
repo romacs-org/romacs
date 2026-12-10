@@ -8,6 +8,7 @@ mod color_fonts;
 mod exact;
 mod exact_shaping;
 mod fallback;
+mod font_identity;
 mod geometric;
 mod itemize;
 pub mod pages;
@@ -19,6 +20,7 @@ pub mod types;
 
 use procedural::rasterize_missing_glyph_box;
 
+pub use font_identity::glyph_font_identity;
 pub use subpixel_bin::SubpixelBin;
 pub use types::SubpixelRequest;
 pub(crate) use types::{AnyAtlasEntry, GlyphAtlasError, GlyphAtlasHandle, GlyphMaterialKind};
@@ -215,22 +217,6 @@ fn synthetic_bold(requested: u16, actual: u16) -> bool {
 fn synthetic_italic(face: Option<&Face>, slant: romacs_display_protocol::font::FontSlantKind) -> bool {
     face.is_some_and(|face| face.attributes.contains(romacs_display_protocol::face::FaceAttributes::ITALIC))
         && slant == romacs_display_protocol::font::FontSlantKind::Normal
-}
-
-pub fn glyph_font_identity(face: Option<&Face>) -> u64 {
-    let Some(face) = face else {
-        return 0;
-    };
-
-    let mut hasher = DefaultHasher::new();
-    face.font_family.hash(&mut hasher);
-    face.font_weight.hash(&mut hasher);
-    face.font_size.to_bits().hash(&mut hasher);
-    face.attributes.bits().hash(&mut hasher);
-    // Layout-resolved font identity: two faces with identical request
-    // fields but different realized fonts must not share cached glyphs.
-    face.default_resolved_font_id.hash(&mut hasher);
-    hasher.finish()
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -469,8 +455,9 @@ pub struct WgpuGlyphAtlas {
     pub(crate) cache_hits_this_frame: usize,
     pub(crate) cache_misses_this_frame: usize,
     pub(crate) page_evictions_this_frame: usize,
-    /// Font identities hashed since the last `count_font_identities`.
-    font_identities: std::cell::Cell<usize>,
+    /// The frame's faces' font identities, and the glyphs' hashed since
+    /// the last `count_font_identities`.
+    font_identities: font_identity::FontIdentities,
     /// Submission epoch whose passes hold the current page pins.
     pin_epoch: u64,
     /// Layout-resolved font table for the frames this atlas draws, installed
@@ -607,7 +594,7 @@ impl WgpuGlyphAtlas {
             cache_hits_this_frame: 0,
             cache_misses_this_frame: 0,
             page_evictions_this_frame: 0,
-            font_identities: std::cell::Cell::new(0),
+            font_identities: font_identity::FontIdentities::default(),
             pin_epoch: 0,
         }
     }
@@ -1136,6 +1123,7 @@ impl WgpuGlyphAtlas {
     pub(crate) fn begin_frame_fonts(&mut self) {
         self.frame_char_fonts.clear();
         self.frame_shaped_clusters.clear();
+        self.font_identities.clear();
     }
 
     /// Install a frame's layout-resolved font tables before its text draws.
@@ -1290,9 +1278,9 @@ impl WgpuGlyphAtlas {
     /// font/glyph answer participates directly, so row reuse and atlas lookup
     /// cannot hit a mask produced for an older fallback binding.
     pub(crate) fn glyph_font_identity_for_char(&self, face: Option<&Face>, c: char) -> u64 {
-        self.font_identities.set(self.font_identities.get() + 1);
+        self.font_identities.count();
         let mut hasher = DefaultHasher::new();
-        glyph_font_identity(face).hash(&mut hasher);
+        self.font_identities.of(face).hash(&mut hasher);
         if let Some(face) = face
             && let Some(glyph) = self.resolved_glyph_for_char(c, face)
         {
