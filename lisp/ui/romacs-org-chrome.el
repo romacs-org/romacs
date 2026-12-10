@@ -4,8 +4,8 @@
 
 ;;; Commentary:
 ;; Bold, calm Romacs UI chrome for Org buffers: fixed-axis GPU SDF
-;; heading markers, fold line-count pills, visible baseline-aligned
-;; `title:', continuous 3px GPU left rails with reveal-at-point block
+;; heading markers, fold line-count pills, a visible muted
+;; `#+title:' keyword, continuous 3px GPU left rails with reveal-at-point block
 ;; caps, dimmed done checklist items, emphasis reveal-at-point, and
 ;; prose pathway arrows.  GPU motion lives in `romacs-org-motion'.
 
@@ -30,7 +30,7 @@
   :group 'romacs-ui)
 
 (defcustom romacs-org-chrome-title t
-  "Style `#+title:' as an architectural Romacs document masthead."
+  "Style the `#+title:' keyword as a muted metadata label."
   :type 'boolean
   :group 'romacs-org-chrome)
 
@@ -76,9 +76,6 @@ Nil keeps it breathing while the buffer has focus."
 
 (defface romacs-org-chrome-meta-label '((t :inherit romacs-ui-kv-label :weight normal))
   "Uniform dimmed chrome label face for Org metadata keywords and block headers.")
-
-(defface romacs-org-chrome-title-keyword '((t :inherit (org-document-title romacs-ui-kv-label) :weight light))
-  "Quiet hacker-style face for the visible `#+title:' keyword prefix.")
 
 (defface romacs-org-chrome-src-band '((t :inherit romacs-ui-pill :extend t))
   "Subtle lifted surface for Org source and example blocks.")
@@ -128,16 +125,9 @@ Nil keeps it breathing while the buffer has focus."
         (romacs-ui-faces--set 'romacs-org-chrome-callout-info `(:background ,info-band :extend t))
         (romacs-ui-faces--set 'romacs-org-chrome-done-item `(:foreground ,done-fg))
         (romacs-ui-faces--set 'romacs-org-chrome-meta-label `(:foreground ,label-fg :weight normal)))))
-  (let* ((pill-spec '((t :inherit romacs-ui-pill-muted :height 0.83 :weight normal)))
-         (kv-fg (or (romacs-color-hex (face-foreground 'romacs-org-chrome-meta-label nil t))
-                    (romacs-color-hex (face-foreground 'romacs-ui-kv-label nil t))))
-         (kw-spec (if (and kv-fg (facep 'org-document-title))
-                      `((t :inherit org-document-title :foreground ,kv-fg :weight light))
-                    '((t :inherit romacs-org-chrome-meta-label :weight light)))))
+  (let ((pill-spec '((t :inherit romacs-ui-pill-muted :height 0.83 :weight normal))))
     (unless (equal pill-spec (get 'romacs-org-chrome-fold-badge 'face-defface-spec))
-      (face-spec-set 'romacs-org-chrome-fold-badge pill-spec 'face-defface-spec))
-    (unless (equal kw-spec (get 'romacs-org-chrome-title-keyword 'face-defface-spec))
-      (face-spec-set 'romacs-org-chrome-title-keyword kw-spec 'face-defface-spec)))
+      (face-spec-set 'romacs-org-chrome-fold-badge pill-spec 'face-defface-spec)))
   (let* ((lead (and (facep 'romacs-org-modern-level-1)
                     (not (equal (get 'romacs-org-modern-level-1 'face-defface-spec) '((t))))))
          (target (cond (lead 'romacs-ui-accent)
@@ -386,7 +376,7 @@ BOL is nil before the first level-1 heading; END is the next one's start."
   (setq romacs-org-chrome--title-overlays nil))
 
 (defun romacs-org-chrome-refresh-title (&optional shimmer)
-  "Highlight `#+title:' with a baseline-aligned muted keyword and bold title."
+  "Give `#+title:' the muted label `#+author:' and `#+date:' wear."
   (romacs-org-chrome--clear-title)
   (when romacs-org-chrome-title
     (save-excursion
@@ -394,7 +384,7 @@ BOL is nil before the first level-1 heading; END is the next one's start."
       (let ((case-fold-search t))
         (when (re-search-forward "^\\([ \t]*#\\+title:\\)[ \t]*\\(.*\\)$" (min (point-max) 2048) t)
           (push (romacs-org-chrome--overlay (match-beginning 0) (match-end 1) 'title 14
-                                            'face 'romacs-org-chrome-title-keyword)
+                                            'face 'romacs-org-chrome-meta-label)
                 romacs-org-chrome--title-overlays)
           (when (and shimmer (< (match-beginning 2) (match-end 0)))
             (romacs-org-motion-flash-range
