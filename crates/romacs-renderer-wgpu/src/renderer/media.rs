@@ -93,47 +93,26 @@ impl WgpuRenderer {
         height_px: u32,
         recreatable: bool,
     ) {
-        use crate::media_budget::MediaType;
         let bytes = width_px as usize * height_px as usize * 4;
-        self.media_budget.register(MediaType::Surface, id, bytes);
-        self.surface_recreatable.insert(id, recreatable);
-        while self.media_budget.is_over_budget() {
-            let victim = self
-                .media_budget
-                .get_eviction_candidates(0)
-                .into_iter()
-                .find(|(kind, victim_id)| {
-                    *kind == MediaType::Surface
-                        && *victim_id != id
-                        && self.surface_recreatable.get(victim_id) == Some(&true)
-                });
-            let Some((_, victim_id)) = victim else {
-                tracing::debug!(
-                    "media budget over limit ({} / {} bytes) with no \
-                     recreatable shader surface to evict",
-                    self.media_budget.current_usage(),
-                    self.media_budget.max_limit()
-                );
-                break;
-            };
-            self.caches.surface.free(victim_id);
-            self.media_budget.unregister(MediaType::Surface, victim_id);
-            self.surface_recreatable.remove(&victim_id);
-            tracing::info!("evicting shader surface {victim_id} (over media budget)");
+        self.caches.surface.charges.charge(id, bytes, recreatable);
+        let images = self.caches.image.texture_bytes();
+        while let Some(victim) = self.caches.surface.charges.victim(images, self.media_limit, id) {
+            self.caches.surface.free(victim);
+            tracing::info!("evicting shader surface {victim} (over media budget)");
+        }
+        let used = images + self.caches.surface.charges.total();
+        if used > self.media_limit {
+            tracing::debug!(
+                "media budget over limit ({used} / {} bytes) with no \
+                 recreatable shader surface to evict",
+                self.media_limit
+            );
         }
     }
 
-    /// Set the unified media budget limit (bytes).
+    /// Set the media budget limit (bytes).
     pub fn set_media_budget_limit(&mut self, max_bytes: usize) {
-        self.media_budget = crate::media_budget::MediaBudget::with_max_bytes(max_bytes);
-    }
-
-    /// Drain the caches' accounting events into the budget. Runs once per
-    /// frame from `process_shader_surfaces`.
-    fn reconcile_media_budget(&mut self) {
-        for event in self.caches.image.drain_accounting() {
-            self.media_budget.apply(event);
-        }
+        self.media_limit = max_bytes;
     }
 
     /// Update one named uniform on a shader surface.
@@ -156,9 +135,7 @@ impl WgpuRenderer {
             height,
         );
         if let Some((width_px, height_px)) = resized {
-            let recreatable = self.surface_recreatable.get(&id).copied().unwrap_or(false);
-            self.media_budget
-                .unregister(crate::media_budget::MediaType::Surface, id);
+            let recreatable = self.caches.surface.charges.is_recreatable(id);
             self.register_surface_bytes(id, width_px, height_px, recreatable);
         }
         resized.is_some()
@@ -249,16 +226,12 @@ impl WgpuRenderer {
     /// Free a shader surface's GPU objects.
     pub fn free_surface(&mut self, id: u32) {
         self.caches.surface.free(id);
-        self.media_budget
-            .unregister(crate::media_budget::MediaType::Surface, id);
-        self.surface_recreatable.remove(&id);
     }
 
     /// Render pending shader-surface passes (call each frame before the main
     /// pass samples the surface textures).
     pub fn process_shader_surfaces(&mut self) {
         let sample = self.frame_sample;
-        self.reconcile_media_budget();
         self.caches
             .surface
             .render_pending(&self.device, &self.queue, sample);

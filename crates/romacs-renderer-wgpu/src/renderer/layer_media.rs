@@ -341,8 +341,6 @@ impl WgpuRenderer {
                     height,
                     clipped_height
                 );
-                self.media_budget
-                    .touch(crate::media_budget::MediaType::Image, image_id.get());
                 // Create vertices for image quad (white color = no tinting)
                 quads.push(MediaQuad {
                     id: *image_id,
@@ -397,7 +395,7 @@ impl WgpuRenderer {
         self.caches.surface.note_composite();
         let quads = surface_quads(&mut self.caches.surface, ctx.params.frame_glyphs, (0.0, 0.0), self.scale_factor);
         for quad in &quads {
-            self.media_budget.touch(crate::media_budget::MediaType::Surface, quad.id);
+            self.caches.surface.charges.touch(quad.id);
         }
 
         let all_vertices: Vec<GlyphVertex> = quads

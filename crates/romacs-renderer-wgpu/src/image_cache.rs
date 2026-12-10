@@ -68,8 +68,6 @@ impl ImageResidencyLifecycle {
 
 /// GPU texture cache for decoded images.
 pub struct ImageCache {
-    /// Budget accounting events since the last drain (texture create/free).
-    accounting: Vec<crate::media_budget::MediaAccounting>,
     /// Cached textures: id -> CachedImage
     textures: HashMap<ImageId, CachedImage>,
     residency: ImageResidencyLifecycle,
@@ -166,7 +164,6 @@ impl ImageCache {
             residency: ImageResidencyLifecycle::default(),
             retained_images: RetainedImageSet::default(),
             bind_group_layout: image_bind_group_layout(device),
-            accounting: Vec::new(),
             sampler: image_sampler(device),
             total_memory: 0,
             access_clock: Cell::new(0),
@@ -191,7 +188,6 @@ impl ImageCache {
     }
 
     /// Texture bytes resident in this cache.
-    #[cfg(test)]
     pub(crate) const fn texture_bytes(&self) -> usize {
         self.total_memory
     }
@@ -253,11 +249,6 @@ impl ImageCache {
         write_raster(queue, &texture, raster, &decoded.data);
         let memory_size = raster.width() as usize * raster.height() as usize * 4;
         self.total_memory += memory_size;
-        self.accounting.push(crate::media_budget::MediaAccounting::Registered {
-            media_type: crate::media_budget::MediaType::Image,
-            id: image.get(),
-            size_bytes: memory_size,
-        });
         let cached = CachedImage {
             _texture: texture,
             view,
@@ -327,16 +318,7 @@ impl ImageCache {
     fn release(&mut self, image: ImageId) {
         if let Some(cached) = self.textures.remove(&image) {
             self.total_memory -= cached.memory_size;
-            self.accounting.push(crate::media_budget::MediaAccounting::Freed {
-                media_type: crate::media_budget::MediaType::Image,
-                id: image.get(),
-            });
         }
-    }
-
-    /// Drain budget accounting events accumulated since the last call.
-    pub(crate) fn drain_accounting(&mut self) -> Vec<crate::media_budget::MediaAccounting> {
-        std::mem::take(&mut self.accounting)
     }
 }
 

@@ -9,6 +9,9 @@ use romacs_display_protocol::types::Color;
 use super::image_cache::ImageCache;
 use super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
 
+/// The media budget unless `ROMACS_MEDIA_BUDGET_MB` sets one: 256 MiB.
+const DEFAULT_MEDIA_LIMIT: usize = 256 * 1024 * 1024;
+
 mod box_tessellation;
 mod child_frames;
 pub use child_frames::{ChildPreparationError, PreparedChildFrame};
@@ -110,15 +113,13 @@ pub struct WgpuRenderer {
     pub(super) height: u32,
     /// Display scale factor (physical pixels / logical pixels)
     pub(super) scale_factor: f32,
-    /// Unified media memory accounting + surface eviction (media_budget.rs).
-    pub(super) media_budget: crate::media_budget::MediaBudget,
+    /// The bytes images and charged shader surfaces may hold before an
+    /// over-budget surface charge evicts (`register_surface_bytes`).
+    pub(super) media_limit: usize,
     /// The single owner of every pooled full-frame texture, and the one
     /// ceiling every full-frame texture the render thread owns is measured
     /// against (snapshot_pool.rs, gpu_budget.rs).
     pub(super) snapshots: SnapshotPool,
-    /// Which shader surfaces the eviction driver may free (declarative specs
-    /// re-resolve on the next redisplay walk; imperative handles cannot).
-    pub(super) surface_recreatable: std::collections::HashMap<u32, bool>,
 
     /// How cursors are drawn (`romacs-cursor-look-*').
     pub cursor_look: romacs_display_protocol::CursorLookConfig,
@@ -761,9 +762,8 @@ impl WgpuRenderer {
             models: models::ModelCache::new(),
             documents: documents::DocumentCache::default(),
             scene_placements: Default::default(),
-            media_budget: crate::media_budget::MediaBudget::new(),
+            media_limit: DEFAULT_MEDIA_LIMIT,
             snapshots: SnapshotPool::new(GpuBudget::new()),
-            surface_recreatable: std::collections::HashMap::new(),
             width,
             height,
             scale_factor,
@@ -836,7 +836,7 @@ impl WgpuRenderer {
         }
         // A monitor/DPI change: existing shader surfaces froze their physical
         // size at create, so resample them to the new scale to stay crisp,
-        // then re-account MediaBudget for each surface whose byte cost changed
+        // then re-charge each surface whose byte cost changed
         // (image cache owns the composite layout/sampler these surfaces use).
         let rescaled = self.caches.surface.rescale(
             &self.device,
@@ -846,7 +846,7 @@ impl WgpuRenderer {
             scale_factor,
         );
         for (id, width_px, height_px) in rescaled {
-            let recreatable = self.surface_recreatable.get(&id).copied().unwrap_or(false);
+            let recreatable = self.caches.surface.charges.is_recreatable(id);
             self.register_surface_bytes(id, width_px, height_px, recreatable);
         }
     }

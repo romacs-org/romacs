@@ -15,7 +15,6 @@ pub mod font_materializer;
 pub mod glyph_atlas;
 pub mod image_cache;
 pub use romacs_imaging::{image_probe, image_sequence, svg, xbm, xpm};
-pub(crate) mod media_budget;
 pub mod model;
 pub mod document;
 pub mod renderer;
