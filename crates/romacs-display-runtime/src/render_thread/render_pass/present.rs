@@ -15,11 +15,6 @@ use crate::render_thread::{frame_cost, frame_stats, surface_readback};
 impl RenderApp {
     /// Render and present one top-level frame window, preserving the precise
     /// outcome for the frame coordinator.
-    ///
-    /// `compositor_only_hint` is set when the frame coordinator's plan is
-    /// compositor-only; it enables the retained-static fast path (blit the
-    /// retained scene, sample dynamic cursor/post state) when the scene is
-    /// eligible, skipping the glyph pipeline.
     pub(in crate::render_thread) fn render_frame_window_hinted(
         &mut self,
         emacs_frame_id: u64,
@@ -30,8 +25,6 @@ impl RenderApp {
         }
         self.prepare_frame_state_for_render();
         self.refresh_frame_opacity();
-        use crate::render_thread::frame_sched::RenderWork;
-        let compositor_only_hint = matches!(plan.work, RenderWork::CompositeOnly { .. });
         let class = plan.work.class();
         let presentation = self
             .frame_windows
@@ -53,7 +46,7 @@ impl RenderApp {
             )
         });
         let result = romacs_display_protocol::meter::spent(frame_cost::FRAME, || {
-            self.render_frame_window_impl(emacs_frame_id, compositor_only_hint)
+            self.render_frame_window_impl(emacs_frame_id)
         });
         frame_cost::say(presentation.get(), class, result);
         result
@@ -78,11 +71,7 @@ impl RenderApp {
         }
     }
 
-    fn render_frame_window_impl(
-        &mut self,
-        emacs_frame_id: u64,
-        compositor_only_hint: bool,
-    ) -> SubmissionResult {
+    fn render_frame_window_impl(&mut self, emacs_frame_id: u64) -> SubmissionResult {
         let is_primary_frame = self.frame_windows.is_primary_frame_id(emacs_frame_id);
         // Dirty models were drawn above; this is what their textures show
         // while this frame composites them.
@@ -102,7 +91,6 @@ impl RenderApp {
         let rendered = super::render_frame_window_contents_to_surface(
             renderer,
             window_state,
-            compositor_only_hint,
             &mut self.device_lost,
             &model_picture,
         );

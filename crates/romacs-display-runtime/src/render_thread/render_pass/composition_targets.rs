@@ -75,10 +75,6 @@ pub(super) fn report_unpooled_gpu_textures(
     render: &GuiFrameRenderState,
 ) {
     let owner = GpuBudgetOwner::FrameWindow(render.emacs_frame_id);
-    match render.compositor.retained_static.as_ref() {
-        Some(retained) => renderer.record_full_frame_texture(owner, &retained.texture),
-        None => renderer.retire_full_frame_texture(owner, UnpooledTexture::RetainedStaticScene),
-    }
     match render.compositor.root_picture.as_ref() {
         Some(picture) => renderer.record_full_frame_texture(owner, picture.texture()),
         None => renderer.retire_full_frame_texture(owner, UnpooledTexture::RetainedRootScene),
@@ -106,28 +102,13 @@ pub(super) struct FrameTargets {
     pub(super) native: Option<SnapshotLease>,
 }
 
-#[cfg(test)]
 pub(super) fn prepare_frame_targets(
     renderer: &mut WgpuRenderer,
     render: &mut GuiFrameRenderState,
     surface: romacs_display_protocol::DrawableSurface,
 ) -> Result<FrameTargets, super::surface::FrameRenderFailure> {
-    prepare_frame_targets_for_scene(renderer, render, surface, true)
-}
-
-pub(super) fn prepare_frame_targets_for_scene(
-    renderer: &mut WgpuRenderer,
-    render: &mut GuiFrameRenderState,
-    surface: romacs_display_protocol::DrawableSurface,
-    compositor_only_hint: bool,
-) -> Result<FrameTargets, super::surface::FrameRenderFailure> {
     let size =
         SnapshotSize::new(surface.device_width().get(), surface.device_height().get()).unwrap();
-    if !super::retained_static::is_valid(render, size)
-        || !super::retained_static::is_eligible(compositor_only_hint, render)
-    {
-        render.compositor.retained_static = None;
-    }
     // A dropped unpooled picture must stop charging admission in this retry,
     // not in a successful draw which that stale census could prevent.
     report_unpooled_gpu_textures(renderer, render);

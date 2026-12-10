@@ -7,9 +7,7 @@ use crate::thread_comm::RenderComms;
 use romacs_display_protocol::VisualConfig;
 use romacs_renderer_wgpu::WgpuRenderer;
 
-use super::frame_windows::{
-    FrameLifecycle, GuiFrameRenderState, GuiFrameWindowManager, GuiFrameWindowState,
-};
+use super::frame_windows::{GuiFrameWindowManager, GuiFrameWindowState};
 use super::render_quality::{RenderBackendProfile, RenderQualityPolicy};
 
 impl super::PixelPolicy {
@@ -240,19 +238,7 @@ impl RenderApp {
         // A deferred connection is not a frame transaction. Only a consumed
         // RealizeFrame may publish its primary identity.
         if !keep_alive_without_frames {
-            frame_windows.set_primary_pending(GuiFrameWindowState {
-                pending_scale_factor: None,
-                lifecycle: FrameLifecycle::Pending {
-                    width,
-                    height,
-                    scale_factor: 1.0,
-                    mouse_hidden_for_typing: false,
-                    ime_enabled: false,
-                    last_ime_cursor_area: None,
-                    title,
-                },
-                render: GuiFrameRenderState::new_without_device(0),
-            });
+            frame_windows.set_primary_pending(GuiFrameWindowState::pending(0, width, height, title));
         }
         frame_windows
     }

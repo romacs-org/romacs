@@ -1,7 +1,7 @@
 //! The root picture is GPU-resident: a device reset drops it, and the next
 //! frame's root pass is drawn whole, as a fresh renderer draws it.
 use super::*;
-use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameWindowManager, GuiFrameWindowState};
+use crate::render_thread::frame_windows::{GuiFrameWindowManager, GuiFrameWindowState};
 use romacs_display_protocol::frame_glyphs::{CursorStyle, GlyphRowRole, WindowCursor};
 
 /// Rows of coloured cells with a box cursor, the second row's cells in
@@ -54,19 +54,9 @@ fn a_reset_drops_the_root_picture_and_the_next_frame_is_drawn_whole() {
     root(&mut a, &mut render, &text("secXnd"));
     assert!(render.compositor.root_picture.is_some(), "the root pass drew through the picture");
     let mut manager = GuiFrameWindowManager::new();
-    manager.set_primary_pending(GuiFrameWindowState {
-        pending_scale_factor: None,
-        lifecycle: FrameLifecycle::Pending {
-            width: W,
-            height: H,
-            scale_factor: 1.0,
-            mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
-            title: String::new(),
-        },
-        render,
-    });
+    let mut window = GuiFrameWindowState::pending(42, W, H, String::new());
+    window.render = render;
+    manager.set_primary_pending(window);
     drop(a);
     manager.clear_gpu_resident_state();
     let render = &mut manager.primary_window_mut().unwrap().render;

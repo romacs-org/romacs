@@ -3,8 +3,7 @@
 //! frame coordinator wakes the render thread only for the next burst frame.
 
 use super::frame_sched::{
-    Cadence, DemandReason, FrameCoordinator, FrameDemand, Invalidation, LayerMask, NativeWindowId,
-    PacingAction,
+    Cadence, DemandReason, FrameCoordinator, FrameDemand, Invalidation, NativeWindowId, PacingAction,
 };
 use super::frame_windows::GuiFrameWindowState;
 use romacs_display_protocol::busy_logo::BusyLogoSample;
@@ -87,9 +86,7 @@ fn mark_fits(window: &GuiFrameWindowState, owners: &[u64]) -> bool {
 
 fn demand(cadence: Cadence) -> FrameDemand {
     FrameDemand {
-        invalidation: Invalidation::CompositeOnly {
-            layers: LayerMask::TRANSIENT_OVERLAYS,
-        },
+        invalidation: Invalidation::CompositeOnly,
         cadence,
         reason: DemandReason::BusyLogo,
     }

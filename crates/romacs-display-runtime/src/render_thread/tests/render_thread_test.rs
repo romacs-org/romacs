@@ -47,6 +47,34 @@ fn deferred_gui_pending_primary_close_rejects_exact_frame_and_recreates() {
 }
 
 #[test]
+fn a_server_window_hidden_before_it_is_made_answers_its_waiter_at_once() {
+    let mut app = make_test_app();
+    app.comms.keep_alive_without_frames = true;
+    app.frame_windows.take_primary_window();
+    let realize = |frame, request| WindowCommand::RealizeFrame {
+        frame: FrameRef::Frame(frame),
+        width: 640,
+        height: 480,
+        title: "server".into(),
+        visual: None,
+        adopt_primary: true,
+        request: Some(request),
+    };
+    app.handle_window(realize(0x44, 7));
+    assert!(app.frame_windows.take_answers().is_empty(), "it waits for the window");
+    assert_eq!(app.frame_windows.primary_event_frame_id(), 0x44);
+    app.handle_window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(0x44) });
+    assert!(matches!(app.frame_windows.take_answers()[..], [(7, Err(_))]));
+    assert!(app.frame_windows.primary_window().is_none());
+    // Asked for again, it is the primary again, keyed by its frame.
+    app.handle_window(realize(0x44, 8));
+    assert_eq!(
+        app.frame_windows.primary_window().map(|window| window.render.emacs_frame_id),
+        Some(0x44)
+    );
+}
+
+#[test]
 fn pending_native_recreation_retains_last_usable_editor_size() {
     let mut content = super::startup::InitialWindowSize {
         width: 664,
@@ -416,7 +444,6 @@ fn destroy_adopted_primary_window_by_real_frame_id_prevents_lifecycle_recreate()
     );
     assert!(app.frame_windows.primary_window().is_none());
     assert_eq!(app.frame_windows.primary_frame_id(), None);
-    assert!(app.frame_windows.pending_destroys.is_empty());
 }
 
 #[test]
@@ -601,7 +628,7 @@ fn a_blinked_off_cursor_keeps_the_drawn_ime_preedit() {
     app.ingest_paint(frame(1, false).into());
     app.refresh_frame_state();
     let shown = drawn(&app);
-    let area = app.frame_windows.primary_window().unwrap().lifecycle.last_ime_cursor_area();
+    let area = app.frame_windows.primary_window().unwrap().last_ime_cursor_area();
     assert!(shown.is_some() && area.is_some(), "the cursor placed the IME and its panel");
     app.ingest_paint(frame(2, true).into());
     app.refresh_frame_state();
@@ -609,7 +636,7 @@ fn a_blinked_off_cursor_keeps_the_drawn_ime_preedit() {
     assert!(RenderApp::cursor_blinked_off(&window.render), "the blink-off frame is current");
     assert!(window.render.compositor.current_frame.as_ref().unwrap().active_cursor().is_none(), "no cursor is painted");
     assert_eq!(drawn(&app), shown, "the pre-edit panel draws as before the blink");
-    assert_eq!(app.frame_windows.primary_window().unwrap().lifecycle.last_ime_cursor_area(), area, "the IME keeps its anchor");
+    assert_eq!(app.frame_windows.primary_window().unwrap().last_ime_cursor_area(), area, "the IME keeps its anchor");
 }
 
 #[test]
