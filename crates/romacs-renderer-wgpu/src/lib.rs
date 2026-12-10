@@ -15,9 +15,7 @@ pub mod font_materializer;
 pub(crate) mod frame_post;
 pub mod glyph_atlas;
 pub mod image_cache;
-pub use romacs_imaging::{
-    image_bands, image_probe, image_scale, image_sequence, svg, svg_animation, xbm, xpm,
-};
+pub use romacs_imaging::{image_probe, image_sequence, svg, svg_animation, xbm, xpm};
 pub(crate) mod media_budget;
 pub mod model;
 pub mod document;
@@ -29,7 +27,6 @@ pub mod shader_surface_cache;
 #[cfg(test)]
 #[path = "tests/texture_discipline_test.rs"]
 mod texture_discipline_test;
-pub use image_bands::{BandPlacement, DecodedBand, RasterBand, RowRange, TextureRows};
 pub use svg::SvgResourceContext;
 pub mod vertex;
 

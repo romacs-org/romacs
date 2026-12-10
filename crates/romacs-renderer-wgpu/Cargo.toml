@@ -51,7 +51,6 @@ romacs-renderer-wgpu = { path = ".", features = ["test-gpu"] }
 romacs-infra.workspace = true
 romacs-test-fonts.workspace = true
 tracing-test.workspace = true
-jpeg-encoder.workspace = true
 png.workspace = true
 rustix.workspace = true
 

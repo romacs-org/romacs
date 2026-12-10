@@ -976,18 +976,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "enum_dispatch"
-version = "0.3.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa18ce2bc66555b3218614519ac839ddb759a7d6720732f979ef8d13be147ecd"
-dependencies = [
- "once_cell",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "enumflags2"
 version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1847,12 +1835,6 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
 ]
-
-[[package]]
-name = "jpeg-encoder"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"
@@ -3602,12 +3584,10 @@ dependencies = [
 name = "romacs-imaging"
 version = "0.1.2"
 dependencies = [
- "enum_dispatch",
  "flate2",
  "image",
  "image-extras",
  "imagesize 0.15.0",
- "jpeg-encoder",
  "png",
  "resvg",
  "romacs-display-protocol",
@@ -3615,7 +3595,6 @@ dependencies = [
  "simplecss",
  "svgtypes",
  "tracing",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -3777,7 +3756,6 @@ dependencies = [
  "fontdb",
  "freetype-rs",
  "image",
- "jpeg-encoder",
  "kurbo",
  "libc",
  "lyon",
@@ -6577,7 +6555,8 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 [[package]]
 name = "zune-core"
 version = "0.5.1"
-source = "git+https://github.com/eval-exec/zune-image?rev=39dd805e32d74b2092405b5da0bec86747f04e34#39dd805e32d74b2092405b5da0bec86747f04e34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb8a0807f7c01457d0379ba880ba6322660448ddebc890ce29bb64da71fb40f9"
 
 [[package]]
 name = "zune-inflate"
@@ -6591,7 +6570,8 @@ dependencies = [
 [[package]]
 name = "zune-jpeg"
 version = "0.5.15"
-source = "git+https://github.com/eval-exec/zune-image?rev=39dd805e32d74b2092405b5da0bec86747f04e34#39dd805e32d74b2092405b5da0bec86747f04e34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]

@@ -52,7 +52,6 @@ fn decode_pixels(
         crate::svg::SvgResourceContext::Isolated,
         &ImageSequenceCache::new(),
         ImageSequenceId::new(1).expect("non-zero test sequence"),
-        None,
     )
 }
 
@@ -293,6 +292,33 @@ fn semantic_decoder_completes_masks_and_background_from_real_pixels() {
     let result = decoder.decode(request).unwrap();
     assert_eq!(result.mask, ImageMaskKind::Clipping);
     assert!(result.background_transparent);
+}
+
+/// An RGB raster of `width` x `height` whose pixels vary along both axes.
+fn varying_rgb(width: u32, height: u32) -> image::RgbImage {
+    image::RgbImage::from_fn(width, height, |x, y| image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x + y) % 239) as u8]))
+}
+
+/// Large sources (over four megapixels) decode whole through the `image`
+/// crate and realize onto the texture-clamped raster, PNG and baseline JPEG
+/// alike.
+#[test]
+fn semantic_decoder_realizes_large_png_and_jpeg_whole() {
+    let source = varying_rgb(5000, 1000);
+    let mut png = Cursor::new(Vec::new());
+    source.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+        .encode_image(&source)
+        .unwrap();
+    let decoder = SemanticImageDecoder::default();
+    for (format, bytes) in [("png", png.into_inner()), ("jpeg", jpeg)] {
+        let decoded = decoder.decode_pixels(semantic_request(bytes)).unwrap();
+        let (width, height) = decoded.geometry.raster().dimensions();
+        assert_eq!((width, height), (4096, 819), "{format} clamps to the texture limit");
+        assert_eq!(decoded.data.len(), (width * height * 4) as usize, "{format}");
+        assert_eq!(decoded.metadata.mask, ImageMaskKind::None, "{format}");
+    }
 }
 
 #[test]
@@ -1739,7 +1765,6 @@ fn disabled_animation_policy_never_serves_a_warmed_computed_sequence() {
             crate::svg::SvgResourceContext::Isolated,
             cache,
             ImageSequenceId::new(914).expect("non-zero test sequence"),
-            None,
         )
         .expect("decode animated SVG")
     };

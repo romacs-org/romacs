@@ -24,7 +24,6 @@ fn decode_data(bytes: &[u8], frame: u64, policy: ImageAnimationPolicy) -> Option
         crate::svg::SvgResourceContext::Isolated,
         &ImageSequenceCache::new(),
         ImageSequenceId::new(1).unwrap(),
-        None,
     )
 }
 
