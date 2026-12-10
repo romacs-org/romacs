@@ -14,16 +14,15 @@ const AT_RAW_COORDINATES: u32 = 2;
 
 fn blank_frame(presentation: PresentationId) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(800.0, 600.0);
-    frame.set_frame_identity(
+    crate::render_thread::place_frame(
+        &mut frame,
         DisplayFrameId::new(FRAME),
         DisplayFrameId::new(0),
         0.0,
         0.0,
         0,
-        false,
         0.0,
         Color::BLACK,
-        false,
         1.0,
     );
     frame.presentation_id = presentation;
@@ -32,16 +31,14 @@ fn blank_frame(presentation: PresentationId) -> FrameGlyphBuffer {
 
 fn frame_with_two_surfaces(presentation: PresentationId) -> FrameGlyphBuffer {
     let mut frame = blank_frame(presentation);
-    frame.add_surface(SurfaceId::new(POINTED_AT), 40.0, 20.0, 40.0, 40.0);
-    frame.add_surface(SurfaceId::new(AT_RAW_COORDINATES), 240.0, 20.0, 80.0, 40.0);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.add_surface(SurfaceId::new(POINTED_AT), (40.0, 20.0, frame_b.slot_row(20.0)), (40.0, 40.0), romacs_display_protocol::FaceId::new(0));
+    frame_b.add_surface(SurfaceId::new(AT_RAW_COORDINATES), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
     frame
 }
 
 fn render_showing_two_surfaces(presentation: PresentationId) -> GuiFrameRenderState {
-    let mut render = GuiFrameRenderState::new_without_device(
-        FRAME,
-        false,
-    );
+    let mut render = GuiFrameRenderState::new_without_device(FRAME);
     render.set_current_frame(Some(frame_with_two_surfaces(presentation)));
     render
 }
@@ -62,12 +59,13 @@ fn a_frame_reaches_the_shader_surface_at_the_pointers_own_coordinates() {
 /// as a window over a split clips the page it shows.
 fn render_with_a_clipped_surface_over_another() -> GuiFrameRenderState {
     let mut frame = blank_frame(PresentationId::new(12));
-    frame.add_surface(SurfaceId::new(POINTED_AT), 240.0, 20.0, 80.0, 40.0);
-    frame.add_surface(SurfaceId::new(AT_RAW_COORDINATES), 240.0, 20.0, 80.0, 40.0);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.add_surface(SurfaceId::new(POINTED_AT), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
+    frame_b.add_surface(SurfaceId::new(AT_RAW_COORDINATES), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
     if let Some(FrameGlyph::Surface { clip_rect, .. }) = frame.glyphs.last_mut() {
         *clip_rect = Some(Rect { x: 260.0, y: 30.0, width: 60.0, height: 30.0 });
     }
-    let mut render = GuiFrameRenderState::new_without_device(FRAME, false);
+    let mut render = GuiFrameRenderState::new_without_device(FRAME);
     render.set_current_frame(Some(frame));
     render
 }
@@ -88,11 +86,12 @@ fn a_point_inside_a_surfaces_clip_hits_it_from_the_glyphs_top_left() {
 #[test]
 fn a_point_outside_a_surfaces_clip_misses_it() {
     let mut frame = blank_frame(PresentationId::new(13));
-    frame.add_surface(SurfaceId::new(AT_RAW_COORDINATES), 240.0, 20.0, 80.0, 40.0);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.add_surface(SurfaceId::new(AT_RAW_COORDINATES), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
     if let Some(FrameGlyph::Surface { clip_rect, .. }) = frame.glyphs.last_mut() {
         *clip_rect = Some(Rect { x: 260.0, y: 30.0, width: 60.0, height: 30.0 });
     }
-    let mut render = GuiFrameRenderState::new_without_device(FRAME, false);
+    let mut render = GuiFrameRenderState::new_without_device(FRAME);
     render.set_current_frame(Some(frame));
     assert_eq!(RenderApp::surface_target_for_frame_window(&render, FRAME, 250.0, 25.0), None);
 }
@@ -116,7 +115,7 @@ fn a_floating_pill_shields_the_surface_but_not_through_its_corners() {
     frame.rounded_fills.push(romacs_display_protocol::RoundedFill {
         bounds: Rect::new(248.0, 28.0, 40.0, 20.0), radius: 6.0, color: Color::BLACK, border: None, opaque: true,
     });
-    let mut render = GuiFrameRenderState::new_without_device(FRAME, false);
+    let mut render = GuiFrameRenderState::new_without_device(FRAME);
     render.set_current_frame(Some(frame));
     let hit = |x, y| RenderApp::surface_target_for_frame_window(&render, FRAME, x, y).map(|(surface, ..)| surface);
     assert_eq!(hit(260.0, 40.0), None, "on the pill");

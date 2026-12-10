@@ -9,6 +9,7 @@ use super::full_frame_texture::FullFrameTexture;
 use super::gpu_budget::UnpooledTexture;
 use super::snapshot_pool::SnapshotSize;
 use crate::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
+use std::sync::Arc;
 
 /// All render pipelines. The `stencil_*` variants are identical to their base
 /// counterparts except for stencil state; they draw only where the stencil
@@ -20,7 +21,6 @@ pub(crate) struct Pipelines {
     pub(crate) transparent_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) rounded_rect: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) rounded_fill: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) corner_mask: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) grayscale_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) subpixel_glyph: DeferredResource<wgpu::RenderPipeline>,
@@ -39,8 +39,56 @@ pub(crate) struct Pipelines {
     pub(crate) stencil_subpixel_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_image: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_composition: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_opaque_image: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) stencil_write: DeferredResource<wgpu::RenderPipeline>,
+}
+
+/// The pipelines one glyph pass draws with: the plain ones, or, inside a
+/// rounded child frame, their stencil-clipped twins. Each is built on its
+/// first use, as the plain ones are.
+#[derive(Clone)]
+pub(crate) struct PassPipelines {
+    all: Arc<Pipelines>,
+    clipped: bool,
+}
+
+type Pipeline = DeferredResource<wgpu::RenderPipeline>;
+
+impl PassPipelines {
+    /// ALL's plain pipelines, or their stencil twins when CLIPPED.
+    pub(crate) fn new(all: &Arc<Pipelines>, clipped: bool) -> Self {
+        Self { all: Arc::clone(all), clipped }
+    }
+
+    fn pick<'a>(&self, plain: &'a Pipeline, clipped: &'a Pipeline) -> &'a wgpu::RenderPipeline {
+        if self.clipped { clipped } else { plain }
+    }
+
+    pub(crate) fn rect(&self) -> &wgpu::RenderPipeline { self.pick(&self.all.rect, &self.all.stencil_rect) }
+    pub(crate) fn background_rect(&self) -> &wgpu::RenderPipeline {
+        self.pick(&self.all.background_rect, &self.all.stencil_background_rect)
+    }
+    pub(crate) fn rounded_rect(&self) -> &wgpu::RenderPipeline {
+        self.pick(&self.all.rounded_rect, &self.all.stencil_rounded_rect)
+    }
+    pub(crate) fn background_rounded_rect(&self) -> &wgpu::RenderPipeline {
+        self.pick(&self.all.background_rounded_rect, &self.all.stencil_background_rounded_rect)
+    }
+    pub(crate) fn rounded_fill(&self) -> &wgpu::RenderPipeline {
+        self.pick(&self.all.rounded_fill, &self.all.stencil_rounded_fill)
+    }
+    pub(crate) fn grayscale_glyph(&self) -> &wgpu::RenderPipeline {
+        self.pick(&self.all.grayscale_glyph, &self.all.stencil_grayscale_glyph)
+    }
+    pub(crate) fn transparent_glyph(&self) -> &wgpu::RenderPipeline {
+        self.pick(&self.all.transparent_glyph, &self.all.stencil_transparent_glyph)
+    }
+    pub(crate) fn subpixel_glyph(&self) -> &wgpu::RenderPipeline {
+        self.pick(&self.all.subpixel_glyph, &self.all.stencil_subpixel_glyph)
+    }
+    pub(crate) fn image(&self) -> &wgpu::RenderPipeline { self.pick(&self.all.image, &self.all.stencil_image) }
+    pub(crate) fn composition(&self) -> &wgpu::RenderPipeline {
+        self.pick(&self.all.composition, &self.all.stencil_composition)
+    }
 }
 
 /// The format of the stencil clip target.
@@ -196,7 +244,6 @@ mod deferred_tests {
             ("transparent_glyph", &renderer.pipelines.transparent_glyph),
             ("rounded_rect", &renderer.pipelines.rounded_rect),
             ("rounded_fill", &renderer.pipelines.rounded_fill),
-            ("corner_mask", &renderer.pipelines.corner_mask),
             ("glyph", &renderer.pipelines.glyph),
             ("grayscale_glyph", &renderer.pipelines.grayscale_glyph),
             ("subpixel_glyph", &renderer.pipelines.subpixel_glyph),
@@ -233,10 +280,6 @@ mod deferred_tests {
             ),
             ("stencil_image", &renderer.pipelines.stencil_image),
             ("stencil_composition", &renderer.pipelines.stencil_composition),
-            (
-                "stencil_opaque_image",
-                &renderer.pipelines.stencil_opaque_image,
-            ),
             ("stencil_write", &renderer.pipelines.stencil_write),
         ];
         for (name, pipeline) in &pipelines {

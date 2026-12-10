@@ -1,21 +1,20 @@
 //! Glyphs methods for WgpuRenderer.
 
-use super::super::glyph_atlas::{ComposedGlyphKey, GlyphKey, WgpuGlyphAtlas};
+use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{CoverageGlyphVertex, RectVertex, Uniforms};
-use super::GlyphRenderStats;
-use super::WgpuRenderer;
 use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, ResolvedCursorPaint};
-use super::frame_pass::{BoxSpan, FrameParams, FramePassCtx};
+use super::frame_pass::{FrameParams, FramePassCtx};
+use super::glyph_pass::GlyphPassOptions;
+use super::{PassPipelines, WgpuRenderer};
 use super::scissor::SurfaceScissor;
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::frame_glyphs::{
-    CursorStyle, DisplaySlotId, FrameGlyph, FrameGlyphBuffer, GlyphRowRole, ScrollBarIdentity,
+    CursorStyle, DisplaySlotId, FrameGlyph, FrameGlyphBuffer, GlyphRowRole,
 };
-use romacs_display_protocol::gradient::{ColorStop, Gradient};
 use romacs_display_protocol::types::FaceId;
 use romacs_display_protocol::types::{Color, Rect};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::sync::{
     OnceLock,
     atomic::{AtomicU64, Ordering},
@@ -415,117 +414,6 @@ fn approx_eq(left: f32, right: f32, tolerance: f32) -> bool {
     (left - right).abs() <= tolerance
 }
 
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    Color::new(
-        a.r + (b.r - a.r) * t,
-        a.g + (b.g - a.g) * t,
-        a.b + (b.b - a.b) * t,
-        a.a + (b.a - a.a) * t,
-    )
-}
-
-fn sample_color_stops(stops: &[ColorStop], t: f32) -> Color {
-    match stops {
-        [] => Color::BLACK,
-        [stop] => stop.color,
-        _ => {
-            let t = t.clamp(0.0, 1.0);
-            if t <= stops[0].position {
-                return stops[0].color;
-            }
-            for window in stops.windows(2) {
-                let start = &window[0];
-                let end = &window[1];
-                if t <= end.position {
-                    let span = (end.position - start.position).max(f32::EPSILON);
-                    return lerp_color(start.color, end.color, (t - start.position) / span);
-                }
-            }
-            stops[stops.len() - 1].color
-        }
-    }
-}
-
-fn fract(v: f32) -> f32 {
-    v - v.floor()
-}
-
-fn pseudo_noise_2d(x: f32, y: f32) -> f32 {
-    fract((x * 12.9898 + y * 78.233).sin() * 43_758.547)
-}
-
-fn sample_gradient_color(gradient: &Gradient, bounds: &Rect, x: f32, y: f32) -> Color {
-    let width = bounds.width.max(f32::EPSILON);
-    let height = bounds.height.max(f32::EPSILON);
-    let u = ((x - bounds.x) / width).clamp(0.0, 1.0);
-    let v = ((y - bounds.y) / height).clamp(0.0, 1.0);
-
-    match gradient {
-        Gradient::Linear { angle, stops } => {
-            let radians = angle.to_radians();
-            let dir_x = radians.cos();
-            let dir_y = radians.sin();
-            let min_proj =
-                if dir_x < 0.0 { dir_x } else { 0.0 } + if dir_y < 0.0 { dir_y } else { 0.0 };
-            let max_proj =
-                if dir_x > 0.0 { dir_x } else { 0.0 } + if dir_y > 0.0 { dir_y } else { 0.0 };
-            let proj = u * dir_x + v * dir_y;
-            let t = if (max_proj - min_proj).abs() <= f32::EPSILON {
-                0.0
-            } else {
-                (proj - min_proj) / (max_proj - min_proj)
-            };
-            sample_color_stops(stops, t)
-        }
-        Gradient::Radial {
-            center_x,
-            center_y,
-            radius,
-            stops,
-        } => {
-            let dx = u - *center_x;
-            let dy = v - *center_y;
-            let dist = (dx * dx + dy * dy).sqrt() / (*radius).max(f32::EPSILON);
-            sample_color_stops(stops, dist)
-        }
-        Gradient::Conic {
-            center_x,
-            center_y,
-            angle_offset,
-            stops,
-        } => {
-            let angle = (v - *center_y).atan2(u - *center_x);
-            let turns = fract((angle + angle_offset.to_radians()) / std::f32::consts::TAU);
-            sample_color_stops(stops, turns)
-        }
-        Gradient::Noise {
-            scale,
-            octaves,
-            color1,
-            color2,
-        } => {
-            let mut noise = 0.0;
-            let mut amplitude = 1.0;
-            let mut frequency = 1.0;
-            let mut max_value = 0.0;
-            for _ in 0..*octaves {
-                noise +=
-                    amplitude * pseudo_noise_2d(u * *scale * frequency, v * *scale * frequency);
-                max_value += amplitude;
-                amplitude *= 0.5;
-                frequency *= 2.0;
-            }
-            let t = if max_value <= f32::EPSILON {
-                0.0
-            } else {
-                noise / max_value
-            };
-            lerp_color(*color1, *color2, t)
-        }
-    }
-}
-
 /// Default glyph metrics carried by a frame, or None when the frame has no
 /// resolved font metrics. Callers must NOT substitute invented defaults: a
 /// default-metric change clears the whole glyph atlas, so letting a
@@ -848,6 +736,14 @@ fn log_face_debug_summary(call_id: u64, frame_glyphs: &FrameGlyphBuffer, faces: 
     }
 }
 
+/// The colour a root frame's picture clears to: its background, at its
+/// opacity, premultiplied.
+fn root_clear_color(frame_glyphs: &FrameGlyphBuffer) -> wgpu::Color {
+    let mut bg = frame_glyphs.background;
+    bg.a *= frame_glyphs.background_alpha;
+    wgpu::Color { r: (bg.r * bg.a) as f64, g: (bg.g * bg.a) as f64, b: (bg.b * bg.a) as f64, a: bg.a as f64 }
+}
+
 fn assert_frame_mapping(
     mapping: romacs_display_protocol::PresentMapping,
     frame_glyphs: &FrameGlyphBuffer,
@@ -931,169 +827,30 @@ impl WgpuRenderer {
         }
     }
 
-    fn gradient_bounds_for_rect(
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        clip_rect: Option<&Rect>,
-    ) -> Rect {
-        clip_rect
-            .copied()
-            .filter(|rect| rect.width > 0.0 && rect.height > 0.0)
-            .unwrap_or_else(|| Rect::new(x, y, width, height))
-    }
-
-    pub(super) fn sample_face_background(
-        face: Option<&Face>,
-        fallback: Option<Color>,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        clip_rect: Option<&Rect>,
-    ) -> Option<Color> {
-        if let Some(face) = face
-            && let Some(gradient) = face.background_gradient.as_deref()
-        {
-            let bounds = Self::gradient_bounds_for_rect(x, y, width, height, clip_rect);
-            return Some(sample_gradient_color(
-                gradient,
-                &bounds,
-                x + width * 0.5,
-                y + height * 0.5,
-            ));
-        }
+    /// The background FACE paints where no explicit FALLBACK is given.
+    pub(super) fn face_background(face: Option<&Face>, fallback: Option<Color>) -> Option<Color> {
         fallback.or_else(|| face.map(|resolved| resolved.background))
     }
 
-    pub(super) fn sample_face_paint_background(
-        face: Option<&Face>,
-        fallback: Option<Color>,
-        paint: super::clip::FacePaint,
-    ) -> Option<Color> {
-        let domain = paint.domain();
-        Self::sample_face_background(
-            face,
-            fallback,
-            domain.x,
-            domain.y,
-            domain.width,
-            domain.height,
-            None,
-        )
-    }
-
-    fn add_gradient_quad(
-        vertices: &mut Vec<RectVertex>,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
-        c00: Color,
-        c10: Color,
-        c11: Color,
-        c01: Color,
-    ) {
-        vertices.push(RectVertex {
-            position: [x0, y0],
-            color: [c00.r, c00.g, c00.b, c00.a],
-        });
-        vertices.push(RectVertex {
-            position: [x1, y0],
-            color: [c10.r, c10.g, c10.b, c10.a],
-        });
-        vertices.push(RectVertex {
-            position: [x0, y1],
-            color: [c01.r, c01.g, c01.b, c01.a],
-        });
-        vertices.push(RectVertex {
-            position: [x1, y0],
-            color: [c10.r, c10.g, c10.b, c10.a],
-        });
-        vertices.push(RectVertex {
-            position: [x1, y1],
-            color: [c11.r, c11.g, c11.b, c11.a],
-        });
-        vertices.push(RectVertex {
-            position: [x0, y1],
-            color: [c01.r, c01.g, c01.b, c01.a],
-        });
-    }
-
-    pub(super) fn add_face_background_rect(
+    /// Fill PAINT's domain, moved by (OFFSET_X, OFFSET_Y), with COLOR under
+    /// PAINT's clip.
+    pub(super) fn add_paint_rect(
         &self,
         vertices: &mut Vec<RectVertex>,
-        face: Option<&Face>,
-        fallback: &Color,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        clip_rect: Option<&Rect>,
-    ) {
-        let Some(face) = face else {
-            self.add_rect(vertices, x, y, width, height, fallback);
-            return;
-        };
-        let Some(gradient) = face.background_gradient.as_deref() else {
-            self.add_rect(vertices, x, y, width, height, fallback);
-            return;
-        };
-
-        let bounds = Self::gradient_bounds_for_rect(x, y, width, height, clip_rect);
-        let (segments_x, segments_y) = match gradient {
-            Gradient::Linear { .. } => (1, 1),
-            Gradient::Radial { .. } => (8, 8),
-            Gradient::Conic { .. } => (12, 12),
-            Gradient::Noise { .. } => (12, 12),
-        };
-        let step_x = width / segments_x as f32;
-        let step_y = height / segments_y as f32;
-
-        for iy in 0..segments_y {
-            for ix in 0..segments_x {
-                let x0 = x + step_x * ix as f32;
-                let y0 = y + step_y * iy as f32;
-                let x1 = if ix + 1 == segments_x {
-                    x + width
-                } else {
-                    x0 + step_x
-                };
-                let y1 = if iy + 1 == segments_y {
-                    y + height
-                } else {
-                    y0 + step_y
-                };
-                let c00 = sample_gradient_color(gradient, &bounds, x0, y0);
-                let c10 = sample_gradient_color(gradient, &bounds, x1, y0);
-                let c11 = sample_gradient_color(gradient, &bounds, x1, y1);
-                let c01 = sample_gradient_color(gradient, &bounds, x0, y1);
-                Self::add_gradient_quad(vertices, x0, y0, x1, y1, c00, c10, c11, c01);
-            }
-        }
-    }
-
-    pub(super) fn add_face_paint_background(
-        &self,
-        vertices: &mut Vec<RectVertex>,
-        face: Option<&Face>,
-        fallback: &Color,
+        color: &Color,
         paint: super::clip::FacePaint,
         offset_x: f32,
         offset_y: f32,
     ) {
         let domain = paint.domain();
         let start = vertices.len();
-        self.add_face_background_rect(
+        self.add_rect(
             vertices,
-            face,
-            fallback,
             domain.x + offset_x,
             domain.y + offset_y,
             domain.width,
             domain.height,
-            None,
+            color,
         );
         let clip = paint.clip().map(|clip| Rect {
             x: clip.x + offset_x,
@@ -1103,39 +860,7 @@ impl WgpuRenderer {
         super::clip::clip_new_rect_vertices(vertices, start, clip.as_ref());
     }
 
-    pub(super) fn add_stipple_paint(
-        &self,
-        vertices: &mut Vec<RectVertex>,
-        fg: &Color,
-        pattern: &romacs_display_protocol::StipplePattern,
-        paint: super::clip::FacePaint,
-        offset_x: f32,
-        offset_y: f32,
-    ) {
-        let domain = paint.domain();
-        let start = vertices.len();
-        self.render_stipple_pattern(
-            vertices,
-            domain.x + offset_x,
-            domain.y + offset_y,
-            domain.width,
-            domain.height,
-            fg,
-            pattern,
-        );
-        let clip = paint.clip().map(|clip| Rect {
-            x: clip.x + offset_x,
-            y: clip.y + offset_y,
-            ..clip
-        });
-        super::clip::clip_new_rect_vertices(vertices, start, clip.as_ref());
-    }
-
-    /// Render frame glyphs to a texture view
-    ///
-    /// `surface_width` and `surface_height` should be the actual surface dimensions
-    /// for correct coordinate transformation.
-    #[allow(clippy::too_many_arguments)]
+    /// Render the root frame's glyphs onto VIEW whole, placed by MAPPING.
     pub fn render_frame_glyphs(
         &mut self,
         view: &wgpu::TextureView,
@@ -1143,21 +868,13 @@ impl WgpuRenderer {
         glyph_atlas: &mut WgpuGlyphAtlas,
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
-        hovered_scroll_bar: Option<ScrollBarIdentity>,
     ) {
-        self.render_frame_glyphs_impl(
-            view,
-            frame_glyphs,
-            glyph_atlas,
-            mapping,
-            cursor_visible,
-            hovered_scroll_bar,
-            false,
-            None,
-        );
+        self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, None);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Render the root frame's glyphs onto VIEW: the whole picture, cleared
+    /// to the frame's background, or with PATCH the part of the picture in
+    /// that device-pixel rect, the rest kept.
     pub(super) fn render_frame_glyphs_impl(
         &mut self,
         view: &wgpu::TextureView,
@@ -1165,253 +882,94 @@ impl WgpuRenderer {
         glyph_atlas: &mut WgpuGlyphAtlas,
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
-        hovered_scroll_bar: Option<ScrollBarIdentity>,
-        load_existing: bool,
-        scissor: Option<(u32, u32, u32, u32)>,
+        patch: Option<(u32, u32, u32, u32)>,
     ) {
         assert_frame_mapping(mapping, frame_glyphs);
         let surface = mapping.surface();
-        let surface_width = surface.device_width().get();
-        let surface_height = surface.device_height().get();
-        let scissor = match scissor {
-            Some(scissor) => {
-                let Some(scissor) =
-                    SurfaceScissor::intersect(scissor, surface_width, surface_height)
-                else {
-                    // A retained frame may briefly describe cells outside a
-                    // newly resized surface. An empty clip has no pixels to
-                    // update and must not become an invalid WGPU scissor.
-                    return;
-                };
-                Some(scissor)
-            }
-            None => None,
+        let load = match patch {
+            // A retained frame may briefly describe cells outside a newly
+            // resized surface. An empty clip has no pixels to update and
+            // must not become an invalid WGPU scissor.
+            Some(rect) => match SurfaceScissor::intersect(rect, surface.device_width().get(), surface.device_height().get()) {
+                Some(scissor) => (wgpu::LoadOp::Load, Some(scissor)),
+                None => return,
+            },
+            None => (wgpu::LoadOp::Clear(root_clear_color(frame_glyphs)), None),
         };
-
+        let options = GlyphPassOptions { load: load.0, scissor: load.1, stencil: false };
         if self.may_reset_arenas() {
             self.arenas.begin_frame();
         }
-
-        let face_debug_call_id = if trace_face_debug_enabled() {
-            next_face_debug_call_id()
-        } else {
-            0
-        };
-        let faces = &frame_glyphs.faces;
-
-        tracing::trace!(
-            "render_frame_glyphs: frame={}x{} surface={}x{}, {} glyphs, {} faces",
-            frame_glyphs.width,
-            frame_glyphs.height,
-            surface_width,
-            surface_height,
-            frame_glyphs.glyphs.len(),
-            faces.len(),
-        );
-
-        log_face_debug_summary(face_debug_call_id, frame_glyphs, faces);
-
-        if let Some((default_font_size, default_line_height)) =
-            frame_default_glyph_metrics(frame_glyphs)
-        {
-            glyph_atlas.set_metrics(default_font_size, default_line_height);
-        }
-
-        // Set while box borders are drawn, if any uses an animated style.
-        self.frame_effects.animated_borders = false;
-        if trace_face_debug_enabled() {
-            tracing::info!(
-                "face-debug call={} milestone=after_refresh",
-                face_debug_call_id
-            );
-        }
-
-        // Advance glyph atlas generation for LRU tracking
-        glyph_atlas.advance_generation(self.submissions.pin_epoch());
-        if trace_face_debug_enabled() {
-            tracing::info!(
-                "face-debug call={} milestone=after_advance_generation",
-                face_debug_call_id
-            );
-        }
-
-        let (logical_w, logical_h, draw) = self.prepare_frame_uniforms(mapping);
-        if trace_face_debug_enabled() {
-            tracing::info!(
-                "face-debug call={} milestone=after_prepare_uniforms logical=({:.1},{:.1})",
-                face_debug_call_id,
-                logical_w,
-                logical_h
-            );
-        }
-
-        // Rendering order for correct z-layering (inverse video cursor):
-        //   1. Non-overlay backgrounds (window bg, stretches, char bg)
-        //   2. Cursor bg rect (inverse video background for filled box cursor)
-        //   3. Non-overlay text (with cursor_fg swap for char at cursor position)
-        //   4. Overlay backgrounds (mode-line/echo bg)
-        //   5. Overlay text (mode-line/echo text)
-        //   6. Inline media (images, shader surfaces)
-        //   7. Front cursors (bar, hbar, hollow) and borders
-        //
-        // Filled box cursor (style 0) is split across steps 2-3 for inverse video.
-        // Bar/hbar/hollow cursors are drawn on top of text in step 7.
-
+        let face_debug_call_id = self.begin_root_glyphs(frame_glyphs, glyph_atlas);
+        let (logical_w, _, draw) = self.prepare_frame_uniforms(mapping);
         log_frame_glyph_debug_scan(frame_glyphs);
-
         let params = FrameParams {
             frame_glyphs,
-            faces,
+            faces: &frame_glyphs.faces,
             cursor_visible,
             cursor_inverse_video: self.active_cursor_inverse_video(frame_glyphs, cursor_visible),
-            hovered_scroll_bar,
             logical_w,
             device_scale: surface.device_scale(),
-            glyph_cull_bounds: scissor.map(|clip| clip.cull_bounds(surface.device_scale())),
+            glyph_cull_bounds: options.scissor.map(|clip| clip.cull_bounds(surface.device_scale())),
             face_debug_call_id,
+            offset: (0.0, 0.0),
         };
-
-        let box_spans = self.collect_box_spans(&params);
-        let (non_overlay_rect_vertices, foreground_rect_vertices) =
-            self.collect_non_overlay_backgrounds(&params, &box_spans);
-        let overlay_rect_vertices = self.collect_overlay_backgrounds(&params, &box_spans);
-        let chrome = self.collect_chrome_layers(&params);
-
-        let mut stats = GlyphRenderStats::new();
-        stats.total_frame_glyphs = frame_glyphs.glyphs.len();
-        crate::cost::add(crate::cost::GLYPHS_WALKED, frame_glyphs.glyphs.len());
-        for glyph in &frame_glyphs.glyphs {
-            if let FrameGlyph::Char { composed, .. } = glyph {
-                stats.text_glyphs += 1;
-                if composed.is_some() {
-                    stats.composed_glyphs += 1;
-                }
-            }
-        }
-        let mut seen_single_keys: HashSet<GlyphKey> = HashSet::new();
-        let mut seen_composed_keys: HashSet<ComposedGlyphKey> = HashSet::new();
+        let layers = self.collect_glyph_layers(&params);
         let root_gpu_timing = self.root_gpu_timer.begin(&self.device);
-        let timestamp_writes = root_gpu_timing.as_ref().map(|timing| timing.writes());
-
-        // Create command encoder
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Frame Glyphs Encoder"),
-            });
-
-        // Render pass - Clear with frame background color since we rebuild
-        // the entire frame from current_matrix each time (no incremental updates).
-        let mut bg = frame_glyphs.background;
-        bg.a *= frame_glyphs.background_alpha;
-        let load = if load_existing {
-            // Preserve already-composited content (the retained static scene)
-            // and only overwrite within the scissor rect below.
-            wgpu::LoadOp::Load
-        } else {
-            wgpu::LoadOp::Clear(wgpu::Color {
-                // Pre-multiply RGB by alpha for correct compositing
-                r: (bg.r * bg.a) as f64,
-                g: (bg.g * bg.a) as f64,
-                b: (bg.b * bg.a) as f64,
-                a: bg.a as f64,
-            })
-        };
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Frame Glyphs Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            // Group 0 belongs to this pass's destination. Layer painters inherit
-            // it and must not replace it with a renderer-global projection.
-            render_pass.set_bind_group(0, draw.binding(), &[]);
-            if let Some(scissor) = scissor {
-                // Clip every draw in this pass to the cell; combined with
-                // LoadOp::Load, only the cursor cell is overwritten.
-                scissor.apply(&mut render_pass);
-            }
-            let mut ctx = FramePassCtx {
-                pass: render_pass,
-                params: &params,
-            };
-
-            // === Step 1: non-overlay backgrounds ===
-            self.draw_non_overlay_backgrounds(
-                &mut ctx.pass,
-                &non_overlay_rect_vertices,
-                frame_glyphs.background_alpha,
-            );
-
-            self.draw_rect_vertex_layer(&mut ctx.pass, &foreground_rect_vertices);
-
-            self.draw_box_backgrounds(
-                &mut ctx.pass,
-                faces,
-                &box_spans.spans,
-                frame_glyphs.background_alpha,
-            );
-
-            // === Step 2: cursor bg rect ===
-            self.draw_pre_text_cursor_layers(&mut ctx.pass, &chrome.cursor_bg);
-
-            // === Steps 4-7: buffer text, inline media, overlay backgrounds, overlay text ===
-            self.draw_text_and_overlay_passes(
-                &mut ctx,
-                &box_spans,
-                &overlay_rect_vertices,
-                glyph_atlas,
-                &mut stats,
-                &mut seen_single_keys,
-                &mut seen_composed_keys,
-            );
-
-            // === Step 8: front cursors, borders, scroll bar tracks + thumbs ===
-            self.draw_cursor_layer(&mut ctx, &chrome);
-
-            // The panes over everything the windows drew (VM2-PANE-CHROME).
-            self.pane_quads += self.draw_panes(&mut ctx.pass, frame_glyphs, &draw);
-        }
-
-        stats.unique_single_glyph_keys = seen_single_keys.len();
-        stats.unique_composed_glyph_keys = seen_composed_keys.len();
-        stats.cache_hits = glyph_atlas.cache_hits_this_frame;
-        stats.cache_misses = glyph_atlas.cache_misses_this_frame;
-        stats.glyph_texture_uploads = glyph_atlas.cache_misses_this_frame;
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Glyphs Encoder") });
+        let pass = self.begin_glyph_pass(&mut encoder, view, &options, &draw, root_gpu_timing.as_ref().map(|timing| timing.writes()));
+        let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines, false) };
+        let mut stats = self.draw_glyph_layers(&mut ctx, &layers, glyph_atlas);
+        // The panes over everything the windows drew (VM2-PANE-CHROME).
+        self.pane_quads += self.draw_panes(&mut ctx.pass, frame_glyphs, &draw);
+        drop(ctx);
         stats.buffers_created = self.arenas.buffers_created_since_snapshot() as usize;
-        glyph_atlas.count_font_identities();
         self.glyph_stats = stats.clone();
         stats.log_if_enabled();
+        self.submit_root_glyphs(encoder, root_gpu_timing, frame_glyphs);
+    }
 
-        if let Some(timing) = &root_gpu_timing {
-            timing.resolve(&mut encoder);
+    /// Ready the glyph atlas for the root frame: its default metrics and a
+    /// new generation. The face-debug call id it logs under.
+    fn begin_root_glyphs(&mut self, frame_glyphs: &FrameGlyphBuffer, glyph_atlas: &mut WgpuGlyphAtlas) -> u64 {
+        let face_debug_call_id = if trace_face_debug_enabled() { next_face_debug_call_id() } else { 0 };
+        tracing::trace!(
+            "render_frame_glyphs: frame={}x{}, {} glyphs, {} faces",
+            frame_glyphs.width,
+            frame_glyphs.height,
+            frame_glyphs.glyphs.len(),
+            frame_glyphs.faces.len(),
+        );
+        log_face_debug_summary(face_debug_call_id, frame_glyphs, &frame_glyphs.faces);
+        if let Some((default_font_size, default_line_height)) = frame_default_glyph_metrics(frame_glyphs) {
+            glyph_atlas.set_metrics(default_font_size, default_line_height);
         }
-        // A timestamp readback maps only after its resolve really submitted.
-        let timed = root_gpu_timing.is_some();
-        if timed {
-            self.submissions.submit_now(&self.queue, [encoder.finish()]);
-        } else {
+        // Advance glyph atlas generation for LRU tracking
+        glyph_atlas.advance_generation(self.submissions.pin_epoch());
+        face_debug_call_id
+    }
+
+    /// Submit the root glyph pass's ENCODER, resolving and reporting its
+    /// GPU timing for the frame when the pass was timed.
+    fn submit_root_glyphs(
+        &mut self,
+        mut encoder: wgpu::CommandEncoder,
+        timing: Option<crate::root_gpu_timing::Pending>,
+        frame_glyphs: &FrameGlyphBuffer,
+    ) {
+        let Some(timing) = timing else {
             self.submit_commands([encoder.finish()]);
-        }
-        if let Some(timing) = root_gpu_timing {
-            self.root_gpu_timer.submitted(
-                timing,
-                &self.queue,
-                frame_glyphs.frame_placement.frame().get(),
-                frame_glyphs.presentation_id,
-            );
-        }
+            return;
+        };
+        timing.resolve(&mut encoder);
+        // A timestamp readback maps only after its resolve really submitted.
+        self.submissions.submit_now(&self.queue, [encoder.finish()]);
+        self.root_gpu_timer.submitted(
+            timing,
+            &self.queue,
+            frame_glyphs.frame_placement.frame().get(),
+            frame_glyphs.presentation_id,
+        );
     }
 
     /// Draw only the cursor layer onto `view`, preserving existing content
@@ -1420,14 +978,12 @@ impl WgpuRenderer {
     /// for clean top-layer cursor styles (bar/hbar/hollow); the filled-box
     /// inverse-video cursor paints through the ordinary scene path.
     /// See `CursorStyle::is_clean_top_layer`.
-    #[allow(clippy::too_many_arguments)]
     pub fn render_cursor_only(
         &mut self,
         view: &wgpu::TextureView,
         frame_glyphs: &FrameGlyphBuffer,
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
-        hovered_scroll_bar: Option<ScrollBarIdentity>,
     ) {
         assert_frame_mapping(mapping, frame_glyphs);
         let (logical_w, _, draw) = self.prepare_frame_uniforms(mapping);
@@ -1436,11 +992,11 @@ impl WgpuRenderer {
             faces: &frame_glyphs.faces,
             cursor_visible,
             cursor_inverse_video: None,
-            hovered_scroll_bar,
             logical_w,
             device_scale: mapping.surface().device_scale(),
             glyph_cull_bounds: None,
             face_debug_call_id: 0,
+            offset: (0.0, 0.0),
         };
         let chrome = self.collect_chrome_layers(&params);
         let mut encoder = self
@@ -1506,43 +1062,11 @@ impl WgpuRenderer {
         (logical_w, logical_h, draw)
     }
 
-    fn face_has_rounded_box(faces: &FrameFaceMap, face_id: FaceId) -> bool {
-        faces
-            .get(&face_id)
-            .map(|f| f.box_corner_radius > 0)
-            .unwrap_or(false)
-    }
-
-    /// Whether this exact face paint is replaced by a rendered rounded fill.
-    /// Matching face, clip, row and primitive coverage keeps transient paint
-    /// complements independent even though their geometry is adjacent.
-    pub(super) fn paint_has_rounded_box_span(
-        gx: f32,
-        gy: f32,
-        width: f32,
-        height: f32,
-        face_id: FaceId,
-        clip: Option<&Rect>,
-        row_role: GlyphRowRole,
-        box_spans: &[BoxSpan],
-        faces: &FrameFaceMap,
-    ) -> bool {
-        let right = gx + width;
-        box_spans.iter().any(|s| {
-            s.face_id == face_id
-                && s.clip.as_ref() == clip
-                && s.row_role == row_role
-                && Self::face_has_rounded_box(faces, s.face_id)
-                && (s.y - gy).abs() < 0.5
-                && (s.height - height).abs() < 0.5
-                && gx >= s.x - 0.5
-                && right <= s.x + s.width + 0.5
-        })
-    }
-
+    /// Draw the rect vertices into the render pass through PIPELINE, a rect one.
     pub(super) fn draw_rect_vertex_layer(
         &mut self,
         render_pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
         rect_vertices: &[RectVertex],
     ) {
         let Some(upload) = self
@@ -1552,7 +1076,7 @@ impl WgpuRenderer {
         else {
             return;
         };
-        render_pass.set_pipeline(&self.pipelines.rect);
+        render_pass.set_pipeline(pipeline);
         render_pass.set_vertex_buffer(0, upload.buffer_slice());
         render_pass.draw(0..rect_vertices.len() as u32, 0..1);
     }

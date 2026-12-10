@@ -11,7 +11,7 @@ use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 
 #[test]
 fn adjacent_box_paints_merge_across_interleaved_complements() {
-    use crate::renderer::frame_pass::{BoxPaintPolicy, BoxSpan, BoxSpanAccumulator};
+    use crate::renderer::frame_pass::{BoxSpan, BoxSpanAccumulator};
     use romacs_display_protocol::types::Rect;
 
     let face_id = FaceId::new(9);
@@ -26,7 +26,6 @@ fn adjacent_box_paints_merge_across_interleaved_complements() {
         row_role: GlyphRowRole::Text,
         bg: Some(Color::BLACK),
         clip,
-        policy: BoxPaintPolicy::Rounded,
         requires_background_fill: false,
         box_vertical_edges,
     };
@@ -52,7 +51,7 @@ fn adjacent_box_paints_merge_across_interleaved_complements() {
 
 #[test]
 fn adjacent_same_face_box_runs_keep_explicit_internal_terminals() {
-    use crate::renderer::frame_pass::{BoxPaintPolicy, BoxSpan, BoxSpanAccumulator};
+    use crate::renderer::frame_pass::{BoxSpan, BoxSpanAccumulator};
 
     let face_id = FaceId::new(9);
     let make = |x, edges| BoxSpan {
@@ -65,7 +64,6 @@ fn adjacent_same_face_box_runs_keep_explicit_internal_terminals() {
         row_role: GlyphRowRole::Text,
         bg: Some(Color::BLACK),
         clip: None,
-        policy: BoxPaintPolicy::Sharp,
         requires_background_fill: false,
         box_vertical_edges: edges,
     };
@@ -81,7 +79,7 @@ fn adjacent_same_face_box_runs_keep_explicit_internal_terminals() {
 
 #[test]
 fn box_runs_of_two_windows_meet_without_joining() {
-    use crate::renderer::frame_pass::{BoxPaintPolicy, BoxSpan, BoxSpanAccumulator};
+    use crate::renderer::frame_pass::{BoxSpan, BoxSpanAccumulator};
 
     // The same boxed face, open at the seam, either side of a window edge:
     // each window's run is its own, as GNU draws a window's boxes.
@@ -95,7 +93,6 @@ fn box_runs_of_two_windows_meet_without_joining() {
         row_role: GlyphRowRole::Text,
         bg: Some(Color::BLACK),
         clip: None,
-        policy: BoxPaintPolicy::Sharp,
         requires_background_fill: false,
         box_vertical_edges: edges,
     };
@@ -111,9 +108,9 @@ fn box_runs_of_two_windows_meet_without_joining() {
 
 #[test]
 fn sharp_chrome_keeps_distinct_face_materials_while_edges_supply_continuity() {
-    use crate::renderer::frame_pass::{BoxPaintPolicy, BoxSpan, BoxSpanAccumulator};
+    use crate::renderer::frame_pass::{BoxSpan, BoxSpanAccumulator};
 
-    let make = |x, face_id, row_role, policy| BoxSpan {
+    let make = |x, face_id, row_role| BoxSpan {
         window: 0,
         x,
         y: 0.0,
@@ -123,7 +120,6 @@ fn sharp_chrome_keeps_distinct_face_materials_while_edges_supply_continuity() {
         row_role,
         bg: Some(Color::BLACK),
         clip: None,
-        policy,
         requires_background_fill: false,
         box_vertical_edges: if x == 0.0 {
             BoxVerticalEdges::Left
@@ -135,93 +131,22 @@ fn sharp_chrome_keeps_distinct_face_materials_while_edges_supply_continuity() {
     let second = FaceId::new(2);
 
     let mut continuous = BoxSpanAccumulator::default();
-    continuous.push(make(
-        0.0,
-        first,
-        GlyphRowRole::ModeLine,
-        BoxPaintPolicy::Sharp,
-    ));
-    continuous.push(make(
-        10.0,
-        second,
-        GlyphRowRole::ModeLine,
-        BoxPaintPolicy::Sharp,
-    ));
+    continuous.push(make(0.0, first, GlyphRowRole::ModeLine));
+    continuous.push(make(10.0, second, GlyphRowRole::ModeLine));
     let continuous = continuous.finish();
     assert_eq!(continuous.len(), 2);
     assert_eq!(continuous[0].box_vertical_edges, BoxVerticalEdges::Left);
     assert_eq!(continuous[1].box_vertical_edges, BoxVerticalEdges::Right);
 
-    for policy in [BoxPaintPolicy::Rounded, BoxPaintPolicy::Sharp] {
-        let mut separate = BoxSpanAccumulator::default();
-        separate.push(make(0.0, first, GlyphRowRole::ModeLine, policy));
-        separate.push(make(10.0, second, GlyphRowRole::ModeLine, policy));
-        assert_eq!(separate.finish().len(), 2);
-    }
-}
-
-#[test]
-fn rounded_box_background_suppression_matches_exact_face_paint() {
-    use crate::renderer::frame_pass::{BoxPaintPolicy, BoxSpan};
-    use romacs_display_protocol::face::{BoxType, Face};
-    use romacs_display_protocol::types::Rect;
-
-    let face_id = FaceId::new(7);
-    let mut face = Face::new(face_id);
-    face.box_type = BoxType::Line;
-    face.box_line_width = 1.into();
-    face.box_corner_radius = 4;
-    let faces = rustc_hash::FxHashMap::from_iter([(face_id, face)]);
-    let spans = [BoxSpan {
-        window: 0,
-        x: 0.0,
-        y: 0.0,
-        width: 30.0,
-        height: 10.0,
-        face_id,
-        row_role: GlyphRowRole::Text,
-        bg: Some(Color::BLACK),
-        clip: Some(Rect::new(10.0, 0.0, 10.0, 10.0)),
-        policy: BoxPaintPolicy::Rounded,
-        requires_background_fill: false,
-        box_vertical_edges: BoxVerticalEdges::Both,
-    }];
-
-    let alternate_clip = Rect::new(10.0, 0.0, 10.0, 10.0);
-    assert!(super::WgpuRenderer::paint_has_rounded_box_span(
-        0.0,
-        0.0,
-        30.0,
-        10.0,
-        face_id,
-        Some(&alternate_clip),
-        GlyphRowRole::Text,
-        &spans,
-        &faces,
-    ));
-
-    let base_face_id = FaceId::new(1);
-    for base_clip in [
-        Rect::new(0.0, 0.0, 10.0, 10.0),
-        Rect::new(20.0, 0.0, 10.0, 10.0),
-    ] {
-        assert!(!super::WgpuRenderer::paint_has_rounded_box_span(
-            0.0,
-            0.0,
-            30.0,
-            10.0,
-            base_face_id,
-            Some(&base_clip),
-            GlyphRowRole::Text,
-            &spans,
-            &faces,
-        ));
-    }
+    let mut separate = BoxSpanAccumulator::default();
+    separate.push(make(0.0, first, GlyphRowRole::ModeLine));
+    separate.push(make(10.0, second, GlyphRowRole::ModeLine));
+    assert_eq!(separate.finish().len(), 2);
 }
 
 #[test]
 fn merged_box_span_keeps_first_left_and_last_right_edge_ownership() {
-    use crate::renderer::frame_pass::{BoxPaintPolicy, BoxSpan, BoxSpanAccumulator};
+    use crate::renderer::frame_pass::{BoxSpan, BoxSpanAccumulator};
 
     let mut spans = BoxSpanAccumulator::default();
     let span = |x, edges| BoxSpan {
@@ -234,7 +159,6 @@ fn merged_box_span_keeps_first_left_and_last_right_edge_ownership() {
         row_role: GlyphRowRole::Text,
         bg: Some(Color::BLACK),
         clip: None,
-        policy: BoxPaintPolicy::Rounded,
         requires_background_fill: false,
         box_vertical_edges: edges,
     };

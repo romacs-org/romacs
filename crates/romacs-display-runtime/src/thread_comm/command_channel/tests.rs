@@ -467,7 +467,7 @@ fn a_paint_replaces_only_its_own_frames_unread_paint() {
     use romacs_display_protocol::{DisplayFrameId, FrameGlyphBuffer, types::Color};
     let paint = |frame: u64, width: f32| {
         let mut buffer = FrameGlyphBuffer::with_size(width, 10.0);
-        buffer.set_frame_identity(DisplayFrameId::new(frame), DisplayFrameId::new(0), 0.0, 0.0, 0, false, 0.0, Color::BLACK, false, 1.0);
+        crate::render_thread::place_frame(&mut buffer, DisplayFrameId::new(frame), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
         RenderCommand::Paint(Box::new(buffer.into()))
     };
     let drawn = |command: RenderCommand| match command {

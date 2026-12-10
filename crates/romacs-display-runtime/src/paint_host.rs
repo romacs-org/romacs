@@ -2,7 +2,7 @@
 //! `FrameGlyphBuffer` owns both font tables; no evaluator or font handle crosses
 //! the native-thread boundary. Construct and run on the process main thread.
 
-use crate::render_thread::{self, DisplaySelection, InitialWindowReply, InitialWindowSize};
+use crate::render_thread::{self, DisplaySelection, InitialWindowSize};
 use crate::thread_comm::{
     ClipboardCommand, ClipboardSelection, EmacsComms, FrameRef, LifecycleCommand, RenderCommand,
     RenderComms, ThreadComms, WindowCommand,
@@ -18,8 +18,7 @@ pub use crate::input_bridge::PaintDiagnostic;
 pub struct PaintHost {
     event_loop: render_thread::RenderEventLoop,
     render: RenderComms,
-    initial: render_thread::InitialWindowReceiver,
-    _lifetime: render_thread::InitialWindowLifetime,
+    size: InitialWindowSize,
     title: String,
 }
 
@@ -68,10 +67,6 @@ impl PaintHost {
         }
         let event_loop = render_thread::build_render_event_loop(display)?;
         let proxy = event_loop.create_proxy();
-        let (reply, initial) = InitialWindowReply::channel(proxy.clone());
-        let lifetime = reply
-            .ready(InitialWindowSize { width, height })
-            .ok_or("initial window receiver closed")?;
         let (EmacsComms { cmd_tx, input_rx, facts_rx }, mut render) = ThreadComms::new().split();
         let input_cutoff = std::sync::Arc::new(crate::thread_comm::InputCutoff::default());
         // The evaluator reads the render thread's events through its bridge.
@@ -96,8 +91,7 @@ impl PaintHost {
             Self {
                 event_loop,
                 render,
-                initial,
-                _lifetime: lifetime,
+                size: InitialWindowSize { width, height },
                 title,
             },
             PaintSender {
@@ -129,10 +123,8 @@ impl PaintHost {
         render_thread::run_render_loop_current_thread(
             self.event_loop,
             self.render,
-            self.initial,
+            self.size,
             self.title,
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
         )
     }
 }
@@ -552,16 +544,12 @@ impl PaintSender {
                 proxy.wake_up();
             }
         }));
-        let none = crate::host_types::GuiFrameGeometryHints {
-            base_width: 0, base_height: 0, min_width: 0, min_height: 0, width_inc: 0, height_inc: 0,
-        };
         let result = self.commands
             .try_send(RenderCommand::Window(WindowCommand::RealizeFrame {
                 frame: FrameRef::Frame(frame),
                 width,
                 height,
                 title,
-                geometry_hints: none,
                 visual: None,
                 adopt_primary: true,
                 request: Some(request),

@@ -1,32 +1,11 @@
 //! Everything drawn *over* the composed editor picture, in window
-//! coordinates, and the order it goes on in.
-//!
-//! Owns: the sequence, and only the sequence. Two kinds of thing are drawn
-//! here and they differ in what decides they exist:
-//!
-//! - `frame_bands` — the frame's own furniture. The custom titlebar and the
-//!   rounded corner mask are there because the frame is configured that way,
-//!   and they do not animate.
-//! - `transient_overlays` — the popup menu, the tooltip, the IME pre-edit box,
-//!   the visual bell and the FPS readout. Each is there because of something
-//!   that just happened, and two of them are still moving while they are
-//!   drawn.
-//!
-//! The two interleave, which is why neither half owns a run of the order: the
-//! corner mask is a band and it goes on *after* the visual bell, because it
-//! has to cut the corners out of the flash as well as out of the picture.
-//! Later passes draw over earlier ones, so this sequence is load-bearing in
-//! both directions and belongs in one file that does nothing else.
+//! coordinates, and the order it goes on in: child frames, then the
+//! transient overlays (`transient_overlays`).
 //!
 //! Must not: decide *whether* the frame is drawn, acquire or present a
-//! surface, or choose a composition strategy. This pass runs once the target
-//! view is already chosen, and it draws onto whatever view it is handed —
-//! the offscreen composition slot on a transition frame, the swapchain view
-//! otherwise. It is the last content-producing phase of the draw order, which
-//! is why the overlays that must keep animating report by setting the
-//! frame-dirty flag rather than by scheduling anything themselves.
+//! surface, or choose a composition strategy. This pass draws onto whatever
+//! view it is handed.
 
-mod frame_bands;
 pub(in crate::render_thread) mod transient_overlays;
 
 use crate::render_thread::frame_windows::{GuiFrameNativeWindowState, GuiFrameRenderState};
@@ -58,33 +37,10 @@ pub(super) fn render_frame_window_overlays(
         child_frame_style,
     )?;
 
-    frame_bands::draw_titlebar(renderer, native, render, surface_view, frame);
     transient_overlays::draw_panels(
         renderer,
         render,
         surface_view,
-        native.content_size().0,
-        native.content_size().1,
-    );
-    transient_overlays::draw_visual_bell(
-        renderer,
-        render,
-        surface_view,
-        native.content_size().0,
-        native.content_size().1,
-    );
-    frame_bands::draw_corner_mask(
-        renderer,
-        surface_view,
-        &native.chrome,
-        native.content_size().0,
-        native.content_size().1,
-    );
-    transient_overlays::draw_fps(
-        renderer,
-        render,
-        surface_view,
-        frame,
         native.content_size().0,
         native.content_size().1,
     );

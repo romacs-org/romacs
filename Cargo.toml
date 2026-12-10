@@ -20,11 +20,11 @@ members = [
     "crates/romacs-relay",
     "crates/romacs-allocator",
     "crates/romacs-display-protocol",
+    "crates/romacs-model",
     "crates/romacs-display-runtime",
     "crates/romacs-face",
     "crates/romacs-font",
     "crates/romacs-gui-oracle",
-    "crates/romacs-gui-tests",
     "crates/romacs-attach",
     "crates/romacs-imaging",
     "crates/romacs-renderer-wgpu",
@@ -80,6 +80,7 @@ unsafe_op_in_unsafe_fn = "deny"
 # Internal crates
 romacs-allocator = { path = "crates/romacs-allocator" }
 romacs-display-protocol = { path = "crates/romacs-display-protocol" }
+romacs-model = { path = "crates/romacs-model" }
 romacs-logo = { path = "crates/romacs-logo" }
 romacs-font = { path = "crates/romacs-font" }
 romacs-test-fonts = { path = "crates/romacs-test-fonts" }
@@ -122,7 +123,6 @@ regex-automata = { version = "0.4", default-features = false, features = ["std",
 memchr = "2"
 rustc-hash = "2"
 num_enum = "0.7.6"
-enum_dispatch = "0.3.13"
 enumset = "1.1.14"
 enum-map = "3.1.0"
 strum = { version = "0.28", features = ["derive"] }
@@ -136,7 +136,6 @@ fontconfig = "0.11.0"
 # FreeType re-hinting upgrades do not break frozen corpus checks.
 freetype-rs = "0.38.0"
 yeslogic-fontconfig-sys = "6.0.0"
-core-foundation = "0.10.1"
 serde = { version = "1", features = ["derive", "rc"] }
 nutype = { version = "0.8", features = ["serde"] }
 serde_json = "1"
@@ -155,22 +154,13 @@ image = "0.25"
 # crates/romacs-renderer-wgpu/src/xpm.rs), so this is a smoke check and
 # never a runtime dependency; the restricted feature set adds no codecs.
 image-extras = { version = "0.1", default-features = false, features = ["xpm"] }
-# The renderer decodes PNG rows itself for banded decoding, instead of
-# handing the file to `image` and waiting for the whole frame. Same
-# version `image` itself builds against, so the tree gains no second copy.
+# The decoder reads a PNG's header itself to tell intrinsic alpha from a
+# `tRNS` mask. Same version `image` itself builds against, so the tree gains
+# no second copy.
 png = "0.18"
-# The renderer reads baseline JPEG one MCU row at a time, for the same reason
-# and through the same `image_bands` seam as `png` above. It is a direct
-# dependency only so this crate can name the reader; `[patch.crates-io]` is
-# what points the version at the fork that has one, and it is the same
-# `zune-jpeg` `image` builds against, so the tree gains no second copy. Its
-# `zune_core` is reached through `zune_jpeg::zune_core`, which is the only way
-# to be sure the two are the same types.
-zune-jpeg = "0.5"
 imagesize = "0.15"
-# Tests only: `image` 0.25's `jpeg` feature is decode-only, so the renderer's
-# JPEG tests encode their own fixtures — baseline and progressive, at sizes
-# either side of `BANDING_MIN_PIXELS`.
+# Tests only: `image`'s JPEG encoder writes baseline frames, and the decoder's
+# progressive-JPEG test needs a progressive one.
 jpeg-encoder = "0.7"
 allsorts = "0.17.0"
 
@@ -214,6 +204,9 @@ cosmic-text = "0.18.2"
 # 0.2.9 has both fixes.
 swash = "0.2.9"
 fontdb = "0.23"
+# Exact-face shaping of clusters layout leaves to the renderer; the same
+# shaper cosmic-text runs.
+harfrust = "0.5.2"
 ttf-parser = "0.25"
 arboard = "3.4"
 smithay-clipboard = "0.7.3"
@@ -354,21 +347,7 @@ tree-sitter = { path = "crates/vendor/tree-sitter" }
 # Fork branch: patch (includes inherited fixes and explicit Wayland connections
 # with failed-construction retry; deferred daemon startup never mutates display env).
 winit = { git = "https://github.com/thanosapollo/winit", rev = "6884804b87b93c228b97ba683ddcc7d0acb4d023" }
-# Fork branch: patch (based on neomacs-variable-weight-match).
-# Scoped font-cache insertion is maintained in the cosmic-text fork.
-cosmic-text = { git = "https://github.com/eval-exec/cosmic-text", rev = "5951ae9b0a4c794e594c56f596ba04e5f57416a1" }
 # cef-rs's bindings at CEF 151, cut to the API floor the browser helper
 # checks for, and building and linking nothing: crates/vendor/cef/ROMACS.md.
 cef = { path = "crates/vendor/cef" }
 cef-dll-sys = { path = "crates/vendor/cef-dll-sys" }
-# Fork branch: patch (based on the 0.5.15 release revision, 31d81fed).
-# Row-wise baseline JPEG: `McuRowReader` hands back one MCU row at a time, and
-# `is_progressive` is public so a progressive image can be routed to the
-# whole-image path instead. See `image_bands`'s JPEG arm. Both crates are
-# listed because the fork is a workspace and `zune-jpeg` reaches `zune-core` by
-# path, so patching only the decoder leaves `image` -- which names `zune-core`
-# itself -- holding a second copy whose `ZCursor` is a different type. That
-# revision's `crates/zune-jpeg` and `crates/zune-core` are otherwise identical
-# to the registry's `zune-jpeg` 0.5.15 and `zune-core` 0.5.1.
-zune-jpeg = { git = "https://github.com/eval-exec/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
-zune-core = { git = "https://github.com/eval-exec/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }

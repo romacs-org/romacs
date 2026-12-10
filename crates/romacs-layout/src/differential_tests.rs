@@ -193,7 +193,7 @@ fn both(engine: &mut LayoutEngine, frame: &FrameSnapshot, presentation: u64) {
 /// Generated windows in a glass layer, whose padding their ink may reach.
 #[test]
 fn generated_windows_in_a_glass_layer_lay_out_as_whole() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     for seed in 1..60u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let window = snapshot(&mut rng, 2);
@@ -210,7 +210,7 @@ fn generated_windows_in_a_glass_layer_lay_out_as_whole() {
 
 #[test]
 fn generated_windows_lay_out_as_whole() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     for seed in 1..400u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let count = rng.below(2) + 1;
@@ -223,7 +223,7 @@ fn generated_windows_lay_out_as_whole() {
 /// character, inside rows and lines, and point is on each.
 #[test]
 fn every_start_and_point_lays_out_as_whole() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     for seed in 1..12u64 {
         let mut rng = Rng(seed.wrapping_mul(0x2545_f491) | 1);
         let base = snapshot(&mut rng, 1);
@@ -245,7 +245,7 @@ fn edits_to_a_long_line_lay_out_as_whole() {
                                  (13, LineWrap::Window, true), (19, LineWrap::Word, true), (23, LineWrap::Word, false)] {
         let word = |rng: &mut Rng| if simple { simple_word(rng) } else { word(rng) };
         let mut rng = Rng(seed);
-        let mut engine = LayoutEngine::new().unwrap();
+        let mut engine = crate::test_fonts::engine();
         let mut window = snapshot(&mut rng, 1);
         (window.wrap, window.hscroll, window.height, window.start_byte, window.vscroll_px) = (wrap, Hscroll::default(), 700, 0, 0);
         let long = (0..300).map(|i| word(&mut Rng(i + seed))).collect::<Vec<_>>().join(if seed % 3 == 1 { " \t" } else { " " });
@@ -291,7 +291,7 @@ fn edits_to_a_long_line_lay_out_as_whole() {
 /// An append to a long line wraps its last rows only.
 #[test]
 fn an_append_wraps_its_last_rows() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut rng = Rng(17);
     let mut window = snapshot(&mut rng, 1);
     let long: String = (0..2000).map(|i| ["reply", "streams", "a", "row"][i % 4]).collect::<Vec<_>>().join(" ");
@@ -318,7 +318,7 @@ fn an_append_wraps_its_last_rows() {
 /// must equal a whole layout.
 #[test]
 fn point_moves_lay_out_as_whole() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     for seed in 1..40u64 {
         let mut rng = Rng(seed.wrapping_mul(0x5851_f42d_4c95_7f2d) | 1);
         let mut window = snapshot(&mut rng, 1);
@@ -342,7 +342,7 @@ fn point_moves_lay_out_as_whole() {
 /// earlier version's, taken again, and nothing overflows finding them.
 #[test]
 fn a_deletion_a_tab_absorbs_takes_the_rows_after_it_again() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut rng = Rng(29);
     let mut window = snapshot(&mut rng, 1);
     (window.wrap, window.hscroll, window.height, window.width, window.start_byte, window.vscroll_px) = (LineWrap::Window, Hscroll::default(), 700, 600, 0, 0);
@@ -362,7 +362,7 @@ fn a_deletion_a_tab_absorbs_takes_the_rows_after_it_again() {
 /// stay bounded, and each frame still lays out as whole.
 #[test]
 fn faces_of_new_colours_stay_bounded() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut rng = Rng(31);
     let mut window = snapshot(&mut rng, 1);
     window.text = TextSlice { utf8: "a fading line\nand another".into(), face_runs: vec![FaceRun { bytes: 2..8, face: FaceHandle(1) }], raw: vec![], extends: vec![] };
@@ -382,7 +382,7 @@ fn faces_of_new_colours_stay_bounded() {
 /// must not take from the earlier version.
 #[test]
 fn edits_under_a_label_inside_a_line_lay_out_as_whole() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut rng = Rng(37);
     let mut window = snapshot(&mut rng, 1);
     (window.wrap, window.hscroll, window.height, window.width, window.start_byte, window.vscroll_px) = (LineWrap::Word, Hscroll::default(), 700, 600, 0, 0);
@@ -410,7 +410,7 @@ fn edits_under_a_label_inside_a_line_lay_out_as_whole() {
 /// frame is laid out again rather than its windows' glyphs kept.
 #[test]
 fn point_moves_while_the_face_table_grows_lay_out_as_whole() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut rng = Rng(41);
     let mut window = snapshot(&mut rng, 1);
     window.mode_line = Some(TextSlice { utf8: "-:--  band".into(), face_runs: vec![], raw: vec![], extends: vec![] });
@@ -428,7 +428,7 @@ fn point_moves_while_the_face_table_grows_lay_out_as_whole() {
 /// a whole layout (`both`).
 #[test]
 fn sent_frames_share_glyphs_and_keep_them_through_cursor_edits() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut rng = Rng(77);
     let mut window = snapshot(&mut rng, 1);
     window.mode_line = Some(TextSlice { utf8: "-:--  band".into(), face_runs: vec![], raw: vec![], extends: vec![] });
@@ -479,7 +479,7 @@ fn barred(window: &WindowSnapshot, text: &str) -> FrameSnapshot {
 /// glyphs the last frame's.
 #[test]
 fn a_changed_bar_alone_walks_no_window() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let window = snapshot(&mut Rng(5), 1);
     let cursor = Some((1, Color::from_pixel(0x00ff_ffff)));
     let (first, _) = engine.layout_frame(&barred(&window, "12:00"), 1, cursor).unwrap();
@@ -498,7 +498,7 @@ fn a_changed_bar_alone_walks_no_window() {
 /// windows' glyphs are the ones sent, not a copy of them.
 #[test]
 fn a_moved_point_repaints_the_bar_and_shares_the_windows_glyphs() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut rng = Rng(5);
     let mut window = snapshot(&mut rng, 1);
     let cursor = Some((1, Color::from_pixel(0x00ff_ffff)));
@@ -523,7 +523,7 @@ fn a_moved_point_repaints_the_bar_and_shares_the_windows_glyphs() {
 #[test]
 fn header_icon_survives_max_faces_clear() {
     use romacs_layout_input::{BandMarks, Pill, Segment};
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     assert!(engine.store.check, "Store::check must be enabled under cfg(test)");
     let mut window = snapshot(&mut Rng(9), 1);
     window.text = TextSlice { utf8: "abcdef".into(), face_runs: vec![], raw: vec![], extends: vec![] };
@@ -590,7 +590,7 @@ fn header_icon_survives_max_faces_clear() {
 /// and faces the same.
 #[test]
 fn a_changed_tree_alone_paints_the_new_connector() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut window = snapshot(&mut Rng(9), 1);
     (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: "  ab\n  cd\n".into(), face_runs: vec![], raw: vec![], extends: vec![] }, 0, 0);
     (window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], None);
@@ -618,7 +618,7 @@ fn a_changed_tree_alone_paints_the_new_connector() {
 /// dropping cleanly once the settled row scrolls completely above the viewport.
 #[test]
 fn a_tree_connector_survives_vscroll_on_a_tall_row() {
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut window = snapshot(&mut Rng(11), 1);
     let base = face("Liberation Mono", 14.0);
     let tall = face("Liberation Mono", 34.0);
@@ -674,7 +674,7 @@ fn a_tree_connector_survives_vscroll_on_a_tall_row() {
 #[test]
 fn an_edge_aligned_rule_survives_a_truncating_window_without_a_fringe() {
     use romacs_layout_input::RuleStyle;
-    let mut engine = LayoutEngine::new().unwrap();
+    let mut engine = crate::test_fonts::engine();
     let mut window = snapshot(&mut Rng(13), 1);
     (window.faces, window.width, window.wrap, window.chrome) = (vec![face("Liberation Mono", 20.0)], 120, LineWrap::Truncate, WindowChrome::default());
     (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: "ab \ncd".into(), face_runs: vec![], raw: vec![], extends: vec![] }, 0, 0);

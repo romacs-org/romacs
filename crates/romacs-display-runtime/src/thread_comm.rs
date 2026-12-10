@@ -11,12 +11,11 @@ use std::time::Instant;
 mod command_channel;
 pub(crate) use command_channel::{CommandReceiver, CommandSender, command_channel};
 mod frame_opacity;
-use crate::host_types::GuiFrameGeometryHints;
 pub(crate) use frame_opacity::FrameOpacityState;
 use romacs_display_protocol::{
     ImageId, ImageLoadToken,
 };
-pub use romacs_display_protocol::{ImageStateEvent, PopupMenuItem, VisualConfig};
+pub use romacs_display_protocol::VisualConfig;
 
 /// Selection addressed by a clipboard request.
 ///
@@ -25,19 +24,6 @@ pub use romacs_display_protocol::{ImageStateEvent, PopupMenuItem, VisualConfig};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ClipboardSelection {
     Clipboard,
-}
-
-/// Monitor information transported from the frontend to the evaluator.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MonitorInfo {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-    pub scale: f64,
-    pub width_mm: i32,
-    pub height_mm: i32,
-    pub name: Option<String>,
 }
 
 /// Frame-local logical coordinates shared by one pointer action and its
@@ -128,23 +114,6 @@ pub enum InputEvent {
         /// Emacs frame_id of the window that gained/lost focus
         emacs_frame_id: u64,
     },
-    /// Monitor configuration changed on the active terminal.
-    MonitorsChanged {
-        monitors: Vec<MonitorInfo>,
-    },
-    /// Image decoding completed or renderer residency was lost.
-    ImageStateChanged {
-        event: ImageStateEvent,
-    },
-    /// A shader surface failed to build on the render thread AFTER the Lisp
-    /// thread's naga pre-validation accepted it (the naga-accepts /
-    /// wgpu-rejects edge, e.g. a device limit). Carries the surface id and the
-    /// renderer's error so the evaluator can surface it to Lisp instead of the
-    /// failure only living in a log line + a silently-blank quad.
-    SurfaceCreateFailed {
-        id: u32,
-        error: String,
-    },
     /// Something the render thread reports about document view `id`.
     Document {
         id: u32,
@@ -156,47 +125,12 @@ pub enum InputEvent {
         id: u32,
         event: romacs_display_protocol::model::ModelEvent,
     },
-    /// A current full-frame shader request passed evaluator-side validation
-    /// but was rejected later by the active device or a concurrently changed
-    /// quality policy. The evaluator reports this through
-    /// `romacs-frame-shader-error-functions`.
-    FrameShaderFailed {
-        error: String,
-    },
-    /// Popup menu selection made (index into menu items, -1 = cancelled)
-    MenuSelection {
-        index: i32,
-        token: Option<romacs_display_protocol::menu::MenuToken>,
-    },
-    /// File(s) dropped onto the window.
-    ///
-    /// Carries no position. GNU builds a drop's position with
-    /// `make_lispy_position` (src/keyboard.c, `DRAG_N_DROP_EVENT`) — the same
-    /// posn a mouse click gets, naming the window, the part of it, and the
-    /// buffer position under the pointer — so the eventual target here is the
-    /// presentation-qualified `PointerTarget` that `PositionedPointer` carries,
-    /// not a pair of surface coordinates. A pair sitting here would be the wrong
-    /// answer waiting to be used: it is the pointer's position on the root
-    /// surface, while everything a drop has to be resolved against belongs to
-    /// the presentation.
-    FileDrop {
-        paths: Vec<String>,
-    },
     /// Renderer installed this presentation as its drawing and hit-test source.
     /// This editor-snapshot lifetime event is neither GPU submission nor native
     /// display confirmation. Ingestion emits it independently of frame pacing.
     PresentationActivated {
         presentation: u64,
         emacs_frame_id: u64,
-    },
-    /// Renderer rejected or superseded this presentation before activation.
-    PresentationDiscarded {
-        presentation: u64,
-        emacs_frame_id: u64,
-    },
-    /// Renderer no longer displays or generates hits for this presentation.
-    PresentationRetired {
-        presentation: u64,
     },
 }
 
@@ -241,7 +175,7 @@ pub enum Fact {
     /// The wgpu device was lost (user shader hang → driver reset) and the
     /// render thread rebuilt its GPU state from scratch. Every renderer-side
     /// media object (decoded images, videos, shader
-    /// surfaces, the frame post shader) is gone; the evaluator must
+    /// surfaces) is gone; the evaluator must
     /// re-resolve them and force a full redisplay.
     DisplayReset,
     /// The renderer evicted this image though nothing retired it.
@@ -295,29 +229,20 @@ pub(crate) fn is_lossy_input_event(event: &InputEvent) -> bool {
     }
 }
 
-/// Whether `discard-input` drops EVENT: user key, pointer, menu and file-drop
-/// events are discardable; window, focus, resize, monitor, image, surface,
-/// model, document and presentation notifications stay queued.
+/// Whether `discard-input` drops EVENT: user key and pointer events are
+/// discardable; window, focus, resize, model, document and presentation
+/// notifications stay queued.
 #[must_use]
 pub fn is_discardable_user_input(event: &InputEvent) -> bool {
     match event {
         InputEvent::Tracked { event, .. } => is_discardable_user_input(event),
-        InputEvent::Key { .. }
-        | InputEvent::PositionedPointer(_)
-        | InputEvent::MenuSelection { .. }
-        | InputEvent::FileDrop { .. } => true,
+        InputEvent::Key { .. } | InputEvent::PositionedPointer(_) => true,
         InputEvent::WindowResize { .. }
         | InputEvent::WindowClose { .. }
         | InputEvent::WindowFocus { .. }
-        | InputEvent::MonitorsChanged { .. }
-        | InputEvent::ImageStateChanged { .. }
-        | InputEvent::SurfaceCreateFailed { .. }
         | InputEvent::Document { .. }
         | InputEvent::Model { .. }
-        | InputEvent::FrameShaderFailed { .. }
-        | InputEvent::PresentationActivated { .. }
-        | InputEvent::PresentationDiscarded { .. }
-        | InputEvent::PresentationRetired { .. } => false,
+        | InputEvent::PresentationActivated { .. } => false,
     }
 }
 
@@ -400,27 +325,12 @@ pub(crate) enum WindowCommand {
     SetFrameAlpha { frame: u64, alpha: [f32; 2], limit: f32 },
     /// Set a top-level frame's window title
     SetWindowTitle { frame: FrameRef, title: String },
-    /// Update geometry hints for a specific GUI frame window.
-    /// `frame.raw_id() == 0` also targets the adopted primary window.
-    SetFrameGeometryHints {
-        frame: FrameRef,
-        geometry_hints: GuiFrameGeometryHints,
-    },
-    /// Create a new OS window for a top-level Emacs frame
-    CreateWindow {
-        frame: FrameRef,
-        width: u32,
-        height: u32,
-        title: String,
-        geometry_hints: GuiFrameGeometryHints,
-    },
     /// One bounded admission owns creation, readiness and independent rollback.
     RealizeFrame {
         frame: FrameRef,
         width: u32,
         height: u32,
         title: String,
-        geometry_hints: GuiFrameGeometryHints,
         visual: Option<VisualConfig>,
         adopt_primary: bool,
         // Deferred realization owns readiness; legacy ownership is admission-only.
@@ -726,7 +636,6 @@ impl RenderComms {
             InputEvent::WindowResize { .. }
                 | InputEvent::WindowClose { .. }
                 | InputEvent::WindowFocus { .. }
-                | InputEvent::MonitorsChanged { .. }
         )
     }
 
@@ -742,17 +651,9 @@ impl RenderComms {
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowClose { .. } => "window-close",
             InputEvent::WindowFocus { .. } => "window-focus",
-            InputEvent::MonitorsChanged { .. } => "monitors-changed",
-            InputEvent::ImageStateChanged { .. } => "image-state-changed",
-            InputEvent::SurfaceCreateFailed { .. } => "surface-create-failed",
             InputEvent::Model { .. } => "model",
             InputEvent::Document { .. } => "document",
-            InputEvent::FrameShaderFailed { .. } => "frame-shader-failed",
-            InputEvent::MenuSelection { .. } => "menu-selection",
-            InputEvent::FileDrop { .. } => "file-drop",
             InputEvent::PresentationActivated { .. } => "presentation-activated",
-            InputEvent::PresentationDiscarded { .. } => "presentation-discarded",
-            InputEvent::PresentationRetired { .. } => "presentation-retired",
         }
     }
 

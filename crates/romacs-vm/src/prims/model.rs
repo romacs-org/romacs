@@ -1,17 +1,17 @@
 //! Native 3D models drawn by the GPU renderer (lisp/graphics/romacs-model.el,
 //! prim/leaf/model.rs) and pure Rust scene validation / camera visibility
-//! shared via `romacs_display_protocol::model`.
+//! shared via `romacs_model`.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use romacs_display_protocol::model::obj::{
+use romacs_model::obj::{
     MAX_OBJ_FILE_BYTES, ObjError, ObjLimits, ObjMesh, ObjParser, READ_CHUNK,
 };
-use romacs_display_protocol::model::scene::{
+use romacs_model::scene::{
     BarycentricError, MAX_MODEL_TRIANGLES, MAX_MODEL_VERTICES, SceneError, barycentric,
     validate_mesh_triangles,
 };
-use romacs_display_protocol::model::validate::{
+use romacs_model::validate::{
     CameraRequest, MAX_MANIFEST_BYTES, OrderedJson, SceneBudget, SceneValidationError,
     ValidatedScene, format_revision_lisp, parse_manifest, validate_scene_geometry_cancellable,
 };

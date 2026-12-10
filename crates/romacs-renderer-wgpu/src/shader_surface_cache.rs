@@ -1,16 +1,11 @@
-//! GPU cache for shader surfaces (`docs/display-engine/SHADER_SURFACES.md`).
+//! GPU cache for shader surfaces. Each entry owns a texture and the bind
+//! group the inline-media composite phase samples; each animated or dirtied
+//! surface gets one offscreen pass per frame with the user's compiled
+//! pipeline, and `charges` holds what each costs the media budget.
 //!
-//! Mirrors `VideoCache`'s shape — a `HashMap<u32, CachedShaderSurface>` whose
-//! entries own a texture plus the bind group the inline-media composite phase
-//! samples — but where video *uploads* frames, this cache *renders* them: each
-//! animated (or dirtied) surface gets one offscreen fullscreen-triangle pass
-//! per frame with the user's compiled WGSL pipeline.
-//!
-//! Battery policy: a surface only re-renders while it was actually composited
-//! recently (`mark_drawn` from the draw phase stamps `active_until`). Scrolled
-//! offscreen, its demand lapses and `iTime` freezes; scrolling it back into
-//! view resumes the clock. This is deliberately stricter than video's
-//! process-wide demand.
+//! Battery policy: a surface re-renders only while it was composited
+//! recently (`mark_drawn` stamps `active_until`); scrolled offscreen, its
+//! demand lapses and `iTime` freezes until it is shown again.
 
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 use std::collections::HashMap;
@@ -38,10 +33,10 @@ pub(crate) fn build_surface_pipeline(
     label: &str,
 ) -> Result<wgpu::RenderPipeline, String> {
     const VS_WGSL: &str = "@vertex\n\
-        fn neo_vs_main(@builtin(vertex_index) neo_vi: u32) -> @builtin(position) vec4<f32> {\n\
-            var neo_pos = array<vec2<f32>, 3>(\n\
+        fn romacs_vs_main(@builtin(vertex_index) romacs_vi: u32) -> @builtin(position) vec4<f32> {\n\
+            var romacs_pos = array<vec2<f32>, 3>(\n\
                 vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));\n\
-            return vec4<f32>(neo_pos[neo_vi], 0.0, 1.0);\n\
+            return vec4<f32>(romacs_pos[romacs_vi], 0.0, 1.0);\n\
         }\n";
     let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let (vs_module, fs_module, fs_entry) = match language {
@@ -50,7 +45,7 @@ pub(crate) fn build_surface_pipeline(
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(composed_source.into()),
             });
-            (module.clone(), module, "neo_fs_main")
+            (module.clone(), module, "romacs_fs_main")
         }
         SurfaceShaderLanguage::Glsl => {
             let vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -78,7 +73,7 @@ pub(crate) fn build_surface_pipeline(
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &vs_module,
-            entry_point: Some("neo_vs_main"),
+            entry_point: Some("romacs_vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             buffers: &[],
         },
@@ -247,6 +242,7 @@ pub struct ShaderSurfaceCache {
     collecting_referenced: bool,
     /// What was written to which surface, and when.
     revisions: SurfaceRevisions,
+    pub(crate) charges: charges::SurfaceCharges,
 }
 
 impl ShaderSurfaceCache {
@@ -309,6 +305,7 @@ impl ShaderSurfaceCache {
             collecting_referenced: false,
             composited: false,
             revisions: SurfaceRevisions::default(),
+            charges: charges::SurfaceCharges::default(),
         }
     }
 
@@ -664,8 +661,8 @@ impl ShaderSurfaceCache {
     /// and left untouched. Surface-to-surface `iChannel0` wiring self-heals:
     /// the internal channel lookup reads `surface.view`, which is replaced in
     /// place. Returns `(id, new_width_px, new_height_px)` for each surface
-    /// whose physical size actually changed, so the caller can re-account
-    /// `MediaBudget` for the new byte cost.
+    /// whose physical size actually changed, so the caller can re-charge
+    /// the new byte cost.
     pub fn rescale(
         &mut self,
         device: &wgpu::Device,
@@ -821,6 +818,7 @@ impl ShaderSurfaceCache {
         if self.surfaces.remove(&id).is_some() {
             tracing::info!("shader surface {id} freed");
         }
+        self.charges.uncharge(id);
         if self.revisions.stamps.remove(&id).is_some() {
             self.revisions.written.insert(id);
         }
@@ -1078,6 +1076,8 @@ impl CachedShaderSurface {
         self.active_until.is_some_and(|until| now < until)
     }
 }
+
+pub(crate) mod charges;
 
 #[cfg(test)]
 mod tests;

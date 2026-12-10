@@ -246,7 +246,7 @@ impl Display {
     /// error GNU's loader gives for bytes plainly of another type.
     fn prepare(&mut self, query: romacs_vm::ImageQuery) -> Result<(u64, romacs_imaging::decode::SemanticImageRequest), String> {
         use romacs_display_protocol::image_diagnostic::{ImageDiagnosticSubject, ImageFormatName, ImageLoadIdentity};
-        use romacs_display_protocol::{EncodedBytes, ImageAnimationPolicy, ImageSequenceId};
+        use romacs_display_protocol::{EncodedBytes, ImageSequenceId};
         use romacs_imaging::decode::{SemanticImageRequest, SemanticImageSource};
         // The renderer's image ids are 32 bits; the VM's take the upper half,
         // apart from those the renderer allocates for itself (its toolbar).
@@ -282,7 +282,7 @@ impl Display {
         }
         Ok((id, SemanticImageRequest {
             source, size: query.size, rotation: query.rotation, realization: query.realization, colors: query.colors,
-            mask: query.mask, animation: ImageAnimationPolicy::disabled(), frame: query.frame,
+            mask: query.mask, frame: query.frame,
             sequence: ImageSequenceId::new(id).expect("image ids start at 1"), limit: query.limit,
             identity: ImageLoadIdentity::new(ImageFormatName::from_lisp_type(&query.kind), subject),
         }))

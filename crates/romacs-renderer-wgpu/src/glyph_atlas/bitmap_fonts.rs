@@ -5,13 +5,13 @@
 //! glyph, and converts its pixels into the atlas contract.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use romacs_display_protocol::font::{
     FontReplay, GlyphSampling, ResolvedFont, ResolvedFontIdentity, ResolvedGlyphId,
 };
-use romacs_display_protocol::geometry::DeviceScale;
 use crate::font_materializer::{
-    FontMaterializationError, FontMaterializer, FontOpenRequest, OpenedFont, RasterPixels,
+    FontMaterializationError, FontMaterializer, OpenedFont, RasterPixels,
 };
 
 use super::{GlyphPixelKind, RasterizeResult};
@@ -67,37 +67,14 @@ impl BitmapFontReplayCache {
         &mut self,
         font: &ResolvedFont,
     ) -> Result<&OpenedFont, FontMaterializationError> {
-        if !matches!(&font.replay, FontReplay::FreeTypeBitmap { .. }) {
-            return Err(FontMaterializationError::ReplayMethodMismatch);
-        }
         let key = BitmapFontReplayKey {
             identity: font.identity.clone(),
             replay: font.replay.clone(),
         };
-        if !self.opened.contains_key(&key) {
-            let FontReplay::FreeTypeBitmap { asset, spacing, .. } = &font.replay else {
-                return Err(FontMaterializationError::ReplayMethodMismatch);
-            };
-            let opened = self.materializer.reopen(
-                FontOpenRequest {
-                    asset,
-                    requested_layout_px: font.pixel_size,
-                    // Replay names a physical strike. Reopening at scale one
-                    // keeps glyph pixels and bearings in device-pixel space.
-                    device_scale: DeviceScale::new(1.0)
-                        .expect("one is always a valid device scale"),
-                    selected_device_ppem_26_6: None,
-                    line_height: crate::font_materializer::BitmapLineHeightPolicy::GnuDefault,
-                    spacing: *spacing,
-                },
-                font.replay.clone(),
-            )?;
-            self.opened.insert(key.clone(), opened);
-        }
-        Ok(self
-            .opened
-            .get(&key)
-            .expect("inserted exact bitmap font must be present"))
+        Ok(match self.opened.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(self.materializer.reopen(&font.replay)?),
+        })
     }
 
     fn rasterize_opened_glyph(

@@ -1,9 +1,10 @@
-//! The strategy that runs the glyph pipeline for a frame: draw it straight
-//! onto the target view, content and overlays together.
+//! The glyph pipeline for a frame: draw it straight onto the target view,
+//! content and overlays together. The root pass reuses its retained
+//! cursorless picture (`scene`) when the frame's rows are unchanged.
 //!
 //! Owns: that draw.
 //!
-//! Must not: decide which strategy applies, acquire or present a surface.
+//! Must not: acquire or present a surface.
 
 use super::FrameDrawInputs;
 use crate::render_thread::frame_windows::{GuiFrameNativeWindowState, GuiFrameRenderState};
@@ -27,7 +28,6 @@ pub(super) fn onto_target(
         composition_view,
         frame,
         inputs,
-        true,
     )?;
     let _non_root = romacs_renderer_wgpu::diagnostics::Span::new(
         romacs_display_protocol::present_trace::Stage::NonRootStart,
@@ -36,6 +36,5 @@ pub(super) fn onto_target(
         frame.presentation_id,
     );
     super::chrome::transient_overlays::draw_busy(renderer, render, composition_view, frame, native.content_size());
-    render.compositor.mark_active_visuals_dirty();
     Ok(())
 }

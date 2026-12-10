@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use romacs_display_protocol::DeviceScale;
 use romacs_display_protocol::face::{BoxType, BoxVerticalEdges};
 use romacs_display_protocol::frame_glyphs::{
-    FrameGlyphBuffer, GlyphRowRole, ScrollBarIdentity,
+    FrameGlyphBuffer, GlyphRowRole,
 };
 use romacs_display_protocol::types::{Color, Rect};
 
@@ -35,19 +35,15 @@ pub(super) struct FrameParams<'a> {
     pub(super) cursor_visible: bool,
     /// The glyph the active filled-box cursor covers, drawn in inverse video.
     pub(super) cursor_inverse_video: Option<InverseVideoCell>,
-    /// Which scroll bar the pointer is over, resolved by the compositor.
-    ///
-    /// An identity rather than a position: the pointer's position is on the
-    /// root surface and every rect in this buffer is in the presentation being
-    /// drawn, and while a pane is in motion those name different pixels. A
-    /// draw phase has no way to tell them apart, so it is given the answer.
-    pub(super) hovered_scroll_bar: Option<ScrollBarIdentity>,
     /// Logical frame width from `prepare_frame_uniforms`.
     pub(super) logical_w: f32,
     /// Native pixels per logical pixel for device-defined decoration widths.
     pub(super) device_scale: DeviceScale,
     pub(super) glyph_cull_bounds: Option<Rect>,
     pub(super) face_debug_call_id: u64,
+    /// Where the frame's origin lands in the target, in logical pixels: a
+    /// child frame's place in its root, nothing for the root itself.
+    pub(super) offset: (f32, f32),
 }
 
 /// The active render pass plus the per-frame params, handed to each draw
@@ -55,6 +51,8 @@ pub(super) struct FrameParams<'a> {
 pub(super) struct FramePassCtx<'e, 'a> {
     pub(super) pass: wgpu::RenderPass<'e>,
     pub(super) params: &'e FrameParams<'a>,
+    /// The pipelines every layer of the pass draws with.
+    pub(super) pipes: super::PassPipelines,
 }
 
 /// A merged span of adjacent boxed glyphs on the same row.
@@ -70,18 +68,11 @@ pub(super) struct BoxSpan {
     pub(super) row_role: GlyphRowRole,
     pub(super) bg: Option<Color>,
     pub(super) clip: Option<Rect>,
-    pub(super) policy: BoxPaintPolicy,
     /// Image textures do not cover their margin/row-sized box slot, so the
     /// shared box pass must paint that face background first.
     pub(super) requires_background_fill: bool,
     /// Vertical terminal sides owned by the first and last glyph in the span.
     pub(super) box_vertical_edges: BoxVerticalEdges,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(super) enum BoxPaintPolicy {
-    Rounded,
-    Sharp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -91,7 +82,6 @@ struct BoxGroupKey {
     y: u32,
     height: u32,
     clip: Option<(u32, u32, u32, u32)>,
-    policy: BoxPaintPolicy,
     face: FaceId,
     requires_background_fill: bool,
 }
@@ -112,7 +102,6 @@ impl BoxGroupKey {
             y: span.y.to_bits(),
             height: span.height.to_bits(),
             clip,
-            policy: span.policy,
             face: span.face_id,
             requires_background_fill: span.requires_background_fill,
         }
@@ -193,11 +182,6 @@ pub(super) fn collect_frame_box_spans(
         if matches!(face.box_type, BoxType::None) || !visible {
             continue;
         }
-        let policy = if face.box_corner_radius > 0 {
-            BoxPaintPolicy::Rounded
-        } else {
-            BoxPaintPolicy::Sharp
-        };
         box_spans.push(BoxSpan {
             window: glyph.window_id().map_or(0, romacs_display_protocol::types::DisplayWindowId::get),
             x: gx,
@@ -208,7 +192,6 @@ pub(super) fn collect_frame_box_spans(
             row_role,
             bg: Some(face.background),
             clip: glyph.clip_rect(),
-            policy,
             requires_background_fill: glyph.box_requires_background_fill(),
             box_vertical_edges: glyph.box_vertical_edges().unwrap_or_default(),
         });
@@ -222,8 +205,8 @@ pub(super) struct BoxSpanSet {
 }
 
 /// Cursor and window-border vertex sets collected before the render pass.
-/// `cursor_bg` draws before text (inverse-video filled box cursor); `cursors` draws after text and also carries the scroll bar
-/// track + thumb rects, which all go through the rect pipeline.
+/// `cursor_bg` draws before text (inverse-video filled box cursor); `cursors`
+/// draws after text.
 pub(super) struct ChromeLayerVertices {
     pub(super) cursor_bg: Vec<RectVertex>,
     /// The light around cursors (`romacs-cursor-look-glow-*'), behind text.

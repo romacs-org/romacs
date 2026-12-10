@@ -1,7 +1,7 @@
 //! The root picture is GPU-resident: a device reset drops it, and the next
 //! frame's root pass is drawn whole, as a fresh renderer draws it.
 use super::*;
-use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameWindowManager, GuiFrameWindowState};
+use crate::render_thread::frame_windows::{GuiFrameWindowManager, GuiFrameWindowState};
 use romacs_display_protocol::frame_glyphs::{CursorStyle, GlyphRowRole, WindowCursor};
 
 /// Rows of coloured cells with a box cursor, the second row's cells in
@@ -12,14 +12,15 @@ fn text(second: &str) -> FrameGlyphBuffer {
     (frame.char_width, frame.char_height) = (7.0, 12.0);
     frame.background = Color::rgb(0.1, 0.12, 0.16);
     let background = frame.background;
-    frame.set_face(FaceId::new(0), Color::rgb(0.9, 0.9, 0.85), Some(background), 400, false, 0, None, 0, None, 0, None);
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_background(0.0, 0.0, W as f32, H as f32, background);
+    frame.set_face_with_font(FaceId::new(0), Color::rgb(0.9, 0.9, 0.85), Some(background), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_background(0.0, 0.0, W as f32, H as f32, background);
     for (row, line) in ["first", second, "third"].iter().enumerate() {
         for (col, ch) in line.chars().enumerate() {
             let shade = f32::from(u8::try_from(ch).unwrap() % 8) / 8.0;
             let (x, y) = (2.0 + 7.0 * f32::from(u8::try_from(col).unwrap()), 1.0 + 12.0 * f32::from(u8::try_from(row).unwrap()));
-            frame.add_stretch(x, y, 7.0, 12.0, Color::rgb(shade, 0.4, 1.0 - shade), FaceId::new(0), false);
+            frame_b.add_stretch((x, y, frame_b.slot_row(y)), (7.0, 12.0), Color::rgb(shade, 0.4, 1.0 - shade), FaceId::new(0), romacs_display_protocol::frame_glyphs::StretchLook::default());
         }
     }
     frame.window_cursors.push(WindowCursor {
@@ -46,29 +47,17 @@ fn root(renderer: &mut WgpuRenderer, render: &mut GuiFrameRenderState, frame: &F
 }
 
 #[test]
-#[expect(clippy::default_trait_access, reason = "a pending window's chrome, as the device-recreation test builds it")]
 fn a_reset_drops_the_root_picture_and_the_next_frame_is_drawn_whole() {
     let mut a = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("real device A required");
-    let mut render = GuiFrameRenderState::new(42, a.device(), 1.0, false);
+    let mut render = GuiFrameRenderState::new(42, a.device(), 1.0);
     // A frame drawn directly, then one the picture shows and patches.
     root(&mut a, &mut render, &text("second"));
     root(&mut a, &mut render, &text("secXnd"));
     assert!(render.compositor.root_picture.is_some(), "the root pass drew through the picture");
     let mut manager = GuiFrameWindowManager::new();
-    manager.set_primary_pending(GuiFrameWindowState {
-        pending_scale_factor: None,
-        lifecycle: FrameLifecycle::Pending {
-            width: W,
-            height: H,
-            scale_factor: 1.0,
-            mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
-            chrome: Default::default(),
-            geometry_hints: None,
-        },
-        render,
-    });
+    let mut window = GuiFrameWindowState::pending(42, W, H, String::new());
+    window.render = render;
+    manager.set_primary_pending(window);
     drop(a);
     manager.clear_gpu_resident_state();
     let render = &mut manager.primary_window_mut().unwrap().render;
@@ -80,9 +69,9 @@ fn a_reset_drops_the_root_picture_and_the_next_frame_is_drawn_whole() {
     drop(b);
     // A fresh renderer and window state drawing the same frame whole.
     let mut c = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("real device C required");
-    let mut fresh = GuiFrameRenderState::new(43, c.device(), 1.0, false);
+    let mut fresh = GuiFrameRenderState::new(43, c.device(), 1.0);
     let target = target(&c);
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    c.render_frame_glyphs(&view, &frame, fresh.compositor.glyph_atlas.as_mut().unwrap(), mapping(&frame, W, H), true, None);
+    c.render_frame_glyphs(&view, &frame, fresh.compositor.glyph_atlas.as_mut().unwrap(), mapping(&frame, W, H), true);
     assert_eq!(after_reset, pixels(&c, &target), "the first frame after a reset is the whole pass's pixels");
 }

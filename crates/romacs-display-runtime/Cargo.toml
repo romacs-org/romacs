@@ -30,7 +30,6 @@ strum.workspace = true
 enumset.workspace = true
 enum-map.workspace = true
 thiserror.workspace = true
-bitflags.workspace = true
 tempfile.workspace = true
 
 # Thread communication

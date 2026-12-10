@@ -9,7 +9,7 @@ mod alternative_state_tests;
 #[cfg(test)]
 #[path = "resolver/tests/fontset_test.rs"]
 mod fontset_tests;
-
+mod catalog_edge;
 use crate::instance::{FontInstanceInterner, FontInstanceProperties};
 use crate::style::{FontRequest, RequestKey, style_score};
 use romacs_layout_input::{Alternatives, FontAlternativeState, FontDef, FontSelectionAttribute, FontSelectionState, FontsetState, OpenedDefFont};
@@ -101,8 +101,8 @@ impl OpenedFace {
                 let glyph = face
                     .get_char_index(ch as usize)
                     .filter(|&glyph| glyph != 0)?;
-                face.load_glyph(glyph, freetype::face::LoadFlag::DEFAULT)
-                    .ok()?;
+                // TARGET_LIGHT: Cairo under hintslight, as the metrics probe.
+                face.load_glyph(glyph, freetype::face::LoadFlag::TARGET_LIGHT).ok()?;
                 // GNU's Cairo/FreeType backend rounds the hinted 26.6 advance
                 // to whole pixels (`ftcrfont_glyph_extents`, lround).
                 let advance = (face.glyph().metrics().horiAdvance + 32) >> 6;

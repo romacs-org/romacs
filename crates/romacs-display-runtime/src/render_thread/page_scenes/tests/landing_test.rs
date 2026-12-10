@@ -501,8 +501,21 @@ mod gpu {
         (page_frame.width, page_frame.height) = (w as f32, h as f32);
         page_frame.background = page;
         page_frame.background_alpha = ALPHA;
-        page_frame.set_face(FaceId::new(3), romacs_display_protocol::Color::WHITE, Some(page),
-                       400, false, 0, None, 0, None, 0, None);
+        page_frame.set_face_with_font(
+            FaceId::new(3),
+            romacs_display_protocol::Color::WHITE,
+            Some(page),
+            "monospace",
+            400,
+            false,
+            14.0,
+            0,
+            None,
+            0,
+            None,
+            0,
+            None,
+        );
         let animation = TextAnimation { window: 1, top: 0, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None, fps: 25, moving: false, still: true,
                                         kind: TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: Default::default() } };
         let mut renderer = WgpuRenderer::with_device(std::sync::Arc::new(device.clone()),
@@ -536,7 +549,7 @@ mod gpu {
             GeometrySize::<LogicalPixels>::from_px(page_frame.width, page_frame.height).expect("size"),
         ));
         renderer.render_frame_glyphs(&target.create_view(&Default::default()), &page_frame, &mut atlas, mapping,
-                                     false, None);
+                                     false);
         let shown = read(&device, &queue, &target);
 
         // The page, away from the landing and at the placement's edges.

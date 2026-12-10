@@ -30,88 +30,38 @@ use std::time::{Duration, Instant};
 
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 
-bitflags::bitflags! {
-    /// Broad retained composition groups. Deliberately coarse: one bit per
-    /// retained group, not one bit per effect.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub(crate) struct LayerMask: u32 {
-        const ROOT_CONTENT = 1 << 0;
-        const CHILD_FRAMES = 1 << 1;
-        const TRANSIENT_OVERLAYS = 1 << 3;
-        const CHROME = 1 << 4;
-        const MEDIA = 1 << 5;
-        const TRANSITIONS = 1 << 6;
-        const FRAME_POST = 1 << 7;
-    }
-}
-
-/// Damage granularity within a repainted layer. Begins as full-layer only;
-/// rectangle lists arrive with retained-layer work. The interface carries
-/// damage now so that full-layer repaint never hardens into an implicit
-/// invariant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Damage {
-    FullLayer,
-}
-
-impl Damage {
-    fn combine(self, _other: Damage) -> Damage {
-        Damage::FullLayer
-    }
-}
-
-/// The least expensive category of work capable of producing correct pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// The least expensive category of work capable of producing correct pixels,
+/// ordered by strength: merging two keeps the stronger, because every
+/// presented frame composes everything anyway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) enum Invalidation {
     #[default]
     None,
-    /// Recompose existing layer content; sample dynamic state only.
-    CompositeOnly { layers: LayerMask },
-    /// Repaint the named layers, then compose.
-    RepaintLayers { layers: LayerMask, damage: Damage },
-    /// A new editor scene generation: rebuild static content.
-    RebuildScene,
+    /// Recompose over unchanged content; sample dynamic state only.
+    CompositeOnly,
+    /// Repaint the scene, then compose.
+    Repaint,
 }
 
 impl Invalidation {
-    /// Strongest-wins merge. Equal-strength classes union their layers; a
-    /// stronger class absorbs a weaker one because every presented frame
-    /// composes all layers anyway.
+    /// Strongest-wins merge.
     pub(crate) fn combine(self, other: Invalidation) -> Invalidation {
-        use Invalidation::*;
-        match (self, other) {
-            (None, x) | (x, None) => x,
-            (RebuildScene, _) | (_, RebuildScene) => RebuildScene,
-            (
-                RepaintLayers {
-                    layers: a,
-                    damage: da,
-                },
-                RepaintLayers {
-                    layers: b,
-                    damage: db,
-                },
-            ) => RepaintLayers {
-                layers: a | b,
-                damage: da.combine(db),
-            },
-            (r @ RepaintLayers { .. }, CompositeOnly { .. })
-            | (CompositeOnly { .. }, r @ RepaintLayers { .. }) => r,
-            (CompositeOnly { layers: a }, CompositeOnly { layers: b }) => {
-                CompositeOnly { layers: a | b }
-            }
+        self.max(other)
+    }
+
+    /// The class's name in diagnostics.
+    pub(crate) fn class(self) -> &'static str {
+        match self {
+            Invalidation::None => "none",
+            Invalidation::CompositeOnly => "composite",
+            Invalidation::Repaint => "repaint",
         }
     }
 }
 
 /// When the demanded work should reach the screen.
-// Interface variants/fields defined by the scheduling plan; consumed as
-// later stages migrate effects onto the coordinator.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cadence {
-    /// Fold into whatever frame happens next; never forces a frame.
-    OnDemand,
     /// Present as soon as the presentation clock allows.
     NextPresentation,
     /// At most this many frames per second, phase-anchored per reason.
@@ -123,8 +73,6 @@ pub(crate) enum Cadence {
 /// Why a frame is wanted. Diagnostic identity, not policy encoded as
 /// strings. Deadline demands are keyed by this, so each reason holds at
 /// most one scheduled deadline per window.
-// Interface variants/fields defined by the scheduling plan; consumed as
-// later stages migrate effects onto the coordinator.
 #[derive(
     Debug,
     Clone,
@@ -142,15 +90,10 @@ pub(crate) enum Cadence {
 #[enumset(no_super_impls, no_ops)]
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum DemandReason {
-    EditorCommit,
     FiniteEffect,
     /// Animated shader surfaces visible in a composited frame
     /// (docs/display-engine/SHADER_SURFACES.md).
     ShaderSurface,
-    /// Installed full-frame post shader whose time uniforms require a fresh
-    /// composite even when the editor scene is unchanged.
-    FrameShader,
-    Terminal,
     Expose,
     /// A tick the coordinator did not ask for: the platform invalidated the
     /// surface (expose, resize, first map) or a runtime recovery path called
@@ -158,14 +101,11 @@ pub(crate) enum DemandReason {
     /// attributes the coordinator's own re-queue of work a present failed to
     /// deliver.
     PlatformRedraw,
-    DebugCapture,
     /// Dirty content needing a repaint: a scene the evaluator sent, and
     /// also a frame the render pass asked to follow, which marks the frame
     /// dirty while an animation it draws goes on. The scenes alone are
     /// `frame_stats::SCENE_COMMITS`.
     Redisplay,
-    /// A box border drawn in an animated style.
-    AnimatedBorder,
     /// Showing, pulsing or clearing the evaluator's busy mark.
     BusyLogo,
 }
@@ -249,56 +189,14 @@ impl FrameTick {
     }
 }
 
-/// The scheduler's decision about what work one tick performs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RenderWork {
-    None,
-    CompositeOnly { layers: LayerMask },
-    RepaintLayers { layers: LayerMask, damage: Damage },
-    RebuildScene,
-}
-
-impl RenderWork {
-    /// The class's name in diagnostics.
-    pub(crate) fn class(self) -> &'static str {
-        match self {
-            RenderWork::None => "none",
-            RenderWork::CompositeOnly { .. } => "composite",
-            RenderWork::RepaintLayers { .. } => "repaint",
-            RenderWork::RebuildScene => "rebuild",
-        }
-    }
-
-    fn from_invalidation(inv: Invalidation) -> RenderWork {
-        match inv {
-            Invalidation::None => RenderWork::None,
-            Invalidation::CompositeOnly { layers } => RenderWork::CompositeOnly { layers },
-            Invalidation::RepaintLayers { layers, damage } => {
-                RenderWork::RepaintLayers { layers, damage }
-            }
-            Invalidation::RebuildScene => RenderWork::RebuildScene,
-        }
-    }
-
-    fn to_invalidation(self) -> Invalidation {
-        match self {
-            RenderWork::None => Invalidation::None,
-            RenderWork::CompositeOnly { layers } => Invalidation::CompositeOnly { layers },
-            RenderWork::RepaintLayers { layers, damage } => {
-                Invalidation::RepaintLayers { layers, damage }
-            }
-            RenderWork::RebuildScene => Invalidation::RebuildScene,
-        }
-    }
-}
-
 /// Pure decision for one tick of one window.
 // Interface variants/fields defined by the scheduling plan; consumed as
 // later stages migrate effects onto the coordinator.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FramePlan {
     pub tick: FrameTick,
-    pub work: RenderWork,
+    /// The work this tick performs.
+    pub work: Invalidation,
     pub should_present: bool,
     /// Which demands this frame satisfies. Attribution only — the work class
     /// already encodes what must be drawn.
@@ -450,21 +348,17 @@ struct MaxRateAnchor {
 #[derive(Debug, Default)]
 struct DueDemand {
     invalidation: Invalidation,
-    /// Whether the due work by itself justifies requesting a frame.
-    /// OnDemand contributions record work without driving.
-    driving: bool,
     reasons: DemandReasonSet,
 }
 
 impl DueDemand {
-    fn merge(&mut self, invalidation: Invalidation, driving: bool, reason: DemandReason) {
+    fn merge(&mut self, invalidation: Invalidation, reason: DemandReason) {
         // A demand that requires no work is not demand; merging it must not
-        // set the driving flag or record a reason.
+        // record a reason.
         if invalidation == Invalidation::None {
             return;
         }
         self.invalidation = self.invalidation.combine(invalidation);
-        self.driving |= driving;
         self.reasons.insert(reason);
     }
 
@@ -604,12 +498,8 @@ impl FrameCoordinator {
         );
         let ws = self.window(id);
         match demand.cadence {
-            Cadence::OnDemand => {
-                ws.due.merge(demand.invalidation, false, demand.reason);
-                PacingAction::Sleep
-            }
             Cadence::NextPresentation => {
-                ws.due.merge(demand.invalidation, true, demand.reason);
+                ws.due.merge(demand.invalidation, demand.reason);
                 Self::drive(ws)
             }
             Cadence::At(at) if at <= now => {
@@ -619,7 +509,7 @@ impl FrameCoordinator {
                 // already-elapsed wake. Same hazard the MaxRate
                 // expired-anchor branch below clears explicitly.
                 ws.clear_schedule(demand.reason);
-                ws.due.merge(demand.invalidation, true, demand.reason);
+                ws.due.merge(demand.invalidation, demand.reason);
                 Self::drive(ws)
             }
             Cadence::At(at) => {
@@ -638,7 +528,7 @@ impl FrameCoordinator {
                     // and anchor the phase grid at now + period.
                     None => {
                         ws.set_anchor(demand.reason, now.plus(period), period);
-                        ws.due.merge(demand.invalidation, true, demand.reason);
+                        ws.due.merge(demand.invalidation, demand.reason);
                         Self::drive(ws)
                     }
                     // Configuration changed: discard the old deadline, fire
@@ -646,7 +536,7 @@ impl FrameCoordinator {
                     Some(anchor) if anchor.period != period => {
                         ws.clear_schedule(demand.reason);
                         ws.set_anchor(demand.reason, now.plus(period), period);
-                        ws.due.merge(demand.invalidation, true, demand.reason);
+                        ws.due.merge(demand.invalidation, demand.reason);
                         Self::drive(ws)
                     }
                     Some(anchor) if anchor.at <= now => {
@@ -657,7 +547,7 @@ impl FrameCoordinator {
                         // anchor.
                         ws.clear_schedule(demand.reason);
                         ws.set_anchor(demand.reason, next, period);
-                        ws.due.merge(demand.invalidation, true, demand.reason);
+                        ws.due.merge(demand.invalidation, demand.reason);
                         Self::drive(ws)
                     }
                     // Anchor in the future: schedule on the existing phase
@@ -742,20 +632,20 @@ impl FrameCoordinator {
             // Retain demand; never present while ineligible.
             return FramePlan {
                 tick,
-                work: RenderWork::None,
+                work: Invalidation::None,
                 should_present: false,
                 reasons: DemandReasonSet::empty(),
             };
         }
 
         let due = ws.due.take();
-        let work = RenderWork::from_invalidation(due.invalidation);
+        let work = due.invalidation;
         // A tick with work of its own spends the redraw a scene drew ahead of.
-        ws.served_ahead &= work == RenderWork::None;
+        ws.served_ahead &= work == Invalidation::None;
         FramePlan {
             tick,
             work,
-            should_present: work != RenderWork::None,
+            should_present: work != Invalidation::None,
             reasons: due.reasons,
         }
     }
@@ -788,17 +678,14 @@ impl FrameCoordinator {
         if !ws.eligible() || (served && !dirty) {
             return FramePlan {
                 tick,
-                work: RenderWork::None,
+                work: Invalidation::None,
                 should_present: false,
                 reasons: DemandReasonSet::empty(),
             };
         }
         FramePlan {
             tick,
-            work: RenderWork::RepaintLayers {
-                layers: LayerMask::all(),
-                damage: Damage::FullLayer,
-            },
+            work: Invalidation::Repaint,
             should_present: true,
             reasons: [DemandReason::PlatformRedraw].into_iter().collect(),
         }
@@ -828,47 +715,35 @@ impl FrameCoordinator {
             }
             SubmissionResult::Skipped => {
                 // The plan's work never reached the screen; re-queue it.
-                ws.due
-                    .merge(plan.work.to_invalidation(), true, DemandReason::Expose);
+                ws.due.merge(plan.work, DemandReason::Expose);
             }
             SubmissionResult::Occluded => {
                 ws.presentation.occluded = true;
-                ws.due
-                    .merge(plan.work.to_invalidation(), true, DemandReason::Expose);
+                ws.due.merge(plan.work, DemandReason::Expose);
                 return PacingAction::Sleep;
             }
             SubmissionResult::SurfaceLost => {
                 // Retained content is gone; a full repaint is required once
                 // the runtime reconfigures the surface.
-                ws.due.merge(
-                    Invalidation::RepaintLayers {
-                        layers: LayerMask::all(),
-                        damage: Damage::FullLayer,
-                    },
-                    true,
-                    DemandReason::Expose,
-                );
-                ws.due
-                    .merge(plan.work.to_invalidation(), true, DemandReason::Expose);
+                ws.due.merge(Invalidation::Repaint, DemandReason::Expose);
                 return Self::drive(ws);
             }
             SubmissionResult::Timeout => {
                 // Bounded retry; never an immediate spin. The retry is
                 // scheduled (not just returned) so next_wake_deadline() keeps
                 // the recovery alive even if the caller drops the action.
-                let invalidation = plan.work.to_invalidation();
-                if invalidation != Invalidation::None {
+                if plan.work != Invalidation::None {
                     ws.schedule(ScheduledDemand {
                         reason: DemandReason::Expose,
                         at: now.plus(TIMEOUT_BACKOFF),
-                        invalidation,
+                        invalidation: plan.work,
                         period: None,
                     });
                 }
                 return PacingAction::WakeAt(now.plus(TIMEOUT_BACKOFF));
             }
         }
-        if ws.due.driving && !ws.due.is_empty() {
+        if !ws.due.is_empty() {
             return Self::drive(ws);
         }
         match ws.earliest_deadline() {
@@ -950,7 +825,7 @@ impl FrameCoordinator {
                     invalidation,
                     period,
                 } = ws.scheduled.swap_remove(i);
-                ws.due.merge(invalidation, true, reason);
+                ws.due.merge(invalidation, reason);
                 if let Some(period) = period {
                     ws.set_anchor(reason, next_max_rate_phase(at, now, period), period);
                 }

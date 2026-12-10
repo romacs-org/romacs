@@ -4,8 +4,13 @@
 
 pub mod allocator;
 mod bitmap_fonts;
+mod emergency;
+mod exact;
+mod exact_shaping;
 mod geometric;
 pub mod pages;
+mod outline;
+mod variations;
 mod procedural;
 pub mod types;
 
@@ -17,25 +22,24 @@ pub(crate) use types::{AnyAtlasEntry, GlyphAtlasError, GlyphAtlasHandle, GlyphMa
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::types::FaceId;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
+use std::collections::{HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 
-use cosmic_text::{
-    Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Style, SubpixelBin, Weight,
-};
+use cosmic_text::SubpixelBin;
 
 use bitmap_fonts::BitmapFontReplayCache;
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::font::{
-    CharFontTable, FontCatalogGeneration, FontReplay, FontSlantKind, FrameFontBindings,
-    ResolvedFont, ResolvedFontId, ResolvedFontTable, ResolvedGlyph, ShapedClusterTable,
+    CharFontTable, FontCatalogGeneration, FontReplay,
+    FrameFontBindings, ResolvedFont, ResolvedFontId, ResolvedFontTable, ResolvedGlyph,
+    ShapedClusterTable,
 };
-use romacs_display_protocol::font::{FontFileAsset, FontOutlineAsset};
-use crate::font_materializer::FontFileCache;
+use crate::font_materializer::{ExactFace, ExactFaceCache};
 use crate::font_materializer::{ColorGlyphRaster, ColorGlyphRasterizer, ColorGlyphRequest, Tag};
+use emergency::EmergencyFonts;
+use exact::ExactGlyph;
 use romacs_font::subpixel::{FontconfigSubpixelOrder, default_subpixel_order};
-use swash::scale::{Render, ScaleContext, Source, StrikeWith};
-use swash::zeno::{Angle, Format, Transform, Vector};
+use swash::scale::ScaleContext;
 
 /// A per-glyph render *request*: everything the caller knows about one glyph to
 /// draw, including which `face_id` asked for it (used downstream for the
@@ -217,7 +221,6 @@ pub fn glyph_font_identity(face: Option<&Face>) -> u64 {
 
     let mut hasher = DefaultHasher::new();
     face.font_family.hash(&mut hasher);
-    face.font_file_path.hash(&mut hasher);
     face.font_weight.hash(&mut hasher);
     face.font_size.to_bits().hash(&mut hasher);
     face.attributes.bits().hash(&mut hasher);
@@ -374,26 +377,6 @@ fn mix_foreground(identity: u64, foreground: u64) -> u64 {
     hasher.finish()
 }
 
-/// The variation settings a color raster is painted with.
-///
-/// The resolved instance's own coordinates come first: they are the exact
-/// instance the outline path is scaled for, including axes beyond weight.  A
-/// face resolved without coordinates falls back to the one axis Swash scaling
-/// applies, `wght`, so a weight-only font behaves as before.
-fn color_variation_settings(
-    coordinates: &romacs_display_protocol::font::FontVariationSet,
-    weight: u16,
-) -> Vec<(Tag, f32)> {
-    if coordinates.as_slice().is_empty() {
-        return vec![(Tag::from_bytes(b"wght"), f32::from(weight))];
-    }
-    coordinates
-        .as_slice()
-        .iter()
-        .map(|coordinate| (Tag(coordinate.tag()), coordinate.value()))
-        .collect()
-}
-
 /// Hash every channel of a face foreground.
 fn hash_foreground(foreground: romacs_display_protocol::Color) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -432,21 +415,6 @@ enum RasterContent {
 }
 
 impl RasterGlyphImage {
-    fn from_swash(image: cosmic_text::SwashImage) -> Self {
-        Self {
-            left: image.placement.left,
-            top: image.placement.top,
-            width: image.placement.width,
-            height: image.placement.height,
-            data: image.data,
-            content: match image.content {
-                cosmic_text::SwashContent::Mask => RasterContent::Mask,
-                cosmic_text::SwashContent::SubpixelMask => RasterContent::SubpixelMask,
-                cosmic_text::SwashContent::Color => RasterContent::Color,
-            },
-        }
-    }
-
     fn from_color(raster: ColorGlyphRaster) -> Self {
         Self {
             left: raster.left,
@@ -468,15 +436,18 @@ pub struct WgpuGlyphAtlas {
     atlas_composed_cache: FxHashMap<CachedComposedGlyphKey, CachedComposedGlyph>,
     // Keys proven to be ordinary whitespace (no atlas entry by design).
     // Without this memo every space glyph re-ran the missing-primary-ascii
-    // probe — two table lookups plus font_system.get_font plus a swash
-    // charmap query — on every draw (~thousands per frame). The verdict is
+    // probe — two table lookups plus an exact-face charmap query — on
+    // every draw (~thousands per frame). The verdict is
     // stable per key: for ASCII it depends only on the face's
     // default_resolved_font_id, which glyph_font_identity hashes into the
     // key. Cleared with the other caches (resolved-id reuse, metrics, DPI).
     whitespace_skip: FxHashSet<CachedGlyphKey>,
     atlas_pages: GlyphAtlasPages,
     atlas_config: GlyphAtlasConfig,
-    font_system: FontSystem,
+    /// Exact outline faces layout resolved, by durable identity.
+    exact_faces: ExactFaceCache,
+    /// cosmic-text's database, for text with no exact face to draw in.
+    emergency: EmergencyFonts,
     scale_context: ScaleContext,
     bind_group_layout: wgpu::BindGroupLayout,
     linear_sampler: wgpu::Sampler,
@@ -484,12 +455,10 @@ pub struct WgpuGlyphAtlas {
     default_font_size: f32,
     default_line_height: f32,
     scale_factor: f32,
-    interned_families: HashSet<&'static str>,
     generation: u64,
     frame_number: u64,
     cached_char_width: Option<f32>,
     cached_font_ascent: Option<f32>,
-    font_file_cache: FontFileCache,
     /// Reopens layout-recorded fixed strikes without rerunning font selection.
     bitmap_font_cache: Option<BitmapFontReplayCache>,
     subpixel_order: FontconfigSubpixelOrder,
@@ -515,22 +484,8 @@ pub struct WgpuGlyphAtlas {
     frame_shaped_clusters: ShapedClusterTable,
     /// Last layout catalog generation installed into this atlas.
     font_catalog_generation: Option<FontCatalogGeneration>,
-    /// Cache: resolved font identity → this FontSystem's fontdb face id.
-    /// Valid for the fontdb's lifetime (fonts are only ever appended by
-    /// priming); dropped by [`Self::clear`] with the rest of the caches.
-    resolved_fontdb_ids: HashMap<ResolvedFontId, Option<fontdb::ID>>,
-    /// The reverse of [`Self::resolved_fontdb_ids`] for the faces that have
-    /// one: a fontdb id names the resolved instance whose variation
-    /// coordinates a color raster must be painted with.  Maintained where the
-    /// forward entry is created and dropped by [`Self::clear`].
-    resolved_fonts_by_fontdb: HashMap<fontdb::ID, ResolvedFontId>,
-    /// Source asset per fontdb face, for the color stages Swash does not
-    /// implement (COLR version 1 paint graphs). Exact pins register theirs;
-    /// a face that arrived through semantic fallback gets one derived from
-    /// fontdb's own file source on first use. Either way a glyph never
-    /// re-resolves a file.
-    color_font_assets: FxHashMap<fontdb::ID, FontOutlineAsset>,
-    /// Rasterizes color glyphs from those assets, caching opened faces.
+    /// Rasterizes color glyphs from exact faces' layered color sources,
+    /// caching opened faces.
     color_glyph_rasterizer: ColorGlyphRasterizer,
     /// Resolved fonts whose rasters can resolve the text foreground (palette
     /// index 0xFFFF).  Populated when a frame's fonts are installed, so every
@@ -555,7 +510,7 @@ pub struct WgpuGlyphAtlas {
 
 /// Whether the single-char cmap fast path in [`WgpuGlyphAtlas::rasterize_glyph`]
 /// is enabled. On by default; set `ROMACS_GLYPH_FASTPATH=0` to force every
-/// glyph through full cosmic-text shaping (for A/B measurement or if a font
+/// glyph through full shaping (for A/B measurement or if a font
 /// ever needs isolated-codepoint GSUB substitution). Read once per process.
 fn glyph_fast_path_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -617,14 +572,12 @@ impl WgpuGlyphAtlas {
             whitespace_skip: FxHashSet::default(),
             atlas_pages: GlyphAtlasPages::new(atlas_config),
             atlas_config,
+            exact_faces: ExactFaceCache::new(),
             // System-font discovery can be expensive. Production drawing
             // binds a layout snapshot before touching this database, so keep
             // construction cheap and adopt shared native discovery at that
             // first typed frame boundary.
-            font_system: FontSystem::new_with_locale_and_db(
-                "en-US".to_owned(),
-                fontdb::Database::new(),
-            ),
+            emergency: EmergencyFonts::empty(),
             scale_context: ScaleContext::new(),
             bind_group_layout,
             linear_sampler,
@@ -632,21 +585,16 @@ impl WgpuGlyphAtlas {
             default_font_size: 13.0,
             default_line_height: 17.0,
             scale_factor: 1.0,
-            interned_families: HashSet::new(),
             generation: 0,
             frame_number: 0,
             cached_char_width: None,
             cached_font_ascent: None,
-            font_file_cache: FontFileCache::new(),
             bitmap_font_cache: BitmapFontReplayCache::new().ok(),
             subpixel_order: default_subpixel_order(),
             frame_fonts: ResolvedFontTable::default(),
             frame_char_fonts: CharFontTable::default(),
             frame_shaped_clusters: ShapedClusterTable::default(),
             font_catalog_generation: None,
-            resolved_fontdb_ids: HashMap::new(),
-            resolved_fonts_by_fontdb: HashMap::new(),
-            color_font_assets: FxHashMap::default(),
             color_glyph_rasterizer: ColorGlyphRasterizer::new(),
             color_font_ids: FxHashSet::default(),
             unresolved_face_text_total: 0,
@@ -670,187 +618,6 @@ impl WgpuGlyphAtlas {
     /// Get the bind group layout for glyph textures
     pub fn bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.bind_group_layout
-    }
-
-    /// Rasterize text (single char or multi-codepoint sequence) and return pixel data.
-    ///
-    /// Returns a `RasterizeResult` containing pixel data and metrics:
-    /// - `AlphaMask`: `pixel_data` is R8 alpha.
-    /// - `SubpixelRgba`: `pixel_data` is background-aware RGBA coverage.
-    /// - `ColorRgba`: `pixel_data` is an RGBA image.
-    ///
-    /// Instrumented to debug font resolution mismatches (e.g. weight 700 vs 800)
-    /// between requested face attrs and the concrete font selected by cosmic-text.
-    #[tracing::instrument(
-        level = "trace",
-        skip(self, face),
-        fields(
-            text = %text,
-            req_family = tracing::field::Empty,
-            req_weight = tracing::field::Empty,
-            req_italic = tracing::field::Empty,
-            req_size = tracing::field::Empty
-        )
-    )]
-    fn rasterize_text(
-        &mut self,
-        text: &str,
-        face: Option<&Face>,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
-        enable_subpixel: bool,
-    ) -> Option<RasterizeResult> {
-        let req_family = face.map(|f| f.font_family.as_str()).unwrap_or("monospace");
-        let req_weight = face.map(|f| f.font_weight).unwrap_or(400);
-        let req_italic = face
-            .map(|f| {
-                f.attributes
-                    .contains(romacs_display_protocol::face::FaceAttributes::ITALIC)
-            })
-            .unwrap_or(false);
-        let req_size = effective_font_size(face.map(|f| f.font_size), self.default_font_size);
-
-        let span = tracing::Span::current();
-        span.record("req_family", tracing::field::display(req_family));
-        span.record("req_weight", tracing::field::display(req_weight));
-        span.record("req_italic", tracing::field::display(req_italic));
-        span.record("req_size", tracing::field::display(req_size));
-
-        // Create attributes from face
-        let attrs = self.face_to_attrs_for_text(text, face);
-
-        // Use font_size from face if available, otherwise default
-        let font_size = req_size;
-
-        // Create metrics with the face's font size
-        let line_height = font_size * 1.3;
-        let metrics = Metrics::new(font_size, line_height);
-
-        // Lay the cluster out on a single unbounded line. A finite width here
-        // makes cosmic-text apply line alignment, and the default alignment for
-        // an RTL run is to the RIGHT edge of that width — which shoves a shaped
-        // Arabic/Hebrew word to the right of its own texture (it then renders
-        // displaced from its cell). No width bound = glyphs start at the origin
-        // regardless of direction, matching FontMetricsService::shape_run.
-        let mut buffer = Buffer::new(&mut self.font_system, metrics);
-        buffer.set_size(&mut self.font_system, None, None);
-        buffer.set_text(
-            &mut self.font_system,
-            text,
-            &attrs,
-            cosmic_text::Shaping::Advanced,
-            None,
-        );
-        buffer.shape_until_scroll(&mut self.font_system, false);
-
-        // For multi-glyph sequences (e.g. emoji ZWJ), we need to composite
-        // all sub-glyphs into a single texture. Collect them first.
-        let mut sub_glyphs: Vec<SubGlyph> = Vec::new();
-
-        for run in buffer.layout_runs() {
-            for glyph in run.glyphs.iter() {
-                let advance_w = glyph.w * self.scale_factor;
-                let physical_glyph = glyph.physical((0.0, 0.0), self.scale_factor);
-                let mut cache_key = physical_glyph.cache_key;
-                cache_key.x_bin = x_bin;
-                cache_key.y_bin = y_bin;
-
-                // Instrumentation for font resolution: log requested attrs and
-                // the concrete selected font face/glyph per shaped glyph.
-                if tracing::enabled!(tracing::Level::DEBUG) {
-                    let cluster = text.get(glyph.start..glyph.end).unwrap_or("<?>");
-                    if let Some(face_info) = self.font_system.db().face(cache_key.font_id) {
-                        let selected_family = face_info
-                            .families
-                            .first()
-                            .map(|(name, _lang)| name.as_str())
-                            .unwrap_or("<unknown>");
-                        tracing::debug!(
-                            req_family = %req_family,
-                            req_weight = req_weight,
-                            req_italic = req_italic,
-                            req_size = req_size,
-                            glyph_cluster = %cluster,
-                            glyph_start = glyph.start,
-                            glyph_end = glyph.end,
-                            glyph_id = cache_key.glyph_id,
-                            glyph_advance = glyph.w,
-                            cache_weight = cache_key.font_weight.0,
-                            font_id = ?cache_key.font_id,
-                            selected_family = %selected_family,
-                            selected_postscript = %face_info.post_script_name,
-                            selected_weight = face_info.weight.0,
-                            selected_style = ?face_info.style,
-                            "cosmic selected glyph font"
-                        );
-                    } else {
-                        tracing::debug!(
-                            req_family = %req_family,
-                            req_weight = req_weight,
-                            req_italic = req_italic,
-                            req_size = req_size,
-                            glyph_cluster = %cluster,
-                            glyph_start = glyph.start,
-                            glyph_end = glyph.end,
-                            glyph_id = cache_key.glyph_id,
-                            glyph_advance = glyph.w,
-                            cache_weight = cache_key.font_weight.0,
-                            font_id = ?cache_key.font_id,
-                            "cosmic selected glyph font (face_info missing)"
-                        );
-                    }
-                }
-
-                if let Some(image) =
-                    self.glyph_image(cache_key, face, font_size, enable_subpixel, None)
-                {
-                    let width = image.width;
-                    let height = image.height;
-
-                    if width == 0 || height == 0 {
-                        continue;
-                    }
-
-                    // Position the bitmap at the glyph's PEN position within the
-                    // run (physical_glyph.x) plus its bitmap left-bearing. Using
-                    // only the bearing stacks every glyph of a multi-glyph
-                    // composite at the origin, collapsing a shaped Arabic/Indic
-                    // run (or base + combining marks) into ~one glyph width.
-                    // Single glyphs have pen x == 0, so they are unaffected.
-                    let bearing_x = physical_glyph.x as f32 + image.left as f32;
-                    let bearing_y = image.top as f32;
-
-                    let font_family_str = face.map(|f| f.font_family.as_str()).unwrap_or("(none)");
-                    tracing::debug!(
-                        "rasterize_text: text='{}' glyph U+{:04X} font='{}' content={:?} size={}x{}",
-                        text,
-                        glyph.start,
-                        font_family_str,
-                        image.content,
-                        width,
-                        height
-                    );
-
-                    let (pixel_data, pixel_kind) =
-                        self.image_sub_glyph_payload(&image, width, height, enable_subpixel);
-
-                    sub_glyphs.push(SubGlyph {
-                        bearing_x,
-                        bearing_y,
-                        width,
-                        height,
-                        pixel_data,
-                        pixel_kind,
-                        advance_width: advance_w,
-                    });
-                }
-            }
-        }
-
-        Self::composite_sub_glyphs(
-            sub_glyphs,
-            romacs_display_protocol::font::GlyphSampling::Linear,
-        )
     }
 
     /// Convert a rendered glyph image into a sub-glyph payload
@@ -1110,14 +877,13 @@ impl WgpuGlyphAtlas {
     /// `(font, glyph, advance)` answer; older/unresolved frame producers fall
     /// back to deriving the glyph id from the exact font's cmap. Hand the
     /// result to [`Self::rasterize_resolved_cluster`], skipping the per-glyph
-    /// cosmic-text `Buffer::new` + `shape_until_scroll` that `rasterize_text`
-    /// pays on every atlas miss (measured ~6% of scroll CPU: `Buffer::new`
-    /// 19% of `rasterize_text`, shaping 6%). This mirrors what Zed/GPUI and the
+    /// shaping that `rasterize_unpublished_text` pays on every atlas miss. This
+    /// mirrors what Zed/GPUI and the
     /// design's "Phase 3" glyph-level resolved fonts do — carry the glyph id to
     /// rasterization instead of re-shaping.
     ///
     /// Correctness: the font is chosen from the SAME sources the shaping path
-    /// uses (`face_to_attrs_for_text`) — the layout's per-char resolved font
+    /// uses (`exact_font_for_text`) — the layout's per-char resolved font
     /// (`frame_char_fonts`, populated for CJK/emoji/symbol fallback) first,
     /// then the face's primary resolved font — so the concrete font matches.
     /// For non-ASCII, a cmap miss returns `None` so emergency shaping can find
@@ -1148,14 +914,12 @@ impl WgpuGlyphAtlas {
         }
         let resolved_font = self.resolved_font_for_char(c, face)?;
         let resolved_font_id = resolved_font.id;
-        let weight = resolved_font.weight;
         let published_space_advance = resolved_font.space_advance_px;
         let published_glyph_advance = resolved_font.glyph_advance;
-        let font_id = self.local_fontdb_id_for(resolved_font_id)?;
-        // Use the exact font instance `render_cache_key_image` will rasterize
-        // (same id + weight), so the glyph id is guaranteed to belong to it.
-        let font = self.font_system.get_font(font_id, fontdb::Weight(weight))?;
-        let swash = font.as_swash();
+        // Use the exact face `exact_glyph_image` will rasterize, so the glyph
+        // id is guaranteed to belong to it.
+        let exact = self.exact_face_for(resolved_font_id)?;
+        let swash = exact.swash();
         let glyph_id = swash.charmap().map(c);
         if glyph_id == 0 {
             if c.is_ascii() {
@@ -1300,111 +1064,8 @@ impl WgpuGlyphAtlas {
                 None => {}
             }
         }
-        self.rasterize_text(&c.to_string(), face, x_bin, y_bin, enable_subpixel)
-    }
-
-    fn render_cache_key_image(
-        &mut self,
-        cache_key: cosmic_text::CacheKey,
-        enable_subpixel: bool,
-        requested_weight: u16,
-    ) -> Option<RasterGlyphImage> {
-        let render_mode = self.render_mode(enable_subpixel);
-        let font = self
-            .font_system
-            .get_font(cache_key.font_id, cache_key.font_weight)?;
-
-        let variable_width = font
-            .as_swash()
-            .variations()
-            .find_by_tag(swash::Tag::from_be_bytes(*b"wght"));
-        // A bold face set in a family with no bold one is emboldened, as
-        // fontconfig's `embolden' has cairo do for GNU: by an em/24 stroke.
-        let actual_weight = self.font_system.db().face(cache_key.font_id).map_or(cache_key.font_weight.0, |face| face.weight.0);
-        let embolden = if variable_width.is_none() && synthetic_bold(requested_weight, actual_weight) {
-            f32::from_bits(cache_key.font_size_bits) / 24.0
-        } else {
-            0.0
-        };
-
-        let mut scaler = self
-            .scale_context
-            .builder(font.as_swash())
-            .size(f32::from_bits(cache_key.font_size_bits))
-            .hint(!cache_key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
-        if let Some(variation) = variable_width {
-            scaler = scaler.variations(std::iter::once(swash::Setting {
-                tag: swash::Tag::from_be_bytes(*b"wght"),
-                value: f32::from(cache_key.font_weight.0)
-                    .clamp(variation.min_value(), variation.max_value()),
-            }));
-        }
-        let mut scaler = scaler.build();
-
-        let offset = if cache_key.flags.contains(CacheKeyFlags::PIXEL_FONT) {
-            Vector::new(
-                cache_key.x_bin.as_float().round() + 1.0,
-                cache_key.y_bin.as_float().round(),
-            )
-        } else {
-            Vector::new(cache_key.x_bin.as_float(), cache_key.y_bin.as_float())
-        };
-
-        let format = if render_mode == GlyphRenderMode::Subpixel {
-            Format::Subpixel
-        } else {
-            Format::Alpha
-        };
-
-        // Layered color outlines are NOT in this chain: Swash implements only
-        // COLR version 0, so every COLR face is painted by
-        // `color_glyph_image` before this function is reached. Keeping one
-        // implementation for both versions is the only way they cannot drift.
-        Render::new(&[Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
-            .format(format)
-            .offset(offset)
-            .transform(if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
-                Some(Transform::skew(
-                    Angle::from_degrees(14.0),
-                    Angle::from_degrees(0.0),
-                ))
-            } else {
-                None
-            })
-            .embolden(embolden)
-            .render(&mut scaler, cache_key.glyph_id)
-            .map(RasterGlyphImage::from_swash)
-    }
-
-    /// Rasterize one glyph from its exact face: color sources first, then the
-    /// Swash chain.
-    ///
-    /// Layered color outlines come first because Swash has no COLR version 1
-    /// implementation, and a version 1 face normally has no outline under its
-    /// emoji glyphs either — the Swash chain would return an empty bitmap.
-    /// The color sources ignore the synthetic-italic skew: engines skew
-    /// outlines, not color artwork.
-    fn glyph_image(
-        &mut self,
-        cache_key: cosmic_text::CacheKey,
-        face: Option<&Face>,
-        font_size: f32,
-        enable_subpixel: bool,
-        resolved: Option<ResolvedFontId>,
-    ) -> Option<RasterGlyphImage> {
-        if let Some(image) = self.color_glyph_image(
-            cache_key.font_id,
-            cache_key.glyph_id,
-            font_size,
-            face,
-            cache_key.x_bin,
-            cache_key.y_bin,
-            resolved,
-        ) {
-            return Some(image);
-        }
-        let requested_weight = face.map_or(cache_key.font_weight.0, |face| face.font_weight);
-        self.render_cache_key_image(cache_key, enable_subpixel, requested_weight)
+        self.rasterize_unpublished_text(&c.to_string(), face, x_bin, y_bin, enable_subpixel)
+            .and_then(|mut parts| (parts.len() == 1).then(|| parts.remove(0)))
     }
 
     /// Whether one raster holds any color glyph, which makes the whole
@@ -1420,45 +1081,17 @@ impl WgpuGlyphAtlas {
             })
     }
 
-    /// The layered-color source behind a fontdb face, when it has one.
-    ///
-    /// Exact pins register their asset up front.  A face that arrived through
-    /// semantic fallback (`prime_file`) has no recorded asset, but fontdb
-    /// still names the file it loaded, which is all the rasterizer needs: the
-    /// derivation is cached so a face is read once.
-    fn color_asset_for(&mut self, fontdb_id: fontdb::ID) -> Option<FontOutlineAsset> {
-        if let Some(asset) = self.color_font_assets.get(&fontdb_id) {
-            return Some(asset.clone());
-        }
-        let derived = {
-            let face = self.font_system.db().face(fontdb_id)?;
-            let path = match &face.source {
-                fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => path,
-                // A binary face has no durable source outside its pin.
-                fontdb::Source::Binary(_) => return None,
-            };
-            let asset = FontFileAsset::new(path.to_string_lossy().into_owned(), face.index)?;
-            FontOutlineAsset::File(asset)
-        };
-        self.color_font_assets.insert(fontdb_id, derived.clone());
-        Some(derived)
-    }
-
     /// Rasterize `glyph_id` from the face's layered color source, when the
     /// face has one. Returns `None` for every other face, which keeps the
     /// Swash path free of table checks.
-    #[allow(clippy::too_many_arguments)]
     fn color_glyph_image(
         &mut self,
-        fontdb_id: fontdb::ID,
-        glyph_id: u16,
-        font_size: f32,
+        exact: &ExactFace,
+        glyph: ExactGlyph,
         face: Option<&Face>,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
-        resolved: Option<ResolvedFontId>,
+        variations: &[(Tag, f32)],
     ) -> Option<RasterGlyphImage> {
-        let asset = self.color_asset_for(fontdb_id)?;
+        let glyph_id = glyph.glyph_id;
         let foreground = face
             .map(|face| face.foreground)
             .map(|color| {
@@ -1470,53 +1103,24 @@ impl WgpuGlyphAtlas {
                 ]
             })
             .unwrap_or([0, 0, 0, 255]);
-        let weight = face.map(|face| face.font_weight).unwrap_or(400);
-        // The caller's resolved instance comes first: two file-backed
-        // instances of the same face share one fontdb id, so the reverse map
-        // cannot tell them apart.  It remains the fallback for callers that
-        // only have the id (the reverse map keeps the latest binding).
-        let coordinates = resolved
-            .and_then(|resolved_id| self.frame_fonts.get(&resolved_id))
-            .map(|font| font.identity.variation_coords.clone())
-            .or_else(|| {
-                self.resolved_fonts_by_fontdb
-                    .get(&fontdb_id)
-                    .and_then(|resolved_id| self.frame_fonts.get(resolved_id))
-                    .map(|font| font.identity.variation_coords.clone())
-            })
-            .unwrap_or_default();
-        let variations = color_variation_settings(&coordinates, weight);
         let request = ColorGlyphRequest {
             glyph_id,
-            px_size: font_size * self.scale_factor,
+            px_size: glyph.font_size * self.scale_factor,
             palette: 0,
             foreground,
-            offset: (x_bin.as_float(), y_bin.as_float()),
-            variations: &variations,
+            offset: (glyph.x_bin.as_float(), glyph.y_bin.as_float()),
+            variations,
         };
-        match self.color_glyph_rasterizer.rasterize(&asset, &request) {
-            Ok(Some(raster)) => {
-                tracing::debug!(
-                    target: "font_boundary",
-                    glyph_id,
-                    source = ?raster.source,
-                    width = raster.width,
-                    height = raster.height,
-                    "painted a glyph from a layered color source"
-                );
-                Some(RasterGlyphImage::from_color(raster))
-            }
-            Ok(None) => None,
-            Err(error) => {
-                tracing::warn!(
-                    target: "font_boundary",
-                    glyph_id,
-                    %error,
-                    "layered color glyph rasterization failed"
-                );
-                None
-            }
-        }
+        let raster = self.color_glyph_rasterizer.rasterize(exact, &request)?;
+        tracing::debug!(
+            target: "font_boundary",
+            glyph_id,
+            source = ?raster.source,
+            width = raster.width,
+            height = raster.height,
+            "painted a glyph from a layered color source"
+        );
+        Some(RasterGlyphImage::from_color(raster))
     }
 
     /// Reset the per-character table at the start of a render pass.
@@ -1585,8 +1189,8 @@ impl WgpuGlyphAtlas {
             self.clear();
         }
         for font in fonts {
-            if let Some(asset) = font.replay.outline_asset()
-                && self.color_glyph_rasterizer.has_color_sources(asset)
+            if let Some(exact) = self.exact_face(font)
+                && self.color_glyph_rasterizer.has_color_sources(&exact)
             {
                 self.color_font_ids.insert(font.id);
             }
@@ -1632,8 +1236,8 @@ impl WgpuGlyphAtlas {
                 );
             }
             None => {
-                // Adopt an unmodified native discovery snapshot, never the
-                // layout service's mutable database or exact-font pins. Native
+                // Adopt an unmodified native discovery snapshot for the
+                // emergency path, never the layout service's state. Native
                 // catalog notifications invalidate that snapshot process-wide;
                 // later frame-generation edges force discovery again.
                 tracing::debug!(
@@ -1644,12 +1248,8 @@ impl WgpuGlyphAtlas {
             }
         }
         self.clear();
-        self.font_system = if replacing_catalog {
-            romacs_font::system::reload_font_system()
-        } else {
-            romacs_font::system::new_font_system()
-        };
-        self.font_file_cache = FontFileCache::new();
+        self.emergency = EmergencyFonts::from_catalog(replacing_catalog);
+        self.exact_faces = ExactFaceCache::new();
         self.bitmap_font_cache = BitmapFontReplayCache::new().ok();
         self.frame_fonts.clear();
         self.frame_char_fonts.clear();
@@ -1733,234 +1333,6 @@ impl WgpuGlyphAtlas {
             .map(|glyphs| resolved_glyph_stream_identity(glyphs))
     }
 
-    /// Build cosmic Attrs that replay a layout-resolved font verbatim: the
-    /// same `select_cosmic_family` family mapping and the already-effective
-    /// weight the layout probe used, so cosmic-text picks the identical
-    /// fontdb face the layout metrics came from. Primes the identity's font
-    /// file first. No fontconfig, no weight re-resolution: the render thread
-    /// makes no semantic font decision here.
-    fn pin_outline_as_family(
-        &mut self,
-        asset: &romacs_display_protocol::font::FontOutlineAsset,
-        resolved_font_id: ResolvedFontId,
-    ) -> Option<&'static str> {
-        let pinned = self
-            .font_file_cache
-            .pin_exact_asset(&mut self.font_system, asset)
-            .ok()?;
-        // Faces pinned here are shaped through their synthetic family, so the
-        // glyphs later rasterized carry THIS fontdb id.  The color stage must
-        // be able to resolve the asset — and the resolved instance's
-        // variation coordinates — from it, or a color face shaped on this
-        // path would rasterize as a monochrome outline, or as the default
-        // instance.
-        let fontdb_id = pinned.fontdb_id();
-        self.color_font_assets
-            .entry(fontdb_id)
-            .or_insert_with(|| asset.clone());
-        self.resolved_fonts_by_fontdb
-            .insert(fontdb_id, resolved_font_id);
-        Some(pinned.family())
-    }
-
-    fn exact_attrs_for_resolved_font(&mut self, font: &ResolvedFont) -> Option<Attrs<'static>> {
-        let FontReplay::Swash { asset } = &font.replay else {
-            return None;
-        };
-        // Every resolved file face is exact, not merely variable fonts: TTC
-        // faces and same-family static files are equally capable of being
-        // re-selected incorrectly by semantic attributes.
-        let synthetic = self.pin_outline_as_family(asset, font.id)?;
-        let mut attrs = Attrs::new()
-            .family(Family::Name(synthetic))
-            .weight(Weight(font.weight));
-        attrs = match font.slant {
-            FontSlantKind::Normal => attrs,
-            FontSlantKind::Italic => attrs.style(Style::Italic),
-            FontSlantKind::Oblique => attrs.style(Style::Oblique),
-        };
-        Some(attrs)
-    }
-
-    fn record_emergency_font_fallback(&mut self, face: &Face, reason: &'static str) {
-        self.unresolved_face_text_total += 1;
-        if self.unresolved_face_warned.insert(face.id) {
-            tracing::warn!(
-                target: "font_boundary",
-                face_id = face.id.get(),
-                family = %face.font_family,
-                weight = face.font_weight,
-                lisp_name = face.lisp_name.as_deref().unwrap_or(""),
-                reason,
-                "resolved GUI font could not be replayed; using emergency font fallback"
-            );
-        }
-    }
-
-    fn intern_family(&mut self, family: &str) -> &'static str {
-        if let Some(&existing) = self.interned_families.get(family) {
-            existing
-        } else {
-            let leaked: &'static str = Box::leak(family.to_string().into_boxed_str());
-            self.interned_families.insert(leaked);
-            leaked
-        }
-    }
-
-    fn face_to_attrs_for_text(&mut self, text: &str, face: Option<&Face>) -> Attrs<'static> {
-        let mut attrs = Attrs::new();
-
-        if let Some(f) = face {
-            let requested_italic = f
-                .attributes
-                .contains(romacs_display_protocol::face::FaceAttributes::ITALIC);
-            let resolved = self.face_resolved_font(f).cloned();
-
-            // Prime the exact font file in fontdb, but keep the family name that
-            // Fontconfig/Emacs already selected so TTC collections stay stable.
-            // The layout-resolved identity wins; `font_file_path` is the C-FFI
-            // bridge for faces realized outside the Rust layout engine.
-            let prime_path = match resolved.as_ref() {
-                Some(font) => font
-                    .replay
-                    .file_asset()
-                    .map(|asset| asset.path().to_owned()),
-                None => f.font_file_path.clone(),
-            };
-            if let Some(ref path) = prime_path {
-                let _ = self.font_file_cache.prime_file(&mut self.font_system, path);
-            }
-            let mut effective_family = f.font_family.clone();
-            let mut effective_weight = f.font_weight;
-            let mut effective_style = if requested_italic {
-                Some(Style::Italic)
-            } else {
-                None
-            };
-
-            // Choose the font by what the cluster's presentation actually
-            // requires, not by a selector char's own font.
-            //
-            // Representative-char policy shared with the layout side (emoji
-            // presentation via U+FE0F, else first glyph-bearing non-ASCII
-            // char) so both threads make the same fallback decision.
-            let repr_char =
-                romacs_font::cluster::representative_char_for_cluster(text);
-            if let Some(ch) = repr_char {
-                // Layout-resolved per-char fallback: replay the exact font
-                // the measurement pass selected for this (face, char).
-                if let Some(font) = self
-                    .frame_char_fonts
-                    .get(&f.id)
-                    .and_then(|by_char| by_char.get(&ch))
-                    .and_then(|binding| self.frame_fonts.get(&binding.resolved_font_id))
-                    .cloned()
-                {
-                    if let Some(attrs) = self.exact_attrs_for_resolved_font(&font) {
-                        return attrs;
-                    }
-                    effective_family = font.family;
-                    effective_weight = font.weight;
-                    effective_style = match font.slant {
-                        FontSlantKind::Normal => None,
-                        FontSlantKind::Italic => Some(Style::Italic),
-                        FontSlantKind::Oblique => Some(Style::Oblique),
-                    };
-                    self.record_emergency_font_fallback(f, "exact char font is not openable");
-                }
-                // Diagnosed boundary violation for a character whose exact
-                // layout-selected font was absent or could not be replayed.
-                // Preserve the already published effective family for a
-                // deterministic best-effort glyph. The renderer must never
-                // repeat semantic platform selection: doing so could produce
-                // glyph IDs from a different face than layout measured.
-                tracing::trace!(
-                    target: "font_boundary",
-                    face_id = f.id.get(),
-                    family = %effective_family,
-                    ch = %ch,
-                    "render-side exact font missing"
-                );
-            } else if let Some(font) = resolved.as_ref().cloned() {
-                // Exact face-primary path: no per-char fallback needed and
-                // layout resolved this face's font — replay it verbatim.
-                if let Some(attrs) = self.exact_attrs_for_resolved_font(&font) {
-                    return attrs;
-                }
-                effective_family = font.family;
-                effective_weight = font.weight;
-                effective_style = match font.slant {
-                    FontSlantKind::Normal => None,
-                    FontSlantKind::Italic => Some(Style::Italic),
-                    FontSlantKind::Oblique => Some(Style::Oblique),
-                };
-                self.record_emergency_font_fallback(f, "exact primary font is not openable");
-            }
-
-            if resolved.is_none() && prime_path.is_none() {
-                // Emergency fallback: GUI text reached the render thread with
-                // no resolved font identity and no font-file bridge, so the
-                // semantic selection below is the renderer's own decision
-                // (design §10). Normal GUI text must never take this path.
-                self.record_emergency_font_fallback(f, "layout published no font identity");
-            }
-
-            attrs = match romacs_font::font_match::select_cosmic_family(
-                &self.font_system,
-                &effective_family,
-            ) {
-                romacs_font::font_match::CosmicFamilySelection::Name(family) => {
-                    let interned = self.intern_family(family);
-                    attrs.family(Family::Name(interned))
-                }
-                romacs_font::font_match::CosmicFamilySelection::Monospace => {
-                    attrs.family(Family::Monospace)
-                }
-                romacs_font::font_match::CosmicFamilySelection::Serif => {
-                    attrs.family(Family::Serif)
-                }
-                romacs_font::font_match::CosmicFamilySelection::SansSerif => {
-                    attrs.family(Family::SansSerif)
-                }
-            };
-
-            // Font weight: clamp to the closest available weight in this family,
-            // so missing weights stay within-family instead of jumping to unrelated
-            // common fallback families.
-            let effective_weight =
-                romacs_font::font_match::resolve_weight_in_family(
-                    &self.font_system,
-                    &effective_family,
-                    effective_weight,
-                    effective_style.is_some(),
-                );
-            if effective_weight != f.font_weight || effective_style.is_some() != requested_italic {
-                tracing::debug!(
-                    "font normalize: family='{}' requested_weight={} resolved_weight={} requested_italic={} resolved_style={:?}",
-                    effective_family,
-                    f.font_weight,
-                    effective_weight,
-                    requested_italic,
-                    effective_style
-                );
-            }
-            attrs = attrs.weight(Weight(effective_weight));
-
-            // Font style (italic)
-            if let Some(style) = effective_style {
-                attrs = attrs.style(style);
-            }
-        } else {
-            // Faceless text before any frame gave a default face: cosmic's
-            // generic family is a selection over the whole catalog, which
-            // opens every font in it the first time (design §10).
-            self.unresolved_face_text_total += 1;
-            attrs = attrs.family(Family::Monospace);
-        }
-
-        attrs
-    }
-
     /// Clear the cache
     pub fn clear(&mut self) {
         tracing::debug!(
@@ -1975,45 +1347,13 @@ impl WgpuGlyphAtlas {
         self.atlas_pages.clear();
         self.cached_char_width = None;
         self.cached_font_ascent = None;
-        self.resolved_fontdb_ids.clear();
-        self.resolved_fonts_by_fontdb.clear();
-        self.color_font_assets.clear();
+        self.emergency.forget_color_assets();
         self.color_glyph_rasterizer.clear();
         self.color_font_ids.clear();
         // A missing/replaced platform font can become available after the
-        // render-side generation reset. Keep successful fontdb registrations,
-        // but let the shared materializer retry only its failed observations.
-        self.font_file_cache.retry_failed_exact_faces();
-    }
-
-    /// Map a layout-resolved font identity to this FontSystem's own fontdb
-    /// face id, priming the font file if needed. Layout-side fontdb ids are
-    /// generation-local to the LAYOUT FontSystem and never cross the
-    /// boundary; the durable identity (file path + face index) does.
-    fn local_fontdb_id_for(&mut self, resolved_font_id: ResolvedFontId) -> Option<fontdb::ID> {
-        if let Some(&cached) = self.resolved_fontdb_ids.get(&resolved_font_id) {
-            return cached;
-        }
-        let Some(font) = self.frame_fonts.get(&resolved_font_id).cloned() else {
-            // Not cached: the table entry may arrive with a later frame.
-            return None;
-        };
-        let FontReplay::Swash { asset } = &font.replay else {
-            self.resolved_fontdb_ids.insert(resolved_font_id, None);
-            return None;
-        };
-        let found = self
-            .font_file_cache
-            .pin_exact_asset(&mut self.font_system, asset)
-            .ok()
-            .map(crate::font_materializer::PinnedFontFace::fontdb_id);
-        if let Some(fontdb_id) = found {
-            self.color_font_assets.insert(fontdb_id, asset.clone());
-            self.resolved_fonts_by_fontdb
-                .insert(fontdb_id, resolved_font_id);
-        }
-        self.resolved_fontdb_ids.insert(resolved_font_id, found);
-        found
+        // render-side generation reset. Keep the faces that opened, but retry
+        // the failed ones.
+        self.exact_faces.retry_failed();
     }
 
     /// Rasterize a layout-shaped cluster from its exact (font, glyph id)
@@ -2037,24 +1377,14 @@ impl WgpuGlyphAtlas {
             let font = self.frame_fonts.get(&glyph.resolved_font_id)?.clone();
             match &font.replay {
                 FontReplay::Swash { .. } => {
-                    let font_id = self.local_fontdb_id_for(glyph.resolved_font_id)?;
-                    let cache_key = cosmic_text::CacheKey {
-                        font_id,
+                    let exact = ExactGlyph {
                         glyph_id: glyph.glyph_id.as_u16()?,
-                        font_size_bits: (font_size * scale).to_bits(),
+                        font_size,
                         x_bin,
                         y_bin,
-                        font_weight: fontdb::Weight(font.weight),
-                        // An italic face set in an upright font is slanted.
-                        flags: if synthetic_italic(face, font.slant) { CacheKeyFlags::FAKE_ITALIC } else { CacheKeyFlags::empty() },
-                    };
-                    let image = self.glyph_image(
-                        cache_key,
-                        face,
-                        font_size,
                         enable_subpixel,
-                        Some(glyph.resolved_font_id),
-                    )?;
+                    };
+                    let image = self.exact_glyph_image(&font, exact, face)?;
                     let width = image.width;
                     let height = image.height;
                     if width == 0 || height == 0 {
@@ -2157,11 +1487,6 @@ impl WgpuGlyphAtlas {
     /// Get the default font size
     pub fn default_font_size(&self) -> f32 {
         self.default_font_size
-    }
-
-    /// Get the default line height
-    pub(crate) fn default_line_height(&self) -> f32 {
-        self.default_line_height
     }
 
     /// Get the default font's character width (logical pixels).
@@ -2897,10 +2222,7 @@ impl WgpuGlyphAtlas {
         // fallback, e.g. renderer-owned chrome text).
         let results = self
             .rasterize_shaped_cluster_if_published(text, face, x_bin, y_bin, enable_subpixel)
-            .or_else(|| {
-                self.rasterize_text(text, face, x_bin, y_bin, enable_subpixel)
-                    .map(|result| vec![result])
-            })
+            .or_else(|| self.rasterize_unpublished_text(text, face, x_bin, y_bin, enable_subpixel))
             .ok_or(GlyphAtlasError::RasterizeFailed)?;
 
         let mut handles = Vec::with_capacity(results.len());
@@ -3039,5 +2361,3 @@ fn effective_font_size(face_size: Option<f32>, default_font_size: f32) -> f32 {
 
 #[cfg(test)]
 mod tests;
-
-mod menu;

@@ -2,11 +2,9 @@
 
 use super::RenderApp;
 use super::frame_windows::GuiFrameWindowState;
-use super::state::PointerCursorIntent;
 use crate::thread_comm::{
     InputEvent, PointerAction, PointerPosition, PointerTarget, PositionedPointerInput,
 };
-use romacs_display_protocol::TransportModifierBit;
 use romacs_renderer_wgpu::model::store::ModelDrag;
 
 use winit::dpi::PhysicalPosition;
@@ -177,9 +175,6 @@ impl PointerOwner {
         }
     }
 
-    pub(super) fn permits_native_chrome(self) -> bool {
-        matches!(self, Self::Root { .. } | Self::Expose { .. })
-    }
 }
 
 impl RenderApp {
@@ -403,93 +398,57 @@ impl RenderApp {
         }
         if self.frame_windows.get_by_winit(window_id).is_some() {
             let mut event = None;
-            let mut handled_chrome = false;
             if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
                 let x = window_state.render.mouse_pos.0;
                 let y = window_state.render.mouse_pos.1;
                 let pointer_owner = Self::pointer_owner(window_state, x, y);
-                if state == ElementState::Pressed && button == MouseButton::Left {
-                    if window_state.drag_resize_for_current_edge() {
-                        handled_chrome = true;
-                    }
-
-                    if !handled_chrome
-                        && Self::frame_window_titlebar_hit_test(window_state, x, y) > 0
-                    {
-                        match Self::frame_window_titlebar_hit_test(window_state, x, y) {
-                            2 => {
-                                event = Some(InputEvent::WindowClose {
-                                    emacs_frame_id: window_state.render.emacs_frame_id,
-                                });
-                            }
-                            action => {
-                                window_state.handle_titlebar_action(action);
-                            }
-                        }
-                        handled_chrome = true;
-                    }
-
-                    if !handled_chrome
-                        && !window_state.chrome().decorations_enabled
-                        && (self.modifiers & TransportModifierBit::Super.mask()) != 0
-                    {
-                        window_state.drag_window();
-                        handled_chrome = true;
-                    }
-                }
-
-                if handled_chrome {
-                    // Chrome consumed the click/release; do not also deliver it
-                    // as a buffer mouse event.
-                } else {
-                    let btn = match button {
-                        MouseButton::Left => 1,
-                        MouseButton::Middle => 2,
-                        MouseButton::Right => 3,
-                        MouseButton::Back => 4,
-                        MouseButton::Forward => 5,
-                        other => other as u32 + 1,
-                    };
-                    let (ev_x, ev_y, target_fid) =
-                        pointer_owner.raw_target().unwrap_or_else(|| {
-                            Self::pointer_target_for_frame_window(
-                                window_state,
-                                window_state.render.mouse_pos.0,
-                                window_state.render.mouse_pos.1,
-                            )
-                        });
-                    // iMouse click state (docs/display-engine/SHADER_SURFACES.md):
-                    // a press over a shader-surface glyph routes the press
-                    // position into that surface's iMouse.zw. Render-thread
-                    // internal, like hover; the Lisp event below is unchanged.
-                    if state == ElementState::Pressed
-                        && let Some((surface_id, u, v)) = Self::surface_target_for_frame_window(
-                            &window_state.render,
-                            target_fid,
-                            ev_x,
-                            ev_y,
+                let btn = match button {
+                    MouseButton::Left => 1,
+                    MouseButton::Middle => 2,
+                    MouseButton::Right => 3,
+                    MouseButton::Back => 4,
+                    MouseButton::Forward => 5,
+                    other => other as u32 + 1,
+                };
+                let (ev_x, ev_y, target_fid) =
+                    pointer_owner.raw_target().unwrap_or_else(|| {
+                        Self::pointer_target_for_frame_window(
+                            window_state,
+                            window_state.render.mouse_pos.0,
+                            window_state.render.mouse_pos.1,
                         )
-                        && let Some(renderer) = self.renderer.as_mut()
-                    {
-                        renderer.surface_mouse_press(surface_id, u, v);
-                    }
-                    let position = PointerPosition {
-                        x: ev_x,
-                        y: ev_y,
-                        target_frame_id: target_fid,
-                    };
-                    let action = PointerAction::Button {
-                        button: btn,
-                        pressed: state == ElementState::Pressed,
-                        modifiers: self.modifiers,
-                    };
-                    event = Some(Self::positioned_pointer_input_event(
+                    });
+                // iMouse click state (docs/display-engine/SHADER_SURFACES.md):
+                // a press over a shader-surface glyph routes the press
+                // position into that surface's iMouse.zw. Render-thread
+                // internal, like hover; the Lisp event below is unchanged.
+                if state == ElementState::Pressed
+                    && let Some((surface_id, u, v)) = Self::surface_target_for_frame_window(
                         &window_state.render,
-                        pointer_owner,
-                        position,
-                        action,
-                    ));
+                        target_fid,
+                        ev_x,
+                        ev_y,
+                    )
+                    && let Some(renderer) = self.renderer.as_mut()
+                {
+                    renderer.surface_mouse_press(surface_id, u, v);
                 }
+                let position = PointerPosition {
+                    x: ev_x,
+                    y: ev_y,
+                    target_frame_id: target_fid,
+                };
+                let action = PointerAction::Button {
+                    button: btn,
+                    pressed: state == ElementState::Pressed,
+                    modifiers: self.modifiers,
+                };
+                event = Some(Self::positioned_pointer_input_event(
+                    &window_state.render,
+                    pointer_owner,
+                    position,
+                    action,
+                ));
             }
             if let Some(event) = event {
                 self.dispatch_pointer_input(event);
@@ -507,7 +466,6 @@ impl RenderApp {
         if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
             let mut event = None;
             let scale = window_state.scale_factor();
-            let (native_w, native_h) = window_state.native_size();
             let lx = (position.x / scale) as f32;
             let ly = (position.y / scale) as f32;
             window_state.render.set_mouse_pos((lx, ly));
@@ -516,41 +474,6 @@ impl RenderApp {
             }
             let mut dirty = false;
             let pointer_owner = Self::pointer_owner(window_state, lx, ly);
-
-            let edge = Self::detect_resize_edge_for_chrome(
-                window_state.chrome(),
-                native_w as f32 / scale as f32,
-                native_h as f32 / scale as f32,
-                lx,
-                ly,
-            );
-            if edge != window_state.chrome().resize_edge {
-                window_state.chrome_mut().resize_edge = edge;
-            }
-
-            if !window_state.chrome().decorations_enabled {
-                let new_hover = if pointer_owner.permits_native_chrome() {
-                    Self::frame_window_titlebar_hit_test(window_state, lx, ly)
-                } else {
-                    0
-                };
-                if new_hover != window_state.chrome().titlebar_hover {
-                    window_state.chrome_mut().titlebar_hover = new_hover;
-                    dirty = true;
-                }
-            }
-
-            let cursor_intent = PointerCursorIntent::resolve(
-                edge,
-                !window_state.chrome().decorations_enabled
-                    && matches!(window_state.chrome().titlebar_hover, 2..=4),
-            );
-            if cursor_intent != window_state.chrome().cursor_intent {
-                window_state.chrome_mut().cursor_intent = cursor_intent;
-                if let Some(window) = window_state.window() {
-                    window.set_cursor(cursor_intent.icon().into());
-                }
-            }
 
             window_state.set_mouse_hidden_for_typing(false);
 
@@ -685,9 +608,6 @@ impl RenderApp {
                 frame: target_fid,
                 height: frame.map_or(1.0, |frame| frame.height),
                 scale,
-                x11_factor: frame
-                    .map(|frame| frame.scroll_input_policy.x11_delta_factor)
-                    .unwrap_or(1.0),
                 modifiers: self.modifiers,
                 device,
             };

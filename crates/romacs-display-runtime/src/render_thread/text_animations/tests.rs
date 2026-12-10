@@ -95,11 +95,11 @@ fn a_thread_is_placed_on_its_laid_row_and_never_over_other_text() {
                                        ("that wrapped once", 4, 64.0), ("⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤ running", 5, 80.0)];
     let mut frame = FrameGlyphBuffer::new();
     frame.char_width = 8.0;
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     for (line, grid_row, y) in rows {
         for (c, ch) in line.chars().enumerate() {
-            frame.add_char_on_row(ch, (c as f32 * 8.0, 100.0 + y, grid_row), (8.0, 16.0, 12.0),
-                                  FaceId::new(0), BoxVerticalEdges::Both);
+            frame_b.add_char(ch, (c as f32 * 8.0, 100.0 + y, grid_row), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
         }
     }
     // The layout's rows, the text area's top at 100 px in the frame.
@@ -138,10 +138,11 @@ fn window_text(window: u64) -> FrameGlyphBuffer {
     use romacs_display_protocol::types::{DisplayWindowId, FaceId};
     let mut frame = FrameGlyphBuffer::new();
     frame.char_width = 8.0;
-    frame.set_draw_context(DisplayWindowId::new(window.try_into().unwrap()), GlyphRowRole::Text, None);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(window.try_into().unwrap()), GlyphRowRole::Text, None);
     for (c, ch) in (0u16..).zip("ab R cd".chars()) {
-        frame.add_char_on_row(ch, (f32::from(c) * 8.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-        if let Some(FrameGlyph::Char { byte, .. }) = frame.glyphs.last_mut() { *byte = Some(u32::from(c)); }
+        frame_b.add_char(ch, (f32::from(c) * 8.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
+        if let Some(FrameGlyph::Char { byte, .. }) = frame_b.glyphs.last_mut() { *byte = Some(u32::from(c)); }
     }
     frame
 }

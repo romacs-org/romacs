@@ -5,8 +5,8 @@ use super::super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, Rounded
 use romacs_display_protocol::FaceId;
 use romacs_display_protocol::types::Rect;
 
-/// One face paint of a primitive: the face, the immutable domain its
-/// gradient or stipple is anchored to, and the clip it is drawn under.
+/// One face paint of a primitive: the face, the domain it fills, and the
+/// clip it is drawn under.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct FacePaint {
     face_id: FaceId,
@@ -34,6 +34,11 @@ impl FacePaint {
     pub(super) const fn domain(self) -> Rect {
         self.domain
     }
+}
+
+/// CLIP, a rect in a frame's coordinates, moved by OFFSET into its target's.
+pub(super) fn moved(clip: Option<Rect>, (dx, dy): (f32, f32)) -> Option<Rect> {
+    clip.map(|clip| Rect { x: clip.x + dx, y: clip.y + dy, ..clip })
 }
 
 pub(super) fn clip_geometry(

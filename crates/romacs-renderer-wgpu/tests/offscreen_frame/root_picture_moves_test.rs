@@ -82,7 +82,7 @@ fn height(at: usize) -> f32 {
 }
 
 fn text_face(frame: &mut FrameGlyphBuffer, id: u32, bg: Color) {
-    frame.set_face(FaceId::new(id), Color::rgb(0.9, 0.9, 0.85), Some(bg), 400, false, 0, None, 0, None, 0, None);
+    frame.set_face_with_font(FaceId::new(id), Color::rgb(0.9, 0.9, 0.85), Some(bg), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
     frame.faces.get_mut(&FaceId::new(id)).unwrap().font_size = 6.0;
 }
 
@@ -125,8 +125,9 @@ fn view_frame(view: View, scale: f32, extras: Extras) -> FrameGlyphBuffer {
         FringeBitmapData { bits: vec![0xC000, 0x0000, 0x0000], width: 2, height: 3, period: 3, align: 0 },
     );
     let window = DisplayWindowId::new(1);
-    frame.set_draw_context(window, GlyphRowRole::Text, Some(Rect::new(0.0, 0.0, width, body)));
-    frame.add_background(0.0, 0.0, width, body, BG);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(window, GlyphRowRole::Text, Some(Rect::new(0.0, 0.0, width, body)));
+    frame_b.add_background(0.0, 0.0, width, body, BG);
     let (mut y, mut cursor_y) = (0.0, 0.0);
     for at in view.first.. {
         if y >= body {
@@ -140,28 +141,27 @@ fn view_frame(view: View, scale: f32, extras: Extras) -> FrameGlyphBuffer {
         for (col, ch) in text.chars().enumerate() {
             let underlined = extras.underlined && at == UNDERLINED_LINE;
             let short = if underlined && col >= 4 { 1.0 } else { 0.0 };
-            frame.add_char(ch, 2.0 + col as f32 * CELL, y, CELL, h - short, 6.0, false);
-            if underlined && let Some(FrameGlyph::Char { face_id, .. }) = frame.glyphs.last_mut() {
-                *face_id = FaceId::new(if col < 4 { view.lead } else { UNDER });
-            }
-            if extras.inky && at == INKY_LINE
-                && let Some(FrameGlyph::Char { face_id, .. }) = frame.glyphs.last_mut()
-            {
-                *face_id = FaceId::new(BIG);
-            }
+            let face = if extras.inky && at == INKY_LINE {
+                BIG
+            } else if underlined {
+                if col < 4 { view.lead } else { UNDER }
+            } else {
+                NORMAL
+            };
+            frame_b.add_char(ch, (2.0 + col as f32 * CELL, y, frame_b.slot_row(y)), (CELL, h - short, 6.0), FaceId::new(face), BoxVerticalEdges::Both);
         }
         if at == FRINGE_LINE && !extras.cornered {
-            frame.push_fringe_bitmap(0.0, y, 2.0, h, 1, FaceId::new(NORMAL), FringeSide::Left);
+            frame_b.push_fringe_bitmap((0.0, y, 2.0, h), 1, FaceId::new(NORMAL), FringeSide::Left);
         }
         if extras.tiled && at == TILED_LINE {
-            frame.push_fringe_bitmap(0.0, y, 2.0, h, 2, FaceId::new(NORMAL), FringeSide::Left);
+            frame_b.push_fringe_bitmap((0.0, y, 2.0, h), 2, FaceId::new(NORMAL), FringeSide::Left);
         }
         let end = 2.0 + text.chars().count() as f32 * CELL;
         let right = if extras.cornered { width - 10.0 } else { width };
-        frame.add_stretch(end, y, (right - end).max(0.0), h, BG, FaceId::new(NORMAL), false);
+        frame_b.add_stretch((end, y, frame_b.slot_row(y)), ((right - end).max(0.0), h), BG, FaceId::new(NORMAL), romacs_display_protocol::frame_glyphs::StretchLook::default());
         if at == IMAGE_LINE {
             let x = 2.0 + 14.0 * CELL;
-            frame.glyphs.push(FrameGlyph::Image {
+            frame_b.glyphs.push(FrameGlyph::Image {
                 window_id: window,
                 row_role: GlyphRowRole::Text,
                 clip_rect: Some(Rect::new(0.0, 0.0, width, body)),
@@ -185,7 +185,7 @@ fn view_frame(view: View, scale: f32, extras: Extras) -> FrameGlyphBuffer {
         // its top edge on the first row; cornered, its right corners start
         // where the rows end.
         let right = if extras.cornered { width - 6.0 } else { width + 6.0 };
-        frame.panes.push(romacs_display_protocol::frame_glyphs::Pane {
+        frame_b.panes.push(romacs_display_protocol::frame_glyphs::Pane {
             bounds: Rect::new(-6.0, 0.0, right + 6.0, body + ROW),
             radius: 4.0,
             edge: Some(Color::rgb(0.9, 0.9, 0.2)),
@@ -193,19 +193,16 @@ fn view_frame(view: View, scale: f32, extras: Extras) -> FrameGlyphBuffer {
         });
     }
     if extras.bordered {
-        frame.set_draw_context(window, GlyphRowRole::Text, Some(Rect::new(0.0, 2.0 * ROW, width, 2.0 * ROW)));
-        frame.add_border(width - 6.0, 0.0, 2.0, body, Color::rgb(0.8, 0.2, 0.2));
+        frame_b.set_draw_context(window, GlyphRowRole::Text, Some(Rect::new(0.0, 2.0 * ROW, width, 2.0 * ROW)));
+        frame_b.add_border(width - 6.0, 0.0, 2.0, body, Color::rgb(0.8, 0.2, 0.2));
     }
-    frame.set_draw_context(window, GlyphRowRole::ModeLine, None);
+    frame_b.set_draw_context(window, GlyphRowRole::ModeLine, None);
     if extras.cornered {
-        frame.push_fringe_bitmap(0.0, body, 2.0, ROW, 1, FaceId::new(NORMAL), FringeSide::Left);
+        frame_b.push_fringe_bitmap((0.0, body, 2.0, ROW), 1, FaceId::new(NORMAL), FringeSide::Left);
     }
-    frame.add_stretch(0.0, body, width, ROW, Color::rgb(0.35, 0.35, 0.4), FaceId::new(MODE), false);
+    frame_b.add_stretch((0.0, body, frame_b.slot_row(body)), (width, ROW), Color::rgb(0.35, 0.35, 0.4), FaceId::new(MODE), romacs_display_protocol::frame_glyphs::StretchLook::default());
     for (at, ch) in "-:-- scratch".chars().enumerate() {
-        frame.add_char(ch, 2.0 + at as f32 * CELL, body, CELL, ROW, 6.0, false);
-        if let Some(FrameGlyph::Char { face_id, .. }) = frame.glyphs.last_mut() {
-            *face_id = FaceId::new(MODE);
-        }
+        frame_b.add_char(ch, (2.0 + at as f32 * CELL, body, frame_b.slot_row(body)), (CELL, ROW, 6.0), FaceId::new(MODE), BoxVerticalEdges::Both);
     }
     let (row, col) = view.cursor;
     frame.window_cursors.push(WindowCursor {
@@ -249,19 +246,13 @@ fn scrolls() -> Vec<(&'static str, View, Option<u64>)> {
 }
 
 fn load_image(h: &mut Harness) {
-    let mut argb = Vec::new();
+    let mut rgba = Vec::new();
     for y in 0..6u32 {
         for _ in 0..6 {
-            argb.extend_from_slice(if y < 3 { &[255, 255, 0, 0] } else { &[255, 0, 0, 255] });
+            rgba.extend_from_slice(if y < 3 { &[255, 0, 0, 255] } else { &[0, 0, 255, 255] });
         }
     }
-    h.renderer.load_image_argb32_with_id(test_image_load(IMAGE), &argb, 6, 6, 24);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while std::time::Instant::now() < deadline && !h.renderer.is_image_ready(ImageId::new(IMAGE)) {
-        h.renderer.process_pending_images();
-        std::thread::yield_now();
-    }
-    assert!(h.renderer.is_image_ready(ImageId::new(IMAGE)), "test image must decode");
+    upload_test_image(&mut h.renderer, IMAGE, (6, 6), rgba);
 }
 
 fn scrolled_through_picture_equals_whole(scale: f32, extras: Extras) {
@@ -278,7 +269,7 @@ fn scrolled_through_picture_equals_whole(scale: f32, extras: Extras) {
         let mapping = mapping_for_scale(&frame, W, H, scale);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, &frame, &mut h.atlas, mapping, true, None);
+        h.renderer.render_frame_glyphs(&whole_view, &frame, &mut h.atlas, mapping, true);
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
         let target = PaintTarget { view: &view, mapping, cursor_visible: true };
@@ -392,24 +383,22 @@ fn seam_frame(rows: &[&str], first: usize, left: bool) -> FrameGlyphBuffer {
         face.underline_thickness = 1;
     }
     let body = 4.0 * SEAM_ROW;
-    let put = |frame: &mut FrameGlyphBuffer, window: i64, x0: f32, y: f32, text: &str, face: u32| {
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    let put = |frame: &mut romacs_display_protocol::FrameGlyphBuilder<'_>, window: i64, x0: f32, y: f32, text: &str, face: u32| {
         frame.set_draw_context(DisplayWindowId::new(window), GlyphRowRole::Text, None);
         for (col, ch) in text.chars().enumerate() {
-            frame.add_char(ch, x0 + col as f32 * SEAM_CELL, y, SEAM_CELL, SEAM_ROW, 8.0, false);
-            if let Some(FrameGlyph::Char { face_id, .. }) = frame.glyphs.last_mut() {
-                *face_id = FaceId::new(face);
-            }
+            frame.add_char(ch, (x0 + col as f32 * SEAM_CELL, y, frame.slot_row(y)), (SEAM_CELL, SEAM_ROW, 8.0), FaceId::new(face), BoxVerticalEdges::Both);
         }
     };
     if left {
-        frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-        frame.add_background(0.0, 0.0, 50.0, body, BG);
-        put(&mut frame, 1, 1.0, 0.0, "leftwin", SEAM_LEFT);
+        frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+        frame_b.add_background(0.0, 0.0, 50.0, body, BG);
+        put(&mut frame_b, 1, 1.0, 0.0, "leftwin", SEAM_LEFT);
     }
-    frame.set_draw_context(DisplayWindowId::new(2), GlyphRowRole::Text, None);
-    frame.add_background(50.0, 0.0, W as f32 - 50.0, body, BG);
+    frame_b.set_draw_context(DisplayWindowId::new(2), GlyphRowRole::Text, None);
+    frame_b.add_background(50.0, 0.0, W as f32 - 50.0, body, BG);
     for (row, text) in rows.iter().skip(first).take(4).enumerate() {
-        put(&mut frame, 2, 50.0, row as f32 * SEAM_ROW, text, SEAM_RIGHT);
+        put(&mut frame_b, 2, 50.0, row as f32 * SEAM_ROW, text, SEAM_RIGHT);
     }
     frame
 }
@@ -421,7 +410,7 @@ fn drawn_whole(h: &mut Harness, frame: &FrameGlyphBuffer) -> Vec<u8> {
     let mapping = mapping_for_scale(frame, W, H, 1.0);
     h.atlas.set_current_frame_fonts(frame.font_bindings());
     let (texture, view) = make_tex(&h.renderer, "whole");
-    h.renderer.render_frame_glyphs(&view, frame, &mut h.atlas, mapping, false, None);
+    h.renderer.render_frame_glyphs(&view, frame, &mut h.atlas, mapping, false);
     read_tex(&h.renderer, &texture)
 }
 
@@ -435,7 +424,7 @@ fn through_picture(h: &mut Harness, frames: &[FrameGlyphBuffer], scale: f32) -> 
         let mapping = mapping_for_scale(frame, W, H, scale);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, false, None);
+        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, false);
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
         let target = PaintTarget { view: &view, mapping, cursor_visible: false };
@@ -499,11 +488,12 @@ fn a_band_moved_to_a_dimmed_pane_s_edge_at_seven_times_equals_it_drawn_whole() {
         frame.background = Color::rgb(0.0, 0.0, 0.4);
         text_face(&mut frame, NORMAL, BG);
         frame.faces.get_mut(&FaceId::new(NORMAL)).unwrap().font_size = 2.0;
-        frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-        frame.add_background(0.0, 0.0, 13.0, 9.0, BG);
+        let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+        frame_b.add_background(0.0, 0.0, 13.0, 9.0, BG);
         for (y, text) in rows {
             for (col, ch) in text.chars().enumerate() {
-                frame.add_char(ch, 2.0 + 2.0 * f32::from(u8::try_from(col).unwrap()), y, 2.0, 3.0, 2.0, false);
+                frame_b.add_char(ch, (2.0 + 2.0 * f32::from(u8::try_from(col).unwrap()), y, frame_b.slot_row(y)), (2.0, 3.0, 2.0), FaceId::new(NORMAL), BoxVerticalEdges::Both);
             }
         }
         frame.panes.push(romacs_display_protocol::frame_glyphs::Pane {
@@ -534,19 +524,20 @@ fn split_frame(left: usize, right: usize) -> FrameGlyphBuffer {
         1,
         FringeBitmapData { bits: vec![0xFFFF; 8], width: 16, height: 8, period: 0, align: 0 },
     );
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
     for (window, x0, lines, first) in [(1, 0.0, LEFT, left), (2, 48.0, RIGHT, right)] {
-        frame.set_draw_context(DisplayWindowId::new(window), GlyphRowRole::Text, None);
-        frame.add_background(x0, 0.0, 46.0, 5.0 * ROW, BG);
+        frame_b.set_draw_context(DisplayWindowId::new(window), GlyphRowRole::Text, None);
+        frame_b.add_background(x0, 0.0, 46.0, 5.0 * ROW, BG);
         for (row, line) in lines.iter().skip(first).take(5).enumerate() {
             let y = row as f32 * ROW;
             if *line == "~" {
-                frame.push_fringe_bitmap(x0, y, 2.0, ROW, 1, FaceId::new(NORMAL), FringeSide::Left);
+                frame_b.push_fringe_bitmap((x0, y, 2.0, ROW), 1, FaceId::new(NORMAL), FringeSide::Left);
                 continue;
             }
             for (col, ch) in line.chars().enumerate() {
                 // The right window's two cells end at 60: the bitmap reaches 64.
                 let indent = if window == 1 { 12.0 } else { 2.0 };
-                frame.add_char(ch, x0 + indent + col as f32 * CELL, y, CELL, ROW, 6.0, false);
+                frame_b.add_char(ch, (x0 + indent + col as f32 * CELL, y, frame_b.slot_row(y)), (CELL, ROW, 6.0), FaceId::new(NORMAL), BoxVerticalEdges::Both);
             }
         }
     }
@@ -580,14 +571,15 @@ fn beside_frame(first: usize, at: f32) -> FrameGlyphBuffer {
         1,
         FringeBitmapData { bits: vec![0xFFFF; 7], width: 16, height: 7, period: 0, align: 0 },
     );
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_background(0.0, 0.0, W as f32, 5.0 * ROW, BG);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_background(0.0, 0.0, W as f32, 5.0 * ROW, BG);
     for (row, line) in LINES.iter().skip(first).take(5).enumerate() {
         for (col, ch) in line.chars().enumerate() {
-            frame.add_char(ch, 10.0 + col as f32 * CELL, row as f32 * ROW, CELL, ROW, 6.0, false);
+            frame_b.add_char(ch, (10.0 + col as f32 * CELL, row as f32 * ROW, frame_b.slot_row(row as f32 * ROW)), (CELL, ROW, 6.0), FaceId::new(NORMAL), BoxVerticalEdges::Both);
         }
     }
-    frame.push_fringe_bitmap(60.0, at, 2.0, 7.0, 1, FaceId::new(NORMAL), FringeSide::Left);
+    frame_b.push_fringe_bitmap((60.0, at, 2.0, 7.0), 1, FaceId::new(NORMAL), FringeSide::Left);
     frame
 }
 

@@ -711,22 +711,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "core-foundation"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6"
-dependencies = [
- "core-foundation-sys",
- "libc",
-]
-
-[[package]]
-name = "core-foundation-sys"
-version = "0.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
-
-[[package]]
 name = "core_detect"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -744,7 +728,8 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.18.2"
-source = "git+https://github.com/eval-exec/cosmic-text?rev=5951ae9b0a4c794e594c56f596ba04e5f57416a1#5951ae9b0a4c794e594c56f596ba04e5f57416a1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbe782a9e7520cc7de2232c957a47f99d3a35e855552677d07a557bc1a3b66ed"
 dependencies = [
  "bitflags",
  "fontdb",
@@ -989,18 +974,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
-]
-
-[[package]]
-name = "enum_dispatch"
-version = "0.3.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa18ce2bc66555b3218614519ac839ddb759a7d6720732f979ef8d13be147ecd"
-dependencies = [
- "once_cell",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -3471,7 +3444,6 @@ name = "romacs-display-runtime"
 version = "0.1.2"
 dependencies = [
  "arboard",
- "bitflags",
  "crossbeam-channel",
  "enum-map",
  "enumset",
@@ -3540,11 +3512,8 @@ dependencies = [
 name = "romacs-font"
 version = "0.1.2"
 dependencies = [
- "cosmic-text",
  "fontconfig",
- "fontdb",
  "freetype-rs",
- "once_cell",
  "romacs-display-protocol",
  "romacs-layout-input",
  "romacs-renderer-wgpu",
@@ -3604,26 +3573,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "romacs-gui-tests"
-version = "0.1.2"
-dependencies = [
- "core-foundation",
- "image",
- "pollster",
- "romacs-infra",
- "romacs-renderer-wgpu",
- "rustix",
- "serde",
- "serde_json",
- "strum",
- "tempfile",
- "wayland-client",
- "wgpu",
- "winit",
- "x11rb",
-]
-
-[[package]]
 name = "romacs-icon-font"
 version = "0.1.2"
 dependencies = [
@@ -3638,12 +3587,10 @@ dependencies = [
 name = "romacs-imaging"
 version = "0.1.2"
 dependencies = [
- "enum_dispatch",
  "flate2",
  "image",
  "image-extras",
  "imagesize 0.15.0",
- "jpeg-encoder",
  "png",
  "resvg",
  "romacs-display-protocol",
@@ -3651,7 +3598,6 @@ dependencies = [
  "simplecss",
  "svgtypes",
  "tracing",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -3736,6 +3682,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "romacs-model"
+version = "0.1.2"
+dependencies = [
+ "romacs-display-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "romacs-record"
 version = "0.1.2"
 dependencies = [
@@ -3747,7 +3702,6 @@ dependencies = [
 name = "romacs-regex"
 version = "0.1.2"
 dependencies = [
- "libc",
  "memchr",
  "num_enum",
  "regex-automata",
@@ -3813,6 +3767,7 @@ dependencies = [
  "flate2",
  "fontdb",
  "freetype-rs",
+ "harfrust",
  "image",
  "jpeg-encoder",
  "kurbo",
@@ -3828,6 +3783,7 @@ dependencies = [
  "romacs-imaging",
  "romacs-infra",
  "romacs-logo",
+ "romacs-model",
  "romacs-renderer-wgpu",
  "romacs-scene",
  "romacs-test-fonts",
@@ -3925,6 +3881,7 @@ dependencies = [
  "romacs-layout",
  "romacs-layout-input",
  "romacs-logo",
+ "romacs-model",
  "romacs-record",
  "romacs-regex",
  "romacs-remote",
@@ -3974,6 +3931,7 @@ dependencies = [
  "romacs-grammars",
  "romacs-icon-font",
  "romacs-imaging",
+ "romacs-infra",
  "romacs-keeper",
  "romacs-layout",
  "romacs-layout-input",
@@ -3987,9 +3945,11 @@ dependencies = [
  "rustix",
  "serde_json",
  "sha2",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
  "wgpu",
+ "x11rb",
 ]
 
 [[package]]
@@ -6611,7 +6571,8 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 [[package]]
 name = "zune-core"
 version = "0.5.1"
-source = "git+https://github.com/eval-exec/zune-image?rev=39dd805e32d74b2092405b5da0bec86747f04e34#39dd805e32d74b2092405b5da0bec86747f04e34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb8a0807f7c01457d0379ba880ba6322660448ddebc890ce29bb64da71fb40f9"
 
 [[package]]
 name = "zune-inflate"
@@ -6625,7 +6586,8 @@ dependencies = [
 [[package]]
 name = "zune-jpeg"
 version = "0.5.15"
-source = "git+https://github.com/eval-exec/zune-image?rev=39dd805e32d74b2092405b5da0bec86747f04e34#39dd805e32d74b2092405b5da0bec86747f04e34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]

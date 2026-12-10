@@ -35,6 +35,8 @@ fn a_child_frame_is_laid_out_apart_over_an_unchanged_root() {
     assert_eq!(placement.parent(), Some(DisplayFrameId::new(1)));
     assert_ne!(placement.frame(), DisplayFrameId::new(1));
     assert_eq!(placement.presentation(), root_after.presentation_id);
+    assert_eq!(root_after.font_catalog_generation, romacs_font::FontResolver::catalog_generation(), "the root carries the live catalog");
+    assert_eq!(child.font_catalog_generation, root_after.font_catalog_generation, "a layer is drawn under its root's catalog");
     let rect = placement.outer_in_parent();
     assert_eq!((rect.x(), rect.y(), rect.width(), rect.height()),
                (30.0, 5.0, (10 * column + 2) as f32, (2 * line + 2) as f32));

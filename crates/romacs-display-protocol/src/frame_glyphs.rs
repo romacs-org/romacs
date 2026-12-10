@@ -1,31 +1,27 @@
-//! Frame glyph buffer for matrix-based full-frame rendering.
-//!
-//! Each frame, the C-side matrix walker extracts ALL visible glyphs from
-//! Emacs's current_matrix and rebuilds this buffer from scratch. No
-//! incremental overlap tracking is needed.
+//! A frame's glyphs and what draws them: the value layout hands the
+//! renderer, built whole for each layout through [`FrameGlyphBuilder`].
 
 use crate::face::FrameFaceMap;
-use crate::types::{Color, DisplayWindowId, FaceId, Rect};
+use crate::types::{Color, FaceId, Rect};
 use rustc_hash::FxHashMap as HashMap;
 
 pub use crate::cursor::CursorStyle;
+mod buffer;
 mod builder;
 mod elements;
 mod glyph;
 mod shared;
 mod tree;
+pub use builder::{FrameGlyphBuilder, GlyphAt, StretchLook};
 pub use elements::*;
 pub use glyph::*;
 pub use shared::Glyphs;
 pub use tree::{RuleStyle, TreeConnector, TreeNodeKind};
 
-/// Buffer collecting glyphs for current frame.
-///
-/// With matrix-based rendering, this buffer is cleared and rebuilt from scratch
-/// each frame by the C-side matrix walker. No incremental state management needed.
+/// One frame's glyphs, faces, fonts and cursors: plain data, added to
+/// through a [`FrameGlyphBuilder`].
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct FrameGlyphBuffer {
-    pub scroll_input_policy: crate::ScrollInputPolicy,
     /// Evaluator interaction snapshot paired with these exact pixels.
     pub presentation_id: crate::PresentationId,
     /// Canonical frame ancestry/placement for this presentation.
@@ -43,22 +39,12 @@ pub struct FrameGlyphBuffer {
     /// Frame background color
     pub background: Color,
 
-    /// Whether child-frame decorations are suppressed.
-    pub undecorated: bool,
     /// Child frame border width (pixels)
     pub border_width: f32,
     /// Child frame border color
     pub border_color: Color,
-    /// Child frame outer border width (pixels)
-    pub outer_border_width: f32,
-    /// Child frame outer border color
-    pub outer_border_color: Color,
     /// Background opacity (1.0 = opaque, 0.0 = transparent)
     pub background_alpha: f32,
-    /// GNU whole-frame active/inactive opacity; negative means leave unchanged.
-    pub frame_alpha: [f32; 2],
-    /// Whether this frame should not accept keyboard focus
-    pub no_accept_focus: bool,
     /// How a child frame shown as a layer looks.
     pub layer: crate::layer::Layer,
     /// The producer's identity for this frame's glyphs: two buffers with
@@ -97,15 +83,6 @@ pub struct FrameGlyphBuffer {
     /// The active cursor is blinked off, not gone: its window keeps point,
     /// so the IME's anchor (cursor area) and composition (preedit) stand.
     pub cursor_blinked_off: bool,
-
-    /// Current face context (set before adding char glyphs).
-    current_face_id: FaceId,
-    current_font_family: String,
-    current_font_size: f32,
-    current_overstrike: bool,
-    current_window_id: DisplayWindowId,
-    current_row_role: GlyphRowRole,
-    current_clip_rect: Option<Rect>,
 
     /// Full face data: face_id -> Face (includes box, underline, etc.)
     /// Rebuilt from scratch each frame by apply_face() in the layout engine.
@@ -179,7 +156,6 @@ impl FrameGlyphBuffer {
             presentation_id: _,
             frame_placement: _,
             layout_identity: _,
-            scroll_input_policy: _,
             // Read only by passes that are not a frame's own glyph pass
             // (child-frame placement and decoration, window effects).
             busy_logo_text_area: _, busy_logo_foreground: _, busy_caption: _,
@@ -187,21 +163,8 @@ impl FrameGlyphBuffer {
             // Drawn over the frame after its glyph pass.
             motion_overlays: _,
             layer: _,
-            frame_alpha: _,
-            no_accept_focus: _,
-            undecorated: _,
             border_width: _,
             border_color: _,
-            outer_border_width: _,
-            outer_border_color: _,
-            // The builder's state while glyphs are added.
-            current_face_id: _,
-            current_font_family: _,
-            current_font_size: _,
-            current_overstrike: _,
-            current_window_id: _,
-            current_row_role: _,
-            current_clip_rect: _,
         } = self;
         width.to_bits() == other.width.to_bits()
             && height.to_bits() == other.height.to_bits()

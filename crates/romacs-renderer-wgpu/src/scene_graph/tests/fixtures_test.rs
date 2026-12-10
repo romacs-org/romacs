@@ -909,9 +909,9 @@ fn group_fixture(badge_color: Color) -> DrawList {
 /// A Bayer-dithered warm gradient, as an image cache would hold a decoded
 /// picture: muted ink on near black.
 /// RGB24 pixels as opaque ARGB32 (A,R,G,B byte order).
-fn rgb_to_argb32(rgb: &[u8]) -> Vec<u8> {
+fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
     rgb.chunks_exact(3)
-        .flat_map(|px| [0xff, px[0], px[1], px[2]])
+        .flat_map(|px| [px[0], px[1], px[2], 0xff])
         .collect()
 }
 
@@ -997,23 +997,27 @@ fn media_fixture() -> DrawList {
 fn media_sources(gpu: &Gpu) -> (ImageCache, ShaderSurfaceCache) {
     let mut images = ImageCache::new(&gpu.device);
     let id = romacs_display_protocol::ImageId::new(IMAGE_ID);
-    images.load_raw_argb32_with_id(
+    let rgba = rgb_to_rgba(&dither_image(200, 180));
+    let geometry = romacs_display_protocol::ImageRealization::default().resolve_geometry(
+        romacs_display_protocol::ImageSizeSpec::default(),
+        romacs_display_protocol::ImageNativeExtent::new(200, 180),
+        romacs_display_protocol::ImageRotation::None,
+    );
+    let metadata = romacs_imaging::decode::Decode::metadata_from_rgba(
+        geometry,
+        &rgba,
+        romacs_display_protocol::ImageMaskKind::None,
+        Default::default(),
+    );
+    images.upload_semantic_image(
+        &gpu.device,
+        &gpu.queue,
         romacs_display_protocol::ImageLoadToken::new(
             id,
             romacs_display_protocol::ImageLoadAttempt::new(1).expect("attempt"),
         ),
-        &rgb_to_argb32(&dither_image(200, 180)),
-        200,
-        180,
-        800,
+        &crate::image_cache::SemanticImageDecoded { metadata, geometry, data: rgba },
     );
-    for _ in 0..500 {
-        images.process_pending(&gpu.device, &gpu.queue);
-        if images.is_ready(id) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
     assert!(images.is_ready(id), "fixture image decoded");
     let mut surfaces = ShaderSurfaceCache::new(&gpu.device);
     surfaces

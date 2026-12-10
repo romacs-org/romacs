@@ -14,6 +14,7 @@ romacs-remote = { path = "../romacs-remote" }
 romacs-remote-proto = { path = "../romacs-remote-proto" }
 romacs-layout-input = { path = "../romacs-layout-input" }
 romacs-display-protocol = { path = "../romacs-display-protocol" }
+romacs-model = { path = "../romacs-model" }
 romacs-face = { path = "../romacs-face" }
 romacs-regex = { path = "../romacs-regex" }
 romacs-snapshot = { path = "../romacs-snapshot" }
