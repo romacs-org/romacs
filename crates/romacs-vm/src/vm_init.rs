@@ -252,9 +252,9 @@ impl Vm {
 
     /// The symbols the VM reads by slot from its first form on, interned in
     /// this order: the quit polls', the face primitives', `debug-on-event''s
-    /// and the user signals', the echo guard's public functions, and
-    /// `syntax-table`, a syntax table's purpose whatever its name is later
-    /// interned as (GNU's DEFSYM).
+    /// and the user signals', the echo guard's public functions, then a
+    /// syntax table's purpose and a macro cell's head, whatever their names
+    /// are later interned as (GNU's DEFSYMs).
     fn capture_symbol_slots(&mut self) {
         for k in crate::quit::QUIT_NAMES { self.known_slot(k); }
         self.face_keys = crate::prim::FaceKeys::new(self);
@@ -266,7 +266,7 @@ impl Vm {
             K::PermanentLocal, K::PermanentLocalHook, K::ChangeMajorModeHook,
             K::DebugOnEvent, K::Sigusr2, K::Sigusr1, K::CurrentMessage, K::MinibufferDepth,
             K::TimerList, K::TimerIdleList, K::RomacsTimerPassBudget, K::UnreadCommandEvents,
-            K::InternalTimerStartIdle, K::RomacsTimerRun, K::SyntaxTable,
+            K::InternalTimerStartIdle, K::RomacsTimerRun, K::SyntaxTable, K::Macro,
         ] {
             self.known_slot(k);
         }

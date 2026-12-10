@@ -632,7 +632,7 @@ impl Marking {
                     if let Some(Some(VariableRedirect::Alias(target))) = view.variable_redirects.get(slot) {
                         w.stack.push(Value::reference(target + 1, 7));
                     }
-                    if keep(&s.function) { w.stack.push(s.function); }
+                    w.stack.extend([s.function, s.macro_cell].into_iter().filter(keep));
                     // GNU alloc.c:6673 marks `u.s.plist` with the symbol. VM2
                     // symbols are never reclaimed (DIVERGENCES VM2-BOOT4), so a
                     // plist is a root for every slot, interned or not.

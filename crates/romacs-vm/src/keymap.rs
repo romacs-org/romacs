@@ -77,7 +77,7 @@ impl Vm {
             // Through the one writer of a function cell, which moves the
             // slot's version on: a call site that cached what the alias named
             // before must not go on trusting it.
-            self.define_function(slot, map, false).expect("a function cell's version");
+            self.define_function(slot, map, crate::symbols::MacroCell::No).expect("a function cell's version");
             let global = self.var(self.names["global-map"]);
             self.keymap_store(global, Value::integer(event).unwrap(), Value::reference(slot + 1, 7), false).unwrap();
         }
