@@ -1881,3 +1881,46 @@ fn a_swap_with_a_unibyte_buffer_deletes_the_parsers_it_leaves_unibyte() {
         .and_then(romacs_vm::Local::display);
     assert_eq!(answer.as_deref(), Ok("(treesit-parser-deleted (nil t) treesit-parser-deleted)"));
 }
+
+/// A first parse waiting for a thread waits only while a window shows its
+/// buffer: hidden, nothing retries it, so once every thread has finished
+/// Lisp no longer sees a parse pending there. Shown again, the buffer takes
+/// its first parse on a thread, never the evaluator's (romacs#390).
+#[test]
+fn a_hidden_buffer_waits_for_no_thread() {
+    const CHILD: &str = "ROMACS_TREESIT_HIDDEN_WAIT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let own = own_test::name(module_path!(), "a_hidden_buffer_waits_for_no_thread");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &own, "--nocapture", "--test-threads", "1"]).env(CHILD, "1").output().unwrap();
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+            "child: {}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let mut vm = first_parse_vm("ts-hidden", 400, false);
+    vm.eval_source("(let ((text (apply #'concat (make-list 64000 \"int g (int a) { return a - 1; }\\n\")))) \
+        (dotimes (n 4) (with-current-buffer (get-buffer-create (format \"ts-hold-%d\" n)) (insert text))) \
+        (dotimes (n 4) (with-current-buffer (format \"ts-hold-%d\" n) (romacs--treesit-parse-early 'c))))").unwrap();
+    let parsing = |vm: &mut Vm, buffer: &str| vm.eval_source(&format!("(with-current-buffer \"{buffer}\" (romacs--treesit-parsing-p))"))
+        .unwrap().display().unwrap();
+    vm.eval_source("(set-window-buffer nil (get-buffer \"ts-hidden\"))").unwrap();
+    deferred_frame(&mut vm);
+    assert_eq!(parsing(&mut vm, "ts-hidden"), "t", "the shown buffer waits for a thread");
+    vm.eval_source("(set-window-buffer nil (get-buffer-create \"ts-unrelated\"))").unwrap();
+    deferred_frame(&mut vm);
+    for n in 0..4 {
+        for _ in 0..40_000 {
+            if parsing(&mut vm, &format!("ts-hold-{n}")) == "nil" { break; }
+            std::thread::sleep(std::time::Duration::from_micros(500));
+        }
+    }
+    deferred_frame(&mut vm);
+    assert_eq!(parsing(&mut vm, "ts-hidden"), "nil", "every thread finished, and nothing waits for the hidden buffer");
+    let before = romacs_vm::treesit_parses_on_this_thread();
+    vm.eval_source("(set-window-buffer nil (get-buffer \"ts-hidden\"))").unwrap();
+    deferred_frame(&mut vm);
+    wait_landed(&mut vm, "ts-hidden");
+    while deferred_frame(&mut vm) {}
+    assert_eq!(tree_is_a_parse(&mut vm, "ts-hidden"), "t");
+    assert_eq!(romacs_vm::treesit_parses_on_this_thread(), before + 1, "the evaluator parsed only the check's own buffer");
+}
