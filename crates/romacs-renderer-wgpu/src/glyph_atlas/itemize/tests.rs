@@ -73,3 +73,21 @@ fn a_cluster_no_font_covers_is_left_out() {
     let runs = visual_runs("AB", &mut (|ch| (ch == 'A').then_some("latin"), |_: &&str, ch: char| ch == 'A'));
     assert_eq!(runs_of("AB", &runs), [("latin", "A".to_owned(), false)]);
 }
+
+/// A keycap is a digit, VS16 and the enclosing keycap: a text font has the
+/// digit and may have the keycap mark, but the sequence is an emoji, and it
+/// resolves as layout resolves it, through the emoji font.
+#[test]
+fn a_keycap_resolves_as_an_emoji() {
+    let text = "A1\u{FE0F}\u{20E3}";
+    let font_for = |ch: char| Some(if ch.is_ascii() { "mono" } else { "emoji" });
+    let covers = |font: &&str, ch: char| match *font {
+        "emoji" => matches!(ch, '1' | '\u{20E3}' | '\u{1F600}'),
+        _ => ch.is_ascii() || ch == '\u{20E3}',
+    };
+    let runs = visual_runs(text, &mut (font_for, covers));
+    assert_eq!(
+        runs_of(text, &runs),
+        [("mono", "A".to_owned(), false), ("emoji", "1\u{FE0F}\u{20E3}".to_owned(), false)]
+    );
+}

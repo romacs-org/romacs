@@ -121,3 +121,46 @@ fn a_replaced_file_draws_from_its_new_bytes_under_a_new_catalog() {
     assert_eq!(kept.data, before.data, "one catalog, the bytes read once");
     assert_ne!(after.data, before.data, "a new catalog reads the file again");
 }
+
+/// Text the renderer shapes in one exact font that covers both Hebrew and
+/// Latin keeps each bidi run in its own direction: the Latin word after the
+/// Hebrew is laid out to its left, and not reversed.
+#[test]
+fn mixed_direction_text_in_one_exact_font_keeps_each_run_in_its_direction() {
+    use romacs_display_protocol::face::Face;
+    use romacs_display_protocol::font::ResolvedCharGlyph;
+    use romacs_display_protocol::types::FaceId;
+    use romacs_font::{FontRequest, FontResolver};
+
+    let Some(mut atlas) = try_test_atlas() else {
+        return;
+    };
+    // A host font covering both scripts; none ships as a fixture.
+    let Ok(mut resolver) = FontResolver::new() else {
+        return;
+    };
+    let Ok(resolution) = resolver.resolve_char(&FontRequest::new("Liberation Sans", 16.0), '\u{5D0}') else {
+        return;
+    };
+    if resolver.glyph_in_font(&resolution.font, 'A').is_none() {
+        return;
+    }
+    let Some(path) = resolution.font.identity.file_path.clone() else {
+        return;
+    };
+    let font = file_font(&path, 571, &resolution.font.family);
+    let mut fonts = ResolvedFontTable::default();
+    fonts.insert(font.id, font.clone());
+    let mut char_fonts = CharFontTable::default();
+    let glyph = ResolvedCharGlyph { resolved_font_id: font.id, ..resolution.glyph };
+    char_fonts.entry(FaceId::new(1)).or_default().insert('\u{5D0}', glyph);
+    atlas.install_frame_fonts(&FrameFaceMap::default(), &fonts, &char_fonts, &ShapedClusterTable::default());
+    let mut face = Face::new(FaceId::new(1));
+    face.font_size = 16.0;
+    face.default_resolved_font_id = Some(font.id);
+
+    let glyphs = atlas.shape_exact_text("\u{5D0}\u{5D1} AB", &face).expect("one font shapes the text");
+    let clusters: Vec<u32> = glyphs.iter().map(|glyph| glyph.cluster_start).collect();
+    assert_eq!(clusters, [5, 6, 4, 2, 0], "AB first and in order, then the Hebrew right to left");
+    assert!(glyphs.windows(2).all(|pair| pair[0].x < pair[1].x), "glyphs advance left to right");
+}

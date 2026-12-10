@@ -6,7 +6,7 @@
 //! a frame named a default face, a face layout published no font for, a
 //! font that does not open, or a cluster the exact face lacks a glyph for.
 //! A font resolver of the atlas's own, opened on the first such miss and
-//! never before, finds the fonts covering the text's runs (`itemize`); each
+//! never before, finds the fonts covering the text's runs (`itemize.rs`); each
 //! run is shaped and drawn in its exact face like any other
 //! text, and counted (design §10 "emergency fallback").
 
@@ -14,7 +14,7 @@ use romacs_display_protocol::face::{Face, FaceAttributes};
 use romacs_display_protocol::font::{FontSlantKind, ResolvedFont};
 use romacs_font::{FontRequest, FontResolver};
 
-use itemize::{Coverage, visual_runs};
+use super::itemize::{Coverage, visual_runs};
 
 use super::exact::ExactGlyph;
 use super::exact_shaping::shape_in_exact_face;
@@ -99,8 +99,8 @@ impl WgpuGlyphAtlas {
         let mut sub_glyphs = Vec::new();
         let mut pen_x = 0.0;
         for run in runs {
+            let direction = run.direction();
             let font = run.font;
-            let direction = if run.rtl { harfrust::Direction::RightToLeft } else { harfrust::Direction::LeftToRight };
             let Some(exact) = self.exact_face(&font) else {
                 continue;
             };
@@ -191,8 +191,6 @@ impl WgpuGlyphAtlas {
         }
     }
 }
-
-mod itemize;
 
 #[cfg(test)]
 #[path = "fallback/tests.rs"]

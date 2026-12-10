@@ -9,6 +9,7 @@ mod exact;
 mod exact_shaping;
 mod fallback;
 mod geometric;
+mod itemize;
 pub mod pages;
 mod outline;
 mod variations;

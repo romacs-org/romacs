@@ -88,3 +88,12 @@ fn an_explicit_direction_orders_the_glyphs() {
     assert_eq!(ltr.iter().map(|glyph| glyph.cluster_start).collect::<Vec<_>>(), [0, 1]);
     assert_eq!(rtl.iter().map(|glyph| glyph.cluster_start).collect::<Vec<_>>(), [1, 0]);
 }
+
+#[test]
+fn a_keycap_shapes_to_one_glyph_in_the_emoji_face() {
+    let bytes = Arc::new(std::fs::read(romacs_test_fonts::noto_color_emoji_colrv1()).expect("fixture"));
+    let (face, font) = memory_font(bytes, "test:emoji");
+    let glyphs = shape_in_exact_face(&face, &font, "1\u{FE0F}\u{20E3}", 16.0, Some(harfrust::Direction::LeftToRight))
+        .expect("shape");
+    assert_eq!(glyphs.len(), 1, "the keycap ligates");
+}
