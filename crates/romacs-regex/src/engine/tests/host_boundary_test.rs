@@ -1,6 +1,5 @@
 //! The host boundary itself: what the engine reads through `host`,
-//! `SyntaxLookup::table_write_tick`, and `CaseTable`.  New with the
-//! extraction; everything else in `tests/` moved from romacs-core unchanged.
+//! `SyntaxLookup::table_write_tick`, and `CaseTable`.
 
 use crate::CaseTable;
 use crate::SyntaxClass;
@@ -9,7 +8,7 @@ use crate::engine::dfa;
 use crate::engine::matcher::route::with_backtracker_forced;
 use crate::engine::search::re_search;
 use crate::engine::syntax::{
-    DefaultSyntaxLookup, LookupClassKey, SyntaxCacheKey, SyntaxLookup, default_char_has_category,
+    DefaultSyntaxLookup, LookupClassKey, SyntaxLookup, default_char_has_category,
 };
 use crate::engine::translate::CaseTranslation;
 use crate::host;
@@ -109,10 +108,6 @@ impl SyntaxLookup for TickedLookup {
         default_char_has_category(c, cat)
     }
 
-    fn cache_key(&self) -> SyntaxCacheKey {
-        SyntaxCacheKey::Standard
-    }
-
     fn class_cache_key(&self) -> Option<LookupClassKey> {
         // One table identity throughout: only the tick says it changed.
         Some(LookupClassKey::Tables {
@@ -174,10 +169,6 @@ impl CaseTable for MutableCaseTable {
     fn folds_into_ascii(&self, _tick: u64, _allow_walk: bool) -> Option<bool> {
         Some(false)
     }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
 }
 
 /// Codes from 256 up are memoized per translation; an in-place table edit
@@ -193,5 +184,4 @@ fn case_translation_wide_memo_follows_the_case_table_write_tick() {
     table.zhe_canon.store(0x436, Relaxed);
     table.tick.store(8, Relaxed);
     assert_eq!(translation.translate(0x416), 0x436);
-    assert!(translation.case_table().is_some());
 }

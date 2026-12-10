@@ -11,7 +11,7 @@ use crate::engine::matcher::step::{
     match_syntaxspec_at, match_syntaxspecset_at, re_text_char,
 };
 use crate::engine::pattern::CompiledPattern;
-use crate::engine::syntax::{LookupClassKey, SyntaxCacheKey, SyntaxLookup};
+use crate::engine::syntax::{LookupClassKey, SyntaxLookup};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
@@ -149,14 +149,6 @@ impl SyntaxLookup for BaseTableView<'_> {
         self.0.emacs_char_syntax(c)
     }
 
-    fn emacs_word_boundary_between(
-        &self,
-        c1: emacs_char::EmacsChar,
-        c2: emacs_char::EmacsChar,
-    ) -> bool {
-        self.0.emacs_word_boundary_between(c1, c2)
-    }
-
     fn char_syntax(&self, c: char) -> SyntaxClass {
         self.0.char_syntax(c)
     }
@@ -167,14 +159,6 @@ impl SyntaxLookup for BaseTableView<'_> {
 
     fn char_has_category(&self, c: char, cat: u8) -> bool {
         self.0.char_has_category(c, cat)
-    }
-
-    fn word_boundary_between(&self, c1: char, c2: char) -> bool {
-        self.0.word_boundary_between(c1, c2)
-    }
-
-    fn cache_key(&self) -> SyntaxCacheKey {
-        self.0.cache_key()
     }
 
     fn class_cache_key(&self) -> Option<LookupClassKey> {

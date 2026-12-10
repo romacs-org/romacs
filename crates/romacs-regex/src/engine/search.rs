@@ -420,7 +420,7 @@ fn search_unchecked(
     let bwd_stop = if horizon { text_len } else { start };
     let dfa_max_stop = if range >= 0 { fwd_end } else { bwd_stop };
     let mut dfa_lease = if !dfa_enabled || dfa_cold_pending { None } else {
-        dfa::filter::DfaLease::acquire(pattern, syntax, dfa_max_stop)
+        dfa::filter::DfaLease::acquire(pattern, syntax)
             .map(|l| if horizon { l.with_horizon(dfa_max_stop) } else { l })
     };
     let mut dfa_first_step = dfa_lease.as_ref().is_some_and(|lease| lease.inline_first_step_enabled());
@@ -466,7 +466,7 @@ fn search_unchecked(
                     if dfa_cold_pending && $pos < $stop && $pos < text_len {
                         let credit = dfa_cold_heat.failure_credit();
                         if credit != 0 {
-                            dfa_lease = dfa::filter::DfaLease::after_cold_failure(pattern, syntax, dfa_max_stop, credit)
+                            dfa_lease = dfa::filter::DfaLease::after_cold_failure(pattern, syntax, credit)
                                 .map(|l| if horizon { l.with_horizon(dfa_max_stop) } else { l });
                             dfa_first_step = dfa_lease.as_ref().is_some_and(|lease| lease.inline_first_step_enabled());
                             dfa_cold_pending = !pattern.dfa.initialized();
@@ -511,11 +511,10 @@ fn search_unchecked(
             let long_span = text_len.saturating_sub(start) >= PREFILTER_MIN_BUILD_SPAN;
             if let Some(lead) = syntax_lead_scan(pattern, use_fastmap, long_span) {
                 let mut memo = LeadMemo::new();
-                let read_limit = syntax.syntax_read_limit();
                 let mut plain_until = 0;
                 while pos <= last {
                     if pos < text_len {
-                        if pos >= plain_until { plain_until = syntax.plain_syntax_until(pos).min(read_limit); }
+                        if pos >= plain_until { plain_until = syntax.plain_syntax_until(pos); }
                         if pos < plain_until {
                             let hi = plain_until.min(text_len).min(last + 1);
                             let multibyte = pattern.target_multibyte;
@@ -738,7 +737,7 @@ fn search_unchecked(
     };
     scratch.horizon = false;
     if dfa_cold_heat.is_isolated() && matches!(result, HorizonSearch::NotFound) && !crate::host::quit_pending() {
-        drop(dfa::filter::DfaLease::after_cold_failure(pattern, syntax, dfa_max_stop, 1));
+        drop(dfa::filter::DfaLease::after_cold_failure(pattern, syntax, 1));
     }
     result
 }

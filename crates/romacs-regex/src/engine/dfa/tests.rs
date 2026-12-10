@@ -15,7 +15,7 @@ use crate::engine::matcher::{re_match, re_match_internal};
 use crate::engine::opcode::RegexOp;
 use crate::engine::pattern::{CompiledPattern, MatchRegisters};
 use crate::engine::search::re_search;
-use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxCacheKey, SyntaxLookup};
+use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
 
 use crate::SyntaxClass;
 use crate::emacs_char;
@@ -367,14 +367,14 @@ fn check_dfa_against_matcher(
     let context = ClassContext::of_search(compiled, dfa.nfa(), syntax)
         .expect("test lookups have a class identity");
     dfa.classes_mut().sync(context);
-    dfa.begin_search(compiled, syntax);
+    dfa.begin_search(syntax);
     let boundaries = char_boundaries(text, compiled.target_multibyte);
     let mut tally = (0, 0, 0);
     let stops = [text.len(), boundaries[boundaries.len() / 2]];
     for &stop in &stops {
         for &point in &[0, boundaries[boundaries.len() / 3], text.len()] {
             // One pass over the candidates is one search.
-            dfa.begin_search(compiled, syntax);
+            dfa.begin_search(syntax);
             for &p in boundaries.iter().filter(|&&p| p <= stop) {
                 let verdict = dfa.anchored_exists(compiled, text, p, stop, point, syntax);
                 let _ = take_matcher_overflow();
@@ -647,10 +647,6 @@ impl SyntaxLookup for KeylessLookup {
         DefaultSyntaxLookup.char_has_category(c, cat)
     }
 
-    fn cache_key(&self) -> SyntaxCacheKey {
-        SyntaxCacheKey::Standard
-    }
-
     fn table_write_tick(&self) -> u64 {
         0
     }
@@ -909,7 +905,7 @@ fn first_step_dfa(pattern: &CompiledPattern, syntax: &dyn SyntaxLookup) -> Exist
     let mut dfa = ExistenceDfa::new(Nfa::build(pattern).unwrap());
     let context = ClassContext::of_search(pattern, dfa.nfa(), syntax).unwrap();
     dfa.classes.sync(context);
-    dfa.begin_search(pattern, syntax);
+    dfa.begin_search(syntax);
     dfa
 }
 
@@ -937,7 +933,7 @@ fn inline_first_step_rejects_and_success_fallback_agree_with_verify() {
     reset_dfa_stats();
     with_first_step(true, || {
         with_dfa_mode(DfaMode::On, || {
-            let mut lease = DfaLease::acquire(&compiled, &syntax, text.len()).unwrap();
+            let mut lease = DfaLease::acquire(&compiled, &syntax).unwrap();
             assert!(lease.inline_first_step_enabled());
             let (before_no, before_decisions) = match &*lease.slot {
                 DfaSlot::Live(live) => (live.dfa.counters.no, live.decisions),
@@ -987,7 +983,7 @@ fn inline_first_step_rejects_and_success_fallback_agree_with_verify() {
         assert_eq!(dfa_stats().skipped, 1);
         let entries = matcher_entry_count();
         let verified = with_dfa_mode(DfaMode::Verify, || {
-            let lease = DfaLease::acquire(&compiled, &syntax, text.len()).unwrap();
+            let lease = DfaLease::acquire(&compiled, &syntax).unwrap();
             assert!(!lease.inline_first_step_enabled());
             drop(lease);
             search(&compiled, text, 0, text.len() as isize, &syntax, 0)
@@ -1381,7 +1377,7 @@ fn inline_cached_prefix_keeps_consumed_accounting_and_captures() {
     });
     with_first_step(true, || {
         with_dfa_mode(DfaMode::On, || {
-            let mut lease = DfaLease::acquire(&compiled, &syntax, text.len()).unwrap();
+            let mut lease = DfaLease::acquire(&compiled, &syntax).unwrap();
             let DfaSlot::Live(live) = &mut *lease.slot else {
                 panic!("primed slot should be live");
             };
@@ -1430,7 +1426,7 @@ fn end_verdict(
     point: usize,
 ) -> (Exists, bool) {
     let syntax = DefaultSyntaxLookup;
-    dfa.begin_search(compiled, &syntax);
+    dfa.begin_search(&syntax);
     let verdict = with_first_step(false, || {
         dfa.anchored_exists(compiled, text, 0, stop, point, &syntax)
     });

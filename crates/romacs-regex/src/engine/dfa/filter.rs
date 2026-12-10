@@ -205,9 +205,6 @@ pub struct DfaStats {
     /// `syntax-table` properties may apply (the DFA splits its scan at
     /// property runs).
     pub positional: u64,
-    /// Searches whose lazy `syntax-propertize` frontier lies within the
-    /// positions they can read (candidates reaching it go to the matcher).
-    pub frontier: u64,
     /// Searches in an adaptive-bypass holiday.
     pub holiday_off: u64,
     pub builds: u64,
@@ -239,7 +236,6 @@ thread_local! {
         RefCell::new(DfaStats {
             searches: 0,
             positional: 0,
-            frontier: 0,
             holiday_off: 0,
             builds: 0,
             ineligible: 0,
@@ -521,31 +517,23 @@ fn classic_candidate(
 }
 
 impl<'p> DfaLease<'p> {
-    /// The lease for a search of `pattern` whose candidates all stop by
-    /// `max_stop`, or `None` when the DFA cannot serve it:
+    /// The lease for a search of `pattern`, or `None` when the DFA cannot
+    /// serve it:
     ///
     /// * the lookup has no table identity to key the classes by;
     /// * the pattern is ineligible, gave up, or is on holiday;
     /// * a re-entrant search holds the slot.
     ///
-    /// `syntax-table` properties and the lazy `syntax-propertize` frontier
-    /// are the DFA's own business ([`ExistenceDfa::begin_search`]): it reads
-    /// syntax where the matcher does, and leaves a candidate that reaches the
-    /// frontier to the matcher, which records the read.
+    /// `syntax-table` properties are the DFA's own business
+    /// ([`ExistenceDfa::begin_search`]): it reads syntax where the matcher does.
     #[inline(never)]
     pub fn acquire(
         pattern: &'p CompiledPattern,
         syntax: &dyn SyntaxLookup,
-        max_stop: usize,
     ) -> Option<Self> {
         let mode = dfa_mode();
-        if stats_on() && pattern.uses_syntax {
-            if syntax.position_dependent() {
-                stat(|s| s.positional += 1);
-            }
-            if syntax.syntax_read_limit() <= max_stop {
-                stat(|s| s.frontier += 1);
-            }
+        if stats_on() && pattern.uses_syntax && syntax.position_dependent() {
+            stat(|s| s.positional += 1);
         }
         let mut slot = pattern.dfa.slot.try_borrow_mut().ok()?;
         let mut counters_before = None;
@@ -563,7 +551,7 @@ impl<'p> DfaLease<'p> {
                 if live.dfa.classes.resets != resets {
                     stat(|s| s.context_resets += 1);
                 }
-                live.dfa.begin_search(pattern, syntax);
+                live.dfa.begin_search(syntax);
                 counters_before = Some(live.dfa.counters);
             }
             DfaSlot::Ineligible(_) | DfaSlot::Disabled(_) => return None,
@@ -598,7 +586,6 @@ impl<'p> DfaLease<'p> {
     pub fn after_cold_failure(
         pattern: &'p CompiledPattern,
         syntax: &dyn SyntaxLookup,
-        max_stop: usize,
         failed_candidates: u32,
     ) -> Option<Self> {
         debug_assert!((1..=2).contains(&failed_candidates));
@@ -615,7 +602,7 @@ impl<'p> DfaLease<'p> {
                 return None;
             }
         }
-        let mut lease = Self::acquire(pattern, syntax, max_stop)?;
+        let mut lease = Self::acquire(pattern, syntax)?;
         lease.build(pattern, syntax);
         if matches!(*lease.slot, DfaSlot::Live(_)) {
             Some(lease)
@@ -865,7 +852,7 @@ impl<'p> DfaLease<'p> {
                     return;
                 };
                 dfa.classes.sync(context);
-                dfa.begin_search(pattern, syntax);
+                dfa.begin_search(syntax);
                 if let Some(stop) = self.horizon_stop {
                     dfa.set_horizon(stop);
                 }

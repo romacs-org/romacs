@@ -188,22 +188,16 @@ impl ExistenceDfa {
         self.gave_up
     }
 
-    /// Start a search of `pattern` under `syntax`: per-search limits reset,
+    /// Start a search under `syntax`: per-search limits reset,
     /// and what the lookup means for the DFA is read once.  Every
     /// [`Self::anchored_exists`] until the next call must pass the same
     /// lookup.
-    pub fn begin_search(&mut self, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup) {
+    pub fn begin_search(&mut self, syntax: &dyn SyntaxLookup) {
         self.clears_this_search = 0;
         self.plain = 0..0;
         self.search = SearchSyntax {
             positional: self.nfa.reads_syntax && syntax.position_dependent(),
-            // The matcher records syntax reads past the frontier only for a
-            // pattern that reads syntax (`uses_syntax`, the builtin's test).
-            read_limit: if pattern.uses_syntax {
-                syntax.syntax_read_limit()
-            } else {
-                usize::MAX
-            },
+            read_limit: usize::MAX,
             horizon: false,
         };
     }
