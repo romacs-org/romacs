@@ -126,6 +126,18 @@ impl Vm {
         let slot = self.known_slot(crate::known::Known::Obarray);
         self.var(slot)
     }
+    /// The obarray a read interns into while `obarray` holds other than
+    /// the initial one (lread.c reads into `Vobarray`); None for the
+    /// initial one, whose symbols the reader interns by name.
+    pub(crate) fn reading_obarray(&self) -> Option<Value> {
+        let slot = self.known_slots[crate::known::Known::Obarray as usize];
+        if slot == usize::MAX { return None; }
+        let table = self.var(slot);
+        match self.object_if(table) {
+            Some(Object::Obarray(table)) if table.initial => None,
+            _ => Some(table),
+        }
+    }
     pub(super) fn resolve_obarray(&mut self, mut value: Value) -> std::result::Result<Value, prim::Fault> {
         if value == Value::NIL { value = self.initial_obarray(); }
         if matches!(self.object_if(value), Some(Object::Obarray(_))) { return Ok(value); }
