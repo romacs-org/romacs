@@ -205,8 +205,8 @@ are descriptive hints, not permissions.  Replace the same name
 
 (defun romacs-mcp--tools-changed (&rest _)
   "Tell clients that the tools changed, once the running command ends: a
-file's load registers many."
-  (unless romacs-mcp--tools-telling
+file's load registers many.  None connected: one that connects lists them."
+  (when (and romacs-mcp--peers (not romacs-mcp--tools-telling))
     (setq romacs-mcp--tools-telling t)
     (run-at-time 0 nil #'romacs-mcp--tell-tools-changed)))
 
