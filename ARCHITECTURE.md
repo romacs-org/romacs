@@ -58,7 +58,7 @@ over `AF_UNIX` sockets (`CONTRACT.md`).
 | 3D models: OBJ parsing, scene budgets, camera fitting, scene manifests | `crates/romacs-model` (pure, no I/O); the GPU side in `crates/romacs-renderer-wgpu/src/model/` |
 | Documents (PDF engine) | `crates/romacs-documents` |
 | The browser helper, the one process that loads libcef | `crates/romacs-browser`; its records and runtime staging in `crates/romacs-browser-proto` |
-| Other processes' pictures (the browser's frames, `surface-frames` peers): DMA-BUF import into the renderer's device, shared-memory uploads, and the thread per stream that copies each paint | `crates/romacs-dmabuf`; `crates/romacs-display-runtime/src/external_frames.rs`; the wire class `crates/romacs-record/src/surface.rs` |
+| Other processes' pictures (the browser's frames, `surface-frames` peers): DMA-BUF import into the renderer's device, shared-memory uploads, and the thread per stream that copies each paint | `crates/romacs-dmabuf`; `crates/romacs-display-runtime/src/external_frames.rs`; the wire class `crates/romacs-record/src/surface.rs`, described in `doc/external-surfaces.org` |
 | The mode line's icon font, the logo | `crates/romacs-icon-font`, `crates/romacs-logo` |
 | Agents (MCP relay, sessions) | `crates/romacs-mcp`, `lisp/agents/`; over a tailnet `crates/romacs-relay`; attachments' outgoing copies `crates/romacs-attach`; harness logs read as transcript pages `crates/romacs-vm/src/agent_log/` |
 | Built-in mail: the index, search, sync and send daemon, and its UI | `crates/romacs-mail`, `lisp/mail/` |
