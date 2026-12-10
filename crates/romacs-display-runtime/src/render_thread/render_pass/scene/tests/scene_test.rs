@@ -422,7 +422,7 @@ fn missing_child_scratch_returns_retry_without_drawing_and_recovers() {
     let view = texture.create_view(&Default::default());
     draw_root(&mut renderer, &mut render, &view, &root);
     let before = pixels(&renderer, &texture);
-    let style = ChildFrameStyle::default();
+    let style = crate::render_thread::state::CHILD_FRAME_STYLE;
     assert!(matches!(
         render_frame_content_overlays(
             &mut renderer,

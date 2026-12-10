@@ -30,8 +30,7 @@ fn app() -> (RenderApp, EmacsComms) {
         render,
         800,
         600,
-        "test".to_string(),
-        true,
+        "test".to_string()
     );
     (app, emacs)
 }

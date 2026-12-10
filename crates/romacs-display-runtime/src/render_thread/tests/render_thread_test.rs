@@ -16,8 +16,7 @@ pub(super) fn make_test_app() -> RenderApp {
         render,
         800,
         600,
-        "test".to_string(),
-        true,
+        "test".to_string()
     )
 }
 
@@ -62,9 +61,7 @@ fn pending_native_recreation_retains_last_usable_editor_size() {
 
 #[test]
 fn child_frames_start_with_square_corners() {
-    let app = make_test_app();
-
-    assert_eq!(app.child_frame_style.corner_radius, 0.0);
+    assert_eq!(crate::render_thread::state::CHILD_FRAME_STYLE.corner_radius, 0.0);
 }
 
 #[test]
@@ -511,8 +508,7 @@ fn installing_frame_emits_activation_before_replaced_presentation_retirement() {
         render,
         800,
         600,
-        "test".to_string(),
-        true,
+        "test".to_string()
     );
     let primary = crate::paint_host::INITIAL_FRAME;
     app.frame_windows.adopt_primary_frame_id(primary);
@@ -548,8 +544,7 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
         render,
         800,
         600,
-        "test".to_string(),
-        true,
+        "test".to_string()
     );
     emacs
         .cmd_tx
@@ -574,7 +569,7 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
 fn a_blinked_off_cursor_keeps_the_drawn_ime_preedit() {
     let comms = ThreadComms::new();
     let (_emacs, render) = comms.split();
-    let mut app = RenderApp::new(render, 800, 600, "test".to_string(), true);
+    let mut app = RenderApp::new(render, 800, 600, "test".to_string());
     let id = crate::paint_host::INITIAL_FRAME;
     let frame = |presentation: u64, blinked_off: bool| {
         let mut frame = frame_with_cursor(CursorStyle::FilledBox);

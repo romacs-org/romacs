@@ -69,8 +69,7 @@ pub(super) fn app_with_channel() -> (RenderApp, EmacsComms) {
         render,
         800,
         600,
-        "test".to_string(),
-        true,
+        "test".to_string()
     );
     (app, emacs)
 }

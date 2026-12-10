@@ -12,7 +12,6 @@ pub(super) fn make_test_app() -> RenderApp {
         800,
         600,
         "core-free test".into(),
-        true,
     )
 }
 

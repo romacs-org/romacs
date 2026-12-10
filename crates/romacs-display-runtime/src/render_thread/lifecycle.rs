@@ -417,10 +417,6 @@ impl RenderApp {
             Cadence, Damage, DemandReason, FrameDemand, Invalidation, LayerMask, NativeWindowId,
             PacingAction,
         };
-        const LEGACY_IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(16);
-        /// Loop-global demands (idle poll) with no specific frame window.
-        /// Compat-only; deleted when poll_when_idle's owners migrate.
-        const LOOP_WINDOW: NativeWindowId = NativeWindowId(u64::MAX);
 
         // The coordinator is keyed by the event frame id: 0 for the primary
         // window before Emacs adopts it, the Emacs frame id afterwards
@@ -441,7 +437,7 @@ impl RenderApp {
             .map(|key| key.native_id())
             .collect();
         self.frame_coordinator
-            .prune_windows(|id| id == LOOP_WINDOW || live.contains(&id));
+            .prune_windows(|id| live.contains(&id));
 
         for (key, window_state) in &self.frame_windows.windows {
             let id = key.native_id();
@@ -518,18 +514,6 @@ impl RenderApp {
             if action == PacingAction::RequestRedraw {
                 window_state.request_redraw();
             }
-        }
-
-        if self.lifecycle_flags.poll_when_idle {
-            self.frame_coordinator.submit_demand(
-                LOOP_WINDOW,
-                FrameDemand {
-                    invalidation: legacy_repaint,
-                    cadence: Cadence::At(now.plus(LEGACY_IDLE_POLL)),
-                    reason: DemandReason::Redisplay,
-                },
-                now,
-            );
         }
     }
 

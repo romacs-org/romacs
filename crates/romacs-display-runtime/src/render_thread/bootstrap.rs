@@ -406,7 +406,6 @@ fn run_render_loop_with_startup(
     comms: RenderComms,
     initial: InitialWindow,
     title: String,
-    poll_when_idle: bool,
 ) -> Result<super::RenderLoopExit, RenderLoopError> {
     tracing::info!("Render thread starting");
 
@@ -420,7 +419,6 @@ fn run_render_loop_with_startup(
             size.width,
             size.height,
             title,
-            poll_when_idle,
         )
     });
     // Notify Emacs that the render thread is exiting so it can shut down gracefully.
@@ -447,6 +445,5 @@ pub(crate) fn run_render_loop_current_thread(
         comms,
         InitialWindow::Waiting(initial),
         title,
-        false,
     )
 }

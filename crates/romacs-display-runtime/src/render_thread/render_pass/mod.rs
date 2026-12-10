@@ -37,7 +37,7 @@ use super::RenderApp;
 use super::frame_windows::{
     FrameLifecycle, GuiFrameNativeWindowState, GuiFrameRenderState, GuiFrameWindowState,
 };
-use super::state::ChildFrameStyle;
+use super::state::{CHILD_FRAME_STYLE, ChildFrameStyle};
 use romacs_renderer_wgpu::WgpuRenderer;
 
 /// A frame drawn and ready to present.
@@ -114,11 +114,9 @@ fn composition_surface(
         .ok_or(FrameRenderFailure::AwaitingContent)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_frame_window_contents_to_surface(
     renderer: &mut WgpuRenderer,
     window_state: &mut GuiFrameWindowState,
-    child_frame_style: &ChildFrameStyle,
     compositor_only_hint: bool,
     device_lost: &mut crate::render_thread::device_loss::DeviceLossDetector,
     models: &super::models::ModelPicture,
@@ -143,7 +141,6 @@ fn render_frame_window_contents_to_surface(
     let result = render_frame_window_contents_reserved(
         renderer,
         window_state,
-        child_frame_style,
         compositor_only_hint,
         device_lost,
         targets.native,
@@ -157,11 +154,9 @@ fn render_frame_window_contents_to_surface(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_frame_window_contents_reserved(
     renderer: &mut WgpuRenderer,
     window_state: &mut GuiFrameWindowState,
-    child_frame_style: &ChildFrameStyle,
     compositor_only_hint: bool,
     device_lost: &mut crate::render_thread::device_loss::DeviceLossDetector,
     native_content: Option<romacs_renderer_wgpu::SnapshotLease>,
@@ -252,7 +247,7 @@ fn render_frame_window_contents_reserved(
 
     let inputs = FrameDrawInputs {
         present_mapping,
-        child_frame_style,
+        child_frame_style: &CHILD_FRAME_STYLE,
         models,
     };
 

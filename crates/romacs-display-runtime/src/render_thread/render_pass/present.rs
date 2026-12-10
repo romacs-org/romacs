@@ -102,7 +102,6 @@ impl RenderApp {
         let rendered = super::render_frame_window_contents_to_surface(
             renderer,
             window_state,
-            &self.child_frame_style,
             compositor_only_hint,
             &mut self.device_lost,
             &model_picture,

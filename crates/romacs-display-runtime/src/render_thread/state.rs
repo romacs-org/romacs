@@ -48,17 +48,15 @@ pub(super) struct ChildFrameStyle {
     pub(super) shadow_opacity: f32,
 }
 
-impl Default for ChildFrameStyle {
-    fn default() -> Self {
-        Self {
-            corner_radius: 0.0,
-            shadow_enabled: true,
-            shadow_layers: 4,
-            shadow_offset: 2.0,
-            shadow_opacity: 0.3,
-        }
-    }
-}
+/// How every child frame is drawn: square corners (a child's own layer
+/// radius still rounds it) and a soft drop shadow.
+pub(super) const CHILD_FRAME_STYLE: ChildFrameStyle = ChildFrameStyle {
+    corner_radius: 0.0,
+    shadow_enabled: true,
+    shadow_layers: 4,
+    shadow_offset: 2.0,
+    shadow_opacity: 0.3,
+};
 
 pub(super) struct RenderGpuContext {
     pub(super) instance: wgpu::Instance,
@@ -139,7 +137,6 @@ pub(super) struct RenderApp {
     /// The child frames the last paint scene showed (core-free hosts).
     pub(super) scene_children: Vec<u64>,
 
-    pub(super) child_frame_style: ChildFrameStyle,
 
     pub(super) debug_first_frame_readback_pending: bool,
     pub(super) debug_surface_readback_frames_remaining: u32,
@@ -175,7 +172,6 @@ pub enum RenderShutdownReason {
 pub(super) struct RenderLifecycle {
     pub resumed_seen: bool,
     pub about_to_wait_seen: bool,
-    pub poll_when_idle: bool,
     shutdown_reason: Option<RenderShutdownReason>,
 }
 
@@ -192,11 +188,10 @@ impl RenderLifecycle {
         self.shutdown_reason
     }
 
-    pub fn new(poll_when_idle: bool) -> Self {
+    pub fn new() -> Self {
         Self {
             resumed_seen: false,
             about_to_wait_seen: false,
-            poll_when_idle,
             shutdown_reason: None,
         }
     }
@@ -268,7 +263,6 @@ impl RenderApp {
         width: u32,
         height: u32,
         title: String,
-        poll_when_idle: bool,
     ) -> Self {
         let frame_windows =
             Self::initial_frame_windows(comms.keep_alive_without_frames, width, height, title);
@@ -308,13 +302,12 @@ impl RenderApp {
             requested_visual_config,
             frame_windows,
             scene_children: Vec::new(),
-            child_frame_style: ChildFrameStyle::default(),
             debug_first_frame_readback_pending: std::env::var_os(
                 "ROMACS_DEBUG_FIRST_FRAME_READBACK",
             )
             .is_some(),
             debug_surface_readback_frames_remaining: debug_surface_readback_frames(),
-            lifecycle_flags: RenderLifecycle::new(poll_when_idle),
+            lifecycle_flags: RenderLifecycle::new(),
             frame_coordinator: super::frame_sched::FrameCoordinator::new(),
             models: romacs_renderer_wgpu::model::ModelStore::new(),
             documents: romacs_renderer_wgpu::document::DocumentStore::default(),

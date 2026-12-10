@@ -28,8 +28,7 @@ fn make_test_app_with_input(
         render,
         width,
         height,
-        "test".to_string(),
-        true,
+        "test".to_string()
     );
     {
         let primary = app.frame_windows.primary_window_mut().unwrap();
