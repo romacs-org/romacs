@@ -33,6 +33,13 @@ After THEME has been enabled, runs `enable-theme-functions'."
 		       obarray (lambda (sym) (get sym 'theme-settings)) t))))
   (unless (custom-theme-p theme)
     (error "Undefined Custom theme %s" theme))
+  (romacs-custom--settle
+   (lambda ()
+     (romacs-custom--enable-settings theme)
+     (romacs-custom--enabled theme))))
+
+(defun romacs-custom--enable-settings (theme)
+  "Recalculate the variables and faces THEME sets, enabling it."
   (let ((tail (get theme 'theme-settings)) ; '(prop symbol theme value)
         ;; We are enabling the theme, so don't inhibit enabling it.  (Bug#34027)
         (custom--inhibit-theme-enable nil))
@@ -65,7 +72,12 @@ After THEME has been enabled, runs `enable-theme-functions'."
           ;; Ignore `custom-enabled-themes' and `custom-safe-themes'.
           (unless (memq symbol '(custom-enabled-themes custom-safe-themes))
             (custom-theme-recalc-variable symbol))))
-      (setq tail (cdr tail))))
+      (setq tail (cdr tail)))))
+
+(defun romacs-custom--enabled (theme)
+  "Put THEME, just enabled, first among `custom-enabled-themes' under
+`user', then run `enable-theme-functions' for it.  `enable-theme' runs
+what they defer (`romacs-custom-when-settled') after, even if one fails."
   (unless (eq theme 'user)
     (setq custom-enabled-themes
 	  (cons theme (remq theme custom-enabled-themes)))
@@ -85,42 +97,50 @@ After THEME has been disabled, runs `disable-theme-functions'."
                        (mapcar #'symbol-name custom-enabled-themes)
 		       nil t))))
   (when (custom-theme-enabled-p theme)
-    (let ((tail (get theme 'theme-settings)))
-      (while (setq tail (romacs--theme-disable-faces theme tail))
-	(let* ((s (car tail))
-	       (prop   (car s))
-	       (symbol (cadr s))
-	       (val (assq-delete-all theme (get symbol prop))))
-          (put symbol prop val)
-	  (when (eq prop 'theme-value)
-            (custom-theme-recalc-variable symbol)
-            ;; We might have to reset the stashed value of the variable, if
-            ;; no other theme is customizing it.  Without this, loading a theme
-            ;; that has a setting for an unbound user option and then disabling
-            ;; it will leave this lingering setting for the option, and if then
-            ;; Emacs evaluates the defcustom the saved-value might be used to
-            ;; set the variable.  (Bug#20766)
-            (unless (get symbol 'theme-value)
-              (put symbol 'saved-value nil))))
-        (setq tail (cdr tail))))
-    ;; Recompute faces on all frames.
-    (dolist (frame (frame-list))
-      ;; We must reset the fg and bg color frame parameters, or
-      ;; `face-set-after-frame-default' will use the existing
-      ;; parameters, which could be from the disabled theme.
-      (set-frame-parameter frame 'background-color
-                           (custom--frame-color-default
-                            frame :background "background" "Background"
-                            "unspecified-bg" "white"))
-      (set-frame-parameter frame 'foreground-color
-                           (custom--frame-color-default
-                            frame :foreground "foreground" "Foreground"
-                            "unspecified-fg" "black"))
-      (face-set-after-frame-default frame))
-    (setq custom-enabled-themes
-          (delq theme custom-enabled-themes))
-    ;; Allow callers to react to the disabling.
-    (run-hook-with-args 'disable-theme-functions theme)))
+    (romacs-custom--settle
+     (lambda ()
+       (romacs-custom--disable-settings theme)
+       (romacs-custom--reset-frame-colours)
+       (setq custom-enabled-themes (delq theme custom-enabled-themes))
+       ;; Allow callers to react to the disabling.
+       (run-hook-with-args 'disable-theme-functions theme)))))
+
+(defun romacs-custom--disable-settings (theme)
+  "Take THEME's variable and face settings away."
+  (let ((tail (get theme 'theme-settings)))
+    (while (setq tail (romacs--theme-disable-faces theme tail))
+      (let* ((s (car tail))
+             (prop (car s))
+             (symbol (cadr s))
+             (val (assq-delete-all theme (get symbol prop))))
+        (put symbol prop val)
+        (when (eq prop 'theme-value)
+          (custom-theme-recalc-variable symbol)
+          ;; We might have to reset the stashed value of the variable, if
+          ;; no other theme is customizing it.  Without this, loading a theme
+          ;; that has a setting for an unbound user option and then disabling
+          ;; it will leave this lingering setting for the option, and if then
+          ;; Emacs evaluates the defcustom the saved-value might be used to
+          ;; set the variable.  (Bug#20766)
+          (unless (get symbol 'theme-value)
+            (put symbol 'saved-value nil))))
+      (setq tail (cdr tail)))))
+
+(defun romacs-custom--reset-frame-colours ()
+  "Recompute faces on all frames, after a theme is disabled."
+  (dolist (frame (frame-list))
+    ;; We must reset the fg and bg color frame parameters, or
+    ;; `face-set-after-frame-default' will use the existing
+    ;; parameters, which could be from the disabled theme.
+    (set-frame-parameter frame 'background-color
+                         (custom--frame-color-default
+                          frame :background "background" "Background"
+                          "unspecified-bg" "white"))
+    (set-frame-parameter frame 'foreground-color
+                         (custom--frame-color-default
+                          frame :foreground "foreground" "Foreground"
+                          "unspecified-fg" "black"))
+    (face-set-after-frame-default frame)))
 
 ;;;; Previewing a theme
 

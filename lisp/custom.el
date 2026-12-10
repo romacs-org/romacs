@@ -1321,6 +1321,31 @@ This variable cannot be set in a Custom theme."
 
 (defvar files--name-of-loading-file)
 
+;; Romacs: a theme operation runs its hooks' derivations once, at its end.
+(defvar romacs-custom--settling nil
+  "While an outermost theme operation runs (`romacs-custom--settle'), a
+cons whose cdr lists the functions deferred to its end.")
+
+(defun romacs-custom-when-settled (function)
+  "Call FUNCTION once the outermost `load-theme' or `enable-theme' in
+progress has run, however often it is asked meanwhile; outside one, now.
+Their hooks run for `user', for the themes a hook disables and for a
+reloaded theme's old copy, so a function deriving faces from the
+themes', asked by each, runs once."
+  (cond ((null romacs-custom--settling) (funcall function))
+        ((not (memq function (cdr romacs-custom--settling)))
+         (setcdr romacs-custom--settling (append (cdr romacs-custom--settling) (list function))))))
+
+(defun romacs-custom--settle (thunk)
+  "Call THUNK, then what theme hooks deferred meanwhile
+\(`romacs-custom-when-settled'), even if it fails, unless an outer call
+runs them."
+  (let ((deferred (and (null romacs-custom--settling) (list 'settling))))
+    (unwind-protect
+        (let ((romacs-custom--settling (or romacs-custom--settling deferred)))
+          (funcall thunk))
+      (mapc #'funcall (cdr deferred)))))
+
 (defun load-theme (theme &optional no-confirm no-enable)
   "Load Custom theme named THEME from its file and possibly enable it.
 The theme file is named THEME-theme.el, in one of the directories
@@ -1352,6 +1377,10 @@ Return t if THEME was successfully loaded, nil otherwise."
                              (mapcar #'symbol-name
 				     (custom-available-themes))))
     nil nil))
+  (romacs-custom--settle (lambda () (custom--load-theme theme no-confirm no-enable))))
+
+(defun custom--load-theme (theme no-confirm no-enable)
+  "`load-theme''s work: load THEME, as NO-CONFIRM and NO-ENABLE say."
   (unless (symbolp theme)
     (signal 'wrong-type-argument (list 'symbolp theme)))
   (unless (custom-theme-name-valid-p theme)
