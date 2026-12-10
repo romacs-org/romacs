@@ -529,116 +529,6 @@ pub(super) fn color_is_grayscale(color: Color) -> bool {
     (color.r - color.g).abs() < 0.0001 && (color.g - color.b).abs() < 0.0001
 }
 
-/// Trace-log FrameGlyph entries near y=27 (the gray line area) for debugging.
-fn log_frame_glyph_debug_scan(frame_glyphs: &FrameGlyphBuffer) {
-    let mut logged_count = 0;
-    for (i, glyph) in frame_glyphs.glyphs.iter().enumerate() {
-        if logged_count > 20 {
-            break;
-        }
-        match glyph {
-            FrameGlyph::Char {
-                x,
-                y,
-                width,
-                height,
-                ascent,
-                face_id,
-                char: ch,
-                row_role,
-                ..
-            }
-                // Log first row chars AND any char touching y=24-32
-                if (*y < 1.0 || (*y < 32.0 && *y + *height > 24.0)) => {
-                    let rf = frame_glyphs.resolved_face(*face_id);
-                    let fg = rf.fg;
-                    let font_size = rf.font_size;
-                    let bg_str = format!("({:.3},{:.3},{:.3})", rf.bg.r, rf.bg.g, rf.bg.b);
-                    tracing::trace!(
-                        "frame_glyph[{}]: Char '{}' face={} pos=({:.1},{:.1}) size=({:.1},{:.1}) ascent={:.1} fg=({:.3},{:.3},{:.3}) bg={} font_sz={:.1} role={:?}",
-                        i,
-                        *ch as u8 as char,
-                        face_id,
-                        x,
-                        y,
-                        width,
-                        height,
-                        ascent,
-                        fg.r,
-                        fg.g,
-                        fg.b,
-                        bg_str,
-                        font_size,
-                        row_role
-                    );
-                    logged_count += 1;
-                }
-            FrameGlyph::Stretch {
-                x,
-                y,
-                width,
-                height,
-                bg,
-                row_role,
-                ..
-            }
-                if *y < 32.0 && *y + *height > 24.0 => {
-                    tracing::trace!(
-                        "frame_glyph[{}]: Stretch pos=({:.1},{:.1}) size=({:.1},{:.1}) bg=({:.3},{:.3},{:.3}) role={:?}",
-                        i,
-                        x,
-                        y,
-                        width,
-                        height,
-                        bg.r,
-                        bg.g,
-                        bg.b,
-                        row_role
-                    );
-                    logged_count += 1;
-                }
-            FrameGlyph::Background { bounds, color }
-                if bounds.y < 32.0 && bounds.y + bounds.height > 24.0 => {
-                    tracing::trace!(
-                        "frame_glyph[{}]: Background pos=({:.1},{:.1}) size=({:.1},{:.1}) color=({:.3},{:.3},{:.3})",
-                        i,
-                        bounds.x,
-                        bounds.y,
-                        bounds.width,
-                        bounds.height,
-                        color.r,
-                        color.g,
-                        color.b
-                    );
-                    logged_count += 1;
-                }
-            FrameGlyph::Border {
-                x,
-                y,
-                width,
-                height,
-                color,
-                ..
-            }
-                if *y < 32.0 && *y + *height > 24.0 => {
-                    tracing::trace!(
-                        "frame_glyph[{}]: Border pos=({:.1},{:.1}) size=({:.1},{:.1}) color=({:.3},{:.3},{:.3})",
-                        i,
-                        x,
-                        y,
-                        width,
-                        height,
-                        color.r,
-                        color.g,
-                        color.b
-                    );
-                    logged_count += 1;
-                }
-            _ => {}
-        }
-    }
-}
-
 fn log_face_debug_summary(call_id: u64, frame_glyphs: &FrameGlyphBuffer, faces: &FrameFaceMap) {
     if !trace_face_debug_enabled() {
         return;
@@ -901,14 +791,12 @@ impl WgpuRenderer {
             self.arenas.begin_frame();
         }
         let face_debug_call_id = self.begin_root_glyphs(frame_glyphs, glyph_atlas);
-        let (logical_w, _, draw) = self.prepare_frame_uniforms(mapping);
-        log_frame_glyph_debug_scan(frame_glyphs);
+        let draw = self.prepare_frame_uniforms(mapping);
         let params = FrameParams {
             frame_glyphs,
             faces: &frame_glyphs.faces,
             cursor_visible,
             cursor_inverse_video: self.active_cursor_inverse_video(frame_glyphs, cursor_visible),
-            logical_w,
             device_scale: surface.device_scale(),
             glyph_cull_bounds: options.scissor.map(|clip| clip.cull_bounds(surface.device_scale())),
             face_debug_call_id,
@@ -986,13 +874,12 @@ impl WgpuRenderer {
         cursor_visible: bool,
     ) {
         assert_frame_mapping(mapping, frame_glyphs);
-        let (logical_w, _, draw) = self.prepare_frame_uniforms(mapping);
+        let draw = self.prepare_frame_uniforms(mapping);
         let params = FrameParams {
             frame_glyphs,
             faces: &frame_glyphs.faces,
             cursor_visible,
             cursor_inverse_video: None,
-            logical_w,
             device_scale: mapping.surface().device_scale(),
             glyph_cull_bounds: None,
             face_debug_call_id: 0,
@@ -1041,18 +928,15 @@ impl WgpuRenderer {
     pub(super) fn prepare_frame_uniforms(
         &mut self,
         mapping: romacs_display_protocol::PresentMapping,
-    ) -> (f32, f32, super::draw::DrawParameters) {
+    ) -> super::draw::DrawParameters {
         // The swapchain is the destination and the immutable glyph presentation
         // is the source. Their sizes deliberately advance on different clocks.
         // Projection therefore follows the resolved mapping's live-surface
         // extent; using source bounds here non-uniformly stretches stale text.
         let logical_size = mapping.surface_logical_size();
-        let logical_w = logical_size.width();
-        let logical_h = logical_size.height();
         // No glyph-pass shader reads `time`: a live clock here would key a
         // new parameter buffer and bind group into the cache every frame.
-        let draw = self.parameters([logical_w, logical_h], 0.0);
-        (logical_w, logical_h, draw)
+        self.parameters([logical_size.width(), logical_size.height()], 0.0)
     }
 
     /// Draw the rect vertices into the render pass through PIPELINE, a rect one.

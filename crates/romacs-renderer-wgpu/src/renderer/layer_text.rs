@@ -53,7 +53,6 @@ impl WgpuRenderer {
             faces: &frame.faces,
             cursor_visible: false,
             cursor_inverse_video: None,
-            logical_w: frame.width,
             device_scale,
             glyph_cull_bounds: Some(area),
             face_debug_call_id: 0,
@@ -250,7 +249,6 @@ impl TextTessellator<'_, '_> {
                 baseline,
                 width,
                 height,
-                ascent,
                 face_id,
                 row_role,
                 clip_rect,
@@ -503,56 +501,6 @@ impl TextTessellator<'_, '_> {
                     let subpixel_fg = coverage_foreground_color(effective_fg, effective_fg.a);
                     let subpixel_bg = coverage_background_color(effective_bg);
 
-                    // Debug: log glyphs near y≈27 (where gray line appears in screenshot)
-                    // and first few header glyphs (y < 5) to see row start
-                    if !want_overlay && (glyph_y + glyph_h > 24.0 && glyph_y < 32.0) {
-                        tracing::trace!(
-                            "glyph_near_y27: char='{}' face={} pos=({:.1},{:.1}) size=({:.1},{:.1}) ascent={:.1} bottom={:.1} fg=({:.3},{:.3},{:.3},{:.3}) is_color={} cell=({:.1},{:.1},{:.1})",
-                            if let Some(text) = composed {
-                                text.to_string()
-                            } else {
-                                format!("{}", *char as u8 as char)
-                            },
-                            face_id,
-                            glyph_x,
-                            glyph_y,
-                            glyph_w,
-                            glyph_h,
-                            *ascent,
-                            glyph_y + glyph_h,
-                            color[0],
-                            color[1],
-                            color[2],
-                            color[3],
-                            is_color,
-                            *x,
-                            *y,
-                            *width,
-                        );
-                    }
-                    if !want_overlay && *y < 1.0 {
-                        tracing::trace!(
-                            "first_row_glyph: char='{}' face={} cell=({:.1},{:.1},{:.1}) glyph_pos=({:.1},{:.1}) glyph_size=({:.1},{:.1}) ascent={:.1} fg=({:.3},{:.3},{:.3})",
-                            if let Some(text) = composed {
-                                text.to_string()
-                            } else {
-                                format!("{}", *char as u8 as char)
-                            },
-                            face_id,
-                            *x,
-                            *y,
-                            *width,
-                            glyph_x,
-                            glyph_y,
-                            glyph_w,
-                            glyph_h,
-                            *ascent,
-                            color[0],
-                            color[1],
-                            color[2],
-                        );
-                    }
-
                     let vertices = [
                         GlyphVertex {
                             position: [glyph_x, glyph_y],
@@ -612,7 +560,6 @@ impl WgpuRenderer {
         stats: &mut GlyphRenderStats,
     ) {
         let render_pass = &mut ctx.pass;
-        let logical_w = ctx.params.logical_w;
         let face_debug_call_id = ctx.params.face_debug_call_id;
         let TextGlyphBatches {
             mask_data,
@@ -637,26 +584,6 @@ impl WgpuRenderer {
                 color_data.len()
             );
         }
-        // Debug: dump first few glyph positions
-        if !mask_data.is_empty() && !want_overlay {
-            for (i, (entry, verts)) in mask_data.iter().take(3).enumerate() {
-                let p0 = verts[0].position;
-                let c0 = verts[0].fg_color;
-                tracing::trace!(
-                    "  glyph[{}]: page={:?} pos=({:.1},{:.1}) color=({:.3},{:.3},{:.3},{:.3}) logical_w={:.1}",
-                    i,
-                    entry.binding_id_value(),
-                    p0[0],
-                    p0[1],
-                    c0[0],
-                    c0[1],
-                    c0[2],
-                    c0[3],
-                    logical_w
-                );
-            }
-        }
-
         // Draw grayscale coverage with the same foreground/background contract as LCD masks.
         // Batch consecutive glyphs sharing the same atlas page.
         if !mask_data.is_empty() {

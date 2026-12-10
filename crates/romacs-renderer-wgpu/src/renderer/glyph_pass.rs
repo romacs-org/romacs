@@ -173,7 +173,6 @@ impl WgpuRenderer {
             faces: &frame.faces,
             cursor_visible,
             cursor_inverse_video: self.active_cursor_inverse_video(frame, cursor_visible),
-            logical_w: logical[0],
             device_scale,
             glyph_cull_bounds: scissor.map(|scissor| scissor.cull_bounds(device_scale)),
             face_debug_call_id: 0,

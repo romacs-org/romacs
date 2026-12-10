@@ -35,8 +35,6 @@ pub(super) struct FrameParams<'a> {
     pub(super) cursor_visible: bool,
     /// The glyph the active filled-box cursor covers, drawn in inverse video.
     pub(super) cursor_inverse_video: Option<InverseVideoCell>,
-    /// Logical frame width from `prepare_frame_uniforms`.
-    pub(super) logical_w: f32,
     /// Native pixels per logical pixel for device-defined decoration widths.
     pub(super) device_scale: DeviceScale,
     pub(super) glyph_cull_bounds: Option<Rect>,
