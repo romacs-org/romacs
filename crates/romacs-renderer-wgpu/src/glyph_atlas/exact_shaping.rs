@@ -21,8 +21,7 @@ pub(super) fn shape_in_exact_face(
     text: &str,
     font_size: f32,
 ) -> Option<Vec<ResolvedGlyph>> {
-    let font_ref = harfrust::FontRef::from_index(face.bytes(), face.index()).ok()?;
-    let data = harfrust::ShaperData::new(&font_ref);
+    let (font_ref, data) = face.shaper_font()?;
     let settings = variation_settings(font.identity.variation_coords.as_slice(), font.weight);
     let instance = harfrust::ShaperInstance::from_variations(
         &font_ref,
