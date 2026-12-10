@@ -66,7 +66,6 @@ impl FrameGlyphBuffer {
             box_type: BoxType::None,
             box_line_width: Default::default(),
             box_vertical_line_width: None,
-            font_file_path: None,
             font_ascent: 0,
             font_descent: 0,
             underline_thickness: 1,

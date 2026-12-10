@@ -80,7 +80,6 @@ fn test_default_face_values() {
     assert!(face.overline_color.is_none());
     assert!(face.strike_through_color.is_none());
     assert!(face.box_color.is_none());
-    assert!(face.font_file_path.is_none());
     assert_eq!(face.font_ascent, 0);
     assert_eq!(face.font_descent, 0);
     assert_eq!(face.underline_placement, UnderlinePosition::default());

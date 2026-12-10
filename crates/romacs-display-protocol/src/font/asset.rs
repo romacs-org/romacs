@@ -202,7 +202,9 @@ impl Hash for FontMemoryAsset {
     }
 }
 
-/// Exact byte source accepted by the shared fontdb/Swash adapter.
+/// The exact bytes of one outline face: a file or a native memory payload,
+/// which the renderer hands to Swash and `HarfRust` with no font database
+/// in between.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum FontOutlineAsset {
     File(FontFileAsset),
