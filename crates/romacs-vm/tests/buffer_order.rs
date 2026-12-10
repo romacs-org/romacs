@@ -11,8 +11,7 @@ use romacs_vm::world::store::World;
 use std::path::Path;
 
 /// The names of the `bo-` buffers in `buffer-list`'s order: only those, as
-/// each engine starts with buffers of its own (GNU batch has `*Messages*`,
-/// Romacs batch none, romacs#350).
+/// each engine may make buffers of its own as it runs.
 const NAMES: &str = r#"(lambda () (delq nil (mapcar (lambda (b) (let ((n (buffer-name b))) (and n (string-match "\\`bo-" n) n))) (buffer-list))))"#;
 
 fn printed(mut vm: romacs_vm::Vm, source: &str) -> String {
@@ -43,6 +42,17 @@ fn buffer_list_order_matches_pinned_gnu() {
     let expected = gnu_batch::outputs(&[format!("(prin1 {source})")]).remove(0);
     let actual = in_thread(move || printed(gnu_lisp(&[]), &source));
     assert_eq!(actual, expected);
+}
+
+/// A batch session starts with *scratch*, the minibuffer's buffer and
+/// *Messages*, in that order, and `message` logs to *Messages* (romacs#350).
+#[test]
+fn batch_starts_with_messages_as_pinned_gnu() {
+    let source = r#"(list (mapcar #'buffer-name (buffer-list))
+      (with-current-buffer "*Messages*" (list major-mode (file-equal-p default-directory (with-current-buffer "*scratch*" default-directory))))
+      (progn (message "bo-%d" 350) (with-current-buffer "*Messages*" (and (string-match-p "^bo-350\n\\'" (buffer-string)) t))))"#;
+    let expected = gnu_batch::outputs(&[format!("(prin1 {source})")]).remove(0);
+    assert_eq!(in_thread(move || printed(gnu_lisp(&[]), source)), expected);
 }
 
 /// `romacs--lead-buffer-list`: BUFFERS first, each once and in their order,
@@ -97,8 +107,9 @@ fn buffer_order_survives_a_world_image() {
         Ok(freed)
     }
 
-    let actual = in_thread(|| {
-        let (mut vm, freed) = if env!("CARGO_CRATE_NAME") == "gnu" {
+    let world = env!("CARGO_CRATE_NAME") == "gnu";
+    let actual = in_thread(move || {
+        let (mut vm, freed) = if world {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let store = Path::new(env!("CARGO_TARGET_TMPDIR")).join("buffer-order-worlds");
             World::for_test(store, &[format!("buffer order in {}", root.display())], || {
@@ -117,8 +128,12 @@ fn buffer_order_survives_a_world_image() {
         vm.collect_garbage();
         let names = format!("(funcall {NAMES})");
         assert_eq!(vm.eval_source(&names).unwrap().display().unwrap(), r#"("bo-w2" "bo-w4" "bo-w1")"#);
-        let born = vm.eval_source(r#"(get-buffer-create "bo-w5")"#).unwrap();
+        // The first birth: in a restored world, the *Messages* its batch
+        // startup makes (romacs#350); a source boot made that before PREPARE.
+        let first = if world { r#"(get-buffer "*Messages*")"# } else { r#"(get-buffer-create "bo-w5")"# };
+        let born = vm.eval_source(first).unwrap();
         assert_eq!(born.buffer_order_node(), Some(freed), "birth uses the slot the builder released");
+        vm.eval_source(r#"(get-buffer-create "bo-w5")"#).unwrap();
         printed(vm, &format!(r#"(progn (bury-buffer-internal (get-buffer "bo-w2")) (kill-buffer "bo-w4")
                                        (garbage-collect) {names})"#))
     });
