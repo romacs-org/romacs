@@ -349,15 +349,12 @@ impl RenderApp {
                     emacs_fid,
                     is_primary
                 );
+                // A window already retired (DestroyWindow) is no frame's
+                // any more: its late Destroyed closes nothing.
                 if self.comms.keep_alive_without_frames {
                     if is_primary {
-                        self.frame_windows.take_primary_window();
-                        self.frame_windows.clear_primary_mapping();
-                    } else if emacs_fid != 0 {
-                        self.frame_windows.request_destroy(emacs_fid);
+                        self.retire_primary_window();
                     }
-                    // A window already retired (DestroyWindow) is no frame's
-                    // any more: its late Destroyed closes nothing.
                     if emacs_fid != 0 {
                         self.send_window_close(emacs_fid);
                     }
@@ -367,8 +364,6 @@ impl RenderApp {
                     );
                     self.handle_exiting();
                     event_loop.exit();
-                } else {
-                    self.frame_windows.request_destroy(emacs_fid);
                 }
             }
 

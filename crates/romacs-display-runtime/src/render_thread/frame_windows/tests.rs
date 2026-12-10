@@ -10,23 +10,46 @@ fn deferred_gui_native_ready_requires_realized_frame() {
     let mut windows = GuiFrameWindowManager::new();
     windows.await_ready(42, 1);
     assert!(matches!(windows.take_answers()[..], [(1, Err(_))]));
-    windows.request_create(43, 320, 200, "deferred".into());
+    windows.prepare_primary(43, 320, 200, "deferred".into());
     windows.await_ready(43, 2);
     assert!(windows.take_answers().is_empty(), "answered once the window is made");
-    windows.pending_creates.clear(); // Native constructor failed: no realized window.
-    windows.settle_ready_replies();
+    // The pass made no native window for it: its waiter hears so.
+    windows.settle_ready();
     assert!(matches!(windows.take_answers()[..], [(2, Err(_))]));
-    assert!(windows.ready_replies.is_empty());
+    assert!(windows.ready_reply.is_none());
+}
+
+#[test]
+fn a_later_ready_request_answers_the_one_it_supersedes() {
+    let mut windows = GuiFrameWindowManager::new();
+    windows.prepare_primary(43, 320, 200, "deferred".into());
+    windows.await_ready(43, 1);
+    windows.await_ready(43, 2);
+    assert!(matches!(windows.take_answers()[..], [(1, Err(_))]));
+    windows.reject_ready(42, "another frame's");
+    assert!(windows.take_answers().is_empty(), "only its own frame's rejection answers it");
+    windows.reject_ready(43, "cancelled");
+    assert!(matches!(windows.take_answers()[..], [(2, Err(_))]));
 }
 
 #[test]
 fn deferred_gui_pending_ready_is_cancelled_on_connection_shutdown() {
     let mut windows = GuiFrameWindowManager::new();
-    windows.request_create(43, 320, 200, "deferred".into());
+    windows.prepare_primary(43, 320, 200, "deferred".into());
     windows.await_ready(43, 1);
     windows.destroy_all();
     assert!(matches!(windows.take_answers()[..], [(1, Err(_))]), "its waiter hears of it at once");
-    assert!(windows.pending_creates.is_empty());
+    assert!(windows.windows.is_empty());
+}
+
+#[test]
+fn a_primary_prepared_under_an_adopted_id_is_the_primary() {
+    let mut windows = GuiFrameWindowManager::new();
+    windows.adopt_primary_frame_id(43);
+    windows.prepare_primary(43, 320, 200, "again".into());
+    let primary = windows.primary_window().expect("the prepared window is the primary");
+    assert_eq!(primary.render.emacs_frame_id, 43);
+    assert_eq!(primary.lifecycle.pending_title(), Some("again"));
 }
 
 // =======================================================================
@@ -220,19 +243,7 @@ fn suspended_surface_cannot_retain_a_drawable_present_mapping() {
 
 #[test]
 fn zero_size_observation_stays_suspended_after_scale_refresh() {
-    let mut window = GuiFrameWindowState {
-        pending_scale_factor: None,
-        lifecycle: FrameLifecycle::Pending {
-            width: 800,
-            height: 600,
-            scale_factor: 1.0,
-            mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
-            title: String::new(),
-        },
-        render: GuiFrameRenderState::new_without_device(42),
-    };
+    let mut window = GuiFrameWindowState::pending(42, 800, 600, String::new());
     window.render.set_current_frame(Some(FrameGlyphBuffer::with_size(800.0, 600.0)));
     assert!(matches!(
         window.observe_surface_size(800, 600),
@@ -517,8 +528,7 @@ fn new_manager_is_empty() {
     let mgr = GuiFrameWindowManager::new();
     assert!(mgr.windows.is_empty());
     assert!(mgr.winit_to_emacs.is_empty());
-    assert!(mgr.pending_creates.is_empty());
-    assert!(mgr.pending_destroys.is_empty());
+    assert!(mgr.ready_reply.is_none());
 }
 
 #[test]
@@ -537,201 +547,6 @@ fn clear_primary_mapping_removes_adopted_primary_identity() {
     assert_eq!(mgr.primary_event_frame_id(), 0);
     assert_eq!(mgr.primary_winit_id, None);
     assert!(mgr.winit_to_emacs.is_empty());
-}
-
-// =======================================================================
-// request_create() — pending create queue
-// =======================================================================
-
-#[test]
-fn request_create_adds_to_pending() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(
-        1,
-        800,
-        600,
-        "Test Window".to_string()
-    );
-
-    assert_eq!(mgr.pending_creates.len(), 1);
-    assert_eq!(mgr.pending_creates[0].emacs_frame_id, 1);
-    assert_eq!(mgr.pending_creates[0].width, 800);
-    assert_eq!(mgr.pending_creates[0].height, 600);
-    assert_eq!(mgr.pending_creates[0].title, "Test Window");
-}
-
-#[test]
-fn request_create_multiple_preserves_order() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(
-        1,
-        800,
-        600,
-        "Window 1".to_string()
-    );
-    mgr.request_create(
-        2,
-        1024,
-        768,
-        "Window 2".to_string()
-    );
-    mgr.request_create(
-        3,
-        1920,
-        1080,
-        "Window 3".to_string()
-    );
-
-    assert_eq!(mgr.pending_creates.len(), 3);
-    assert_eq!(mgr.pending_creates[0].emacs_frame_id, 1);
-    assert_eq!(mgr.pending_creates[1].emacs_frame_id, 2);
-    assert_eq!(mgr.pending_creates[2].emacs_frame_id, 3);
-}
-
-#[test]
-fn request_create_does_not_modify_windows_map() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 800, 600, "Test".to_string());
-
-    // The window should NOT be in the windows map yet —
-    // only in the pending queue until process_creates runs
-    assert!(mgr.windows.is_empty());
-    assert_eq!(mgr.count(), 0);
-}
-
-#[test]
-fn request_create_allows_duplicate_frame_ids() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 800, 600, "First".to_string());
-    mgr.request_create(
-        1,
-        1024,
-        768,
-        "Duplicate".to_string()
-    );
-
-    // Both are queued (process_creates will skip duplicates)
-    assert_eq!(mgr.pending_creates.len(), 2);
-}
-
-#[test]
-fn request_create_zero_dimensions() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 0, 0, "Zero".to_string());
-
-    assert_eq!(mgr.pending_creates.len(), 1);
-    assert_eq!(mgr.pending_creates[0].width, 0);
-    assert_eq!(mgr.pending_creates[0].height, 0);
-}
-
-#[test]
-fn request_create_empty_title() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 800, 600, String::new());
-
-    assert_eq!(mgr.pending_creates[0].title, "");
-}
-
-#[test]
-fn request_create_large_frame_id() {
-    let mut mgr = GuiFrameWindowManager::new();
-    let large_id = u64::MAX;
-    mgr.request_create(
-        large_id,
-        800,
-        600,
-        "Max ID".to_string()
-    );
-
-    assert_eq!(mgr.pending_creates[0].emacs_frame_id, large_id);
-}
-
-// =======================================================================
-// request_destroy() — pending destroy queue
-// =======================================================================
-
-#[test]
-fn request_destroy_adds_to_pending() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_destroy(42);
-
-    assert_eq!(mgr.pending_destroys.len(), 1);
-    assert_eq!(mgr.pending_destroys[0], 42);
-}
-
-#[test]
-fn request_destroy_multiple_preserves_order() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_destroy(1);
-    mgr.request_destroy(2);
-    mgr.request_destroy(3);
-
-    assert_eq!(mgr.pending_destroys.len(), 3);
-    assert_eq!(mgr.pending_destroys, vec![1, 2, 3]);
-}
-
-#[test]
-fn request_destroy_does_not_modify_windows_map() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_destroy(99);
-
-    // Nothing should change in the actual windows map
-    assert!(mgr.windows.is_empty());
-    assert_eq!(mgr.count(), 0);
-}
-
-#[test]
-fn request_destroy_nonexistent_frame_id_is_accepted() {
-    let mut mgr = GuiFrameWindowManager::new();
-    // No windows exist, but we can still queue a destroy
-    mgr.request_destroy(999);
-    assert_eq!(mgr.pending_destroys.len(), 1);
-}
-
-#[test]
-fn request_destroy_duplicate_frame_ids_are_queued() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_destroy(1);
-    mgr.request_destroy(1);
-
-    assert_eq!(mgr.pending_destroys.len(), 2);
-    assert_eq!(mgr.pending_destroys[0], 1);
-    assert_eq!(mgr.pending_destroys[1], 1);
-}
-
-// =======================================================================
-// process_destroys() — drain pending destroy queue
-// =======================================================================
-
-#[test]
-fn process_destroys_drains_pending_queue() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_destroy(1);
-    mgr.request_destroy(2);
-
-    mgr.process_destroys();
-
-    assert!(mgr.pending_destroys.is_empty());
-}
-
-#[test]
-fn process_destroys_on_empty_queue_is_noop() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.process_destroys();
-    assert!(mgr.pending_destroys.is_empty());
-    assert!(mgr.windows.is_empty());
-}
-
-#[test]
-fn process_destroys_nonexistent_frame_ids_does_not_panic() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_destroy(999);
-    mgr.request_destroy(1000);
-
-    // Should not panic even though these frame IDs don't exist in windows
-    mgr.process_destroys();
-
-    assert!(mgr.pending_destroys.is_empty());
 }
 
 // =======================================================================
@@ -767,73 +582,6 @@ fn winit_to_emacs_map_is_empty_initially() {
 }
 
 // =======================================================================
-// PendingWindow struct
-// =======================================================================
-
-#[test]
-fn pending_window_stores_all_fields() {
-    let pw = PendingWindow {
-        emacs_frame_id: 123,
-        width: 1920,
-        height: 1080,
-        title: "My Emacs Frame".to_string(),
-    };
-
-    assert_eq!(pw.emacs_frame_id, 123);
-    assert_eq!(pw.width, 1920);
-    assert_eq!(pw.height, 1080);
-    assert_eq!(pw.title, "My Emacs Frame");
-}
-
-#[test]
-fn pending_window_unicode_title() {
-    let pw = PendingWindow {
-        emacs_frame_id: 1,
-        width: 800,
-        height: 600,
-        title: "Emacs \u{2014} \u{1F680} Romacs".to_string(),
-    };
-
-    assert!(pw.title.contains('\u{2014}')); // em dash
-    assert!(pw.title.contains('\u{1F680}')); // rocket emoji
-}
-
-// =======================================================================
-// Mixed create/destroy queue operations
-// =======================================================================
-
-#[test]
-fn create_and_destroy_queues_are_independent() {
-    let mut mgr = GuiFrameWindowManager::new();
-
-    mgr.request_create(1, 800, 600, "Win1".to_string());
-    mgr.request_create(2, 1024, 768, "Win2".to_string());
-    mgr.request_destroy(3);
-    mgr.request_destroy(4);
-
-    assert_eq!(mgr.pending_creates.len(), 2);
-    assert_eq!(mgr.pending_destroys.len(), 2);
-
-    // Processing destroys should not affect creates
-    mgr.process_destroys();
-    assert!(mgr.pending_destroys.is_empty());
-    assert_eq!(mgr.pending_creates.len(), 2);
-}
-
-#[test]
-fn process_destroys_called_twice_is_safe() {
-    let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_destroy(1);
-
-    mgr.process_destroys();
-    assert!(mgr.pending_destroys.is_empty());
-
-    // Second call should be a no-op
-    mgr.process_destroys();
-    assert!(mgr.pending_destroys.is_empty());
-}
-
-// =======================================================================
 // count() — empty manager
 // =======================================================================
 
@@ -841,27 +589,6 @@ fn process_destroys_called_twice_is_safe() {
 fn count_on_empty_manager() {
     let mgr = GuiFrameWindowManager::new();
     assert_eq!(mgr.count(), 0);
-}
-
-// =======================================================================
-// Queue draining semantics: request + process + request again
-// =======================================================================
-
-#[test]
-fn destroy_queue_refill_after_process() {
-    let mut mgr = GuiFrameWindowManager::new();
-
-    mgr.request_destroy(1);
-    mgr.request_destroy(2);
-    mgr.process_destroys();
-    assert!(mgr.pending_destroys.is_empty());
-
-    // Queue new destroys after processing
-    mgr.request_destroy(3);
-    mgr.request_destroy(4);
-    assert_eq!(mgr.pending_destroys.len(), 2);
-    assert_eq!(mgr.pending_destroys[0], 3);
-    assert_eq!(mgr.pending_destroys[1], 4);
 }
 
 // =======================================================================
@@ -878,36 +605,4 @@ fn windows_map_key_is_frame_key() {
     let mgr = GuiFrameWindowManager::new();
     assert!(!mgr.windows.contains_key(&FrameKey::Pending));
     assert!(!mgr.windows.contains_key(&FrameKey::Adopted(0x1000)));
-}
-
-// =======================================================================
-// Stress: many pending operations
-// =======================================================================
-
-#[test]
-fn many_pending_creates() {
-    let mut mgr = GuiFrameWindowManager::new();
-    for i in 0..1000 {
-        mgr.request_create(
-            i,
-            800,
-            600,
-            format!("Window {}", i)
-        );
-    }
-    assert_eq!(mgr.pending_creates.len(), 1000);
-    assert_eq!(mgr.pending_creates[0].emacs_frame_id, 0);
-    assert_eq!(mgr.pending_creates[999].emacs_frame_id, 999);
-}
-
-#[test]
-fn many_pending_destroys_processed() {
-    let mut mgr = GuiFrameWindowManager::new();
-    for i in 0..1000 {
-        mgr.request_destroy(i);
-    }
-    assert_eq!(mgr.pending_destroys.len(), 1000);
-
-    mgr.process_destroys();
-    assert!(mgr.pending_destroys.is_empty());
 }

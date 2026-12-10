@@ -7,45 +7,62 @@ use romacs_display_protocol::frame_time::EventTime;
 use std::sync::Arc;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
+/// How the primary window is made: TITLE, SIZE in editor pixels as PIXELS
+/// counts them, MAXIMIZED or not, transparent, with the platform's identity.
+pub(super) fn primary_window_attributes(
+    pixels: super::PixelPolicy,
+    event_loop: &dyn ActiveEventLoop,
+    title: &str,
+    (width, height): (u32, u32),
+    maximized: bool,
+) -> winit::window::WindowAttributes {
+    let attrs = winit::window::WindowAttributes::default()
+        .with_title(title)
+        .with_surface_size(pixels.window_size(width, height))
+        .with_maximized(maximized)
+        .with_transparent(true);
+    crate::window_identity::apply_platform_window_identity(attrs, event_loop)
+}
+
 impl RenderApp {
-    pub(super) fn handle_resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
-        if !self.lifecycle_flags.resumed_seen {
-            tracing::info!(
-                "Render thread resumed: primary_window_exists={} size={}x{} title={:?}",
-                self.frame_windows
-                    .primary_window()
-                    .and_then(|ws| ws.window())
-                    .is_some(),
-                self.frame_windows
-                    .primary_window()
-                    .map_or((0, 0), |ws| ws.native_size())
-                    .0,
-                self.frame_windows
-                    .primary_window()
-                    .map_or((0, 0), |ws| ws.native_size())
-                    .1,
-                self.frame_windows
-                    .primary_window()
-                    .and_then(|primary| primary.lifecycle.pending_title())
-            );
-            self.lifecycle_flags.resumed_seen = true;
+    /// Log the primary window's state the first time surfaces may be made.
+    fn note_first_resume(&mut self) {
+        if self.lifecycle_flags.resumed_seen {
+            return;
         }
+        let primary = self.frame_windows.primary_window();
+        let (width, height) = primary.map_or((0, 0), |ws| ws.native_size());
+        tracing::info!(
+            "Render thread resumed: primary_window_exists={} size={}x{} title={:?}",
+            primary.and_then(|ws| ws.window()).is_some(),
+            width,
+            height,
+            primary.and_then(|primary| primary.lifecycle.pending_title())
+        );
+        self.lifecycle_flags.resumed_seen = true;
+    }
+
+    pub(super) fn handle_resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.note_first_resume();
+        // With the GPU up, a pending primary is made on it instead
+        // (`realize_pending_primary`).
         let needs_native = self
             .frame_windows
             .primary_window()
             .is_some_and(|ws| !ws.lifecycle.is_active());
-        if needs_native && self.gpu_startup.is_none() {
+        if needs_native && self.gpu_startup.is_none() && self.gpu.is_none() {
             let (width, height, title) = {
                 let primary = self.frame_windows.primary_window().unwrap();
                 let (w, h) = primary.lifecycle.native_size();
                 (w, h, primary.lifecycle.pending_title().unwrap_or_default().to_owned())
             };
-            let attrs = winit::window::WindowAttributes::default()
-                .with_title(&title)
-                .with_surface_size(self.comms.pixel_policy.window_size(width, height))
-                .with_maximized(self.comms.maximize_primary)
-                .with_transparent(true);
-            let attrs = crate::window_identity::apply_platform_window_identity(attrs, event_loop);
+            let attrs = primary_window_attributes(
+                self.comms.pixel_policy,
+                event_loop,
+                &title,
+                (width, height),
+                self.comms.maximize_primary,
+            );
 
             tracing::info!(
                 "Render thread creating primary window: emacs_pixels={}x{} title={:?}",
@@ -259,25 +276,8 @@ impl RenderApp {
             return;
         }
 
-        if let Some(gpu) = &self.gpu {
-            self.frame_windows.process_creates(
-                event_loop,
-                &self.comms,
-                &mut self.window_icon,
-                &gpu.instance,
-                &gpu.device,
-                &gpu.adapter,
-            );
-        }
-        let destroyed = self.frame_windows.process_destroys();
-        for frame_id in &destroyed {
-            self.note_models_window_destroyed(*frame_id);
-        }
-        if let Some(renderer) = self.renderer.as_mut() {
-            for frame_id in destroyed {
-                renderer.forget_gpu_budget_frame_window(frame_id);
-            }
-        }
+        self.realize_pending_primary(event_loop);
+        self.frame_windows.settle_ready();
 
         self.refresh_frame_state();
 

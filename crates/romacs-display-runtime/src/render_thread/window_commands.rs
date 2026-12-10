@@ -28,6 +28,35 @@ impl RenderApp {
             .remove_child_frame_from_top_level_windows(frame_id);
     }
 
+    /// FRAME's window, WIDTH by HEIGHT and titled TITLE, becomes the primary
+    /// when none shows; made natively when the platform allows, on the GPU
+    /// when it is up (`realize_pending_primary`). Only one window shows, so
+    /// one asked for beside the primary is refused (`await_ready` answers).
+    fn create_primary_window(&mut self, frame: u64, width: u32, height: u32, title: String) {
+        tracing::info!("CreateWindow request: frame_id=0x{frame:x} {width}x{height} \"{title}\"");
+        if self.frame_windows.primary_window().is_some() {
+            tracing::warn!("CreateWindow for frame 0x{frame:x} while the primary window shows; refused");
+            return;
+        }
+        self.frame_windows.prepare_primary(frame, width, height, title);
+        if self.gpu.is_none() {
+            self.pending_content_size = super::startup::InitialWindowSize { width, height };
+        }
+    }
+
+    /// Drop the primary window: its frame shows no model and is charged no
+    /// GPU memory any more.
+    pub(super) fn retire_primary_window(&mut self) {
+        let frame = self.frame_windows.primary_event_frame_id();
+        if self.frame_windows.take_primary_window().is_some() && frame != 0 {
+            self.note_models_window_destroyed(frame);
+            if let Some(renderer) = self.renderer.as_mut() {
+                renderer.forget_gpu_budget_frame_window(frame);
+            }
+        }
+        self.frame_windows.clear_primary_mapping();
+    }
+
     pub(super) fn handle_window(&mut self, cmd: WindowCommand) {
         // PendingGpu already owns the exact primary native window, while the
         // frame lifecycle still retains CPU state. Replay only native-state
@@ -75,15 +104,6 @@ impl RenderApp {
                 if let Some(visual) = visual {
                     self.handle_config(crate::thread_comm::ConfigCommand::SetVisualConfig(visual));
                 }
-                if adopt_primary
-                    && self.comms.keep_alive_without_frames
-                    && self.gpu.is_some()
-                    && self.frame_windows.primary_window().is_none()
-                {
-                    // A server's primary window closed and is asked for
-                    // again: the window made for the frame becomes primary.
-                    self.frame_windows.primary_emacs_frame_id = Some(id);
-                }
                 if adopt_primary && self.frame_windows.primary_window().is_some() {
                     self.handle_window(WindowCommand::SetWindowTitle {
                         frame: crate::thread_comm::FrameRef::Primary,
@@ -91,12 +111,9 @@ impl RenderApp {
                     });
                     self.handle_window(WindowCommand::AdoptPrimaryFrame { frame });
                 } else {
-                    self.handle_window(WindowCommand::CreateWindow {
-                        frame,
-                        width,
-                        height,
-                        title,
-                    });
+                    // The one producer of `CreateWindow`: a flat hop to
+                    // `create_primary_window`.
+                    self.handle_window(WindowCommand::CreateWindow { frame, width, height, title });
                 }
                 if let Some(request) = request {
                     self.frame_windows.await_ready(id, request);
@@ -107,35 +124,7 @@ impl RenderApp {
                 width,
                 height,
                 title,
-            } => {
-                let emacs_frame_id = frame.raw_id();
-                tracing::info!(
-                    "CreateWindow request: frame_id=0x{:x} {}x{} \"{}\"",
-                    emacs_frame_id,
-                    width,
-                    height,
-                    title
-                );
-                if self.gpu.is_none()
-                    && self.comms.keep_alive_without_frames
-                    && self.frame_windows.primary_window().is_none()
-                {
-                    self.frame_windows.prepare_primary(
-                        emacs_frame_id,
-                        width,
-                        height,
-                        title,
-                    );
-                    self.pending_content_size = super::startup::InitialWindowSize { width, height };
-                    return;
-                }
-                self.frame_windows.request_create(
-                    emacs_frame_id,
-                    width,
-                    height,
-                    title,
-                );
-            }
+            } => self.create_primary_window(frame.raw_id(), width, height, title),
             WindowCommand::DestroyWindow { frame } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!("DestroyWindow request: frame_id=0x{:x}", emacs_frame_id);
@@ -143,21 +132,15 @@ impl RenderApp {
                 let pointer_frame = if emacs_frame_id == 0 { self.frame_windows.primary_event_frame_id() } else { emacs_frame_id };
                 self.comms.tell(crate::thread_comm::Fact::PointerOver { frame: pointer_frame, at: None });
                 // Cancel CPU preparation immediately, not after GPU readiness.
-                self.frame_windows.pending_creates.retain(|request| {
-                    request.emacs_frame_id != emacs_frame_id
-                });
                 self.frame_windows.reject_ready(emacs_frame_id, "Native frame creation cancelled");
-                if let Some(window) = self.frame_windows.get_mut(emacs_frame_id) {
-                    window.render.cancel_pointer_interaction();
-                }
                 if self.frame_windows.is_primary_frame_id(emacs_frame_id) {
+                    let primary = self.frame_windows.primary_event_frame_id();
+                    self.frame_windows.reject_ready(primary, "Native frame creation cancelled");
+                    if let Some(window) = self.frame_windows.primary_window_mut() {
+                        window.render.cancel_pointer_interaction();
+                    }
                     self.cancel_gpu_startup();
-                    self.frame_windows
-                        .reject_ready(emacs_frame_id, "Native frame creation cancelled");
-                    self.frame_windows.take_primary_window();
-                    self.frame_windows.clear_primary_mapping();
-                } else if self.frame_windows.get(emacs_frame_id).is_some() {
-                    self.frame_windows.request_destroy(emacs_frame_id);
+                    self.retire_primary_window();
                 }
             }
             WindowCommand::AdoptPrimaryFrame { frame } => {

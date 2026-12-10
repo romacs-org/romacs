@@ -1,15 +1,15 @@
-//! GUI frame window management for the render thread.
+//! The primary GUI frame window of the render thread.
 //!
-//! GNU Emacs treats every top-level GUI frame as a native window. This module
-//! owns the render-thread mapping between Emacs frame IDs and winit windows so
-//! redraw, input, resize, focus, and destruction can be frame-addressed instead
-//! of primary-window-addressed.
+//! Romacs shows one native window, the primary: every paint draws into it,
+//! and child frames are composed inside it as overlays. This module owns
+//! that window's native and render state and the mapping between its winit
+//! id and the Emacs frame it shows, which a server makes, closes and makes
+//! again as its frames come and go.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use winit::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
-use winit::event_loop::ActiveEventLoop;
 use winit::window::{
     ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose, ImeRequest, ImeRequestData, Window,
     WindowId,
@@ -293,47 +293,6 @@ impl InputMethodState {
     }
 }
 
-/// Per-window state for a top-level GUI frame.
-///
-/// The frame window lifecycle is modeled as an explicit state machine.
-/// Before `resumed`, operations queue into [`FrameLifecycle::Pending`].
-/// After the winit window is created, they apply directly through
-/// [`FrameLifecycle::Active`].
-pub(crate) struct GuiFrameWindowState {
-    pub(super) lifecycle: FrameLifecycle,
-    /// A scale notification is not yet a size observation. Keep it out of
-    /// committed render geometry until the corresponding native size is known.
-    pub(super) pending_scale_factor: Option<f64>,
-    pub render: GuiFrameRenderState,
-}
-
-/// Window lifecycle state machine.
-///
-/// Mirrors GNU Emacs's frame lifecycle: created, mapped (active),
-/// unmapped / destroyed.  Operations are deferred until the native
-/// window exists, eliminating ad-hoc `if native.is_some()` checks
-/// scattered across ~30 methods.
-pub(super) enum FrameLifecycle {
-    /// Window before `resumed` — all operations queue here.
-    Pending {
-        width: u32,
-        height: u32,
-        scale_factor: f64,
-        mouse_hidden_for_typing: bool,
-        ime_enabled: bool,
-        last_ime_cursor_area: Option<ImeCursorArea>,
-        /// The title the native window is made with.
-        title: String,
-    },
-    /// Window with a live winit native window and wgpu surface.
-    Active {
-        native: GuiFrameNativeWindowState,
-        mouse_hidden_for_typing: bool,
-        ime_enabled: bool,
-        last_ime_cursor_area: Option<ImeCursorArea>,
-    },
-}
-
 impl GuiFrameRenderState {
     fn extend_retained_images(&self, retained: &mut RetainedImageSet) {
         if let Some(frame) = &self.compositor.current_frame {
@@ -345,6 +304,8 @@ impl GuiFrameRenderState {
         }
     }
 
+    /// A frame render state with a glyph atlas on DEVICE.
+    #[cfg(test)]
     pub(super) fn new(
         emacs_frame_id: u64,
         device: &wgpu::Device,
@@ -676,11 +637,43 @@ impl GuiFrameRenderState {
     }
 }
 
+/// Per-window state for the primary GUI frame window.
+///
+/// The native window is either still to be made ([`FrameLifecycle::Pending`],
+/// holding what it is made with) or live ([`FrameLifecycle::Active`]); the
+/// input state the window keeps across that edge lives here, once.
+pub(crate) struct GuiFrameWindowState {
+    pub(super) lifecycle: FrameLifecycle,
+    /// A scale notification is not yet a size observation. Keep it out of
+    /// committed render geometry until the corresponding native size is known.
+    pub(super) pending_scale_factor: Option<f64>,
+    /// Typing hid the pointer over this window.
+    mouse_hidden_for_typing: bool,
+    ime_enabled: bool,
+    /// The IME cursor area last asked of the native window.
+    last_ime_cursor_area: Option<ImeCursorArea>,
+    pub render: GuiFrameRenderState,
+}
+
+/// Whether the native window exists yet.
+pub(super) enum FrameLifecycle {
+    /// Before the native window is made: what it is made with.
+    Pending {
+        width: u32,
+        height: u32,
+        scale_factor: f64,
+        /// The title the native window is made with.
+        title: String,
+    },
+    /// A live winit native window and wgpu surface.
+    Active { native: GuiFrameNativeWindowState },
+}
+
 impl FrameLifecycle {
     pub fn native(&self) -> Option<&GuiFrameNativeWindowState> {
         match self {
-            Self::Active { native, .. } => Some(native),
-            _ => None,
+            Self::Active { native } => Some(native),
+            Self::Pending { .. } => None,
         }
     }
 
@@ -694,14 +687,14 @@ impl FrameLifecycle {
 
     pub fn native_size(&self) -> (u32, u32) {
         match self {
-            Self::Active { native, .. } => (native.width, native.height),
+            Self::Active { native } => (native.width, native.height),
             Self::Pending { width, height, .. } => (*width, *height),
         }
     }
 
     pub fn scale_factor(&self) -> f64 {
         match self {
-            Self::Active { native, .. } => native.scale_factor,
+            Self::Active { native } => native.scale_factor,
             Self::Pending { scale_factor, .. } => *scale_factor,
         }
     }
@@ -714,65 +707,8 @@ impl FrameLifecycle {
         }
     }
 
-    pub(crate) fn ime_enabled(&self) -> bool {
-        match self {
-            Self::Active { ime_enabled, .. } => *ime_enabled,
-            Self::Pending { ime_enabled, .. } => *ime_enabled,
-        }
-    }
-
-    pub(crate) fn set_ime_enabled(&mut self, enabled: bool) {
-        match self {
-            Self::Active {
-                ime_enabled: ie, ..
-            } => *ie = enabled,
-            Self::Pending {
-                ime_enabled: ie, ..
-            } => *ie = enabled,
-        }
-    }
-
-    pub(crate) fn mouse_hidden_for_typing(&self) -> bool {
-        match self {
-            Self::Active {
-                mouse_hidden_for_typing: m,
-                ..
-            } => *m,
-            Self::Pending {
-                mouse_hidden_for_typing: m,
-                ..
-            } => *m,
-        }
-    }
-
-    pub(crate) fn set_mouse_hidden_for_typing(&mut self, hidden: bool) {
-        match self {
-            Self::Active {
-                mouse_hidden_for_typing: m,
-                ..
-            } => *m = hidden,
-            Self::Pending {
-                mouse_hidden_for_typing: m,
-                ..
-            } => *m = hidden,
-        }
-    }
-
-    pub(crate) fn last_ime_cursor_area(&self) -> Option<ImeCursorArea> {
-        match self {
-            Self::Active {
-                last_ime_cursor_area,
-                ..
-            } => *last_ime_cursor_area,
-            Self::Pending {
-                last_ime_cursor_area,
-                ..
-            } => *last_ime_cursor_area,
-        }
-    }
-
     pub fn request_redraw(&self) {
-        if let Self::Active { native, .. } = self {
+        if let Self::Active { native } = self {
             super::frame_stats::count(&super::frame_stats::REDRAW_REQUESTS);
             native.window.request_redraw();
         }
@@ -780,9 +716,21 @@ impl FrameLifecycle {
 }
 
 impl GuiFrameWindowState {
+    /// FRAME's window, WIDTH by HEIGHT and titled TITLE once made.
+    pub(super) fn pending(frame: u64, width: u32, height: u32, title: String) -> Self {
+        Self {
+            lifecycle: FrameLifecycle::Pending { width, height, scale_factor: 1.0, title },
+            pending_scale_factor: None,
+            mouse_hidden_for_typing: false,
+            ime_enabled: false,
+            last_ime_cursor_area: None,
+            render: GuiFrameRenderState::new_without_device(frame),
+        }
+    }
+
     pub(super) fn content_size(&self) -> (u32, u32) {
         match &self.lifecycle {
-            FrameLifecycle::Active { native, .. } => native.content_size(),
+            FrameLifecycle::Active { native } => native.content_size(),
             FrameLifecycle::Pending { width, height, .. } => (*width, *height),
         }
     }
@@ -795,7 +743,7 @@ impl GuiFrameWindowState {
         let surface_state = SurfaceState::from_device_size(width, height, scale)
             .expect("wgpu surface dimensions have finite logical extents");
         let surface_state = match &mut self.lifecycle {
-            FrameLifecycle::Active { native, .. } => {
+            FrameLifecycle::Active { native } => {
                 native.width = width;
                 native.height = height;
                 native.surface_state()
@@ -827,7 +775,7 @@ impl GuiFrameWindowState {
         let SurfaceState::Drawable(surface) = self.observe_surface_size(width, height) else {
             return;
         };
-        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+        if let FrameLifecycle::Active { native } = &mut self.lifecycle {
             native.surface_config.width = surface.device_width().get();
             native.surface_config.height = surface.device_height().get();
             // The GL backend's emulated swapchain does not survive a
@@ -844,7 +792,7 @@ impl GuiFrameWindowState {
 
     fn set_scale_factor(&mut self, effective_scale: f64) {
         match &mut self.lifecycle {
-            FrameLifecycle::Active { native, .. } => {
+            FrameLifecycle::Active { native } => {
                 native.scale_factor = effective_scale;
                 if let Some(atlas) = self.render.compositor.glyph_atlas.as_mut() {
                     atlas.set_scale_factor(effective_scale as f32);
@@ -863,7 +811,7 @@ impl GuiFrameWindowState {
         let surface_state = SurfaceState::from_device_size(width, height, scale)
             .expect("native surface dimensions have finite logical extents");
         self.render.set_surface_state(surface_state);
-        if let FrameLifecycle::Active { native, .. } = &self.lifecycle {
+        if let FrameLifecycle::Active { native } = &self.lifecycle {
             self.render.set_surface_state(native.surface_state());
         }
     }
@@ -879,71 +827,49 @@ impl GuiFrameWindowState {
 
     pub(super) fn set_title(&mut self, title: String) {
         match &mut self.lifecycle {
-            FrameLifecycle::Active { native, .. } => native.window.set_title(&title),
+            FrameLifecycle::Active { native } => native.window.set_title(&title),
             FrameLifecycle::Pending { title: pending, .. } => *pending = title,
         }
     }
 
     pub(super) fn set_mouse_hidden_for_typing(&mut self, hidden: bool) {
-        if let FrameLifecycle::Active {
-            native,
-            mouse_hidden_for_typing,
-            ..
-        } = &mut self.lifecycle
-            && *mouse_hidden_for_typing != hidden
+        if self.mouse_hidden_for_typing != hidden
+            && let Some(window) = self.window()
         {
-            native.window.set_cursor_visible(!hidden);
+            window.set_cursor_visible(!hidden);
         }
-        self.lifecycle.set_mouse_hidden_for_typing(hidden);
+        self.mouse_hidden_for_typing = hidden;
     }
 
     pub(super) fn reset_ime_cursor_area(&mut self) {
-        match &mut self.lifecycle {
-            FrameLifecycle::Active {
-                native,
-                last_ime_cursor_area,
-                ..
-            } => {
-                *last_ime_cursor_area = None;
-                request_ime_cursor_area(
-                    native.window.as_ref(),
-                    PhysicalPosition::new(0.0, 0.0).into(),
-                    PhysicalSize::new(1.0, 1.0).into(),
-                );
-            }
-            FrameLifecycle::Pending {
-                last_ime_cursor_area,
-                ..
-            } => {
-                *last_ime_cursor_area = None;
-            }
+        self.last_ime_cursor_area = None;
+        if let Some(window) = self.window() {
+            request_ime_cursor_area(
+                window.as_ref(),
+                PhysicalPosition::new(0.0, 0.0).into(),
+                PhysicalSize::new(1.0, 1.0).into(),
+            );
         }
     }
 
     pub(super) fn update_ime_cursor_area(&mut self, area: ImeCursorArea) {
-        match &mut self.lifecycle {
-            FrameLifecycle::Active {
-                native,
-                last_ime_cursor_area,
-                ..
-            } => {
-                if *last_ime_cursor_area == Some(area) {
-                    return;
-                }
-                request_ime_cursor_area(
-                    native.window.as_ref(),
-                    PhysicalPosition::new(area.x as f64, area.y as f64).into(),
-                    PhysicalSize::new(area.width as f64, area.height as f64).into(),
-                );
-                *last_ime_cursor_area = Some(area);
+        if let Some(window) = self.window() {
+            if self.last_ime_cursor_area == Some(area) {
+                return;
             }
-            FrameLifecycle::Pending {
-                last_ime_cursor_area,
-                ..
-            } => {
-                *last_ime_cursor_area = Some(area);
-            }
+            request_ime_cursor_area(
+                window.as_ref(),
+                PhysicalPosition::new(area.x as f64, area.y as f64).into(),
+                PhysicalSize::new(area.width as f64, area.height as f64).into(),
+            );
         }
+        self.last_ime_cursor_area = Some(area);
+    }
+
+    /// The IME cursor area last asked for.
+    #[cfg(test)]
+    pub(super) fn last_ime_cursor_area(&self) -> Option<ImeCursorArea> {
+        self.last_ime_cursor_area
     }
 
     pub(super) fn clear_ime_preedit(&mut self) {
@@ -977,11 +903,11 @@ impl GuiFrameWindowState {
     }
 
     pub(crate) fn ime_enabled(&self) -> bool {
-        self.lifecycle.ime_enabled()
+        self.ime_enabled
     }
 
     pub(crate) fn set_ime_enabled(&mut self, enabled: bool) {
-        self.lifecycle.set_ime_enabled(enabled);
+        self.ime_enabled = enabled;
     }
 
     pub fn request_redraw(&self) {
@@ -1027,9 +953,11 @@ impl FrameKey {
     }
 }
 
-/// Manages top-level GUI frame windows in the render thread.
+/// Owns the process's one native window, the primary, which every paint
+/// draws into; child frames are composed inside it as overlays. A server
+/// closes and makes the primary again as its frames come and go.
 pub(crate) struct GuiFrameWindowManager {
-    /// All top-level frame windows, keyed by [`FrameKey`].
+    /// The primary window, keyed by [`FrameKey`].
     pub windows: HashMap<FrameKey, GuiFrameWindowState>,
     /// Winit WindowId → Emacs frame_id (reverse mapping for event dispatch)
     pub winit_to_emacs: HashMap<WindowId, u64>,
@@ -1037,22 +965,10 @@ pub(crate) struct GuiFrameWindowManager {
     pub primary_emacs_frame_id: Option<u64>,
     /// winit id of the primary process window.
     pub primary_winit_id: Option<WindowId>,
-    /// Pending window creation requests (processed in resumed/about_to_wait)
-    pub pending_creates: Vec<PendingWindow>,
-    /// Pending window destruction requests
-    pub pending_destroys: Vec<u64>,
-    /// The request awaiting each frame's readiness, by frame.
-    ready_replies: HashMap<u64, u64>,
+    /// The request awaiting the primary window's readiness: its frame and id.
+    ready_reply: Option<(u64, u64)>,
     /// Readiness answers to send, by request (`take_answers`).
     answers: Vec<(u64, Result<(), String>)>,
-}
-
-/// A request to create a new OS window.
-pub(crate) struct PendingWindow {
-    pub emacs_frame_id: u64,
-    pub width: u32,
-    pub height: u32,
-    pub title: String,
 }
 
 impl GuiFrameWindowManager {
@@ -1062,9 +978,7 @@ impl GuiFrameWindowManager {
             winit_to_emacs: HashMap::new(),
             primary_emacs_frame_id: None,
             primary_winit_id: None,
-            pending_creates: Vec::new(),
-            pending_destroys: Vec::new(),
-            ready_replies: HashMap::new(),
+            ready_reply: None,
             answers: Vec::new(),
         }
     }
@@ -1129,12 +1043,7 @@ impl GuiFrameWindowManager {
             let surface_state = native.surface_state();
             window_state.render.cursor.set_focused(native.window.has_focus());
             self.primary_winit_id = Some(winit_id);
-            window_state.lifecycle = FrameLifecycle::Active {
-                native,
-                mouse_hidden_for_typing: window_state.lifecycle.mouse_hidden_for_typing(),
-                ime_enabled: window_state.lifecycle.ime_enabled(),
-                last_ime_cursor_area: window_state.lifecycle.last_ime_cursor_area(),
-            };
+            window_state.lifecycle = FrameLifecycle::Active { native };
             window_state.render.set_surface_state(surface_state);
             self.sync_primary_mapping();
         }
@@ -1167,49 +1076,17 @@ impl GuiFrameWindowManager {
         }
     }
 
-    /// Schedule a new window to be created on the next event loop iteration.
-    pub(crate) fn request_create(
-        &mut self,
-        emacs_frame_id: u64,
-        width: u32,
-        height: u32,
-        title: String,
-    ) {
-        self.pending_creates.push(PendingWindow {
-            emacs_frame_id,
-            width,
-            height,
-            title,
-        });
-    }
-
-    /// Schedule a window for destruction.
-    pub(crate) fn request_destroy(&mut self, emacs_frame_id: u64) {
-        self.pending_destroys.push(emacs_frame_id);
-    }
-
-    pub(crate) fn destroy_pending(&self, emacs_frame_id: u64) -> bool {
-        self.pending_destroys.contains(&emacs_frame_id)
-    }
-
-    /// Answer REQUEST once FRAME's window is active, or why it is not.
+    /// Answer REQUEST once FRAME's window is active, or why it is not. One
+    /// request waits at a time: a later one answers the earlier.
     pub(crate) fn await_ready(&mut self, frame: u64, request: u64) {
-        if self
-            .get(frame)
-            .is_some_and(|window| matches!(window.lifecycle, FrameLifecycle::Active { .. }))
-        {
-            self.answers.push((request, Ok(())));
-        } else if self.get(frame).is_some()
-            || self
-                .pending_creates
-                .iter()
-                .any(|request| request.emacs_frame_id == frame)
-        {
-            if let Some(superseded) = self.ready_replies.insert(frame, request) {
-                self.answers.push((superseded, Err(format!("Native window for frame {frame}: a later request superseded this one"))));
+        match self.get(frame) {
+            Some(window) if window.lifecycle.is_active() => self.answers.push((request, Ok(()))),
+            Some(_) => {
+                if let Some((superseded_frame, superseded)) = self.ready_reply.replace((frame, request)) {
+                    self.answers.push((superseded, Err(format!("Native window for frame {superseded_frame}: a later request superseded this one"))));
+                }
             }
-        } else {
-            self.answers.push((request, Err(format!("Native window for frame {frame} was not realized"))));
+            None => self.answers.push((request, Err(format!("Native window for frame {frame} was not realized")))),
         }
     }
 
@@ -1218,155 +1095,14 @@ impl GuiFrameWindowManager {
         std::mem::take(&mut self.answers)
     }
 
-    /// Process pending window creations. Must be called from the event loop
-    /// (requires ActiveEventLoop for window creation).
-    pub(crate) fn process_creates(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        comms: &crate::thread_comm::RenderComms,
-        window_icon: &mut crate::window_icon::WindowIconService,
-        instance: &wgpu::Instance,
-        device: &wgpu::Device,
-        adapter: &wgpu::Adapter,
-    ) {
-        let pending = std::mem::take(&mut self.pending_creates);
-        for req in pending {
-            if self.destroy_pending(req.emacs_frame_id) {
-                continue;
-            }
-            if self
-                .windows
-                .contains_key(&FrameKey::Adopted(req.emacs_frame_id))
-            {
-                tracing::warn!("Window for frame {} already exists", req.emacs_frame_id);
-                continue;
-            }
-
-            let attrs = winit::window::WindowAttributes::default()
-                .with_title(&req.title)
-                .with_surface_size(comms.pixel_policy.window_size(req.width, req.height))
-                .with_transparent(true);
-            let attrs = crate::window_identity::apply_platform_window_identity(attrs, event_loop);
-
-            match event_loop.create_window(attrs).map_err(|error| error.to_string()) {
-                Ok(window) => {
-                    let window: Arc<dyn winit::window::Window> = Arc::from(window);
-                    window_icon.apply(window.as_ref(), &event_loop.owned_display_handle());
-                    let raw_scale_factor = window.scale_factor();
-                    let scale_factor = comms.pixel_policy.effective_scale(raw_scale_factor);
-                    let phys = window.surface_size();
-
-                    // Create surface for this window using the primary display-bound instance.
-                    let surface = match instance.create_surface(window.clone()) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            tracing::error!(
-                                "Failed to create surface for frame {}: {:?}",
-                                req.emacs_frame_id,
-                                e
-                            );
-                            continue;
-                        }
-                    };
-
-                    // Configure surface
-                    let caps = surface.get_capabilities(adapter);
-                    let format = caps
-                        .formats
-                        .iter()
-                        .copied()
-                        .find(|f| f.is_srgb())
-                        .unwrap_or(caps.formats[0]);
-                    let alpha_mode = super::bootstrap::composite_alpha_mode(&caps.alpha_modes);
-                    let config = wgpu::SurfaceConfiguration {
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                        format,
-                        color_space: wgpu::SurfaceColorSpace::Auto,
-                        width: phys.width,
-                        height: phys.height,
-                        present_mode: crate::presentation::pacing::present_mode(
-                            &caps.present_modes,
-                        ),
-                        alpha_mode,
-                        view_formats: vec![],
-                        desired_maximum_frame_latency:
-                            crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
-                    };
-                    surface.configure(device, &config);
-                    romacs_renderer_wgpu::diagnostics::surface_fingerprint(
-                        adapter, &surface, &config,
-                    );
-
-                    NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
-                    apply_window_size_floor(comms.pixel_policy, window.as_ref());
-
-                    let winit_id = window.id();
-                    tracing::info!(
-                        "Created window for frame {} (winit {:?}, {}x{}, raw_scale={}, effective_scale={})",
-                        req.emacs_frame_id,
-                        winit_id,
-                        phys.width,
-                        phys.height,
-                        raw_scale_factor,
-                        scale_factor
-                    );
-
-                    self.winit_to_emacs.insert(winit_id, req.emacs_frame_id);
-                    if self.primary_emacs_frame_id == Some(req.emacs_frame_id) {
-                        self.primary_winit_id = Some(winit_id);
-                    }
-                    let mut render =
-                        GuiFrameRenderState::new(req.emacs_frame_id, device, scale_factor);
-                    render.set_surface_state(
-                        SurfaceState::from_device_size(
-                            phys.width,
-                            phys.height,
-                            DeviceScale::new(scale_factor as f32)
-                                .expect("effective window scale is finite and positive"),
-                        )
-                        .expect("native surface dimensions have finite logical extents"),
-                    );
-                    render.cursor.set_focused(window.has_focus());
-                    self.windows.insert(
-                        FrameKey::Adopted(req.emacs_frame_id),
-                        GuiFrameWindowState {
-                            pending_scale_factor: None,
-                            lifecycle: FrameLifecycle::Active {
-                                native: GuiFrameNativeWindowState {
-                                    window,
-                                    surface: Some(surface),
-                                    surface_backend: adapter.get_info().backend,
-                                    surface_config: config,
-                                    width: phys.width,
-                                    height: phys.height,
-                                    scale_factor,
-                                },
-                                mouse_hidden_for_typing: false,
-                                ime_enabled: false,
-                                last_ime_cursor_area: None,
-                            },
-                            render,
-                        },
-                    );
-                }
-                Err(e) => {
-                    tracing::error!(
-                        "Failed to create window for frame {}: {:?}",
-                        req.emacs_frame_id,
-                        e
-                    );
-                }
-            }
-        }
-        self.settle_ready_replies();
-    }
-
     pub(super) fn reject_ready(&mut self, frame: u64, error: &str) {
-        if let Some(request) = self.ready_replies.remove(&frame) {
+        if let Some((_, request)) = self.ready_reply.take_if(|(waiting, _)| *waiting == frame) {
             self.answers.push((request, Err(error.to_owned())));
         }
     }
 
+    /// FRAME's window, WIDTH by HEIGHT and titled TITLE, becomes the
+    /// primary, to be made natively when it can be.
     pub(super) fn prepare_primary(
         &mut self,
         frame: u64,
@@ -1374,27 +1110,17 @@ impl GuiFrameWindowManager {
         height: u32,
         title: String,
     ) {
-        self.set_primary_pending(GuiFrameWindowState {
-            pending_scale_factor: None,
-            lifecycle: FrameLifecycle::Pending {
-                width,
-                height,
-                scale_factor: 1.0,
-                mouse_hidden_for_typing: false,
-                ime_enabled: false,
-                last_ime_cursor_area: None,
-                title,
-            },
-            render: GuiFrameRenderState::new_without_device(frame),
-        });
-        self.adopt_primary_frame_id(frame);
+        self.primary_emacs_frame_id = Some(frame);
+        self.windows
+            .insert(FrameKey::Adopted(frame), GuiFrameWindowState::pending(frame, width, height, title));
+        self.sync_primary_mapping();
     }
 
-    fn settle_ready_replies(&mut self) {
-        for (frame, request) in std::mem::take(&mut self.ready_replies) {
-            let ready = self
-                .get(frame)
-                .is_some_and(|window| matches!(window.lifecycle, FrameLifecycle::Active { .. }));
+    /// Answer the waiting request, now that the GPU is up and this pass made
+    /// any window it could: ready if its window is active, failed if not.
+    pub(super) fn settle_ready(&mut self) {
+        if let Some((frame, request)) = self.ready_reply.take() {
+            let ready = self.get(frame).is_some_and(|window| window.lifecycle.is_active());
             let result = if ready {
                 Ok(())
             } else {
@@ -1406,28 +1132,9 @@ impl GuiFrameWindowManager {
         }
     }
 
-    /// Process pending window destructions, reporting the frames that went
-    /// away so their GPU accounting can be retired with them.
-    pub(crate) fn process_destroys(&mut self) -> Vec<u64> {
-        let pending = std::mem::take(&mut self.pending_destroys);
-        let mut destroyed = Vec::new();
-        for frame_id in pending {
-            if let Some(state) = self.windows.remove(&FrameKey::Adopted(frame_id)) {
-                if let Some(native) = state.lifecycle.native() {
-                    self.winit_to_emacs.remove(&native.window.id());
-                }
-                destroyed.push(frame_id);
-                tracing::info!("Destroyed window for frame {}", frame_id);
-            }
-        }
-        destroyed
-    }
-
     /// Drop all windows and their wgpu surfaces (for clean shutdown).
     pub(crate) fn destroy_all(&mut self) {
-        self.pending_creates.clear();
-        self.pending_destroys.clear();
-        for (_, request) in std::mem::take(&mut self.ready_replies) {
+        if let Some((_, request)) = self.ready_reply.take() {
             self.answers.push((request, Err("Native windows destroyed".to_owned())));
         }
         self.winit_to_emacs.clear();
@@ -1569,7 +1276,7 @@ impl GuiFrameWindowManager {
         self.for_each_top_level_window_mut(|window_state| {
             let render = &mut window_state.render;
             // Glyph atlas textures (recreated against the new device by
-            // populate_glyph_atlas / recreate_secondary_native_surfaces).
+            // populate_glyph_atlas).
             render.compositor.glyph_atlas = None;
             // The rebuilt atlas reports the presentation drawn again.
             render.reported_presentation = 0;
@@ -1584,79 +1291,13 @@ impl GuiFrameWindowManager {
     /// Windows, input state and CPU frames remain owned by the same lifecycle.
     pub(super) fn retire_native_surfaces(&mut self) {
         self.for_each_top_level_window_mut(|window_state| {
-            if let FrameLifecycle::Active { native, .. } = &mut window_state.lifecycle {
+            if let FrameLifecycle::Active { native } = &mut window_state.lifecycle {
                 drop(native.surface.take());
                 window_state
                     .render
                     .set_surface_state(SurfaceState::Suspended);
             }
         });
-    }
-
-    /// Recreate the wgpu surface of every non-primary Active window on a new
-    /// instance/device after device-loss recovery (the primary window is
-    /// rebuilt by `init_wgpu` via `populate_primary_native`). Surfaces are
-    /// instance-owned, so old ones can never be configured against the new
-    /// device. Also repopulates the glyph atlases cleared by
-    /// `clear_gpu_resident_state`.
-    pub(super) fn recreate_secondary_native_surfaces(
-        &mut self,
-        instance: &wgpu::Instance,
-        device: &wgpu::Device,
-        adapter: &wgpu::Adapter,
-    ) -> bool {
-        let mut complete = true;
-        let primary_key = self.primary_frame_key();
-        for (key, window_state) in self.windows.iter_mut() {
-            if *key == primary_key {
-                continue;
-            }
-            let FrameLifecycle::Active { native, .. } = &mut window_state.lifecycle else {
-                continue;
-            };
-            let surface = match instance.create_surface(native.window.clone()) {
-                Ok(surface) => surface,
-                Err(error) => {
-                    tracing::error!(
-                        ?key,
-                        ?error,
-                        "device-loss recovery: failed to recreate window surface"
-                    );
-                    complete = false;
-                    continue;
-                }
-            };
-            let caps = surface.get_capabilities(adapter);
-            let format = caps
-                .formats
-                .iter()
-                .copied()
-                .find(|f| f.is_srgb())
-                .unwrap_or(caps.formats[0]);
-            let alpha_mode = super::bootstrap::composite_alpha_mode(&caps.alpha_modes);
-            let config = wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format,
-                color_space: wgpu::SurfaceColorSpace::Auto,
-                width: native.width,
-                height: native.height,
-                present_mode: crate::presentation::pacing::present_mode(&caps.present_modes),
-                alpha_mode,
-                view_formats: vec![],
-                desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
-            };
-            surface.configure(device, &config);
-            romacs_renderer_wgpu::diagnostics::surface_fingerprint(adapter, &surface, &config);
-            // All old associations were retired before primary re-initialization.
-            native.surface = Some(surface);
-            native.surface_config = config;
-            let scale_factor = native.scale_factor;
-            window_state
-                .render
-                .populate_glyph_atlas(device, scale_factor);
-            window_state.render.compositor.dirty = true;
-        }
-        complete
     }
 
     pub fn count(&self) -> usize {
