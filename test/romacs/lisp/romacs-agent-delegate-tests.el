@@ -919,7 +919,8 @@ message's record for TEXT, `interrupted' each interrupted."
       (should (equal (plist-get message :id) "m-u-1"))
       (should (equal (plist-get (plist-get message :from) :address) "dotfiles [ab12]"))
       (should (equal (plist-get (plist-get message :from) :name) "dotfiles"))
-      (should (eq (romacs-agent-received-message session "m-u-1") message))
+      ;; Kept to be answered, stamped with the turn that took it.
+      (should (equal (romacs-agent-received-message session "m-u-1") (append message '(:turn 1))))
       (should (equal (romacs-agent--message-reply-line message)
                      "Reply to this message with SendMessage(to=\"dotfiles [ab12]\", message=...)."))
       ;; romacs_task_reply names the call to make instead.
@@ -1300,3 +1301,77 @@ message's record for TEXT, `interrupted' each interrupted."
       (should (equal (mapcar #'romacs-agent-id (romacs-agent-tools--subtree other))
                      (list (romacs-agent-id other) (romacs-agent-id a) (romacs-agent-id writer))))
       (dolist (session (list other writer)) (delete-directory (romacs-agent-dir session) t)))))
+
+;; romacs#408: what became of a sender's messages, in the task's status.
+
+(defun romacs-agent-delegate-tests--sent (task)
+  "What romacs_task_status says of the caller's messages to TASK, each
+\(MESSAGE-ID STATE TURN REPLY-ID), in its order."
+  (mapcar (lambda (row) (list (gethash "messageId" row) (gethash "state" row) (gethash "turn" row) (gethash "replyId" row)))
+          (gethash "sentMessages" (romacs-agent-tools--status-of (romacs-mcp--object "taskId" (romacs-agent-id task))))))
+
+(ert-deftest romacs-agent-delegate-a-sent-message-is-queued-then-delivered-then-replied ()
+  (romacs-agent-delegate-tests--sending parent
+    (setf (romacs-agent-driver-state parent) (list :ready t))
+    (let* ((id (gethash "messageId" (send a "check X"))))
+      ;; Its turn at work: queued behind it.
+      (should (equal (romacs-agent-delegate-tests--sent a) `((,id "queued" :null :null))))
+      ;; Written: delivered, its turn not yet journaled.
+      (drain a)
+      (should (equal (romacs-agent-delegate-tests--sent a) `((,id "delivered" :null :null))))
+      ;; Journaled back: the turn that took it, one past those it ended.
+      (setf (romacs-agent-turns a) 2)
+      (romacs-agent-delegate-tests--receive a (cdar messages) "check X")
+      (should (equal (romacs-agent-delegate-tests--sent a) `((,id "delivered" 3 :null))))
+      ;; Answered: replied, with the answer's id, as soon as it is written to the sender.
+      (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id a))))
+        (let ((answer (gethash "messageId" (romacs-agent-tools--reply (romacs-mcp--object "messageId" id "text" "done")))))
+          (should (equal (romacs-agent-delegate-tests--sent a) nil))
+          (setf (romacs-agent-state parent) 'idle)
+          (romacs-agent--dispatch parent)
+          (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id parent))))
+            (should (equal (romacs-agent-delegate-tests--sent a) `((,id "replied" 3 ,answer))))))))))
+
+(ert-deftest romacs-agent-delegate-a-replaced-message-is-superseded ()
+  (romacs-agent-delegate-tests--sending parent
+    (let* ((one (gethash "messageId" (send a "one")))
+           (two (gethash "messageId" (send a "two" "replace"))))
+      (should (equal (romacs-agent-delegate-tests--sent a) `((,two "queued" :null :null) (,one "superseded" :null :null))))
+      (drain a)
+      (should (equal (romacs-agent-delegate-tests--sent a) `((,two "delivered" :null :null) (,one "superseded" :null :null)))))))
+
+(ert-deftest romacs-agent-delegate-a-cancelled-task-s-message-is-dropped ()
+  (romacs-agent-delegate-tests--sending parent
+    (let ((id (gethash "messageId" (send a "one"))))
+      (cl-letf (((symbol-function 'romacs-agent-store-queued-clear) #'ignore))
+        (romacs-agent--clear-queue a))
+      (should (equal (romacs-agent-delegate-tests--sent a) `((,id "dropped" :null :null)))))))
+
+(ert-deftest romacs-agent-delegate-a-sender-sees-only-its-own-messages ()
+  ;; A sibling's message to the same task, and a task's result, are none of
+  ;; the caller's.
+  (romacs-agent-delegate-tests--sending parent
+    (let ((mine (gethash "messageId" (send a "from the parent")))
+          (theirs (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id b))))
+                    (gethash "messageId" (send a "from b")))))
+      (should (equal (mapcar #'car (romacs-agent-delegate-tests--sent a)) (list mine)))
+      (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id b))))
+        (should (equal (mapcar #'car (romacs-agent-delegate-tests--sent a)) (list theirs))))
+      ;; Another task: nothing of the parent's.
+      (should-not (romacs-agent-delegate-tests--sent b)))))
+
+(ert-deftest romacs-agent-delegate-two-senders-messages-are-each-delivered ()
+  ;; Kept across a restart, a sent message is never joined
+  ;; (`romacs-agent--joinable-p'): each sender's goes in its own turn,
+  ;; and reads delivered once written, the other's still queued.
+  (romacs-agent-delegate-tests--sending parent
+    (let ((mine (gethash "messageId" (send a "from the parent")))
+          (theirs (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id b))))
+                    (gethash "messageId" (send a "from b")))))
+      (cl-flet ((theirs-read () (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id b))))
+                                  (romacs-agent-delegate-tests--sent a))))
+        (drain a)
+        (should (equal (romacs-agent-delegate-tests--sent a) `((,mine "delivered" :null :null))))
+        (should (equal (theirs-read) `((,theirs "queued" :null :null))))
+        (drain a)
+        (should (equal (theirs-read) `((,theirs "delivered" :null :null))))))))

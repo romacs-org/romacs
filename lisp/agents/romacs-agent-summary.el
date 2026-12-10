@@ -30,6 +30,7 @@
 (require 'romacs-agent)
 (require 'romacs-agent-store)
 (require 'romacs-agent-index)
+(require 'romacs-agent-sent)
 
 (declare-function romacs-agent-resume-time "romacs-agent-reap" (session))
 (declare-function romacs-agent-tools--wake-rule "romacs-agent-wake" (child))
@@ -74,8 +75,10 @@
   ;; Where it could go on from there is read when asked, never kept
   ;; (`romacs-agent-summary-alternatives').  Whether its last end still
   ;; waits to be delivered to its parent (`romacs-agent-tools--wanted-p').
+  ;; The messages other sessions sent it, with what became of each
+  ;; (`romacs-agent-sent-of').
   plan-offer-waits turns reply cancelled role worktree branch conversation
-  requested-model wake-rule limited undelivered)
+  requested-model wake-rule limited undelivered messages)
 
 (defun romacs-agent-summary--plain (value)
   "VALUE with every string in it, at any depth, without text properties:
@@ -256,6 +259,7 @@ its parent is known."
             :pending-selection (romacs-agent--without (romacs-agent-pending-selection session) '(:timer))
             :waiting-count (hash-table-count (romacs-agent-approvals session))
             :queue-length (romacs-agent-queue-length session)
+            :messages (romacs-agent-sent-of session)
             :attached (romacs-agent--attached-p id)
             :plan-offer (romacs-agent-plan-offered session)
             :user-wait-kind (car waits) :user-wait-count (cdr waits)

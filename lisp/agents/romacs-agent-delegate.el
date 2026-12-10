@@ -20,6 +20,7 @@
 (require 'romacs-agent-issues)
 (require 'romacs-agent-task-read)
 (require 'romacs-agent-wake)
+(require 'romacs-agent-sent)
 
 ;;; Delegation (T3 Code's delegate_task, task_status, task_cancel)
 ;;
@@ -73,6 +74,21 @@ says what to do next, and one whose plan offer waits on its user says so
     (when (romacs-agent-summary-plan-offer-waits summary) (puthash "planOffered" t task))
     (maphash (lambda (key value) (puthash key value task)) (romacs-agent-task-read-progress summary))
     task))
+
+(defun romacs-agent-tools--status-of (arguments)
+  "romacs_task_status's answer to ARGUMENTS: the whole record of task
+taskId (`romacs-agent-tools--task'), with sentMessages, what became of
+the caller's messages to it (`romacs-agent-sent-messages')."
+  (romacs-mcp--instance arguments)
+  (let* ((caller (romacs-agent-tools--caller))
+         (mine (and caller (romacs-agent-summary-messages (romacs-agent-summary caller)))))
+    (romacs-agent-tools--told (romacs-agent-tools--resolve (gethash "taskId" arguments))
+                              (lambda (id)
+                                (let* ((summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
+                                  (puthash "sentMessages"
+                                           (romacs-agent-sent-messages id (romacs-agent-summary-messages summary) caller mine)
+                                           task)
+                                  task)))))
 
 (defconst romacs-agent-tools--ack-keys
   '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "next"
@@ -423,16 +439,6 @@ harness runs a process a turn) is queued or sent."
 turn (into it with steer), in place of what the sender has waiting, or
 cutting the turn short.  `steer' is taken as a mode too, as it was one.")
 
-(defun romacs-agent-tools--sent-by-p (item caller)
-  "Whether ITEM, waiting, is CALLER's own messages (a session id, or nil
-for outside Romacs) and nothing else: no task's result, no other sender's."
-  (let ((messages (romacs-agent-item-messages item)))
-    (and messages
-         (cl-every (lambda (message)
-                     (and (not (plist-get message :wake))
-                          (equal (plist-get (plist-get message :from) :session) caller)))
-                   messages))))
-
 (defvar romacs-agent-tools--replacing nil
   "The session a `replace' admits into, its messages held meanwhile.")
 
@@ -441,14 +447,6 @@ for outside Romacs) and nothing else: no task's result, no other sender's."
   (eq session romacs-agent-tools--replacing))
 
 (add-hook 'romacs-agent-hold-functions #'romacs-agent-tools--replacing-p)
-
-(defun romacs-agent-tools--waiting-from (target caller)
-  "CALLER's messages waiting for TARGET that a `replace' takes the place
-of: not one being written already."
-  ;; A copy: the queue's tail, shared, grows as the replacement is queued.
-  (cl-remove-if-not (lambda (item) (and (romacs-agent-tools--sent-by-p item caller)
-                                        (not (memq (romacs-agent-item-held item) '(sending written)))))
-                    (copy-sequence (romacs-agent-queue target))))
 
 (defun romacs-agent-tools--send-route (target caller sender)
   "Whether CALLER may send to the session the summary TARGET says, needs a
@@ -504,7 +502,9 @@ and the message's id."
         ;; so each stays all data the store keeps; a refusal keeps them.
         (let ((romacs-agent-tools--replacing target))
           (setq delivery (romacs-agent-tools--tell target text (intern mode) nil (list message)))
-          (dolist (item replaced) (romacs-agent--dequeue target item)))
+          (dolist (item replaced)
+            (romacs-agent-sent-record target item 'superseded)
+            (romacs-agent--dequeue target item)))
         (condition-case err
             (romacs-agent--dispatch target)
           (error

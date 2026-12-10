@@ -624,12 +624,10 @@ last result, whole: the tools that act on a task answer only its length (resultC
 its chat shows it: working, waiting, watching, approval, question, completed, failed, idle...), activity, activeTool \
 (its running turn's tool), turnStartedAt, lastActivityAt, watchUnit, contextUsed of contextWindow, and workers: its \
 delegated threads (taskId) and its harness's own subagents and commands, each with kind, title, state and stateKey. \
-romacs_task_read reads its messages and tool calls."
+sentMessages: your messages to it, waiting ones first, each {messageId, state (queued, delivered, superseded by a \
+replace, dropped, replied), turn (its turn that took it), replyId}. romacs_task_read reads its messages and tool calls."
  (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string")) '("taskId"))
- (lambda (arguments)
-   (romacs-mcp--instance arguments)
-   (romacs-agent-tools--told (romacs-agent-tools--resolve (gethash "taskId" arguments))
-                             (lambda (id) (romacs-agent-tools--task (romacs-agent-summary id)))))
+ #'romacs-agent-tools--status-of
  (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-tool
