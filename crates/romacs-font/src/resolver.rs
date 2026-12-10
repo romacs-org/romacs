@@ -9,7 +9,7 @@ mod alternative_state_tests;
 #[cfg(test)]
 #[path = "resolver/tests/fontset_test.rs"]
 mod fontset_tests;
-
+mod catalog_edge;
 use crate::instance::{FontInstanceInterner, FontInstanceProperties};
 use crate::style::{FontRequest, RequestKey, style_score};
 use romacs_layout_input::{Alternatives, FontAlternativeState, FontDef, FontSelectionAttribute, FontSelectionState, FontsetState, OpenedDefFont};

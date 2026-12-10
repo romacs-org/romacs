@@ -17,6 +17,7 @@ mod selection_order_tests;
 #[cfg(test)]
 mod alternative_state_tests;
 mod bars;
+mod catalog;
 mod faces;
 mod pane_headers;
 mod fringe;
@@ -32,14 +33,17 @@ mod window;
 mod wrap;
 #[cfg(test)]
 mod differential_tests;
+#[cfg(test)]
+mod test_fonts;
 pub use rows::Counts;
 pub use bars::tab_bar_extents;
 use bars::paint_bars;
+use catalog::{new_frame, stamp};
 use glyphless::Glyphless;
 use fringe::RowMarks;
 use romacs_display_protocol::{
     frame_glyphs::GlyphRowRole, CharCell, Color, DisplayFrameId, DisplayWindowId, FaceId, FrameGlyphBuffer, ParentFrameRect,
-    PresentationId, PresentedFramePlacement, Rect,
+    PresentedFramePlacement, Rect,
 };
 use romacs_font::{FontRequest, FontResolver, publish_face_text};
 use romacs_layout_input::{Columns, NoFont, ChildFrameSnapshot, PlacedWindowSnapshot, TextSlice, WindowSnapshot, FrameSnapshot, Face, FaceHandle, MeasureInput, Measured, LineWrap, PointPlace, Row, WindowEnd, StretchWidth, stretch_advance, tab_advance};
@@ -76,6 +80,8 @@ struct Store {
     retired: u64,
     check: bool,
     mismatches: u64,
+    /// The font catalog the resolver's answers were read under.
+    catalog: romacs_display_protocol::font::FontCatalogGeneration,
 }
 
 /// What a store realises its faces in.
@@ -94,13 +100,13 @@ impl Store {
     fn new() -> Result<Self, String> {
         let resolver = FontResolver::new().map_err(|e| e.to_string())?;
         let check = cfg!(test) || std::env::var_os("ROMACS_LAYOUT_CHECK").is_some_and(|v| v != "0");
-        Ok(Store { retired: resolver.retired(), backend: Backend::Fonts(resolver), faces: faces::Faces::default(), cache: rows::Cache::default(), check, mismatches: 0 })
+        Ok(Store { retired: resolver.retired(), backend: Backend::Fonts(resolver), faces: faces::Faces::default(), cache: rows::Cache::default(), check, mismatches: 0, catalog: romacs_display_protocol::font::FontCatalogGeneration::INITIAL })
     }
 
     /// A store of faces in character cells LINE tall and COL wide, which
     /// opens no font; it lays out and paints nothing whole.
     fn cells(line: f32, col: f32) -> Self {
-        Store { retired: 0, backend: Backend::Cells { line, col, key: 0 }, faces: faces::Faces::default(), cache: rows::Cache::default(), check: false, mismatches: 0 }
+        Store { retired: 0, backend: Backend::Cells { line, col, key: 0 }, faces: faces::Faces::default(), cache: rows::Cache::default(), check: false, mismatches: 0, catalog: romacs_display_protocol::font::FontCatalogGeneration::INITIAL }
     }
 
     /// The resolver, which a store in cells has none of.
@@ -166,7 +172,7 @@ impl Store {
         let Some(frame) = frame else {
             let end = self.kept(columns, |kept| window::append_window(snapshot, None, kept, origin, padding, None, window::Paint::No))?;
             if self.check {
-                let mut whole = new_frame(snapshot.width.max(1), snapshot.height.max(1), 1)?;
+                let mut whole = new_frame(snapshot.width.max(1), snapshot.height.max(1), 1, self.catalog)?;
                 let oracle = whole::append_window(snapshot, &mut whole, self.resolver()?, origin, padding, None, no_font)?;
                 if oracle != end { self.mismatch(&format!("window {} ends {end:?}, whole {oracle:?}", snapshot.id)); }
             }
@@ -262,6 +268,9 @@ impl LayoutEngine {
     /// one only in which cursors are off (GNU's blink, `internal-show-cursor`)
     /// is not laid out again: the last layout shows it, less those cursors.
     pub fn layout_frame(&mut self, snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
+        self.store.adopt_catalog();
+        // A frame laid out under another font catalog is laid out again.
+        if self.last.as_ref().is_some_and(|last| last.frame.font_catalog_generation != self.store.catalog) { self.last = None; }
         let reusable = self.last.as_ref().is_some_and(|last| last.cursor == cursor && last.snapshot.lays_out_like(snapshot));
         // A frame whose windows differ only in where point is, where point
         // moves no glyph, is the last one's windows with their cursors
@@ -298,7 +307,7 @@ impl LayoutEngine {
         }
         let last = self.last.as_ref().expect("laid out above");
         let mut frame = last.frame.clone();
-        stamp(&mut frame, presentation)?;
+        stamp(&mut frame, presentation, self.store.catalog)?;
         frame.background_alpha = snapshot.background_alpha;
         frame.busy_logo_foreground = snapshot.chrome.focus.map(color);
         frame.busy_plate = snapshot.chrome.busy_plate.map(|(ink, radius)| (color(ink), radius));
@@ -397,7 +406,8 @@ impl LayoutEngine {
         }
     }
     pub fn layout(&mut self, snapshot: &WindowSnapshot, presentation: u64) -> Result<FrameGlyphBuffer, String> {
-        let mut frame = new_frame(snapshot.width, snapshot.height, presentation)?;
+        self.store.adopt_catalog();
+        let mut frame = new_frame(snapshot.width, snapshot.height, presentation, self.store.catalog)?;
         frame.background = color(snapshot.faces.first().ok_or("missing face")?.background);
         self.store.cache.begin();
         self.store.window(snapshot, Some(&mut frame), ((0.0, 0.0), ink::Room::default()), None, &NoFont::default(), &romacs_layout_input::OneColumn)?;
@@ -480,7 +490,7 @@ fn hide_cursors_off(frame: &mut FrameGlyphBuffer, snapshot: &FrameSnapshot) {
 fn layout_frame_inner(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, padding: u32, store: &mut Store) -> Result<((FrameGlyphBuffer, Bars), Vec<WindowEnd>), String> {
     store.rules(snapshot.font_selection, &snapshot.font_alternatives, &snapshot.fontsets, &snapshot.no_font);
     let first = snapshot.windows.first().ok_or("empty frame")?;
-    let mut frame = new_frame(snapshot.width, snapshot.height, presentation)?;
+    let mut frame = new_frame(snapshot.width, snapshot.height, presentation, store.catalog)?;
     frame.background = color(first.snapshot.faces.first().ok_or("missing face")?.background);
     frame.busy_caption = snapshot.chrome.busy_caption.map(|ink| (color(ink), FaceId::of_default()));
     let mut ends = Vec::with_capacity(snapshot.windows.len());
@@ -682,24 +692,6 @@ fn selection_band(child: &ChildFrameSnapshot, end: &WindowEnd, row: u32, style: 
         radius: style.band_radius,
         color: color(window.faces.get(face)?.background),
     })
-}
-
-fn new_frame(width: u32, height: u32, presentation: u64) -> Result<FrameGlyphBuffer, String> {
-    if width == 0 || height == 0 { return Err("invalid frame extent or presentation".into()); }
-    let mut frame = FrameGlyphBuffer::with_size(width as f32, height as f32);
-    stamp(&mut frame, presentation)?;
-    Ok(frame)
-}
-
-/// FRAME as presentation PRESENTATION.
-fn stamp(frame: &mut FrameGlyphBuffer, presentation: u64) -> Result<(), String> {
-    if presentation == 0 { return Err("invalid frame extent or presentation".into()); }
-    frame.presentation_id = PresentationId::new(presentation);
-    frame.frame_placement = PresentedFramePlacement::new(
-        DisplayFrameId::new(1), frame.presentation_id, None,
-        ParentFrameRect::new(0.0, 0.0, frame.width, frame.height).map_err(|e| e.to_string())?, 0,
-    );
-    Ok(())
 }
 
 fn validate_runs(slice: &TextSlice, face_count: usize) -> Result<(), String> {

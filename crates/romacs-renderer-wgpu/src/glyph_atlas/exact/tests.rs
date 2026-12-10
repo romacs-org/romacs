@@ -1,12 +1,50 @@
-//! Webfont files in the color stage: the face the atlas draws from is the
-//! decoded one, so a color table inside a webfont paints as it does in SFNT.
+//! Exact faces read from files: a webfont's color tables paint from its
+//! decoded bytes, and a file replaced under a new catalog is read again.
 
-use super::super::RasterContent;
 use super::super::tests::{exact_glyph, first_exact_glyph, try_test_atlas};
+use super::super::{RasterContent, RasterGlyphImage, WgpuGlyphAtlas};
+use romacs_display_protocol::face::FrameFaceMap;
 use romacs_display_protocol::font::{
-    FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, ResolvedFont, ResolvedFontId,
-    ResolvedFontIdentity, ResolvedFontTable,
+    CharFontTable, FontCatalogGeneration, FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind,
+    FrameFontBindings, ResolvedFont, ResolvedFontId, ResolvedFontIdentity, ResolvedFontTable,
+    ShapedClusterTable,
 };
+
+/// The font at PATH's face 0, as layout resolves it, under ID.
+fn file_font(path: &str, id: u32, family: &str) -> ResolvedFont {
+    let identity = ResolvedFontIdentity::from_file(path, 0, None);
+    let asset = FontOutlineAsset::File(FontFileAsset::from_identity(&identity).expect("file asset"));
+    ResolvedFont {
+        underline: Default::default(),
+        id: ResolvedFontId(id),
+        identity,
+        replay: FontReplay::Swash { asset },
+        family: family.to_owned(),
+        full_name: None,
+        postscript_name: None,
+        weight: 400,
+        slant: FontSlantKind::Normal,
+        width: 5,
+        pixel_size: 32.0,
+        ascent_px: 24.0,
+        descent_px: 8.0,
+        space_advance_px: 16.0,
+        glyph_advance: Default::default(),
+    }
+}
+
+/// FONT installed as a frame under CATALOG installs it.
+fn install(atlas: &mut WgpuGlyphAtlas, font: &ResolvedFont, catalog: FontCatalogGeneration) {
+    let mut fonts = ResolvedFontTable::default();
+    fonts.insert(font.id, font.clone());
+    atlas.set_current_frame_fonts(FrameFontBindings {
+        catalog_generation: catalog,
+        faces: &FrameFaceMap::default(),
+        fonts: &fonts,
+        char_fonts: &CharFontTable::default(),
+        shaped_clusters: &ShapedClusterTable::default(),
+    });
+}
 
 /// SFNT in an uncompressed WOFF 1.0 container: the same tables, each stored
 /// at its original length.
@@ -48,33 +86,38 @@ fn a_color_webfont_file_paints_from_its_decoded_tables() {
     let sfnt = std::fs::read(romacs_test_fonts::nabla_color_colrv1()).expect("Nabla fixture");
     let file = std::env::temp_dir().join(format!("romacs-nabla-{}.woff", std::process::id()));
     std::fs::write(&file, woff_from_sfnt(&sfnt)).expect("write the WOFF fixture");
-    let path = file.to_string_lossy().into_owned();
-    let identity = ResolvedFontIdentity::from_file(&path, 0, None);
-    let asset = FontOutlineAsset::File(FontFileAsset::from_identity(&identity).expect("file asset"));
-    let font = ResolvedFont {
-        underline: Default::default(),
-        id: ResolvedFontId(560),
-        identity,
-        replay: FontReplay::Swash { asset },
-        family: "Nabla".to_owned(),
-        full_name: None,
-        postscript_name: None,
-        weight: 400,
-        slant: FontSlantKind::Normal,
-        width: 5,
-        pixel_size: 32.0,
-        ascent_px: 24.0,
-        descent_px: 8.0,
-        space_advance_px: 16.0,
-        glyph_advance: Default::default(),
-    };
-    let mut fonts = ResolvedFontTable::default();
-    fonts.insert(font.id, font.clone());
-    atlas.install_frame_fonts(&Default::default(), &fonts, &Default::default(), &Default::default());
+    let font = file_font(&file.to_string_lossy(), 560, "Nabla");
+    install(&mut atlas, &font, FontCatalogGeneration::INITIAL);
 
     assert!(atlas.color_font_ids.contains(&font.id), "the WOFF face is classified as color");
     let glyph = first_exact_glyph(&mut atlas, &font, "A");
     let image = atlas.exact_glyph_image(&font, exact_glyph(glyph, 32.0), None).expect("A paints");
     std::fs::remove_file(&file).expect("remove the WOFF fixture");
     assert_eq!(image.content, RasterContent::Color, "the color stage painted it");
+}
+
+/// A file replaced where it lies keeps its bytes under the catalog it was
+/// read in, and is read again under the next one.
+#[test]
+fn a_replaced_file_draws_from_its_new_bytes_under_a_new_catalog() {
+    let Some(mut atlas) = try_test_atlas() else {
+        return;
+    };
+    let [regular, bold, ..] = romacs_test_fonts::bundled_iosevka();
+    let file = std::env::temp_dir().join(format!("romacs-replaced-{}.ttf", std::process::id()));
+    std::fs::copy(&regular, &file).expect("install the regular face");
+    let font = file_font(&file.to_string_lossy(), 561, "Iosevka");
+    let mut draw = |catalog| -> RasterGlyphImage {
+        install(&mut atlas, &font, catalog);
+        let glyph = first_exact_glyph(&mut atlas, &font, "M");
+        atlas.exact_glyph_image(&font, exact_glyph(glyph, 32.0), None).expect("M draws")
+    };
+    let first = FontCatalogGeneration::INITIAL;
+    let before = draw(first);
+    std::fs::copy(&bold, &file).expect("replace it with the bold face");
+    let kept = draw(first);
+    let after = draw(first.next());
+    std::fs::remove_file(&file).expect("remove the font");
+    assert_eq!(kept.data, before.data, "one catalog, the bytes read once");
+    assert_ne!(after.data, before.data, "a new catalog reads the file again");
 }
