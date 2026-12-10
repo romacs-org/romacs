@@ -237,8 +237,6 @@ struct SearchSlots {
     preserve_match_data: usize,
     match_buffer: usize,
     standard_syntax: usize,
-    /// The symbol `syntax-table`, a syntax table's purpose.
-    syntax_table: usize,
     /// `case-fold-search`, often buffer-local.
     case_fold: Places<1>,
     /// `parse-sexp-lookup-properties`, which `syntax-propertize` sets
@@ -914,7 +912,6 @@ impl Vm {
                 preserve_match_data: self.slot("inhibit-changing-match-data"),
                 match_buffer: self.slot("#:vm2-match-buffer"),
                 standard_syntax: self.slot("#:vm2-standard-syntax"),
-                syntax_table: self.slot("syntax-table"),
                 case_fold: Places::new([self.slot("case-fold-search")]),
                 lookup_properties: Places::new([self.slot("parse-sexp-lookup-properties")]),
                 scan: Places::new(SCAN_VARIABLES.map(|name| self.slot(name))),
@@ -950,9 +947,9 @@ impl Vm {
         let set = |value: Value| value != Value::NIL && value != Value::UNBOUND;
         self.search_values(|slots| &mut slots.summaries).map(|values| values.map(set))
     }
-    /// The symbol `syntax-table`.
-    pub(crate) fn syntax_table_symbol(&mut self) -> Value {
-        Value::reference(self.search_slots().syntax_table + 1, 7)
+    /// The symbol `syntax-table`, as the VM started with it.
+    pub(crate) fn syntax_table_symbol(&self) -> Value {
+        Value::reference(self.known_captured(crate::known::Known::SyntaxTable) + 1, 7)
     }
     /// Whether V is a string: what a search checks of its arguments, in
     /// their order, before it reads either.

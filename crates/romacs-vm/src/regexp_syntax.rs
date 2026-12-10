@@ -341,7 +341,7 @@ impl Vm {
     /// The standard syntax table, made into SLOT at its first use.
     #[cold]
     fn make_standard_syntax(&mut self, slot: usize) {
-        let purpose = self.intern("syntax-table");
+        let purpose = self.syntax_table_symbol();
         // This symbol is interned during primitive registration. Defer its
         // predefined metadata with the table to keep VM startup heap-free.
         let purpose_slot = purpose.index(7).unwrap() - 1;
@@ -447,13 +447,8 @@ impl Vm {
     }
     /// TABLE when it is a syntax table; builds no error.
     fn syntax_table_of(&self, table: Value) -> Option<&CharTable> {
-        // The purpose symbol: the search slots have it once a search ran.
-        let purpose = match &self.mutator_rest.regexp_cache.slots {
-            Some(slots) => Some(slots.syntax_table),
-            None => self.names.get("syntax-table").copied(),
-        };
         match self.object_if(table) {
-            Some(Object::CharTable(t)) if purpose.is_some_and(|slot| t.purpose() == Value::reference(slot + 1, 7)) => Some(t),
+            Some(Object::CharTable(t)) if t.purpose() == self.syntax_table_symbol() => Some(t),
             _ => None,
         }
     }

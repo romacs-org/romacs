@@ -408,10 +408,6 @@ impl<'a> Walk<'a> {
         self.refusal(self.nodes.len() - 1)
     }
 
-    fn symbol_named(&self, v: Value, name: &str) -> bool {
-        v.index_if(7).and_then(|i| i.checked_sub(1)).and_then(|slot| self.vm.symbol_names.get(slot)).is_some_and(|n| n == name)
-    }
-
     /// Whether the object V refers to can be frozen, by kind.
     fn freezable(&self, object: &Object) -> bool {
         match object {
@@ -419,7 +415,7 @@ impl<'a> Walk<'a> {
             | Object::Float(_) | Object::Bignum(_) | Object::BoolVector(_) => true,
             // A syntax table is a char-table whose purpose says so (GNU's
             // own) or the native one; both refuse, as the design states.
-            Object::CharTable(t) => !self.symbol_named(t.purpose(), "syntax-table"),
+            Object::CharTable(t) => t.purpose() != self.vm.syntax_table_symbol(),
             // A table on a test `define-hash-table-test' named stays with
             // its isolate, as the test's definition does.
             Object::HashTable(t) => t.weakness == hash::Weakness::None && !t.local_bindings
