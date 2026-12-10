@@ -96,6 +96,19 @@ impl Process {
     }
 }
 
+/// Who writes a channel's queue: the send that left it, as GNU's
+/// `write_queue`, or any wait, as `romacs-process-send-nowait` asks.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Writer {
+    /// Only a send: a send that left early, quit or thrown out of, leaves
+    /// the rest for the next send to the process (romacs#427), and the
+    /// send's own wait only ends once it can write (`Wake::Writable`).
+    #[default]
+    Send,
+    /// Any wait, as the peer reads.
+    Waits,
+}
+
 #[derive(Default, Clone, Copy)]
 pub(crate) struct StreamDecodeState { pub utf16_surrogate: u32, pub utf16_bom_checked: bool }
 
@@ -118,6 +131,8 @@ pub(crate) struct Channel {
     pub decode: StreamDecodeState,
     /// GNU write_queue: bytes not yet written, taken as the peer reads.
     pub pending: std::collections::VecDeque<u8>,
+    /// Who writes `pending` and the records behind it: the last send says.
+    pub writer: Writer,
     /// `set-process-framing': output split into frames before Lisp sees it.
     pub framer: Option<crate::framing::Framer>,
     /// add_process_read_fd: the wait polls `infd'.

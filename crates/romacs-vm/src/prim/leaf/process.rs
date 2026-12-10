@@ -6,7 +6,7 @@ use super::*;
 use romacs_store::Bias;
 use crate::annotations::Marker;
 use crate::prim::Out;
-use crate::subprocess::{self as sp, Channel, Process, Slot};
+use crate::subprocess::{self as sp, Channel, Process, Slot, Writer};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 
 type Result<T> = std::result::Result<T, Fault>;
@@ -532,18 +532,14 @@ impl Leaf<'_> {
     }
     /// The descriptors the wait selects on, with what each readiness means:
     /// WAIT_PROC's alone when JUST_THIS, else every process's.
-    /// A process a synchronous send is writing (`romacs--sending-processes')
-    /// is left to that send: its queue is not the wait's to write, and only
-    /// the send's own wait, given it as SEND_PROC, polls it, to end once it
-    /// can take more.
+    /// A queue a send left (`Writer::Send`) is no wait's to write: only the
+    /// send's own wait, given its process as SEND_PROC, polls it, to end once
+    /// it can take more.
     fn select_set(&mut self, wait_proc: Value, just_this: bool, send_proc: Value) -> (Vec<(RawFd, i16)>, Vec<(Value, Wake)>) {
         let mut fds: Vec<(RawFd, i16)> = Vec::new();
         let mut owners: Vec<(Value, Wake)> = Vec::new();
         let candidates = if wait_proc != Value::NIL && just_this { vec![wait_proc] } else { self.process_values() };
-        let sending = self.intern("romacs--sending-processes");
-        let sending = self.variable_value(sending).ok().flatten().unwrap_or(Value::NIL);
         for proc in candidates {
-            let synchronous = self.list_has(sending, proc);
             let Some(channel) = self.channel(proc) else { continue };
             let connecting = channel.connecting.is_some();
             if connecting && let Some(fd) = &channel.infd {
@@ -559,7 +555,11 @@ impl Leaf<'_> {
                 fds.push((fd.as_raw_fd(), libc::POLLIN));
                 owners.push((proc, Wake::Read));
             }
-            let wake = if !synchronous { Some(Wake::Write) } else { (proc == send_proc).then_some(Wake::Writable) };
+            let wake = if proc == send_proc {
+                Some(Wake::Writable)
+            } else {
+                (channel.writer == Writer::Waits).then_some(Wake::Write)
+            };
             if let Some(wake) = wake && channel.unwritten() && let Some(fd) = &channel.outfd {
                 fds.push((fd.as_raw_fd(), libc::POLLOUT));
                 owners.push((proc, wake));
@@ -571,16 +571,6 @@ impl Leaf<'_> {
         }
         // A parked turn's own process is its wait's alone (`WaitRecord::held`).
         fds.into_iter().zip(owners).filter(|((fd, _), _)| !self.vm.held_by_parked_turn(*fd)).unzip()
-    }
-    /// Whether LIST holds ITEM (`memq').
-    fn list_has(&self, mut list: Value, item: Value) -> bool {
-        while let Some((car, rest)) = self.pair(list) {
-            if car == item {
-                return true;
-            }
-            list = rest;
-        }
-        false
     }
     /// What the wait selected: a finished connection, else the readable
     /// process to read, chosen as wait_reading_process_output chooses.
@@ -856,8 +846,9 @@ impl Leaf<'_> {
 
     /// send_process's writes of BYTES (nil: only the queue): t when all was
     /// written, a TLS session's records included, nil when the rest waits
-    /// because the channel is full (`Channel::unwritten`).
-    pub(crate) fn process_send(&mut self, proc: Value, bytes: Option<Vec<u8>>) -> Out {
+    /// because the channel is full (`Channel::unwritten`), for WRITER to
+    /// write.
+    pub(crate) fn process_send(&mut self, proc: Value, bytes: Option<Vec<u8>>, writer: Writer) -> Out {
         self.update_status(proc);
         let status = self.process(proc)?.get(Slot::Status);
         if status != self.intern("run") {
@@ -873,6 +864,7 @@ impl Leaf<'_> {
         if let Some(bytes) = bytes {
             channel.pending.extend(&bytes);
         }
+        channel.writer = writer;
         self.process_flush(proc)?;
         Ok(if self.channel(proc).is_some_and(|c| !c.unwritten()) { Value::TRUE } else { Value::NIL })
     }
@@ -915,7 +907,7 @@ impl Leaf<'_> {
     pub(crate) fn process_send_eof(&mut self, proc: Value) -> Result<()> {
         if self.process(proc)?.pty_in {
             let eof = self.channel(proc).and_then(|c| c.outfd.as_ref()).map_or(4, |fd| sp::tty_eof_char(fd.as_fd()));
-            self.process_send(proc, Some(vec![eof]))?;
+            self.process_send(proc, Some(vec![eof]), Writer::Waits)?;
             return Ok(());
         }
         let network = self.process_type_is(proc, "network");
@@ -1101,7 +1093,7 @@ impl Leaf<'_> {
             });
             if let Some((ch, group)) = terminal {
                 if let Some(ch) = ch.filter(|&c| c != 0xff && c != 0) {
-                    self.process_send(proc, Some(vec![ch]))?;
+                    self.process_send(proc, Some(vec![ch]), Writer::Waits)?;
                     return Ok(Value::NIL);
                 }
                 gid = group.unwrap_or(pid);
@@ -1476,7 +1468,7 @@ enum Wake {
     Read,
     Write,
     /// A synchronous send's process can take more: its wait ends, for
-    /// the send to write (`romacs--sending-processes').
+    /// the send to write (`Writer::Send`).
     Writable,
     Connect,
     /// A non-blocking client's TLS handshake can go on.

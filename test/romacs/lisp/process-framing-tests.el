@@ -145,6 +145,35 @@ PROCESS, a listener, has no output of its own to wait for."
           (process-framing-tests--until process (lambda () (equal said "progress\nanswer\n"))))
       (delete-process process))))
 
+;; A send that quits leaves the rest queued for the next send to its
+;; process, as GNU's write_queue: no wait writes it meanwhile, and the
+;; next send writes it before its own bytes (romacs#427).  The child reads
+;; only once the send has quit, its first pipeful all it gets until then.
+(ert-deftest process-framing-a-quit-send-leaves-the-rest-to-the-next ()
+  (let* ((gate (make-temp-name (expand-file-name "pf-quit-" temporary-file-directory)))
+         (size (* 1024 1024))
+         (got 0)
+         (last nil)
+         (process (make-process :name "process-framing-quit" :noquery t :connection-type 'pipe
+                                :command (list "sh" "-c" (format "while [ ! -e %s ]; do sleep 0.02; done; exec cat" gate))
+                                :coding 'no-conversion
+                                :filter (lambda (_p s) (setq got (+ got (length s)) last (substring s -1))))))
+    (unwind-protect
+        (progn
+          (run-at-time 0.1 nil (lambda () (setq quit-flag t)))
+          (should (eq (condition-case nil (process-send-string process (make-string size ?z)) (quit 'quit)) 'quit))
+          (write-region "" nil gate)
+          (let ((unsent (romacs-process-unsent-bytes process)))
+            (should (> unsent 0))
+            (accept-process-output nil 1.5)
+            (should (= (romacs-process-unsent-bytes process) unsent))
+            (should (= got (- size unsent))))
+          (process-send-string process "X")
+          (process-framing-tests--until process (lambda () (= got (1+ size))))
+          (should (equal last "X")))
+      (delete-process process)
+      (ignore-errors (delete-file gate)))))
+
 ;; A send that fills the pipe still reads what the child writes meanwhile,
 ;; and its filter runs, as in GNU's send_process: a child blocked writing
 ;; to Romacs reads again, and the send ends.
