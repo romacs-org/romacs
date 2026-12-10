@@ -1,39 +1,6 @@
-// The previous `window_cursor_visual_match_uses_slot_identity` test covered the
-// phys/visual dedup helper, which no longer exists: cursors are unified into a
-// single per-window list (the selected window's entry is `active`), so the
-// content backend draws every entry without deduplicating against a separate
-// phys_cursor. There is nothing backend-specific left to assert here.
-
-use super::stretch_decoration_rects;
-use romacs_display_protocol::face::{Face, FaceAttributes, UnderlineStyle};
-use romacs_display_protocol::{Color, FaceId};
-
-#[test]
-fn child_stretch_decorations_follow_the_effective_face() {
-    let mut face = Face::new(FaceId::new(4));
-    face.attributes =
-        FaceAttributes::UNDERLINE | FaceAttributes::OVERLINE | FaceAttributes::STRIKE_THROUGH;
-    face.underline_style = UnderlineStyle::Double;
-    face.foreground = Color::RED;
-    face.font_ascent = 8;
-    face.underline_placement = romacs_display_protocol::face::UnderlinePosition::FontMetric {
-        offset_from_baseline: 1,
-    };
-    face.underline_thickness = 1;
-
-    let rects = stretch_decoration_rects(&face, 10.0, 5.0, 20.0);
-
-    assert_eq!(rects.len(), 4, "double underline plus overline and strike");
-    assert!(
-        rects
-            .iter()
-            .all(|rect| rect.x >= 10.0 && rect.x + rect.width <= 30.0)
-    );
-    assert!(rects.iter().all(|rect| rect.color == Color::RED));
-    // pgtkterm.c: the second line of a double underline goes above the
-    // first, by its thickness and a pixel.
-    assert_eq!(rects[1].y, rects[0].y - rects[0].height - 1.0, "{rects:?}");
-}
+use super::{UnderlineRun, snap_glyph_origin, underline_segments};
+use cosmic_text::SubpixelBin;
+use romacs_display_protocol::face::{UnderlineGeometry, UnderlinePosition, UnderlineStyle};
 
 /// Regression guard for the glyph-rasterization hotspot fix.
 ///
@@ -45,9 +12,6 @@ fn child_stretch_decorations_follow_the_effective_face() {
 /// key is position-invariant and each glyph rasterizes once.
 #[test]
 fn snap_glyph_origin_is_position_invariant_and_pixel_snapped() {
-    use super::snap_glyph_origin;
-    use cosmic_text::SubpixelBin;
-
     // Bins are always Zero, for any fractional offset within and across pixels.
     for &f in &[
         0.0_f32, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 12.3, 12.8, -3.2,
@@ -81,8 +45,6 @@ fn snap_glyph_origin_is_position_invariant_and_pixel_snapped() {
 /// `:position t', a gap or another row places the line again.
 #[test]
 fn an_underlined_run_keeps_its_first_glyph_s_underline() {
-    use super::UnderlineRun;
-    use romacs_display_protocol::face::{UnderlineGeometry, UnderlinePosition};
     let metric = |offset| UnderlinePosition::FontMetric { offset_from_baseline: offset };
     let geometry = |top_y| move || UnderlineGeometry { top_y, thickness: 1.0 };
     let mut run = UnderlineRun::default();
@@ -103,4 +65,24 @@ fn an_underlined_run_keeps_its_first_glyph_s_underline() {
     assert_eq!(run.geometry((1, 72.0, 40.0, 8.0), at_descent(3), false, geometry(51.0)).top_y, 51.0);
     // Another window's glyph beside it, under the same rule: its own.
     assert_eq!(run.geometry((2, 80.0, 40.0, 8.0), at_descent(3), false, geometry(49.0)).top_y, 49.0);
+}
+
+fn segments(style: UnderlineStyle, width: f32) -> Vec<(f32, f32, f32, f32)> {
+    let mut out = Vec::new();
+    underline_segments(style, (10.0, width), (20.0, 1.0), |x, y, w, h| out.push((x, y, w, h)));
+    out
+}
+
+/// pgtkterm.c: the second line of a double underline goes above the first,
+/// by its thickness and a pixel; dots and dashes stop at the glyph's edge.
+#[test]
+fn underline_styles_draw_their_segments_within_the_glyph() {
+    assert_eq!(segments(UnderlineStyle::Line, 8.0), [(10.0, 20.0, 8.0, 1.0)]);
+    assert_eq!(segments(UnderlineStyle::Double, 8.0), [(10.0, 20.0, 8.0, 1.0), (10.0, 18.0, 8.0, 1.0)]);
+    assert_eq!(segments(UnderlineStyle::Dotted, 7.0), [(10.0, 20.0, 1.0, 1.0), (13.0, 20.0, 1.0, 1.0), (16.0, 20.0, 1.0, 1.0)]);
+    assert_eq!(segments(UnderlineStyle::Dashed, 9.0), [(10.0, 20.0, 4.0, 1.0), (17.0, 20.0, 2.0, 1.0)]);
+    let wave = segments(UnderlineStyle::Wave, 8.0);
+    assert_eq!(wave.len(), 8);
+    assert!(wave.iter().all(|&(_, y, w, _)| (18.0..=22.0).contains(&y) && w == 1.0), "{wave:?}");
+    assert!(segments(UnderlineStyle::None, 8.0).is_empty());
 }

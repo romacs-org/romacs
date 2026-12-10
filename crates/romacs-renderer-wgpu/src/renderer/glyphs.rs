@@ -1,11 +1,11 @@
 //! Glyphs methods for WgpuRenderer.
 
-use super::super::glyph_atlas::{ComposedGlyphKey, GlyphKey, WgpuGlyphAtlas};
+use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{CoverageGlyphVertex, RectVertex, Uniforms};
-use super::GlyphRenderStats;
-use super::WgpuRenderer;
 use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, ResolvedCursorPaint};
 use super::frame_pass::{FrameParams, FramePassCtx};
+use super::glyph_pass::GlyphPassOptions;
+use super::{PassPipelines, WgpuRenderer};
 use super::scissor::SurfaceScissor;
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::face::Face;
@@ -14,7 +14,7 @@ use romacs_display_protocol::frame_glyphs::{
 };
 use romacs_display_protocol::types::FaceId;
 use romacs_display_protocol::types::{Color, Rect};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::sync::{
     OnceLock,
     atomic::{AtomicU64, Ordering},
@@ -736,6 +736,14 @@ fn log_face_debug_summary(call_id: u64, frame_glyphs: &FrameGlyphBuffer, faces: 
     }
 }
 
+/// The colour a root frame's picture clears to: its background, at its
+/// opacity, premultiplied.
+fn root_clear_color(frame_glyphs: &FrameGlyphBuffer) -> wgpu::Color {
+    let mut bg = frame_glyphs.background;
+    bg.a *= frame_glyphs.background_alpha;
+    wgpu::Color { r: (bg.r * bg.a) as f64, g: (bg.g * bg.a) as f64, b: (bg.b * bg.a) as f64, a: bg.a as f64 }
+}
+
 fn assert_frame_mapping(
     mapping: romacs_display_protocol::PresentMapping,
     frame_glyphs: &FrameGlyphBuffer,
@@ -868,18 +876,12 @@ impl WgpuRenderer {
         // romacs-font's render_scripts test stops passing it.
         _no_scroll_bar: Option<std::convert::Infallible>,
     ) {
-        self.render_frame_glyphs_impl(
-            view,
-            frame_glyphs,
-            glyph_atlas,
-            mapping,
-            cursor_visible,
-            false,
-            None,
-        );
+        self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, None);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Render the root frame's glyphs onto VIEW: the whole picture, cleared
+    /// to the frame's background, or with PATCH the part of the picture in
+    /// that device-pixel rect, the rest kept.
     pub(super) fn render_frame_glyphs_impl(
         &mut self,
         view: &wgpu::TextureView,
@@ -887,248 +889,94 @@ impl WgpuRenderer {
         glyph_atlas: &mut WgpuGlyphAtlas,
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
-        load_existing: bool,
-        scissor: Option<(u32, u32, u32, u32)>,
+        patch: Option<(u32, u32, u32, u32)>,
     ) {
         assert_frame_mapping(mapping, frame_glyphs);
         let surface = mapping.surface();
-        let surface_width = surface.device_width().get();
-        let surface_height = surface.device_height().get();
-        let scissor = match scissor {
-            Some(scissor) => {
-                let Some(scissor) =
-                    SurfaceScissor::intersect(scissor, surface_width, surface_height)
-                else {
-                    // A retained frame may briefly describe cells outside a
-                    // newly resized surface. An empty clip has no pixels to
-                    // update and must not become an invalid WGPU scissor.
-                    return;
-                };
-                Some(scissor)
-            }
-            None => None,
+        let load = match patch {
+            // A retained frame may briefly describe cells outside a newly
+            // resized surface. An empty clip has no pixels to update and
+            // must not become an invalid WGPU scissor.
+            Some(rect) => match SurfaceScissor::intersect(rect, surface.device_width().get(), surface.device_height().get()) {
+                Some(scissor) => (wgpu::LoadOp::Load, Some(scissor)),
+                None => return,
+            },
+            None => (wgpu::LoadOp::Clear(root_clear_color(frame_glyphs)), None),
         };
-
+        let options = GlyphPassOptions { load: load.0, scissor: load.1, stencil: false };
         if self.may_reset_arenas() {
             self.arenas.begin_frame();
         }
-
-        let face_debug_call_id = if trace_face_debug_enabled() {
-            next_face_debug_call_id()
-        } else {
-            0
-        };
-        let faces = &frame_glyphs.faces;
-
-        tracing::trace!(
-            "render_frame_glyphs: frame={}x{} surface={}x{}, {} glyphs, {} faces",
-            frame_glyphs.width,
-            frame_glyphs.height,
-            surface_width,
-            surface_height,
-            frame_glyphs.glyphs.len(),
-            faces.len(),
-        );
-
-        log_face_debug_summary(face_debug_call_id, frame_glyphs, faces);
-
-        if let Some((default_font_size, default_line_height)) =
-            frame_default_glyph_metrics(frame_glyphs)
-        {
-            glyph_atlas.set_metrics(default_font_size, default_line_height);
-        }
-
-        if trace_face_debug_enabled() {
-            tracing::info!(
-                "face-debug call={} milestone=after_refresh",
-                face_debug_call_id
-            );
-        }
-
-        // Advance glyph atlas generation for LRU tracking
-        glyph_atlas.advance_generation(self.submissions.pin_epoch());
-        if trace_face_debug_enabled() {
-            tracing::info!(
-                "face-debug call={} milestone=after_advance_generation",
-                face_debug_call_id
-            );
-        }
-
-        let (logical_w, logical_h, draw) = self.prepare_frame_uniforms(mapping);
-        if trace_face_debug_enabled() {
-            tracing::info!(
-                "face-debug call={} milestone=after_prepare_uniforms logical=({:.1},{:.1})",
-                face_debug_call_id,
-                logical_w,
-                logical_h
-            );
-        }
-
-        // Rendering order for correct z-layering (inverse video cursor):
-        //   1. Non-overlay backgrounds (window bg, stretches, char bg)
-        //   2. Cursor bg rect (inverse video background for filled box cursor)
-        //   3. Non-overlay text (with cursor_fg swap for char at cursor position)
-        //   4. Overlay backgrounds (mode-line/echo bg)
-        //   5. Overlay text (mode-line/echo text)
-        //   6. Inline media (images, shader surfaces)
-        //   7. Front cursors (bar, hbar, hollow) and borders
-        //
-        // Filled box cursor (style 0) is split across steps 2-3 for inverse video.
-        // Bar/hbar/hollow cursors are drawn on top of text in step 7.
-
+        let face_debug_call_id = self.begin_root_glyphs(frame_glyphs, glyph_atlas);
+        let (logical_w, _, draw) = self.prepare_frame_uniforms(mapping);
         log_frame_glyph_debug_scan(frame_glyphs);
-
         let params = FrameParams {
             frame_glyphs,
-            faces,
+            faces: &frame_glyphs.faces,
             cursor_visible,
             cursor_inverse_video: self.active_cursor_inverse_video(frame_glyphs, cursor_visible),
             logical_w,
             device_scale: surface.device_scale(),
-            glyph_cull_bounds: scissor.map(|clip| clip.cull_bounds(surface.device_scale())),
+            glyph_cull_bounds: options.scissor.map(|clip| clip.cull_bounds(surface.device_scale())),
             face_debug_call_id,
+            offset: (0.0, 0.0),
         };
-
-        let box_spans = self.collect_box_spans(&params);
-        let (non_overlay_rect_vertices, foreground_rect_vertices) =
-            self.collect_non_overlay_backgrounds(&params);
-        let overlay_rect_vertices = self.collect_overlay_backgrounds(&params);
-        let chrome = self.collect_chrome_layers(&params);
-
-        let mut stats = GlyphRenderStats::new();
-        stats.total_frame_glyphs = frame_glyphs.glyphs.len();
-        crate::cost::add(crate::cost::GLYPHS_WALKED, frame_glyphs.glyphs.len());
-        for glyph in &frame_glyphs.glyphs {
-            if let FrameGlyph::Char { composed, .. } = glyph {
-                stats.text_glyphs += 1;
-                if composed.is_some() {
-                    stats.composed_glyphs += 1;
-                }
-            }
-        }
-        let mut seen_single_keys: HashSet<GlyphKey> = HashSet::new();
-        let mut seen_composed_keys: HashSet<ComposedGlyphKey> = HashSet::new();
+        let layers = self.collect_glyph_layers(&params);
         let root_gpu_timing = self.root_gpu_timer.begin(&self.device);
-        let timestamp_writes = root_gpu_timing.as_ref().map(|timing| timing.writes());
-
-        // Create command encoder
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Frame Glyphs Encoder"),
-            });
-
-        // Render pass - Clear with frame background color since we rebuild
-        // the entire frame from current_matrix each time (no incremental updates).
-        let mut bg = frame_glyphs.background;
-        bg.a *= frame_glyphs.background_alpha;
-        let load = if load_existing {
-            // Preserve already-composited content (the retained static scene)
-            // and only overwrite within the scissor rect below.
-            wgpu::LoadOp::Load
-        } else {
-            wgpu::LoadOp::Clear(wgpu::Color {
-                // Pre-multiply RGB by alpha for correct compositing
-                r: (bg.r * bg.a) as f64,
-                g: (bg.g * bg.a) as f64,
-                b: (bg.b * bg.a) as f64,
-                a: bg.a as f64,
-            })
-        };
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Frame Glyphs Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            // Group 0 belongs to this pass's destination. Layer painters inherit
-            // it and must not replace it with a renderer-global projection.
-            render_pass.set_bind_group(0, draw.binding(), &[]);
-            if let Some(scissor) = scissor {
-                // Clip every draw in this pass to the cell; combined with
-                // LoadOp::Load, only the cursor cell is overwritten.
-                scissor.apply(&mut render_pass);
-            }
-            let mut ctx = FramePassCtx {
-                pass: render_pass,
-                params: &params,
-            };
-
-            // === Step 1: non-overlay backgrounds ===
-            self.draw_non_overlay_backgrounds(
-                &mut ctx.pass,
-                &non_overlay_rect_vertices,
-                frame_glyphs.background_alpha,
-            );
-
-            self.draw_rect_vertex_layer(&mut ctx.pass, &foreground_rect_vertices);
-
-            self.draw_box_backgrounds(
-                &mut ctx.pass,
-                &box_spans.spans,
-                frame_glyphs.background_alpha,
-            );
-
-            // === Step 2: cursor bg rect ===
-            self.draw_pre_text_cursor_layers(&mut ctx.pass, &chrome.cursor_bg);
-
-            // === Steps 4-7: buffer text, inline media, overlay backgrounds, overlay text ===
-            self.draw_text_and_overlay_passes(
-                &mut ctx,
-                &box_spans,
-                &overlay_rect_vertices,
-                glyph_atlas,
-                &mut stats,
-                &mut seen_single_keys,
-                &mut seen_composed_keys,
-            );
-
-            // === Step 8: front cursors, borders, scroll bar tracks + thumbs ===
-            self.draw_cursor_layer(&mut ctx, &chrome);
-
-            // The panes over everything the windows drew (VM2-PANE-CHROME).
-            self.pane_quads += self.draw_panes(&mut ctx.pass, frame_glyphs, &draw);
-        }
-
-        stats.unique_single_glyph_keys = seen_single_keys.len();
-        stats.unique_composed_glyph_keys = seen_composed_keys.len();
-        stats.cache_hits = glyph_atlas.cache_hits_this_frame;
-        stats.cache_misses = glyph_atlas.cache_misses_this_frame;
-        stats.glyph_texture_uploads = glyph_atlas.cache_misses_this_frame;
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Glyphs Encoder") });
+        let pass = self.begin_glyph_pass(&mut encoder, view, &options, &draw, root_gpu_timing.as_ref().map(|timing| timing.writes()));
+        let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines, false) };
+        let mut stats = self.draw_glyph_layers(&mut ctx, &layers, glyph_atlas);
+        // The panes over everything the windows drew (VM2-PANE-CHROME).
+        self.pane_quads += self.draw_panes(&mut ctx.pass, frame_glyphs, &draw);
+        drop(ctx);
         stats.buffers_created = self.arenas.buffers_created_since_snapshot() as usize;
-        glyph_atlas.count_font_identities();
         self.glyph_stats = stats.clone();
         stats.log_if_enabled();
+        self.submit_root_glyphs(encoder, root_gpu_timing, frame_glyphs);
+    }
 
-        if let Some(timing) = &root_gpu_timing {
-            timing.resolve(&mut encoder);
+    /// Ready the glyph atlas for the root frame: its default metrics and a
+    /// new generation. The face-debug call id it logs under.
+    fn begin_root_glyphs(&mut self, frame_glyphs: &FrameGlyphBuffer, glyph_atlas: &mut WgpuGlyphAtlas) -> u64 {
+        let face_debug_call_id = if trace_face_debug_enabled() { next_face_debug_call_id() } else { 0 };
+        tracing::trace!(
+            "render_frame_glyphs: frame={}x{}, {} glyphs, {} faces",
+            frame_glyphs.width,
+            frame_glyphs.height,
+            frame_glyphs.glyphs.len(),
+            frame_glyphs.faces.len(),
+        );
+        log_face_debug_summary(face_debug_call_id, frame_glyphs, &frame_glyphs.faces);
+        if let Some((default_font_size, default_line_height)) = frame_default_glyph_metrics(frame_glyphs) {
+            glyph_atlas.set_metrics(default_font_size, default_line_height);
         }
-        // A timestamp readback maps only after its resolve really submitted.
-        let timed = root_gpu_timing.is_some();
-        if timed {
-            self.submissions.submit_now(&self.queue, [encoder.finish()]);
-        } else {
+        // Advance glyph atlas generation for LRU tracking
+        glyph_atlas.advance_generation(self.submissions.pin_epoch());
+        face_debug_call_id
+    }
+
+    /// Submit the root glyph pass's ENCODER, resolving and reporting its
+    /// GPU timing for the frame when the pass was timed.
+    fn submit_root_glyphs(
+        &mut self,
+        mut encoder: wgpu::CommandEncoder,
+        timing: Option<crate::root_gpu_timing::Pending>,
+        frame_glyphs: &FrameGlyphBuffer,
+    ) {
+        let Some(timing) = timing else {
             self.submit_commands([encoder.finish()]);
-        }
-        if let Some(timing) = root_gpu_timing {
-            self.root_gpu_timer.submitted(
-                timing,
-                &self.queue,
-                frame_glyphs.frame_placement.frame().get(),
-                frame_glyphs.presentation_id,
-            );
-        }
+            return;
+        };
+        timing.resolve(&mut encoder);
+        // A timestamp readback maps only after its resolve really submitted.
+        self.submissions.submit_now(&self.queue, [encoder.finish()]);
+        self.root_gpu_timer.submitted(
+            timing,
+            &self.queue,
+            frame_glyphs.frame_placement.frame().get(),
+            frame_glyphs.presentation_id,
+        );
     }
 
     /// Draw only the cursor layer onto `view`, preserving existing content
@@ -1155,6 +1003,7 @@ impl WgpuRenderer {
             device_scale: mapping.surface().device_scale(),
             glyph_cull_bounds: None,
             face_debug_call_id: 0,
+            offset: (0.0, 0.0),
         };
         let chrome = self.collect_chrome_layers(&params);
         let mut encoder = self
@@ -1220,9 +1069,11 @@ impl WgpuRenderer {
         (logical_w, logical_h, draw)
     }
 
+    /// Draw the rect vertices into the render pass through PIPELINE, a rect one.
     pub(super) fn draw_rect_vertex_layer(
         &mut self,
         render_pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
         rect_vertices: &[RectVertex],
     ) {
         let Some(upload) = self
@@ -1232,7 +1083,7 @@ impl WgpuRenderer {
         else {
             return;
         };
-        render_pass.set_pipeline(&self.pipelines.rect);
+        render_pass.set_pipeline(pipeline);
         render_pass.set_vertex_buffer(0, upload.buffer_slice());
         render_pass.draw(0..rect_vertices.len() as u32, 0..1);
     }

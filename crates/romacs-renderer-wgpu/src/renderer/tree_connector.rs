@@ -186,13 +186,13 @@ impl WgpuRenderer {
         }
     }
 
-    /// Draw the root frame's reply tree connectors of its text rows, or of
-    /// its chrome rows when `want_overlay`, over their rows' backgrounds.
+    /// Draw a frame's reply tree connectors of its text rows, or of its
+    /// chrome rows when `want_overlay`, over their rows' backgrounds.
     pub(super) fn draw_tree_connectors(&mut self, ctx: &mut super::frame_pass::FramePassCtx<'_, '_>, want_overlay: bool) {
         let mut vertices = Vec::new();
-        self.append_tree_connectors(&mut vertices, ctx.params.frame_glyphs, want_overlay, (0.0, 0.0));
+        self.append_tree_connectors(&mut vertices, ctx.params.frame_glyphs, want_overlay, ctx.params.offset);
         if let Some(upload) = self.arenas.rounded.upload(&self.device, &self.queue, &vertices) {
-            ctx.pass.set_pipeline(&self.pipelines.rounded_rect);
+            ctx.pass.set_pipeline(ctx.pipes.rounded_rect());
             ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
             ctx.pass.draw(0..u32::try_from(vertices.len()).unwrap_or(u32::MAX), 0..1);
         }

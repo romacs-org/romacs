@@ -41,6 +41,9 @@ pub(super) struct FrameParams<'a> {
     pub(super) device_scale: DeviceScale,
     pub(super) glyph_cull_bounds: Option<Rect>,
     pub(super) face_debug_call_id: u64,
+    /// Where the frame's origin lands in the target, in logical pixels: a
+    /// child frame's place in its root, nothing for the root itself.
+    pub(super) offset: (f32, f32),
 }
 
 /// The active render pass plus the per-frame params, handed to each draw
@@ -48,6 +51,8 @@ pub(super) struct FrameParams<'a> {
 pub(super) struct FramePassCtx<'e, 'a> {
     pub(super) pass: wgpu::RenderPass<'e>,
     pub(super) params: &'e FrameParams<'a>,
+    /// The pipelines every layer of the pass draws with.
+    pub(super) pipes: super::PassPipelines,
 }
 
 /// A merged span of adjacent boxed glyphs on the same row.

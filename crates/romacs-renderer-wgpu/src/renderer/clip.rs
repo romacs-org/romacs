@@ -36,6 +36,11 @@ impl FacePaint {
     }
 }
 
+/// CLIP, a rect in a frame's coordinates, moved by OFFSET into its target's.
+pub(super) fn moved(clip: Option<Rect>, (dx, dy): (f32, f32)) -> Option<Rect> {
+    clip.map(|clip| Rect { x: clip.x + dx, y: clip.y + dy, ..clip })
+}
+
 pub(super) fn clip_geometry(
     x: f32,
     y: f32,

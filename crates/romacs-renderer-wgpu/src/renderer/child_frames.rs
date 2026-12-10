@@ -200,9 +200,9 @@ impl WgpuRenderer {
 
     /// Render a child frame as a floating overlay on top of the parent frame.
     ///
-    /// Draws shadow, background fill, and rounded border, delegates all glyph
-    /// rendering (text, cursors, images, etc.) to `render_frame_content()`,
-    /// then draws the square outer border.
+    /// Draws shadow, background fill, and rounded border, then delegates all
+    /// glyph rendering (text, cursors, images, etc.) to the glyph pass the
+    /// root frame draws through (`render_child_content`).
     /// Uses LoadOp::Load to composite on top of whatever was rendered before.
     ///
     /// `alpha` scales the frame's whole picture — background, border, shadow
@@ -645,20 +645,14 @@ impl WgpuRenderer {
             self.write_rounded_stencil(view, &draw, scissor, inside, (corner_radius - rim).max(0.0));
         }
 
-        self.render_frame_content(
-            view,
-            child,
-            glyph_atlas,
-            surface_width,
-            surface_height,
-            offset_x,
-            offset_y,
-            cursor_visible,
-            corner_radius,
-            Some(scissor),
+        let content = super::glyph_pass::ChildContent {
+            surface: (surface_width, surface_height),
+            offset: (offset_x, offset_y),
             alpha,
-        );
-
+            scissor: Some(scissor),
+            stencil: corner_radius > 0.0,
+        };
+        self.render_child_content(view, child, glyph_atlas, cursor_visible, &content);
     }
 }
 
