@@ -450,4 +450,21 @@ mod row_bg_band_tests {
         let box_bands = RowBgBands::collect(&box_only, &box_only.faces);
         assert_eq!(box_bands.stretch_span(wid, FaceId::new(3), &box_only.faces, hl, 3.0, 25.0), (3.0, 25.0));
     }
+
+    #[test]
+    fn background_buckets_join_in_the_order_the_layers_draw() {
+        let tagged = |tag: f32| vec![RectInstance { bounds: [0.0; 4], color: [tag, 0.0, 0.0, 1.0] }];
+        let buckets = BackgroundBuckets {
+            window: tagged(0.0),
+            stretch: tagged(1.0),
+            char: tagged(2.0),
+            image: tagged(3.0),
+            fringes: tagged(4.0),
+            chrome_stretch: tagged(5.0),
+            chrome_char: tagged(6.0),
+            ..BackgroundBuckets::default()
+        };
+        let tags = buckets.finish().map(|rects| rects.iter().map(|rect| rect.color[0]).collect::<Vec<_>>());
+        assert_eq!(tags, [vec![0.0, 1.0, 2.0, 3.0], vec![4.0], vec![5.0, 6.0]]);
+    }
 }
