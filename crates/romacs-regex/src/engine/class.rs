@@ -302,6 +302,17 @@ pub(crate) fn posix_class_bits_read_syntax(bits: u32) -> bool {
     bits & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD | CHARSET_CLASS_BIT_PUNCT) != 0
 }
 
+/// Whether the classes BITS of a charset may admit an ASCII character its
+/// bitmap lacks, so that a bitmap miss must still ask
+/// [`posix_class_matches`].  `[:space:]` and `[:word:]` read the syntax
+/// table at match time; under a case translation, `[:lower:]`/`[:upper:]`
+/// accept the other case and the bitmap holds only translated members.
+/// Every other class's ASCII members are exactly the bits
+/// `apply_posix_class` set, so with no translation the bitmap alone decides.
+pub(crate) fn class_bits_widen_ascii_bitmap(bits: u32, folded: bool) -> bool {
+    bits != 0 && (folded || bits & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD) != 0)
+}
+
 /// Whether a character in one of the classes BITS can be a newline:
 /// every class but those that hold only graphic, blank or non-ASCII
 /// characters, which never do, may.
