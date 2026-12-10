@@ -2639,27 +2639,6 @@ impl Vm {
         Ok(None)
     }
 
-    fn text_property_category(
-        &mut self,
-        category: Value,
-        property: Value,
-    ) -> std::result::Result<Value, crate::prim::Fault> {
-        use crate::prim::Fault;
-        let slot = self.known_slot(Known::OverridingPlistEnvironment);
-        let environment = self.change_value(slot)?;
-        if let Some(entry) = self.text_property_find(environment, |entry| {
-            self.cons_pair(entry).is_ok_and(|(key, _)| key == category)
-        })? {
-            let (_, plist) = self.cons_pair(entry).map_err(Fault::Error)?;
-            let value = self.plist_lookup(plist, property);
-            if value != Value::NIL {
-                return Ok(value);
-            }
-        }
-        self.symbol_property(category, property)
-            .map_err(Fault::Error)
-    }
-
     /// textget over one character's properties PLIST (`char_properties'):
     /// the property itself, else its category's, an alias's, or the default.
     pub(crate) fn text_property_in(
@@ -2675,7 +2654,7 @@ impl Vm {
         if let Some(category) = plist.property(Key::CATEGORY)
             && Key::of(category).is_some()
         {
-            let value = self.text_property_category(category, symbol)?;
+            let value = self.get_property(category, symbol)?;
             if value != Value::NIL {
                 return Ok(value);
             }

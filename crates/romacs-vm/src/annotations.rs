@@ -763,9 +763,8 @@ impl Vm {
         }
         Value::NIL
     }
-    /// `get` of a property from the symbol's own plist (GNU `Fget`,
-    /// fns.c:2653; `overriding-plist-environment` is not consulted, see
-    /// ledger/divergences VM2-PLIST1).
+    /// A property from the symbol's own plist, as VM-internal readers take
+    /// it; `get` also reads `overriding-plist-environment` (`get_property`).
     pub(super) fn symbol_property(&self, symbol: Value, key: Value) -> Result<Value> {
         Ok(self.plist_lookup(self.symbol_plist(symbol)?, key))
     }
@@ -1092,7 +1091,7 @@ impl Vm {
             let symbol = self.mutator.stack[start];
             let key = self.mutator.stack[start + 1];
             if p == Get {
-                return self.symbol_property(symbol, key);
+                return self.get_property_text(symbol, key);
             }
             let value = self.mutator.stack[start + 2];
             return self.put_symbol_property(symbol, key, value);

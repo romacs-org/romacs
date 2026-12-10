@@ -261,7 +261,7 @@ impl Vm {
             K::CurrentBuffer, K::ChangeHold, K::EnableMultibyteCharacters, K::SymbolsWithPosEnabled,
             K::MostPositiveFixnum, K::MostNegativeFixnum, K::CharPropertyAliasAlist,
             K::DefaultTextProperties, K::CaseSymbolsAsWords, K::TruncateLines, K::CaseFoldSearch,
-            K::PermanentLocal, K::PermanentLocalHook, K::ChangeMajorModeHook,
+            K::PermanentLocal, K::PermanentLocalHook, K::ChangeMajorModeHook, K::OverridingPlistEnvironment,
             K::DebugOnEvent, K::Sigusr2, K::Sigusr1, K::CurrentMessage, K::MinibufferDepth,
             K::TimerList, K::TimerIdleList, K::RomacsTimerPassBudget, K::UnreadCommandEvents,
             K::InternalTimerStartIdle, K::RomacsTimerRun,
