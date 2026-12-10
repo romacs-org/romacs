@@ -47,7 +47,6 @@ fn face(frame: &mut FrameGlyphBuffer, id: u32, fg: Color, bg: Color) {
         None,
         0,
         None,
-        false,
     );
 }
 
@@ -84,7 +83,8 @@ fn scene_frame(scene: &Scene, scale: f32, shared_slots: bool) -> FrameGlyphBuffe
         underlined.underline_style = UnderlineStyle::Line;
         underlined.underline_color = Some(Color::rgb(0.3, 0.9, 0.3));
     }
-    let text = |frame: &mut FrameGlyphBuffer,
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    let text = |frame: &mut romacs_display_protocol::FrameGlyphBuilder<'_>,
                 window: i64,
                 x0: f32,
                 lines: &[&str],
@@ -100,26 +100,22 @@ fn scene_frame(scene: &Scene, scale: f32, shared_slots: bool) -> FrameGlyphBuffe
                 let height = if window == 1 && row + first == 0 && col >= 3 { ROW + 2.0 } else { ROW };
                 if id == SELECTED {
                     frame.add_stretch(
-                        x,
-                        y,
-                        CELL,
-                        ROW,
+                        (x, y, frame.slot_row(y)),
+                        (CELL, ROW),
                         Color::rgb(0.2, 0.3, 0.6),
                         FaceId::new(SELECTED),
+                        romacs_display_protocol::frame_glyphs::StretchLook::default(),
                     );
                 }
-                frame.add_char(ch, x, y, CELL, height, 9.0, false);
-                if let Some(FrameGlyph::Char { face_id, .. }) = frame.glyphs.last_mut() {
-                    *face_id = FaceId::new(id);
-                }
+                frame.add_char(ch, (x, y, frame.slot_row(y)), (CELL, height, 9.0), FaceId::new(id), BoxVerticalEdges::Both);
             }
         }
     };
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_background(0.0, 0.0, SPLIT, 52.0, scene.bg);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_background(0.0, 0.0, SPLIT, 52.0, scene.bg);
     let selected = scene.selected.clone();
     text(
-        &mut frame,
+        &mut frame_b,
         1,
         0.0,
         &scene.left,
@@ -131,10 +127,10 @@ fn scene_frame(scene: &Scene, scale: f32, shared_slots: bool) -> FrameGlyphBuffe
             _ => NORMAL,
         },
     );
-    frame.add_border(SPLIT, 0.0, 2.0, 52.0, Color::rgb(0.5, 0.5, 0.5));
-    frame.set_draw_context(DisplayWindowId::new(2), GlyphRowRole::Text, None);
-    frame.add_background(SPLIT + 2.0, 0.0, W as f32 - SPLIT - 2.0, 52.0, scene.bg);
-    text(&mut frame, 2, SPLIT + 2.0, &scene.right, 0, &|row, col| {
+    frame_b.add_border(SPLIT, 0.0, 2.0, 52.0, Color::rgb(0.5, 0.5, 0.5));
+    frame_b.set_draw_context(DisplayWindowId::new(2), GlyphRowRole::Text, None);
+    frame_b.add_background(SPLIT + 2.0, 0.0, W as f32 - SPLIT - 2.0, 52.0, scene.bg);
+    text(&mut frame_b, 2, SPLIT + 2.0, &scene.right, 0, &|row, col| {
         if row == 2 && (1..5).contains(&col) {
             WAVY
         } else {
@@ -143,28 +139,24 @@ fn scene_frame(scene: &Scene, scale: f32, shared_slots: bool) -> FrameGlyphBuffe
     });
     if scene.fringe {
         // Sixteen columns of ink in a two-pixel fringe, on a row with no text.
-        frame.register_fringe_bitmap(
+        frame_b.register_fringe_bitmap(
             1,
             FringeBitmapData { bits: vec![0xFFFF; 8], width: 16, height: 8, period: 0, align: 0 },
         );
-        frame.push_fringe_bitmap(SPLIT + 2.0, 1.0 + 3.0 * ROW, 2.0, ROW, 1, FaceId::new(NORMAL), FringeSide::Left);
+        frame_b.push_fringe_bitmap((SPLIT + 2.0, 1.0 + 3.0 * ROW, 2.0, ROW), 1, FaceId::new(NORMAL), FringeSide::Left);
     }
     // The mode line shows point's line and column, as a status bar does.
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
-    frame.add_stretch(
-        0.0,
-        52.0,
-        W as f32,
-        ROW,
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
+    frame_b.add_stretch(
+        (0.0, 52.0, frame_b.slot_row(52.0)),
+        (W as f32, ROW),
         Color::rgb(0.35, 0.35, 0.4),
         FaceId::new(MODE),
+        romacs_display_protocol::frame_glyphs::StretchLook::default(),
     );
     let (row, col, style) = scene.cursor;
     for (at, ch) in format!("L{row} C{col}").chars().enumerate() {
-        frame.add_char(ch, 2.0 + at as f32 * CELL, 52.0, CELL, ROW, 9.0, false);
-        if let Some(FrameGlyph::Char { face_id, .. }) = frame.glyphs.last_mut() {
-            *face_id = FaceId::new(MODE);
-        }
+        frame_b.add_char(ch, (2.0 + at as f32 * CELL, 52.0, frame_b.slot_row(52.0)), (CELL, ROW, 9.0), FaceId::new(MODE), BoxVerticalEdges::Both);
     }
     frame.window_cursors.push(WindowCursor {
         window_id: DisplayWindowId::new(1),
@@ -295,7 +287,6 @@ fn through_picture_equals_whole(scale: f32, shared_slots: bool, alpha: f32) {
             &mut h.atlas,
             mapping,
             visible,
-            None,
         );
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
@@ -408,33 +399,28 @@ fn a_filled_box_matches_whole_over_adjacent_ink() {
         frame.background.a = base_alpha;
         frame.active_cursor_mut().unwrap().color.a = cursor_alpha;
         frame.active_cursor_mut().unwrap().cursor_fg.a = 0.73;
+        let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
 
         // A glyph outside the cursor's slot, next to its box.
-        frame.add_char('W', 9.0, 16.0, 10.0, 18.0, 14.0, false);
+        frame_b.add_char('W', (9.0, 16.0, frame_b.slot_row(16.0)), (10.0, 18.0, 14.0), FaceId::new(0), BoxVerticalEdges::Both);
 
         // Its second layer has a different ink color and baseline. The
         // overlay and the face background must also stay in draw order.
         face(
-            &mut frame,
+            &mut frame_b,
             1,
             Color::new(0.80, 0.21, 0.31, 0.51),
             Color::new(0.12, 0.42, 0.72, 0.58),
         );
-        frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-        let row = frame.slot_row(16.0);
-        frame.add_char_on_row(
-            'f',
-            (12.0, 16.0, row),
-            (10.0, 18.0, 12.0),
-            FaceId::new(1),
-            BoxVerticalEdges::Both,
-        );
-        if let Some(FrameGlyph::Char { composed, .. }) = frame.glyphs.last_mut() {
+        frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+        let row = frame_b.slot_row(16.0);
+        frame_b.add_char('f', (12.0, 16.0, row), (10.0, 18.0, 12.0), FaceId::new(1), BoxVerticalEdges::Both);
+        if let Some(FrameGlyph::Char { composed, .. }) = frame_b.glyphs.last_mut() {
             *composed = Some("ffi".into());
         }
-        frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
-        frame.add_stretch(20.0, 25.0, 4.0, 5.0, Color::new(0.2, 0.7, 0.2, 0.53), FaceId::new(1));
-        frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+        frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
+        frame_b.add_stretch((20.0, 25.0, frame_b.slot_row(25.0)), (4.0, 5.0), Color::new(0.2, 0.7, 0.2, 0.53), FaceId::new(1), romacs_display_protocol::frame_glyphs::StretchLook::default());
 
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let mapping = mapping_for_scale(&frame, W, H, scale);
@@ -449,7 +435,6 @@ fn a_filled_box_matches_whole_over_adjacent_ink() {
                 &mut h.atlas,
                 mapping,
                 visible,
-                None,
             );
             let expected = read_tex(&h.renderer, &expected_texture);
             let painted = picture.paint(
@@ -487,7 +472,7 @@ fn a_filled_box_matches_whole_over_adjacent_ink() {
 
 /// One layout slot. The cluster has two glyphs in the same slot, the second
 /// extending beyond the first glyph's cell.
-fn typing_slot(frame: &mut FrameGlyphBuffer, ch: char, slot: DisplaySlotId, x: f32, y: f32) -> f32 {
+fn typing_slot(frame: &mut romacs_display_protocol::FrameGlyphBuilder<'_>, ch: char, slot: DisplaySlotId, x: f32, y: f32) -> f32 {
     let width = match ch {
         'W' => 12.0,
         'i' => 4.0,
@@ -495,7 +480,7 @@ fn typing_slot(frame: &mut FrameGlyphBuffer, ch: char, slot: DisplaySlotId, x: f
         _ => unreachable!("unexpected typing fixture character"),
     };
     let mut add = |ch, x, width| {
-        frame.add_char(ch, x, y, width, ROW, 9.0, false);
+        frame.add_char(ch, (x, y, frame.slot_row(y)), (width, ROW, 9.0), FaceId::new(NORMAL), BoxVerticalEdges::Both);
         let Some(FrameGlyph::Char { slot_id, .. }) = frame.glyphs.last_mut() else {
             unreachable!("add_char appends a character")
         };
@@ -514,15 +499,16 @@ fn typing_frame(lines: [&str; 2], (row, col): (u32, u16)) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(96.0, 64.0);
     let window_id = DisplayWindowId::new(1);
     frame.background = Color::BLACK;
-    frame.set_draw_context(window_id, GlyphRowRole::Text, None);
     frame.set_face_with_font(
         FaceId::new(NORMAL), Color::WHITE, Some(Color::BLACK), "DejaVu Sans",
-        400, false, 12.0, 0, None, 0, None, 0, None, false,
+        400, false, 12.0, 0, None, 0, None, 0, None,
     );
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(window_id, GlyphRowRole::Text, None);
     for (line, y, row) in [(lines[0], 0.0, 0), (lines[1], ROW, 1)] {
         let mut x = 2.0;
         for (ch, col) in line.chars().zip(0_u16..) {
-            x += typing_slot(&mut frame, ch, DisplaySlotId { window_id, row, col }, x, y);
+            x += typing_slot(&mut frame_b, ch, DisplaySlotId { window_id, row, col }, x, y);
         }
     }
     frame.window_cursors.push(WindowCursor {
@@ -562,7 +548,7 @@ fn typing_through_the_root_picture_equals_whole_frames() {
         let mapping = mapping_for(&frame, W, H);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         h.renderer.render_frame_glyphs(
-            &h.view, &frame, &mut h.atlas, mapping, true, None,
+            &h.view, &frame, &mut h.atlas, mapping, true,
         );
         let whole = read_back(&h);
         let target = PaintTarget { view: &h.view, mapping, cursor_visible: true };
@@ -597,7 +583,7 @@ fn a_cursor_moving_under_a_tall_header_line_patches_as_drawn_whole() {
         let mapping = mapping_for(frame, W, H);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true, None);
+        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true);
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
         let target = PaintTarget { view: &view, mapping, cursor_visible: true };
@@ -630,7 +616,7 @@ fn a_box_smaller_than_its_character_patches_all_of_it() {
         let mapping = mapping_for(frame, W, H);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true, None);
+        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true);
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
         let target = PaintTarget { view: &view, mapping, cursor_visible: true };
@@ -661,7 +647,7 @@ fn a_cursor_clamped_off_its_character_patches_as_drawn_whole() {
         let mapping = mapping_for(frame, W, H);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true, None);
+        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true);
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
         let target = PaintTarget { view: &view, mapping, cursor_visible: true };

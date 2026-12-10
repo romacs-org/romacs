@@ -497,15 +497,16 @@ mod row_bg_band_tests {
         let mut frame = FrameGlyphBuffer::new();
         let hl = Color::rgb(0.2, 0.15, 0.05);
         let match_bg = Color::rgb(0.5, 0.35, 0.1);
-        frame.set_face_with_font(FaceId::new(1), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None, false);
-        frame.set_face_with_font(FaceId::new(2), Color::WHITE, Some(match_bg), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None, false);
+        frame.set_face_with_font(FaceId::new(1), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None);
+        frame.set_face_with_font(FaceId::new(2), Color::WHITE, Some(match_bg), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None);
         let wid = DisplayWindowId::new(1);
-        frame.set_draw_context(wid, GlyphRowRole::Text, None);
+        let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        frame_b.set_draw_context(wid, GlyphRowRole::Text, None);
         let edges = romacs_display_protocol::BoxVerticalEdges::Both;
         // Short ASCII char (25px) and tall CJK char (28px) on baseline 21.0 sharing hl bg, plus different match bg.
-        frame.add_char_on_row('a', (0.0, 3.0, 0), (10.0, 25.0, 18.0), FaceId::new(1), edges);
-        frame.add_char_on_row('田', (10.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
-        frame.add_char_on_row('b', (30.0, 3.0, 0), (10.0, 25.0, 18.0), FaceId::new(2), edges);
+        frame_b.add_char('a', (0.0, 3.0, 0), (10.0, 25.0, 18.0), FaceId::new(1), edges);
+        frame_b.add_char('田', (10.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
+        frame_b.add_char('b', (30.0, 3.0, 0), (10.0, 25.0, 18.0), FaceId::new(2), edges);
         let bands = RowBgBands::collect(&frame, &frame.faces);
         assert_eq!(bands.char_span(wid, FaceId::new(1), &frame.faces, 21.0, hl, 3.0, 25.0), (0.0, 28.0));
         assert_eq!(bands.stretch_span(wid, FaceId::new(1), &frame.faces, hl, 3.0, 25.0), (0.0, 28.0));
@@ -514,28 +515,30 @@ mod row_bg_band_tests {
         // A highlighted tab stretch followed by a single taller CJK glyph flattens too,
         // while a square-boxed tab stretch stays tight to its box bounds.
         let mut tab_frame = FrameGlyphBuffer::new();
-        tab_frame.set_face_with_font(FaceId::new(1), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None, false);
-        tab_frame.set_face_with_font(FaceId::new(3), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None, false);
+        tab_frame.set_face_with_font(FaceId::new(1), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None);
+        tab_frame.set_face_with_font(FaceId::new(3), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None);
         let boxed = tab_frame.faces.get_mut(&FaceId::new(3)).expect("face 3");
         boxed.box_type = romacs_display_protocol::face::BoxType::Line;
         boxed.box_line_width = 1.into();
-        tab_frame.set_draw_context(wid, GlyphRowRole::Text, None);
-        tab_frame.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(1));
-        tab_frame.add_stretch(40.0, 3.0, 40.0, 25.0, hl, FaceId::new(3));
-        tab_frame.add_char_on_row('田', (80.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
+        let mut tab_frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut tab_frame);
+        tab_frame_b.set_draw_context(wid, GlyphRowRole::Text, None);
+        tab_frame_b.add_stretch((0.0, 3.0, tab_frame_b.slot_row(3.0)), (40.0, 25.0), hl, FaceId::new(1), romacs_display_protocol::frame_glyphs::StretchLook::default());
+        tab_frame_b.add_stretch((40.0, 3.0, tab_frame_b.slot_row(3.0)), (40.0, 25.0), hl, FaceId::new(3), romacs_display_protocol::frame_glyphs::StretchLook::default());
+        tab_frame_b.add_char('田', (80.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
         let tab_bands = RowBgBands::collect(&tab_frame, &tab_frame.faces);
         assert_eq!(tab_bands.stretch_span(wid, FaceId::new(1), &tab_frame.faces, hl, 3.0, 25.0), (0.0, 28.0));
         assert_eq!(tab_bands.stretch_span(wid, FaceId::new(3), &tab_frame.faces, hl, 3.0, 25.0), (3.0, 25.0));
         // Even if only a square-boxed stretch accompanies a taller char, it does not trigger mixing.
         let mut box_only = FrameGlyphBuffer::new();
-        box_only.set_face_with_font(FaceId::new(1), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None, false);
-        box_only.set_face_with_font(FaceId::new(3), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None, false);
+        box_only.set_face_with_font(FaceId::new(1), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None);
+        box_only.set_face_with_font(FaceId::new(3), Color::WHITE, Some(hl), "Iosevka", 400, false, 22.0, 0, None, 0, None, 0, None);
         let boxed = box_only.faces.get_mut(&FaceId::new(3)).expect("face 3");
         boxed.box_type = romacs_display_protocol::face::BoxType::Line;
         boxed.box_line_width = 1.into();
-        box_only.set_draw_context(wid, GlyphRowRole::Text, None);
-        box_only.add_stretch(0.0, 3.0, 40.0, 25.0, hl, FaceId::new(3));
-        box_only.add_char_on_row('田', (40.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
+        let mut box_only_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut box_only);
+        box_only_b.set_draw_context(wid, GlyphRowRole::Text, None);
+        box_only_b.add_stretch((0.0, 3.0, box_only_b.slot_row(3.0)), (40.0, 25.0), hl, FaceId::new(3), romacs_display_protocol::frame_glyphs::StretchLook::default());
+        box_only_b.add_char('田', (40.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
         let box_bands = RowBgBands::collect(&box_only, &box_only.faces);
         assert_eq!(box_bands.stretch_span(wid, FaceId::new(3), &box_only.faces, hl, 3.0, 25.0), (3.0, 25.0));
     }

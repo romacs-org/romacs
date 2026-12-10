@@ -55,6 +55,7 @@ over `AF_UNIX` sockets (`CONTRACT.md`).
 | Faces, themes, fonts | `crates/romacs-face`, `crates/romacs-font` |
 | Drawing | `crates/romacs-display-runtime` (the render thread), `romacs-renderer-wgpu`, `romacs-scene` |
 | Images | `crates/romacs-imaging` |
+| 3D models: OBJ parsing, scene budgets, camera fitting, scene manifests | `crates/romacs-model` (pure, no I/O); the GPU side in `crates/romacs-renderer-wgpu/src/model/` |
 | Documents (PDF engine) | `crates/romacs-documents` |
 | The browser helper, the one process that loads libcef | `crates/romacs-browser`; its records and runtime staging in `crates/romacs-browser-proto` |
 | The browser's frames: DMA-BUF import into the renderer's device, and the thread that copies each paint | `crates/romacs-dmabuf`; `crates/romacs-display-runtime/src/browser_frames.rs` |
@@ -107,8 +108,8 @@ not.
   the snapshot types of `romacs-layout-input` and the host traits; it depends
   on no renderer, layout engine, font, video or webview crate.
 - `romacs-display-protocol`, `romacs-layout-input`, `romacs-layout`,
-  `romacs-face`, `romacs-font` and `romacs-regex` hold no evaluator and are
-  tested without a VM.
+  `romacs-face`, `romacs-font`, `romacs-model` and `romacs-regex` hold no
+  evaluator and are tested without a VM.
 - `test/gnu/test/` is byte-identical to GNU's test suite at the pin, less
   its declared exclusions; `tools/check-derived` verifies it.
 - A deliberate difference from GNU is one file in `ledger/divergences/`.

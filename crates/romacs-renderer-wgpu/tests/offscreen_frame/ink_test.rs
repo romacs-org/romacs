@@ -21,9 +21,9 @@ fn overhang_frame() -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
     frame.background = Color::BLACK;
     let (boxed, text) = (FaceId::new(31), FaceId::new(32));
-    // The last face set is the one characters take.
+    // The stretch draws in BOXED, the `M` in TEXT.
     for face in [boxed, text] {
-        frame.set_face_with_font(face, Color::WHITE, Some(Color::BLACK), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
+        frame.set_face_with_font(face, Color::WHITE, Some(Color::BLACK), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
     }
     let face = frame.faces.get_mut(&boxed).unwrap();
     face.attributes |= FaceAttributes::BOX;
@@ -31,10 +31,11 @@ fn overhang_frame() -> FrameGlyphBuffer {
     face.box_color = Some(Color::GREEN);
     face.box_line_width = (-1).into();
     face.box_vertical_line_width = Some((-8).into());
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(AREA));
-    frame.add_stretch(16.0, 4.0, 1.0, 16.0, Color::BLACK, boxed);
-    frame.add_char('M', 10.0, 34.0, 10.0, 18.0, 14.0, false);
-    if let Some(FrameGlyph::Char { ink_clip, .. }) = frame.glyphs.last_mut() { *ink_clip = Some(INK); }
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(AREA));
+    frame_b.add_stretch((16.0, 4.0, frame_b.slot_row(4.0)), (1.0, 16.0), Color::BLACK, boxed, romacs_display_protocol::frame_glyphs::StretchLook::default());
+    frame_b.add_char('M', (10.0, 34.0, frame_b.slot_row(34.0)), (10.0, 18.0, 14.0), text, romacs_display_protocol::BoxVerticalEdges::Both);
+    if let Some(FrameGlyph::Char { ink_clip, .. }) = frame_b.glyphs.last_mut() { *ink_clip = Some(INK); }
     frame
 }
 
@@ -56,7 +57,7 @@ fn a_character_inks_past_the_text_area_where_its_box_does_not() {
         return;
     };
     let frame = overhang_frame();
-    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false, None);
+    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
     assert_eq!(overhang_seen(&read_back(&h)), (false, true, true, false), "root frame");
     clear(&mut h, Color::BLACK);
     h.renderer.render_frame_content(&h.view, &frame, &mut h.atlas, W, H, 0.0, 0.0, false, 0.0, None, 1.0);
@@ -67,7 +68,7 @@ fn a_character_inks_past_the_text_area_where_its_box_does_not() {
 fn clear(h: &mut Harness, color: Color) {
     let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
     frame.background = color;
-    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false, None);
+    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
 }
 
 /// A `W` on a bright blue highlight whose cell starts 6 pixels left of the
@@ -75,10 +76,11 @@ fn clear(h: &mut Harness, color: Color) {
 fn highlighted_frame() -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
     frame.background = Color::rgb(0.2, 0.2, 0.2);
-    frame.set_face_with_font(FaceId::new(33), Color::WHITE, Some(Color::rgb(0.0, 0.3, 1.0)), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(AREA));
-    frame.add_char('W', 10.0, 34.0, 10.0, 18.0, 14.0, false);
-    if let Some(FrameGlyph::Char { ink_clip, .. }) = frame.glyphs.last_mut() { *ink_clip = Some(INK); }
+    frame.set_face_with_font(FaceId::new(33), Color::WHITE, Some(Color::rgb(0.0, 0.3, 1.0)), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(AREA));
+    frame_b.add_char('W', (10.0, 34.0, frame_b.slot_row(34.0)), (10.0, 18.0, 14.0), FaceId::new(33), romacs_display_protocol::BoxVerticalEdges::Both);
+    if let Some(FrameGlyph::Char { ink_clip, .. }) = frame_b.glyphs.last_mut() { *ink_clip = Some(INK); }
     frame
 }
 
@@ -108,7 +110,7 @@ fn a_characters_ink_past_the_text_area_blends_over_the_fringe_not_its_highlight(
         return;
     };
     let frame = highlighted_frame();
-    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false, None);
+    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
     let pixels = read_back(&h);
     assert_eq!((highlight_seen(&pixels), fringe_untouched(&pixels)), ((false, true, true), true), "root frame");
     clear(&mut h, frame.background);
@@ -153,11 +155,12 @@ fn glass(h: &mut Harness, inked: bool) -> Vec<u8> {
     child.background = Color::rgb(0.1, 0.1, 0.3);
     child.layer.radius = 24.0;
     child.layer.outline = Some(Color::RED);
-    child.set_face_with_font(FaceId::new(0), Color::WHITE, None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
-    child.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    child.set_face_with_font(FaceId::new(0), Color::WHITE, None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
+    let mut child_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut child);
+    child_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     for row in 0..8u8 {
         for col in 0..14u8 {
-            if inked { child.add_char('M', f32::from(col) * 7.0 - 4.0, f32::from(row) * 9.0 - 6.0, 8.0, 18.0, 14.0, false); }
+            if inked { child_b.add_char('M', (f32::from(col) * 7.0 - 4.0, f32::from(row) * 9.0 - 6.0, child_b.slot_row(f32::from(row) * 9.0 - 6.0)), (8.0, 18.0, 14.0), FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both); }
         }
     }
     h.renderer.render_child_frame(&h.view, &child, 0.0, 0.0,

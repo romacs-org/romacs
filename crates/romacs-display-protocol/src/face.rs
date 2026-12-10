@@ -360,10 +360,6 @@ pub struct Face {
     /// `box_line_width''s magnitude.
     pub box_vertical_line_width: Option<BoxLineWidth>,
 
-    /// Absolute path to the resolved font file (from Fontconfig), if available.
-    /// Used to pre-load the exact font file into cosmic-text's fontdb.
-    pub font_file_path: Option<String>,
-
     /// Font metrics from Emacs's realized font
     /// Font ascent (FONT_BASE) in pixels
     pub font_ascent: i32,
@@ -406,7 +402,6 @@ impl Default for Face {
             box_type: BoxType::None,
             box_line_width: BoxLineWidth::default(),
             box_vertical_line_width: None,
-            font_file_path: None,
             font_ascent: 0,
             font_descent: 0,
             underline_thickness: 1,

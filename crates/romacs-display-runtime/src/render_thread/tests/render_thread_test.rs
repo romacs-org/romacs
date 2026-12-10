@@ -31,11 +31,14 @@ fn deferred_gui_pending_primary_close_rejects_exact_frame_and_recreates() {
     assert!(matches!(app.frame_windows.take_answers()[..], [(1, Err(_))]));
     assert!(app.frame_windows.primary_window().is_none());
     assert!(!app.lifecycle_flags.is_shutting_down());
-    app.handle_window(WindowCommand::CreateWindow {
+    app.handle_window(WindowCommand::RealizeFrame {
         frame: FrameRef::Frame(0x43),
         width: 901,
         height: 603,
         title: "replacement".into(),
+        visual: None,
+        adopt_primary: false,
+        request: None,
     });
     assert_eq!(app.frame_windows.primary_event_frame_id(), 0x43);
     assert_eq!(app.pending_content_size.width, 901);

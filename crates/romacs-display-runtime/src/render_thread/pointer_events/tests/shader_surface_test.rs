@@ -31,8 +31,9 @@ fn blank_frame(presentation: PresentationId) -> FrameGlyphBuffer {
 
 fn frame_with_two_surfaces(presentation: PresentationId) -> FrameGlyphBuffer {
     let mut frame = blank_frame(presentation);
-    frame.add_surface(SurfaceId::new(POINTED_AT), 40.0, 20.0, 40.0, 40.0);
-    frame.add_surface(SurfaceId::new(AT_RAW_COORDINATES), 240.0, 20.0, 80.0, 40.0);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.add_surface(SurfaceId::new(POINTED_AT), (40.0, 20.0, frame_b.slot_row(20.0)), (40.0, 40.0), romacs_display_protocol::FaceId::new(0));
+    frame_b.add_surface(SurfaceId::new(AT_RAW_COORDINATES), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
     frame
 }
 
@@ -58,8 +59,9 @@ fn a_frame_reaches_the_shader_surface_at_the_pointers_own_coordinates() {
 /// as a window over a split clips the page it shows.
 fn render_with_a_clipped_surface_over_another() -> GuiFrameRenderState {
     let mut frame = blank_frame(PresentationId::new(12));
-    frame.add_surface(SurfaceId::new(POINTED_AT), 240.0, 20.0, 80.0, 40.0);
-    frame.add_surface(SurfaceId::new(AT_RAW_COORDINATES), 240.0, 20.0, 80.0, 40.0);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.add_surface(SurfaceId::new(POINTED_AT), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
+    frame_b.add_surface(SurfaceId::new(AT_RAW_COORDINATES), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
     if let Some(FrameGlyph::Surface { clip_rect, .. }) = frame.glyphs.last_mut() {
         *clip_rect = Some(Rect { x: 260.0, y: 30.0, width: 60.0, height: 30.0 });
     }
@@ -84,7 +86,8 @@ fn a_point_inside_a_surfaces_clip_hits_it_from_the_glyphs_top_left() {
 #[test]
 fn a_point_outside_a_surfaces_clip_misses_it() {
     let mut frame = blank_frame(PresentationId::new(13));
-    frame.add_surface(SurfaceId::new(AT_RAW_COORDINATES), 240.0, 20.0, 80.0, 40.0);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.add_surface(SurfaceId::new(AT_RAW_COORDINATES), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
     if let Some(FrameGlyph::Surface { clip_rect, .. }) = frame.glyphs.last_mut() {
         *clip_rect = Some(Rect { x: 260.0, y: 30.0, width: 60.0, height: 30.0 });
     }

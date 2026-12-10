@@ -10,10 +10,10 @@ use std::fmt;
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
-use super::ModelView;
-use super::camera::{camera_target_points, camera_views_cancellable, normalize_point};
-use super::obj::{ObjLimits, ObjMesh};
-use super::scene::{
+use romacs_display_protocol::model::ModelView;
+use crate::camera::{camera_target_points, camera_views_cancellable, normalize_point};
+use crate::obj::{ObjLimits, ObjMesh};
+use crate::scene::{
     MAX_MODEL_MESHES, MAX_MODEL_TRIANGLES, MAX_MODEL_VERTICES, SceneError, compute_scene_frame,
     mesh_point_on,
 };

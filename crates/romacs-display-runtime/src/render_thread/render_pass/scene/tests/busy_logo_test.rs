@@ -81,9 +81,10 @@ fn busy_logo_plate_covers_cut_cells_on_both_edges() {
     let sample = FrameSample::new(start, Duration::ZERO);
     let empty = capture(&mut renderer, &mut render, &frame, sample);
     frame.presentation_id = romacs_display_protocol::PresentationId::new(1);
-    frame.add_char('q', 32.0, 14.0, 8.0, 14.0, 11.0, false);
-    frame.add_char('界', 24.0, 28.0, 16.0, 14.0, 11.0, false);
-    frame.add_char('界', 60.0, 28.0, 20.0, 14.0, 11.0, false);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.add_char('q', (32.0, 14.0, frame_b.slot_row(14.0)), (8.0, 14.0, 11.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
+    frame_b.add_char('界', (24.0, 28.0, frame_b.slot_row(28.0)), (16.0, 14.0, 11.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
+    frame_b.add_char('界', (60.0, 28.0, frame_b.slot_row(28.0)), (20.0, 14.0, 11.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
     let with_text = capture(&mut renderer, &mut render, &frame, sample);
     let alpha = |x, y| with_text[((y * W + x) * 4 + 3) as usize];
     assert_eq!((alpha(31, 20), alpha(32, 20)), (0, 255));

@@ -246,7 +246,8 @@ mod tests {
 
     fn drawing(ids: &[u32]) -> FrameGlyphBuffer {
         let mut frame = FrameGlyphBuffer::new();
-        for &id in ids { frame.add_image(romacs_display_protocol::ImageId::new(id), 0.0, 0.0, 4.0, 3.0); }
+        let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        for &id in ids { frame_b.add_image((romacs_display_protocol::ImageId::new(id), romacs_display_protocol::image::ImageSourceRect::FULL), (0.0, 0.0, frame_b.slot_row(0.0)), (4.0, 3.0), romacs_display_protocol::Rect::new(0.0, 0.0, 4.0, 3.0), romacs_display_protocol::FaceId::new(0)); }
         frame
     }
 

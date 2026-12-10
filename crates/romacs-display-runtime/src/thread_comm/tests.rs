@@ -470,30 +470,6 @@ fn render_command_update_visual_config() {
 }
 
 #[test]
-fn render_command_create_window() {
-    let cmd = RenderCommand::Window(WindowCommand::CreateWindow {
-        frame: FrameRef::Frame(99),
-        width: 1024,
-        height: 768,
-        title: "New Frame".to_string(),
-    });
-    match cmd {
-        RenderCommand::Window(WindowCommand::CreateWindow {
-            frame,
-            width,
-            height,
-            title,
-        }) => {
-            assert_eq!(frame.raw_id(), 99);
-            assert_eq!(width, 1024);
-            assert_eq!(height, 768);
-            assert_eq!(title, "New Frame");
-        }
-        other => panic!("Expected CreateWindow, got {:?}", other),
-    }
-}
-
-#[test]
 fn render_command_destroy_window() {
     let cmd = RenderCommand::Window(WindowCommand::DestroyWindow {
         frame: FrameRef::Frame(99),

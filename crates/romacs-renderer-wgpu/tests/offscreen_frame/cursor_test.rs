@@ -22,7 +22,7 @@ fn bar(id: i64, x: f32, active: bool) -> WindowCursor {
 
 fn draw(h: &mut Harness, frame: &FrameGlyphBuffer, label: &str) -> Vec<u8> {
     let (texture, view) = make_tex(&h.renderer, label);
-    h.renderer.render_frame_glyphs(&view, frame, &mut h.atlas, mapping_for(frame, W, H), true, None);
+    h.renderer.render_frame_glyphs(&view, frame, &mut h.atlas, mapping_for(frame, W, H), true);
     read_tex(&h.renderer, &texture)
 }
 
@@ -57,15 +57,16 @@ pub(super) fn tall_header_frame(style: CursorStyle, cursor_fg: Option<Color>) ->
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     (frame.char_width, frame.char_height) = (7.0, 12.0);
     frame.background = Color::rgb(0.10, 0.12, 0.16);
-    frame.set_face_with_font(FaceId::default(), Color::rgb(0.9, 0.9, 0.9), None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
-    frame.set_draw_context(window, GlyphRowRole::HeaderLine, None);
-    frame.add_char('H', 0.0, 0.0, 7.0, 14.0, 11.0, false);
-    frame.set_draw_context(window, GlyphRowRole::Text, None);
-    let (top, next) = (frame.slot_row(16.0), frame.slot_row(28.0));
+    frame.set_face_with_font(FaceId::default(), Color::rgb(0.9, 0.9, 0.9), None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(window, GlyphRowRole::HeaderLine, None);
+    frame_b.add_char('H', (0.0, 0.0, frame_b.slot_row(0.0)), (7.0, 14.0, 11.0), FaceId::default(), romacs_display_protocol::BoxVerticalEdges::Both);
+    frame_b.set_draw_context(window, GlyphRowRole::Text, None);
+    let (top, next) = (frame_b.slot_row(16.0), frame_b.slot_row(28.0));
     let face = FaceId::default();
-    frame.add_char_on_row('M', (0.0, 18.0, top), (7.0, 10.0, 7.0), face, BoxVerticalEdges::Both);
-    frame.add_char_on_row('a', (7.0, 16.0, top), (7.0, 12.0, 9.0), face, BoxVerticalEdges::Both);
-    frame.add_char_on_row('b', (0.0, 28.0, next), (7.0, 12.0, 9.0), face, BoxVerticalEdges::Both);
+    frame_b.add_char('M', (0.0, 18.0, top), (7.0, 10.0, 7.0), face, BoxVerticalEdges::Both);
+    frame_b.add_char('a', (7.0, 16.0, top), (7.0, 12.0, 9.0), face, BoxVerticalEdges::Both);
+    frame_b.add_char('b', (0.0, 28.0, next), (7.0, 12.0, 9.0), face, BoxVerticalEdges::Both);
     if let Some(cursor_fg) = cursor_fg {
         frame.window_cursors.push(WindowCursor {
             window_id: window,
@@ -92,10 +93,11 @@ pub(super) fn scrolled_frame(cursor_fg: Color) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     (frame.char_width, frame.char_height) = (10.0, 12.0);
     frame.background = Color::rgb(0.10, 0.12, 0.16);
-    frame.set_face_with_font(FaceId::default(), Color::rgb(0.9, 0.9, 0.9), None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
-    frame.set_draw_context(window, GlyphRowRole::Text, Some(romacs_display_protocol::Rect::new(8.0, 0.0, W as f32 - 8.0, H as f32)));
-    frame.add_char('M', 5.0, 16.0, 10.0, 12.0, 9.0, false);
-    frame.add_char('M', 15.0, 16.0, 10.0, 12.0, 9.0, false);
+    frame.set_face_with_font(FaceId::default(), Color::rgb(0.9, 0.9, 0.9), None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(window, GlyphRowRole::Text, Some(romacs_display_protocol::Rect::new(8.0, 0.0, W as f32 - 8.0, H as f32)));
+    frame_b.add_char('M', (5.0, 16.0, frame_b.slot_row(16.0)), (10.0, 12.0, 9.0), FaceId::default(), romacs_display_protocol::BoxVerticalEdges::Both);
+    frame_b.add_char('M', (15.0, 16.0, frame_b.slot_row(16.0)), (10.0, 12.0, 9.0), FaceId::default(), romacs_display_protocol::BoxVerticalEdges::Both);
     frame.window_cursors.push(WindowCursor {
         window_id: window,
         x: 8.0,

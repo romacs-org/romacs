@@ -147,15 +147,15 @@ fn boxed_stretch_frame(scale: f32, face_id: FaceId) -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::GREEN);
     face.box_line_width = 1.into();
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(10.0, 8.0, 20.0, 10.0, Color::BLACK, face_id);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_stretch((10.0, 8.0, frame_b.slot_row(8.0)), (20.0, 10.0), Color::BLACK, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
     frame
 }
 
@@ -185,7 +185,6 @@ fn gnu_box_line_width_is_one_device_pixel_at_two_x_scale() {
         &mut h.atlas,
         mapping_for_scale(&frame, W, H, scale),
         false,
-        None,
     );
     let buf = read_back(&h);
 
@@ -331,7 +330,6 @@ fn renders_background_and_cursor(h: &mut Harness) {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         true,
-        None,
     );
     let buf = read_back(h);
     // A corner pixel is background (dark blue-ish), definitely not the red cursor.
@@ -412,7 +410,6 @@ fn inline_image_samples_only_its_source_slice(h: &mut Harness) {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let rendered = read_back(h);
     let sampled = px(&rendered, 24, 24);
@@ -483,7 +480,6 @@ fn unboxed_image_face_background_fills_the_glyph_box_extent() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let rendered = read_back(&h);
     let content = px(&rendered, 24, 24);
@@ -531,16 +527,15 @@ fn stale_presentation_is_clipped_at_native_scale_after_surface_growth() {
         None,
         0,
         None,
-        false,
     );
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(
-        0.0,
-        0.0,
-        (W / 2) as f32,
-        H as f32,
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_stretch(
+        (0.0, 0.0, frame_b.slot_row(0.0)),
+        ((W / 2) as f32, H as f32),
         Color::RED,
         FaceId::new(1),
+        romacs_display_protocol::frame_glyphs::StretchLook::default(),
     );
 
     h.renderer.render_frame_glyphs(
@@ -549,7 +544,6 @@ fn stale_presentation_is_clipped_at_native_scale_after_surface_growth() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let buf = read_back(&h);
 
@@ -580,7 +574,6 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let base = read_back(&h);
 
@@ -658,15 +651,15 @@ fn negative_box_line_width_paints_an_inset_border() {
         None,
         0,
         None,
-        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::GREEN);
     face.box_line_width = (-2).into();
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::TabBar, None);
-    frame.add_stretch(20.0, 20.0, 40.0, 20.0, Color::BLACK, face_id);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::TabBar, None);
+    frame_b.add_stretch((20.0, 20.0, frame_b.slot_row(20.0)), (40.0, 20.0), Color::BLACK, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
 
     h.renderer.render_frame_glyphs(
         &h.view,
@@ -674,7 +667,6 @@ fn negative_box_line_width_paints_an_inset_border() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let buf = read_back(&h);
     let top = px(&buf, 40, 20);
@@ -707,15 +699,15 @@ fn boxed_one_cell_frame() -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::BLACK);
     face.box_line_width = (-4).into();
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_char('p', 20.0, 20.0, 8.0, 18.0, 14.0, false);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_char('p', (20.0, 20.0, frame_b.slot_row(20.0)), (8.0, 18.0, 14.0), face_id, romacs_display_protocol::BoxVerticalEdges::Both);
     frame
 }
 
@@ -740,7 +732,6 @@ fn negative_box_border_does_not_cover_a_one_cell_glyph() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let buf = read_back(&h);
     assert!(
@@ -793,16 +784,16 @@ fn open_ended_box_frame() -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::RED);
     face.box_line_width = 2.into();
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(20.0, 20.0, 8.0, 20.0, Color::BLUE, face_id);
-    frame.add_stretch(28.0, 20.0, 40.0, 20.0, Color::BLUE, face_id);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_stretch((20.0, 20.0, frame_b.slot_row(20.0)), (8.0, 20.0), Color::BLUE, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
+    frame_b.add_stretch((28.0, 20.0, frame_b.slot_row(20.0)), (40.0, 20.0), Color::BLUE, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
     if let Some(FrameGlyph::Stretch { box_vertical_edges, .. }) = frame.glyphs.last_mut() {
         *box_vertical_edges = BoxVerticalEdges::Neither;
     }
@@ -839,7 +830,6 @@ fn primary_frame_sharp_extend_box_has_no_terminal_vertical_edge() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     assert_open_ended_box(&read_back(&h));
 }
@@ -878,7 +868,6 @@ fn cursor_visible_false_suppresses_cursor() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let buf = read_back(&h);
     let mut red = 0;
@@ -994,7 +983,6 @@ fn composite_matches_full_render() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         true,
-        None,
     );
     let full = read_tex(&h.renderer, &ta);
 
@@ -1006,7 +994,6 @@ fn composite_matches_full_render() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let (tc, vc) = make_tex(&h.renderer, "composite");
     let bg = h.renderer.create_texture_bind_group(&vs);
@@ -1060,7 +1047,7 @@ fn composite_cursor_colors(h: &mut Harness) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let frame_b = frame_with_cursor(Color::rgb(0.0, 0.4, 1.0)); // blue cursor
 
     let (_ts, vs) = make_tex(&h.renderer, "static");
-    h.renderer.render_frame_glyphs(&vs, &frame_a, &mut h.atlas, mapping_for(&frame_a, W, H), false, None);
+    h.renderer.render_frame_glyphs(&vs, &frame_a, &mut h.atlas, mapping_for(&frame_a, W, H), false);
     let bg = h.renderer.create_texture_bind_group(&vs);
 
     let composite = |h: &mut Harness, frame: Option<&FrameGlyphBuffer>, label: &str| {
@@ -1165,10 +1152,10 @@ fn filled_box_frame() -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_char('A', 20.0, 16.0, 10.0, 18.0, 14.0, false);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_char('A', (20.0, 16.0, frame_b.slot_row(16.0)), (10.0, 18.0, 14.0), FaceId::default(), romacs_display_protocol::BoxVerticalEdges::Both);
     frame.window_cursors.push(WindowCursor {
         window_id: DisplayWindowId::new(1),
         x: 20.0,

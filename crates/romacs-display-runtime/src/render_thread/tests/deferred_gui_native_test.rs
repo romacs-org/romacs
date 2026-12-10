@@ -72,11 +72,14 @@ fn deferred_gui_native_gated_pending_close_recreates_and_preserves_default_close
                     gate.try_send(Err("late result".into())).is_err(),
                     "cancelled generation must reject worker completion"
                 );
-                app.handle_window(WindowCommand::CreateWindow {
+                app.handle_window(WindowCommand::RealizeFrame {
                     frame: FrameRef::Frame(0x43),
                     width: 640,
                     height: 480,
                     title: "recreated".into(),
+                    visual: None,
+                    adopt_primary: false,
+                    request: None,
                 });
                 let replacement: Arc<dyn winit::window::Window> =
                     Arc::from(owner.create_window(Default::default()).unwrap());

@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use super::obj::{ObjError, ObjLimits, ObjMesh};
+use crate::obj::{ObjError, ObjLimits, ObjMesh};
 
 /// Most meshes in one model (Gnosis accepts 255 scene objects).
 pub const MAX_MODEL_MESHES: usize = 255;

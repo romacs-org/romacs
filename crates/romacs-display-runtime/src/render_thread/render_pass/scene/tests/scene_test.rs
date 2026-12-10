@@ -45,7 +45,6 @@ fn draw_root(
         render.compositor.glyph_atlas.as_mut().unwrap(),
         mapping(root, W, H),
         false,
-        None,
     );
 }
 #[test]
@@ -334,10 +333,10 @@ fn picture(id: u64, parent: u64, width: f32) -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(12.0, 12.0, 16.0, 16.0, Color::GREEN, FaceId::new(1));
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_stretch((12.0, 12.0, frame_b.slot_row(12.0)), (16.0, 16.0), Color::GREEN, FaceId::new(1), romacs_display_protocol::frame_glyphs::StretchLook::default());
     frame
 }
 fn pixels(renderer: &WgpuRenderer, target: &wgpu::Texture) -> Vec<u8> {

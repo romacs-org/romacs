@@ -3444,7 +3444,6 @@ name = "romacs-display-runtime"
 version = "0.1.2"
 dependencies = [
  "arboard",
- "bitflags",
  "crossbeam-channel",
  "enum-map",
  "enumset",
@@ -3683,6 +3682,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "romacs-model"
+version = "0.1.2"
+dependencies = [
+ "romacs-display-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "romacs-record"
 version = "0.1.2"
 dependencies = [
@@ -3775,6 +3783,7 @@ dependencies = [
  "romacs-imaging",
  "romacs-infra",
  "romacs-logo",
+ "romacs-model",
  "romacs-renderer-wgpu",
  "romacs-scene",
  "romacs-test-fonts",
@@ -3872,6 +3881,7 @@ dependencies = [
  "romacs-layout",
  "romacs-layout-input",
  "romacs-logo",
+ "romacs-model",
  "romacs-record",
  "romacs-regex",
  "romacs-remote",

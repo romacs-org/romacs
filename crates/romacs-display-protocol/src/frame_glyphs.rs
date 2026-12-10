@@ -1,28 +1,25 @@
-//! Frame glyph buffer for matrix-based full-frame rendering.
-//!
-//! Each frame, the C-side matrix walker extracts ALL visible glyphs from
-//! Emacs's current_matrix and rebuilds this buffer from scratch. No
-//! incremental overlap tracking is needed.
+//! A frame's glyphs and what draws them: the value layout hands the
+//! renderer, built whole for each layout through [`FrameGlyphBuilder`].
 
 use crate::face::FrameFaceMap;
-use crate::types::{Color, DisplayWindowId, FaceId, Rect};
+use crate::types::{Color, FaceId, Rect};
 use rustc_hash::FxHashMap as HashMap;
 
 pub use crate::cursor::CursorStyle;
+mod buffer;
 mod builder;
 mod elements;
 mod glyph;
 mod shared;
 mod tree;
+pub use builder::{FrameGlyphBuilder, GlyphAt, StretchLook};
 pub use elements::*;
 pub use glyph::*;
 pub use shared::Glyphs;
 pub use tree::{RuleStyle, TreeConnector, TreeNodeKind};
 
-/// Buffer collecting glyphs for current frame.
-///
-/// With matrix-based rendering, this buffer is cleared and rebuilt from scratch
-/// each frame by the C-side matrix walker. No incremental state management needed.
+/// One frame's glyphs, faces, fonts and cursors: plain data, added to
+/// through a [`FrameGlyphBuilder`].
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct FrameGlyphBuffer {
     /// Evaluator interaction snapshot paired with these exact pixels.
@@ -86,12 +83,6 @@ pub struct FrameGlyphBuffer {
     /// The active cursor is blinked off, not gone: its window keeps point,
     /// so the IME's anchor (cursor area) and composition (preedit) stand.
     pub cursor_blinked_off: bool,
-
-    /// Current face context (set before adding char glyphs).
-    current_face_id: FaceId,
-    current_window_id: DisplayWindowId,
-    current_row_role: GlyphRowRole,
-    current_clip_rect: Option<Rect>,
 
     /// Full face data: face_id -> Face (includes box, underline, etc.)
     /// Rebuilt from scratch each frame by apply_face() in the layout engine.
@@ -174,11 +165,6 @@ impl FrameGlyphBuffer {
             layer: _,
             border_width: _,
             border_color: _,
-            // The builder's state while glyphs are added.
-            current_face_id: _,
-            current_window_id: _,
-            current_row_role: _,
-            current_clip_rect: _,
         } = self;
         width.to_bits() == other.width.to_bits()
             && height.to_bits() == other.height.to_bits()

@@ -30,11 +30,6 @@ impl InitialWindowSize {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderLoopError {
-    /// The evaluator could not prepare its initial frame. The host passes the
-    /// initial size up front, so the render loop no longer reports this; kept
-    /// for the callers that still name it.
-    #[error("{0}")]
-    Preparation(String),
     /// The evaluator may still be in external I/O. The caller must not join it
     /// before ending the process in response to this native startup failure.
     #[error("native event loop closed during GUI preparation: {0}")]

@@ -515,7 +515,6 @@ mod gpu {
             None,
             0,
             None,
-            false,
         );
         let animation = TextAnimation { window: 1, top: 0, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None, fps: 25, moving: false, still: true,
                                         kind: TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: Default::default() } };
@@ -550,7 +549,7 @@ mod gpu {
             GeometrySize::<LogicalPixels>::from_px(page_frame.width, page_frame.height).expect("size"),
         ));
         renderer.render_frame_glyphs(&target.create_view(&Default::default()), &page_frame, &mut atlas, mapping,
-                                     false, None);
+                                     false);
         let shown = read(&device, &queue, &target);
 
         // The page, away from the landing and at the placement's edges.
