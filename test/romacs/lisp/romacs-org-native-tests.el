@@ -197,17 +197,21 @@ edited, and with `exit' in the edit buffer before leaving it.  Return
       (kill-buffer org))))
 
 (ert-deftest romacs-org-native-src-edit-from-a-short-window ()
-  "A window too small to split edits its block in place and writes it back."
-  (pcase-let ((`(,text ,shown ,before ,after)
-               (romacs-org-native-tests--edit-round-trip
-                (lambda (step)
-                  (when (eq step 'edit)
-                    (split-window nil 4)
-                    ;; The path under test: this window cannot be split.
-                    (should-error (split-window nil nil 'below)))))))
-    (should (equal text "#+begin_src python\nx = 1\ny = 2\n#+end_src\n"))
-    (should shown)
-    (should (= before after))))
+  "A window too small to split edits its block in place without deleting it."
+  (let (org-win)
+    (pcase-let ((`(,text ,shown ,before ,after)
+                 (romacs-org-native-tests--edit-round-trip
+                  (lambda (step)
+                    (when (eq step 'edit)
+                      (split-window nil 4)
+                      (setq org-win (selected-window))
+                      ;; The path under test: this window cannot be split.
+                      (should-error (split-window nil nil 'below)))))))
+      (should (equal text "#+begin_src python\nx = 1\ny = 2\n#+end_src\n"))
+      (should shown)
+      (should (window-live-p org-win))
+      (should (eq org-win (selected-window)))
+      (should (= before after)))))
 
 (ert-deftest romacs-org-native-src-exit-from-a-lone-edit-window ()
   "Leaving an edit buffer the user made the frame's only window writes it back."
