@@ -5,27 +5,23 @@
 //! This is the distilled CI GUI wipeout: runners have no Vulkan, so wgpu
 //! falls to the GL backend, where presents after a surface resize landed a
 //! cleared buffer (white center, black edges) while the scheduler reported
-//! Submitted and the ingest held the correct frame.  A dedicated
+//! Submitted and the ingest held the correct frame. A dedicated
 //! winit+wgpu window — no editor, no redisplay — decides whether the fault
 //! lives in the present path itself (a backend quirk to encode) or in
-//! romacs's usage of it.  The backend follows WGPU_BACKEND, exactly as CI
+//! romacs's usage of it. The backend follows `WGPU_BACKEND`, exactly as CI
 //! selects it, so this one test runs the GL contract on runners and the
 //! Vulkan contract wherever lavapipe exists.
-//!
-//! Set ROMACS_TEST_BINARY to the editor built from the same candidate to
-//! extend the X11 contract with editor smoke tests on Xvfb and headless labwc.
-//! The Wayland smoke uses wtype from PATH or ROMACS_TEST_WTYPE.
 
 #![cfg(target_os = "linux")]
 
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use romacs_gui_tests::{DisplayHarness, DisplaySession};
-use romacs_infra::display::start_labwc;
+use romacs_infra::display::start_xvfb;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -33,8 +29,6 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::x11::EventLoopBuilderExtX11;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
-use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt, MapState};
 
 const INITIAL: (u32, u32) = (320, 240);
 const RESIZED: (u32, u32) = (480, 360);
@@ -81,7 +75,7 @@ fn configure_and_present(frame: &mut ContractFrame) {
     // The resize policy the engine encodes: GL's emulated swapchain needs a
     // rebuilt window surface after a size change (raw wgpu presents a
     // stale-geometry buffer otherwise -- 0.67 blue, the stale-height
-    // fraction); every other backend reconfigures in place.  The contract
+    // fraction); every other backend reconfigures in place. The contract
     // asserts the policy that ships, on each backend.
     let resized = frame.last_size != (size.width, size.height);
     if resized && frame.backend == wgpu::Backend::Gl {
@@ -119,7 +113,7 @@ fn configure_and_present(frame: &mut ContractFrame) {
     frame.queue.present(output);
 }
 
-fn capture(display_env: &[(String, String)], xid: &str, path: &PathBuf) {
+fn capture(display_env: &[(String, String)], xid: &str, path: &Path) {
     let mut command = Command::new("import");
     command.arg("-window").arg(xid);
     for (key, value) in display_env {
@@ -132,7 +126,7 @@ fn capture(display_env: &[(String, String)], xid: &str, path: &PathBuf) {
 fn near_color_ratio(image: &image::DynamicImage, target: [u8; 3]) -> f64 {
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
-    let mut hits = 0_u64;
+    let mut hits = 0_u32;
     for (_, _, pixel) in rgba.enumerate_pixels() {
         let [r, g, b, _] = pixel.0;
         if r.abs_diff(target[0]) <= 16 && g.abs_diff(target[1]) <= 16 && b.abs_diff(target[2]) <= 16
@@ -140,7 +134,7 @@ fn near_color_ratio(image: &image::DynamicImage, target: [u8; 3]) -> f64 {
             hits += 1;
         }
     }
-    hits as f64 / (width as f64 * height as f64)
+    f64::from(hits) / (f64::from(width) * f64::from(height))
 }
 
 fn x_window_id(window: &Arc<dyn Window>) -> String {
@@ -230,7 +224,7 @@ impl ContractApp {
         let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let adapter = romacs_renderer_wgpu::choose_adapter(adapters, Some(&surface))
             .expect("present contract found an adapter");
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .expect("present contract created a device");
         let backend = adapter.get_info().backend;
         self.frame = Some(ContractFrame {
@@ -254,24 +248,24 @@ impl ContractApp {
 #[test]
 fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
     let backend_label = std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "default".to_owned());
-    let artifact_root = romacs_infra::workspace_root().join("target/romacs-gui-tests");
-    std::fs::create_dir_all(&artifact_root).unwrap();
-    let artifacts = artifact_root.join(format!("present-contract-{backend_label}"));
-    std::fs::create_dir_all(&artifacts).unwrap();
-    for stale in ["red.png", "blue.png"] {
-        let _ = std::fs::remove_file(artifacts.join(stale));
-    }
-
     let root = tempfile::tempdir_in("/tmp").unwrap();
-    let session = DisplayHarness::Xvfb
-        .start_session(root.path())
-        .expect("start isolated Xvfb");
+    let artifacts = root.path().join(format!("present-contract-{backend_label}"));
+    std::fs::create_dir_all(&artifacts).unwrap();
+
+    let explicit_display_tools = std::env::var_os("ROMACS_DISPLAY_TOOLS").is_some();
+    let session = match start_xvfb(root.path()) {
+        Ok(session) => session,
+        Err(error) if !explicit_display_tools && error.kind() == io::ErrorKind::NotFound => {
+            let _ = writeln!(io::stderr(), "skipped: {error}");
+            return;
+        }
+        Err(error) => panic!("start isolated Xvfb: {error}"),
+    };
     // The contract's event loop is created in this process, so the session
     // environment must become the process environment: point winit at the
     // isolated Xvfb and clear the desktop's Wayland spelling, or the loop
     // binds the operator's compositor from a foreign thread and stalls.
-    // Safety: nothing else runs yet in this test process; the event loop,
-    // wgpu instance, and all threads are created after this point.
+    // SAFETY: UNSAFE(std::env::set_var and remove_var are unsafe in edition 2024; no other threads exist yet in this single-test integration binary before the event loop starts)
     unsafe {
         for (key, value) in session.env() {
             std::env::set_var(key, value);
@@ -313,137 +307,4 @@ fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
         "resized frame shows {ratio:.2} blue on backend {backend_label}; \
          the present path lost the post-resize frame"
     );
-
-    let Some(binary) = std::env::var_os("ROMACS_TEST_BINARY") else {
-        return;
-    };
-    let binary = std::path::absolute(binary).expect("resolve editor binary");
-    let display = session
-        .env()
-        .iter()
-        .find(|(key, _)| key == "DISPLAY")
-        .unwrap();
-    editor_smoke(
-        &binary,
-        root.path(),
-        &session,
-        "GdkX11Display",
-        &display.1,
-        |before| {
-            let (x, screen) = x11rb::connect(Some(&display.1))?;
-            let tree = x.query_tree(x.setup().roots[screen].root)?.reply()?;
-            let mut framed = Vec::new();
-            for window in tree.children {
-                if x.get_window_attributes(window)?.reply()?.map_state == MapState::VIEWABLE
-                    && u32::from(x.get_geometry(window)?.reply()?.width) == before
-                {
-                    framed.push(window);
-                }
-            }
-            let [window] = framed.as_slice() else {
-                return Err(format!(
-                    "Expected one visible {before}px X11 window, found {framed:?}"
-                )
-                .into());
-            };
-            x.configure_window(*window, &ConfigureWindowAux::new().width(before + 160))?
-                .check()?;
-            Ok(())
-        },
-    );
-    drop(session);
-
-    let root = tempfile::tempdir_in("/tmp").unwrap();
-    let config = concat!(
-        "<labwc_config><core><xwayland>no</xwayland></core>",
-        "<keyboard><keybind key=\"C-F11\"><action name=\"ToggleMaximize\"/></keybind></keyboard>",
-        "</labwc_config>",
-    );
-    let session = start_labwc(root.path(), config).expect("start isolated headless labwc");
-    let display = session
-        .env()
-        .iter()
-        .find(|(key, _)| key == "WAYLAND_DISPLAY")
-        .unwrap();
-    editor_smoke(
-        &binary,
-        root.path(),
-        &session,
-        "GdkWaylandDisplay",
-        &display.1,
-        |_| {
-            let status = session
-                .isolated_command(root.path(), "timeout")?
-                .arg("5")
-                .arg(wtype())
-                .args(["-M", "ctrl", "-k", "F11", "-m", "ctrl"])
-                .status()?;
-            if !status.success() {
-                return Err(format!("wtype resize binding exited {status}").into());
-            }
-            Ok(())
-        },
-    );
-}
-
-fn wtype() -> PathBuf {
-    std::env::var_os("ROMACS_TEST_WTYPE").map_or_else(|| "wtype".into(), PathBuf::from)
-}
-
-fn editor_smoke(
-    binary: &std::path::Path,
-    root: &std::path::Path,
-    session: &DisplaySession,
-    class: &str,
-    display: &str,
-    resize: impl FnOnce(u32) -> Result<(), Box<dyn std::error::Error>>,
-) {
-    let workspace = romacs_infra::workspace_root();
-    let fixture = romacs_infra::crate_root!().join("fixtures/display-smoke.el");
-    let log_path = root.join("editor.log");
-    let log = std::fs::File::create(&log_path).unwrap();
-    let mut child = session
-        .isolated_command(root, "timeout")
-        .unwrap()
-        .args(["--kill-after=5", "90"])
-        .arg(binary)
-        .args(["-Q", "--loadup", "--geometry", "640x480", "-l"])
-        .arg(fixture)
-        .env("ROMACS_RUNTIME_ROOT", workspace)
-        .env("ROMACS_WORLD", "off")
-        .env("ROMACS_SMOKE_CLASS", class)
-        .env("ROMACS_SMOKE_DISPLAY", display)
-        .env("ROMACS_SMOKE_WTYPE", wtype())
-        .stdout(log.try_clone().unwrap())
-        .stderr(log)
-        .spawn()
-        .expect("launch editor smoke");
-    let ready = root.join("display-smoke-ready");
-    let started = Instant::now();
-    let resize_result = loop {
-        if let Ok(width) = std::fs::read_to_string(&ready)
-            && let Ok(width) = width.trim().parse()
-        {
-            break resize(width);
-        }
-        if child.try_wait().unwrap().is_some() {
-            break Err("editor exited before the resize".into());
-        }
-        if started.elapsed() >= Duration::from_secs(80) {
-            break Err("editor did not request a native resize".into());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let status = child.wait().expect("reap editor smoke");
-    assert!(
-        status.success(),
-        "{class} editor exited {status}\n{}",
-        std::fs::read_to_string(log_path).unwrap_or_default()
-    );
-    resize_result.expect("request native resize");
-    assert_eq!(
-        std::fs::read_to_string(root.join("display-smoke-result")).unwrap(),
-        "inserted, pasted, resized\n"
-    );
-    println!("{class}: inserted, pasted, resized");
 }

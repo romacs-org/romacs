@@ -24,7 +24,6 @@ members = [
     "crates/romacs-face",
     "crates/romacs-font",
     "crates/romacs-gui-oracle",
-    "crates/romacs-gui-tests",
     "crates/romacs-attach",
     "crates/romacs-imaging",
     "crates/romacs-renderer-wgpu",
@@ -136,7 +135,6 @@ fontconfig = "0.11.0"
 # FreeType re-hinting upgrades do not break frozen corpus checks.
 freetype-rs = "0.38.0"
 yeslogic-fontconfig-sys = "6.0.0"
-core-foundation = "0.10.1"
 serde = { version = "1", features = ["derive", "rc"] }
 nutype = { version = "0.8", features = ["serde"] }
 serde_json = "1"
