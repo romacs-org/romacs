@@ -99,7 +99,7 @@ impl WgpuGlyphAtlas {
         let font = self.exact_font_for_text(text, face)?.clone();
         let exact = self.exact_face(&font)?;
         let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
-        shape_in_exact_face(&exact, &font, text, font_size)
+        shape_in_exact_face(&exact, &font, text, font_size, None)
     }
 
     /// IMAGE, GLYPH's raster, placed at GLYPH's pen position plus `pen_x`

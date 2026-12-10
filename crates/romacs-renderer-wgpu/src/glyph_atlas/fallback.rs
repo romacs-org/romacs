@@ -6,15 +6,15 @@
 //! a frame named a default face, a face layout published no font for, a
 //! font that does not open, or a cluster the exact face lacks a glyph for.
 //! A font resolver of the atlas's own, opened on the first such miss and
-//! never before, splits the text into runs by the font that covers each
-//! character; each run is shaped and drawn in its exact face like any other
+//! never before, finds the fonts covering the text's runs (`itemize`); each
+//! run is shaped and drawn in its exact face like any other
 //! text, and counted (design §10 "emergency fallback").
-
-use std::ops::Range;
 
 use romacs_display_protocol::face::{Face, FaceAttributes};
 use romacs_display_protocol::font::{FontSlantKind, ResolvedFont};
 use romacs_font::{FontRequest, FontResolver};
+
+use itemize::{Coverage, visual_runs};
 
 use super::exact::ExactGlyph;
 use super::exact_shaping::shape_in_exact_face;
@@ -59,26 +59,26 @@ impl FallbackFonts {
     }
 }
 
-/// TEXT split into runs of the font that covers each character, in REQUEST's
-/// style: a character stays in the run before it while that run's font has
-/// its glyph. A character no installed font covers is left out.
-fn font_runs(resolver: &mut FontResolver, request: &FontRequest, text: &str) -> Vec<(ResolvedFont, Range<usize>)> {
-    let mut runs: Vec<(ResolvedFont, Range<usize>)> = Vec::new();
-    for (start, ch) in text.char_indices() {
-        let end = start + ch.len_utf8();
-        if let Some((font, range)) = runs.last_mut()
-            && range.end == start
-            && resolver.glyph_in_font(font, ch).is_some()
-        {
-            range.end = end;
-            continue;
-        }
-        match resolver.resolve_char(request, ch) {
-            Ok(resolution) => runs.push((resolution.font, start..end)),
-            Err(error) => tracing::debug!(target: "font_boundary", %error, "fallback found no font for a character"),
-        }
+/// The fallback resolver's fonts, in one request's style.
+struct ResolverFonts<'a> {
+    resolver: &'a mut FontResolver,
+    request: &'a FontRequest,
+}
+
+impl Coverage for ResolverFonts<'_> {
+    type Font = ResolvedFont;
+
+    fn font_for(&mut self, ch: char) -> Option<ResolvedFont> {
+        self.resolver
+            .resolve_char(self.request, ch)
+            .inspect_err(|error| tracing::debug!(target: "font_boundary", %error, "fallback found no font"))
+            .ok()
+            .map(|resolution| resolution.font)
     }
-    runs
+
+    fn covers(&mut self, font: &ResolvedFont, ch: char) -> bool {
+        self.resolver.glyph_in_font(font, ch).is_some()
+    }
 }
 
 impl WgpuGlyphAtlas {
@@ -95,14 +95,16 @@ impl WgpuGlyphAtlas {
         self.count_fallback(text, face);
         let font_size = effective_font_size(face.map(|f| f.font_size), self.default_font_size);
         let request = self.fallback_request(text, face, font_size);
-        let runs = font_runs(self.fallback.resolver()?, &request, text);
+        let runs = visual_runs(text, &mut ResolverFonts { resolver: self.fallback.resolver()?, request: &request });
         let mut sub_glyphs = Vec::new();
         let mut pen_x = 0.0;
-        for (font, range) in runs {
+        for run in runs {
+            let font = run.font;
+            let direction = if run.rtl { harfrust::Direction::RightToLeft } else { harfrust::Direction::LeftToRight };
             let Some(exact) = self.exact_face(&font) else {
                 continue;
             };
-            let Some(glyphs) = shape_in_exact_face(&exact, &font, &text[range], font_size) else {
+            let Some(glyphs) = shape_in_exact_face(&exact, &font, &text[run.range], font_size, Some(direction)) else {
                 continue;
             };
             for glyph in &glyphs {
@@ -189,6 +191,8 @@ impl WgpuGlyphAtlas {
         }
     }
 }
+
+mod itemize;
 
 #[cfg(test)]
 #[path = "fallback/tests.rs"]

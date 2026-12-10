@@ -47,7 +47,7 @@ pub(super) fn exact_glyph(glyph_id: u16, font_size: f32) -> super::ExactGlyph {
 /// The first glyph TEXT shapes to in FONT's exact face.
 pub(super) fn first_exact_glyph(atlas: &mut WgpuGlyphAtlas, font: &ResolvedFont, text: &str) -> u16 {
     let exact = atlas.exact_face(font).expect("renderer opens the exact face");
-    super::exact_shaping::shape_in_exact_face(&exact, font, text, 16.0)
+    super::exact_shaping::shape_in_exact_face(&exact, font, text, 16.0, None)
         .and_then(|glyphs| glyphs.first()?.glyph_id.as_u16())
         .expect("the exact face shapes the text")
 }
