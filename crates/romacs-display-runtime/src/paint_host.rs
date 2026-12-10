@@ -550,16 +550,12 @@ impl PaintSender {
                 proxy.wake_up();
             }
         }));
-        let none = crate::host_types::GuiFrameGeometryHints {
-            base_width: 0, base_height: 0, min_width: 0, min_height: 0, width_inc: 0, height_inc: 0,
-        };
         let result = self.commands
             .try_send(RenderCommand::Window(WindowCommand::RealizeFrame {
                 frame: FrameRef::Frame(frame),
                 width,
                 height,
                 title,
-                geometry_hints: none,
                 visual: None,
                 adopt_primary: true,
                 request: Some(request),

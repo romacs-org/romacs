@@ -255,7 +255,6 @@ impl RenderApp {
                     ime_enabled: false,
                     last_ime_cursor_area: None,
                     title,
-                    geometry_hints: None,
                 },
                 render: GuiFrameRenderState::new_without_device(0),
             });

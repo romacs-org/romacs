@@ -168,9 +168,9 @@ fn exiting_ends_the_import_thread() {
 fn two_frames(app: &mut RenderApp, (a, shown_a): (u64, u32), (b, shown_b): (u64, u32)) {
     use crate::render_thread::frame_windows::{FrameKey, GuiFrameWindowManager};
     let mut windows = GuiFrameWindowManager::new();
-    windows.prepare_primary(a, 800, 600, "a".into(), None);
+    windows.prepare_primary(a, 800, 600, "a".into());
     let first = windows.windows.remove(&FrameKey::Adopted(a)).expect("frame A");
-    windows.prepare_primary(b, 800, 600, "b".into(), None);
+    windows.prepare_primary(b, 800, 600, "b".into());
     let second = windows.windows.remove(&FrameKey::Pending).or_else(|| windows.windows.remove(&FrameKey::Adopted(b))).expect("frame B");
     for (key, mut window, shown) in [(a, first, shown_a), (b, second, shown_b)] {
         window.render.compositor.dirty = false;

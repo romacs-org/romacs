@@ -64,7 +64,6 @@ fn a_reset_drops_the_root_picture_and_the_next_frame_is_drawn_whole() {
             ime_enabled: false,
             last_ime_cursor_area: None,
             title: String::new(),
-            geometry_hints: None,
         },
         render,
     });

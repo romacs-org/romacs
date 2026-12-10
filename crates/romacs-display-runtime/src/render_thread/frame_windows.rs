@@ -17,10 +17,9 @@ use winit::window::{
 
 use super::cursor::{CursorState, CursorTarget};
 pub(crate) use super::frame_compositor::{FrameCompositor, RetainedStatic};
-use super::{PixelPolicy, geometry_hints::apply_window_geometry_hints};
+use super::PixelPolicy;
 use super::state::ImeCursorArea;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
-use crate::host_types::GuiFrameGeometryHints;
 use romacs_display_protocol::{
     DeviceScale, GeometrySize, LogicalPixels, PresentMapping, PresentationExtent,
     PresentationFramePoint, PresentationId,
@@ -41,12 +40,6 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
-    /// Hints last applied to `window`, if known.  GNU
-    /// `xg_wm_set_size_hint` skips a request identical to the last one; here
-    /// a repeat is not free either, because winit's Wayland backend requests
-    /// a redraw on every minimum-size update, re-rendering the previous frame
-    /// just ahead of the one that is about to arrive.
-    pub(super) applied_geometry_hints: Option<GuiFrameGeometryHints>,
 }
 
 impl GuiFrameNativeWindowState {
@@ -177,6 +170,18 @@ impl NativeTextInputPolicy {
 /// `Window::set_ime_cursor_area` did: the update only means something once
 /// the IME is enabled with the cursor-area capability, and its outcome is
 /// nothing this side can act on.
+/// Give WINDOW a one-unit minimum size and resize increment.
+///
+/// GNU gtkutil.c:xg_wm_set_size_hint sets the minimum together with the
+/// resize increments. On Wayland winit snaps floating windows relative to
+/// their minimum surface size, so leaving its default minimum in place
+/// shrinks even an already aligned text grid. Units follow PIXELS: Wayland
+/// and Cocoa sizes are logical, X11's are physical.
+fn apply_window_size_floor(pixels: PixelPolicy, window: &dyn Window) {
+    window.set_min_surface_size(Some(pixels.window_size(1, 1)));
+    window.set_surface_resize_increments(Some(pixels.window_size(1, 1)));
+}
+
 fn request_ime_cursor_area(window: &dyn Window, position: Position, size: Size) {
     if window
         .ime_capabilities()
@@ -319,7 +324,6 @@ pub(super) enum FrameLifecycle {
         last_ime_cursor_area: Option<ImeCursorArea>,
         /// The title the native window is made with.
         title: String,
-        geometry_hints: Option<GuiFrameGeometryHints>,
     },
     /// Window with a live winit native window and wgpu surface.
     Active {
@@ -767,13 +771,6 @@ impl FrameLifecycle {
         }
     }
 
-    pub(crate) fn geometry_hints(&self) -> Option<GuiFrameGeometryHints> {
-        match self {
-            Self::Pending { geometry_hints, .. } => *geometry_hints,
-            _ => None,
-        }
-    }
-
     pub fn request_redraw(&self) {
         if let Self::Active { native, .. } = self {
             super::frame_stats::count(&super::frame_stats::REDRAW_REQUESTS);
@@ -876,9 +873,7 @@ impl GuiFrameWindowState {
     pub(super) fn replay_pending_native_state(&self, pixels: PixelPolicy, window: &dyn Window) {
         if let FrameLifecycle::Pending { title, .. } = &self.lifecycle {
             window.set_title(title);
-            if let Some(hints) = self.lifecycle.geometry_hints() {
-                apply_window_geometry_hints(pixels, window, hints);
-            }
+            apply_window_size_floor(pixels, window);
         }
     }
 
@@ -886,32 +881,6 @@ impl GuiFrameWindowState {
         match &mut self.lifecycle {
             FrameLifecycle::Active { native, .. } => native.window.set_title(&title),
             FrameLifecycle::Pending { title: pending, .. } => *pending = title,
-        }
-    }
-
-    pub(super) fn apply_geometry_hints(&mut self, pixels: PixelPolicy, geometry_hints: GuiFrameGeometryHints) {
-        match &mut self.lifecycle {
-            FrameLifecycle::Active { native, .. } => {
-                if native.applied_geometry_hints != Some(geometry_hints) {
-                    apply_window_geometry_hints(pixels, native.window.as_ref(), geometry_hints);
-                    native.applied_geometry_hints = Some(geometry_hints);
-                }
-            }
-            FrameLifecycle::Pending {
-                geometry_hints: gh, ..
-            } => {
-                *gh = Some(geometry_hints);
-            }
-        }
-    }
-
-    /// Forget which hints the native window holds, so the next request is
-    /// applied even if identical.  On a scale change winit's X11 backend
-    /// rewrites WM_NORMAL_HINTS from its own state, dropping the base size
-    /// applied here.
-    pub(super) fn forget_applied_geometry_hints(&mut self) {
-        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
-            native.applied_geometry_hints = None;
         }
     }
 
@@ -1084,7 +1053,6 @@ pub(crate) struct PendingWindow {
     pub width: u32,
     pub height: u32,
     pub title: String,
-    pub geometry_hints: GuiFrameGeometryHints,
 }
 
 impl GuiFrameWindowManager {
@@ -1206,14 +1174,12 @@ impl GuiFrameWindowManager {
         width: u32,
         height: u32,
         title: String,
-        geometry_hints: GuiFrameGeometryHints,
     ) {
         self.pending_creates.push(PendingWindow {
             emacs_frame_id,
             width,
             height,
             title,
-            geometry_hints,
         });
     }
 
@@ -1332,7 +1298,7 @@ impl GuiFrameWindowManager {
                     );
 
                     NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
-                    apply_window_geometry_hints(comms.pixel_policy, window.as_ref(), req.geometry_hints);
+                    apply_window_size_floor(comms.pixel_policy, window.as_ref());
 
                     let winit_id = window.id();
                     tracing::info!(
@@ -1374,7 +1340,6 @@ impl GuiFrameWindowManager {
                                     width: phys.width,
                                     height: phys.height,
                                     scale_factor,
-                                    applied_geometry_hints: Some(req.geometry_hints),
                                 },
                                 mouse_hidden_for_typing: false,
                                 ime_enabled: false,
@@ -1408,7 +1373,6 @@ impl GuiFrameWindowManager {
         width: u32,
         height: u32,
         title: String,
-        geometry_hints: Option<GuiFrameGeometryHints>,
     ) {
         self.set_primary_pending(GuiFrameWindowState {
             pending_scale_factor: None,
@@ -1420,7 +1384,6 @@ impl GuiFrameWindowManager {
                 ime_enabled: false,
                 last_ime_cursor_area: None,
                 title,
-                geometry_hints,
             },
             render: GuiFrameRenderState::new_without_device(frame),
         });

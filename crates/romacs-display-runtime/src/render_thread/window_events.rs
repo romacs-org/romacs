@@ -746,7 +746,6 @@ impl RenderApp {
                         effective_scale
                     );
                     ws.pending_scale_factor = Some(effective_scale);
-                    ws.forget_applied_geometry_hints();
                 }
             }
 

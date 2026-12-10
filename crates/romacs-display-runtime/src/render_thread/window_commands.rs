@@ -36,9 +36,6 @@ impl RenderApp {
             WindowCommand::SetWindowTitle { frame, .. } => {
                 self.frame_windows.is_primary_frame_id(frame.raw_id())
             }
-            WindowCommand::SetFrameGeometryHints { frame, .. } => {
-                self.frame_windows.is_primary_frame_id(frame.raw_id())
-            }
             _ => false,
         };
         match cmd {
@@ -49,32 +46,6 @@ impl RenderApp {
             WindowCommand::SetWindowTitle { frame, title } => {
                 if let Some(window_state) = self.frame_windows.get_mut(frame.raw_id()) {
                     window_state.set_title(title);
-                }
-            }
-            WindowCommand::SetFrameGeometryHints {
-                frame,
-                geometry_hints,
-            } => {
-                let emacs_frame_id = frame.raw_id();
-                tracing::debug!(
-                    "WindowCommand::SetFrameGeometryHints frame_id=0x{:x} base={}x{} inc={}x{}",
-                    emacs_frame_id,
-                    geometry_hints.base_width,
-                    geometry_hints.base_height,
-                    geometry_hints.width_inc,
-                    geometry_hints.height_inc
-                );
-                if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
-                    window_state.apply_geometry_hints(self.comms.pixel_policy, geometry_hints);
-                } else if let Some(pending) = self.frame_windows.pending_creates.iter_mut()
-                    .find(|request| request.emacs_frame_id == emacs_frame_id)
-                {
-                    pending.geometry_hints = geometry_hints;
-                } else {
-                    tracing::warn!(
-                        "SetFrameGeometryHints requested for unknown frame_id=0x{:x}",
-                        emacs_frame_id
-                    );
                 }
             }
             WindowCommand::RequestAttention { frame, urgent } => {
@@ -96,7 +67,6 @@ impl RenderApp {
                 width,
                 height,
                 title,
-                geometry_hints,
                 visual,
                 adopt_primary,
                 request,
@@ -119,10 +89,6 @@ impl RenderApp {
                         frame: crate::thread_comm::FrameRef::Primary,
                         title,
                     });
-                    self.handle_window(WindowCommand::SetFrameGeometryHints {
-                        frame: crate::thread_comm::FrameRef::Primary,
-                        geometry_hints,
-                    });
                     self.handle_window(WindowCommand::AdoptPrimaryFrame { frame });
                 } else {
                     self.handle_window(WindowCommand::CreateWindow {
@@ -130,7 +96,6 @@ impl RenderApp {
                         width,
                         height,
                         title,
-                        geometry_hints,
                     });
                 }
                 if let Some(request) = request {
@@ -142,7 +107,6 @@ impl RenderApp {
                 width,
                 height,
                 title,
-                geometry_hints,
             } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!(
@@ -161,7 +125,6 @@ impl RenderApp {
                         width,
                         height,
                         title,
-                        Some(geometry_hints),
                     );
                     self.pending_content_size = super::startup::InitialWindowSize { width, height };
                     return;
@@ -171,7 +134,6 @@ impl RenderApp {
                     width,
                     height,
                     title,
-                    geometry_hints,
                 );
             }
             WindowCommand::DestroyWindow { frame } => {

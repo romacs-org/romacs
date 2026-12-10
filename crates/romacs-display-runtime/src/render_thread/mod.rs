@@ -83,7 +83,6 @@ pub(crate) fn place_frame(
     frame.background_alpha = background_alpha;
 }
 
-mod geometry_hints;
 mod surface_resize;
 #[cfg(test)]
 #[path = "tests/time_discipline_test.rs"]

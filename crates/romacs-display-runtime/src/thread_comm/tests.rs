@@ -452,32 +452,6 @@ fn render_command_set_window_title() {
 }
 
 #[test]
-fn render_command_set_frame_geometry_hints() {
-    let geometry_hints = GuiFrameGeometryHints {
-        base_width: 42,
-        base_height: 58,
-        min_width: 42,
-        min_height: 58,
-        width_inc: 26,
-        height_inc: 58,
-    };
-    let cmd = RenderCommand::Window(WindowCommand::SetFrameGeometryHints {
-        frame: FrameRef::Primary,
-        geometry_hints,
-    });
-    match cmd {
-        RenderCommand::Window(WindowCommand::SetFrameGeometryHints {
-            frame,
-            geometry_hints: actual_hints,
-        }) => {
-            assert_eq!(frame.raw_id(), 0);
-            assert_eq!(actual_hints, geometry_hints);
-        }
-        other => panic!("Expected SetFrameGeometryHints, got {:?}", other),
-    }
-}
-
-#[test]
 fn render_command_request_attention() {
     let cmd = RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1), urgent: true });
     match cmd {
@@ -497,20 +471,11 @@ fn render_command_update_visual_config() {
 
 #[test]
 fn render_command_create_window() {
-    let geometry_hints = GuiFrameGeometryHints {
-        base_width: 42,
-        base_height: 58,
-        min_width: 42,
-        min_height: 58,
-        width_inc: 26,
-        height_inc: 58,
-    };
     let cmd = RenderCommand::Window(WindowCommand::CreateWindow {
         frame: FrameRef::Frame(99),
         width: 1024,
         height: 768,
         title: "New Frame".to_string(),
-        geometry_hints,
     });
     match cmd {
         RenderCommand::Window(WindowCommand::CreateWindow {
@@ -518,13 +483,11 @@ fn render_command_create_window() {
             width,
             height,
             title,
-            geometry_hints: actual_hints,
         }) => {
             assert_eq!(frame.raw_id(), 99);
             assert_eq!(width, 1024);
             assert_eq!(height, 768);
             assert_eq!(title, "New Frame");
-            assert_eq!(actual_hints, geometry_hints);
         }
         other => panic!("Expected CreateWindow, got {:?}", other),
     }

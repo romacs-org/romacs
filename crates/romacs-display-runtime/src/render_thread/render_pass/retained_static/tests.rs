@@ -164,9 +164,9 @@ fn a_surface_written_on_one_frame_leaves_the_other_frames_raster_and_blink_alone
     let raster_b = record(&[OTHER], &[OTHER], &none).with_revisions(revision(1));
 
     let mut windows = GuiFrameWindowManager::new();
-    windows.prepare_primary(A, 800, 600, "a".into(), None);
+    windows.prepare_primary(A, 800, 600, "a".into());
     let a = windows.windows.remove(&FrameKey::Adopted(A)).unwrap();
-    windows.prepare_primary(B, 800, 600, "b".into(), None);
+    windows.prepare_primary(B, 800, 600, "b".into());
     let b = windows.windows.remove(&FrameKey::Pending).or_else(|| windows.windows.remove(&FrameKey::Adopted(B))).unwrap();
     windows.windows.insert(FrameKey::Adopted(A), a);
     windows.windows.insert(FrameKey::Adopted(B), b);

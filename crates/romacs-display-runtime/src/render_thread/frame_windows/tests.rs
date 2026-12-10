@@ -2,7 +2,6 @@ use super::*;
 use romacs_display_protocol::frame_glyphs::{
     CursorStyle, FrameGlyphBuffer,
 };
-use crate::host_types::GuiFrameGeometryHints;
 use crate::render_thread::cursor::CursorTarget;
 use romacs_display_protocol::types::Color;
 
@@ -11,7 +10,7 @@ fn deferred_gui_native_ready_requires_realized_frame() {
     let mut windows = GuiFrameWindowManager::new();
     windows.await_ready(42, 1);
     assert!(matches!(windows.take_answers()[..], [(1, Err(_))]));
-    windows.request_create(43, 320, 200, "deferred".into(), default_geometry_hints());
+    windows.request_create(43, 320, 200, "deferred".into());
     windows.await_ready(43, 2);
     assert!(windows.take_answers().is_empty(), "answered once the window is made");
     windows.pending_creates.clear(); // Native constructor failed: no realized window.
@@ -23,7 +22,7 @@ fn deferred_gui_native_ready_requires_realized_frame() {
 #[test]
 fn deferred_gui_pending_ready_is_cancelled_on_connection_shutdown() {
     let mut windows = GuiFrameWindowManager::new();
-    windows.request_create(43, 320, 200, "deferred".into(), default_geometry_hints());
+    windows.request_create(43, 320, 200, "deferred".into());
     windows.await_ready(43, 1);
     windows.destroy_all();
     assert!(matches!(windows.take_answers()[..], [(1, Err(_))]), "its waiter hears of it at once");
@@ -33,17 +32,6 @@ fn deferred_gui_pending_ready_is_cancelled_on_connection_shutdown() {
 // =======================================================================
 // Helper: create a FrameGlyphBuffer with specified identity fields
 // =======================================================================
-
-fn default_geometry_hints() -> GuiFrameGeometryHints {
-    GuiFrameGeometryHints {
-        base_width: 24,
-        base_height: 16,
-        min_width: 24,
-        min_height: 16,
-        width_inc: 8,
-        height_inc: 16,
-    }
-}
 
 #[test]
 fn gui_text_input_policy_enables_native_ime_on_window_creation() {
@@ -242,7 +230,6 @@ fn zero_size_observation_stays_suspended_after_scale_refresh() {
             ime_enabled: false,
             last_ime_cursor_area: None,
             title: String::new(),
-            geometry_hints: None,
         },
         render: GuiFrameRenderState::new_without_device(42),
     };
@@ -563,8 +550,7 @@ fn request_create_adds_to_pending() {
         1,
         800,
         600,
-        "Test Window".to_string(),
-        default_geometry_hints(),
+        "Test Window".to_string()
     );
 
     assert_eq!(mgr.pending_creates.len(), 1);
@@ -581,22 +567,19 @@ fn request_create_multiple_preserves_order() {
         1,
         800,
         600,
-        "Window 1".to_string(),
-        default_geometry_hints(),
+        "Window 1".to_string()
     );
     mgr.request_create(
         2,
         1024,
         768,
-        "Window 2".to_string(),
-        default_geometry_hints(),
+        "Window 2".to_string()
     );
     mgr.request_create(
         3,
         1920,
         1080,
-        "Window 3".to_string(),
-        default_geometry_hints(),
+        "Window 3".to_string()
     );
 
     assert_eq!(mgr.pending_creates.len(), 3);
@@ -608,7 +591,7 @@ fn request_create_multiple_preserves_order() {
 #[test]
 fn request_create_does_not_modify_windows_map() {
     let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 800, 600, "Test".to_string(), default_geometry_hints());
+    mgr.request_create(1, 800, 600, "Test".to_string());
 
     // The window should NOT be in the windows map yet —
     // only in the pending queue until process_creates runs
@@ -619,13 +602,12 @@ fn request_create_does_not_modify_windows_map() {
 #[test]
 fn request_create_allows_duplicate_frame_ids() {
     let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 800, 600, "First".to_string(), default_geometry_hints());
+    mgr.request_create(1, 800, 600, "First".to_string());
     mgr.request_create(
         1,
         1024,
         768,
-        "Duplicate".to_string(),
-        default_geometry_hints(),
+        "Duplicate".to_string()
     );
 
     // Both are queued (process_creates will skip duplicates)
@@ -635,7 +617,7 @@ fn request_create_allows_duplicate_frame_ids() {
 #[test]
 fn request_create_zero_dimensions() {
     let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 0, 0, "Zero".to_string(), default_geometry_hints());
+    mgr.request_create(1, 0, 0, "Zero".to_string());
 
     assert_eq!(mgr.pending_creates.len(), 1);
     assert_eq!(mgr.pending_creates[0].width, 0);
@@ -645,7 +627,7 @@ fn request_create_zero_dimensions() {
 #[test]
 fn request_create_empty_title() {
     let mut mgr = GuiFrameWindowManager::new();
-    mgr.request_create(1, 800, 600, String::new(), default_geometry_hints());
+    mgr.request_create(1, 800, 600, String::new());
 
     assert_eq!(mgr.pending_creates[0].title, "");
 }
@@ -658,8 +640,7 @@ fn request_create_large_frame_id() {
         large_id,
         800,
         600,
-        "Max ID".to_string(),
-        default_geometry_hints(),
+        "Max ID".to_string()
     );
 
     assert_eq!(mgr.pending_creates[0].emacs_frame_id, large_id);
@@ -796,7 +777,6 @@ fn pending_window_stores_all_fields() {
         width: 1920,
         height: 1080,
         title: "My Emacs Frame".to_string(),
-        geometry_hints: default_geometry_hints(),
     };
 
     assert_eq!(pw.emacs_frame_id, 123);
@@ -812,7 +792,6 @@ fn pending_window_unicode_title() {
         width: 800,
         height: 600,
         title: "Emacs \u{2014} \u{1F680} Romacs".to_string(),
-        geometry_hints: default_geometry_hints(),
     };
 
     assert!(pw.title.contains('\u{2014}')); // em dash
@@ -827,8 +806,8 @@ fn pending_window_unicode_title() {
 fn create_and_destroy_queues_are_independent() {
     let mut mgr = GuiFrameWindowManager::new();
 
-    mgr.request_create(1, 800, 600, "Win1".to_string(), default_geometry_hints());
-    mgr.request_create(2, 1024, 768, "Win2".to_string(), default_geometry_hints());
+    mgr.request_create(1, 800, 600, "Win1".to_string());
+    mgr.request_create(2, 1024, 768, "Win2".to_string());
     mgr.request_destroy(3);
     mgr.request_destroy(4);
 
@@ -913,8 +892,7 @@ fn many_pending_creates() {
             i,
             800,
             600,
-            format!("Window {}", i),
-            default_geometry_hints(),
+            format!("Window {}", i)
         );
     }
     assert_eq!(mgr.pending_creates.len(), 1000);

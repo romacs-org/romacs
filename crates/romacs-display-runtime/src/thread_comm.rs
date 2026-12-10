@@ -11,7 +11,6 @@ use std::time::Instant;
 mod command_channel;
 pub(crate) use command_channel::{CommandReceiver, CommandSender, command_channel};
 mod frame_opacity;
-use crate::host_types::GuiFrameGeometryHints;
 pub(crate) use frame_opacity::FrameOpacityState;
 use romacs_display_protocol::{
     ImageId, ImageLoadToken,
@@ -326,19 +325,12 @@ pub(crate) enum WindowCommand {
     SetFrameAlpha { frame: u64, alpha: [f32; 2], limit: f32 },
     /// Set a top-level frame's window title
     SetWindowTitle { frame: FrameRef, title: String },
-    /// Update geometry hints for a specific GUI frame window.
-    /// `frame.raw_id() == 0` also targets the adopted primary window.
-    SetFrameGeometryHints {
-        frame: FrameRef,
-        geometry_hints: GuiFrameGeometryHints,
-    },
     /// Create a new OS window for a top-level Emacs frame
     CreateWindow {
         frame: FrameRef,
         width: u32,
         height: u32,
         title: String,
-        geometry_hints: GuiFrameGeometryHints,
     },
     /// One bounded admission owns creation, readiness and independent rollback.
     RealizeFrame {
@@ -346,7 +338,6 @@ pub(crate) enum WindowCommand {
         width: u32,
         height: u32,
         title: String,
-        geometry_hints: GuiFrameGeometryHints,
         visual: Option<VisualConfig>,
         adopt_primary: bool,
         // Deferred realization owns readiness; legacy ownership is admission-only.

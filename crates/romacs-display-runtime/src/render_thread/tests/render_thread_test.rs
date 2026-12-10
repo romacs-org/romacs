@@ -2,7 +2,6 @@ use super::RenderApp;
 use super::render_quality::RenderBackendProfile;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::types::DisplayWindowId;
-use crate::host_types::GuiFrameGeometryHints;
 use crate::thread_comm::{ThreadComms, WindowCommand};
 use crate::thread_comm::FrameRef;
 use romacs_display_protocol::{
@@ -38,14 +37,6 @@ fn deferred_gui_pending_primary_close_rejects_exact_frame_and_recreates() {
         width: 901,
         height: 603,
         title: "replacement".into(),
-        geometry_hints: GuiFrameGeometryHints {
-            base_width: 0,
-            base_height: 0,
-            min_width: 1,
-            min_height: 1,
-            width_inc: 1,
-            height_inc: 1,
-        },
     });
     assert_eq!(app.frame_windows.primary_event_frame_id(), 0x43);
     assert_eq!(app.pending_content_size.width, 901);
