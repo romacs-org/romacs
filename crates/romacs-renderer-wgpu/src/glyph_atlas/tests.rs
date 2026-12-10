@@ -204,38 +204,32 @@ fn renderer_reopens_the_exact_physical_bitmap_strike_without_rescaling() {
     use romacs_display_protocol::font::{
         FontSlantKind, ResolvedFont, ResolvedFontId, ResolvedFontIdentity,
     };
-    use romacs_display_protocol::geometry::DeviceScale;
-    use crate::font_materializer::{FixedFontSpacing, FontMaterializer, FontOpenRequest};
+    use crate::font_materializer::{
+        BitmapStrikeKey, FixedFontSpacing, FontReplay, GlyphSampling,
+    };
 
     let path = test_font_path(romacs_test_fonts::spleen_2_2_0().pcf_gz());
     let identity = ResolvedFontIdentity::from_file(&path, 0, None);
     let asset = FontFileAsset::from_identity(&identity).expect("fixture asset");
-    let materializer = FontMaterializer::new().expect("FreeType materializer");
-    let opened = materializer
-        .open(FontOpenRequest {
-            asset: &asset,
-            requested_layout_px: 16.0,
-            device_scale: DeviceScale::new(1.0).unwrap(),
-            selected_device_ppem_26_6: None,
-            line_height: crate::font_materializer::BitmapLineHeightPolicy::GnuDefault,
-            spacing: FixedFontSpacing::MonospaceOrCharacterCell,
-        })
-        .expect("layout-side fixed strike");
-    let metrics = opened.metrics();
     let font = ResolvedFont { underline: Default::default(),
         id: ResolvedFontId(41),
         identity,
-        replay: opened.replay(),
+        replay: FontReplay::FreeTypeBitmap {
+            asset,
+            strike: BitmapStrikeKey { index: 0, x_ppem_26_6: 16 << 6, y_ppem_26_6: 16 << 6 },
+            sampling: GlyphSampling::Nearest,
+            spacing: FixedFontSpacing::MonospaceOrCharacterCell,
+        },
         family: "Spleen".to_owned(),
         full_name: None,
         postscript_name: None,
         weight: 400,
         slant: FontSlantKind::Normal,
         width: 5,
-        pixel_size: metrics.height_px,
-        ascent_px: metrics.ascent_px,
-        descent_px: metrics.descent_px,
-        space_advance_px: metrics.space_advance_px,
+        pixel_size: 16.0,
+        ascent_px: 13.0,
+        descent_px: 3.0,
+        space_advance_px: 8.0,
         glyph_advance: Default::default(),
     };
 

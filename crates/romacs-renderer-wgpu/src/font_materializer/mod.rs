@@ -1,9 +1,10 @@
-//! Exact-font materialization shared by layout and rendering.
+//! Exact faces, as the renderer materializes them.
 //!
-//! The interface is intentionally capability-driven: callers provide the
-//! durable font identity selected by the platform and receive an opaque
-//! opened font. File-container detection, FreeType handles, fixed-strike
-//! selection, and pixel-format normalization remain implementation details.
+//! Layout names every font by its durable identity. Outline faces are read
+//! as bytes ([`ExactFaceCache`], from [`sources`]) and their layered color
+//! sources painted by [`color_glyph`]; a fixed bitmap face is reopened at the
+//! exact strike layout recorded ([`FontMaterializer::reopen`]). File
+//! containers, FreeType handles and pixel-format normalization stay inside.
 
 pub mod color_glyph;
 mod exact_face;
@@ -14,16 +15,15 @@ pub use color_glyph::{
     ColorGlyphError, ColorGlyphRaster, ColorGlyphRasterizer, ColorGlyphRequest, Tag,
 };
 pub use exact_face::{ExactFace, ExactFaceCache};
+pub use raster_sources::{
+    ColorGlyphSource, SfntFaceRasterSources, classify_sfnt_face, classify_table_directory,
+};
 pub use sources::{
     FontSourceError, LegacyBitmapFormat, OutlineSource, outline_source, read_outline_source,
     standalone_sfnt_from_tables,
 };
-pub use raster_sources::{
-    ColorGlyphSource, SfntFaceRasterSources, classify_sfnt_face, classify_table_directory,
-};
 
 use romacs_display_protocol::font::ResolvedGlyphId;
-use romacs_display_protocol::geometry::DeviceScale;
 
 pub use romacs_display_protocol::font::{
     BitmapStrikeKey, FixedFontSpacing, FontFileAsset, FontReplay, GlyphSampling,
@@ -33,41 +33,12 @@ use freetype::Library;
 use freetype::face::LoadFlag;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FontCapability {
-    FreeTypeBitmap { strikes: Vec<BitmapStrikeKey> },
-}
-
-/// GNU's `:minspace` decision for fixed bitmap line metrics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BitmapLineHeightPolicy {
-    /// GNU's default: use the occupied ascent + descent and discard internal
-    /// leading reported by the driver.
-    GnuDefault,
-    /// GNU `:minspace nil`: retain the driver's native size height.
-    NativeMetrics,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FontOpenRequest<'a> {
-    /// The exact file face selected by platform policy. This is the only
-    /// source FreeType may open; semantic identity is diagnostic metadata and
-    /// deliberately does not enter the materializer API.
-    pub asset: &'a FontFileAsset,
-    pub requested_layout_px: f32,
-    pub device_scale: DeviceScale,
-    /// Native selector's already-chosen fixed entity size. When present the
-    /// materializer maps that size to an exact strike; it never re-scores it.
-    pub selected_device_ppem_26_6: Option<u32>,
-    pub line_height: BitmapLineHeightPolicy,
-    pub spacing: FixedFontSpacing,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RasterPixels {
     Mask8(Vec<u8>),
     Bgra8(Vec<u8>),
 }
 
+/// One glyph of a reopened strike, in device pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RasterizedGlyph {
     pub width_px: u32,
@@ -78,45 +49,20 @@ pub struct RasterizedGlyph {
     pub pixels: RasterPixels,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct OpenedFontMetrics {
-    pub requested_layout_px: f32,
-    /// Actual selected strike ppem converted back into logical pixels.
-    pub effective_layout_px: f32,
-    pub ascent_px: f32,
-    pub descent_px: f32,
-    pub height_px: f32,
-    pub max_advance_px: f32,
-    pub space_advance_px: f32,
-    pub average_advance_px: f32,
-}
-
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum FontMaterializationError {
-    #[error("requested font size must be positive and finite")]
-    InvalidRequestedSize,
     #[error("FreeType initialization failed: {0}")]
     BackendInitialization(String),
     #[error("failed opening exact font face {path}: {reason}")]
     OpenFace { path: String, reason: String },
     #[error("exact font face is not a fixed-size bitmap face")]
     NotBitmapFace,
-    #[error("FreeType rejected requested device pixel size {device_px}: {reason}")]
-    SelectSize { device_px: u32, reason: String },
     #[error("opened bitmap face has no active size metrics")]
     MissingSizeMetrics,
-    #[error("FreeType selected a bitmap size absent from the face's strike table")]
-    MissingSelectedStrike,
     #[error("FreeType rejected recorded bitmap strike {index}: {reason}")]
     SelectStrike { index: u32, reason: String },
     #[error("recorded bitmap strike no longer matches the exact font identity")]
     ReplayStrikeMismatch,
-    #[error("recorded bitmap asset differs from the requested exact file face")]
-    ReplayAssetMismatch,
-    #[error("font has no glyph for the requested character")]
-    MissingGlyph,
-    #[error("glyph rasterization is not implemented")]
-    RasterizationUnsupported,
     #[error("FreeType failed loading glyph {glyph_id}: {reason}")]
     LoadGlyph { glyph_id: u32, reason: String },
     #[error("FreeType returned unsupported bitmap pixel mode {0}")]
@@ -127,43 +73,19 @@ pub enum FontMaterializationError {
     ReplayMethodMismatch,
 }
 
+/// A fixed bitmap face, sized to its recorded strike.
+#[derive(Clone)]
 pub struct OpenedFont {
-    replay: FontReplay,
-    metrics: OpenedFontMetrics,
-    device_scale: f32,
     face: freetype::Face,
-}
-
-impl Clone for OpenedFont {
-    fn clone(&self) -> Self {
-        Self {
-            replay: self.replay.clone(),
-            metrics: self.metrics,
-            device_scale: self.device_scale,
-            face: self.face.clone(),
-        }
-    }
 }
 
 impl std::fmt::Debug for OpenedFont {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("OpenedFont")
-            .field("replay", &self.replay)
-            .field("metrics", &self.metrics)
-            .finish_non_exhaustive()
+        formatter.debug_struct("OpenedFont").finish_non_exhaustive()
     }
 }
 
 impl OpenedFont {
-    pub fn replay(&self) -> FontReplay {
-        self.replay.clone()
-    }
-
-    pub fn metrics(&self) -> OpenedFontMetrics {
-        self.metrics
-    }
-
     pub fn glyph_for_char(&self, ch: char) -> Option<ResolvedGlyphId> {
         self.face
             .get_char_index(ch as usize)
@@ -188,25 +110,9 @@ impl OpenedFont {
             height_px: bitmap.rows() as u32,
             left_px: slot.bitmap_left(),
             top_px: slot.bitmap_top(),
-            advance_px: (slot.metrics().horiAdvance >> 6) as f32 / self.device_scale,
+            advance_px: (slot.metrics().horiAdvance >> 6) as f32,
             pixels,
         })
-    }
-
-    /// Return the glyph's logical horizontal advance without rendering it.
-    /// Layout uses this path so measurement and rendering share one opened
-    /// face while avoiding a bitmap allocation for every width probe.
-    pub fn glyph_advance_px(
-        &self,
-        glyph: ResolvedGlyphId,
-    ) -> Result<f32, FontMaterializationError> {
-        self.face
-            .load_glyph(glyph.get(), LoadFlag::DEFAULT)
-            .map_err(|error| FontMaterializationError::LoadGlyph {
-                glyph_id: glyph.get(),
-                reason: error.to_string(),
-            })?;
-        Ok((self.face.glyph().metrics().horiAdvance >> 6) as f32 / self.device_scale)
     }
 }
 
@@ -228,65 +134,13 @@ impl FontMaterializer {
         Ok(Self { library })
     }
 
-    pub fn open(
-        &self,
-        request: FontOpenRequest<'_>,
-    ) -> Result<OpenedFont, FontMaterializationError> {
-        self.open_freetype_bitmap(request)
-    }
-
-    /// Inspect whether the exact file asset has a native realization this
-    /// module owns. Inspection does not select a size or mutate caller state.
-    pub fn inspect(
-        &self,
-        asset: &FontFileAsset,
-    ) -> Result<FontCapability, FontMaterializationError> {
-        let path = asset.path();
-        let face = self
-            .library
-            .new_face(path, asset.face_index() as isize)
-            .map_err(|error| FontMaterializationError::OpenFace {
-                path: path.to_owned(),
-                reason: error.to_string(),
-            })?;
-        if face.is_scalable() || !face.has_fixed_sizes() || face.raw().num_fixed_sizes <= 0 {
-            return Err(FontMaterializationError::NotBitmapFace);
-        }
-        Ok(FontCapability::FreeTypeBitmap {
-            strikes: (0..face.raw().num_fixed_sizes as u32)
-                .filter_map(|index| strike_at(&face, index).map(|strike| (index, strike)))
-                .map(|(index, strike)| BitmapStrikeKey {
-                    index,
-                    x_ppem_26_6: ft_pos_i64(strike.x_ppem),
-                    y_ppem_26_6: ft_pos_i64(strike.y_ppem),
-                })
-                .collect(),
-        })
-    }
-
-    pub fn reopen(
-        &self,
-        request: FontOpenRequest<'_>,
-        replay: FontReplay,
-    ) -> Result<OpenedFont, FontMaterializationError> {
-        let FontReplay::FreeTypeBitmap {
-            asset,
-            strike,
-            spacing,
-            ..
-        } = &replay
-        else {
+    /// Reopen the fixed strike REPLAY recorded, without selecting a size:
+    /// the strike must still be the one the exact face lists at its index.
+    pub fn reopen(&self, replay: &FontReplay) -> Result<OpenedFont, FontMaterializationError> {
+        let FontReplay::FreeTypeBitmap { asset, strike, .. } = replay else {
             return Err(FontMaterializationError::ReplayMethodMismatch);
         };
-        if asset != request.asset {
-            return Err(FontMaterializationError::ReplayAssetMismatch);
-        }
-        let strike = *strike;
-        let request = FontOpenRequest {
-            spacing: *spacing,
-            ..request
-        };
-        let face = self.open_bitmap_face(request)?;
+        let face = self.open_bitmap_face(asset)?;
         let recorded = strike_at(&face, strike.index)
             .ok_or(FontMaterializationError::ReplayStrikeMismatch)?;
         if ft_pos_i64(recorded.x_ppem) != strike.x_ppem_26_6
@@ -308,45 +162,17 @@ impl FontMaterializer {
         {
             return Err(FontMaterializationError::ReplayStrikeMismatch);
         }
-        Ok(opened_bitmap_font(request, face, replay, size))
-    }
-
-    fn open_freetype_bitmap(
-        &self,
-        request: FontOpenRequest<'_>,
-    ) -> Result<OpenedFont, FontMaterializationError> {
-        let face = self.open_bitmap_face(request)?;
-        let scale = request.device_scale.get();
-        let device_px = (request.requested_layout_px * scale).round().max(1.0) as u32;
-        let strike_index =
-            select_bitmap_strike(&face, device_px, request.selected_device_ppem_26_6)?;
-        let size = face
-            .size_metrics()
-            .ok_or(FontMaterializationError::MissingSizeMetrics)?;
-        let replay = FontReplay::FreeTypeBitmap {
-            asset: request.asset.clone(),
-            strike: BitmapStrikeKey {
-                index: strike_index,
-                x_ppem_26_6: i64::from(size.x_ppem) << 6,
-                y_ppem_26_6: i64::from(size.y_ppem) << 6,
-            },
-            sampling: GlyphSampling::Nearest,
-            spacing: request.spacing,
-        };
-        Ok(opened_bitmap_font(request, face, replay, size))
+        Ok(OpenedFont { face })
     }
 
     fn open_bitmap_face(
         &self,
-        request: FontOpenRequest<'_>,
+        asset: &FontFileAsset,
     ) -> Result<freetype::Face, FontMaterializationError> {
-        if !request.requested_layout_px.is_finite() || request.requested_layout_px <= 0.0 {
-            return Err(FontMaterializationError::InvalidRequestedSize);
-        }
-        let path = request.asset.path();
+        let path = asset.path();
         let face = self
             .library
-            .new_face(path, request.asset.face_index() as isize)
+            .new_face(path, asset.face_index() as isize)
             .map_err(|error| FontMaterializationError::OpenFace {
                 path: path.to_owned(),
                 reason: error.to_string(),
@@ -357,92 +183,6 @@ impl FontMaterializer {
         Ok(face)
     }
 }
-
-fn opened_bitmap_font(
-    request: FontOpenRequest<'_>,
-    face: freetype::Face,
-    replay: FontReplay,
-    size: freetype::ffi::FT_Size_Metrics,
-) -> OpenedFont {
-    let mut average_advance = 0i64;
-    let mut glyph_count = 0i64;
-    let mut space_advance = 0i64;
-    for ch in 32usize..127 {
-        if face.load_char(ch, LoadFlag::DEFAULT).is_err() {
-            continue;
-        }
-        let advance = ft_pos_i64(face.glyph().metrics().horiAdvance) >> 6;
-        if ch == 32 {
-            space_advance = advance;
-        }
-        average_advance += advance;
-        glyph_count += 1;
-    }
-    if glyph_count != 0 {
-        average_advance /= glyph_count;
-    }
-
-    let scale = request.device_scale.get();
-    let to_layout_px = |device_value: i64| device_value as f32 / scale;
-    let ascent_px = to_layout_px(ft_pos_i64(size.ascender) >> 6);
-    let descent_px = to_layout_px((-ft_pos_i64(size.descender)) >> 6);
-    let native_height_px = to_layout_px(ft_pos_i64(size.height) >> 6);
-    let max_advance_px = to_layout_px(ft_pos_i64(size.max_advance) >> 6);
-    let (space_advance_px, average_advance_px) = fixed_font_horizontal_metrics(
-        request.spacing,
-        max_advance_px,
-        to_layout_px(space_advance),
-        to_layout_px(average_advance),
-    );
-    OpenedFont {
-        replay,
-        metrics: OpenedFontMetrics {
-            requested_layout_px: request.requested_layout_px,
-            effective_layout_px: f32::from(size.y_ppem) / scale,
-            ascent_px,
-            descent_px,
-            height_px: bitmap_line_height(
-                ascent_px,
-                descent_px,
-                native_height_px,
-                request.line_height,
-            ),
-            max_advance_px,
-            space_advance_px,
-            average_advance_px,
-        },
-        device_scale: scale,
-        face,
-    }
-}
-
-fn fixed_font_horizontal_metrics(
-    spacing: FixedFontSpacing,
-    max_advance_px: f32,
-    measured_space_px: f32,
-    measured_average_px: f32,
-) -> (f32, f32) {
-    match spacing {
-        FixedFontSpacing::ProportionalOrDual => (measured_space_px, measured_average_px),
-        FixedFontSpacing::MonospaceOrCharacterCell => (max_advance_px, max_advance_px),
-    }
-}
-
-fn bitmap_line_height(
-    ascent_px: f32,
-    descent_px: f32,
-    native_height_px: f32,
-    policy: BitmapLineHeightPolicy,
-) -> f32 {
-    match policy {
-        BitmapLineHeightPolicy::GnuDefault => ascent_px + descent_px,
-        BitmapLineHeightPolicy::NativeMetrics => native_height_px,
-    }
-}
-
-#[cfg(test)]
-#[path = "tests/lib_test.rs"]
-mod lib_test;
 
 fn normalize_mono_bitmap(
     bitmap: &freetype::Bitmap,
@@ -512,56 +252,6 @@ fn normalize_bgra_bitmap(
         pixels[y * row_len..(y + 1) * row_len].copy_from_slice(bitmap_row(bitmap, y, row_len)?);
     }
     Ok(pixels)
-}
-
-fn select_bitmap_strike(
-    face: &freetype::Face,
-    device_px: u32,
-    selected_device_ppem_26_6: Option<u32>,
-) -> Result<u32, FontMaterializationError> {
-    if let Some(selected_ppem) = selected_device_ppem_26_6 {
-        let index = exact_strike_index(face, i64::from(selected_ppem))
-            .ok_or(FontMaterializationError::MissingSelectedStrike)?;
-        face.select_size(index as i32).map_err(|error| {
-            FontMaterializationError::SelectStrike {
-                index,
-                reason: error.to_string(),
-            }
-        })?;
-        return Ok(index);
-    }
-    match face.set_pixel_sizes(device_px, device_px) {
-        Ok(()) => {
-            let size = face
-                .size_metrics()
-                .ok_or(FontMaterializationError::MissingSizeMetrics)?;
-            selected_strike_index(face, size.x_ppem, size.y_ppem)
-                .ok_or(FontMaterializationError::MissingSelectedStrike)
-        }
-        Err(size_error) => {
-            // GNU's font entity normally carries the concrete size chosen
-            // by Fontconfig before `ftfont_open` calls `FT_Set_Pixel_Sizes`.
-            // The replay boundary receives only the requested layout size, so
-            // fixed-only SFNT wrappers (OTB in particular) can reject that
-            // intermediate request. Select the nearest advertised strike
-            // explicitly, then record it; renderer replay never repeats this
-            // policy decision.
-            let target_ppem_26_6 = i64::from(device_px) << 6;
-            let Some(index) = closest_strike_index(face, target_ppem_26_6) else {
-                return Err(FontMaterializationError::SelectSize {
-                    device_px,
-                    reason: size_error.to_string(),
-                });
-            };
-            face.select_size(index as i32).map_err(|error| {
-                FontMaterializationError::SelectStrike {
-                    index,
-                    reason: error.to_string(),
-                }
-            })?;
-            Ok(index)
-        }
-    }
 }
 
 fn normalize_bitmap_pixels(
@@ -634,37 +324,6 @@ fn strikes(face: &freetype::Face) -> &[freetype::ffi::FT_Bitmap_Size] {
     // SAFETY: FreeType sets `available_sizes` to an array of
     // `num_fixed_sizes` entries that lives, unchanged, as long as the face.
     unsafe { std::slice::from_raw_parts(raw.available_sizes, count) }
-}
-
-fn selected_strike_index(face: &freetype::Face, x_ppem: u16, y_ppem: u16) -> Option<u32> {
-    strikes(face)
-        .iter()
-        .position(|strike| {
-            ft_pos_i64(strike.x_ppem) == i64::from(x_ppem) << 6
-                && ft_pos_i64(strike.y_ppem) == i64::from(y_ppem) << 6
-        })
-        .map(|index| index as u32)
-}
-
-fn closest_strike_index(face: &freetype::Face, target_ppem_26_6: i64) -> Option<u32> {
-    strikes(face)
-        .iter()
-        .enumerate()
-        .min_by_key(|(index, strike)| {
-            (
-                ft_pos_i64(strike.x_ppem).abs_diff(target_ppem_26_6)
-                    + ft_pos_i64(strike.y_ppem).abs_diff(target_ppem_26_6),
-                *index,
-            )
-        })
-        .map(|(index, _)| index as u32)
-}
-
-fn exact_strike_index(face: &freetype::Face, target_ppem_26_6: i64) -> Option<u32> {
-    strikes(face)
-        .iter()
-        .position(|strike| ft_pos_i64(strike.y_ppem) == target_ppem_26_6)
-        .map(|index| index as u32)
 }
 
 fn ft_pos_i64(value: freetype::ffi::FT_Pos) -> i64 {
