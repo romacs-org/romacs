@@ -15,7 +15,9 @@ const KEY_EDGE_EVENTS: &str = "romacs-key-edge-events";
 
 impl Vm {
     /// Tell the display whether the selected window's buffer wants key
-    /// edges, when that changed: at each redisplay (`frame_snapshot`).
+    /// edges, when that changed: at each redisplay, whether it builds a
+    /// frame (`frame_snapshot`) or finds the shown one current
+    /// (`display_stale`).
     pub(crate) fn publish_key_edges(&mut self) -> Result<()> {
         let wanted = self.selected_buffer_wants_key_edges()?;
         self.with_display(|display| {

@@ -89,8 +89,10 @@ impl Vm {
     /// what a redisplay would build now may differ. Runs
     /// `pre-redisplay-function` when it has work; never a band's Lisp. The
     /// host brackets its whole decision with `trigger_open` and
-    /// `trigger_close`, which count it.
+    /// `trigger_close`, which count it. The display hears whether the
+    /// selected buffer wants key edges, which no frame shows.
     pub fn display_stale(&mut self, shown: &FrameSnapshot, accepted: &DisplayAcceptance) -> Result<Staleness> {
+        self.publish_key_edges()?;
         self.stale_input(shown, accepted).map(first_stale)
     }
     /// A check found current whose frame, built anyway, changed: an input

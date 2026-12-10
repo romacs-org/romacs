@@ -113,3 +113,16 @@ fn a_read_runs_an_edge_and_still_gets_the_keys_behind_it() {
     assert_eq!(eval(&mut vm, "(let ((inhibit-quit t)) (list (read-event) seen))"),
                "(7 ((romacs-key-edge \"ControlLeft\" t nil (control))))");
 }
+
+/// Asking for edges changes nothing a frame shows: a redisplay that finds
+/// the shown frame current still tells the display.
+#[test]
+fn a_frame_found_current_still_tells_the_display() {
+    let (mut vm, told) = session();
+    eval(&mut vm, "(set-window-buffer nil (get-buffer-create \"game\"))");
+    let shown = vm.frame_snapshot(800, 600).unwrap();
+    let accepted = vm.display_acceptance().unwrap();
+    eval(&mut vm, "(with-current-buffer \"game\" (setq romacs-key-edge-events t))");
+    vm.display_stale(&shown, &accepted).unwrap();
+    assert_eq!(*told.borrow(), [true]);
+}

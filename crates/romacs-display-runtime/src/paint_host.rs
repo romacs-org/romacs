@@ -576,9 +576,11 @@ impl PaintSender {
     /// The render thread is gone.
     pub fn set_key_edges(&self, on: bool) -> Result<(), String> {
         romacs_display_protocol::call_count::count("sender.set_key_edges");
-        self.commands
+        let result = self.commands
             .send(RenderCommand::Config(crate::thread_comm::ConfigCommand::KeyEdges(on)))
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string());
+        self.proxy.wake_up();
+        result
     }
 
     /// Ask the compositor to bring FRAME's window to the user.
