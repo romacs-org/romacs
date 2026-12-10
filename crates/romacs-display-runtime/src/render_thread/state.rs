@@ -226,6 +226,12 @@ impl RenderApp {
             renderer.cursor_look = effective.cursor_look.clone();
         }
         self.render_policy = next_policy;
+        if self.render_policy.face_transition().is_none() {
+            // Turned off: what is easing lands at once, not at its end.
+            for window in self.frame_windows.windows.values_mut() {
+                window.render.compositor.face_transitions.settle();
+            }
+        }
     }
 
     fn initial_frame_windows(

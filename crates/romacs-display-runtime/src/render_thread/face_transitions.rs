@@ -31,13 +31,14 @@ const FRAME: Duration = Duration::from_micros(16_667);
 /// Past this many cells changing face in one frame, the change is instant.
 const MAX_BULK_CELLS: usize = 160;
 
-/// The share of a window's cells that must keep their character in place
-/// for its changes to read as recolouring rather than new text.
-const STABLE_SHARE: f32 = 0.75;
+/// The share of a window's cells, as a fraction, that must keep their
+/// character in place for its changes to read as recolouring rather than
+/// new text: three quarters.
+const STABLE_SHARE: (usize, usize) = (3, 4);
 
 /// How far towards its background a cell that changed only weight or slant
 /// starts, so the new shape settles in rather than popping.
-const RESTYLE_SOFTEN: f32 = 0.25;
+const RESTYLE_SOFTEN: f32 = 0.2;
 
 /// Synthesized face ids live at and above this one; layout's are far below.
 const SYNTHETIC_FACES: u32 = 0x8000_0000;
@@ -47,6 +48,9 @@ const LEVELS: f32 = 4095.0;
 
 /// Where a text cell is drawn: its window, then its y and x bits.
 type CellKey = (i64, u32, u32);
+
+/// A colour quantized to `LEVELS` steps a channel, alpha last.
+type Ink = [u16; 4];
 
 /// What a text cell shows, as far as a transition cares.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,25 +68,40 @@ struct Transition {
     from: Color,
     to: Color,
     start: Instant,
+    duration: Duration,
 }
 
 impl Transition {
-    /// Its colour at NOW, cubic ease-out over DURATION.
-    fn color(&self, now: Instant, duration: Duration) -> Color {
-        let span = duration.as_secs_f32().max(f32::EPSILON);
+    /// Its colour at NOW, cubic ease-out.
+    fn color(&self, now: Instant) -> Color {
+        let span = self.duration.as_secs_f32().max(f32::EPSILON);
         let u = (now.saturating_duration_since(self.start).as_secs_f32() / span).clamp(0.0, 1.0);
         lerp(self.from, self.to, 1.0 - (1.0 - u).powi(3))
+    }
+
+    fn settled(&self, now: Instant) -> bool {
+        now >= self.start + self.duration
     }
 }
 
 /// How a cell that kept its character changed between two frames.
 enum Fate {
-    /// Not something to ease: another character or background.
+    /// Not something to ease: its background changed.
     Instant,
     /// Unchanged.
     Same,
     /// Changed face: ease in from this colour.
     From(Color),
+}
+
+/// What comparing two frames found.
+struct Changes {
+    /// Transitions to start, at most `MAX_BULK_CELLS` + 1 of them.
+    started: Vec<(CellKey, Transition)>,
+    /// Running transitions whose cells still show their target.
+    kept: Vec<(CellKey, Transition)>,
+    /// More than `MAX_BULK_CELLS` cells changed face: none eases.
+    bulk: bool,
 }
 
 #[derive(Default)]
@@ -92,7 +111,6 @@ pub(crate) struct FaceTransitions {
     /// The cells of the frame being observed; its allocation is kept.
     scratch: Vec<(CellKey, Cell)>,
     active: FxHashMap<CellKey, Transition>,
-    duration: Duration,
     /// When the next redraw is due, while one is owed.
     next_frame: Option<Instant>,
     unfocused: bool,
@@ -101,19 +119,17 @@ pub(crate) struct FaceTransitions {
 
 impl FaceTransitions {
     /// Compare FRAME, committed at NOW, with the last frame, and start a
-    /// transition for each cell that changed face in place.  DURATION is
-    /// None where transitions are off (reduced motion, no GPU, 0 ms).
-    pub(crate) fn observe(&mut self, frame: &FrameGlyphBuffer, now: Instant, duration: Option<Duration>) {
-        let Some(duration) = duration.filter(|d| !d.is_zero() && !self.halted()) else {
-            self.halt();
+    /// transition over DURATION for each cell that changed face in place.
+    pub(crate) fn observe(&mut self, frame: &FrameGlyphBuffer, now: Instant, duration: Duration) {
+        if duration.is_zero() || self.halted() {
+            self.settle();
             return;
-        };
-        self.duration = duration;
+        }
         snapshot(frame, &mut self.scratch);
-        let (started, kept) = self.compare(now);
+        let Changes { started, kept, bulk } = self.compare(now, duration);
         std::mem::swap(&mut self.cells, &mut self.scratch);
-        self.active = kept;
-        if started.len() > MAX_BULK_CELLS {
+        self.active = kept.into_iter().collect();
+        if bulk {
             self.active.clear();
         } else if !started.is_empty() {
             self.active.extend(started);
@@ -122,12 +138,11 @@ impl FaceTransitions {
         self.prune(now);
     }
 
-    /// The transitions to start at NOW, and the running ones that go on,
-    /// from the last cells to the new (`scratch`), in windows that kept
-    /// their text in place.
-    fn compare(&self, now: Instant) -> (Vec<(CellKey, Transition)>, FxHashMap<CellKey, Transition>) {
+    /// What changed from the last cells to the new (`scratch`) at NOW, in
+    /// windows that kept their text in place.
+    fn compare(&self, now: Instant, duration: Duration) -> Changes {
         let mut counts = window_counts(&self.cells);
-        let (mut started, mut kept) = (Vec::new(), Vec::new());
+        let mut changes = Changes { started: Vec::new(), kept: Vec::new(), bulk: false };
         join(&self.cells, &self.scratch, |key, prev, new| {
             let count = window_count(&mut counts, key.0);
             count.now += 1;
@@ -136,29 +151,34 @@ impl FaceTransitions {
             let running = if self.active.is_empty() { None } else { self.active.get(&key) };
             match fate(prev, new) {
                 Fate::Instant => {}
-                Fate::Same => kept.extend(running.filter(|t| t.to == new.fg).map(|t| (key, *t))),
+                Fate::Same => changes.kept.extend(running.filter(|t| t.to == new.fg).map(|t| (key, *t))),
+                Fate::From(_) if changes.bulk => {}
                 Fate::From(from) => {
-                    let from = running.map_or(from, |t| t.color(now, self.duration));
-                    started.push((key, Transition { ch: new.ch, from, to: new.fg, start: now }));
+                    let from = running.map_or(from, |t| t.color(now));
+                    changes.started.push((key, Transition { ch: new.ch, from, to: new.fg, start: now, duration }));
+                    changes.bulk = changes.started.len() > MAX_BULK_CELLS;
                 }
             }
         });
         let stable: Vec<i64> = counts.iter().filter(|c| c.stable()).map(|c| c.window).collect();
-        started.retain(|(key, _)| stable.contains(&key.0));
-        kept.retain(|(key, _)| stable.contains(&key.0));
-        (started, kept.into_iter().collect())
+        changes.started.retain(|(key, _)| stable.contains(&key.0));
+        changes.kept.retain(|(key, _)| stable.contains(&key.0));
+        changes
     }
 
     /// Recolour FRAME's transitioning cells as they look at NOW.  FRAME is
-    /// copied only when one is drawn; whether one was.
+    /// copied only when one is drawn; whether one was.  A draw that finds
+    /// every transition settled draws the settled colours itself, so no
+    /// further redraw is owed.
     pub(crate) fn paint(&mut self, frame: &mut Arc<FrameGlyphBuffer>, now: Instant) -> bool {
         self.prune(now);
         if self.active.is_empty() {
+            self.next_frame = None;
             return false;
         }
         let frame = Arc::make_mut(frame);
         let FrameGlyphBuffer { glyphs, faces, char_fonts, .. } = frame;
-        let mut made: FxHashMap<(FaceId, [u16; 4]), Option<FaceId>> = FxHashMap::default();
+        let mut made: FxHashMap<(FaceId, Ink), Option<FaceId>> = FxHashMap::default();
         let mut changed = false;
         for glyph in glyphs.iter_mut() {
             let FrameGlyph::Char { window_id, row_role: GlyphRowRole::Text, composed: None, x, y, char, face_id, .. } = glyph else {
@@ -168,7 +188,7 @@ impl FaceTransitions {
             if t.ch != *char || faces.get(face_id).is_none_or(|face| face.foreground != t.to) {
                 continue;
             }
-            let ink = quantize(t.color(now, self.duration));
+            let ink = quantize(t.color(now));
             let Some(id) = *made.entry((*face_id, ink)).or_insert_with(|| synthesize(faces, *face_id, ink)) else {
                 continue;
             };
@@ -190,7 +210,7 @@ impl FaceTransitions {
     }
 
     /// Whether a redraw is due at NOW: one while transitions run, and one
-    /// more once they have settled, so the final colour lands.
+    /// more once they have settled unless a draw already showed that.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
         if self.next_frame.is_none_or(|due| now < due) {
             return false;
@@ -207,49 +227,57 @@ impl FaceTransitions {
 
     pub(crate) fn focus(&mut self, focused: bool) {
         self.unfocused = !focused;
-        if !focused { self.halt(); }
+        if !focused { self.settle(); }
     }
 
     pub(crate) fn occlude(&mut self, occluded: bool) {
         self.occluded = occluded;
-        if occluded { self.halt(); }
+        if occluded { self.settle(); }
     }
 
     fn halted(&self) -> bool {
         self.unfocused || self.occluded
     }
 
-    /// Settle every transition and forget the frame they started from; a
-    /// redraw already owed still comes, and shows the settled colours.
-    fn halt(&mut self) {
+    /// Settle every transition now and forget the frame they started from:
+    /// transitions were turned off or the window stopped showing motion.  A
+    /// redraw owed by one that ran still comes, and shows the settled colours.
+    pub(crate) fn settle(&mut self) {
         self.active.clear();
         self.cells.clear();
     }
 
     fn prune(&mut self, now: Instant) {
-        let duration = self.duration;
-        self.active.retain(|_, t| now < t.start + duration);
+        self.active.retain(|_, t| !t.settled(now));
     }
 }
 
 /// FRAME's plain text cells into CELLS, sorted by key.
 fn snapshot(frame: &FrameGlyphBuffer, cells: &mut Vec<(CellKey, Cell)>) {
     cells.clear();
-    let mut face: Option<(FaceId, Option<(Color, Color, u16, bool)>)> = None;
-    for glyph in frame.glyphs.iter() {
+    // The last face looked up, as a cell of no character: runs of one face
+    // look it up once.
+    let mut last: Option<(FaceId, Option<Cell>)> = None;
+    for glyph in &frame.glyphs {
         let FrameGlyph::Char { window_id, row_role: GlyphRowRole::Text, composed: None, x, y, char, face_id, .. } = glyph else {
             continue;
         };
-        let look = match face {
+        let look = match last {
             Some((id, look)) if id == *face_id => look,
             _ => {
-                let look = frame.faces.get(face_id).map(|f| (f.foreground, f.background, f.font_weight, f.attributes.contains(FaceAttributes::ITALIC)));
-                face = Some((*face_id, look));
+                let look = frame.faces.get(face_id).map(|face| Cell {
+                    ch: '\0',
+                    fg: face.foreground,
+                    bg: face.background,
+                    weight: face.font_weight,
+                    italic: face.attributes.contains(FaceAttributes::ITALIC),
+                });
+                last = Some((*face_id, look));
                 look
             }
         };
-        let Some((fg, bg, weight, italic)) = look else { continue };
-        cells.push(((window_id.get(), y.to_bits(), x.to_bits()), Cell { ch: *char, fg, bg, weight, italic }));
+        let Some(look) = look else { continue };
+        cells.push(((window_id.get(), y.to_bits(), x.to_bits()), Cell { ch: *char, ..look }));
     }
     if !cells.is_sorted_by_key(|(key, _)| *key) {
         cells.sort_unstable_by_key(|(key, _)| *key);
@@ -304,7 +332,8 @@ impl WindowCount {
     /// Whether most of its characters stayed in place: its changes are
     /// recolouring, not scrolling or another buffer.
     fn stable(&self) -> bool {
-        self.kept as f32 >= STABLE_SHARE * self.before.max(self.now) as f32
+        let (part, whole) = STABLE_SHARE;
+        self.kept * whole >= self.before.max(self.now) * part
     }
 }
 
@@ -320,7 +349,7 @@ fn window_count(counts: &mut Vec<WindowCount>, window: i64) -> &mut WindowCount 
 
 /// A copy of face BASE drawn in INK, added to FACES; its id.  None when
 /// FACES has no BASE.
-fn synthesize(faces: &mut FrameFaceMap, base: FaceId, ink: [u16; 4]) -> Option<FaceId> {
+fn synthesize(faces: &mut FrameFaceMap, base: FaceId, ink: Ink) -> Option<FaceId> {
     let mut face = faces.get(&base)?.clone();
     let mut id = synthetic_id(base, ink);
     while faces.contains_key(&FaceId::new(id)) {
@@ -333,11 +362,11 @@ fn synthesize(faces: &mut FrameFaceMap, base: FaceId, ink: [u16; 4]) -> Option<F
 }
 
 /// The id of face BASE drawn in INK: the same in every frame.
-fn synthetic_id(base: FaceId, ink: [u16; 4]) -> u32 {
+fn synthetic_id(base: FaceId, ink: Ink) -> u32 {
     use std::hash::{Hash, Hasher};
     let mut hasher = rustc_hash::FxHasher::default();
     (base.get(), ink).hash(&mut hasher);
-    SYNTHETIC_FACES | (hasher.finish() as u32)
+    SYNTHETIC_FACES | u32::try_from(hasher.finish() >> 33).unwrap_or_default()
 }
 
 /// Give face ID the font layout resolved for CH under face BASE.
@@ -352,11 +381,12 @@ fn lerp(from: Color, to: Color, t: f32) -> Color {
     Color::new(mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b), mix(from.a, to.a))
 }
 
-fn quantize(color: Color) -> [u16; 4] {
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0..=1 first, so the step fits a u16")]
+fn quantize(color: Color) -> Ink {
     [color.r, color.g, color.b, color.a].map(|c| (c.clamp(0.0, 1.0) * LEVELS).round() as u16)
 }
 
-fn dequantize(ink: [u16; 4]) -> Color {
+fn dequantize(ink: Ink) -> Color {
     let [r, g, b, a] = ink.map(|c| f32::from(c) / LEVELS);
     Color::new(r, g, b, a)
 }

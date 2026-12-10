@@ -194,7 +194,7 @@ fn render_frame_window_contents_reserved(
     };
 
     let frame = render
-        .take_current_frame_for_render(&acquired)
+        .take_current_frame_for_render(&acquired, renderer.frame_sample())
         .ok_or(FrameRenderFailure::AwaitingContent)?;
     romacs_display_protocol::present_trace::record(
         romacs_display_protocol::present_trace::Stage::RenderStart,

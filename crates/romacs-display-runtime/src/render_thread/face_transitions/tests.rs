@@ -4,7 +4,7 @@ use romacs_display_protocol::font::{ResolvedCharGlyph, ResolvedFontId, ResolvedG
 use romacs_display_protocol::types::DisplayWindowId;
 
 const MS: Duration = Duration::from_millis(1);
-const DURATION: Option<Duration> = Some(Duration::from_millis(90));
+const DURATION: Duration = Duration::from_millis(90);
 
 const GREY: Color = Color::rgb(0.4, 0.4, 0.4);
 const BLUE: Color = Color::rgb(0.1, 0.2, 0.9);
@@ -85,8 +85,8 @@ fn a_recoloured_word_eases_into_its_new_colour_and_settles() {
 
 #[test]
 fn the_ease_is_cubic_out_in_linear_colour() {
-    let t = Transition { ch: 'a', from: DARK, to: Color::rgb(1.0, 1.0, 1.0), start: Instant::now() };
-    let at = |ms: u32| t.color(t.start + ms * MS, 90 * MS).r;
+    let t = Transition { ch: 'a', from: DARK, to: Color::rgb(1.0, 1.0, 1.0), start: Instant::now(), duration: DURATION };
+    let at = |ms: u32| t.color(t.start + ms * MS).r;
     assert!((at(0) - 0.0).abs() < 1e-6);
     assert!((at(45) - 0.875).abs() < 1e-3, "{}", at(45));
     assert!((at(90) - 1.0).abs() < 1e-6);
@@ -137,7 +137,7 @@ fn a_bulk_change_is_instant() {
 fn a_retarget_starts_from_the_colour_on_screen() {
     let t0 = Instant::now();
     let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
-    let shown = transitions.active[&(1, 0f32.to_bits(), 0f32.to_bits())].color(t0 + 30 * MS, 90 * MS);
+    let shown = transitions.active[&(1, 0f32.to_bits(), 0f32.to_bits())].color(t0 + 30 * MS);
     transitions.observe(&frame(1, &[("ab", 5)]), t0 + 30 * MS, DURATION);
     let t = transitions.active[&(1, 0f32.to_bits(), 0f32.to_bits())];
     assert!(close(t.from, shown) && t.to == RED && t.start == t0 + 30 * MS);
@@ -169,12 +169,14 @@ fn redraws_are_paced_and_one_lands_the_settled_colour() {
 #[test]
 fn off_reduced_or_unfocused_nothing_eases() {
     let t0 = Instant::now();
-    for duration in [None, Some(Duration::ZERO)] {
-        let mut transitions = FaceTransitions::default();
-        transitions.observe(&frame(1, &[("ab", 1)]), t0, duration);
-        transitions.observe(&frame(1, &[("ab", 2)]), t0, duration);
-        assert!(!transitions.is_active() && transitions.cells.is_empty(), "{duration:?}");
-    }
+    let mut transitions = FaceTransitions::default();
+    transitions.observe(&frame(1, &[("ab", 1)]), t0, Duration::ZERO);
+    transitions.observe(&frame(1, &[("ab", 2)]), t0, Duration::ZERO);
+    assert!(!transitions.is_active() && transitions.cells.is_empty(), "0 ms is off");
+    let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
+    transitions.settle();
+    assert!(!transitions.is_active() && transitions.cells.is_empty(), "turned off, it settles at once");
+    assert!(transitions.tick(t0 + FRAME), "and the settled colour is drawn");
     let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
     transitions.focus(false);
     assert!(!transitions.is_active());
@@ -206,4 +208,40 @@ fn an_eased_face_keeps_its_id_and_its_characters_fonts() {
     assert_eq!(id, eased(&second), "the same ink is the same face in every frame");
     assert_eq!(first.faces[&id], second.faces[&id]);
     assert_eq!(first.char_fonts[&id][&'a'], font, "drawn in the font layout chose");
+}
+
+#[test]
+fn a_draw_that_lands_the_settled_colour_owes_no_more_redraws() {
+    let t0 = Instant::now();
+    let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
+    assert!(transitions.tick(t0 + 83 * MS));
+    let mut drawn = frame(1, &[("ab", 2)]);
+    assert!(!transitions.paint(&mut drawn, t0 + 95 * MS), "a platform redraw after the end draws it settled");
+    assert!(!transitions.tick(t0 + 100 * MS), "so no tick asks for it again");
+    assert_eq!(transitions.deadline(), None);
+}
+
+#[test]
+fn a_transition_keeps_the_duration_it_started_with() {
+    let t0 = Instant::now();
+    let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
+    transitions.observe(&frame(1, &[("ab", 2)]), t0 + 10 * MS, 400 * MS);
+    let t = transitions.active[&(1, 0f32.to_bits(), 0f32.to_bits())];
+    assert_eq!(t.duration, DURATION, "a live change applies to the next transition");
+    assert!(close(t.color(t0 + 90 * MS), BLUE));
+}
+
+#[test]
+fn a_bulk_refontification_keeps_at_most_the_cap_of_candidates() {
+    let t0 = Instant::now();
+    let text = "x".repeat(200);
+    let rows: Vec<(&str, u32)> = (0..200).map(|_| (text.as_str(), 1)).collect();
+    let mut transitions = observed(&[(frame(1, &rows), t0)]);
+    let recoloured: Vec<(&str, u32)> = (0..200).map(|_| (text.as_str(), 2)).collect();
+    snapshot(&frame(1, &recoloured), &mut transitions.scratch);
+    let changes = transitions.compare(t0, DURATION);
+    assert!(changes.bulk);
+    assert_eq!(changes.started.len(), MAX_BULK_CELLS + 1, "40000 cells changed; the candidates stop past the cap");
+    transitions.observe(&frame(1, &recoloured), t0, DURATION);
+    assert!(!transitions.is_active());
 }

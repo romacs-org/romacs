@@ -164,8 +164,15 @@ would leave an option that silently does nothing; this reports it instead."
                                  (if (boundp 'romacs-animation) romacs-animation t))
   (dolist (option '(romacs-motion-reduced romacs-animation))
     (add-variable-watcher option #'romacs-effects--motion-changed))
-  (put 'romacs-motion-face-transition-ms 'romacs-effect '(motion :face-transition-ms))
-  (add-variable-watcher 'romacs-motion-face-transition-ms #'romacs-effects--watch))
+  ;; A renderer older than the option has no such property to publish.
+  (when (assq :face-transition-ms (romacs-effect-schema 'motion))
+    (put 'romacs-motion-face-transition-ms 'romacs-effect '(motion :face-transition-ms))
+    ;; A value set before this file loaded reaches the renderer too.
+    (condition-case failure
+        (romacs--effect-set 'motion :face-transition-ms romacs-motion-face-transition-ms)
+      (error (display-warning 'romacs (format "`romacs-motion-face-transition-ms': %s"
+                                              (error-message-string failure)))))
+    (add-variable-watcher 'romacs-motion-face-transition-ms #'romacs-effects--watch)))
 
 (provide 'romacs-effects)
 

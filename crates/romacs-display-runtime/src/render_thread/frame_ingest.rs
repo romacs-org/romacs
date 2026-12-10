@@ -61,14 +61,20 @@ impl RenderApp {
 
     fn ingest_primary_paint(&mut self, frame: romacs_display_protocol::frame_glyphs::FrameGlyphBuffer) {
         let frame_id = frame.frame_placement.frame();
-        let face_transition = self.face_transition_duration();
+        let face_transition = self.render_policy.face_transition();
         if let Some(primary_frame) = self
             .frame_windows
             .primary_window_mut()
             .map(|ws| &mut ws.render)
         {
-            let now = romacs_display_protocol::frame_time::observe_platform_now().into_instant();
-            primary_frame.compositor.face_transitions.observe(&frame, now, face_transition);
+            let transitions = &mut primary_frame.compositor.face_transitions;
+            match face_transition {
+                Some(duration) => {
+                    let now = romacs_display_protocol::frame_time::observe_platform_now().into_instant();
+                    transitions.observe(&frame, now, duration);
+                }
+                None => transitions.settle(),
+            }
             let presentation = Self::ingest_top_level_render_frame(primary_frame, frame);
             if let Some(activated) = presentation {
                 self.comms.send_input(
@@ -79,16 +85,6 @@ impl RenderApp {
                 );
             }
         }
-    }
-
-    /// How long text that changes face takes to settle: None where motion
-    /// is reduced or the renderer draws no dynamic effects (unless
-    /// ROMACS_LAYER_ANIMATION forces them, as for layers).
-    fn face_transition_duration(&self) -> Option<std::time::Duration> {
-        let motion = &self.render_policy.effective_visual_config().motion;
-        let dynamic = self.render_policy.allows_dynamic_effects() || forced_layer_animation();
-        (dynamic && !motion.reduced)
-            .then(|| std::time::Duration::from_millis(u64::from(motion.face_transition_ms)))
     }
 
     /// Install or update FRAME, a child of the primary frame, in the
@@ -195,13 +191,4 @@ impl RenderApp {
             }
         }
     }
-}
-
-/// Whether ROMACS_LAYER_ANIMATION is 1 or more: motion on a renderer that
-/// would otherwise draw none (a software adapter, a headless harness).
-fn forced_layer_animation() -> bool {
-    static FORCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FORCED.get_or_init(|| {
-        std::env::var("ROMACS_LAYER_ANIMATION").ok().and_then(|v| v.parse::<f32>().ok()).is_some_and(|n| n >= 1.0)
-    })
 }

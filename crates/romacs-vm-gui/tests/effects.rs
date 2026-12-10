@@ -90,7 +90,7 @@ fn busy_badge_motion_is_published_when_either_option_changes() {
     assert!(!motion(&sent), "unbinding restores the preference");
 }
 
-/// `romacs-motion-face-transition-ms' reaches the display however it is
+/// `romacs-motion-face-transition-ms` reaches the display however it is
 /// set, and a value the renderer refuses leaves the option as it was.
 #[test]
 fn face_transition_time_is_published_and_bounded() {
@@ -104,6 +104,22 @@ fn face_transition_time_is_published_and_bounded() {
     let refused = printed(&mut vm, "(list (condition-case e (setq romacs-motion-face-transition-ms 900) (user-error (cadr e)))
       romacs-motion-face-transition-ms)");
     assert!(refused.contains("from 0 to 500") && refused.ends_with(" 0)"), "{refused}");
+}
+
+/// A face transition time set before romacs-effects.el loads reaches the
+/// renderer when it does; one the renderer refuses is a warning, and the
+/// file still loads.
+#[test]
+fn face_transition_time_set_before_load_is_published() {
+    let (mut vm, sent) = session();
+    let reload = |vm: &mut Vm, value: &str| printed(vm, &format!("(progn
+      (remove-variable-watcher 'romacs-motion-face-transition-ms #'romacs-effects--watch)
+      (setq romacs-motion-face-transition-ms {value})
+      (load (locate-library \"romacs-effects\") nil t)
+      (plist-get (romacs-effect-get 'motion) :face-transition-ms))"));
+    assert_eq!(reload(&mut vm, "200"), "200");
+    assert_eq!(sent.borrow().last().map(|c| c.motion.face_transition_ms), Some(200));
+    assert_eq!(reload(&mut vm, "900"), "200", "a refused value warns, loads, and leaves the renderer as it was");
 }
 
 /// `romacs-cursor-shape-mode': the bar in every buffer by default; with

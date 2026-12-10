@@ -111,6 +111,26 @@ impl RenderQualityPolicy {
     pub(super) const fn effective_visual_config(&self) -> &VisualConfig {
         &self.effective_visual_config
     }
+
+    /// How long text that changes face in place takes to settle; None where
+    /// it changes at once: motion reduced, 0 ms, or a renderer that draws
+    /// no dynamic effects (unless `ROMACS_LAYER_ANIMATION` forces them, as
+    /// for layers).
+    pub(super) fn face_transition(&self) -> Option<std::time::Duration> {
+        let motion = &self.effective_visual_config.motion;
+        let dynamic = self.allows_dynamic_effects() || forced_layer_animation();
+        (dynamic && !motion.reduced && motion.face_transition_ms > 0)
+            .then(|| std::time::Duration::from_millis(u64::from(motion.face_transition_ms)))
+    }
+}
+
+/// Whether `ROMACS_LAYER_ANIMATION` is 1 or more: motion on a renderer that
+/// would otherwise draw none (a software adapter, a headless harness).
+fn forced_layer_animation() -> bool {
+    static FORCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FORCED.get_or_init(|| {
+        std::env::var("ROMACS_LAYER_ANIMATION").ok().and_then(|v| v.parse::<f32>().ok()).is_some_and(|n| n >= 1.0)
+    })
 }
 
 #[cfg(test)]

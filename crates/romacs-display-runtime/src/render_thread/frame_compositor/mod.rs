@@ -70,7 +70,7 @@ impl FrameCompositor {
         Self {
             current_frame: None,
             text_animations: Default::default(),
-            face_transitions: Default::default(),
+            face_transitions: super::face_transitions::FaceTransitions::default(),
             current_scene_generation: 0,
             child_frames: ChildFrameManager::new(),
             hidden_child_frames: HashSet::new(),
