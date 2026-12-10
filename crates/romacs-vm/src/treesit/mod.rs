@@ -7,18 +7,18 @@
 //! 1-based ones; `TextBody` offsets are 0-based.
 pub(crate) mod ahead;
 pub(crate) mod native;
+pub(crate) mod owner;
 pub(crate) mod query_memo;
 pub(crate) mod view;
 mod query;
 
 use crate::text::{FrozenText, TextBody};
-use std::sync::OnceLock;
 use crate::Value;
 use native::{TSInputEdit, TSPoint, Tree};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 
 /// A grammar linked into the executable (ledger/divergences VM2-TREESIT-BUNDLED):
 /// GNU's language symbol name, its `tree_sitter_LANG` function, and the

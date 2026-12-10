@@ -454,7 +454,17 @@ impl Leaf<'_> {
             }
             _ => return Ok(()),
         };
-        *self.vm.objects.entry_mut(index) = replacement;
+        self.vm.treesit_toggle_held(index, self.vm.buffer_cell(), replacement);
+        Ok(())
+    }
+
+    /// `fileio_set_multibyte_flag` to unibyte for good, as visiting by a
+    /// for-unibyte coding leaves the buffer: the parsers its held multibyte
+    /// text kept are deleted (`Vm::treesit_retire_held`).
+    pub fn fileio_commit_unibyte(&mut self) -> std::result::Result<(), Fault> {
+        self.fileio_set_multibyte_flag(false)?;
+        let index = self.vm.buffer_index().map_err(Fault::Error)?;
+        self.vm.treesit_retire_held(index, self.vm.buffer_cell());
         Ok(())
     }
 

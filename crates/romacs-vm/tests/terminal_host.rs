@@ -923,6 +923,49 @@ fn indirect_clone_survives_alternate_screen_round_trip_and_gc() {
     );
 }
 
+/// Set the terminal's screen to TEXT, on the alternate screen or not.
+fn show_screen(vm: &mut Vm, state: &Rc<RefCell<State>>, alternate: bool, text: &str) {
+    {
+        let mut s = state.borrow_mut();
+        s.screen.alternate_screen = alternate;
+        s.screen.text = text.into();
+        s.screen.cursor_byte = text.len();
+        s.screen.revision += 1;
+        s.pending = true;
+    }
+    assert!(vm.poll_terminal_output().unwrap());
+}
+
+/// A parser of a narrowed indirect clone reads, after an alternate-screen
+/// round trip, the ranges its Lisp set from the clone's own narrowing, as
+/// the swap restores it: its first query, with no ranges set again, gives
+/// what a new parser with those ranges gives (romacs#393).
+#[test]
+fn a_narrowed_clones_parser_reads_its_ranges_after_an_alternate_screen_round_trip() {
+    let (mut vm, state) = setup();
+    let text = "int a;\nint b;\nint c;\n";
+    show_screen(&mut vm, &state, false, text);
+    vm.eval_source(r#"
+        (setq clone (make-indirect-buffer terminal-buffer "*term-ts-clone*"))
+        (defun ts-clone-root (p)
+          (treesit-parser-set-included-ranges p '((15 . 22)))
+          p)
+        (defun ts-clone-read (p)
+          (let ((root (treesit-parser-root-node p)))
+            (list (treesit-node-start root) (treesit-node-end root) (treesit-node-string root))))
+        (with-current-buffer clone
+          (narrow-to-region 8 22)
+          (setq clone-parser (ts-clone-root (treesit-parser-create 'c)))
+          (setq clone-before (ts-clone-read clone-parser)))
+    "#).unwrap();
+    show_screen(&mut vm, &state, true, "VIM");
+    show_screen(&mut vm, &state, false, text);
+    assert_eq!(
+        eval(&mut vm, "(with-current-buffer clone (list (point-min) (point-max) (equal (ts-clone-read clone-parser) clone-before) (equal clone-before (ts-clone-read (ts-clone-root (treesit-parser-create 'c nil t))))))"),
+        "(8 22 t t)",
+    );
+}
+
 #[test]
 fn save_excursion_across_alternate_screen_never_leaks_backing_buffer() {
     let (mut vm, state) = setup();

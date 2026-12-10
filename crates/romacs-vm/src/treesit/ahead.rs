@@ -218,18 +218,26 @@ impl Vm {
         Ok(self.treesit_text_of(buffer)?.map_or_else(Vec::new, |text| text.treesit.parsers.clone()))
     }
     /// Whether a reparse of BUFFER's text is still on its thread, or a
-    /// first parse waits for one. A buffer that shares its text
-    /// (`treesit_shared`) defers no first parse: only reparses of trees count.
+    /// first parse waits for one while a window shows BUFFER: hidden, no
+    /// frame retries the wait (`treesit_run_ahead`) until one shows it
+    /// again. A buffer that shares its text (`treesit_shared`) defers no
+    /// first parse: only reparses of trees count.
     pub(crate) fn treesit_ahead_running(&mut self, buffer: Value) -> crate::Result<bool> {
         let shared = self.treesit_shared(buffer)?;
         let Some(text) = self.treesit_text_of(buffer)? else { return Ok(false) };
-        Ok(text.treesit.parsers.iter().any(|(_, core)| {
+        let (mut running, mut waiting) = (false, false);
+        for (_, core) in &text.treesit.parsers {
             let mut c = core.borrow_mut();
-            if !c.can_parse_ahead(shared) {
-                return false;
+            if c.can_parse_ahead(shared) {
+                waiting |= c.tree.is_none() && c.waiting_slot;
+                running |= c.ahead.as_mut().is_some_and(|ahead| !ahead.ready());
             }
-            (c.tree.is_none() && c.waiting_slot) || c.ahead.as_mut().is_some_and(|ahead| !ahead.ready())
-        }))
+        }
+        Ok(running || (waiting && self.treesit_shown(buffer)))
+    }
+    /// Whether a window of a shown frame displays BUFFER.
+    fn treesit_shown(&self, buffer: Value) -> bool {
+        self.displayed_windows().into_iter().any(|window| self.window(window).is_ok_and(|w| w.buffer == buffer))
     }
     /// Whether BUFFER shares its text with an indirect relative: it has a
     /// base buffer, or a live buffer has it as its base. Such a buffer takes

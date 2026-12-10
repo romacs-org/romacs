@@ -1332,7 +1332,7 @@ impl Vm {
                 _ => None,
             };
             if let Some(o) = replacement {
-                *self.objects.entry_mut(index) = o;
+                self.treesit_replace_buffer(index, self.buffer_cell(), o);
             }
             if n != 1 {
                 return Err("wrong primitive arity".into());
@@ -1370,7 +1370,7 @@ impl Vm {
             _ => None,
         };
         if let Some(o) = replacement {
-            *self.objects.entry_mut(index) = o;
+            self.treesit_replace_buffer(index, buffer, o);
             self.adopt_overlays(buffer, overlays)?;
             self.setup_buffer_process_decoder(buffer)?;
         }

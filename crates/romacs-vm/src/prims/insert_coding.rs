@@ -543,7 +543,7 @@ fn decided(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
         }
         (r[BYTES], r[CODING]) = (bytes, coding);
         let decoded = decode(cx, &r)?;
-        cx.fileio_set_multibyte_flag(false)?;
+        cx.fileio_commit_unibyte()?;
         return insert_decoded(cx, r, decoded);
     }
     let mut r = r;
