@@ -780,27 +780,12 @@ impl Vm {
         self.display_state.version += 1;
         Ok(())
     }
-    /// buffer.c record_buffer's list: BUFFER, when in it, first.
-    pub(crate) fn record_buffer_model(&mut self, buffer: Value) {
-        if let Some(node) = self.order_node(buffer) { self.buffer_order.move_to_front(node); }
-    }
-    /// Fbury_buffer_internal: BUFFER, when in the buffer list, moves to its
-    /// end. A killed buffer is in no list and stays out (GNU's own crashes).
-    pub(crate) fn bury_buffer_model(&mut self, buffer: Value) {
-        if let Some(node) = self.order_node(buffer) { self.buffer_order.move_to_back(node); }
-    }
     /// The buffers LEAD, in their order and each once, move to the front of
     /// the buffer list, ahead of the rest in theirs; one not in it is skipped.
     pub(crate) fn lead_buffer_order(&mut self, lead: &[Value]) {
         let mut seen = std::collections::HashSet::new();
         let leaders: Vec<u32> = lead.iter().filter(|b| seen.insert(b.0)).filter_map(|&b| self.order_node(b)).collect();
         for &node in leaders.iter().rev() { self.buffer_order.move_to_front(node); }
-    }
-    /// BUFFER leaves the buffer list (its kill).
-    pub(crate) fn unlist_buffer(&mut self, buffer: Value) {
-        if let Ok(state) = self.buffer_state_mut(buffer) && let Some(node) = state.order_node.take() {
-            self.buffer_order.release(node);
-        }
     }
     pub(crate) fn order_node(&self, buffer: Value) -> Option<u32> {
         self.buffer_state(buffer).ok().and_then(|s| s.order_node)
@@ -904,7 +889,7 @@ impl Vm {
         {
             self.set_var(slot, Value::UNBOUND);
         }
-        self.unlist_buffer(value);
+        self.unlist_buffer(value)?;
         let index = value.index(0)? - 1;
         let windows: Vec<Value> = self.referrers().windows.clone().into_iter().filter_map(|i| {
             match &self.objects[i] {

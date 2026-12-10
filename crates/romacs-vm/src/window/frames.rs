@@ -178,10 +178,14 @@ impl Windows<'_> {
     }
 
     /// frame.c `store_frame_param`: replace an existing entry's value, else
-    /// push a new entry onto the front.
+    /// push a new entry onto the front. The buffer lists are the frame's
+    /// own, never its alist's (frame.c:3957).
     pub(crate) fn store_frame_parameter(&mut self, frame: Value, key: Value, value: Value) -> std::result::Result<(), Fault> {
         self.live_frame(frame)?;
         let frame = if frame == Value::NIL { self.frame() } else { frame };
+        if let Some(buried) = ["buffer-list", "buried-buffer-list"].into_iter().position(|name| self.vm.intern(name) == key) {
+            return self.vm.set_frame_buffer_list(frame, buried == 1, value).map_err(internal);
+        }
         self.vm.display_state.frame_revision += 1;
         let parameters = &mut self.vm.frame_mut(frame).map_err(internal)?.parameters;
         match parameters.iter_mut().find(|(k, _)| *k == key) {
@@ -189,6 +193,27 @@ impl Windows<'_> {
             None => parameters.insert(0, (key, value)),
         }
         Ok(())
+    }
+
+    /// Live FRAME's `buffer-list` and `buried-buffer-list` entries, its own
+    /// lists (`frame_buffers.rs`).
+    pub(crate) fn frame_buffer_parameters(&mut self, frame: Value) -> std::result::Result<[(Value, Value); 2], Fault> {
+        let frame = self.decode_live_frame(frame)?;
+        let [list, buried] = self.vm.frame_buffer_lists(frame).map_err(internal)?;
+        Ok([(self.vm.intern("buffer-list"), list), (self.vm.intern("buried-buffer-list"), buried)])
+    }
+
+    /// `buffer-list` of live FRAME (buffer.c:424), a fresh list.
+    pub(crate) fn frame_buffer_list(&mut self, frame: Value) -> Out {
+        let frame = self.decode_live_frame(frame)?;
+        let order = self.vm.frame_buffer_order(frame).map_err(internal)?;
+        Ok(self.vm.list_value(&order))
+    }
+
+    /// The buffers `other-buffer` of live FRAME weighs, in order, a list.
+    pub(crate) fn other_buffer_candidates(&mut self, frame: Value) -> Out {
+        let candidates = self.vm.other_buffer_candidates(frame).map_err(internal)?;
+        Ok(self.vm.list_value(&candidates))
     }
 
     /// FRAME's stored parameter KEY (nil when unset), without copying its
