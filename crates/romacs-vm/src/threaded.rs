@@ -1217,13 +1217,13 @@ pub(super) fn call_debugger<'a, 'b>(m: &mut Orch<'_, 'b, 'a>, mut gc: Gc<'_, 'b>
         let Some(&Escape::Error { conditions, object, .. }) = e.escape.as_ref() else { unreachable!("a pending error") };
         let sym = |name: &str| Form::Sym(name.into());
         let bind = |name: &str, value: &str| Form::List(vec![sym(name), sym(value)]);
-        let test = Form::List(vec![sym(DEBUGGER_HELPER), quoted(e.vm, conditions), quoted(e.vm, object)]);
+        let helper = Form::List(vec![sym(DEBUGGER_HELPER), quoted(e.vm, conditions), quoted(e.vm, object)]);
         let call = Form::List(vec![sym("funcall"), sym("debugger"), Form::List(vec![sym("quote"), sym("error")]), quoted(e.vm, object)]);
         let bindings = Form::List(vec![bind("debugger-may-continue", "t"), bind("inhibit-redisplay", "nil"),
                                        bind("inhibit-debugger", "t"), bind("inhibit-changing-match-data", "nil")]);
-        // GNU tests eligibility in C: the helper's calls are no stops for a
-        // `debug-on-next-call' (debug-on-event's). The debugger runs after the
-        // hold, so it may arm the variable again (`d').
+        // GNU tests eligibility in C: a failure of the helper's (a broken autoload) enters no debugger, which would call it again, and its calls are
+        // no stops for a `debug-on-next-call' (debug-on-event's). The debugger runs after the hold, so it may arm the variable again (`d').
+        let test = Form::List(vec![sym("let"), Form::List(vec![bind("inhibit-debugger", "t")]), helper]);
         e.vm.profiler.held += 1;
         (test, Form::List(vec![sym("let"), bindings, call]))
     });
