@@ -184,6 +184,7 @@ impl Vm {
     pub fn frame_snapshot(&mut self, width: u32, height: u32) -> Result<romacs_layout_input::FrameSnapshot> {
         self.ensure_windows()?;
         let frame = self.frame(self.selected_top_frame())?.id;
+        self.publish_key_edges()?;
         self.frame_snapshot_of(frame, width, height)
     }
     /// Freeze every live leaf and the inactive minibuffer of the top-level
@@ -213,6 +214,11 @@ impl Vm {
         chrome.busy_plate = echo_plate.or(Some((glass, chrome.style.layer_radius)));
         let no_font = self.no_font_display();
         Ok(romacs_layout_input::FrameSnapshot { font_selection: self.display_state.font_selection_order, font_alternatives, fontsets: self.fontset_state(), width, height, windows, background_alpha, children: children?, tab_bar, chrome, pane_headers, no_font })
+    }
+    /// Whether `inhibit-redisplay` holds every redisplay off.
+    pub(crate) fn redisplay_inhibited(&mut self) -> Result<bool> {
+        let slot = self.slot("inhibit-redisplay");
+        Ok(self.variable_value(slot)? != crate::Value::NIL)
     }
     /// The Lisp a redisplay runs before it reads the windows, in
     /// redisplay_internal's order: prepare_menu_bars, then the window

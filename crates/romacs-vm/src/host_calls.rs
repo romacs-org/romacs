@@ -52,7 +52,7 @@ const SIDES: &[(&str, Side)] = &[
     ("display.create_document", Through), ("display.update_document", Through),
     ("display.bind_browser_surface", Through), ("display.attach_surface_stream", Through),
     ("display.detach_surface_stream", Through), ("display.bind_external_surface", Through),
-    ("display.unbind_external_surface", Through),
+    ("display.unbind_external_surface", Through), ("display.set_key_edges", Through),
     // fonts.rs: noted in the evaluator's own residency list; the command
     // goes later, as `sender.free_surface`.
     ("display.free_surface", Own),
@@ -96,7 +96,7 @@ const SIDES: &[(&str, Side)] = &[
     // paint_host.rs, one-way commands queued for the render thread:
     ("sender.submit_scene", Cross), ("sender.load_image", Cross), ("sender.retire_image", Cross),
     ("sender.debug_lose_device", Cross), ("sender.set_frame_alpha", Cross), ("sender.set_title", Cross),
-    ("sender.hide", Cross), ("sender.set_visual_config", Cross), ("sender.raise", Cross),
+    ("sender.hide", Cross), ("sender.set_visual_config", Cross), ("sender.set_key_edges", Cross), ("sender.raise", Cross),
     ("sender.shutdown", Cross), ("sender.on_render", Cross), ("sender.create_model", Cross), ("sender.update_model", Cross),
     ("sender.create_document", Cross), ("sender.update_document", Cross), ("sender.free_surface", Cross),
     // requests that block for the render thread's answer (a rendered
@@ -222,6 +222,7 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
         fn detach_surface_stream(&mut self, stream: u64) -> bool;
         fn bind_external_surface(&mut self, stream: u64, producer: u64, id: u32) -> Result<(), String>;
         fn unbind_external_surface(&mut self, stream: u64, producer: u64);
+        fn set_key_edges(&mut self, on: bool);
     }
 }
 

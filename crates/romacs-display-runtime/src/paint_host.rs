@@ -569,6 +569,18 @@ impl PaintSender {
         result
     }
 
+    /// Whether each key's press and release also comes back as an
+    /// `InputEvent::KeyEdge`: the selected buffer wants them.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn set_key_edges(&self, on: bool) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.set_key_edges");
+        self.commands
+            .send(RenderCommand::Config(crate::thread_comm::ConfigCommand::KeyEdges(on)))
+            .map_err(|error| error.to_string())
+    }
+
     /// Ask the compositor to bring FRAME's window to the user.
     pub fn raise(&self, frame: u64) -> Result<(), String> {
         romacs_display_protocol::call_count::count("sender.raise");

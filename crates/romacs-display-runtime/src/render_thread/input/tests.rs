@@ -914,3 +914,51 @@ fn a_press_over_a_surface_reaches_the_evaluator_in_logical_pixels_at_any_scale()
         assert_eq!(device, Some((9, 20.0 * scale, 10.0 * scale)), "at scale {scale}");
     }
 }
+
+/// The edges the evaluator got, in order.
+fn key_edges(emacs: &crate::thread_comm::EmacsComms) -> Vec<KeyEdge> {
+    std::iter::from_fn(|| emacs.input_rx.try_recv().ok())
+        .filter_map(|event| match event {
+            crate::thread_comm::InputEvent::KeyEdge(edge) => Some(edge),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn physical_keys_are_named_by_their_w3c_codes() {
+    use winit::keyboard::NativeKeyCode;
+    let code = |key| physical_key_code(PhysicalKey::Code(key));
+    assert_eq!(code(KeyCode::KeyW), Some("KeyW"));
+    assert_eq!(code(KeyCode::Digit0), Some("Digit0"));
+    assert_eq!(code(KeyCode::ControlLeft), Some("ControlLeft"));
+    assert_eq!(code(KeyCode::MetaRight), Some("SuperRight"));
+    assert_eq!(code(KeyCode::F12), Some("F12"));
+    assert_eq!(code(KeyCode::NumpadAdd), None);
+    assert_eq!(physical_key_code(PhysicalKey::Unidentified(NativeKeyCode::Xkb(9))), None);
+}
+
+/// No edge goes while the evaluator has not asked for them: the default.
+#[test]
+fn key_edges_go_only_while_asked_for() {
+    let (mut app, emacs) = make_test_app_with_input(200, 100, 1.0);
+    app.send_key_edge(PhysicalKey::Code(KeyCode::KeyW), true, false);
+    app.reset_key_edges();
+    assert!(key_edges(&emacs).is_empty(), "off by default");
+
+    app.handle_config(crate::thread_comm::ConfigCommand::KeyEdges(true));
+    app.modifiers = TransportModifierBit::Ctrl.mask();
+    app.send_key_edge(PhysicalKey::Code(KeyCode::ControlLeft), true, false);
+    app.send_key_edge(PhysicalKey::Code(KeyCode::KeyW), true, false);
+    app.send_key_edge(PhysicalKey::Code(KeyCode::KeyW), true, true);
+    app.send_key_edge(PhysicalKey::Code(KeyCode::NumpadAdd), true, false);
+    app.send_key_edge(PhysicalKey::Code(KeyCode::KeyW), false, false);
+    app.reset_key_edges();
+    let ctrl = TransportModifierBit::Ctrl.mask();
+    let edge = |code, pressed, repeat| KeyEdge { code: Some(code), pressed, repeat, modifiers: ctrl };
+    assert_eq!(key_edges(&emacs), [edge("ControlLeft", true, false), edge("KeyW", true, false), edge("KeyW", true, true), edge("KeyW", false, false), KeyEdge::RESET]);
+
+    app.handle_config(crate::thread_comm::ConfigCommand::KeyEdges(false));
+    app.send_key_edge(PhysicalKey::Code(KeyCode::KeyW), true, false);
+    assert!(key_edges(&emacs).is_empty(), "off again");
+}

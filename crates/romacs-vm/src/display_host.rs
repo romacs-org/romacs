@@ -7,6 +7,7 @@ use crate::Vm;
 
 mod models;
 mod documents;
+mod key_edges;
 pub(crate) use models::Surfaces;
 
 /// An installed font face: GNU's font-entity, with styles in font.c's
@@ -219,6 +220,9 @@ pub trait DisplayHost {
     /// Drop PRODUCER's paints on stream STREAM; its surface keeps its
     /// last picture.
     fn unbind_external_surface(&mut self, _stream: u64, _producer: u64) {}
+    /// Send each key's press and release as a key edge (ON) or not: the
+    /// selected buffer's `romacs-key-edge-events`.
+    fn set_key_edges(&mut self, _on: bool) {}
     /// Lisp's request for document view ID.
     /// # Errors
     /// The display's refusal (no renderer, or busy); nothing was sent.
@@ -274,6 +278,8 @@ pub(crate) struct Display {
     pub font_objects: FontObjects,
     /// The native surfaces Lisp holds on this display.
     pub surfaces: Surfaces,
+    /// Whether the display was told to send key edges (`set_key_edges`).
+    pub key_edges: bool,
 }
 
 impl Vm {
@@ -286,7 +292,7 @@ impl Vm {
         self.set_var(objects, crate::Value::NIL);
         // Nor are the pane headers it painted: their bands and click maps.
         self.pane_headers = crate::display::HeaderParts::default();
-        let display = host.map(|host| Display { host: Box::new(crate::host_calls::Counted(host)), open: false, face_fonts: rustc_hash::FxHashMap::default(), font_objects: FontObjects::default(), surfaces: Surfaces::default() });
+        let display = host.map(|host| Display { host: Box::new(crate::host_calls::Counted(host)), open: false, face_fonts: rustc_hash::FxHashMap::default(), font_objects: FontObjects::default(), surfaces: Surfaces::default(), key_edges: false });
         self.ui_set(display, |ui| &mut ui.display);
     }
     /// Put the frame on the attached display, as GNU's window-system

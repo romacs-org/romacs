@@ -386,13 +386,7 @@ impl RenderApp {
                         window.render.mark_dirty();
                     }
                 }
-                if !focused {
-                    // Focus left: any modifier-side observation is stale
-                    // (the keys are tracked on this window's own key
-                    // events), so the next ModifiersChanged must fall back
-                    // to GNU's "use the left value" rule.
-                    self.modifier_sides.reset();
-                }
+                if !focused { self.forget_held_keys(); }
                 if !focused && let Some(window) = self.frame_windows.get_by_winit_mut(window_id) {
                     window.render.cancel_pointer_interaction();
                 }
@@ -426,6 +420,7 @@ impl RenderApp {
                 // only place winit distinguishes left from right, and they
                 // must be recorded before anything consumes the aggregate.
                 self.track_modifier_key(physical_key, state == ElementState::Pressed);
+                self.send_key_edge(physical_key, state == ElementState::Pressed, repeat);
                 if state == ElementState::Pressed
                     && !self.key_repeats.admit(window_id, physical_key, repeat)
                 {

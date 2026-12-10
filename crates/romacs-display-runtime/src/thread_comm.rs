@@ -125,6 +125,9 @@ pub enum InputEvent {
         id: u32,
         event: romacs_display_protocol::model::ModelEvent,
     },
+    /// A key's press or release by its place on the keyboard, while the
+    /// evaluator asked for them (`ConfigCommand::KeyEdges`).
+    KeyEdge(romacs_display_protocol::key_edge::KeyEdge),
     /// Renderer installed this presentation as its drawing and hit-test source.
     /// This editor-snapshot lifetime event is neither GPU submission nor native
     /// display confirmation. Ingestion emits it independently of frame pacing.
@@ -242,6 +245,7 @@ pub fn is_discardable_user_input(event: &InputEvent) -> bool {
         | InputEvent::WindowFocus { .. }
         | InputEvent::Document { .. }
         | InputEvent::Model { .. }
+        | InputEvent::KeyEdge(_)
         | InputEvent::PresentationActivated { .. } => false,
     }
 }
@@ -416,6 +420,9 @@ pub(crate) enum AssetCommand {
 pub(crate) enum ConfigCommand {
     /// Replace the complete, already validated visual configuration snapshot.
     SetVisualConfig(VisualConfig),
+    /// Whether each key's press and release also goes to the evaluator as
+    /// an [`InputEvent::KeyEdge`]: the selected buffer asked for them.
+    KeyEdges(bool),
 }
 
 /// Clipboard requests routed through the display owner to its serialized worker.
@@ -653,6 +660,7 @@ impl RenderComms {
             InputEvent::WindowFocus { .. } => "window-focus",
             InputEvent::Model { .. } => "model",
             InputEvent::Document { .. } => "document",
+            InputEvent::KeyEdge(_) => "key-edge",
             InputEvent::PresentationActivated { .. } => "presentation-activated",
         }
     }

@@ -138,6 +138,7 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
         // The read runs it as a special event (`romacs-model').
         InputEvent::Model { id, event } => Some(HostEvent::Model { id: *id, event: event.clone() }),
         InputEvent::Document { id, event } => Some(HostEvent::Document { id: *id, event: event.clone() }),
+        &InputEvent::KeyEdge(edge) => Some(HostEvent::KeyEdge(edge)),
         &InputEvent::WindowResize { width, height, .. } if width > 0 && height > 0 => {
             Some(HostEvent::Resize { width, height })
         }
@@ -158,8 +159,22 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
 fn special(event: &InputEvent) -> bool {
     match event {
         InputEvent::Tracked { event, .. } => special(event),
-        InputEvent::WindowFocus { .. } | InputEvent::Model { .. } | InputEvent::Document { .. } => true,
+        InputEvent::WindowFocus { .. } | InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_) => true,
         _ => false,
+    }
+}
+
+/// Run EVENT, a model's, document view's or key edge's, as the special
+/// event it is, between commands; any other event is not one.
+///
+/// # Errors
+/// What its binding signalled, or a quit.
+pub fn run_special(vm: &mut romacs_vm::Vm, event: &InputEvent) -> Result<(), String> {
+    match event {
+        InputEvent::Model { id, event } => vm.run_model_event(*id, event),
+        InputEvent::Document { id, event } => vm.run_document_event(*id, event),
+        &InputEvent::KeyEdge(edge) => vm.run_key_edge(edge),
+        _ => Ok(()),
     }
 }
 
@@ -174,7 +189,7 @@ fn note(shared: &mut Shared, event: &HostEvent) {
             PointerAction::Wheel { .. } => {}
         },
         HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background | HostEvent::Process | HostEvent::Timeout | HostEvent::Focus(_)
-        | HostEvent::Model { .. } | HostEvent::Document { .. } => {}
+        | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) => {}
     }
 }
 

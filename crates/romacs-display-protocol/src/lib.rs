@@ -19,6 +19,7 @@ pub mod geometry;
 pub mod image;
 pub mod image_diagnostic;
 pub mod input_progress;
+pub mod key_edge;
 pub mod key_repeat_log;
 pub(crate) mod layer;
 pub mod meter;
