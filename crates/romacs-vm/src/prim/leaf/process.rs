@@ -559,9 +559,8 @@ impl Leaf<'_> {
                 fds.push((fd.as_raw_fd(), libc::POLLIN));
                 owners.push((proc, Wake::Read));
             }
-            let records = channel.tls.as_deref().is_some_and(|s| s.active && s.stage == crate::tls::stage::READY && s.wants_write());
             let wake = if !synchronous { Some(Wake::Write) } else { (proc == send_proc).then_some(Wake::Writable) };
-            if let Some(wake) = wake && (!channel.pending.is_empty() || records) && let Some(fd) = &channel.outfd {
+            if let Some(wake) = wake && channel.unwritten() && let Some(fd) = &channel.outfd {
                 fds.push((fd.as_raw_fd(), libc::POLLOUT));
                 owners.push((proc, wake));
             }
@@ -856,7 +855,8 @@ impl Leaf<'_> {
     }
 
     /// send_process's writes of BYTES (nil: only the queue): t when all was
-    /// written, nil when the rest is queued because the channel is full.
+    /// written, a TLS session's records included, nil when the rest waits
+    /// because the channel is full (`Channel::unwritten`).
     pub(crate) fn process_send(&mut self, proc: Value, bytes: Option<Vec<u8>>) -> Out {
         self.update_status(proc);
         let status = self.process(proc)?.get(Slot::Status);
@@ -874,7 +874,7 @@ impl Leaf<'_> {
             channel.pending.extend(&bytes);
         }
         self.process_flush(proc)?;
-        Ok(if self.channel(proc).is_some_and(|c| c.pending.is_empty()) { Value::TRUE } else { Value::NIL })
+        Ok(if self.channel(proc).is_some_and(|c| !c.unwritten()) { Value::TRUE } else { Value::NIL })
     }
     pub(super) fn process_flush(&mut self, proc: Value) -> Result<()> {
         let Some(channel) = self.channel_mut(proc) else { return Ok(()) };

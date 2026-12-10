@@ -133,6 +133,15 @@ pub(crate) struct Channel {
     pub remote_proc: Option<(String, u64)>,
 }
 
+impl Channel {
+    /// Whether output waits to be written: the queue, or the records a
+    /// ready TLS session made of bytes it took and the socket has not.
+    pub(crate) fn unwritten(&self) -> bool {
+        !self.pending.is_empty()
+            || self.tls.as_deref().is_some_and(|s| s.active && s.stage == crate::tls::stage::READY && s.wants_write())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Table {
     channels: BTreeMap<u64, Channel>,

@@ -789,11 +789,11 @@ right after the last write."
 
 (defun romacs-process-send-nowait (process &optional string)
   "Send PROCESS STRING, or with STRING nil what it holds unsent, never
-waiting: t when all of it is written, else nil, the rest held by its
-channel, behind what it already held, and written as its peer reads,
-whenever Romacs waits (`romacs--proc-send').  A caller that must not wait
-on its peer (a server with many clients) sends through this and bounds
-what a slow peer may leave unread with `romacs-process-unsent-bytes'
+waiting: t when all of it is written, TLS records included, else nil,
+the rest held by its channel, behind what it already held, and written
+as its peer reads, whenever Romacs waits (`romacs--proc-send').  A
+caller that must not wait on its peer (many clients) sends through this
+and bounds what a slow peer leaves unread with `romacs-process-unsent-bytes'
 \(romacs#324).  A network PROCESS still connecting is waited for, as for
 any send: call it on an accepted or connected one."
   (let ((proc (romacs--get-process process)))
@@ -857,9 +857,9 @@ as the next output, but a frame being skipped as over its limit."
   (romacs--proc-framing (romacs--get-process process)))
 
 (defun romacs-process-unsent-bytes (process)
-  "The bytes PROCESS holds unsent: written as its peer reads, whenever
-Romacs waits (`romacs-process-send-nowait').  Its own queue: records a
-TLS session has made of bytes already taken are not counted."
+  "The bytes PROCESS's own queue holds unsent, written as its peer reads,
+whenever Romacs waits; a TLS session's records are not counted: they are
+out once `romacs-process-send-nowait' with no STRING answers t."
   (romacs--proc-unsent (romacs--get-process process)))
 
 ;;;; Default filter and sentinel
