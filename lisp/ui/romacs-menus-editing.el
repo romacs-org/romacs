@@ -57,7 +57,9 @@
   :group "Structure & Outline"
   org-cycle "Cycle visibility"
   org-meta-return "Insert heading or item"
-  org-toggle-checkbox "Toggle checkbox"
+  org-toggle-checkbox
+  ("Toggle checkbox"
+   :if (lambda () (or (use-region-p) (org-at-item-p) (org-at-heading-p))))
   org-narrow-to-subtree "Narrow to subtree"
   :group "TODO & Schedule"
   org-todo "Change TODO state"

@@ -87,5 +87,20 @@
       (goto-char (point-max))
       (should-not (string-search "Show table field" (romacs-org-keys-tests--render))))))
 
+(ert-deftest romacs-org-keys-checkbox-only-where-it-applies ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "* Heading\nPlain prose.\n- item\n")
+    (dolist (spec '(("Plain prose" . nil) ("Heading" . t) ("item" . t)))
+      (goto-char (point-min))
+      (search-forward (car spec))
+      (should (eq (cdr spec)
+                  (and (string-search "Toggle checkbox" (romacs-org-keys-tests--render)) t))))
+    (goto-char (point-min))
+    (search-forward "Plain")
+    (transient-mark-mode 1)
+    (push-mark (line-beginning-position) t t)
+    (should (string-search "Toggle checkbox" (romacs-org-keys-tests--render)))))
+
 (provide 'romacs-org-keys-tests)
 ;;; romacs-org-keys-tests.el ends here
