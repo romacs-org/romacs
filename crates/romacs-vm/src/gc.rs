@@ -791,11 +791,11 @@ impl Vm {
         self.full_due() || self.minor_due()
     }
     /// Whether a minor is due: minors are on, nothing asks this VM to move
-    /// its heap or paces it as a job's child, and `MINOR_BYTES` were handed
-    /// out since the last collection. `gc-cons-threshold` paces fulls, by
-    /// what the heap has grown since the last one, minors or not.
+    /// its heap or paces it as a job's child, `MINOR_BYTES` were handed out
+    /// since the last collection, and `gc-cons-threshold` is not at
+    /// `most-positive-fixnum`, GNU's idiom for no collection at all.
     pub(crate) fn minor_due(&self) -> bool {
-        self.minor_allowed() && self.young_bytes() >= MINOR_BYTES
+        self.minor_allowed() && self.young_bytes() >= MINOR_BYTES && self.forwarded.gc_cons_threshold() < Value::MAX_FIXNUM
     }
     /// The bytes the funnels handed out since the last collection
     /// (`Allocation::allocated`): what makes a minor due.
