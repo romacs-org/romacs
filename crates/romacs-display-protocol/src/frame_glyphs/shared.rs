@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 /// The glyphs in order.
 pub type Iter<'a> = std::iter::Chain<std::slice::Iter<'a, FrameGlyph>, std::slice::Iter<'a, FrameGlyph>>;
-/// Some glyphs in order (`Glyphs::range`).
-pub type Range<'a> = std::iter::Take<std::iter::Skip<Iter<'a>>>;
+/// Some glyphs in order (`Glyphs::range`): the same two parts, cut.
+pub type Range<'a> = Iter<'a>;
 
 /// Room for a tab bar's and a few pane headers' glyphs, so painting them
 /// grows no vector.
@@ -153,7 +153,10 @@ impl Glyphs {
     /// Past the end, as a slice's index.
     pub fn range(&self, range: std::ops::Range<usize>) -> Range<'_> {
         assert!(range.start <= range.end && range.end <= self.len(), "glyph range {range:?} past {}", self.len());
-        self.iter().skip(range.start).take(range.end - range.start)
+        let body = self.body.len();
+        let cut = |at: usize| at.min(body);
+        let bar = |at: usize| at.saturating_sub(body);
+        self.body[cut(range.start)..cut(range.end)].iter().chain(self.bars[bar(range.start)..bar(range.end)].iter())
     }
 
     #[inline]
