@@ -8,7 +8,6 @@ use crate::thread_comm::FrameRef;
 use romacs_display_protocol::{
     Color, CursorStyle, WindowCursor,
 };
-use std::sync::{Arc, Mutex};
 use winit::keyboard::{Key, NamedKey};
 
 pub(super) fn make_test_app() -> RenderApp {
@@ -19,8 +18,6 @@ pub(super) fn make_test_app() -> RenderApp {
         800,
         600,
         "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
         true,
     )
 }
@@ -553,8 +550,6 @@ fn installing_frame_emits_activation_before_replaced_presentation_retirement() {
         800,
         600,
         "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
         true,
     );
     let primary = crate::paint_host::INITIAL_FRAME;
@@ -595,8 +590,6 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
         800,
         600,
         "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
         true,
     );
     emacs
@@ -622,9 +615,7 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
 fn a_blinked_off_cursor_keeps_the_drawn_ime_preedit() {
     let comms = ThreadComms::new();
     let (_emacs, render) = comms.split();
-    let mut app = RenderApp::new(render, 800, 600, "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())), true);
+    let mut app = RenderApp::new(render, 800, 600, "test".to_string(), true);
     let id = crate::paint_host::INITIAL_FRAME;
     let frame = |presentation: u64, blinked_off: bool| {
         let mut frame = frame_with_cursor(CursorStyle::FilledBox);

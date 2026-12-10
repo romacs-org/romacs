@@ -1,126 +1,16 @@
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-
+use std::sync::Arc;
 
 use winit::dpi::{LogicalSize, PhysicalSize, Size};
 
 use crate::clipboard::ClipboardService;
-use crate::host_types::ResolvedImageMetadata;
-pub(crate) use crate::thread_comm::MonitorInfo;
 use crate::thread_comm::RenderComms;
-use romacs_display_protocol::{ImageCacheUsage, ImageId, ImageLoadToken, VisualConfig};
+use romacs_display_protocol::VisualConfig;
 use romacs_renderer_wgpu::WgpuRenderer;
 
 use super::frame_windows::{
     FrameLifecycle, GuiFrameRenderState, GuiFrameWindowManager, GuiFrameWindowState,
 };
 use super::render_quality::{RenderBackendProfile, RenderQualityPolicy};
-
-/// Decoded image facts shared from the render thread to the evaluator: the
-/// answers to "what happened to this load".  Reading one consumes nothing
-/// because the renderer publishes each at most once.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ImageDecodeTerminal {
-    Ready(ResolvedImageMetadata),
-    /// The decode ended without pixels.  It carries GNU's diagnostic rather
-    /// than a bare string, because the consumer that shows it to a user is the
-    /// same one that has to word it.
-    Failed(romacs_display_protocol::image_diagnostic::ImageDiagnostic),
-}
-
-/// Exclusive renderer publication capability for terminal image results.
-///
-/// The contained map is deliberately private. Holding this value models the
-/// only contention redisplay's [`ImageTerminalProbe::Busy`] path must tolerate;
-/// dropping it wakes bounded synchronous waiters once for the whole batch.
-pub(crate) struct ImageTerminalPublication<'a> {
-    terminals: MutexGuard<'a, HashMap<ImageLoadToken, ImageDecodeTerminal>>,
-    terminal_changed: &'a Condvar,
-}
-
-impl ImageTerminalPublication<'_> {
-    pub fn publish(&mut self, load: ImageLoadToken, terminal: ImageDecodeTerminal) {
-        self.terminals.insert(load, terminal);
-    }
-
-    pub(crate) fn clear_image(&mut self, image: ImageId) {
-        self.terminals.retain(|load, _| load.image() != image);
-    }
-}
-
-impl Drop for ImageTerminalPublication<'_> {
-    fn drop(&mut self) {
-        self.terminal_changed.notify_all();
-    }
-}
-
-/// Cross-thread image facts published by the renderer and read by Elisp.
-///
-/// Terminal decode results need a condition variable for bounded synchronous
-/// measurement. Cache usage is an independent lock-free snapshot: querying
-/// `image-cache-size` never waits for a decode or the render thread.
-pub(crate) struct ImageRenderState {
-    terminals: Mutex<HashMap<ImageLoadToken, ImageDecodeTerminal>>,
-    terminal_changed: Condvar,
-    cache_bytes: AtomicU64,
-}
-
-impl Default for ImageRenderState {
-    fn default() -> Self {
-        Self {
-            terminals: Mutex::new(HashMap::new()),
-            terminal_changed: Condvar::new(),
-            cache_bytes: AtomicU64::new(0),
-        }
-    }
-}
-
-impl ImageRenderState {
-    fn lock_terminals(&self) -> MutexGuard<'_, HashMap<ImageLoadToken, ImageDecodeTerminal>> {
-        self.terminals
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    #[cfg(test)]
-    /// The terminal state of `load`, if it has one.
-    pub fn terminal(&self, load: ImageLoadToken) -> Option<ImageDecodeTerminal> {
-        self.lock_terminals().get(&load).cloned()
-    }
-
-    pub(crate) fn begin_terminal_publication(&self) -> ImageTerminalPublication<'_> {
-        ImageTerminalPublication {
-            terminals: self.lock_terminals(),
-            terminal_changed: &self.terminal_changed,
-        }
-    }
-
-    pub(crate) fn publish_terminal(&self, load: ImageLoadToken, terminal: ImageDecodeTerminal) {
-        self.begin_terminal_publication().publish(load, terminal);
-    }
-
-    pub(crate) fn clear_image_terminals(&self, image: ImageId) {
-        self.begin_terminal_publication().clear_image(image);
-    }
-
-    pub(crate) fn publish_cache_usage(&self, usage: ImageCacheUsage) {
-        self.cache_bytes
-            .store(usage.total_bytes(), Ordering::Release);
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn cached_size_bytes(&self) -> u64 {
-        self.cache_bytes.load(Ordering::Acquire)
-    }
-}
-
-pub(crate) type SharedImageRenderState = Arc<ImageRenderState>;
-
-/// Shared storage for monitor info accessible from both threads.
-/// The Condvar is notified once monitors have been populated.
-pub(crate) type SharedMonitorInfo = Arc<(Mutex<Vec<MonitorInfo>>, std::sync::Condvar)>;
 
 impl super::PixelPolicy {
     pub(super) fn window_size(self, width: u32, height: u32) -> Size {
@@ -220,13 +110,6 @@ pub(super) struct RenderApp {
     /// `handle_about_to_wait`, which runs `recover_from_device_loss`.
     pub(super) device_lost: super::device_loss::DeviceLossDetector,
 
-    /// Shared media memory accounting. Fed from the asset-command choke
-    /// point (`asset_commands.rs`); shader surfaces only so far — see the
-    pub(super) faces: romacs_display_protocol::FrameFaceMap,
-    /// Sorted (frame_id, ingest_seq) fingerprint of the frames the current
-    /// `faces` map was aggregated from; unchanged fingerprint skips the
-    /// per-render rebuild entirely.
-    pub(super) faces_signature: Vec<(u64, u64)>,
     pub(super) modifiers: u32,
     /// The compiled NS modifier policy (issue #442).
     ///
@@ -251,8 +134,6 @@ pub(super) struct RenderApp {
     pub(super) scene: SceneDraw,
     pub(super) pending_file_drops: std::collections::HashSet<winit::event_loop::AsyncRequestSerial>,
 
-    pub(super) image_metadata: SharedImageRenderState,
-
     pub(super) requested_visual_config: VisualConfig,
 
     pub(super) frame_windows: GuiFrameWindowManager,
@@ -261,9 +142,6 @@ pub(super) struct RenderApp {
 
     pub(super) child_frame_style: ChildFrameStyle,
 
-    pub(super) shared_monitors: Option<SharedMonitorInfo>,
-    pub(super) monitors_populated: bool,
-    pub(super) last_monitor_snapshot: Vec<MonitorInfo>,
     pub(super) debug_first_frame_readback_pending: bool,
     pub(super) debug_surface_readback_frames_remaining: u32,
     pub(super) lifecycle_flags: RenderLifecycle,
@@ -395,8 +273,6 @@ impl RenderApp {
         width: u32,
         height: u32,
         title: String,
-        image_metadata: SharedImageRenderState,
-        shared_monitors: SharedMonitorInfo,
         poll_when_idle: bool,
     ) -> Self {
         let frame_windows =
@@ -426,8 +302,6 @@ impl RenderApp {
             backend_profile,
             render_policy,
             device_lost: super::device_loss::DeviceLossDetector::new(),
-            faces: rustc_hash::FxHashMap::default(),
-            faces_signature: Vec::new(),
             modifiers: 0,
             modifier_policy: romacs_display_protocol::ModifierPolicy::gnu_ns_default(),
             modifier_state: winit::keyboard::ModifiersState::empty(),
@@ -437,14 +311,10 @@ impl RenderApp {
             busy_toast: super::busy_toast::BusyToast::default(),
             scene: SceneDraw::Drawn,
             pending_file_drops: Default::default(),
-            image_metadata,
             requested_visual_config,
             frame_windows,
             scene_children: Vec::new(),
             child_frame_style: ChildFrameStyle::default(),
-            shared_monitors: Some(shared_monitors),
-            monitors_populated: false,
-            last_monitor_snapshot: Vec::new(),
             debug_first_frame_readback_pending: std::env::var_os(
                 "ROMACS_DEBUG_FIRST_FRAME_READBACK",
             )
@@ -461,9 +331,6 @@ impl RenderApp {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 /// Frames to read the surface back from under `ROMACS_DEBUG_SURFACE_READBACK`:
 /// its count, 32 when it is set to anything else, none when it is unset.

@@ -1,7 +1,7 @@
 use super::startup::{
     self, InitialWindow, InitialWindowReceiver, RenderLoopError,
 };
-use super::{RenderApp, SharedImageRenderState, SharedMonitorInfo, surface_readback};
+use super::{RenderApp, surface_readback};
 use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameNativeWindowState};
 use crate::render_thread::state::RenderGpuContext;
 use crate::thread_comm::{InputEvent, RenderComms};
@@ -224,7 +224,6 @@ impl RenderApp {
             renderer.set_media_budget_limit(max_bytes);
         }
         self.renderer = Some(renderer);
-        self.publish_image_cache_usage();
         self.note_renderer_ready();
 
         self.frame_windows
@@ -286,7 +285,6 @@ impl RenderApp {
         // objects.
         self.renderer = None;
         self.note_renderer_lost();
-        self.publish_image_cache_usage();
 
         // Per-window GPU-resident compositor state. `current_frame` (CPU
         // glyph data) is deliberately kept.
@@ -409,8 +407,6 @@ fn run_render_loop_with_startup(
     comms: RenderComms,
     initial: InitialWindow,
     title: String,
-    image_metadata: SharedImageRenderState,
-    shared_monitors: SharedMonitorInfo,
     poll_when_idle: bool,
 ) -> Result<super::RenderLoopExit, RenderLoopError> {
     tracing::info!("Render thread starting");
@@ -425,8 +421,6 @@ fn run_render_loop_with_startup(
             size.width,
             size.height,
             title,
-            image_metadata,
-            shared_monitors,
             poll_when_idle,
         )
     });
@@ -448,16 +442,12 @@ pub(crate) fn run_render_loop_current_thread(
     comms: RenderComms,
     initial: InitialWindowReceiver,
     title: String,
-    image_metadata: SharedImageRenderState,
-    shared_monitors: SharedMonitorInfo,
 ) -> Result<super::RenderLoopExit, RenderLoopError> {
     run_render_loop_with_startup(
         event_loop,
         comms,
         InitialWindow::Waiting(initial),
         title,
-        image_metadata,
-        shared_monitors,
         false,
     )
 }

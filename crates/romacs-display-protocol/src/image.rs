@@ -1,6 +1,6 @@
 //! Immutable image geometry shared by layout, async decoding, and rendering.
 
-use crate::types::{ImageId, ImageLoadToken};
+use crate::types::ImageId;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -9,28 +9,6 @@ mod sizing;
 
 pub use animation::*;
 pub use sizing::*;
-
-/// One renderer-side image lifecycle fact.
-///
-/// A decode completion belongs to one particular load attempt, while eviction
-/// belongs to the stable image identity. Encoding that distinction
-/// in the variants makes stale completion handling mandatory and prevents an
-/// impossible `DecodeCompleted` event without an attempt token.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImageStateEvent {
-    DecodeCompleted(ImageLoadToken),
-    Evicted(ImageId),
-}
-
-impl ImageStateEvent {
-    #[must_use]
-    pub const fn image(self) -> ImageId {
-        match self {
-            Self::DecodeCompleted(load) => load.image(),
-            Self::Evicted(image) => image,
-        }
-    }
-}
 
 /// Image identities retained by accepted or queued render presentations.
 ///

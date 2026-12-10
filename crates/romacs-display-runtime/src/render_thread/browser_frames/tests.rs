@@ -31,8 +31,6 @@ fn app() -> (RenderApp, EmacsComms) {
         800,
         600,
         "test".to_string(),
-        Arc::new(crate::render_thread::ImageRenderState::default()),
-        Arc::new((std::sync::Mutex::new(Vec::new()), std::sync::Condvar::new())),
         true,
     );
     (app, emacs)

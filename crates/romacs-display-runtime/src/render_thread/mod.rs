@@ -77,9 +77,6 @@ pub(crate) use startup::{
 pub use startup::{RenderLoopError, RenderLoopExit};
 pub use state::RenderShutdownReason;
 use state::{ImeCursorArea, RenderApp};
-pub(crate) use state::{ImageDecodeTerminal, SharedImageRenderState, SharedMonitorInfo};
-#[cfg(test)]
-pub(crate) use state::ImageRenderState;
 
 pub use romacs_renderer_wgpu::SvgResourceContext;
 /// Complete CPU semantic decoding, independent of render-loop service.

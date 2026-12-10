@@ -131,8 +131,6 @@ impl PaintHost {
             self.render,
             self.initial,
             self.title,
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
         )
     }
 }

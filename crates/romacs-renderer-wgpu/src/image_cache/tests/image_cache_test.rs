@@ -2,7 +2,7 @@ use super::*;
 use crate::image_probe::{ImageProbeSource, probe_image_layout};
 use crate::image_sequence::ImageSequenceCache;
 use romacs_display_protocol::image::EncodedBytes;
-use romacs_display_protocol::image_diagnostic::ImageLoadIdentity;
+use romacs_display_protocol::image_diagnostic::{ImageDiagnostic, ImageLoadIdentity};
 use romacs_display_protocol::{
     AxisSize, ImageColorContext, ImageFrameDelay,
     ImageFrameIndex, ImageHeuristicMask, ImageIntrinsicExtent, ImageMaskKind, ImageMaskPolicy,

@@ -1,7 +1,4 @@
 use super::*;
-use romacs_display_protocol::{
-    ImageId, ImageStateEvent,
-};
 
 fn unpresented_pointer(x: f32, y: f32, target_frame_id: u64, action: PointerAction) -> InputEvent {
     InputEvent::PositionedPointer(PositionedPointerInput {
@@ -383,18 +380,6 @@ fn input_event_window_focus_construction() {
         } => {
             assert!(!focused);
             assert_eq!(emacs_frame_id, 5);
-        }
-        _ => panic!("Wrong variant"),
-    }
-}
-
-#[test]
-fn input_event_image_terminal_state_changed_construction() {
-    let state = ImageStateEvent::Evicted(ImageId::new(7));
-    let event = InputEvent::ImageStateChanged { event: state };
-    match event {
-        InputEvent::ImageStateChanged { event } => {
-            assert_eq!(event, state);
         }
         _ => panic!("Wrong variant"),
     }
@@ -881,7 +866,7 @@ fn the_seam_carries_plain_data_but_its_listed_exceptions() {
     for (name, field, by) in EXCEPTIONS {
         assert!(found.iter().any(|(known, text)| known == name && text == field), "{name}: `{field}` is gone ({by}): take it off the list");
     }
-    assert!(seen.iter().any(|name| name == "MonitorInfo") && seen.iter().any(|name| name == "WindowCommand"),
+    assert!(seen.iter().any(|name| name == "PointerPosition") && seen.iter().any(|name| name == "WindowCommand"),
             "payload types are followed: {seen:?}");
 }
 

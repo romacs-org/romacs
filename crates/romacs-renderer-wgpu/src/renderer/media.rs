@@ -8,15 +8,10 @@ impl WgpuRenderer {
         &mut self,
         load: ImageLoadToken,
         decoded: &crate::image_cache::SemanticImageDecoded,
-    ) -> crate::image_cache::ImageCacheEvent {
+    ) {
         self.caches
             .image
             .upload_semantic_image(&self.device, &self.queue, load, decoded)
-    }
-
-    /// Exact image texture bytes currently retained by the renderer.
-    pub fn image_cache_usage(&self) -> romacs_display_protocol::ImageCacheUsage {
-        self.caches.image.memory_usage()
     }
 
     /// Check if image is ready for rendering
@@ -39,8 +34,8 @@ impl WgpuRenderer {
     }
 
     /// Evict least-recently-used image textures no presentation retains
-    /// while the image cache is over its memory limit.
-    pub fn evict_images(&mut self) -> Vec<crate::ImageCacheEvent> {
+    /// while the image cache is over its memory limit, returning them.
+    pub fn evict_images(&mut self) -> Vec<ImageId> {
         self.caches.image.evict_over_budget()
     }
 

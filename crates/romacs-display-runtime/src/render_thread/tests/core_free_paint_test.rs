@@ -12,8 +12,6 @@ pub(super) fn make_test_app() -> RenderApp {
         800,
         600,
         "core-free test".into(),
-        std::sync::Arc::default(),
-        std::sync::Arc::default(),
         true,
     )
 }

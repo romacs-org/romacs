@@ -16,7 +16,7 @@ pub(crate) use frame_opacity::FrameOpacityState;
 use romacs_display_protocol::{
     ImageId, ImageLoadToken,
 };
-pub use romacs_display_protocol::{ImageStateEvent, VisualConfig};
+pub use romacs_display_protocol::VisualConfig;
 
 /// Selection addressed by a clipboard request.
 ///
@@ -25,19 +25,6 @@ pub use romacs_display_protocol::{ImageStateEvent, VisualConfig};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ClipboardSelection {
     Clipboard,
-}
-
-/// Monitor information transported from the frontend to the evaluator.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MonitorInfo {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-    pub scale: f64,
-    pub width_mm: i32,
-    pub height_mm: i32,
-    pub name: Option<String>,
 }
 
 /// Frame-local logical coordinates shared by one pointer action and its
@@ -127,14 +114,6 @@ pub enum InputEvent {
         focused: bool,
         /// Emacs frame_id of the window that gained/lost focus
         emacs_frame_id: u64,
-    },
-    /// Monitor configuration changed on the active terminal.
-    MonitorsChanged {
-        monitors: Vec<MonitorInfo>,
-    },
-    /// Image decoding completed or renderer residency was lost.
-    ImageStateChanged {
-        event: ImageStateEvent,
     },
     /// A shader surface failed to build on the render thread AFTER the Lisp
     /// thread's naga pre-validation accepted it (the naga-accepts /
@@ -291,8 +270,8 @@ pub(crate) fn is_lossy_input_event(event: &InputEvent) -> bool {
 }
 
 /// Whether `discard-input` drops EVENT: user key, pointer, menu and file-drop
-/// events are discardable; window, focus, resize, monitor, image, surface,
-/// model, document and presentation notifications stay queued.
+/// events are discardable; window, focus, resize, surface, model,
+/// document and presentation notifications stay queued.
 #[must_use]
 pub fn is_discardable_user_input(event: &InputEvent) -> bool {
     match event {
@@ -303,8 +282,6 @@ pub fn is_discardable_user_input(event: &InputEvent) -> bool {
         InputEvent::WindowResize { .. }
         | InputEvent::WindowClose { .. }
         | InputEvent::WindowFocus { .. }
-        | InputEvent::MonitorsChanged { .. }
-        | InputEvent::ImageStateChanged { .. }
         | InputEvent::SurfaceCreateFailed { .. }
         | InputEvent::Document { .. }
         | InputEvent::Model { .. }
@@ -720,7 +697,6 @@ impl RenderComms {
             InputEvent::WindowResize { .. }
                 | InputEvent::WindowClose { .. }
                 | InputEvent::WindowFocus { .. }
-                | InputEvent::MonitorsChanged { .. }
         )
     }
 
@@ -736,8 +712,6 @@ impl RenderComms {
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowClose { .. } => "window-close",
             InputEvent::WindowFocus { .. } => "window-focus",
-            InputEvent::MonitorsChanged { .. } => "monitors-changed",
-            InputEvent::ImageStateChanged { .. } => "image-state-changed",
             InputEvent::SurfaceCreateFailed { .. } => "surface-create-failed",
             InputEvent::Model { .. } => "model",
             InputEvent::Document { .. } => "document",
