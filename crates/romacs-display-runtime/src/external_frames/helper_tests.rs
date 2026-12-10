@@ -24,7 +24,7 @@ use romacs_infra::display::DisplaySession;
 use romacs_record::{Decoder, Hello};
 
 use super::testing::helper_binary;
-use super::{Gpu, Shared, lock, run};
+use super::{Gpu, STREAM, Shared, key, lock, run};
 
 const CEF: &str = "/usr/lib/cef";
 /// Bound on any one wait: CEF starts in about a second, much later loaded.
@@ -87,7 +87,7 @@ pub(crate) fn watch_an_animated_page(gpu: Gpu, shared: &Arc<Shared>, span: Durat
     shared.set_gpu(Some(rig.gpu.clone()));
     let (mut child, mut session, frames) = spawn(&rig, &dir, None);
     let thread_shared = Arc::clone(shared);
-    let import = std::thread::spawn(move || run(&frames, thread_shared, || {}));
+    let import = std::thread::spawn(move || run(STREAM, &frames, thread_shared, || {}));
     session.send(&Request::Display { render_node: rig.display.render_node, formats: rig.display.formats.clone() });
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
     session.send(&Request::Open { page: 1, url: animation(&dir), viewport: Viewport { width: 800, height: 600, scale: 1.0 }, hidden: false, load: 1 });
@@ -277,10 +277,10 @@ fn a_real_page_lands_in_its_surface(x: Option<&DisplaySession>) {
     let (mut child, mut session, frames) = spawn(&rig, &dir, x);
     let shared = Arc::new(Shared::default());
     shared.set_gpu(Some(rig.gpu.clone()));
-    shared.bind(1, SURFACE);
+    shared.bind(key(1), SURFACE);
     let wakes = Arc::new(Mutex::new(Vec::new()));
     let (thread_shared, thread_wakes) = (Arc::clone(&shared), Arc::clone(&wakes));
-    let import = std::thread::spawn(move || run(&frames, thread_shared, move || lock(&thread_wakes).push(Instant::now())));
+    let import = std::thread::spawn(move || run(STREAM, &frames, thread_shared, move || lock(&thread_wakes).push(Instant::now())));
 
     session.send(&Request::Display { render_node: rig.display.render_node, formats: rig.display.formats.clone() });
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
@@ -402,9 +402,9 @@ fn a_real_popup_shows_over_its_page_and_goes(what: &str, url: impl FnOnce(&Path)
     let (mut child, mut session, frames) = spawn(&rig, &dir, None);
     let shared = Arc::new(Shared::default());
     shared.set_gpu(Some(rig.gpu.clone()));
-    shared.bind(1, SURFACE);
+    shared.bind(key(1), SURFACE);
     let thread_shared = Arc::clone(&shared);
-    let import = std::thread::spawn(move || run(&frames, thread_shared, || {}));
+    let import = std::thread::spawn(move || run(STREAM, &frames, thread_shared, || {}));
     session.send(&Request::Display { render_node: rig.display.render_node, formats: rig.display.formats.clone() });
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
     session.send(&Request::Open { page: 1, url: url(&dir), viewport: Viewport { width: 1600, height: 1200, scale: 2.0 }, hidden: false, load: 1 });

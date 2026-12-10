@@ -73,10 +73,6 @@ fn romacs_model_resize(cx, id: Value, req: Value, width: Value, height: Value) {
 defsubr! { name = "romacs-model--freeze", gnu = "romacs:display", effect = Global,
 fn romacs_model_freeze(cx, id: Value, req: Value) { cx.model_freeze(id, req) }}
 
-// Free surface ID now: t if it was live, nil if already freed or unknown.
-defsubr! { name = "romacs-surface-destroy", gnu = "romacs:display", effect = Global,
-fn romacs_surface_destroy(cx, id: Value) { cx.surface_destroy(id) }}
-
 // Validate scene JSON FILE and all referenced OBJ geometry in one pass.
 // Optional LICENSE and SOURCE override manifest provenance.  When TARGET,
 // VIEW and CAMERA bounds are given, also compute varied review cameras

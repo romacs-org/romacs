@@ -2188,6 +2188,7 @@ mod leaf {
     mod animate;
     mod load_progress;
     mod model;
+    mod surface;
     mod document;
     mod browser;
     mod browser_wait;

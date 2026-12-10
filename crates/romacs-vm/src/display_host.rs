@@ -199,8 +199,26 @@ pub trait DisplayHost {
     fn bind_browser_surface(&mut self, _page: u64, _id: u32) -> Result<(), String> {
         Err(NO_MODELS.into())
     }
-    /// Drop browser PAGE's paints and free its surface.
-    fn unbind_browser_surface(&mut self, _page: u64) {}
+    /// Attach STREAM, a socket to a process that paints pictures for
+    /// surfaces (`surface-frames`), to the display: its stream id.
+    /// # Errors
+    /// The display's refusal (none, or busy); STREAM is closed.
+    fn attach_surface_stream(&mut self, _stream: std::os::unix::net::UnixStream) -> Result<u64, String> {
+        Err(NO_MODELS.into())
+    }
+    /// Detach stream STREAM: its producers' paints are dropped and its
+    /// socket closed. Whether it was attached.
+    fn detach_surface_stream(&mut self, _stream: u64) -> bool { false }
+    /// Draw PRODUCER's paints on stream STREAM as surface ID, from its
+    /// next paint on.
+    /// # Errors
+    /// The display's refusal (no renderer, or busy); nothing was bound.
+    fn bind_external_surface(&mut self, _stream: u64, _producer: u64, _id: u32) -> Result<(), String> {
+        Err(NO_MODELS.into())
+    }
+    /// Drop PRODUCER's paints on stream STREAM; its surface keeps its
+    /// last picture.
+    fn unbind_external_surface(&mut self, _stream: u64, _producer: u64) {}
     /// Lisp's request for document view ID.
     /// # Errors
     /// The display's refusal (no renderer, or busy); nothing was sent.

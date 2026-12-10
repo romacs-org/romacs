@@ -296,24 +296,4 @@ impl Leaf<'_> {
             source: (0, 0, width, height), full: (width, height), relief: 0, relief_background: None,
         })
     }
-
-    /// `romacs-surface-destroy` ID: free a live surface; a freed or unknown
-    /// one is left alone, so a finalizer after an explicit destroy is safe.
-    /// ID must be a fixnum.
-    pub(crate) fn surface_destroy(&mut self, id: Value) -> Out {
-        let n = id.integer_value().ok_or_else(|| Fault::Wrong("fixnump", id))?;
-        let Ok(id) = u32::try_from(n) else { return Ok(Value::NIL) };
-        let freed = self.vm.with_display(|display| {
-            let freed = display.surfaces.remove(id);
-            if freed { display.host.free_surface(id); }
-            freed
-        }).unwrap_or(false);
-        if freed {
-            // Its glyphs show their text from the next redisplay: every
-            // window republishes, as after `force-window-update' nil.
-            self.vm.display_state.free_realized_faces();
-            return Ok(Value::TRUE);
-        }
-        Ok(Value::NIL)
-    }
 }
