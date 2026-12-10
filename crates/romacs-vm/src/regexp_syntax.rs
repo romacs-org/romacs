@@ -299,9 +299,6 @@ impl SyntaxLookup for VmSyntax<'_> {
             _ => false,
         }
     }
-    fn table_write_tick(&self) -> u64 {
-        0
-    }
     fn position_dependent(&self) -> bool {
         self.reader.is_some()
     }

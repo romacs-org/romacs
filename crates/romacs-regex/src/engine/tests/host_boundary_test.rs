@@ -1,5 +1,5 @@
 //! The host boundary itself: what the engine reads through `host`,
-//! `SyntaxLookup::table_write_tick`, and `CaseTable`.
+//! `SyntaxLookup`, and `CaseTable`.
 
 use crate::CaseTable;
 use crate::SyntaxClass;
@@ -7,9 +7,7 @@ use crate::engine::compile::regex_compile;
 use crate::engine::dfa;
 use crate::engine::matcher::route::with_backtracker_forced;
 use crate::engine::search::re_search;
-use crate::engine::syntax::{
-    DefaultSyntaxLookup, LookupClassKey, SyntaxLookup, default_char_has_category,
-};
+use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
 use crate::engine::translate::CaseTranslation;
 use crate::host;
 use std::cell::Cell;
@@ -77,21 +75,12 @@ fn a_quit_after_the_first_poll_aborts_a_backtracking_search() {
     host::set_quit_probe(previous);
 }
 
-/// A lookup over a mutable host table: `x` is a word constituent or not,
-/// and the tick moves on every change, as `table_write_tick` requires.
-struct TickedLookup {
+/// A lookup over a mutable host table: `x` is a word constituent or not.
+struct MutableLookup {
     x_is_word: Cell<bool>,
-    tick: Cell<u64>,
 }
 
-impl TickedLookup {
-    fn set_x_is_word(&self, word: bool) {
-        self.x_is_word.set(word);
-        self.tick.set(self.tick.get() + 1);
-    }
-}
-
-impl SyntaxLookup for TickedLookup {
+impl SyntaxLookup for MutableLookup {
     fn char_syntax(&self, c: char) -> SyntaxClass {
         if c == 'x' {
             if self.x_is_word.get() {
@@ -108,32 +97,19 @@ impl SyntaxLookup for TickedLookup {
         default_char_has_category(c, cat)
     }
 
-    fn class_cache_key(&self) -> Option<LookupClassKey> {
-        // One table identity throughout: only the tick says it changed.
-        Some(LookupClassKey::Tables {
-            syntax: 1,
-            category: 0,
-        })
-    }
-
-    fn table_write_tick(&self) -> u64 {
-        self.tick.get()
-    }
-
     fn position_dependent(&self) -> bool {
         false
     }
 }
 
-/// The existence DFA memoizes each character's class per pattern.  Keyed by
-/// the table identity alone, a memo taken while `x` was punctuation would
-/// reject `x` after the host made it a word constituent; the tick is what
-/// invalidates it.
+/// The existence DFA memoizes each character's class per pattern, so it
+/// never serves a pattern that reads the host's tables: a memo taken while
+/// `x` was punctuation would reject `x` after the host made it a word
+/// constituent.
 #[test]
-fn dfa_class_memo_follows_the_lookup_table_write_tick() {
-    let lookup = TickedLookup {
+fn a_pattern_reading_the_lookup_follows_the_host_table() {
+    let lookup = MutableLookup {
         x_is_word: Cell::new(false),
-        tick: Cell::new(0),
     };
     let compiled = regex_compile("\\sw+;", false, false).unwrap();
     let text = b"x;";
@@ -144,10 +120,13 @@ fn dfa_class_memo_follows_the_lookup_table_write_tick() {
             })
         })
     };
-    dfa::filter::prime(&compiled, &lookup).expect("the pattern is DFA-eligible");
+    assert_eq!(
+        dfa::filter::prime(&compiled).err(),
+        Some(dfa::nfa::DfaIneligible::ReadsLookup)
+    );
     assert_eq!(run(), None, "x is punctuation: no word run");
-    lookup.set_x_is_word(true);
-    assert_eq!(run(), Some(0), "the memo must not outlive the tick");
+    lookup.x_is_word.set(true);
+    assert_eq!(run(), Some(0), "the host's edit is seen at once");
 }
 
 /// A case table whose translation of one non-ASCII code can change.

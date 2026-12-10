@@ -41,21 +41,6 @@ pub trait SyntaxLookup {
     /// Return true if character `c` belongs to category `cat`.
     fn char_has_category(&self, c: char, cat: u8) -> bool;
 
-    /// Identity of the tables behind [`Self::char_syntax`] and
-    /// [`Self::char_has_category`], for caches of per-character results (the
-    /// existence DFA's classes), which stay valid while this identity and the
-    /// char-table write tick hold.  `None`: no such identity; do not cache.
-    fn class_cache_key(&self) -> Option<LookupClassKey> {
-        None
-    }
-
-    /// A counter that moves whenever the tables behind
-    /// [`Self::class_cache_key`] may have changed (romacs-core: the global
-    /// char-table write tick).  The existence DFA's per-character class memo
-    /// is valid while both the key and this tick hold.  Required, so that no
-    /// lookup with mutable tables can silently answer a constant.
-    fn table_write_tick(&self) -> u64;
-
     /// Whether [`Self::char_syntax_at`] can answer differently from
     /// [`Self::char_syntax`] somewhere (`syntax-table` text properties).
     fn position_dependent(&self) -> bool {
@@ -79,17 +64,6 @@ pub trait SyntaxLookup {
     }
 }
 
-/// The identity of a syntax lookup's tables (see
-/// [`SyntaxLookup::class_cache_key`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LookupClassKey {
-    /// GNU's standard classification and the default categories: constant.
-    Standard,
-    /// A syntax table and a category table (0: the default categories), by
-    /// object identity.
-    Tables { syntax: usize, category: usize },
-}
-
 /// Default syntax lookup — uses GNU's standard syntax-table definitions.
 /// This is used when no buffer-specific syntax table is available
 /// (e.g. in unit tests or string-only matching).
@@ -102,15 +76,6 @@ impl SyntaxLookup for DefaultSyntaxLookup {
 
     fn char_has_category(&self, c: char, cat: u8) -> bool {
         default_char_has_category(c, cat)
-    }
-
-    fn class_cache_key(&self) -> Option<LookupClassKey> {
-        Some(LookupClassKey::Standard)
-    }
-
-    fn table_write_tick(&self) -> u64 {
-        // The standard classification and default categories are constants.
-        0
     }
 
     fn position_dependent(&self) -> bool {

@@ -18,9 +18,6 @@ impl SyntaxLookup for Hostile {
     fn char_has_category(&self, c: char, cat: u8) -> bool {
         !DefaultSyntaxLookup.char_has_category(c, cat)
     }
-    fn table_write_tick(&self) -> u64 {
-        0
-    }
     fn position_dependent(&self) -> bool {
         false
     }
@@ -35,9 +32,6 @@ impl SyntaxLookup for AllWord {
     }
     fn char_has_category(&self, _c: char, _cat: u8) -> bool {
         true
-    }
-    fn table_write_tick(&self) -> u64 {
-        0
     }
     fn position_dependent(&self) -> bool {
         false

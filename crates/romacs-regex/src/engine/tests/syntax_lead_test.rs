@@ -55,9 +55,6 @@ impl SyntaxLookup for Propertized {
     fn char_has_category(&self, c: char, cat: u8) -> bool {
         default_char_has_category(c, cat)
     }
-    fn table_write_tick(&self) -> u64 {
-        0
-    }
     fn plain_syntax_until(&self, pos: usize) -> usize {
         (pos..self.properties.len()).find(|&at| self.properties[at].is_some()).unwrap_or(usize::MAX)
     }

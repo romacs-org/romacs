@@ -90,13 +90,6 @@ pub(crate) fn regex_knob_off(value: Option<&str>) -> bool {
     )
 }
 
-pub(crate) fn regex_knob_on(value: Option<&str>) -> bool {
-    matches!(
-        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
-        Some("1" | "on" | "true" | "yes")
-    )
-}
-
 #[cfg(test)]
 thread_local! {
     static ANCHOR_ALT_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
@@ -415,12 +408,12 @@ fn search_unchecked(
         return out;
     }
     let mut regs = MatchRegisters::default();
-    let dfa_enabled = dfa::filter::dfa_mode() != dfa::filter::DfaMode::Off && !fastmap_force_disabled();
+    let dfa_enabled = dfa::filter::dfa_mode() != dfa::filter::DfaMode::Off && !fastmap_force_disabled() && !pattern.reads_lookup();
     let mut dfa_cold_pending = dfa_enabled && dfa::filter::cold_path_enabled() && !pattern.dfa.initialized();
     let bwd_stop = if horizon { text_len } else { start };
     let dfa_max_stop = if range >= 0 { fwd_end } else { bwd_stop };
     let mut dfa_lease = if !dfa_enabled || dfa_cold_pending { None } else {
-        dfa::filter::DfaLease::acquire(pattern, syntax)
+        dfa::filter::DfaLease::acquire(pattern)
             .map(|l| if horizon { l.with_horizon(dfa_max_stop) } else { l })
     };
     let mut dfa_first_step = dfa_lease.as_ref().is_some_and(|lease| lease.inline_first_step_enabled());
@@ -435,7 +428,7 @@ fn search_unchecked(
                 }
                 Some(lease) => {
                     if dfa_first_step {
-                        if lease.try_inline_first_step_skip(pattern, text, $pos, $stop, point) {
+                        if lease.try_inline_first_step_skip(text, $pos, $stop, point) {
                             None
                         } else {
                             lease.candidate::<false>(scratch, pattern, text, $pos, $stop, syntax, point, &mut regs)
@@ -466,7 +459,7 @@ fn search_unchecked(
                     if dfa_cold_pending && $pos < $stop && $pos < text_len {
                         let credit = dfa_cold_heat.failure_credit();
                         if credit != 0 {
-                            dfa_lease = dfa::filter::DfaLease::after_cold_failure(pattern, syntax, credit)
+                            dfa_lease = dfa::filter::DfaLease::after_cold_failure(pattern, credit)
                                 .map(|l| if horizon { l.with_horizon(dfa_max_stop) } else { l });
                             dfa_first_step = dfa_lease.as_ref().is_some_and(|lease| lease.inline_first_step_enabled());
                             dfa_cold_pending = !pattern.dfa.initialized();
@@ -737,7 +730,7 @@ fn search_unchecked(
     };
     scratch.horizon = false;
     if dfa_cold_heat.is_isolated() && matches!(result, HorizonSearch::NotFound) && !crate::host::quit_pending() {
-        drop(dfa::filter::DfaLease::after_cold_failure(pattern, syntax, 1));
+        drop(dfa::filter::DfaLease::after_cold_failure(pattern, 1));
     }
     result
 }
