@@ -194,7 +194,8 @@ fn gnu(source: &str) -> String {
 }
 
 /// A call whose function is `t` reads `t`'s function cell, as any symbol's
-/// is read: `funcall`, `apply` and `sort`'s two paths (romacs#309).
+/// is read: `funcall`, `apply`, `sort`'s two paths, a compiled call and the
+/// expansion of a macro through an alias of `t` (romacs#309).
 #[test]
 fn a_call_of_t_reads_its_function_cell_as_gnu_does() {
     for (setup, call) in [
@@ -205,6 +206,9 @@ fn a_call_of_t_reads_its_function_cell_as_gnu_does() {
         ("(fset 't (cons 'macro (symbol-function '>)))", "(sort [1 3 2] t)"),
         ("(fset 't (cons 'macro (symbol-function '>)))", "(funcall t 1 2)"),
         ("nil", "(funcall nil 1 2)"),
+        ("(fset 't '(macro lambda () 42)) (fset 't13-alias 't)", "(eval '(t13-alias) t)"),
+        ("(fset 't '(macro lambda () 42)) (fset 't13-alias 't) (fset 't13-alias2 't13-alias)", "(eval '(list (t13-alias2) (macroexpand '(t13-alias))) t)"),
+        ("(fset 't '(lambda () 7)) (fset 't13-alias 't)", "(eval '(list (t13-alias) (t)) t)"),
     ] {
         let source = format!("(progn {setup} (condition-case e {call} (error (car e))))");
         let mut vm = Vm::new();

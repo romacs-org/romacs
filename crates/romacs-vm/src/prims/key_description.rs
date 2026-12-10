@@ -66,23 +66,36 @@ fn events(cx: &Leaf<'_>, sequence: Value) -> std::result::Result<Vec<Value>, Fau
 /// A description's bytes, and whether GNU makes them a multibyte string.
 type Described = (Vec<u8>, bool);
 
-fn describe(cx: &Leaf<'_>, mut key: Value, no_angles: bool) -> std::result::Result<Described, Fault> {
+/// A key's description: an event symbol, which GNU describes without angles
+/// by `symbol-name`'s own string, or text.
+enum Description { Name(Value), Text(Described) }
+
+impl Description {
+    fn text(self, cx: &Leaf<'_>) -> Described {
+        match self {
+            Self::Name(symbol) => symbol_name_text(cx, symbol).map_or_else(Default::default, |name| (name.bytes, name.multibyte)),
+            Self::Text(described) => described,
+        }
+    }
+}
+
+fn describe(cx: &Leaf<'_>, mut key: Value, no_angles: bool) -> std::result::Result<Description, Fault> {
     if let Some((head, tail)) = cx.pair(key) {
         if head.integer_value().is_some() && tail.integer_value().is_some() {
-            let (mut out, _) = describe(cx, head, no_angles)?;
+            let (mut out, _) = describe(cx, head, no_angles)?.text(cx);
             out.extend_from_slice(b"..");
-            out.extend(describe(cx, tail, no_angles)?.0);
-            return Ok((out, true));
+            out.extend(describe(cx, tail, no_angles)?.text(cx).0);
+            return Ok(Description::Text((out, true)));
         }
-        if let Some(described) = describe_modified(cx, key, no_angles)? { return Ok(described); }
+        if let Some(described) = describe_modified(cx, key, no_angles)? { return Ok(Description::Text(described)); }
         key = head;
     }
-    if let Some(c) = key.integer_value() { return Ok((character_description(c), true)); }
+    if let Some(c) = key.integer_value() { return Ok(Description::Text((character_description(c), true))); }
     if let Some(name) = symbol_name_text(cx, key) {
-        // GNU gives the name itself without angles, else build_string's.
-        return Ok(if no_angles { (name.bytes, name.multibyte) } else { built(symbol_description(&name.bytes)) });
+        // GNU gives the symbol's name itself without angles, else build_string's.
+        return Ok(if no_angles { Description::Name(key) } else { Description::Text(built(symbol_description(&name.bytes))) });
     }
-    if let Ok(view) = cx.string_view(key) { return Ok((view.bytes, view.multibyte)); }
+    if let Ok(view) = cx.string_view(key) { return Ok(Description::Text((view.bytes, view.multibyte))); }
     Err(Fault::Error("KEY must be an integer, cons, symbol, or string".into()))
 }
 
@@ -166,8 +179,10 @@ fn symbol_description(bytes: &[u8]) -> Vec<u8> {
 
 defsubr! { name = "single-key-description", gnu = "keymap.c:2307", effect = Pure,
 fn single_key_description(cx, key: Value; optional no_angles: Value) {
-    let (bytes, multibyte) = describe(cx, key, no_angles != Value::NIL)?;
-    Ok(cx.make_string(bytes, multibyte))
+    match describe(cx, key, no_angles != Value::NIL)? {
+        Description::Name(symbol) => cx.symbol_name_value(symbol),
+        Description::Text((bytes, multibyte)) => Ok(cx.make_string(bytes, multibyte)),
+    }
 }}
 
 defsubr! { name = "key-description", gnu = "keymap.c:2092", effect = Reads,
@@ -181,14 +196,14 @@ fn key_description(cx, keys: Value; optional prefix: Value) {
     for mut key in all {
         if add_meta {
             if key == meta_prefix || key.integer_value().is_none_or(|c| c & META != 0) {
-                parts.push(describe(cx, meta_prefix, false)?);
+                parts.push(describe(cx, meta_prefix, false)?.text(cx));
                 if key == meta_prefix { continue; }
             } else { key = Value::integer(key.integer_value().unwrap() | META).unwrap(); }
             add_meta = false;
         } else if key == meta_prefix { add_meta = true; continue; }
-        parts.push(describe(cx, key, false)?);
+        parts.push(describe(cx, key, false)?.text(cx));
     }
-    if add_meta { parts.push(describe(cx, meta_prefix, false)?); }
+    if add_meta { parts.push(describe(cx, meta_prefix, false)?.text(cx)); }
     let (bytes, multibyte) = concatenated(&parts);
     Ok(cx.make_string(bytes, multibyte))
 }}

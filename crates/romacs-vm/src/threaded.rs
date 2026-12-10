@@ -251,7 +251,7 @@ mod control_tests {
                 ControlKind::Resume {
                     exit: Escape::Normal(Value::TRUE),
                     diagnostic: None,
-                    replaced: false,
+                    marks: crate::mutator::QuitMarks::default(),
                 },
                 "invalid image resume depth",
             ),
@@ -335,7 +335,7 @@ mod control_tests {
                 kind: ControlKind::Resume {
                     exit: Escape::Throw(tag, payload),
                     diagnostic: None,
-                    replaced: false,
+                    marks: crate::mutator::QuitMarks::default(),
                 },
                 dest: 0,
                 target: 0,
@@ -371,7 +371,7 @@ mod control_tests {
                 kind: ControlKind::Resume {
                     exit: Escape::Normal(payload),
                     diagnostic: None,
-                    replaced: false,
+                    marks: crate::mutator::QuitMarks::default(),
                 },
                 dest: 0,
                 target: 0,
@@ -383,7 +383,7 @@ mod control_tests {
             kind: ControlKind::Resume {
                 exit: Escape::Signal(conditions, payload),
                 diagnostic: None,
-                replaced: false,
+                marks: crate::mutator::QuitMarks::default(),
             },
             dest: 0,
             target: 0,
@@ -1134,8 +1134,8 @@ enum ControlKind {
     Protect {
         end: usize,
     },
-    /// REPLACED: `quit_replaced` as the cleanup found it, which its resume restores.
-    Resume { exit: Escape, diagnostic: Option<String>, replaced: bool },
+    /// MARKS: the quit marks as the cleanup found them, which its resume restores.
+    Resume { exit: Escape, diagnostic: Option<String>, marks: crate::mutator::QuitMarks },
 }
 impl Control {
     fn is_cleanup(&self) -> bool {
@@ -1340,9 +1340,9 @@ fn land(e: &mut Engine<'_>, original: &Option<String>) -> Option<usize> {
     match control.kind {
         ControlKind::Protect { end } => {
             // Its cleanup runs until `Op::ResumeExit' pops the record.
-            let replaced = e.vm.mutator.cleanup_begins();
+            let marks = e.vm.mutator.cleanup_begins();
             e.controls.push(Control {
-                kind: ControlKind::Resume { exit: escape, diagnostic: original.clone(), replaced },
+                kind: ControlKind::Resume { exit: escape, diagnostic: original.clone(), marks },
                 dest: control.dest, target: end, dynamic: control.dynamic, registry: None,
             });
         }
@@ -2951,8 +2951,8 @@ fn direct_generic(mut e: Eng<'_, '_>, pc: Pc<'_>) -> Value {
     if target == Value::UNBOUND || target == Value::NIL {
         return raise_called(en, "void-function", slot_idx);
     }
-    // An autoload cell is resolved from its symbol, which it must name.
-    if target.tag_is(7) || target.tag_is(3) && (autoload(en, target) || lambda_list(en, target)) {
+    // An autoload cell is resolved from its symbol, which it must name; `t` is a symbol too.
+    if target.tag_is(7) || target == Value::TRUE || target.tag_is(3) && (autoload(en, target) || lambda_list(en, target)) {
         return invoke_full(e, pc, Value::reference(slot_idx + 1, 7), start, argc);
     }
     // GNU eval.c:3158-3160 names the called SYMBOL, not its cell's value.
@@ -4065,8 +4065,8 @@ fn take_step<'x>(
             // goes on, as `Op::ResumeExit` resumes a protect region's.
             if pc.is_k(1) && e.controls.len() > e.controls_base
                 && e.controls.last().is_some_and(Control::is_cleanup) {
-                let Some(Control { kind: ControlKind::Resume { exit, diagnostic, replaced }, .. }) = e.controls.pop() else { unreachable!("a cleanup's record resumes") };
-                e.vm.mutator.quit_replaced = replaced;
+                let Some(Control { kind: ControlKind::Resume { exit, diagnostic, marks }, .. }) = e.controls.pop() else { unreachable!("a cleanup's record resumes") };
+                e.vm.mutator.cleanup_ends(marks);
                 e.escape = Some(exit);
                 e.escape_hooked = true;
                 e.error = diagnostic;
@@ -5830,10 +5830,10 @@ fn cold_exit_control(e: &mut Engine<'_>, op: Op) -> Result<()> {
             let Some(control) = e.controls.pop() else {
                 return Err("invalid image resume depth".into());
             };
-            let ControlKind::Resume { exit, diagnostic, replaced } = control.kind else {
+            let ControlKind::Resume { exit, diagnostic, marks } = control.kind else {
                 return Err("invalid image resume region".into());
             };
-            e.vm.mutator.quit_replaced = replaced;
+            e.vm.mutator.cleanup_ends(marks);
             match exit {
                 Escape::Normal(value) => {
                     e.set_reg(control.dest, value);

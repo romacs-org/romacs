@@ -708,7 +708,8 @@ fn a_quit_ending_a_wait_is_the_next_key() {
 /// A wait C-g ends through an unwind-protect: a cleanup's own error that
 /// replaces the quit is the wait's error and leaves no quit for the next
 /// read (romacs#144), and a quit the cleanup itself raises, or resumes,
-/// still ends the wait as one.
+/// still ends the wait as one, also after the cleanup caught an error of
+/// its own, as pinned GNU (45b0f769) ends it.
 #[test]
 fn a_cleanup_error_replacing_a_quit_is_the_waits_error() {
     let (mut vm, signal) = busy_vm();
@@ -719,13 +720,15 @@ fn a_cleanup_error_replacing_a_quit_is_the_waits_error() {
         (outcome, vm.take_quit_key())
     };
     for replaced in ["(unwind-protect (while t) (error \"cleanup\"))",
-                     "(unwind-protect (unwind-protect (while t) (error \"cleanup\")) (ignore))"] {
+                     "(unwind-protect (unwind-protect (while t) (error \"cleanup\")) (ignore))",
+                     "(unwind-protect (unwind-protect (while t) (error \"cleanup\")) (condition-case nil (error \"caught\") (error nil)))"] {
         let (outcome, quit) = wait(&mut vm, replaced);
         assert!(outcome.as_ref().is_err_and(|e| e.contains("cleanup")), "{replaced}: {outcome:?}");
         assert!(!quit, "{replaced}: no quit pending");
     }
     for quit in ["(unwind-protect (while t) (ignore))", "(unwind-protect nil (while t))",
-                 "(unwind-protect (error \"body\") (while t))"] {
+                 "(unwind-protect (error \"body\") (while t))",
+                 "(unwind-protect (while t) (condition-case nil (error \"caught\") (error nil)))"] {
         assert_eq!(wait(&mut vm, quit), (Ok(None), true), "{quit}");
     }
 }
@@ -742,6 +745,21 @@ fn a_cleanup_error_replacing_a_quit_in_an_expansion_runs_the_macro_once() {
           (error "cleanup")))
       (list (condition-case e (eval '(rt-m) t) (error e) (quit 'quit)) rt-n))"#;
     assert_eq!(eval(&mut vm, source), "((error \"cleanup\") 1)");
+}
+
+/// Two expansions a quit leaves, the first by its cleanup's error: the
+/// second's plain quit leaves the first's error the wait's, as pinned GNU
+/// (45b0f769), which never expands the second, signals it.
+#[test]
+fn a_later_expansions_quit_keeps_an_earlier_cleanup_error() {
+    let (mut vm, _signal) = busy_vm();
+    let source = r#"(progn
+      (defmacro rt-a () (unwind-protect (let ((i 0)) (while t (when (> (setq i (1+ i)) 1000) (setq quit-flag t)))) (error "cleanup")))
+      (defmacro rt-b () (let ((i 0)) (while t (when (> (setq i (1+ i)) 1000) (setq quit-flag t)))))
+      (eval '(progn (rt-a) (rt-b)) t))"#;
+    let outcome = vm.eval_as_wait(source).map(|value| value.map(|value| value.display().unwrap()));
+    assert!(outcome.as_ref().is_err_and(|e| e.contains("cleanup")), "{outcome:?}");
+    assert!(!vm.take_quit_key(), "no quit pending");
 }
 
 /// Text long enough that one motion over it outlasts the press.

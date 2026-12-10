@@ -1131,7 +1131,7 @@ impl Leaf<'_> {
             comment_end_can_be_escaped: flag(2),
             multibyte_syntax_as_symbol: flag(3),
             open_paren_in_column_0_is_defun_start: flag(4),
-            comment_use_syntax_ppss: flag(5),
+            comment_use_syntax_ppss: flag(5), propertize_zv: Some(zv),
             propertize_done: flag(0).then(|| match done.integer_value().unwrap_or(-1) { done if done < zv => done, _ => i64::MAX }),
         };
         Ok((flags, options))
