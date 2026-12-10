@@ -1059,6 +1059,7 @@ Raise an error when current buffer is not a source editing buffer."
 
 (defvar-local org-src--split-window nil
   "Window created by `org-src--switch-in-split' for this edit buffer, or nil.")
+(put 'org-src--split-window 'permanent-local t)
 
 (defun org-src--switch-in-split (buffer context side)
   "Switch to BUFFER in a window split off the selected one on SIDE.
