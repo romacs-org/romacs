@@ -17,8 +17,23 @@ use super::shared::PageTexture;
 use super::shared::lock;
 use super::{Ack, Binding, Gpu, Key, Shared, StreamId, ack_of, count};
 
-/// Longest the import thread waits for one copy before giving the frame up.
+/// Longest the import thread waits for the GPU to finish one paint.
 const COPY_WAIT: Duration = Duration::from_secs(1);
+
+/// Why a paint was not delivered.
+enum Refusal {
+    /// Given up before the GPU was handed its pixels: acked, and the
+    /// stream goes on.
+    Dropped(String),
+    /// The GPU did not finish with what it was handed in time and may
+    /// still be reading the peer's buffer: no ack, and the stream ends,
+    /// so the peer never writes over memory in use.
+    Unfinished(String),
+}
+
+impl From<String> for Refusal {
+    fn from(error: String) -> Self { Refusal::Dropped(error) }
+}
 
 /// A DMA-BUF a paint names, whichever class carried it: SIZE pixels of
 /// FOURCC with MODIFIER, each plane's (offset, stride) beside its
@@ -77,30 +92,44 @@ impl<W: Fn()> Importer<W> {
     fn key(&self, producer: u64) -> Key { Key { stream: self.stream, producer } }
 
     /// Do what EVENT asks; the ack it gets, when it is a paint.
-    pub fn handle(&mut self, event: Event) -> Option<Ack> {
+    ///
+    /// # Errors
+    /// The GPU did not finish with a paint's buffer in time
+    /// ([`Refusal::Unfinished`]): the paint is not acked, and the stream
+    /// must end.
+    pub fn handle(&mut self, event: Event) -> Result<Option<Ack>, String> {
         let result = match &event {
             Event::Paint(paint, fds) => self.paint(self.key(paint.page), &Buffer::browser(paint, fds)),
             Event::Popup(popup, fds) => self.popup(popup, fds),
             Event::Shm(paint) => self.shm(paint),
             Event::Dmabuf(paint, fds) => self.paint(self.key(paint.producer), &Buffer::surface(paint, fds)),
-            Event::Invalid(_, error) => Err(error.clone()),
-            Event::Hide(_) | Event::Map(..) | Event::Unmap(_) => {
-                self.note(event);
-                return None;
-            }
+            Event::Invalid(_, error) => Err(Refusal::Dropped(error.clone())),
+            Event::Hide(_) | Event::Map(..) | Event::Unmap(_) => return self.note(event).map(|()| None),
+        };
+        let result = match result {
+            Err(Refusal::Unfinished(error)) => return Err(error),
+            Err(Refusal::Dropped(error)) => Err(error),
+            Ok(delivered) => Ok(delivered),
         };
         let ack = ack_of(&event);
         match ack {
             Some(Ack::Browser(producer, seq) | Ack::Surface(producer, seq)) => count(producer, seq, result),
             None => tracing::warn!(error = ?result.err(), "external frame record refused"),
         }
-        ack
+        Ok(ack)
     }
 
     /// Do what EVENT, which is no paint, asks.
-    fn note(&mut self, event: Event) {
+    ///
+    /// # Errors
+    /// The GPU did not finish restoring a page under its popup in time.
+    fn note(&mut self, event: Event) -> Result<(), String> {
         let result = match event {
-            Event::Hide(page) => self.hide(page).map(drop),
+            Event::Hide(page) => match self.hide(page) {
+                Err(Refusal::Unfinished(error)) => return Err(error),
+                Err(Refusal::Dropped(error)) => Err(error),
+                Ok(_) => Ok(()),
+            },
             Event::Map(map, fd) => self.regions.map(map, &fd),
             Event::Unmap(region) => self.regions.unmap(region).then_some(()).ok_or_else(|| format!("region {region} is not mapped")),
             _ => Ok(()),
@@ -108,6 +137,7 @@ impl<W: Fn()> Importer<W> {
         if let Err(error) = result {
             tracing::warn!(stream = self.stream.0, %error, "external frame record not applied");
         }
+        Ok(())
     }
 
     /// Where KEY's paint of SIZE goes: its binding and the device; `None`
@@ -131,7 +161,7 @@ impl<W: Fn()> Importer<W> {
     /// surface binding. `Ok(true)` when delivered, `Ok(false)` when KEY
     /// has no surface binding, there is no device, or the binding changed
     /// before delivery; `Err` when the import failed.
-    fn paint(&mut self, key: Key, buffer: &Buffer<'_>) -> Result<bool, String> {
+    fn paint(&mut self, key: Key, buffer: &Buffer<'_>) -> Result<bool, Refusal> {
         let Some((binding, gpu)) = self.target(key, buffer.size)? else { return Ok(false) };
         let format = buffer.format()?;
         let (texture, fresh, mut popup) = match self.shared.kept(key, binding, gpu.generation) {
@@ -159,7 +189,7 @@ impl<W: Fn()> Importer<W> {
     /// Copy POPUP, a paint of its page's popup widget with its planes in
     /// FDS, and draw it over the page's view; as [`Importer::paint`] says.
     /// A page whose view was never copied draws no popup.
-    fn popup(&mut self, popup: &PopupPaint, fds: &[OwnedFd]) -> Result<bool, String> {
+    fn popup(&mut self, popup: &PopupPaint, fds: &[OwnedFd]) -> Result<bool, Refusal> {
         let (key, buffer) = (self.key(popup.paint.page), Buffer::browser(&popup.paint, fds));
         let Some((binding, gpu)) = self.target(key, buffer.size)? else { return Ok(false) };
         let format = buffer.format()?;
@@ -182,7 +212,7 @@ impl<W: Fn()> Importer<W> {
 
     /// PAGE's popup closed: copy the view under it back. Whether a page
     /// with a popup shown was delivered.
-    fn hide(&mut self, page: u64) -> Result<bool, String> {
+    fn hide(&mut self, page: u64) -> Result<bool, Refusal> {
         let key = self.key(page);
         let (Some(binding), Some(gpu)) = (self.shared.binding(key), self.shared.gpu()) else { return Ok(false) };
         let Some(mut kept) = self.shared.kept(key, binding, gpu.generation) else { return Ok(false) };
@@ -192,9 +222,10 @@ impl<W: Fn()> Importer<W> {
     }
 
     /// Upload PAINT's pixels, copied out of its region, into its
-    /// producer's texture, as [`Importer::paint`] says. The queue takes
-    /// its own copy of the pixels: the region is free once this returns.
-    fn shm(&mut self, paint: &ShmPaint) -> Result<bool, String> {
+    /// producer's texture, as [`Importer::paint`] says, and wait until
+    /// the upload is done: a surface no window shows submits nothing else
+    /// that would, and its uploads' staging would pile up unbounded.
+    fn shm(&mut self, paint: &ShmPaint) -> Result<bool, Refusal> {
         let (key, size, format) = (self.key(paint.producer), (paint.width, paint.height), shm_format(paint.format));
         let Some((binding, gpu)) = self.target(key, size)? else { return Ok(false) };
         let span = paint.span().map_err(|error| error.to_string())?;
@@ -207,6 +238,7 @@ impl<W: Fn()> Importer<W> {
         let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(paint.stride), rows_per_image: Some(paint.height) };
         let extent = wgpu::Extent3d { width: paint.width, height: paint.height, depth_or_array_layers: 1 };
         gpu.queue.write_texture(texture.as_image_copy(), &pixels, layout, extent);
+        wait(&gpu, gpu.queue.submit([]))?;
         Ok(self.deliver(key, PageTexture { binding, texture, generation: gpu.generation, popup: None }, fresh))
     }
 
@@ -222,16 +254,23 @@ impl<W: Fn()> Importer<W> {
 }
 
 /// Copy BUFFER into TEXTURE on GPU and wait until it is done.
-fn copy(gpu: &Gpu, buffer: &Buffer<'_>, texture: &wgpu::Texture) -> Result<(), String> {
+fn copy(gpu: &Gpu, buffer: &Buffer<'_>, texture: &wgpu::Texture) -> Result<(), Refusal> {
     let planes: Vec<_> = buffer.planes.iter().zip(buffer.fds).map(|(&(offset, stride), fd)| romacs_dmabuf::Plane { fd: fd.as_fd(), offset, stride }).collect();
     let (width, height) = buffer.size;
     let dmabuf = romacs_dmabuf::Dmabuf { width, height, fourcc: buffer.fourcc, modifier: buffer.modifier, planes: &planes };
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let copied = romacs_dmabuf::copy_into(&gpu.device, &gpu.queue, &dmabuf, texture);
     if let Some(error) = pollster::block_on(scope.pop()) {
-        return Err(format!("the copy was refused: {error}"));
+        return Err(Refusal::Dropped(format!("the copy was refused: {error}")));
     }
-    let submission = copied?;
+    wait(gpu, copied?)
+}
+
+/// Wait until SUBMISSION on GPU is done.
+///
+/// # Errors
+/// [`Refusal::Unfinished`] when it is not done within [`COPY_WAIT`].
+fn wait(gpu: &Gpu, submission: wgpu::SubmissionIndex) -> Result<(), Refusal> {
     let wait = wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(COPY_WAIT) };
-    gpu.device.poll(wait).map(drop).map_err(|error| format!("waiting for the copy: {error}"))
+    gpu.device.poll(wait).map(drop).map_err(|error| Refusal::Unfinished(format!("waiting for the GPU: {error}")))
 }

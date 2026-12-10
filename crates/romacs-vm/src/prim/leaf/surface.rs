@@ -18,6 +18,16 @@ fn integer(n: u64) -> Out {
     i64::try_from(n).map_err(|error| Fault::Error(error.to_string())).and_then(|n| Value::integer(n).map_err(Fault::Error))
 }
 
+/// A connection to the local socket PATH, made without waiting: a peer
+/// whose listen queue is full refuses it at once (`EAGAIN`) rather than
+/// freezing the evaluator. The stream blocks from then on, for the
+/// display's import thread.
+fn connect(path: &std::path::Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+    let stream = std::os::unix::net::UnixStream::from(crate::host::connect_local_nonblocking(path)?);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
 impl Leaf<'_> {
     /// `romacs-surface-destroy` ID: free a live surface; a freed or unknown
     /// one is left alone, so a finalizer after an explicit destroy is safe.
@@ -47,17 +57,18 @@ impl Leaf<'_> {
         if !self.vm.with_display(|display| display.open).unwrap_or(false) {
             return Err(Fault::Error("no display: surfaces need a GUI session".into()));
         }
-        let stream = crate::host::connect_local(std::path::Path::new(&file)).map_err(|error| Fault::Error(format!("{file}: {error}")))?;
+        let stream = connect(std::path::Path::new(&file)).map_err(|error| Fault::Error(format!("{file}: {error}")))?;
         let attached = self.vm.with_display(|display| display.host.attach_surface_stream(stream));
         integer(attached.unwrap_or_else(|| Err("the display closed".into())).map_err(Fault::Error)?)
     }
 
     /// `romacs-surface-detach-stream` STREAM: t when STREAM was attached
-    /// and is now detached, nil when it was not.
+    /// and is now detached, nil when it was not. A busy display signals,
+    /// the stream still attached.
     pub(crate) fn surface_detach_stream(&mut self, stream: Value) -> Out {
         let stream = id(stream)?;
-        let detached = self.vm.with_display(|display| display.host.detach_surface_stream(stream)).unwrap_or(false);
-        Ok(if detached { Value::TRUE } else { Value::NIL })
+        let detached = self.vm.with_display(|display| display.host.detach_surface_stream(stream)).unwrap_or(Ok(false));
+        Ok(if detached.map_err(Fault::Error)? { Value::TRUE } else { Value::NIL })
     }
 
     /// `romacs-surface-bind` STREAM PRODUCER: a fresh surface on the open

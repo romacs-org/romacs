@@ -340,6 +340,21 @@ const KEY_CODES: &[(KeyCode, &str)] = &[
     (KeyCode::F10, "F10"), (KeyCode::F11, "F11"), (KeyCode::F12, "F12"),
 ];
 
+/// The modifiers HELD as a key edge of CODE says them: a modifier key's
+/// own bit set as it is pressed and clear as it is released, whenever the
+/// platform's `ModifiersChanged` comes (on Wayland, after the key). Alt is
+/// meta, as GNU's default makes it.
+fn edge_modifiers(held: u32, code: &str, pressed: bool) -> u32 {
+    let bit = match code {
+        "ShiftLeft" | "ShiftRight" => TransportModifierBit::Shift,
+        "ControlLeft" | "ControlRight" => TransportModifierBit::Ctrl,
+        "AltLeft" | "AltRight" => TransportModifierBit::Meta,
+        "SuperLeft" | "SuperRight" => TransportModifierBit::Super,
+        _ => return held,
+    };
+    if pressed { held | bit.mask() } else { held & !bit.mask() }
+}
+
 /// KEY's W3C `KeyboardEvent.code`, for a key edge: `None` for a key the
 /// table does not name.
 pub(super) fn physical_key_code(key: PhysicalKey) -> Option<&'static str> {
@@ -352,8 +367,12 @@ impl RenderApp {
     /// evaluator: only while it asked for them, and of a key the table
     /// names. It goes besides the key's ordinary event.
     pub(super) fn send_key_edge(&self, key: PhysicalKey, pressed: bool, repeat: bool) {
-        let Some(code) = physical_key_code(key).filter(|_| self.key_edges) else { return };
-        self.comms.send_input(InputEvent::KeyEdge(KeyEdge { code: Some(code), pressed, repeat, modifiers: self.modifiers }));
+        if !self.key_edges {
+            return;
+        }
+        let Some(code) = physical_key_code(key) else { return };
+        let modifiers = edge_modifiers(self.modifiers, code, pressed);
+        self.comms.send_input(InputEvent::KeyEdge(KeyEdge { code: Some(code), pressed, repeat, modifiers }));
     }
 
     /// The window lost focus: every key the evaluator heard held is let

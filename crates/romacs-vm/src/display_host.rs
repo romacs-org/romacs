@@ -209,7 +209,9 @@ pub trait DisplayHost {
     }
     /// Detach stream STREAM: its producers' paints are dropped and its
     /// socket closed. Whether it was attached.
-    fn detach_surface_stream(&mut self, _stream: u64) -> bool { false }
+    /// # Errors
+    /// The display's refusal (busy); the stream stays attached.
+    fn detach_surface_stream(&mut self, _stream: u64) -> Result<bool, String> { Ok(false) }
     /// Draw PRODUCER's paints on stream STREAM as surface ID, from its
     /// next paint on.
     /// # Errors

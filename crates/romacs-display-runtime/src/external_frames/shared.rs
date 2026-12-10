@@ -55,6 +55,9 @@ pub(crate) struct Mail {
     pub installs: Vec<Install>,
     /// The surfaces whose texture, already shown, was written.
     pub painted: HashSet<u32>,
+    /// The import threads that ended, each by its stream and the serial
+    /// its start was given.
+    pub ended: Vec<(StreamId, u64)>,
 }
 
 /// Where a producer's paints go: SURFACE, as bound at EPOCH.
@@ -137,6 +140,9 @@ impl Shared {
 
     /// STREAM is attached, from now on.
     pub fn open_stream(&self, stream: StreamId) { lock(&self.streams).live.insert(stream); }
+
+    /// Whether STREAM is attached.
+    pub fn is_open(&self, stream: StreamId) -> bool { lock(&self.streams).live.contains(&stream) }
 
     /// STREAM is detached: its bindings and textures go. Whether it was
     /// attached.
@@ -234,6 +240,9 @@ impl Shared {
 
     /// What the import threads left since the last take.
     pub fn take_mail(&self) -> Mail { std::mem::take(&mut *lock(&self.mail)) }
+
+    /// The import thread started as SERIAL on STREAM ended.
+    pub fn ended(&self, stream: StreamId, serial: u64) { lock(&self.mail).ended.push((stream, serial)); }
 
     /// The keys whose texture is kept.
     #[cfg(test)]

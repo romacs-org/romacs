@@ -947,8 +947,8 @@ fn key_edges_go_only_while_asked_for() {
     assert!(key_edges(&emacs).is_empty(), "off by default");
 
     app.handle_config(crate::thread_comm::ConfigCommand::KeyEdges(true));
-    app.modifiers = TransportModifierBit::Ctrl.mask();
     app.send_key_edge(PhysicalKey::Code(KeyCode::ControlLeft), true, false);
+    app.modifiers = TransportModifierBit::Ctrl.mask();
     app.send_key_edge(PhysicalKey::Code(KeyCode::KeyW), true, false);
     app.send_key_edge(PhysicalKey::Code(KeyCode::KeyW), true, true);
     app.send_key_edge(PhysicalKey::Code(KeyCode::NumpadAdd), true, false);
@@ -961,4 +961,25 @@ fn key_edges_go_only_while_asked_for() {
     app.handle_config(crate::thread_comm::ConfigCommand::KeyEdges(false));
     app.send_key_edge(PhysicalKey::Code(KeyCode::KeyW), true, false);
     assert!(key_edges(&emacs).is_empty(), "off again");
+}
+
+/// A bare modifier's own edges say it held as it goes down and let go as
+/// it comes up, before the platform's `ModifiersChanged` (Wayland sends it
+/// after the key) and after it alike.
+#[test]
+fn a_bare_modifier_edge_carries_its_own_bit() {
+    let (mut app, emacs) = make_test_app_with_input(200, 100, 1.0);
+    app.handle_config(crate::thread_comm::ConfigCommand::KeyEdges(true));
+    let (ctrl, alt) = (TransportModifierBit::Ctrl.mask(), TransportModifierBit::Meta.mask());
+    app.send_key_edge(PhysicalKey::Code(KeyCode::ControlLeft), true, false);
+    app.modifiers = ctrl;
+    app.send_key_edge(PhysicalKey::Code(KeyCode::ControlLeft), false, false);
+    app.modifiers = 0;
+    app.send_key_edge(PhysicalKey::Code(KeyCode::AltRight), true, false);
+    app.modifiers = alt | ctrl;
+    app.send_key_edge(PhysicalKey::Code(KeyCode::ShiftLeft), true, false);
+    let got: Vec<(Option<&str>, bool, u32)> = key_edges(&emacs).into_iter().map(|edge| (edge.code, edge.pressed, edge.modifiers)).collect();
+    let shift = TransportModifierBit::Shift.mask();
+    assert_eq!(got, [(Some("ControlLeft"), true, ctrl), (Some("ControlLeft"), false, 0), (Some("AltRight"), true, alt),
+                     (Some("ShiftLeft"), true, alt | ctrl | shift)]);
 }

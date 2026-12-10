@@ -12,6 +12,8 @@ use romacs_display_protocol::key_edge::{KeyEdge, modifier_names};
 
 /// The variable that asks for key edges, buffer-local (lisp/vm/keyboard.el).
 const KEY_EDGE_EVENTS: &str = "romacs-key-edge-events";
+/// Non-nil once any buffer asked: its watcher sets it (lisp/vm/keyboard.el).
+const KEY_EDGES_ASKED: &str = "romacs--key-edges-asked";
 
 impl Vm {
     /// Tell the display whether the selected window's buffer wants key
@@ -19,7 +21,9 @@ impl Vm {
     /// frame (`frame_snapshot`) or finds the shown one current
     /// (`display_stale`).
     pub(crate) fn publish_key_edges(&mut self) -> Result<()> {
-        let wanted = self.selected_buffer_wants_key_edges()?;
+        // Until a buffer first asks, one global read and nothing more.
+        let asked = self.slot(KEY_EDGES_ASKED);
+        let wanted = self.variable_value(asked)? != Value::NIL && self.selected_buffer_wants_key_edges()?;
         self.with_display(|display| {
             if display.key_edges != wanted {
                 display.key_edges = wanted;

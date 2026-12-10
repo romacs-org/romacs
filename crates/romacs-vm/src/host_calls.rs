@@ -219,7 +219,7 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
         fn update_document(&mut self, id: u32, change: romacs_display_protocol::document::DocumentChange) -> Result<(), String>;
         fn bind_browser_surface(&mut self, page: u64, id: u32) -> Result<(), String>;
         fn attach_surface_stream(&mut self, stream: std::os::unix::net::UnixStream) -> Result<u64, String>;
-        fn detach_surface_stream(&mut self, stream: u64) -> bool;
+        fn detach_surface_stream(&mut self, stream: u64) -> Result<bool, String>;
         fn bind_external_surface(&mut self, stream: u64, producer: u64, id: u32) -> Result<(), String>;
         fn unbind_external_surface(&mut self, stream: u64, producer: u64);
         fn set_key_edges(&mut self, on: bool);

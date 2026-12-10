@@ -54,34 +54,30 @@ impl PaintSender {
     }
 
     /// Stream `stream_id` is detached: its producers' paints are dropped at
-    /// once, and its socket closed. Whether it was attached; a command
-    /// the full channel refused still ends the stream's thread when the
-    /// peer hangs up.
+    /// once, and its socket closed. Whether it was attached.
     ///
     /// # Errors
-    /// The render thread is gone.
+    /// The channel is full, or the render thread is gone: the stream
+    /// stays attached, for a retry.
     pub fn detach_external_frames(&self, stream_id: u64) -> Result<bool, String> {
         romacs_display_protocol::call_count::count("sender.detach_external_frames");
-        if !self.external_bindings.close_stream(StreamId(stream_id)) {
+        let id = StreamId(stream_id);
+        if !self.external_bindings.is_open(id) {
             return Ok(false);
         }
-        self.send_asset(AssetCommand::ExternalFramesDetach { stream_id }).map(|_| true)
+        if !self.send_asset(AssetCommand::ExternalFramesDetach { stream_id })? {
+            return Err("the display's channel is full".to_owned());
+        }
+        Ok(self.external_bindings.close_stream(id))
     }
 
     /// Paints of PRODUCER on stream `stream_id` draw as SURFACE, from the
     /// next one on: bound here and now, so the producer, shown next,
-    /// paints into it. A surface it showed as before goes to the render
-    /// thread to be freed; false when the full channel refused it.
-    ///
-    /// # Errors
-    /// The render thread is gone.
-    pub fn bind_external_surface(&self, stream_id: u64, producer: u64, surface: u32) -> Result<bool, String> {
+    /// paints into it. A surface it showed as before keeps its last
+    /// picture until its owner frees it.
+    pub fn bind_external_surface(&self, stream_id: u64, producer: u64, surface: u32) {
         romacs_display_protocol::call_count::count("sender.bind_external_surface");
-        let key = Key { stream: StreamId(stream_id), producer };
-        match self.external_bindings.bind(key, surface).filter(|old| *old != surface) {
-            Some(old) => self.send_asset(AssetCommand::ModelFree { id: old }),
-            None => Ok(true),
-        }
+        self.external_bindings.bind(Key { stream: StreamId(stream_id), producer }, surface);
     }
 
     /// PRODUCER's paints on stream `stream_id` are dropped from now on; the

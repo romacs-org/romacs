@@ -220,3 +220,40 @@ fn a_page_painting_asks_frames_only_of_the_window_showing_it() {
     assert!(asked_a > 0, "the window showing the page draws it");
     assert_eq!(asked_b, 0, "the other window is never asked a frame");
 }
+
+/// A peer the import thread refuses (its hello shares no class) hears the
+/// end at once, though the render thread holds a duplicate of its socket;
+/// the render thread lets that duplicate go at its next service.
+#[test]
+fn a_refused_peer_hears_the_end_and_its_socket_is_let_go() {
+    let (mut app, emacs) = app();
+    let waker = winit::event_loop::EventLoopProxy::new(Arc::new(Wakes::default()));
+    app.process_commands_with_waker(Some(waker.clone()));
+    let helper = attach(&emacs);
+    app.process_commands_with_waker(Some(waker));
+    helper.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
+    let mut hello = Vec::new();
+    Hello { epoch: 0, pid: 1, classes: vec![romacs_record::ClassRange::new(77, "other", 1..=1)] }.record().encode_into(&mut hello);
+    romacs_record::channel::send_all(&helper, &hello, &[]).expect("hello");
+    let mut buffer = [0u8; 256];
+    while romacs_record::channel::receive(&helper, &mut buffer, &mut Vec::new()).expect("the end, not a timeout") > 0 {}
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.external_frames.reading.is_empty() {
+        assert!(Instant::now() < deadline, "the ended thread's socket is still held");
+        app.service_external_frames();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// An ended thread's note lets go only its own socket: one attached since
+/// on the same stream keeps reading.
+#[test]
+fn an_ended_thread_lets_go_only_its_own_socket() {
+    let mut frames = super::ExternalFrames::new(Arc::default());
+    let (socket, _peer) = UnixStream::pair().expect("a socketpair");
+    frames.reading.insert(STREAM, (2, socket));
+    frames.forget_ended(&[(STREAM, 1)]);
+    assert!(frames.reading.contains_key(&STREAM), "a later attach's socket stays");
+    frames.forget_ended(&[(STREAM, 2)]);
+    assert!(frames.reading.is_empty());
+}

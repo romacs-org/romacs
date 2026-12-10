@@ -31,11 +31,12 @@ impl romacs_vm::DisplayHost for Display {
         log.attached.push(stream);
         Ok(log.attached.len() as u64 + 6)
     }
-    fn detach_surface_stream(&mut self, stream: u64) -> bool {
+    fn detach_surface_stream(&mut self, stream: u64) -> Result<bool, String> {
         let mut log = self.0.borrow_mut();
+        if stream == 13 { return Err("the display's channel is full".into()) }
         let known = (7..7 + log.attached.len() as u64).contains(&stream) && !log.detached.contains(&stream);
         if known { log.detached.push(stream); }
-        known
+        Ok(known)
     }
     fn bind_external_surface(&mut self, stream: u64, producer: u64, id: u32) -> Result<(), String> {
         self.0.borrow_mut().bound.push((stream, producer, id));
@@ -99,6 +100,7 @@ fn a_failed_connection_or_bad_ids_signal() {
     assert!(eval(&mut vm, "(romacs-surface-bind -1 1)").contains("natnump"));
     assert!(eval(&mut vm, "(romacs-surface-unbind 1 'x)").contains("natnump"));
     assert!(log.borrow().attached.is_empty() && log.borrow().bound.is_empty());
+    assert!(eval(&mut vm, "(romacs-surface-detach-stream 13)").contains("channel is full"), "a busy display signals");
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
@@ -111,4 +113,26 @@ fn without_a_display_there_is_no_stream_and_no_surface() {
     assert!(got.contains("no display"), "{got}");
     assert_eq!(eval(&mut batch, "(list (romacs-surface-bind 1 1) (romacs-surface-detach-stream 1) (romacs-surface-unbind 1 1))"), "(nil nil nil)");
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// A peer that never accepts, its listen queue full: connecting fails at
+/// once instead of freezing the evaluator.
+#[test]
+fn a_full_listen_queue_refuses_at_once() {
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, listen, socket};
+    let (mut vm, log) = session();
+    let dir = std::env::temp_dir().join(format!("romacs-surface-stream-{}-full", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("peer.sock");
+    let listener = socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+    bind(&listener, &SocketAddrUnix::new(&path).unwrap()).unwrap();
+    listen(&listener, 0).unwrap();
+    let started = std::time::Instant::now();
+    let refused = (0..64).map(|_| eval(&mut vm, &format!("(romacs-surface-connect-stream {:?})", path.to_str().unwrap())))
+        .find(|got| got.starts_with("ERROR"));
+    assert!(refused.as_ref().is_some_and(|got| got.contains("unavailable")), "a full queue refuses: {refused:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "never waited: {:?}", started.elapsed());
+    assert!(!log.borrow().attached.is_empty(), "the queue took some first");
+    let _ = std::fs::remove_dir_all(&dir);
 }

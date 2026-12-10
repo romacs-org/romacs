@@ -19,8 +19,13 @@ primitives in =crates/romacs-vm/src/prims/surface.rs=.
 - Lisp *binds* (stream, producer) to a surface.  A paint of a producer
   bound to nothing is dropped.  Each paint replaces the surface's
   picture; a texture is made again only when the size or format changes.
-- *Every paint is acked*, dropped or not, once its pixels were copied
-  out.  After its ack the peer may reuse the buffer.
+- *Every paint is acked*, dropped or not, once the GPU is done with its
+  pixels.  After its ack the peer may reuse the buffer.  When the GPU
+  does not finish a paint within a second, it may still be reading the
+  buffer: that paint gets no ack, and Romacs ends the stream.
+- However a stream ends (the peer's hello shares no class, a record
+  cannot be read, a timeout), Romacs shuts the socket: the peer reads
+  end of file.
 
 * Lisp
 
@@ -28,19 +33,21 @@ primitives in =crates/romacs-vm/src/prims/surface.rs=.
 
 Connect to the unix socket at PATH and hand it to the display: the
 stream's id, a natural number.  Signals when there is no display (=--batch=)
-or the connection fails.
+or the connection fails.  It never waits: a peer whose listen queue is
+full refuses at once.
 
 ** =(romacs-surface-detach-stream ID)=
 
 Close stream ID; its producers' bindings go with it.  =t= when it was
-attached, else =nil=.
+attached, else =nil=.  Signals while the display is too busy to take the
+request; the stream stays attached, for a retry.
 
 ** =(romacs-surface-bind STREAM PRODUCER)=
 
 A new surface id showing PRODUCER's paints on STREAM, from its next paint
 on; =nil= without a display.  Show it as a display spec
 =(surface :id ID ...)=.  Binding a producer again moves it to the new
-surface.
+surface; the old one keeps its last picture until it is destroyed.
 
 ** =(romacs-surface-unbind STREAM PRODUCER)=
 
@@ -74,9 +81,12 @@ press and release as the special event
 - PRESSED: =t= for a press, =nil= for a release.
 - REPEAT: =t= for a press the platform repeats while the key is held.
 - MODIFIERS: the modifier symbols held, in =event-modifiers= order
-  (=shift control meta alt super hyper=).
+  (=shift control meta alt super hyper=).  Alt reads as =meta=.  A
+  modifier key's own edge counts itself held as it goes down and let go
+  as it comes up.
 
-A modifier pressed alone sends its edges too.  When the frame loses focus
+A modifier pressed alone sends its edges too.  Compare CODE with
+=equal= (it is a string); =reset= is a symbol.  When the frame loses focus
 the display sends =(romacs-key-edge reset nil nil nil)=: every key is let
 go, as no release will come.
 
@@ -217,7 +227,8 @@ ends the stream: how many descriptors belong to it is unknown.
 |      8 |    8 | seq: u64      |
 
 Romacs's answer to every =SHM_PAINT= and =DMABUF_PAINT=, in the order
-they came, after the pixels were copied out.
+they came, once the GPU is done with the pixels (see Model for the one
+case with no ack).
 
 ** Pixel formats
 

@@ -126,3 +126,17 @@ fn a_frame_found_current_still_tells_the_display() {
     vm.display_stale(&shown, &accepted).unwrap();
     assert_eq!(*told.borrow(), [true]);
 }
+
+/// Until some buffer asks for edges, a redisplay reads nothing else; the
+/// first that asks, by any way of setting the variable, turns it on.
+#[test]
+fn nothing_is_read_until_a_buffer_asks() {
+    let (mut vm, told) = session();
+    assert_eq!(eval(&mut vm, "romacs--key-edges-asked"), "nil");
+    eval(&mut vm, "(progn (set-window-buffer nil (get-buffer-create \"game\")) (with-current-buffer \"game\" (setq-local romacs-key-edge-events nil)))");
+    assert_eq!(eval(&mut vm, "romacs--key-edges-asked"), "nil", "nil asks nothing");
+    eval(&mut vm, "(with-current-buffer \"game\" (set (make-local-variable 'romacs-key-edge-events) 'yes))");
+    assert_eq!(eval(&mut vm, "romacs--key-edges-asked"), "t");
+    vm.frame_snapshot(800, 600).unwrap();
+    assert_eq!(*told.borrow(), [true]);
+}

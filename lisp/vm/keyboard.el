@@ -109,6 +109,13 @@ loses focus, (romacs-key-edge reset nil nil nil) lets every key go.  The
 keys' ordinary events still come as before.")
 (make-variable-buffer-local 'romacs-key-edge-events)
 
+(defvar romacs--key-edges-asked nil
+  "Non-nil once a buffer set `romacs-key-edge-events' non-nil.
+Until then a redisplay reads only this, not the selected buffer's value.")
+(add-variable-watcher 'romacs-key-edge-events
+                      (lambda (_symbol value _operation _where)
+                        (when value (setq romacs--key-edges-asked t))))
+
 (defun romacs--batch-live-p ()
   "Non-nil while a file watch or a live process could still queue input."
   (or (and (fboundp 'romacs--file-notify-watching-p) (romacs--file-notify-watching-p))

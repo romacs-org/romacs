@@ -15,8 +15,10 @@
 //! another class or kind are passed over. A paint names its producer (a
 //! page, a view); Lisp binds a (stream, producer) to a surface
 //! ([`Shared::bind`]), and a paint of a producer bound to nothing is
-//! dropped. Every paint is acked in its own class, dropped or not, after
-//! its pixels were copied out: the producer may then reuse its buffer.
+//! dropped. Every paint is acked in its own class, dropped or not, once
+//! the GPU is done with its pixels: the producer may then reuse its
+//! buffer. One the GPU does not finish in time is not acked, and its
+//! stream ends; however a stream ends, its socket is shut.
 //!
 //! A producer's texture is written in place, and replaced only when its
 //! size or format changes: the new one goes to the render thread through
@@ -84,10 +86,17 @@ impl Ack {
 }
 
 /// Read stream ID's paints from STREAM, copy them as SHARED binds their
-/// producers, and ack each, until the stream ends, breaks or carries
-/// what cannot be read. WAKE is called after each copy, for the render
-/// thread.
+/// producers, and ack each, until the stream ends, breaks, carries what
+/// cannot be read, or the GPU does not finish a paint in time. WAKE is
+/// called after each copy, for the render thread. However it ends, the
+/// socket is shut: the render thread holds a duplicate of it, and the
+/// peer must hear the end at once.
 pub(crate) fn run(id: StreamId, stream: &UnixStream, shared: Arc<Shared>, wake: impl Fn()) {
+    serve(id, stream, shared, wake);
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
+fn serve(id: StreamId, stream: &UnixStream, shared: Arc<Shared>, wake: impl Fn()) {
     let mut hello = Vec::new();
     romacs_record::Hello { epoch: 0, pid: std::process::id(), classes: reader::classes() }.record().encode_into(&mut hello);
     if romacs_record::channel::send_all(stream, &hello, &[]).is_err() {
@@ -98,12 +107,16 @@ pub(crate) fn run(id: StreamId, stream: &UnixStream, shared: Arc<Shared>, wake: 
     let mut seq = 0;
     while let Some(event) = reader.next() {
         // Each paint's descriptors close before its ack.
-        let Some(ack) = importer.handle(event) else { continue };
+        let ack = match importer.handle(event) {
+            Ok(Some(ack)) => ack,
+            Ok(None) => continue,
+            Err(error) => return tracing::warn!(stream = id.0, %error, "external frame stream ended"),
+        };
         seq += 1;
         let mut bytes = Vec::new();
         ack.encode(seq, &mut bytes);
         if romacs_record::channel::send_all(stream, &bytes, &[]).is_err() {
-            break;
+            return;
         }
     }
 }

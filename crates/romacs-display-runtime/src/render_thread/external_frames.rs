@@ -24,8 +24,11 @@ pub(crate) struct ExternalFrames {
     /// The event loop's waker, which an import thread calls after each
     /// copy; known from the first command drain of the running loop.
     waker: Option<winit::event_loop::EventLoopProxy>,
-    /// The socket each running thread reads, to end it by.
-    reading: HashMap<StreamId, UnixStream>,
+    /// The socket each running thread reads, to end it by, beside the
+    /// serial its start was given.
+    reading: HashMap<StreamId, (u64, UnixStream)>,
+    /// The serial of the last thread started.
+    serial: u64,
     /// Which device the renderer has: one more for each it made.
     generation: u64,
 }
@@ -34,16 +37,26 @@ impl ExternalFrames {
     /// Pictures of the producers SHARED binds, the session's sender
     /// binding them.
     pub(super) fn new(shared: Arc<Shared>) -> Self {
-        Self { shared, pending: HashMap::new(), waker: None, reading: HashMap::new(), generation: 0 }
+        Self { shared, pending: HashMap::new(), waker: None, reading: HashMap::new(), serial: 0, generation: 0 }
     }
 
     /// End stream ID's thread, by shutting its socket, and forget a
     /// socket of it still waiting to start.
     fn end(&mut self, id: StreamId) {
-        if let Some(old) = self.reading.remove(&id) {
+        if let Some((_, old)) = self.reading.remove(&id) {
             let _ = old.shutdown(std::net::Shutdown::Both);
         }
         self.pending.remove(&id);
+    }
+
+    /// Forget the sockets of the threads that ENDED, each by its stream
+    /// and serial: not a later thread's on the same stream.
+    fn forget_ended(&mut self, ended: &[(StreamId, u64)]) {
+        for (id, serial) in ended {
+            if self.reading.get(id).is_some_and(|(running, _)| running == serial) {
+                self.reading.remove(id);
+            }
+        }
     }
 }
 
@@ -109,6 +122,7 @@ impl RenderApp {
     /// the windows showing them redraw (`redraw_written_surfaces`).
     pub(super) fn service_external_frames(&mut self) {
         let mail = self.external_frames.shared.take_mail();
+        self.external_frames.forget_ended(&mail.ended);
         let installs = self.current_installs(mail.installs);
         let Some(renderer) = self.renderer.as_mut() else { return };
         for install in installs {
@@ -149,11 +163,16 @@ impl RenderApp {
             Err(error) => return tracing::warn!(%error, "external frame socket not read"),
         };
         let shared = Arc::clone(&self.external_frames.shared);
-        let started = std::thread::Builder::new()
-            .name(format!("romacs-frames-{}", id.0))
-            .spawn(move || crate::external_frames::run(id, &stream, shared, move || proxy.wake_up()));
+        self.external_frames.serial += 1;
+        let serial = self.external_frames.serial;
+        let started = std::thread::Builder::new().name(format!("romacs-frames-{}", id.0)).spawn(move || {
+            let waker = proxy.clone();
+            crate::external_frames::run(id, &stream, Arc::clone(&shared), move || waker.wake_up());
+            shared.ended(id, serial);
+            proxy.wake_up();
+        });
         match started {
-            Ok(_) => { self.external_frames.reading.insert(id, reading); }
+            Ok(_) => { self.external_frames.reading.insert(id, (serial, reading)); }
             Err(error) => tracing::warn!(%error, "external frame thread not started"),
         }
     }
