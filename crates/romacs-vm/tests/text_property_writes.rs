@@ -186,6 +186,23 @@ fn written_properties_stick_to_inherited_insertions() {
            (tpw-plists))");
 }
 
+/// An inheriting insertion merges its text's properties into those it
+/// inherits, each it lacks put first, so a plist that inherits nothing
+/// reverses, in a unibyte buffer too; text that is the whole buffer's keeps
+/// its order (romacs#162). What it inherits keeps the order of the side it
+/// extends when that side holds just those properties.
+#[test]
+fn inherited_insertions_order_their_own_properties_as_gnu() {
+    for setup in ["", "(insert \"ab\")", "(insert \"ab\") (goto-char 2)", "(set-buffer-multibyte nil) (insert \"ab\")",
+                  "(insert (propertize \"ab\" 'face 'bold 'rear-nonsticky t)) (goto-char 2)",
+                  "(insert (propertize \"ab\" 'face 'bold)) (goto-char 1)",
+                  "(insert (propertize \"ab\" 'face 'bold 'q 1)) (goto-char 2)"] {
+        agree(&format!("(with-temp-buffer {setup} \
+           (insert-and-inherit (propertize \"x\" 'a 1 'b 2 'c 3) (propertize \"y\" 'b 2 'd 4) ?z) \
+           (tpw-plists))"));
+    }
+}
+
 #[test]
 fn unibyte_buffers_take_the_same_writes() {
     agree("(with-temp-buffer (set-buffer-multibyte nil) (insert \"abcdef\") \

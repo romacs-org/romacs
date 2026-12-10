@@ -180,14 +180,14 @@ impl ByteBuffer {
         let _ = crate::text::apply_store_replace(&mut self.store, r, piece, before_markers)?;
         Ok(())
     }
-    /// Merge inherited sticky pairs under any own properties already on RANGE.
+    /// Merge inherited sticky pairs under any own properties already on RANGE, each own one first (none inherited: reversed).
     pub(crate) fn prop_inherit(
         &mut self,
         range: Range<usize>,
         inherited: &[(crate::properties::Key, crate::store_val::StoreVal)],
         uninterned: bool,
     ) {
-        if range.is_empty() || inherited.is_empty() {
+        if range.is_empty() || (inherited.is_empty() && self.store.props_is_empty()) {
             return;
         }
         self.had_intervals = true;

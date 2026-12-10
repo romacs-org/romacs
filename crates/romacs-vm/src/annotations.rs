@@ -1,5 +1,5 @@
 //! Lisp annotation resolution. Raw per-key presence remains a storage concern.
-use crate::{coordinates::*, data::Object, properties::{Key, Plist}, store_val::{StorePool, StoreVal, key_from_store, store_key}, *};
+use crate::{coordinates::*, data::Object, properties::{Key, Plist, same_plist}, store_val::{StorePool, StoreVal, key_from_store, store_key}, *};
 
 /// Where one character's properties are: nowhere (`None`) or a store `PropSet`.
 pub(super) struct Place<'a>(Option<(&'a romacs_store::PropSet<StoreVal>, &'a StorePool)>);
@@ -628,7 +628,7 @@ impl Vm {
     /// sticky properties around it, before the markers there with BEFORE.
     pub(crate) fn annotation_insert_inherit(&mut self, start: usize, n: usize, before: bool) -> Result<Value> {
         let index = self.buffer_index()?;
-        let (at, left, right, same_run) = {
+        let (at, len, left, right, same_run) = {
             let store_pairs = |store: &crate::text::StoreBuf, pos: usize| -> Vec<(Key, Value)> {
                 store.props_ref_at(pos).map_or_else(Vec::new, |(s, _)| {
                     s.props().iter().map(|p| (key_from_store(p.key), self.store_pool.resolve(&p.value))).collect()
@@ -643,18 +643,16 @@ impl Vm {
             let same_run = at > 0 && at < len && store.props_ref_at(at - 1).map(|(s, _)| s) == store.props_ref_at(at).map(|(s, _)| s);
             let left = if at > 0 { store_pairs(store, at - 1) } else { vec![] };
             let right = if at < len { store_pairs(store, at) } else { vec![] };
-            (at, left, right, same_run)
+            (at, len, left, right, same_run)
         };
-        // No property on either side: nothing to inherit.
-        let inherited = if left.is_empty() && right.is_empty() {
-            vec![]
-        } else {
-            self.annotation_inherited(left, right, same_run)?
-        };
+        // Nothing on either side, nothing inherited; GNU keeps the plist of the side it extends when the merge equals it.
+        let side = if at == 0 { right.clone() } else { left.clone() };
+        let inherited = if left.is_empty() && right.is_empty() { vec![] } else { self.annotation_inherited(left, right, same_run)? };
+        let inherited = if same_plist(&inherited, &side) { side } else { inherited };
         let uninterned = inherited.iter().any(|&(k, _)| self.is_uninterned_key(k));
         let inherited_sv: Vec<(Key, StoreVal)> = inherited.into_iter().map(|(k, v)| (k, self.intern_store_val(v))).collect();
         self.buffer_primitive(if before { Primitive::InsertBeforeMarkers } else { Primitive::Insert }, start, n)?;
-        if !inherited_sv.is_empty() {
+        if len > 0 { // graft_intervals_into_buffer: merged unless the whole buffer's, even into nothing
             match self.objects.entry_mut(index) {
                 Object::Buffer(t) => {
                     let end = t.point.0;
