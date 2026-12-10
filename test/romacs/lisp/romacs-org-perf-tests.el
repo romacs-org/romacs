@@ -362,5 +362,15 @@ table rendered."
     (should-not romacs-org-table--editing)
     (should-not (romacs-org-perf-tests--table-overlay "| az"))))
 
+(ert-deftest romacs-org-perf-return-multiline-link-with-brackets ()
+  "RET follows a multiline bracket link even when an earlier line ends in `[FILE]'."
+  (romacs-org-perf-tests--in-org "[[https://example.org][Arguments [FILE]\ncontinuation\nend]]\n"
+    (let ((org-return-follows-link t) opened)
+      (search-forward "contin")
+      (cl-letf (((symbol-function 'org-open-at-point) (lambda (&rest _) (interactive) (setq opened t))))
+        (org-return))
+      (should opened)
+      (should (equal (buffer-string) "[[https://example.org][Arguments [FILE]\ncontinuation\nend]]\n")))))
+
 (provide 'romacs-org-perf-tests)
 ;;; romacs-org-perf-tests.el ends here
