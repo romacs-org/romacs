@@ -206,7 +206,7 @@ fn visiting_replace_does_not_ask_about_supersession_as_gnu() {
 // buffer: GNU flips the buffer to unibyte without counting its characters
 // again, so it shows a point and a length in characters over bytes.
 const HOOKTEXT_CASES: &str = r"
-(progn (set-buffer-multibyte MB) (buffer-enable-undo) (setq buffer-undo-list nil) (let ((HOOKS (list (lambda (&rest _) HOOK))) (coding-system-for-read CSR) (set-auto-coding-function (lambda (n s) (setq log (and SEEN (list (point) (buffer-string)))) (set-auto-coding n s)))) (list (insert-file-contents READ) (buffer-string) (point) log buffer-undo-list enable-multibyte-characters)))
+(progn (defvar ms nil) (setq ms nil) (set-buffer-multibyte MB) (buffer-enable-undo) (setq buffer-undo-list nil) (let ((HOOKS (list (lambda (&rest _) HOOK))) (coding-system-for-read CSR) (set-auto-coding-function (lambda (n s) (setq log (and SEEN (list (point) (buffer-string) (mapcar #'marker-position ms)))) (set-auto-coding n s)))) (list (insert-file-contents READ) (buffer-string) (point) log buffer-undo-list enable-multibyte-characters (mapcar #'marker-position ms))))
 ";
 
 #[test]
@@ -222,6 +222,9 @@ fn insert_file_contents_keeps_the_text_a_change_hook_inserted_as_gnu() {
         ("before-change-functions", r#"(insert "hook")"#, "nil", &file),
         ("first-change-hook", r#"(insert "h\u03bbk")"#, "nil", &latin),
         ("first-change-hook", r#"(insert "hook")"#, "'utf-8", &file),
+        // Markers stay where the hook left them while the coding is
+        // decided, then go to the beginning, but one advancing on insertion.
+        ("first-change-hook", r#"(insert "hook") (setq ms (list (copy-marker 2) (copy-marker 4) (copy-marker 5 t))) (goto-char 3)"#, "nil", &file),
     ];
     let mut vm = gnu_ert_vm::bootstrapped();
     let failures: Vec<String> = ["nil", "t"].iter()

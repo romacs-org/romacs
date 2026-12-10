@@ -39,10 +39,13 @@ fn loaddefs_generate_writes_what_gnu_writes() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let mut vm = gnu_ert_vm::bootstrapped();
     let ran = vm.eval_source(&form(&ours)).map(|_| ());
-    let read = |dir: &Path| std::fs::read(dir.join("x-loaddefs.el")).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let read = |dir: &Path| std::fs::read(dir.join("x-loaddefs.el"));
     let (expected, actual) = (read(&gnu).unwrap(), read(&ours));
     let _ = std::fs::remove_dir_all(&base);
     ran.unwrap();
-    let expected = expected.replacen(";; This file is part of GNU Emacs.", ";; This file is part of Romacs.", 1);
-    assert_eq!(actual.unwrap(), expected);
+    let (theirs, ours): (&[u8], &[u8]) = (b";; This file is part of GNU Emacs.", b";; This file is part of Romacs.");
+    let at = expected.windows(theirs.len()).position(|w| w == theirs).expect("GNU's licence line");
+    let expected = [&expected[..at], ours, &expected[at + theirs.len()..]].concat();
+    let actual = actual.unwrap();
+    assert!(actual == expected, "romacs:\n{}\ngnu:\n{}", actual.escape_ascii(), expected.escape_ascii());
 }
