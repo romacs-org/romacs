@@ -94,7 +94,7 @@ pub use record::{
     keyed, leave_build, leave_record, mode, replay, same_fact, unrecorded,
 };
 pub(crate) use record::{
-    at_baked_host, dumping, enter_site, in_startup, note_uncaptured, record, reseed_output, reseed_reads, startups, switch_startup,
+    at_baked_host, dumping, enter_site, in_recipe, in_startup, note_uncaptured, record, reseed_output, reseed_reads, startups, switch_startup,
 };
 
 pub use store::{
