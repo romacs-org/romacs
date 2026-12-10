@@ -89,3 +89,33 @@ fn string_coordinates_are_cached_and_mutation_invalidates() {
         assert_eq!(s.get(CharOffset(i)), Some(expected[i]));
     }
 }
+
+#[test]
+fn char_of_byte_inverts_byte_offset_and_walks_from_its_cursors() {
+    let s = LispString::new(&"aλ🦀".repeat(1000));
+    let starts: Vec<usize> = (0..=s.len()).map(|c| s.byte_offset(CharOffset(c)).unwrap()).collect();
+    s.scanned.set(0);
+    // A walk forward, then back, as a property walk asks: each lookup steps
+    // from where the last one left its cursor.
+    for (c, &b) in starts.iter().enumerate().chain(starts.iter().enumerate().rev()) {
+        assert_eq!(s.char_of_byte(b), Some(c), "byte {b}");
+    }
+    assert!(s.scanned.get() <= 4 * starts[s.len()], "a walk steps each byte about twice: {}", s.scanned.get());
+    // Inside a character, and past the end: none.
+    assert_eq!((s.char_of_byte(2), s.char_of_byte(starts[s.len()] + 1)), (None, None));
+    // The end is the length, at no cost.
+    s.scanned.set(0);
+    assert_eq!(s.char_of_byte(starts[s.len()]), Some(3000));
+    assert!(s.scanned.get() <= 8);
+    // ASCII and unibyte: the byte is the character.
+    assert_eq!(LispString::new("abc").char_of_byte(2), Some(2));
+    let mut vm = Vm::new();
+    let raw = vm.eval_source_raw("(string-to-multibyte (unibyte-string 255 97 255))").unwrap();
+    let Object::RawString(r) = vm.object(raw).unwrap() else { panic!("a multibyte string of raw bytes") };
+    let raw_starts: Vec<usize> = (0..=3).map(|c| r.byte_offset(CharOffset(c)).unwrap()).collect();
+    for (c, &b) in raw_starts.iter().enumerate().rev() {
+        assert_eq!(r.char_of_byte(b), Some(c));
+    }
+    let u = LispString::from_bytes(vec![255, 128, 97], false);
+    assert_eq!((u.char_of_byte(1), u.char_of_byte(3), u.char_of_byte(4)), (Some(1), Some(3), None));
+}
