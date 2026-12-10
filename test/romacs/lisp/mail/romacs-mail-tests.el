@@ -2776,5 +2776,91 @@ search again, as for changed mail, keeps the row at point."
               (when (buffer-live-p show-buf) (kill-buffer show-buf)))))
       (delete-directory runtime t))))
 
+(ert-deftest romacs-mail-search-single-message-opens-directly ()
+  "Opening a one-message thread from search shows its body directly;
+multi-message threads and explicit tree commands still open tree view."
+  (let ((romacs-mail-thread-view 'tree))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (pcase method
+            ("search"
+             (let ((q (gethash "query" params)))
+               (if (equal q "beta")
+                   (romacs-agent-rpc-result
+                    id (romacs-agent-rpc-object
+                        "from" "threads" "where" "id = ?" "args" [2] "terms" ["beta"]))
+                 (romacs-mail-tests--default-handler method params id))))
+            ("show"
+             (romacs-agent-rpc-result
+              id (romacs-agent-rpc-object
+                  "messages"
+                  (vector (romacs-agent-rpc-object
+                           "id" 20 "message_id" "m20@example.org" "date" 1764900200
+                           "from" "Bob <bob@example.org>" "to" "me@example.org" "cc" ""
+                           "subject" "Beta Subject" "tags" ["inbox" "unread"] "path" ""
+                           "body" "Hello from Beta shop." "body_file" :null
+                           "has_html" :false "encrypted" :false "signed" :false "attachments" [])))))
+            ("tree"
+             (romacs-agent-rpc-result
+              id (romacs-agent-rpc-object
+                  "rows" (vector (romacs-mail-tests--tree-row
+                                  20 nil 0 "Bob <bob@example.org>" '("inbox") "Hello" "Beta Subject" nil)))))
+            (_ (romacs-mail-tests--default-handler method params id))))
+      (save-window-excursion
+        (delete-other-windows)
+        (romacs-mail-search "beta")
+        (let ((search-buf (get-buffer "*romacs-mail-search: beta*")))
+          (should (romacs-mail-tests--wait
+                   (lambda ()
+                     (with-current-buffer search-buf
+                       (and romacs-mail-search--source
+                            (eql (plist-get (romacs-mail-search--current-meta) :id) 2))))))
+          (should (eq (current-buffer) search-buf))
+          (romacs-mail-search-show-thread)
+          (should (derived-mode-p 'romacs-mail-show-mode))
+          (should (romacs-mail-tests--wait
+                   (lambda () (string-match-p "Hello from Beta shop\\." (buffer-string)))))
+          (should (equal romacs-mail-show-terms '("beta")))
+          (should (cl-some (lambda (ov) (overlay-get ov 'romacs-mail-term))
+                           (overlays-in (point-min) (point-max))))
+          (should (romacs-mail-tests--wait
+                   (lambda ()
+                     (cl-some (lambda (r)
+                                (and (equal (car r) "tag")
+                                     (equal (gethash "query" (cadr r)) "thread:2")
+                                     (equal (gethash "remove" (cadr r)) ["unread"])))
+                              fake-requests))))
+          (romacs-mail-show-quit)
+          (should (eq (current-buffer) search-buf)))
+        (romacs-mail-search "tag:inbox")
+        (let ((inbox-buf (get-buffer "*romacs-mail-search: tag:inbox*")))
+          (should (romacs-mail-tests--wait
+                   (lambda ()
+                     (with-current-buffer inbox-buf
+                       (and romacs-mail-search--source
+                            (= (length (romacs-list-shown-rows)) 2))))))
+          ;; Multi-message thread 1 still opens in tree view.
+          (should (eq (current-buffer) inbox-buf))
+          (should (eql (plist-get (romacs-mail-search--current-meta) :id) 1))
+          (romacs-mail-search-show-thread)
+          (should (derived-mode-p 'romacs-mail-tree-mode))
+          (quit-window)
+          ;; Single-message thread 2 opens directly and clears stale search terms.
+          (should (eq (current-buffer) inbox-buf))
+          (romacs-list-next 1)
+          (should (eql (plist-get (romacs-mail-search--current-meta) :id) 2))
+          (romacs-mail-search-show-thread)
+          (should (derived-mode-p 'romacs-mail-show-mode))
+          (should (romacs-mail-tests--wait
+                   (lambda () (string-match-p "Hello from Beta shop\\." (buffer-string)))))
+          (should-not romacs-mail-show-terms)
+          (should-not (cl-some (lambda (ov) (overlay-get ov 'romacs-mail-term))
+                               (overlays-in (point-min) (point-max))))
+          (romacs-mail-show-quit)
+          ;; Explicit `z' still opens a single-message thread in tree view.
+          (should (eq (current-buffer) inbox-buf))
+          (romacs-mail-search-tree)
+          (should (derived-mode-p 'romacs-mail-tree-mode)))))))
+
 (provide 'romacs-mail-tests)
 ;;; romacs-mail-tests.el ends here

@@ -13,8 +13,8 @@
 
 (declare-function romacs-list-row "romacs-list" ())
 (declare-function romacs-mail-show--compute-body-data "romacs-mail-show" (msg))
-(declare-function romacs-mail-show-flat "romacs-mail-show" (thread-id &optional keep-unread))
-(declare-function romacs-mail-show "romacs-mail-show" (thread-id &optional query))
+(declare-function romacs-mail-show-flat "romacs-mail-show" (thread-id &optional keep-unread terms))
+(declare-function romacs-mail-show "romacs-mail-show" (thread-id &optional query single terms))
 (declare-function romacs-mail-send-context "romacs-mail-send" (&optional buf))
 
 (defvar romacs-mail--folders)

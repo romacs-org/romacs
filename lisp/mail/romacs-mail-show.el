@@ -937,25 +937,25 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh))))
 
 ;;;###autoload
-(defun romacs-mail-show (thread-id &optional query)
+(defun romacs-mail-show (thread-id &optional query single terms)
   "Display mail thread THREAD-ID as `romacs-mail-thread-view' says.
-QUERY, the search it was found by, marks the messages it matches in a tree."
+QUERY marks matches in tree view; SINGLE (one message) opens flat with TERMS."
   (interactive "nThread ID: ")
-  (if (eq romacs-mail-thread-view 'flat)
-      (romacs-mail-show-flat thread-id)
+  (if (or single (eq romacs-mail-thread-view 'flat))
+      (romacs-mail-show-flat thread-id nil terms)
     (require 'romacs-mail-tree)
     (romacs-mail-tree thread-id query)))
 
-(defun romacs-mail-show-flat (thread-id &optional keep-unread)
+(defun romacs-mail-show-flat (thread-id &optional keep-unread terms)
   "Display every message of thread THREAD-ID in `romacs-mail-show-mode'.
-With KEEP-UNREAD, as when switching views, leave unread messages unread."
+With KEEP-UNREAD leave unread messages unread; mark TERMS when non-nil."
   (interactive "nThread ID: ")
   (let ((buf (get-buffer-create (format "*romacs-mail-thread: %s*" thread-id))))
     (with-current-buffer buf
       (unless (derived-mode-p 'romacs-mail-show-mode)
         (romacs-mail-show-mode))
-      (setq romacs-mail-show--expanded nil
-            romacs-mail-show--messages nil
+      (setq romacs-mail-show--expanded nil romacs-mail-show--messages nil
+            romacs-mail-show-terms terms
             romacs-mail-show--body-cache (make-hash-table :test #'eql))
       (romacs-mail-show--render)
       (romacs-mail-show--fetch thread-id (not keep-unread)))
