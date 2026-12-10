@@ -302,7 +302,7 @@ impl RenderApp {
             self.render_page_scenes();
         });
         self.synchronize_image_residency();
-        self.process_pending_images();
+        self.evict_images();
         self.refresh_faces_from_frames();
     }
 

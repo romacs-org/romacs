@@ -243,7 +243,6 @@ mod tests {
         assert_eq!(renderer.caches.mark_masks.len(), MASK_SLOTS);
         assert_ne!(renderer.mark_mask(extent(30.0)).unwrap(), second, "the least recent went");
         assert_eq!(renderer.image_cache_usage(), usage);
-        assert!(!renderer.has_pending_images());
         assert!(renderer.mark_mask((u32::from(MAX_TEXTURE_EDGE) + 1, 10)).is_none());
     }
 }

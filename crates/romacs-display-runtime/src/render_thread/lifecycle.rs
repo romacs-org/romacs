@@ -379,9 +379,7 @@ impl RenderApp {
         // explicit retirements, or LRU pressure may physically release them.
         self.synchronize_image_residency();
 
-        // Decoder workers cannot wake winit directly. Poll their result channel
-        // while work is pending so decoded image metadata and pixels become visible.
-        self.process_pending_images();
+        self.evict_images();
 
         self.update_overlay_motion(now);
         self.frame_windows.mark_active_top_level_visuals_dirty();
@@ -440,12 +438,6 @@ impl RenderApp {
         if self.documents_busy() {
             let poll = now.plus(super::documents::ENGINE_POLL).into_instant();
             deadline = Some(deadline.map_or(poll, |d| d.min(poll)));
-        }
-        if self.has_pending_images() {
-            const IMAGE_DECODE_POLL_INTERVAL: std::time::Duration =
-                std::time::Duration::from_millis(16);
-            let image_poll = now.plus(IMAGE_DECODE_POLL_INTERVAL).into_instant();
-            deadline = Some(deadline.map_or(image_poll, |d| d.min(image_poll)));
         }
         if let Some(animation) = self.service_text_animations(now.into_instant()) {
             deadline = Some(deadline.map_or(animation, |d| d.min(animation)));

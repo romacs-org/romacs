@@ -91,10 +91,6 @@ pub use romacs_renderer_wgpu::image_cache::{
 /// decoded yet (see `romacs_renderer_wgpu::image_probe`).
 pub use romacs_renderer_wgpu::image_probe::{ImageProbeSource, probe_image_layout};
 
-/// Rows of an image whose decode is still running, as published by
-/// `ImageDecodeTerminal::Band`.
-pub use romacs_renderer_wgpu::RowRange;
-
 use winit::event_loop::EventLoopProxy;
 
 /// Whether `ROMACS_DIAGNOSTICS=1` asks for diagnostics on stderr.
