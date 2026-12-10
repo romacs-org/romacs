@@ -583,7 +583,7 @@ impl GuiFrameRenderState {
             romacs_display_protocol::LogicalPixels,
         >::from_px(x, y)
         .ok()?;
-        romacs_display_protocol::InteractionProjection::settled(frame.presentation_id).map(point)
+        Some(PresentationFramePoint::on_root_surface(frame.presentation_id, point))
     }
 
     /// The immutable buffer currently shown for `target_frame_id`.

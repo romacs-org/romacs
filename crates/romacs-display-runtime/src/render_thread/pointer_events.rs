@@ -685,9 +685,6 @@ impl RenderApp {
                 frame: target_fid,
                 height: frame.map_or(1.0, |frame| frame.height),
                 scale,
-                x11_factor: frame
-                    .map(|frame| frame.scroll_input_policy.x11_delta_factor)
-                    .unwrap_or(1.0),
                 modifiers: self.modifiers,
                 device,
             };

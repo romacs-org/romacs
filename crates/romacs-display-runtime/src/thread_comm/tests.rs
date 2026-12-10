@@ -401,28 +401,6 @@ fn input_event_image_terminal_state_changed_construction() {
 }
 
 #[test]
-fn input_event_menu_selection_construction() {
-    let selected = InputEvent::MenuSelection {
-        index: 3,
-        token: None,
-    };
-    match selected {
-        InputEvent::MenuSelection { index, .. } => assert_eq!(index, 3),
-        _ => panic!("Wrong variant"),
-    }
-
-    let cancelled = InputEvent::MenuSelection {
-        index: -1,
-        token: None,
-    };
-    assert!(!is_lossy_input_event(&cancelled));
-    match cancelled {
-        InputEvent::MenuSelection { index, .. } => assert_eq!(index, -1),
-        _ => panic!("Wrong variant"),
-    }
-}
-
-#[test]
 fn a_file_drop_reports_the_dropped_paths_and_nothing_that_stands_in_for_a_posn() {
     // A drop's position is GNU's `make_lispy_position` posn, resolved against
     // the presentation the way `PositionedPointer`'s target resolves a click. If this
@@ -622,91 +600,6 @@ fn render_command_debug() {
     let cmd = RenderCommand::Lifecycle(LifecycleCommand::Shutdown);
     let debug = format!("{:?}", cmd);
     assert!(debug.contains("Shutdown"), "Debug output: {}", debug);
-}
-
-// ===================================================================
-// PopupMenuItem
-// ===================================================================
-
-#[test]
-fn popup_menu_item_construction() {
-    let item = PopupMenuItem {
-        kind: romacs_display_protocol::menu::MenuItemKind::Command {
-            availability: romacs_display_protocol::menu::MenuAvailability::Enabled,
-            indicator: romacs_display_protocol::menu::MenuIndicator::None,
-        },
-        help: None,
-        label: "Save".to_string(),
-        shortcut: "C-x C-s".to_string(),
-        depth: 0,
-    };
-    assert_eq!(item.label, "Save");
-    assert_eq!(item.shortcut, "C-x C-s");
-    assert!(item.enabled());
-    assert!(!item.separator());
-    assert!(!item.submenu());
-    assert_eq!(item.depth, 0);
-}
-
-#[test]
-fn popup_menu_item_separator() {
-    let sep = PopupMenuItem {
-        kind: romacs_display_protocol::menu::MenuItemKind::Separator,
-        help: None,
-        label: String::new(),
-        shortcut: String::new(),
-        depth: 0,
-    };
-    assert!(sep.separator());
-    assert!(!sep.enabled());
-}
-
-#[test]
-fn popup_menu_item_submenu() {
-    let sub = PopupMenuItem {
-        kind: romacs_display_protocol::menu::MenuItemKind::Submenu {
-            availability: romacs_display_protocol::menu::MenuAvailability::Enabled,
-        },
-        help: None,
-        label: "Recent Files".to_string(),
-        shortcut: String::new(),
-        depth: 1,
-    };
-    assert!(sub.submenu());
-    assert_eq!(sub.depth, 1);
-}
-
-#[test]
-fn popup_menu_item_clone() {
-    let item = PopupMenuItem {
-        kind: romacs_display_protocol::menu::MenuItemKind::Command {
-            availability: romacs_display_protocol::menu::MenuAvailability::Enabled,
-            indicator: romacs_display_protocol::menu::MenuIndicator::None,
-        },
-        help: None,
-        label: "Test".to_string(),
-        shortcut: "M-x".to_string(),
-        depth: 2,
-    };
-    let cloned = item.clone();
-    assert_eq!(cloned.label, "Test");
-    assert_eq!(cloned.depth, 2);
-}
-
-#[test]
-fn popup_menu_item_debug() {
-    let item = PopupMenuItem {
-        kind: romacs_display_protocol::menu::MenuItemKind::Command {
-            availability: romacs_display_protocol::menu::MenuAvailability::Enabled,
-            indicator: romacs_display_protocol::menu::MenuIndicator::None,
-        },
-        help: None,
-        label: "Debug".to_string(),
-        shortcut: String::new(),
-        depth: 0,
-    };
-    let debug = format!("{:?}", item);
-    assert!(debug.contains("PopupMenuItem"), "Debug output: {}", debug);
 }
 
 // ===================================================================

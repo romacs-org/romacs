@@ -25,7 +25,6 @@ pub use tree::{RuleStyle, TreeConnector, TreeNodeKind};
 /// each frame by the C-side matrix walker. No incremental state management needed.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct FrameGlyphBuffer {
-    pub scroll_input_policy: crate::ScrollInputPolicy,
     /// Evaluator interaction snapshot paired with these exact pixels.
     pub presentation_id: crate::PresentationId,
     /// Canonical frame ancestry/placement for this presentation.
@@ -179,7 +178,6 @@ impl FrameGlyphBuffer {
             presentation_id: _,
             frame_placement: _,
             layout_identity: _,
-            scroll_input_policy: _,
             // Read only by passes that are not a frame's own glyph pass
             // (child-frame placement and decoration, window effects).
             busy_logo_text_area: _, busy_logo_foreground: _, busy_caption: _,

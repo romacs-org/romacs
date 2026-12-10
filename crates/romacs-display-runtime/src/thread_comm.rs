@@ -16,7 +16,7 @@ pub(crate) use frame_opacity::FrameOpacityState;
 use romacs_display_protocol::{
     ImageId, ImageLoadToken,
 };
-pub use romacs_display_protocol::{ImageStateEvent, PopupMenuItem, VisualConfig};
+pub use romacs_display_protocol::{ImageStateEvent, VisualConfig};
 
 /// Selection addressed by a clipboard request.
 ///
@@ -163,11 +163,6 @@ pub enum InputEvent {
     FrameShaderFailed {
         error: String,
     },
-    /// Popup menu selection made (index into menu items, -1 = cancelled)
-    MenuSelection {
-        index: i32,
-        token: Option<romacs_display_protocol::menu::MenuToken>,
-    },
     /// File(s) dropped onto the window.
     ///
     /// Carries no position. GNU builds a drop's position with
@@ -304,7 +299,6 @@ pub fn is_discardable_user_input(event: &InputEvent) -> bool {
         InputEvent::Tracked { event, .. } => is_discardable_user_input(event),
         InputEvent::Key { .. }
         | InputEvent::PositionedPointer(_)
-        | InputEvent::MenuSelection { .. }
         | InputEvent::FileDrop { .. } => true,
         InputEvent::WindowResize { .. }
         | InputEvent::WindowClose { .. }
@@ -748,7 +742,6 @@ impl RenderComms {
             InputEvent::Model { .. } => "model",
             InputEvent::Document { .. } => "document",
             InputEvent::FrameShaderFailed { .. } => "frame-shader-failed",
-            InputEvent::MenuSelection { .. } => "menu-selection",
             InputEvent::FileDrop { .. } => "file-drop",
             InputEvent::PresentationActivated { .. } => "presentation-activated",
             InputEvent::PresentationDiscarded { .. } => "presentation-discarded",

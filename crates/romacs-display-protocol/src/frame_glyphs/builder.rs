@@ -103,7 +103,6 @@ impl FrameGlyphBuffer {
     // `new`'s body; `new` and `with_glyphs` build on it.
     fn unreserved() -> Self {
         Self {
-            scroll_input_policy: crate::ScrollInputPolicy::default(),
             presentation_id: crate::PresentationId::default(),
             frame_placement: crate::presented_frame::PresentedFramePlacement::default(),
             width: 0.0,
