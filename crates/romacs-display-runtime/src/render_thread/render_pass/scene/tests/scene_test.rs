@@ -45,7 +45,6 @@ fn draw_root(
         render.compositor.glyph_atlas.as_mut().unwrap(),
         mapping(root, W, H),
         false,
-        None,
     );
 }
 #[test]

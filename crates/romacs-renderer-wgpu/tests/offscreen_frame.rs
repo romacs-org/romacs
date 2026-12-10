@@ -185,7 +185,6 @@ fn gnu_box_line_width_is_one_device_pixel_at_two_x_scale() {
         &mut h.atlas,
         mapping_for_scale(&frame, W, H, scale),
         false,
-        None,
     );
     let buf = read_back(&h);
 
@@ -331,7 +330,6 @@ fn renders_background_and_cursor(h: &mut Harness) {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         true,
-        None,
     );
     let buf = read_back(h);
     // A corner pixel is background (dark blue-ish), definitely not the red cursor.
@@ -412,7 +410,6 @@ fn inline_image_samples_only_its_source_slice(h: &mut Harness) {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let rendered = read_back(h);
     let sampled = px(&rendered, 24, 24);
@@ -483,7 +480,6 @@ fn unboxed_image_face_background_fills_the_glyph_box_extent() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let rendered = read_back(&h);
     let content = px(&rendered, 24, 24);
@@ -548,7 +544,6 @@ fn stale_presentation_is_clipped_at_native_scale_after_surface_growth() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let buf = read_back(&h);
 
@@ -579,7 +574,6 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let base = read_back(&h);
 
@@ -673,7 +667,6 @@ fn negative_box_line_width_paints_an_inset_border() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let buf = read_back(&h);
     let top = px(&buf, 40, 20);
@@ -739,7 +732,6 @@ fn negative_box_border_does_not_cover_a_one_cell_glyph() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let buf = read_back(&h);
     assert!(
@@ -838,7 +830,6 @@ fn primary_frame_sharp_extend_box_has_no_terminal_vertical_edge() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     assert_open_ended_box(&read_back(&h));
 }
@@ -877,7 +868,6 @@ fn cursor_visible_false_suppresses_cursor() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let buf = read_back(&h);
     let mut red = 0;
@@ -993,7 +983,6 @@ fn composite_matches_full_render() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         true,
-        None,
     );
     let full = read_tex(&h.renderer, &ta);
 
@@ -1005,7 +994,6 @@ fn composite_matches_full_render() {
         &mut h.atlas,
         mapping_for(&frame, W, H),
         false,
-        None,
     );
     let (tc, vc) = make_tex(&h.renderer, "composite");
     let bg = h.renderer.create_texture_bind_group(&vs);
@@ -1059,7 +1047,7 @@ fn composite_cursor_colors(h: &mut Harness) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let frame_b = frame_with_cursor(Color::rgb(0.0, 0.4, 1.0)); // blue cursor
 
     let (_ts, vs) = make_tex(&h.renderer, "static");
-    h.renderer.render_frame_glyphs(&vs, &frame_a, &mut h.atlas, mapping_for(&frame_a, W, H), false, None);
+    h.renderer.render_frame_glyphs(&vs, &frame_a, &mut h.atlas, mapping_for(&frame_a, W, H), false);
     let bg = h.renderer.create_texture_bind_group(&vs);
 
     let composite = |h: &mut Harness, frame: Option<&FrameGlyphBuffer>, label: &str| {

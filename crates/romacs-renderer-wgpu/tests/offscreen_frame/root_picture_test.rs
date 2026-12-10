@@ -287,7 +287,6 @@ fn through_picture_equals_whole(scale: f32, shared_slots: bool, alpha: f32) {
             &mut h.atlas,
             mapping,
             visible,
-            None,
         );
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
@@ -436,7 +435,6 @@ fn a_filled_box_matches_whole_over_adjacent_ink() {
                 &mut h.atlas,
                 mapping,
                 visible,
-                None,
             );
             let expected = read_tex(&h.renderer, &expected_texture);
             let painted = picture.paint(
@@ -550,7 +548,7 @@ fn typing_through_the_root_picture_equals_whole_frames() {
         let mapping = mapping_for(&frame, W, H);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         h.renderer.render_frame_glyphs(
-            &h.view, &frame, &mut h.atlas, mapping, true, None,
+            &h.view, &frame, &mut h.atlas, mapping, true,
         );
         let whole = read_back(&h);
         let target = PaintTarget { view: &h.view, mapping, cursor_visible: true };
@@ -585,7 +583,7 @@ fn a_cursor_moving_under_a_tall_header_line_patches_as_drawn_whole() {
         let mapping = mapping_for(frame, W, H);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true, None);
+        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true);
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
         let target = PaintTarget { view: &view, mapping, cursor_visible: true };
@@ -618,7 +616,7 @@ fn a_box_smaller_than_its_character_patches_all_of_it() {
         let mapping = mapping_for(frame, W, H);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true, None);
+        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true);
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
         let target = PaintTarget { view: &view, mapping, cursor_visible: true };
@@ -649,7 +647,7 @@ fn a_cursor_clamped_off_its_character_patches_as_drawn_whole() {
         let mapping = mapping_for(frame, W, H);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true, None);
+        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true);
         let whole = read_tex(&h.renderer, &whole_texture);
         let (texture, view) = make_tex(&h.renderer, "through-picture");
         let target = PaintTarget { view: &view, mapping, cursor_visible: true };

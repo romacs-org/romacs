@@ -62,7 +62,6 @@ fn native_content_keeps_completed_content_opacity() {
                 &mut h.atlas,
                 mapping_for(&frame, cw, ch),
                 false,
-                None,
             );
             for alpha in [1.0, 0.5, 0.25] {
                 let placement =
@@ -127,7 +126,6 @@ fn render(h: &mut Harness, frame: &FrameGlyphBuffer, view: &wgpu::TextureView) {
         &mut h.atlas,
         mapping_for(frame, W, H),
         false,
-        None,
     );
 }
 
@@ -159,7 +157,6 @@ fn child_background_alpha_and_frame_opacity_apply_once() {
                 &mut h.atlas,
                 mapping_for(&parent, W, H),
                 false,
-                None,
             );
             h.renderer
                 .render_child_frame(

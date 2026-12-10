@@ -860,11 +860,7 @@ impl WgpuRenderer {
         super::clip::clip_new_rect_vertices(vertices, start, clip.as_ref());
     }
 
-    /// Render frame glyphs to a texture view
-    ///
-    /// `surface_width` and `surface_height` should be the actual surface dimensions
-    /// for correct coordinate transformation.
-    #[allow(clippy::too_many_arguments)]
+    /// Render the root frame's glyphs onto VIEW whole, placed by MAPPING.
     pub fn render_frame_glyphs(
         &mut self,
         view: &wgpu::TextureView,
@@ -872,9 +868,6 @@ impl WgpuRenderer {
         glyph_atlas: &mut WgpuGlyphAtlas,
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
-        // Was the hovered scroll bar; scroll bars are gone. Kept until
-        // romacs-font's render_scripts test stops passing it.
-        _no_scroll_bar: Option<std::convert::Infallible>,
     ) {
         self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, None);
     }

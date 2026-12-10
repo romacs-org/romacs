@@ -81,7 +81,6 @@ impl PaintTarget<'_> {
             atlas,
             self.mapping,
             self.cursor_visible,
-            None,
         );
     }
 }
@@ -374,7 +373,7 @@ impl RootPicture {
         let cursors = std::mem::take(&mut shown.indexed.frame.window_cursors);
         let frame = &shown.indexed.frame;
         ((), self.reach, self.rows) = reach::seen(|| {
-            renderer.render_frame_glyphs(&picture, frame, atlas, mapping, false, None);
+            renderer.render_frame_glyphs(&picture, frame, atlas, mapping, false);
         });
         shown.indexed.frame.window_cursors = cursors;
         shown.pictured = true;

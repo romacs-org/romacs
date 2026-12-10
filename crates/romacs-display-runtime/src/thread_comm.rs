@@ -325,13 +325,6 @@ pub(crate) enum WindowCommand {
     SetFrameAlpha { frame: u64, alpha: [f32; 2], limit: f32 },
     /// Set a top-level frame's window title
     SetWindowTitle { frame: FrameRef, title: String },
-    /// Create a new OS window for a top-level Emacs frame
-    CreateWindow {
-        frame: FrameRef,
-        width: u32,
-        height: u32,
-        title: String,
-    },
     /// One bounded admission owns creation, readiness and independent rollback.
     RealizeFrame {
         frame: FrameRef,

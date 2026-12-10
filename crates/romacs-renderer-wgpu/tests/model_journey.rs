@@ -150,7 +150,6 @@ fn render_root(
         atlas,
         mapping(&frame),
         false,
-        None,
     );
     (texture, r.take_drawn_surfaces())
 }
@@ -170,7 +169,6 @@ fn render_child(
         atlas,
         mapping(&root),
         false,
-        None,
     );
     r.take_drawn_surfaces();
     r.collect_referenced_surfaces();

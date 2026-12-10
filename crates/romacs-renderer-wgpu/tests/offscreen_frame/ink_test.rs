@@ -57,7 +57,7 @@ fn a_character_inks_past_the_text_area_where_its_box_does_not() {
         return;
     };
     let frame = overhang_frame();
-    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false, None);
+    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
     assert_eq!(overhang_seen(&read_back(&h)), (false, true, true, false), "root frame");
     clear(&mut h, Color::BLACK);
     h.renderer.render_frame_content(&h.view, &frame, &mut h.atlas, W, H, 0.0, 0.0, false, 0.0, None, 1.0);
@@ -68,7 +68,7 @@ fn a_character_inks_past_the_text_area_where_its_box_does_not() {
 fn clear(h: &mut Harness, color: Color) {
     let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
     frame.background = color;
-    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false, None);
+    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
 }
 
 /// A `W` on a bright blue highlight whose cell starts 6 pixels left of the
@@ -110,7 +110,7 @@ fn a_characters_ink_past_the_text_area_blends_over_the_fringe_not_its_highlight(
         return;
     };
     let frame = highlighted_frame();
-    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false, None);
+    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
     let pixels = read_back(&h);
     assert_eq!((highlight_seen(&pixels), fringe_untouched(&pixels)), ((false, true, true), true), "root frame");
     clear(&mut h, frame.background);

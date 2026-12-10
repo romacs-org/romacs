@@ -3444,7 +3444,6 @@ name = "romacs-display-runtime"
 version = "0.1.2"
 dependencies = [
  "arboard",
- "bitflags",
  "crossbeam-channel",
  "enum-map",
  "enumset",

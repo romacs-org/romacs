@@ -33,9 +33,9 @@ impl RenderApp {
     /// when it is up (`realize_pending_primary`). Only one window shows, so
     /// one asked for beside the primary is refused (`await_ready` answers).
     fn create_primary_window(&mut self, frame: u64, width: u32, height: u32, title: String) {
-        tracing::info!("CreateWindow request: frame_id=0x{frame:x} {width}x{height} \"{title}\"");
+        tracing::info!("Primary window request: frame_id=0x{frame:x} {width}x{height} \"{title}\"");
         if self.frame_windows.primary_window().is_some() {
-            tracing::warn!("CreateWindow for frame 0x{frame:x} while the primary window shows; refused");
+            tracing::warn!("Primary window asked for frame 0x{frame:x} while one shows; refused");
             return;
         }
         self.frame_windows.prepare_primary(frame, width, height, title);
@@ -111,20 +111,12 @@ impl RenderApp {
                     });
                     self.handle_window(WindowCommand::AdoptPrimaryFrame { frame });
                 } else {
-                    // The one producer of `CreateWindow`: a flat hop to
-                    // `create_primary_window`.
-                    self.handle_window(WindowCommand::CreateWindow { frame, width, height, title });
+                    self.create_primary_window(id, width, height, title);
                 }
                 if let Some(request) = request {
                     self.frame_windows.await_ready(id, request);
                 }
             }
-            WindowCommand::CreateWindow {
-                frame,
-                width,
-                height,
-                title,
-            } => self.create_primary_window(frame.raw_id(), width, height, title),
             WindowCommand::DestroyWindow { frame } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!("DestroyWindow request: frame_id=0x{:x}", emacs_frame_id);

@@ -67,7 +67,6 @@ pub(super) fn render_frame_root_glyphs(
             atlas,
             present_mapping,
             cursor_visible,
-            None,
         ),
     }
 
