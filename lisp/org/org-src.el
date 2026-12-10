@@ -164,7 +164,7 @@ the existing edit buffer."
   :package-version '(Org . "8.0")
   :type 'boolean)
 
-(defcustom org-src-window-setup 'reorganize-frame
+(defcustom org-src-window-setup 'split-window-below
   "How the source code edit buffer should be displayed.
 Possible values for this option are:
 
@@ -234,6 +234,20 @@ The shells are associated with `sh-mode'."
     ("sqlite" . sql)
     ("toml" . conf-toml)
     ("shell" . sh)
+    ;; Each language whose grammar Romacs ships edits in its tree-sitter
+    ;; mode: through its regex mode, which `major-mode-remap-defaults'
+    ;; turns into the ts mode as a visited file's (romacs-ts-modes.el),
+    ;; or directly where Romacs has no regex mode for it.
+    ("html" . mhtml)
+    ("json" . js-json)
+    ("go" . go-ts)
+    ("kotlin" . kotlin-ts)
+    ("rust" . rust-ts)
+    ("ts" . typescript-ts)
+    ("typescript" . typescript-ts)
+    ("tsx" . tsx-ts)
+    ("yaml" . yaml-ts)
+    ("yml" . yaml-ts)
     ,@(org-src--get-known-shells))
   "Alist mapping languages to their major mode.
 
