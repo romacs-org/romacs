@@ -40,6 +40,11 @@ runs them."
           (funcall thunk))
       (mapc #'funcall (cdr deferred)))))
 
+;; Clear legacy `interactive-form' property or settle advice on live reload.
+(when (fboundp 'romacs-custom--settle-load-theme)
+  (advice-remove 'load-theme 'romacs-custom--settle-load-theme))
+(put 'load-theme 'interactive-form nil)
+
 (defvar romacs-custom--orig-load-theme
   (if (boundp 'romacs-custom--orig-load-theme)
       romacs-custom--orig-load-theme
