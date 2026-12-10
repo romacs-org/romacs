@@ -4,6 +4,7 @@
 
 pub mod allocator;
 mod bitmap_fonts;
+mod color_fonts;
 mod exact;
 mod exact_shaping;
 mod fallback;
@@ -28,6 +29,7 @@ use std::collections::{HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 
 use bitmap_fonts::BitmapFontReplayCache;
+use color_fonts::ColorFonts;
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::font::{
     CharFontTable, FontCatalogGeneration, FontReplay,
@@ -493,7 +495,7 @@ pub struct WgpuGlyphAtlas {
     /// identity computed for a glyph — the atlas's own and the row-reuse
     /// keys the renderer builds — agrees on whether the foreground belongs in
     /// it.
-    color_font_ids: FxHashSet<ResolvedFontId>,
+    color_fonts: ColorFonts,
     /// Total GUI text lookups whose face had no layout-resolved font and no
     /// font-file bridge — i.e. the renderer had to make a semantic font
     /// decision on its own (design §10 "emergency fallback"). Must stay 0
@@ -597,7 +599,7 @@ impl WgpuGlyphAtlas {
             frame_shaped_clusters: ShapedClusterTable::default(),
             font_catalog_generation: None,
             color_glyph_rasterizer: ColorGlyphRasterizer::new(),
-            color_font_ids: FxHashSet::default(),
+            color_fonts: ColorFonts::default(),
             unresolved_face_text_total: 0,
             default_face: None,
             unresolved_face_warned: HashSet::new(),
@@ -1078,7 +1080,7 @@ impl WgpuGlyphAtlas {
             .is_some_and(|glyphs| {
                 glyphs
                     .iter()
-                    .any(|glyph| self.color_font_ids.contains(&glyph.resolved_font_id))
+                    .any(|glyph| self.color_fonts.contains(glyph.resolved_font_id))
             })
     }
 
@@ -1173,7 +1175,7 @@ impl WgpuGlyphAtlas {
     /// color source this atlas paints itself.
     ///
     /// The classification opens each font's file once per font-database
-    /// generation and feeds [`Self::color_font_ids`], which decides whether a
+    /// generation and feeds [`Self::color_fonts`], which decides whether a
     /// glyph's identity must fold in the text foreground (palette index
     /// `0xFFFF` resolves to it).  A font already installed unchanged keeps
     /// its record and classification: frames resend every font they use.
@@ -1186,13 +1188,8 @@ impl WgpuGlyphAtlas {
             self.clear();
         }
         for font in fresh {
-            self.color_font_ids.remove(&font.id);
-            if let Some(exact) = self.exact_face(font)
-                && self.color_glyph_rasterizer.has_color_sources(&exact)
-            {
-                self.color_font_ids.insert(font.id);
-            }
             self.frame_fonts.insert(font.id, font.clone());
+            self.classify_font(font);
         }
     }
 
@@ -1240,13 +1237,13 @@ impl WgpuGlyphAtlas {
                 );
             }
         }
+        self.color_fonts.clear();
         self.clear();
         // Drop, never open, the fallback resolver: a miss reopens it.
         self.fallback = FallbackFonts::default();
         self.exact_faces = ExactFaceCache::new();
         self.bitmap_font_cache = BitmapFontReplayCache::new().ok();
         self.frame_fonts.clear();
-        self.color_font_ids.clear();
         self.frame_char_fonts.clear();
         self.frame_shaped_clusters.clear();
         self.unresolved_face_warned.clear();
@@ -1308,7 +1305,7 @@ impl WgpuGlyphAtlas {
         // (and cache hit rates) stay colour-independent.
         if let Some(face) = face
             && let Some(font) = self.resolved_font_for_char(c, face)
-            && self.color_font_ids.contains(&font.id)
+            && self.color_fonts.contains(font.id)
         {
             hash_foreground(face.foreground).hash(&mut hasher);
         }
@@ -1352,6 +1349,7 @@ impl WgpuGlyphAtlas {
         // render-side generation reset. Keep the faces that opened, but retry
         // the failed ones.
         self.exact_faces.retry_failed();
+        self.retry_unclassified_fonts();
     }
 
     /// Rasterize a layout-shaped cluster from its exact (font, glyph id)

@@ -89,7 +89,7 @@ fn a_color_webfont_file_paints_from_its_decoded_tables() {
     let font = file_font(&file.to_string_lossy(), 560, "Nabla");
     install(&mut atlas, &font, FontCatalogGeneration::INITIAL);
 
-    assert!(atlas.color_font_ids.contains(&font.id), "the WOFF face is classified as color");
+    assert!(atlas.color_fonts.contains(font.id), "the WOFF face is classified as color");
     let glyph = first_exact_glyph(&mut atlas, &font, "A");
     let image = atlas.exact_glyph_image(&font, exact_glyph(glyph, 32.0), None).expect("A paints");
     std::fs::remove_file(&file).expect("remove the WOFF fixture");

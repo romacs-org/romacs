@@ -808,7 +808,7 @@ fn reused_resolved_font_id_invalidates_renderer_identity_caches() {
         &Default::default(),
         &Default::default(),
     );
-    atlas.color_font_ids.insert(id);
+    atlas.color_fonts.mark_color(id);
 
     let mut replacement = ResolvedFontTable::default();
     replacement.insert(id, font("/fonts/replacement.ttf"));
@@ -819,7 +819,7 @@ fn reused_resolved_font_id_invalidates_renderer_identity_caches() {
         &Default::default(),
     );
 
-    assert!(!atlas.color_font_ids.contains(&id));
+    assert!(!atlas.color_fonts.contains(id));
     assert_eq!(
         atlas.frame_fonts.get(&id).unwrap().identity,
         replacement.get(&id).unwrap().identity
@@ -1208,6 +1208,59 @@ fn a_color_font_resent_after_a_cache_clear_keeps_its_classification() {
         atlas.glyph_font_identity_for_char(Some(&face_in(romacs_display_protocol::Color::rgb(0.0, 0.0, 1.0))), '\u{1F347}'),
         "the color classification must survive the clear"
     );
+}
+
+/// A color font whose file could not be read when it was installed is
+/// classified again once failed faces are retried, within the same catalog,
+/// though frames keep resending it unchanged.
+#[test]
+fn a_color_font_whose_file_comes_back_is_classified_again() {
+    use romacs_display_protocol::font::{CharFontTable, ResolvedFontAdvance, ResolvedFontTable, ShapedClusterTable};
+
+    let Some(mut atlas) = try_test_atlas() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("romacs-color-font-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("emoji.ttf");
+    let _ = std::fs::remove_file(&path);
+    let identity = ResolvedFontIdentity::from_file(&test_font_path(path.clone()), 0, None);
+    let id = ResolvedFontId(612);
+    let font = ResolvedFont {
+        replay: file_replay_for(&identity),
+        identity,
+        ..test_resolved_font(id, "Emoji", 12.0, 8.0, ResolvedFontAdvance::default())
+    };
+    let mut fonts = ResolvedFontTable::default();
+    fonts.insert(id, font);
+    let faces = romacs_display_protocol::FrameFaceMap::default();
+    let install = |atlas: &mut WgpuGlyphAtlas| {
+        atlas.install_frame_fonts(&faces, &fonts, &CharFontTable::default(), &ShapedClusterTable::default());
+    };
+    let identities = |atlas: &WgpuGlyphAtlas| {
+        let face_in = |foreground| {
+            let mut face = Face::new(FaceId::new(21));
+            face.default_resolved_font_id = Some(id);
+            face.foreground = foreground;
+            face
+        };
+        let red = romacs_display_protocol::Color::rgb(1.0, 0.0, 0.0);
+        let blue = romacs_display_protocol::Color::rgb(0.0, 0.0, 1.0);
+        (
+            atlas.glyph_font_identity_for_char(Some(&face_in(red)), '\u{1F347}'),
+            atlas.glyph_font_identity_for_char(Some(&face_in(blue)), '\u{1F347}'),
+        )
+    };
+    install(&mut atlas);
+    let (red, blue) = identities(&atlas);
+    assert_eq!(red, blue, "an unread font is not known to paint in color");
+
+    std::fs::copy(romacs_test_fonts::noto_color_emoji_colrv1(), &path).expect("restore the file");
+    atlas.clear();
+    install(&mut atlas);
+    let (red, blue) = identities(&atlas);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_ne!(red, blue, "the restored color font folds the foreground in");
 }
 
 /// The renderer's own text (the busy indicator, the FPS readout) asks for
