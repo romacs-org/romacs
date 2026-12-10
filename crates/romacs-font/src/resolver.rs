@@ -526,11 +526,8 @@ impl FontResolver {
     /// as text_extents gives them, advance, left and right bearings, ascent
     /// and descent; None when the face lacks it.
     pub fn glyph_extents(&mut self, file: &str, selector: u32, pixel_size: f32, ch: char) -> Option<(ResolvedGlyphId, [f32; 5])> {
-        let face = self.opened_face(file, selector, pixel_size)?;
-        let (glyph, _) = face.glyph(ch)?;
-        let (advance, ascent, descent) = face.ink(ch)?;
-        let (left, right) = face.bearings(ch)?;
-        Some((glyph, [advance, left, right, ascent, descent]))
+        let glyph = self.opened_face(file, selector, pixel_size)?.extents(ch)?;
+        Some((glyph.glyph, [glyph.advance, glyph.left, glyph.right, glyph.ascent, glyph.descent]))
     }
 
     /// Forget the faces opened and every answer from them.
@@ -546,8 +543,8 @@ impl FontResolver {
         let selector = font.identity.freetype_selector()?;
         let face = self.opened_face(&file, selector, font.pixel_size)?;
         text.chars().try_fold(InkExtents::default(), |sum, ch| {
-            let (advance, ascent, descent) = face.ink(ch)?;
-            Some(InkExtents { width: sum.width + advance, ascent: sum.ascent.max(ascent), descent: sum.descent.max(descent) })
+            let glyph = face.extents(ch)?;
+            Some(InkExtents { width: sum.width + glyph.advance, ascent: sum.ascent.max(glyph.ascent), descent: sum.descent.max(glyph.descent) })
         })
     }
 
