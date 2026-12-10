@@ -72,7 +72,7 @@ over `AF_UNIX` sockets (`CONTRACT.md`).
 | Bundled packages' test suites | `test/packages/<name>/` (`make check`) |
 | Benchmark inputs | `test/bench/` |
 | Scripts and tools, with their tests | `tools/` (commands), `tools/lib/` (modules), `tools/tests/` |
-| Test harness crates | `crates/romacs-infra` (isolated display sessions), `crates/romacs-gui-tests` (GUI scenarios), `crates/romacs-gui-oracle` (scene checks over captures), `crates/romacs-test-fonts` (pinned font fixtures), `crates/romacs-vm-test-build` and `crates/romacs-vm-gui-test-build` (test module lists made at build) |
+| Test harness crates | `crates/romacs-infra` (isolated display sessions), `crates/romacs-gui-oracle` (scene checks over captures), `crates/romacs-test-fonts` (pinned font fixtures), `crates/romacs-vm-test-build` and `crates/romacs-vm-gui-test-build` (test module lists made at build) |
 | Decisions checks enforce | `ledger/`: pins, censuses, `divergences/` |
 | Where Romacs differs from GNU, and why | `ledger/divergences/<ID>.md` |
 | Packaging | `nix/`, `flake.nix`, `tools/package-release` |
