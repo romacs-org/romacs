@@ -1175,21 +1175,18 @@ impl WgpuGlyphAtlas {
     /// The classification opens each font's file once per font-database
     /// generation and feeds [`Self::color_font_ids`], which decides whether a
     /// glyph's identity must fold in the text foreground (palette index
-    /// `0xFFFF` resolves to it).
-    fn install_resolved_fonts<'a>(
-        &mut self,
-        fonts: impl Iterator<Item = &'a ResolvedFont> + Clone,
-    ) {
-        if fonts.clone().any(|font| {
-            self.frame_fonts
-                .get(&font.id)
-                .is_some_and(|old| old != font)
-        }) {
+    /// `0xFFFF` resolves to it).  A font already installed unchanged keeps
+    /// its record and classification: frames resend every font they use.
+    fn install_resolved_fonts<'a>(&mut self, fonts: impl Iterator<Item = &'a ResolvedFont>) {
+        let fresh: Vec<&ResolvedFont> =
+            fonts.filter(|font| self.frame_fonts.get(&font.id) != Some(*font)).collect();
+        if fresh.iter().any(|font| self.frame_fonts.contains_key(&font.id)) {
             // A restarted resolver may reuse an id for a different font.
             tracing::warn!(target: "font_boundary", "resolved font id reused; clearing renderer font caches");
             self.clear();
         }
-        for font in fonts {
+        for font in fresh {
+            self.color_font_ids.remove(&font.id);
             if let Some(exact) = self.exact_face(font)
                 && self.color_glyph_rasterizer.has_color_sources(&exact)
             {
@@ -1249,6 +1246,7 @@ impl WgpuGlyphAtlas {
         self.exact_faces = ExactFaceCache::new();
         self.bitmap_font_cache = BitmapFontReplayCache::new().ok();
         self.frame_fonts.clear();
+        self.color_font_ids.clear();
         self.frame_char_fonts.clear();
         self.frame_shaped_clusters.clear();
         self.unresolved_face_warned.clear();
@@ -1350,7 +1348,6 @@ impl WgpuGlyphAtlas {
         self.cached_char_width = None;
         self.cached_font_ascent = None;
         self.color_glyph_rasterizer.clear();
-        self.color_font_ids.clear();
         // A missing/replaced platform font can become available after the
         // render-side generation reset. Keep the faces that opened, but retry
         // the failed ones.

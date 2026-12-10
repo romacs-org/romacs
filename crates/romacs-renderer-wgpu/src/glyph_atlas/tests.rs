@@ -1181,6 +1181,35 @@ fn mask_glyph_identities_ignore_the_foreground() {
     );
 }
 
+/// Frames resend every font they use, and a font installed unchanged is not
+/// classified again; so a cache clear between frames must not forget that a
+/// color font's glyph identities fold in the foreground.
+#[test]
+fn a_color_font_resent_after_a_cache_clear_keeps_its_classification() {
+    use romacs_display_protocol::font::{CharFontTable, ResolvedFontTable, ShapedClusterTable};
+
+    let Some(mut atlas) = try_test_atlas() else {
+        return;
+    };
+    let (color_id, color_font) = install_colrv1_memory_face(&mut atlas);
+    atlas.set_metrics(31.0, 37.0);
+    let mut fonts = ResolvedFontTable::default();
+    fonts.insert(color_id, color_font);
+    let faces = romacs_display_protocol::FrameFaceMap::default();
+    atlas.install_frame_fonts(&faces, &fonts, &CharFontTable::default(), &ShapedClusterTable::default());
+    let face_in = |foreground| {
+        let mut face = Face::new(FaceId::new(21));
+        face.default_resolved_font_id = Some(color_id);
+        face.foreground = foreground;
+        face
+    };
+    assert_ne!(
+        atlas.glyph_font_identity_for_char(Some(&face_in(romacs_display_protocol::Color::rgb(1.0, 0.0, 0.0))), '\u{1F347}'),
+        atlas.glyph_font_identity_for_char(Some(&face_in(romacs_display_protocol::Color::rgb(0.0, 0.0, 1.0))), '\u{1F347}'),
+        "the color classification must survive the clear"
+    );
+}
+
 /// The renderer's own text (the busy indicator, the FPS readout) asks for
 /// glyphs with no face. It draws in the frame's default face, from the font
 /// layout resolved: choosing a font on the render thread opens every font
