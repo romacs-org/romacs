@@ -13,15 +13,17 @@ const ROW: f32 = 10.0;
 fn window(lines: &[&str], first: usize, rows: usize) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(100.0, ROW * (rows + 1) as f32);
     let body = ROW * rows as f32;
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(Rect::new(0.0, 0.0, 100.0, body)));
-    frame.add_background(0.0, 0.0, 100.0, body, Color::BLACK);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(Rect::new(0.0, 0.0, 100.0, body)));
+    frame_b.add_background(0.0, 0.0, 100.0, body, Color::BLACK);
     for (row, line) in lines.iter().skip(first).take(rows).enumerate() {
         for (col, ch) in line.chars().enumerate() {
-            frame.add_char(ch, 1.0 + 6.0 * col as f32, ROW * row as f32, 6.0, ROW, 8.0, false);
+            let y = ROW * row as f32;
+            frame_b.add_char(ch, (1.0 + 6.0 * col as f32, y, frame_b.slot_row(y)), (6.0, ROW, 8.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
         }
     }
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
-    frame.add_char('M', 1.0, body, 6.0, ROW, 8.0, false);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
+    frame_b.add_char('M', (1.0, body, frame_b.slot_row(body)), (6.0, ROW, 8.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
     frame
 }
 
@@ -242,10 +244,12 @@ fn rows_alike_but_inside_still_find_a_scroll_of_many_lines() {
     let lines = &lines[..];
     let tall = |first| {
         let mut frame = FrameGlyphBuffer::with_size(100.0, ROW * 11.0);
-        frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(Rect::new(0.0, 0.0, 100.0, ROW * 10.0)));
+        let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(Rect::new(0.0, 0.0, 100.0, ROW * 10.0)));
         for (row, line) in lines.iter().skip(first).take(10).enumerate() {
             for (col, ch) in line.chars().enumerate() {
-                frame.add_char(ch, 1.0 + 6.0 * col as f32, ROW * row as f32, 6.0, ROW, 8.0, false);
+                let y = ROW * row as f32;
+                frame_b.add_char(ch, (1.0 + 6.0 * col as f32, y, frame_b.slot_row(y)), (6.0, ROW, 8.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
             }
         }
         frame

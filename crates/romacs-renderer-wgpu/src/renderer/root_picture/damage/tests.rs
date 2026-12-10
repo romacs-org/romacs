@@ -28,21 +28,19 @@ fn frame(left: &[&str], right: &[&str]) -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
     for (window, x0, lines) in [(1, 0.0, left), (2, 200.0, right)] {
-        frame.set_draw_context(DisplayWindowId::new(window), GlyphRowRole::Text, None);
-        frame.add_background(x0, 0.0, 200.0, 400.0, Color::BLACK);
+        frame_b.set_draw_context(DisplayWindowId::new(window), GlyphRowRole::Text, None);
+        frame_b.add_background(x0, 0.0, 200.0, 400.0, Color::BLACK);
         for (row, line) in lines.iter().enumerate() {
             for (col, ch) in line.chars().enumerate() {
-                frame.add_char(
+                frame_b.add_char(
                     ch,
-                    x0 + col as f32 * 10.0,
-                    row as f32 * ROW,
-                    10.0,
-                    ROW,
-                    15.0,
-                    false,
+                    (x0 + col as f32 * 10.0, row as f32 * ROW, frame_b.slot_row(row as f32 * ROW)),
+                    (10.0, ROW, 15.0),
+                    FaceId::new(0),
+                    romacs_display_protocol::BoxVerticalEdges::Both,
                 );
             }
         }
@@ -73,22 +71,28 @@ fn an_equal_frame_repaints_nothing_whatever_its_cursors() {
 #[test]
 fn a_stretch_only_run_does_not_count_as_a_reused_row() {
     let mut f = frame(&[], &["x"]);
-    f.add_stretch(200.0, ROW, 10.0, ROW, Color::BLACK, FaceId::new(0));
+    let mut f_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut f);
+    f_b.set_draw_context(DisplayWindowId::new(2), GlyphRowRole::Text, None);
+    f_b.add_stretch((200.0, ROW, f_b.slot_row(ROW)), (10.0, ROW), Color::BLACK, FaceId::new(0), romacs_display_protocol::frame_glyphs::StretchLook::default());
     assert_eq!(planned(&f, &f), Plan::Clean { rows: 1 });
 }
 
 #[test]
 fn an_image_only_run_does_not_count_as_a_reused_row() {
     let mut f = frame(&[], &["x"]);
-    f.add_image(ImageId::new(1), 200.0, ROW, 10.0, ROW);
+    let mut f_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut f);
+    f_b.set_draw_context(DisplayWindowId::new(2), GlyphRowRole::Text, None);
+    f_b.add_image((ImageId::new(1), romacs_display_protocol::image::ImageSourceRect::FULL), (200.0, ROW, f_b.slot_row(ROW)), (10.0, ROW), romacs_display_protocol::Rect::new(200.0, ROW, 10.0, ROW), romacs_display_protocol::FaceId::new(0));
     assert_eq!(planned(&f, &f), Plan::Clean { rows: 1 });
 }
 
 #[test]
 fn a_run_with_a_character_after_a_stretch_counts_as_a_reused_row() {
     let mut f = frame(&[], &[]);
-    f.add_stretch(200.0, 0.0, 10.0, ROW, Color::BLACK, FaceId::new(0));
-    f.add_char('x', 210.0, 0.0, 10.0, ROW, 15.0, false);
+    let mut f_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut f);
+    f_b.set_draw_context(DisplayWindowId::new(2), GlyphRowRole::Text, None);
+    f_b.add_stretch((200.0, 0.0, f_b.slot_row(0.0)), (10.0, ROW), Color::BLACK, FaceId::new(0), romacs_display_protocol::frame_glyphs::StretchLook::default());
+    f_b.add_char('x', (210.0, 0.0, f_b.slot_row(0.0)), (10.0, ROW, 15.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
     assert_eq!(planned(&f, &f), Plan::Clean { rows: 1 });
 }
 
@@ -212,7 +216,6 @@ fn a_change_of_setting_or_of_a_face_both_frames_name_repaints_whole() {
         None,
         0,
         None,
-        false,
     );
     assert_eq!(
         planned(&old, &added),
@@ -240,11 +243,12 @@ fn changes_on_too_many_runs_are_a_whole_repaint_before_they_are_joined() {
     // meeting, which joining would compare pairwise.
     let tall = |pick: bool| {
         let mut f = FrameGlyphBuffer::with_size(400.0, 20_000.0);
-        f.set_face_with_font(FaceId::new(0), Color::WHITE, None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None, false);
-        f.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+        f.set_face_with_font(FaceId::new(0), Color::WHITE, None, "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
+        let mut f_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut f);
+        f_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
         for row in 0..1000u16 {
             let ch = if pick && row % 2 == 0 { 'b' } else { 'a' };
-            f.add_char(ch, 0.0, f32::from(row) * ROW, 10.0, ROW, 15.0, false);
+            f_b.add_char(ch, (0.0, f32::from(row) * ROW, f_b.slot_row(f32::from(row) * ROW)), (10.0, ROW, 15.0), FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
         }
         f
     };
@@ -277,11 +281,12 @@ fn a_run_s_bounds_are_its_glyphs_bit_for_bit() {
     // width a rebuild from its edges would round (15.719279 to 15.719238);
     // a longer run is the rectangles joined one by one.
     let mut frame = FrameGlyphBuffer::with_size(2000.0, 100.0);
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     let (x, width) = (1_480.890_5, 15.719_279);
-    frame.add_char('a', x, 0.0, width, ROW, 15.0, false);
-    frame.add_char('b', 10.3, 40.0, 7.7, ROW, 15.0, false);
-    frame.add_char('c', 18.0, 40.0, 7.7, ROW, 15.0, false);
+    frame_b.add_char('a', (x, 0.0, frame_b.slot_row(0.0)), (width, ROW, 15.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
+    frame_b.add_char('b', (10.3, 40.0, frame_b.slot_row(40.0)), (7.7, ROW, 15.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
+    frame_b.add_char('c', (18.0, 40.0, frame_b.slot_row(40.0)), (7.7, ROW, 15.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
     let runs = runs(&frame.glyphs);
     let bits = |r: Rect| [r.x, r.y, r.width, r.height].map(f32::to_bits);
     assert_eq!(bits(runs[0].bounds), bits(Rect::new(x, 0.0, width, ROW)));

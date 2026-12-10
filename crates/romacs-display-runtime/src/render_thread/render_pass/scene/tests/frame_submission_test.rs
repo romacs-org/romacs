@@ -31,10 +31,10 @@ fn stripe(x: f32, color: Color) -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(x, 0.0, 16.0, H as f32, color, FaceId::new(1));
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_stretch((x, 0.0, frame_b.slot_row(0.0)), (16.0, H as f32), color, FaceId::new(1), romacs_display_protocol::frame_glyphs::StretchLook::default());
     frame
 }
 

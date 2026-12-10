@@ -147,15 +147,15 @@ fn boxed_stretch_frame(scale: f32, face_id: FaceId) -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::GREEN);
     face.box_line_width = 1.into();
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(10.0, 8.0, 20.0, 10.0, Color::BLACK, face_id);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_stretch((10.0, 8.0, frame_b.slot_row(8.0)), (20.0, 10.0), Color::BLACK, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
     frame
 }
 
@@ -531,16 +531,15 @@ fn stale_presentation_is_clipped_at_native_scale_after_surface_growth() {
         None,
         0,
         None,
-        false,
     );
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(
-        0.0,
-        0.0,
-        (W / 2) as f32,
-        H as f32,
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_stretch(
+        (0.0, 0.0, frame_b.slot_row(0.0)),
+        ((W / 2) as f32, H as f32),
         Color::RED,
         FaceId::new(1),
+        romacs_display_protocol::frame_glyphs::StretchLook::default(),
     );
 
     h.renderer.render_frame_glyphs(
@@ -658,15 +657,15 @@ fn negative_box_line_width_paints_an_inset_border() {
         None,
         0,
         None,
-        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::GREEN);
     face.box_line_width = (-2).into();
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::TabBar, None);
-    frame.add_stretch(20.0, 20.0, 40.0, 20.0, Color::BLACK, face_id);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::TabBar, None);
+    frame_b.add_stretch((20.0, 20.0, frame_b.slot_row(20.0)), (40.0, 20.0), Color::BLACK, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
 
     h.renderer.render_frame_glyphs(
         &h.view,
@@ -707,15 +706,15 @@ fn boxed_one_cell_frame() -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::BLACK);
     face.box_line_width = (-4).into();
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_char('p', 20.0, 20.0, 8.0, 18.0, 14.0, false);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_char('p', (20.0, 20.0, frame_b.slot_row(20.0)), (8.0, 18.0, 14.0), face_id, romacs_display_protocol::BoxVerticalEdges::Both);
     frame
 }
 
@@ -793,16 +792,16 @@ fn open_ended_box_frame() -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
     let face = frame.faces.get_mut(&face_id).unwrap();
     face.attributes |= FaceAttributes::BOX;
     face.box_type = BoxType::Line;
     face.box_color = Some(Color::RED);
     face.box_line_width = 2.into();
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_stretch(20.0, 20.0, 8.0, 20.0, Color::BLUE, face_id);
-    frame.add_stretch(28.0, 20.0, 40.0, 20.0, Color::BLUE, face_id);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_stretch((20.0, 20.0, frame_b.slot_row(20.0)), (8.0, 20.0), Color::BLUE, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
+    frame_b.add_stretch((28.0, 20.0, frame_b.slot_row(20.0)), (40.0, 20.0), Color::BLUE, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
     if let Some(FrameGlyph::Stretch { box_vertical_edges, .. }) = frame.glyphs.last_mut() {
         *box_vertical_edges = BoxVerticalEdges::Neither;
     }
@@ -1165,10 +1164,10 @@ fn filled_box_frame() -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_char('A', 20.0, 16.0, 10.0, 18.0, 14.0, false);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_char('A', (20.0, 16.0, frame_b.slot_row(16.0)), (10.0, 18.0, 14.0), FaceId::default(), romacs_display_protocol::BoxVerticalEdges::Both);
     frame.window_cursors.push(WindowCursor {
         window_id: DisplayWindowId::new(1),
         x: 20.0,

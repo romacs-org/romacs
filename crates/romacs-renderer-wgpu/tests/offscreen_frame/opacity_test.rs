@@ -113,10 +113,10 @@ fn picture() -> FrameGlyphBuffer {
         None,
         0,
         None,
-        false,
     );
-    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    frame.add_char('M', 20.0, 16.0, 16.0, 24.0, 20.0, false);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame_b.add_char('M', (20.0, 16.0, frame_b.slot_row(16.0)), (16.0, 24.0, 20.0), FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
     frame
 }
 

@@ -144,10 +144,11 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     // The card: window 7's text "ab R cd" on a row at Y 16.
     let mut card = picture(43, 42, 64.0);
     card.char_width = 8.0;
-    card.set_draw_context(DisplayWindowId::new(7), GlyphRowRole::Text, None);
+    let mut card_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut card);
+    card_b.set_draw_context(DisplayWindowId::new(7), GlyphRowRole::Text, None);
     for (c, ch) in (0u16..).zip("ab R cd".chars()) {
-        card.add_char_on_row(ch, (f32::from(c) * 8.0, 16.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-        if let Some(FrameGlyph::Char { byte, .. }) = card.glyphs.last_mut() { *byte = Some(u32::from(c)); }
+        card_b.add_char(ch, (f32::from(c) * 8.0, 16.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
+        if let Some(FrameGlyph::Char { byte, .. }) = card_b.glyphs.last_mut() { *byte = Some(u32::from(c)); }
     }
     let chars = |frame: &FrameGlyphBuffer| -> String {
         frame.glyphs.iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect()

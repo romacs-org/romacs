@@ -79,7 +79,8 @@ mod tests {
         let texture = super::texture(&renderer.device, (8, 8), wgpu::TextureFormat::Bgra8UnormSrgb);
         renderer.install_external_surface(7, texture).expect("installed");
         let mut frame = FrameGlyphBuffer::with_size(64.0, 64.0);
-        frame.add_surface(SurfaceId::new(7), 2.0, 3.0, 20.0, 20.0);
+        let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        frame_b.add_surface(SurfaceId::new(7), (2.0, 3.0, frame_b.slot_row(3.0)), (20.0, 20.0), romacs_display_protocol::FaceId::new(0));
         if let Some(FrameGlyph::Surface { clip_rect, .. }) = frame.glyphs.last_mut() {
             *clip_rect = Some(Rect { x: 4.0, y: 0.0, width: 100.0, height: 100.0 });
         }

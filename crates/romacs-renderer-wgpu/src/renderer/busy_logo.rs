@@ -402,7 +402,8 @@ mod tests {
     #[test]
     fn busy_logo_snap_includes_ink_past_the_cell() {
         let mut frame = FrameGlyphBuffer::with_size(100.0, 50.0);
-        frame.add_char('f', 55.0, 15.0, 8.0, 14.0, 11.0, false);
+        let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        frame_b.add_char('f', (55.0, 15.0, frame_b.slot_row(15.0)), (8.0, 14.0, 11.0), romacs_display_protocol::FaceId::new(0), romacs_display_protocol::BoxVerticalEdges::Both);
         let glyph = frame.glyphs.iter().last().unwrap();
         let area = Rect::new(0.0, 0.0, 100.0, 50.0);
         let plate = Rect::new(30.0, 10.0, 35.0, 30.0);
