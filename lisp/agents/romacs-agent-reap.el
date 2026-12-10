@@ -21,36 +21,49 @@
 ;;; Reaping finished tasks
 ;;
 ;; A session whose turn has ended may keep no processes it does not use:
-;; with `romacs-agent-reap-after' (a delegated task) or
-;; `romacs-agent-sleep-after' (a user's own session) set, after that long
-;; idle its harness is stopped to sleep (`romacs-agent-stop' REAPED), and
-;; it reads idle; its next message, a romacs_task_send or what a watch
-;; tells it, resumes its conversation.  Both are nil by default: no
-;; harness is stopped for its idle time alone.  One explicitly settled
-;; (`romacs-agent-settle') is stopped to sleep whatever they say, as soon
-;; as it is idle, loaded or not.  One its harness still works for (a shell
-;; it started runs on, a build in the background) is kept.  A harness idle
-;; for days also holds a sign-in that may be renewed under it, and its own
-;; failed renewal has been seen to sign its account out.  One timer looks
-;; at every session, and only while a harness the reaper watches runs:
-;; never a timer a session.
+;; after `romacs-agent-reap-after' (a delegated task) or
+;; `romacs-agent-sleep-after' (a user's own session) idle, its harness is
+;; stopped to sleep (`romacs-agent-stop' REAPED) and it reads idle; its
+;; next message, a romacs_task_send or a watch's, resumes its
+;; conversation.  Sleep is lossless, no cap: kept awake, a day's finished
+;; tasks once held 17 GiB.  One settled (`romacs-agent-settle') sleeps as
+;; soon as it is idle, loaded or not.  One its harness still works for (a
+;; shell it started runs on, a build in the background) is kept.  A
+;; harness idle for days also holds a sign-in that may be renewed under
+;; it, and its own failed renewal has been seen to sign its account out.
+;; One timer looks at every session, and only while a harness the reaper
+;; watches runs: never a timer a session.  A watch outlives a sleep: an
+;; interval of ten minutes or less keeps its task awake (each tick's turn
+;; ends less than a period before the next); a longer one's tick resumes
+;; it (`romacs-agent-tools--tell').
 
-(defcustom romacs-agent-reap-after nil
+(defun romacs-agent-tools--reap-option-set (symbol value)
+  "Set SYMBOL to VALUE and run the reaper anew at the period it asks
+\=(`romacs-agent-tools--reap-watch'): the sessions idle now are looked at."
+  (set-default symbol value)
+  (romacs-agent-tools--reap-watch t))
+
+(defcustom romacs-agent-reap-after 600
   "Seconds a delegated task may sit idle after a turn before its harness
-is stopped to sleep, or nil (the default) to keep every task's harness
-but a settled one's (`romacs-agent-settle').  Its conversation stays,
-and its next message resumes it."
+is stopped to sleep, or nil to keep it unless it is settled
+\=(`romacs-agent-settle').  Its conversation stays, and its next message
+resumes it.  Set by `setopt' or `romacs-option-set', it applies at
+once."
   :type '(choice (const :tag "Never" nil) number)
+  :initialize #'custom-initialize-default
+  :set #'romacs-agent-tools--reap-option-set
   :group 'romacs-agent)
 
-(defcustom romacs-agent-sleep-after nil
+(defcustom romacs-agent-sleep-after 3600
   "Seconds a user's own session may sit idle after a turn before its
-harness is stopped to sleep, or nil (the default) to keep it running
-unless it is settled (`romacs-agent-settle').  Its
+harness is stopped to sleep, or nil to keep it unless it is settled.  Its
 conversation stays, and its next message resumes it.  An hour is as long
-as a harness's prompt cache lasts: a harness kept longer saves nothing,
-and keeps a sign-in that may have been renewed under it."
+as a harness's prompt cache lasts: one kept longer saves nothing, and
+keeps a sign-in that may be renewed under it.  Set by `setopt' or
+`romacs-option-set', it applies at once."
   :type '(choice (const :tag "Never" nil) number)
+  :initialize #'custom-initialize-default
+  :set #'romacs-agent-tools--reap-option-set
   :group 'romacs-agent)
 
 (defconst romacs-agent-tools--shells '("bash" "sh" "zsh" "dash" "fish" "ksh")
@@ -158,8 +171,12 @@ loaded for it (`romacs-agent-tools--reap-unloaded')."
       (cancel-timer romacs-agent-tools--reaper)
       (setq romacs-agent-tools--reaper nil))))
 
-(defun romacs-agent-tools--reap-watch ()
-  "Run the reaper, unless it runs."
+(defun romacs-agent-tools--reap-watch (&optional anew)
+  "Run the reaper, unless it runs; ANEW, stopped first, at the period the
+idle times now ask (`romacs-agent-tools--reap-period')."
+  (when (and anew (timerp romacs-agent-tools--reaper))
+    (cancel-timer romacs-agent-tools--reaper)
+    (setq romacs-agent-tools--reaper nil))
   (unless (timerp romacs-agent-tools--reaper)
     (setq romacs-agent-tools--reaper
           (let ((every (romacs-agent-tools--reap-period)))

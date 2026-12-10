@@ -430,9 +430,9 @@ those with a message kept waiting, \"kept\"."
 
 ;;; Reaping
 
-(ert-deftest romacs-agent-marks-reap-defaults-keep-unsettled-hosts ()
-  (should-not (eval (car (get 'romacs-agent-reap-after 'standard-value)) t))
-  (should-not (eval (car (get 'romacs-agent-sleep-after 'standard-value)) t))
+(ert-deftest romacs-agent-marks-reap-never-keeps-unsettled-hosts ()
+  ;; Both times nil ("Never", as this file's tests bind them): no harness
+  ;; is stopped for its idle time alone.
   (romacs-agent-marks-reap-tests--with
     (let* ((a romacs-agent-marks-reap-tests--a) (b romacs-agent-marks-reap-tests--b)
            (pid (process-id (car (push (romacs-agent-marks-reap-tests--host b) children))))
@@ -739,6 +739,87 @@ those with a message kept waiting, \"kept\"."
           (should-not (file-exists-p (expand-file-name "stopped" dir)))))
       (should-not systemctl)
       (should-not loaded))))
+
+;;; Default times and watches
+
+(ert-deftest romacs-agent-marks-reap-defaults-sleep-a-restored-quiet-task ()
+  ;; After a restart, by the default times: a quiet task idle eleven
+  ;; minutes sleeps, never loaded; a user's own session idle as long is
+  ;; kept, the reaper still looking at it.
+  (romacs-agent-marks-reap-tests--with
+    (let* ((romacs-agent-reap-after (eval (car (get 'romacs-agent-reap-after 'standard-value)) t))
+           (romacs-agent-sleep-after (eval (car (get 'romacs-agent-sleep-after 'standard-value)) t))
+           (b romacs-agent-marks-reap-tests--b) (c romacs-agent-marks-reap-tests--c)
+           (pid-b (process-id (car (push (romacs-agent-marks-reap-tests--host b) children))))
+           (pid-c (process-id (car (push (romacs-agent-marks-reap-tests--host c) children))))
+           (dir-b (romacs-agent-marks-reap-tests--dir b :parent "p" :unit "romacs-agent-test-b" :pid pid-b
+                                                      :updated (- (float-time) 660)))
+           (dir-c (romacs-agent-marks-reap-tests--dir c :unit "romacs-agent-test-c" :pid pid-c
+                                                      :updated (- (float-time) 660))))
+      (puthash b 1 romacs-agent--quiet)
+      (puthash c 1 romacs-agent--quiet)
+      (should (memq #'romacs-agent-tools--reap-watch romacs-agent-restored-hook))
+      (romacs-agent-tools--reap-watch)
+      (should (equal scheduled (list romacs-agent-tools--reap-every)))
+      (romacs-agent-tools--reap-sweep)
+      (should (equal systemctl '(("--user" "--no-block" "stop" "romacs-agent-test-b"))))
+      (should (romacs-agent-marks-reap-tests--reaped-p dir-b))
+      (should-not (file-exists-p (expand-file-name "stopped" dir-c)))
+      (should-not (gethash b romacs-agent--quiet))
+      (should (gethash c romacs-agent--quiet))
+      (should (timerp romacs-agent-tools--reaper))
+      (should-not loaded))))
+
+(defun romacs-agent-marks-reap-tests--tick-asleep (gone)
+  "Put a task with an interval watch to sleep, its supervisor GONE or its
+stop asked with its connection still up, tick its watch, then let its
+supervisor end: return what it was launched with, its queue's texts and
+its watch's ticks.  It runs in `romacs-agent-marks-reap-tests--with'."
+  (let* ((a romacs-agent-marks-reap-tests--a) (launched nil)
+         (dir (romacs-agent-marks-reap-tests--dir a :parent "p"))
+         (connection (make-process :name "romacs-reap-conn" :command '("cat") :noquery t))
+         (session (romacs-agent--make :id a :harness 'claude :state 'idle :caught-up t :connection connection
+                                      :unit "romacs-agent-test-a" :dir dir :cwd dir :turns 1 :last-time 0
+                                      :host-socket (romacs-agent--host-socket a) :options '(:parent "p"))))
+    (unwind-protect
+        ;; Launched, as a launch does: no longer stopped (`romacs-agent--before-launch').
+        (cl-letf (((symbol-function 'romacs-agent--launch)
+                   (lambda (s argv &rest _) (romacs-agent--set-stopped s nil) (push argv launched)))
+                  ((symbol-function 'romacs-agent--check-config-dir) #'ignore)
+                  ((symbol-function 'romacs-agent--check-companions) #'ignore)
+                  ((symbol-function 'romacs-agent--attach)
+                   (lambda (s &rest _) (and (process-live-p (romacs-agent-connection s)) (romacs-agent-connection s)))))
+          (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
+          (write-region "" nil (romacs-agent-host-socket session))
+          (puthash a session romacs-agent--sessions)
+          (process-put connection 'romacs-agent session)
+          (romacs-agent-watch--set session (list (romacs-agent-watch--interval "check" 900 "look again"
+                                                                              (float-time) 1 nil))
+                                   t)
+          (romacs-agent-tools--reap-sweep)
+          (should (romacs-agent-reaped-p session))
+          (cl-flet ((end () (delete-process connection) (romacs-agent--sentinel connection "killed")))
+            (when gone (end))
+            (should (eq (romacs-agent-state session) 'idle))
+            (romacs-agent-watch--check-intervals (romacs-agent-watch--all) (float-time))
+            (unless gone (end)))
+          (list launched (mapcar #'romacs-agent-item-text (romacs-agent-queue session))
+                (plist-get (car (gethash a romacs-agent-watch--watches)) :ticks)))
+      (when (process-live-p connection) (delete-process connection)))))
+
+(ert-deftest romacs-agent-marks-reap-a-watched-task-asleep-takes-every-tick ()
+  ;; A task with an interval watch sleeps once idle its time: its watch
+  ;; outlives the sleep, and its next tick resumes it on its conversation
+  ;; with the tick waiting for it, its count going on: whether the tick
+  ;; comes once its supervisor is gone or while its stop is under way.
+  (dolist (gone '(t nil))
+    (romacs-agent-marks-reap-tests--with
+      (let ((romacs-agent-reap-after 600))
+        (pcase-let ((`(,launched ,queue ,ticks) (romacs-agent-marks-reap-tests--tick-asleep gone)))
+          (should (= (length launched) 1))
+          (should (member "--resume" (car launched)))
+          (should (cl-some (lambda (text) (string-match-p "check #2" text)) queue))
+          (should (eql ticks 2)))))))
 
 ;;; Whole process trees
 

@@ -287,6 +287,41 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
     (romacs-agent-tools--reap-sweep)
     (should (equal (sort (mapcar #'romacs-agent-id asleep) #'string<) '("l" "r")))))
 
+;;; Defaults and live options
+
+(ert-deftest romacs-agent-reap-defaults-sleep-idle-harnesses ()
+  ;; Sleep is lossless, no cap: by default a task sleeps after ten idle
+  ;; minutes, a user's own session after an hour; nil stays "never".
+  (should (eql (eval (car (get 'romacs-agent-reap-after 'standard-value)) t) 600))
+  (should (eql (eval (car (get 'romacs-agent-sleep-after 'standard-value)) t) 3600))
+  (dolist (option '(romacs-agent-reap-after romacs-agent-sleep-after))
+    (should (equal (get option 'custom-type) '(choice (const :tag "Never" nil) number)))
+    (should (eq (get option 'custom-set) #'romacs-agent-tools--reap-option-set))))
+
+(ert-deftest romacs-agent-reap-an-option-set-sweeps-the-idle-at-once ()
+  ;; Set while tasks sit idle and no turn ends: the reaper runs anew, at
+  ;; the period the new time asks, and its first look puts them to sleep.
+  (romacs-agent-reap-tests--with
+    (let ((plist (copy-sequence (symbol-plist 'romacs-agent-reap-after)))
+          (romacs-agent-reap-after nil))
+      (unwind-protect
+          (progn
+            (romacs-agent-tools--reap-sweep)
+            (should-not asleep)
+            (customize-set-variable 'romacs-agent-reap-after 30)
+            (should (eql romacs-agent-reap-after 30))
+            (should (equal scheduled '(30)))
+            ;; Set again while it runs: the old timer goes, a new one at
+            ;; the new period, never two.
+            (let ((old romacs-agent-tools--reaper))
+              (customize-set-variable 'romacs-agent-reap-after 900)
+              (should-not (eq romacs-agent-tools--reaper old)))
+            (should (equal scheduled (list romacs-agent-tools--reap-every 30)))
+            (customize-set-variable 'romacs-agent-reap-after 30)
+            (romacs-agent-tools--reap-sweep)
+            (should (equal (sort (mapcar #'romacs-agent-id asleep) #'string<) '("l" "r"))))
+        (setplist 'romacs-agent-reap-after plist)))))
+
 (ert-deftest romacs-agent-reap-a-reaped-task-sleeps-idle-and-resumes-its-conversation ()
   ;; Reaped, its harness gone: idle, not ended, here and after a restart,
   ;; its task still completed; its next message (task_send, or what a
