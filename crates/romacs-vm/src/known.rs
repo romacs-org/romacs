@@ -476,6 +476,7 @@ known! {
     DisplayTable = "display-table",
     // What laying a window's rows out reads (display.rs, motion.rs, fringe.rs).
     TruncateLines = "truncate-lines",
+    CaseFoldSearch = "case-fold-search",
     TruncatePartialWidthWindows = "truncate-partial-width-windows",
     WordWrap = "word-wrap",
     SelectiveDisplay = "selective-display",
@@ -559,6 +560,11 @@ known! {
     KeyNull = ":null",
     KeyFalse = ":false",
 }
+
+/// The built-ins GNU keeps per buffer, local once set, that the VM makes
+/// automatically local at their first lookup (`Vm::binding`), so cold VM
+/// and code-image construction declare none.
+pub(crate) const LAZY_AUTOMATIC: [Known; 3] = [Known::TruncateLines, Known::CaseSymbolsAsWords, Known::CaseFoldSearch];
 
 impl Known {
     /// The symbol's name.
