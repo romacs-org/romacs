@@ -97,7 +97,7 @@ fn data_is_what_each_kind_carries() {
     eval(&mut vm, TWO_BUFFERS);
     show(&mut vm, "a");
     for kind in [
-        SurfacePointerKind::Wheel { dx: 0.0, dy: -2.0, pixel: false, u: 0.5, v: 0.5 },
+        SurfacePointerKind::Wheel { dx: 0.0, dy: -2.0, u: 0.5, v: 0.5 },
         SurfacePointerKind::Relative { dx: 3.0, dy: -1.5 },
         SurfacePointerKind::Capture(PointerCaptureState::Active),
         SurfacePointerKind::Capture(PointerCaptureState::Failed("the window is not focused")),

@@ -56,8 +56,8 @@ pub enum SurfacePointerKind {
     /// Button 1 to 5 (left, middle, right, back, forward); no place while
     /// the pointer is captured or has left the surface that holds the press.
     Button { button: u8, pressed: bool, u: Option<f32>, v: Option<f32> },
-    /// DX and DY in lines, or in pixels when PIXEL.
-    Wheel { dx: f32, dy: f32, pixel: bool, u: f32, v: f32 },
+    /// DX and DY in lines, a touchpad's pixels counted as lines.
+    Wheel { dx: f32, dy: f32, u: f32, v: f32 },
     /// Raw motion while captured, in the device's own units.
     Relative { dx: f64, dy: f64 },
     Capture(PointerCaptureState),
@@ -231,7 +231,7 @@ mod tests {
             SurfacePointerKind::Leave,
             SurfacePointerKind::Button { button: 1, pressed: true, u: None, v: None },
             SurfacePointerKind::Button { button: 1, pressed: false, u: None, v: None },
-            SurfacePointerKind::Wheel { dx: 0.0, dy: 1.0, pixel: false, u: 0.0, v: 0.0 },
+            SurfacePointerKind::Wheel { dx: 0.0, dy: 1.0, u: 0.0, v: 0.0 },
             SurfacePointerKind::Relative { dx: 0.0, dy: 0.0 },
             SurfacePointerKind::Capture(PointerCaptureState::Active),
             SurfacePointerKind::Reset(PointerResetReason::FocusLost),

@@ -15,15 +15,18 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase};
 use winit::window::WindowId;
 
+/// The pixels of a touchpad's scroll that count as one wheel line or notch.
+const WHEEL_PIXELS_PER_LINE: f64 = 50.0;
+
 /// Zoom notches, possibly fractional, in one wheel event over a model:
 /// line deltas count as notches; pixel deltas (touchpads) count one notch
-/// per 50 px.
+/// per [`WHEEL_PIXELS_PER_LINE`] device pixels.
 fn model_wheel_notches(delta: MouseScrollDelta) -> Option<f64> {
     let notches = match delta {
         MouseScrollDelta::LineDelta(_, y) | MouseScrollDelta::ContinuousLineDelta(_, y) => {
             f64::from(y)
         }
-        MouseScrollDelta::PixelDelta(p) => p.y / 50.0,
+        MouseScrollDelta::PixelDelta(p) => p.y / WHEEL_PIXELS_PER_LINE,
         _ => return None,
     };
     notches.is_finite().then_some(notches)
@@ -493,8 +496,8 @@ impl RenderApp {
         let Some(scale) = self.frame_windows.get_by_winit(window_id).map(GuiFrameWindowState::scale_factor) else { return };
         // A captured pointer's wheel is the surface's, its place the centre.
         if self.pointer_captured_in(window_id) {
-            let Some((dx, dy, pixel)) = wheel_amount(delta, scale) else { return };
-            let kind = SurfacePointerKind::Wheel { dx, dy, pixel, u: 0.5, v: 0.5 };
+            let Some((dx, dy)) = wheel_amount(delta, scale) else { return };
+            let kind = SurfacePointerKind::Wheel { dx, dy, u: 0.5, v: 0.5 };
             let events = self.surface_pointers.for_capture(kind, self.modifiers);
             return self.send_surface_pointer(events);
         }
@@ -510,9 +513,9 @@ impl RenderApp {
         // left over a model belongs to a gesture that has moved on.
         self.model_wheel.reset();
         if let Some(hit) = self.lisp_hit(at.hit)
-            && let Some((dx, dy, pixel)) = wheel_amount(delta, scale)
+            && let Some((dx, dy)) = wheel_amount(delta, scale)
         {
-            let events = self.surface_pointers.wheel(hit, (dx, dy), pixel, self.modifiers);
+            let events = self.surface_pointers.wheel(hit, (dx, dy), self.modifiers);
             return self.send_surface_pointer(events);
         }
         self.scroll_to_lisp(window_id, &at, (device, delta, phase), scale);
@@ -559,13 +562,19 @@ fn mouse_button_number(button: MouseButton) -> u8 {
     }
 }
 
-/// A wheel's DELTA for a surface: (dx, dy, pixel), lines or, for a
-/// touchpad, logical pixels at SCALE device pixels per logical one.
-#[expect(clippy::cast_possible_truncation, reason = "a wheel's pixels are small")]
-fn wheel_amount(delta: MouseScrollDelta, scale: f64) -> Option<(f32, f32, bool)> {
-    match delta {
-        MouseScrollDelta::LineDelta(x, y) | MouseScrollDelta::ContinuousLineDelta(x, y) => Some((x, y, false)),
-        MouseScrollDelta::PixelDelta(p) => Some(((p.x / scale.max(0.1)) as f32, (p.y / scale.max(0.1)) as f32, true)),
-        _ => None,
-    }
+/// A wheel's DELTA for a surface, in lines: a touchpad's pixels, at
+/// SCALE device pixels per logical one, count one line per
+/// [`WHEEL_PIXELS_PER_LINE`] logical pixels, so a surface reads lines from
+/// mice and touchpads alike.
+#[expect(clippy::cast_possible_truncation, reason = "a wheel's lines are few")]
+pub(in crate::render_thread) fn wheel_amount(delta: MouseScrollDelta, scale: f64) -> Option<(f32, f32)> {
+    let lines = match delta {
+        MouseScrollDelta::LineDelta(x, y) | MouseScrollDelta::ContinuousLineDelta(x, y) => (f64::from(x), f64::from(y)),
+        MouseScrollDelta::PixelDelta(p) => {
+            let per_line = scale.max(0.1) * WHEEL_PIXELS_PER_LINE;
+            (p.x / per_line, p.y / per_line)
+        }
+        _ => return None,
+    };
+    (lines.0.is_finite() && lines.1.is_finite()).then_some((lines.0 as f32, lines.1 as f32))
 }

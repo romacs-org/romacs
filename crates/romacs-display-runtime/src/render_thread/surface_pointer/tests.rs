@@ -101,7 +101,7 @@ fn the_wheel_over_a_subscribed_surface_is_its_own() {
         InputEvent::SurfacePointer(SurfacePointerEvent { kind: kind @ SurfacePointerKind::Wheel { .. }, .. }) => Some(*kind),
         _ => None,
     });
-    assert_eq!(wheel, Some(SurfacePointerKind::Wheel { dx: 0.0, dy: -2.0, pixel: false, u: 0.25, v: 0.25 }));
+    assert_eq!(wheel, Some(SurfacePointerKind::Wheel { dx: 0.0, dy: -2.0, u: 0.25, v: 0.25 }));
 }
 
 #[test]
@@ -129,4 +129,24 @@ fn unsubscribing_forgets_what_waits() {
     app.flush_surface_pointer_now();
     move_to(&mut app, 10.0, 10.0);
     assert!(pointer_events(&emacs).is_empty());
+}
+
+/// A touchpad's pixels reach a surface as lines, as a mouse's do: one per
+/// 50 logical pixels, at any scale.
+#[test]
+fn a_touchpads_wheel_comes_in_lines() {
+    use crate::render_thread::pointer_events::wheel_amount;
+    let pixels = |x, y| MouseScrollDelta::PixelDelta(PhysicalPosition::new(x, y));
+    assert_eq!(wheel_amount(pixels(25.0, -100.0), 1.0), Some((0.5, -2.0)));
+    assert_eq!(wheel_amount(pixels(25.0, -100.0), 2.0), Some((0.25, -1.0)), "device pixels at scale 2");
+    assert_eq!(wheel_amount(MouseScrollDelta::LineDelta(1.0, -3.0), 2.0), Some((1.0, -3.0)), "a mouse's lines stay");
+    let (mut app, emacs) = app_with_surface();
+    app.handle_pointer_command(PointerCommand::Subscribe(true));
+    move_to(&mut app, 260.0, 30.0);
+    app.handle_mouse_wheel(WINDOW, None, pixels(0.0, -100.0), TouchPhase::Moved);
+    let wheel = std::iter::from_fn(|| emacs.input_rx.try_recv().ok()).find_map(|event| match event {
+        InputEvent::SurfacePointer(SurfacePointerEvent { kind: kind @ SurfacePointerKind::Wheel { .. }, .. }) => Some(kind),
+        _ => None,
+    });
+    assert_eq!(wheel, Some(SurfacePointerKind::Wheel { dx: 0.0, dy: -2.0, u: 0.25, v: 0.25 }));
 }

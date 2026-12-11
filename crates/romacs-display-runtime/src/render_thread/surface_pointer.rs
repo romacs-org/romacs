@@ -96,9 +96,9 @@ impl SurfacePointers {
         self.pending.push(event(surface, kind, modifiers)).collect()
     }
 
-    /// A wheel turned DX, DY (lines, or pixels when PIXEL) over HIT.
-    pub fn wheel(&mut self, (id, u, v): LispHit, (dx, dy): (f32, f32), pixel: bool, modifiers: u32) -> Vec<SurfacePointerEvent> {
-        self.pending.push(event(id, SurfacePointerKind::Wheel { dx, dy, pixel, u, v }, modifiers)).collect()
+    /// A wheel turned DX, DY lines over HIT.
+    pub fn wheel(&mut self, (id, u, v): LispHit, (dx, dy): (f32, f32), modifiers: u32) -> Vec<SurfacePointerEvent> {
+        self.pending.push(event(id, SurfacePointerKind::Wheel { dx, dy, u, v }, modifiers)).collect()
     }
 
     /// While captured: KIND goes to the captured surface, whatever is under
