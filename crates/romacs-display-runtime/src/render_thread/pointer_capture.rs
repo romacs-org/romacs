@@ -53,34 +53,33 @@ fn escape_reason(event: &WindowEvent, modifiers: winit::keyboard::ModifiersState
 }
 
 impl RenderApp {
-    /// Capture the pointer for the surface in the focused window; it is
-    /// told whether that worked. A surface already captured stays so.
-    pub(super) fn capture_pointer(&mut self, surface_id: u32) {
-        if self.surface_pointers.capture.is_some_and(|capture| capture.surface_id == surface_id) {
-            return;
-        }
+    /// Capture the pointer for the surface in the focused window, as
+    /// GENERATION; it is told whether that worked. Any capture held before,
+    /// of this surface too, is released first: each generation hears its
+    /// own end.
+    pub(super) fn capture_pointer(&mut self, surface_id: u32, generation: u64) {
         self.release_pointer(PointerResetReason::Released);
         let focused = self.frame_windows.windows.values()
             .filter_map(super::frame_windows::GuiFrameWindowState::window)
             .find(|window| window.has_focus())
             .cloned();
         let Some(window) = focused else {
-            return self.capture_failed(surface_id, "the window is not focused");
+            return self.capture_failed(surface_id, generation, "the window is not focused");
         };
         if let Err(reason) = grab_pointer(|mode| window.set_cursor_grab(mode)) {
-            return self.capture_failed(surface_id, reason);
+            return self.capture_failed(surface_id, generation, reason);
         }
         let window_id = window.id();
         if let Some(state) = self.frame_windows.get_by_winit_mut(window_id) {
             state.set_pointer_captured(true);
         }
-        let events = self.surface_pointers.captured(ActiveCapture { window_id, surface_id });
+        let events = self.surface_pointers.captured(ActiveCapture { window_id, surface_id, generation });
         self.send_surface_pointer(events);
     }
 
-    fn capture_failed(&mut self, surface_id: u32, reason: &'static str) {
+    fn capture_failed(&mut self, surface_id: u32, generation: u64, reason: &'static str) {
         let failed = SurfacePointerKind::Capture(PointerCaptureState::Failed(reason));
-        self.send_surface_pointer([SurfacePointerEvent { surface_id, kind: failed, modifiers: 0 }]);
+        self.send_surface_pointer([SurfacePointerEvent { surface_id, kind: failed, modifiers: 0, generation }]);
     }
 
     /// Let the capture go for REASON: the grab is dropped and the pointer

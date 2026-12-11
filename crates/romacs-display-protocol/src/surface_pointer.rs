@@ -90,20 +90,23 @@ impl SurfacePointerKind {
 }
 
 /// One event about the pointer over surface `surface_id`; MODIFIERS as
-/// [`crate::TransportModifierBit`] masks.
+/// [`crate::TransportModifierBit`] masks; GENERATION the capture it is of,
+/// as the evaluator's request named it, or 0 for none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfacePointerEvent {
     pub surface_id: u32,
     pub kind: SurfacePointerKind,
     pub modifiers: u32,
+    pub generation: u64,
 }
 
 /// OLDER and NEWER, one after the other, as one event, when they fold:
 /// the newer place of two moves, the sum of two relative motions or of two
-/// wheel turns (at the newer place), over the same surface.
+/// wheel turns (at the newer place), over the same surface in the same
+/// capture.
 #[must_use]
 pub fn fold(older: SurfacePointerEvent, newer: SurfacePointerEvent) -> Option<SurfacePointerEvent> {
-    if older.surface_id != newer.surface_id {
+    if (older.surface_id, older.generation) != (newer.surface_id, newer.generation) {
         return None;
     }
     let kind = match (older.kind, newer.kind) {
@@ -161,7 +164,7 @@ mod tests {
     use super::*;
 
     fn at(surface_id: u32, kind: SurfacePointerKind) -> SurfacePointerEvent {
-        SurfacePointerEvent { surface_id, kind, modifiers: 0 }
+        SurfacePointerEvent { surface_id, kind, modifiers: 0, generation: 0 }
     }
 
     fn moved(n: u16) -> SurfacePointerEvent {

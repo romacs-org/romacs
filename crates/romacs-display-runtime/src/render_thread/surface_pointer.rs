@@ -26,17 +26,19 @@ pub(crate) enum PointerCommand {
     /// buffer has a `romacs-surface-pointer-function`.
     Subscribe(bool),
     /// Capture the pointer for surface `surface_id`: raw relative motion.
-    Capture { surface_id: u32 },
+    /// The evaluator's GENERATION names this capture in its events.
+    Capture { surface_id: u32, generation: u64 },
     /// Let any capture go, for the reason given.
     Release(PointerResetReason),
 }
 
-/// A capture held: the window whose pointer is grabbed, and the surface
-/// its events go to.
+/// A capture held: the window whose pointer is grabbed, the surface its
+/// events go to, and the generation the evaluator named it by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ActiveCapture {
     pub window_id: WindowId,
     pub surface_id: u32,
+    pub generation: u64,
 }
 
 /// A surface under the pointer that Lisp gets the pointer of: its id and
@@ -67,8 +69,14 @@ pub(super) struct SurfacePointers {
     lisp_held: Vec<u8>,
 }
 
+/// KIND over surface `surface_id`, of no capture.
 fn event(surface_id: u32, kind: SurfacePointerKind, modifiers: u32) -> SurfacePointerEvent {
-    SurfacePointerEvent { surface_id, kind, modifiers }
+    SurfacePointerEvent { surface_id, kind, modifiers, generation: 0 }
+}
+
+/// KIND of CAPTURE.
+fn of_capture(capture: ActiveCapture, kind: SurfacePointerKind, modifiers: u32) -> SurfacePointerEvent {
+    SurfacePointerEvent { surface_id: capture.surface_id, kind, modifiers, generation: capture.generation }
 }
 
 impl SurfacePointers {
@@ -111,7 +119,7 @@ impl SurfacePointers {
     /// the pointer.
     pub fn for_capture(&mut self, kind: SurfacePointerKind, modifiers: u32) -> Vec<SurfacePointerEvent> {
         match self.capture {
-            Some(capture) => self.pending.push(event(capture.surface_id, kind, modifiers)).collect(),
+            Some(capture) => self.pending.push(of_capture(capture, kind, modifiers)).collect(),
             None => Vec::new(),
         }
     }
@@ -121,7 +129,7 @@ impl SurfacePointers {
         self.capture = Some(capture);
         self.pressed = [None; 5];
         let active = SurfacePointerKind::Capture(PointerCaptureState::Active);
-        self.pending.push(event(capture.surface_id, active, 0)).collect()
+        self.pending.push(of_capture(capture, active, 0)).collect()
     }
 
     /// Let go for REASON: the captured surface hears the reset and that
@@ -136,18 +144,16 @@ impl SurfacePointers {
                 holders.push(id);
             }
         }
-        let surfaces = capture.map_or(holders, |capture| vec![capture.surface_id]);
-        if !surfaces.is_empty() {
+        let reset = SurfacePointerKind::Reset(reason);
+        let ends: Vec<_> = match capture {
+            Some(capture) => vec![of_capture(capture, reset, 0), of_capture(capture, SurfacePointerKind::Capture(PointerCaptureState::Released), 0)],
+            None => holders.into_iter().map(|surface| event(surface, reset, 0)).collect(),
+        };
+        if !ends.is_empty() {
             // The motion waiting is the reset's past.
             let _ = self.pending.take();
         }
-        let mut out = Vec::new();
-        for surface in surfaces {
-            out.extend(self.pending.push(event(surface, SurfacePointerKind::Reset(reason), 0)));
-        }
-        if let Some(capture) = capture {
-            out.extend(self.pending.push(event(capture.surface_id, SurfacePointerKind::Capture(PointerCaptureState::Released), 0)));
-        }
+        let out = ends.into_iter().flat_map(|end| self.pending.push(end)).collect();
         (capture, out)
     }
 
@@ -216,7 +222,7 @@ impl RenderApp {
         match command {
             PointerCommand::Subscribe(true) => self.surface_pointers.subscribed = true,
             PointerCommand::Subscribe(false) => self.surface_pointers.unsubscribe(),
-            PointerCommand::Capture { surface_id } => self.capture_pointer(surface_id),
+            PointerCommand::Capture { surface_id, generation } => self.capture_pointer(surface_id, generation),
             PointerCommand::Release(reason) => self.release_pointer(reason),
         }
     }

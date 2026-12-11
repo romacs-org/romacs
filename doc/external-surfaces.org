@@ -211,7 +211,9 @@ and grabs it: locked in place on Wayland, confined to the window on
 X11 (which winit cannot lock); either way its raw motion comes as
 =relative= events, and its buttons (1 to 5) and wheel as the surface's,
 not as mouse clicks.  A =capture= event says =active=, or =(failed REASON)=
-when the window is not focused or the grab is refused.
+when the window is not focused or the grab is refused.  The buffer's own
+capture of ID, asked again, stays as it is; any other capture held is
+released first, and hears its own =reset= and =capture released=.
 
 The display lets go on its own, never waiting on a busy evaluator, on
 =C-g= (which still quits), focus loss, occlusion and the window's end:

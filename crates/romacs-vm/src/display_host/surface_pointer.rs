@@ -6,7 +6,10 @@
 //! (lisp/vm/surface-events.el). The buffer may capture the pointer for a
 //! surface (`romacs-surface-capture-pointer`); the capture goes as soon as
 //! the selected window shows another buffer, and the display lets it go
-//! on its own on C-g, focus loss and the like.
+//! on its own on C-g, focus loss and the like. Each capture asked for is a
+//! generation of its own, which the display's events of it carry: its
+//! owner hears its `capture` and `reset` events, and its end forgets no
+//! later capture.
 use crate::{Result, Value, Vm};
 use romacs_display_protocol::key_edge::modifier_names;
 use romacs_display_protocol::surface_pointer::{PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind};
@@ -17,9 +20,12 @@ const SURFACE_POINTER_FUNCTION: &str = "romacs-surface-pointer-function";
 const SURFACE_POINTERS_ASKED: &str = "romacs--surface-pointers-asked";
 /// `(SURFACE-ID . BUFFER)` while BUFFER holds a capture asked for.
 const SURFACE_CAPTURE: &str = "romacs--surface-capture";
-/// `(SURFACE-ID . BUFFER)` of the last capture asked for, until the
-/// dispatcher hands BUFFER its end (lisp/vm/surface-events.el).
+/// `(SURFACE-ID . BUFFER)` of the capture whose `capture` or `reset` event
+/// is being dispatched, for the dispatcher (lisp/vm/surface-events.el).
 const SURFACE_CAPTURE_OWNER: &str = "romacs--surface-capture-owner";
+/// `((GENERATION SURFACE-ID . BUFFER) ...)`: each capture asked for whose
+/// end is still to come.
+const SURFACE_CAPTURE_OWNERS: &str = "romacs--surface-capture-owners";
 
 impl Vm {
     /// What the display hears of the selected buffer at each redisplay,
@@ -75,26 +81,38 @@ impl Vm {
     }
 
     /// Capture the pointer for SURFACE on behalf of the current buffer:
-    /// whether the request went to a display.
+    /// whether the request went to a display. The buffer's own capture of
+    /// SURFACE, asked again, stays as it is.
     ///
     /// # Errors
     /// SURFACE is no live surface of the display (never made, or
     /// destroyed), or the display refused the request.
     pub(crate) fn capture_surface_pointer(&mut self, surface: u32) -> std::result::Result<bool, String> {
+        if let Some((id, owner)) = self.capture_record()?
+            && id.integer_value() == Some(i64::from(surface))
+            && owner == self.buffer_cell()
+        {
+            return Ok(true);
+        }
         let sent = self.with_display(|display| display.open.then(|| {
             if !display.surfaces.contains(surface) {
                 return Err(format!("No live surface {surface}"));
             }
-            display.host.capture_pointer(surface)
+            display.capture_generation += 1;
+            display.host.capture_pointer(surface, display.capture_generation).map(|()| display.capture_generation)
         }));
         let Some(Some(sent)) = sent else { return Ok(false) };
-        sent?;
+        let generation = sent?;
         let id = Value::integer(i64::from(surface))?;
         let record = self.alloc_cons(id, self.buffer_cell());
-        for name in [SURFACE_CAPTURE, SURFACE_CAPTURE_OWNER] {
-            let slot = self.slot(name);
-            self.set_var(slot, record);
-        }
+        let capture = self.slot(SURFACE_CAPTURE);
+        self.set_var(capture, record);
+        let generation = Value::integer(i64::try_from(generation).map_err(|error| error.to_string())?)?;
+        let entry = self.alloc_cons(generation, record);
+        let owners = self.slot(SURFACE_CAPTURE_OWNERS);
+        let rest = self.variable_value(owners)?;
+        let owners_now = self.alloc_cons(entry, rest);
+        self.set_var(owners, owners_now);
         // A capture is let go with its buffer even if no buffer reads the pointer.
         let asked = self.slot(SURFACE_POINTERS_ASKED);
         self.set_var(asked, Value::TRUE);
@@ -116,33 +134,70 @@ impl Vm {
         Ok(())
     }
 
-    /// EVENT, when the display ended its surface's capture (released, or
-    /// never taken): the record of the capture goes.
-    fn forget_ended_capture(&mut self, event: SurfacePointerEvent) -> Result<()> {
-        let SurfacePointerKind::Capture(PointerCaptureState::Released | PointerCaptureState::Failed(_)) = event.kind else { return Ok(()) };
-        if self.captured_surface()? == Some(i64::from(event.surface_id)) {
-            let slot = self.slot(SURFACE_CAPTURE);
-            self.set_var(slot, Value::NIL);
+    /// The `(SURFACE-ID . BUFFER)` that asked for capture GENERATION,
+    /// until its end.
+    fn capture_owner(&mut self, generation: u64) -> Result<Option<Value>> {
+        let slot = self.slot(SURFACE_CAPTURE_OWNERS);
+        let mut owners = self.variable_value(slot)?;
+        while let Some((entry, rest)) = self.cons_pair_if(owners) {
+            if let Some((key, owner)) = self.cons_pair_if(entry)
+                && key.integer_value().and_then(|key| u64::try_from(key).ok()) == Some(generation)
+            {
+                return Ok(Some(owner));
+            }
+            owners = rest;
+        }
+        Ok(None)
+    }
+
+    /// Capture GENERATION ended: its owner is forgotten, and its record
+    /// too, unless a later capture was asked for since.
+    fn forget_capture(&mut self, generation: u64) -> Result<()> {
+        let slot = self.slot(SURFACE_CAPTURE_OWNERS);
+        let (mut owners, mut kept) = (self.variable_value(slot)?, Vec::new());
+        while let Some((entry, rest)) = self.cons_pair_if(owners) {
+            let key = self.cons_pair_if(entry).and_then(|(key, _)| key.integer_value());
+            if key.and_then(|key| u64::try_from(key).ok()) != Some(generation) {
+                kept.push(entry);
+            }
+            owners = rest;
+        }
+        let kept = self.list_value(&kept);
+        self.set_var(slot, kept);
+        if generation != 0 && self.with_display(|display| display.capture_generation) == Some(generation) {
+            let capture = self.slot(SURFACE_CAPTURE);
+            self.set_var(capture, Value::NIL);
         }
         Ok(())
     }
 
-    /// Whether EVENT is the `capture` or `reset` of the surface whose
-    /// capture's owner is still to hear of it.
-    fn tells_capture_owner(&mut self, event: SurfacePointerEvent) -> Result<bool> {
+    /// EVENT, a capture's or a reset's, names the owner that hears it
+    /// (`romacs--surface-capture-owner`, nil for none); a capture it ends
+    /// is forgotten.
+    fn note_capture_event(&mut self, event: SurfacePointerEvent) -> Result<()> {
         if !matches!(event.kind, SurfacePointerKind::Capture(_) | SurfacePointerKind::Reset(_)) {
-            return Ok(false);
+            return Ok(());
         }
+        let owner = self.capture_owner(event.generation)?.unwrap_or(Value::NIL);
         let slot = self.slot(SURFACE_CAPTURE_OWNER);
-        let owner = self.variable_value(slot)?;
-        let id = self.cons_pair_if(owner).and_then(|(id, _)| id.integer_value());
-        Ok(id == Some(i64::from(event.surface_id)))
+        self.set_var(slot, owner);
+        if let SurfacePointerKind::Capture(PointerCaptureState::Released | PointerCaptureState::Failed(_)) = event.kind {
+            self.forget_capture(event.generation)?;
+        }
+        Ok(())
     }
 
-    /// EVENT as Lisp reads it, at a read or between commands; a capture it
-    /// ends is forgotten.
+    /// Whether EVENT is the `capture` or `reset` of a capture whose owner
+    /// is still to hear of it.
+    fn tells_capture_owner(&mut self, event: SurfacePointerEvent) -> Result<bool> {
+        let told = matches!(event.kind, SurfacePointerKind::Capture(_) | SurfacePointerKind::Reset(_));
+        Ok(told && self.capture_owner(event.generation)?.is_some())
+    }
+
+    /// EVENT as Lisp reads it, at a read or between commands, its owner
+    /// named; a capture it ends is forgotten.
     pub(crate) fn take_surface_pointer(&mut self, event: SurfacePointerEvent) -> Result<Value> {
-        self.forget_ended_capture(event)?;
+        self.note_capture_event(event)?;
         self.surface_pointer_value(event)
     }
 
@@ -190,14 +245,13 @@ impl Vm {
     /// Run EVENT as the special event it is, between commands, as
     /// [`Vm::run_key_edge`] does a key's; dropped when the selected buffer
     /// no longer wants the pointer, unless it tells a capture's owner of
-    /// its end. A capture the display ended is forgotten first, wanted or
-    /// not.
+    /// it. A capture the display ended is forgotten, wanted or not.
     ///
     /// # Errors
     /// What the binding signalled, or a quit.
     pub fn run_surface_pointer(&mut self, event: SurfacePointerEvent) -> Result<()> {
         if !(self.selected_buffer_local_non_nil(SURFACE_POINTER_FUNCTION)? || self.tells_capture_owner(event)?) {
-            return self.forget_ended_capture(event);
+            return self.note_capture_event(event);
         }
         let value = self.take_surface_pointer(event)?;
         // REENTRY(call_prepared_source_raw, clean): the event list is only the call's argument; its value is discarded, and nothing heap from before it is used after

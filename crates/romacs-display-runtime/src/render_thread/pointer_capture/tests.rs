@@ -35,7 +35,7 @@ fn locking_falls_back_to_confining_where_it_is_not_supported() {
 /// leaves it, the capture's own events read.
 pub(in crate::render_thread) fn captured() -> (crate::render_thread::RenderApp, crate::thread_comm::EmacsComms) {
     let (mut app, emacs) = app_with_surface();
-    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9 });
+    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9, generation: 1 });
     app.send_surface_pointer(events);
     assert_eq!(pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>(),
                [SurfacePointerKind::Capture(PointerCaptureState::Active)]);
@@ -45,7 +45,7 @@ pub(in crate::render_thread) fn captured() -> (crate::render_thread::RenderApp, 
 #[test]
 fn a_capture_with_no_focused_window_fails_and_says_why() {
     let (mut app, emacs) = app_with_surface();
-    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9 });
+    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9, generation: 1 });
     let failed = SurfacePointerKind::Capture(PointerCaptureState::Failed("the window is not focused"));
     assert_eq!(pointer_events(&emacs).iter().map(|e| (e.surface_id, e.kind)).collect::<Vec<_>>(), [(9, failed)]);
     assert!(app.surface_pointers.capture.is_none());
@@ -159,7 +159,6 @@ fn every_spelling_of_the_quit_lets_go() {
 #[test]
 fn a_release_lisp_asks_for_is_idempotent() {
     let (mut app, emacs) = captured();
-    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9 });
     app.handle_pointer_command(PointerCommand::Release(PointerResetReason::Released));
     app.handle_pointer_command(PointerCommand::Release(PointerResetReason::BufferChanged));
     assert_eq!(pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>(), [
@@ -211,7 +210,7 @@ fn a_press_made_before_a_capture_is_released_to_lisp() {
     app.handle_pointer_command(PointerCommand::Subscribe(true));
     app.handle_cursor_moved(WINDOW, winit::dpi::PhysicalPosition::new(260.0, 30.0));
     app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);
-    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9 });
+    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9, generation: 1 });
     app.send_surface_pointer(events);
     app.handle_mouse_input(WINDOW, Released, MouseButton::Left);
     app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);
@@ -253,7 +252,7 @@ fn a_shader_click_made_before_a_capture_ends_with_its_release() {
     app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);
     let mouse = |app: &crate::render_thread::RenderApp| app.renderer.as_ref().and_then(|renderer| renderer.surface_mouse(9)).expect("its iMouse");
     assert!(mouse(&app)[2] > 0.0, "clicked: {:?}", mouse(&app));
-    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9 });
+    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9, generation: 1 });
     app.send_surface_pointer(events);
     app.handle_mouse_input(WINDOW, Released, MouseButton::Left);
     assert!(mouse(&app)[2] < 0.0 && mouse(&app)[3] < 0.0, "released: {:?}", mouse(&app));
@@ -267,7 +266,7 @@ fn a_shader_click_made_before_a_capture_ends_with_its_release() {
 fn a_full_queue_neither_holds_the_render_thread_nor_reorders() {
     use winit::event::ElementState::{Pressed, Released};
     let (mut app, emacs) = captured();
-    let filler = SurfacePointerEvent { surface_id: 0, kind: SurfacePointerKind::Leave, modifiers: 0 };
+    let filler = SurfacePointerEvent { surface_id: 0, kind: SurfacePointerKind::Leave, modifiers: 0, generation: 0 };
     while app.comms.input_tx.try_send(InputEvent::SurfacePointer(filler)).is_ok() {}
     let input = emacs.input_rx.clone();
     // The evaluator reads again only later.
@@ -302,5 +301,19 @@ fn a_full_queue_neither_holds_the_render_thread_nor_reorders() {
         button(false),
         SurfacePointerKind::Reset(PointerResetReason::FocusLost),
         SurfacePointerKind::Capture(PointerCaptureState::Released),
+    ]);
+}
+
+/// Capturing the captured surface again ends the capture held, which hears
+/// its own reset and release, before the new one answers as itself.
+#[test]
+fn a_capture_asked_again_ends_the_one_held_first() {
+    let (mut app, emacs) = captured();
+    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9, generation: 2 });
+    let failed = SurfacePointerKind::Capture(PointerCaptureState::Failed("the window is not focused"));
+    assert_eq!(pointer_events(&emacs).iter().map(|e| (e.kind, e.generation)).collect::<Vec<_>>(), [
+        (SurfacePointerKind::Reset(PointerResetReason::Released), 1),
+        (SurfacePointerKind::Capture(PointerCaptureState::Released), 1),
+        (failed, 2),
     ]);
 }

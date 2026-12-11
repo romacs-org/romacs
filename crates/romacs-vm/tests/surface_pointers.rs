@@ -16,7 +16,7 @@ use std::rc::Rc;
 enum Told {
     KeyEdges(bool),
     Pointers(bool),
-    Capture(u32),
+    Capture(u32, u64),
     Release,
 }
 
@@ -31,8 +31,8 @@ impl romacs_vm::DisplayHost for Display {
     fn char_font(&mut self, _: &romacs_vm::FaceFont, _: char) -> Option<(romacs_vm::OpenedFont, u32)> { None }
     fn set_key_edges(&mut self, on: bool) { self.0.borrow_mut().push(Told::KeyEdges(on)); }
     fn set_surface_pointers(&mut self, on: bool) { self.0.borrow_mut().push(Told::Pointers(on)); }
-    fn capture_pointer(&mut self, surface: u32) -> Result<(), String> {
-        self.0.borrow_mut().push(Told::Capture(surface));
+    fn capture_pointer(&mut self, surface: u32, generation: u64) -> Result<(), String> {
+        self.0.borrow_mut().push(Told::Capture(surface, generation));
         Ok(())
     }
     fn release_pointer(&mut self, _: PointerResetReason) { self.0.borrow_mut().push(Told::Release); }
@@ -79,7 +79,7 @@ fn show(vm: &mut Vm, buffer: &str) {
 }
 
 fn pointer(surface_id: u32, kind: SurfacePointerKind) -> SurfacePointerEvent {
-    SurfacePointerEvent { surface_id, kind, modifiers: 0 }
+    SurfacePointerEvent { surface_id, kind, modifiers: 0, generation: 0 }
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn a_capture_goes_when_its_buffer_leaves_the_selected_window() {
     show(&mut vm, "b");
     vm.frame_snapshot(800, 600).unwrap();
     assert_eq!(eval(&mut vm, "romacs--surface-capture"), "nil");
-    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(1) | Told::Release)).collect::<Vec<_>>(), [&Told::Capture(1), &Told::Release]);
+    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(..) | Told::Release)).collect::<Vec<_>>(), [&Told::Capture(1, 1), &Told::Release]);
 }
 
 /// The capture's owner hears its end wherever it shows, even when the
@@ -158,9 +158,9 @@ fn the_owner_hears_the_end_of_its_capture_after_leaving() {
     eval(&mut vm, "(with-current-buffer \"a\" (romacs-surface-capture-pointer 1))");
     show(&mut vm, "b");
     vm.frame_snapshot(800, 600).unwrap();
-    vm.run_surface_pointer(pointer(1, SurfacePointerKind::Reset(PointerResetReason::BufferChanged))).unwrap();
-    vm.run_surface_pointer(pointer(1, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
-    vm.run_surface_pointer(pointer(1, SurfacePointerKind::Reset(PointerResetReason::FocusLost))).unwrap();
+    vm.run_surface_pointer(of_capture(1, 1, SurfacePointerKind::Reset(PointerResetReason::BufferChanged))).unwrap();
+    vm.run_surface_pointer(of_capture(1, 1, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
+    vm.run_surface_pointer(of_capture(1, 1, SurfacePointerKind::Reset(PointerResetReason::FocusLost))).unwrap();
     assert_eq!(eval(&mut vm, "(mapcar (lambda (call) (list (car call) (nth 2 call) (nth 5 call))) (reverse seen))"),
                "((\"a\" reset buffer-changed) (\"a\" capture released))", "later events are the selected buffer's");
     assert_eq!(eval(&mut vm, "romacs--surface-capture-owner"), "nil");
@@ -189,9 +189,9 @@ fn a_capture_goes_with_its_surface_and_when_the_display_ends_it() {
     assert_eq!(told.borrow().last(), Some(&Told::Release));
 
     eval(&mut vm, "(romacs-surface-capture-pointer 2)");
-    vm.run_surface_pointer(pointer(3, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
-    assert_eq!(eval(&mut vm, "(car romacs--surface-capture)"), "2", "another surface's release");
-    vm.run_surface_pointer(pointer(2, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
+    vm.run_surface_pointer(of_capture(1, 1, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
+    assert_eq!(eval(&mut vm, "(car romacs--surface-capture)"), "2", "an earlier capture's release");
+    vm.run_surface_pointer(of_capture(2, 2, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
     assert_eq!(eval(&mut vm, "romacs--surface-capture"), "nil");
     assert_eq!(eval(&mut vm, "(romacs-surface-release-pointer)"), "nil", "idempotent");
 }
@@ -210,7 +210,7 @@ fn only_a_live_surface_is_captured() {
                    format!("\"No live surface {id}\""));
     }
     assert_eq!(eval(&mut vm, "romacs--surface-capture"), "nil");
-    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(_))).collect::<Vec<_>>(), [&Told::Capture(1)]);
+    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(..))).collect::<Vec<_>>(), [&Told::Capture(1, 1)]);
 }
 
 /// A handler that forwards input and changes nothing a frame shows leaves
@@ -255,4 +255,62 @@ fn a_handlers_message_is_seen_unshown() {
     assert!(!vm.echo_area_message_unshown());
     vm.run_surface_pointer(pointer(1, SurfacePointerKind::Leave)).unwrap();
     assert!(vm.echo_area_message_unshown());
+}
+
+/// EVENT of capture GENERATION.
+fn of_capture(generation: u64, surface_id: u32, kind: SurfacePointerKind) -> SurfacePointerEvent {
+    SurfacePointerEvent { generation, ..pointer(surface_id, kind) }
+}
+
+/// The display's answer to a capture taken again: the last one's reset
+/// and release, then the new one active.
+fn recaptured(vm: &mut Vm, surface: u32) {
+    vm.run_surface_pointer(of_capture(1, surface, SurfacePointerKind::Reset(PointerResetReason::Released))).unwrap();
+    vm.run_surface_pointer(of_capture(1, surface, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
+    vm.run_surface_pointer(of_capture(2, surface, SurfacePointerKind::Capture(PointerCaptureState::Active))).unwrap();
+}
+
+const HEARD: &str = "(mapcar (lambda (call) (list (car call) (nth 2 call) (nth 5 call))) (reverse seen))";
+
+/// A buffer releasing its capture and capturing again before the display
+/// answers: the last capture's end is its own, never the new one's, which
+/// stays recorded and follows the buffer. Asked again while held, a
+/// capture stays as it is.
+#[test]
+fn a_capture_taken_again_by_its_buffer_outlives_the_last_ones_end() {
+    let (mut vm, told) = session();
+    eval(&mut vm, TWO_BUFFERS);
+    show(&mut vm, "a");
+    surfaces(&mut vm, 1);
+    eval(&mut vm, "(with-current-buffer \"a\" (romacs-surface-capture-pointer 1) (romacs-surface-capture-pointer 1))");
+    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(..))).count(), 1, "the capture held stays");
+    eval(&mut vm, "(with-current-buffer \"a\" (romacs-surface-release-pointer) (romacs-surface-capture-pointer 1))");
+    recaptured(&mut vm, 1);
+    assert_eq!(eval(&mut vm, HEARD), "((\"a\" reset released) (\"a\" capture released) (\"a\" capture active))");
+    assert_eq!(eval(&mut vm, "(car romacs--surface-capture)"), "1", "the new capture's record");
+    show(&mut vm, "b");
+    vm.frame_snapshot(800, 600).unwrap();
+    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(..) | Told::Release)).collect::<Vec<_>>(),
+               [&Told::Capture(1, 1), &Told::Release, &Told::Capture(1, 2), &Told::Release]);
+}
+
+/// Another buffer capturing the surface: the last owner hears its own
+/// capture's end, the new one its start, whichever buffer shows.
+#[test]
+fn a_capture_taken_by_another_buffer_tells_each_owner_its_own() {
+    let (mut vm, told) = session();
+    eval(&mut vm, TWO_BUFFERS);
+    show(&mut vm, "a");
+    surfaces(&mut vm, 1);
+    eval(&mut vm, "(with-current-buffer \"a\" (romacs-surface-capture-pointer 1))");
+    eval(&mut vm, "(with-current-buffer \"b\" (romacs-surface-capture-pointer 1))");
+    show(&mut vm, "b");
+    recaptured(&mut vm, 1);
+    assert_eq!(eval(&mut vm, HEARD), "((\"a\" reset released) (\"a\" capture released) (\"b\" capture active))");
+    assert_eq!(eval(&mut vm, "(buffer-name (cdr romacs--surface-capture))"), "\"b\"");
+    vm.frame_snapshot(800, 600).unwrap();
+    assert!(!told.borrow().contains(&Told::Release), "b's capture stays while b shows");
+    show(&mut vm, "a");
+    vm.frame_snapshot(800, 600).unwrap();
+    assert_eq!(told.borrow().last(), Some(&Told::Release));
 }

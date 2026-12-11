@@ -236,11 +236,11 @@ pub trait DisplayHost {
     /// Send the pointer over surfaces (ON) or not: the selected buffer's
     /// `romacs-surface-pointer-function`.
     fn set_surface_pointers(&mut self, _on: bool) {}
-    /// Capture the pointer for SURFACE; the display answers with a
-    /// `capture` surface pointer event.
+    /// Capture the pointer for SURFACE as GENERATION; the display answers
+    /// with a `capture` surface pointer event of that generation.
     /// # Errors
     /// The display's refusal (no renderer, or busy); nothing was sent.
-    fn capture_pointer(&mut self, _surface: u32) -> Result<(), String> { Err(NO_MODELS.into()) }
+    fn capture_pointer(&mut self, _surface: u32, _generation: u64) -> Result<(), String> { Err(NO_MODELS.into()) }
     /// Let any pointer capture go for REASON.
     fn release_pointer(&mut self, _reason: romacs_display_protocol::surface_pointer::PointerResetReason) {}
     /// Lisp's request for document view ID.
@@ -302,6 +302,8 @@ pub(crate) struct Display {
     pub key_edges: bool,
     /// Whether it was told to send the pointer over surfaces.
     pub surface_pointers: bool,
+    /// The last pointer capture asked of it: each request's own number.
+    pub capture_generation: u64,
 }
 
 impl Vm {
@@ -314,7 +316,7 @@ impl Vm {
         self.set_var(objects, crate::Value::NIL);
         // Nor are the pane headers it painted: their bands and click maps.
         self.pane_headers = crate::display::HeaderParts::default();
-        let display = host.map(|host| Display { host: Box::new(crate::host_calls::Counted(host)), open: false, face_fonts: rustc_hash::FxHashMap::default(), font_objects: FontObjects::default(), surfaces: Surfaces::default(), key_edges: false, surface_pointers: false });
+        let display = host.map(|host| Display { host: Box::new(crate::host_calls::Counted(host)), open: false, face_fonts: rustc_hash::FxHashMap::default(), font_objects: FontObjects::default(), surfaces: Surfaces::default(), key_edges: false, surface_pointers: false, capture_generation: 0 });
         self.ui_set(display, |ui| &mut ui.display);
     }
     /// Put the frame on the attached display, as GNU's window-system

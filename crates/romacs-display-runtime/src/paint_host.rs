@@ -607,14 +607,14 @@ impl PaintSender {
         self.send_pointer(crate::render_thread::PointerCommand::Subscribe(on))
     }
 
-    /// Capture the pointer for SURFACE: the render thread answers with a
-    /// `capture` event, active or failed.
+    /// Capture the pointer for SURFACE as GENERATION: the render thread
+    /// answers with a `capture` event of it, active or failed.
     ///
     /// # Errors
     /// The render thread is gone.
-    pub fn capture_pointer(&self, surface_id: u32) -> Result<(), String> {
+    pub fn capture_pointer(&self, surface_id: u32, generation: u64) -> Result<(), String> {
         romacs_display_protocol::call_count::count("sender.capture_pointer");
-        self.send_pointer(crate::render_thread::PointerCommand::Capture { surface_id })
+        self.send_pointer(crate::render_thread::PointerCommand::Capture { surface_id, generation })
     }
 
     /// Let any pointer capture go for REASON, which the surface hears.

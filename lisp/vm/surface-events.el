@@ -77,9 +77,15 @@ Until then a redisplay reads only this, not the selected buffer's value.")
 A redisplay whose selected window shows another buffer lets it go.")
 
 (defvar romacs--surface-capture-owner nil
-  "(SURFACE-ID . BUFFER) of the last capture BUFFER asked for.
-SURFACE-ID's `capture' and `reset' events go to BUFFER, wherever it
-shows, until the capture's end has.")
+  "(SURFACE-ID . BUFFER) of the capture whose event is being dispatched.
+Set before each `capture' and `reset' event, nil when no capture
+asked for is its: SURFACE-ID's event goes to BUFFER, wherever it
+shows.")
+
+(defvar romacs--surface-capture-owners nil
+  "((GENERATION SURFACE-ID . BUFFER) ...): each capture asked for.
+An entry stays until the display ends that capture, so a capture's
+end goes to the buffer that asked for it, never to a later one's.")
 
 (defun romacs--buffer-call (buffer variable args)
   "Apply BUFFER's VARIABLE to ARGS, with BUFFER current, if non-nil."
@@ -108,16 +114,10 @@ selected window's buffer hears the rest."
   "Call a buffer's surface pointer function with EVENT's fields.
 EVENT is (romacs-surface-pointer ID KIND U V DATA MODIFIERS); the function
 is `romacs-surface-pointer-function' of the buffer
-`romacs--surface-pointer-buffer' names.  A capture's end, once told,
-leaves its owner unrecorded."
+`romacs--surface-pointer-buffer' names."
   (interactive "e")
-  (let ((id (nth 1 event)) (kind (nth 2 event)))
-    (unwind-protect
-        (romacs--buffer-call (romacs--surface-pointer-buffer id kind)
-                             'romacs-surface-pointer-function (cdr event))
-      (when (and (eq kind 'capture) (not (eq (nth 5 event) 'active))
-                 (eql (car romacs--surface-capture-owner) id))
-        (setq romacs--surface-capture-owner nil)))))
+  (romacs--buffer-call (romacs--surface-pointer-buffer (nth 1 event) (nth 2 event))
+                       'romacs-surface-pointer-function (cdr event)))
 
 (defvar romacs-surface-stream-ended-functions nil
   "Functions called with STREAM-ID and REASON when a surface stream ends.
