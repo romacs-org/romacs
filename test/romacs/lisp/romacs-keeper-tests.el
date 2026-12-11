@@ -343,7 +343,7 @@
   (require 'romacs-term-keep)
   (romacs-keeper-test--with
     ;; Case 1: failed reattachment releases the keeper claim so a retry can claim it.
-    (let* ((row (romacs-keeper-spawn "terminal" 3 '("/bin/sh" "-c" "sleep 30")
+    (let* ((row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                      :environment '("PATH=/usr/bin:/bin")
                                      :kept t))
            (handle (plist-get row :handle)))
@@ -368,7 +368,7 @@
             (should (eql (plist-get (romacs-keeper-test--row handle) :owner) (emacs-pid))))
         (ignore-errors (romacs-keeper-close handle 9))))
     ;; Case 2: failed newly spawned terminal closes its handle.
-    (let* ((row (romacs-keeper-spawn "terminal" 3 '("/bin/sh" "-c" "sleep 30")
+    (let* ((row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                      :environment '("PATH=/usr/bin:/bin")))
            (handle (plist-get row :handle)))
       (with-temp-buffer
@@ -389,7 +389,7 @@
     (romacs-keeper-test--with
       (should (>= (romacs-keeper-protocol-version) 2))
       ;; Spawn an ordinary UNKEPT terminal handle (matching `romacs-term-keep-open').
-      (let* ((row (romacs-keeper-spawn "terminal" 3 '("/bin/sh" "-c" "sleep 30")
+      (let* ((row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                        :environment '("PATH=/usr/bin:/bin")))
              (handle (plist-get row :handle))
              (incarnation (plist-get romacs-keeper-attachment :incarnation)))
@@ -400,8 +400,9 @@
               (with-temp-buffer
                 (setq romacs-term-handle handle
                       romacs-term-session 1)
-                (cl-letf (((symbol-function 'romacs--term-helper-version) (lambda (_s) 3))
-                          ((symbol-function 'romacs-term--successor-versions) (lambda () '(3 . 3)))
+                (cl-letf (((symbol-function 'romacs--term-helper-version) (lambda (_s) romacs-term-keep-protocol-version))
+                          ((symbol-function 'romacs-term--successor-versions)
+                           (lambda () (cons romacs-term-keep-protocol-version romacs-term-keep-protocol-version)))
                           ((symbol-function 'romacs-keeper-protocol-version) (lambda () 1))
                           ((symbol-function 'romacs-keeper-upgrade) (lambda () nil)))
                   (let ((reason (romacs-term--restart-blocker)))
@@ -434,7 +435,7 @@
                 (should-not (plist-get (romacs-keeper-test--row handle) :kept))
                 (setq romacs-term-handle nil romacs-term-session nil))
               ;; Case 3: an explicitly kept terminal retains :kept t across reattachment.
-              (let* ((kept-row (romacs-keeper-spawn "terminal" 3 '("/bin/sh" "-c" "sleep 30")
+              (let* ((kept-row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                                     :environment '("PATH=/usr/bin:/bin")
                                                     :kept t))
                      (kept-handle (plist-get kept-row :handle)))
@@ -466,7 +467,7 @@
     ;; on an explicitly kept handle 1 in a different keeper B.
     (let ((romacs-term-keep--protected nil))
       (romacs-keeper-test--with
-        (let* ((row (romacs-keeper-spawn "terminal" 3 '("/bin/sh" "-c" "sleep 30")
+        (let* ((row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                          :environment '("PATH=/usr/bin:/bin")))
                (handle (plist-get row :handle))
                (inc-a (plist-get romacs-keeper-attachment :incarnation)))
@@ -478,7 +479,7 @@
               (romacs-term--reattach-1 (list :handle handle :incarnation inc-a :session 0))))
           (should (member (cons inc-a 1) romacs-term-keep--protected))))
       (romacs-keeper-test--with
-        (let* ((row (romacs-keeper-spawn "terminal" 3 '("/bin/sh" "-c" "sleep 30")
+        (let* ((row (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
                                          :environment '("PATH=/usr/bin:/bin")
                                          :kept t))
                (handle (plist-get row :handle)))
