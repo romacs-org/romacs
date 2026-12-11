@@ -144,6 +144,7 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
         InputEvent::Document { id, event } => Some(HostEvent::Document { id: *id, event: event.clone() }),
         &InputEvent::KeyEdge(edge) => Some(HostEvent::KeyEdge(edge)),
         &InputEvent::SurfaceStreamEnded { stream_id, reason } => Some(HostEvent::SurfaceStreamEnded { stream_id, reason }),
+        &InputEvent::SurfacePointer(pointer) => Some(HostEvent::SurfacePointer(pointer)),
         &InputEvent::WindowResize { width, height, .. } if width > 0 && height > 0 => {
             Some(HostEvent::Resize { width, height })
         }
@@ -170,13 +171,13 @@ fn special(event: &InputEvent) -> bool {
 }
 
 /// Whether EVENT is one [`run_special`] runs: a model's, document view's,
-/// key edge's or surface stream end's.
+/// key edge's, surface pointer's or surface stream end's.
 pub fn surface_special(event: &InputEvent) -> bool {
-    matches!(event, InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_) | InputEvent::SurfaceStreamEnded { .. })
+    matches!(event, InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_) | InputEvent::SurfacePointer(_) | InputEvent::SurfaceStreamEnded { .. })
 }
 
-/// Run EVENT, a model's, document view's, key edge's or surface stream
-/// end's, as the special event it is, between commands; any other event is
+/// Run EVENT, a model's, document view's, key edge's, surface pointer's or
+/// surface stream end's, as the special event it is, between commands; any other event is
 /// not one.
 ///
 /// # Errors
@@ -187,6 +188,7 @@ pub fn run_special(vm: &mut romacs_vm::Vm, event: &InputEvent) -> Result<(), Str
         InputEvent::Document { id, event } => vm.run_document_event(*id, event),
         &InputEvent::KeyEdge(edge) => vm.run_key_edge(edge),
         &InputEvent::SurfaceStreamEnded { stream_id, reason } => vm.run_surface_stream_ended(stream_id, reason),
+        &InputEvent::SurfacePointer(pointer) => vm.run_surface_pointer(pointer),
         _ => Ok(()),
     }
 }
@@ -202,7 +204,7 @@ fn note(shared: &mut Shared, event: &HostEvent) {
             PointerAction::Wheel { .. } => {}
         },
         HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background | HostEvent::Process | HostEvent::Timeout | HostEvent::Focus(_)
-        | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) | HostEvent::SurfaceStreamEnded { .. } => {}
+        | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) | HostEvent::SurfacePointer(_) | HostEvent::SurfaceStreamEnded { .. } => {}
     }
 }
 

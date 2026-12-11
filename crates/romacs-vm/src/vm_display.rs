@@ -24,6 +24,13 @@ impl Vm {
         self.var(slot) != Value::NIL
     }
 
+    /// Whether the echo area may hold a message the display has not shown,
+    /// as Lisp run outside a command leaves one: `romacs--echo-sync` would
+    /// show it (`Vm::echo_current`).
+    pub fn echo_area_message_unshown(&mut self) -> bool {
+        !self.echo_current()
+    }
+
     pub(crate) fn display(&self, v: Value) -> Result<String> {
         self.display_depth(v, 0)
     }

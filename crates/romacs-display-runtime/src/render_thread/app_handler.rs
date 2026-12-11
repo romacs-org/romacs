@@ -31,6 +31,8 @@ impl ApplicationHandler for RenderApp {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        // A capture's escapes run first, never behind the evaluator.
+        self.pointer_window_event(window_id, &event);
         if self
             .gpu_startup
             .as_ref()
@@ -64,7 +66,14 @@ impl ApplicationHandler for RenderApp {
         self.cancel_gpu_startup();
     }
 
+    fn device_event(&mut self, _: &dyn ActiveEventLoop, _: Option<winit::event::DeviceId>, event: winit::event::DeviceEvent) {
+        if let winit::event::DeviceEvent::PointerMotion { delta } = event {
+            self.pointer_device_motion(delta);
+        }
+    }
+
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.flush_surface_pointer(romacs_display_protocol::frame_time::observe_platform_now());
         self.handle_about_to_wait(event_loop);
         // Readiness decided in this pass goes out with it.
         self.send_answers();

@@ -69,15 +69,14 @@ pub enum HostEvent {
     /// The frame gained (true) or lost focus: keyboard.c's FOCUS_IN_EVENT
     /// and FOCUS_OUT_EVENT, read as GNU's special events.
     Focus(bool),
-    /// The renderer's event about native model ID, read as the special
-    /// event `(romacs-model ID TYPE PLIST)` (`display_host/models.rs`).
+    /// The renderer's event about native model ID, read as `(romacs-model ID TYPE PLIST)` (`display_host/models.rs`).
     Model { id: u32, event: romacs_display_protocol::model::ModelEvent },
-    /// The renderer's event about document view ID, read as the special
-    /// event `(romacs-document ID TYPE PLIST)` (`display_host/documents.rs`).
+    /// The renderer's event about document view ID, read as `(romacs-document ID TYPE PLIST)` (`display_host/documents.rs`).
     Document { id: u32, event: romacs_display_protocol::document::DocumentEvent },
-    /// A key's edge, read as the special event `(romacs-key-edge CODE
-    /// PRESSED REPEAT MODIFIERS)` (`display_host/key_edges.rs`).
+    /// A key's edge, read as `(romacs-key-edge CODE PRESSED REPEAT MODIFIERS)` (`display_host/key_edges.rs`).
     KeyEdge(romacs_display_protocol::key_edge::KeyEdge),
+    /// The pointer over a surface, read as `(romacs-surface-pointer ID KIND ...)` (`display_host/surface_pointer.rs`).
+    SurfacePointer(romacs_display_protocol::surface_pointer::SurfacePointerEvent),
     /// A surface stream's end, read as `(romacs-surface-stream-ended ID REASON)` (`display_host/surface_streams.rs`).
     SurfaceStreamEnded { stream_id: u64, reason: romacs_display_protocol::SurfaceStreamEnd },
 }
@@ -824,6 +823,7 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
         HostEvent::Document { id, event } => vm.document_event_value(id, &event),
         HostEvent::KeyEdge(edge) => vm.key_edge_value(edge),
         HostEvent::SurfaceStreamEnded { stream_id, reason } => vm.surface_stream_ended_value(stream_id, reason)?,
+        HostEvent::SurfacePointer(pointer) => vm.take_surface_pointer(pointer)?,
         HostEvent::Resize { .. } | HostEvent::Background | HostEvent::Process => unreachable!("background events are consumed by the wait"),
         // A window of one of several visible top-level frames closed:
         // GNU's `(delete-frame (FRAME))' special event, which

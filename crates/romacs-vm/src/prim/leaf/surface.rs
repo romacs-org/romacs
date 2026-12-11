@@ -35,6 +35,7 @@ impl Leaf<'_> {
     pub(crate) fn surface_destroy(&mut self, id: Value) -> Out {
         let n = id.integer_value().ok_or_else(|| Fault::Wrong("fixnump", id))?;
         let Ok(id) = u32::try_from(n) else { return Ok(Value::NIL) };
+        self.vm.release_surface_pointer_of(id).map_err(Fault::Error)?;
         let freed = self.vm.with_display(|display| {
             let freed = display.surfaces.remove(id);
             if freed { display.host.free_surface(id); }
@@ -84,6 +85,22 @@ impl Leaf<'_> {
             Ok(Some(surface))
         }).transpose()?.flatten();
         surface.map_or(Ok(Value::NIL), |surface| integer(u64::from(surface)))
+    }
+
+    /// `romacs-surface-capture-pointer` ID: ask the display to capture the
+    /// pointer for surface ID on behalf of the current buffer: t when
+    /// asked, nil with no display. ID must be a fixnum.
+    pub(crate) fn surface_capture_pointer(&mut self, id: Value) -> Out {
+        let n = id.integer_value().ok_or_else(|| Fault::Wrong("fixnump", id))?;
+        let surface = u32::try_from(n).map_err(|_| Fault::Wrong("natnump", id))?;
+        let asked = self.vm.capture_surface_pointer(surface).map_err(Fault::Error)?;
+        Ok(if asked { Value::TRUE } else { Value::NIL })
+    }
+
+    /// `romacs-surface-release-pointer`: let any capture go. Nil.
+    pub(crate) fn surface_release_pointer(&mut self) -> Out {
+        self.vm.release_surface_pointer(romacs_display_protocol::surface_pointer::PointerResetReason::Released);
+        Ok(Value::NIL)
     }
 
     /// `romacs-surface-unbind` STREAM PRODUCER: PRODUCER's pictures on

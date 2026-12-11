@@ -65,6 +65,8 @@ pub(crate) struct GuiFrameWindowState {
     pub(super) pending_scale_factor: Option<f64>,
     /// Typing hid the pointer over this window.
     mouse_hidden_for_typing: bool,
+    /// A surface captured the pointer: it stays hidden whatever typing does.
+    pointer_captured: bool,
     ime_enabled: bool,
     /// The IME cursor area last asked of the native window.
     last_ime_cursor_area: Option<ImeCursorArea>,
@@ -141,6 +143,7 @@ impl GuiFrameWindowState {
             lifecycle: FrameLifecycle::Pending { width, height, scale_factor: 1.0, title },
             pending_scale_factor: None,
             mouse_hidden_for_typing: false,
+            pointer_captured: false,
             ime_enabled: false,
             last_ime_cursor_area: None,
             fullscreen: None,
@@ -257,11 +260,25 @@ impl GuiFrameWindowState {
 
     pub(super) fn set_mouse_hidden_for_typing(&mut self, hidden: bool) {
         if self.mouse_hidden_for_typing != hidden
+            && !self.pointer_captured
             && let Some(window) = self.window()
         {
             window.set_cursor_visible(!hidden);
         }
         self.mouse_hidden_for_typing = hidden;
+    }
+
+    /// A capture took the pointer (CAPTURED), hiding it, or let it go:
+    /// its grab dropped and the pointer shown, whatever typing did.
+    pub(super) fn set_pointer_captured(&mut self, captured: bool) {
+        self.pointer_captured = captured;
+        self.mouse_hidden_for_typing = false;
+        if let Some(window) = self.window() {
+            if !captured && let Err(error) = window.set_cursor_grab(winit::window::CursorGrabMode::None) {
+                tracing::warn!("releasing the pointer grab: {error}");
+            }
+            window.set_cursor_visible(!captured);
+        }
     }
 
     pub(super) fn reset_ime_cursor_area(&mut self) {

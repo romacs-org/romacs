@@ -130,6 +130,8 @@ pub enum InputEvent {
     KeyEdge(romacs_display_protocol::key_edge::KeyEdge),
     /// External surface stream `stream_id`'s import thread ended, as `reason` says.
     SurfaceStreamEnded { stream_id: u64, reason: romacs_display_protocol::SurfaceStreamEnd },
+    /// The pointer over a surface the evaluator subscribed to, or captured.
+    SurfacePointer(romacs_display_protocol::surface_pointer::SurfacePointerEvent),
     /// Renderer installed this presentation as its drawing and hit-test source.
     /// This editor-snapshot lifetime event is neither GPU submission nor native
     /// display confirmation. Ingestion emits it independently of frame pacing.
@@ -248,6 +250,7 @@ pub fn is_discardable_user_input(event: &InputEvent) -> bool {
         | InputEvent::Document { .. }
         | InputEvent::Model { .. }
         | InputEvent::KeyEdge(_)
+        | InputEvent::SurfacePointer(_)
         | InputEvent::SurfaceStreamEnded { .. }
         | InputEvent::PresentationActivated { .. } => false,
     }
@@ -428,6 +431,8 @@ pub(crate) enum ConfigCommand {
     /// Whether each key's press and release also goes to the evaluator as
     /// an [`InputEvent::KeyEdge`]: the selected buffer asked for them.
     KeyEdges(bool),
+    /// Surface pointer subscription and capture (`render_thread::surface_pointer`).
+    Pointer(crate::render_thread::PointerCommand),
 }
 
 /// Clipboard requests routed through the display owner to its serialized worker.
@@ -643,12 +648,7 @@ impl RenderComms {
     }
 
     fn should_log_delivery(event: &InputEvent) -> bool {
-        matches!(
-            event,
-            InputEvent::WindowResize { .. }
-                | InputEvent::WindowClose { .. }
-                | InputEvent::WindowFocus { .. }
-        )
+        matches!(event, InputEvent::WindowResize { .. } | InputEvent::WindowClose { .. } | InputEvent::WindowFocus { .. })
     }
 
     fn event_name(event: &InputEvent) -> &'static str {
@@ -667,6 +667,7 @@ impl RenderComms {
             InputEvent::Document { .. } => "document",
             InputEvent::KeyEdge(_) => "key-edge",
             InputEvent::SurfaceStreamEnded { .. } => "surface-stream-ended",
+            InputEvent::SurfacePointer(_) => "surface-pointer",
             InputEvent::PresentationActivated { .. } => "presentation-activated",
         }
     }

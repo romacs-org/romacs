@@ -40,6 +40,7 @@ mod page_scenes;
 #[path = "tests/modifier_policy_cooking_test.rs"]
 mod modifier_policy_cooking_test;
 mod modifier_sides;
+mod pointer_capture;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
 mod render_quality;
@@ -48,6 +49,7 @@ mod render_quality;
 mod runtime_tests;
 mod scroll_input;
 mod startup;
+mod surface_pointer;
 mod state;
 mod surface_readback;
 mod text_animations;
@@ -100,6 +102,7 @@ pub(crate) use display_selection::PixelPolicy;
 pub(crate) use startup::InitialWindowSize;
 pub use startup::{RenderLoopError, RenderLoopExit};
 pub use state::RenderShutdownReason;
+pub(crate) use surface_pointer::PointerCommand;
 use state::{ImeCursorArea, RenderApp};
 
 pub use romacs_renderer_wgpu::SvgResourceContext;

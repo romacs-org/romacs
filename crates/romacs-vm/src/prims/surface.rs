@@ -26,6 +26,19 @@ fn romacs_surface_detach_stream(cx, stream: Value) { cx.surface_detach_stream(st
 defsubr! { name = "romacs-surface-bind", gnu = "romacs:display", effect = Global,
 fn romacs_surface_bind(cx, stream: Value, producer: Value) { cx.surface_bind(stream, producer) }}
 
+// Capture the pointer for surface SURFACE-ID on behalf of the current
+// buffer: it is hidden, and its raw motion and buttons come to the
+// buffer's `romacs-surface-pointer-function' as `relative', `down' and
+// `up' events, until C-g, focus loss, another buffer in the selected
+// window, or `romacs-surface-release-pointer'.  A `capture' event says
+// whether it was taken.  t when asked, nil when there is no display.
+defsubr! { name = "romacs-surface-capture-pointer", gnu = "romacs:display", effect = Global,
+fn romacs_surface_capture_pointer(cx, id: Value) { cx.surface_capture_pointer(id) }}
+
+// Let any pointer capture go; the pointer shows again.  Nil.
+defsubr! { name = "romacs-surface-release-pointer", gnu = "romacs:display", effect = Global,
+fn romacs_surface_release_pointer(cx) { cx.surface_release_pointer() }}
+
 // Drop producer PRODUCER-ID's pictures on stream STREAM-ID from now on;
 // its surface keeps the last until `romacs-surface-destroy'.  Nil.
 defsubr! { name = "romacs-surface-unbind", gnu = "romacs:display", effect = Global,

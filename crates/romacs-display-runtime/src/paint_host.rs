@@ -597,6 +597,43 @@ impl PaintSender {
         result
     }
 
+    /// Whether the pointer over a surface also comes back as an
+    /// `InputEvent::SurfacePointer`: the selected buffer wants it.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn set_surface_pointers(&self, on: bool) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.set_surface_pointers");
+        self.send_pointer(crate::render_thread::PointerCommand::Subscribe(on))
+    }
+
+    /// Capture the pointer for SURFACE: the render thread answers with a
+    /// `capture` event, active or failed.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn capture_pointer(&self, surface_id: u32) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.capture_pointer");
+        self.send_pointer(crate::render_thread::PointerCommand::Capture { surface_id })
+    }
+
+    /// Let any pointer capture go for REASON, which the surface hears.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn release_pointer(&self, reason: romacs_display_protocol::surface_pointer::PointerResetReason) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.release_pointer");
+        self.send_pointer(crate::render_thread::PointerCommand::Release(reason))
+    }
+
+    fn send_pointer(&self, command: crate::render_thread::PointerCommand) -> Result<(), String> {
+        let result = self.commands
+            .send(RenderCommand::Config(crate::thread_comm::ConfigCommand::Pointer(command)))
+            .map_err(|error| error.to_string());
+        self.proxy.wake_up();
+        result
+    }
+
     /// Ask the compositor to bring FRAME's window to the user.
     pub fn raise(&self, frame: u64) -> Result<(), String> {
         romacs_display_protocol::call_count::count("sender.raise");

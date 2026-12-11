@@ -2001,12 +2001,11 @@ fn evaluate(
                     live_presentation.changed();
                     continue;
                 }
-                // A native model's, document view's, key edge's or surface stream
-                // end's event runs its special-event binding, then the frame
-                // repaints. Its callbacks may read input: the keys queued ahead.
+                // A surface's special event (`prompt::surface_special`) runs its binding, then the
+                // frame repaints. Its callbacks may read input: the keys queued ahead.
                 if live && prompt::surface_special(&event) {
                     let lent = Lent { live: &mut live_presentation, width: &mut width, height: &mut height };
-                    if run_surface_event(&mut vm, &host, lent, &event, sender)? {
+                    if run_surface_event(&mut vm, &host, lent, &event, (sender, &mut trigger, &previous))? {
                         return shutdown_editor(&mut vm, sender, exit::Exit::new("window-close", "", 0));
                     }
                     continue;
@@ -2283,23 +2282,24 @@ fn leave_evaluator_busy(vm: &mut Vm, sender: &PaintSender) {
     sender.evaluator_idle();
 }
 
-/// Run a model's, document's or key edge's special event, returning whether to shut down.
+/// Run a model's, document's, key edge's, surface pointer's or surface stream end's special event; whether to shut down. An edge or pointer handler that changed nothing shown (a game forwarding input) asks no frame (trigger.rs).
 fn run_surface_event(
     vm: &mut Vm,
     host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>,
     lent: Lent<'_>,
     event: &InputEvent,
-    sender: &PaintSender,
+    (sender, trigger, previous): (&PaintSender, &mut trigger::Trigger, &Shown),
 ) -> Result<bool, String> {
     let Lent { live, width, height } = lent;
     vm.enter_non_command_busy();
     let (result, closed) = Lent { live, width, height }.run(host, |_| prompt::run_special(vm, event));
     leave_evaluator_busy(vm, sender);
     if let Err(error) = result { echo::show(vm, &error)?; }
-    if closed && close_window(vm, host, Lent { live, width, height })? {
-        return Ok(true);
-    }
-    live.changed();
+    if closed && close_window(vm, host, Lent { live, width, height })? { return Ok(true); }
+    if matches!(event, InputEvent::KeyEdge(_) | InputEvent::SurfacePointer(_)) {
+        if vm.echo_area_message_unshown() { echo::sync_current_message(vm)?; } // as after timers
+        trigger.after_lisp(vm, false, live, previous, sender, host)?;
+    } else { live.changed(); }
     Ok(false)
 }
 

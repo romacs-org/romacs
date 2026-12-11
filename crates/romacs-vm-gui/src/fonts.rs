@@ -527,14 +527,8 @@ impl romacs_vm::DisplayHost for Display {
     fn model_available(&self) -> bool {
         self.models.as_ref().is_some_and(|sender| sender.model_renderer_live())
     }
-    fn create_model(&mut self, id: u32, model: romacs_vm::ModelCreate) -> Result<(), String> {
-        let sender = self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?;
-        sent(sender.create_model(id, model.meshes, model.view, model.background, model.size))
-    }
-    fn update_model(&mut self, id: u32, req: u64, change: romacs_display_protocol::model::ModelChange) -> Result<(), String> {
-        let sender = self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?;
-        sent(sender.update_model(id, req, change))
-    }
+    fn create_model(&mut self, id: u32, model: romacs_vm::ModelCreate) -> Result<(), String> { sent(self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.create_model(id, model.meshes, model.view, model.background, model.size)) }
+    fn update_model(&mut self, id: u32, req: u64, change: romacs_display_protocol::model::ModelChange) -> Result<(), String> { sent(self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.update_model(id, req, change)) }
     fn create_document(&mut self, id: u32, document: romacs_vm::DocumentCreate) -> Result<(), String> {
         let sender = self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?;
         sent(sender.create_document(id, document.path, document.password, document.size))
@@ -546,6 +540,9 @@ impl romacs_vm::DisplayHost for Display {
     fn bind_browser_surface(&mut self, page: u64, id: u32) -> Result<(), String> { self.bind_external_surface(self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.browser_stream(), page, id) }
     fn set_key_edges(&mut self, on: bool) { if let Some(sender) = self.models.as_ref() { let _ = sender.set_key_edges(on); } }
     fn set_frame_fullscreen(&mut self, frame: u64, state: romacs_display_protocol::FrameFullscreen) { if let Some(sender) = self.models.as_ref() { let _ = sender.set_fullscreen(frame, state); } }
+    fn set_surface_pointers(&mut self, on: bool) { if let Some(sender) = self.models.as_ref() { let _ = sender.set_surface_pointers(on); } }
+    fn capture_pointer(&mut self, surface: u32) -> Result<(), String> { self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.capture_pointer(surface) }
+    fn release_pointer(&mut self, reason: romacs_display_protocol::surface_pointer::PointerResetReason) { if let Some(sender) = self.models.as_ref() { let _ = sender.release_pointer(reason); } }
     fn attach_surface_stream(&mut self, stream: std::os::unix::net::UnixStream) -> Result<u64, String> { self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.attach_external_frames(stream) }
     fn detach_surface_stream(&mut self, stream: u64) -> Result<bool, String> { self.models.as_ref().map_or(Ok(false), |sender| sender.detach_external_frames(stream)) }
     fn bind_external_surface(&mut self, stream: u64, producer: u64, id: u32) -> Result<(), String> { self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.bind_external_surface(stream, producer, id); Ok(()) }

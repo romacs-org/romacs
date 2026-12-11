@@ -1,0 +1,182 @@
+//! Capture: the grab falls back from locking to confining where locking is
+//! not supported (X11), raw motion sums into one relative event, buttons
+//! are the surface's, and the render thread lets go on its own.
+
+use super::*;
+use crate::render_thread::surface_pointer::PointerCommand;
+use crate::render_thread::surface_pointer::tests::{WINDOW, app_with_surface, pointer_events};
+use crate::thread_comm::InputEvent;
+use winit::error::NotSupportedError;
+use winit::event::{KeyEvent, MouseButton};
+use winit::keyboard::{KeyCode, KeyLocation, ModifiersState, PhysicalKey};
+
+#[test]
+fn locking_falls_back_to_confining_where_it_is_not_supported() {
+    let asked = std::cell::RefCell::new(Vec::new());
+    let x11 = |mode| {
+        asked.borrow_mut().push(mode);
+        match mode {
+            CursorGrabMode::Locked => Err(NotSupportedError::new("locked cursor is not implemented on X11").into()),
+            _ => Ok(()),
+        }
+    };
+    assert_eq!(grab_pointer(x11), Ok(CursorGrabMode::Confined));
+    assert_eq!(*asked.borrow(), [CursorGrabMode::Locked, CursorGrabMode::Confined]);
+    assert_eq!(grab_pointer(|_| Ok(())), Ok(CursorGrabMode::Locked), "Wayland locks");
+    assert_eq!(grab_pointer(|_| Err(RequestError::Ignored)), Err("the pointer could not be locked"));
+    let neither = |mode| match mode {
+        CursorGrabMode::Locked => Err(NotSupportedError::new("no").into()),
+        _ => Err(RequestError::Ignored),
+    };
+    assert_eq!(grab_pointer(neither), Err("the pointer could not be confined"));
+}
+
+/// The app with surface 9 captured in `WINDOW`, as a successful grab
+/// leaves it, the capture's own events read.
+fn captured() -> (crate::render_thread::RenderApp, crate::thread_comm::EmacsComms) {
+    let (mut app, emacs) = app_with_surface();
+    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9 });
+    app.send_surface_pointer(events);
+    assert_eq!(pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>(),
+               [SurfacePointerKind::Capture(PointerCaptureState::Active)]);
+    (app, emacs)
+}
+
+#[test]
+fn a_capture_with_no_focused_window_fails_and_says_why() {
+    let (mut app, emacs) = app_with_surface();
+    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9 });
+    let failed = SurfacePointerKind::Capture(PointerCaptureState::Failed("the window is not focused"));
+    assert_eq!(pointer_events(&emacs).iter().map(|e| (e.surface_id, e.kind)).collect::<Vec<_>>(), [(9, failed)]);
+    assert!(app.surface_pointers.capture.is_none());
+}
+
+#[test]
+fn raw_motion_sums_into_one_relative_event_and_buttons_are_the_surfaces() {
+    let (mut app, emacs) = captured();
+    for _ in 0..100 {
+        app.pointer_device_motion((2.0, -1.0));
+    }
+    app.handle_mouse_input(WINDOW, winit::event::ElementState::Pressed, MouseButton::Forward);
+    app.handle_cursor_moved(WINDOW, winit::dpi::PhysicalPosition::new(260.0, 30.0));
+    let all: Vec<_> = std::iter::from_fn(|| emacs.input_rx.try_recv().ok()).collect();
+    assert!(!all.iter().any(|event| !matches!(event, InputEvent::SurfacePointer(_))), "no click or motion for Lisp's mouse: {all:?}");
+    let kinds: Vec<_> = all.iter().filter_map(|event| match event { InputEvent::SurfacePointer(e) => Some(e.kind), _ => None }).collect();
+    assert_eq!(kinds, [
+        SurfacePointerKind::Relative { dx: 200.0, dy: -100.0 },
+        SurfacePointerKind::Button { button: 5, pressed: true, u: None, v: None },
+    ]);
+}
+
+#[test]
+fn raw_motion_without_a_capture_sends_nothing() {
+    let (mut app, emacs) = app_with_surface();
+    app.pointer_device_motion((5.0, 5.0));
+    app.flush_surface_pointer_now();
+    assert!(pointer_events(&emacs).is_empty());
+}
+
+fn key_g(state: winit::event::ElementState) -> WindowEvent {
+    key(state, KeyCode::KeyG, "g", None)
+}
+
+fn key(state: winit::event::ElementState, code: KeyCode, logical: &str, text: Option<&str>) -> WindowEvent {
+    WindowEvent::KeyboardInput {
+        device_id: None,
+        event: KeyEvent {
+            physical_key: PhysicalKey::Code(code),
+            logical_key: Key::Character(logical.into()),
+            text: text.map(Into::into),
+            location: KeyLocation::Standard,
+            state,
+            repeat: false,
+            text_with_all_modifiers: None,
+            key_without_modifiers: Key::Character(logical.into()),
+        },
+        is_synthetic: false,
+    }
+}
+
+/// Each escape lets the capture go at once, without the evaluator: the
+/// surface hears the reset, then the release.
+#[test]
+fn the_render_thread_lets_go_on_quit_focus_loss_occlusion_and_destruction() {
+    let quit = || {
+        let (mut app, emacs) = captured();
+        app.modifier_state = ModifiersState::CONTROL;
+        app.pointer_window_event(WINDOW, &key_g(winit::event::ElementState::Pressed));
+        (app, emacs)
+    };
+    let on = |event: WindowEvent| move || {
+        let (mut app, emacs) = captured();
+        app.pointer_window_event(WINDOW, &event);
+        (app, emacs)
+    };
+    let cases: [(PointerResetReason, Box<dyn Fn() -> _>); 4] = [
+        (PointerResetReason::Quit, Box::new(quit)),
+        (PointerResetReason::FocusLost, Box::new(on(WindowEvent::Focused(false)))),
+        (PointerResetReason::Occluded, Box::new(on(WindowEvent::Occluded(true)))),
+        (PointerResetReason::Destroyed, Box::new(on(WindowEvent::Destroyed))),
+    ];
+    for (reason, escape) in cases {
+        let (app, emacs) = escape();
+        assert!(app.surface_pointers.capture.is_none(), "{reason:?}");
+        assert_eq!(pointer_events(&emacs).iter().map(|e| (e.surface_id, e.kind)).collect::<Vec<_>>(), [
+            (9, SurfacePointerKind::Reset(reason)),
+            (9, SurfacePointerKind::Capture(PointerCaptureState::Released)),
+        ], "{reason:?}");
+    }
+}
+
+#[test]
+fn g_alone_or_with_meta_is_no_quit() {
+    for modifiers in [ModifiersState::empty(), ModifiersState::CONTROL | ModifiersState::ALT] {
+        let (mut app, emacs) = captured();
+        app.modifier_state = modifiers;
+        app.pointer_window_event(WINDOW, &key_g(winit::event::ElementState::Pressed));
+        assert!(app.surface_pointers.capture.is_some(), "{modifiers:?}");
+        assert!(pointer_events(&emacs).is_empty());
+    }
+}
+
+/// Whatever the quit reads as C-g lets go: Caps Lock's G, another
+/// layout's letter on the G key, or C-g's committed text alone.
+#[test]
+fn every_spelling_of_the_quit_lets_go() {
+    use winit::event::ElementState::Pressed;
+    for (event, modifiers) in [
+        (key(Pressed, KeyCode::KeyG, "G", None), ModifiersState::CONTROL),
+        (key(Pressed, KeyCode::KeyG, "\u{43f}", None), ModifiersState::CONTROL | ModifiersState::SHIFT),
+        (key(Pressed, KeyCode::KeyU, "\u{43f}", Some("\u{7}")), ModifiersState::empty()),
+    ] {
+        let (mut app, _) = captured();
+        app.modifier_state = modifiers;
+        app.pointer_window_event(WINDOW, &event);
+        assert!(app.surface_pointers.capture.is_none(), "{event:?}");
+    }
+}
+
+#[test]
+fn a_release_lisp_asks_for_is_idempotent() {
+    let (mut app, emacs) = captured();
+    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9 });
+    app.handle_pointer_command(PointerCommand::Release(PointerResetReason::Released));
+    app.handle_pointer_command(PointerCommand::Release(PointerResetReason::BufferChanged));
+    assert_eq!(pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>(), [
+        SurfacePointerKind::Reset(PointerResetReason::Released),
+        SurfacePointerKind::Capture(PointerCaptureState::Released),
+    ]);
+}
+
+/// Without a capture, focus loss tells the surface holding a press that
+/// no release will come.
+#[test]
+fn focus_loss_resets_a_held_press() {
+    let (mut app, emacs) = app_with_surface();
+    app.handle_pointer_command(PointerCommand::Subscribe(true));
+    app.handle_cursor_moved(WINDOW, winit::dpi::PhysicalPosition::new(260.0, 30.0));
+    app.handle_mouse_input(WINDOW, winit::event::ElementState::Pressed, MouseButton::Left);
+    app.pointer_window_event(WINDOW, &WindowEvent::Focused(false));
+    let kinds: Vec<_> = pointer_events(&emacs).iter().map(|e| e.kind).collect();
+    assert_eq!(kinds.last(), Some(&SurfacePointerKind::Reset(PointerResetReason::FocusLost)));
+}

@@ -156,5 +156,54 @@ so killing *surface-demo* frees them all."
     (goto-char (point-min))
     (pop-to-buffer (current-buffer))))
 
+;;; A mode for a buffer that is one surface
+
+(defvar-local romacs-surface-view--chrome nil
+  "What `romacs-surface-view-toggle-fullscreen' hid, to restore it.
+A list (WINDOW-CONFIGURATION MODE-LINE-FORMAT HEADER-LINE-FORMAT), or
+nil while nothing is hidden.")
+
+(defvar-keymap romacs-surface-view-mode-map
+  :doc "Keymap for `romacs-surface-view-mode'."
+  :parent special-mode-map
+  "f" #'romacs-surface-view-toggle-fullscreen)
+
+(define-derived-mode romacs-surface-view-mode special-mode "Surface"
+  "Major mode for a buffer that shows a surface and little else.
+The cursor, fringes, scroll bars and line numbers are hidden, and lines
+are truncated and never scrolled sideways, so a surface (a game, a
+player, a viewer) stays where it is drawn.  Modes for such buffers
+derive from it; `romacs-surface-view-toggle-fullscreen' gives the
+surface the whole frame."
+  (setq-local cursor-type nil
+              cursor-in-non-selected-windows nil
+              truncate-lines t
+              auto-hscroll-mode nil
+              make-cursor-line-fully-visible nil
+              scroll-margin 0
+              left-fringe-width 0
+              right-fringe-width 0
+              vertical-scroll-bar nil
+              horizontal-scroll-bar nil
+              display-line-numbers nil))
+
+(defun romacs-surface-view-toggle-fullscreen ()
+  "Toggle the selected frame's fullscreen and this buffer's chrome.
+Going full screen keeps only the selected window and hides its mode
+line and header line; going back restores the windows and both lines."
+  (interactive nil romacs-surface-view-mode)
+  (if romacs-surface-view--chrome
+      (pcase-let ((`(,windows ,mode-line ,header-line) romacs-surface-view--chrome))
+        (setq romacs-surface-view--chrome nil
+              mode-line-format mode-line
+              header-line-format header-line)
+        (set-window-configuration windows))
+    (setq romacs-surface-view--chrome
+          (list (current-window-configuration) mode-line-format header-line-format))
+    (delete-other-windows)
+    (setq mode-line-format nil
+          header-line-format nil))
+  (toggle-frame-fullscreen))
+
 (provide 'romacs-surface)
 ;;; romacs-surface.el ends here

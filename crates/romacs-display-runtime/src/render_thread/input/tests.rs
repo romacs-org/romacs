@@ -847,11 +847,11 @@ fn translate_key_names_the_media_launch_and_ime_families() {
     }
 }
 
-/// A pointer over a `(surface :id ID ...)` glyph names the surface and the
-/// place in it in device pixels from its top-left, what a page's producer
-/// lays its pixels out in: at scale 2, 20 × 10 logical pixels in is 40 × 20.
+/// A pointer over a `(surface :id ID ...)` glyph names the surface, the
+/// place in it as a fraction, and whose it is, from the one hit test every
+/// pointer event makes (`resolve_surface_hit`).
 #[test]
-fn a_pointer_over_a_surface_says_where_in_it_in_device_pixels() {
+fn a_pointer_over_a_surface_says_where_in_it_and_whose_it_is() {
     use romacs_display_protocol::types::{Color, DisplayFrameId};
     let mut app = make_test_app(800, 600, 2.0);
     let window = app.frame_windows.primary_window_mut().unwrap();
@@ -863,8 +863,10 @@ fn a_pointer_over_a_surface_says_where_in_it_in_device_pixels() {
     frame_b.add_surface((romacs_display_protocol::SurfaceId::new(9), romacs_display_protocol::SurfacePresentation::default()), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
     window.render.set_current_frame(Some(frame));
     let window = app.frame_windows.primary_window().unwrap();
-    assert_eq!(RenderApp::surface_at_window_point(window, 260.0, 30.0, RenderApp::surfaces_of(None, window)), Some((9, 40.0, 20.0)));
-    assert_eq!(RenderApp::surface_at_window_point(window, 10.0, 10.0, RenderApp::surfaces_of(None, window)), None, "no surface there");
+    let hit = |x, y| app.resolve_surface_hit(window, (x, y, 0x42));
+    let role = crate::render_thread::pointer_events::SurfaceRole::Lisp;
+    assert_eq!(hit(260.0, 30.0), Some(crate::render_thread::pointer_events::SurfaceHitAt { id: 9, u: 0.25, v: 0.25, role }));
+    assert_eq!(hit(10.0, 10.0), None, "no surface there");
     assert_eq!(RenderApp::surface_target_for_frame_window(&window.render, 0x42, (260.0, 30.0), RenderApp::surfaces_of(None, window)), Some((9, 0.25, 0.25)), "the shader's fraction, as before");
 }
 
@@ -872,8 +874,8 @@ fn a_pointer_over_a_surface_says_where_in_it_in_device_pixels() {
 /// frame's logical pixels at any scale: the device position divided by the
 /// window's scale factor. The evaluator's posn for that point names the
 /// surface and the place in it in those pixels (romacs-vm's
-/// `tests/surface_pointer.rs`); the producer's device pixels are
-/// `surface_at_window_point`'s.
+/// `tests/surface_pointer.rs`); the surface's own fraction is the same at
+/// every scale.
 #[test]
 fn a_press_over_a_surface_reaches_the_evaluator_in_logical_pixels_at_any_scale() {
     use romacs_display_protocol::types::DisplayFrameId;
@@ -910,8 +912,8 @@ fn a_press_over_a_surface_reaches_the_evaluator_in_logical_pixels_at_any_scale()
             .collect();
         assert_eq!(presses, [(260.0, 30.0)], "at scale {scale}");
         let window = app.frame_windows.primary_window().unwrap();
-        let device = RenderApp::surface_at_window_point(window, 260.0, 30.0, RenderApp::surfaces_of(None, window));
-        assert_eq!(device, Some((9, 20.0 * scale, 10.0 * scale)), "at scale {scale}");
+        let fraction = RenderApp::surface_target_for_frame_window(&window.render, 0x42, (260.0, 30.0), RenderApp::surfaces_of(None, window));
+        assert_eq!(fraction, Some((9, 0.25, 0.25)), "at scale {scale}");
     }
 }
 

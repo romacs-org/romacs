@@ -9,6 +9,7 @@ mod models;
 mod documents;
 mod key_edges;
 mod surface_streams;
+mod surface_pointer;
 pub(crate) use models::Surfaces;
 
 /// An installed font face: GNU's font-entity, with styles in font.c's
@@ -229,6 +230,16 @@ pub trait DisplayHost {
     /// Send each key's press and release as a key edge (ON) or not: the
     /// selected buffer's `romacs-key-edge-events`.
     fn set_key_edges(&mut self, _on: bool) {}
+    /// Send the pointer over surfaces (ON) or not: the selected buffer's
+    /// `romacs-surface-pointer-function`.
+    fn set_surface_pointers(&mut self, _on: bool) {}
+    /// Capture the pointer for SURFACE; the display answers with a
+    /// `capture` surface pointer event.
+    /// # Errors
+    /// The display's refusal (no renderer, or busy); nothing was sent.
+    fn capture_pointer(&mut self, _surface: u32) -> Result<(), String> { Err(NO_MODELS.into()) }
+    /// Let any pointer capture go for REASON.
+    fn release_pointer(&mut self, _reason: romacs_display_protocol::surface_pointer::PointerResetReason) {}
     /// Lisp's request for document view ID.
     /// # Errors
     /// The display's refusal (no renderer, or busy); nothing was sent.
@@ -286,6 +297,8 @@ pub(crate) struct Display {
     pub surfaces: Surfaces,
     /// Whether the display was told to send key edges (`set_key_edges`).
     pub key_edges: bool,
+    /// Whether it was told to send the pointer over surfaces.
+    pub surface_pointers: bool,
 }
 
 impl Vm {
@@ -298,7 +311,7 @@ impl Vm {
         self.set_var(objects, crate::Value::NIL);
         // Nor are the pane headers it painted: their bands and click maps.
         self.pane_headers = crate::display::HeaderParts::default();
-        let display = host.map(|host| Display { host: Box::new(crate::host_calls::Counted(host)), open: false, face_fonts: rustc_hash::FxHashMap::default(), font_objects: FontObjects::default(), surfaces: Surfaces::default(), key_edges: false });
+        let display = host.map(|host| Display { host: Box::new(crate::host_calls::Counted(host)), open: false, face_fonts: rustc_hash::FxHashMap::default(), font_objects: FontObjects::default(), surfaces: Surfaces::default(), key_edges: false, surface_pointers: false });
         self.ui_set(display, |ui| &mut ui.display);
     }
     /// Put the frame on the attached display, as GNU's window-system

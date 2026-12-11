@@ -12,6 +12,8 @@ use romacs_display_protocol::key_edge::{KeyEdge, modifier_names};
 
 /// The variable that asks for key edges, buffer-local (lisp/vm/keyboard.el).
 const KEY_EDGE_EVENTS: &str = "romacs-key-edge-events";
+/// The function that reads them, buffer-local: it asks for them too.
+const KEY_EDGE_FUNCTION: &str = "romacs-key-edge-function";
 /// Non-nil once any buffer asked: its watcher sets it (lisp/vm/keyboard.el).
 const KEY_EDGES_ASKED: &str = "romacs--key-edges-asked";
 
@@ -34,11 +36,7 @@ impl Vm {
     }
 
     fn selected_buffer_wants_key_edges(&mut self) -> Result<bool> {
-        let window = self.selected_window_value()?;
-        let buffer = self.window(window)?.buffer;
-        let slot = self.slot(KEY_EDGE_EVENTS);
-        let value = self.value_in_buffer(slot, buffer)?;
-        Ok(value != Value::NIL && value != Value::UNBOUND)
+        Ok(self.selected_buffer_local_non_nil(KEY_EDGE_EVENTS)? || self.selected_buffer_local_non_nil(KEY_EDGE_FUNCTION)?)
     }
 
     /// EDGE as the special event Lisp reads.

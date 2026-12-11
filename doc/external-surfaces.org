@@ -1,8 +1,8 @@
-#+title: External surfaces and key edges
+#+title: External surfaces, key edges and the surface pointer
 
 Another process (a game, an emulator, a video player) can paint pictures
 into a Romacs surface, and a buffer can read every key's press and
-release.  This file is the contract: the socket protocol byte for byte,
+release and the pointer over its surfaces, captured or not.  This file is the contract: the socket protocol byte for byte,
 and the Lisp that drives it.
 
 The display side lives in =crates/romacs-display-runtime/src/external_frames.rs=,
@@ -141,16 +141,91 @@ A modifier pressed alone sends its edges too.  Compare CODE with
 the display sends =(romacs-key-edge reset nil nil nil)=: every key is let
 go, as no release will come.
 
-Bind it in =special-event-map=; it runs at once, between commands or
-inside a read, and never counts as pending input:
-
-#+begin_src emacs-lisp
-(define-key special-event-map [romacs-key-edge]
-  (lambda (event) (interactive "e") (my-game-key event)))
-#+end_src
+The event runs at once, between commands or inside a read, and never
+counts as pending input.  Its global binding in =special-event-map=
+calls the selected buffer's =romacs-key-edge-function= (below); a buffer
+that sets only this variable reads nothing.
 
 The keys' ordinary events still come as before: =C-g= quits as always.
 With the variable =nil= everywhere, nothing changes.
+
+** =romacs-key-edge-function=
+
+A buffer-local variable, =nil= by default.  A function here asks for key
+edges as =romacs-key-edge-events= does, and reads them: while the
+selected window shows the buffer, each edge calls it with the buffer
+current, as =(FUNCTION CODE PRESSED REPEAT MODIFIERS)=.  Each buffer has
+its own; two games in two buffers never see each other's keys.
+
+#+begin_src emacs-lisp
+(setq-local romacs-key-edge-function
+            (lambda (code pressed _repeat _modifiers)
+              (my-game-key code pressed)))
+#+end_src
+
+** =romacs-surface-pointer-function=
+
+A buffer-local variable, =nil= by default.  While the selected window
+shows a buffer where it is a function, the pointer over any surface that
+is no native model or document view comes as the special event
+
+#+begin_src emacs-lisp
+(romacs-surface-pointer ID KIND U V DATA MODIFIERS)
+#+end_src
+
+whose global binding calls the function with the buffer current, as
+=(FUNCTION ID KIND U V DATA MODIFIERS)=:
+
+| KIND       | U, V          | DATA                                       |
+|------------+---------------+--------------------------------------------|
+| =move=     | the place     | =nil=                                      |
+| =leave=    | =nil=         | =nil=                                      |
+| =down=     | the place     | the button: 1 left, 2 middle, 3 right, 4 back, 5 forward |
+| =up=       | place or =nil= | the button                                |
+| =wheel=    | the place     | =(DX . DY)=, lines                         |
+| =relative= | =nil=         | =(DX . DY)=, the device's raw units        |
+| =capture=  | =nil=         | =active=, =released= or =(failed REASON)=  |
+| =reset=    | =nil=         | =quit=, =focus-lost=, =occluded=, =destroyed=, =buffer-changed= or =released= |
+
+U and V are fractions of the surface from its top-left, in =[0, 1)=.
+MODIFIERS is the list of modifier symbols held, as for key edges.  A
+=down= over a surface holds it: its =up= goes there even after the
+pointer has left (with no place).  The wheel over the surface is the
+surface's and scrolls no buffer.  Motion is coalesced: at most one
+=move= or summed =relative= goes about every 4 ms, however fast the
+mouse reports, ahead of any other event.  The ordinary mouse events
+still come beside these, until a capture.
+
+** =(romacs-surface-capture-pointer ID)=
+
+Capture the pointer for surface ID on behalf of the current buffer:
+=t= when asked, =nil= without a display.  The display hides the pointer
+and grabs it: locked in place on Wayland, confined to the window on
+X11 (which winit cannot lock); either way its raw motion comes as
+=relative= events, and its buttons and wheel as the surface's, not as
+mouse clicks.  A =capture= event says =active=, or =(failed REASON)=
+when the window is not focused or the grab is refused.
+
+The display lets go on its own, never waiting on a busy evaluator, on
+=C-g= (which still quits), focus loss, occlusion and the window's end:
+the surface hears =reset= with the reason, then =capture released=.  The
+evaluator lets go as soon as the selected window shows another buffer
+(the minibuffer too), when the surface is destroyed, and on
+=(romacs-surface-release-pointer)=, which is idempotent.  The buffer
+that asked hears its capture's =capture= and =reset= events wherever it
+shows, until =capture released= or =failed=; every other event goes to
+the selected window's buffer.
+
+** =romacs-surface-view-mode=
+
+A major mode (lisp/graphics/romacs-surface.el), from =special-mode=, for
+a buffer that is a surface: no cursor, fringes, scroll bars or line
+numbers, lines truncated and never scrolled sideways.  Derive a game's
+or a player's mode from it.  =romacs-surface-view-toggle-fullscreen=
+gives the frame to the surface: one window, no mode line or header
+line, the frame full screen; again, it restores them.  A frame with no
+window showing a mode line runs no redisplay for a handler that changes
+nothing shown, so forwarding input to a process costs no layout.
 
 * Wire
 

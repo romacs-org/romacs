@@ -89,7 +89,8 @@ impl Vm {
         // end (lisp/vm/keyboard.el).
         let special = self.var(self.names["special-event-map"]);
         for (event, command) in [("file-notify", "file-notify-handle-event"), ("focus-in", "handle-focus-in"), ("focus-out", "handle-focus-out"),
-                                 ("delete-frame", "handle-delete-frame"), ("romacs-surface-stream-ended", "romacs--surface-stream-ended")] {
+                                 ("delete-frame", "handle-delete-frame"), ("romacs-surface-stream-ended", "romacs--surface-stream-ended"),
+                                 ("romacs-key-edge", "romacs--key-edge-dispatch"), ("romacs-surface-pointer", "romacs--surface-pointer-dispatch")] {
             let (event, command) = (self.intern(event), self.intern(command));
             self.keymap_store(special, event, command, false).unwrap();
         }

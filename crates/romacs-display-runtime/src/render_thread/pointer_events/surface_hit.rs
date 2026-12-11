@@ -1,11 +1,12 @@
 //! Which `(surface :id ID ...)` glyph a pointer is over, and where in it.
 //!
-//! The one route from a pointer position to a surface: placed as the
-//! renderer draws it (`surface_place`), the pointer names a point of its
-//! texture. A shader's `iMouse` takes that point as a fraction, and a
-//! surface whose pixels another process draws (a browser page) takes it in
-//! the texture's device pixels from its top-left, as its producer laid
-//! them out.
+//! The one route from a pointer position to a surface
+//! ([`RenderApp::resolve_surface_hit`]): placed as the renderer draws it
+//! (`surface_place`), the pointer names a point of its texture as a
+//! fraction. Models, document views, a shader's `iMouse` and Lisp's surface
+//! pointer events all take that point, from one hit test per pointer
+//! event, so a letterbox bar takes no click and `(u, v)` is what the GPU
+//! shows there under every `:fit` and `:aspect`.
 
 use romacs_display_protocol::PresentationFramePoint;
 use romacs_display_protocol::frame_glyphs::FrameGlyph;
@@ -35,18 +36,40 @@ impl Surfaces<'_> {
 }
 
 /// A pointer over surface `surface`: the texture point under it, `uv` in
-/// `[0, 1)`, of a texture `texture` device pixels in size.
+/// `[0, 1)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::render_thread) struct SurfaceHit {
     pub surface: u32,
     pub uv: (f32, f32),
-    pub texture: (u32, u32),
 }
 
-impl SurfaceHit {
-    /// The place in the texture's device pixels from its top-left.
-    #[expect(clippy::cast_precision_loss, reason = "a texture edge is at most 16384 pixels")]
-    pub fn device(self) -> (f32, f32) { (self.uv.0 * self.texture.0 as f32, self.uv.1 * self.texture.1 as f32) }
+/// Whose a surface under the pointer is: a native model's, a document
+/// view's, or anything else's (a shader's, another process's pictures),
+/// whose pointer Lisp gets while it subscribed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::render_thread) enum SurfaceRole {
+    Model,
+    Document,
+    Lisp,
+}
+
+/// A surface under the pointer: its id, the texture point under it as a
+/// fraction, and whose it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::render_thread) struct SurfaceHitAt {
+    pub id: u32,
+    pub u: f32,
+    pub v: f32,
+    pub role: SurfaceRole,
+}
+
+/// Where a window's pointer is for one event: who owns the point, the
+/// frame-local place `(x, y, frame)`, and the surface under it when the
+/// event asked.
+pub(in crate::render_thread) struct PointerAt {
+    pub owner: super::PointerOwner,
+    pub place: (f32, f32, u64),
+    pub hit: Option<SurfaceHitAt>,
 }
 
 /// The topmost surface glyph of GLYPHS under POINT (the
@@ -65,7 +88,7 @@ pub(in crate::render_thread) fn surface_hit(glyphs: &romacs_display_protocol::Gl
         let (fit, texture) = surfaces.geometry(surface, (*width, *height));
         let placed = surface_place(*presentation, fit, (*x, *y, *width, *height), texture, surfaces.scale)?;
         let uv = surface_hit_uv(surface_clip(placed, clip_rect.as_ref())?, point.x(), point.y())?;
-        Some(SurfaceHit { surface, uv, texture })
+        Some(SurfaceHit { surface, uv })
     })
 }
 
@@ -80,12 +103,9 @@ fn covered_by_pill(frame: &romacs_display_protocol::FrameGlyphBuffer, point: Pre
 }
 
 impl RenderApp {
-    /// The shader surface under a pointer at frame-local `(x, y)` of frame
+    /// The surface under a pointer at frame-local `(x, y)` of frame
     /// `target_fid`, as SURFACES draws it, and the texture point under it:
-    /// `(surface_id, u, v)`, what a shader's `iMouse` and a document take.
-    ///
-    /// Press and hover both come through here, so the two cannot answer
-    /// differently about the same pixel.
+    /// `(surface_id, u, v)`.
     pub(in crate::render_thread) fn surface_target_for_frame_window(
         render: &GuiFrameRenderState,
         target_fid: u64,
@@ -97,18 +117,32 @@ impl RenderApp {
         surface_hit(&frame.glyphs, point, surfaces).map(|hit| (hit.surface, hit.uv.0, hit.uv.1))
     }
 
-    /// The surface under the pointer at `window_state`'s logical `(x, y)`,
-    /// in its child frames first, as SURFACES draws it, and where in it, in
-    /// device pixels of its texture from its top-left: `(surface_id, x, y)`,
-    /// what a page's producer takes.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the browser's pointer forwarding, next, calls it"))]
-    pub(in crate::render_thread) fn surface_at_window_point(window_state: &GuiFrameWindowState, x: f32, y: f32, surfaces: Surfaces<'_>) -> Option<(u32, f32, f32)> {
-        let (frame_x, frame_y, target) = Self::pointer_target_for_frame_window(window_state, x, y);
-        let (frame, point) = window_state.render.glyph_hit_target(target, frame_x, frame_y)?;
-        if covered_by_pill(frame, point) { return None; }
-        let hit = surface_hit(&frame.glyphs, point, surfaces)?;
-        let (device_x, device_y) = hit.device();
-        Some((hit.surface, device_x, device_y))
+    /// The one surface hit test of a pointer event: the surface glyph
+    /// under PLACE, the frame-local `(x, y, frame)` of `window_state`, as
+    /// this app's renderer draws it, and whose it is. Press, hover and
+    /// wheel all come through here, so they cannot answer differently
+    /// about the same pixel, and no store asks again.
+    pub(in crate::render_thread) fn resolve_surface_hit(&self, window_state: &GuiFrameWindowState, (x, y, frame): (f32, f32, u64)) -> Option<SurfaceHitAt> {
+        let surfaces = Self::surfaces_of(self.renderer.as_ref(), window_state);
+        let (id, u, v) = Self::surface_target_for_frame_window(&window_state.render, frame, (x, y), surfaces)?;
+        let role = if self.models.contains(id) {
+            SurfaceRole::Model
+        } else if self.documents.contains(id) {
+            SurfaceRole::Document
+        } else {
+            SurfaceRole::Lisp
+        };
+        Some(SurfaceHitAt { id, u, v, role })
+    }
+
+    /// Where the window's pointer is, and, when WANTED, the surface under it.
+    pub(in crate::render_thread) fn pointer_at(&self, window_id: winit::window::WindowId, wanted: bool) -> Option<PointerAt> {
+        let window_state = self.frame_windows.get_by_winit(window_id)?;
+        let (x, y) = window_state.render.mouse_pos;
+        let owner = Self::pointer_owner(window_state, x, y);
+        let place = owner.raw_target();
+        let hit = if wanted { self.resolve_surface_hit(window_state, place) } else { None };
+        Some(PointerAt { owner, place, hit })
     }
 
     /// What the hit test reads of this app's surfaces, at `window_state`'s scale.
