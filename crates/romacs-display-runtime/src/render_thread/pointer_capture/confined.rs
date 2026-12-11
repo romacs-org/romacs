@@ -70,21 +70,21 @@ impl ConfinedMotion {
         self.settle()
     }
 
-    /// Motion must go now, a click or the wheel behind it: what waited, as
-    /// the capture takes it, the pointer that moved first guessed to be
-    /// the grabbed one until the X server names it.
+    /// Motion must go now, a click, the wheel or a key behind it: what
+    /// waited, as the capture takes it, the pointer that moved first
+    /// guessed to be the grabbed one until the X server names it. Nothing
+    /// once motion goes as it comes.
     pub fn settle(&mut self) -> Option<(f64, f64)> {
-        let Grabbed::Asking(waited) = std::mem::replace(&mut self.grabbed, Grabbed::Guessed(None)) else {
-            return None;
-        };
+        let Grabbed::Asking(waited) = &mut self.grabbed else { return None };
+        let waited = std::mem::take(waited);
         self.grabbed = Grabbed::Guessed(waited.first().and_then(|&(device, _)| device));
         self.replay(waited)
     }
 
     /// The X server named DEVICE as capture GENERATION's grabbed pointer,
     /// or none if it could not say: the motion that waited, as the capture
-    /// takes it. A guess gives way to the name; another capture's answer
-    /// is nothing.
+    /// takes it. A guess gives way to the name, the twin awaited kept if
+    /// the guess was right; another capture's answer is nothing.
     pub fn answered(&mut self, generation: u64, device: Option<DeviceId>) -> Option<(f64, f64)> {
         if generation != self.generation {
             return None;
@@ -96,9 +96,11 @@ impl ConfinedMotion {
                 self.grabbed = Grabbed::Named(Some(device));
                 self.replay(waited)
             }
-            (Grabbed::Guessed(_), Some(device)) => {
+            (Grabbed::Guessed(guess), Some(device)) => {
+                if *guess != Some(device) {
+                    self.twin = None;
+                }
                 self.grabbed = Grabbed::Named(Some(device));
-                self.twin = None;
                 None
             }
             _ => None,

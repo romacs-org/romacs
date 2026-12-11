@@ -416,6 +416,33 @@ fn motion_waits_for_the_grabbed_pointer_at_most_eight_motions() {
     assert_eq!(motion.take(Some(two), (3.0, 5.0)), None, "its twin");
 }
 
+/// Once the X server named the grabbed pointer, a click settling the
+/// motion changes nothing: another pointer's motion stays out, and the
+/// grabbed one's twin is still dropped.
+#[test]
+fn settling_after_the_answer_keeps_the_named_pointer() {
+    let (two, eight) = (winit::event::DeviceId::from_raw(2), winit::event::DeviceId::from_raw(8));
+    let mut motion = ConfinedMotion::asking(4);
+    assert_eq!(motion.answered(4, Some(two)), None);
+    assert_eq!(motion.settle(), None);
+    assert_eq!(motion.take(Some(eight), (3.0, 5.0)), None, "not the grabbed pointer");
+    assert_eq!(motion.take(Some(two), (3.0, 5.0)), Some((3.0, 5.0)));
+    assert_eq!(motion.take(Some(two), (3.0, 5.0)), None, "its twin");
+}
+
+/// A guess the answer confirms keeps the twin it awaits: a motion let
+/// through on the guess, its twin coming after the answer, goes once.
+#[test]
+fn an_answer_confirming_the_guess_keeps_its_twin() {
+    let two = winit::event::DeviceId::from_raw(2);
+    let mut motion = ConfinedMotion::asking(4);
+    assert_eq!(motion.take(Some(two), (3.0, 5.0)), None, "waits");
+    assert_eq!(motion.settle(), Some((3.0, 5.0)), "a click: 2 guessed");
+    assert_eq!(motion.answered(4, Some(two)), None, "2 named");
+    assert_eq!(motion.take(Some(two), (3.0, 5.0)), None, "the twin");
+    assert_eq!(motion.take(Some(two), (3.0, 5.0)), Some((3.0, 5.0)), "a real repeat");
+}
+
 /// The app captured in `WINDOW`, its grab's pointer asked of LOOKUP.
 fn confined_asking(lookup: impl Fn(u32) -> Option<winit::event::DeviceId> + Send + 'static)
     -> (crate::render_thread::RenderApp, crate::thread_comm::EmacsComms) {
@@ -456,13 +483,12 @@ fn motion_that_waited_goes_once_the_grabbed_pointer_is_named() {
     for device in [eight, two, two] {
         app.pointer_device_motion(Some(device), (3.0, 5.0));
     }
-    app.flush_surface_pointer_now();
     assert!(pointer_events(&emacs).is_empty(), "waits for the answer");
     answer.send(()).expect("the lookup");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let heard = loop {
-        app.take_client_pointer_answers();
-        app.flush_surface_pointer_now();
+        // What a loop pass runs: no settling, the answer awaited.
+        app.flush_surface_pointer(romacs_display_protocol::frame_time::observe_platform_now().plus(std::time::Duration::from_secs(1)));
         let heard = pointer_events(&emacs);
         if !heard.is_empty() || std::time::Instant::now() > deadline { break heard }
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -482,7 +508,6 @@ fn an_answer_wakes_the_loop_and_what_waited_goes() {
     app.surface_pointers.client_pointers.wake_with(move || { let _ = woke.lock().expect("the waker").send(()); });
     app.confine_capture(Some(7), 1);
     app.pointer_device_motion(Some(winit::event::DeviceId::from_raw(2)), (3.0, 5.0));
-    app.flush_surface_pointer_now();
     assert!(pointer_events(&emacs).is_empty(), "waits for the answer");
     answer.send(()).expect("the lookup");
     wakes.recv_timeout(std::time::Duration::from_secs(5)).expect("the loop woken");
@@ -509,6 +534,20 @@ fn a_click_or_wheel_never_overtakes_the_motion_that_waits() {
         SurfacePointerKind::Relative { dx: 1.0, dy: 0.0 },
         SurfacePointerKind::Wheel { dx: 0.0, dy: 1.0, u: 0.5, v: 0.5 },
     ]);
+    drop(stall);
+}
+
+/// A key while the grabbed pointer is still asked for never overtakes the
+/// motion before it: that has gone when the key goes on to Lisp.
+#[test]
+fn a_key_never_overtakes_the_motion_that_waits() {
+    let (stall, stalled) = std::sync::mpsc::channel::<()>();
+    let (mut app, emacs) = confined_asking(move |_| { let _ = stalled.recv(); None });
+    app.pointer_device_motion(Some(winit::event::DeviceId::from_raw(2)), (3.0, 5.0));
+    assert!(pointer_events(&emacs).is_empty(), "waits");
+    // The window's events reach this first, then the key goes to Lisp.
+    app.pointer_window_event(WINDOW, &key(winit::event::ElementState::Pressed, KeyCode::KeyA, "a", Some("a")));
+    assert_eq!(pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>(), [SurfacePointerKind::Relative { dx: 3.0, dy: 5.0 }]);
     drop(stall);
 }
 

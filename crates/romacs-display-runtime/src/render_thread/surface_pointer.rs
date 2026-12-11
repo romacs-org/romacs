@@ -326,6 +326,7 @@ impl RenderApp {
 
     /// The motion waiting goes now, ahead of another kind of input.
     pub(super) fn flush_surface_pointer_now(&mut self) {
+        self.settle_captured_motion();
         let waiting = self.surface_pointers.take();
         self.send_surface_pointer(waiting);
     }
