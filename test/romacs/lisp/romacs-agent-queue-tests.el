@@ -1221,5 +1221,36 @@ error event raised on a session, newest first, and `sent' each line written."
                   (setq resumed nil)))))
         (delete-directory dir t)))))
 
+(ert-deftest romacs-agent-a-wake-waits-for-a-parked-turn-s-end ()
+  ;; A turn parked on background workers takes a waiting message, but not
+  ;; a delegated task's result: its parent's wake goes after the turn.
+  (let ((session (romacs-agent--make :id "queue-parked" :harness 'agy)))
+    (cl-letf (((symbol-function 'romacs-agent--per-turn-p) #'ignore)
+              ((symbol-function 'romacs-agent--turn-under-way-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--background-waiting-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--steerable-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--cwd-gone-p) #'ignore))
+      (should (romacs-agent--goes-p session (romacs-agent-item "Build watch ended" :kind 'next)))
+      (should-not (romacs-agent--goes-p session (romacs-agent-item "A done" :kind 'next
+                                                                   :messages '((:id "m" :wake (:state "sent")))))))))
+
+(ert-deftest romacs-agent-a-message-passes-a-wake-waiting-on-a-parked-turn ()
+  ;; [wake, message] on a turn parked on background workers: the wake
+  ;; waits for the turn's end, and the message behind it goes now.
+  (let* ((session (romacs-agent--make :id "queue-parked-2" :harness 'agy))
+         (wake (romacs-agent-item "A done" :kind 'next :messages '((:id "m" :wake (:state "sent")))))
+         (message (romacs-agent-item "Build watch ended" :kind 'next)))
+    (setf (romacs-agent-queue session) (list wake message))
+    (cl-letf (((symbol-function 'romacs-agent--open-p) (lambda (&rest _) t))
+              ((symbol-function 'romacs-agent--per-turn-p) #'ignore)
+              ((symbol-function 'romacs-agent--turn-under-way-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--background-waiting-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--steerable-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--cwd-gone-p) #'ignore))
+      (should (eq (romacs-agent--next-item session) message))
+      ;; The turn ended: the wake, first again.
+      (cl-letf (((symbol-function 'romacs-agent--turn-under-way-p) #'ignore))
+        (should (eq (romacs-agent--next-item session) wake))))))
+
 (provide 'romacs-agent-queue-tests)
 ;;; romacs-agent-queue-tests.el ends here

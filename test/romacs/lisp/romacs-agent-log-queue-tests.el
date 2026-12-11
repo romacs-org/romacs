@@ -363,7 +363,7 @@
           ;; Its face is named, and the command says itself by its key.
           (let ((line (romacs-agent-log-queue--resume-line session)))
             (should (eq (get-text-property 4 'face line) 'romacs-agent-log-queued-resume))
-            (should (string-search (romacs-agent-log--key 'romacs-agent-chat-resume 'romacs-agent-log-mode-map) line)))
+            (should (string-search (key-description (where-is-internal 'romacs-agent-chat-resume nil t)) line)))
           ;; The same exit replayed, and another: said once still.
           (romacs-agent--raise session '(:type exit :status 0 :seq 7))
           (romacs-agent--raise session '(:type exit :status 1 :seq 9))
@@ -402,6 +402,21 @@
           (romacs-agent--raise session '(:type exit :status 0 :seq 3))
           (romacs-agent-log--separator)
           (should (= (romacs-agent-log-queue-tests--resume-lines) 0)))
+      (delete-directory (romacs-agent-dir session) t))))
+
+(ert-deftest romacs-agent-log-queue-the-resume-line-names-the-chat-s-own-key ()
+  ;; The key the chat's active maps bind now, a local one too: never its
+  ;; mode's map alone.
+  (let ((session (romacs-agent--make :id "c6c6c6c6-0000-4000-8000-000000000000" :harness 'claude
+                                     :state 'idle :title "q" :dir (make-temp-file "q-" t))))
+    (unwind-protect
+        (romacs-agent-log-queue-tests--chat session
+          (romacs-agent--enqueue session (romacs-agent-item "kept" :kind 'next))
+          (romacs-agent--raise session '(:type exit :status 0 :seq 3))
+          (let ((map (make-sparse-keymap)))
+            (define-key map (kbd "C-c z") #'romacs-agent-chat-resume)
+            (use-local-map map))
+          (should (string-search "C-c z" (romacs-agent-log-queue--resume-line session))))
       (delete-directory (romacs-agent-dir session) t))))
 
 (provide 'romacs-agent-log-queue-tests)

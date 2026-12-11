@@ -81,7 +81,7 @@ taskId (`romacs-agent-tools--task'), with sentMessages, what became of
 the caller's messages to it (`romacs-agent-sent-messages')."
   (romacs-mcp--instance arguments)
   (let* ((caller (romacs-agent-tools--caller))
-         (mine (and caller (romacs-agent-summary-messages (romacs-agent-summary caller)))))
+         (mine (and-let* ((caller) (own (romacs-agent-summary caller))) (romacs-agent-summary-messages own))))
     (romacs-agent-tools--told (romacs-agent-tools--resolve (gethash "taskId" arguments))
                               (lambda (id)
                                 (let* ((summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
@@ -167,8 +167,7 @@ or, its journal a copy of some of them, whichever are more."
                     (`(,end . 0) (+ in-journal (or (romacs-agent-events-turns session end) 0)))
                     (_ (max in-journal (or (romacs-agent-events-turns session) 0))))))
       (when (> count (romacs-agent-turns session))
-        (setf (romacs-agent-turns session) count)
-        (romacs-agent--summary-stale (romacs-agent-id session))))))
+        (romacs-agent--turns-counted session count)))))
 
 (defun romacs-agent-tools--told (id answer)
   "Return ANSWER applied to ID after ensuring session ID is loaded."

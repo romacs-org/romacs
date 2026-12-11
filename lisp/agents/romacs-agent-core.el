@@ -699,6 +699,19 @@ SESSION has ended, as its `turns' counts them."
           (append (reverse messages)
                   (seq-take earlier (max 0 (- romacs-agent--received-limit (length messages))))))))
 
+(defun romacs-agent--turns-counted (session count)
+  "Say SESSION's turns are COUNT, more than it counted: its records' tail
+alone was read (a long journal's, a cold summary's, a ring's), and the
+turns before it are counted now (a full count, a host's status).  Each
+message it received meanwhile, stamped by the tail's count
+\(`romacs-agent--received'), is stamped by COUNT's instead."
+  (let ((by (- count (romacs-agent-turns session))))
+    (setf (romacs-agent-turns session) count
+          (romacs-agent-received session)
+          (mapcar (lambda (m) (if (plist-get m :turn) (plist-put (copy-sequence m) :turn (+ by (plist-get m :turn))) m))
+                  (romacs-agent-received session)))
+    (romacs-agent--summary-stale (romacs-agent-id session))))
+
 (defun romacs-agent-received-message (session id)
   "The message SESSION received under ID (`romacs-agent-make-message'), or nil."
   (cl-find id (romacs-agent-received session) :key (lambda (m) (plist-get m :id)) :test #'equal))

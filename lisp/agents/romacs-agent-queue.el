@@ -84,11 +84,13 @@ back, never to a harness stopped or ended."
 (defun romacs-agent--goes-p (session item)
   "Whether ITEM goes to SESSION's open harness now: a new turn when none
 is under way, a waiting message when the open turn is parked on
-background workers (`romacs-agent--background-waiting-p'), else a steer
-of the turn it was sent into, still running."
+background workers (`romacs-agent--background-waiting-p'), but its tasks'
+results, which wait for the turn's end, else a steer of the turn it was
+sent into, still running."
   (or (romacs-agent--per-turn-p session)
       (not (romacs-agent--turn-under-way-p session))
       (and (romacs-agent--background-waiting-p session)
+           (not (romacs-agent--results-p item))
            (romacs-agent--steerable-p session)
            (not (romacs-agent--cwd-gone-p session)))
       (romacs-agent--steer-p session item)))
@@ -121,8 +123,11 @@ which its harness can steer."
 
 (defun romacs-agent--next-item (session)
   "The first message SESSION may send now, or nil.
-A steer may pass a message waiting for a new turn.  A hold's own prompt
-waits first.  An automatic renewal supplies a message to an empty queue."
+One that goes now (`romacs-agent--goes-p') may pass one that waits: a
+steer passes a message waiting for a new turn, and a message passes a
+wake waiting for the end of a turn parked on background workers.  A
+hold's own prompt waits first.  An automatic renewal supplies a message
+to an empty queue."
   (if-let* ((head (car (romacs-agent-queue session))))
       ;; Its gate asked first: a hold predicate may wait, and what waits
       ;; may change meanwhile, so the head is read again after.
@@ -130,11 +135,11 @@ waits first.  An automatic renewal supplies a message to an empty queue."
                  (eq head (car (romacs-agent-queue session))))
         (cond ((romacs-agent-item-held head) nil)
               ((romacs-agent--goes-p session head) head)
-              ;; A steer passes what waits for a new turn, never what its
+              ;; The first that goes passes what waits, never what its
               ;; user holds: that and what waits behind it wait.
               (t (cl-loop for item in (cdr (romacs-agent-queue session))
                           until (romacs-agent-item-held item)
-                          when (and (romacs-agent-item-turn item) (romacs-agent--steer-p session item))
+                          when (romacs-agent--goes-p session item)
                           return item))))
     ;; Its directory gone, the run that follows takes it (`romacs-agent--stranded-p').
     (unless (romacs-agent--cwd-gone-p session) (romacs-agent--renewal-item session))))

@@ -22,6 +22,7 @@
 ;;; Code:
 
 (require 'romacs-agent-log)
+(require 'romacs-key-hint)
 
 (defface romacs-agent-log-queued '((t :inherit romacs-agent-log-note))
   "A message waiting for the turn under way to end.")
@@ -148,8 +149,8 @@ string.  Said as long as it holds, whatever exits or replays said it."
     (propertize (concat "  " (propertize (concat (romacs-agent-glyph 'ended) " ended: delivery waits for a resume")
                                          'face 'romacs-agent-log-queued-resume)
                         (propertize " · " 'face 'romacs-agent-log-queued)
-                        (propertize (romacs-agent-log--key 'romacs-agent-chat-resume 'romacs-agent-log-mode-map)
-                                    'face 'help-key-binding)
+                        ;; Its key as this chat's active maps bind it now.
+                        (romacs-key-hint "\\[romacs-agent-chat-resume]" 'help-key-binding)
                         (propertize " resumes it" 'face 'romacs-agent-log-queued)
                         "\n")
                 'romacs-agent-log-queue-label t)))
