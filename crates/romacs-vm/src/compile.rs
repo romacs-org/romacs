@@ -579,15 +579,15 @@ impl Vm {
         };
         self.deferred_escapes += 1;
         let id = self.deferred_escapes;
-        let kind = if throw { Value::TRUE } else { Value::NIL };
-        let entry = self.list_value(&[Value::integer(id).ok()?, kind, a, b]);
+        let [kind, replaced] = [throw, self.mutator.quit_replaced].map(|flag| if flag { Value::TRUE } else { Value::NIL });
+        let entry = self.list_value(&[Value::integer(id).ok()?, kind, a, b, replaced]);
         let mut pending = self.deferred_escape_list();
         pending.push(entry);
         self.set_deferred_escape_list(&pending);
         Some(id)
     }
 
-    /// The entries of `romacs--deferred-escapes`: each (ID THROW A B).
+    /// The entries of `romacs--deferred-escapes`: each (ID THROW A B REPLACED).
     fn deferred_escape_list(&mut self) -> Vec<Value> {
         // Only `defer_escape` makes the symbol: a VM no C-g interrupted in
         // an expansion never has it.
@@ -613,9 +613,9 @@ impl Vm {
         let at = pending.iter().position(|&entry| self.list_values(entry).is_ok_and(|e| e.first().and_then(|v| v.integer_value()) == Some(id)))?;
         let entry = self.list_values(pending.remove(at)).ok()?;
         self.set_deferred_escape_list(&pending);
-        // What is raised is the quit C-g began, still unwinding, as when
-        // `maybe_quit` raised it: an expansion it leaves defers it again.
-        self.mutator.quit_unwinding = true;
+        // The quit C-g began, unwinding as `maybe_quit` raised it, or a cleanup's
+        // escape that replaced it (REPLACED): an expansion it leaves defers it again.
+        (self.mutator.quit_unwinding, self.mutator.quit_replaced) = (true, entry.get(4).is_some_and(|&r| r != Value::NIL));
         Some((entry[1] != Value::NIL, entry[2], entry[3]))
     }
 

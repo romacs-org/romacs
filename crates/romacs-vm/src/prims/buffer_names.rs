@@ -21,13 +21,8 @@ fn generate(cx: &mut Leaf<'_>, name: Value, ignore: Value) -> Out {
         return Ok(name);
     }
     let view = cx.string_view(name)?;
-    let ignored = if let Ok(text) = cx.symbol_name(ignore) {
-        let chars = text.chars().count();
-        (text.into_bytes(), chars)
-    } else {
-        let text = cx.string_view(ignore)?;
-        (text.bytes, text.chars)
-    };
+    // A symbol's name as `symbol-name' gives it, never its escaped key.
+    let ignored = cx.with_text(ignore, |text| (text.bytes.to_vec(), text.chars))?;
     let allowed = |bytes: &[u8], chars: usize| bytes == ignored.0 && chars == ignored.1;
     let multibyte = view.is_multibyte();
     let exists = |cx: &Leaf<'_>, bytes: &[u8]| {

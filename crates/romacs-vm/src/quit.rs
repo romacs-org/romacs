@@ -618,7 +618,7 @@ impl Vm {
         if crate::host::inspect_pending() { self.with_site_leaf(|vm| vm.inspect_capture()); }
         if self.session_stopping_at_wait() {
             if self.terminal_stopping() { self.note_owner_terminal_closed(); }
-            self.mutator.quit_unwinding = true;
+            self.mutator.mark_quit();
             return (Some(crate::prim::Fault::Signal(self.intern("quit"), Value::NIL)), true);
         }
         if !self.mutator.native_quit || !self.native_quit_reached() { return (None, false); }
@@ -713,7 +713,7 @@ impl Vm {
         }
         // process_quit_flag.
         self.set_quit_variable("quit-flag", Value::NIL);
-        self.mutator.quit_unwinding = true;
+        self.mutator.mark_quit();
         if flag == throw_on_input {
             return (Some(Escape::Throw(flag, Value::TRUE)), expired);
         }
@@ -915,19 +915,19 @@ impl Vm {
         Ok(value.map(|value| crate::Local::new(self, value)))
     }
 
-    /// RUN as `eval_as_wait` runs its source: a quit that ends it is the
-    /// next read's quit character, and the value None.
+    /// RUN as `eval_as_wait` runs its source: a quit that ends it is the next
+    /// read's quit character, and the value None (`quit_replaced`: not one a cleanup replaced).
     pub(crate) fn as_wait<T>(&mut self, run: impl FnOnce(&mut Self) -> crate::Result<T>) -> crate::Result<Option<T>> {
         let (result, quit) = self.quit_watched(run);
+        // A quit ends here: nothing further unwinds from it.
+        if quit { self.mutator.quit_unwinding = false; }
         match result {
             Ok(value) => Ok(Some(value)),
-            Err(_) if quit => {
-                // The quit ends here: nothing further unwinds from it.
-                self.mutator.quit_unwinding = false;
+            Err(error) if !quit || self.mutator.quit_replaced => Err(error),
+            Err(_) => {
                 self.set_quit_variable("quit-flag", Value::TRUE);
                 Ok(None)
             }
-            Err(error) => Err(error),
         }
     }
 
