@@ -33,10 +33,16 @@ pub struct PaintSender {
     requests: std::sync::atomic::AtomicU64,
     busy_completion_watch: std::sync::Arc<std::sync::atomic::AtomicBool>,
     input_cutoff: std::sync::Arc<crate::thread_comm::InputCutoff>,
-    /// The browser's page→surface bindings, the render thread's.
+    /// The (stream, producer)→surface bindings, the render thread's.
     #[cfg(target_os = "linux")]
-    browser_bindings: std::sync::Arc<crate::browser_frames::Shared>,
+    external_bindings: std::sync::Arc<crate::external_frames::Shared>,
+    /// The browser helper's stream, the same for every helper it starts.
+    #[cfg(target_os = "linux")]
+    browser_stream: crate::external_frames::StreamId,
 }
+
+#[cfg(target_os = "linux")]
+mod external_surfaces;
 
 impl PaintHost {
     /// Connect to this exact compositor, never the user's ambient X11 display.
@@ -86,7 +92,8 @@ impl PaintHost {
                 }))
                 .map_err(|error| error.to_string())?;
         }
-        let (busy_completion_watch, browser_bindings) = (render.busy_completion_watch.clone(), render.browser_bindings.clone());
+        let (busy_completion_watch, external_bindings) = (render.busy_completion_watch.clone(), render.external_bindings.clone());
+        let browser_stream = external_bindings.new_stream();
         Ok((
             Self {
                 event_loop,
@@ -102,7 +109,8 @@ impl PaintHost {
                 requests: std::sync::atomic::AtomicU64::new(0),
                 busy_completion_watch,
                 input_cutoff,
-                browser_bindings,
+                external_bindings,
+                browser_stream,
             },
         ))
     }
@@ -422,51 +430,6 @@ impl PaintSender {
         self.send_asset(crate::thread_comm::AssetCommand::ModelFree { id })
     }
 
-    /// The browser helper's frame socket: the display reads its paints
-    /// from now on, and the last socket's thread ends. False while the
-    /// channel is full.
-    ///
-    /// # Errors
-    /// The render thread is gone.
-    #[cfg(target_os = "linux")]
-    pub fn attach_browser_frames(&self, stream: std::os::unix::net::UnixStream) -> Result<bool, String> {
-        romacs_display_protocol::call_count::count("sender.attach_browser_frames");
-        self.send_asset(crate::thread_comm::AssetCommand::BrowserFramesAttach { stream })
-    }
-
-    /// Paints of browser PAGE draw as SURFACE, from the next one on: bound
-    /// here and now, so the page, shown next, paints into it. A surface
-    /// the page showed as before goes to the render thread to be freed;
-    /// false when the full channel refused it.
-    ///
-    /// # Errors
-    /// The render thread is gone.
-    #[cfg(target_os = "linux")]
-    pub fn bind_browser_surface(&self, page: u64, surface: u32) -> Result<bool, String> {
-        romacs_display_protocol::call_count::count("sender.bind_browser_surface");
-        match self.browser_bindings.bind(page, surface).filter(|old| *old != surface) {
-            Some(old) => self.send_asset(crate::thread_comm::AssetCommand::BrowserFree { surface: old }),
-            None => Ok(true),
-        }
-    }
-
-    /// No browser paints off Linux: nothing to bind.
-    ///
-    /// # Errors
-    /// Never.
-    #[cfg(not(target_os = "linux"))]
-    pub fn bind_browser_surface(&self, _page: u64, _surface: u32) -> Result<bool, String> { Ok(true) }
-
-    /// Browser PAGE's paints are dropped and its surface freed. False while
-    /// the channel is full.
-    ///
-    /// # Errors
-    /// The render thread is gone.
-    pub fn unbind_browser_surface(&self, page: u64) -> Result<bool, String> {
-        romacs_display_protocol::call_count::count("sender.unbind_browser_surface");
-        self.send_asset(crate::thread_comm::AssetCommand::BrowserUnbind { page })
-    }
-
     /// The renderer device's DRM render node and the DMA-BUF (fourcc,
     /// modifier) pairs it imports, for the browser helper's
     /// `Request::Display`. It never waits: the render thread tells it as
@@ -601,6 +564,20 @@ impl PaintSender {
         romacs_display_protocol::call_count::count("sender.set_visual_config");
         let result = self.commands
             .send(RenderCommand::Config(crate::thread_comm::ConfigCommand::SetVisualConfig(config)))
+            .map_err(|error| error.to_string());
+        self.proxy.wake_up();
+        result
+    }
+
+    /// Whether each key's press and release also comes back as an
+    /// `InputEvent::KeyEdge`: the selected buffer wants them.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn set_key_edges(&self, on: bool) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.set_key_edges");
+        let result = self.commands
+            .send(RenderCommand::Config(crate::thread_comm::ConfigCommand::KeyEdges(on)))
             .map_err(|error| error.to_string());
         self.proxy.wake_up();
         result

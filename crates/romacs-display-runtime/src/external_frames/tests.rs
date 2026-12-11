@@ -14,7 +14,7 @@ use romacs_dmabuf::testing::{Exported, Tiling, export, read_back, verdict};
 use romacs_record::{Decoder, Hello};
 use romacs_renderer_wgpu::gpu_policy::test_gpu;
 
-use super::{Gpu, Shared, run};
+use super::{Gpu, STREAM, Shared, key, run};
 
 const AR24: u32 = u32::from_le_bytes(*b"AR24");
 
@@ -90,7 +90,7 @@ fn start(gpu: Gpu) -> (Helper, Arc<Shared>, Arc<AtomicUsize>, std::thread::JoinH
     shared.set_gpu(Some(gpu));
     let wakes = Arc::new(AtomicUsize::new(0));
     let (thread_shared, thread_wakes) = (Arc::clone(&shared), Arc::clone(&wakes));
-    let thread = std::thread::spawn(move || run(&theirs, thread_shared, move || { thread_wakes.fetch_add(1, Ordering::Relaxed); }));
+    let thread = std::thread::spawn(move || run(STREAM, &theirs, thread_shared, move || { thread_wakes.fetch_add(1, Ordering::Relaxed); }));
     (Helper { socket: ours, decoder: Decoder::default(), seq: 0 }, shared, wakes, thread)
 }
 
@@ -100,7 +100,7 @@ fn a_bound_pages_paint_lands_in_its_surface_and_is_acked() {
     let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
     let (mut helper, shared, wakes, thread) = start(gpu);
     let (imported, _) = super::paint_counts();
-    shared.bind(7, 40);
+    shared.bind(key(7), 40);
     let colour = [0x30, 0x60, 0x90, 0xff];
     let buffer = export(&producer, &producer_queue, (320, 200), AR24, Tiling::Driver, colour).expect("exported");
     let seq = helper.paint(7, &buffer);
@@ -144,7 +144,7 @@ fn without_a_device_a_paint_is_acked_and_dropped() {
     let Some((gpu, (producer, producer_queue))) = devices() else { return };
     let (mut helper, shared, _, thread) = start(gpu);
     let (_, dropped) = super::paint_counts();
-    shared.bind(3, 9);
+    shared.bind(key(3), 9);
     shared.set_gpu(None);
     let buffer = export(&producer, &producer_queue, (64, 64), AR24, Tiling::Linear, [9; 4]).expect("exported");
     let seq = helper.paint(3, &buffer);
@@ -160,7 +160,7 @@ fn an_invalid_format_paint_is_acked_and_counted_as_dropped() {
     let Some((gpu, (producer, producer_queue))) = devices() else { return };
     let (mut helper, shared, wakes, thread) = start(gpu);
     let (_, dropped) = super::paint_counts();
-    shared.bind(5, 11);
+    shared.bind(key(5), 11);
     let mut buffer = export(&producer, &producer_queue, (64, 64), AR24, Tiling::Linear, [9; 4]).expect("exported");
     buffer.fourcc = 0xFFFF_FFFF;
     let seq = helper.paint(5, &buffer);
@@ -172,10 +172,46 @@ fn an_invalid_format_paint_is_acked_and_counted_as_dropped() {
     thread.join().expect("ended");
 }
 
+/// A `surface-frames` peer's DMA-BUF paint takes the browser's import
+/// path, and is acked in its own class.
+#[test]
+fn a_surface_frames_dmabuf_paint_lands_and_is_acked_in_its_class() {
+    use romacs_record::surface::{self, DmabufPaint, SURFACE_CLASS};
+    let Some((gpu, (producer, producer_queue))) = devices() else { return };
+    let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
+    let (mut helper, shared, _, thread) = start(gpu);
+    shared.bind(key(2), 50);
+    let colour = [0x11, 0x22, 0x33, 0xff];
+    let buffer = export(&producer, &producer_queue, (64, 32), AR24, Tiling::Linear, colour).expect("exported");
+    let planes = buffer.layouts.iter().map(|&(offset, stride)| surface::Plane { stride, offset, size: 0 }).collect();
+    let paint = DmabufPaint { producer: 2, seq: 8, width: 64, height: 32, fourcc: buffer.fourcc, modifier: buffer.modifier, planes };
+    let mut bytes = Vec::new();
+    romacs_record::record::encode(1, SURFACE_CLASS, surface::DMABUF_PAINT, &paint.encode(), &mut bytes);
+    let fds: Vec<_> = buffer.fds.iter().map(AsFd::as_fd).collect();
+    romacs_record::channel::send_all(&helper.socket, &bytes, &fds).expect("the paint went");
+    let ack = loop {
+        if let Some(record) = helper.decoder.pop().expect("a record") {
+            if Hello::read(&record).is_err() { break record; }
+            continue;
+        }
+        let mut chunk = [0u8; 256];
+        let count = romacs_record::channel::receive(&helper.socket, &mut chunk, &mut Vec::new()).expect("read");
+        assert!(count > 0, "the import thread hung up");
+        helper.decoder.push(&chunk[..count]);
+    };
+    assert_eq!((ack.class, ack.kind), (SURFACE_CLASS, surface::ACK));
+    assert_eq!(surface::read_ack(&ack.payload), Ok((2, 8)));
+    let installs = shared.take_mail().installs;
+    assert_eq!(installs.iter().map(|install| install.surface).collect::<Vec<_>>(), [50]);
+    assert!(verdict("surface-frames DMA-BUF", colour, &read_back(&device, &queue, &installs[0].texture).expect("read back")));
+    drop(helper);
+    thread.join().expect("ended");
+}
+
 #[test]
 fn a_closed_socket_ends_the_thread() {
     let (ours, theirs) = UnixStream::pair().expect("a socketpair");
-    let thread = std::thread::spawn(move || run(&theirs, Arc::new(Shared::default()), || {}));
+    let thread = std::thread::spawn(move || run(STREAM, &theirs, Arc::new(Shared::default()), || {}));
     drop(ours);
     thread.join().expect("ended");
 }
@@ -183,7 +219,7 @@ fn a_closed_socket_ends_the_thread() {
 #[test]
 fn a_helper_that_speaks_another_frame_version_ends_the_thread() {
     let (ours, theirs) = UnixStream::pair().expect("a socketpair");
-    let thread = std::thread::spawn(move || run(&theirs, Arc::new(Shared::default()), || {}));
+    let thread = std::thread::spawn(move || run(STREAM, &theirs, Arc::new(Shared::default()), || {}));
     let other = romacs_record::ClassRange::new(FRAME_CLASS, romacs_browser_proto::FRAME_NAME, 9..=9);
     let mut bytes = Vec::new();
     Hello { epoch: 0, pid: 1, classes: vec![other] }.record().encode_into(&mut bytes);
@@ -194,7 +230,7 @@ fn a_helper_that_speaks_another_frame_version_ends_the_thread() {
 #[test]
 fn a_paint_short_of_descriptors_ends_the_thread() {
     let (ours, theirs) = UnixStream::pair().expect("a socketpair");
-    let thread = std::thread::spawn(move || run(&theirs, Arc::new(Shared::default()), || {}));
+    let thread = std::thread::spawn(move || run(STREAM, &theirs, Arc::new(Shared::default()), || {}));
     let paint = Paint { page: 1, seq: 1, width: 4, height: 4, format: AR24, modifier: 0, planes: vec![Plane { stride: 16, offset: 0, size: 64 }] };
     let mut bytes = Vec::new();
     romacs_record::record::encode(1, FRAME_CLASS, frame::PAINT, &paint.encode(), &mut bytes);
@@ -222,7 +258,7 @@ fn bar_2_paint_to_ack() {
     let Some((gpu, (producer, producer_queue))) = devices() else { return };
     for (width, height) in [(1920, 1080), (3840, 2160)] {
         let (mut helper, shared, _, thread) = start(gpu.clone());
-        shared.bind(1, 1);
+        shared.bind(key(1), 1);
         let buffer = export(&producer, &producer_queue, (width, height), AR24, Tiling::Driver, [0x40; 4]).expect("exported");
         let render = submitter(gpu.clone());
         let mut took: Vec<Duration> = (0..330)
@@ -291,18 +327,18 @@ fn load() -> String {
 fn a_copy_ending_after_its_unbind_is_never_delivered() {
     let Some((gpu, _)) = devices() else { return };
     let shared = Shared::default();
-    shared.bind(7, 40);
-    let during = shared.binding(7).expect("bound");
-    shared.unbind(7);
+    shared.bind(key(7), 40);
+    let during = shared.binding(key(7)).expect("bound");
+    shared.unbind(key(7));
     let texture = romacs_renderer_wgpu::renderer::external_surfaces::texture(&gpu.device, (8, 8), wgpu::TextureFormat::Bgra8UnormSrgb);
-    assert!(!shared.deliver(7, super::PageTexture { binding: during, texture: texture.clone(), generation: 1, popup: None }, true));
+    assert!(!shared.deliver(key(7), super::shared::PageTexture { binding: during, texture: texture.clone(), generation: 1, popup: None }, true));
     let mail = shared.take_mail();
     assert!(mail.installs.is_empty() && mail.painted.is_empty(), "nothing for the render thread");
-    assert!(shared.kept_pages().is_empty(), "no texture kept");
-    shared.bind(7, 40);
-    let again = shared.binding(7).expect("bound again");
+    assert!(shared.kept_keys().is_empty(), "no texture kept");
+    shared.bind(key(7), 40);
+    let again = shared.binding(key(7)).expect("bound again");
     assert_ne!(again.epoch, during.epoch, "a new binding, a new epoch");
-    assert!(!shared.deliver(7, super::PageTexture { binding: during, texture, generation: 1, popup: None }, true), "the old copy is stale still");
+    assert!(!shared.deliver(key(7), super::shared::PageTexture { binding: during, texture, generation: 1, popup: None }, true), "the old copy is stale still");
 }
 
 /// B7: a page's texture is kept while it is bound, and goes as soon as it
@@ -312,14 +348,14 @@ fn a_closed_pages_texture_is_freed() {
     let Some((gpu, (producer, producer_queue))) = devices() else { return };
     let (mut helper, shared, _, thread) = start(gpu.clone());
     let buffer = export(&producer, &producer_queue, (64, 64), AR24, Tiling::Linear, [9; 4]).expect("exported");
-    for drop_it in [|shared: &Shared| { shared.unbind(7); }, |shared: &Shared| shared.renew(), |shared: &Shared| shared.set_gpu(None)] {
+    for drop_it in [|shared: &Shared| { shared.unbind(key(7)); }, |shared: &Shared| shared.renew(STREAM), |shared: &Shared| shared.set_gpu(None)] {
         shared.set_gpu(Some(gpu.clone()));
-        shared.bind(7, 40);
+        shared.bind(key(7), 40);
         let seq = helper.paint(7, &buffer);
         assert_eq!(helper.ack(), (7, seq));
-        assert_eq!(shared.kept_pages(), vec![7]);
+        assert_eq!(shared.kept_keys(), vec![key(7)]);
         drop_it(&shared);
-        assert!(shared.kept_pages().is_empty(), "its texture went at once");
+        assert!(shared.kept_keys().is_empty(), "its texture went at once");
         shared.take_mail();
     }
     drop(helper);
@@ -366,7 +402,7 @@ const D: [u8; 4] = [0x70, 0x10, 0x50, 0xff];
 fn a_popup_shows_over_its_view_until_hidden() {
     let Some((gpu, (producer, producer_queue))) = devices() else { return };
     let (mut helper, shared, wakes, thread) = start(gpu.clone());
-    shared.bind(7, 40);
+    shared.bind(key(7), 40);
     let export = |size, colour| export(&producer, &producer_queue, size, AR24, Tiling::Driver, colour).expect("exported");
     let seq = helper.paint(7, &export((320, 200), A));
     assert_eq!(helper.ack(), (7, seq));
@@ -408,7 +444,7 @@ fn a_popup_shows_over_its_view_until_hidden() {
 fn a_popup_is_clipped_to_its_view() {
     let Some((gpu, (producer, producer_queue))) = devices() else { return };
     let (mut helper, shared, wakes, thread) = start(gpu.clone());
-    shared.bind(7, 40);
+    shared.bind(key(7), 40);
     let export = |size, colour| export(&producer, &producer_queue, size, AR24, Tiling::Linear, colour).expect("exported");
     let popup = export((80, 60), B);
     let (_, dropped) = super::paint_counts();

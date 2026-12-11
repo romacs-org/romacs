@@ -2171,8 +2171,7 @@ mod leaf {
             self.vm.with_region_chunks(start, end, scan).map_err(Fault::Error)
         }
     }
-    // Buffer text for prims/fileio.rs (src/prim/leaf/fileio.rs). A child
-    // module, so it sees `vm`.
+    // The leaves in src/prim/leaf/: child modules, so they see `vm`.
     mod map_keymap;
     mod keymap_copy;
     mod active_keymaps;
@@ -2188,6 +2187,7 @@ mod leaf {
     mod animate;
     mod load_progress;
     mod model;
+    mod surface;
     mod document;
     mod browser;
     mod browser_wait;

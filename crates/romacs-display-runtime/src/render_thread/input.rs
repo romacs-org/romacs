@@ -1,8 +1,10 @@
 //! Input translation.
 
 use crate::host_types::FrontendKey;
+use crate::thread_comm::InputEvent;
 use romacs_display_protocol::TransportModifierBit;
-use winit::keyboard::{Key, NamedKey, NativeKey};
+use romacs_display_protocol::key_edge::KeyEdge;
+use winit::keyboard::{Key, KeyCode, NamedKey, NativeKey, PhysicalKey};
 
 use super::RenderApp;
 
@@ -308,6 +310,95 @@ impl RenderApp {
             _ => None,
         };
         Some(printable.map_or(FrontendKey::Keysym(ch as u32), FrontendKey::Character))
+    }
+}
+
+/// The W3C `KeyboardEvent.code` of each physical key a key edge names
+/// (`crate::thread_comm::InputEvent::KeyEdge`). winit's `MetaLeft` and
+/// `MetaRight` are the Super keys outside macOS, and named so.
+const KEY_CODES: &[(KeyCode, &str)] = &[
+    (KeyCode::KeyA, "KeyA"), (KeyCode::KeyB, "KeyB"), (KeyCode::KeyC, "KeyC"), (KeyCode::KeyD, "KeyD"),
+    (KeyCode::KeyE, "KeyE"), (KeyCode::KeyF, "KeyF"), (KeyCode::KeyG, "KeyG"), (KeyCode::KeyH, "KeyH"),
+    (KeyCode::KeyI, "KeyI"), (KeyCode::KeyJ, "KeyJ"), (KeyCode::KeyK, "KeyK"), (KeyCode::KeyL, "KeyL"),
+    (KeyCode::KeyM, "KeyM"), (KeyCode::KeyN, "KeyN"), (KeyCode::KeyO, "KeyO"), (KeyCode::KeyP, "KeyP"),
+    (KeyCode::KeyQ, "KeyQ"), (KeyCode::KeyR, "KeyR"), (KeyCode::KeyS, "KeyS"), (KeyCode::KeyT, "KeyT"),
+    (KeyCode::KeyU, "KeyU"), (KeyCode::KeyV, "KeyV"), (KeyCode::KeyW, "KeyW"), (KeyCode::KeyX, "KeyX"),
+    (KeyCode::KeyY, "KeyY"), (KeyCode::KeyZ, "KeyZ"), (KeyCode::Digit0, "Digit0"), (KeyCode::Digit1, "Digit1"),
+    (KeyCode::Digit2, "Digit2"), (KeyCode::Digit3, "Digit3"), (KeyCode::Digit4, "Digit4"), (KeyCode::Digit5, "Digit5"),
+    (KeyCode::Digit6, "Digit6"), (KeyCode::Digit7, "Digit7"), (KeyCode::Digit8, "Digit8"), (KeyCode::Digit9, "Digit9"),
+    (KeyCode::ArrowUp, "ArrowUp"), (KeyCode::ArrowDown, "ArrowDown"), (KeyCode::ArrowLeft, "ArrowLeft"), (KeyCode::ArrowRight, "ArrowRight"),
+    (KeyCode::Space, "Space"), (KeyCode::Enter, "Enter"), (KeyCode::Escape, "Escape"), (KeyCode::Tab, "Tab"),
+    (KeyCode::Backspace, "Backspace"), (KeyCode::ControlLeft, "ControlLeft"), (KeyCode::ControlRight, "ControlRight"), (KeyCode::ShiftLeft, "ShiftLeft"),
+    (KeyCode::ShiftRight, "ShiftRight"), (KeyCode::AltLeft, "AltLeft"), (KeyCode::AltRight, "AltRight"), (KeyCode::Minus, "Minus"),
+    (KeyCode::Equal, "Equal"), (KeyCode::BracketLeft, "BracketLeft"), (KeyCode::BracketRight, "BracketRight"), (KeyCode::Backquote, "Backquote"),
+    (KeyCode::Comma, "Comma"), (KeyCode::Period, "Period"), (KeyCode::Slash, "Slash"), (KeyCode::Semicolon, "Semicolon"),
+    (KeyCode::Quote, "Quote"), (KeyCode::Backslash, "Backslash"), (KeyCode::Pause, "Pause"), (KeyCode::Insert, "Insert"),
+    (KeyCode::Delete, "Delete"), (KeyCode::Home, "Home"), (KeyCode::End, "End"), (KeyCode::PageUp, "PageUp"),
+    (KeyCode::PageDown, "PageDown"), (KeyCode::MetaLeft, "SuperLeft"), (KeyCode::MetaRight, "SuperRight"), (KeyCode::F1, "F1"),
+    (KeyCode::F2, "F2"), (KeyCode::F3, "F3"), (KeyCode::F4, "F4"), (KeyCode::F5, "F5"),
+    (KeyCode::F6, "F6"), (KeyCode::F7, "F7"), (KeyCode::F8, "F8"), (KeyCode::F9, "F9"),
+    (KeyCode::F10, "F10"), (KeyCode::F11, "F11"), (KeyCode::F12, "F12"),
+];
+
+/// The modifier keys a key edge names, each a bit of the set of those
+/// held, beside the modifier its family is. Alt is meta, as GNU's default
+/// makes it.
+const MODIFIER_KEYS: [(&str, TransportModifierBit); 8] = [
+    ("ShiftLeft", TransportModifierBit::Shift), ("ShiftRight", TransportModifierBit::Shift),
+    ("ControlLeft", TransportModifierBit::Ctrl), ("ControlRight", TransportModifierBit::Ctrl),
+    ("AltLeft", TransportModifierBit::Meta), ("AltRight", TransportModifierBit::Meta),
+    ("SuperLeft", TransportModifierBit::Super), ("SuperRight", TransportModifierBit::Super),
+];
+
+/// The modifiers a key edge of CODE says held, from MASK, the platform's,
+/// and HELD, the modifier keys the edges saw down; and HELD after it. A
+/// modifier key's edge sets its family's bit while either of its keys is
+/// down, and clears it once neither is, whenever the platform's
+/// `ModifiersChanged` comes (on Wayland, after the key).
+fn edge_modifiers(mask: u32, held: u8, code: &str, pressed: bool) -> (u32, u8) {
+    let Some(index) = MODIFIER_KEYS.iter().position(|(name, _)| *name == code) else { return (mask, held) };
+    let held = if pressed { held | 1 << index } else { held & !(1 << index) };
+    let family = MODIFIER_KEYS[index].1;
+    let down = MODIFIER_KEYS.iter().enumerate().any(|(other, (_, bit))| *bit == family && held & 1 << other != 0);
+    (if down { mask | family.mask() } else { mask & !family.mask() }, held)
+}
+
+/// KEY's W3C `KeyboardEvent.code`, for a key edge: `None` for a key the
+/// table does not name.
+pub(super) fn physical_key_code(key: PhysicalKey) -> Option<&'static str> {
+    let PhysicalKey::Code(code) = key else { return None };
+    KEY_CODES.iter().find(|(known, _)| *known == code).map(|&(_, name)| name)
+}
+
+impl RenderApp {
+    /// KEY's press or release, a REPEAT one or not, as a key edge for the
+    /// evaluator: only while it asked for them, and of a key the table
+    /// names. It goes besides the key's ordinary event.
+    pub(super) fn send_key_edge(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) {
+        if !self.key_edges {
+            return;
+        }
+        let Some(code) = physical_key_code(key) else { return };
+        let (modifiers, held) = edge_modifiers(self.modifiers, self.edge_modifier_keys, code, pressed);
+        self.edge_modifier_keys = held;
+        self.comms.send_input(InputEvent::KeyEdge(KeyEdge { code: Some(code), pressed, repeat, modifiers }));
+    }
+
+    /// The window lost focus: every key the evaluator heard held is let
+    /// go, as it will hear no release of them.
+    pub(super) fn reset_key_edges(&self) {
+        if self.key_edges {
+            self.comms.send_input(InputEvent::KeyEdge(KeyEdge::RESET));
+        }
+    }
+
+    /// Focus left: what this window's own key events said is held is
+    /// stale. The next `ModifiersChanged` falls back to GNU's "use the
+    /// left value" rule, and the evaluator lets every key edge go.
+    pub(super) fn forget_held_keys(&mut self) {
+        self.modifier_sides.reset();
+        self.edge_modifier_keys = 0;
+        self.reset_key_edges();
     }
 }
 

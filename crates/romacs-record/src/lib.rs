@@ -18,6 +18,8 @@
 //!   sealed memfd, passes it once, and names payloads by offset and length;
 //!   the reader copies a payload out and acknowledges it, which frees it.
 //! - [`channel`]: records over a unix socket, with descriptors beside them.
+//! - [`surface`]: the `surface-frames` class, pictures a peer paints for a
+//!   Romacs surface.
 //!
 //! # Adding to the protocol
 //!
@@ -34,6 +36,7 @@ pub mod handle;
 pub mod hello;
 pub mod record;
 pub mod region;
+pub mod surface;
 
 pub use flat::{Reader, Writer};
 pub use handle::{Handle, HandleAllocator};

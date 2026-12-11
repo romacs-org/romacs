@@ -98,6 +98,24 @@ no timer or idle timer is due within this many seconds, or once it has
 waited this long since the last one went quiet: batch GNU would block
 for the terminal forever.")
 
+(defvar romacs-key-edge-events nil
+  "Non-nil in a buffer that reads each key's press and release.
+While the selected window shows it, every key edge comes as the special
+event (romacs-key-edge CODE PRESSED REPEAT MODIFIERS), which
+`special-event-map' binds: CODE is the key's W3C KeyboardEvent.code
+string, such as \"KeyW\" or \"ControlLeft\"; PRESSED and REPEAT are t
+or nil; MODIFIERS is the list of modifier symbols held.  As the frame
+loses focus, (romacs-key-edge reset nil nil nil) lets every key go.  The
+keys' ordinary events still come as before.")
+(make-variable-buffer-local 'romacs-key-edge-events)
+
+(defvar romacs--key-edges-asked nil
+  "Non-nil once a buffer set `romacs-key-edge-events' non-nil.
+Until then a redisplay reads only this, not the selected buffer's value.")
+(add-variable-watcher 'romacs-key-edge-events
+                      (lambda (_symbol value _operation _where)
+                        (when value (setq romacs--key-edges-asked t))))
+
 (defun romacs--batch-live-p ()
   "Non-nil while a file watch or a live process could still queue input."
   (or (and (fboundp 'romacs--file-notify-watching-p) (romacs--file-notify-watching-p))

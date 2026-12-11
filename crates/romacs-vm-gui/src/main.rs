@@ -2011,10 +2011,10 @@ fn evaluate(
                     live_presentation.changed();
                     continue;
                 }
-                // A native model's or document view's event runs its
-                // special-event binding, then the frame repaints. Its
+                // A native model's, document view's or key's edge event runs
+                // its special-event binding, then the frame repaints. Its
                 // callbacks may read input: they get the keys queued ahead.
-                if live && matches!(event, InputEvent::Model { .. } | InputEvent::Document { .. }) {
+                if live && matches!(event, InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_)) {
                     let lent = Lent { live: &mut live_presentation, width: &mut width, height: &mut height };
                     if run_surface_event(&mut vm, &host, lent, &event, sender)? {
                         return shutdown_editor(&mut vm, sender, exit::Exit::new("window-close", "", 0));
@@ -2289,7 +2289,7 @@ fn leave_evaluator_busy(vm: &mut Vm, sender: &PaintSender) {
     sender.evaluator_idle();
 }
 
-/// Run a model or document special event, returning whether to shut down.
+/// Run a model's, document's or key edge's special event, returning whether to shut down.
 fn run_surface_event(
     vm: &mut Vm,
     host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>,
@@ -2299,11 +2299,7 @@ fn run_surface_event(
 ) -> Result<bool, String> {
     let Lent { live, width, height } = lent;
     vm.enter_non_command_busy();
-    let (result, closed) = Lent { live, width, height }.run(host, |_| match event {
-        InputEvent::Model { id, event } => vm.run_model_event(*id, event),
-        InputEvent::Document { id, event } => vm.run_document_event(*id, event),
-        _ => Ok(()),
-    });
+    let (result, closed) = Lent { live, width, height }.run(host, |_| prompt::run_special(vm, event));
     leave_evaluator_busy(vm, sender);
     if let Err(error) = result { echo::show(vm, &error)?; }
     if closed && close_window(vm, host, Lent { live, width, height })? {

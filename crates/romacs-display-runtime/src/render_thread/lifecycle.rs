@@ -153,7 +153,7 @@ impl RenderApp {
         self.service_models(now);
         self.render_dirty_documents(now.into_instant());
         #[cfg(target_os = "linux")]
-        self.service_browser_frames();
+        self.service_external_frames();
         self.redraw_written_surfaces();
     }
 
@@ -622,9 +622,9 @@ impl RenderApp {
             Err("display is shutting down".to_owned()),
         ));
 
-        // The browser's import thread ends, and its textures go, before the device.
+        // The import threads end, and their textures go, before the device.
         #[cfg(target_os = "linux")]
-        self.shutdown_browser_frames();
+        self.shutdown_external_frames();
         drop(self.renderer.take());
         self.note_renderer_lost();
         // Drop adopted primary state (surface holds wl_surface proxy if on Wayland)

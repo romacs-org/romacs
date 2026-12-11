@@ -75,6 +75,9 @@ pub enum HostEvent {
     /// The renderer's event about document view ID, read as the special
     /// event `(romacs-document ID TYPE PLIST)` (`display_host/documents.rs`).
     Document { id: u32, event: romacs_display_protocol::document::DocumentEvent },
+    /// A key's edge, read as the special event `(romacs-key-edge CODE
+    /// PRESSED REPEAT MODIFIERS)` (`display_host/key_edges.rs`).
+    KeyEdge(romacs_display_protocol::key_edge::KeyEdge),
 }
 
 /// The embedder's keyboard, screen, and optional native clipboard.
@@ -386,11 +389,6 @@ impl Vm {
         let mut cx = crate::prim::Leaf::new(self);
         let nanos = crate::prim::prims::timer::next_deadline(&mut cx).map_err(crate::watchers::fault_text)?;
         Ok(nanos.map(|nanos| std::time::Duration::from_nanos(u64::try_from(nanos.max(0)).unwrap_or(u64::MAX))))
-    }
-
-    pub(crate) fn redisplay_inhibited(&mut self) -> Result<bool> {
-        let slot = self.slot("inhibit-redisplay");
-        Ok(self.variable_value(slot)? != Value::NIL)
     }
 
     pub(crate) fn current_message(&mut self) -> Result<Value> {
@@ -824,6 +822,7 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
         // A native model's event: the special event `(romacs-model ID TYPE PLIST)`.
         HostEvent::Model { id, event } => vm.model_event_value(id, &event),
         HostEvent::Document { id, event } => vm.document_event_value(id, &event),
+        HostEvent::KeyEdge(edge) => vm.key_edge_value(edge),
         HostEvent::Resize { .. } | HostEvent::Background | HostEvent::Process => unreachable!("background events are consumed by the wait"),
         // A window of one of several visible top-level frames closed:
         // GNU's `(delete-frame (FRAME))' special event, which

@@ -537,14 +537,12 @@ impl romacs_vm::DisplayHost for Display {
         let sender = self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?;
         sent(sender.update_document(id, change))
     }
-    fn bind_browser_surface(&mut self, page: u64, id: u32) -> Result<(), String> {
-        let sender = self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?;
-        sent(sender.bind_browser_surface(page, id))
-    }
-    fn unbind_browser_surface(&mut self, page: u64) {
-        // Sent after the next frame, which no longer draws it (residency.rs).
-        self.decoded.borrow_mut().unbind_browser(page);
-    }
+    fn bind_browser_surface(&mut self, page: u64, id: u32) -> Result<(), String> { self.bind_external_surface(self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.browser_stream(), page, id) }
+    fn set_key_edges(&mut self, on: bool) { if let Some(sender) = self.models.as_ref() { let _ = sender.set_key_edges(on); } }
+    fn attach_surface_stream(&mut self, stream: std::os::unix::net::UnixStream) -> Result<u64, String> { self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.attach_external_frames(stream) }
+    fn detach_surface_stream(&mut self, stream: u64) -> Result<bool, String> { self.models.as_ref().map_or(Ok(false), |sender| sender.detach_external_frames(stream)) }
+    fn bind_external_surface(&mut self, stream: u64, producer: u64, id: u32) -> Result<(), String> { self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.bind_external_surface(stream, producer, id); Ok(()) }
+    fn unbind_external_surface(&mut self, stream: u64, producer: u64) { if let Some(sender) = self.models.as_ref() { sender.unbind_external_surface(stream, producer); } }
     fn free_surface(&mut self, id: u32) {
         // Sent after the next frame, which no longer draws it (residency.rs).
         self.decoded.borrow_mut().free_surface(id);

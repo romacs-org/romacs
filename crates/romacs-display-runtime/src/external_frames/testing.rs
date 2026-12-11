@@ -12,7 +12,7 @@ use std::sync::Arc;
 use romacs_renderer_wgpu::gpu_policy::test_gpu;
 
 #[cfg(feature = "browser-testing")]
-use super::{Gpu, Shared, run};
+use super::{Gpu, STREAM, Shared, key, run};
 
 /// The renderer's device, when it imports DMA-BUFs.
 #[must_use]
@@ -61,15 +61,15 @@ impl Import {
     /// it ends.
     pub fn attach(&self, stream: UnixStream) {
         let shared = Arc::clone(&self.shared);
-        std::thread::spawn(move || run(&stream, shared, || {}));
+        std::thread::spawn(move || run(STREAM, &stream, shared, || {}));
     }
 
     /// Show PAGE's paints in SURFACE: an unbound page's are dropped.
-    pub fn bind(&self, page: u64, surface: u32) { let _ = self.shared.bind(page, surface); }
+    pub fn bind(&self, page: u64, surface: u32) { let _ = self.shared.bind(key(page), surface); }
 
     /// The (page, surface) of each paint imported since the last call.
     #[must_use]
     pub fn take_installs(&self) -> Vec<(u64, u32)> {
-        self.shared.take_mail().installs.into_iter().map(|install| (install.page, install.surface)).collect()
+        self.shared.take_mail().installs.into_iter().map(|install| (install.key.producer, install.surface)).collect()
     }
 }

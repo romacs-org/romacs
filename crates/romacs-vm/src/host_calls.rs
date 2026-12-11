@@ -50,7 +50,9 @@ const SIDES: &[(&str, Side)] = &[
     // fonts.rs: native models and document views go to the renderer through the paint sender.
     ("display.model_available", Through), ("display.create_model", Through), ("display.update_model", Through),
     ("display.create_document", Through), ("display.update_document", Through),
-    ("display.bind_browser_surface", Through), ("display.unbind_browser_surface", Through),
+    ("display.bind_browser_surface", Through), ("display.attach_surface_stream", Through),
+    ("display.detach_surface_stream", Through), ("display.bind_external_surface", Through),
+    ("display.unbind_external_surface", Through), ("display.set_key_edges", Through),
     // fonts.rs: noted in the evaluator's own residency list; the command
     // goes later, as `sender.free_surface`.
     ("display.free_surface", Own),
@@ -94,7 +96,7 @@ const SIDES: &[(&str, Side)] = &[
     // paint_host.rs, one-way commands queued for the render thread:
     ("sender.submit_scene", Cross), ("sender.load_image", Cross), ("sender.retire_image", Cross),
     ("sender.debug_lose_device", Cross), ("sender.set_frame_alpha", Cross), ("sender.set_title", Cross),
-    ("sender.hide", Cross), ("sender.set_visual_config", Cross), ("sender.raise", Cross),
+    ("sender.hide", Cross), ("sender.set_visual_config", Cross), ("sender.set_key_edges", Cross), ("sender.raise", Cross),
     ("sender.shutdown", Cross), ("sender.on_render", Cross), ("sender.create_model", Cross), ("sender.update_model", Cross),
     ("sender.create_document", Cross), ("sender.update_document", Cross), ("sender.free_surface", Cross),
     // requests that block for the render thread's answer (a rendered
@@ -109,11 +111,12 @@ const SIDES: &[(&str, Side)] = &[
     ("sender.images_reset_pending", Own), ("sender.software_adapter", Own), ("sender.pointer", Own),
     ("sender.take_key_repeats", Own),
     ("sender.model_renderer_live", Own),
-    // The browser's frames: the render node and formats the input bridge
-    // keeps from the render thread are read here; the frame socket and the
-    // page bindings are handed to the render thread.
+    // Other processes' frames: the render node and formats the input
+    // bridge keeps from the render thread are read here; frame sockets
+    // and the (stream, producer) bindings are handed to the render thread.
     ("sender.browser_display", Own),
-    ("sender.attach_browser_frames", Cross), ("sender.bind_browser_surface", Cross), ("sender.unbind_browser_surface", Cross),
+    ("sender.reattach_external_frames", Cross), ("sender.attach_external_frames", Cross), ("sender.detach_external_frames", Cross),
+    ("sender.bind_external_surface", Cross), ("sender.unbind_external_surface", Cross),
 ];
 
 /// The host.rs results that are the process's own: its clocks, counters,
@@ -215,7 +218,11 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
         fn create_document(&mut self, id: u32, document: crate::DocumentCreate) -> Result<(), String>;
         fn update_document(&mut self, id: u32, change: romacs_display_protocol::document::DocumentChange) -> Result<(), String>;
         fn bind_browser_surface(&mut self, page: u64, id: u32) -> Result<(), String>;
-        fn unbind_browser_surface(&mut self, page: u64);
+        fn attach_surface_stream(&mut self, stream: std::os::unix::net::UnixStream) -> Result<u64, String>;
+        fn detach_surface_stream(&mut self, stream: u64) -> Result<bool, String>;
+        fn bind_external_surface(&mut self, stream: u64, producer: u64, id: u32) -> Result<(), String>;
+        fn unbind_external_surface(&mut self, stream: u64, producer: u64);
+        fn set_key_edges(&mut self, on: bool);
     }
 }
 
@@ -333,6 +340,6 @@ mod tests {
         assert_eq!((host.changed_sessions(), host.changed_sessions()), (vec![7], vec![7]));
         assert_eq!(counted("terminal.changed_sessions"), was + 2);
         assert_eq!((side("layout.query"), side("clock"), side("read-file"), side("input.redisplay"), side("sender.wait_for_render")), (Own, Own, Cross, Through, Cross));
-        assert_eq!((side("sender.browser_display"), side("sender.bind_browser_surface")), (Own, Cross));
+        assert_eq!((side("sender.browser_display"), side("sender.bind_external_surface")), (Own, Cross));
     }
 }

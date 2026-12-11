@@ -10,8 +10,13 @@ use romacs_browser_proto::FRAME_CLASS;
 use romacs_browser_proto::frame::{self, Paint, Plane};
 use romacs_record::{Decoder, Hello};
 
+use crate::external_frames::{Key, StreamId};
 use crate::thread_comm::{AssetCommand, EmacsComms, RenderCommand, ThreadComms};
 use crate::render_thread::RenderApp;
+
+/// The stream the tests attach, and its producer KEY.
+const STREAM: StreamId = StreamId(1);
+fn page(producer: u64) -> Key { Key { stream: STREAM, producer } }
 
 /// The longest a helper waits for an ack before dropping the paint.
 const ACK_BOUND: Duration = Duration::from_millis(50);
@@ -37,7 +42,7 @@ fn app() -> (RenderApp, EmacsComms) {
 
 fn attach(emacs: &EmacsComms) -> UnixStream {
     let (ours, theirs) = UnixStream::pair().expect("a socketpair");
-    emacs.cmd_tx.try_send(RenderCommand::Asset(AssetCommand::BrowserFramesAttach { stream: theirs })).expect("sent");
+    emacs.cmd_tx.try_send(RenderCommand::Asset(AssetCommand::ExternalFramesAttach { stream_id: 1, stream: theirs })).expect("sent");
     ours
 }
 
@@ -83,7 +88,7 @@ fn an_attach_on_an_idle_loop_is_read_at_once() {
     let took = paint_and_time_the_ack(&helper);
     println!("attach on an idle loop: first paint acked in {took:?}");
     assert!(took < ACK_BOUND, "acked in {took:?}");
-    assert!(app.browser_frames.pending.is_none() && app.browser_frames.reading.is_some());
+    assert!(app.external_frames.pending.is_empty() && !app.external_frames.reading.is_empty());
 }
 
 /// A socket attached before the loop runs (no waker yet) is read from the
@@ -93,22 +98,22 @@ fn an_attach_before_the_loop_runs_is_read_from_its_first_drain() {
     let (mut app, emacs) = app();
     let helper = attach(&emacs);
     assert!(!app.process_commands());
-    assert!(app.browser_frames.pending.is_some(), "no waker yet: parked");
+    assert!(!app.external_frames.pending.is_empty(), "no waker yet: parked");
     let waker = winit::event_loop::EventLoopProxy::new(Arc::new(Wakes::default()));
     assert!(!app.process_commands_with_waker(Some(waker)));
-    assert!(app.browser_frames.pending.is_none());
+    assert!(app.external_frames.pending.is_empty());
     assert!(paint_and_time_the_ack(&helper) < ACK_BOUND);
 }
 
-/// A page the session binds (`PaintSender::bind_browser_surface`) is bound
-/// for the import thread at once, with no command drained: a paint it
-/// makes as soon as it is shown finds its surface.
+/// A page the session binds (`PaintSender::bind_external_surface`) is
+/// bound for the import thread at once, with no command drained: a paint
+/// it makes as soon as it is shown finds its surface.
 #[test]
 fn a_page_the_session_binds_is_bound_at_once() {
     let (app, _emacs) = app();
-    let sessions = Arc::clone(&app.comms.browser_bindings);
-    assert_eq!(sessions.bind(1, 40), None);
-    assert_eq!(app.browser_frames.shared.binding(1).map(|binding| binding.surface), Some(40));
+    let sessions = Arc::clone(&app.comms.external_bindings);
+    assert_eq!(sessions.bind(page(1), 40), None);
+    assert_eq!(app.external_frames.shared.binding(page(1)).map(|binding| binding.surface), Some(40));
 }
 
 /// B7: an install the import thread left for a page the render thread has
@@ -120,23 +125,23 @@ fn an_install_for_a_binding_since_changed_is_dropped() {
         return;
     };
     let (mut app, _emacs) = app();
-    app.browser_frames.generation = 1;
-    app.browser_frames.shared.set_gpu(Some(crate::browser_frames::Gpu { device: device.clone(), queue, generation: 1 }));
+    app.external_frames.generation = 1;
+    app.external_frames.shared.set_gpu(Some(crate::external_frames::Gpu { device: device.clone(), queue, generation: 1 }));
     let texture = || romacs_renderer_wgpu::renderer::external_surfaces::texture(&device, (8, 8), wgpu::TextureFormat::Bgra8UnormSrgb);
-    let install = |app: &RenderApp, page: u64| {
-        let binding = app.browser_frames.shared.binding(page).expect("bound");
-        crate::browser_frames::Install { page, surface: binding.surface, epoch: binding.epoch, texture: texture(), generation: 1 }
+    let install = |app: &RenderApp, producer: u64| {
+        let binding = app.external_frames.shared.binding(page(producer)).expect("bound");
+        crate::external_frames::Install { key: page(producer), surface: binding.surface, epoch: binding.epoch, texture: texture(), generation: 1 }
     };
-    app.browser_frames.shared.bind(1, 40);
+    app.external_frames.shared.bind(page(1), 40);
     let current = install(&app, 1);
     assert_eq!(app.current_installs(vec![current]).len(), 1, "a current binding's install goes in");
     let stale = install(&app, 1);
-    app.handle_browser_unbind(1);
+    app.free_external_surface(40);
     assert!(app.current_installs(vec![stale]).is_empty(), "unbound since its copy");
-    app.browser_frames.shared.bind(1, 40);
+    app.external_frames.shared.bind(page(1), 40);
     let stale = install(&app, 1);
     let (_helper, theirs) = UnixStream::pair().expect("a socketpair");
-    app.handle_browser_frames_attach(theirs);
+    app.handle_external_frames_attach(STREAM, theirs);
     assert!(app.current_installs(vec![stale]).is_empty(), "its helper was replaced since");
 }
 
@@ -148,7 +153,7 @@ fn exiting_ends_the_import_thread() {
     let waker = winit::event_loop::EventLoopProxy::new(Arc::new(Wakes::default()));
     let helper = attach(&emacs);
     assert!(!app.process_commands_with_waker(Some(waker)));
-    app.shutdown_browser_frames();
+    app.shutdown_external_frames();
     helper.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
     // At most the display's hello, sent if the thread ran before the shut,
     // then the end of the stream: a read that timed out would fail here.
@@ -159,7 +164,7 @@ fn exiting_ends_the_import_thread() {
     while let Some(record) = decoder.pop().expect("records") {
         assert!(Hello::read(&record).is_ok(), "only a hello: {record:?}");
     }
-    assert!(app.browser_frames.reading.is_none() && app.browser_frames.shared.kept_pages().is_empty());
+    assert!(app.external_frames.reading.is_empty() && app.external_frames.shared.kept_keys().is_empty());
 }
 
 /// Two top-level windows, frames A and B, neither dirty, each last showing
@@ -192,18 +197,18 @@ fn take_dirty(app: &mut RenderApp, key: u64) -> bool {
 #[test]
 fn a_page_painting_asks_frames_only_of_the_window_showing_it() {
     const SPAN: Duration = Duration::from_secs(3);
-    let Some((device, queue)) = crate::browser_frames::helper_tests::importing_device() else { return };
+    let Some((device, queue)) = crate::external_frames::helper_tests::importing_device() else { return };
     let (mut app, _emacs) = app();
     let renderer = romacs_renderer_wgpu::WgpuRenderer::offscreen(Arc::new(device.clone()), Arc::new(queue.clone()), 800, 600);
     app.renderer = Some(renderer);
-    app.browser_frames.generation = 1;
+    app.external_frames.generation = 1;
     two_frames(&mut app, (1, 40), (2, 41));
-    app.browser_frames.shared.bind(1, 40);
-    let shared = Arc::clone(&app.browser_frames.shared);
+    app.external_frames.shared.bind(page(1), 40);
+    let shared = Arc::clone(&app.external_frames.shared);
     let (mut asked_a, mut asked_b) = (0u32, 0u32);
-    let gpu = crate::browser_frames::Gpu { device, queue, generation: 1 };
-    let watched = crate::browser_frames::helper_tests::watch_an_animated_page(gpu, &shared, SPAN, || {
-        app.service_browser_frames();
+    let gpu = crate::external_frames::Gpu { device, queue, generation: 1 };
+    let watched = crate::external_frames::helper_tests::watch_an_animated_page(gpu, &shared, SPAN, || {
+        app.service_external_frames();
         app.redraw_written_surfaces();
         asked_a += u32::from(take_dirty(&mut app, 1));
         asked_b += u32::from(take_dirty(&mut app, 2));
@@ -214,4 +219,41 @@ fn a_page_painting_asks_frames_only_of_the_window_showing_it() {
     println!("two frames, page on A: helper sent {sent} acked {acked} dropped {dropped}; frames asked: A {:.1}/s, B {:.1}/s", rate(asked_a), rate(asked_b));
     assert!(asked_a > 0, "the window showing the page draws it");
     assert_eq!(asked_b, 0, "the other window is never asked a frame");
+}
+
+/// A peer the import thread refuses (its hello shares no class) hears the
+/// end at once, though the render thread holds a duplicate of its socket;
+/// the render thread lets that duplicate go at its next service.
+#[test]
+fn a_refused_peer_hears_the_end_and_its_socket_is_let_go() {
+    let (mut app, emacs) = app();
+    let waker = winit::event_loop::EventLoopProxy::new(Arc::new(Wakes::default()));
+    app.process_commands_with_waker(Some(waker.clone()));
+    let helper = attach(&emacs);
+    app.process_commands_with_waker(Some(waker));
+    helper.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
+    let mut hello = Vec::new();
+    Hello { epoch: 0, pid: 1, classes: vec![romacs_record::ClassRange::new(77, "other", 1..=1)] }.record().encode_into(&mut hello);
+    romacs_record::channel::send_all(&helper, &hello, &[]).expect("hello");
+    let mut buffer = [0u8; 256];
+    while romacs_record::channel::receive(&helper, &mut buffer, &mut Vec::new()).expect("the end, not a timeout") > 0 {}
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.external_frames.reading.is_empty() {
+        assert!(Instant::now() < deadline, "the ended thread's socket is still held");
+        app.service_external_frames();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// An ended thread's note lets go only its own socket: one attached since
+/// on the same stream keeps reading.
+#[test]
+fn an_ended_thread_lets_go_only_its_own_socket() {
+    let mut frames = super::ExternalFrames::new(Arc::default());
+    let (socket, _peer) = UnixStream::pair().expect("a socketpair");
+    frames.reading.insert(STREAM, (2, socket));
+    frames.forget_ended(&[(STREAM, 1)]);
+    assert!(frames.reading.contains_key(&STREAM), "a later attach's socket stays");
+    frames.forget_ended(&[(STREAM, 2)]);
+    assert!(frames.reading.is_empty());
 }

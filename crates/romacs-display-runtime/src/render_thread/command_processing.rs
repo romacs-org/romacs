@@ -78,7 +78,7 @@ impl RenderApp {
         // A frame socket attached in this drain is read at once.
         #[cfg(target_os = "linux")]
         if let Some(waker) = &waker {
-            self.note_browser_waker(waker);
+            self.note_external_frames_waker(waker);
         }
         #[cfg(not(target_os = "linux"))]
         let _ = waker;

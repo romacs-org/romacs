@@ -125,6 +125,9 @@ pub enum InputEvent {
         id: u32,
         event: romacs_display_protocol::model::ModelEvent,
     },
+    /// A key's press or release by its place on the keyboard, while the
+    /// evaluator asked for them (`ConfigCommand::KeyEdges`).
+    KeyEdge(romacs_display_protocol::key_edge::KeyEdge),
     /// Renderer installed this presentation as its drawing and hit-test source.
     /// This editor-snapshot lifetime event is neither GPU submission nor native
     /// display confirmation. Ingestion emits it independently of frame pacing.
@@ -242,6 +245,7 @@ pub fn is_discardable_user_input(event: &InputEvent) -> bool {
         | InputEvent::WindowFocus { .. }
         | InputEvent::Document { .. }
         | InputEvent::Model { .. }
+        | InputEvent::KeyEdge(_)
         | InputEvent::PresentationActivated { .. } => false,
     }
 }
@@ -375,7 +379,8 @@ pub(crate) enum AssetCommand {
         req: u64,
         change: romacs_display_protocol::model::ModelChange,
     },
-    /// Free native model `id` once no presented frame draws it.
+    /// Free surface `id` (a native model's, a document view's or another
+    /// process's pictures') once no presented frame draws it.
     ModelFree { id: u32 },
     /// Show the document in `path` in a new view `id`, `width` by `height`
     /// logical pixels; it opens on the engine's threads.
@@ -396,14 +401,13 @@ pub(crate) enum AssetCommand {
     /// a healthy device. Sent by the hidden `romacs--debug-lose-device`
     /// builtin; never used in production paths.
     DebugSimulateDeviceLoss,
-    /// The browser helper's frame socket (`crate::browser_frames`); it
-    /// replaces the last.
+    /// Stream `stream_id`'s socket (`crate::external_frames`); it replaces
+    /// the stream's last.
     #[cfg(target_os = "linux")]
-    BrowserFramesAttach { stream: std::os::unix::net::UnixStream },
-    /// Free SURFACE, which a browser page bound again showed as before.
-    BrowserFree { surface: u32 },
-    /// Browser PAGE's paints are dropped and its surface freed.
-    BrowserUnbind { page: u64 },
+    ExternalFramesAttach { stream_id: u64, stream: std::os::unix::net::UnixStream },
+    /// Stream `stream_id` is detached: its import thread ends.
+    #[cfg(target_os = "linux")]
+    ExternalFramesDetach { stream_id: u64 },
 }
 
 
@@ -416,6 +420,9 @@ pub(crate) enum AssetCommand {
 pub(crate) enum ConfigCommand {
     /// Replace the complete, already validated visual configuration snapshot.
     SetVisualConfig(VisualConfig),
+    /// Whether each key's press and release also goes to the evaluator as
+    /// an [`InputEvent::KeyEdge`]: the selected buffer asked for them.
+    KeyEdges(bool),
 }
 
 /// Clipboard requests routed through the display owner to its serialized worker.
@@ -536,7 +543,7 @@ impl ThreadComms {
             input_interrupt: None,
             busy_completion_watch: Arc::default(),
             #[cfg(target_os = "linux")]
-            browser_bindings: Arc::default(),
+            external_bindings: Arc::default(),
             keep_alive_without_frames: false,
             pixel_policy: crate::render_thread::PixelPolicy::Physical,
             maximize_primary: false,
@@ -590,10 +597,10 @@ pub(crate) struct RenderComms {
     /// The embedder's quit for a busy evaluator, when it has one.
     pub input_interrupt: Option<Arc<dyn InputInterrupt>>,
     pub(crate) busy_completion_watch: Arc<std::sync::atomic::AtomicBool>,
-    /// The browser's page→surface bindings, which the session's sender
-    /// sets as it binds (`PaintSender::bind_browser_surface`).
+    /// The (stream, producer)→surface bindings, which the session's
+    /// sender sets as it binds (`PaintSender::bind_external_surface`).
     #[cfg(target_os = "linux")]
-    pub(crate) browser_bindings: Arc<crate::browser_frames::Shared>,
+    pub(crate) external_bindings: Arc<crate::external_frames::Shared>,
     /// Daemon root, rather than the primary native frame, owns display lifetime.
     pub keep_alive_without_frames: bool,
     pub cmd_rx: CommandReceiver,
@@ -653,6 +660,7 @@ impl RenderComms {
             InputEvent::WindowFocus { .. } => "window-focus",
             InputEvent::Model { .. } => "model",
             InputEvent::Document { .. } => "document",
+            InputEvent::KeyEdge(_) => "key-edge",
             InputEvent::PresentationActivated { .. } => "presentation-activated",
         }
     }
