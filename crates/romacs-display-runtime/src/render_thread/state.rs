@@ -205,14 +205,9 @@ impl RenderApp {
     pub(super) fn apply_requested_visual_config(&mut self) {
         let next_policy =
             RenderQualityPolicy::negotiate(self.backend_profile, &self.requested_visual_config);
-        tracing::info!(
-            adapter_class = ?next_policy.profile().adapter_class(),
-            quality_mode = ?next_policy.mode(),
-            "applying render-quality policy"
-        );
-        let effective = next_policy.effective_visual_config();
+        tracing::info!(policy = ?next_policy, "applying render-quality policy");
         if let Some(renderer) = self.renderer.as_mut() {
-            renderer.cursor_look = effective.cursor_look.clone();
+            renderer.cursor_look = self.requested_visual_config.cursor_look.clone();
         }
         self.render_policy = next_policy;
         if self.render_policy.face_transition().is_none() {
@@ -251,7 +246,7 @@ impl RenderApp {
         let external_frames = super::external_frames::ExternalFrames::new(std::sync::Arc::clone(&comms.external_bindings));
 
         let requested_visual_config = VisualConfig::default();
-        let backend_profile = RenderBackendProfile::pending();
+        let backend_profile = RenderBackendProfile::default();
         let render_policy =
             RenderQualityPolicy::negotiate(backend_profile, &requested_visual_config);
 
