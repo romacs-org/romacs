@@ -3395,7 +3395,6 @@ dependencies = [
  "nutype",
  "romacs-infra",
  "romacs-logo",
- "romacs-snapshot",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",

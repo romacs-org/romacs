@@ -17,12 +17,7 @@ fn ms(v: u64) -> Duration {
 }
 
 fn tick_at(at: EventTime) -> FrameTick {
-    FrameTick {
-        frame_time: at,
-        target_presentation_time: at.plus(ms(8)),
-        estimated_interval: ms(16),
-        source: ClockSource::Synthetic,
-    }
+    FrameTick { frame_time: at, estimated_interval: ms(16) }
 }
 
 fn composite_overlay() -> FrameDemand {
@@ -196,13 +191,7 @@ fn late_tick_consumes_backlog_as_one_plan() {
 fn occluded_window_retains_demand_and_does_not_present() {
     let mut c = FrameCoordinator::new();
     let now = t0();
-    c.update_window_state(
-        win(1),
-        WindowPresentationState {
-            visible: true,
-            occluded: true,
-        },
-    );
+    c.set_occluded(win(1), true);
     assert_eq!(
         c.submit_demand(win(1), composite_overlay(), now),
         PacingAction::Sleep
@@ -226,30 +215,6 @@ fn occluded_window_retains_demand_and_does_not_present() {
         now,
     );
     assert_eq!(c.next_wake_deadline(), None);
-}
-
-#[test]
-fn exposure_issues_exactly_one_recovery_request() {
-    let mut c = FrameCoordinator::new();
-    let now = t0();
-    c.update_window_state(
-        win(1),
-        WindowPresentationState {
-            visible: true,
-            occluded: true,
-        },
-    );
-    c.submit_demand(win(1), composite_overlay(), now);
-    let exposed = WindowPresentationState {
-        visible: true,
-        occluded: false,
-    };
-    assert_eq!(
-        c.update_window_state(win(1), exposed),
-        PacingAction::RequestRedraw
-    );
-    // Reporting the same state again does not request another frame.
-    assert_eq!(c.update_window_state(win(1), exposed), PacingAction::Sleep);
 }
 
 #[test]
@@ -585,18 +550,6 @@ fn set_occluded_issues_single_recovery() {
 }
 
 #[test]
-fn set_visible_gates_presentation_like_occlusion() {
-    let mut c = FrameCoordinator::new();
-    let now = t0();
-    c.submit_demand(win(1), composite_overlay(), now);
-    assert_eq!(c.set_visible(win(1), false), PacingAction::Sleep);
-    assert!(!c.is_eligible(win(1)));
-    let plan = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
-    assert!(!plan.should_present);
-    assert_eq!(c.set_visible(win(1), true), PacingAction::RequestRedraw);
-}
-
-#[test]
 fn removed_window_contributes_nothing() {
     let mut c = FrameCoordinator::new();
     let now = t0();
@@ -690,9 +643,10 @@ fn demand_reason_names_are_an_explicit_golden_in_index_order() {
             "platform_redraw",
             "redisplay",
             "busy_logo",
+            "external_surface",
         ]
     );
-    assert_eq!(DemandReason::COUNT, 6);
+    assert_eq!(DemandReason::COUNT, 7);
 }
 
 #[test]
@@ -771,7 +725,7 @@ fn an_elapsed_recovery_deadline_becomes_a_redraw_request() {
     // The state that produced the spin: an elapsed deadline sitting in the
     // schedule with nothing to convert it into a frame.
     assert!(
-        c.next_wake_deadline_unserviced()
+        c.next_wake_deadline()
             .is_some_and(|at| at <= woke),
         "the retry deadline has come due"
     );
@@ -950,23 +904,6 @@ fn servicing_twice_at_one_timestamp_is_idempotent() {
 }
 
 #[test]
-fn demand_reason_sets_deduplicate_and_iterate_in_declaration_order() {
-    let reasons: DemandReasonSet = DemandReason::ALL
-        .into_iter()
-        .rev()
-        .chain(DemandReason::ALL)
-        .collect();
-    assert!(reasons.iter().eq(DemandReason::ALL));
-    for reason in DemandReason::ALL {
-        assert!(reasons.contains(reason), "missing {reason:?}");
-    }
-    let empty = DemandReasonSet::default();
-    assert!(empty.is_empty());
-    assert!(empty.iter().next().is_none());
-    assert!(!empty.contains(DemandReason::Redisplay));
-}
-
-#[test]
 fn a_scene_drawn_by_either_path_closes_the_slot_for_a_period() {
     let mut c = FrameCoordinator::new();
     let w = win(1);
@@ -1084,4 +1021,21 @@ fn a_tick_with_work_spends_the_served_redraw() {
     let later = now.plus(ms(9));
     assert!(!c.begin_frame(w, tick_at(later)).should_present);
     assert!(c.platform_redraw_plan(w, tick_at(later), false).should_present);
+}
+
+#[test]
+fn an_external_surface_write_draws_the_tick_a_scene_drew_ahead_of() {
+    let mut c = FrameCoordinator::new();
+    let now = t0();
+    c.submit_demand(win(1), editor_commit(), now);
+    c.tick_served_ahead(win(1));
+    let written = FrameDemand {
+        invalidation: Invalidation::Repaint,
+        cadence: Cadence::NextPresentation,
+        reason: DemandReason::ExternalSurface,
+    };
+    assert_eq!(c.submit_demand(win(1), written, now), PacingAction::Sleep, "the redraw already asked serves it");
+    let plan = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
+    assert!(plan.should_present);
+    assert!(plan.reasons.contains(DemandReason::ExternalSurface));
 }

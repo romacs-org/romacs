@@ -111,20 +111,6 @@ pub(super) struct RenderApp {
     pub(super) key_edges: bool,
     /// The modifier keys the key edges saw down (`input::MODIFIER_KEYS`).
     pub(super) edge_modifier_keys: u8,
-    /// The compiled NS modifier policy (issue #442).
-    ///
-    /// Defaults to GNU's `syms_of_nsterm` values so a session where Lisp has
-    /// not pushed a policy yet cooks identically to the pre-policy
-    /// hardcode: Option -> meta, Command -> super (Cocoa defaults,
-    /// `src/nsterm.m:11576-11643`).
-    pub(super) modifier_policy: romacs_display_protocol::ModifierPolicy,
-    /// winit's aggregate answer to "which modifiers are down", kept so a
-    /// key event can be re-cooked with its own GNU kind at send time.
-    pub(super) modifier_state: winit::keyboard::ModifiersState,
-    /// Per-side down/up tracking for the command/option/control families,
-    /// which winit's aggregate `ModifiersState` cannot express; updated
-    /// from the physical modifier keys' own key events.
-    pub(super) modifier_sides: super::modifier_sides::ModifierSides,
     pub(super) key_repeats: super::key_repeat::KeyRepeats,
     /// The frame counters' diagnostic lines (`frame_stats.rs`).
     pub(super) stats_lines: super::frame_stats::StatsLines,
@@ -140,8 +126,6 @@ pub(super) struct RenderApp {
     pub(super) scene_children: Vec<u64>,
 
 
-    pub(super) debug_first_frame_readback_pending: bool,
-    pub(super) debug_surface_readback_frames_remaining: u32,
     pub(super) lifecycle_flags: RenderLifecycle,
     /// Demand-driven frame scheduler: owns per-window redraw coalescing and
     /// wake deadlines (frame scheduling plan, Stage 2).
@@ -221,14 +205,9 @@ impl RenderApp {
     pub(super) fn apply_requested_visual_config(&mut self) {
         let next_policy =
             RenderQualityPolicy::negotiate(self.backend_profile, &self.requested_visual_config);
-        tracing::info!(
-            adapter_class = ?next_policy.profile().adapter_class(),
-            quality_mode = ?next_policy.mode(),
-            "applying render-quality policy"
-        );
-        let effective = next_policy.effective_visual_config();
+        tracing::info!(policy = ?next_policy, "applying render-quality policy");
         if let Some(renderer) = self.renderer.as_mut() {
-            renderer.cursor_look = effective.cursor_look.clone();
+            renderer.cursor_look = self.requested_visual_config.cursor_look.clone();
         }
         self.render_policy = next_policy;
         if self.render_policy.face_transition().is_none() {
@@ -267,7 +246,7 @@ impl RenderApp {
         let external_frames = super::external_frames::ExternalFrames::new(std::sync::Arc::clone(&comms.external_bindings));
 
         let requested_visual_config = VisualConfig::default();
-        let backend_profile = RenderBackendProfile::pending();
+        let backend_profile = RenderBackendProfile::default();
         let render_policy =
             RenderQualityPolicy::negotiate(backend_profile, &requested_visual_config);
 
@@ -291,9 +270,6 @@ impl RenderApp {
             modifiers: 0,
             key_edges: false,
             edge_modifier_keys: 0,
-            modifier_policy: romacs_display_protocol::ModifierPolicy::gnu_ns_default(),
-            modifier_state: winit::keyboard::ModifiersState::empty(),
-            modifier_sides: super::modifier_sides::ModifierSides::default(),
             key_repeats: super::key_repeat::KeyRepeats::default(),
             stats_lines: super::frame_stats::StatsLines::default(),
             busy_toast: super::busy_toast::BusyToast::default(),
@@ -301,11 +277,6 @@ impl RenderApp {
             requested_visual_config,
             frame_windows,
             scene_children: Vec::new(),
-            debug_first_frame_readback_pending: std::env::var_os(
-                "ROMACS_DEBUG_FIRST_FRAME_READBACK",
-            )
-            .is_some(),
-            debug_surface_readback_frames_remaining: debug_surface_readback_frames(),
             lifecycle_flags: RenderLifecycle::new(),
             frame_coordinator: super::frame_sched::FrameCoordinator::new(),
             models: romacs_renderer_wgpu::model::ModelStore::new(),
@@ -316,20 +287,4 @@ impl RenderApp {
             model_wheel: Default::default(),
         }
     }
-}
-
-/// Frames to read the surface back from under `ROMACS_DEBUG_SURFACE_READBACK`:
-/// its count, 32 when it is set to anything else, none when it is unset.
-fn debug_surface_readback_frames() -> u32 {
-    std::env::var("ROMACS_DEBUG_SURFACE_READBACK")
-        .ok()
-        .and_then(|value| value.parse::<u32>().ok())
-        .filter(|count| *count > 0)
-        .unwrap_or_else(|| {
-            if std::env::var_os("ROMACS_DEBUG_SURFACE_READBACK").is_some() {
-                32
-            } else {
-                0
-            }
-        })
 }
