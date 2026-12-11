@@ -112,6 +112,7 @@ impl RenderApp {
                 RenderCommand::Clipboard(c) => self.handle_clipboard(c),
             }
         }
+        self.surface_pointers.drained();
 
         should_exit
     }

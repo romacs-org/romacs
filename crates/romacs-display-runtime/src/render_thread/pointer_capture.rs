@@ -81,7 +81,7 @@ impl RenderApp {
         self.send_surface_pointer(events);
     }
 
-    fn capture_failed(&mut self, surface_id: u32, generation: u64, reason: &'static str) {
+    pub(super) fn capture_failed(&mut self, surface_id: u32, generation: u64, reason: &'static str) {
         let failed = SurfacePointerKind::Capture(PointerCaptureState::Failed(reason));
         self.send_surface_pointer([SurfacePointerEvent { surface_id, kind: failed, modifiers: 0, generation }]);
     }
@@ -105,7 +105,11 @@ impl RenderApp {
     /// window's end let a capture go at once, whatever the evaluator does.
     pub(super) fn pointer_window_event(&mut self, window_id: WindowId, event: &WindowEvent) {
         let ours = self.surface_pointers.capture.is_none_or(|capture| capture.window_id == window_id);
-        if let Some(reason) = escape_reason(event, self.modifier_state)
+        let reason = escape_reason(event, self.modifier_state);
+        if reason == Some(PointerResetReason::Quit) {
+            self.surface_pointers.quit();
+        }
+        if let Some(reason) = reason
             && (ours || reason == PointerResetReason::Quit)
         {
             self.release_pointer(reason);

@@ -385,3 +385,25 @@ fn a_confining_grabs_twin_raw_motion_is_taken_once() {
     assert_eq!(relative(true, &[(3.0, 5.0), (3.0, 5.0), (3.0, 5.0), (3.0, 5.0)]), moved(6.0, 10.0), "a real repeat");
     assert_eq!(relative(false, &[(3.0, 5.0), (3.0, 5.0)]), moved(6.0, 10.0), "a lock's motion comes once");
 }
+
+/// A capture Lisp asked for before a C-g the render thread saw first is
+/// refused at the drain that follows, never grabbed, and its generation
+/// hears why; one asked for after that drain is tried as ever (here it
+/// finds no focused window).
+#[test]
+fn a_capture_queued_before_a_quit_is_refused_at_the_next_drain() {
+    use crate::thread_comm::{ConfigCommand, RenderCommand};
+    let (mut app, emacs) = app_with_surface();
+    let ask = |generation| RenderCommand::Config(ConfigCommand::Pointer(PointerCommand::Capture { surface_id: 9, generation }));
+    emacs.cmd_tx.try_send(ask(1)).expect("sent");
+    app.modifier_state = ModifiersState::CONTROL;
+    app.pointer_window_event(WINDOW, &key_g(winit::event::ElementState::Pressed));
+    app.process_commands();
+    assert!(app.surface_pointers.capture.is_none());
+    let failed = |reason| SurfacePointerKind::Capture(PointerCaptureState::Failed(reason));
+    let heard = |emacs| pointer_events(emacs).iter().map(|e| (e.kind, e.generation)).collect::<Vec<_>>();
+    assert_eq!(heard(&emacs), [(failed("a quit came before the capture was taken"), 1)]);
+    emacs.cmd_tx.try_send(ask(2)).expect("sent");
+    app.process_commands();
+    assert_eq!(heard(&emacs), [(failed("the window is not focused"), 2)]);
+}
