@@ -13,8 +13,10 @@
 //! A kept row's text samples the glyph atlas: it is drawn again only while
 //! every page it samples still holds what it did, and those pages are
 //! pinned before any row of the frame is tessellated, so tessellation
-//! cannot evict them. A change of scale, raster policy, atlas or font
-//! catalog empties the cache.
+//! cannot evict them. A row tessellated while the atlas refused a glyph a
+//! slot (every page pinned) lacks it: it is drawn this frame but never
+//! kept, and its frame never replayed. A change of scale, raster policy,
+//! atlas or font catalog empties the cache.
 
 use romacs_display_protocol::font::FontCatalogGeneration;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
@@ -29,6 +31,8 @@ use super::layer_text::subpixel_allowed;
 mod assemble;
 mod key;
 mod segments;
+#[cfg(test)]
+mod tests;
 
 /// The bytes kept rows may hold: as many as layout keeps of its own rows.
 const BUDGET: usize = 32 << 20;
@@ -42,7 +46,7 @@ pub struct RowCache {
     rows: FxHashMap<u64, Row>,
     /// What every kept row was drawn under.
     under: Option<Under>,
-    /// The frames drawn so far.
+    /// The frames assembled so far: a replay draws none, and ages no row.
     frame: u64,
     bytes: usize,
     /// The layers the last frame drew, and what makes another the same.
@@ -81,12 +85,14 @@ struct Row {
     bytes: usize,
     /// The frame that last drew it.
     used: u64,
+    /// Whether it holds every glyph: none was refused an atlas slot.
+    whole: bool,
 }
 
 impl Row {
-    fn new(layers: Tessellated, used: u64) -> Self {
+    fn new(layers: Tessellated, used: u64, whole: bool) -> Self {
         let pages = distinct_pages(layers.entries());
-        Self { ink: layers.y_extent(), bytes: layers.bytes(), pages, layers, used }
+        Self { ink: layers.y_extent(), bytes: layers.bytes(), pages, layers, used, whole }
     }
 
     /// Whether it draws nothing outside CLIP, rows from its origin.
@@ -152,7 +158,6 @@ impl RowCache {
             self.rows.clear();
             (self.bytes, self.shown, self.under) = (0, None, Some(under));
         }
-        self.frame += 1;
     }
 
     /// Whether PARAMS' frame draws as the last one did, its pages pinned in ATLAS.
@@ -167,10 +172,11 @@ impl RowCache {
         })
     }
 
-    /// Keep LAYERS as what PARAMS' frame drew.
-    fn show(&mut self, params: &FrameParams<'_>, layers: GlyphLayers) {
+    /// Keep LAYERS as what PARAMS' frame drew, to draw again for a frame
+    /// that repeats it when they are WHOLE (no glyph refused a slot).
+    fn show(&mut self, params: &FrameParams<'_>, layers: GlyphLayers, whole: bool) {
         let frame = params.frame_glyphs;
-        self.shown = (frame.layout_identity != 0).then(|| Shown {
+        self.shown = (whole && frame.layout_identity != 0).then(|| Shown {
             setting: setting_of(frame),
             inverse: params.cursor_inverse_video,
             pages: distinct_pages(layers.entries()),

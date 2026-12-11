@@ -60,8 +60,10 @@ impl WgpuRenderer {
         if cache.repeats(params, atlas) {
             cost::add(cost::ROOT_REPLAYS, 1);
         } else {
+            cache.frame += 1;
+            let refusals = atlas.refusals();
             let layers = self.assemble(params, atlas, cache);
-            cache.show(params, layers);
+            cache.show(params, layers, atlas.refusals() == refusals);
             cache.evict();
         }
         cost::add(cost::ROWS_CACHE_BYTES, cache.bytes);
@@ -110,8 +112,9 @@ impl WgpuRenderer {
             Look::Cut(key) => (key, false),
         };
         if cache.drawn(key).is_none() {
+            let refusals = atlas.refusals();
             let row = self.tessellate_row(params, (segment, origin), open, atlas, seen.as_deref_mut());
-            cache.insert(key, Row::new(row, cache.frame));
+            cache.insert(key, Row::new(row, cache.frame, atlas.refusals() == refusals));
         }
         let clip = (segment.clip.0 - origin, segment.clip.1 - origin);
         if !open || cache.drawn(key).is_some_and(|row| row.inside(clip)) {
@@ -172,19 +175,19 @@ fn move_row(out: &mut Tessellated, params: &FrameParams<'_>, (segment, origin): 
 impl RowCache {
     /// Where SEGMENT's row of FRAME comes from, from its origin by PERIOD,
     /// its faces' paint in PAINTS: kept, its pages pinned in ATLAS, or to
-    /// tessellate.
+    /// tessellate; a row that lacks a glyph is never kept.
     fn look(&mut self, frame: &FrameGlyphBuffer, segment: &Segment, paints: &mut Paints<'_>, period: Option<f32>,
             atlas: &mut WgpuGlyphAtlas) -> Look {
         let origin = origin(segment.top, period);
         let open = row_key(paints, rowed(frame, segment), origin);
         let clip = (segment.clip.0 - origin, segment.clip.1 - origin);
         let this = self.frame;
-        match self.rows.get_mut(&open) {
+        match self.rows.get_mut(&open).filter(|row| row.whole) {
             None => Look::Open(open),
             Some(row) if row.inside(clip) => if row.keep(atlas, this) { Look::Kept(open) } else { Look::Open(open) },
             Some(_) => {
                 let cut = clipped_key(open, rowed(frame, segment), origin);
-                let kept = self.rows.get_mut(&cut).is_some_and(|row| row.keep(atlas, this));
+                let kept = self.rows.get_mut(&cut).filter(|row| row.whole).is_some_and(|row| row.keep(atlas, this));
                 if kept { Look::Kept(cut) } else { Look::Cut(cut) }
             }
         }

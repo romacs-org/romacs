@@ -184,3 +184,45 @@ fn rows_kept_under_another_frame_background_equal_it_drawn_whole() {
     rows_equal_whole(&mut h, &mut rows, &translucent, 1.0, false, "translucent");
     rows_equal_whole(&mut h, &mut rows, &frame, 1.0, false, "opaque again");
 }
+
+#[test]
+fn a_row_scrolled_above_the_frame_at_one_and_a_half_equals_it_drawn_whole() {
+    // A row 14 tall from -13, its baseline at -1: -1.5 device pixels, a
+    // negative half, drawn from its origin at -14 as from the frame's.
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let scale = 1.5;
+    h.renderer.set_scale_factor(scale);
+    let mut frame = band_frame(scale, 14.0, 0, 0, false);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(2), GlyphRowRole::Text, None);
+    for (col, ch) in "gjpqy".chars().enumerate() {
+        let x = 10.0 + 6.0 * f32::from(u8::try_from(col).unwrap_or(0));
+        frame_b.add_char(ch, (x, -13.0, frame_b.slot_row(-13.0)), (6.0, 14.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
+    }
+    let mut rows = RowCache::default();
+    rows_equal_whole(&mut h, &mut rows, &frame, scale, false, "scrolled above");
+    rows_equal_whole(&mut h, &mut rows, &frame, scale, false, "kept");
+}
+
+#[test]
+fn rows_kept_through_many_replays_are_drawn_again_after_them() {
+    // Replays draw no rows and age none: a row scrolled out just before
+    // more replays than a row is kept idle comes back from the cache.
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut rows = RowCache::default();
+    rows_equal_whole(&mut h, &mut rows, &band_frame(1.0, 8.0, 0, 7, false), 1.0, false, "first");
+    let scrolled = band_frame(1.0, 8.0, 1, 8, false);
+    rows_equal_whole(&mut h, &mut rows, &scrolled, 1.0, false, "scrolled");
+    for _ in 0..70 {
+        assert_eq!(through_rows(&mut h, &mut rows, &scrolled, 1.0, false).0.replayed, 1, "the same frame replays");
+    }
+    rows_equal_whole(&mut h, &mut rows, &band_frame(1.0, 8.0, 2, 9, false), 1.0, false, "scrolled again");
+    let back = rows_equal_whole(&mut h, &mut rows, &band_frame(1.0, 8.0, 0, 10, false), 1.0, false, "back at the start");
+    assert_eq!(back.tessellated, 0, "every row is kept");
+}

@@ -19,11 +19,19 @@ use romacs_display_protocol::face::{UnderlineGeometry, UnderlinePosition, Underl
 /// origin, so bitmap and placement stay consistent.
 pub(super) fn snap_glyph_origin(phys_x: f32, phys_y: f32) -> (i32, i32, SubpixelBin, SubpixelBin) {
     (
-        phys_x.round() as i32,
-        phys_y.round() as i32,
+        snap(phys_x),
+        snap(phys_y),
         SubpixelBin::Zero,
         SubpixelBin::Zero,
     )
+}
+
+/// V's nearest whole pixel, a half rounding up: moved by whole pixels, it
+/// moves by as many (`f32::round` takes a negative half away from zero,
+/// so a row drawn from its own origin would snap apart from the frame).
+#[expect(clippy::cast_possible_truncation, reason = "a glyph origin in device pixels, far inside i32")]
+fn snap(v: f32) -> i32 {
+    (v + 0.5).floor() as i32
 }
 
 /// The underline of a run of underlined glyphs on one row (pgtkterm.c
