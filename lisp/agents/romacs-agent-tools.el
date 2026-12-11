@@ -11,12 +11,7 @@
 ;; session makes to a file keeps that file's earlier content (its pre-image,
 ;; under the session's directory), and nothing is saved unless asked.
 ;;
-;; Every call a session makes is recorded in its directory's call log
-;; before it runs and again when it ends (a deferred call when its answer
-;; is ready), so after a server restart the harness can ask
-;; `romacs_call_outcome' whether a call whose reply was lost ran: `not
-;; executed', `unknown' (it was running, or is too old to be known) or
-;; `done' with the result.  A call is never run again on its own.
+;; A session's calls are logged, to cross a restart (`romacs-agent-tools--outcome').
 
 ;;; Code:
 (require 'cl-lib)
@@ -84,8 +79,9 @@
                     (insert (romacs-agent--json (gethash key table)) "\n")))))))
     table))
 
-(defun romacs-agent-tools--table (session-id)
-  (or (gethash session-id romacs-agent-tools--calls)
+(defun romacs-agent-tools--table (session-id &optional fresh)
+  (or (and (not (and fresh (file-readable-p (romacs-agent-tools--log-file session-id))))
+           (gethash session-id romacs-agent-tools--calls))
       (puthash session-id (romacs-agent-tools--load session-id) romacs-agent-tools--calls)))
 
 (defun romacs-agent-tools--note (session-id key record)
@@ -153,9 +149,13 @@ call stays running until its answer is ready."
 (setq romacs-mcp-call-function #'romacs-agent-tools--call)
 
 (defun romacs-agent-tools--outcome (arguments)
+  "Answer romacs_call_outcome for ARGUMENTS' id, its log read again.
+Across a Romacs restart, romacs_eval and other tool calls wait in the
+session's relay (romacs-mcp); the relay asks this of one running then:
+`not executed' is sent again, else answered.  Then romacs_identity."
   (let* ((peer (plist-get romacs-mcp--active :peer))
          (session (process-get peer 'romacs-agent-session))
-         (table (and session (romacs-agent-tools--table session)))
+         (table (and session (romacs-agent-tools--table session t)))
          (record (and table (gethash (romacs-agent-tools--key peer (gethash "id" arguments)) table))))
     (cond ((not session) (romacs-mcp--object "outcome" "unknown" "reason" "not an agent session"))
           ((and (not record) (gethash :forgotten table))
@@ -521,8 +521,8 @@ the user sees what an agent changed.  VERB names it."
  "Evaluate Emacs Lisp in the running editor (its buffers, frames and state) and return the last value printed. \
 Runs at a wait point of the editor's command loop; C-g or budgetMs (default 0, none) quits it at its next \
 safepoint. instance (from romacs_identity) is optional: given, a call that would reach a restarted Romacs is \
-refused. Never safe to repeat after an unknown outcome: on `Romacs instance mismatch', call romacs_identity, \
-then romacs_call_outcome for your in-flight ids."
+refused. Across a Romacs restart a call is held, sent again if it never ran, or answered what it did. Never \
+repeat one blind after `outcome unknown' or `Romacs instance mismatch': romacs_identity, then romacs_call_outcome."
  (romacs-mcp--schema '(("instance" . "string") ("code" . "string") ("budgetMs" . "integer")) '("code"))
  #'romacs-agent-tools--eval)
 
@@ -551,9 +551,9 @@ file's earlier content is kept for this session."
 
 (romacs-mcp-register-tool
  "romacs_call_outcome"
- "After a Romacs restart answered a call `outcome unknown': what happened to the call with request id ID: \
-`not executed' (safe to repeat), `unknown' (it was running; read the state again before repeating) or `done' \
-with its result."
+ "After a call answered `outcome unknown' (the relay asks this itself after a restart): what happened to the call \
+with request id ID: `not executed' (safe to repeat), `unknown' (it was running; read the state again before \
+repeating) or `done' with its result."
  (romacs-mcp--object "type" "object" "properties"
                      (romacs-mcp--object "id" (romacs-mcp--object))
                      "required" ["id"] "additionalProperties" :false)
