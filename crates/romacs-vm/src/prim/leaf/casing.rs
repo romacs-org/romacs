@@ -294,12 +294,10 @@ impl Leaf<'_> {
         let mut result = data::LispString::from_bytes(bytes, multibyte);
         // GNU's multibyte case path constructs fresh unpropertied text; its
         // unibyte path copies the string, including all property identities.
-        if !multibyte {
-            if let Some(data::Object::String(s) | data::Object::RawString(s)) =
-                self.vm.object_if(value)
-            {
-                result.properties = s.properties.clone();
-            }
+        if !multibyte
+            && let Some(data::Object::String(s) | data::Object::RawString(s)) = self.vm.object_if(value)
+        {
+            result.properties = s.properties.clone();
         }
         let object = self.vm.string_object(result);
         Ok(self.vm.allocate_object(object))

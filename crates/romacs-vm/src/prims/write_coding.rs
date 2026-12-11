@@ -69,13 +69,11 @@ pub(super) fn choose(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     if csw != Value::NIL {
         r[VAL] = csw;
         at(&mut r, Stage::Finish);
-        if var(cx, "coding-system-require-warning")? != Value::NIL {
-            if let Some(f) = select_function(cx)? {
-                // Confirm that VAL can surely encode the current region.
-                let t_val = cx.coding_list(&[Value::TRUE, csw]);
-                let args = vec![r[START], r[END], t_val, Value::NIL, r[FILENAME]];
-                return Ok(Step::Call { f, args, then: answered, saved: r });
-            }
+        if var(cx, "coding-system-require-warning")? != Value::NIL && let Some(f) = select_function(cx)? {
+            // Confirm that VAL can surely encode the current region.
+            let t_val = cx.coding_list(&[Value::TRUE, csw]);
+            let args = vec![r[START], r[END], t_val, Value::NIL, r[FILENAME]];
+            return Ok(Step::Call { f, args, then: answered, saved: r });
         }
         return advance(cx, r);
     }
@@ -148,19 +146,15 @@ fn advance(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
             }
             s if s == Stage::Select as i64 => {
                 at(&mut r, Stage::Inherit);
-                if !force_raw {
-                    if let Some(f) = select_function(cx)? {
-                        at(&mut r, Stage::Selected);
-                        let args = vec![r[START], r[END], r[VAL], Value::NIL, r[FILENAME]];
-                        return Ok(Step::Call { f, args, then: answered, saved: r });
-                    }
+                if !force_raw && let Some(f) = select_function(cx)? {
+                    at(&mut r, Stage::Selected);
+                    let args = vec![r[START], r[END], r[VAL], Value::NIL, r[FILENAME]];
+                    return Ok(Step::Call { f, args, then: answered, saved: r });
                 }
             }
             s if s == Stage::Selected as i64 => {
                 // The function is out of our control: refuse a bogus value.
-                if r[VAL] != Value::NIL {
-                    if let Err(name) = need(cx, r[VAL])? { return realize(cx, name, r); }
-                }
+                if r[VAL] != Value::NIL && let Err(name) = need(cx, r[VAL])? { return realize(cx, name, r); }
                 at(&mut r, Stage::Inherit);
             }
             s if s == Stage::Inherit as i64 => {

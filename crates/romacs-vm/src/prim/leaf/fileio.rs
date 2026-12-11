@@ -81,6 +81,8 @@ fn move_empty_markers(
 
 /// A marker taken out with its buffer's text: its id, its character offset, its bias.
 type TakenMarker = (romacs_store::AnchorId, usize, romacs_store::Bias);
+/// A visit: its buffer, `buffer-file-name' as host bytes, its identity and its saved truename.
+type FileVisit = (Value, Vec<u8>, Option<(u64, u64)>, Option<Vec<u8>>);
 
 /// The markers of the buffer OBJECT, each at its character offset.
 fn taken_markers(object: &data::Object) -> crate::Result<Vec<TakenMarker>> {
@@ -145,7 +147,7 @@ impl Leaf<'_> {
         Ok(())
     }
 
-    pub fn file_visits(&self) -> Vec<(Value, Vec<u8>, Option<(u64, u64)>, Option<Vec<u8>>)> {
+    pub fn file_visits(&self) -> Vec<FileVisit> {
         self.vm.file_visits()
     }
     pub fn visit_truename(&self, buffer: Value) -> Option<Vec<u8>> {

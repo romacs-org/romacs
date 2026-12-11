@@ -58,6 +58,8 @@ impl Conversion {
 }
 
 type ConversionResult = std::result::Result<Conversion, Fault>;
+/// Decoded tokens, and the (from, to, charset id) runs `ADD_CHARSET_DATA` records.
+type DecodedRuns = std::result::Result<(Vec<CodingToken>, Vec<(usize, usize, usize)>), Fault>;
 
 impl Leaf<'_> {
     /// Valid UTF-8 has the same byte positions in the listing and the Lisp
@@ -334,7 +336,7 @@ impl Leaf<'_> {
     /// decodes stays a raw byte.
     /// Also returns ADD_CHARSET_DATA's runs: (from, to, charset id) over
     /// output characters, a run continuing across undecodable bytes.
-    fn coding_decode_charset(&mut self, attrs: Value, tokens: &[CodingToken]) -> std::result::Result<(Vec<CodingToken>, Vec<(usize, usize, usize)>), Fault> {
+    fn coding_decode_charset(&mut self, attrs: Value, tokens: &[CodingToken]) -> DecodedRuns {
         let valids = self.vector_get(attrs, num(16))?;
         let ascii = self.named_charset_id("ascii")?;
         let (mut runs, mut last_id, mut last_offset) = (Vec::new(), ascii, 0);
@@ -373,7 +375,7 @@ impl Leaf<'_> {
     /// EOL-decoded bytes: the charset list is (ROMAN KANA KANJI [KANJI2]) or
     /// (ROMAN BIG5); a byte that starts no valid code is a raw byte. Each
     /// run of one non-ASCII charset is recorded for its `charset' property.
-    fn coding_decode_double(&mut self, attrs: Value, tokens: &[CodingToken], sjis: bool, stream: &mut Option<coding_safe::StreamPass>) -> std::result::Result<(Vec<CodingToken>, Vec<(usize, usize, usize)>), Fault> {
+    fn coding_decode_double(&mut self, attrs: Value, tokens: &[CodingToken], sjis: bool, stream: &mut Option<coding_safe::StreamPass>) -> DecodedRuns {
         let list: Vec<usize> = self.coding_items(self.vector_get(attrs, num(4))?)?.iter().filter_map(|v| v.integer_value()).map(|n| n as usize).collect();
         let ascii = self.named_charset_id("ascii")?;
         let byte = |at: usize| match tokens.get(at) { Some(CodingToken::Byte(b)) => Some(*b), _ => None };
@@ -1118,11 +1120,9 @@ impl Leaf<'_> {
             if !seen.insert(tail.0) {
                 return Err(Fault::Circular(old));
             }
-            if let Some((key, _)) = self.pair(item) {
-                if self.string_text(key).ok().as_deref() == Some(&text) {
-                    found = true;
-                    break;
-                }
+            if let Some((key, _)) = self.pair(item) && self.string_text(key).ok().as_deref() == Some(&text) {
+                found = true;
+                break;
             }
             tail = rest;
         }
@@ -2018,8 +2018,8 @@ fn detect_eol(bytes: &[u8], utf16: bool) -> u8 {
         at += step;
         if high != 0 || (c != b'\n' && c != b'\r') { continue }
         let this = if c == b'\n' { EOL_SEEN_LF }
-            else if utf16 && (at + 1 >= bytes.len() || bytes[at] != 0 || bytes[at + 1] != b'\n') { EOL_SEEN_CR }
-            else if !utf16 && bytes.get(at) != Some(&b'\n') { EOL_SEEN_CR }
+            else if (utf16 && (at + 1 >= bytes.len() || bytes[at] != 0 || bytes[at + 1] != b'\n'))
+                || (!utf16 && bytes.get(at) != Some(&b'\n')) { EOL_SEEN_CR }
             else { at += step; EOL_SEEN_CRLF };
         if seen == 0 {
             seen = this;
@@ -2129,7 +2129,7 @@ fn detect_iso_2022(bytes: &[u8], head_ascii: usize, cx: &IsoContext, info: &mut 
                     let invalid = |c: u8, rejected: &mut u32| if c >= 0x80 { *rejected |= MASK_ISO_7BIT | MASK_ISO_7_ELSE };
                     let id = if (b'('..=b'/').contains(&c) {
                         let Some(c1) = next(&mut at) else { break true };
-                        match (c1 >= b' ' && c1 < 0x80).then(|| cx.charset(1, c >= b',', c1)).flatten() {
+                        match (b' '..0x80).contains(&c1).then(|| cx.charset(1, c >= b',', c1)).flatten() {
                             Some(id) => id,
                             None => { invalid(c1, &mut rejected); continue }
                         }
@@ -2139,7 +2139,7 @@ fn detect_iso_2022(bytes: &[u8], head_ascii: usize, cx: &IsoContext, info: &mut 
                             match cx.charset(2, false, c) { Some(id) => id, None => continue }
                         } else if (b'('..=b'/').contains(&c) {
                             let Some(c1) = next(&mut at) else { break true };
-                            match (c1 >= b' ' && c1 < 0x80).then(|| cx.charset(2, c >= b',', c1)).flatten() {
+                            match (b' '..0x80).contains(&c1).then(|| cx.charset(2, c >= b',', c1)).flatten() {
                                 Some(id) => id,
                                 None => { invalid(c1, &mut rejected); continue }
                             }
@@ -2390,7 +2390,6 @@ fn detect_head_ascii(bytes: &[u8], pass: &mut Pass) -> usize {
 
 /// Initial scan of BYTES for `detect_scan`: finds leading ASCII count, null
 /// bytes, 8-bit bytes, ISO-2022 escapes, and EOL bits, polling `pass`.
-#[expect(clippy::too_many_arguments, reason = "pure scan helper split out of detect_scan")]
 fn detect_head_scan(
     bytes: &[u8],
     inhibit_nbd: bool,

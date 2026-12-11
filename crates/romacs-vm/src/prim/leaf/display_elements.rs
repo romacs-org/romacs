@@ -176,7 +176,7 @@ impl<'l, 'a> Source<'l, 'a> {
     /// slot: a motion answers inspect requests and, if Lisp asked, quits.
     fn step(&mut self) -> R<()> {
         self.polls = self.polls.wrapping_add(1);
-        if self.polls % POLL_STEPS == 0 { self.leaf.vm.native_poll() } else { Ok(()) }
+        if self.polls.is_multiple_of(POLL_STEPS) { self.leaf.vm.native_poll() } else { Ok(()) }
     }
 
     /// The buffer's characters from the next one on, before TO and the
@@ -502,7 +502,7 @@ impl<'l, 'a> Source<'l, 'a> {
             }
             let boundary = self.leaf.vm.next_property_boundary(string, ByteOffset(chars[at].0), ByteOffset(end_byte))
                 .map_err(Fault::Error)?.0;
-            at = char_at_byte(&chars, boundary).max(at + 1);
+            at = char_at_byte(chars, boundary).max(at + 1);
         }
         Ok((at, ellipsis))
     }
@@ -857,7 +857,7 @@ impl<'l, 'a> Source<'l, 'a> {
                 return Ok(Some(0.0));
             }
             let widths = [(s.left_fringe, 0), (s.right_fringe, 0), (s.left_margin, v.left_margin), (s.right_margin, v.right_margin), (s.scroll_bar, 0)];
-            if !anchor.as_deref().is_some_and(|a| *a < 0) && let Some(&(_, w)) = widths.iter().find(|(k, _)| *k == prop) {
+            if anchor.as_deref().is_none_or(|a| *a >= 0) && let Some(&(_, w)) = widths.iter().find(|(k, _)| *k == prop) {
                 return Ok(Some(w as f64));
             }
             self.leaf.vm.note_unknown();

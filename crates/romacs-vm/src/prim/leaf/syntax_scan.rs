@@ -1443,7 +1443,7 @@ mod tests {
             let mut leaf = super::Leaf { vm: &mut vm };
             leaf.quittable(|leaf| leaf.syntax_scan(super::Op::ScanSexps, &args, Value::NIL, Value::NIL))
         };
-        assert!(matches!(outcome, Err(_)), "the scan quits");
+        assert!(outcome.is_err(), "the scan quits");
         let index = vm.buffer_index().unwrap();
         let leaves = super::buffer_text(&vm, index).syntax.borrow().leaves();
         assert_eq!(leaves, 0, "no leaf is cut");
@@ -1485,7 +1485,7 @@ mod tests {
             let mut leaf = super::Leaf { vm: &mut vm };
             leaf.quittable(|leaf| leaf.syntax_scan(super::Op::ScanSexps, &args, Value::NIL, Value::NIL))
         };
-        assert!(matches!(outcome, Err(_)), "the scan stops for the event before its setup's stop for Lisp");
+        assert!(outcome.is_err(), "the scan stops for the event before its setup's stop for Lisp");
     }
 
     /// A SIGUSR1 a safepoint saw while `debug-on-event' was nil stays
@@ -1528,7 +1528,7 @@ mod tests {
             let mut leaf = super::Leaf { vm: &mut vm };
             leaf.quittable(|leaf| leaf.syntax_scan(super::Op::ScanSexps, &args, Value::NIL, Value::NIL))
         };
-        assert!(matches!(outcome, Err(_)), "the scan stops for the queued event before its setup's stop for Lisp");
+        assert!(outcome.is_err(), "the scan stops for the queued event before its setup's stop for Lisp");
     }
 
     /// A quit pending when a scan whose count no text can use up starts is
@@ -1548,7 +1548,7 @@ mod tests {
             let mut leaf = super::Leaf { vm: &mut vm };
             leaf.quittable(|leaf| leaf.syntax_scan(super::Op::ScanSexps, &args, Value::NIL, Value::NIL))
         };
-        assert!(matches!(outcome, Err(_)), "the scan quits");
+        assert!(outcome.is_err(), "the scan quits");
         let index = vm.buffer_index().unwrap();
         let quits = super::buffer_text(&vm, index).syntax.borrow().stats.list_declined[super::Decline::Quit as usize];
         assert_eq!(quits, 1, "the indexed entry counted the quit");
