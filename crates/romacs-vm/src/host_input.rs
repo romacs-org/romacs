@@ -55,8 +55,8 @@ pub enum HostEvent {
     /// A key from the platform, with the instant it was delivered
     /// (`InputDelivery::ingress`): the command step reading it claims it.
     NativeKey(CommandEvent, romacs_display_protocol::frame_time::EventTime),
-    /// The frame was resized; the read redisplays and keeps waiting.
-    Resize { width: u32, height: u32 },
+    /// The frame was resized, or its device scale changed; the read redisplays and keeps waiting.
+    Resize { width: u32, height: u32, scale: f32 },
     /// The frame is gone: the read signals `quit' so every level unwinds.
     Closed,
     /// Native background state changed.
@@ -727,7 +727,7 @@ fn next_event(vm: &mut Vm, (): ()) -> Result<(Option<crate::threaded::Resize>, b
         }
     }
     Ok(match event {
-        HostEvent::Resize { width, height } => (Some((frame, width, height)), false),
+        HostEvent::Resize { width, height, scale } => { vm.set_device_scale(scale); (Some((frame, width, height)), false) }
         // A completed background command ends the wait as a timeout does:
         // Lisp may run its callback between commands
         // (command_loop/idle.rs).
@@ -1022,7 +1022,7 @@ mod tests {
     /// the frame, then redisplays and goes on waiting.
     #[test]
     fn a_resize_during_the_wait_resizes_and_waits_on() {
-        let mut vm = waiting(vec![HostEvent::Resize { width: 1000, height: 700 }, HostEvent::Key(CommandEvent::Character(120))]);
+        let mut vm = waiting(vec![HostEvent::Resize { width: 1000, height: 700, scale: 1.0 }, HostEvent::Key(CommandEvent::Character(120))]);
         vm.set_gc_stress(0);
         assert_eq!(shown(&mut vm, "(romacs--read-host-event)"), "120");
         let native = vm.top_geometry(vm.selected_top_frame()).unwrap();

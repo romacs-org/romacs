@@ -130,6 +130,10 @@ pub fn closes(event: &InputEvent) -> bool {
 /// tracked event's receipt must not be cloned or dropped here, only consumed
 /// with the event itself. PAINTED is the frame on screen, and PRESSED
 /// whether a press a read took is held, for a pointer's.
+/// A window's SCALE-FACTOR as the VM keeps its device scale.
+#[expect(clippy::cast_possible_truncation, reason = "a display scale factor fits in f32")]
+pub fn device_scale(scale_factor: f64) -> f32 { scale_factor as f32 }
+
 fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>, pressed: bool) -> Option<HostEvent> {
     match event {
         // A platform key keeps its ingress for the command step reading it.
@@ -145,8 +149,8 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
         &InputEvent::KeyEdge(edge) => Some(HostEvent::KeyEdge(edge)),
         &InputEvent::SurfaceStreamEnded { stream_id, reason } => Some(HostEvent::SurfaceStreamEnded { stream_id, reason }),
         &InputEvent::SurfacePointer(pointer) => Some(HostEvent::SurfacePointer(pointer)),
-        &InputEvent::WindowResize { width, height, .. } if width > 0 && height > 0 => {
-            Some(HostEvent::Resize { width, height })
+        &InputEvent::WindowResize { width, height, scale_factor, .. } if width > 0 && height > 0 => {
+            Some(HostEvent::Resize { width, height, scale: device_scale(scale_factor) })
         }
         &InputEvent::Key { ref key, modifiers, pressed, emacs_frame_id } => crate::native::translate(
             InputEvent::Key { key: *key, modifiers, pressed, emacs_frame_id },
@@ -197,7 +201,7 @@ pub fn run_special(vm: &mut romacs_vm::Vm, event: &InputEvent) -> Result<(), Str
 fn note(shared: &mut Shared, event: &HostEvent) {
     match *event {
         HostEvent::Closed => shared.closed = true,
-        HostEvent::Resize { width, height } => shared.size = Some((width, height)),
+        HostEvent::Resize { width, height, .. } => shared.size = Some((width, height)),
         HostEvent::Key(CommandEvent::Pointer(ref event)) | HostEvent::NativeKey(CommandEvent::Pointer(ref event), _) => match event.action {
             PointerAction::Press(_) => shared.pressed = true,
             PointerAction::Release(_) => shared.pressed = false,

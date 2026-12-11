@@ -133,3 +133,32 @@ impl romacs_vm::DisplayHost for Pgtk {
     fn open_font(&mut self, _: &romacs_vm::FontEntity, _: i64) -> Option<romacs_vm::OpenedFont> { None }
     fn char_font(&mut self, _: &romacs_vm::FaceFont, _: char) -> Option<(romacs_vm::OpenedFont, u32)> { None }
 }
+
+/// A read hearing its frame's resize at a new device scale, at the same
+/// size: the scale is the VM's from then on, and the read's redisplay runs
+/// the scale functions.
+#[test]
+fn a_scale_only_resize_during_a_read_runs_the_scale_functions() {
+    use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput};
+    struct Script(std::collections::VecDeque<HostEvent>);
+    impl HostInput for Script {
+        fn input_pending(&mut self) -> bool { false }
+        fn redisplay(&mut self, _: HostFrame) -> Result<Vec<romacs_vm::WindowEnd>, String> { Ok(vec![]) }
+        fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<HostEvent, String> {
+            self.0.pop_front().ok_or_else(|| "script exhausted".to_string())
+        }
+    }
+    let mut vm = gnu_lisp(&[]);
+    vm.set_display_host(Some(Box::new(Pgtk)));
+    assert!(vm.open_display());
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.eval_source(&tree_lisp::text("vm/window-change.el")).unwrap();
+    vm.eval_source(r"(progn (setq sc-log nil)
+  (add-hook 'romacs-device-scale-change-functions (lambda (_ old new) (push (list old new) sc-log))))").unwrap();
+    vm.frame_snapshot(800, 600).unwrap();
+    vm.set_host_input(Some(Box::new(Script(std::collections::VecDeque::from([
+        HostEvent::Resize { width: 800, height: 600, scale: 2.0 },
+        HostEvent::Key(CommandEvent::Character(120)),
+    ])))));
+    assert_eq!(vm.eval_source("(list (read-event) (romacs-device-scale) sc-log)").unwrap().display().unwrap(), "(120 2.0 ((1.0 2.0)))");
+}
