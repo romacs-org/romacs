@@ -2,7 +2,11 @@
 //! two cursors (GNU's `string_char_to_byte` and `string_byte_to_char`): a
 //! conversion starts from the nearest of the cursors, the start and the
 //! end, and leaves its cursor there, so lookups at nearby offsets, as a walk
-//! of the string's property runs makes, cost the characters stepped.
+//! of the string's property runs makes, cost the characters stepped. A
+//! conversion that starts from the start or the end leaves the cursor
+//! farther from it there instead, keeping the nearer one: reads that
+//! alternate between the middle and an end each keep a cursor. The ends
+//! themselves are known and move no cursor.
 use super::LispString;
 use crate::coordinates::CharOffset;
 
@@ -12,21 +16,25 @@ impl LispString {
         if target > self.chars {
             return None;
         }
-        if !self.is_multibyte() || self.is_ascii() {
+        if !self.is_multibyte() || self.is_ascii() || target == 0 {
             return Some(target);
+        }
+        // The ends are known without a walk, and leave both cursors where
+        // they are: a read at the start between reads in the middle does
+        // not send the middle's cursor back to the start.
+        if target == self.chars {
+            return Some(self.bytes.len());
         }
         let a = self.cursors[0].get();
         let z = self.cursors[1].get();
-        let slot = usize::from(target.abs_diff(z.0) < target.abs_diff(a.0));
-        let (mut character, mut byte) = self.cursors[slot].get();
-        let distance = target.abs_diff(character);
-        if target < distance {
-            character = 0;
-            byte = 0;
+        let near = usize::from(target.abs_diff(z.0) < target.abs_diff(a.0));
+        let (mut character, mut byte) = self.cursors[near].get();
+        let mut slot = near;
+        if target < target.abs_diff(character) {
+            (character, byte, slot) = (0, 0, 1 - near);
         }
         if self.chars - target < target.abs_diff(character) {
-            character = self.chars;
-            byte = self.bytes.len();
+            (character, byte, slot) = (self.chars, self.bytes.len(), 1 - near);
         }
         #[cfg(test)]
         self.scanned
@@ -59,21 +67,25 @@ impl LispString {
         if b > bytes.len() {
             return None;
         }
-        if !self.is_multibyte() || self.is_ascii() {
+        if !self.is_multibyte() || self.is_ascii() || b == 0 {
             return Some(b);
+        }
+        if b == bytes.len() {
+            return Some(self.chars);
         }
         if bytes.get(b).is_some_and(|&byte| byte & 0xc0 == 0x80) {
             return None;
         }
         let a = self.cursors[0].get();
         let z = self.cursors[1].get();
-        let slot = usize::from(b.abs_diff(z.1) < b.abs_diff(a.1));
-        let (mut character, mut byte) = self.cursors[slot].get();
+        let near = usize::from(b.abs_diff(z.1) < b.abs_diff(a.1));
+        let (mut character, mut byte) = self.cursors[near].get();
+        let mut slot = near;
         if b < b.abs_diff(byte) {
-            (character, byte) = (0, 0);
+            (character, byte, slot) = (0, 0, 1 - near);
         }
         if bytes.len() - b < b.abs_diff(byte) {
-            (character, byte) = (self.chars, bytes.len());
+            (character, byte, slot) = (self.chars, bytes.len(), 1 - near);
         }
         #[cfg(test)]
         self.scanned.set(self.scanned.get() + b.abs_diff(byte));

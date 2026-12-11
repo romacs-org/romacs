@@ -60,3 +60,38 @@ fn each_prompt_shows_its_minibuffer_once() {
       (nreverse seen))"#;
     assert_eq!(vm.eval_source(source).unwrap().display().unwrap(), "((1 t) (1 t) (1 t))");
 }
+
+/// A world's recipe stamps no time (it reads no clock), so a restored
+/// process stamps the buffers its windows show, as pinned GNU's startup
+/// shows `*scratch*` afresh: `emacs -Q --batch` gives it a time, count 1.
+#[test]
+fn a_restored_world_stamps_what_its_windows_show() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let unstamp = "(with-current-buffer (window-buffer) (setq buffer-display-time nil) (list (buffer-name) buffer-display-count))";
+    assert_eq!(vm.eval_source(unstamp).unwrap().display().unwrap(), r#"("*scratch*" 1)"#);
+    vm.world_reinit();
+    let stamped = "(with-current-buffer (window-buffer) (list (consp buffer-display-time) buffer-display-count))";
+    assert_eq!(vm.eval_source(stamped).unwrap().display().unwrap(), "(t 1)");
+}
+
+/// Every restored frame's windows are stamped: a child frame's and its own
+/// child's, as the selected frame's.
+#[test]
+fn a_restored_world_stamps_every_frames_windows() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    for form in ["(setq child (get-buffer-create \"child\") nested (get-buffer-create \"nested\"))",
+                 "(setq c (with-current-buffer child (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 10) (height . 2)))))",
+                 "(setq f (with-current-buffer nested (romacs--create-frame `((parent-frame . ,c) (width . 5) (height . 2)))))",
+                 "(dolist (b (list child nested (get-buffer \"*scratch*\"))) (with-current-buffer b (setq buffer-display-time nil)))"] {
+        vm.eval_source(form).unwrap_or_else(|e| panic!("{form}: {e}"));
+    }
+    let shape = "(list (length (frame-list)) (eq (frame-parent c) (selected-frame)) (eq (frame-parent f) c)
+                       (eq (window-buffer (frame-root-window c)) child) (eq (window-buffer (frame-root-window f)) nested))";
+    assert_eq!(vm.eval_source(shape).unwrap().display().unwrap(), "(3 t t t t)", "a child frame and its own child, each showing its buffer");
+    vm.world_reinit();
+    let stamped = r#"(mapcar (lambda (name) (consp (buffer-local-value 'buffer-display-time (get-buffer name)))) '("child" "nested" "*scratch*"))"#;
+    assert_eq!(vm.eval_source(stamped).unwrap().display().unwrap(), "(t t t)");
+}

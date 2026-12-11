@@ -150,6 +150,8 @@ impl Vm {
                 self.set_directory_of(buffer, directory);
             }
         }
+        // A world whose windows cannot be read keeps their buffers unstamped.
+        let _ = self.stamp_restored_showings();
         self.process_reinit();
     }
 

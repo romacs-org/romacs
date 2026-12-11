@@ -119,3 +119,25 @@ fn char_of_byte_inverts_byte_offset_and_walks_from_its_cursors() {
     let u = LispString::from_bytes(vec![255, 128, 97], false);
     assert_eq!((u.char_of_byte(1), u.char_of_byte(3), u.char_of_byte(4)), (Some(1), Some(3), None));
 }
+
+/// `string-suffix-p` near the end between reads in the middle, on a fresh
+/// string, and reads at either end, each keep the middle's cursor: a walk
+/// from an end parks the cursor farther from it, not the one the middle
+/// uses (#128).
+#[test]
+fn reads_between_the_middle_and_the_ends_keep_the_middles_cursor() {
+    let s = LispString::new(&"aλ🦀".repeat(1000));
+    let (middle, near_end) = (1500, s.len() - 4);
+    for _ in 0..100 {
+        for c in [0, near_end, middle, middle + 10, s.len()] {
+            s.byte_offset(CharOffset(c));
+        }
+    }
+    assert!(s.scanned.get() < 3000 + 100 * 40, "characters stepped: {}", s.scanned.get());
+    let fresh = LispString::new(&"aλ🦀".repeat(1000));
+    let starts = [middle, near_end].map(|c| s.byte_offset(CharOffset(c)).unwrap());
+    for _ in 0..100 {
+        assert_eq!((fresh.char_of_byte(starts[1]), fresh.char_of_byte(starts[0])), (Some(near_end), Some(middle)));
+    }
+    assert!(fresh.scanned.get() < 9000 + 100 * 40, "bytes stepped: {}", fresh.scanned.get());
+}

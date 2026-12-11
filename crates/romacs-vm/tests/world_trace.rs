@@ -97,6 +97,20 @@ fn p_reads_outside_startup_are_noted_with_their_site() {
     assert_eq!(eval(&mut vm, "(time-convert x4 'integer)"), "0");
 }
 
+/// A buffer the recipe shows, as the batch chain's first window shows
+/// `*scratch*`, is counted shown but stamped with no time: the build host's
+/// clock is no session's, and its read failed `--world-build --batch`.
+#[test]
+fn a_buffer_shown_in_the_recipe_reads_no_clock() {
+    let dir = scratch("shown");
+    let file = write(&dir.join("show.el"), "(setq shown (get-buffer-create \"shown\"))\n(set-window-buffer nil shown)\n");
+    let (mut vm, trace) = build(&[file]);
+    let notes = uncaptured(&trace);
+    assert!(!notes.iter().any(|(what, _)| what == "clock"), "{notes:?}");
+    assert_eq!(eval(&mut vm, "(mapcar (lambda (b) (buffer-local-value 'buffer-display-time b)) (list shown (get-buffer \"*scratch*\")))"), "(nil nil)");
+    assert_eq!(eval(&mut vm, "(buffer-local-value 'buffer-display-count shown)"), "1");
+}
+
 #[test]
 fn startup_reads_p_facts_and_only_the_bootstrap_switches() {
     let dir = scratch("startup");
