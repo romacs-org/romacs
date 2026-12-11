@@ -22,7 +22,9 @@ pub const ROWS_CACHE_BYTES: &str = "render.rows-cache-bytes";
 /// browser): each new picture of one draws the frame again.
 pub const SURFACE_REPAINTS: &str = "render.surface-repaints";
 /// Glyph records handed to glyph passes, each of which walks them several
-/// times: the root frame's, a child frame's, a cursor cell's.
+/// times: the root frame's, a child frame's, a cursor cell's. A row the
+/// root pass knows by its id is read as glyphs, and counted, only when it
+/// is tessellated or under the cursor.
 pub const GLYPHS_WALKED: &str = "render.glyphs-walked";
 /// A glyph's font identity hashed (`WgpuGlyphAtlas::glyph_font_identity_for_char`).
 pub const FONT_IDENTITIES: &str = "render.font-identities";

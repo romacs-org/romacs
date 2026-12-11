@@ -1,7 +1,7 @@
 //! Glyphs methods for WgpuRenderer.
 
 use super::super::glyph_atlas::WgpuGlyphAtlas;
-use super::super::vertex::{QUAD_VERTICES, RectInstance, RectVertex};
+use super::super::vertex::{RectInstance, RectVertex};
 use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, ResolvedCursorPaint};
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::glyph_pass::GlyphPassOptions;
@@ -201,7 +201,7 @@ impl WgpuRenderer {
         if self.may_reset_arenas() {
             self.arenas.begin_frame();
         }
-        self.begin_root_glyphs(frame_glyphs, glyph_atlas);
+        let epoch = self.begin_root_glyphs(frame_glyphs, glyph_atlas);
         let draw = self.prepare_frame_uniforms(mapping);
         let params = FrameParams {
             frame_glyphs,
@@ -214,10 +214,11 @@ impl WgpuRenderer {
         };
         let whole;
         let layers = if let Some(rows) = rows {
-            self.row_layers(&params, glyph_atlas, rows)
+            let (layers, uploads) = self.row_layers(&params, glyph_atlas, rows, epoch);
+            (layers, Some(uploads))
         } else {
             whole = self.collect_glyph_layers(&params, glyph_atlas);
-            &whole
+            (&whole, None)
         };
         let root_gpu_timing = self.root_gpu_timer.begin(&self.device);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Glyphs Encoder") });
@@ -234,20 +235,22 @@ impl WgpuRenderer {
     }
 
     /// Ready the glyph atlas for the root frame: its default metrics and a
-    /// new generation.
-    fn begin_root_glyphs(&mut self, frame_glyphs: &FrameGlyphBuffer, glyph_atlas: &mut WgpuGlyphAtlas) {
+    /// new generation; the frame submission's pin epoch it is of.
+    fn begin_root_glyphs(&mut self, frame_glyphs: &FrameGlyphBuffer, glyph_atlas: &mut WgpuGlyphAtlas) -> u64 {
         tracing::trace!(
             "render_frame_glyphs: frame={}x{}, {} glyphs, {} faces",
             frame_glyphs.width,
             frame_glyphs.height,
-            frame_glyphs.glyphs.len(),
+            frame_glyphs.len(),
             frame_glyphs.faces.len(),
         );
         if let Some((default_font_size, default_line_height)) = frame_default_glyph_metrics(frame_glyphs) {
             glyph_atlas.set_metrics(default_font_size, default_line_height);
         }
         // Advance glyph atlas generation for LRU tracking
-        glyph_atlas.advance_generation(self.submissions.pin_epoch());
+        let epoch = self.submissions.pin_epoch();
+        glyph_atlas.advance_generation(epoch);
+        epoch
     }
 
     /// Submit the root glyph pass's ENCODER, resolving and reporting its
@@ -363,10 +366,9 @@ impl WgpuRenderer {
 
     /// Draw RECTS into the render pass as instanced quads through PIPELINE.
     pub(super) fn draw_quad_layer(&mut self, render_pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, rects: &[RectInstance]) {
-        let Some(upload) = self.arenas.quad.upload(&self.device, &self.queue, rects) else { return };
-        render_pass.set_pipeline(pipeline);
-        render_pass.set_vertex_buffer(0, upload.buffer_slice());
-        render_pass.draw(QUAD_VERTICES, 0..u32::try_from(rects.len()).unwrap_or(u32::MAX));
+        if let Some(rects) = super::glyph_pass::upload(&self.device, &self.queue, &mut self.arenas.quad, rects) {
+            rects.draw_quads(render_pass, pipeline);
+        }
     }
 }
 

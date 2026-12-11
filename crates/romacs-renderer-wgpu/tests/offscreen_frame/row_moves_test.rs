@@ -161,7 +161,7 @@ fn view_frame(view: View, scale: f32, extras: Extras) -> FrameGlyphBuffer {
         frame_b.add_stretch((end, y, frame_b.slot_row(y)), ((right - end).max(0.0), h), BG, FaceId::new(NORMAL), romacs_display_protocol::frame_glyphs::StretchLook::default());
         if at == IMAGE_LINE {
             let x = 2.0 + 14.0 * CELL;
-            frame_b.glyphs.push(FrameGlyph::Image {
+            frame_b.rows.push(FrameGlyph::Image {
                 window_id: window,
                 row_role: GlyphRowRole::Text,
                 clip_rect: Some(Rect::new(0.0, 0.0, width, body)),

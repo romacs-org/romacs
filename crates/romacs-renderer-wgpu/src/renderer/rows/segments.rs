@@ -1,22 +1,28 @@
-//! A frame's glyphs cut into rows: runs of one window's characters,
-//! stretches and media whose cells overlap vertically, the visual row that
-//! underline, band and box runs keep to (an underline over glyphs of two
-//! heights, a CJK fallback taller than its ASCII neighbours). Layout emits
-//! a row's glyphs together, so a row is a run of the frame's glyphs.
+//! A frame's glyphs cut into rows. A row layout placed from its line's
+//! cache is one (`Glyphs::Placed`): known by its id, it is read as glyphs
+//! only when tessellated. Glyphs made one by one are cut into runs of one
+//! window's characters, stretches and media whose cells overlap
+//! vertically, the visual row that underline, band and box runs keep to
+//! (an underline over glyphs of two heights, a CJK fallback taller than
+//! its ASCII neighbours).
 //!
 //! Window backgrounds, borders and fringe bitmaps are drawn apart, every
 //! frame: they span rows, or read where they are (a periodic fringe tiles
 //! from its absolute row).
 
-use std::ops::Range;
-
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, Glyphs};
+use romacs_display_protocol::display_rows::{FrameRow, FrameRows, PlacedRow};
+use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::types::{DisplayWindowId, Rect};
 
+/// A row's glyphs: a placed row's, or a run of the frame's own.
+pub(super) enum Glyphs<'f> {
+    Placed(&'f PlacedRow),
+    Loose(Vec<&'f FrameGlyph>),
+}
+
 /// One row of a frame.
-pub(super) struct Segment {
-    /// The frame's glyphs it spans, `direct` ones among them aside.
-    pub(super) glyphs: Range<usize>,
+pub(super) struct Segment<'f> {
+    pub(super) glyphs: Glyphs<'f>,
     pub(super) window: DisplayWindowId,
     /// The top and bottom of its glyphs' cells.
     pub(super) top: f32,
@@ -25,10 +31,23 @@ pub(super) struct Segment {
     pub(super) clip: (f32, f32),
 }
 
-impl Segment {
+impl Segment<'_> {
     /// Whether it may hold a glyph in BOUNDS of WINDOW.
     pub(super) fn meets(&self, window: DisplayWindowId, bounds: Rect) -> bool {
         self.window == window && self.top < bounds.y + bounds.height && bounds.y < self.bottom
+    }
+
+    /// WITH given its glyphs as the frame's, in order: a placed row's read
+    /// for it.
+    pub(super) fn with_glyphs<T>(&self, with: impl FnOnce(&[&FrameGlyph]) -> T) -> T {
+        match &self.glyphs {
+            Glyphs::Loose(glyphs) => with(glyphs),
+            Glyphs::Placed(placed) => {
+                let owned: Vec<FrameGlyph> = placed.glyphs().collect();
+                crate::cost::add(crate::cost::GLYPHS_WALKED, owned.len());
+                with(&owned.iter().collect::<Vec<_>>())
+            }
+        }
     }
 }
 
@@ -38,30 +57,61 @@ pub(super) fn direct(glyph: &FrameGlyph) -> bool {
 }
 
 /// A frame's rows, and the glyphs drawn apart from them.
-pub(super) struct Rows {
-    pub(super) segments: Vec<Segment>,
-    pub(super) direct: Vec<usize>,
+pub(super) struct Rows<'f> {
+    pub(super) segments: Vec<Segment<'f>>,
+    pub(super) direct: Vec<&'f FrameGlyph>,
 }
 
-/// GLYPHS cut into rows.
-pub(super) fn rows(glyphs: &Glyphs) -> Rows {
+/// FRAME's rows: each placed row one, the rest of its glyphs, each read
+/// (`cost::GLYPHS_WALKED`), cut into rows.
+pub(super) fn rows(frame: &FrameRows) -> Rows<'_> {
     let mut out = Rows { segments: Vec::new(), direct: Vec::new() };
-    for (at, glyph) in glyphs.iter().enumerate() {
-        let Some((window, cell)) = glyph.window_id().zip(cell(glyph)).filter(|_| !direct(glyph)) else {
-            out.direct.push(at);
-            continue;
-        };
-        let (top, bottom, clip) = (cell.y, cell.y + cell.height, clip_rows(glyph));
-        match out.segments.last_mut() {
-            Some(row) if row.window == window && top < row.bottom && bottom >= row.top => {
-                row.glyphs.end = at + 1;
-                (row.top, row.bottom) = (row.top.min(top), row.bottom.max(bottom));
-                row.clip = (row.clip.0.max(clip.0), row.clip.1.min(clip.1));
+    for row in frame.rows() {
+        match row {
+            FrameRow::Placed(placed) => out.segments.extend(placed_segment(placed)),
+            FrameRow::Loose { glyphs, .. } => {
+                crate::cost::add(crate::cost::GLYPHS_WALKED, glyphs.len());
+                for glyph in glyphs.iter() {
+                    out.add(glyph);
+                }
             }
-            _ => out.segments.push(Segment { glyphs: at..at + 1, window, top, bottom, clip }),
         }
     }
     out
+}
+
+impl<'f> Rows<'f> {
+    /// GLYPH, made one by one: on the run before it when they overlap.
+    fn add(&mut self, glyph: &'f FrameGlyph) {
+        let Some((window, cell)) = glyph.window_id().zip(cell(glyph)).filter(|_| !direct(glyph)) else {
+            self.direct.push(glyph);
+            return;
+        };
+        let (top, bottom, clip) = (cell.y, cell.y + cell.height, clip_rows(glyph));
+        match self.segments.last_mut() {
+            Some(row @ Segment { glyphs: Glyphs::Loose(_), .. }) if row.window == window && top < row.bottom && bottom >= row.top => {
+                if let Glyphs::Loose(glyphs) = &mut row.glyphs { glyphs.push(glyph); }
+                (row.top, row.bottom) = (row.top.min(top), row.bottom.max(bottom));
+                row.clip = (row.clip.0.max(clip.0), row.clip.1.min(clip.1));
+            }
+            _ => self.segments.push(Segment { glyphs: Glyphs::Loose(vec![glyph]), window, top, bottom, clip }),
+        }
+    }
+}
+
+/// PLACED's row, where its glyphs reach and its clips let them; none
+/// when it has no glyph.
+fn placed_segment(placed: &PlacedRow) -> Option<Segment<'_>> {
+    if placed.row.glyphs.is_empty() { return None; }
+    let (origin, (top, bottom)) = (placed.origin.1, placed.row.extent);
+    let (clip, ink) = (rows_of(placed.clip), rows_of(placed.ink_clip));
+    let clip = (clip.0.max(ink.0), clip.1.min(ink.1));
+    Some(Segment { glyphs: Glyphs::Placed(placed), window: placed.window, top: origin + top, bottom: origin + bottom, clip })
+}
+
+/// The frame rows CLIP lets through: all without one.
+fn rows_of(clip: Option<Rect>) -> (f32, f32) {
+    clip.map_or((f32::NEG_INFINITY, f32::INFINITY), |clip| (clip.y, clip.y + clip.height))
 }
 
 /// The rows of the frame GLYPH paints in: its box's, an image's, else its cell's.
@@ -71,12 +121,11 @@ fn cell(glyph: &FrameGlyph) -> Option<Rect> {
 
 /// The frame rows GLYPH's clips let it draw in.
 fn clip_rows(glyph: &FrameGlyph) -> (f32, f32) {
-    let rows = |clip: Option<Rect>| clip.map_or((f32::NEG_INFINITY, f32::INFINITY), |clip| (clip.y, clip.y + clip.height));
     let ink = match glyph {
         FrameGlyph::Char { ink_clip, .. } => *ink_clip,
         _ => None,
     };
-    let ((a, b), (c, d)) = (rows(glyph.clip_rect()), rows(ink));
+    let ((a, b), (c, d)) = (rows_of(glyph.clip_rect()), rows_of(ink));
     (a.max(c), b.min(d))
 }
 

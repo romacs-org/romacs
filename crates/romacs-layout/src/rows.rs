@@ -320,7 +320,7 @@ impl Cache {
         if paint && row.ops.is_none() {
             let mut walk = Walk { line: &line, context: &context, faces, fonts: fonts.reborrow() };
             let standing = walk.standing(&row.restart, false);
-            let (drawn, _, _, _) = drawn(&mut walk, &standing, &row.restart, &Ask::default());
+            let (drawn, _, _, _) = drawn(&mut walk, &standing, &row.restart, &Ask::default(), true);
             let grown = drawn.bytes() - row.bytes();
             *row = drawn;
             entry.bytes += grown;
@@ -360,17 +360,19 @@ impl Cache {
 fn wrap(walk: &mut Walk, restart: &Restart) -> (Row, Option<Restart>) {
     let standing = walk.standing(restart, false);
     if let Walked::Row { row, next, unsettled: false, .. } = walk.row(&standing, restart, Ask::default()) { return (row, next); }
-    let (row, next, _, _) = drawn(walk, &standing, restart, &Ask::default());
+    let (row, next, _, _) = drawn(walk, &standing, restart, &Ask::default(), true);
     (row, next)
 }
 
 /// The row of WALK's line from STANDING with its glyphs, what follows it,
-/// point on it when asked, and how it began.
-pub(crate) fn drawn(walk: &mut Walk, standing: &Standing, restart: &Restart, ask: &Ask) -> (Row, Option<Restart>, Option<Pointed>, Started) {
+/// point on it when asked, and how it began; its glyphs under an id of
+/// their own when it is LASTING, a row the cache keeps.
+pub(crate) fn drawn(walk: &mut Walk, standing: &Standing, restart: &Restart, ask: &Ask, lasting: bool) -> (Row, Option<Restart>, Option<Pointed>, Started) {
     let mut ops = vec![];
     let walked = walk.row(standing, restart, Ask { ops: Some(&mut ops), clip: ask.clip, point: ask.point, until: ask.until, goal: None, starting: ask.starting });
     let Walked::Row { mut row, next, point, started, .. } = walked else { unreachable!("a walk with no stop answers a row") };
-    row.ops = Some(ops.into());
+    let frozen = crate::frozen::freeze(&ops, walk.line);
+    row.ops = Some(std::sync::Arc::new(if lasting { frozen.lasting() } else { frozen }));
     (row, next, point, started)
 }
 

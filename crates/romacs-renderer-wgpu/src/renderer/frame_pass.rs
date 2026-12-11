@@ -158,7 +158,7 @@ pub(super) fn collect_frame_box_spans(
     faces: &FrameFaceMap,
 ) -> Vec<BoxSpan> {
     let mut box_spans = BoxSpanAccumulator::default();
-    for glyph in &frame_glyphs.glyphs {
+    for glyph in &frame_glyphs.glyph_list() {
         box_spans.push_glyph(glyph, faces);
     }
     box_spans.finish()

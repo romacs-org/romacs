@@ -51,7 +51,7 @@ fn observed(frames: &[(Arc<FrameGlyphBuffer>, Instant)]) -> FaceTransitions {
 
 /// The foreground each character of FRAME is drawn in.
 fn inks(frame: &FrameGlyphBuffer) -> Vec<Color> {
-    frame.glyphs.iter().filter_map(|glyph| match glyph {
+    frame.glyph_list().iter().filter_map(|glyph| match glyph {
         FrameGlyph::Char { face_id, .. } => Some(frame.faces[face_id].foreground),
         _ => None,
     }).collect()
@@ -101,7 +101,7 @@ fn bold_in_the_same_colour_settles_in_from_its_background() {
     assert!(transitions.paint(&mut drawn, t0));
     let start = inks(&drawn)[0];
     assert!(close(start, lerp(GREY, DARK, RESTYLE_SOFTEN)), "{start:?}");
-    let glyph_face = drawn.glyphs.iter().find_map(|g| match g { FrameGlyph::Char { face_id, .. } => Some(*face_id), _ => None }).unwrap();
+    let glyph_face = drawn.glyph_list().iter().find_map(|g| match g { FrameGlyph::Char { face_id, .. } => Some(*face_id), _ => None }).unwrap();
     assert_eq!(drawn.faces[&glyph_face].font_weight, 700, "drawn bold, only its ink eased");
 }
 
@@ -202,7 +202,7 @@ fn an_eased_face_keeps_its_id_and_its_characters_fonts() {
     let (mut first, mut second) = (with_font(), with_font());
     transitions.paint(&mut first, t0 + 40 * MS);
     transitions.paint(&mut second, t0 + 40 * MS);
-    let eased = |frame: &FrameGlyphBuffer| match frame.glyphs.iter().next() { Some(FrameGlyph::Char { face_id, .. }) => *face_id, _ => unreachable!() };
+    let eased = |frame: &FrameGlyphBuffer| match frame.glyphs().next() { Some(FrameGlyph::Char { face_id, .. }) => face_id, _ => unreachable!() };
     let id = eased(&first);
     assert!(id.get() >= SYNTHETIC_FACES);
     assert_eq!(id, eased(&second), "the same ink is the same face in every frame");
@@ -267,7 +267,7 @@ fn a_settled_scene_drawn_after_observe_owes_no_more_redraws() {
 fn panes(rows: &[(&str, u32)], other: &[(&str, u32)]) -> Arc<FrameGlyphBuffer> {
     let mut both = frame(1, rows);
     let second = frame(2, other);
-    Arc::make_mut(&mut both).glyphs.extend(second.glyphs.iter().cloned());
+    Arc::make_mut(&mut both).rows.extend(second.glyph_list().iter().cloned());
     both
 }
 

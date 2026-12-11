@@ -17,6 +17,10 @@
 //! slot (every page pinned) lacks it: it is drawn this frame but never
 //! kept, and its frame never replayed. A change of scale, raster policy,
 //! atlas or font catalog empties the cache.
+//!
+//! A frame's layers are uploaded once, when they are assembled; a frame
+//! that repeats the last one draws them from where they are, so it uploads
+//! none of its rows' rectangles (`glyph_pass::LayerUploads`).
 
 use romacs_display_protocol::font::FontCatalogGeneration;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
@@ -25,7 +29,7 @@ use rustc_hash::FxHashMap;
 use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::cursor_presentation::InverseVideoCell;
 use super::frame_pass::FrameParams;
-use super::glyph_pass::{GlyphLayers, Tessellated};
+use super::glyph_pass::{GlyphLayers, KeptArena, LayerUploads, Tessellated};
 use super::layer_text::subpixel_allowed;
 
 mod assemble;
@@ -49,8 +53,11 @@ pub struct RowCache {
     /// The frames assembled so far: a replay draws none, and ages no row.
     frame: u64,
     bytes: usize,
-    /// The layers the last frame drew, and what makes another the same.
+    /// The layers the last frame drew, their rectangles uploaded to KEPT,
+    /// and what makes another frame the same.
     layers: GlyphLayers,
+    uploads: LayerUploads,
+    kept: KeptArena,
     shown: Option<Shown>,
 }
 

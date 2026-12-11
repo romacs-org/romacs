@@ -405,7 +405,7 @@ impl WgpuRenderer {
             offset_x,
             offset_y,
             bw,
-            child.glyphs.len(),
+            child.len(),
         );
 
         // A layer's lighting falls outside its rect: a soft shadow below it

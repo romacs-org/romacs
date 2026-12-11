@@ -523,7 +523,7 @@ mod gpu {
         renderer.process_shader_surfaces();
         scene.draw(&mut renderer, &mut atlas);
         let at = block(&page_frame, &animation).expect("a block");
-        page_frame.glyphs.push(scene.glyph(&at).expect("the landing draws as a scene"));
+        page_frame.rows.push(scene.glyph(&at).expect("the landing draws as a scene"));
         let placed = scene.shown.expect("a placement") + at.origin.to_vec2();
 
         let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -626,7 +626,7 @@ mod gpu {
             let mut painted = frame.clone();
             animations.paint(&mut painted);
             assert!(animations.take_retired().is_empty(), "the scene is never retired (top {top})");
-            let placements: Vec<u32> = painted.glyphs.iter().filter_map(|g| match g {
+            let placements: Vec<u32> = painted.glyph_list().iter().filter_map(|g| match g {
                 FrameGlyph::Surface { surface_id, .. } => Some(surface_id.get()),
                 _ => None,
             }).collect();

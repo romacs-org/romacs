@@ -36,7 +36,7 @@ fn overhang_frame() -> FrameGlyphBuffer {
     frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(AREA));
     frame_b.add_stretch((16.0, 4.0, frame_b.slot_row(4.0)), (1.0, 16.0), Color::BLACK, boxed, romacs_display_protocol::frame_glyphs::StretchLook::default());
     frame_b.add_char('M', (10.0, 34.0, frame_b.slot_row(34.0)), (10.0, 18.0, 14.0), text, romacs_display_protocol::BoxVerticalEdges::Both);
-    if let Some(FrameGlyph::Char { ink_clip, .. }) = frame_b.glyphs.last_mut() { *ink_clip = Some(INK); }
+    frame_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { ink_clip, .. } = glyph { *ink_clip = Some(INK); });
     frame
 }
 
@@ -81,7 +81,7 @@ fn highlighted_frame() -> FrameGlyphBuffer {
     let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
     frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(AREA));
     frame_b.add_char('W', (10.0, 34.0, frame_b.slot_row(34.0)), (10.0, 18.0, 14.0), FaceId::new(33), romacs_display_protocol::BoxVerticalEdges::Both);
-    if let Some(FrameGlyph::Char { ink_clip, .. }) = frame_b.glyphs.last_mut() { *ink_clip = Some(INK); }
+    frame_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { ink_clip, .. } = glyph { *ink_clip = Some(INK); });
     frame
 }
 
@@ -269,7 +269,7 @@ fn a_rounded_clip_leaves_an_images_pixels_exact() {
     let face = FaceId::new(52);
     child.faces.insert(face, Face::new(face));
     let slot = romacs_display_protocol::Rect::new(32.0, 16.0, 32.0, 32.0);
-    child.glyphs.push(FrameGlyph::Image {
+    child.rows.push(FrameGlyph::Image {
         window_id: DisplayWindowId::new(1), row_role: GlyphRowRole::Text, clip_rect: None, slot_id: None,
         image_id: ImageId::new(IMAGE), source_rect: ImageSourceRect::new(0.0, 0.0, 1.0, 1.0).expect("whole image"),
         slot_rect: slot, box_rect: slot, x: 32.0, y: 16.0, width: 32.0, height: 32.0,

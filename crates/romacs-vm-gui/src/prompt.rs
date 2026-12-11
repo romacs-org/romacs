@@ -417,7 +417,8 @@ impl HostInput for GuiHost {
             shared.presentation = shared.presentation.checked_add(1).ok_or("presentation exhausted")?;
             shared.presentation
         };
-        let (glyphs, ends, receipt) = crate::paint_prompt(&mut self.engine.borrow_mut(), &self.sender, &self.images, presentation, &frame)?;
+        let snapshot = Rc::new(frame.frame.clone());
+        let (glyphs, ends, receipt) = crate::paint_prompt(&mut self.engine.borrow_mut(), &self.sender, &self.images, presentation, (&frame, &snapshot))?;
         *frame.submission = Some(receipt);
         let submitted = std::time::Instant::now();
         // Handed to the renderer, never waited for: the evaluator goes on to
@@ -432,7 +433,7 @@ impl HostInput for GuiHost {
             let drawn = self.sender.wait_for_render(romacs_display_runtime::paint_host::INITIAL_FRAME, presentation, Duration::ZERO).is_ok();
             shared.in_flight = (!drawn).then_some((presentation, since));
             if drawn { shared.settled = Some(presentation); }
-            shared.painted = Some((Rc::new(frame.frame.clone()), Some(frame.selected), presentation, ends.clone(), frame.text_animations.clone()));
+            shared.painted = Some((snapshot, Some(frame.selected), presentation, ends.clone(), frame.text_animations.clone()));
             drawn
         };
         if crate::diagnostics() { crate::diagnostic_line(&serde_json::json!({"diagnostic":"prompt-paint","presentation":presentation,

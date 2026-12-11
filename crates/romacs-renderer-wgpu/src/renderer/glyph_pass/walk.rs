@@ -120,12 +120,12 @@ impl WgpuRenderer {
 
     /// Every layer PARAMS' frame draws, tessellated whole, its text through ATLAS.
     pub(in crate::renderer) fn collect_glyph_layers(&mut self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas) -> GlyphLayers {
-        let frame = params.frame_glyphs;
+        let glyphs = params.frame_glyphs.glyph_list();
         let mut stats = GlyphRenderStats::new();
-        count_text(frame.glyphs.iter(), &mut stats);
-        crate::cost::add(crate::cost::GLYPHS_WALKED, frame.glyphs.len());
+        count_text(glyphs.iter(), &mut stats);
+        crate::cost::add(crate::cost::GLYPHS_WALKED, glyphs.len());
         let mut seen = super::super::stats::stats_enabled().then(SeenGlyphKeys::default);
-        let tessellated = self.tessellate(params, frame.glyphs.iter(), atlas, seen.as_mut());
+        let tessellated = self.tessellate(params, glyphs.iter(), atlas, seen.as_mut());
         (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
         tessellated.finish(stats)
     }

@@ -16,7 +16,7 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{QUAD_VERTICES, RectInstance};
 use super::frame_pass::{BoxSpan, FrameParams, FramePassCtx};
-use super::glyph_pass::GlyphLayers;
+use super::glyph_pass::{GlyphLayers, LayerUploads};
 use super::overhang::draw_page_runs;
 use super::{GlyphRenderStats, WgpuRenderer};
 
@@ -79,7 +79,7 @@ impl WgpuRenderer {
             offset: (0.0, 0.0),
         };
         let enable_subpixel = subpixel_allowed(atlas, frame);
-        let mut out = TextStreams { ink: Some(vec![None; frame.glyphs.len()]), ..Default::default() };
+        let mut out = TextStreams { ink: Some(vec![None; frame.len()]), ..Default::default() };
         TextTessellator {
             renderer: self, atlas, params: &params, enable_subpixel,
             seen: None,
@@ -98,25 +98,29 @@ impl WgpuRenderer {
     pub(super) fn draw_text_and_overlay_passes(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
-        layers: &GlyphLayers,
+        (layers, uploads): (&GlyphLayers, &LayerUploads),
         glyph_atlas: &mut WgpuGlyphAtlas,
         stats: &mut GlyphRenderStats,
     ) {
-        for (pass, (streams, lines)) in layers.text.iter().zip(&layers.lines).enumerate() {
+        for (pass, streams) in layers.text.iter().enumerate() {
             let want_overlay = pass == 1;
             // === Step 3: buffer media, then overlay backgrounds before overlay text ===
             if want_overlay {
                 self.draw_buffer_media(ctx);
-                self.draw_overlay_background_layer(ctx, &layers.box_fills[1], &layers.overlay_backgrounds);
+                self.draw_overlay_background_layer(ctx, uploads.box_fills[1].as_ref(), uploads.overlay_backgrounds.as_ref());
             }
             // Box runs' edges, under the pass's text.
-            self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &layers.box_edges[pass]);
+            if let Some(edges) = &uploads.box_edges[pass] {
+                edges.draw_quads(&mut ctx.pass, ctx.pipes.quad());
+            }
             self.draw_stretch_vectors(ctx, want_overlay);
             self.draw_text_glyph_batches(ctx, glyph_atlas, streams, stats);
             // Underlines, overlines and strike-throughs, over the glyphs.
-            self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), lines);
+            if let Some(lines) = &uploads.lines[pass] {
+                lines.draw_quads(&mut ctx.pass, ctx.pipes.quad());
+            }
         }
-        if ctx.params.frame_glyphs.glyphs.has_images() { self.draw_inline_images(ctx, true); }
+        if ctx.params.frame_glyphs.has_images() { self.draw_inline_images(ctx, true); }
     }
 }
 

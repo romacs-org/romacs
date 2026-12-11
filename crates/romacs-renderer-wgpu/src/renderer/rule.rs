@@ -103,8 +103,8 @@ impl WgpuRenderer {
     /// is `Some(true)`, of text rows when `Some(false)`, of every row when
     /// None, moved by OFFSET, to RECTS.
     pub(super) fn append_rules(&self, rects: &mut Vec<RectVertex>, frame: &FrameGlyphBuffer, chrome: Option<bool>, (dx, dy): (f32, f32)) {
-        for glyph in &frame.glyphs {
-            let FrameGlyph::Stretch { x, y, width, height, row_role, clip_rect, face_id, rule: Some(style), .. } = glyph else { continue };
+        for glyph in frame.rows.glyphs_where(|flags| flags.marks) {
+            let FrameGlyph::Stretch { x, y, width, height, row_role, clip_rect, face_id, rule: Some(style), .. } = &*glyph else { continue };
             if chrome.is_some_and(|chrome| row_role.is_chrome() != chrome) {
                 continue;
             }

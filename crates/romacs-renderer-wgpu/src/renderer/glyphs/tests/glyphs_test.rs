@@ -180,7 +180,7 @@ fn media_glyphs_participate_in_the_shared_main_and_child_box_collection() {
     face.box_line_width = 1.into();
     let mut frame = FrameGlyphBuffer::new();
     frame.faces.insert(face_id, face);
-    frame.glyphs.push(FrameGlyph::Image {
+    frame.rows.push(FrameGlyph::Image {
         window_id: DisplayWindowId::new(2),
         row_role: GlyphRowRole::Text,
         clip_rect: Some(Rect::new(0.0, 0.0, 40.0, 20.0)),

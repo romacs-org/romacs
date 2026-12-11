@@ -125,11 +125,8 @@ pub(super) fn surface_quads(
     scale: f32,
 ) -> Vec<MediaQuad<u32>> {
     let mut quads = Vec::new();
-    if !frame.glyphs.has_surfaces() {
-        return quads;
-    }
-    for glyph in &frame.glyphs {
-        let FrameGlyph::Surface { surface_id, x, y, width, height, clip_rect, .. } = glyph else {
+    for glyph in frame.rows.glyphs_where(|flags| flags.surfaces) {
+        let FrameGlyph::Surface { surface_id, x, y, width, height, clip_rect, .. } = &*glyph else {
             continue;
         };
         let id = surface_id.get();
@@ -228,7 +225,7 @@ impl WgpuRenderer {
     /// its images, then its shader surfaces.
     pub(super) fn draw_buffer_media(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
         // A frame without images is not looked through.
-        if ctx.params.frame_glyphs.glyphs.has_images() { self.draw_inline_images(ctx, false); }
+        if ctx.params.frame_glyphs.has_images() { self.draw_inline_images(ctx, false); }
         self.draw_inline_surfaces(ctx);
     }
 
@@ -240,7 +237,7 @@ impl WgpuRenderer {
         // per-quad draw used), then upload once and draw per-image ranges.
         let mut quads = Vec::new();
 
-        for glyph in &frame_glyphs.glyphs {
+        for glyph in frame_glyphs.rows.glyphs_where(|flags| flags.images) {
             if let FrameGlyph::Image {
                 row_role, image_id,
                 source_rect,
@@ -250,7 +247,7 @@ impl WgpuRenderer {
                 height,
                 clip_rect,
                 ..
-            } = glyph && row_role.is_chrome() == chrome
+            } = &*glyph && row_role.is_chrome() == chrome
             {
                 let effective_clip = *clip_rect;
                 let (

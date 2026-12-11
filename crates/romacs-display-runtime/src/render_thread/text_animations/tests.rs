@@ -142,13 +142,13 @@ fn window_text(window: u64) -> FrameGlyphBuffer {
     frame_b.set_draw_context(DisplayWindowId::new(window.try_into().unwrap()), GlyphRowRole::Text, None);
     for (c, ch) in (0u16..).zip("ab R cd".chars()) {
         frame_b.add_char(ch, (f32::from(c) * 8.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-        if let Some(FrameGlyph::Char { byte, .. }) = frame_b.glyphs.last_mut() { *byte = Some(u32::from(c)); }
+        frame_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { byte, .. } = glyph { *byte = Some(u32::from(c)); });
     }
     frame
 }
 
 fn chars(frame: &FrameGlyphBuffer) -> String {
-    frame.glyphs.iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect()
+    frame.glyph_list().iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect()
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn a_clipped_overlay_stops_asking_for_frames_until_it_shows_again() {
     let moved = animations.running[&1].moved;
     // Its row placed, but its anchor's glyph cut off the window's side.
     let mut clipped = window_text(1);
-    clipped.glyphs.retain(|g| !matches!(g, FrameGlyph::Char { byte: Some(3), .. }));
+    clipped.retain_glyphs(|g| !matches!(g, FrameGlyph::Char { byte: Some(3), .. }));
     animations.paint(&mut clipped);
     assert_eq!(animations.drawn(1), Some(Drawn::Hidden));
     let later = start + Duration::from_secs(2);

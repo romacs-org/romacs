@@ -31,7 +31,7 @@ fn frame() -> FrameGlyphBuffer {
     frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(Rect::new(0.0, 0.0, 400.0, 300.0)));
     for (c, ch) in (0u16..).zip("ab R cd".chars()) {
         frame_b.add_char(ch, (f32::from(c) * 8.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-        if let Some(FrameGlyph::Char { byte, .. }) = frame_b.glyphs.last_mut() { *byte = Some(u32::from(c)); }
+        frame_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { byte, .. } = glyph { *byte = Some(u32::from(c)); });
     }
     frame
 }
@@ -141,7 +141,7 @@ fn a_block_is_as_wide_as_its_own_windows_cells() {
     frame_b.set_draw_context(DisplayWindowId::new(2), GlyphRowRole::Text, None);
     for (c, ch) in (0u16..).zip("xyR z".chars()) {
         frame_b.add_char(ch, (200.0 + f32::from(c) * 12.0, 100.0, 3), (12.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-        if let Some(FrameGlyph::Char { byte, .. }) = frame_b.glyphs.last_mut() { *byte = Some(u32::from(c)); }
+        frame_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { byte, .. } = glyph { *byte = Some(u32::from(c)); });
     }
     let at = |window: u64, cols: u32, byte: u32| TextAnimation { window, rise: Some((100.0, 16.0)), row_byte: Some(byte), ..animation(flash(240), cols, 1) };
     assert_eq!(at(1, 2, 3).anchored_block(&frame).map(|b| b.0), Some(Rect::new(24.0, 100.0, 16.0, 16.0)), "window 1: 8 px cells");
@@ -160,7 +160,7 @@ fn a_block_over_a_tab_ends_where_its_last_character_does() {
     let mut frame_b = crate::FrameGlyphBuilder::new(&mut frame);
     frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     frame_b.add_char('a', (0.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-    if let Some(FrameGlyph::Char { byte, .. }) = frame_b.glyphs.last_mut() { *byte = Some(0); }
+    frame_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { byte, .. } = glyph { *byte = Some(0); });
     frame_b.add_stretch((8.0, 100.0, frame_b.slot_row(100.0)), (56.0, 16.0), crate::Color::new(0.0, 0.0, 0.0, 1.0), FaceId::new(0), crate::frame_glyphs::StretchLook::default());
     for (c, ch) in (0u16..).zip("bcdefgh".chars()) {
         frame_b.add_char(ch, (64.0 + f32::from(c) * 8.0, 100.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
@@ -177,7 +177,7 @@ fn a_block_over_a_tab_ends_where_its_last_character_does() {
 #[test]
 fn an_overlay_takes_out_the_text_it_covers_alone() {
     let text = |frame: &FrameGlyphBuffer| -> String {
-        frame.glyphs.iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect()
+        frame.glyph_list().iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect()
     };
     let block = Rect::new(24.0, 100.0, 16.0, 16.0);
     // A face it does not know may paint: its cells are blanked, not taken out.

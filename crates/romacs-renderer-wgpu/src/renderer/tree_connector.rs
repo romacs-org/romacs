@@ -171,8 +171,8 @@ impl WgpuRenderer {
     /// chrome rows' when CHROME, moved by OFFSET, to VERTICES: the
     /// rounded-rect pipeline's solid style, a fill as a ring wider than its box.
     pub(super) fn append_tree_connectors(&self, vertices: &mut Vec<RoundedRectVertex>, frame: &FrameGlyphBuffer, chrome: bool, (dx, dy): (f32, f32)) {
-        for glyph in &frame.glyphs {
-            let FrameGlyph::Stretch { x, y, width, height, row_role, clip_rect, tree: Some(tree), .. } = glyph else { continue };
+        for glyph in frame.rows.glyphs_where(|flags| flags.marks) {
+            let FrameGlyph::Stretch { x, y, width, height, row_role, clip_rect, tree: Some(tree), .. } = &*glyph else { continue };
             if row_role.is_chrome() != chrome { continue; }
             let cell = Rect::new(x + dx, y + dy, *width, *height);
             let clip = clip_rect.map(|c| Rect::new(c.x + dx, c.y + dy, c.width, c.height));

@@ -1,22 +1,29 @@
-//! What a kept row is known by: its glyphs as they lie from its origin,
-//! each face by what it paints rather than by its id. Face ids are places
-//! in one frame's table, free to move between frames; what a face paints
-//! is not.
+//! What a kept row is known by: a placed row by its id and its placement,
+//! any other by its glyphs as they lie from its origin; each face by what
+//! it paints rather than by its id. Face ids are places in one frame's
+//! table, free to move between frames; what a face paints is not.
 //!
-//! Everything a row's tessellation reads of a glyph and of the tables it
-//! names is hashed here, read through exhaustive patterns: a field added to
-//! a glyph or a face fails the build until it is hashed or said not to
+//! A placed row's id names its glyphs and, with its faces' paint, the
+//! fonts layout resolved them to: what makes layout resolve them otherwise
+//! empties its line cache, and the rows frozen again take new ids.
+//!
+//! Everything a row's tessellation reads of a glyph, a placement and the
+//! tables they name is hashed here, read through exhaustive patterns: a
+//! field added to one fails the build until it is hashed or said not to
 //! paint. What the frame's own setting adds (scale, raster policy, atlas,
 //! font catalog) empties the cache instead (`RowCache::under`).
 
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use romacs_display_protocol::display_rows::PlacedRow;
 use romacs_display_protocol::face::{Face, UnderlinePosition};
 use romacs_display_protocol::font::{ResolvedCharGlyph, ResolvedGlyph};
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
 use romacs_display_protocol::types::{Color, FaceId, Rect};
 use rustc_hash::FxHashMap;
+
+use super::segments::{Glyphs, Segment};
 
 /// What each face of one frame paints, hashed once per frame.
 pub(super) struct Paints<'f> {
@@ -113,29 +120,58 @@ fn hash_face(h: &mut DefaultHasher, face: &Face) {
     }
 }
 
-/// The key of a row of GLYPHS of PAINTS' frame drawn from ORIGIN: every
-/// glyph's content, its y from the origin, its faces' paint, its clips'
-/// columns. Not their rows: a row is drawn under clips open top and
-/// bottom, and cut only where it crosses them (`clipped_key`).
-pub(super) fn row_key<'g>(paints: &mut Paints<'_>, glyphs: impl Iterator<Item = &'g FrameGlyph>, origin: f32) -> u64 {
+/// The key of SEGMENT's row of PAINTS' frame drawn from ORIGIN. Not its
+/// rows: a row is drawn under clips open top and bottom, and cut only
+/// where it crosses them (`clipped_key`).
+pub(super) fn row_key(paints: &mut Paints<'_>, segment: &Segment<'_>, origin: f32) -> u64 {
+    match &segment.glyphs {
+        Glyphs::Placed(placed) if placed.row.id.lasts() => placed_key(paints, placed, origin),
+        _ => segment.with_glyphs(|glyphs| glyphs_key(paints, glyphs, origin)),
+    }
+}
+
+/// The key of a placed row: its id, where it is from ORIGIN, its clips'
+/// columns, and what each face of its palette paints in PAINTS' frame.
+fn placed_key(paints: &mut Paints<'_>, placed: &PlacedRow, origin: f32) -> u64 {
+    // The window and grid cell place slots, which are not painted.
+    let PlacedRow { origin: (x, y), window: _, role, clip, ink_clip, cell: _, palette, row } = placed;
     let mut h = DefaultHasher::new();
+    (0_u8, row.id, role, x.to_bits(), (y - origin).to_bits()).hash(&mut h);
+    hash_columns(&mut h, *clip);
+    hash_columns(&mut h, *ink_clip);
+    for &face in palette.iter() {
+        paints.of(face).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The key of a row of GLYPHS: every glyph's content, its y from ORIGIN,
+/// its faces' paint, its clips' columns.
+fn glyphs_key(paints: &mut Paints<'_>, glyphs: &[&FrameGlyph], origin: f32) -> u64 {
+    let mut h = DefaultHasher::new();
+    1_u8.hash(&mut h);
     for glyph in glyphs {
         hash_glyph(&mut h, paints, glyph, origin);
     }
     h.finish()
 }
 
-/// The key of the row KEY names cut to its GLYPHS' clips' rows, from ORIGIN.
-pub(super) fn clipped_key<'g>(key: u64, glyphs: impl Iterator<Item = &'g FrameGlyph>, origin: f32) -> u64 {
+/// The key of the row KEY names, SEGMENT's, cut to its clips' rows from ORIGIN.
+pub(super) fn clipped_key(key: u64, segment: &Segment<'_>, origin: f32) -> u64 {
+    let rows = |clip: Option<Rect>| clip.map(|clip| [clip.y - origin, clip.height].map(f32::to_bits));
     let mut h = DefaultHasher::new();
     key.hash(&mut h);
-    for glyph in glyphs {
-        let rows = |clip: Option<Rect>| clip.map(|clip| [clip.y - origin, clip.height].map(f32::to_bits));
-        let ink = match glyph {
-            FrameGlyph::Char { ink_clip, .. } => *ink_clip,
-            _ => None,
-        };
-        (rows(glyph.clip_rect()), rows(ink)).hash(&mut h);
+    match &segment.glyphs {
+        Glyphs::Placed(placed) if placed.row.id.lasts() => (rows(placed.clip), rows(placed.ink_clip)).hash(&mut h),
+        _ => segment.with_glyphs(|glyphs| {
+            for glyph in glyphs {
+                let ink = match glyph {
+                    FrameGlyph::Char { ink_clip, .. } => *ink_clip,
+                    _ => None,
+                };
+                (rows(glyph.clip_rect()), rows(ink)).hash(&mut h);
+            }
+        }),
     }
     h.finish()
 }

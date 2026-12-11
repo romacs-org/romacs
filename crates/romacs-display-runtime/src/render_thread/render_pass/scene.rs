@@ -193,7 +193,7 @@ fn draw_child(
         width = child.width,
         height = child.height,
         alpha,
-        glyphs = child.glyphs.len(),
+        glyphs = child.len(),
         "child_frame_lifecycle: render_child_frame_start"
     );
     renderer.render_child_frame_prepared(
