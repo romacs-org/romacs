@@ -15,38 +15,6 @@
 (require 'romacs-agent-summary)
 (require 'romacs-agent-incoming)
 
-(defun romacs-agent-tools--status (summary)
-  "The task status of the session SUMMARY says (`romacs-agent-summary'), in
-T3 Code's words: a plan it offers waits on its user as an approval does."
-  (let ((state (romacs-agent-summary-state summary)))
-    (cond ((romacs-agent-summary-cancelled summary) "cancelled")
-          ((or (eq state 'waiting-approval) (romacs-agent-summary-plan-offer-waits summary)) "waiting")
-          ;; Never started: failed, whatever waits for it, its state saying
-          ;; so (not detached).
-          ((eq state 'unstarted) "failed")
-          ((or (memq state '(starting running)) (> (romacs-agent-summary-queue-length summary) 0)) "running")
-          ((romacs-agent-summary-failed summary) "failed")
-          ;; Its turn over, the tasks it delegated still at work: its own
-          ;; task is not done (T3 Code's waiting_for_children).
-          ((romacs-agent-tools--delegates-working-p summary) "running")
-          ((> (romacs-agent-summary-turns summary) 0) "completed")
-          ((eq state 'ended) "failed")
-          (t (symbol-name state)))))
-
-(defun romacs-agent-tools--delegates-working-p (summary)
-  "Whether a task the session SUMMARY says delegated will yet wake that
-session with its end: it is at work, or its end waits to be delivered.
-A turn of the session's ending then is not its own task's end.  Only a
-task whose every end wakes it (rule end or all) counts: one that wakes
-it only on failure, or never, may end and leave it asleep."
-  (cl-some (lambda (row)
-             (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
-               (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
-                    (or (member (romacs-agent-tools--status child) '("running" "waiting"))
-                        ;; Ended, its end not yet in this session's harness.
-                        (romacs-agent-summary-undelivered child)))))
-           (romacs-agent-summary-children-rows summary)))
-
 (defun romacs-agent-tools--woken-file (session)
   (expand-file-name "woken" (romacs-agent-dir session)))
 
@@ -376,11 +344,6 @@ meanwhile go with it.  A settled parent's ends stay pending."
                              (when (and (eq (gethash id romacs-agent--sessions) parent)
                                         (romacs-agent--goes-on-p parent))
                                (romacs-agent-tools--flush parent)))))))
-
-(defun romacs-agent-tools--at-work-p (summary)
-  "Whether the task SUMMARY says still runs or waits on its user: an
-\"all\" task that does holds its parent's wake."
-  (member (romacs-agent-tools--status summary) '("running" "waiting")))
 
 (defun romacs-agent-tools--all-pending-p (parent)
   "Whether a task PARENT delegated with the \"all\" rule is at work, or

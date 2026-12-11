@@ -443,15 +443,51 @@ the seq of SOURCE's the fork's last such note took it to, 0 for none."
   (romacs-mcp--object "type" "fork" "from" (romacs-agent-id source) "title" (romacs-agent-title source)
                       "seq" (romacs-agent-seq source) "turns" (romacs-agent-turns source) "after" after))
 
+(defun romacs-agent--fold-unseen (session)
+  "Fold into SESSION what its last supervisor journaled past the record
+last seen here (`romacs-agent--read-on-from-seen'): a note it wrote and
+exited before this server read it back is let go
+\(`romacs-agent--held-echoed') and applied, not held to go again."
+  (romacs-agent--read-on-from-seen session)
+  (romacs-agent--read-journal session (lambda (record) (romacs-agent--record session record))
+                              (romacs-agent-journal-start session)))
+
+(defun romacs-agent--drop-held-forks (session)
+  "Let go of SESSION's held fork notes: none was written, and the one
+queued now says how far the fork goes."
+  (let* ((id (romacs-agent-id session))
+         (rest (cl-remove-if (lambda (note) (equal (gethash "type" note) "fork"))
+                             (gethash id romacs-agent--held-notes))))
+    (if rest (puthash id rest romacs-agent--held-notes) (remhash id romacs-agent--held-notes))))
+
+(defun romacs-agent--fork-reach (session)
+  "How far SESSION's fork goes, as (FROM SEQ AFTER): its source's id FROM,
+the seq of FROM's its newest fork note takes it to, and AFTER, the seq
+its last note written took it to.  A note still held was never written:
+it is the newest, and keeps its own AFTER; else the one journaled
+\(:forked) is."
+  (if-let* ((held (cl-find "fork" (gethash (romacs-agent-id session) romacs-agent--held-notes)
+                           :key (lambda (note) (gethash "type" note)) :test #'equal :from-end t)))
+      (list (gethash "from" held) (gethash "seq" held) (gethash "after" held))
+    (when-let* ((forked (plist-get (romacs-agent-options session) :forked)))
+      (list (car forked) (cadr forked) (cadr forked)))))
+
 (defun romacs-agent--refork (session)
   "SESSION's next run forks its source again: when the source went on since
-SESSION's last fork note, a new one says how far the fork now goes."
+SESSION's newest fork note (`romacs-agent--fork-reach'), a new one says
+how far the fork now goes.  What its last supervisor journaled is folded
+first (`romacs-agent--fold-unseen'): a fork note it wrote is SESSION's
+last, never one to write again, and a first message it wrote ends the
+forking; one still held was never written and the new one takes its place."
   (when-let* ((forking (romacs-agent--harness-get session :forks))
+              ((plist-get (romacs-agent-options session) :fork))
+              ((progn (romacs-agent--fold-unseen session) t))
               ((funcall forking session))
-              (forked (plist-get (romacs-agent-options session) :forked))
-              (source (romacs-agent-get (car forked)))
-              ((> (romacs-agent-seq source) (cadr forked))))
-    (romacs-agent--note session (romacs-agent--fork-note source (cadr forked)))))
+              (reach (romacs-agent--fork-reach session))
+              (source (romacs-agent-get (car reach)))
+              ((> (romacs-agent-seq source) (cadr reach))))
+    (romacs-agent--drop-held-forks session)
+    (romacs-agent--note session (romacs-agent--fork-note source (nth 2 reach)))))
 
 (defun romacs-agent--continuation (session)
   "Choose how SESSION can continue, without starting or attaching it."

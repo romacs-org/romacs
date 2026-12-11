@@ -619,13 +619,13 @@ result. Talk to a running task with romacs_task_send; romacs_task_list finds you
 
 (romacs-mcp-register-tool
  "romacs_task_status"
- "A delegated task's status (running, waiting, completed, failed, cancelled), provider, model, turns, cost and its \
-last result, whole: the tools that act on a task answer only its length (resultChars). What it does now: stateKey (as \
-its chat shows it: working, waiting, watching, approval, question, completed, failed, idle...), activity, activeTool \
-(its running turn's tool), turnStartedAt, lastActivityAt, watchUnit, contextUsed of contextWindow, and workers: its \
-delegated threads (taskId) and its harness's own subagents and commands, each with kind, title, state and stateKey. \
-sentMessages: your messages to it, waiting ones first, each {messageId, state (queued, delivered, superseded by a \
-replace, dropped, replied), turn (its turn that took it), replyId}. romacs_task_read reads its messages and tool calls."
+ "A delegated task's status (running; waiting, waitingOn naming its user, watched units and files or queuedMessages; limited at its usage \
+limit, limit.resets when; completed once nothing remains; failed; cancelled), provider, model, turns, cost and its last result, whole: the \
+tools that act on a task answer only its length (resultChars). What it does now: stateKey (as its chat shows it: working, waiting, watching, \
+limited, approval, question, completed, failed, idle...), activity, activeTool (its running turn's tool), turnStartedAt, lastActivityAt, \
+watchUnit, contextUsed of contextWindow, and workers: its delegated threads (taskId) and its harness's own subagents and commands, each with \
+kind, title, state and stateKey. sentMessages: your messages to it, waiting ones first, each {messageId, state (queued, delivered, \
+superseded by a replace, dropped, replied), turn (its turn that took it), replyId}. romacs_task_read reads its messages and tool calls."
  (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string")) '("taskId"))
  #'romacs-agent-tools--status-of
  (romacs-mcp--object "readOnlyHint" t))
