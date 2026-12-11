@@ -166,7 +166,7 @@ pub struct TextPaint {
     pub color: Color,
 }
 
-/// A font as the wire carries it; the renderer resolves it to a realised
+/// A font as a scene names it; the renderer resolves it to a realised
 /// font through the frame's font table.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Font {

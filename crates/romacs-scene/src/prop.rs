@@ -1,8 +1,8 @@
 //! Node properties: the keys a `set` op names, their values, and the typecheck.
 //!
 //! `get` and `set` are the only code that knows which kind carries which
-//! property, so the diff validator, the motion sampler and the codec all go
-//! through them.
+//! property, so the diff validator and the motion sampler both go through
+//! them.
 
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use crate::node::{
     Node,
 };
 
-/// A property key. The discriminant is the wire tag (§2.7).
+/// A property key.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Prop {
     X,
