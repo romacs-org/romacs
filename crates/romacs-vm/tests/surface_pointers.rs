@@ -1,5 +1,5 @@
 //! The pointer over surfaces and key edges as functions of the buffer
-//! (`src/display_host/surface_pointer.rs`, lisp/vm/keyboard.el): one
+//! (`src/display_host/surface_pointer.rs`, lisp/vm/surface-events.el): one
 //! global binding each in `special-event-map` calls the selected buffer's
 //! own `romacs-surface-pointer-function` or `romacs-key-edge-function`; a
 //! capture follows its buffer; and an event whose handler changes nothing

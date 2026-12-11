@@ -3,7 +3,7 @@
 //! window, gets the pointer over surfaces as the special event
 //! `(romacs-surface-pointer ID KIND U V DATA MODIFIERS)`, which the global
 //! binding in `special-event-map` hands to that function
-//! (lisp/vm/keyboard.el). The buffer may capture the pointer for a
+//! (lisp/vm/surface-events.el). The buffer may capture the pointer for a
 //! surface (`romacs-surface-capture-pointer`); the capture goes as soon as
 //! the selected window shows another buffer, and the display lets it go
 //! on its own on C-g, focus loss and the like.
@@ -13,12 +13,12 @@ use romacs_display_protocol::surface_pointer::{PointerCaptureState, PointerReset
 
 /// The variable that asks for the pointer over surfaces, buffer-local.
 const SURFACE_POINTER_FUNCTION: &str = "romacs-surface-pointer-function";
-/// Non-nil once any buffer asked: its watcher sets it (lisp/vm/keyboard.el).
+/// Non-nil once any buffer asked: its watcher sets it (lisp/vm/surface-events.el).
 const SURFACE_POINTERS_ASKED: &str = "romacs--surface-pointers-asked";
 /// `(SURFACE-ID . BUFFER)` while BUFFER holds a capture asked for.
 const SURFACE_CAPTURE: &str = "romacs--surface-capture";
 /// `(SURFACE-ID . BUFFER)` of the last capture asked for, until the
-/// dispatcher hands BUFFER its end (lisp/vm/keyboard.el).
+/// dispatcher hands BUFFER its end (lisp/vm/surface-events.el).
 const SURFACE_CAPTURE_OWNER: &str = "romacs--surface-capture-owner";
 
 impl Vm {

@@ -2,7 +2,7 @@
 //! import thread ended on its own (the peer hung up, or the stream broke)
 //! comes as the special event `(romacs-surface-stream-ended STREAM-ID
 //! REASON)`, REASON `closed` or `error`, which `special-event-map` runs at
-//! once (`romacs--surface-stream-ended`, lisp/vm/keyboard.el). A stream
+//! once (`romacs--surface-stream-ended`, lisp/vm/surface-events.el). A stream
 //! Lisp detached is not heard.
 use crate::{Result, Value, Vm};
 use romacs_display_protocol::SurfaceStreamEnd;

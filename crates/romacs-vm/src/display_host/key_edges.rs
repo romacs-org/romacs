@@ -10,11 +10,11 @@
 use crate::{Result, Value, Vm};
 use romacs_display_protocol::key_edge::{KeyEdge, modifier_names};
 
-/// The variable that asks for key edges, buffer-local (lisp/vm/keyboard.el).
+/// The variable that asks for key edges, buffer-local (lisp/vm/surface-events.el).
 const KEY_EDGE_EVENTS: &str = "romacs-key-edge-events";
 /// The function that reads them, buffer-local: it asks for them too.
 const KEY_EDGE_FUNCTION: &str = "romacs-key-edge-function";
-/// Non-nil once any buffer asked: its watcher sets it (lisp/vm/keyboard.el).
+/// Non-nil once any buffer asked: its watcher sets it (lisp/vm/surface-events.el).
 const KEY_EDGES_ASKED: &str = "romacs--key-edges-asked";
 
 impl Vm {
