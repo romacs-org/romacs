@@ -187,6 +187,7 @@
     (7 "status" "cancelled" "turns" 1 "stateKey" "ended")
     ;; Idle with a message queued: waiting on it, which goes by itself.
     (8 "parent" ,(romacs-agent-tools-summary-tests--id 2) "status" "waiting" "waitingOn" (("queuedMessages" . 1))
+       "queued" [(("firstLine" . "Queued") ("from" . :null) ("messageNumber" . :null) ("sentAt" . :null))]
        "stateKey" "queued" "next" "Only its failure wakes you, so end your turn now: do not wait on it or poll it.")
     (9 "title" "Row only" "model" "stored-model")
     (10 "cost" 1.25 "cwd" "/var/tmp/remote" "harness" "codex" "model" "remote-model"
@@ -208,8 +209,8 @@
                   "stateKey" "idle" "activity" "idle" "activeTool" :null "turnStartedAt" :null
                   "lastActivityAt" (+ 500.0 number) "watchUnit" :null "contextUsed" :null
                   "contextWindow" :null "workers" []
-                  ;; The caller's messages to it: none here.
-                  "sentMessages" [])))
+                  ;; The caller's messages to it, and what waits for it: none here.
+                  "sentMessages" [] "queued" [])))
     (cl-loop for (key value) on (alist-get number romacs-agent-tools-summary-tests--differences)
              by #'cddr do (puthash key value object))
     (when row

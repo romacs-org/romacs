@@ -67,10 +67,25 @@ channel each: the turn's reply when it reaches the sender
 
 (defun romacs-agent--envelope-order (message)
   "The attributes saying MESSAGE's number, as its receiver's parent
-numbers its messages, and when it was sent (`romacs-agent-sent-numbered')."
+numbers its messages, when it was sent (`romacs-agent-sent-numbered'),
+and the numbers of those with it in one turn it supersedes where they
+conflict (`romacs-agent--superseding')."
   (concat (if-let* ((number (plist-get message :number))) (format " number=\"%d\"" number) "")
           (if-let* ((sent (plist-get message :sent)))
-              (format-time-string " sent=\"%F %T\"" (seconds-to-time sent)) "")))
+              (format-time-string " sent=\"%F %T\"" (seconds-to-time sent)) "")
+          (if-let* ((older (plist-get message :supersedes)))
+              (format " supersedes=\"%s where they conflict\"" (mapconcat #'number-to-string older ", ")) "")))
+
+(defun romacs-agent--superseding (messages)
+  "MESSAGES, one turn's, its newest saying which of the rest it supersedes
+\(:supersedes) when all are its parent's numbered ones, two or more; none
+does when another sender's is among them."
+  (if (or (null (cdr messages)) (not (cl-every (lambda (m) (plist-get m :number)) messages))) messages
+    (let ((numbers (sort (mapcar (lambda (m) (plist-get m :number)) messages) #'<)))
+      (mapcar (lambda (m) (if (eql (plist-get m :number) (car (last numbers)))
+                              (append m (list :supersedes (butlast numbers)))
+                            m))
+              messages))))
 
 (defun romacs-agent--message-envelope (message text &optional receiver)
   "TEXT as its harness reads it when it comes from another session:
@@ -97,7 +112,8 @@ message from another session in its envelope; a delegated task's results
 answer each."
   (if (cl-some (lambda (m) (plist-get m :wake)) messages)
       (concat text "\n\n" (mapconcat (lambda (m) (romacs-agent--message-reply-line m receiver)) messages "\n"))
-    (mapconcat (lambda (m) (romacs-agent--message-envelope m (or (plist-get m :text) text) receiver)) messages "\n\n")))
+    (mapconcat (lambda (m) (romacs-agent--message-envelope m (or (plist-get m :text) text) receiver))
+               (romacs-agent--superseding messages) "\n\n")))
 
 (defun romacs-agent--prepare-prompt (text messages time &optional session)
   "Return (PROMPT . MESSAGES) for TEXT and MESSAGES stamped with TIME, the
@@ -138,10 +154,11 @@ did; named by SEQ, so one made again for that limit is the same one."
                             (lambda () (romacs-agent--run-hook 'romacs-agent-input-functions
                                                                session (plist-get request :id)))))
 
-(defun romacs-agent--input (session text &optional images messages own queued)
+(defun romacs-agent--input (session text &optional images messages own queued joined)
   "Write TEXT to SESSION's persistent harness, with the attached IMAGES.
 MESSAGES, when given, are deliveries from other sessions.  OWN names a
-prompt Romacs supplies.  QUEUED names the persisted queue entry.
+prompt Romacs supplies.  QUEUED names the persisted queue entry, JOINED
+those joined with it (`romacs-agent--write-queue-group').
 The harness reads the delivery envelopes and any renewal brief.  The
 journal keeps the original text, file paths, and metadata for replay.
 Both encodings use the same request id and turn uuid."
@@ -153,7 +170,7 @@ Both encodings use the same request id and turn uuid."
          (prompt (romacs-agent--prepare-prompt text messages (float-time) session))
          (brief (and (or (not own) (equal own romacs-agent--renew-continuation))
                      (romacs-agent-brief session)))
-         (request (list :id id :own own :queued queued :images images :messages (cdr prompt) :brief brief))
+         (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt) :brief brief))
          ;; Resolve the parent before handing the request to the transport.
          (answering (romacs-agent--turn-answers own (cdr prompt) (romacs-agent-answering session)))
          (turn-uuid nil))

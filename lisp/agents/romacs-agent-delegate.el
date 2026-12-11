@@ -96,7 +96,7 @@ the caller's messages to it (`romacs-agent-sent-messages')."
 
 (defconst romacs-agent-tools--ack-keys
   '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "waitingOn"
-    "next" "planOffered" "lastMessageRead" "unreadMessages")
+    "next" "planOffered" "lastMessageRead" "unreadMessages" "queued")
   "The fields of a task's record (`romacs-agent-tools--task') an action on
 it answers with: what its caller acts on next.")
 

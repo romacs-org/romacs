@@ -4,7 +4,8 @@
 
 ;;; Commentary:
 ;; What a parent's messages to a task carry and say: each numbered
-;; (romacs#169), and which of them a result's turn had.
+;; (romacs#169), and which of them a result's turn had; those waiting go
+;; as one turn, and its record shows them (romacs#171).
 
 ;;; Code:
 
@@ -18,15 +19,18 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (require 'romacs-agent-tools))
-;; By its path beside this file: a lint loads it alone, off the tests' load-path.
-(require 'romacs-agent-test-attached
-         (expand-file-name "romacs-agent-test-attached" (file-name-directory (or (macroexp-file-name) buffer-file-name))))
+;; By their path beside this file: a lint loads it alone, off the tests' load-path.
+(dolist (helper '(romacs-agent-test-attached romacs-agent-test-stored))
+  (require helper (expand-file-name (symbol-name helper) (file-name-directory (or (macroexp-file-name) buffer-file-name)))))
 
 (defvar romacs-agent-task-messages-tests--written nil
   "What reached a task's harness, newest first: (TASK . MESSAGES).")
 
 (defvar romacs-agent-task-messages-tests--woken nil
   "The wakes the parent was given, newest first.")
+
+(defvar romacs-agent-task-messages-tests--lines nil
+  "The lines written to a harness, newest first: (TASK OBJECT JOURNAL).")
 
 (defconst romacs-agent-task-messages-tests--parent "pppppppp-0000-4000-8000-000000000000"
   "The parent's id.")
@@ -45,9 +49,16 @@
   (unless (romacs-agent--turn-under-way-p task) (setf (romacs-agent-state task) 'running))
   (push (cons task messages) romacs-agent-task-messages-tests--written))
 
-(defun romacs-agent-task-messages-tests--with (body)
+(defun romacs-agent-task-messages-tests--line (task object &optional journal)
+  "Keep OBJECT, a line to TASK's harness, and JOURNAL, its journal's record."
+  (push (list task object journal) romacs-agent-task-messages-tests--lines))
+
+(defun romacs-agent-task-messages-tests--with (body &optional lines)
   "Call BODY with the parent, idle, and its tasks A and B, running, the
-parent the caller of each tool; nothing outside the test is touched."
+parent the caller of each tool; nothing outside the test is touched.
+LINES: each message is written whole, as its harness reads it, and its
+line kept (`romacs-agent-task-messages-tests--lines'), not taken at
+`romacs-agent--input'."
   (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
          (romacs-agent--children (make-hash-table :test #'equal))
          (romacs-agent-tools--pending (make-hash-table :test #'equal))
@@ -56,6 +67,7 @@ parent the caller of each tool; nothing outside the test is touched."
          (romacs-agent-tools--copies (make-hash-table :test #'equal))
          (romacs-agent-task-messages-tests--written nil)
          (romacs-agent-task-messages-tests--woken nil)
+         (romacs-agent-task-messages-tests--lines nil)
          (root (make-temp-file "romacs-task-messages-" t))
          (parent (romacs-agent--make :id romacs-agent-task-messages-tests--parent :harness 'claude
                                      :state 'idle :dir (make-temp-file (expand-file-name "p-" root) t))))
@@ -66,7 +78,10 @@ parent the caller of each tool; nothing outside the test is touched."
               ((symbol-function 'run-at-time) #'ignore)
               ((symbol-function 'romacs-agent--marks-dir) (lambda () (expand-file-name "marks" root)))
               ((symbol-function 'romacs-agent-tools--caller) (lambda () romacs-agent-task-messages-tests--parent))
-              ((symbol-function 'romacs-agent--input) #'romacs-agent-task-messages-tests--write)
+              ((symbol-function 'romacs-agent--input)
+               (if lines (symbol-function 'romacs-agent--input) #'romacs-agent-task-messages-tests--write))
+              ((symbol-function 'romacs-agent--line)
+               (if lines #'romacs-agent-task-messages-tests--line (symbol-function 'romacs-agent--line)))
               ((symbol-function 'romacs-agent--continue) #'ignore))
       (unwind-protect
           (funcall body parent (romacs-agent-task-messages-tests--task root "a" 1)
@@ -213,6 +228,154 @@ messages: (LAST-READ UNREAD)."
        (should-not (gethash "messageNumber" theirs))
        (should (equal (romacs-agent-task-messages-tests--read a) '(nil nil)))
        (should (eql (gethash "messageNumber" (romacs-agent-task-messages-tests--send a "from the parent")) 1))))))
+
+(defun romacs-agent-task-messages-tests--queued (task)
+  "What romacs_task_status says waits for TASK: each (FIRST-LINE NUMBER
+SENT-AT-IS-A-NUMBER)."
+  (mapcar (lambda (row) (list (gethash "firstLine" row) (gethash "messageNumber" row) (numberp (gethash "sentAt" row))))
+          (gethash "queued" (romacs-agent-tools--status-of (romacs-mcp--object "taskId" (romacs-agent-id task))))))
+
+(defun romacs-agent-task-messages-tests--kept (task)
+  "The texts kept across a restart for TASK (`DIR/queued.json')."
+  (mapcar #'romacs-agent-item-text (romacs-agent-store-queued (romacs-agent-id task))))
+
+(defun romacs-agent-task-messages-tests--three (a)
+  "Send A three messages behind its running turn; check they wait, shown
+and kept."
+  (dolist (text '("Use the red one.\nIt is in the shed." "Check the blue one." "No: use the blue one."))
+    (should (equal (gethash "delivery" (romacs-agent-task-messages-tests--send a text)) "queued")))
+  (should (equal (romacs-agent-task-messages-tests--queued a)
+                 '(("Use the red one." 1 t) ("Check the blue one." 2 t) ("No: use the blue one." 3 t))))
+  (should (equal (romacs-agent-task-messages-tests--kept a)
+                 '("Use the red one.\nIt is in the shed." "Check the blue one." "No: use the blue one."))))
+
+(ert-deftest romacs-agent-task-messages-waiting-go-as-one-turn ()
+  ;; Three messages sent behind a running turn wait, shown in its record
+  ;; (queued) and kept across a restart; at its end they go as one turn,
+  ;; oldest first, each numbered and timed, the newest superseding the
+  ;; rest where they conflict.  Its journal record names every kept row,
+  ;; each let go once it is written; queued clears.
+  (romacs-agent-test-with-store
+    (make-directory (file-name-directory (romacs-agent-store--file)) t)
+    (romacs-agent-task-messages-tests--with
+     (lambda (parent a _b)
+       (romacs-agent-task-messages-tests--three a)
+       (let ((ids (mapcar #'romacs-agent-item-id (romacs-agent-queue a))))
+         (setf (romacs-agent-state a) 'idle)
+         (romacs-agent--dispatch a)
+         (should (= (length romacs-agent-task-messages-tests--lines) 1))
+         (pcase-let* ((`(,_ ,object ,journal) (car romacs-agent-task-messages-tests--lines))
+                      (content (gethash "content" (gethash "message" object))))
+           (should (string-match-p (concat "number=\"1\" sent=\"[^\"]+\">\nUse the red one\\.\nIt is in the shed\\.[^z-a]*"
+                                           "number=\"2\" sent=\"[^\"]+\">\nCheck the blue one\\.[^z-a]*"
+                                           "number=\"3\" sent=\"[^\"]+\" supersedes=\"1, 2 where they conflict\">\n"
+                                           "No: use the blue one\\.")
+                                   content))
+           (should (equal (gethash "romacsQueued" journal) (car ids)))
+           (should (equal (gethash "romacsJoined" journal) (vconcat (cdr ids))))
+           (should (equal (mapcar (lambda (m) (gethash "number" m)) (gethash "romacsMessages" journal)) '(1 2 3)))
+           (should-not (romacs-agent-queue a))
+           (should-not (romacs-agent-task-messages-tests--queued a))
+           (should-not (romacs-agent-task-messages-tests--kept a))
+           ;; Written, not yet journaled back: no result has had them.
+           (should (equal (romacs-agent-task-messages-tests--read a) '(:null [1 2 3])))
+           ;; Its record journaled back, as the supervisor writes it, then
+           ;; its turn's end: that result had all three.
+           (romacs-agent--record a (json-parse-string (json-serialize (romacs-mcp--object "seq" 80 "t" 1.0 "in" journal))))
+           (should (equal (mapcar (lambda (m) (list (plist-get m :number) (plist-get m :at))) (romacs-agent-received a))
+                          '((3 80) (2 80) (1 80))))
+           (romacs-agent-task-messages-tests--end a parent 90 "done")
+           (should (equal (romacs-agent-task-messages-tests--read a) '(3 [])))
+           (should (equal (romacs-agent-task-messages-tests--note) "[Its turn had your messages up to 3.]")))))
+     t)))
+
+(ert-deftest romacs-agent-task-messages-a-failed-joined-write-keeps-them-all ()
+  ;; The joined write fails before it is written: every message waits
+  ;; again, kept, and goes, joined, at the next chance.
+  (romacs-agent-test-with-store
+    (make-directory (file-name-directory (romacs-agent-store--file)) t)
+    (romacs-agent-task-messages-tests--with
+     (lambda (_parent a _b)
+       (romacs-agent-task-messages-tests--three a)
+       (setf (romacs-agent-state a) 'idle)
+       (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (error "Gone"))))
+         (should-error (romacs-agent--dispatch a)))
+       (should (= (romacs-agent-queue-length a) 3))
+       (should (= (length (romacs-agent-task-messages-tests--kept a)) 3))
+       (romacs-agent--dispatch a)
+       (should (= (length romacs-agent-task-messages-tests--lines) 1))
+       (should-not (romacs-agent-task-messages-tests--kept a)))
+     t)))
+
+(ert-deftest romacs-agent-task-messages-kept-until-written ()
+  ;; Every message joined in a turn is still kept as its line goes: an
+  ;; editor ending before then loses none.
+  (romacs-agent-test-with-store
+    (make-directory (file-name-directory (romacs-agent-store--file)) t)
+    (romacs-agent-task-messages-tests--with
+     (lambda (_parent a _b)
+       (romacs-agent-task-messages-tests--three a)
+       (setf (romacs-agent-state a) 'idle)
+       (let ((kept-then nil))
+         (cl-letf (((symbol-function 'romacs-agent--line)
+                    (lambda (&rest _) (setq kept-then (length (romacs-agent-task-messages-tests--kept a))))))
+           (romacs-agent--dispatch a))
+         (should (eql kept-then 3)))
+       (should-not (romacs-agent-task-messages-tests--kept a)))
+     t)))
+
+(ert-deftest romacs-agent-task-messages-kept-rows-written-go-once ()
+  ;; Written, its rows could not be let go: a restart finds each named by
+  ;; the journaled record, the first's and those joined with it, and sends
+  ;; none again.
+  (romacs-agent-test-with-store
+    (make-directory (file-name-directory (romacs-agent-store--file)) t)
+    (romacs-agent-task-messages-tests--with
+     (lambda (_parent a _b)
+       (romacs-agent-task-messages-tests--three a)
+       (setf (romacs-agent-state a) 'idle)
+       (cl-letf (((symbol-function 'romacs-agent-store-queued-delete)
+                  (lambda (_id _item-id &optional done) (when done (funcall done '(error "Locked"))))))
+         (romacs-agent--dispatch a))
+       (should (= (length romacs-agent-task-messages-tests--lines) 1))
+       (should (= (length (romacs-agent-task-messages-tests--kept a)) 3))
+       (let ((journal (nth 2 (car romacs-agent-task-messages-tests--lines)))
+             (restarted (romacs-agent--make :id (romacs-agent-id a) :harness 'claude :dir (romacs-agent-dir a)
+                                            :options (romacs-agent-options a))))
+         (with-temp-file (expand-file-name "journal.jsonl" (romacs-agent-dir a))
+           (insert (json-serialize (romacs-mcp--object "seq" 80 "t" 1.0 "in" journal)) "\n"))
+         (romacs-agent-store--requeue restarted nil)
+         (should-not (romacs-agent-queue restarted))
+         (should-not (romacs-agent-task-messages-tests--kept a))))
+     t)))
+
+(ert-deftest romacs-agent-task-messages-per-turn-kept-go-alone ()
+  ;; A per-turn harness's record names no kept row: a kept message to one
+  ;; joins no other.
+  (let ((item (romacs-agent-item "x" :kind 'next :messages (list (romacs-agent-make-message "m-1" "parent" nil)))))
+    (cl-letf (((symbol-function 'romacs-agent--per-turn-p) (lambda (_) t)))
+      (should-not (romacs-agent--joinable-p nil item)))
+    (cl-letf (((symbol-function 'romacs-agent--per-turn-p) #'ignore))
+      (should (romacs-agent--joinable-p nil item)))))
+
+(ert-deftest romacs-agent-task-messages-an-interrupt-stays-first ()
+  ;; A kept interrupt is one still after a restart: it goes first, alone.
+  (let* ((item (romacs-agent-item "Stop." :kind 'next :id "i-1" :position 1.0 :front t
+                                  :messages (list (romacs-agent-make-message "m-1" "parent" nil))))
+         (object (json-parse-string (json-serialize (romacs-agent-store--item-object item))
+                                    :null-object :null :false-object :false))
+         (back (romacs-agent-store--item-from-object "i-1" 1.0 object)))
+    (should (romacs-agent-item-front back))
+    (remhash "front" object)
+    (should-not (romacs-agent-item-front (romacs-agent-store--item-from-object "i-1" 1.0 object)))))
+
+(ert-deftest romacs-agent-task-messages-only-a-parent-supersedes ()
+  ;; The newest of a turn's messages supersedes the rest only when all
+  ;; are its parent's: with a sibling's among them, none does.
+  (let ((one (list :id "1" :number 1)) (two (list :id "2" :number 2)) (theirs (list :id "s")))
+    (should (equal (mapcar (lambda (m) (plist-get m :supersedes)) (romacs-agent--superseding (list one two)))
+                   '(nil (1))))
+    (should-not (cl-some (lambda (m) (plist-get m :supersedes)) (romacs-agent--superseding (list one theirs two))))))
 
 (provide 'romacs-agent-task-messages-tests)
 ;;; romacs-agent-task-messages-tests.el ends here

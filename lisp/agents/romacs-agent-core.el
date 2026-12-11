@@ -735,7 +735,7 @@ launch itself."
 
 (cl-defstruct (romacs-agent-item (:type list) (:copier nil)
                                  (:constructor romacs-agent-item
-                                               (text &key images messages delivered valid (kind 'now) own token id position kept user)))
+                                               (text &key images messages delivered valid (kind 'now) own token id position kept user front)))
   "A message waiting for its harness.  KIND says when it may go: `now', a
 steer into the turn under way as it was sent (TURN, that turn's number,
 set at admission) while that turn runs and its harness can steer it,

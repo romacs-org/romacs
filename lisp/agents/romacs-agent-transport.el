@@ -171,6 +171,7 @@ what the turn it goes on from answered; any other its MESSAGES' own
   (cl-loop for (key . field) in '((:own . "romacsOwn") (:queued . "romacsQueued"))
            for value = (plist-get request key)
            when value do (puthash field value record))
+  (when-let* ((joined (plist-get request :joined))) (puthash "romacsJoined" (vconcat joined) record))
   (when-let* ((images (plist-get request :images)))
     (puthash "images" (vconcat images) record))
   (when-let* ((messages (plist-get request :messages)))

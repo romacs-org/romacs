@@ -139,6 +139,43 @@ when known, and those its result predates; nil when it knows neither."
               ((not (string-empty-p text))))
     (format "\n[%s%s.]" (upcase (substring text 0 1)) (substring text 1))))
 
+;;; What waits (romacs#171)
+
+(defconst romacs-agent-sent--line-limit 200
+  "The most of a waiting message's first line a task record shows.")
+
+(defun romacs-agent-sent--waiting (text message)
+  "A waiting message, TEXT, from another session's MESSAGE (nil: its
+user's or Romacs's own), as plain data: its first line, cut at
+`romacs-agent-sent--line-limit', its sender's name, its parent's number
+for it and when it was sent."
+  (let ((line (car (split-string (or text "") "\n"))))
+    (list :line (substring-no-properties (truncate-string-to-width line romacs-agent-sent--line-limit nil nil "…"))
+          :from (plist-get (plist-get message :from) :name)
+          :number (plist-get message :number) :sent (plist-get message :sent))))
+
+(defun romacs-agent-sent-queued (session)
+  "What waits in SESSION's queue, oldest first, as its summary keeps it:
+each message from another session, else each item, as
+`romacs-agent-sent--waiting' says.  One being written waits no more."
+  (cl-loop for item in (romacs-agent-queue session)
+           unless (memq (romacs-agent-item-held item) '(sending written))
+           append (if-let* ((messages (romacs-agent-item-messages item)))
+                      (mapcar (lambda (message)
+                                (romacs-agent-sent--waiting (or (plist-get message :text) (romacs-agent-item-text item))
+                                                            message))
+                              messages)
+                    (list (romacs-agent-sent--waiting (romacs-agent-item-text item) nil)))))
+
+(defun romacs-agent-sent-queued-json (queued)
+  "QUEUED (`romacs-agent-sent-queued') as a task record's queued: a vector
+of {firstLine, from, messageNumber, sentAt}, null where it has none."
+  (vconcat (mapcar (lambda (entry)
+                     (romacs-mcp--object "firstLine" (plist-get entry :line) "from" (or (plist-get entry :from) :null)
+                                         "messageNumber" (or (plist-get entry :number) :null)
+                                         "sentAt" (or (plist-get entry :sent) :null)))
+                   queued)))
+
 ;;; What left a queue
 
 (defvar romacs-agent-sent--left (make-hash-table :test #'eq :weakness 'key)

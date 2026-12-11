@@ -79,9 +79,10 @@
   ;; waits to be delivered to its parent (`romacs-agent-tools--wanted-p').
   ;; The messages other sessions sent it, with what became of each
   ;; (`romacs-agent-sent-of').  The units and files it watches
-  ;; (`romacs-agent-watch-waits').
+  ;; (`romacs-agent-watch-waits').  What waits in its queue
+  ;; (`romacs-agent-sent-queued'), last: a peer's older layout lacks it.
   plan-offer-waits turns reply cancelled role worktree branch conversation
-  requested-model wake-rule limited undelivered messages watches)
+  requested-model wake-rule limited undelivered messages watches queued)
 
 (defun romacs-agent-summary--plain (value)
   "VALUE with every string in it, at any depth, without text properties:
@@ -262,7 +263,7 @@ its parent is known."
             :pending-selection (romacs-agent--without (romacs-agent-pending-selection session) '(:timer))
             :waiting-count (hash-table-count (romacs-agent-approvals session))
             :queue-length (romacs-agent-queue-length session)
-            :messages (romacs-agent-sent-of session)
+            :messages (romacs-agent-sent-of session) :queued (romacs-agent-sent-queued session)
             :attached (romacs-agent--attached-p id)
             :plan-offer (romacs-agent-plan-offered session)
             :user-wait-kind (car waits) :user-wait-count (cdr waits)
