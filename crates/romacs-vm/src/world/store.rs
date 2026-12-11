@@ -514,7 +514,7 @@ fn world_key(store: &Path, recipe: &[String], remember: bool) -> std::io::Result
     let executable = file_digest(store, &host::open_world_file("/proc/self/exe")?, remember)?;
     let libraries = libraries_digest()
         .map_err(|e| std::io::Error::other(format!("the libraries this process loaded cannot all be identified: {e}")))?;
-    let mut text = format!("executable {}\nlibraries {}\n", hex(&executable), hex(&libraries));
+    let mut text = format!("executable {}\nlibraries {}\npage-size {}\n", hex(&executable), hex(&libraries), host::page_size());
     for line in recipe {
         text.push_str(line);
         text.push('\n');

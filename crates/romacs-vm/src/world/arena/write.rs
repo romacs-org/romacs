@@ -31,10 +31,15 @@ pub unsafe fn write_image(file: &std::fs::File, mut fields: ImageFields) -> std:
     };
     let mut locked = Locked::take();
     let Some(mut heap) = locked.heap(&FIRST_ARENA) else {
+        drop(locked);
         return Err(std::io::Error::other("the arena is not this process's heap"));
     };
-    scrub(&mut heap);
-    fields.len = heap.top - heap.base;
+    scrub(&mut heap, backing.as_fd());
+    let Some(len) = padded_len(&mut heap) else {
+        drop(locked);
+        return Err(std::io::Error::other("arena image reaches its reservation limit"));
+    };
+    fields.len = len;
     let saved = heap.image;
     heap.image = fields;
     let result = copy_extents(backing.as_fd(), file.as_fd(), fields.len);
@@ -43,10 +48,26 @@ pub unsafe fn write_image(file: &std::fs::File, mut fields: ImageFields) -> std:
     result.map(|()| fields.len)
 }
 
-/// Zero what free blocks still hold, but for their links, and give free
-/// runs' pages back: freed bytes are no part of a world, and a released
-/// page is a hole in its file.
-pub(super) fn scrub(heap: &mut Heap<'_>) {
+/// Round the image length up to the host OS page size, verify it fits strictly
+/// inside the reservation (matching `map_image_fd`'s `len < reserve`), and zero
+/// any padding between `heap.top` and `heap.base + len` so freed top bytes are
+/// never copied into the image. Allocates nothing (called under the arena lock).
+pub(super) fn padded_len(heap: &mut Heap<'_>) -> Option<usize> {
+    let used = heap.top - heap.base;
+    let len = used.next_multiple_of(map::os_page());
+    if len >= heap.reserve {
+        return None;
+    }
+    if len > used {
+        heap.zero(heap.top, len - used);
+    }
+    Some(len)
+}
+
+/// Zero free blocks (but for their links) and uncarved slab tails, and punch
+/// or zero free runs' tails directly in BACKING so freed bytes are never copied
+/// into an image.
+pub(super) fn scrub(heap: &mut Heap<'_>, backing: BorrowedFd<'_>) {
     for class in 0..CLASSES {
         let size = class_size(class);
         let mut at = heap.free[class];
@@ -54,15 +75,39 @@ pub(super) fn scrub(heap: &mut Heap<'_>) {
             heap.zero(at + 8, size - 8);
             at = heap.word(at);
         }
+        if heap.cursor[class] < heap.end[class] {
+            heap.zero(heap.cursor[class], heap.end[class] - heap.cursor[class]);
+        }
     }
+    let punch = rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE;
     for b in 0..BINS {
         let mut at = heap.runs[b];
         while at != 0 {
             let run = heap.run(at);
             heap.zero(at + RUN_HEAD, PAGE - RUN_HEAD);
             if run.pages > 1 {
-                release(heap.words(), at + PAGE, (run.pages - 1) * PAGE);
-                heap.set_run(at, Run { released: true, ..run });
+                let tail_at = at + PAGE;
+                let tail_len = (run.pages - 1) * PAGE;
+                let released = if let Some((rel_at, rel_len)) = map::whole_os_pages(tail_at, tail_len) {
+                    if rel_at > tail_at {
+                        heap.zero(tail_at, rel_at - tail_at);
+                    }
+                    let offset = (rel_at - heap.base) as u64;
+                    // HOST(pure): in-process memory: punches holes in the arena's unlinked backing file, which no other process sees
+                    let punched = rustix::fs::fallocate(backing, punch, offset, rel_len as u64).is_ok();
+                    if !punched {
+                        heap.zero(rel_at, rel_len);
+                    }
+                    let tail_end = tail_at + tail_len;
+                    if rel_at + rel_len < tail_end {
+                        heap.zero(rel_at + rel_len, tail_end - (rel_at + rel_len));
+                    }
+                    punched
+                } else {
+                    heap.zero(tail_at, tail_len);
+                    false
+                };
+                heap.set_run(at, Run { released, ..run });
             }
             at = run.next;
         }

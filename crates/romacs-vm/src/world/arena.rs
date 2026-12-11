@@ -638,10 +638,7 @@ fn give_pages(heap: &mut Heap<'_>, at: usize, pages: usize) {
         trim_top(heap, TRIM_SLACK);
         return;
     }
-    let released = pages >= RELEASE_PAGES;
-    if released {
-        release(heap.words(), at + PAGE, (pages - 1) * PAGE);
-    }
+    let released = pages >= RELEASE_PAGES && release(heap.words(), at + PAGE, (pages - 1) * PAGE) > 0;
     push_run(heap, at, pages, released);
 }
 
@@ -657,10 +654,12 @@ fn grew(heap: &mut Heap<'_>) {
 /// a restored image reads its file's bytes again, not zeros.
 fn trim_top(heap: &mut Heap<'_>, slack: usize) {
     if heap.dirty > heap.top + slack {
-        let keep = heap.top + TRIM_KEEP.min(slack);
-        let dirty = heap.dirty;
-        release(heap.words(), keep, dirty - keep);
-        heap.dirty = keep;
+        let page = map::os_page();
+        let keep = (heap.top + TRIM_KEEP.min(slack)).next_multiple_of(page);
+        let end = heap.dirty.next_multiple_of(page).min(heap.base + heap.reserve);
+        if end > keep && release(heap.words(), keep, end - keep) == end - keep {
+            heap.dirty = keep;
+        }
     }
 }
 
@@ -794,22 +793,24 @@ fn backing_file(reserve: usize) -> Option<OwnedFd> {
     Some(fd)
 }
 
-/// Give the pages from AT, LEN bytes, back to the system. Their content is
-/// the allocator's no longer: memory below the zero mark is zeroed when a
+/// Give the whole OS pages inside AT..AT+LEN back to the system, returning
+/// how many bytes were released. Memory below the zero mark is zeroed when a
 /// zeroed block is asked for.
-fn release(words: Words, at: usize, len: usize) {
+fn release(words: Words, at: usize, len: usize) -> usize {
     words.check(at, len);
-    if let Some(backing) = BACKING.get().filter(|_| in_backing(at)) {
+    let Some((at, len)) = map::whole_os_pages(at, len) else { return 0 };
+    let ok = if let Some(backing) = BACKING.get().filter(|_| in_backing(at)) {
         let offset = (at - words.start) as u64;
         let punch = rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE;
         // HOST(pure): in-process memory: punches holes in the arena's unlinked backing file, which no other process sees
-        let _ = rustix::fs::fallocate(backing, punch, offset, len as u64);
+        rustix::fs::fallocate(backing, punch, offset, len as u64).is_ok()
     } else {
         // UNSAFE(madvise on memory this module maps has no safe wrapper: rustix's is unsafe)
-        // SAFETY: the LEN bytes from AT are free pages of the arena
-        // (`check`, and the free-list code's invariant), which nothing reads.
-        unsafe { libc::madvise(at as *mut libc::c_void, len, libc::MADV_DONTNEED) };
-    }
+        // SAFETY: the LEN bytes from AT are whole OS pages inside free arena
+        // pages (`whole_os_pages`, `check`, and the free-list code's invariant), which nothing reads.
+        unsafe { libc::madvise(at as *mut libc::c_void, len, libc::MADV_DONTNEED) == 0 }
+    };
+    if ok { len } else { 0 }
 }
 
 /// Whether AT is in the arena the backing file maps: a builder's only one.
@@ -907,7 +908,7 @@ fn map_image_fd(fd: BorrowedFd<'_>) -> Option<Restore> {
     let image: Header = bytemuck::pod_read_unaligned(&bytes);
     let (base, len) = (image.base, image.image.len);
     // A truncated or extended file is no image: mapped, it would fault.
-    if image.magic != MAGIC || len == 0 || len % PAGE != 0 || stat.st_size as usize != len
+    if image.magic != MAGIC || len == 0 || len % map::os_page() != 0 || stat.st_size as usize != len
         || base % ALIGN != 0 || base < WINDOW.0 || base.saturating_add(len) > WINDOW.1 || !(base..=base + len).contains(&image.top)
     {
         return Some(Restore::Format);
@@ -1055,12 +1056,10 @@ pub fn may_reserve() -> bool {
 /// capacity. The pages come back zeroed, or as the arena file last held them.
 pub(crate) fn release_spare<T>(spare: &mut [std::mem::MaybeUninit<T>]) {
     let base = spare.as_mut_ptr().cast::<u8>();
-    let start = base.addr().next_multiple_of(PAGE);
-    let end = (base.addr() + std::mem::size_of_val(spare)) / PAGE * PAGE;
-    if end > start {
+    if let Some((start, len)) = map::whole_os_pages(base.addr(), std::mem::size_of_val(spare)) {
         // UNSAFE(madvise on memory has no safe wrapper: rustix's is unsafe)
-        // SAFETY: the aligned range lies in the exclusive spare slice.
-        unsafe { libc::madvise(base.with_addr(start).cast(), end - start, libc::MADV_DONTNEED) };
+        // SAFETY: the OS-page-aligned range lies wholly in the exclusive spare slice.
+        unsafe { libc::madvise(base.with_addr(start).cast(), len, libc::MADV_DONTNEED) };
     }
 }
 
@@ -1161,8 +1160,9 @@ fn count(heap: &Heap<'_>, c: &mut Census) {
         while at != 0 {
             let run = heap.run(at);
             if run.released {
-                c.runs_released += (run.pages - 1) * PAGE;
-                c.runs_kept += PAGE;
+                let rel = map::whole_os_pages(at + PAGE, (run.pages - 1) * PAGE).map_or(0, |(_, l)| l);
+                c.runs_released += rel;
+                c.runs_kept += run.pages * PAGE - rel;
             } else {
                 c.runs_kept += run.pages * PAGE;
             }
@@ -1190,8 +1190,7 @@ pub fn trim() {
             let mut at = heap.runs[b];
             while at != 0 {
                 let run = heap.run(at);
-                if !run.released && run.pages > 1 {
-                    release(heap.words(), at + PAGE, (run.pages - 1) * PAGE);
+                if !run.released && run.pages > 1 && release(heap.words(), at + PAGE, (run.pages - 1) * PAGE) > 0 {
                     heap.set_run(at, Run { released: true, ..run });
                 }
                 at = run.next;
@@ -1352,16 +1351,18 @@ fn join_runs(words: Words, runs: usize) -> Joined {
         let (mut pages, mut next) = (first.pages, first.next);
         // The pages still resident past the joined run's head, as one span
         // while they are contiguous: what a run gave back already stays so.
+        let sub_page_fringes = map::os_page() > PAGE;
         let mut resident = Resident::default();
-        resident.add(words, at + PAGE, if first.released { 0 } else { first.pages - 1 });
+        resident.add(words, at + PAGE, if first.released && !sub_page_fringes { 0 } else { first.pages - 1 });
         while next != 0 && at + pages * PAGE == next {
             let neighbour = words.run(next);
-            resident.add(words, next, if neighbour.released { 1 } else { neighbour.pages });
+            resident.add(words, next, if neighbour.released && !sub_page_fringes { 1 } else { neighbour.pages });
             pages += neighbour.pages;
             next = neighbour.next;
         }
         resident.release(words);
-        words.set_run(at, Run { pages, next: 0, released: pages > 1 });
+        let released = !resident.failed && pages > 1 && map::whole_os_pages(at + PAGE, (pages - 1) * PAGE).is_some();
+        words.set_run(at, Run { pages, next: 0, released });
         if next == 0 {
             joined.highest = at;
         } else {
@@ -1380,6 +1381,7 @@ fn join_runs(words: Words, runs: usize) -> Joined {
 struct Resident {
     at: usize,
     len: usize,
+    failed: bool,
 }
 
 impl Resident {
@@ -1395,10 +1397,10 @@ impl Resident {
         }
         self.len += pages * PAGE;
     }
-    /// Give back the span gathered.
+    /// Give back the span gathered, recording if any releasable span failed.
     fn release(&mut self, words: Words) {
-        if self.len > 0 {
-            release(words, self.at, self.len);
+        if self.len > 0 && map::whole_os_pages(self.at, self.len).is_some() && release(words, self.at, self.len) == 0 {
+            self.failed = true;
         }
         self.len = 0;
     }
@@ -1494,13 +1496,9 @@ fn adopted_image(arena: Published) -> bool {
 /// rest of the block stays as it is: nothing reads it, and no free list
 /// holds it.
 fn release_within<L: Lock>(arena: Published, at: usize, len: usize) {
-    // HOST(rustix::query, pure): the kernel's page size, the unit a discard drops; read from the
-    // auxiliary vector, it allocates nothing, and no Lisp value depends on it
-    let page = rustix::param::page_size().max(PAGE);
-    let (start, end) = (at.next_multiple_of(page), (at + len) / page * page);
-    if end > start {
+    if let Some((start, len)) = map::whole_os_pages(at, len) {
         let mut locked = LockedOn::<L>::take();
-        release(locked.view(arena).words(), start, end - start);
+        release(locked.view(arena).words(), start, len);
     }
 }
 

@@ -243,9 +243,16 @@ pub(crate) unsafe fn write_save(file: &std::fs::File, mut fields: ImageFields) -
     let backing = SAVE_BACKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(fd) = backing.as_ref() else { return Err(std::io::Error::other("no save arena is open")) };
     let mut locked = LockedOn::<Saving>::take();
-    let Some(mut heap) = locked.heap(&SAVE_ARENA) else { return Err(std::io::Error::other("no save arena is open")) };
-    super::write::scrub(&mut heap);
-    fields.len = heap.top - heap.base;
+    let Some(mut heap) = locked.heap(&SAVE_ARENA) else {
+        drop(locked);
+        return Err(std::io::Error::other("no save arena is open"));
+    };
+    super::write::scrub(&mut heap, fd.as_fd());
+    let Some(len) = super::write::padded_len(&mut heap) else {
+        drop(locked);
+        return Err(std::io::Error::other("arena image reaches its reservation limit"));
+    };
+    fields.len = len;
     heap.image = fields;
     drop(locked);
     super::write::copy_extents(fd.as_fd(), file.as_fd(), fields.len).map(|()| fields.len)
