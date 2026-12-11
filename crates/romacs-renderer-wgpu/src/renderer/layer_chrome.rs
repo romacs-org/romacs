@@ -7,15 +7,6 @@ use super::super::vertex::RectInstance;
 use super::WgpuRenderer;
 use super::frame_pass::{ChromeLayerVertices, FrameParams, FramePassCtx};
 
-/// The smallest rectangle holding POINTS; None for none.
-fn bounding_box(points: impl Iterator<Item = [f32; 2]>) -> Option<romacs_display_protocol::types::Rect> {
-    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-    for [x, y] in points {
-        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-    }
-    (x1 >= x0 && y1 >= y0).then(|| romacs_display_protocol::types::Rect::new(x0, y0, x1 - x0, y1 - y0))
-}
-
 impl WgpuRenderer {
     /// Collect cursor rects (inverse-video bg, front cursors) and window
     /// borders.
@@ -75,36 +66,6 @@ impl WgpuRenderer {
             &mut layers.cursor_glow,
             &mut layers.cursors,
         );
-    }
-
-    /// Where each cursor of FRAME draws this frame, in `window_cursors`'
-    /// order: the box of every vertex its layers emit (body, inverse-video
-    /// background, light), None for one that draws nothing.
-    pub(crate) fn cursor_extents(
-        &mut self,
-        frame: &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
-        cursor_visible: bool,
-    ) -> Vec<Option<romacs_display_protocol::types::Rect>> {
-        frame
-            .window_cursors
-            .iter()
-            .map(|cursor| {
-                let mut layers = ChromeLayerVertices {
-                    cursor_bg: Vec::new(),
-                    cursor_glow: Vec::new(),
-                    cursors: Vec::new(),
-                };
-                self.emit_window_cursor(cursor, cursor_visible, (0.0, 0.0), &mut layers);
-                bounding_box(
-                    layers
-                        .cursor_bg
-                        .iter()
-                        .chain(&layers.cursors)
-                        .flat_map(RectInstance::corners)
-                        .chain(layers.cursor_glow.iter().map(|v| v.position)),
-                )
-            })
-            .collect()
     }
 
     /// Draw the filled-box cursors' bodies after window and char

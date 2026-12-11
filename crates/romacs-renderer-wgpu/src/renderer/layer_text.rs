@@ -5,7 +5,7 @@
 use romacs_display_protocol::types::{FaceId, Rect};
 
 mod tessellator;
-pub(super) use tessellator::{SeenGlyphKeys, TextStreams, TextTessellator, subpixel_allowed};
+pub(super) use tessellator::{CoveragePaint, SeenGlyphKeys, TextStreams, TextTessellator, moved_bounds, subpixel_allowed};
 
 use romacs_display_protocol::face::{FaceAttributes, UnderlineStyle};
 
@@ -15,7 +15,7 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 
 use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{QUAD_VERTICES, RectInstance};
-use super::frame_pass::{BoxSpanSet, FrameParams, FramePassCtx};
+use super::frame_pass::{BoxSpan, FrameParams, FramePassCtx};
 use super::glyph_pass::GlyphLayers;
 use super::overhang::draw_page_runs;
 use super::{GlyphRenderStats, WgpuRenderer};
@@ -38,6 +38,22 @@ impl PassLines {
         self.chars.append(&mut self.stretches);
         self.chars
     }
+
+    /// Add OTHER's lines after these, each kind after its own, moved DY down.
+    pub(super) fn extend_moved(&mut self, other: &Self, dy: f32) {
+        extend_moved_rects(&mut self.chars, &other.chars, dy);
+        extend_moved_rects(&mut self.stretches, &other.stretches, dy);
+    }
+
+    /// Every line it holds.
+    pub(super) fn rects(&self) -> impl Iterator<Item = &RectInstance> {
+        self.chars.iter().chain(&self.stretches)
+    }
+}
+
+/// Add FROM's rects to TO, moved DY down.
+pub(super) fn extend_moved_rects(to: &mut Vec<RectInstance>, from: &[RectInstance], dy: f32) {
+    to.extend(from.iter().map(|rect| RectInstance { bounds: moved_bounds(rect.bounds, dy), ..*rect }));
 }
 
 impl WgpuRenderer {
@@ -91,9 +107,10 @@ impl WgpuRenderer {
             // === Step 3: buffer media, then overlay backgrounds before overlay text ===
             if want_overlay {
                 self.draw_buffer_media(ctx);
-                self.draw_overlay_background_layer(ctx, &layers.box_spans, &layers.overlay_backgrounds);
+                self.draw_overlay_background_layer(ctx, &layers.box_fills[1], &layers.overlay_backgrounds);
             }
-            self.draw_box_borders(ctx, want_overlay, &layers.box_spans);
+            // Box runs' edges, under the pass's text.
+            self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &layers.box_edges[pass]);
             self.draw_stretch_vectors(ctx, want_overlay);
             self.draw_text_glyph_batches(ctx, glyph_atlas, streams, stats);
             // Underlines, overlines and strike-throughs, over the glyphs.
@@ -177,15 +194,12 @@ impl WgpuRenderer {
             self.add_rect(vertices, gx, baseline_y - *ascent / 3.0, *width, ul_thick.max(1.0), &color);
         }
         super::clip::clip_new_rects(vertices, start, moved(paint.clip(), params.offset).as_ref());
-        // A wave or a low underline can leave the cell.
-        super::root_picture::reach::note_points(window_id.get(), Rect::new(gx, gy, *width, *height),
-                                                vertices[start..].iter().flat_map(RectInstance::corners));
     }
 
     /// Add the lines GLYPH, a stretch, takes from its face to VERTICES,
     /// clipped as it is.
     fn push_stretch_lines(&self, vertices: &mut Vec<RectInstance>, params: &FrameParams<'_>, glyph: &FrameGlyph) {
-        let FrameGlyph::Stretch { window_id, x, y, width, height, face_id, clip_rect, .. } = glyph else { return };
+        let FrameGlyph::Stretch { x, y, width, height, face_id, clip_rect, .. } = glyph else { return };
         let (frame, (dx, dy)) = (params.frame_glyphs, params.offset);
         let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
         let Some(face) = frame.faces.get(&paint.face_id()) else { return };
@@ -212,22 +226,19 @@ impl WgpuRenderer {
             self.add_rect(vertices, gx, baseline_y - ascent / 3.0, *width, ul_thick.max(1.0), &color);
         }
         super::clip::clip_new_rects(vertices, start, moved(paint.clip(), params.offset).as_ref());
-        super::root_picture::reach::note_points(window_id.get(), Rect::new(gx, gy, *width, *height),
-                                                vertices[start..].iter().flat_map(RectInstance::corners));
     }
 
-    /// Draw merged box-span borders for one text pass.
-    fn draw_box_borders(&mut self, ctx: &mut FramePassCtx<'_, '_>, want_overlay: bool, spans: &BoxSpanSet) {
-        let (faces, (dx, dy)) = (ctx.params.faces, ctx.params.offset);
-        let mut vertices: Vec<RectInstance> = Vec::new();
-        for span in spans.spans.iter().filter(|span| span.row_role.is_chrome() == want_overlay) {
-            let start = vertices.len();
-            if let Some(face) = faces.get(&span.face_id) {
-                self.append_box_border_geometry(&mut vertices, span, face, ctx.params.device_scale, dx, dy);
+    /// Add SPANS' fills and edges to FILLS and EDGES, each pass's apart:
+    /// the text rows', then the chrome rows'.
+    pub(super) fn push_box_spans(&self, (fills, edges): (&mut [Vec<RectInstance>; 2], &mut [Vec<RectInstance>; 2]),
+                                 params: &FrameParams<'_>, spans: &[BoxSpan]) {
+        let (dx, dy) = params.offset;
+        for span in spans {
+            let pass = usize::from(span.row_role.is_chrome());
+            self.append_required_box_background_fill_geometry(&mut fills[pass], span, dx, dy);
+            if let Some(face) = params.faces.get(&span.face_id) {
+                self.append_box_border_geometry(&mut edges[pass], span, face, params.device_scale, dx, dy);
             }
-            super::root_picture::reach::note_points(span.window, Rect::new(span.x + dx, span.y + dy, span.width, span.height),
-                                                    vertices[start..].iter().flat_map(RectInstance::corners));
         }
-        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &vertices);
     }
 }

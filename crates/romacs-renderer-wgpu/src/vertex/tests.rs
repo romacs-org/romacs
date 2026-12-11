@@ -560,5 +560,4 @@ fn a_solid_rect_is_six_list_vertices_or_one_instance_with_the_same_corners() {
     assert_eq!(instances, [RectInstance { bounds, color }]);
     let positions: Vec<_> = vertices.iter().map(|v| v.position).collect();
     assert_eq!(positions, [[1.0, 2.0], [5.0, 2.0], [1.0, 9.0], [5.0, 2.0], [5.0, 9.0], [1.0, 9.0]]);
-    assert_eq!(instances[0].corners(), [[1.0, 2.0], [5.0, 9.0]]);
 }

@@ -1,5 +1,6 @@
-//! The root picture is GPU-resident: a device reset drops it, and the next
-//! frame's root pass is drawn whole, as a fresh renderer draws it.
+//! The root pass's kept rows sample the glyph atlas: a device reset drops
+//! them with it, and the next frame's root pass draws as a fresh renderer
+//! draws it whole.
 use super::*;
 use crate::render_thread::frame_windows::{GuiFrameWindowManager, GuiFrameWindowState};
 use romacs_display_protocol::frame_glyphs::{CursorStyle, GlyphRowRole, WindowCursor};
@@ -47,13 +48,13 @@ fn root(renderer: &mut WgpuRenderer, render: &mut GuiFrameRenderState, frame: &F
 }
 
 #[test]
-fn a_reset_drops_the_root_picture_and_the_next_frame_is_drawn_whole() {
+fn a_reset_drops_the_root_rows_and_the_next_frame_is_drawn_whole() {
     let mut a = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("real device A required");
     let mut render = GuiFrameRenderState::new(42, a.device(), 1.0);
-    // A frame drawn directly, then one the picture shows and patches.
+    // A frame drawn, then one drawn mostly from its rows.
     root(&mut a, &mut render, &text("second"));
     root(&mut a, &mut render, &text("secXnd"));
-    assert!(render.compositor.root_picture.is_some(), "the root pass drew through the picture");
+    assert!(render.compositor.root_picture.is_some(), "the root pass kept its rows");
     let mut manager = GuiFrameWindowManager::new();
     let mut window = GuiFrameWindowState::pending(42, W, H, String::new());
     window.render = render;
@@ -61,7 +62,7 @@ fn a_reset_drops_the_root_picture_and_the_next_frame_is_drawn_whole() {
     drop(a);
     manager.clear_gpu_resident_state();
     let render = &mut manager.primary_window_mut().unwrap().render;
-    assert!(render.compositor.root_picture.is_none(), "the picture went with its device");
+    assert!(render.compositor.root_picture.is_none(), "the rows went with their device");
     let mut b = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("real device B required");
     render.populate_glyph_atlas(b.device(), 1.0);
     let frame = text("secXnd");

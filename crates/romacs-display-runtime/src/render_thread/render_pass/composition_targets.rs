@@ -12,7 +12,7 @@
 use crate::render_thread::frame_stats;
 use crate::render_thread::frame_windows::GuiFrameRenderState;
 use romacs_renderer_wgpu::{
-    BudgetExceeded, GpuBudgetOwner, SnapshotLease, SnapshotSize, UnpooledTexture, WgpuGlyphAtlas,
+    BudgetExceeded, GpuBudgetOwner, SnapshotLease, SnapshotSize, WgpuGlyphAtlas,
     WgpuRenderer,
 };
 
@@ -75,10 +75,6 @@ pub(super) fn report_unpooled_gpu_textures(
     render: &GuiFrameRenderState,
 ) {
     let owner = GpuBudgetOwner::FrameWindow(render.emacs_frame_id);
-    match render.compositor.root_picture.as_ref() {
-        Some(picture) => renderer.record_full_frame_texture(owner, picture.texture()),
-        None => renderer.retire_full_frame_texture(owner, UnpooledTexture::RetainedRootScene),
-    }
     let atlas_bytes = render
         .compositor
         .glyph_atlas

@@ -1,4 +1,5 @@
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::allocator::{Allocation, ShelfAllocator};
 use super::types::*;
@@ -31,6 +32,19 @@ pub(crate) struct GlyphAtlasPages {
     pages: [Vec<AtlasPage>; 3],
     next_page_id: u32,
     config: GlyphAtlasConfig,
+    /// Which set of pages these are: every atlas, and every clear of one,
+    /// takes its own, so an entry kept from another never names one of
+    /// these pages, whose ids and generations start over.
+    epoch: u64,
+    /// Slots refused because every page of their material was pinned: each
+    /// a glyph left out of what was drawn, to rasterize again later.
+    refusals: u64,
+}
+
+/// The next set of pages' epoch, unique in the process.
+fn next_epoch() -> u64 {
+    static EPOCHS: AtomicU64 = AtomicU64::new(1);
+    EPOCHS.fetch_add(1, Ordering::Relaxed)
 }
 
 impl GlyphAtlasPages {
@@ -39,12 +53,15 @@ impl GlyphAtlasPages {
             pages: Default::default(),
             next_page_id: 1,
             config,
+            epoch: next_epoch(),
+            refusals: 0,
         }
     }
 
     pub fn clear(&mut self) {
         self.pages.iter_mut().for_each(Vec::clear);
         self.next_page_id = 1;
+        self.epoch = next_epoch();
     }
 
     fn next_page_id_raw(&mut self) -> NonZeroU32 {
@@ -149,13 +166,17 @@ impl GlyphAtlasPages {
         }
     }
 
-    pub(crate) fn lru_unpinned(&self, material: GlyphMaterialKind) -> Option<usize> {
-        self.pages[material.index()]
+    /// The least recently used unpinned MATERIAL page; None, counted as a
+    /// refusal, when every one is pinned.
+    pub(crate) fn lru_unpinned(&mut self, material: GlyphMaterialKind) -> Option<usize> {
+        let victim = self.pages[material.index()]
             .iter()
             .enumerate()
             .filter(|(_, p)| !p.pinned_this_frame)
             .min_by_key(|(_, p)| p.last_used_frame)
-            .map(|(i, _)| i)
+            .map(|(i, _)| i);
+        self.refusals += u64::from(victim.is_none());
+        victim
     }
 
     /// Empty the MATERIAL page at INDEX for reuse, bumping its generation so
@@ -172,6 +193,35 @@ impl GlyphAtlasPages {
         page.pinned_this_frame = true;
         page.last_used_frame = frame;
         Some((page.id, page.generation))
+    }
+}
+
+impl super::WgpuGlyphAtlas {
+    /// Which set of pages the atlas holds (`GlyphAtlasPages::epoch`): an
+    /// entry taken under another may name a page that is not its own.
+    pub(crate) fn pages_epoch(&self) -> u64 {
+        self.atlas_pages.epoch
+    }
+
+    /// Pin ENTRY's page for this frame, so no glyph this frame rasterizes
+    /// evicts it; false when the page no longer holds ENTRY.
+    pub(crate) fn pin_live(&mut self, entry: AnyAtlasEntry) -> bool {
+        self.pin_entry_page(entry).is_ok()
+    }
+
+    /// The glyphs refused a slot so far because every page they could take
+    /// was pinned (`GlyphAtlasPages::refusals`): what was drawn meanwhile
+    /// lacks them.
+    pub(crate) fn refusals(&self) -> u64 {
+        self.atlas_pages.refusals
+    }
+
+    /// Hold at most MAX_PAGES pages of PAGE_SIZE pixels per material, emptied.
+    #[cfg(test)]
+    pub(crate) fn shrink(&mut self, page_size: u32, max_pages: usize) {
+        self.atlas_config.page_size = page_size;
+        self.atlas_config.max_pages_per_material = max_pages;
+        self.atlas_pages = GlyphAtlasPages::new(self.atlas_config);
     }
 }
 
