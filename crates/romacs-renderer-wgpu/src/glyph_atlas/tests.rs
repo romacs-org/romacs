@@ -263,13 +263,13 @@ fn page_pins_hold_across_every_pass_of_one_submission() {
     atlas.advance_generation(1);
     let size = super::PixelSize::new(8, 8).unwrap();
     let page = atlas
-        .allocate_alpha_with_eviction(size, &device)
+        .allocate_with_eviction(super::GlyphMaterialKind::AlphaMask, size, &device)
         .unwrap()
         .page_id;
     let pinned = |atlas: &WgpuGlyphAtlas| {
         atlas
             .atlas_pages
-            .alpha_page(page)
+            .page(super::GlyphMaterialKind::AlphaMask, page)
             .unwrap()
             .pinned_this_frame
     };

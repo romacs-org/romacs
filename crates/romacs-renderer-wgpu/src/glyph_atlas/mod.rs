@@ -269,6 +269,17 @@ pub(crate) enum GlyphPixelKind {
     SubpixelRgba,
 }
 
+impl GlyphPixelKind {
+    /// The atlas material whose pages hold pixels of this kind.
+    fn material(self) -> GlyphMaterialKind {
+        match self {
+            Self::AlphaMask => GlyphMaterialKind::AlphaMask,
+            Self::ColorRgba => GlyphMaterialKind::ColorRgba,
+            Self::SubpixelRgba => GlyphMaterialKind::SubpixelMask,
+        }
+    }
+}
+
 struct CachedAtlasGlyph {
     entry: AnyAtlasEntry,
     advance_width: f32,
@@ -334,7 +345,7 @@ fn normalize_subpixel_mask(
     mask.to_vec()
 }
 
-use pages::{GlyphAtlasPages, PageAllocResult};
+use pages::{AtlasPage, GlyphAtlasPages, PageAllocResult, PageGpu};
 use types::*;
 
 /// Fold a face foreground into a glyph identity.
@@ -1381,21 +1392,12 @@ impl WgpuGlyphAtlas {
         result: &RasterizeResult,
     ) -> Result<RasterizedGlyphPixels, GlyphAtlasError> {
         let size = PixelSize::new(result.width, result.height).ok_or(GlyphAtlasError::ZeroSize)?;
-        let pixels = match result.pixel_kind {
-            GlyphPixelKind::ColorRgba => RasterizedGlyphPixels::Color {
-                size,
-                rgba_srgb: result.pixel_data.clone(),
-            },
-            GlyphPixelKind::SubpixelRgba => RasterizedGlyphPixels::Subpixel {
-                size,
-                rgba: result.pixel_data.clone(),
-            },
-            GlyphPixelKind::AlphaMask => RasterizedGlyphPixels::Alpha {
-                size,
-                bytes: result.pixel_data.clone(),
-            },
-        };
-        pixels.validated()
+        RasterizedGlyphPixels {
+            material: result.pixel_kind.material(),
+            size,
+            bytes: result.pixel_data.clone(),
+        }
+        .validated()
     }
 
     fn upload_to_atlas_page(
@@ -1433,178 +1435,58 @@ impl WgpuGlyphAtlas {
         );
     }
 
-    fn remove_alpha_page_entries(&mut self, evicted_id: PageId<AlphaMask>) {
-        self.atlas_cache
-            .retain(|_, v| !(matches!(v.entry, AnyAtlasEntry::Alpha(e) if e.page() == evicted_id)));
-        self.atlas_composed_cache.retain(|_, v| {
-            !matches!(v.handle.entry, AnyAtlasEntry::Alpha(e) if e.page() == evicted_id)
-        });
+    /// Forget every cached glyph on the MATERIAL page EVICTED.
+    fn remove_page_entries(&mut self, material: GlyphMaterialKind, evicted: PageId) {
+        let on_page = |entry: AnyAtlasEntry| {
+            entry.material_kind() == material && entry.entry().page() == evicted
+        };
+        self.atlas_cache.retain(|_, v| !on_page(v.entry));
+        self.atlas_composed_cache.retain(|_, v| !on_page(v.handle.entry));
     }
 
-    fn remove_subpixel_page_entries(&mut self, evicted_id: PageId<SubpixelMask>) {
-        self.atlas_cache.retain(
-            |_, v| !(matches!(v.entry, AnyAtlasEntry::Subpixel(e) if e.page() == evicted_id)),
-        );
-        self.atlas_composed_cache.retain(
-            |_, v| {
-                !matches!(v.handle.entry, AnyAtlasEntry::Subpixel(e) if e.page() == evicted_id)
-            },
-        );
-    }
-
-    fn remove_color_page_entries(&mut self, evicted_id: PageId<ColorRgba>) {
-        self.atlas_cache
-            .retain(|_, v| !(matches!(v.entry, AnyAtlasEntry::Color(e) if e.page() == evicted_id)));
-        self.atlas_composed_cache.retain(|_, v| {
-            !matches!(v.handle.entry, AnyAtlasEntry::Color(e) if e.page() == evicted_id)
-        });
-    }
-
-    fn allocate_alpha_with_eviction(
+    fn allocate_page_slot(
         &mut self,
+        material: GlyphMaterialKind,
         size: PixelSize,
         device: &wgpu::Device,
-    ) -> Result<PageAllocResult<AlphaMask>, GlyphAtlasError> {
+    ) -> Option<PageAllocResult> {
+        let gpu = PageGpu { device, layout: &self.bind_group_layout, sampler: &self.sampler };
+        self.atlas_pages.allocate(material, size, &gpu, self.frame_number)
+    }
+
+    /// A SIZE slot on a MATERIAL page, evicting the least recently used
+    /// unpinned page of that material when every page is full.
+    fn allocate_with_eviction(
+        &mut self,
+        material: GlyphMaterialKind,
+        size: PixelSize,
+        device: &wgpu::Device,
+    ) -> Result<PageAllocResult, GlyphAtlasError> {
         if !self.atlas_config.can_fit(size) {
             return Err(GlyphAtlasError::GlyphTooLarge);
         }
-
-        if let Some(allocation) = self.atlas_pages.allocate_alpha(
-            size,
-            device,
-            &self.bind_group_layout,
-            &self.sampler,
-            self.frame_number,
-        ) {
+        if let Some(allocation) = self.allocate_page_slot(material, size, device) {
             return Ok(allocation);
         }
-
-        let victim =
-            self.atlas_pages
-                .lru_unpinned_alpha()
-                .ok_or(GlyphAtlasError::AllPagesPinned {
-                    material: GlyphMaterialKind::AlphaMask,
-                })?;
+        let victim = self
+            .atlas_pages
+            .lru_unpinned(material)
+            .ok_or(GlyphAtlasError::AllPagesPinned { material })?;
         let (evicted_id, _) = self
             .atlas_pages
-            .reset_alpha_page(victim, self.frame_number)
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::AlphaMask,
-            })?;
-
+            .reset_page(material, victim, self.frame_number)
+            .ok_or(GlyphAtlasError::PageBudgetExhausted { material })?;
         tracing::debug!(
             target: "glyph_atlas_invalidate",
+            ?material,
             ?evicted_id,
             frame = self.frame_number,
-            "alpha atlas page evicted (working set exceeds page budget)"
+            "atlas page evicted (working set exceeds page budget)"
         );
-        self.remove_alpha_page_entries(evicted_id);
+        self.remove_page_entries(material, evicted_id);
         self.page_evictions_this_frame += 1;
-        self.atlas_pages
-            .allocate_alpha(
-                size,
-                device,
-                &self.bind_group_layout,
-                &self.sampler,
-                self.frame_number,
-            )
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::AlphaMask,
-            })
-    }
-
-    fn allocate_subpixel_with_eviction(
-        &mut self,
-        size: PixelSize,
-        device: &wgpu::Device,
-    ) -> Result<PageAllocResult<SubpixelMask>, GlyphAtlasError> {
-        if !self.atlas_config.can_fit(size) {
-            return Err(GlyphAtlasError::GlyphTooLarge);
-        }
-
-        if let Some(allocation) = self.atlas_pages.allocate_subpixel(
-            size,
-            device,
-            &self.bind_group_layout,
-            &self.sampler,
-            self.frame_number,
-        ) {
-            return Ok(allocation);
-        }
-
-        let victim =
-            self.atlas_pages
-                .lru_unpinned_subpixel()
-                .ok_or(GlyphAtlasError::AllPagesPinned {
-                    material: GlyphMaterialKind::SubpixelMask,
-                })?;
-        let (evicted_id, _) = self
-            .atlas_pages
-            .reset_subpixel_page(victim, self.frame_number)
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::SubpixelMask,
-            })?;
-
-        self.remove_subpixel_page_entries(evicted_id);
-        self.page_evictions_this_frame += 1;
-        self.atlas_pages
-            .allocate_subpixel(
-                size,
-                device,
-                &self.bind_group_layout,
-                &self.sampler,
-                self.frame_number,
-            )
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::SubpixelMask,
-            })
-    }
-
-    fn allocate_color_with_eviction(
-        &mut self,
-        size: PixelSize,
-        device: &wgpu::Device,
-    ) -> Result<PageAllocResult<ColorRgba>, GlyphAtlasError> {
-        if !self.atlas_config.can_fit(size) {
-            return Err(GlyphAtlasError::GlyphTooLarge);
-        }
-
-        if let Some(allocation) = self.atlas_pages.allocate_color(
-            size,
-            device,
-            &self.bind_group_layout,
-            &self.sampler,
-            self.frame_number,
-        ) {
-            return Ok(allocation);
-        }
-
-        let victim =
-            self.atlas_pages
-                .lru_unpinned_color()
-                .ok_or(GlyphAtlasError::AllPagesPinned {
-                    material: GlyphMaterialKind::ColorRgba,
-                })?;
-        let (evicted_id, _) = self
-            .atlas_pages
-            .reset_color_page(victim, self.frame_number)
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::ColorRgba,
-            })?;
-
-        self.remove_color_page_entries(evicted_id);
-        self.page_evictions_this_frame += 1;
-        self.atlas_pages
-            .allocate_color(
-                size,
-                device,
-                &self.bind_group_layout,
-                &self.sampler,
-                self.frame_number,
-            )
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::ColorRgba,
-            })
+        self.allocate_page_slot(material, size, device)
+            .ok_or(GlyphAtlasError::PageBudgetExhausted { material })
     }
 
     fn rasterize_result_to_atlas_entry(
@@ -1613,163 +1495,44 @@ impl WgpuGlyphAtlas {
         queue: &wgpu::Queue,
         result: &RasterizeResult,
     ) -> Result<AnyAtlasEntry, GlyphAtlasError> {
-        let pixels = Self::rasterize_result_to_pixels(result)?;
-        let size = pixels.size();
-        let page_size = self.atlas_config.page_size;
+        let RasterizedGlyphPixels { material, size, bytes } = Self::rasterize_result_to_pixels(result)?;
+        let PageAllocResult { page_id, generation, allocation } =
+            self.allocate_with_eviction(material, size, device)?;
+        let page = self
+            .atlas_pages
+            .page(material, page_id)
+            .ok_or(GlyphAtlasError::StaleAtlasEntry { material, page: page_id.get() })?;
+        Self::upload_to_atlas_page(
+            queue,
+            &page.texture,
+            allocation.content_rect,
+            &bytes,
+            size.width(),
+            size.height(),
+            material.bytes_per_pixel(),
+        );
+        let uv = UvRect::from_content_rect(allocation.content_rect, self.atlas_config.page_size);
         let metrics = GlyphMetrics {
             bearing_x: result.bearing_x,
             bearing_y: result.bearing_y,
             advance_width: result.advance_width,
         };
+        let entry = AtlasEntry::new(page_id, generation, allocation.content_rect, uv, metrics);
+        Ok(AnyAtlasEntry::new(material, entry))
+    }
 
-        match pixels {
-            RasterizedGlyphPixels::Alpha { bytes, .. } => {
-                let PageAllocResult {
-                    page_id,
-                    generation,
-                    allocation,
-                } = self.allocate_alpha_with_eviction(size, device)?;
-                let page = self.atlas_pages.alpha_page(page_id).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: page_id.get(),
-                    },
-                )?;
-                Self::upload_to_atlas_page(
-                    queue,
-                    &page.texture,
-                    allocation.content_rect,
-                    &bytes,
-                    size.width(),
-                    size.height(),
-                    AlphaMask::BYTES_PER_PIXEL,
-                );
-                let uv = UvRect::from_content_rect(allocation.content_rect, page_size);
-                Ok(AnyAtlasEntry::Alpha(AtlasEntry::new(
-                    page_id,
-                    generation,
-                    allocation.content_rect,
-                    uv,
-                    metrics,
-                )))
-            }
-            RasterizedGlyphPixels::Subpixel { rgba, .. } => {
-                let PageAllocResult {
-                    page_id,
-                    generation,
-                    allocation,
-                } = self.allocate_subpixel_with_eviction(size, device)?;
-                let page = self.atlas_pages.subpixel_page(page_id).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: page_id.get(),
-                    },
-                )?;
-                Self::upload_to_atlas_page(
-                    queue,
-                    &page.texture,
-                    allocation.content_rect,
-                    &rgba,
-                    size.width(),
-                    size.height(),
-                    SubpixelMask::BYTES_PER_PIXEL,
-                );
-                let uv = UvRect::from_content_rect(allocation.content_rect, page_size);
-                Ok(AnyAtlasEntry::Subpixel(AtlasEntry::new(
-                    page_id,
-                    generation,
-                    allocation.content_rect,
-                    uv,
-                    metrics,
-                )))
-            }
-            RasterizedGlyphPixels::Color { rgba_srgb, .. } => {
-                let PageAllocResult {
-                    page_id,
-                    generation,
-                    allocation,
-                } = self.allocate_color_with_eviction(size, device)?;
-                let page = self.atlas_pages.color_page(page_id).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: page_id.get(),
-                    },
-                )?;
-                Self::upload_to_atlas_page(
-                    queue,
-                    &page.texture,
-                    allocation.content_rect,
-                    &rgba_srgb,
-                    size.width(),
-                    size.height(),
-                    ColorRgba::BYTES_PER_PIXEL,
-                );
-                let uv = UvRect::from_content_rect(allocation.content_rect, page_size);
-                Ok(AnyAtlasEntry::Color(AtlasEntry::new(
-                    page_id,
-                    generation,
-                    allocation.content_rect,
-                    uv,
-                    metrics,
-                )))
-            }
-        }
+    /// The page ENTRY lives on, while it still holds ENTRY's generation.
+    fn live_page(&self, entry: AnyAtlasEntry) -> Result<&AtlasPage, GlyphAtlasError> {
+        let (material, glyph) = (entry.material_kind(), entry.entry());
+        self.atlas_pages
+            .page(material, glyph.page())
+            .filter(|page| glyph.matches_generation(page.generation))
+            .ok_or(GlyphAtlasError::StaleAtlasEntry { material, page: glyph.page().get() })
     }
 
     fn pin_entry_page(&mut self, entry: AnyAtlasEntry) -> Result<(), GlyphAtlasError> {
-        match entry {
-            AnyAtlasEntry::Alpha(e) => {
-                let generation = self
-                    .atlas_pages
-                    .alpha_page(e.page())
-                    .map(|p| p.generation)
-                    .ok_or(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: e.page().get(),
-                    })?;
-                if !e.matches_generation(generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: e.page().get(),
-                    });
-                }
-                self.atlas_pages.pin_alpha(e.page(), self.frame_number);
-            }
-            AnyAtlasEntry::Subpixel(e) => {
-                let generation = self
-                    .atlas_pages
-                    .subpixel_page(e.page())
-                    .map(|p| p.generation)
-                    .ok_or(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: e.page().get(),
-                    })?;
-                if !e.matches_generation(generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: e.page().get(),
-                    });
-                }
-                self.atlas_pages.pin_subpixel(e.page(), self.frame_number);
-            }
-            AnyAtlasEntry::Color(e) => {
-                let generation = self
-                    .atlas_pages
-                    .color_page(e.page())
-                    .map(|p| p.generation)
-                    .ok_or(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: e.page().get(),
-                    })?;
-                if !e.matches_generation(generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: e.page().get(),
-                    });
-                }
-                self.atlas_pages.pin_color(e.page(), self.frame_number);
-            }
-        }
+        self.live_page(entry)?;
+        self.atlas_pages.pin(entry.material_kind(), entry.entry().page(), self.frame_number);
         Ok(())
     }
 
@@ -2017,53 +1780,7 @@ impl WgpuGlyphAtlas {
         &self,
         entry: AnyAtlasEntry,
     ) -> Result<&wgpu::BindGroup, GlyphAtlasError> {
-        match entry {
-            AnyAtlasEntry::Alpha(e) => {
-                let page = self.atlas_pages.alpha_page(e.page()).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: e.page().get(),
-                    },
-                )?;
-                if !e.matches_generation(page.generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: e.page().get(),
-                    });
-                }
-                Ok(&page.bind_group)
-            }
-            AnyAtlasEntry::Subpixel(e) => {
-                let page = self.atlas_pages.subpixel_page(e.page()).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: e.page().get(),
-                    },
-                )?;
-                if !e.matches_generation(page.generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: e.page().get(),
-                    });
-                }
-                Ok(&page.bind_group)
-            }
-            AnyAtlasEntry::Color(e) => {
-                let page = self.atlas_pages.color_page(e.page()).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: e.page().get(),
-                    },
-                )?;
-                if !e.matches_generation(page.generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: e.page().get(),
-                    });
-                }
-                Ok(&page.bind_group)
-            }
-        }
+        self.live_page(entry).map(|page| &page.bind_group)
     }
 
     /// Bytes every resident atlas page occupies on the GPU.
