@@ -85,8 +85,22 @@ impl Vm {
 
     /// Whether SYMBOL is one of the VM's own, which Lisp must not be handed.
     pub(crate) fn vm_symbol(&self, symbol: Value) -> bool {
-        let slot = symbol.index_if(7).and_then(|n| n.checked_sub(1));
-        slot.and_then(|slot| self.symbol_names.get(slot)).is_some_and(|name| names::is_private(name))
+        symbol.index_if(7).and_then(|n| n.checked_sub(1)).is_some_and(|slot| self.own_slot(slot))
+    }
+    /// Whether SLOT is one of the VM's own symbols: its private name names it.
+    pub(crate) fn own_slot(&self, slot: usize) -> bool {
+        self.symbol_names.get(slot).is_some_and(|name| names::is_private(name) && self.names.get(name) == Some(&slot))
+    }
+    /// Whether SLOT's symbol is found by its name on any VM of this build:
+    /// interned in the initial obarray, or one of the VM's own. A transfer
+    /// names such a symbol (`named_symbol`), and makes any other afresh.
+    pub(crate) fn named_slot(&self, slot: usize) -> bool {
+        self.in_initial_obarray(slot) || self.own_slot(slot)
+    }
+    /// The symbol key text NAME names here (`named_slot`): Lisp's by `intern`,
+    /// or the VM's own.
+    pub(crate) fn named_symbol(&mut self, name: &str) -> Value {
+        if names::is_private(name) { self.own_symbol(name) } else { self.intern(name) }
     }
 
     pub(crate) fn slot(&mut self, name: &str) -> usize {

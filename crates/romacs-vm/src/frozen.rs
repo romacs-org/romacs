@@ -471,7 +471,7 @@ impl<'a> Walk<'a> {
             7 => {
                 if value == Value::UNBOUND || self.symbol_memo.contains_key(&value.0) { return Ok(Step::Seen); }
                 let slot = value.payload() as usize - 1;
-                let interned = self.vm.in_initial_obarray(slot);
+                let interned = self.vm.named_slot(slot);
                 let name = self.vm.symbol_names.get(slot).cloned().unwrap_or_default();
                 self.symbol_memo.insert(value.0, self.symbols.len());
                 self.symbols.push((name, interned));
@@ -1069,7 +1069,7 @@ impl Vm {
     /// name, or one fresh uninterned symbol per descriptor.
     fn resolve_symbols(&mut self, decoded: &Decoded) -> Vec<Value> {
         decoded.symbols.iter()
-            .map(|(name, interned)| if *interned { self.intern(name) } else { self.uninterned_symbol(name) })
+            .map(|(name, interned)| if *interned { self.named_symbol(name) } else { self.uninterned_symbol(name) })
             .collect()
     }
 

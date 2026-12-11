@@ -180,3 +180,26 @@ fn a_backtrace_hands_lisp_no_vm_symbol() {
         (list (> (length frames) 0) vm-named subr-frame seen (bufferp (current-buffer)))))"##;
     assert_eq!(printed(&mut vm, source), "(t 0 t ((1 . 2)) t)");
 }
+
+/// A profiler log hands Lisp no VM symbol either: a sample taken while one
+/// of the VM's own subrs (`maphash`'s `#:vm2-hash-next`) is on the stack
+/// shows the subr.
+#[test]
+fn a_profiler_log_hands_lisp_no_vm_symbol() {
+    let mut vm = vm();
+    let source = r##"(let ((h (make-hash-table)) (vm-named 0) (subr-frame nil) log
+            (vm-name-p (lambda (s) (let ((n (symbol-name s))) (and (> (length n) 1) (string= (substring n 0 2) "#:"))))))
+      (puthash 1 2 h)
+      (profiler-memory-start)
+      (dotimes (_ 2000) (condition-case nil (maphash #'ignore nil) (error (make-string 100 ?x))))
+      (setq log (profiler-memory-log))
+      (profiler-memory-stop)
+      (maphash (lambda (trace _count)
+                 (dotimes (i (length trace))
+                   (let ((f (aref trace i)))
+                     (if (and (symbolp f) f (funcall vm-name-p f)) (setq vm-named (1+ vm-named)))
+                     (if (and (subrp f) (equal (subr-name f) "#:vm2-hash-next")) (setq subr-frame t)))))
+               log)
+      (list vm-named subr-frame))"##;
+    assert_eq!(printed(&mut vm, source), "(0 t)");
+}

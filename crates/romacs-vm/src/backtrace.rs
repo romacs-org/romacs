@@ -609,14 +609,17 @@ impl Vm {
             Value::NIL
         }
     }
+    /// A frame's FUNCTION as Lisp is shown it: a call of one of the VM's own
+    /// subrs names the subr, never its symbol (names.rs).
+    pub(crate) fn lisp_frame_function(&self, function: Value) -> Value {
+        match function.index_if(7).and_then(|n| n.checked_sub(1)) {
+            Some(slot) if self.own_slot(slot) => Some(self.slots[slot].function).filter(|&f| f != Value::UNBOUND).unwrap_or(Value::NIL),
+            _ => function,
+        }
+    }
     /// `mapbacktrace`'s (EVALD FUNCTION ARGS FLAGS) for ENTRY.
     pub(super) fn backtrace_frame_values(&mut self, entry: Entry) -> [Value; 4] {
-        let function = self.backtrace_function(entry);
-        // A call of one of the VM's own subrs names the subr, not its symbol.
-        let function = match function.index_if(7).and_then(|n| n.checked_sub(1)) {
-            Some(slot) if self.vm_symbol(function) => Some(self.slots[slot].function).filter(|&f| f != Value::UNBOUND).unwrap_or(Value::NIL),
-            _ => function,
-        };
+        let function = self.lisp_frame_function(self.backtrace_function(entry));
         let args = self.backtrace_arguments(entry).to_vec();
         let args = self.list_value(&args);
         let flags = self.backtrace_flags(entry);
