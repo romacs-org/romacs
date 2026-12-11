@@ -249,7 +249,7 @@ impl Leaf<'_> {
         if pass.stopped { return Ok(Conversion::Stopped); }
         let mut bytes = Vec::new();
         match codec {
-            Codec::Utf16 => self.coding_encode_utf16(attrs, bom, &tokens, mode, &mut bytes)?,
+            Codec::Utf16 => self.coding_encode_utf16(attrs, bom, &tokens, mode, &mut bytes, pass)?,
             Codec::Charset => self.coding_encode_charset(attrs, &tokens, &mut bytes)?,
             Codec::Iso2022 => bytes = self.coding_encode_iso_2022(attrs, &tokens, mode == 2)?,
             Codec::Mule => bytes = self.coding_encode_emacs_mule(attrs, &tokens)?,
@@ -267,13 +267,13 @@ impl Leaf<'_> {
                 }
             }
         }
-        Ok(Conversion::plain(system.name, bytes, false))
+        Ok(if pass.stopped { Conversion::Stopped } else { Conversion::plain(system.name, bytes, false) })
     }
 
     fn coding_decode_tokens(&mut self, system: StringCoding, codec: Codec, bom: Value, tokens: Vec<CodingToken>, pass: &mut Pass) -> ConversionResult {
         let attrs = system.attrs;
         // UTF-16 line ends are characters, found and converted after decoding.
-        let tokens = if codec == Codec::Utf16 { self.coding_decode_utf16(attrs, bom, &tokens, &mut pass.stream)? } else { tokens };
+        let tokens = if codec == Codec::Utf16 { self.coding_decode_utf16(attrs, bom, &tokens, pass)? } else { tokens };
         let detected = if !system.inhibit_eol && self.kind(system.eol) == Kind::Vector { coding_eol(&tokens) } else { None };
         let mode = detected.unwrap_or_else(|| self.coding_eol_mode(system));
         let precise = if let Some(mode) = detected { self.vector_get(system.eol, num(mode as i64))? } else { system.name };
@@ -314,39 +314,18 @@ impl Leaf<'_> {
     /// a broken one yields its two bytes as characters (and, as in GNU, a
     /// non-surrogate after it leaves the high half pending); an odd final
     /// byte stays a raw byte and a final pending high surrogate is dropped.
-    fn coding_decode_utf16(&mut self, attrs: Value, bom: Value, tokens: &[CodingToken], stream: &mut Option<coding_safe::StreamPass>) -> std::result::Result<Vec<CodingToken>, Fault> {
+    fn coding_decode_utf16(&mut self, attrs: Value, bom: Value, tokens: &[CodingToken], pass: &mut Pass) -> std::result::Result<Vec<CodingToken>, Fault> {
         let big = self.vector_get(attrs, num(25))? == self.intern("big");
-        Ok(coding_safe::decode_utf16_tokens(tokens, big, bom == Value::TRUE, stream))
+        Ok(coding_safe::decode_utf16_tokens(tokens, big, bom == Value::TRUE, pass))
     }
     /// coding.c encode_coding_utf_16: a BOM unless the system has none,
     /// then each character as one unit or a surrogate pair; raw bytes and
     /// other non-Unicode characters become the default character. Line ends
     /// convert as characters.
-    fn coding_encode_utf16(&mut self, attrs: Value, bom: Value, tokens: &[CodingToken], mode: usize, bytes: &mut Vec<u8>) -> std::result::Result<(), Fault> {
+    fn coding_encode_utf16(&mut self, attrs: Value, bom: Value, tokens: &[CodingToken], mode: usize, bytes: &mut Vec<u8>, pass: &mut Pass) -> std::result::Result<(), Fault> {
         let big = self.vector_get(attrs, num(25))? == self.intern("big");
         let default = self.vector_get(attrs, num(11))?.integer_value().unwrap_or(32) as u32;
-        let mut emit = |u: u32| {
-            let pair = [(u >> 8) as u8, u as u8];
-            bytes.extend(if big { pair } else { [pair[1], pair[0]] });
-        };
-        if bom != Value::NIL { emit(0xFEFF); }
-        for &token in tokens {
-            let c = match token {
-                CodingToken::Byte(b) if b < 128 => u32::from(b),
-                CodingToken::Byte(_) => default,
-                CodingToken::Character(c) if c > 0x10FFFF => default,
-                CodingToken::Character(c) => c,
-            };
-            if c == u32::from(b'\n') && mode != 0 {
-                emit(u32::from(b'\r'));
-                if mode == 2 { continue; }
-            }
-            if c < 0x10000 { emit(c); } else {
-                let c = c - 0x10000;
-                emit((c >> 10) + 0xD800);
-                emit((c & 0x3FF) + 0xDC00);
-            }
-        }
+        coding_safe::encode_utf16_tokens(tokens, (big, default, bom != Value::NIL), mode, bytes, pass);
         Ok(())
     }
     /// coding.c decode_coding_charset: each byte's charset-valids entry
@@ -662,7 +641,7 @@ impl Pass {
         Self { stop, stopped: false, stream: None }
     }
     /// Whether the pass goes on past this chunk.
-    fn check(&mut self) -> bool {
+    pub(super) fn check(&mut self) -> bool {
         if !self.stopped { self.stopped = self.stop.due(); }
         !self.stopped
     }

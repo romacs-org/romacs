@@ -126,6 +126,18 @@ impl Vm {
         let slot = self.known_slot(crate::known::Known::Obarray);
         self.var(slot)
     }
+    /// The obarray a read interns into while `obarray` holds other than
+    /// the initial one (lread.c reads into `Vobarray`); None for the
+    /// initial one, whose symbols the reader interns by name.
+    pub(crate) fn reading_obarray(&self) -> Option<Value> {
+        let slot = self.known_slots[crate::known::Known::Obarray as usize];
+        if slot == usize::MAX { return None; }
+        let table = self.var(slot);
+        match self.object_if(table) {
+            Some(Object::Obarray(table)) if table.initial => None,
+            _ => Some(table),
+        }
+    }
     pub(super) fn resolve_obarray(&mut self, mut value: Value) -> std::result::Result<Value, prim::Fault> {
         if value == Value::NIL { value = self.initial_obarray(); }
         if matches!(self.object_if(value), Some(Object::Obarray(_))) { return Ok(value); }
@@ -262,7 +274,8 @@ impl Vm {
         let initial = matches!(self.object_if(table), Some(Object::Obarray(t)) if t.initial);
         if initial {
             let name = if symbol == Value::NIL { "nil".to_owned() } else if symbol == Value::TRUE { "t".to_owned() } else { self.symbol_names[symbol.payload() as usize - 1].clone() };
-            if let Some(&slot) = self.names.get(&name).filter(|&&slot| Value::reference(slot + 1, 7) == symbol) {
+            // A VM symbol of its own is in no obarray (names.rs).
+            if let Some(&slot) = self.names.get(&name).filter(|&&slot| Value::reference(slot + 1, 7) == symbol && self.in_initial_obarray(slot)) {
                 self.names.remove(&name);
                 self.special_changes += 1;
                 self.set_initial_obarray(slot, false);

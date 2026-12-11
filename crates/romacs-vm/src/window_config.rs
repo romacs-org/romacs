@@ -397,7 +397,7 @@ impl Vm {
             self.window_mut(window)?.use_time = count;
             let buffer = self.window(window)?.buffer;
             self.set_buffer_cell(buffer);
-            self.record_buffer_model(buffer);
+            self.record_buffer_model(buffer)?;
             recorded = Some(buffer);
         }
         self.display_state.version += 1;

@@ -33,12 +33,12 @@ impl Vm {
         self.alloc_cons(car, cdr)
     }
     fn sparse_keymap(&mut self, prompt: Value) -> Value {
-        let head = self.keymap_symbol("keymap");
+        let head = self.known_symbol(crate::known::Known::Keymap);
         if prompt == Value::NIL { self.list_value(&[head]) }
         else { self.list_value(&[head, prompt]) }
     }
     pub(super) fn dense_keymap(&mut self, prompt: Value) -> Value {
-        let head = self.keymap_symbol("keymap");
+        let head = self.known_symbol(crate::known::Known::Keymap);
         let table = self.allocate_object(Object::CharTable(Box::new(char_table::CharTable::new(head))));
         if prompt == Value::NIL { self.list_value(&[head, table]) }
         else { self.list_value(&[head, table, prompt]) }
@@ -68,7 +68,7 @@ impl Vm {
         // empty and its local-function-key-map inherits function-key-map.
         let decode = self.sparse_keymap(Value::NIL);
         self.declare_special_raw("input-decode-map", decode);
-        let head = self.keymap_symbol("keymap");
+        let head = self.known_symbol(crate::known::Known::Keymap);
         let local = self.keymap_cons(head, self.var(self.names["function-key-map"]));
         self.declare_special_raw("local-function-key-map", local);
         for (name, alias, event) in [("esc-map", "ESC-prefix", 27), ("ctl-x-map", "Control-X-prefix", 24)] {
@@ -77,7 +77,7 @@ impl Vm {
             // Through the one writer of a function cell, which moves the
             // slot's version on: a call site that cached what the alias named
             // before must not go on trusting it.
-            self.define_function(slot, map, false).expect("a function cell's version");
+            self.define_function(slot, map, crate::symbols::MacroCell::No).expect("a function cell's version");
             let global = self.var(self.names["global-map"]);
             self.keymap_store(global, Value::integer(event).unwrap(), Value::reference(slot + 1, 7), false).unwrap();
         }
@@ -122,7 +122,7 @@ impl Vm {
         }
     }
     pub(super) fn resolve_keymap(&self, value: Value) -> Option<Value> {
-        self.resolve_keymap_as(value, Value::reference(*self.names.get("keymap")? + 1, 7))
+        self.resolve_keymap_as(value, Value::reference(self.known_slot_peek(crate::known::Known::Keymap)? + 1, 7))
     }
     /// `resolve_keymap' with KEYMAP, the symbol, already found: a walk
     /// resolves every entry it meets.
@@ -155,7 +155,7 @@ impl Vm {
     /// function is a keymap's autoload, `(autoload FILE DOC INTERACTIVE
     /// keymap)', is a keymap before its file loads.
     pub(crate) fn autoloaded_keymap(&self, object: Value) -> bool {
-        let (Some(&autoload), Some(&keymap)) = (self.names.get("autoload"), self.names.get("keymap")) else { return false };
+        let (Some(&autoload), Some(keymap)) = (self.names.get("autoload"), self.known_slot_peek(crate::known::Known::Keymap)) else { return false };
         if object == Value::NIL || object.index_if(7).is_none() { return false; }
         let mut value = object;
         for _ in 0..=self.slots.len() {
@@ -229,13 +229,13 @@ impl Vm {
     /// the walk ends.  FOUND otherwise.
     fn keymap_prefixes(&mut self, found: Option<Value>, prefixes: &[Value]) -> Option<Value> {
         if prefixes.len() < 2 { return found; }
-        let head = self.keymap_symbol("keymap");
+        let head = self.known_symbol(crate::known::Known::Keymap);
         let composed: Vec<Value> = std::iter::once(head).chain(prefixes.iter().copied()).collect();
         Some(self.list_value(&composed))
     }
     pub(super) fn keymap_store(&mut self, map: Value, event: Value, value: Value, remove: bool) -> Result<()> {
         self.note_keymap_change();
-        let keymap_symbol = Value::reference(self.names["keymap"] + 1, 7);
+        let keymap_symbol = self.known_symbol(crate::known::Known::Keymap);
         let range = self.character_range(event)?;
         // GNU uses t for an explicit nil binding in a char-table; nil means absent.
         let table_value = if remove { Value::NIL } else if value == Value::NIL { Value::TRUE } else { value };
@@ -311,7 +311,7 @@ impl Vm {
         if !remove {
             // A range this keymap has no char-table for gets a new one.
             let binding = if let Some((from, to)) = range {
-                let head = self.keymap_symbol("keymap");
+                let head = self.known_symbol(crate::known::Known::Keymap);
                 let table = self.allocate_object(Object::CharTable(Box::new(char_table::CharTable::new(head))));
                 self.set_keymap_table_range(table, from, to, table_value)?;
                 table

@@ -536,13 +536,13 @@ impl Vm {
             return Ok(false);
         }
         let set = |value: Result<Value>| value.is_ok_and(|value| value != Value::NIL && value != Value::UNBOUND);
-        let (asks, functions) = (self.slot("romacs-fontify-after-frame"), self.slot("fontification-functions"));
+        let (asks, functions) = (self.known_slot(crate::known::Known::FontifyAfterFrame), self.known_slot(crate::known::Known::FontificationFunctions));
         if !set(self.value_in_buffer(asks, buffer)) || !set(self.value_in_buffer(functions, buffer)) {
             return Ok(false);
         }
-        let last = self.slot("real-last-command");
+        let last = self.known_slot(crate::known::Known::RealLastCommand);
         let last = self.variable_value(last)?;
-        if last != self.intern("self-insert-command") && last != self.intern("org-self-insert-command") {
+        if last != self.known_symbol(crate::known::Known::SelfInsertCommand) && last != self.intern("org-self-insert-command") {
             return Ok(false);
         }
         let limit = *limit.get_or_insert_with(|| self.treesit_show_limit());

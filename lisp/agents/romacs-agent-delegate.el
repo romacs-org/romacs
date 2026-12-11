@@ -20,6 +20,7 @@
 (require 'romacs-agent-issues)
 (require 'romacs-agent-task-read)
 (require 'romacs-agent-wake)
+(require 'romacs-agent-sent)
 
 ;;; Delegation (T3 Code's delegate_task, task_status, task_cancel)
 ;;
@@ -47,9 +48,9 @@
 
 (defun romacs-agent-tools--task (summary)
   "The session SUMMARY says (`romacs-agent-summary') as a task record, with
-what it does now (`romacs-agent-task-read-progress'); one still running
-says what to do next, and one whose plan offer waits on its user says so
-\(planOffered)."
+what it does now (`romacs-agent-task-read-progress') and had of its parent's
+messages (`romacs-agent-task-read-messages'); one still running says what to
+do next, and one whose plan offer waits on its user says so (planOffered)."
   (let* ((null (lambda (v) (or v :null)))
          (status (romacs-agent-tools--status summary))
          (task (romacs-mcp--object
@@ -69,14 +70,33 @@ says what to do next, and one whose plan offer waits on its user says so
                 "branch" (funcall null (romacs-agent-summary-branch summary))
                 "pendingApproval" (if (> (romacs-agent-summary-waiting-count summary) 0) t :false)
                 "limit" (romacs-agent-tools--limit-object summary)
-                "next" (if (equal status "running") (romacs-agent-tools--running-next summary) :null))))
+                "waitingOn" (romacs-agent-tools--waiting-on summary status)
+                "next" (if (romacs-agent-tools--goes-by-itself-p summary status)
+                           (romacs-agent-tools--running-next summary)
+                         :null))))
     (when (romacs-agent-summary-plan-offer-waits summary) (puthash "planOffered" t task))
-    (maphash (lambda (key value) (puthash key value task)) (romacs-agent-task-read-progress summary))
+    (dolist (more (list (romacs-agent-task-read-progress summary) (romacs-agent-task-read-messages summary)))
+      (maphash (lambda (key value) (puthash key value task)) more))
     task))
 
+(defun romacs-agent-tools--status-of (arguments)
+  "romacs_task_status's answer to ARGUMENTS: the whole record of task
+taskId (`romacs-agent-tools--task'), with sentMessages, what became of
+the caller's messages to it (`romacs-agent-sent-messages')."
+  (romacs-mcp--instance arguments)
+  (let* ((caller (romacs-agent-tools--caller))
+         (mine (and-let* ((caller) (own (romacs-agent-summary caller))) (romacs-agent-summary-messages own))))
+    (romacs-agent-tools--told (romacs-agent-tools--resolve (gethash "taskId" arguments))
+                              (lambda (id)
+                                (let* ((summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
+                                  (puthash "sentMessages"
+                                           (romacs-agent-sent-messages id (romacs-agent-summary-messages summary) caller mine)
+                                           task)
+                                  task)))))
+
 (defconst romacs-agent-tools--ack-keys
-  '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "next"
-    "planOffered")
+  '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "waitingOn"
+    "next" "planOffered" "lastMessageRead" "unreadMessages" "queued")
   "The fields of a task's record (`romacs-agent-tools--task') an action on
 it answers with: what its caller acts on next.")
 
@@ -151,8 +171,7 @@ or, its journal a copy of some of them, whichever are more."
                     (`(,end . 0) (+ in-journal (or (romacs-agent-events-turns session end) 0)))
                     (_ (max in-journal (or (romacs-agent-events-turns session) 0))))))
       (when (> count (romacs-agent-turns session))
-        (setf (romacs-agent-turns session) count)
-        (romacs-agent--summary-stale (romacs-agent-id session))))))
+        (romacs-agent--turns-counted session count)))))
 
 (defun romacs-agent-tools--told (id answer)
   "Return ANSWER applied to ID after ensuring session ID is loaded."
@@ -163,19 +182,6 @@ or, its journal a copy of some of them, whichever are more."
   "Return the task with exact ID or a unique visible prefix matching ID
 \(`romacs-agent-tools--resolve'), to act on."
   (romacs-agent-get (romacs-agent-tools--resolve id)))
-
-(defun romacs-agent-tools--limit-object (summary)
-  "The last end at its instance's usage limit of the session SUMMARY says,
-with the instances that have room, as a task record says it; or null."
-  (if-let* ((limited (romacs-agent-summary-limited summary)))
-      (romacs-mcp--object
-       "provider" (plist-get limited :provider) "model" (or (plist-get limited :model) :null)
-       "text" (or (plist-get limited :text) :null)
-       "window" (or (plist-get limited :window) :null) "resets" (or (plist-get limited :resets) :null)
-       "alternatives" (vconcat (mapcar (lambda (a) (romacs-mcp--object "provider" (plist-get a :provider)
-                                                                       "lossless" (if (plist-get a :lossless) t :false)))
-                                       (romacs-agent-summary-alternatives summary))))
-    :null))
 
 (defconst romacs-agent-tools--child-note
   "You are a delegated task: your parent sees only your final reply.  Do the work yourself, \
@@ -225,13 +231,17 @@ otherwise withdraw the call (and retire this wait) and drop its answer."
      (lambda ()
        (let* ((summary (romacs-agent-summary-held child))
               (status (romacs-agent-tools--status summary)) (seq (romacs-agent-summary-done-seq summary)))
-         (cond ((member status '("completed" "failed"))
+         ;; Waiting on its watches alone, its turn is over: its result too.
+         (cond ((or (member status '("completed" "failed" "limited"))
+                    (and (equal status "waiting") (not (romacs-agent-tools--at-work-p summary))))
                 (let ((new (romacs-agent-tools--wanted-p child seq)))
                   (when new (romacs-agent-tools--answer child seq))
                   (list (romacs-agent-tools--ack
                          child (and new (romacs-agent-tools--wake-result
                                          (romacs-agent-id child) (or (romacs-agent-summary-reply summary) "")))))))
-               ((member status '("cancelled" "waiting")) (list (romacs-agent-tools--ack child)))
+               ((and (member status '("cancelled" "waiting"))
+                     (not (romacs-agent-tools--goes-by-itself-p summary status)))
+                (list (romacs-agent-tools--ack child)))
                ((> (float-time) deadline)
                 (let ((ack (romacs-agent-tools--ack child))) (puthash "waitTimedOut" t ack) (list ack))))))
      deadline)))
@@ -423,16 +433,6 @@ harness runs a process a turn) is queued or sent."
 turn (into it with steer), in place of what the sender has waiting, or
 cutting the turn short.  `steer' is taken as a mode too, as it was one.")
 
-(defun romacs-agent-tools--sent-by-p (item caller)
-  "Whether ITEM, waiting, is CALLER's own messages (a session id, or nil
-for outside Romacs) and nothing else: no task's result, no other sender's."
-  (let ((messages (romacs-agent-item-messages item)))
-    (and messages
-         (cl-every (lambda (message)
-                     (and (not (plist-get message :wake))
-                          (equal (plist-get (plist-get message :from) :session) caller)))
-                   messages))))
-
 (defvar romacs-agent-tools--replacing nil
   "The session a `replace' admits into, its messages held meanwhile.")
 
@@ -441,14 +441,6 @@ for outside Romacs) and nothing else: no task's result, no other sender's."
   (eq session romacs-agent-tools--replacing))
 
 (add-hook 'romacs-agent-hold-functions #'romacs-agent-tools--replacing-p)
-
-(defun romacs-agent-tools--waiting-from (target caller)
-  "CALLER's messages waiting for TARGET that a `replace' takes the place
-of: not one being written already."
-  ;; A copy: the queue's tail, shared, grows as the replacement is queued.
-  (cl-remove-if-not (lambda (item) (and (romacs-agent-tools--sent-by-p item caller)
-                                        (not (memq (romacs-agent-item-held item) '(sending written)))))
-                    (copy-sequence (romacs-agent-queue target))))
 
 (defun romacs-agent-tools--send-route (target caller sender)
   "Whether CALLER may send to the session the summary TARGET says, needs a
@@ -488,13 +480,13 @@ child, sibling, or external."
 \(`romacs-agent-tools--send-modes'), answering IN-REPLY-TO when given;
 BY-USER, SENDER's user wrote it.  A sibling's parent gets a copy with
 its next wake.  Answer TARGET's task record (`romacs-agent-tools--ack')
-and the message's id."
+and the message's id and number."
   (when (string-empty-p (string-trim (or text ""))) (user-error "message is empty"))
   (unless (member mode (cons "steer" romacs-agent-tools--send-modes))
     (user-error "mode must be one of %s" (string-join romacs-agent-tools--send-modes ", ")))
   (let* ((caller (and sender (romacs-agent-id sender)))
          (kind (romacs-agent-tools--kind sender target))
-         (message (romacs-agent-tools--message kind sender in-reply-to by-user))
+         (message (romacs-agent-sent-numbered target (romacs-agent-tools--message kind sender in-reply-to by-user)))
          (delivery nil))
     (let ((replaced (and (equal mode "replace") (romacs-agent-tools--waiting-from target caller))))
       (if (not replaced)
@@ -504,7 +496,9 @@ and the message's id."
         ;; so each stays all data the store keeps; a refusal keeps them.
         (let ((romacs-agent-tools--replacing target))
           (setq delivery (romacs-agent-tools--tell target text (intern mode) nil (list message)))
-          (dolist (item replaced) (romacs-agent--dequeue target item)))
+          (dolist (item replaced)
+            (romacs-agent-sent-record target item 'superseded)
+            (romacs-agent--dequeue target item)))
         (condition-case err
             (romacs-agent--dispatch target)
           (error
@@ -518,8 +512,7 @@ and the message's id."
       (let ((parent (plist-get (romacs-agent-options target) :parent)))
         (puthash parent (append (gethash parent romacs-agent-tools--copies) (list (list sender target mode text)))
                  romacs-agent-tools--copies)))
-    (let ((record (romacs-agent-tools--ack target)))
-      (puthash "messageId" (plist-get message :id) record)
+    (let ((record (romacs-agent-sent-acked (romacs-agent-tools--ack target) message)))
       ;; What became of it, a steer asked for included: T3 Code's delivery.
       (puthash "delivery" (symbol-name delivery) record)
       record)))

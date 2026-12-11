@@ -507,8 +507,8 @@ impl Reader<'_, '_, '_, '_, '_> {
         let start = self.at - 1;
         let escaped = self.symbol_token(first)?;
         let name = key_text(&self.token)?;
-        let atom = self.m.leaf((name, escaped, self.shorthands), build::atom)?;
-        self.located(atom, start)
+        let atom = self.m.leaf((name, escaped, self.shorthands), build::atom);
+        self.built(atom).and_then(|atom| self.located(atom, start))
     }
     /// The atom rooted at ROOT, read at START: a symbol, with its position
     /// while positioning symbols.
@@ -957,8 +957,8 @@ impl Reader<'_, '_, '_, '_, '_> {
             self.at += taken;
             if self.steps.tick() { self.poll()?; }
             let name = key_text(&self.token)?;
-            let atom = self.m.leaf((name, false, self.shorthands), build::atom)?;
-            self.items.push(atom);
+            let atom = self.m.leaf((name, false, self.shorthands), build::atom);
+            self.built(atom).map(|atom| self.items.push(atom))?;
         }
     }
     /// Whether a test collects between subforms (`form`), which an atom
@@ -1083,7 +1083,7 @@ impl Reader<'_, '_, '_, '_, '_> {
         120 | 88 => self.radix_integer(16),
         c @ 48..=57 => self.numbered_dispatch(c, depth),
         // ## -- the interned symbol whose name is empty.
-        35 => Ok(self.m.leaf(("", true), build::symbol)),
+        35 => { let symbol = self.m.leaf(("", true), build::symbol); self.built(symbol) }
         // #:X uninterned, #_X without shorthand: a
         // symbol whatever the token looks like; nothing after it is
         // the empty name.
@@ -1095,7 +1095,7 @@ impl Reader<'_, '_, '_, '_, '_> {
             };
             let name = key_text(&self.token)?;
             let symbol = self.m.leaf((name, !uninterned), build::symbol);
-            self.located(symbol, start)
+            self.built(symbol).and_then(|symbol| self.located(symbol, start))
         }
         // #! starts an executable file's first line: skip it.
         33 => {

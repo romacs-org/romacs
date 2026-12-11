@@ -45,6 +45,8 @@ use std::ffi::OsString;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
+mod keyed;
+
 /// The format written to the manifest.
 pub const FORMAT: &str = "romacs-world 3";
 /// Set in a builder: the store it publishes to.
@@ -544,10 +546,8 @@ impl World {
     /// bound; with REPLAY, when its records also still hold.
     fn read_only(store: &Path, recipe: Vec<String>, replay: bool) -> Result<(World, std::fs::File), Json> {
         let fail = |e: std::io::Error| json!({"store": e.to_string()});
-        let store = store_path(store).map_err(fail)?;
-        checked_store(&store, host::getenv("HOME").map(PathBuf::from).as_deref()).map_err(fail)?;
-        let key = world_key(&store, &recipe, false).map_err(fail)?;
-        let world = World { store, key, recipe };
+        checked_store(&store_path(store).map_err(fail)?, host::getenv("HOME").map(PathBuf::from).as_deref()).map_err(fail)?;
+        let world = World::keyed(store, recipe).map_err(fail)?;
         let manifest = if replay { world.checked_manifest(false, None) } else { world.published_manifest() }
             .map_err(|reason| world.explained(reason))?;
         let image = world.checked_image(&manifest, false)?;

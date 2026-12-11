@@ -257,6 +257,8 @@ impl Leaf<'_> {
         let mut walk = crate::annotations::TailWalk::new(object);
         let mut tail = object;
         while let Some((car, cdr)) = self.pair(tail) {
+            // A repeated key writes nothing, but its entry still counts.
+            if depth.steps.tick() { self.native_poll()?; }
             let (key, value, next) = if alist {
                 let (key, value) = self.pair(car).ok_or_else(|| Fault::Wrong("consp", car))?;
                 (key, value, cdr)
@@ -265,13 +267,19 @@ impl Leaf<'_> {
                 (car, value, next)
             };
             if seen.insert(key) {
-                let name = self.symbol_name_ref(key)?.as_bytes();
+                let bare = self.vm.sympos_bare(key);
+                let symbol = self.symbol_key(bare).ok_or_else(|| Fault::Wrong("symbolp", key))?;
                 if !first { out.push(b','); }
                 first = false;
+                // The name as `symbol-name' gives it, never its escaped key.
                 // GNU elides the colon if the byte after it is nonzero.
-                let skip = usize::from(!alist && name.first() == Some(&b':')
-                    && name.get(1).is_some_and(|&byte| byte != 0));
-                out_string(out, name, true, skip).ok_or_else(|| Fault::Wrong("json-value-p", key))?;
+                let written = self.read_symbol_name(bare, symbol, |name| {
+                    let skip = usize::from(!alist && name.bytes.first() == Some(&b':')
+                        && name.bytes.get(1).is_some_and(|&byte| byte != 0));
+                    out_string(out, name.bytes, name.multibyte, skip)
+                });
+                // GNU's error names the name itself, `symbol-name''s string.
+                if written.is_none() { return Err(Fault::Wrong("json-value-p", self.symbol_name_value(bare)?)); }
                 out.push(b':');
                 self.json_out(out, depth, conf, value)?;
             }

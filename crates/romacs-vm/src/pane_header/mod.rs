@@ -104,9 +104,9 @@ impl Vm {
         };
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         state.name.hash(&mut hasher);
-        let format_slot = self.slot("frame-title-format");
+        let format_slot = self.known_slot(crate::known::Known::FrameTitleFormat);
         let format_val = self.variable_value(format_slot)?;
-        let multi_slot = self.slot("multiple-frames");
+        let multi_slot = self.known_slot(crate::known::Known::MultipleFrames);
         let multi = self.variable_value(multi_slot)? != Value::NIL;
         let mut fmt_hasher = std::collections::hash_map::DefaultHasher::new();
         let mut budget = 64;

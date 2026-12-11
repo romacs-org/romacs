@@ -2,6 +2,7 @@
 //! with weak tables of every kind, id reuse and exhaustion, portable
 //! hashing across region ids and intern orders, world-capture refusal.
 use super::*;
+use super::pressure::COLLECT_AT;
 
 fn vm() -> Vm {
     let mut vm = Vm::new();
@@ -319,6 +320,22 @@ fn crossing_region_threshold_collects_before_exhaustion() {
     assert!(vm.gc.stats.collections > collections, "crossing COLLECT_AT triggered a full collection");
     assert!(!vm.allocation.collect_full, "collection cleared the region-pressure request");
     assert!(vm.region_count() < COLLECT_AT, "{} regions live after crossing COLLECT_AT", vm.region_count());
+}
+
+/// romacs#366: regions held past `COLLECT_AT` do not collect at every
+/// poll, a collection that frees none of them; dropped, they still go.
+#[test]
+fn held_regions_past_the_threshold_do_not_collect_at_every_poll() {
+    let mut vm = vm();
+    eval(&mut vm, "(setq gc-cons-threshold 1000000000)");
+    let collections = vm.gc.stats.collections;
+    assert_eq!(eval(&mut vm, &format!("(progn (defvar held nil) (dotimes (i {}) (push (freeze (list i)) held)))", COLLECT_AT + 512)), "nil");
+    let futile = vm.gc.stats.collections - collections;
+    assert!(futile <= 2, "{futile} collections while every region stayed held");
+    assert_eq!(vm.region_count(), COLLECT_AT + 512);
+    eval(&mut vm, "(setq held nil)");
+    assert_eq!(eval(&mut vm, &format!("(dotimes (i {}) (freeze (list i)))", MAX_REGIONS + 256)), "nil");
+    assert!(vm.region_count() < COLLECT_AT, "{} regions live once dropped", vm.region_count());
 }
 
 #[test]

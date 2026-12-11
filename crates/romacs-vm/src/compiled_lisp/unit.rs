@@ -438,9 +438,12 @@ impl Install<'_> {
         let nodes = (0..n).map(|_| read_node(r)).collect::<Result<Vec<_>>>()?;
         let n = r.count()?;
         let symbols = Symbols { names: self.slots, uninterned: &uninterned, specials: Some(self.specials) };
-        let (headers, refs): (Vec<Function>, Vec<Option<BodyRefs>>) = (0..n)
+        let (mut headers, refs): (Vec<Function>, Vec<Option<BodyRefs>>) = (0..n)
             .map(|_| function_codec::read_function(r, self.bytes, symbols, vm).map(|(f, l)| (f, Some(l))))
             .collect::<Result<Vec<_>>>()?.into_iter().unzip();
+        for function in &mut headers {
+            function.artifact = true;
+        }
         let entry = r.n()?;
         validate(&headers, &refs, &nodes, entry)?;
         let (ids, _) = function_codec::install(vm, headers, refs, self.bytes, self.slots, |vm, ids| {

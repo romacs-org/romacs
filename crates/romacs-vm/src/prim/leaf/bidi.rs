@@ -37,9 +37,10 @@ impl Leaf<'_> {
             Ok(if leaf.is_readable_string(value) { value }
                 else { leaf.vm.allocate_object(Object::String(Box::new(crate::data::LispString::new(default)))) })
         };
+        // The trailing blank's pattern is no option: always the default.
         let patterns = [regexp(self, "bidi-paragraph-start-re", bidi::START_RE)?,
             regexp(self, "bidi-paragraph-separate-re", bidi::SEPARATE_RE)?,
-            regexp(self, "#:vm2-bidi-trailing-blank", bidi::TRAILING_BLANK_RE)?];
+            self.vm.allocate_object(Object::String(Box::new(crate::data::LispString::new(bidi::TRAILING_BLANK_RE))))];
         let direction = self.vm.with_buffer_looking_at(&patterns, |text, point, looks| {
             bidi::paragraph_direction(text, point, &mut |re, at| looks(re as usize, at))
         })?;

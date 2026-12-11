@@ -780,27 +780,12 @@ impl Vm {
         self.display_state.version += 1;
         Ok(())
     }
-    /// buffer.c record_buffer's list: BUFFER, when in it, first.
-    pub(crate) fn record_buffer_model(&mut self, buffer: Value) {
-        if let Some(node) = self.order_node(buffer) { self.buffer_order.move_to_front(node); }
-    }
-    /// Fbury_buffer_internal: BUFFER, when in the buffer list, moves to its
-    /// end. A killed buffer is in no list and stays out (GNU's own crashes).
-    pub(crate) fn bury_buffer_model(&mut self, buffer: Value) {
-        if let Some(node) = self.order_node(buffer) { self.buffer_order.move_to_back(node); }
-    }
     /// The buffers LEAD, in their order and each once, move to the front of
     /// the buffer list, ahead of the rest in theirs; one not in it is skipped.
     pub(crate) fn lead_buffer_order(&mut self, lead: &[Value]) {
         let mut seen = std::collections::HashSet::new();
         let leaders: Vec<u32> = lead.iter().filter(|b| seen.insert(b.0)).filter_map(|&b| self.order_node(b)).collect();
         for &node in leaders.iter().rev() { self.buffer_order.move_to_front(node); }
-    }
-    /// BUFFER leaves the buffer list (its kill).
-    pub(crate) fn unlist_buffer(&mut self, buffer: Value) {
-        if let Ok(state) = self.buffer_state_mut(buffer) && let Some(node) = state.order_node.take() {
-            self.buffer_order.release(node);
-        }
     }
     pub(crate) fn order_node(&self, buffer: Value) -> Option<u32> {
         self.buffer_state(buffer).ok().and_then(|s| s.order_node)
@@ -904,7 +889,7 @@ impl Vm {
         {
             self.set_var(slot, Value::UNBOUND);
         }
-        self.unlist_buffer(value);
+        self.unlist_buffer(value)?;
         let index = value.index(0)? - 1;
         let windows: Vec<Value> = self.referrers().windows.clone().into_iter().filter_map(|i| {
             match &self.objects[i] {
@@ -921,11 +906,11 @@ impl Vm {
                 self.set_marker_object(pt, point, replacement)?;
                 self.set_marker_object(start, Value::integer(1)?, replacement)?;
                 self.show_in_window(window, replacement)?;
+                self.note_buffer_shown(replacement)?;
                 let w = self.window_mut(window)?;
                 // replace_buffer_in_windows_safely undedicates the window.
                 w.dedicated = Value::NIL;
-                w.end_distance = 0;
-                w.end_valid = false;
+                (w.end_distance, w.end_valid) = (0, false);
                 w.vscroll_px = 0;
             }
             if self.buffer_cell() == value {
@@ -1332,7 +1317,7 @@ impl Vm {
                 _ => None,
             };
             if let Some(o) = replacement {
-                *self.objects.entry_mut(index) = o;
+                self.treesit_replace_buffer(index, self.buffer_cell(), o);
             }
             if n != 1 {
                 return Err("wrong primitive arity".into());
@@ -1370,7 +1355,7 @@ impl Vm {
             _ => None,
         };
         if let Some(o) = replacement {
-            *self.objects.entry_mut(index) = o;
+            self.treesit_replace_buffer(index, buffer, o);
             self.adopt_overlays(buffer, overlays)?;
             self.setup_buffer_process_decoder(buffer)?;
         }
@@ -2639,27 +2624,6 @@ impl Vm {
         Ok(None)
     }
 
-    fn text_property_category(
-        &mut self,
-        category: Value,
-        property: Value,
-    ) -> std::result::Result<Value, crate::prim::Fault> {
-        use crate::prim::Fault;
-        let slot = self.known_slot(Known::OverridingPlistEnvironment);
-        let environment = self.change_value(slot)?;
-        if let Some(entry) = self.text_property_find(environment, |entry| {
-            self.cons_pair(entry).is_ok_and(|(key, _)| key == category)
-        })? {
-            let (_, plist) = self.cons_pair(entry).map_err(Fault::Error)?;
-            let value = self.plist_lookup(plist, property);
-            if value != Value::NIL {
-                return Ok(value);
-            }
-        }
-        self.symbol_property(category, property)
-            .map_err(Fault::Error)
-    }
-
     /// textget over one character's properties PLIST (`char_properties'):
     /// the property itself, else its category's, an alias's, or the default.
     pub(crate) fn text_property_in(
@@ -2675,7 +2639,7 @@ impl Vm {
         if let Some(category) = plist.property(Key::CATEGORY)
             && Key::of(category).is_some()
         {
-            let value = self.text_property_category(category, symbol)?;
+            let value = self.get_property(category, symbol)?;
             if value != Value::NIL {
                 return Ok(value);
             }

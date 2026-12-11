@@ -251,6 +251,7 @@ mod control_tests {
                 ControlKind::Resume {
                     exit: Escape::Normal(Value::TRUE),
                     diagnostic: None,
+                    marks: crate::mutator::QuitMarks::default(),
                 },
                 "invalid image resume depth",
             ),
@@ -334,6 +335,7 @@ mod control_tests {
                 kind: ControlKind::Resume {
                     exit: Escape::Throw(tag, payload),
                     diagnostic: None,
+                    marks: crate::mutator::QuitMarks::default(),
                 },
                 dest: 0,
                 target: 0,
@@ -369,6 +371,7 @@ mod control_tests {
                 kind: ControlKind::Resume {
                     exit: Escape::Normal(payload),
                     diagnostic: None,
+                    marks: crate::mutator::QuitMarks::default(),
                 },
                 dest: 0,
                 target: 0,
@@ -380,6 +383,7 @@ mod control_tests {
             kind: ControlKind::Resume {
                 exit: Escape::Signal(conditions, payload),
                 diagnostic: None,
+                marks: crate::mutator::QuitMarks::default(),
             },
             dest: 0,
             target: 0,
@@ -1130,10 +1134,8 @@ enum ControlKind {
     Protect {
         end: usize,
     },
-    Resume {
-        exit: Escape,
-        diagnostic: Option<String>,
-    },
+    /// MARKS: the quit marks as the cleanup found them, which its resume restores.
+    Resume { exit: Escape, diagnostic: Option<String>, marks: crate::mutator::QuitMarks },
 }
 impl Control {
     fn is_cleanup(&self) -> bool {
@@ -1217,13 +1219,13 @@ pub(super) fn call_debugger<'a, 'b>(m: &mut Orch<'_, 'b, 'a>, mut gc: Gc<'_, 'b>
         let Some(&Escape::Error { conditions, object, .. }) = e.escape.as_ref() else { unreachable!("a pending error") };
         let sym = |name: &str| Form::Sym(name.into());
         let bind = |name: &str, value: &str| Form::List(vec![sym(name), sym(value)]);
-        let test = Form::List(vec![sym(DEBUGGER_HELPER), quoted(e.vm, conditions), quoted(e.vm, object)]);
+        let helper = Form::List(vec![sym(DEBUGGER_HELPER), quoted(e.vm, conditions), quoted(e.vm, object)]);
         let call = Form::List(vec![sym("funcall"), sym("debugger"), Form::List(vec![sym("quote"), sym("error")]), quoted(e.vm, object)]);
         let bindings = Form::List(vec![bind("debugger-may-continue", "t"), bind("inhibit-redisplay", "nil"),
                                        bind("inhibit-debugger", "t"), bind("inhibit-changing-match-data", "nil")]);
-        // GNU tests eligibility in C: the helper's calls are no stops for a
-        // `debug-on-next-call' (debug-on-event's). The debugger runs after the
-        // hold, so it may arm the variable again (`d').
+        // GNU tests eligibility in C: a failure of the helper's (a broken autoload) enters no debugger, which would call it again, and its calls are
+        // no stops for a `debug-on-next-call' (debug-on-event's). The debugger runs after the hold, so it may arm the variable again (`d').
+        let test = Form::List(vec![sym("let"), Form::List(vec![bind("inhibit-debugger", "t")]), helper]);
         e.vm.profiler.held += 1;
         (test, Form::List(vec![sym("let"), bindings, call]))
     });
@@ -1338,15 +1340,10 @@ fn land(e: &mut Engine<'_>, original: &Option<String>) -> Option<usize> {
     match control.kind {
         ControlKind::Protect { end } => {
             // Its cleanup runs until `Op::ResumeExit' pops the record.
+            let marks = e.vm.mutator.cleanup_begins();
             e.controls.push(Control {
-                kind: ControlKind::Resume {
-                    exit: escape,
-                    diagnostic: original.clone(),
-                },
-                dest: control.dest,
-                target: end,
-                dynamic: control.dynamic,
-                registry: None,
+                kind: ControlKind::Resume { exit: escape, diagnostic: original.clone(), marks },
+                dest: control.dest, target: end, dynamic: control.dynamic, registry: None,
             });
         }
         ControlKind::Catch(_) | ControlKind::Condition(_) => {
@@ -2435,7 +2432,7 @@ fn poll_quit(e: &mut Engine<'_>, word: u32) -> bool {
     crate::gap_probe::safepoint(Some(e.vm));
     if word & crate::quit::TURN_EXIT != 0 && !e.in_cleanup() && !e.vm.aftermath_held() {
         if word & crate::quit::TURN_CLOSED != 0 { e.vm.note_owner_terminal_closed(); }
-        e.vm.mutator.quit_unwinding = true;
+        e.vm.mutator.mark_quit();
         raise(e, "quit", &[]);
         return true;
     }
@@ -2449,7 +2446,7 @@ fn poll_quit(e: &mut Engine<'_>, word: u32) -> bool {
 fn interrupt_quit(e: &mut Engine<'_>) -> Option<Value> {
     if e.vm.process_interrupt_pending() && e.vm.isolate_quit_taken() {
         // A signal, not an engine failure: `condition-case' catches it.
-        e.vm.mutator.quit_unwinding = true;
+        e.vm.mutator.mark_quit();
         return Some(raise(e, "quit", &[]));
     }
     let escape = e.vm.maybe_quit()?;
@@ -2954,8 +2951,8 @@ fn direct_generic(mut e: Eng<'_, '_>, pc: Pc<'_>) -> Value {
     if target == Value::UNBOUND || target == Value::NIL {
         return raise_called(en, "void-function", slot_idx);
     }
-    // An autoload cell is resolved from its symbol, which it must name.
-    if target.tag_is(7) || target.tag_is(3) && (autoload(en, target) || lambda_list(en, target)) {
+    // An autoload cell is resolved from its symbol, which it must name; `t` is a symbol too.
+    if target.tag_is(7) || target == Value::TRUE || target.tag_is(3) && (autoload(en, target) || lambda_list(en, target)) {
         return invoke_full(e, pc, Value::reference(slot_idx + 1, 7), start, argc);
     }
     // GNU eval.c:3158-3160 names the called SYMBOL, not its cell's value.
@@ -4068,9 +4065,8 @@ fn take_step<'x>(
             // goes on, as `Op::ResumeExit` resumes a protect region's.
             if pc.is_k(1) && e.controls.len() > e.controls_base
                 && e.controls.last().is_some_and(Control::is_cleanup) {
-                let Some(Control { kind: ControlKind::Resume { exit, diagnostic }, .. }) = e.controls.pop() else {
-                    unreachable!("a cleanup's record resumes");
-                };
+                let Some(Control { kind: ControlKind::Resume { exit, diagnostic, marks }, .. }) = e.controls.pop() else { unreachable!("a cleanup's record resumes") };
+                e.vm.mutator.cleanup_ends(marks);
                 e.escape = Some(exit);
                 e.escape_hooked = true;
                 e.error = diagnostic;
@@ -4378,7 +4374,7 @@ fn t2_remember_leaf(e: &mut Engine<'_>, function: Value, target: Value, argc: us
 /// `None` after recording the fault.
 #[inline(always)]
 fn resolve_function(e: &mut Engine<'_>, target: Value) -> Option<Value> {
-    if !symbol_entry(target) {
+    if !symbol_entry(target) && target != Value::TRUE {
         return Some(target);
     }
     let Some((slot, _)) = remembered_slot(e, target) else {
@@ -4552,8 +4548,7 @@ fn remember_leaf(e: &mut Engine<'_>, site: usize, symbol: Value, target: Value, 
 fn t2_resolve(e: &mut Engine<'_>, target: Value) -> Option<Value> {
     let mut target = target;
     let mut aliases = 0;
-    while target.tag_is(7) && target != Value::UNBOUND {
-        let slot = target.payload() as usize - 1;
+    while let Some(slot) = called_slot(e.vm, target) {
         let Some(entry) = e.vm.slots.get(slot) else {
             fail(e, "invalid symbol");
             return None;
@@ -4570,6 +4565,12 @@ fn t2_resolve(e: &mut Engine<'_>, target: Value) -> Option<Value> {
         }
     }
     Some(target)
+}
+/// The slot whose function cell a call of TARGET reads: a symbol's, and
+/// `t`'s, which is no slot reference, by its name (`Leaf::cell_slot`).
+fn called_slot(vm: &Vm, target: Value) -> Option<usize> {
+    if target == Value::TRUE { return vm.names.get("t").copied(); }
+    (target.tag_is(7) && target != Value::UNBOUND).then(|| target.payload() as usize - 1)
 }
 /// Spread `apply`'s arguments at AT, the caller's end, where the callee's
 /// window will start; `None` after recording the error. A spread the file
@@ -5829,9 +5830,10 @@ fn cold_exit_control(e: &mut Engine<'_>, op: Op) -> Result<()> {
             let Some(control) = e.controls.pop() else {
                 return Err("invalid image resume depth".into());
             };
-            let ControlKind::Resume { exit, diagnostic } = control.kind else {
+            let ControlKind::Resume { exit, diagnostic, marks } = control.kind else {
                 return Err("invalid image resume region".into());
             };
+            e.vm.mutator.cleanup_ends(marks);
             match exit {
                 Escape::Normal(value) => {
                     e.set_reg(control.dest, value);
@@ -5929,7 +5931,7 @@ fn cold_step(e: &mut Engine<'_>, pc: Pc<'_>) -> Option<bool> {
                 // A native `defun` is GNU's defalias (autoload queue record).
                 e.vm.autoload_note_defalias(slot);
                 let value = e.reg(reg);
-                e.vm.define_function(slot, value, matches!(op, Op::DefineMacro(..)))?;
+                e.vm.define_function(slot, value, if matches!(op, Op::DefineMacro(..)) { crate::symbols::MacroCell::Made } else { crate::symbols::MacroCell::No })?;
             }
             Op::Const(..) | Op::Move(..) | Op::Cell(..) | Op::SetGlobal(..) | Op::Bind(..)
             | Op::Unbind(..) | Op::Closure(..) | Op::ReadCell(..) | Op::WriteCell(..)
@@ -6061,10 +6063,10 @@ mod register_tests {
         assert_eq!(vm.execute_raw(function).unwrap().as_integer().unwrap(), 6);
         let plus = vm.names["+"];
         let primitive = vm.slots[plus].function;
-        vm.define_function(plus, vm.slots[vm.names["replacement"]].function, false)
+        vm.define_function(plus, vm.slots[vm.names["replacement"]].function, crate::symbols::MacroCell::No)
             .unwrap();
         assert_eq!(vm.execute_raw(function).unwrap().as_integer().unwrap(), 42);
-        vm.define_function(plus, primitive, false).unwrap();
+        vm.define_function(plus, primitive, crate::symbols::MacroCell::No).unwrap();
         assert_eq!(vm.execute_raw(function).unwrap().as_integer().unwrap(), 6);
     }
 

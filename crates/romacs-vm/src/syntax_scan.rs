@@ -134,8 +134,11 @@ pub(crate) struct Options {
     pub multibyte_syntax_as_symbol: bool,
     pub open_paren_in_column_0_is_defun_start: bool,
     pub comment_use_syntax_ppss: bool,
-    /// `syntax-propertize--done' when `parse-sexp-lookup-properties' is set.
+    /// `syntax-propertize--done` when `parse-sexp-lookup-properties` is set,
+    /// `i64::MAX` where the live ZV, which GNU reads, leaves nothing pending;
+    /// that ZV, which a propertizer may move, where not the scan's own.
     pub propertize_done: Option<i64>,
+    pub propertize_zv: Option<i64>,
 }
 
 /// GNU's find_start_* cache, valid for the buffer being scanned.
@@ -396,10 +399,8 @@ impl<T: Text> Scanner<'_, T> {
     /// propertized, where `update_forward` stops, so the character before
     /// it is read one at a time.
     fn plain_limit(&self, stop: i64) -> i64 {
-        match self.options.propertize_done {
-            Some(done) if done < self.zv.char => stop.min(done - 1),
-            _ => stop,
-        }
+        let zv = self.options.propertize_zv.unwrap_or(self.zv.char);
+        self.options.propertize_done.filter(|&done| done < zv).map_or(stop, |done| stop.min(done - 1))
     }
     /// A step's quit poll: `Halt::Poll` when the text asks to stop.
     #[inline]
@@ -417,12 +418,9 @@ impl<T: Text> Scanner<'_, T> {
     /// where CHARPOS has reached `syntax-propertize--done', short of ZV.
     pub(crate) fn update_forward(&self, charpos: i64) -> R<()> {
         // UPDATE_SYNTAX_TABLE_FORWARD's just-in-time parse_sexp_propertize.
-        match self.options.propertize_done {
-            Some(done) if done <= charpos && done < self.zv.char => {
-                Err(Halt::Propertize(self.zv.char.min(charpos + 1), charpos))
-            }
-            _ => Ok(()),
-        }
+        let zv = self.options.propertize_zv.unwrap_or(self.zv.char);
+        let pending = self.options.propertize_done.is_some_and(|done| done <= charpos && done < zv);
+        if pending { Err(Halt::Propertize(zv.min(charpos + 1), charpos)) } else { Ok(()) }
     }
     /// SETUP_SYNTAX_TABLE (FROM, COUNT).
     fn setup(&self, from: i64, count: i64) -> R<()> {

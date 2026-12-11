@@ -105,6 +105,12 @@ impl Plist for Vec<(Key, Value)> {
     }
 }
 
+/// GNU `intervals_equal`: plists A and B hold the same keys, each with an
+/// `eq` value, in whatever order.
+pub(crate) fn same_plist(a: &[(Key, Value)], b: &[(Key, Value)]) -> bool {
+    a.len() == b.len() && a.iter().all(|pair| b.contains(pair))
+}
+
 /// Byte ranges where the `syntax-table' property changed, as the text's
 /// bytes lie until its next edit: apart while they are few, then as their
 /// hull (lowest start to highest end), one range that each later change
