@@ -66,14 +66,18 @@ impl RenderApp {
         let Some(window) = focused else {
             return self.capture_failed(surface_id, generation, "the window is not focused");
         };
-        if let Err(reason) = grab_pointer(|mode| window.set_cursor_grab(mode)) {
-            return self.capture_failed(surface_id, generation, reason);
-        }
+        let mode = match grab_pointer(|mode| window.set_cursor_grab(mode)) {
+            Ok(mode) => mode,
+            Err(reason) => return self.capture_failed(surface_id, generation, reason),
+        };
         let window_id = window.id();
         if let Some(state) = self.frame_windows.get_by_winit_mut(window_id) {
             state.set_pointer_captured(true);
         }
         let events = self.surface_pointers.captured(ActiveCapture { window_id, surface_id, generation });
+        if mode == CursorGrabMode::Confined {
+            self.surface_pointers.raw_motion_comes_twice();
+        }
         self.send_surface_pointer(events);
     }
 
@@ -114,10 +118,11 @@ impl RenderApp {
 
     /// The pointing device moved DELTA, raw: while captured, relative
     /// motion for the captured surface; nothing otherwise.
-    pub(super) fn pointer_device_motion(&mut self, (dx, dy): (f64, f64)) {
+    pub(super) fn pointer_device_motion(&mut self, delta: (f64, f64)) {
         if self.surface_pointers.capture.is_none() {
             return;
         }
+        let Some((dx, dy)) = self.surface_pointers.raw_motion(delta) else { return };
         let events = self.surface_pointers.for_capture(SurfacePointerKind::Relative { dx, dy }, self.modifiers);
         self.send_surface_pointer(events);
     }

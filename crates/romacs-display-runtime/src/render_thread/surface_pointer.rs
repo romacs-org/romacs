@@ -11,7 +11,7 @@ use super::RenderApp;
 use crate::thread_comm::InputEvent;
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_display_protocol::surface_pointer::{
-    PendingPointer, PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind, fold,
+    GrabTwins, PendingPointer, PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind, fold,
 };
 use std::collections::VecDeque;
 use winit::window::WindowId;
@@ -64,6 +64,9 @@ pub(super) struct SurfacePointers {
     /// release goes there wherever the pointer is.
     pressed: [Option<u32>; 5],
     pub capture: Option<ActiveCapture>,
+    /// While the capture's grab is X11's confining one, whose raw motion
+    /// comes twice: the twins to drop.
+    twins: Option<GrabTwins>,
     /// The buttons Lisp's mouse saw go down and not yet up: each one's
     /// release goes to Lisp even after a capture began, so a handler that
     /// captures on `down` leaves no press held in the command loop.
@@ -128,6 +131,7 @@ impl SurfacePointers {
     /// CAPTURE is taken: it is told so.
     pub fn captured(&mut self, capture: ActiveCapture) -> Vec<SurfacePointerEvent> {
         self.capture = Some(capture);
+        self.twins = None;
         self.pressed = [None; 5];
         let active = SurfacePointerKind::Capture(PointerCaptureState::Active);
         self.pending.push(of_capture(capture, active, 0)).collect()
@@ -139,6 +143,7 @@ impl SurfacePointers {
     /// waiting then is dropped.
     pub fn let_go(&mut self, reason: PointerResetReason) -> (Option<ActiveCapture>, Vec<SurfacePointerEvent>) {
         let capture = self.capture.take();
+        self.twins = None;
         let mut holders = Vec::new();
         for id in std::mem::take(&mut self.pressed).into_iter().flatten() {
             if !holders.contains(&id) {
@@ -156,6 +161,19 @@ impl SurfacePointers {
         }
         let out = ends.into_iter().flat_map(|end| self.pending.push(end)).collect();
         (capture, out)
+    }
+
+    /// The capture's grab confines (X11): each raw motion comes twice.
+    pub fn raw_motion_comes_twice(&mut self) {
+        self.twins = Some(GrabTwins::default());
+    }
+
+    /// Raw motion DELTA, as the capture takes it: none for a twin.
+    pub fn raw_motion(&mut self, delta: (f64, f64)) -> Option<(f64, f64)> {
+        match &mut self.twins {
+            Some(twins) => twins.take(delta),
+            None => Some(delta),
+        }
     }
 
     /// BUTTON went down or up (PRESSED) as Lisp's mouse event.

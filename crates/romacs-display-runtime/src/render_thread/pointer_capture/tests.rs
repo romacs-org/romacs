@@ -363,3 +363,25 @@ fn a_release_lisp_gets_while_captured_waits_in_order_on_a_full_queue() {
     assert!(heard[1].starts_with("lisp Button { button: 1, pressed: false"), "{heard:#?}");
     assert_eq!(heard[2..], ["surface Reset(FocusLost)", "surface Capture(Released)"]);
 }
+
+/// Under X11's confining grab each raw motion comes twice: the capture
+/// takes it once, and a motion repeated for real twice; a locking grab's
+/// motion is taken as it comes.
+#[test]
+fn a_confining_grabs_twin_raw_motion_is_taken_once() {
+    let relative = |twice: bool, deltas: &[(f64, f64)]| {
+        let (mut app, emacs) = captured();
+        if twice {
+            app.surface_pointers.raw_motion_comes_twice();
+        }
+        for &delta in deltas {
+            app.pointer_device_motion(delta);
+        }
+        app.flush_surface_pointer_now();
+        pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>()
+    };
+    let moved = |dx, dy| vec![SurfacePointerKind::Relative { dx, dy }];
+    assert_eq!(relative(true, &[(3.0, 5.0), (3.0, 5.0)]), moved(3.0, 5.0));
+    assert_eq!(relative(true, &[(3.0, 5.0), (3.0, 5.0), (3.0, 5.0), (3.0, 5.0)]), moved(6.0, 10.0), "a real repeat");
+    assert_eq!(relative(false, &[(3.0, 5.0), (3.0, 5.0)]), moved(6.0, 10.0), "a lock's motion comes once");
+}
