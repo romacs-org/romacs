@@ -28,6 +28,7 @@ mod fs;
 mod inspect;
 mod isolate;
 mod process;
+mod quit_wake;
 mod record;
 mod runtime_epoch;
 mod store;
@@ -78,6 +79,8 @@ pub use isolate::{
     socketpair, spawn_isolate, take_interrupt, take_terminate_quit, take_user_signal, take_user_signals, terminate_pending, thread_affinity,
     thread_id, user_signal_waiting,
 };
+
+pub use quit_wake::{QuitWake, forget_quit_wake, made_quit_wake, quit_wake};
 
 pub(crate) use process::LOCAL_SOCKET_PATH_MAX;
 pub use process::{
