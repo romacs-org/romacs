@@ -88,7 +88,7 @@ fn busy_logo_areas_follow_all_windows_showing_the_owner() {
         pane_headers: None, windows,
     };
     let mut layout = romacs_layout::LayoutEngine::new().unwrap();
-    let (frame, _) = layout.layout_frame(&snapshot, 1, None).unwrap();
+    let (frame, _) = layout.layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap();
     let x = |owners: &[u64]| frame.busy_logo_areas(owners).map(|area| area.x).collect::<Vec<_>>();
     assert_eq!(x(&[31]), vec![0.0, 100.0]);
     assert_eq!(x(&[47]), vec![200.0]);
@@ -96,7 +96,7 @@ fn busy_logo_areas_follow_all_windows_showing_the_owner() {
     assert_eq!(x(&[]), vec![200.0]);
     // Text, faces and geometry can all match after switching buffers.
     snapshot.windows[1].buffer_id = Some(47);
-    let (switched, _) = layout.layout_frame(&snapshot, 2, None).unwrap();
+    let (switched, _) = layout.layout_frame(&std::rc::Rc::new(snapshot.clone()), 2, None).unwrap();
     assert_eq!(switched.busy_logo_areas(&[31]).map(|area| area.x).collect::<Vec<_>>(), vec![0.0]);
     assert_eq!(switched.busy_logo_areas(&[47]).map(|area| area.x).collect::<Vec<_>>(), vec![100.0, 200.0]);
 }

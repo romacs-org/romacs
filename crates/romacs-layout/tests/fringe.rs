@@ -75,7 +75,7 @@ fn extents(painted: &romacs_display_protocol::FrameGlyphBuffer, band: &Band) -> 
 }
 
 fn lay_out(snapshot: FrameSnapshot) -> romacs_display_protocol::FrameGlyphBuffer {
-    romacs_layout::LayoutEngine::new().unwrap().layout_frame(&snapshot, 1, None).unwrap().0
+    romacs_layout::LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap().0
 }
 
 fn bitmaps(frame: &romacs_display_protocol::FrameGlyphBuffer) -> Vec<(u16, FringeSide, f32, f32)> {
@@ -509,9 +509,9 @@ fn header_text_change_keeps_face_table_unchanged() {
         s
     };
     let cursor = Some((1, romacs_display_protocol::Color::WHITE));
-    let (first, _) = engine.layout_frame(&make(" 1:10 *", 0), 1, cursor).unwrap();
-    let (second, _) = engine.layout_frame(&make(" 1:11 *", 1), 2, cursor).unwrap();
-    let (third, _) = engine.layout_frame(&make(" 2:99 *", 2), 3, cursor).unwrap();
+    let (first, _) = engine.layout_frame(&std::rc::Rc::new(make(" 1:10 *", 0)), 1, cursor).unwrap();
+    let (second, _) = engine.layout_frame(&std::rc::Rc::new(make(" 1:11 *", 1)), 2, cursor).unwrap();
+    let (third, _) = engine.layout_frame(&std::rc::Rc::new(make(" 2:99 *", 2)), 3, cursor).unwrap();
     assert_eq!(second.faces, first.faces, "face table changed on text-only bar update");
     assert_eq!(third.faces, first.faces, "face table grew or shifted on second text-only update");
     assert_eq!(chars(&second, GlyphRowRole::TabLine), " 1:11 \u{F0CFB}");
@@ -546,14 +546,14 @@ fn header_face_or_pill_change_rerealizes() {
         }).unwrap();
         f.faces[&id].clone()
     };
-    let (first, _) = engine.layout_frame(&make([200; 3], [30, 40, 50], [1, 2, 3]), 1, None).unwrap();
-    let (themed, _) = engine.layout_frame(&make([250, 240, 230], [60, 70, 80], [1, 2, 3]), 2, None).unwrap();
+    let (first, _) = engine.layout_frame(&std::rc::Rc::new(make([200; 3], [30, 40, 50], [1, 2, 3])), 1, None).unwrap();
+    let (themed, _) = engine.layout_frame(&std::rc::Rc::new(make([250, 240, 230], [60, 70, 80], [1, 2, 3])), 2, None).unwrap();
     assert_eq!(themed.faces.len(), first.faces.len());
     assert_eq!(face_of(&themed, ' ').background, romacs_display_protocol::Color::from_pixel(0x3c_4650));
     assert_eq!(face_of(&themed, ' ').foreground, romacs_display_protocol::Color::from_pixel(0xfa_f0e6));
     assert_eq!(face_of(&themed, 'a').background, romacs_display_protocol::Color::from_pixel(0x3c_4650));
     assert_eq!(face_of(&themed, 'a').foreground, romacs_display_protocol::Color::from_pixel(0x01_0203));
-    let (recoloured, _) = engine.layout_frame(&make([250, 240, 230], [60, 70, 80], [9, 8, 7]), 3, None).unwrap();
+    let (recoloured, _) = engine.layout_frame(&std::rc::Rc::new(make([250, 240, 230], [60, 70, 80], [9, 8, 7])), 3, None).unwrap();
     assert_eq!(recoloured.faces.len(), first.faces.len());
     assert_eq!(face_of(&recoloured, 'a').foreground, romacs_display_protocol::Color::from_pixel(0x09_0807));
 }

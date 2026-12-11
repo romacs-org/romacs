@@ -231,10 +231,10 @@ fn background_opacity_reaches_every_paint() {
     vm.set_frame_geometry(400, 300, line, column).unwrap();
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
     let mut snapshot = vm.frame_snapshot(400, 300).unwrap();
-    assert_eq!(engine.layout_frame(&snapshot, 1, None).unwrap().0.background_alpha, 1.0);
+    assert_eq!(engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap().0.background_alpha, 1.0);
     snapshot.background_alpha = 0.8;
     assert!(snapshot.lays_out_like(&snapshot.clone()), "opacity alone needs no new layout");
-    assert_eq!(engine.layout_frame(&snapshot, 2, None).unwrap().0.background_alpha, 0.8);
+    assert_eq!(engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 2, None).unwrap().0.background_alpha, 0.8);
     // A child frame paints with its own.
     vm.eval_source("(romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 10) (height . 3)))").unwrap();
     let mut snapshot = vm.frame_snapshot(400, 300).unwrap();

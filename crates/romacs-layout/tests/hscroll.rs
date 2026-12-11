@@ -47,7 +47,7 @@ fn lay_out(snapshot: WindowSnapshot) -> LaidOut {
     let x = snapshot.chrome.left_fringe;
     let frame = frame_of(snapshot);
     let color = romacs_display_protocol::Color::from_pixel(0xffffff);
-    let (painted, mut ends) = romacs_layout::LayoutEngine::new().unwrap().layout_frame(&frame, 1, Some((1, color))).unwrap();
+    let (painted, mut ends) = romacs_layout::LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(frame.clone()), 1, Some((1, color))).unwrap();
     let mut rows: Vec<(i64, Vec<(i64, char)>)> = vec![];
     for g in &painted.glyphs {
         if let FrameGlyph::Char { char, x, y, row_role: GlyphRowRole::Text, .. } = g {
@@ -172,13 +172,13 @@ fn a_cursor_clamped_off_a_partly_scrolled_character_shows_on_it() {
     // From point on e, a move to b places only the cursor anew.
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
     let on_e = frame_of(half(window("abcdefghijklmnopqrstuvwxyz\n", 4, (0, 0), true)));
-    let (first, _) = engine.layout_frame(&on_e, 1, Some((1, color))).unwrap();
-    let (moved, _) = engine.layout_frame(&on_b, 2, Some((1, color))).unwrap();
+    let (first, _) = engine.layout_frame(&std::rc::Rc::new(on_e.clone()), 1, Some((1, color))).unwrap();
+    let (moved, _) = engine.layout_frame(&std::rc::Rc::new(on_b.clone()), 2, Some((1, color))).unwrap();
     assert_eq!(moved.layout_identity, first.layout_identity, "the cursor alone was placed");
     assert_eq!(moved.window_cursors, frame.window_cursors, "as a whole layout places it");
     // On a, wholly scrolled out, the cursor shows on b, the first in view.
     let on_a = frame_of(half(window("abcdefghijklmnopqrstuvwxyz\n", 0, (0, 0), true)));
-    let (moved, _) = engine.layout_frame(&on_a, 3, Some((1, color))).unwrap();
+    let (moved, _) = engine.layout_frame(&std::rc::Rc::new(on_a.clone()), 3, Some((1, color))).unwrap();
     let (whole, _) = romacs_layout::layout_frame_with_cursors(&on_a, 3, 1, color).unwrap();
     assert_eq!(moved.layout_identity, first.layout_identity, "the cursor alone was placed");
     assert_eq!((covered(&moved), moved.window_cursors.clone()), (vec!['b'], whole.window_cursors));
@@ -208,8 +208,8 @@ fn inverted_both_ways(at: impl Fn(usize) -> WindowSnapshot, from: usize, point: 
     let id = at(point).id;
     let (whole, _) = romacs_layout::layout_frame_with_cursors(&frame_of(at(point)), 1, id, color).unwrap();
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
-    let (first, _) = engine.layout_frame(&frame_of(at(from)), 1, Some((id, color))).unwrap();
-    let (moved, _) = engine.layout_frame(&frame_of(at(point)), 2, Some((id, color))).unwrap();
+    let (first, _) = engine.layout_frame(&std::rc::Rc::new(frame_of(at(from))), 1, Some((id, color))).unwrap();
+    let (moved, _) = engine.layout_frame(&std::rc::Rc::new(frame_of(at(point))), 2, Some((id, color))).unwrap();
     assert_eq!(moved.layout_identity, first.layout_identity, "the cursor alone was placed");
     assert_eq!(moved.window_cursors, whole.window_cursors, "as a whole layout places it");
     covered(&whole)

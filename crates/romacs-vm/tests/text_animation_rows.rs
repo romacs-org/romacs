@@ -146,7 +146,7 @@ fn overlays_land_on_their_anchor_in_the_root_and_in_a_child_frame() {
     assert_eq!(animations.len(), 2, "both windows show their animation: {animations:?}");
     // Painted as the GUI paints: with fonts.
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
-    let (root, mut ends) = engine.layout_frame(&snapshot, 1, None).unwrap();
+    let (root, mut ends) = engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap();
     let (children, child_ends) = engine.layout_children(&snapshot, 1, None).unwrap();
     ends.extend(child_ends);
     let placed = romacs_vm::placed_animations(&animations, &ends);

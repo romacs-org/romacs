@@ -1510,11 +1510,11 @@ fn paint_prompt(
     sender: &PaintSender,
     images: &residency::Shared,
     presentation: u64,
-    frame: &romacs_vm::HostFrame<'_>,
+    (frame, snapshot): (&romacs_vm::HostFrame<'_>, &std::rc::Rc<romacs_layout_input::FrameSnapshot>),
 ) -> Result<(usize, Vec<romacs_vm::WindowEnd>, SubmissionReceipt), String> {
-    let cursor = Some((frame.selected, cursor_colour(&frame.frame)));
-    let (glyphs, mut ends) = engine.layout_frame(&frame.frame, presentation, cursor)?;
-    let (children, child_ends) = engine.layout_children(&frame.frame, presentation, cursor)?;
+    let cursor = Some((frame.selected, cursor_colour(snapshot)));
+    let (glyphs, mut ends) = engine.layout_frame(snapshot, presentation, cursor)?;
+    let (children, child_ends) = engine.layout_children(snapshot, presentation, cursor)?;
     ends.extend(child_ends);
     let count = glyphs.glyphs.len();
     let observed = SCENE_DUMPS.load(std::sync::atomic::Ordering::Relaxed).then(|| {

@@ -69,7 +69,7 @@ fn an_ellipsis_painted_wider_than_its_column_takes_one() {
     // Liberation Sans's ellipsis is an em wide, Liberation Mono's column 0.6.
     let snapshot = frame("a\u{2026}b", "Liberation Mono", ellipsis_from("Liberation Sans"));
     let mut engine = LayoutEngine::new().unwrap();
-    let (painted, _) = engine.layout_frame(&snapshot, 1, None).unwrap();
+    let (painted, _) = engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap();
     assert_eq!(ellipsis_family(&painted), romacs_icon_font::FAMILY);
     for role in [GlyphRowRole::Text, GlyphRowRole::TabLine] {
         let row = drawn(&painted, role);
@@ -87,9 +87,9 @@ fn an_ellipsis_painted_wider_than_its_column_takes_one() {
 fn an_ellipsis_its_font_paints_in_a_column_or_in_proportional_text_is_its_own() {
     crate::test_fonts::icons();
     let mut engine = LayoutEngine::new().unwrap();
-    let (mono, _) = engine.layout_frame(&frame("a\u{2026}b", "Liberation Mono", Arc::default()), 1, None).unwrap();
+    let (mono, _) = engine.layout_frame(&std::rc::Rc::new(frame("a\u{2026}b", "Liberation Mono", Arc::default())), 1, None).unwrap();
     assert_eq!(ellipsis_family(&mono), "Liberation Mono");
-    let (sans, _) = engine.layout_frame(&frame("a\u{2026}b", "Liberation Sans", Arc::default()), 2, None).unwrap();
+    let (sans, _) = engine.layout_frame(&std::rc::Rc::new(frame("a\u{2026}b", "Liberation Sans", Arc::default())), 2, None).unwrap();
     assert_eq!(ellipsis_family(&sans), "Liberation Sans");
     let row = drawn(&sans, GlyphRowRole::Text);
     assert!(row[1].2 > 1.1 * row[0].2, "its own em: {row:?}");
@@ -107,7 +107,7 @@ fn iosevka_s_ellipsis_takes_one_column_and_no_taller_row() {
         snapshot
     };
     let mut engine = LayoutEngine::new().unwrap();
-    let (painted, _) = engine.layout_frame(&iosevka("a\u{2026}b"), 1, None).unwrap();
+    let (painted, _) = engine.layout_frame(&std::rc::Rc::new(iosevka("a\u{2026}b")), 1, None).unwrap();
     assert_eq!(ellipsis_family(&painted), romacs_icon_font::FAMILY);
     let row = drawn(&painted, GlyphRowRole::Text);
     assert!((row[1].2 - row[0].2).abs() < 1e-3, "one column: {row:?}");
@@ -117,7 +117,7 @@ fn iosevka_s_ellipsis_takes_one_column_and_no_taller_row() {
     assert!(measured[1].1 <= measured[0].1, "no taller than the face: {measured:?}");
     // The row is as tall, and its baseline where, as without the ellipsis,
     // and the ellipsis cell itself fills the full face height (no highlight notch).
-    let (plain, _) = LayoutEngine::new().unwrap().layout_frame(&iosevka("ab"), 1, None).unwrap();
+    let (plain, _) = LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(iosevka("ab")), 1, None).unwrap();
     let glyph_box = |frame: &FrameGlyphBuffer, target: char| frame.glyphs.iter().find_map(|glyph| match glyph {
         FrameGlyph::Char { row_role: GlyphRowRole::Text, char: ch, y, height, ascent, .. } if *ch == target => Some((*y, *height, *ascent)),
         _ => None,

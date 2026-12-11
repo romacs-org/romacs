@@ -470,13 +470,13 @@ mod tests {
         }
         let snapshot = vm.frame_snapshot(1200, 800).unwrap();
         let mut engine = romacs_layout::LayoutEngine::new().unwrap();
-        let (before, _) = engine.layout_frame(&snapshot, 2, None).unwrap();
+        let (before, _) = engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 2, None).unwrap();
         presentation.submitted(2, Instant::now());
         presentation.command(&mut vm, &mut commands, key('!' as i64)).unwrap();
         vm.collect_garbage();
         assert_eq!(snapshot.windows[0].snapshot.text.utf8, "aλΔ");
         assert_eq!(snapshot.windows[0].snapshot.point_byte, 3);
-        let (after, _) = engine.layout_frame(&snapshot, 2, None).unwrap();
+        let (after, _) = engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 2, None).unwrap();
         assert_eq!(format!("{:?}", before.window_cursors), format!("{:?}", after.window_cursors));
         assert_eq!(format!("{:?}", before.glyphs), format!("{:?}", after.glyphs));
         let next = vm.frame_snapshot(1200, 800).unwrap();

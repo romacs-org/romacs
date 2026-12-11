@@ -61,7 +61,7 @@ fn popup_menus_read_gnus_text_menus_with_gnus_contract() {
         vm.set_layout_host(Some(Box::new(measure::Host { engine: engine.clone() })));
         let paint = |vm: &mut Vm| {
             let snapshot = vm.frame_snapshot(1280, 800).unwrap();
-            let (_, ends) = engine.borrow_mut().layout_frame(&snapshot, 1, None).unwrap();
+            let (_, ends) = engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap();
             vm.display_apply_layout(&ends).unwrap();
         };
         paint(&mut vm);

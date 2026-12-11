@@ -26,8 +26,8 @@ fn a_child_frame_is_laid_out_apart_over_an_unchanged_root() {
     let after = vm.frame_snapshot(400, 300).unwrap();
     assert_eq!(after.children.len(), 1);
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
-    let (root_before, _) = engine.layout_frame(&before, 7, None).unwrap();
-    let (root_after, _) = engine.layout_frame(&after, 8, None).unwrap();
+    let (root_before, _) = engine.layout_frame(&std::rc::Rc::new(before.clone()), 7, None).unwrap();
+    let (root_after, _) = engine.layout_frame(&std::rc::Rc::new(after.clone()), 8, None).unwrap();
     assert_eq!(chars(&root_before), chars(&root_after), "a child frame moved the root frame's glyphs");
     let (children, ends) = engine.layout_children(&after, 8, None).unwrap();
     let child = &children[0];
@@ -65,13 +65,13 @@ fn a_layer_publishes_its_selection_band() {
                     (set-window-buffer (frame-root-window c) \"popup\")").unwrap();
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
     let snapshot = vm.frame_snapshot(400, 300).unwrap();
-    let (root, _) = engine.layout_frame(&snapshot, 2, None).unwrap();
+    let (root, _) = engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 2, None).unwrap();
     let child = &snapshot.children[0];
     // Unset (romacs-layer.el not loaded): no selection.
     assert_eq!(child.selection, None);
     vm.eval_source("(modify-frame-parameters c '((romacs-layer-selection . 1)))").unwrap();
     let snapshot = vm.frame_snapshot(400, 300).unwrap();
-    let (again, _) = engine.layout_frame(&snapshot, 3, None).unwrap();
+    let (again, _) = engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 3, None).unwrap();
     assert_ne!(root.layout_identity, 0);
     assert_eq!(again.layout_identity, root.layout_identity, "an unchanged root is the same layout");
     let (children, _) = engine.layout_children(&snapshot, 3, None).unwrap();

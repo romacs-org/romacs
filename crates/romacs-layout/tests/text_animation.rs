@@ -109,7 +109,7 @@ fn a_window_below_and_right_of_the_frame_corner_shows_its_block() {
         background_alpha: 1.0, children: vec![], tab_bar: None, chrome: Default::default(), pane_headers: None,
         windows: vec![romacs_layout_input::PlacedWindowSnapshot { buffer_id: None, x: 300, y: 400, snapshot }],
     };
-    let (mut frame, _) = romacs_layout::LayoutEngine::new().unwrap().layout_frame(&frame_snapshot, 1, None).unwrap();
+    let (mut frame, _) = romacs_layout::LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(frame_snapshot.clone()), 1, None).unwrap();
     let mut animation = logo(0, 4, 2);
     animation.window = 9;
     paint(&mut frame, &animation, &cells("@@@@::::"));

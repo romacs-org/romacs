@@ -53,7 +53,7 @@ impl Session {
         let selected = self.vm.selected_window_id().unwrap();
         self.presentation += 1;
         let color = romacs_display_protocol::Color::from_pixel(0xffffff);
-        let (frame, ends) = self.engine.borrow_mut().layout_frame(&snapshot, self.presentation, Some((selected, color))).unwrap();
+        let (frame, ends) = self.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot.clone()), self.presentation, Some((selected, color))).unwrap();
         self.vm.display_apply_layout(&ends).unwrap();
         let mut outside = vec![];
         for (placed, end) in snapshot.windows.iter().zip(&ends) {

@@ -27,7 +27,7 @@ fn point_uses_text_geometry_and_selection_switches_cursor_kind() {
     assert_eq!(frame.window_cursors[0].x, 0.0);
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
     for revision in 3..8 {
-        let (cached, cached_ends) = engine.layout_frame(&snap, revision, Some((second, rum))).unwrap();
+        let (cached, cached_ends) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), revision, Some((second, rum))).unwrap();
         let (fresh, fresh_ends) = romacs_layout::layout_frame_with_cursors(&snap, revision, second, rum).unwrap();
         assert_eq!(cached.glyphs, fresh.glyphs);
         assert_eq!(cached_ends, fresh_ends);
@@ -71,10 +71,10 @@ fn cursor_type_kinds_are_the_published_cursor_styles() {
     // The engine lays a kind change out again rather than showing the
     // last layout's cursor.
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
-    let (frame, _) = engine.layout_frame(&snap, 1, Some((first, rum))).unwrap();
+    let (frame, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 1, Some((first, rum))).unwrap();
     assert_eq!(frame.active_cursor().unwrap().style, CursorStyle::FilledBox);
     snap.windows[0].snapshot.cursor = CursorKinds { selected: CursorKind::Bar(2), unselected: CursorKind::Bar(1) };
-    let (frame, _) = engine.layout_frame(&snap, 2, Some((first, rum))).unwrap();
+    let (frame, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 2, Some((first, rum))).unwrap();
     assert_eq!(frame.active_cursor().unwrap().style, CursorStyle::Bar(2.0));
 }
 
@@ -186,18 +186,18 @@ fn a_cursor_only_change_reuses_the_last_layout() {
     let mut snap = vm.frame_snapshot(800, 600).unwrap();
     let id = snap.windows[0].snapshot.id;
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
-    let (on, ends) = engine.layout_frame(&snap, 1, Some((id, rum))).unwrap();
+    let (on, ends) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 1, Some((id, rum))).unwrap();
     snap.windows[0].snapshot.cursor_off = true;
     snap.windows[0].snapshot.buffer_version += 1;
-    let (off, off_ends) = engine.layout_frame(&snap, 2, Some((id, rum))).unwrap();
+    let (off, off_ends) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 2, Some((id, rum))).unwrap();
     assert_eq!((off.glyphs == on.glyphs, off_ends == ends), (true, true));
     assert!(off.window_cursors.iter().all(|c| c.window_id.get() != id as i64), "the hidden cursor is not published");
     assert_eq!(off.presentation_id.get(), 2);
     snap.windows[0].snapshot.cursor_off = false;
-    let (again, _) = engine.layout_frame(&snap, 3, Some((id, rum))).unwrap();
+    let (again, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 3, Some((id, rum))).unwrap();
     assert_eq!(again.window_cursors.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(), on.window_cursors.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>());
     snap.windows[0].snapshot.point_byte = 5;
-    let (moved, _) = engine.layout_frame(&snap, 4, Some((id, rum))).unwrap();
+    let (moved, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 4, Some((id, rum))).unwrap();
     assert_ne!(moved.active_cursor().unwrap().y, on.active_cursor().unwrap().y, "a moved point is laid out again");
 }
 
@@ -293,7 +293,7 @@ fn a_zero_width_mark_and_the_character_after_it_invert_alone() {
         }).collect()
     };
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
-    let (first, _) = engine.layout_frame(&snap, 1, Some((id, Color::WHITE))).unwrap();
+    let (first, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 1, Some((id, Color::WHITE))).unwrap();
     let x_of = |want: char| first.glyphs.iter().find_map(|g| match g {
         FrameGlyph::Char { char, x, .. } if *char == want => Some(*x),
         _ => None,
@@ -303,7 +303,7 @@ fn a_zero_width_mark_and_the_character_after_it_invert_alone() {
         snap.windows[0].snapshot.point_byte = point;
         let (whole, _) = romacs_layout::layout_frame_with_cursors(&snap, revision, id, Color::WHITE).unwrap();
         assert_eq!(covered(&whole), vec![want], "laid out whole, point at {point}");
-        let (moved, _) = engine.layout_frame(&snap, revision, Some((id, Color::WHITE))).unwrap();
+        let (moved, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), revision, Some((id, Color::WHITE))).unwrap();
         assert_eq!(moved.layout_identity, first.layout_identity, "the cursor alone was placed");
         assert_eq!((covered(&moved), moved.window_cursors.clone()), (vec![want], whole.window_cursors), "point at {point}");
     }

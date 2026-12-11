@@ -30,7 +30,7 @@ fn frame(text: &str, no_font: NoFont) -> FrameSnapshot {
 }
 
 fn lay_out(text: &str, no_font: NoFont) -> FrameGlyphBuffer {
-    LayoutEngine::new().unwrap().layout_frame(&frame(text, no_font), 1, None).expect("a character no font has never stops layout").0
+    LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(frame(text, no_font)), 1, None).expect("a character no font has never stops layout").0
 }
 
 fn measured(text: &str, no_font: NoFont) -> Vec<u32> {
@@ -124,7 +124,7 @@ fn the_bars_clicks_find_one_glyph_per_character() {
     let header = PaneHeaderSnapshot { window: 1, x: 0, y: 60, width: 400, height: 20, text: slice(&text), face: FaceHandle(0),
         marks, shape: romacs_layout_input::HeaderShape::Pill, rule: None, accent: None };
     snapshot.pane_headers = Some(PaneHeaders { faces: vec![face("Liberation Mono")], headers: vec![header.clone()] });
-    let painted = LayoutEngine::new().unwrap().layout_frame(&snapshot, 1, None).unwrap().0;
+    let painted = LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap().0;
     let tabs = romacs_layout::tab_bar_extents(&painted);
     assert_eq!(tabs.len(), text.chars().count(), "{tabs:?}");
     assert!(tabs[1].1 > tabs[0].1 && tabs[2].0 >= tabs[1].0 + tabs[1].1, "the box's extent lies between its neighbours': {tabs:?}");
@@ -142,8 +142,8 @@ fn a_retained_engine_lays_out_again_for_another_method() {
     let mut engine = LayoutEngine::new().unwrap();
     let text = format!("a{NONE}b");
     let digits = |frame: &FrameGlyphBuffer| chars(frame).len();
-    let hex = engine.layout_frame(&frame(&text, NoFont::HexCode), 1, None).unwrap().0;
-    let thin = engine.layout_frame(&frame(&text, NoFont::ThinSpace), 2, None).unwrap().0;
+    let hex = engine.layout_frame(&std::rc::Rc::new(frame(&text, NoFont::HexCode)), 1, None).unwrap().0;
+    let thin = engine.layout_frame(&std::rc::Rc::new(frame(&text, NoFont::ThinSpace)), 2, None).unwrap().0;
     assert_eq!((digits(&hex), digits(&thin)), (6, 2));
 }
 
@@ -179,7 +179,7 @@ fn a_glyphless_character_stays_inside_a_boxed_tab_bar_run() {
                        ..face("Liberation Mono") };
     let mut snapshot = frame("x", NoFont::ThinSpace);
     snapshot.tab_bar = Some(TabBarSnapshot { height: 20, text: slice(&text), face: FaceHandle(0), faces: vec![boxed] });
-    let painted = LayoutEngine::new().unwrap().layout_frame(&snapshot, 1, None).unwrap().0;
+    let painted = LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap().0;
     let cells: Vec<_> = painted.glyphs.iter().filter_map(|glyph| match glyph {
         FrameGlyph::Char { box_vertical_edges, row_role: GlyphRowRole::TabBar, .. }
         | FrameGlyph::Stretch { box_vertical_edges, row_role: GlyphRowRole::TabBar, .. } => Some(*box_vertical_edges),

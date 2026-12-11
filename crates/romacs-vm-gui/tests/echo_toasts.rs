@@ -42,7 +42,7 @@ impl Session {
     /// Lay the frame out as the GUI does, so toasts are placed.
     fn paint(&mut self) {
         let snapshot = self.vm.frame_snapshot(1280, 800).unwrap();
-        let (_, ends) = self.engine.borrow_mut().layout_frame(&snapshot, 1, None).unwrap();
+        let (_, ends) = self.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, None).unwrap();
         self.vm.display_apply_layout(&ends).unwrap();
     }
 
