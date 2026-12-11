@@ -397,6 +397,7 @@ fn a_fresh_tree_cut_whole_matches_one_cut_leaf_by_leaf() {
 /// LEFT at 0.
 struct Quitting<'a, F: Fn(u8) -> i32> {
     plain: &'a Plain<F>,
+    // CELL(Plain): a test text's step budget, no Value.
     left: std::cell::Cell<u64>,
 }
 impl<F: Fn(u8) -> i32> crate::syntax_scan::Text for Quitting<'_, F> {

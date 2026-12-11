@@ -26,6 +26,14 @@ pub(super) fn unknown(id: &Id, why: &str) -> String {
              and read the state again before repeating it.")
 }
 
+/// What a server's answer to a question about a lost call does.
+pub(super) enum Looked {
+    /// The call was not executed and is held, to be sent again.
+    Held,
+    /// The harness's answer for the call, its outcome or unknown.
+    Answer(String),
+}
+
 /// What the next server says of a lost call.
 #[derive(Debug, PartialEq)]
 enum Outcome {
@@ -133,7 +141,7 @@ impl Relay {
     /// question: Some, with the harness's answer if the call has one now.
     /// A call not executed, said within `LOOKUP_LIMIT` and the call's
     /// reply timeout, is held, and sent.
-    pub(super) fn looked_up(&self, state: &mut State, id: &Id, message: Option<&Json>) -> Option<Option<String>> {
+    pub(super) fn looked_up(&self, state: &mut State, id: &Id, message: Option<&Json>) -> Option<Looked> {
         let wire = state.calls.select(|call| asked(call).is_some() && question_id(call.admission) == *id).pop()?;
         let in_time = state.calls.get(&wire).is_some_and(|call| {
             asked(call).is_some_and(|at| at.elapsed() < LOOKUP_LIMIT) && call.sent.elapsed() < self.config.reply_timeout
@@ -142,13 +150,13 @@ impl Relay {
         if outcome == Some(Outcome::NotExecuted) && in_time {
             if let Some(call) = state.calls.get_mut(&wire) { call.place = Place::Held; }
             Self::send_held(state);
-            return Some(None);
+            return Some(Looked::Held);
         }
         let call = state.calls.remove(&wire)?;
         let (text, failed) = outcome.as_ref().and_then(|outcome| answer(&wire, outcome))
             .unwrap_or_else(|| (unknown(&wire, STOPPED), true));
         let modern = message.and_then(|m| m.pointer("/result/resultType")) == Some(&json!("complete"));
-        Some(Some(recovered(&call.id, &text, failed, modern)))
+        Some(Looked::Answer(recovered(&call.id, &text, failed, modern)))
     }
 
     /// Answer, to ANSWERS, the lost calls left without an outcome: asked
@@ -239,8 +247,8 @@ mod tests {
     fn relay(reply_timeout: u64) -> Relay {
         let config = super::super::Config { socket: "/nonexistent".into(), session: "s".to_owned(),
                                             reply_timeout: Duration::from_secs(reply_timeout), restart_pending: None };
-        Relay { state: Default::default(), stdout: std::sync::Mutex::new(std::io::stdout()), config,
-                incarnation: "i".to_owned(), inspections: Default::default() }
+        Relay { state: std::sync::Mutex::new(State::default()), stdout: std::sync::Mutex::new(std::io::stdout()), config,
+                incarnation: "i".to_owned(), inspections: std::sync::atomic::AtomicUsize::new(0) }
     }
 
     #[test]
@@ -254,10 +262,10 @@ mod tests {
             let wire = lost.wire.clone();
             state.calls.insert(lost);
             let not_executed = said(r#"{"outcome":"not executed"}"#);
-            let answer = relay(30).looked_up(&mut state, &question_id(1), Some(&not_executed)).unwrap();
-            assert_eq!(answer.is_none(), replayed);
+            let looked = relay(30).looked_up(&mut state, &question_id(1), Some(&not_executed)).unwrap();
+            assert_eq!(matches!(looked, Looked::Held), replayed);
             assert_eq!(state.calls.get(&wire).is_some_and(Call::held), replayed);
-            if let Some(answer) = answer { assert!(answer.contains("outcome unknown: Romacs stopped"), "{answer}"); }
+            if let Looked::Answer(answer) = looked { assert!(answer.contains("outcome unknown: Romacs stopped"), "{answer}"); }
         }
     }
 

@@ -279,6 +279,9 @@ const SORT_RUN: usize = 1 << 18;
 /// Strings a run holds: a comparison reads both strings' text, about six
 /// times a fixnum's, so about 15 ms.
 const STRING_RUN: usize = 1 << 14;
+/// The bytes of its longest key a string run may hold: [`STRING_RUN`]
+/// keys of 16 bytes.
+const STRING_BYTES: usize = STRING_RUN * 16;
 
 /// The orders `sort_native` takes natively: by string, or by fixnum
 /// ascending (`<`, `value<`) or descending (`>`).
@@ -301,7 +304,7 @@ fn sort_native(cx: &mut Leaf<'_>, state: &[Value]) -> std::result::Result<Option
         match cx.symbol_definition(f) { Ok(next) if next != Value::NIL => f = next, _ => return Ok(None) }
     }
     let n = index(state[6]);
-    let work = cx.vector_slots(state[WORK]).ok_or(Fault::Wrong("vectorp", state[WORK]))?;
+    let work = cx.vector_slots(state[WORK]).ok_or_else(|| Fault::Wrong("vectorp", state[WORK]))?;
     let elements = &work[sort_elements(n)..sort_elements(n) + 2 * n];
     let (keys, items): (Vec<Value>, Vec<Value>) = elements.chunks_exact(2).map(|pair| (pair[0], pair[1])).unzip();
     let fixnums = || keys.iter().all(|k| k.integer_value().is_some());
@@ -325,11 +328,26 @@ fn sort_native(cx: &mut Leaf<'_>, state: &[Value]) -> std::result::Result<Option
     // as GNU's stable sort keeps them for any predicate.
     match native {
         // Validated above, so the comparison cannot fail.
-        Native::Strings => sort_polled(cx, &mut order, STRING_RUN, |cx, a, b| cx.string_order(keys[*a], keys[*b]).unwrap_or(std::cmp::Ordering::Equal))?,
+        Native::Strings => { let run = string_run(cx, &keys); sort_polled(cx, &mut order, run, |cx, a, b| cx.string_order(keys[*a], keys[*b]).unwrap_or(std::cmp::Ordering::Equal))?; }
         Native::Ascending => { let ints = ints(); sort_polled(cx, &mut order, SORT_RUN, |_, a, b| ints[*a].cmp(&ints[*b]))?; }
         Native::Descending => { let ints = ints(); sort_polled(cx, &mut order, SORT_RUN, |_, a, b| ints[*b].cmp(&ints[*a]))?; }
     }
-    Ok(Some(order.into_iter().map(|from| items[from]).collect()))
+    // The items in that order: a random read of each, polled as it goes.
+    let mut sorted = Vec::with_capacity(order.len());
+    let mut steps = crate::quit::Steps::default();
+    for from in order {
+        if steps.tick() { cx.native_poll()?; }
+        sorted.push(items[from]);
+    }
+    Ok(Some(sorted))
+}
+/// The strings a sort's run holds between two polls: [`STRING_RUN`] for
+/// short keys, fewer as the longest key grows, since a comparison reads up
+/// to the shorter key and a run may gather the longest ones, down to one
+/// for keys of megabytes (romacs#345). A single comparison is not polled.
+fn string_run(cx: &Leaf<'_>, keys: &[Value]) -> usize {
+    let longest = keys.iter().map(|&k| cx.with_text(k, |text| text.bytes.len()).unwrap_or(0)).max().unwrap_or(0);
+    (STRING_BYTES / longest.max(1)).clamp(1, STRING_RUN)
 }
 /// The input sorted as VALUES, its items in order: written in place, or
 /// a new list or vector.

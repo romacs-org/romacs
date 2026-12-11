@@ -72,7 +72,7 @@ mod raw;
 use calls::{Call, Calls, Place};
 use handshake::{Handshake, Tag};
 use id::Id;
-use outcome::{STOPPED, unknown};
+use outcome::{Looked, STOPPED, unknown};
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -531,9 +531,9 @@ impl Relay {
         let taken = message.is_some_and(|m| m.get("result").is_some());
         let replay = state.upstream.as_ref().map(|upstream| internal_id("initialize", upstream.number));
         if replay.as_ref() == Some(id) { return state.handshake.answered(Tag::Replay, taken); }
-        if let Some(answer) = self.looked_up(&mut state, id, message) {
+        if let Some(looked) = self.looked_up(&mut state, id, message) {
             drop(state);
-            if let Some(answer) = answer { self.to_harness(&answer); }
+            if let Looked::Answer(answer) = looked { self.to_harness(&answer); }
             return;
         }
         if state.probe.as_ref() == Some(id) {
