@@ -18,7 +18,7 @@ use super::itemize::{Coverage, visual_runs};
 
 use super::exact::ExactGlyph;
 use super::exact_shaping::shape_in_exact_face;
-use super::{RasterizeResult, SubpixelBin, WgpuGlyphAtlas, effective_font_size};
+use super::{RasterizeResult, WgpuGlyphAtlas, effective_font_size};
 
 /// The fallback's font resolver, opened on first use.
 ///
@@ -88,10 +88,8 @@ impl WgpuGlyphAtlas {
         &mut self,
         text: &str,
         face: Option<&Face>,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
         enable_subpixel: bool,
-    ) -> Option<Vec<RasterizeResult>> {
+    ) -> Option<RasterizeResult> {
         self.count_fallback(text, face);
         let font_size = effective_font_size(face.map(|f| f.font_size), self.default_font_size);
         let request = self.fallback_request(text, face, font_size);
@@ -111,7 +109,7 @@ impl WgpuGlyphAtlas {
                 let Some(glyph_id) = glyph.glyph_id.as_u16() else {
                     continue;
                 };
-                let exact_glyph = ExactGlyph { glyph_id, font_size, x_bin, y_bin, enable_subpixel };
+                let exact_glyph = ExactGlyph { glyph_id, font_size, enable_subpixel };
                 if let Some(image) = self.exact_glyph_image(&font, exact_glyph, face)
                     && let Some(sub) = self.placed_sub_glyph(&image, glyph, pen_x, enable_subpixel)
                 {
@@ -120,7 +118,7 @@ impl WgpuGlyphAtlas {
             }
             pen_x += glyphs.iter().map(|glyph| glyph.x_advance).sum::<f32>();
         }
-        Self::composite_sampled_sub_glyphs(sub_glyphs)
+        Self::composite_sub_glyphs(sub_glyphs)
     }
 
     /// What the fallback selects TEXT's fonts by: the family, weight and

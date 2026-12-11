@@ -157,7 +157,7 @@ impl Glyphless {
             frame.add_stretch((x, y, frame.slot_row(y)), (w, h), bg, face, StretchLook::default());
         };
         fill(frame, face, (x, y, width + trail, height));
-        let cell = frame.glyphs.len() - 1;
+        let cell = frame.rows.len() - 1;
         // The text's cells stay inside the bars, which their backgrounds
         // would otherwise cover.
         let (top, inside) = if glyph.boxed { (y + 1.0, (height - 2.0).max(0.0)) } else { (y, height) };

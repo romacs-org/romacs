@@ -513,8 +513,8 @@ pub fn start(sender: Arc<PaintSender>, width: u32, height: u32, (family, size): 
             let scale = scales.entry((width, height)).or_insert(1.0);
             let mut tries = 0;
             loop {
-                let screen = snapshot(&face, (width, height), cell, &Shown { t, scale: *scale, label: &now.label, filled: now.filled, steps: &now.steps,
-                                                                              error: now.error.as_deref() });
+                let screen = std::rc::Rc::new(snapshot(&face, (width, height), cell, &Shown { t, scale: *scale, label: &now.label, filled: now.filled, steps: &now.steps,
+                                                                              error: now.error.as_deref() }));
                 let length = screen.windows[0].snapshot.text.utf8.len();
                 let (frame, ends) = engine.layout_frame(&screen, presentation, None)?;
                 tries += 1;
@@ -678,7 +678,7 @@ mod tests {
                      Step { stage: "restore".into(), label: "Restoring buffers".into(), count: None, failed: true }];
         let screen = snapshot(&face, (1280, 900), cell, &Shown { t: 0.0, scale: 1.0, label: "Loading your init: org", filled: 0.5,
                                                                steps: &steps, error: None });
-        let (frame, _) = engine.layout_frame(&screen, 1, None).unwrap();
+        let (frame, _) = engine.layout_frame(&std::rc::Rc::new(screen.clone()), 1, None).unwrap();
         let drawn: Vec<(char, bool)> = frame.char_fonts.iter().flat_map(|(id, chars)| {
             let own = frame.faces.get(id).and_then(|face| face.default_resolved_font_id);
             chars.iter().map(move |(&ch, glyph)| (ch, Some(glyph.resolved_font_id) == own))

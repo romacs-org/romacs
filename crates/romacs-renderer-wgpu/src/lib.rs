@@ -4,9 +4,7 @@
 // parameters (geometry, colors, atlas/pipeline handles); folding them into
 // structs is a separate refactor, so this bulk category is allowed crate-wide.
 #![allow(clippy::too_many_arguments)]
-// Unsafe code lives in `font_materializer`'s FreeType slice wrappers alone,
-// behind safe functions.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 
 pub mod gpu_policy;
 pub mod cost;
@@ -33,7 +31,7 @@ pub use gpu_policy::{choose_adapter, new_instance, request_renderer_device};
 pub use image_cache::{ImageCache, ImageMetadata};
 pub use image_probe::{ImageProbeSource, admit, probe_image_layout};
 pub use renderer::{
-    BudgetExceeded, FullFrameTexture, GpuBudgetOwner, PaintTarget, Painted, RootPicture, SnapshotLease, SnapshotSize,
+    BudgetExceeded, FullFrameTexture, GpuBudgetOwner, RowCache, SnapshotLease, SnapshotSize,
     UnpooledTexture, WgpuRenderer, texture_bytes,
 };
 pub use shader_surface::{

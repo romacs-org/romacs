@@ -187,7 +187,7 @@ impl WgpuRenderer {
         mask: Option<&wgpu::BindGroup>,
         scissor: Option<SurfaceScissor>,
     ) {
-        let draw = self.parameters_with_alpha(screen, 0.0, alpha);
+        let draw = self.parameters_with_alpha(screen, alpha);
         let quads = mask.and_then(|mask| Some((self.arenas.image.upload(&self.device, &self.queue, &layers.mark)?, mask)));
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Mark Mask Encoder") });
         {

@@ -36,10 +36,6 @@ mod media;
 mod models;
 mod documents;
 mod page_scenes;
-#[cfg(test)]
-#[path = "tests/modifier_policy_cooking_test.rs"]
-mod modifier_policy_cooking_test;
-mod modifier_sides;
 mod pointer_capture;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
@@ -51,7 +47,6 @@ mod scroll_input;
 mod startup;
 mod surface_pointer;
 mod state;
-mod surface_readback;
 mod text_animations;
 #[cfg(test)]
 #[path = "tests/core_free_paint_test.rs"]

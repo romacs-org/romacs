@@ -3,8 +3,8 @@
 //! Two consumers share this classification and must never disagree about it:
 //!
 //! * container materialization decides whether Swash can
-//!   materialize the face at all, or whether only the exact FreeType replay
-//!   path owns it;
+//!   materialize the face at all, or whether it is a bitmap-only face the
+//!   renderer refuses;
 //! * glyph rasterization decides which color source to try first for a glyph.
 //!
 //! Reading the table directory is the only way to answer either question:
@@ -82,8 +82,8 @@ impl SfntFaceRasterSources {
     ///
     /// Scalable outlines and color strikes both rasterize through Swash.  A
     /// face with only monochrome strikes has no scalable outline to fall back
-    /// on, and Swash cannot materialize its fixed strikes, so the exact
-    /// FreeType replay path owns it.
+    /// on, and Swash cannot materialize its fixed strikes, so the renderer
+    /// refuses it.
     #[must_use]
     pub const fn swash_owned(self) -> bool {
         self.outline || self.color_outlines || self.color_bitmap_strikes

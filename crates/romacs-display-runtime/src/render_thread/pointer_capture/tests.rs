@@ -5,6 +5,7 @@
 use super::*;
 use crate::render_thread::surface_pointer::PointerCommand;
 use crate::render_thread::surface_pointer::tests::{WINDOW, app_with_surface, pointer_events};
+use crate::render_thread::window_events::transport_modifiers;
 use crate::thread_comm::InputEvent;
 use winit::error::NotSupportedError;
 use winit::event::{KeyEvent, MouseButton};
@@ -103,7 +104,7 @@ fn key(state: winit::event::ElementState, code: KeyCode, logical: &str, text: Op
 fn the_render_thread_lets_go_on_quit_focus_loss_occlusion_and_destruction() {
     let quit = || {
         let (mut app, emacs) = captured();
-        app.modifier_state = ModifiersState::CONTROL;
+        app.modifiers = transport_modifiers(ModifiersState::CONTROL);
         app.pointer_window_event(WINDOW, &key_g(winit::event::ElementState::Pressed));
         (app, emacs)
     };
@@ -132,7 +133,7 @@ fn the_render_thread_lets_go_on_quit_focus_loss_occlusion_and_destruction() {
 fn g_alone_or_with_meta_is_no_quit() {
     for modifiers in [ModifiersState::empty(), ModifiersState::CONTROL | ModifiersState::ALT] {
         let (mut app, emacs) = captured();
-        app.modifier_state = modifiers;
+        app.modifiers = transport_modifiers(modifiers);
         app.pointer_window_event(WINDOW, &key_g(winit::event::ElementState::Pressed));
         assert!(app.surface_pointers.capture.is_some(), "{modifiers:?}");
         assert!(pointer_events(&emacs).is_empty());
@@ -150,7 +151,7 @@ fn every_spelling_of_the_quit_lets_go() {
         (key(Pressed, KeyCode::KeyU, "\u{43f}", Some("\u{7}")), ModifiersState::empty()),
     ] {
         let (mut app, _) = captured();
-        app.modifier_state = modifiers;
+        app.modifiers = transport_modifiers(modifiers);
         app.pointer_window_event(WINDOW, &event);
         assert!(app.surface_pointers.capture.is_none(), "{event:?}");
     }
@@ -662,7 +663,7 @@ fn failed(reason: &'static str) -> SurfacePointerKind {
 }
 
 fn quit(app: &mut crate::render_thread::RenderApp) {
-    app.modifier_state = ModifiersState::CONTROL;
+    app.modifiers = transport_modifiers(ModifiersState::CONTROL);
     app.pointer_window_event(WINDOW, &key_g(winit::event::ElementState::Pressed));
 }
 

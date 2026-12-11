@@ -11,7 +11,7 @@
 use rustc_hash::FxHashMap;
 
 use super::WgpuRenderer;
-use crate::scene_graph::{CacheSources, SceneInputs, ScenePass, SceneStats, draw::DrawList};
+use crate::scene_graph::{CacheSources, ScenePass, SceneStats, draw::DrawList};
 use crate::shader_surface_cache::ShaderSurfaceCache;
 use crate::WgpuGlyphAtlas;
 
@@ -24,12 +24,13 @@ pub(crate) struct ScenePlacements {
 impl WgpuRenderer {
     /// Draw `list` as placement `id` at the device scale and install its root
     /// target as surface `id`. The list's samples may name the renderer's
-    /// images and shader surfaces; `atlas` is the window's glyph atlas.
+    /// images and shader surfaces; `atlas` lends its texture bind group
+    /// layout to a new placement's pass.
     pub fn render_scene_placement(
         &mut self,
         id: u32,
         list: &DrawList,
-        atlas: &mut WgpuGlyphAtlas,
+        atlas: &WgpuGlyphAtlas,
     ) -> Result<SceneStats, String> {
         let root = list.targets.last().ok_or("scene draw list has no targets")?.id;
         let (pass, installed) = self.scene_placements.passes.entry(id).or_insert_with(|| {
@@ -49,7 +50,7 @@ impl WgpuRenderer {
                 &mut encoder,
                 list,
                 self.scale_factor,
-                SceneInputs { atlas, fonts: &|_| None, sources: &sources },
+                &sources,
             )
             .map_err(|e| e.to_string())?;
         self.queue.submit([encoder.finish()]);

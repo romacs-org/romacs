@@ -161,3 +161,59 @@ fn a_cursor_under_a_tall_header_line_stays_on_its_row() {
     assert!(differs_in_rows(&black, &white, (18, 28)), "row 0's glyph takes the cursor's foreground");
     assert!(!differs_in_rows(&black, &white, (28, 40)), "row 1's glyph keeps its own");
 }
+
+/// FRAMES in turn, each its cursor moved from the last, the glyphs the
+/// same: through rows each as the whole pass draws it, and no row
+/// tessellated after the first frame, the cursor painted as rows are placed.
+fn cursor_moves_through_rows(frames: &[&FrameGlyphBuffer]) {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    h.renderer.cursor_look = CursorLookConfig { style: CursorLookStyle::Plain, ..Default::default() };
+    let mut rows = romacs_renderer_wgpu::RowCache::default();
+    for (at, frame) in frames.iter().enumerate() {
+        let drawn = super::row_cache_test::rows_equal_whole(&mut h, &mut rows, frame, 1.0, true, &format!("frame {at}"));
+        if at > 0 {
+            assert_eq!(drawn.tessellated, 0, "frame {at}: a cursor move tessellates no row");
+        }
+    }
+}
+
+/// A box cursor moving off the short-ascent glyph under a tall header line
+/// and back: the glyph it left in its own colours and the one it reached in
+/// the cursor's.
+#[test]
+fn a_cursor_moving_under_a_tall_header_line_is_drawn_through_rows_as_whole() {
+    let on_icon = tall_header_frame(CursorStyle::FilledBox, Some(Color::BLACK));
+    let mut on_a = on_icon.clone();
+    let cursor = &mut on_a.window_cursors[0];
+    (cursor.x, cursor.y, cursor.width, cursor.height) = (7.0, 16.0, 7.0, 12.0);
+    cursor.char_cell = Some(romacs_display_protocol::CharCell { x: 7.0, width: 7.0, byte: None });
+    cursor_moves_through_rows(&[&on_icon, &on_icon, &on_a, &on_icon]);
+}
+
+/// A box narrower and shorter than the character it covers (a box run's
+/// side, a glyph taller than point's row): the whole pass draws all of the
+/// character in the cursor's colours, and so must the rows.
+#[test]
+fn a_box_smaller_than_its_character_is_drawn_through_rows_as_whole() {
+    let mut frame = filled_box_frame();
+    let cursor = &mut frame.window_cursors[0];
+    (cursor.x, cursor.width, cursor.height) = (19.0, 2.0, 4.0);
+    let mut moved = frame.clone();
+    moved.window_cursors[0].x = 60.0;
+    moved.window_cursors[0].char_cell = None;
+    cursor_moves_through_rows(&[&frame, &frame, &moved, &frame]);
+}
+
+/// A box clamped to the text area's edge off the character it shows on,
+/// partly scrolled out on the left, and moved there from the character
+/// after it.
+#[test]
+fn a_cursor_clamped_off_its_character_is_drawn_through_rows_as_whole() {
+    let on_b = scrolled_frame(Color::BLACK);
+    let mut on_c = on_b.clone();
+    let cursor = &mut on_c.window_cursors[0];
+    (cursor.x, cursor.char_cell) = (15.0, Some(romacs_display_protocol::CharCell { x: 15.0, width: 10.0, byte: None }));
+    cursor_moves_through_rows(&[&on_c, &on_c, &on_b, &on_c]);
+}

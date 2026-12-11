@@ -1,11 +1,10 @@
 //! Font source containers: which adapter replays a file, and the bytes an
 //! outline face is read from.
 //!
-//! Platform selection names a durable file face. This module decides whether
-//! that face belongs to FreeType (legacy bitmap containers) or to the outline
-//! path, and turns an outline source into SFNT bytes Swash and HarfRust parse
-//! directly: an SFNT file as it is, a WOFF/WOFF2 file decoded to a standalone
-//! face.
+//! Platform selection names a durable file face. This module refuses legacy
+//! bitmap containers, which no renderer path materializes, and turns an
+//! outline source into SFNT bytes Swash and HarfRust parse directly: an SFNT
+//! file as it is, a WOFF/WOFF2 file decoded to a standalone face.
 
 use allsorts::binary::read::ReadScope;
 use allsorts::font_data::FontData;
@@ -67,8 +66,7 @@ pub struct OutlineSource {
 
 /// The outline source for face FACE_INDEX of the file PATH whose contents are
 /// BYTES. SFNT bytes are returned as they are, so faces of one collection
-/// share them; a webfont is decoded; a legacy bitmap container is refused,
-/// for FreeType owns it.
+/// share them; a webfont is decoded; a legacy bitmap container is refused.
 pub fn outline_source(
     path: &str,
     bytes: Arc<Vec<u8>>,
@@ -129,7 +127,7 @@ impl FontContainer {
     /// Select the adapter that can replay this face exactly.
     ///
     /// A face with no usable scalable source and nothing but monochrome
-    /// strikes belongs to FreeType; every other SFNT is Swash's,
+    /// strikes is a legacy bitmap face; every other SFNT is Swash's,
     /// including the ones whose color source a later stage rasterizes.
     fn from_raster_source(raster: Option<SfntFaceRasterSources>) -> Self {
         match raster {

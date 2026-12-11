@@ -58,7 +58,7 @@ impl Session {
     fn painted(&mut self) -> (Vec<romacs_layout_input::WindowSnapshot>, Vec<(i64, [f32; 4])>) {
         let snapshot = self.vm.frame_snapshot(self.width, self.height).unwrap();
         self.presentation += 1;
-        let (frame, ends) = self.engine.borrow_mut().layout_frame(&snapshot, self.presentation, None).unwrap();
+        let (frame, ends) = self.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot.clone()), self.presentation, None).unwrap();
         self.vm.display_apply_layout(&ends).unwrap();
         let cursors = frame.window_cursors.iter().map(|c| (c.window_id.get(), [c.x, c.y, c.width, c.height])).collect();
         (snapshot.windows.iter().map(|w| w.snapshot.clone()).collect(), cursors)

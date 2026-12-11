@@ -18,10 +18,12 @@ mod gl33_test;
 mod ink_test;
 #[path = "offscreen_frame/opacity_test.rs"]
 mod opacity_test;
-#[path = "offscreen_frame/root_picture_test.rs"]
-mod root_picture_test;
-#[path = "offscreen_frame/root_picture_moves_test.rs"]
-mod root_picture_moves_test;
+#[path = "offscreen_frame/row_cache_test.rs"]
+mod row_cache_test;
+#[path = "offscreen_frame/row_moves_test.rs"]
+mod row_moves_test;
+#[path = "offscreen_frame/row_scenes_test.rs"]
+mod row_scenes_test;
 #[path = "offscreen_frame/steady_state_test.rs"]
 mod steady_state_test;
 use romacs_display_protocol::frame_glyphs::{
@@ -389,7 +391,7 @@ fn inline_image_samples_only_its_source_slice(h: &mut Harness) {
     image_face.box_color = Some(Color::RED);
     image_face.box_line_width = 1.into();
     frame.faces.insert(image_face_id, image_face);
-    frame.glyphs.push(FrameGlyph::Image {
+    frame.rows.push(FrameGlyph::Image {
         window_id: DisplayWindowId::new(1),
         row_role: GlyphRowRole::Text,
         clip_rect: None,
@@ -459,7 +461,7 @@ fn unboxed_image_face_background_fills_the_glyph_box_extent() {
     // pass to lean on, which is exactly the telega reply-icon case.
     image_face.background = Color::GREEN;
     frame.faces.insert(image_face_id, image_face);
-    frame.glyphs.push(FrameGlyph::Image {
+    frame.rows.push(FrameGlyph::Image {
         window_id: DisplayWindowId::new(1),
         row_role: GlyphRowRole::Text,
         clip_rect: None,
@@ -589,15 +591,10 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
             FaceId::new(0),
             0.0_f32.to_bits(),
             None,
-            romacs_renderer_wgpu::glyph_atlas::SubpixelBin::Zero,
-            romacs_renderer_wgpu::glyph_atlas::SubpixelBin::Zero,
             SubpixelRequest::Disabled,
         )
         .expect("the GUI test environment must provide a CJK fallback font");
-    let shaped_width = shaped
-        .first()
-        .expect("a shaped composition must have an atlas part")
-        .advance_width;
+    let shaped_width = shaped.advance_width;
     let fixed_cell_width = preedit.chars().count() as f32 * h.atlas.default_char_width();
     assert!(
         shaped_width > fixed_cell_width + 2.0,
@@ -796,9 +793,9 @@ fn open_ended_box_frame() -> FrameGlyphBuffer {
     frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     frame_b.add_stretch((20.0, 20.0, frame_b.slot_row(20.0)), (8.0, 20.0), Color::BLUE, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
     frame_b.add_stretch((28.0, 20.0, frame_b.slot_row(20.0)), (40.0, 20.0), Color::BLUE, face_id, romacs_display_protocol::frame_glyphs::StretchLook::default());
-    if let Some(FrameGlyph::Stretch { box_vertical_edges, .. }) = frame.glyphs.last_mut() {
+    frame.edit_last_glyph(|glyph| if let FrameGlyph::Stretch { box_vertical_edges, .. } = glyph {
         *box_vertical_edges = BoxVerticalEdges::Neither;
-    }
+    });
     frame
 }
 

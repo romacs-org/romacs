@@ -36,7 +36,6 @@ pub(super) struct FrameParams<'a> {
     /// Native pixels per logical pixel for device-defined decoration widths.
     pub(super) device_scale: DeviceScale,
     pub(super) glyph_cull_bounds: Option<Rect>,
-    pub(super) face_debug_call_id: u64,
     /// Where the frame's origin lands in the target, in logical pixels: a
     /// child frame's place in its root, nothing for the root itself.
     pub(super) offset: (f32, f32),
@@ -159,7 +158,7 @@ pub(super) fn collect_frame_box_spans(
     faces: &FrameFaceMap,
 ) -> Vec<BoxSpan> {
     let mut box_spans = BoxSpanAccumulator::default();
-    for glyph in &frame_glyphs.glyphs {
+    for glyph in &frame_glyphs.glyph_list() {
         box_spans.push_glyph(glyph, faces);
     }
     box_spans.finish()
@@ -192,11 +191,6 @@ impl BoxSpanAccumulator {
             box_vertical_edges: glyph.box_vertical_edges().unwrap_or_default(),
         });
     }
-}
-
-/// All merged box spans of a frame.
-pub(super) struct BoxSpanSet {
-    pub(super) spans: Vec<BoxSpan>,
 }
 
 /// Cursor and window-border vertex sets collected before the render pass.

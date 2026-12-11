@@ -1,19 +1,15 @@
-//! Grouped GPU resources owned by `WgpuRenderer`: render pipelines, the
-//! stencil clip targets, texture/media caches, and per-frame vertex arenas.
+//! Grouped GPU resources owned by `WgpuRenderer`: render pipelines,
+//! texture/media caches, and per-frame vertex arenas.
 
 use super::super::image_cache::ImageCache;
 use super::super::shader_surface_cache::ShaderSurfaceCache;
 use super::deferred_resource::DeferredResource;
 use super::dynamic_buffer::FrameVertexArena;
-use super::full_frame_texture::FullFrameTexture;
-use super::gpu_budget::UnpooledTexture;
-use super::snapshot_pool::SnapshotSize;
 use crate::vertex::{CoverageGlyphInstance, GlyphVertex, RectInstance, RectVertex, RoundedRectVertex};
 use std::sync::Arc;
 
-/// All render pipelines. The `stencil_*` variants are identical to their base
-/// counterparts except for stencil state; they draw only where the stencil
-/// buffer was written (child frame rounded-corner clipping).
+/// All render pipelines. A child frame's rounded corners need none of their
+/// own: every draw shader cuts its fragments to the clip in its uniforms.
 pub(crate) struct Pipelines {
     pub(crate) rect: DeferredResource<wgpu::RenderPipeline>,
     /// Solid rectangles as instanced quads: the glyph pass's.
@@ -31,136 +27,32 @@ pub(crate) struct Pipelines {
     pub(super) native_copy: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) composition: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) opaque_image: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_background_quad: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_background_rounded_rect: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_transparent_glyph: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_rect: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_quad: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_rounded_rect: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_rounded_fill: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_grayscale_glyph: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_subpixel_glyph: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_image: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_composition: DeferredResource<wgpu::RenderPipeline>,
-    pub(crate) stencil_write: DeferredResource<wgpu::RenderPipeline>,
 }
 
-/// The pipelines one glyph pass draws with: the plain ones, or, inside a
-/// rounded child frame, their stencil-clipped twins. Each is built on its
-/// first use, as the plain ones are.
+/// The pipelines one glyph pass draws with, held apart from the renderer
+/// so the pass can draw while the renderer uploads. Each is built on its
+/// first use.
 #[derive(Clone)]
 pub(crate) struct PassPipelines {
     all: Arc<Pipelines>,
-    clipped: bool,
 }
-
-type Pipeline = DeferredResource<wgpu::RenderPipeline>;
 
 impl PassPipelines {
-    /// ALL's plain pipelines, or their stencil twins when CLIPPED.
-    pub(crate) fn new(all: &Arc<Pipelines>, clipped: bool) -> Self {
-        Self { all: Arc::clone(all), clipped }
+    pub(crate) fn new(all: &Arc<Pipelines>) -> Self {
+        Self { all: Arc::clone(all) }
     }
 
-    fn pick<'a>(&self, plain: &'a Pipeline, clipped: &'a Pipeline) -> &'a wgpu::RenderPipeline {
-        if self.clipped { clipped } else { plain }
-    }
-
-    pub(crate) fn rect(&self) -> &wgpu::RenderPipeline { self.pick(&self.all.rect, &self.all.stencil_rect) }
-    pub(crate) fn quad(&self) -> &wgpu::RenderPipeline { self.pick(&self.all.quad, &self.all.stencil_quad) }
-    pub(crate) fn background_quad(&self) -> &wgpu::RenderPipeline {
-        self.pick(&self.all.background_quad, &self.all.stencil_background_quad)
-    }
-    pub(crate) fn rounded_rect(&self) -> &wgpu::RenderPipeline {
-        self.pick(&self.all.rounded_rect, &self.all.stencil_rounded_rect)
-    }
-    pub(crate) fn background_rounded_rect(&self) -> &wgpu::RenderPipeline {
-        self.pick(&self.all.background_rounded_rect, &self.all.stencil_background_rounded_rect)
-    }
-    pub(crate) fn rounded_fill(&self) -> &wgpu::RenderPipeline {
-        self.pick(&self.all.rounded_fill, &self.all.stencil_rounded_fill)
-    }
-    pub(crate) fn grayscale_glyph(&self) -> &wgpu::RenderPipeline {
-        self.pick(&self.all.grayscale_glyph, &self.all.stencil_grayscale_glyph)
-    }
-    pub(crate) fn transparent_glyph(&self) -> &wgpu::RenderPipeline {
-        self.pick(&self.all.transparent_glyph, &self.all.stencil_transparent_glyph)
-    }
-    pub(crate) fn subpixel_glyph(&self) -> &wgpu::RenderPipeline {
-        self.pick(&self.all.subpixel_glyph, &self.all.stencil_subpixel_glyph)
-    }
-    pub(crate) fn image(&self) -> &wgpu::RenderPipeline { self.pick(&self.all.image, &self.all.stencil_image) }
-    pub(crate) fn composition(&self) -> &wgpu::RenderPipeline {
-        self.pick(&self.all.composition, &self.all.stencil_composition)
-    }
-}
-
-/// The format of the stencil clip target.
-///
-/// A stencil texel is one byte, not the four a colour attachment costs, so a
-/// full-frame target is about 3.7 MB at 2560x1440 rather than 15. Small beside
-/// a glyph atlas, and still real: a ceiling is only worth consulting if it can
-/// say what is under it, and an allocation nobody counts is headroom the pool
-/// believes it can hand out twice.
-pub(crate) const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
-
-/// The size a stencil clip target is actually allocated at for a window of
-/// `width` by `height` device pixels.
-///
-/// wgpu rejects a zero extent, so a degenerate window still gets one texel.
-/// Named separately from the constructor only so a test with no GPU can ask
-/// what the clamp does; the constructor is its sole production caller, which
-/// keeps this one description of the size rather than a second one.
-pub(crate) fn stencil_clip_size(width: u32, height: u32) -> SnapshotSize {
-    SnapshotSize::new(width.max(1), height.max(1))
-        .expect("a dimension clamped to at least one is non-zero")
-}
-
-/// Stencil texture/view used to clip child frames to rounded corners.
-/// Recreated on resize.
-pub(crate) struct StencilTargets {
-    /// A [`FullFrameTexture`] rather than a raw handle: this is the one
-    /// renderer-owned allocation that tracks the window size, so it has to
-    /// carry its own census category and cost. The arithmetic that charges it
-    /// used to live in a separate function beside the descriptor, which is two
-    /// descriptions of one texture and therefore two things that can drift.
-    pub(crate) texture: FullFrameTexture,
-}
-
-impl StencilTargets {
-    /// A clip target covering `width` by `height` device pixels.
-    ///
-    /// The renderer reaches this only through
-    /// `WgpuRenderer::install_stencil_targets`, which reports the GPU budget
-    /// in the same statement that installs the result — so there is one place
-    /// a stencil target starts being used and it is the place that pays for it.
-    ///
-    /// Clamps rather than refusing a zero dimension: `resize` already returns
-    /// early on one, and the clamp is what lets [`Self::placeholder`] exist at
-    /// all.
-    pub(crate) fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
-        let size = stencil_clip_size(width, height);
-        Self {
-            texture: FullFrameTexture::allocate(
-                device,
-                UnpooledTexture::StencilClip,
-                "Stencil Texture",
-                size,
-                STENCIL_FORMAT,
-                wgpu::TextureUsages::RENDER_ATTACHMENT,
-            ),
-        }
-    }
-
-    /// A one-texel target for the moment before the renderer exists.
-    ///
-    /// The renderer is built by a struct literal, and a literal cannot call
-    /// the method that reports the budget. Starting from a target that costs a
-    /// byte, then installing the real one, keeps `install_stencil_targets` the
-    /// single allocation site rather than the second of two.
-    pub(crate) fn placeholder(device: &wgpu::Device) -> Self {
-        Self::new(device, 1, 1)
-    }
+    pub(crate) fn rect(&self) -> &wgpu::RenderPipeline { &self.all.rect }
+    pub(crate) fn quad(&self) -> &wgpu::RenderPipeline { &self.all.quad }
+    pub(crate) fn background_quad(&self) -> &wgpu::RenderPipeline { &self.all.background_quad }
+    pub(crate) fn rounded_rect(&self) -> &wgpu::RenderPipeline { &self.all.rounded_rect }
+    pub(crate) fn background_rounded_rect(&self) -> &wgpu::RenderPipeline { &self.all.background_rounded_rect }
+    pub(crate) fn rounded_fill(&self) -> &wgpu::RenderPipeline { &self.all.rounded_fill }
+    pub(crate) fn grayscale_glyph(&self) -> &wgpu::RenderPipeline { &self.all.grayscale_glyph }
+    pub(crate) fn transparent_glyph(&self) -> &wgpu::RenderPipeline { &self.all.transparent_glyph }
+    pub(crate) fn subpixel_glyph(&self) -> &wgpu::RenderPipeline { &self.all.subpixel_glyph }
+    pub(crate) fn image(&self) -> &wgpu::RenderPipeline { &self.all.image }
+    pub(crate) fn composition(&self) -> &wgpu::RenderPipeline { &self.all.composition }
 }
 
 /// Texture/media caches.
@@ -262,36 +154,6 @@ mod deferred_tests {
             ("native_copy", &renderer.pipelines.native_copy),
             ("composition", &renderer.pipelines.composition),
             ("opaque_image", &renderer.pipelines.opaque_image),
-            (
-                "stencil_background_quad",
-                &renderer.pipelines.stencil_background_quad,
-            ),
-            (
-                "stencil_background_rounded_rect",
-                &renderer.pipelines.stencil_background_rounded_rect,
-            ),
-            (
-                "stencil_transparent_glyph",
-                &renderer.pipelines.stencil_transparent_glyph,
-            ),
-            ("stencil_rect", &renderer.pipelines.stencil_rect),
-            ("stencil_quad", &renderer.pipelines.stencil_quad),
-            (
-                "stencil_rounded_rect",
-                &renderer.pipelines.stencil_rounded_rect,
-            ),
-            ("stencil_rounded_fill", &renderer.pipelines.stencil_rounded_fill),
-            (
-                "stencil_grayscale_glyph",
-                &renderer.pipelines.stencil_grayscale_glyph,
-            ),
-            (
-                "stencil_subpixel_glyph",
-                &renderer.pipelines.stencil_subpixel_glyph,
-            ),
-            ("stencil_image", &renderer.pipelines.stencil_image),
-            ("stencil_composition", &renderer.pipelines.stencil_composition),
-            ("stencil_write", &renderer.pipelines.stencil_write),
         ];
         for (name, pipeline) in &pipelines {
             assert!(!pipeline.is_ready(), "{name} compiled before first use");

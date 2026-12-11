@@ -68,7 +68,7 @@ impl<'a> FrameGlyphBuilder<'a> {
 
     /// Add a background rectangle, which belongs to no window.
     pub fn add_background(&mut self, x: f32, y: f32, width: f32, height: f32, color: Color) {
-        self.frame.glyphs.push(FrameGlyph::Background { bounds: Rect::new(x, y, width, height), color });
+        self.frame.rows.push(FrameGlyph::Background { bounds: Rect::new(x, y, width, height), color });
     }
 
     /// Add CH at AT in face `face_id` owning box EDGES, WIDTH wide, HEIGHT
@@ -103,17 +103,21 @@ impl<'a> FrameGlyphBuilder<'a> {
             box_vertical_edges,
             byte: None,
         };
-        self.frame.glyphs.push(glyph);
+        self.frame.rows.push(glyph);
     }
 
     /// Name BYTE, a buffer character's from its row's start, as what
     /// the characters from glyph FROM on show: the glyphs layout just
     /// made of it.
     pub fn set_char_bytes(&mut self, from: usize, byte: Option<u32>) {
-        let all = from..self.frame.glyphs.len();
-        self.frame.glyphs.update(all, |_, glyph| if let FrameGlyph::Char { byte: at, .. } = glyph {
+        self.frame.rows.update(from..usize::MAX, |_, glyph| if let FrameGlyph::Char { byte: at, .. } = glyph {
             *at = byte;
         });
+    }
+
+    /// Add PLACED, a frozen row placed for this frame.
+    pub fn place_row(&mut self, placed: crate::display_rows::PlacedRow) {
+        self.frame.rows.place(placed);
     }
 
     /// Add a stretch (whitespace) at AT, WIDTH by HEIGHT, filled with BG,
@@ -135,7 +139,7 @@ impl<'a> FrameGlyphBuilder<'a> {
             tree: look.tree,
             rule: look.rule,
         };
-        self.frame.glyphs.push(glyph);
+        self.frame.rows.push(glyph);
     }
 
     /// Add IMAGE's SOURCE part drawn at AT, WIDTH by HEIGHT, in its SLOT
@@ -158,7 +162,7 @@ impl<'a> FrameGlyphBuilder<'a> {
             face_id,
             box_vertical_edges: BoxVerticalEdges::Both,
         };
-        self.frame.glyphs.push(glyph);
+        self.frame.rows.push(glyph);
     }
 
     /// Add shader surface SURFACE, fit as PRESENTATION says, at AT, WIDTH by
@@ -179,13 +183,13 @@ impl<'a> FrameGlyphBuilder<'a> {
             face_id,
             box_vertical_edges: BoxVerticalEdges::Both,
         };
-        self.frame.glyphs.push(glyph);
+        self.frame.rows.push(glyph);
     }
 
     /// Add a fringe bitmap whose bits are registered
     /// ([`FrameGlyphBuffer::register_fringe_bitmap`]).
     pub fn push_fringe_bitmap(&mut self, (x, y, width, height): (f32, f32, f32, f32), bitmap_index: u16, face_id: FaceId, side: FringeSide) {
-        self.frame.glyphs.push(FrameGlyph::FringeBitmap {
+        self.frame.rows.push(FrameGlyph::FringeBitmap {
             window_id: self.window_id,
             row_role: self.row_role,
             clip_rect: self.clip_rect,
@@ -201,7 +205,7 @@ impl<'a> FrameGlyphBuilder<'a> {
 
     /// Add a window border rectangle.
     pub fn add_border(&mut self, x: f32, y: f32, width: f32, height: f32, color: Color) {
-        self.frame.glyphs.push(FrameGlyph::Border {
+        self.frame.rows.push(FrameGlyph::Border {
             window_id: self.window_id,
             row_role: self.row_role,
             clip_rect: self.clip_rect,

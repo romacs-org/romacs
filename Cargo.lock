@@ -3730,7 +3730,6 @@ dependencies = [
  "allsorts",
  "bytemuck",
  "flate2",
- "freetype-rs",
  "harfrust",
  "image",
  "jpeg-encoder",

@@ -75,18 +75,19 @@ pub(in crate::render_thread) struct PointerAt {
     pub hit: Option<SurfaceHitAt>,
 }
 
-/// The topmost surface glyph of GLYPHS under POINT (the
+/// The topmost surface glyph of ROWS under POINT (the
 /// `webview_glyph_hit_test` mirror), placed as it draws (`surface_place`,
 /// the renderer's own) and within its clip rect: a point on a clipped-away
-/// part or a letterbox bar reaches what lies beneath.
+/// part or a letterbox bar reaches what lies beneath. Only the rows that
+/// hold a surface are looked through, the last first.
 ///
 /// Takes the witnessed point: a raw surface position stops naming the place
 /// a user points at the moment the surface's pane starts moving.
-pub(in crate::render_thread) fn surface_hit(glyphs: &romacs_display_protocol::Glyphs, point: PresentationFramePoint, surfaces: Surfaces<'_>) -> Option<SurfaceHit> {
+pub(in crate::render_thread) fn surface_hit(rows: &romacs_display_protocol::FrameRows, point: PresentationFramePoint, surfaces: Surfaces<'_>) -> Option<SurfaceHit> {
     let point = point.in_frame_space();
-    if !glyphs.has_surfaces() { return None; }
-    glyphs.iter().rev().find_map(|glyph| {
-        let FrameGlyph::Surface { surface_id, presentation, x, y, width, height, clip_rect, .. } = glyph else { return None };
+    let surface_rows = rows.rows().rev().filter(|row| row.flags().surfaces);
+    surface_rows.flat_map(|row| row.glyph_refs().collect::<Vec<_>>().into_iter().rev()).find_map(|glyph| {
+        let FrameGlyph::Surface { surface_id, presentation, x, y, width, height, clip_rect, .. } = &*glyph else { return None };
         let surface = surface_id.get();
         let (fit, texture) = surfaces.geometry(surface, (*width, *height))?;
         let placed = surface_place(*presentation, fit, (*x, *y, *width, *height), texture, surfaces.scale)?;
@@ -117,7 +118,7 @@ impl RenderApp {
     ) -> Option<(u32, f32, f32)> {
         let (frame, point) = render.glyph_hit_target(target_fid, x, y)?;
         if covered_by_pill(frame, point) { return None; }
-        surface_hit(&frame.glyphs, point, surfaces).map(|hit| (hit.surface, hit.uv.0, hit.uv.1))
+        surface_hit(&frame.rows, point, surfaces).map(|hit| (hit.surface, hit.uv.0, hit.uv.1))
     }
 
     /// The one surface hit test of a pointer event: the surface glyph

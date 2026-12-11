@@ -64,9 +64,9 @@ fn render_with_a_clipped_surface_over_another() -> GuiFrameRenderState {
     let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
     frame_b.add_surface((SurfaceId::new(POINTED_AT), romacs_display_protocol::SurfacePresentation::default()), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
     frame_b.add_surface((SurfaceId::new(AT_RAW_COORDINATES), romacs_display_protocol::SurfacePresentation::default()), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
-    if let Some(FrameGlyph::Surface { clip_rect, .. }) = frame.glyphs.last_mut() {
+    frame.edit_last_glyph(|glyph| if let FrameGlyph::Surface { clip_rect, .. } = glyph {
         *clip_rect = Some(Rect { x: 260.0, y: 30.0, width: 60.0, height: 30.0 });
-    }
+    });
     let mut render = GuiFrameRenderState::new_without_device(FRAME);
     render.set_current_frame(Some(frame));
     render
@@ -90,9 +90,9 @@ fn a_point_outside_a_surfaces_clip_misses_it() {
     let mut frame = blank_frame(PresentationId::new(13));
     let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
     frame_b.add_surface((SurfaceId::new(AT_RAW_COORDINATES), romacs_display_protocol::SurfacePresentation::default()), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
-    if let Some(FrameGlyph::Surface { clip_rect, .. }) = frame.glyphs.last_mut() {
+    frame.edit_last_glyph(|glyph| if let FrameGlyph::Surface { clip_rect, .. } = glyph {
         *clip_rect = Some(Rect { x: 260.0, y: 30.0, width: 60.0, height: 30.0 });
-    }
+    });
     let mut render = GuiFrameRenderState::new_without_device(FRAME);
     render.set_current_frame(Some(frame));
     assert_eq!(RenderApp::surface_target_for_frame_window(&render, FRAME, (250.0, 25.0), NO_RENDERER), None);

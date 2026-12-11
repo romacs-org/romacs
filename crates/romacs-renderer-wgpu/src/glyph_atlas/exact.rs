@@ -5,16 +5,15 @@
 //! rasterizes, or shapes, from them directly: no font database, no second
 //! selection, no synthetic family standing in for the face.
 
-use super::SubpixelBin;
 use romacs_display_protocol::face::Face;
-use romacs_display_protocol::font::{FontReplay, GlyphSampling, ResolvedFont, ResolvedFontId, ResolvedGlyph};
+use romacs_display_protocol::font::{FontReplay, ResolvedFont, ResolvedFontId, ResolvedGlyph};
 
 use super::exact_shaping::shape_in_exact_face;
 use super::itemize::{Coverage, visual_runs};
 use super::outline::{OutlineRequest, render_outline};
 use super::variations::variation_settings;
 use super::{
-    RasterGlyphImage, RasterizeResult, SampledSubGlyph, SubGlyph, WgpuGlyphAtlas, effective_font_size, synthetic_italic,
+    RasterGlyphImage, RasterizeResult, SubGlyph, WgpuGlyphAtlas, effective_font_size, synthetic_italic,
 };
 use crate::font_materializer::ExactFace;
 
@@ -24,17 +23,13 @@ pub(super) struct ExactGlyph {
     pub glyph_id: u16,
     /// Logical pixels per em.
     pub font_size: f32,
-    pub x_bin: SubpixelBin,
-    pub y_bin: SubpixelBin,
     pub enable_subpixel: bool,
 }
 
 impl WgpuGlyphAtlas {
     /// The exact outline face of FONT, when it has one that opens.
     pub(super) fn exact_face(&mut self, font: &ResolvedFont) -> Option<ExactFace> {
-        let FontReplay::Swash { asset } = &font.replay else {
-            return None;
-        };
+        let FontReplay::Swash { asset } = &font.replay;
         self.exact_faces.load(asset).ok().cloned()
     }
 
@@ -66,8 +61,6 @@ impl WgpuGlyphAtlas {
         let request = OutlineRequest {
             glyph_id: glyph.glyph_id,
             px_size: glyph.font_size * self.scale_factor,
-            x_bin: glyph.x_bin,
-            y_bin: glyph.y_bin,
             variations: &variations,
             requested_weight: face.map_or(font.weight, |face| face.font_weight),
             face_weight: exact.weight(),
@@ -111,7 +104,7 @@ impl WgpuGlyphAtlas {
         glyph: &ResolvedGlyph,
         pen_x: f32,
         enable_subpixel: bool,
-    ) -> Option<SampledSubGlyph> {
+    ) -> Option<SubGlyph> {
         let (width, height) = (image.width, image.height);
         if width == 0 || height == 0 {
             return None;
@@ -120,17 +113,14 @@ impl WgpuGlyphAtlas {
         let (pixel_data, pixel_kind) = self.image_sub_glyph_payload(image, width, height, enable_subpixel);
         #[expect(clippy::cast_precision_loss, reason = "bearings are far below 2^24")]
         let (left, top) = (image.left as f32, image.top as f32);
-        Some(SampledSubGlyph {
-            glyph: SubGlyph {
-                bearing_x: ((pen_x + glyph.x) * scale).round() + left,
-                bearing_y: (glyph.y * scale).round() + top,
-                width,
-                height,
-                pixel_data,
-                pixel_kind,
-                advance_width: glyph.x_advance * scale,
-            },
-            sampling: GlyphSampling::Linear,
+        Some(SubGlyph {
+            bearing_x: ((pen_x + glyph.x) * scale).round() + left,
+            bearing_y: (glyph.y * scale).round() + top,
+            width,
+            height,
+            pixel_data,
+            pixel_kind,
+            advance_width: glyph.x_advance * scale,
         })
     }
 
@@ -140,17 +130,15 @@ impl WgpuGlyphAtlas {
         &mut self,
         text: &str,
         face: Option<&Face>,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
         enable_subpixel: bool,
-    ) -> Option<Vec<RasterizeResult>> {
+    ) -> Option<RasterizeResult> {
         if let Some(face) = face
             && let Some(glyphs) = self.shape_exact_text(text, face)
         {
             let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
-            return self.rasterize_resolved_cluster(&glyphs, Some(face), font_size, x_bin, y_bin, enable_subpixel);
+            return self.rasterize_resolved_cluster(&glyphs, Some(face), font_size, enable_subpixel);
         }
-        self.rasterize_fallback_text(text, face, x_bin, y_bin, enable_subpixel)
+        self.rasterize_fallback_text(text, face, enable_subpixel)
     }
 }
 

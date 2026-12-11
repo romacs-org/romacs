@@ -112,8 +112,8 @@ impl Images {
         let frames = frames.into_iter().take(if self.decoded.is_empty() { 0 } else { usize::MAX });
         let mut sent = 0;
         'frames: for frame in frames {
-            for glyph in &frame.glyphs {
-                let FrameGlyph::Image { image_id, .. } = glyph else { continue };
+            for glyph in frame.rows.glyphs_where(|flags| flags.images) {
+                let FrameGlyph::Image { image_id, .. } = &*glyph else { continue };
                 let id = image_id.get();
                 if self.resident.contains_key(&id) { continue; }
                 let Some(decoded) = self.decoded.get(&id) else { continue };

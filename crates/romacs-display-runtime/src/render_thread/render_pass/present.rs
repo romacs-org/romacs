@@ -2,15 +2,15 @@
 //! the screen.
 //!
 //! Owns: the entry point the frame coordinator calls, the pre-present pacing
-//! notification, the `queue().present` itself, the debug surface readbacks,
-//! and the child-frame lifecycle tracing around the present.
+//! notification, the `queue().present` itself, and the child-frame
+//! lifecycle tracing around the present.
 //!
 //! Must not: draw. Everything here runs after the draw order has either
 //! produced a [`RenderedFrameSurface`] or given up with a typed failure.
 
 use super::{RenderApp, RenderedFrameSurface};
 use crate::render_thread::frame_sched::SubmissionResult;
-use crate::render_thread::{frame_cost, frame_stats, surface_readback};
+use crate::render_thread::{frame_cost, frame_stats};
 
 impl RenderApp {
     /// Render and present one top-level frame window, preserving the precise
@@ -72,7 +72,6 @@ impl RenderApp {
     }
 
     fn render_frame_window_impl(&mut self, emacs_frame_id: u64) -> SubmissionResult {
-        let is_primary_frame = self.frame_windows.is_primary_frame_id(emacs_frame_id);
         // Dirty models were drawn above; this is what their textures show
         // while this frame composites them.
         let model_picture = self.model_picture();
@@ -86,7 +85,7 @@ impl RenderApp {
         let _ = renderer.take_drawn_surfaces();
 
         // Every pass of this frame, root and non-root, records into one
-        // queue submission, made before the readbacks and the present below.
+        // queue submission, made before the present below.
         renderer.begin_frame_submission();
         let rendered = super::render_frame_window_contents_to_surface(
             renderer,
@@ -117,29 +116,6 @@ impl RenderApp {
                 return result;
             }
         };
-        if is_primary_frame {
-            let (w, h) = self
-                .frame_windows
-                .get(emacs_frame_id)
-                .map(|ws| ws.native_size())
-                .unwrap_or((0, 0));
-            surface_readback::maybe_log_first_frame_surface_readback(
-                &mut self.debug_first_frame_readback_pending,
-                &output.texture,
-                renderer,
-                &frame,
-                w,
-                h,
-            );
-            surface_readback::maybe_log_debug_surface_readback(
-                &mut self.debug_surface_readback_frames_remaining,
-                &output.texture,
-                renderer,
-                &frame,
-                w,
-                h,
-            );
-        }
         let (child_frame_ids, removed_child_frame_ids) = self
             .frame_windows
             .get_mut(emacs_frame_id)

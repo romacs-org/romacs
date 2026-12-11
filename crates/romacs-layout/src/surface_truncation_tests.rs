@@ -27,11 +27,11 @@ fn slot(byte: usize, width: i64, surface: bool) -> InlineImage {
 /// The surface glyphs SNAPSHOT shows, `(x, width, clip)`, and its characters.
 fn shown(snapshot: &WindowSnapshot) -> (Vec<(f32, f32, Option<Rect>)>, String) {
     let frame = crate::test_fonts::engine().layout(snapshot, 1).unwrap();
-    let surfaces = frame.glyphs.iter().filter_map(|g| match g {
-        FrameGlyph::Surface { x, width, clip_rect, .. } => Some((*x, *width, *clip_rect)),
+    let surfaces = frame.glyphs().filter_map(|g| match g {
+        FrameGlyph::Surface { x, width, clip_rect, .. } => Some((x, width, clip_rect)),
         _ => None,
     }).collect();
-    let chars = frame.glyphs.iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect();
+    let chars = frame.glyphs().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(char), _ => None }).collect();
     (surfaces, chars)
 }
 

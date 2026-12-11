@@ -159,12 +159,26 @@ impl RenderApp {
 
     /// Mark dirty and redraw each top-level window whose last picture
     /// showed a surface installed, written or freed since the last call;
-    /// the rest keep their scene and their retained raster.
+    /// the rest keep their scene and their retained raster. The frame is
+    /// the scheduler's, under `DemandReason::ExternalSurface`, declared
+    /// before the redraw is asked.
     pub(super) fn redraw_written_surfaces(&mut self) {
+        use super::frame_sched::{Cadence, DemandReason, FrameDemand, Invalidation};
         let Some(renderer) = self.renderer.as_mut() else { return };
         let written = renderer.take_written_surfaces();
         if written.is_empty() {
             return;
+        }
+        let now = romacs_display_protocol::frame_time::observe_platform_now();
+        let demand = FrameDemand {
+            invalidation: Invalidation::Repaint,
+            cadence: Cadence::NextPresentation,
+            reason: DemandReason::ExternalSurface,
+        };
+        for (key, window_state) in &self.frame_windows.windows {
+            if window_state.render.compositor.shows_any(&written) {
+                self.frame_coordinator.submit_demand(key.native_id(), demand, now);
+            }
         }
         self.frame_windows.redraw_windows_showing(&written);
     }

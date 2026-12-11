@@ -1,5 +1,5 @@
 use super::startup::{self, InitialWindowSize, RenderLoopError};
-use super::{RenderApp, surface_readback};
+use super::RenderApp;
 use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameNativeWindowState};
 use crate::render_thread::state::RenderGpuContext;
 use crate::thread_comm::{InputEvent, RenderComms};
@@ -138,16 +138,10 @@ impl RenderApp {
         let raw_scale_factor = window.scale_factor();
         let effective_scale = self.comms.pixel_policy.effective_scale(raw_scale_factor);
 
-        let surface_usage = surface_readback::surface_usage_for_debug_readback(
-            surface.get_capabilities(&adapter).usages,
-            &mut self.debug_first_frame_readback_pending,
-            &mut self.debug_surface_readback_frames_remaining,
-        );
-
         // The surface as the window has it now, not as it was asked for.
         let (pending_width, pending_height, pending_scale_factor) =
             (phys.width, phys.height, effective_scale);
-        let config = configure_surface(&surface, &adapter, &device, surface_usage, phys);
+        let config = configure_surface(&surface, &adapter, &device, phys);
         let format = config.format;
 
         let renderer = WgpuRenderer::with_device(
@@ -341,7 +335,7 @@ fn native_window_on(
     let surface = gpu.instance.create_surface(window.clone()).map_err(|error| error.to_string())?;
     let phys = window.surface_size();
     let config =
-        configure_surface(&surface, &gpu.adapter, &gpu.device, wgpu::TextureUsages::RENDER_ATTACHMENT, phys);
+        configure_surface(&surface, &gpu.adapter, &gpu.device, phys);
     Ok(GuiFrameNativeWindowState {
         scale_factor: pixels.effective_scale(window.scale_factor()),
         window,
@@ -360,13 +354,12 @@ fn configure_surface(
     surface: &wgpu::Surface<'static>,
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
-    usage: wgpu::TextureUsages,
     size: winit::dpi::PhysicalSize<u32>,
 ) -> wgpu::SurfaceConfiguration {
     let caps = surface.get_capabilities(adapter);
     let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
     let config = wgpu::SurfaceConfiguration {
-        usage,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
         color_space: wgpu::SurfaceColorSpace::Auto,
         width: size.width,

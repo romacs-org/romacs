@@ -1,13 +1,13 @@
 use super::{
-    AnyAtlasEntry, BitmapFontReplayCache, ComposedGlyphKey, FontconfigSubpixelOrder,
-    GlyphAtlasError, GlyphKey, GlyphPixelKind, RasterizeResult, SampledSubGlyph, SingleCharGlyph,
-    SubGlyph, SubpixelBin, SubpixelRequest, WgpuGlyphAtlas, effective_font_size,
+    AnyAtlasEntry, ComposedGlyphKey, FontconfigSubpixelOrder,
+    GlyphAtlasError, GlyphKey, GlyphPixelKind, RasterizeResult, SingleCharGlyph,
+    SubpixelRequest, WgpuGlyphAtlas, effective_font_size,
     glyph_font_identity, key_uses_default_font_metrics,
     normalize_subpixel_mask, rasterize_missing_glyph_box, resolved_glyph_stream_identity,
 };
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::font::{
-    FontFileAsset, FontOutlineAsset, FontReplay, GlyphSampling,
+    FontFileAsset, FontOutlineAsset, FontReplay,
     ResolvedFont, ResolvedFontId, ResolvedFontIdentity, ResolvedGlyph, ResolvedGlyphId,
 };
 use romacs_display_protocol::types::FaceId;
@@ -33,13 +33,11 @@ fn file_replay_for(identity: &ResolvedFontIdentity) -> FontReplay {
     }
 }
 
-/// Glyph ID at SIZE, unbinned and in coverage-mask mode.
+/// Glyph ID at SIZE, in coverage-mask mode.
 pub(super) fn exact_glyph(glyph_id: u16, font_size: f32) -> super::ExactGlyph {
     super::ExactGlyph {
         glyph_id,
         font_size,
-        x_bin: SubpixelBin::Zero,
-        y_bin: SubpixelBin::Zero,
         enable_subpixel: false,
     }
 }
@@ -92,56 +90,9 @@ fn composed_atlas_identity_classifies_the_published_glyph_stream() {
         font_size_bits: 16.0f32.to_bits(),
         font_identity: 11,
         glyph_stream_identity: Some(stream),
-        x_bin: SubpixelBin::Zero,
-        y_bin: SubpixelBin::Zero,
     };
 
     assert_ne!(key(stream_a).identity(), key(stream_b).identity());
-}
-
-#[test]
-fn mixed_composition_keeps_sampling_homogeneous_atlas_parts() {
-    let mask = |x, sampling| SampledSubGlyph {
-        glyph: SubGlyph {
-            bearing_x: x,
-            bearing_y: 8.0,
-            width: 1,
-            height: 1,
-            pixel_data: vec![255],
-            pixel_kind: GlyphPixelKind::AlphaMask,
-            advance_width: 1.0,
-        },
-        sampling,
-    };
-    let parts = WgpuGlyphAtlas::composite_sampled_sub_glyphs(vec![
-        mask(0.0, GlyphSampling::Nearest),
-        mask(1.0, GlyphSampling::Linear),
-    ])
-    .expect("two drawable sampling runs");
-
-    assert_eq!(parts.len(), 2);
-    assert_eq!(parts[0].sampling, GlyphSampling::Nearest);
-    assert_eq!(parts[1].sampling, GlyphSampling::Linear);
-}
-
-#[test]
-fn color_bitmap_pixels_always_keep_linear_sampling() {
-    use crate::font_materializer::RasterPixels;
-
-    assert_eq!(
-        super::bitmap_fonts::bitmap_pixel_sampling(
-            &RasterPixels::Mask8(vec![255]),
-            GlyphSampling::Nearest,
-        ),
-        GlyphSampling::Nearest
-    );
-    assert_eq!(
-        super::bitmap_fonts::bitmap_pixel_sampling(
-            &RasterPixels::Bgra8(vec![0, 0, 0, 255]),
-            GlyphSampling::Nearest,
-        ),
-        GlyphSampling::Linear
-    );
 }
 
 #[test]
@@ -179,76 +130,23 @@ fn missing_glyph_box_uses_layout_advance_and_face_line_metrics() {
 
 #[test]
 fn default_metrics_ignore_nondefault_face_zero_font_size() {
-    let key = GlyphKey::new('F' as u32, FaceId::new(0), 27.0_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero);
+    let key = GlyphKey::new('F' as u32, FaceId::new(0), 27.0_f32.to_bits());
 
     assert!(!key_uses_default_font_metrics(&key, 13.0));
 }
 
 #[test]
 fn default_metrics_accept_unspecified_default_font_size() {
-    let key = GlyphKey::new('F' as u32, FaceId::new(0), 0.0_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero);
+    let key = GlyphKey::new('F' as u32, FaceId::new(0), 0.0_f32.to_bits());
 
     assert!(key_uses_default_font_metrics(&key, 13.0));
 }
 
 #[test]
 fn default_metrics_accept_explicit_default_font_size() {
-    let key = GlyphKey::new('F' as u32, FaceId::new(0), 13.05_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero);
+    let key = GlyphKey::new('F' as u32, FaceId::new(0), 13.05_f32.to_bits());
 
     assert!(key_uses_default_font_metrics(&key, 13.0));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn renderer_reopens_the_exact_physical_bitmap_strike_without_rescaling() {
-    use romacs_display_protocol::font::{
-        FontSlantKind, ResolvedFont, ResolvedFontId, ResolvedFontIdentity,
-    };
-    use crate::font_materializer::{
-        BitmapStrikeKey, FixedFontSpacing, FontReplay, GlyphSampling,
-    };
-
-    let path = test_font_path(romacs_test_fonts::spleen_2_2_0().pcf_gz());
-    let identity = ResolvedFontIdentity::from_file(&path, 0, None);
-    let asset = FontFileAsset::from_identity(&identity).expect("fixture asset");
-    let font = ResolvedFont { underline: Default::default(),
-        id: ResolvedFontId(41),
-        identity,
-        replay: FontReplay::FreeTypeBitmap {
-            asset,
-            strike: BitmapStrikeKey { index: 0, x_ppem_26_6: 16 << 6, y_ppem_26_6: 16 << 6 },
-            sampling: GlyphSampling::Nearest,
-            spacing: FixedFontSpacing::MonospaceOrCharacterCell,
-        },
-        family: "Spleen".to_owned(),
-        full_name: None,
-        postscript_name: None,
-        weight: 400,
-        slant: FontSlantKind::Normal,
-        width: 5,
-        pixel_size: 16.0,
-        ascent_px: 12.0,
-        descent_px: 4.0,
-        space_advance_px: 8.0,
-        glyph_advance: Default::default(),
-    };
-
-    let mut cache = BitmapFontReplayCache::new().expect("renderer bitmap replay cache");
-    let rendered = cache
-        .rasterize_char(&font, 'A')
-        .expect("renderer must replay the exact bitmap face")
-        .expect("fixture contains A");
-
-    assert_eq!((rendered.width, rendered.height), (8, 16));
-    assert_eq!(rendered.pixel_data.len(), 8 * 16);
-    assert_eq!(rendered.advance_width, 8.0);
-    assert_eq!(rendered.bearing_x, 0.0);
-    assert_eq!(rendered.bearing_y, 12.0);
-    assert_eq!(
-        rendered.sampling,
-        romacs_display_protocol::font::GlyphSampling::Nearest
-    );
-    assert!(rendered.pixel_data.contains(&255));
 }
 
 #[test]
@@ -278,7 +176,6 @@ fn rasterize_result_to_pixels_rejects_mismatched_alpha_length() {
         bearing_y: 0.0,
         pixel_kind: GlyphPixelKind::AlphaMask,
         advance_width: 0.0,
-        sampling: romacs_display_protocol::font::GlyphSampling::Linear,
     };
 
     let err = WgpuGlyphAtlas::rasterize_result_to_pixels(&result).unwrap_err();
@@ -302,7 +199,6 @@ fn rasterize_result_to_pixels_rejects_zero_size() {
         bearing_y: 0.0,
         pixel_kind: GlyphPixelKind::AlphaMask,
         advance_width: 0.0,
-        sampling: romacs_display_protocol::font::GlyphSampling::Linear,
     };
 
     let err = WgpuGlyphAtlas::rasterize_result_to_pixels(&result).unwrap_err();
@@ -363,13 +259,13 @@ fn page_pins_hold_across_every_pass_of_one_submission() {
     atlas.advance_generation(1);
     let size = super::PixelSize::new(8, 8).unwrap();
     let page = atlas
-        .allocate_alpha_with_eviction(size, &device)
+        .allocate_with_eviction(super::GlyphMaterialKind::AlphaMask, size, &device)
         .unwrap()
         .page_id;
     let pinned = |atlas: &WgpuGlyphAtlas| {
         atlas
             .atlas_pages
-            .alpha_page(page)
+            .page(super::GlyphMaterialKind::AlphaMask, page)
             .unwrap()
             .pinned_this_frame
     };
@@ -397,41 +293,6 @@ fn frame_font_installation_invalidates_atlas_on_catalog_generation_change() {
     frame.font_catalog_generation = initial.next();
     atlas.set_current_frame_fonts(frame.font_bindings());
     assert_eq!(atlas.cached_char_width, None, "a new catalog clears it");
-}
-
-#[test]
-fn atlas_sampling_policy_selects_distinct_wgpu_bind_groups() {
-    use romacs_display_protocol::font::GlyphSampling;
-
-    let Some((device, queue, mut atlas)) = try_test_device_and_atlas() else {
-        return;
-    };
-    let result = |sampling| RasterizeResult {
-        width: 2,
-        height: 2,
-        pixel_data: vec![0, 85, 170, 255],
-        bearing_x: 0.0,
-        bearing_y: 2.0,
-        pixel_kind: GlyphPixelKind::AlphaMask,
-        advance_width: 2.0,
-        sampling,
-    };
-    let linear = atlas
-        .rasterize_result_to_atlas_entry(&device, &queue, &result(GlyphSampling::Linear))
-        .expect("linear entry");
-    let nearest = atlas
-        .rasterize_result_to_atlas_entry(&device, &queue, &result(GlyphSampling::Nearest))
-        .expect("nearest entry");
-
-    assert_eq!(linear.sampling(), GlyphSampling::Linear);
-    assert_eq!(nearest.sampling(), GlyphSampling::Nearest);
-    assert!(
-        !std::ptr::eq(
-            atlas.atlas_bind_group(linear).expect("linear bind group"),
-            atlas.atlas_bind_group(nearest).expect("nearest bind group"),
-        ),
-        "the GPU sampling boundary must not blur fixed bitmap masks with the linear sampler"
-    );
 }
 
 #[cfg(target_os = "linux")]
@@ -487,14 +348,7 @@ fn renderer_keeps_missing_ascii_on_primary_font() {
         Some(SingleCharGlyph::MissingPrimaryAscii { advance_width: 5.0 })
     ));
     let result = atlas
-        .rasterize_glyph(
-            ' ',
-            Some(&face),
-            SubpixelBin::Zero,
-            SubpixelBin::Zero,
-            false,
-            None,
-        )
+        .rasterize_glyph(' ', Some(&face), false, None)
         .expect("missing ASCII renders GNU's empty box");
     assert_eq!(result.width, 5);
     assert_eq!(result.advance_width, 5.0);
@@ -730,8 +584,8 @@ fn renderer_replays_a_native_memory_asset() {
         .as_ref()
         .clone();
     let identity = ResolvedFontIdentity::from_memory(
-        FontBackendKind::CoreText,
-        "coretext:test:Spleen".to_owned(),
+        FontBackendKind::Fontconfig,
+        "memory:test:Spleen".to_owned(),
         0,
         Some("Spleen-8x16".to_owned()),
     );
@@ -989,8 +843,6 @@ fn colrv1_memory_asset_paints_through_the_color_stage() {
     let request = super::outline::OutlineRequest {
         glyph_id: glyph,
         px_size: 16.0,
-        x_bin: SubpixelBin::Zero,
-        y_bin: SubpixelBin::Zero,
         variations: &[],
         requested_weight: 400,
         face_weight: exact.weight(),
@@ -1037,12 +889,11 @@ fn colrv1_cluster_shaped_by_the_renderer_paints_in_color() {
     let mut face = Face::new(FaceId::new(11));
     face.font_size = 16.0;
     face.default_resolved_font_id = Some(id);
-    let parts = atlas
-        .rasterize_unpublished_text("\u{1F347}", Some(&face), SubpixelBin::Zero, SubpixelBin::Zero, false)
+    let raster = atlas
+        .rasterize_unpublished_text("\u{1F347}", Some(&face), false)
         .expect("the renderer shapes and paints the emoji");
-    assert_eq!(parts.len(), 1);
-    assert_eq!(parts[0].pixel_kind, GlyphPixelKind::ColorRgba);
-    assert!(parts[0].pixel_data.chunks_exact(4).any(|pixel| pixel[3] > 0));
+    assert_eq!(raster.pixel_kind, GlyphPixelKind::ColorRgba);
+    assert!(raster.pixel_data.chunks_exact(4).any(|pixel| pixel[3] > 0));
     assert_eq!(atlas.unresolved_face_text_total(), 0, "exact text is no emergency");
 }
 
@@ -1078,7 +929,7 @@ fn color_rasters_are_not_shared_across_foregrounds() {
         face.foreground = foreground;
         face
     };
-    let key = GlyphKey::new('\u{1F347}' as u32, FaceId::new(11), 16.0_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero);
+    let key = GlyphKey::new('\u{1F347}' as u32, FaceId::new(11), 16.0_f32.to_bits());
     let red = atlas
         .get_or_create_atlas(
             &device,
@@ -1275,7 +1126,7 @@ fn faceless_text_draws_in_the_frames_default_face() {
         return;
     };
     let faceless = |ch: char| {
-        GlyphKey::new(ch as u32, FaceId::new(0), 0.0_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero)
+        GlyphKey::new(ch as u32, FaceId::new(0), 0.0_f32.to_bits())
     };
     let mut frame = romacs_display_protocol::FrameGlyphBuffer::default();
     atlas.set_current_frame_fonts(frame.font_bindings());
@@ -1496,8 +1347,8 @@ fn geometric_sprites_use_layout_cell_box_and_distinct_cache_keys_for_fallback_ro
 
     // S1: Row A uses face height (19px, ascent 14); Row B uses taller fallback row (21px, ascent 16).
     let no_box = romacs_display_protocol::BoxVerticalEdges::default();
-    let key_row_19 = GlyphKey::for_cell('│', face_id, 16.0_f32.to_bits(), (SubpixelBin::Zero, SubpixelBin::Zero), (Some(&face), no_box), (10.0, 19.0, 14.0, 1.0));
-    let key_row_21 = GlyphKey::for_cell('│', face_id, 16.0_f32.to_bits(), (SubpixelBin::Zero, SubpixelBin::Zero), (Some(&face), no_box), (10.0, 21.0, 16.0, 1.0));
+    let key_row_19 = GlyphKey::for_cell('│', face_id, 16.0_f32.to_bits(), (Some(&face), no_box), (10.0, 19.0, 14.0, 1.0));
+    let key_row_21 = GlyphKey::for_cell('│', face_id, 16.0_f32.to_bits(), (Some(&face), no_box), (10.0, 21.0, 16.0, 1.0));
     assert_ne!(key_row_19.identity(0), key_row_21.identity(0));
 
     let entry_19 = atlas
@@ -1517,7 +1368,6 @@ fn geometric_sprites_use_layout_cell_box_and_distinct_cache_keys_for_fallback_ro
         '\u{E0B2}',
         face_id,
         16.0_f32.to_bits(),
-        (SubpixelBin::Zero, SubpixelBin::Zero),
         (Some(&face), no_box),
         (10.0, 21.0, 16.0, 1.0),
     );
@@ -1575,7 +1425,6 @@ fn boxed_face_trailing_geometric_glyph_stays_inside_right_and_horizontal_borders
         '█',
         face_id,
         16.0_f32.to_bits(),
-        (SubpixelBin::Zero, SubpixelBin::Zero),
         (Some(&boxed_face), BoxVerticalEdges::Right),
         (12.0, 23.0, 16.0, 1.0),
     );
@@ -1591,7 +1440,6 @@ fn boxed_face_trailing_geometric_glyph_stays_inside_right_and_horizontal_borders
         '█',
         face_id,
         16.0_f32.to_bits(),
-        (SubpixelBin::Zero, SubpixelBin::Zero),
         (Some(&boxed_face), BoxVerticalEdges::Both),
         (10.0, 19.0, 14.0, 1.0),
     );

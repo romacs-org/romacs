@@ -1,29 +1,24 @@
 //! Pure text geometry the glyph pass draws by: where a glyph's origin
 //! snaps to, and where its underline goes.
 
-use crate::glyph_atlas::SubpixelBin;
 use romacs_display_protocol::face::{UnderlineGeometry, UnderlinePosition, UnderlineStyle};
 
-/// Snap a glyph origin's physical-pixel position to the nearest whole pixel with
-/// no subpixel bin, matching GNU Emacs's whole-pixel glyph placement.
+/// Snap a glyph origin's physical-pixel position to the nearest whole pixel,
+/// matching GNU Emacs's whole-pixel glyph placement.
 ///
-/// The atlas cache key includes the subpixel bins (`GlyphKey::x_bin`/`y_bin`).
-/// Deriving them from the fractional origin (via `SubpixelBin::new`) made the key
-/// depend on subpixel position: a monospace grid has fractional advances, so the
-/// bin varied per column, and every fractional scroll offset produced a fresh
-/// vertical bin -- turning each glyph into up to 16 position variants and
-/// re-rasterizing ~173 glyphs (with as many GPU texture uploads) *per frame*
-/// during scrolling, at ~25% of total CPU. Forcing the bins to `Zero` collapses
-/// the key to `(char, face, size, font)` so each glyph rasterizes once and later
-/// frames are pure cache hits. The vertex is placed at the returned integer
-/// origin, so bitmap and placement stay consistent.
-pub(super) fn snap_glyph_origin(phys_x: f32, phys_y: f32) -> (i32, i32, SubpixelBin, SubpixelBin) {
-    (
-        phys_x.round() as i32,
-        phys_y.round() as i32,
-        SubpixelBin::Zero,
-        SubpixelBin::Zero,
-    )
+/// Every raster is drawn at a zero pen offset, so the atlas key carries no
+/// position: a glyph rasterizes once however its origin falls, and the vertex
+/// lands on the returned whole pixel, keeping bitmap and placement consistent.
+pub(super) fn snap_glyph_origin(phys_x: f32, phys_y: f32) -> (i32, i32) {
+    (snap(phys_x), snap(phys_y))
+}
+
+/// V's nearest whole pixel, a half rounding up: moved by whole pixels, it
+/// moves by as many (`f32::round` takes a negative half away from zero,
+/// so a row drawn from its own origin would snap apart from the frame).
+#[expect(clippy::cast_possible_truncation, reason = "a glyph origin in device pixels, far inside i32")]
+fn snap(v: f32) -> i32 {
+    (v + 0.5).floor() as i32
 }
 
 /// The underline of a run of underlined glyphs on one row (pgtkterm.c

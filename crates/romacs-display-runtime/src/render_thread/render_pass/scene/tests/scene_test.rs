@@ -6,8 +6,8 @@ mod native_boundary;
 mod pane_size_boundary;
 #[path = "frame_submission_test.rs"]
 mod frame_submission;
-#[path = "root_picture_reset_test.rs"]
-mod root_picture_reset;
+#[path = "root_rows_reset_test.rs"]
+mod root_rows_reset;
 #[path = "window_switch_test.rs"]
 mod window_switch;
 #[path = "busy_logo_test.rs"]

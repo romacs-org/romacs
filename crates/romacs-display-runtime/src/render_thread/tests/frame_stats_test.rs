@@ -1,7 +1,5 @@
 use super::*;
-use crate::render_thread::frame_sched::{
-    ClockSource, DemandReason, DemandReasonSet, FrameTick, Invalidation,
-};
+use crate::render_thread::frame_sched::{DemandReason, DemandReasonSet, FrameTick, Invalidation};
 
 fn at(start: EventTime, ms: u64) -> EventTime {
     start.plus(Duration::from_millis(ms))
@@ -11,12 +9,7 @@ fn at(start: EventTime, ms: u64) -> EventTime {
 fn plan(reasons: &[DemandReason]) -> FramePlan {
     let now = romacs_display_protocol::frame_time::observe_platform_now();
     FramePlan {
-        tick: FrameTick {
-            frame_time: now,
-            target_presentation_time: now,
-            estimated_interval: Duration::from_millis(16),
-            source: ClockSource::Synthetic,
-        },
+        tick: FrameTick { frame_time: now, estimated_interval: Duration::from_millis(16) },
         work: Invalidation::Repaint,
         should_present: true,
         reasons: reasons.iter().copied().collect::<DemandReasonSet>(),

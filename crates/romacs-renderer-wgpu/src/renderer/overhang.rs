@@ -35,13 +35,32 @@ impl<T> PageRuns<T> {
         self.quads.push(quad);
         let end = self.quads.len();
         match self.runs.last_mut() {
-            Some((first, run_end)) if first.binding_id_value() == entry.binding_id_value() => *run_end = end,
+            Some((first, run_end)) if first.page_id_value() == entry.page_id_value() => *run_end = end,
             _ => self.runs.push((entry, end)),
         }
     }
 
-    pub(super) fn len(&self) -> usize {
-        self.quads.len()
+    /// Its quads, in draw order.
+    pub(super) fn quads(&self) -> &[T] {
+        &self.quads
+    }
+
+    /// The atlas entry each run of its quads samples.
+    pub(super) fn entries(&self) -> impl Iterator<Item = AnyAtlasEntry> + '_ {
+        self.runs.iter().map(|&(entry, _)| entry)
+    }
+
+    /// Add OTHER's quads after these, on their own pages, each as MAP
+    /// makes it of its place in OTHER and itself.
+    pub(super) fn extend_mapped(&mut self, other: &Self, mut map: impl FnMut(usize, T) -> T)
+    where
+        T: Copy,
+    {
+        for (entry, quads) in other.runs() {
+            for at in quads.start as usize..quads.end as usize {
+                self.push(entry, map(at, other.quads[at]));
+            }
+        }
     }
 
     /// Each run's atlas entry and the range of its quads.

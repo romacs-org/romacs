@@ -648,16 +648,15 @@ fn backend_recovery_rederives_quality_from_the_unchanged_request() {
     let requested = app.requested_visual_config.clone();
 
     app.install_backend_profile(RenderBackendProfile::hardware());
-    assert_eq!(app.render_policy.mode(), super::render_quality::QualityMode::Full);
-    assert_eq!(app.render_policy.effective_visual_config(), &requested);
+    assert!(app.render_policy.allows_dynamic_effects());
 
     app.install_backend_profile(RenderBackendProfile::software());
-    assert_eq!(app.render_policy.mode(), super::render_quality::QualityMode::SoftwareCompatibility);
+    assert!(!app.render_policy.allows_dynamic_effects());
     assert_eq!(app.requested_visual_config, requested, "the request is never rewritten");
 
     app.install_backend_profile(RenderBackendProfile::hardware());
-    assert_eq!(app.render_policy.mode(), super::render_quality::QualityMode::Full);
-    assert_eq!(app.render_policy.effective_visual_config(), &requested);
+    assert!(app.render_policy.allows_dynamic_effects());
+    assert_eq!(app.requested_visual_config, requested);
 }
 
 #[test]

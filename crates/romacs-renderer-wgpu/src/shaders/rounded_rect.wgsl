@@ -33,31 +33,12 @@ struct VertexOutput {
     @location(5) style_params: vec4<f32>,
 }
 
-struct Uniforms {
-    screen_size: vec2<f32>,
-    time: f32,
-    content_alpha: f32,
-}
-
-@group(0) @binding(0)
-var<uniform> uniforms: Uniforms;
-
-// ─── Helper Functions ────────────────────────────────────────────────
-
-/// Signed distance to a rounded rectangle centered at the origin.
-fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
-    let q = abs(p) - b + vec2<f32>(r);
-    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
-
 // ─── Vertex Shader ───────────────────────────────────────────────────
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let x = (in.position.x / uniforms.screen_size.x) * 2.0 - 1.0;
-    let y = 1.0 - (in.position.y / uniforms.screen_size.y) * 2.0;
-    out.clip_position = vec4<f32>(x, y, 0.0, 1.0);
+    out.clip_position = to_clip_space(in.position);
     out.color = in.color;
     out.rect_min = in.rect_min;
     out.rect_max = in.rect_max;
@@ -89,6 +70,10 @@ fn erf_approx(x: f32) -> f32 {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Edges fade across one device pixel, as the clip's do: the logical
+    // length of a device pixel.
+    let pixel = fwidth(in.frag_pos);
+    let unit = max(max(pixel.x, pixel.y), 1e-6);
     let border_width = in.params.x;
     let radius = in.params.y;
     let style_id = u32(in.style_params.x);
@@ -100,37 +85,38 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Outer SDF
     let d_outer = sd_rounded_box(pos - center, half_size, radius);
-    let outer_alpha = 1.0 - smoothstep(-0.5, 0.5, d_outer);
+    let outer_alpha = edge_coverage(d_outer / unit);
 
-    // Every style's alpha is scaled by the draw's content multiplier last, so
-    // a fading child frame fades its border and fill together regardless of
-    // which style produced them.
+    // Every style's alpha is scaled by the draw's opacity last, so a fading
+    // child frame fades its border and fill together regardless of which
+    // style produced them.
+    let opacity = draw_opacity(in.clip_position.xy);
     var result: vec4<f32>;
 
     if (style_id == 11u) {
         // Coverage of a Gaussian-blurred box: 1/2 - erf(d / (sigma sqrt 2)) / 2.
         let sigma = max(speed, 1e-4);
-        let a = in.color.a * (0.5 - 0.5 * erf_approx(d_outer / (sigma * 1.4142135))) * uniforms.content_alpha;
+        let a = in.color.a * (0.5 - 0.5 * erf_approx(d_outer / (sigma * 1.4142135))) * opacity;
         return vec4<f32>(in.color.rgb * a, a);
     }
     if (style_id == 12u) {
         // Full strength at the edge, smoothly nothing at `speed`, outside only.
         let t = clamp(d_outer / max(speed, 1e-4), 0.0, 1.0);
         let falloff = (1.0 - t) * (1.0 - t) * (1.0 - t * 0.5);
-        let a = in.color.a * falloff * (1.0 - outer_alpha) * uniforms.content_alpha;
+        let a = in.color.a * falloff * (1.0 - outer_alpha) * opacity;
         return vec4<f32>(in.color.rgb * a, a);
     }
 
     if (style_id == 13u) {
         // Outside the box only: the corner a rounded pane leaves to the
         // frame background, in straight alpha as the solid border's.
-        let a = in.color.a * (1.0 - outer_alpha) * uniforms.content_alpha;
+        let a = in.color.a * (1.0 - outer_alpha) * opacity;
         return vec4<f32>(in.color.rgb, a);
     }
 
     // Filled mode (no inner cutout)
     if (border_width <= 0.0) {
-        let a = in.color.a * outer_alpha * uniforms.content_alpha;
+        let a = in.color.a * outer_alpha * opacity;
         result = vec4<f32>(in.color.rgb * a, a);
         return result;
     }
@@ -138,22 +124,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Standard inner SDF for border mask
     let inner_radius = max(radius - border_width, 0.0);
     let d_inner = sd_rounded_box(pos - center, half_size - vec2<f32>(border_width), inner_radius);
-    let inner_alpha = 1.0 - smoothstep(-0.5, 0.5, d_inner);
+    let inner_alpha = edge_coverage(d_inner / unit);
     let border_alpha = outer_alpha - inner_alpha;
 
     result = style_solid(in.color, border_alpha);
-    return vec4<f32>(result.rgb, result.a * uniforms.content_alpha);
-}
-
-// The stencil of a rounded clip: kept only where a pixel's centre lies at
-// least half a pixel inside the box, so neither a pixel outside its arc nor
-// one a rim drawn round the same box covers at all passes; no colour.
-@fragment
-fn fs_stencil(in: VertexOutput) -> @location(0) vec4<f32> {
-    let center = (in.rect_min + in.rect_max) * 0.5;
-    let half_size = (in.rect_max - in.rect_min) * 0.5;
-    if (sd_rounded_box(in.frag_pos - center, half_size, in.params.y) > -0.499) {
-        discard;
-    }
-    return vec4<f32>(0.0);
+    return vec4<f32>(result.rgb, result.a * opacity);
 }

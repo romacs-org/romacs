@@ -162,7 +162,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
     // Whether the glyph before is in a box run; the tallest box top on the
     // row being built, and where its glyphs start (`settle_row').
     let mut box_open = false;
-    let (mut row_box_top, mut row_glyphs) = (0.0f32, frame.glyphs.len());
+    let (mut row_box_top, mut row_glyphs) = (0.0f32, frame.rows.len());
     // A character on this row is in a font of other metrics than its face's.
     let mut row_mixed = false;
     let mut cluster_rise = (metrics[0].0, metrics[0].1);
@@ -218,14 +218,14 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
                 if visible_end == row_start && fully_visible(y, row_height) { visible_end = byte + 1; }
                 row_height = settle_row(frame, row_glyphs, oy + y, row_height, row_box_top > 0.0 || row_mixed, &row_images, &metrics, face_base, (&mut point_rect, y));
                 ink::clip_row(frame, row_glyphs, area, room, shift > 0.0, hidden);
-                (row_box_top, row_mixed, row_glyphs) = (0.0, false, frame.glyphs.len());
+                (row_box_top, row_mixed, row_glyphs) = (0.0, false, frame.rows.len());
                 row_images.clear();
                 rows.push(Row { start: row_start, y, height: row_height });
                 marks.push(RowMarks { continued: false, continuation, truncated: hidden, truncated_left: shift > 0.0 });
                 if shift > 0.0 && left_mark(shift) > 0.0 && y < body_height && y + metrics[0].1 > 0.0 {
                     glyph(frame, left_glyph, ox + x0, oy + y, metrics[0], default_id);
                     // The glyph is this row's: the next row settles its own.
-                    row_glyphs = frame.glyphs.len();
+                    row_glyphs = frame.rows.len();
                 }
                 if let Some(place) = place.as_mut().filter(|_| row_start <= snapshot.point_byte && snapshot.point_byte <= byte) {
                     place.truncated_right = hidden;
@@ -295,7 +295,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
                 if visible_end == row_start && fully_visible(y, row_height) { visible_end = byte; }
                 row_height = settle_row(frame, row_glyphs, oy + y, row_height, row_box_top > 0.0 || row_mixed, &row_images, &metrics, face_base, (&mut point_rect, y));
                 ink::clip_row(frame, row_glyphs, area, room, shift > 0.0, false);
-                (row_box_top, row_mixed, row_glyphs) = (0.0, false, frame.glyphs.len());
+                (row_box_top, row_mixed, row_glyphs) = (0.0, false, frame.rows.len());
                 row_images.clear();
                 rows.push(Row { start: row_start, y, height: row_height });
                 marks.push(RowMarks { continued: true, continuation, truncated: false, truncated_left: false });
@@ -349,7 +349,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
         // A stretch in a box run owns the run's edges at its ends; its
         // advance has the sides in it.
         let stretch_look = StretchLook { edges: if step.boxed { edges(opening, step.ends) } else { Edges::Both }, ..StretchLook::default() };
-        let mark = frame.glyphs.len();
+        let mark = frame.rows.len();
         let cursor = match &shown {
             Shown::Tab => {
                 if visible {
@@ -391,15 +391,15 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
                     // The background slot and the image in it move together,
                     // listed in glyph order.
                     let shown = image.image != 0 || image.surface != 0;
-                    let slot_at = frame.glyphs.len() - 1 - usize::from(shown);
-                    row_images.extend((slot_at..frame.glyphs.len()).map(|at| (at, ascent)));
+                    let slot_at = frame.rows.len() - 1 - usize::from(shown);
+                    row_images.extend((slot_at..frame.rows.len()).map(|at| (at, ascent)));
                     // An image that failed to load: a rectangle of its size in
                     // the face's foreground (x_draw_image_foreground).
                     if !shown {
                         let ink = color(snapshot.faces[index].foreground);
                         for (sx, sy, w, h) in [(bx, by, bw, 1.0), (bx, by + bh - 1.0, bw, 1.0), (bx, by, 1.0, bh), (bx + bw - 1.0, by, 1.0, bh)] {
                             frame.add_stretch((sx, sy, frame.slot_row(sy)), (w, h), ink, id, StretchLook::default());
-                            row_images.push((frame.glyphs.len() - 1, ascent));
+                            row_images.push((frame.rows.len() - 1, ascent));
                         }
                     }
                     let base = image.relief_background.unwrap_or_else(|| {
@@ -408,7 +408,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
                     });
                     for (sx, sy, sw, sh, pixel) in relief_strips(image, ox + x, oy + y, base) {
                         frame.add_stretch((sx, sy, frame.slot_row(sy)), (sw, sh), Color::from_pixel(pixel), id, StretchLook::default());
-                        row_images.push((frame.glyphs.len() - 1, ascent));
+                        row_images.push((frame.rows.len() - 1, ascent));
                     }
                 }
                 advance_px
@@ -928,7 +928,7 @@ pub(super) fn measure_inner(input: &MeasureInput, resolver: &mut FontResolver) -
     resolver.set_fontsets(input.fontsets.clone());
     if input.faces.is_empty() { return Err("missing face".into()); }
     validate_runs(&input.text, input.faces.len())?;
-    let mut frame = new_frame(1, 1, 1, romacs_display_protocol::font::FontCatalogGeneration::INITIAL, 0)?;
+    let mut frame = new_frame(1, 1, 1, romacs_display_protocol::font::FontCatalogGeneration::INITIAL)?;
     let face_text = face_text(input.faces.len(), &[(&input.text, 0)]);
     // A face no character uses answers no row height (0).
     let (metrics, _) = realize_faces(&input.faces, &face_text, |_| false, &mut frame, resolver, 0, Default::default(), &input.no_font)?;

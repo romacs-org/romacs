@@ -12,6 +12,7 @@
 
 use super::RenderApp;
 use super::surface_pointer::ActiveCapture;
+use romacs_display_protocol::TransportModifierBit;
 use romacs_display_protocol::surface_pointer::{PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind};
 use winit::error::RequestError;
 use winit::event::{DeviceId, ElementState, KeyEvent, WindowEvent};
@@ -41,15 +42,18 @@ pub(super) fn grab_pointer(set: impl Fn(CursorGrabMode) -> Result<(), RequestErr
 /// g in any case or on the physical G key with Control and no Meta. Wider
 /// than the quit itself (`translate_control_text`), as a capture let go
 /// by mistake costs nothing.
-fn is_quit_key(event: &KeyEvent, modifiers: winit::keyboard::ModifiersState) -> bool {
+/// MODIFIERS is the transport mask (`transport_modifiers`): Alt is Meta
+/// there and the logo key Super.
+fn is_quit_key(event: &KeyEvent, modifiers: u32) -> bool {
     let g = matches!(event.logical_key.as_ref(), Key::Character(key) if key.eq_ignore_ascii_case("g"))
         || event.physical_key == PhysicalKey::Code(KeyCode::KeyG);
-    let chord = g && modifiers.control_key() && !(modifiers.alt_key() || modifiers.meta_key());
+    let down = |bit: TransportModifierBit| modifiers & bit.mask() != 0;
+    let chord = g && down(TransportModifierBit::Ctrl) && !(down(TransportModifierBit::Meta) || down(TransportModifierBit::Super));
     event.state == ElementState::Pressed && (chord || event.text.as_deref() == Some("\u{7}"))
 }
 
 /// Why EVENT ends a capture, if it does.
-fn escape_reason(event: &WindowEvent, modifiers: winit::keyboard::ModifiersState) -> Option<PointerResetReason> {
+fn escape_reason(event: &WindowEvent, modifiers: u32) -> Option<PointerResetReason> {
     match event {
         WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if is_quit_key(event, modifiers) => Some(PointerResetReason::Quit),
         WindowEvent::Focused(false) => Some(PointerResetReason::FocusLost),
@@ -137,7 +141,7 @@ impl RenderApp {
     /// window's end let a capture go at once, whatever the evaluator does.
     pub(super) fn pointer_window_event(&mut self, window_id: WindowId, event: &WindowEvent) {
         let ours = self.surface_pointers.capture.is_none_or(|capture| capture.window_id == window_id);
-        let reason = escape_reason(event, self.modifier_state);
+        let reason = escape_reason(event, self.modifiers);
         if reason == Some(PointerResetReason::Quit) {
             self.surface_pointers.quit();
         }

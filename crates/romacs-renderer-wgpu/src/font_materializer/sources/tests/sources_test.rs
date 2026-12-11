@@ -24,7 +24,7 @@ fn an_sfnt_source_is_its_own_bytes() {
 }
 
 #[test]
-fn a_legacy_bitmap_source_belongs_to_freetype() {
+fn a_legacy_bitmap_source_is_refused() {
     let bytes = Arc::new(b"STARTFONT 2.1\n".to_vec());
     assert_eq!(
         outline_source("font.bdf", bytes, 0).map(|source| source.index),

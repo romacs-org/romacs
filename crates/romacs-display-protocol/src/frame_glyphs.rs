@@ -10,12 +10,11 @@ mod buffer;
 mod builder;
 mod elements;
 mod glyph;
-mod shared;
 mod tree;
 pub use builder::{FrameGlyphBuilder, GlyphAt, StretchLook};
 pub use elements::*;
 pub use glyph::*;
-pub use shared::Glyphs;
+pub use crate::display_rows::{FrameRow, FrameRows};
 pub use tree::{RuleStyle, TreeConnector, TreeNodeKind};
 
 /// One frame's glyphs, faces, fonts and cursors: plain data, added to
@@ -53,9 +52,9 @@ pub struct FrameGlyphBuffer {
     /// promises nothing.
     pub layout_identity: u64,
 
-    /// All glyphs to render this frame, shared by its copies until one
-    /// edits them (`Glyphs`).
-    pub glyphs: Glyphs,
+    /// All glyphs to render this frame, row by row, shared by its copies
+    /// until one edits them (`FrameRows`); read as glyphs by `Self::glyphs`.
+    pub rows: FrameRows,
 
     /// The windows drawn as panes over the glyphs, none in GNU's look.
     pub panes: Vec<Pane>,
@@ -143,7 +142,7 @@ impl FrameGlyphBuffer {
             fringe_bitmaps,
             font_catalog_generation,
             // The glyphs and the tables they name, compared by the caller.
-            glyphs: _,
+            rows: _,
             faces: _,
             fonts: _,
             char_fonts: _,
@@ -198,7 +197,7 @@ impl FrameGlyphBuffer {
             rounded_fills: self.rounded_fills.clone(),
             fringe_bitmaps: self.fringe_bitmaps.clone(),
             font_catalog_generation: self.font_catalog_generation,
-            glyphs: self.glyphs.clone(),
+            rows: self.rows.clone(),
             faces: self.faces.clone(),
             fonts: self.fonts.clone(),
             char_fonts: self.char_fonts.clone(),
@@ -224,12 +223,20 @@ impl FrameGlyphBuffer {
         }
     }
 
-    /// Keep the glyphs KEEP says, in order. A frame that keeps every glyph is left unshared.
-    pub(crate) fn retain_glyphs(&mut self, mut keep: impl FnMut(&FrameGlyph) -> bool) {
-        let kept: Vec<bool> = self.glyphs.iter().map(&mut keep).collect();
-        if kept.iter().all(|kept| *kept) { return; }
-        let mut at = 0;
-        self.glyphs.retain(|_| { at += 1; kept[at - 1] });
+    /// Keep the glyphs KEEP says, in order, copying only the rows one goes from.
+    pub fn retain_glyphs(&mut self, keep: impl FnMut(&FrameGlyph) -> bool) {
+        self.rows.retain(keep);
+    }
+
+    /// Change every glyph with CHANGE, copying only the rows it changes.
+    pub fn edit_glyphs(&mut self, mut change: impl FnMut(&mut FrameGlyph)) {
+        self.rows.update(0..usize::MAX, |_, glyph| change(glyph));
+    }
+
+    /// Change the last glyph with CHANGE.
+    pub fn edit_last_glyph(&mut self, change: impl FnOnce(&mut FrameGlyph)) {
+        let (len, mut change) = (self.rows.len(), Some(change));
+        self.rows.update(len.saturating_sub(1)..len, |_, glyph| if let Some(change) = change.take() { change(glyph) });
     }
 }
 

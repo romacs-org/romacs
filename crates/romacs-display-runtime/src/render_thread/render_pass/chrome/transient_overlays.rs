@@ -59,7 +59,7 @@ pub(in crate::render_thread) fn ime_preedit_overlay(render: &GuiFrameRenderState
 }
 
 /// Draw the IME pre-edit panel. Menus and tooltips use native surfaces.
-pub(super) fn draw_panels(
+pub(in crate::render_thread::render_pass) fn draw_panels(
     renderer: &mut WgpuRenderer,
     render: &mut GuiFrameRenderState,
     surface_view: &wgpu::TextureView,

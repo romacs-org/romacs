@@ -10,7 +10,8 @@ use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId, Rect};
 use super::super::vertex::{RectInstance, RoundedRectVertex};
 use super::WgpuRenderer;
 use super::dynamic_buffer::FrameVertexArena;
-use super::frame_pass::{BoxSpan, BoxSpanSet, FrameParams, FramePassCtx};
+use super::frame_pass::{FrameParams, FramePassCtx};
+use super::glyph_pass::Upload;
 
 /// A floating pill's halo: how far it reaches past the pill's left and
 /// right, top, and bottom edges and its corners, and its colour, a soft
@@ -59,6 +60,7 @@ type RowBandEntry = (u32, f32, f32, bool);
 /// Vertical background bands `(top, bottom)` for non-chrome, non-boxed rows
 /// whose glyphs share a background color across different font heights (e.g.
 /// CJK fallback + ASCII on a selected row), keeping highlight bands flush.
+#[derive(Default)]
 pub(super) struct RowBgBands {
     chars: FxHashMap<CharBandKey, (f32, f32)>,
     stretches: FxHashMap<BgKey, Vec<(f32, f32)>>,
@@ -72,7 +74,7 @@ impl RowBgBands {
     #[cfg(test)]
     pub(super) fn collect(frame: &FrameGlyphBuffer, faces: &FrameFaceMap) -> Self {
         let mut bands = RowBgBandsBuilder::default();
-        for glyph in &frame.glyphs {
+        for glyph in &frame.glyph_list() {
             bands.note(frame, faces, glyph);
         }
         bands.finish()
@@ -204,6 +206,25 @@ pub(super) struct BackgroundBuckets {
 }
 
 impl BackgroundBuckets {
+    /// Each kind's rects, in the order the kinds draw.
+    fn kinds(&self) -> [&Vec<RectInstance>; 7] {
+        [&self.window, &self.stretch, &self.char, &self.image, &self.fringes, &self.chrome_stretch, &self.chrome_char]
+    }
+
+    /// Add OTHER's backgrounds after these, each kind after its own, moved DY down.
+    pub(super) fn extend_moved(&mut self, other: &Self, dy: f32) {
+        let kinds = [&mut self.window, &mut self.stretch, &mut self.char, &mut self.image, &mut self.fringes,
+                     &mut self.chrome_stretch, &mut self.chrome_char];
+        for (to, from) in kinds.into_iter().zip(other.kinds()) {
+            super::layer_text::extend_moved_rects(to, from, dy);
+        }
+    }
+
+    /// Every rect it holds.
+    pub(super) fn rects(&self) -> impl Iterator<Item = &RectInstance> {
+        self.kinds().into_iter().flatten()
+    }
+
     /// The text rows' backgrounds, the fringes, and the chrome rows'
     /// backgrounds, each in draw order.
     pub(super) fn finish(mut self) -> [Vec<RectInstance>; 3] {
@@ -275,32 +296,10 @@ impl WgpuRenderer {
     /// with the backgrounds so it sits below the text (magit's section
     /// fold arrows).
     fn push_fringe(&self, out: &mut Vec<RectInstance>, frame: &FrameGlyphBuffer, glyph: &FrameGlyph, (dx, dy): (f32, f32)) {
-        let FrameGlyph::FringeBitmap { window_id, x, y, width, height, bitmap_index, face_id, .. } = glyph else { return };
+        let FrameGlyph::FringeBitmap { x, y, width, height, bitmap_index, face_id, .. } = glyph else { return };
         let Some(bitmap) = frame.fringe_bitmaps.get(bitmap_index) else { return };
         let face = frame.resolved_face(*face_id);
-        let start = out.len();
         self.render_fringe_bitmap(out, *x + dx, *y + dy, *width, *height, &face.fg, bitmap);
-        // A bitmap wider than its column spills past it.
-        super::root_picture::reach::note_points(
-            window_id.get(),
-            Rect::new(*x + dx, *y + dy, *width, *height),
-            out[start..].iter().flat_map(RectInstance::corners),
-        );
-    }
-
-    /// Draw background RECTS at OPACITY, the frame's: replacing what is
-    /// under them where it is below one rather than blending over it.
-    pub(super) fn draw_background_rects(&mut self, ctx: &mut FramePassCtx<'_, '_>, rects: &[RectInstance], opacity: f32) {
-        if opacity == 1.0 {
-            self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), rects);
-            return;
-        }
-        let rects: Vec<RectInstance> = rects.iter().map(|rect| {
-            let [r, g, b, a] = rect.color;
-            RectInstance { color: [r * opacity, g * opacity, b * opacity, a], ..*rect }
-        }).collect();
-        ctx.pass.set_blend_constant(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: f64::from(opacity) });
-        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.background_quad(), &rects);
     }
 
     /// Draw rounded background VERTICES at OPACITY, as `draw_background_rects`.
@@ -317,17 +316,6 @@ impl WgpuRenderer {
             ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
             ctx.pass.draw(0..u32::try_from(vertices.len()).unwrap_or(u32::MAX), 0..1);
         }
-    }
-
-    /// Draw the filled backgrounds of the boxed spans in the windows' bodies
-    /// that need one, at the frame's opacity.
-    pub(super) fn draw_box_backgrounds(&mut self, ctx: &mut FramePassCtx<'_, '_>, box_spans: &[BoxSpan]) {
-        let ((dx, dy), opacity) = (ctx.params.offset, ctx.params.frame_glyphs.background_alpha);
-        let mut fills: Vec<RectInstance> = Vec::new();
-        for span in box_spans.iter().filter(|span| !span.row_role.is_chrome()) {
-            self.append_required_box_background_fill_geometry(&mut fills, span, dx, dy);
-        }
-        self.draw_background_rects(ctx, &fills, opacity);
     }
 
     /// Draw the frame's selection band (`romacs-layer-selection`), under the
@@ -369,22 +357,13 @@ impl WgpuRenderer {
 
     /// Draw the overlay background rects and rounded fills. Runs at the
     /// start of the overlay text pass so overlay text lands on top.
-    pub(super) fn draw_overlay_background_layer(
-        &mut self,
-        ctx: &mut FramePassCtx<'_, '_>,
-        spans: &BoxSpanSet,
-        overlay_rect_vertices: &[RectInstance],
-    ) {
+    pub(super) fn draw_overlay_background_layer(&mut self, ctx: &mut FramePassCtx<'_, '_>, box_fills: Option<&Upload>, overlay_rects: Option<&Upload>) {
         let (frame, offset) = (ctx.params.frame_glyphs, ctx.params.offset);
         let opacity = frame.background_alpha;
-        self.draw_background_rects(ctx, overlay_rect_vertices, opacity);
+        draw_background_quads(ctx, overlay_rects, opacity);
 
         // Image textures leave their GNU margin/row-sized box slot uncovered.
-        let mut required_box_fill: Vec<RectInstance> = Vec::new();
-        for span in spans.spans.iter().filter(|span| span.row_role.is_chrome()) {
-            self.append_required_box_background_fill_geometry(&mut required_box_fill, span, offset.0, offset.1);
-        }
-        self.draw_background_rects(ctx, &required_box_fill, opacity);
+        draw_background_quads(ctx, box_fills, opacity);
 
         // Chrome rows' rounded backgrounds (the pane headers' pills), the opaque apart.
         let mut overlay_box_fill: Vec<RoundedRectVertex> = Vec::new();
@@ -393,6 +372,33 @@ impl WgpuRenderer {
         let pipelines = (ctx.pipes.rounded_fill(), ctx.pipes.rounded_rect());
         opaque_fill.draw(&mut ctx.pass, pipelines, None, (&*self.device, &*self.queue, &mut self.arenas.rounded));
     }
+}
+
+/// Draw background RECTS, uploaded coloured at OPACITY (`at_opacity`),
+/// the frame's, into CTX's pass: replacing what is under them where it is
+/// below one rather than blending over it.
+#[expect(clippy::float_cmp, reason = "an opaque frame's opacity is exactly 1")]
+pub(super) fn draw_background_quads(ctx: &mut FramePassCtx<'_, '_>, rects: Option<&Upload>, opacity: f32) {
+    let Some(rects) = rects else { return };
+    if opacity == 1.0 {
+        rects.draw_quads(&mut ctx.pass, ctx.pipes.quad());
+        return;
+    }
+    ctx.pass.set_blend_constant(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: f64::from(opacity) });
+    rects.draw_quads(&mut ctx.pass, ctx.pipes.background_quad());
+}
+
+/// Background RECTS as drawn at OPACITY: their colours scaled by it, which
+/// the blend then replaces what is under them by.
+#[expect(clippy::float_cmp, reason = "an opaque frame's opacity is exactly 1, as `draw_background_quads` reads it")]
+pub(super) fn at_opacity(rects: &[RectInstance], opacity: f32) -> std::borrow::Cow<'_, [RectInstance]> {
+    if opacity == 1.0 {
+        return std::borrow::Cow::Borrowed(rects);
+    }
+    rects.iter().map(|rect| {
+        let [r, g, b, a] = rect.color;
+        RectInstance { color: [r * opacity, g * opacity, b * opacity, a], ..*rect }
+    }).collect()
 }
 
 #[cfg(test)]

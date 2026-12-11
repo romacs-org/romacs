@@ -210,13 +210,13 @@ pub(crate) struct Row {
     /// Where the pen stood when it ended, and its gutter.
     pub(crate) pen: f32,
     pub(crate) x0: f32,
-    /// Its glyphs, once something painted it.
-    pub(crate) ops: Option<Rc<[Op]>>,
+    /// Its glyphs, frozen once something painted it (`crate::frozen`).
+    pub(crate) ops: Option<std::sync::Arc<romacs_display_protocol::display_rows::DisplayRow>>,
 }
 
 impl Row {
     pub(crate) fn bytes(&self) -> usize {
-        std::mem::size_of::<Row>() + self.ops.as_ref().map_or(0, |ops| ops.len() * std::mem::size_of::<Op>())
+        std::mem::size_of::<Row>() + self.ops.as_ref().map_or(0, |row| row.bytes())
     }
 }
 
