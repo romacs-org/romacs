@@ -126,8 +126,6 @@ pub(super) struct RenderApp {
     pub(super) scene_children: Vec<u64>,
 
 
-    pub(super) debug_first_frame_readback_pending: bool,
-    pub(super) debug_surface_readback_frames_remaining: u32,
     pub(super) lifecycle_flags: RenderLifecycle,
     /// Demand-driven frame scheduler: owns per-window redraw coalescing and
     /// wake deadlines (frame scheduling plan, Stage 2).
@@ -284,11 +282,6 @@ impl RenderApp {
             requested_visual_config,
             frame_windows,
             scene_children: Vec::new(),
-            debug_first_frame_readback_pending: std::env::var_os(
-                "ROMACS_DEBUG_FIRST_FRAME_READBACK",
-            )
-            .is_some(),
-            debug_surface_readback_frames_remaining: debug_surface_readback_frames(),
             lifecycle_flags: RenderLifecycle::new(),
             frame_coordinator: super::frame_sched::FrameCoordinator::new(),
             models: romacs_renderer_wgpu::model::ModelStore::new(),
@@ -299,20 +292,4 @@ impl RenderApp {
             model_wheel: Default::default(),
         }
     }
-}
-
-/// Frames to read the surface back from under `ROMACS_DEBUG_SURFACE_READBACK`:
-/// its count, 32 when it is set to anything else, none when it is unset.
-fn debug_surface_readback_frames() -> u32 {
-    std::env::var("ROMACS_DEBUG_SURFACE_READBACK")
-        .ok()
-        .and_then(|value| value.parse::<u32>().ok())
-        .filter(|count| *count > 0)
-        .unwrap_or_else(|| {
-            if std::env::var_os("ROMACS_DEBUG_SURFACE_READBACK").is_some() {
-                32
-            } else {
-                0
-            }
-        })
 }
