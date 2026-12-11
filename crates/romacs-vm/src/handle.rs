@@ -279,6 +279,20 @@ impl Vm {
         let value = self.load_file_raw(path)?;
         Ok(Local::new(self, value))
     }
+    /// A VM as a bare isolate worker boots: `*scratch*` made and current,
+    /// as GNU's `init_buffer_once` leaves every session before any Lisp
+    /// runs, then the Lisp prelude. `Vm::new` itself stays lazy for
+    /// embedders and tests (ledger/divergences/VM2-SCRATCH1.md).
+    ///
+    /// # Errors
+    ///
+    /// When a prelude file is missing from the runtime tree or signals.
+    pub fn bare_worker() -> Result<Vm> {
+        let mut vm = Vm::new();
+        vm.buffer_index()?;
+        vm.install_lisp_prelude_raw()?;
+        Ok(vm)
+    }
     pub fn install_lisp_prelude(&mut self) -> Result<Local<'_>> {
         let value = self.install_lisp_prelude_raw()?;
         Ok(Local::new(self, value))

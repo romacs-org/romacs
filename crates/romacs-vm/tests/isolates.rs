@@ -155,6 +155,20 @@ fn invalid_utf8_from_a_peer_is_a_protocol_error() {
     assert_eq!(out, r#"("Isolate text frame requires valid UTF-8" nil)"#);
 }
 
+/// A bare worker boots as GNU's init_buffer_once leaves a session, with
+/// `*scratch*` made and current before its prelude or any job runs Lisp;
+/// `Vm::new` itself stays lazy (romacs#314, VM2-SCRATCH1).
+#[test]
+fn a_bare_worker_boots_with_scratch_current() {
+    let probe = r#"(list (mapcar #'buffer-name (buffer-list))
+                         (condition-case e (buffer-name (make-indirect-buffer "*scratch*" "ind")) (error (car e))))"#;
+    let mut worker = Vm::bare_worker().unwrap();
+    assert_eq!(eval(&mut worker, probe), r#"(("*scratch*") "ind")"#);
+    let mut lazy = Vm::new();
+    lazy.install_lisp_prelude().unwrap();
+    assert_eq!(eval(&mut lazy, probe), "(nil error)");
+}
+
 #[test]
 fn hello_names_the_build_and_boot() {
     let mut vm = vm();
