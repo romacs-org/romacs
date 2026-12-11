@@ -20,15 +20,6 @@ struct VertexOutput {
     @location(2) bg_color: vec4<f32>,
 }
 
-struct Uniforms {
-    screen_size: vec2<f32>,
-    time: f32,
-    content_alpha: f32,
-}
-
-@group(0) @binding(0)
-var<uniform> uniforms: Uniforms;
-
 @group(1) @binding(0)
 var glyph_texture: texture_2d<f32>;
 @group(1) @binding(1)
@@ -46,10 +37,7 @@ fn far_corner(vertex: u32) -> vec2<bool> {
 fn vs_main(@builtin(vertex_index) vertex: u32, in: GlyphInstance) -> VertexOutput {
     var out: VertexOutput;
     let far = far_corner(vertex);
-    let p = select(in.bounds.xy, in.bounds.zw, far);
-    let x = (p.x / uniforms.screen_size.x) * 2.0 - 1.0;
-    let y = 1.0 - (p.y / uniforms.screen_size.y) * 2.0;
-    out.clip_position = vec4<f32>(x, y, 0.0, 1.0);
+    out.clip_position = to_clip_space(select(in.bounds.xy, in.bounds.zw, far));
     out.tex_coords = select(in.uv.xy, in.uv.zw, far);
     out.fg_color = in.fg_color;
     out.bg_color = in.bg_color;
@@ -68,8 +56,10 @@ fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
                   rgb / 12.92, rgb <= vec3(0.04045));
 }
 
+// An opaque patch draws unblended, so it cannot fade across a clip's edge:
+// it draws only where the clip covers the whole pixel.
 fn composite_coverage(in: VertexOutput, coverage: vec3<f32>) -> vec4<f32> {
-    if max(coverage.r, max(coverage.g, coverage.b)) <= 0.0 {
+    if max(coverage.r, max(coverage.g, coverage.b)) <= 0.0 || clip_coverage(in.clip_position.xy) < 1.0 {
         discard;
     }
     let rgb = mix(linear_to_srgb(in.bg_color.rgb),
@@ -95,7 +85,7 @@ fn fs_subpixel(in: VertexOutput) -> @location(0) vec4<f32> {
 fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
     let texel = textureSample(glyph_texture, glyph_sampler, in.tex_coords);
     let coverage = max(texel.r, max(texel.g, texel.b));
-    return vec4<f32>(in.fg_color.rgb, coverage * in.fg_color.a * uniforms.content_alpha);
+    return vec4<f32>(in.fg_color.rgb, coverage * in.fg_color.a * draw_opacity(in.clip_position.xy));
 }
 
 @fragment

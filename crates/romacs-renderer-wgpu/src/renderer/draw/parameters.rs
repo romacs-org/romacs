@@ -6,7 +6,10 @@ use wgpu::util::DeviceExt;
 
 use crate::vertex::Uniforms;
 
-/// A snapshot of one draw's projection and animation sample.
+/// A snapshot's cache key: its uniforms' exact bits.
+type UniformBits = [u32; size_of::<Uniforms>() / 4];
+
+/// A snapshot of one draw's projection and content alpha.
 /// The bind group retains its immutable buffer; queued commands retain the
 /// binding even after this snapshot or its cache entry is dropped.
 #[derive(Clone)]
@@ -24,7 +27,7 @@ impl DrawParameters {
 /// Eviction never rewrites GPU storage referenced by another draw.
 pub(in crate::renderer) struct DrawParameterCache {
     layout: wgpu::BindGroupLayout,
-    entries: RefCell<VecDeque<([u32; 4], DrawParameters)>>,
+    entries: RefCell<VecDeque<(UniformBits, DrawParameters)>>,
     /// Snapshots created since the last `take_created`: each one a buffer
     /// and a bind group, which a steady frame must not need.
     created: Cell<usize>,
@@ -47,16 +50,9 @@ impl DrawParameterCache {
     pub(in crate::renderer) fn get(
         &self,
         device: &wgpu::Device,
-        size: [f32; 2],
-        time: f32,
-        content_alpha: f32,
+        uniforms: Uniforms,
     ) -> DrawParameters {
-        let key = [
-            size[0].to_bits(),
-            size[1].to_bits(),
-            time.to_bits(),
-            content_alpha.to_bits(),
-        ];
+        let key: UniformBits = bytemuck::cast(uniforms);
         let mut entries = self.entries.borrow_mut();
         if let Some(index) = entries.iter().position(|(k, _)| *k == key) {
             let entry = entries.remove(index).unwrap();
@@ -66,11 +62,7 @@ impl DrawParameterCache {
         }
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Immutable draw parameters"),
-            contents: bytemuck::bytes_of(&Uniforms {
-                screen_size: size,
-                time,
-                content_alpha,
-            }),
+            contents: bytemuck::bytes_of(&uniforms),
             // Deliberately no COPY_DST: painters cannot overwrite this snapshot.
             usage: wgpu::BufferUsages::UNIFORM,
         });

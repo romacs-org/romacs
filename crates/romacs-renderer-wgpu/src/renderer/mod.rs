@@ -68,10 +68,8 @@ pub struct WgpuRenderer {
     pub(crate) device: Arc<wgpu::Device>,
     pub(crate) queue: Arc<wgpu::Queue>,
     pub(super) surface_format: wgpu::TextureFormat,
-    /// Render pipelines (base + stencil-clipped variants)
+    /// Render pipelines
     pub(super) pipelines: Arc<Pipelines>,
-    /// Stencil texture/view for child frame rounded-corner clipping
-    pub(super) stencil: StencilTargets,
     draw_parameters: draw::DrawParameterCache,
     submissions: frame_submission::FrameSubmissions,
     /// Texture/media caches
@@ -193,13 +191,12 @@ impl WgpuRenderer {
 
         // Adapter read: the render epoch, minted once at construction.
         let render_start_time = romacs_display_protocol::frame_time::observe_platform_now();
-        let (root_gpu_timer, stencil) = (crate::root_gpu_timing::RootGpuTimer::new(&device), StencilTargets::placeholder(&device));
-        let mut renderer = Self {
+        let root_gpu_timer = crate::root_gpu_timing::RootGpuTimer::new(&device);
+        Self {
             device,
             queue,
             surface_format: target_format,
             pipelines: Arc::new(kit.pipelines()),
-            stencil,
             draw_parameters: draw::DrawParameterCache::new(bind_group_layout),
             submissions: Default::default(),
             caches: RenderCaches { image: image_cache, surface: shader_surface_cache, mark_masks: Default::default() },
@@ -221,54 +218,16 @@ impl WgpuRenderer {
                 render_start_time,
                 std::time::Duration::from_millis(16),
             ),
-        };
-        renderer.install_stencil_targets(width, height);
-        renderer
+        }
     }
 
-    /// Allocate the stencil clip target at `width`x`height` and charge it.
-    ///
-    /// The one place a stencil target is allocated, and it charges the budget
-    /// in the same statement — so the census cannot describe a texture other
-    /// than the one that exists, and no future resize path can add a second
-    /// allocation site that forgets to pay for it.
-    ///
-    /// Charged to [`GpuBudgetOwner::Renderer`] rather than to a frame window
-    /// because there is exactly one of these for the whole renderer, resized
-    /// to whichever window is being drawn. Charging it to the window that last
-    /// sized it would uncharge it when that window closed, leaving the budget
-    /// certain it had megabytes of headroom that are still allocated.
-    ///
-    /// Set semantics make repetition exact: a window resized back to a size it
-    /// held before re-states the same figure rather than adding to it.
-    fn install_stencil_targets(&mut self, width: u32, height: u32) {
-        let targets = StencilTargets::new(&self.device, width, height);
-        self.snapshots
-            .budget_mut()
-            .record_full_frame_texture(GpuBudgetOwner::Renderer, &targets.texture);
-        self.stencil = targets;
-    }
-
-    /// Resize the render target, reapplying only what the new geometry
-    /// actually invalidates.
-    ///
-    /// One renderer is shared across every frame window, so each window render
-    /// brackets itself with `resize(that window)` ... `resize(previous)` —
-    /// meaning this runs twice per present, and on the common single-window
-    /// path both calls pass the dimensions already in effect, so the stencil
-    /// texture is reallocated only when the geometry actually changes.
+    /// Resize the render target.
     pub fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
         }
-
-        let geometry_changed = self.width != width || self.height != height;
         self.width = width;
         self.height = height;
-
-        if geometry_changed {
-            self.install_stencil_targets(width, height);
-        }
     }
 
     /// Update the display scale factor (for multi-monitor DPI changes)
@@ -534,8 +493,8 @@ impl WgpuRenderer {
         self.surface_format
     }
 
-    fn parameters(&self, size: [f32; 2], time: f32) -> draw::DrawParameters {
-        self.parameters_with_alpha(size, time, 1.0)
+    fn parameters(&self, size: [f32; 2]) -> draw::DrawParameters {
+        self.parameters_with_alpha(size, 1.0)
     }
 
     /// Draw parameters carrying a global content-alpha multiplier.
@@ -544,8 +503,8 @@ impl WgpuRenderer {
     /// border, shadow and glyphs alike -- by one value, and carrying that in
     /// the shared uniform snapshot is what keeps the multiply out of every
     /// vertex builder.
-    fn parameters_with_alpha(&self, size: [f32; 2], time: f32, alpha: f32) -> draw::DrawParameters {
-        self.draw_parameters.get(&self.device, size, time, alpha)
+    fn parameters_with_alpha(&self, size: [f32; 2], alpha: f32) -> draw::DrawParameters {
+        self.draw_parameters.get(&self.device, crate::vertex::Uniforms::new(size, alpha))
     }
 
     /// Lease a full-frame texture from the snapshot pool.

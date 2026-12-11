@@ -31,9 +31,11 @@ fn rounded_rect_vertex_size() {
 
 #[test]
 fn uniforms_size() {
-    // screen_size: [f32; 2] = 8, time = 4, content_alpha = 4
-    // => 16 bytes (the uniform address space's 16-byte multiple)
-    assert_eq!(size_of::<Uniforms>(), 16);
+    // screen_size: [f32; 2] = 8, content_alpha = 4, clip_radius = 4,
+    // clip_rect: [f32; 4] = 16 => 32 bytes, clip_rect at WGSL's vec4
+    // offset 16
+    assert_eq!(size_of::<Uniforms>(), 32);
+    assert_eq!(std::mem::offset_of!(Uniforms, clip_rect), 16);
 }
 
 // ---- Alignment tests (all repr(C) with f32 fields, should be 4-byte aligned) ----
@@ -472,7 +474,6 @@ fn rounded_rect_vertex_zeroed_is_valid() {
 fn uniforms_zeroed_is_valid() {
     let u: Uniforms = bytemuck::Zeroable::zeroed();
     assert_eq!(u.screen_size, [0.0, 0.0]);
-    assert_eq!(u.time, 0.0);
     assert_eq!(u.content_alpha, 0.0);
 }
 

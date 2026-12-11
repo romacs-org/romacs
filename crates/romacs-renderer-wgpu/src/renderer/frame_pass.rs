@@ -36,7 +36,6 @@ pub(super) struct FrameParams<'a> {
     /// Native pixels per logical pixel for device-defined decoration widths.
     pub(super) device_scale: DeviceScale,
     pub(super) glyph_cull_bounds: Option<Rect>,
-    pub(super) face_debug_call_id: u64,
     /// Where the frame's origin lands in the target, in logical pixels: a
     /// child frame's place in its root, nothing for the root itself.
     pub(super) offset: (f32, f32),

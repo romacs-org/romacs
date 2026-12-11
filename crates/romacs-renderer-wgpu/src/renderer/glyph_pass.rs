@@ -13,8 +13,10 @@ use super::frame_pass::{BoxSpanSet, ChromeLayerVertices, FrameParams, FramePassC
 use super::scissor::SurfaceScissor;
 use super::layer_text::TextStreams;
 use super::{GlyphRenderStats, PassPipelines, WgpuRenderer};
+use super::super::vertex::Uniforms;
 use romacs_display_protocol::DeviceScale;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
+use romacs_display_protocol::types::Rect;
 
 /// How a glyph pass meets its target.
 pub(super) struct GlyphPassOptions {
@@ -22,9 +24,23 @@ pub(super) struct GlyphPassOptions {
     pub(super) load: wgpu::LoadOp<wgpu::Color>,
     /// The device-pixel rect the pass may touch; the rest of the target stays.
     pub(super) scissor: Option<SurfaceScissor>,
-    /// Draw only where the target's stencil holds 1: inside the rounded
-    /// corners of a child frame.
-    pub(super) stencil: bool,
+}
+
+/// A box with round corners a child frame's content is cut to, in the
+/// target's logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RoundedClip {
+    pub(crate) rect: Rect,
+    pub(crate) radius: f32,
+}
+
+impl RoundedClip {
+    /// UNIFORMS cut to this clip on a target SCALE device pixels per
+    /// logical one.
+    fn cut(self, uniforms: Uniforms, scale: f32) -> Uniforms {
+        let Rect { x, y, width, height } = self.rect;
+        uniforms.clipped([x, y, x + width, y + height].map(|edge| edge * scale), self.radius * scale)
+    }
 }
 
 /// Where and how a child frame's content draws over its root's picture.
@@ -37,8 +53,8 @@ pub(crate) struct ChildContent {
     pub(crate) alpha: f32,
     /// The device-pixel rect the content may touch.
     pub(crate) scissor: Option<(u32, u32, u32, u32)>,
-    /// Draw only inside the rounded-corner stencil written before it.
-    pub(crate) stencil: bool,
+    /// The rounded box the content is cut to, if any.
+    pub(crate) clip: Option<RoundedClip>,
 }
 
 mod walk;
@@ -61,47 +77,38 @@ pub(super) struct GlyphLayers {
     stats: GlyphRenderStats,
 }
 
-impl WgpuRenderer {
-    /// Begin a glyph pass on VIEW in ENCODER as OPTIONS say, with DRAW's
-    /// uniforms bound for every layer it draws.
-    pub(super) fn begin_glyph_pass<'e>(
-        &self,
-        encoder: &'e mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        options: &GlyphPassOptions,
-        draw: &super::draw::DrawParameters,
-        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) -> wgpu::RenderPass<'e> {
-        let stencil = options.stencil.then(|| wgpu::RenderPassDepthStencilAttachment {
-            view: self.stencil.texture.view(),
-            depth_ops: None,
-            stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-        });
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Frame Glyphs Pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                resolve_target: None,
-                ops: wgpu::Operations { load: options.load, store: wgpu::StoreOp::Store },
-                depth_slice: None,
-            })],
-            depth_stencil_attachment: stencil,
-            timestamp_writes,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        // Group 0 belongs to this pass's destination. Layer painters inherit
-        // it and must not replace it with a renderer-global projection.
-        pass.set_bind_group(0, draw.binding(), &[]);
-        if let Some(scissor) = options.scissor {
-            scissor.apply(&mut pass);
-        }
-        if options.stencil {
-            pass.set_stencil_reference(1);
-        }
-        pass
+/// Begin a glyph pass on VIEW in ENCODER as OPTIONS say, with DRAW's
+/// uniforms bound for every layer it draws.
+pub(super) fn begin_glyph_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    options: &GlyphPassOptions,
+    draw: &super::draw::DrawParameters,
+    timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) -> wgpu::RenderPass<'e> {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("Frame Glyphs Pass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            ops: wgpu::Operations { load: options.load, store: wgpu::StoreOp::Store },
+            depth_slice: None,
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    // Group 0 belongs to this pass's destination. Layer painters inherit
+    // it and must not replace it with a renderer-global projection.
+    pass.set_bind_group(0, draw.binding(), &[]);
+    if let Some(scissor) = options.scissor {
+        scissor.apply(&mut pass);
     }
+    pass
+}
 
+impl WgpuRenderer {
     /// Draw LAYERS into CTX's pass in z-order, the glyphs through ATLAS:
     ///   1. backgrounds of the text rows, fringes, box fills
     ///   2. filled-box cursor bodies, under the inverse-video text, then a
@@ -154,7 +161,9 @@ impl WgpuRenderer {
             self.arenas.coverage.begin_frame();
         }
         let logical = [width as f32 / self.scale_factor, height as f32 / self.scale_factor];
-        let draw = self.parameters_with_alpha(logical, 0.0, content.alpha);
+        let uniforms = Uniforms::new(logical, content.alpha);
+        let uniforms = content.clip.map_or(uniforms, |clip| clip.cut(uniforms, self.scale_factor));
+        let draw = self.draw_parameters.get(&self.device, uniforms);
         let params = FrameParams {
             frame_glyphs: frame,
             faces: &frame.faces,
@@ -162,14 +171,13 @@ impl WgpuRenderer {
             cursor_inverse_video: self.active_cursor_inverse_video(frame, cursor_visible),
             device_scale,
             glyph_cull_bounds: scissor.map(|scissor| scissor.cull_bounds(device_scale)),
-            face_debug_call_id: 0,
             offset: content.offset,
         };
         let layers = self.collect_glyph_layers(&params, atlas);
-        let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor, stencil: content.stencil };
+        let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
-        let pass = self.begin_glyph_pass(&mut encoder, view, &options, &draw, None);
-        let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines, content.stencil) };
+        let pass = begin_glyph_pass(&mut encoder, view, &options, &draw, None);
+        let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
         let stats = self.draw_glyph_layers(&mut ctx, layers, atlas);
         drop(ctx);
         stats.log_if_enabled();
@@ -178,9 +186,9 @@ impl WgpuRenderer {
 
     /// Render FRAME's glyphs onto VIEW, a target of the given device-pixel
     /// size, over what it holds, as a child frame's content: its origin at
-    /// the given offset, within SCISSOR, inside the rounded-corner stencil
-    /// when the corner radius is positive, every colour scaled by the
-    /// content alpha.
+    /// the given offset, within SCISSOR, cut to the frame's box with its
+    /// corners round when the corner radius is positive, every colour
+    /// scaled by the content alpha.
     #[allow(clippy::too_many_arguments)]
     pub fn render_frame_content(
         &mut self,
@@ -201,7 +209,10 @@ impl WgpuRenderer {
             offset: (offset_x, offset_y),
             alpha: content_alpha,
             scissor,
-            stencil: clip_corner_radius > 0.0,
+            clip: (clip_corner_radius > 0.0).then(|| RoundedClip {
+                rect: Rect::new(offset_x, offset_y, frame.width, frame.height),
+                radius: clip_corner_radius,
+            }),
         };
         self.render_child_content(view, frame, glyph_atlas, cursor_visible, &content);
     }

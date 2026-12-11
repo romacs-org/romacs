@@ -1,6 +1,7 @@
 //! A character's ink past its text area: it draws under its own ink clip,
 //! while its row's face paint (a box) keeps the text area's clip; and a
-//! rounded layer's content never touches its rim or the corners outside it.
+//! rounded layer's content never touches its rim or the corners outside it,
+//! is exact along its straight edges and antialiased round its corners.
 //! Past the text area a character's ink blends over what is there, never
 //! over its face's background.
 
@@ -119,7 +120,7 @@ fn a_characters_ink_past_the_text_area_blends_over_the_fringe_not_its_highlight(
     assert_eq!((highlight_seen(&pixels), fringe_untouched(&pixels)), ((false, true, true), true), "child frame content");
 }
 
-/// The same in a rounded layer, its content drawn under a stencil: the ink
+/// The same in a rounded layer, its content cut to its rounded clip: the ink
 /// past the text area blends over the layer's padding.
 #[test]
 fn a_rounded_layers_ink_past_the_text_area_blends_over_its_padding() {
@@ -191,4 +192,196 @@ fn a_rounded_layers_content_leaves_its_rim_and_corners_alone() {
         }
     }
     assert!(rim > 0 && inside > 0, "rim {rim}, inked inside {inside}");
+}
+
+/// Fill FRAME's content with one green stretch over all of it.
+fn fill_green(frame: &mut FrameGlyphBuffer) {
+    let (fill, size) = (FaceId::new(51), (frame.width, frame.height));
+    frame.set_face_with_font(fill, Color::WHITE, Some(Color::GREEN), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    let look = romacs_display_protocol::frame_glyphs::StretchLook::default();
+    frame_b.add_stretch((0.0, 0.0, frame_b.slot_row(0.0)), size, Color::GREEN, fill, look);
+}
+
+/// A rounded layer the whole target, corners 24 round and a red hairline
+/// round it, at ALPHA, its background at `background_alpha`; when FILLED its
+/// content is one green stretch over all of it, unclipped.
+fn filled_layer(h: &mut Harness, filled: bool, (alpha, background_alpha): (f32, f32)) -> Vec<u8> {
+    clear(h, Color::BLACK);
+    let mut child = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
+    child.background = Color::rgb(0.1, 0.1, 0.3);
+    child.background_alpha = background_alpha;
+    child.layer.radius = 24.0;
+    child.layer.outline = Some(Color::RED);
+    if filled {
+        fill_green(&mut child);
+    }
+    h.renderer.render_child_frame(&h.view, &child, 0.0, 0.0,
+        romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, SIZE.0, SIZE.1).unwrap(),
+        &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, alpha).expect("child picture admitted");
+    read_back(h)
+}
+
+/// Drawn straight into the target, and through a picture for the layer's
+/// opacity or its background's, content fills its rounded clip exactly
+/// to the pixel along the straight edges, leaves every pixel wholly
+/// outside alone, and shares the pixels its corners' arcs cross.
+#[test]
+fn a_rounded_clip_is_exact_on_its_edges_and_antialiased_round_its_corners() {
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    for opacities in [(1.0, 1.0), (0.5, 1.0), (1.0, 0.5)] {
+        let (bare, filled) = (filled_layer(&mut h, false, opacities), filled_layer(&mut h, true, opacities));
+        let inside = px(&filled, 48, 32);
+        let mut shared = 0;
+        for y in 0..64u16 {
+            for x in 0..96u16 {
+                let (d, at) = (rounded_distance(x, y, 1.0, 24.0), (u32::from(x), u32::from(y)));
+                let (got, was) = (px(&filled, at.0, at.1), px(&bare, at.0, at.1));
+                if d >= 0.5 {
+                    assert_eq!(got, was, "{opacities:?}: content outside its clip at {x}, {y}");
+                } else if d <= -0.5 {
+                    assert_eq!(got, inside, "{opacities:?}: content short of its clip at {x}, {y}");
+                } else if got != was && got != inside {
+                    shared += 1;
+                }
+            }
+        }
+        assert!(shared > 0, "{opacities:?}: no corner pixel antialiased");
+    }
+}
+
+/// An image clear of a rounded layer's corners draws the same pixels as
+/// in a square one: inside its clip nothing is cut or blurred.
+#[test]
+fn a_rounded_clip_leaves_an_images_pixels_exact() {
+    const IMAGE: u32 = 702;
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let rgba = (0..64u32).flat_map(|i| if (i % 8 + i / 8) % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
+    upload_test_image(&mut h.renderer, IMAGE, (8, 8), rgba);
+    let mut child = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
+    let face = FaceId::new(52);
+    child.faces.insert(face, Face::new(face));
+    let slot = romacs_display_protocol::Rect::new(32.0, 16.0, 32.0, 32.0);
+    child.glyphs.push(FrameGlyph::Image {
+        window_id: DisplayWindowId::new(1), row_role: GlyphRowRole::Text, clip_rect: None, slot_id: None,
+        image_id: ImageId::new(IMAGE), source_rect: ImageSourceRect::new(0.0, 0.0, 1.0, 1.0).expect("whole image"),
+        slot_rect: slot, box_rect: slot, x: 32.0, y: 16.0, width: 32.0, height: 32.0,
+        face_id: face, box_vertical_edges: BoxVerticalEdges::Both,
+    });
+    let mut drawn = Vec::new();
+    for radius in [0.0, 24.0] {
+        clear(&mut h, Color::BLACK);
+        h.renderer.render_child_frame(&h.view, &child, 0.0, 0.0,
+            romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, SIZE.0, SIZE.1).unwrap(),
+            &mut h.atlas, W, H, false, radius, false, 0, 0.0, 0.0, 1.0).expect("child picture admitted");
+        let pixels = read_back(&h);
+        drawn.push((16..48).flat_map(|y| (32..64).map(move |x| (x, y))).map(|(x, y)| px(&pixels, x, y)).collect::<Vec<_>>());
+    }
+    assert!(drawn[0].iter().any(|p| p[0] > 200) && drawn[0].iter().any(|p| p[2] > 200), "the image drew");
+    assert_eq!(drawn[0], drawn[1]);
+}
+
+/// Content drawn by itself with a corner radius is cut to its frame's box
+/// with those corners round, where its offset puts the box: here its lower
+/// two thirds, so a clip read upside down shows.
+#[test]
+fn frame_content_with_a_corner_radius_is_cut_to_its_rounded_box() {
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let size = (SIZE.0, SIZE.1 - 16.0);
+    let mut frame = FrameGlyphBuffer::with_size(size.0, size.1);
+    fill_green(&mut frame);
+    clear(&mut h, Color::BLACK);
+    h.renderer.render_frame_content(&h.view, &frame, &mut h.atlas, W, H, 0.0, 16.0, false, 16.0, None, 1.0);
+    let pixels = read_back(&h);
+    let green = |x, y| px(&pixels, x, y)[1] > 200;
+    assert_eq!([green(0, 16), green(95, 63), green(48, 8)], [false; 3], "corners outside the arcs, the rows above");
+    assert_eq!([green(48, 40), green(0, 40), green(48, 16), green(48, 63)], [true; 4], "inside and along the edges");
+}
+
+/// At two device pixels per logical one the clip is cut in device pixels:
+/// a corner 8 logical pixels round clears the 16 device pixels its arc
+/// does, and the straight edges keep their outermost device pixels.
+#[test]
+fn a_rounded_clip_cuts_in_device_pixels() {
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    h.renderer.set_scale_factor(2.0);
+    let size = (SIZE.0 / 2.0, SIZE.1 / 2.0);
+    let mut frame = FrameGlyphBuffer::with_size(size.0, size.1);
+    fill_green(&mut frame);
+    h.renderer.render_frame_content(&h.view, &frame, &mut h.atlas, W, H, 0.0, 0.0, false, 8.0, None, 1.0);
+    let pixels = read_back(&h);
+    let green = |x, y| px(&pixels, x, y)[1] > 200;
+    assert_eq!([green(1, 1), green(3, 3), green(94, 62)], [false; 3], "outside the corners' arcs");
+    assert_eq!([green(0, 32), green(95, 32), green(48, 0), green(48, 63), green(8, 8)], [true; 5], "the edges and inside");
+}
+
+/// A layer SIZE logical pixels large at the target's origin, corners
+/// RADIUS round and a red hairline round it, drawn on a fresh target at
+/// SCALE device pixels per logical one; when FILLED its content is green.
+fn outlined_layer((size, radius, scale): ((f32, f32), f32, f32), filled: bool) -> Option<Vec<u8>> {
+    let mut h = try_harness()?;
+    h.renderer.set_scale_factor(scale);
+    let mut child = FrameGlyphBuffer::with_size(size.0, size.1);
+    child.background = Color::rgb(0.1, 0.1, 0.3);
+    child.layer.radius = radius;
+    child.layer.outline = Some(Color::RED);
+    if filled {
+        fill_green(&mut child);
+    }
+    h.renderer.render_child_frame(&h.view, &child, 0.0, 0.0,
+        romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, SIZE.0 / scale, SIZE.1 / scale).unwrap(),
+        &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, 1.0).expect("child picture admitted");
+    Some(read_back(&h))
+}
+
+/// A layer rounder than its height allows rounds no further than half its
+/// height, its chrome and its content's clip alike: no content shows where
+/// the chrome draws nothing.
+#[test]
+fn a_short_rounded_layers_content_stays_inside_its_chrome() {
+    let layer = ((SIZE.0, 24.0), 24.0, 1.0);
+    let (Some(bare), Some(filled)) = (outlined_layer(layer, false), outlined_layer(layer, true)) else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    for (y, x) in (0..H).flat_map(|y| (0..W).map(move |x| (y, x))) {
+        if px(&bare, x, y) == [0; 4] {
+            assert_eq!(px(&filled, x, y), [0; 4], "content outside the chrome at {x}, {y}");
+        }
+    }
+    assert!(px(&filled, 48, 12)[1] > 200, "the content drew: {:?}", px(&filled, 48, 12));
+}
+
+/// At two device pixels per logical one, content wholly covering a pixel
+/// covers none of the hairline round it: the hairline's inside edge and the
+/// content's clip fade across the same device pixels.
+#[test]
+fn a_rounded_layers_content_leaves_its_hairline_whole_at_a_scale_of_two() {
+    let layer = ((SIZE.0 / 2.0, SIZE.1 / 2.0), 8.0, 2.0);
+    let (Some(bare), Some(filled)) = (outlined_layer(layer, false), outlined_layer(layer, true)) else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let plain = px(&bare, 48, 32);
+    for (y, x) in (0..64u16).flat_map(|y| (0..96u16).map(move |x| (y, x))) {
+        let (d, at) = (rounded_distance(x, y, 2.0, 16.0), (u32::from(x), u32::from(y)));
+        if d <= -0.5 {
+            assert_eq!(px(&bare, at.0, at.1), plain, "hairline under opaque content at {x}, {y}");
+        } else if d >= 0.5 {
+            assert_eq!(px(&filled, at.0, at.1), px(&bare, at.0, at.1), "content over the hairline at {x}, {y}");
+        }
+    }
 }

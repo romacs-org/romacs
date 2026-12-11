@@ -16,23 +16,10 @@ struct VertexOutput {
     @location(0) color: vec4<f32>,
 }
 
-struct Uniforms {
-    screen_size: vec2<f32>,
-    time: f32,
-    content_alpha: f32,
-}
-
-@group(0) @binding(0)
-var<uniform> uniforms: Uniforms;
-
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    // Convert pixel coordinates to clip space (-1 to 1)
-    let p = in.position;
-    let x = (p.x / uniforms.screen_size.x) * 2.0 - 1.0;
-    let y = 1.0 - (p.y / uniforms.screen_size.y) * 2.0;
-    out.clip_position = vec4<f32>(x, y, 0.0, 1.0);
+    out.clip_position = to_clip_space(in.position);
     out.color = in.color;
     return out;
 }
@@ -47,15 +34,12 @@ fn far_corner(vertex: u32) -> vec2<bool> {
 @vertex
 fn vs_instance(@builtin(vertex_index) vertex: u32, in: RectInstance) -> VertexOutput {
     var out: VertexOutput;
-    let p = select(in.bounds.xy, in.bounds.zw, far_corner(vertex));
-    let x = (p.x / uniforms.screen_size.x) * 2.0 - 1.0;
-    let y = 1.0 - (p.y / uniforms.screen_size.y) * 2.0;
-    out.clip_position = vec4<f32>(x, y, 0.0, 1.0);
+    out.clip_position = to_clip_space(select(in.bounds.xy, in.bounds.zw, far_corner(vertex)));
     out.color = in.color;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    return vec4<f32>(in.color.rgb, in.color.a * uniforms.content_alpha);
+    return vec4<f32>(in.color.rgb, in.color.a * draw_opacity(in.clip_position.xy));
 }
