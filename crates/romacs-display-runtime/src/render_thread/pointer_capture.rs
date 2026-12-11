@@ -18,6 +18,9 @@ use winit::event::{DeviceId, ElementState, KeyEvent, WindowEvent};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, WindowId};
 
+#[cfg(target_os = "linux")]
+mod client_pointer;
+
 /// Take the pointer through SET: locked where the platform locks it, else
 /// confined to the window when locking is not supported there (X11), its
 /// motion then read raw. How it was taken, or why it was not.
@@ -37,20 +40,20 @@ pub(super) fn grab_pointer(set: impl Fn(CursorGrabMode) -> Result<(), RequestErr
 /// pointer twice, back to back, once for its grab and once for its root
 /// window's selection (xserver's `FilterRawEvents` drops the second only
 /// for a grab on the root window, and winit-x11 grabs on its own). Only
-/// the grabbed pointer is the capture's: another master pointer (MPX)
-/// moves a cursor of its own. Each motion let through is remembered, and
+/// the grabbed pointer is the capture's, the client pointer a core grab
+/// takes: another master pointer (MPX) moves a cursor of its own. Each motion let through is remembered, and
 /// the next one identical to it is its twin, dropped; a motion repeated
 /// for real comes as a second pair, whose first goes.
 #[derive(Debug)]
 pub(super) struct ConfinedMotion {
     /// The grabbed pointer, or the first to move under the grab when
-    /// none had moved over the window before it.
+    /// the X server could not be asked which it is.
     device: Option<DeviceId>,
     twin: Option<(u64, u64)>,
 }
 
 impl ConfinedMotion {
-    /// The grab of DEVICE, the pointer last seen over the window.
+    /// The grab of DEVICE, if known.
     pub fn of(device: Option<DeviceId>) -> Self {
         Self { device, twin: None }
     }
@@ -119,7 +122,11 @@ impl RenderApp {
         }
         let events = self.surface_pointers.captured(ActiveCapture { window_id, surface_id, generation });
         if mode == CursorGrabMode::Confined {
-            self.surface_pointers.confine();
+            #[cfg(target_os = "linux")]
+            let grabbed = u32::try_from(window_id.into_raw()).ok().and_then(client_pointer::of_window);
+            #[cfg(not(target_os = "linux"))]
+            let grabbed = None;
+            self.surface_pointers.confine(grabbed);
         }
         self.send_surface_pointer(events);
     }
@@ -147,9 +154,6 @@ impl RenderApp {
     /// focus change, and the quit key, focus loss, occlusion or the
     /// window's end let a capture go at once, whatever the evaluator does.
     pub(super) fn pointer_window_event(&mut self, window_id: WindowId, event: &WindowEvent) {
-        if let WindowEvent::PointerMoved { device_id: Some(device), .. } | WindowEvent::PointerButton { device_id: Some(device), .. } = event {
-            self.surface_pointers.pointer_device = Some(*device);
-        }
         let ours = self.surface_pointers.capture.is_none_or(|capture| capture.window_id == window_id);
         let reason = escape_reason(event, self.modifier_state);
         if reason == Some(PointerResetReason::Quit) {

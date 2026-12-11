@@ -371,12 +371,11 @@ fn a_release_lisp_gets_while_captured_waits_in_order_on_a_full_queue() {
 #[test]
 fn a_confining_grab_takes_its_own_pointers_raw_motion_once() {
     let grabbed = winit::event::DeviceId::from_raw(2);
-    let other = winit::event::DeviceId::from_raw(11);
-    let relative = |confined: bool, seen: Option<winit::event::DeviceId>, deltas: &[(winit::event::DeviceId, (f64, f64))]| {
+    let other = winit::event::DeviceId::from_raw(8);
+    let relative = |confined: bool, known: Option<winit::event::DeviceId>, deltas: &[(winit::event::DeviceId, (f64, f64))]| {
         let (mut app, emacs) = captured();
-        app.surface_pointers.pointer_device = seen;
         if confined {
-            app.surface_pointers.confine();
+            app.surface_pointers.confine(known);
         }
         for &(device, delta) in deltas {
             app.pointer_device_motion(Some(device), delta);
@@ -389,24 +388,9 @@ fn a_confining_grab_takes_its_own_pointers_raw_motion_once() {
     let theirs = (other, (3.0, 5.0));
     assert_eq!(relative(true, Some(grabbed), &[ours, ours]), moved(3.0, 5.0));
     assert_eq!(relative(true, Some(grabbed), &[ours, ours, ours, ours]), moved(6.0, 10.0), "a real repeat");
-    assert_eq!(relative(true, Some(grabbed), &[ours, theirs, ours, theirs, theirs]), moved(3.0, 5.0), "another pointer's");
-    assert_eq!(relative(true, None, &[ours, ours, theirs, ours, ours]), moved(6.0, 10.0), "the first to move is grabbed");
+    assert_eq!(relative(true, Some(grabbed), &[theirs, ours, theirs, ours, theirs]), moved(3.0, 5.0), "another pointer's");
+    assert_eq!(relative(true, None, &[ours, ours, theirs, ours, ours]), moved(6.0, 10.0), "the first to move, unknown");
     assert_eq!(relative(false, Some(grabbed), &[ours, ours]), moved(6.0, 10.0), "a lock's motion comes once");
-}
-
-/// The pointer a confining grab takes is the one last seen over a window.
-#[test]
-fn the_pointer_last_seen_over_the_window_is_the_one_grabbed() {
-    let (mut app, _emacs) = captured();
-    let device = winit::event::DeviceId::from_raw(11);
-    let moved = WindowEvent::PointerMoved {
-        device_id: Some(device),
-        position: winit::dpi::PhysicalPosition::new(1.0, 1.0),
-        primary: true,
-        source: winit::event::PointerSource::Mouse,
-    };
-    app.pointer_window_event(WINDOW, &moved);
-    assert_eq!(app.surface_pointers.pointer_device, Some(device));
 }
 
 /// Lisp asking for capture GENERATION of surface 9, as `PaintSender` does:

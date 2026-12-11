@@ -67,8 +67,6 @@ pub(super) struct SurfacePointers {
     /// While the capture's grab is X11's confining one: whose raw motion
     /// is the capture's, and the twins to drop.
     confined: Option<super::pointer_capture::ConfinedMotion>,
-    /// The pointing device last seen over a window: the one a grab takes.
-    pub pointer_device: Option<winit::event::DeviceId>,
     /// The buttons Lisp's mouse saw go down and not yet up: each one's
     /// release goes to Lisp even after a capture began, so a handler that
     /// captures on `down` leaves no press held in the command loop.
@@ -180,10 +178,10 @@ impl SurfacePointers {
         (capture, out)
     }
 
-    /// The capture's grab confines (X11): its raw motion is the grabbed
-    /// pointer's alone, and comes twice.
-    pub fn confine(&mut self) {
-        self.confined = Some(super::pointer_capture::ConfinedMotion::of(self.pointer_device));
+    /// The capture's grab confines (X11): its raw motion is the GRABBED
+    /// pointer's alone, if known, and comes twice.
+    pub fn confine(&mut self, grabbed: Option<winit::event::DeviceId>) {
+        self.confined = Some(super::pointer_capture::ConfinedMotion::of(grabbed));
     }
 
     /// DEVICE's raw motion DELTA, as the capture takes it.
