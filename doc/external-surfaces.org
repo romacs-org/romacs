@@ -213,7 +213,10 @@ X11 (which winit cannot lock); either way its raw motion comes as
 not as mouse clicks.  A =capture= event says =active=, or =(failed REASON)=
 when the window is not focused or the grab is refused.  The buffer's own
 capture of ID, asked again, stays as it is; any other capture held is
-released first, and hears its own =reset= and =capture released=.
+released first, and hears its own =reset= and =capture released=.  A
+capture asked for before, which the display has not taken yet, is
+superseded and hears nothing: however often Lisp asks while the display
+is busy, one capture waits.
 
 The display lets go on its own, never waiting on a busy evaluator, on
 =C-g= (which still quits), focus loss, occlusion and the window's end:

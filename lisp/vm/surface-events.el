@@ -85,7 +85,8 @@ shows.")
 (defvar romacs--surface-capture-owners nil
   "((GENERATION SURFACE-ID . BUFFER) ...): each capture asked for.
 An entry stays until the display ends that capture, so a capture's
-end goes to the buffer that asked for it, never to a later one's.")
+end goes to the buffer that asked for it, never to a later one's, or
+until a later capture supersedes it before the display took it.")
 
 (defun romacs--buffer-call (buffer variable args)
   "Apply BUFFER's VARIABLE to ARGS, with BUFFER current, if non-nil."

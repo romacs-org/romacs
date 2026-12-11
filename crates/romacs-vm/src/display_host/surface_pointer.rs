@@ -82,7 +82,9 @@ impl Vm {
 
     /// Capture the pointer for SURFACE on behalf of the current buffer:
     /// whether the request went to a display. The buffer's own capture of
-    /// SURFACE, asked again, stays as it is.
+    /// SURFACE, asked again, stays as it is. A capture asked for before,
+    /// which the display had not taken yet, is superseded, and forgotten:
+    /// however often Lisp asks, one capture waits.
     ///
     /// # Errors
     /// SURFACE is no live surface of the display (never made, or
@@ -99,10 +101,14 @@ impl Vm {
                 return Err(format!("No live surface {surface}"));
             }
             display.capture_generation += 1;
-            display.host.capture_pointer(surface, display.capture_generation).map(|()| display.capture_generation)
+            let generation = display.capture_generation;
+            display.host.capture_pointer(surface, generation).map(|superseded| (generation, superseded))
         }));
         let Some(Some(sent)) = sent else { return Ok(false) };
-        let generation = sent?;
+        let (generation, superseded) = sent?;
+        if let Some(superseded) = superseded {
+            self.forget_capture(superseded)?;
+        }
         let id = Value::integer(i64::from(surface))?;
         let record = self.alloc_cons(id, self.buffer_cell());
         let capture = self.slot(SURFACE_CAPTURE);

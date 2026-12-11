@@ -237,10 +237,12 @@ pub trait DisplayHost {
     /// `romacs-surface-pointer-function`.
     fn set_surface_pointers(&mut self, _on: bool) {}
     /// Capture the pointer for SURFACE as GENERATION; the display answers
-    /// with a `capture` surface pointer event of that generation.
+    /// with a `capture` surface pointer event of that generation. A
+    /// capture asked for before and not yet taken is superseded, never
+    /// answered: its generation, if any.
     /// # Errors
     /// The display's refusal (no renderer, or busy); nothing was sent.
-    fn capture_pointer(&mut self, _surface: u32, _generation: u64) -> Result<(), String> { Err(NO_MODELS.into()) }
+    fn capture_pointer(&mut self, _surface: u32, _generation: u64) -> Result<Option<u64>, String> { Err(NO_MODELS.into()) }
     /// Let any pointer capture go for REASON.
     fn release_pointer(&mut self, _reason: romacs_display_protocol::surface_pointer::PointerResetReason) {}
     /// Lisp's request for document view ID.

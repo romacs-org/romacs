@@ -608,13 +608,22 @@ impl PaintSender {
     }
 
     /// Capture the pointer for SURFACE as GENERATION: the render thread
-    /// answers with a `capture` event of it, active or failed.
+    /// answers with a `capture` event of it, active or failed. A capture
+    /// asked for before, still waiting, is superseded, never taken nor
+    /// answered: its generation, if any. Never waits on a full channel.
     ///
     /// # Errors
     /// The render thread is gone.
-    pub fn capture_pointer(&self, surface_id: u32, generation: u64) -> Result<(), String> {
+    pub fn capture_pointer(&self, surface_id: u32, generation: u64) -> Result<Option<u64>, String> {
+        use crate::render_thread::PointerCommand;
         romacs_display_protocol::call_count::count("sender.capture_pointer");
-        self.send_pointer(crate::render_thread::PointerCommand::Capture { surface_id, generation })
+        let command = RenderCommand::Config(crate::thread_comm::ConfigCommand::Pointer(PointerCommand::Capture { surface_id, generation }));
+        let replaced = self.commands.try_send_superseding(command).map_err(|error| error.to_string());
+        self.proxy.wake_up();
+        Ok(match replaced? {
+            Some(RenderCommand::Config(crate::thread_comm::ConfigCommand::Pointer(PointerCommand::Capture { generation, .. }))) => Some(generation),
+            _ => None,
+        })
     }
 
     /// Let any pointer capture go for REASON, which the surface hears.

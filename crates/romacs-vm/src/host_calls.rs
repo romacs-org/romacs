@@ -230,7 +230,7 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
         fn unbind_external_surface(&mut self, stream: u64, producer: u64);
         fn set_key_edges(&mut self, on: bool);
         fn set_surface_pointers(&mut self, on: bool);
-        fn capture_pointer(&mut self, surface: u32, generation: u64) -> Result<(), String>;
+        fn capture_pointer(&mut self, surface: u32, generation: u64) -> Result<Option<u64>, String>;
         fn release_pointer(&mut self, reason: romacs_display_protocol::surface_pointer::PointerResetReason);
     }
 }

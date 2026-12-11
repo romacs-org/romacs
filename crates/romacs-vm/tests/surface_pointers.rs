@@ -20,7 +20,9 @@ enum Told {
     Release,
 }
 
-struct Display(Rc<RefCell<Vec<Told>>>);
+/// A display: what it was told, whether its render thread is stalled, and
+/// then the capture waiting for it, which a later one supersedes.
+struct Display(Rc<RefCell<Vec<Told>>>, bool, Option<u64>);
 
 impl romacs_vm::DisplayHost for Display {
     fn window_system(&self) -> &'static str { "pgtk" }
@@ -31,20 +33,25 @@ impl romacs_vm::DisplayHost for Display {
     fn char_font(&mut self, _: &romacs_vm::FaceFont, _: char) -> Option<(romacs_vm::OpenedFont, u32)> { None }
     fn set_key_edges(&mut self, on: bool) { self.0.borrow_mut().push(Told::KeyEdges(on)); }
     fn set_surface_pointers(&mut self, on: bool) { self.0.borrow_mut().push(Told::Pointers(on)); }
-    fn capture_pointer(&mut self, surface: u32, generation: u64) -> Result<(), String> {
+    fn capture_pointer(&mut self, surface: u32, generation: u64) -> Result<Option<u64>, String> {
         self.0.borrow_mut().push(Told::Capture(surface, generation));
-        Ok(())
+        Ok(if self.1 { self.2.replace(generation) } else { None })
     }
     fn release_pointer(&mut self, _: PointerResetReason) { self.0.borrow_mut().push(Told::Release); }
     fn bind_external_surface(&mut self, _: u64, _: u64, _: u32) -> Result<(), String> { Ok(()) }
 }
 
 fn session() -> (Vm, Rc<RefCell<Vec<Told>>>) {
+    session_with(false)
+}
+
+/// A session whose display's render thread is STALLED or not.
+fn session_with(stalled: bool) -> (Vm, Rc<RefCell<Vec<Told>>>) {
     let told = Rc::new(RefCell::new(vec![]));
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.set_frame_geometry(800, 600, 20, 10).unwrap();
-    vm.set_display_host(Some(Box::new(Display(told.clone()))));
+    vm.set_display_host(Some(Box::new(Display(told.clone(), stalled, None))));
     assert!(vm.open_display());
     (vm, told)
 }
@@ -313,4 +320,24 @@ fn a_capture_taken_by_another_buffer_tells_each_owner_its_own() {
     show(&mut vm, "a");
     vm.frame_snapshot(800, 600).unwrap();
     assert_eq!(told.borrow().last(), Some(&Told::Release));
+}
+
+/// Two buffers alternating captures of two live surfaces against a stalled
+/// render thread keep one capture asked for: each one superseded before
+/// the display took it is forgotten, never answered, and the newest's
+/// answer goes to its buffer.
+#[test]
+fn captures_superseded_before_the_display_took_them_are_forgotten() {
+    let (mut vm, told) = session_with(true);
+    surfaces(&mut vm, 2);
+    eval(&mut vm, TWO_BUFFERS);
+    eval(&mut vm, "(dotimes (i 100)
+                     (with-current-buffer (if (= 0 (% i 2)) \"a\" \"b\")
+                       (romacs-surface-capture-pointer (1+ (% i 2)))))");
+    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(..))).count(), 100);
+    assert_eq!(eval(&mut vm, "(mapcar (lambda (e) (list (car e) (car (cdr e)) (buffer-name (cdr (cdr e))))) romacs--surface-capture-owners)"),
+               "((100 2 \"b\"))");
+    let active = SurfacePointerKind::Capture(PointerCaptureState::Active);
+    vm.run_surface_pointer(SurfacePointerEvent { generation: 100, ..pointer(2, active) }).unwrap();
+    assert_eq!(eval(&mut vm, "seen"), "((\"b\" 2 capture nil nil active nil))");
 }
