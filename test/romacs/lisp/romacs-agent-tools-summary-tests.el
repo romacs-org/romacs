@@ -204,11 +204,13 @@
                   ;; What it does now, as its summary says.
                   "stateKey" "idle" "activity" "idle" "activeTool" :null "turnStartedAt" :null
                   "lastActivityAt" (+ 500.0 number) "watchUnit" :null "contextUsed" :null
-                  "contextWindow" :null "workers" [])))
+                  "contextWindow" :null "workers" []
+                  ;; The caller's messages to it: none here.
+                  "sentMessages" [])))
     (cl-loop for (key value) on (alist-get number romacs-agent-tools-summary-tests--differences)
              by #'cddr do (puthash key value object))
     (when row
-      (dolist (key '("next" "activity" "turnStartedAt" "contextUsed" "contextWindow" "workers"))
+      (dolist (key '("next" "activity" "turnStartedAt" "contextUsed" "contextWindow" "workers" "sentMessages"))
         (remhash key object))
       (puthash "workerCount" 0 object)
       (puthash "activeWorkers" 0 object)

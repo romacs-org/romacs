@@ -341,6 +341,54 @@ new position in `DIR/queued.json'."
   (format "Messages queued for task %s (%s) may not have reached it, its records unread: %s.  They wait, unsent, for a later load that can tell whether they were; none is sent twice."
           id title (mapconcat (lambda (text) (format "%S" (car (split-string (or text "") "\n")))) texts ", ")))
 
+(declare-function romacs-agent-events-p "romacs-agent-events" (session))
+(declare-function romacs-agent-events--db "romacs-agent-events" ())
+
+(defun romacs-agent--sent-queued (session ids)
+  "What SESSION's records say of IDS, kept messages of its: (SENT . UNSURE),
+those an input record names (romacsQueued; written as an editor ended,
+its kept row not yet let go) and those whose lookup failed.  Looked for
+as they are written, never by reading its records here: in SQLite by a
+query of its own inputs, an old chat's, and in its journal by grep."
+  ;; Its id a UUID: as JSON, itself in quotes.
+  (let* ((key (lambda (id) (format "\"romacsQueued\":\"%s\"" id)))
+         ;; Whether its records are in SQLite too; not known, every lookup is unsure.
+         (imported (condition-case nil (romacs-agent-events-p session) (error 'unknown)))
+         (db (and imported (ignore-errors (romacs-agent-events--db))))
+         ;; Each: t sent, nil not, `unsure' its lookup failed.
+         (in-store
+          (lambda (id)
+            (cond ((null imported) nil)
+                  ((or (eq imported 'unknown) (null db)) 'unsure)
+                  (t (condition-case nil
+                         (and (sqlite-select db "select 1 from events where session = ? and kind = 'in' and instr(record, ?) > 0 limit 1"
+                                             (list (romacs-agent-id session) (funcall key id)))
+                              t)
+                       (error 'unsure))))))
+         (journal (and (romacs-agent-dir session) (expand-file-name "journal.jsonl" (romacs-agent-dir session))))
+         (in-journal
+          (lambda (id)
+            ;; No directory, or no journal in one it can read: never written.
+            (cond ((null journal) nil)
+                  ((file-exists-p journal)
+                   (let ((status (condition-case nil (call-process "grep" nil nil nil "-qF" "-e" (funcall key id) journal)
+                                   (error 2))))
+                     (cond ((eql status 0) t) ((eql status 1) nil) (t 'unsure))))
+                  ((file-accessible-directory-p (romacs-agent-dir session)) nil)
+                  (t 'unsure))))
+         ;; An old chat resumed has its inputs past SQLite's in its journal.
+         (look (lambda (id)
+                 (let ((stored (funcall in-store id)))
+                   (if (eq stored t) t
+                     (let ((journaled (funcall in-journal id)))
+                       (if (eq journaled t) t (and (or stored journaled) 'unsure)))))))
+        (sent nil) (unsure nil))
+    (dolist (id ids)
+      (let ((said (funcall look id)))
+        (cond ((eq said t) (push id sent))
+              ((eq said 'unsure) (push id unsure)))))
+    (cons sent unsure)))
+
 (defun romacs-agent-store--sent-of (session kept)
   "What SESSION's records say of KEPT, messages kept for it, as
 `romacs-agent--sent-queued' says."
@@ -387,8 +435,18 @@ new position in `DIR/queued.json'."
               (dolist (item order) (romacs-agent--enqueue session item)))
             (romacs-agent--changed session))
           (romacs-agent--dispatch session)
+          (run-at-time 0 nil #'romacs-agent-store--resume-restored session)
           (when (cl-find romacs-agent--limit-continue kept :key #'romacs-agent-item-own :test #'equal)
             (romacs-agent--go-on session)))))))
+
+(defun romacs-agent-store--resume-restored (session)
+  "Resume SESSION, its kept messages restored, when it was stopped with
+them waiting (`romacs-agent--resume-promised'): a restart lost the resume
+its stop promised them.  One ended otherwise says they wait for a resume
+in its chat (romacs#313).  A resume refused is said on SESSION."
+  (when (eq (romacs-agent-loaded (romacs-agent-id session)) session)
+    (condition-case err (romacs-agent--resume-promised session)
+      (error (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))
 
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent-store--requeue)
 ;; A session with messages kept waiting is loaded as a restore runs.

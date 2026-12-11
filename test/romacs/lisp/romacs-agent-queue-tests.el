@@ -1154,5 +1154,103 @@ error event raised on a session, newest first, and `sent' each line written."
       (romacs-agent-send-later session "from a child" nil nil #'always '((:from "child")))
       (should-not (romacs-agent-settled-p session))))))
 
+;; romacs#313: a session stopped here with messages waiting resumes for
+;; them, as its attachment ends and as a restore brings them back; one
+;; ended otherwise is not resumed (its chat says they wait).
+
+(defmacro romacs-agent-queue-tests--resuming (resumed &rest body)
+  "BODY with each session the resume rule resumes pushed onto RESUMED."
+  (declare (indent 1))
+  `(let ((romacs-agent--resume-function (lambda (session) (push session ,resumed))))
+     (cl-letf (((symbol-function 'romacs-agent-relay-detached) #'ignore)
+               ((symbol-function 'romacs-agent--held-host) #'ignore))
+       ,@body)))
+
+(ert-deftest romacs-agent-a-stopped-session-resumes-for-its-queue-as-it-detaches ()
+  (let ((session (romacs-agent-test-attach
+                  (romacs-agent--make :id "b4b4b4b4-0000-4000-8000-000000000000" :harness 'claude
+                                      :state 'running :title "s" :dir (make-temp-file "s-" t))
+                  t))
+        (resumed nil))
+    (unwind-protect
+        (romacs-agent-queue-tests--resuming resumed
+          (romacs-agent--set-stopped session t)
+          (romacs-agent--connection-closed session)
+          ;; Nothing waits: no resume.
+          (should-not resumed)
+          (romacs-agent-test-attach session t)
+          (romacs-agent--enqueue session (romacs-agent-item "after" :kind 'next))
+          (romacs-agent--connection-closed session)
+          (should (equal resumed (list session)))
+          ;; Not stopped, ended: never resumed by a message.
+          (setq resumed nil)
+          (romacs-agent--set-stopped session nil)
+          (romacs-agent-test-attach session t)
+          (romacs-agent--raise session '(:type exit :status 0 :seq 4))
+          (romacs-agent--connection-closed session)
+          (should-not resumed))
+      (delete-directory (romacs-agent-dir session) t))))
+
+(ert-deftest romacs-agent-a-restore-resumes-a-stopped-session-for-its-kept-queue ()
+  ;; Kept across a restart, which lost the resume its stop promised them.
+  (romacs-agent-test-with-store
+    (make-directory (file-name-directory (romacs-agent-store--file)) t)
+    (let* ((id "b5b5b5b5-0000-4000-8000-000000000000")
+           (dir (make-temp-file "s-" t))
+           (session (romacs-agent-test-attach
+                     (romacs-agent--make :id id :harness 'claude :state 'running :title "s" :dir dir)
+                     t))
+           (resumed nil) (later nil))
+      (unwind-protect
+          (progn
+            (romacs-agent-send-later session "kept")
+            (should (romacs-agent-store-queued id))
+            (dolist (stopped '(t nil))
+              (let ((again (romacs-agent--make :id id :harness 'claude :state 'ended :title "s" :dir dir))
+                    (romacs-agent--sessions (make-hash-table :test #'equal)))
+                (puthash id again romacs-agent--sessions)
+                (romacs-agent--set-stopped again stopped)
+                (romacs-agent-queue-tests--resuming resumed
+                  (cl-letf (((symbol-function 'run-at-time)
+                             (lambda (_time _repeat function &rest args) (push (cons function args) later))))
+                    (romacs-agent-store--requeue again nil))
+                  (should (equal (mapcar #'car (romacs-agent-queue again)) '("kept")))
+                  (dolist (call later) (apply (car call) (cdr call)))
+                  (setq later nil)
+                  (should (equal resumed (and stopped (list again))))
+                  (setq resumed nil)))))
+        (delete-directory dir t)))))
+
+(ert-deftest romacs-agent-a-wake-waits-for-a-parked-turn-s-end ()
+  ;; A turn parked on background workers takes a waiting message, but not
+  ;; a delegated task's result: its parent's wake goes after the turn.
+  (let ((session (romacs-agent--make :id "queue-parked" :harness 'agy)))
+    (cl-letf (((symbol-function 'romacs-agent--per-turn-p) #'ignore)
+              ((symbol-function 'romacs-agent--turn-under-way-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--background-waiting-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--steerable-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--cwd-gone-p) #'ignore))
+      (should (romacs-agent--goes-p session (romacs-agent-item "Build watch ended" :kind 'next)))
+      (should-not (romacs-agent--goes-p session (romacs-agent-item "A done" :kind 'next
+                                                                   :messages '((:id "m" :wake (:state "sent")))))))))
+
+(ert-deftest romacs-agent-a-message-passes-a-wake-waiting-on-a-parked-turn ()
+  ;; [wake, message] on a turn parked on background workers: the wake
+  ;; waits for the turn's end, and the message behind it goes now.
+  (let* ((session (romacs-agent--make :id "queue-parked-2" :harness 'agy))
+         (wake (romacs-agent-item "A done" :kind 'next :messages '((:id "m" :wake (:state "sent")))))
+         (message (romacs-agent-item "Build watch ended" :kind 'next)))
+    (setf (romacs-agent-queue session) (list wake message))
+    (cl-letf (((symbol-function 'romacs-agent--open-p) (lambda (&rest _) t))
+              ((symbol-function 'romacs-agent--per-turn-p) #'ignore)
+              ((symbol-function 'romacs-agent--turn-under-way-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--background-waiting-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--steerable-p) (lambda (_) t))
+              ((symbol-function 'romacs-agent--cwd-gone-p) #'ignore))
+      (should (eq (romacs-agent--next-item session) message))
+      ;; The turn ended: the wake, first again.
+      (cl-letf (((symbol-function 'romacs-agent--turn-under-way-p) #'ignore))
+        (should (eq (romacs-agent--next-item session) wake))))))
+
 (provide 'romacs-agent-queue-tests)
 ;;; romacs-agent-queue-tests.el ends here

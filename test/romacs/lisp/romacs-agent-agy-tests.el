@@ -971,6 +971,9 @@ assistant message chunk) or :tool (a tool call run and ended)."
             (should-not (nth 2 (romacs-agent-log--header-snapshot session))))
           ;; Queued :kind 'next item (e.g. romacs_task_watch notification) dispatches at once.
           (should (romacs-agent--goes-p session (romacs-agent-item "Build watch ended" :kind 'next)))
+          ;; A delegated task's result, its parent's wake, waits for the turn's end.
+          (should-not (romacs-agent--goes-p session (romacs-agent-item "A done" :kind 'next
+                                                                       :messages '((:id "m" :wake (:state "sent"))))))
           (romacs-agent-send-later session "Build watch ended")
           (let ((written (last-written)))
             (should (equal (gethash "method" written) "session/prompt"))
