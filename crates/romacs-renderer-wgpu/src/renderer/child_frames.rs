@@ -3,8 +3,9 @@
 use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{GlyphVertex, RectVertex, RoundedRectVertex};
 use super::WgpuRenderer;
+use super::glyph_pass::RoundedClip;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
-use romacs_display_protocol::types::Color;
+use romacs_display_protocol::types::{Color, Rect};
 use romacs_display_protocol::RootSurfaceRect;
 
 /// A child picture whose opacity and required composition resources were checked.
@@ -638,22 +639,23 @@ impl WgpuRenderer {
             self.submit_commands(std::iter::once(encoder.finish()));
         }
 
-        // Content draws inside the rim, clear of its corners.
-        if corner_radius > 0.0 {
-            let rim = rim_width(child, corner_radius).unwrap_or(0.0);
-            let inside = (offset_x + rim, offset_y + rim, frame_w - 2.0 * rim, frame_h - 2.0 * rim);
-            self.write_rounded_stencil(view, &draw, scissor, inside, (corner_radius - rim).max(0.0));
-        }
-
         let content = super::glyph_pass::ChildContent {
             surface: (surface_width, surface_height),
             offset: (offset_x, offset_y),
             alpha,
             scissor: Some(scissor),
-            stencil: corner_radius > 0.0,
+            clip: (corner_radius > 0.0).then(|| content_clip(child, (offset_x, offset_y), corner_radius)),
         };
         self.render_child_content(view, child, glyph_atlas, cursor_visible, &content);
     }
+}
+
+/// Where CHILD's content draws when its corners are RADIUS round and its
+/// origin lands at OFFSET: inside its rim, clear of its corners.
+fn content_clip(child: &FrameGlyphBuffer, (x, y): (f32, f32), radius: f32) -> RoundedClip {
+    let rim = rim_width(child, radius).unwrap_or(0.0);
+    let rect = Rect::new(x + rim, y + rim, child.width - 2.0 * rim, child.height - 2.0 * rim);
+    RoundedClip { rect, radius: radius - rim }
 }
 
 /// How wide the rim CHILD, its corners RADIUS round, draws at its edge:
@@ -663,46 +665,6 @@ fn rim_width(child: &FrameGlyphBuffer, radius: f32) -> Option<f32> {
     let (bw, outline) = (child.border_width, child.layer.outline.is_some());
     let drawn = bw > 0.0 || outline || (radius > 0.0 && child.layer.glow.is_none());
     drawn.then_some(if bw > 0.0 && !outline { bw } else { 1.0 })
-}
-
-impl WgpuRenderer {
-    /// Clip what draws next on VIEW within SCISSOR to the box (x, y, width,
-    /// height) with corners RADIUS round: the stencil holds 1 where a pixel
-    /// lies wholly inside it, 0 elsewhere.
-    fn write_rounded_stencil(&mut self, view: &wgpu::TextureView, draw: &super::draw::DrawParameters,
-                             scissor: (u32, u32, u32, u32), (x, y, width, height): (f32, f32, f32, f32), radius: f32) {
-        let mut verts: Vec<RoundedRectVertex> = Vec::new();
-        self.add_rounded_rect(&mut verts, x, y, width, height, 0.0, radius, &Color::new(1.0, 1.0, 1.0, 1.0));
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Stencil Write Encoder") });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Stencil Write Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: self.stencil.texture.view(),
-                    depth_ops: None,
-                    stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Store }),
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_scissor_rect(scissor.0, scissor.1, scissor.2, scissor.3);
-            if !verts.is_empty() && let Some(upload) = self.arenas.rounded.upload(&self.device, &self.queue, &verts) {
-                pass.set_pipeline(&self.pipelines.stencil_write);
-                pass.set_bind_group(0, draw.binding(), &[]);
-                pass.set_vertex_buffer(0, upload.buffer_slice());
-                pass.set_stencil_reference(1);
-                pass.draw(0..verts.len() as u32, 0..1);
-            }
-        }
-        self.submit_commands(std::iter::once(encoder.finish()));
-    }
 }
 
 #[cfg(test)]

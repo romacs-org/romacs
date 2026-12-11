@@ -245,8 +245,7 @@ fn frame_default_glyph_metrics_derive_line_height_from_font_size() {
 
 #[test]
 fn coverage_shader_validates_grayscale_and_subpixel_entry_points() {
-    let source = include_str!("../../../shaders/glyph_coverage.wgsl");
-    let module = naga::front::wgsl::parse_str(source).expect("coverage WGSL syntax");
+    let module = naga::front::wgsl::parse_str(crate::renderer::pipelines::COVERAGE_SHADER).expect("coverage WGSL syntax");
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),

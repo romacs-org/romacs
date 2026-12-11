@@ -271,8 +271,8 @@ impl RoundedRectVertex {
 
 /// Uniforms passed to shaders.
 ///
-/// Layout must match the WGSL `Uniforms` structs field for field, padded
-/// to the uniform address space's 16-byte multiple.
+/// Layout must match the WGSL `Uniforms` struct (`shaders/common.wgsl`)
+/// field for field.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
 pub struct Uniforms {
@@ -283,14 +283,28 @@ pub struct Uniforms {
     /// picture — background, border, shadow and glyphs alike — by one
     /// value; everything else passes 1.0.
     pub content_alpha: f32,
-    _padding: f32,
+    /// How round `clip_rect`'s corners are, in device pixels; negative
+    /// when the draw is not cut at all.
+    pub clip_radius: f32,
+    /// The box (left, top, right, bottom), in target device pixels, the
+    /// draw's fragments are cut to: a rounded child frame's inside.
+    pub clip_rect: [f32; 4],
 }
 
 impl Uniforms {
-    /// A draw onto a target SCREEN_SIZE logical pixels large, every alpha
-    /// it produces scaled by CONTENT_ALPHA.
+    /// A draw onto a target `screen_size` logical pixels large, every
+    /// alpha it produces scaled by `content_alpha`, uncut.
+    #[must_use]
     pub const fn new(screen_size: [f32; 2], content_alpha: f32) -> Self {
-        Self { screen_size, content_alpha, _padding: 0.0 }
+        Self { screen_size, content_alpha, clip_radius: -1.0, clip_rect: [0.0; 4] }
+    }
+
+    /// The same draw cut to RECT, (left, top, right, bottom) in device
+    /// pixels, its corners RADIUS device pixels round (square when not
+    /// positive).
+    #[must_use]
+    pub const fn clipped(self, rect: [f32; 4], radius: f32) -> Self {
+        Self { clip_rect: rect, clip_radius: radius.max(0.0), ..self }
     }
 }
 
