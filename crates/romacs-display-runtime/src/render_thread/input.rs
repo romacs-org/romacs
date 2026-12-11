@@ -393,10 +393,8 @@ impl RenderApp {
     }
 
     /// Focus left: what this window's own key events said is held is
-    /// stale. The next `ModifiersChanged` falls back to GNU's "use the
-    /// left value" rule, and the evaluator lets every key edge go.
+    /// stale, and the evaluator lets every key edge go.
     pub(super) fn forget_held_keys(&mut self) {
-        self.modifier_sides.reset();
         self.edge_modifier_keys = 0;
         self.reset_key_edges();
     }

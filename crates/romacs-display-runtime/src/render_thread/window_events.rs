@@ -1,11 +1,10 @@
 use super::RenderApp;
-use super::modifier_sides::{TrackedModifier, TrackedSide};
 use crate::thread_comm::InputEvent;
 use crate::host_types::FrontendKey;
-use romacs_display_protocol::{ModifierEventKind, TransportModifierBit, TransportModifierBits};
+use romacs_display_protocol::TransportModifierBit;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::window::WindowId;
 
 impl RenderApp {
@@ -45,84 +44,6 @@ impl RenderApp {
         at
     }
 
-    /// Record the physical modifier keys' own press and release.
-    ///
-    /// winit's `ModifiersState` aggregates the sides away, and GNU's
-    /// `ev_modifiers_helper` cooks left/right keys differently
-    /// (`src/nsterm.m:371-395`).  The modifier keys themselves always emit
-    /// key events with a distinguishable `physical_key`, so those events
-    /// are the side facts; everything else keeps the aggregate answer.
-    ///
-    /// Note the physical codes are winit/xkb codes: `MetaLeft`/`MetaRight`
-    /// is the Command key on macOS and the Super key elsewhere, which is
-    /// exactly how this transport already overloads `meta` (`super`)
-    /// today.
-    pub(super) fn track_modifier_key(&mut self, physical_key: PhysicalKey, pressed: bool) {
-        use winit::keyboard::KeyCode;
-        let (modifier, side) = match physical_key {
-            PhysicalKey::Code(KeyCode::MetaLeft) => (TrackedModifier::Command, TrackedSide::Left),
-            PhysicalKey::Code(KeyCode::MetaRight) => (TrackedModifier::Command, TrackedSide::Right),
-            PhysicalKey::Code(KeyCode::AltLeft) => (TrackedModifier::Option, TrackedSide::Left),
-            PhysicalKey::Code(KeyCode::AltRight) => (TrackedModifier::Option, TrackedSide::Right),
-            PhysicalKey::Code(KeyCode::ControlLeft) => {
-                (TrackedModifier::Control, TrackedSide::Left)
-            }
-            PhysicalKey::Code(KeyCode::ControlRight) => {
-                (TrackedModifier::Control, TrackedSide::Right)
-            }
-            _ => return,
-        };
-        self.modifier_sides.observe_key(modifier, side, pressed);
-    }
-
-    /// Cook the current raw modifier facts for one GNU event kind
-    /// (`EV_MODIFIERS2`, `src/nsterm.m:397-425`).
-    pub(super) fn cook_modifiers(&self, kind: ModifierEventKind) -> TransportModifierBits {
-        let raw = self.modifier_sides.to_raw(
-            self.modifier_state.shift_key(),
-            self.modifier_state.control_key(),
-            self.modifier_state.meta_key(),
-            self.modifier_state.alt_key(),
-        );
-        self.modifier_policy.cook(raw, kind)
-    }
-
-    /// The modifiers an Emacs key event travels with, cooked with the
-    /// event's GNU kind: function keys (arrows, F-keys, TAB, RET, the
-    /// keypad — GNU's `ns_convert_key` coverage) consult the :function
-    /// slots, every other key the :ordinary slots (`src/nsterm.m:7322`).
-    pub(super) fn cooked_key_modifiers(&self, keysym: u32) -> u32 {
-        let kind = if Self::keysym_is_function_key(keysym) {
-            ModifierEventKind::Function
-        } else {
-            ModifierEventKind::Ordinary
-        };
-        self.cook_modifiers(kind).bits()
-    }
-
-    /// Whether a keysym lands in GNU's `ns_convert_key` coverage
-    /// (`src/nsterm.m:217-292`): the navigation band, the undo/redo/menu
-    /// band, the F1-F24 block, the keypad, TAB, RET, BS, ESC and the
-    /// delete keys.  GNU's `keyDown:` picks the :function slot exactly for
-    /// these (`fnKeysym != 0`, `:7322`).
-    pub(super) fn keysym_is_function_key(keysym: u32) -> bool {
-        matches!(
-            keysym,
-            0xff08
-                | 0xff09
-                | 0xff0b
-                | 0xff0d
-                | 0xff1b
-                | 0xff50..=0xff58
-                | 0xff60..=0xff6b
-                | 0xff8d
-                | 0xff9f
-                | 0xffaa..=0xffb9
-                | 0xffbd
-                | 0xffbe..=0xffd5
-                | 0xffff
-        )
-    }
     fn emacs_frame_for_window_event(&self, window_id: WindowId) -> u64 {
         self.frame_windows
             .event_frame_for_winit(window_id)
@@ -416,10 +337,6 @@ impl RenderApp {
                     repeat,
                     ..
                 } = event;
-                // Side facts first: the modifier keys' own events are the
-                // only place winit distinguishes left from right, and they
-                // must be recorded before anything consumes the aggregate.
-                self.track_modifier_key(physical_key, state == ElementState::Pressed);
                 self.send_key_edge(physical_key, state == ElementState::Pressed, repeat);
                 if state == ElementState::Pressed
                     && !self.key_repeats.admit(window_id, physical_key, repeat)
@@ -462,12 +379,7 @@ impl RenderApp {
                         && let Some(ref txt) = text
                     {
                         let s = txt.as_str();
-                        // The committed-text vs chord decision is GNU's
-                        // shift-like vs control-like split, so it cooks the
-                        // :ordinary slots for a printable key
-                        // (`src/nsterm.m:7318-7339`).
-                        let ordinary_modifiers =
-                            self.cook_modifiers(ModifierEventKind::Ordinary).bits();
+                        let ordinary_modifiers = self.modifiers;
                         if let Some(control_key) = Self::translate_control_text(s, &logical_key) {
                             let modifiers = ordinary_modifiers | TransportModifierBit::Ctrl.mask();
                             tracing::debug!(
@@ -528,12 +440,7 @@ impl RenderApp {
                         // substitution is needed here.
                         let key = Self::translate_key_input(&logical_key);
                         if let Some(key) = key {
-                            let key_modifiers = match key {
-                                FrontendKey::Character(_) => {
-                                    self.cook_modifiers(ModifierEventKind::Ordinary).bits()
-                                }
-                                FrontendKey::Keysym(keysym) => self.cooked_key_modifiers(keysym),
-                            };
+                            let key_modifiers = self.modifiers;
                             tracing::debug!(
                                 "KeyboardInput translated path: logical_key={:?} physical_key={:?} key={:?} mods=0x{:x} pressed={}",
                                 logical_key,
@@ -609,13 +516,7 @@ impl RenderApp {
             WindowEvent::ModifiersChanged(mods) => {
                 let old_modifiers = self.modifiers;
                 let state = mods.state();
-                self.modifier_state = state;
-                // Cook through the NS modifier policy: the raw per-side
-                // facts (which side of command/option/control was tracked
-                // down) go through `EV_MODIFIERS2` with the mouse kind,
-                // which is the kind pointer and WebView consumers
-                // correspond to (`src/nsterm.m:425`).
-                self.modifiers = self.cook_modifiers(ModifierEventKind::Mouse).bits();
+                self.modifiers = transport_modifiers(state);
                 tracing::debug!(
                     "ModifiersChanged: old=0x{:x} new=0x{:x} shift={} ctrl={} alt={} super={}",
                     old_modifiers,
@@ -737,5 +638,37 @@ impl RenderApp {
 
             _ => {}
         }
+    }
+}
+
+/// The transport mask for winit's modifier state: Alt is Emacs Meta and the
+/// logo key (winit's `META`) is Super, either side alike.
+pub(super) fn transport_modifiers(state: ModifiersState) -> u32 {
+    [
+        (state.shift_key(), TransportModifierBit::Shift),
+        (state.control_key(), TransportModifierBit::Ctrl),
+        (state.alt_key(), TransportModifierBit::Meta),
+        (state.meta_key(), TransportModifierBit::Super),
+    ]
+    .into_iter()
+    .filter(|(down, _)| *down)
+    .fold(0, |mask, (_, bit)| mask | bit.mask())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transport_modifiers;
+    use romacs_display_protocol::TransportModifierBit::{Ctrl, Meta, Shift, Super};
+    use winit::keyboard::ModifiersState;
+
+    #[test]
+    fn winit_modifiers_map_to_the_transport_bits() {
+        assert_eq!(transport_modifiers(ModifiersState::empty()), 0);
+        assert_eq!(transport_modifiers(ModifiersState::SHIFT), Shift.mask());
+        assert_eq!(transport_modifiers(ModifiersState::CONTROL), Ctrl.mask());
+        assert_eq!(transport_modifiers(ModifiersState::ALT), Meta.mask(), "Alt is Emacs Meta");
+        assert_eq!(transport_modifiers(ModifiersState::META), Super.mask(), "the logo key is Super");
+        let all = ModifiersState::SHIFT | ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::META;
+        assert_eq!(transport_modifiers(all), Shift.mask() | Ctrl.mask() | Meta.mask() | Super.mask());
     }
 }

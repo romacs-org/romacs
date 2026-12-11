@@ -36,10 +36,6 @@ mod media;
 mod models;
 mod documents;
 mod page_scenes;
-#[cfg(test)]
-#[path = "tests/modifier_policy_cooking_test.rs"]
-mod modifier_policy_cooking_test;
-mod modifier_sides;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
 mod render_quality;
