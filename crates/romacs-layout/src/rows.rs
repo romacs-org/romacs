@@ -22,6 +22,9 @@ pub(crate) const BUDGET: usize = 32 << 20;
 /// The hints a window keeps before it starts over.
 const HINTS: usize = 4096;
 
+/// Contexts kept per line before evicting the least recently used one.
+const MAX_CONTEXTS: usize = 8;
+
 /// A line's rows in one context: those found so far and, until the line's
 /// last row is found, the state the next one starts from.
 struct Layout {
@@ -230,12 +233,20 @@ impl Cache {
 
     /// The layout of KEY's line in CONTEXT, begun if it has none: from the
     /// rows of an earlier version of the line (`Entry::earlier`), where one
-    /// is kept, else from the line's start. At most two contexts are kept
-    /// for a line.
+    /// is kept, else from the line's start. At most `MAX_CONTEXTS` contexts
+    /// are kept for a line, least recently used first out.
     pub(crate) fn layout(&mut self, key: u64, context: &Context) -> usize {
-        let entry = &self.entries[&key];
-        if let Some(at) = entry.layouts.iter().position(|layout| layout.context == *context) { return at; }
-        let rise = { let default = entry.line.faces[0].metrics; (default.0, default.1) };
+        if let Some(entry) = self.entries.get_mut(&key)
+            && let Some(at) = entry.layouts.iter().position(|layout| layout.context == *context)
+        {
+            let last = entry.layouts.len() - 1;
+            if at != last {
+                let hit = entry.layouts.remove(at);
+                entry.layouts.push(hit);
+            }
+            return last;
+        }
+        let rise = { let default = self.entries[&key].line.faces[0].metrics; (default.0, default.1) };
         let resumed = self.resumed(key, context);
         // The version it resumed from is dead unless shown again: first out.
         if let Some((old, _)) = &resumed && let Some(entry) = self.entries.get_mut(old) { entry.used = 0; }
@@ -246,7 +257,7 @@ impl Cache {
         // The earlier version's rows kept to be met again count too.
         let grown: usize = layout.rows.iter().chain(layout.resume.iter().flat_map(|resume| &resume.rows)).map(Row::bytes).sum();
         let entry = self.entries.get_mut(&key).expect("its entry");
-        if entry.layouts.len() == 2 {
+        if entry.layouts.len() == MAX_CONTEXTS {
             let dropped: usize = entry.layouts.remove(0).rows.iter().map(Row::bytes).sum();
             entry.bytes -= dropped;
             self.bytes -= dropped;
