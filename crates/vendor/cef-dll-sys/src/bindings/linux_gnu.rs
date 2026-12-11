@@ -57,7 +57,10 @@ unsafe extern "C" {
     #[doc = "\n Returns the CEF API version that was configured by the first call to\n cef_api_hash().\n"]
     pub fn cef_api_version() -> ::std::os::raw::c_int;
 }
+#[cfg(target_arch = "x86_64")]
 pub type wchar_t = ::std::os::raw::c_int;
+#[cfg(target_arch = "aarch64")]
+pub type wchar_t = ::std::os::raw::c_uint;
 pub type char16_t = __uint_least16_t;
 #[doc = "\n CEF string type definitions. Whomever allocates |str| is responsible for\n providing an appropriate |dtor| implementation that will free the string in\n the same memory space. When reusing an existing string structure make sure\n to call |dtor| for the old value before assigning new |str| and |dtor|\n values. Static strings will have a NULL |dtor| value. Using the below\n functions if you want this managed for you.\n"]
 #[repr(C)]
