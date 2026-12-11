@@ -140,7 +140,6 @@ fn the_placement_draws_the_mark_then_the_wordmark_over_nothing() {
         Paint::Rect(r) => format!("rect {:?}", r.fill.map(|c| c.a)),
         Paint::Sample(s) => format!("sample {:?}", s.source),
         Paint::Path(_) => "path".to_owned(),
-        other => format!("{other:?}"),
     }).collect();
     assert_eq!(kinds, [
         format!("sample {:?}", romacs_scene::draw::Source::Surface(MARK_SURFACE)),
@@ -209,7 +208,7 @@ fn the_shaders_compile_against_the_surface_contract() {
 mod gpu {
     use super::*;
     use romacs_renderer_wgpu::image_cache::ImageCache;
-    use romacs_renderer_wgpu::scene_graph::{CacheSources, SceneInputs, ScenePass};
+    use romacs_renderer_wgpu::scene_graph::{CacheSources, ScenePass};
     use romacs_renderer_wgpu::shader_surface::{SurfaceShaderLanguage, SurfaceUniformInit};
     use romacs_renderer_wgpu::shader_surface_cache::ShaderSurfaceCache;
     use romacs_renderer_wgpu::WgpuGlyphAtlas;
@@ -222,7 +221,6 @@ mod gpu {
         queue: wgpu::Queue,
         images: ImageCache,
         surfaces: ShaderSurfaceCache,
-        atlas: WgpuGlyphAtlas,
         pub pass: ScenePass,
         mark_size: Option<(u32, u32)>,
     }
@@ -273,9 +271,8 @@ mod gpu {
                            SurfaceShaderLanguage::Wgsl, field_wgsl(), &[], width, height, 1.0, false, None, None)
             .expect("field surface");
         render_surfaces(&device, &queue, &mut surfaces);
-        let atlas = WgpuGlyphAtlas::new(&device);
-        let pass = ScenePass::new(&device, &queue, atlas.bind_group_layout());
-        Some(Gpu { device, queue, images, surfaces, atlas, pass, mark_size: None })
+        let pass = ScenePass::new(&device, &queue, WgpuGlyphAtlas::new(&device).bind_group_layout());
+        Some(Gpu { device, queue, images, surfaces, pass, mark_size: None })
     }
 
     fn render_surfaces(device: &wgpu::Device, queue: &wgpu::Queue, surfaces: &mut ShaderSurfaceCache) {
@@ -371,7 +368,7 @@ mod gpu {
         let sources = CacheSources { images: Some(&gpu.images), surfaces: Some(&gpu.surfaces) };
         let stats = gpu.pass
             .render(&gpu.device, &gpu.queue, &mut encoder, &list, 1.0,
-                    SceneInputs { atlas: &mut gpu.atlas, fonts: &|_| None, sources: &sources })
+                    &sources)
             .expect("the landing list is valid");
         assert!(stats.skipped.is_empty(), "skipped {:?}", stats.skipped);
         gpu.queue.submit([encoder.finish()]);
