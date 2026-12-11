@@ -57,7 +57,9 @@ pub(crate) struct ChildContent {
     pub(crate) clip: Option<RoundedClip>,
 }
 
+mod uploads;
 mod walk;
+pub(super) use uploads::{KeptArena, LayerUploads, Upload, upload};
 pub(super) use walk::{Tessellated, count_text};
 
 /// The layers a glyph pass draws, its cursors apart.
@@ -128,20 +130,30 @@ impl WgpuRenderer {
     ///   3. text rows' boxes, vectors, text and lines, then their media
     ///   4. chrome rows' backgrounds and pills, boxes, text, lines, images
     ///   5. front cursors (bar, hbar, hollow), their light, and borders
+    ///
+    /// Its rectangles are drawn from KEPT, uploaded before, when given.
     pub(super) fn draw_glyph_layers(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
-        layers: &GlyphLayers,
+        (layers, kept): (&GlyphLayers, Option<&LayerUploads>),
         atlas: &mut WgpuGlyphAtlas,
     ) -> GlyphRenderStats {
+        let opacity = ctx.params.frame_glyphs.background_alpha;
+        let fresh;
+        let uploads = if let Some(kept) = kept { kept } else {
+            fresh = LayerUploads::new(layers, opacity, (&self.device, &self.queue, &mut self.arenas.quad));
+            &fresh
+        };
         let mut stats = layers.stats.clone();
         let chrome = self.chrome_layers(ctx.params, layers.borders.clone());
-        self.draw_background_rects(ctx, &layers.backgrounds, ctx.params.frame_glyphs.background_alpha);
-        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &layers.fringes);
-        self.draw_box_backgrounds(ctx, &layers.box_fills[0]);
+        super::layer_backgrounds::draw_background_quads(ctx, uploads.backgrounds.as_ref(), opacity);
+        if let Some(fringes) = &uploads.fringes {
+            fringes.draw_quads(&mut ctx.pass, ctx.pipes.quad());
+        }
+        super::layer_backgrounds::draw_background_quads(ctx, uploads.box_fills[0].as_ref(), opacity);
         self.draw_pre_text_cursor_layers(ctx, &chrome.cursor_bg);
         self.draw_selection_band(ctx);
-        self.draw_text_and_overlay_passes(ctx, layers, atlas, &mut stats);
+        self.draw_text_and_overlay_passes(ctx, (layers, uploads), atlas, &mut stats);
         self.draw_cursor_layer(ctx, &chrome);
         stats.cache_hits = atlas.cache_hits_this_frame;
         stats.cache_misses = atlas.cache_misses_this_frame;
@@ -191,7 +203,7 @@ impl WgpuRenderer {
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
         let pass = begin_glyph_pass(&mut encoder, view, &options, &draw, None);
         let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
-        let stats = self.draw_glyph_layers(&mut ctx, &layers, atlas);
+        let stats = self.draw_glyph_layers(&mut ctx, (&layers, None), atlas);
         drop(ctx);
         stats.log_if_enabled();
         self.submit_commands([encoder.finish()]);

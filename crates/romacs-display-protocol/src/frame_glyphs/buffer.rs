@@ -266,13 +266,6 @@ impl FrameGlyphBuffer {
         self.rows.glyphs().collect()
     }
 
-    /// Whether any glyph draws media: an image or a shader surface.
-    #[must_use]
-    pub fn has_media(&self) -> bool {
-        let flags = self.rows.flags();
-        flags.images || flags.surfaces
-    }
-
     /// Whether any glyph is an image.
     #[must_use]
     pub fn has_images(&self) -> bool {

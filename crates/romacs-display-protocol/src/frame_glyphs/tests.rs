@@ -172,12 +172,12 @@ fn rows_flag_their_media_as_they_are_added_and_taken() {
     let mut frame = FrameGlyphBuffer::new();
     let mut frame_b = FrameGlyphBuilder::new(&mut frame);
     frame_b.add_char('A', (0.0, 0.0, 0), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-    assert!(!frame_b.has_media());
+    assert!(!frame_b.has_images() && !frame_b.has_surfaces());
     frame_b.rows.begin_bars();
     frame_b.add_surface(crate::types::SurfaceId::new(3), (8.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
     assert!(frame_b.has_surfaces() && !frame_b.has_images());
     frame_b.rows.drop_bars();
-    assert!(!frame_b.has_media());
+    assert!(!frame_b.has_images() && !frame_b.has_surfaces());
     frame_b.add_image((ImageId::new(9), crate::image::ImageSourceRect::FULL), (0.0, 0.0, 0), (16.0, 16.0), crate::types::Rect::new(0.0, 0.0, 16.0, 16.0), FaceId::new(0));
     let copy = frame_b.rows.clone();
     frame_b.retain_glyphs(|glyph| glyph.image_id().is_none());
@@ -202,7 +202,7 @@ fn a_glyph_changed_in_place_keeps_its_rows_media_known() {
     frame_b.add_surface(crate::types::SurfaceId::new(3), (40.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
     let (image, surface) = (frame.glyph_list()[3].clone(), frame.glyph_list()[4].clone());
     frame.retain_glyphs(|glyph| matches!(glyph, FrameGlyph::Char { .. }));
-    assert!(!frame.has_media() && frame.referenced_images().next().is_none());
+    assert!(!frame.has_images() && !frame.has_surfaces() && frame.referenced_images().next().is_none());
     frame.rows.update(0..1, |_, glyph| *glyph = image.clone());
     assert!(frame.has_images() && !frame.has_surfaces());
     assert_eq!(frame.referenced_images().collect::<Vec<_>>(), [ImageId::new(4)]);

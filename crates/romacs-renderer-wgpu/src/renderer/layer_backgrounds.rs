@@ -11,6 +11,7 @@ use super::super::vertex::{RectInstance, RoundedRectVertex};
 use super::WgpuRenderer;
 use super::dynamic_buffer::FrameVertexArena;
 use super::frame_pass::{FrameParams, FramePassCtx};
+use super::glyph_pass::Upload;
 
 /// A floating pill's halo: how far it reaches past the pill's left and
 /// right, top, and bottom edges and its corners, and its colour, a soft
@@ -301,21 +302,6 @@ impl WgpuRenderer {
         self.render_fringe_bitmap(out, *x + dx, *y + dy, *width, *height, &face.fg, bitmap);
     }
 
-    /// Draw background RECTS at OPACITY, the frame's: replacing what is
-    /// under them where it is below one rather than blending over it.
-    pub(super) fn draw_background_rects(&mut self, ctx: &mut FramePassCtx<'_, '_>, rects: &[RectInstance], opacity: f32) {
-        if opacity == 1.0 {
-            self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), rects);
-            return;
-        }
-        let rects: Vec<RectInstance> = rects.iter().map(|rect| {
-            let [r, g, b, a] = rect.color;
-            RectInstance { color: [r * opacity, g * opacity, b * opacity, a], ..*rect }
-        }).collect();
-        ctx.pass.set_blend_constant(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: f64::from(opacity) });
-        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.background_quad(), &rects);
-    }
-
     /// Draw rounded background VERTICES at OPACITY, as `draw_background_rects`.
     pub(super) fn draw_background_rounded_rects(&mut self, ctx: &mut FramePassCtx<'_, '_>, vertices: &[RoundedRectVertex], opacity: f32) {
         let mut vertices = vertices.to_vec();
@@ -330,12 +316,6 @@ impl WgpuRenderer {
             ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
             ctx.pass.draw(0..u32::try_from(vertices.len()).unwrap_or(u32::MAX), 0..1);
         }
-    }
-
-    /// Draw FILLS, the filled backgrounds of the boxed spans in the windows'
-    /// bodies that need one, at the frame's opacity.
-    pub(super) fn draw_box_backgrounds(&mut self, ctx: &mut FramePassCtx<'_, '_>, fills: &[RectInstance]) {
-        self.draw_background_rects(ctx, fills, ctx.params.frame_glyphs.background_alpha);
     }
 
     /// Draw the frame's selection band (`romacs-layer-selection`), under the
@@ -377,18 +357,13 @@ impl WgpuRenderer {
 
     /// Draw the overlay background rects and rounded fills. Runs at the
     /// start of the overlay text pass so overlay text lands on top.
-    pub(super) fn draw_overlay_background_layer(
-        &mut self,
-        ctx: &mut FramePassCtx<'_, '_>,
-        box_fills: &[RectInstance],
-        overlay_rect_vertices: &[RectInstance],
-    ) {
+    pub(super) fn draw_overlay_background_layer(&mut self, ctx: &mut FramePassCtx<'_, '_>, box_fills: Option<&Upload>, overlay_rects: Option<&Upload>) {
         let (frame, offset) = (ctx.params.frame_glyphs, ctx.params.offset);
         let opacity = frame.background_alpha;
-        self.draw_background_rects(ctx, overlay_rect_vertices, opacity);
+        draw_background_quads(ctx, overlay_rects, opacity);
 
         // Image textures leave their GNU margin/row-sized box slot uncovered.
-        self.draw_background_rects(ctx, box_fills, opacity);
+        draw_background_quads(ctx, box_fills, opacity);
 
         // Chrome rows' rounded backgrounds (the pane headers' pills), the opaque apart.
         let mut overlay_box_fill: Vec<RoundedRectVertex> = Vec::new();
@@ -397,6 +372,33 @@ impl WgpuRenderer {
         let pipelines = (ctx.pipes.rounded_fill(), ctx.pipes.rounded_rect());
         opaque_fill.draw(&mut ctx.pass, pipelines, None, (&*self.device, &*self.queue, &mut self.arenas.rounded));
     }
+}
+
+/// Draw background RECTS, uploaded coloured at OPACITY (`at_opacity`),
+/// the frame's, into CTX's pass: replacing what is under them where it is
+/// below one rather than blending over it.
+#[expect(clippy::float_cmp, reason = "an opaque frame's opacity is exactly 1")]
+pub(super) fn draw_background_quads(ctx: &mut FramePassCtx<'_, '_>, rects: Option<&Upload>, opacity: f32) {
+    let Some(rects) = rects else { return };
+    if opacity == 1.0 {
+        rects.draw_quads(&mut ctx.pass, ctx.pipes.quad());
+        return;
+    }
+    ctx.pass.set_blend_constant(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: f64::from(opacity) });
+    rects.draw_quads(&mut ctx.pass, ctx.pipes.background_quad());
+}
+
+/// Background RECTS as drawn at OPACITY: their colours scaled by it, which
+/// the blend then replaces what is under them by.
+#[expect(clippy::float_cmp, reason = "an opaque frame's opacity is exactly 1, as `draw_background_quads` reads it")]
+pub(super) fn at_opacity(rects: &[RectInstance], opacity: f32) -> std::borrow::Cow<'_, [RectInstance]> {
+    if opacity == 1.0 {
+        return std::borrow::Cow::Borrowed(rects);
+    }
+    rects.iter().map(|rect| {
+        let [r, g, b, a] = rect.color;
+        RectInstance { color: [r * opacity, g * opacity, b * opacity, a], ..*rect }
+    }).collect()
 }
 
 #[cfg(test)]

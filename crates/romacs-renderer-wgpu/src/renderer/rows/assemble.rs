@@ -8,7 +8,7 @@ use romacs_display_protocol::present_trace::Stage;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::frame_pass::FrameParams;
-use super::super::glyph_pass::{GlyphLayers, Tessellated, count_text};
+use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, count_text};
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::layer_backgrounds::RowBgBands;
 use super::super::layer_text::{CoveragePaint, SeenGlyphKeys};
@@ -43,10 +43,12 @@ fn origin(top: f32, period: Option<f32>) -> f32 {
 }
 
 impl WgpuRenderer {
-    /// The layers PARAMS' frame draws, its rows kept in CACHE: the last
-    /// frame's again when this one repeats it, else each row from the
-    /// cache where it holds it and tessellated through ATLAS where not.
-    pub(in crate::renderer) fn row_layers<'c>(&self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas, cache: &'c mut RowCache) -> &'c GlyphLayers {
+    /// The layers PARAMS' frame draws, uploaded, its rows kept in CACHE:
+    /// the last frame's again when this one repeats it, else each row from
+    /// the cache where it holds it and tessellated through ATLAS where not,
+    /// and the layers uploaded in the frame submission of EPOCH.
+    pub(in crate::renderer) fn row_layers<'c>(&self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas, cache: &'c mut RowCache, epoch: u64)
+                                              -> (&'c GlyphLayers, &'c LayerUploads) {
         let frame = params.frame_glyphs;
         cache.begin(Under::of(self.scale_factor, frame, atlas));
         if frame.has_surfaces() {
@@ -54,15 +56,17 @@ impl WgpuRenderer {
         }
         if cache.repeats(params, atlas) {
             cost::add(cost::ROOT_REPLAYS, 1);
+            cache.kept.drawn_in(epoch);
         } else {
             cache.frame += 1;
             let refusals = atlas.refusals();
             let layers = self.assemble(params, atlas, cache);
+            cache.uploads = LayerUploads::kept(&layers, frame.background_alpha, (&self.device, &self.queue), &mut cache.kept, epoch);
             cache.show(params, layers, atlas.refusals() == refusals);
             cache.evict();
         }
         cost::add(cost::ROWS_CACHE_BYTES, cache.bytes);
-        &cache.layers
+        (&cache.layers, &cache.uploads)
     }
 
     /// PARAMS' frame's layers, from CACHE's rows and new ones through ATLAS.

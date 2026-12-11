@@ -302,16 +302,6 @@ impl FrameGlyph {
         }
     }
 
-    /// Mutable counterpart to [`Self::slot_id`].
-    pub fn slot_id_mut(&mut self) -> Option<&mut DisplaySlotId> {
-        match self {
-            FrameGlyph::Char { slot_id, .. } | FrameGlyph::Stretch { slot_id, .. } => Some(slot_id),
-            FrameGlyph::Image { slot_id, .. }
-            | FrameGlyph::Surface { slot_id, .. } => slot_id.as_mut(),
-            _ => None,
-        }
-    }
-
     /// Vertical box-edge ownership for face-bearing character cells.
     pub fn box_vertical_edges(&self) -> Option<BoxVerticalEdges> {
         match self {
@@ -395,20 +385,6 @@ impl FrameGlyph {
         }
     }
 
-    /// Mutable counterpart to [`Self::window_id`], for relabelling a
-    /// window (a pane picture names the master's window, not its owner's).
-    pub fn window_id_mut(&mut self) -> Option<&mut DisplayWindowId> {
-        match self {
-            FrameGlyph::Char { window_id, .. }
-            | FrameGlyph::Stretch { window_id, .. }
-            | FrameGlyph::Image { window_id, .. }
-            | FrameGlyph::Surface { window_id, .. }
-            | FrameGlyph::FringeBitmap { window_id, .. }
-            | FrameGlyph::Border { window_id, .. } => Some(window_id),
-            FrameGlyph::Background { .. } => None,
-        }
-    }
-
     /// Layout row role used for z-ordering. `None` for the frame background.
     pub fn row_role(&self) -> Option<GlyphRowRole> {
         match self {
@@ -479,22 +455,6 @@ impl FrameGlyph {
     pub fn image_id(&self) -> Option<ImageId> {
         match self {
             FrameGlyph::Image { image_id, .. } => Some(*image_id),
-            _ => None,
-        }
-    }
-
-    /// Mutable counterpart to [`Self::face_id`] for scene-layer identity
-    /// remapping.
-    ///
-    /// Keeping the exhaustive set of inline face-bearing variants beside the
-    /// protocol enum avoids renderer-owned layers each carrying a partial,
-    /// silently divergent copy of this knowledge.
-    pub fn face_id_mut(&mut self) -> Option<&mut FaceId> {
-        match self {
-            FrameGlyph::Char { face_id, .. }
-            | FrameGlyph::Stretch { face_id, .. }
-            | FrameGlyph::Image { face_id, .. }
-            | FrameGlyph::Surface { face_id, .. } => Some(face_id),
             _ => None,
         }
     }

@@ -9,24 +9,26 @@ use romacs_display_protocol::call_count;
 use romacs_renderer_wgpu::{RowCache, cost};
 
 /// What the rows path did for one frame: rows tessellated, rows reused,
-/// frames replayed, glyphs read.
+/// frames replayed, bytes uploaded, glyphs read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Drawn {
     pub(super) tessellated: u64,
     pub(super) reused: u64,
     pub(super) replayed: u64,
+    pub(super) uploaded: u64,
     pub(super) walked: u64,
 }
 
 /// FRAME at SCALE through ROWS onto a new texture; what that did, and the pixels.
 fn through_rows(h: &mut Harness, rows: &mut RowCache, frame: &FrameGlyphBuffer, scale: f32, visible: bool) -> (Drawn, Vec<u8>) {
-    let counts = || [cost::ROWS_TESSELLATED, cost::ROWS_REUSED, cost::ROOT_REPLAYS, cost::GLYPHS_WALKED].map(call_count::of);
+    let counts = || [cost::ROWS_TESSELLATED, cost::ROWS_REUSED, cost::ROOT_REPLAYS, cost::BYTES_UPLOADED, cost::GLYPHS_WALKED].map(call_count::of);
     let mapping = mapping_for_scale(frame, W, H, scale);
     let (texture, view) = make_tex(&h.renderer, "through-rows");
     let before = counts();
     h.renderer.render_frame_rows(&view, frame, &mut h.atlas, rows, mapping, visible);
     let after = counts();
-    let drawn = Drawn { tessellated: after[0] - before[0], reused: after[1] - before[1], replayed: after[2] - before[2], walked: after[3] - before[3] };
+    let drawn = Drawn { tessellated: after[0] - before[0], reused: after[1] - before[1], replayed: after[2] - before[2], uploaded: after[3] - before[3],
+                         walked: after[4] - before[4] };
     (drawn, read_tex(&h.renderer, &texture))
 }
 
@@ -226,4 +228,50 @@ fn rows_kept_through_many_replays_are_drawn_again_after_them() {
     rows_equal_whole(&mut h, &mut rows, &band_frame(1.0, 8.0, 2, 9, false), 1.0, false, "scrolled again");
     let back = rows_equal_whole(&mut h, &mut rows, &band_frame(1.0, 8.0, 0, 10, false), 1.0, false, "back at the start");
     assert_eq!(back.tessellated, 0, "every row is kept");
+}
+
+#[test]
+fn a_replayed_frame_uploads_none_of_its_rows_rectangles() {
+    // Bands of a stretch each: their backgrounds are uploaded once, when
+    // the frame is assembled, and drawn from there by every repeat.
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut rows = RowCache::default();
+    let frame = band_frame(1.0, 8.0, 0, 7, false);
+    let first = rows_equal_whole(&mut h, &mut rows, &frame, 1.0, false, "first");
+    let (replay, pixels) = through_rows(&mut h, &mut rows, &frame, 1.0, false);
+    let (again, _) = through_rows(&mut h, &mut rows, &frame, 1.0, false);
+    eprintln!("bytes uploaded: assembled {}, replayed {}, {}", first.uploaded, replay.uploaded, again.uploaded);
+    assert_eq!((replay.replayed, again.replayed), (1, 1), "the same frame replays");
+    assert!(replay.uploaded < first.uploaded, "a replay uploads less than its assembly: {replay:?} / {first:?}");
+    assert_eq!(replay.uploaded, again.uploaded, "every replay uploads alike");
+    assert!(differing(&whole(&mut h, &frame, 1.0, false), &pixels).is_empty(), "the replay draws the frame");
+}
+
+#[test]
+fn frames_drawn_in_one_submission_each_draw_their_own_rows() {
+    // Uploads within one frame submission all land before it: a frame
+    // assembled after one replayed or assembled in it puts its layers after
+    // theirs, which their passes still read.
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut rows = RowCache::default();
+    let (one, two) = (band_frame(1.0, 8.0, 0, 7, false), band_frame(1.0, 6.0, 3, 8, false));
+    h.atlas.set_current_frame_fonts(one.font_bindings());
+    through_rows(&mut h, &mut rows, &one, 1.0, false);
+    let targets = [(&one, "replayed"), (&two, "assembled after a replay"), (&one, "assembled after an assembly")]
+        .map(|(frame, label)| (frame, label, make_tex(&h.renderer, label)));
+    h.renderer.begin_frame_submission();
+    for (frame, _, (_, view)) in &targets {
+        h.renderer.render_frame_rows(view, frame, &mut h.atlas, &mut rows, mapping_for_scale(frame, W, H, 1.0), false);
+    }
+    h.renderer.finish_frame_submission();
+    for (frame, label, (texture, _)) in &targets {
+        let drawn = read_tex(&h.renderer, texture);
+        assert!(differing(&whole(&mut h, frame, 1.0, false), &drawn).is_empty(), "the frame {label} draws its own rows");
+    }
 }
