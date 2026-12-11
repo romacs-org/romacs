@@ -36,7 +36,7 @@ pub(super) struct Window {
     pub combination_limit: Value,
     // A buffer is stored here only by `show` and `new`, reached through
     // `Vm::show_in_window` and `Vm::allocate_window`, which record it as
-    // named (`BufferState::window_named`); any other write stores nil
+    // named (`KillHints::window_named`); any other write stores nil
     // but `Vm::showing`'s, which a question puts back before Lisp runs.
     pub buffer: Value,
     pub point: Value,
@@ -333,9 +333,9 @@ impl Vm {
         Ok(v)
     }
 
-    /// A window comes to name BUFFER (`BufferState::window_named`).
+    /// A window comes to name BUFFER (`KillHints::window_named`).
     pub(crate) fn note_window_named(&mut self, buffer: Value) {
-        if let Ok(state) = self.buffer_state_mut(buffer) { state.window_named = true; }
+        if let Ok(state) = self.buffer_state_mut(buffer) { state.kill_hints.set_window_named(); }
     }
 
     /// `note_window_named` for each buffer a window's previous-buffers

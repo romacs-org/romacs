@@ -105,7 +105,7 @@ impl Leaf<'_> {
     }
     /// Whether a kill of BUFFER calls `replace-buffer-in-windows`
     /// (buffer.c:2044): it is defined, and a window has named BUFFER
-    /// (`BufferState::window_named`) or the function cell holds anything but
+    /// (`KillHints::window_named`) or the function cell holds anything but
     /// the definition window.el made. Advice or a redefinition expects every kill, as
     /// GNU calls it at each; window.el's own does nothing for a buffer no
     /// window names but walk the windows.
@@ -115,7 +115,7 @@ impl Leaf<'_> {
         if function == Value::NIL { return false; }
         let slot = self.vm.known_slot(crate::known::Known::WindowReplacer);
         function != self.vm.var(slot)
-            || self.vm.buffer_state(buffer).is_ok_and(|s| s.window_named)
+            || self.vm.buffer_state(buffer).is_ok_and(|s| s.kill_hints.window_named())
     }
     /// DEFINITION, window.el's own `replace-buffer-in-windows`, recorded as
     /// window.el makes it: the function a kill may skip while the cell holds

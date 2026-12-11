@@ -374,16 +374,16 @@ impl Vm {
     /// `romacs-pane-header-float-modes`, `embed` for one whose header line
     /// it shows), which never overrides a choice.
     fn buffer_pane_want(&mut self, buffer: Value) -> PaneWant {
-        let want_of = |vm: &mut Self, name: &str| {
-            let slot = vm.slot(name);
+        let want_of = |vm: &mut Self, k: crate::known::Known| {
+            let slot = vm.known_slot(k);
             match vm.value_in_buffer(slot, buffer).unwrap_or(Value::UNBOUND) {
                 Value::NIL => PaneWant::Never,
                 Value::TRUE => PaneWant::Below,
                 v => PaneWant::named(v.index_if(7).and_then(|i| i.checked_sub(1)).and_then(|s| vm.symbol_names.get(s)).map(String::as_str)),
             }
         };
-        match want_of(self, "romacs-pane-header") {
-            PaneWant::Auto => match want_of(self, "romacs-pane-header--derived") {
+        match want_of(self, crate::known::Known::PaneHeader) {
+            PaneWant::Auto => match want_of(self, crate::known::Known::PaneHeaderDerived) {
                 derived @ (PaneWant::Float | PaneWant::Embed) => derived,
                 _ => PaneWant::Auto,
             },

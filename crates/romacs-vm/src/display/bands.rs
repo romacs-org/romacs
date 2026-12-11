@@ -152,7 +152,7 @@ impl Vm {
     /// have one; an integer, no properties. Batch formats nothing.
     pub(crate) fn format_mode_line(&mut self, args: &[Value]) -> Result<Value> {
         let (format, face, window, buffer) = self.resolve_format_mode_line_args(args)?;
-        let noninteractive = self.slot("noninteractive");
+        let noninteractive = self.known_slot(crate::known::Known::Noninteractive);
         let target = if face.integer_value().is_some() || matches!(self.object_if(face), Some(Object::Bignum(_))) {
             mode_line::Target::NoProp
         } else {

@@ -17,8 +17,7 @@ struct Identity {
     display_id: u64,
     live: bool,
     inhibit_buffer_hooks: bool,
-    window_named: bool,
-    frame_listed: bool,
+    kill_hints: bytes::KillHints,
     order_node: Option<u32>,
     terminal: Option<u64>,
     per_buffer: crate::forwarded::PerBuffer,
@@ -39,8 +38,7 @@ fn take_identity(object: &mut Object) -> Identity {
                 display_id: state.display_id,
                 live: state.live,
                 inhibit_buffer_hooks: state.inhibit_buffer_hooks,
-                window_named: state.window_named,
-                frame_listed: state.frame_listed,
+                kill_hints: state.kill_hints,
                 order_node: state.order_node,
                 terminal: state.terminal,
                 per_buffer: std::mem::take(&mut $b.per_buffer),
@@ -66,8 +64,7 @@ fn put_identity(object: &mut Object, id: Identity) {
             $b.state.display_id = id.display_id;
             $b.state.live = id.live;
             $b.state.inhibit_buffer_hooks = id.inhibit_buffer_hooks;
-            $b.state.window_named = id.window_named;
-            $b.state.frame_listed = id.frame_listed;
+            $b.state.kill_hints = id.kill_hints;
             $b.state.order_node = id.order_node;
             $b.state.terminal = id.terminal;
             $b.per_buffer = id.per_buffer;
