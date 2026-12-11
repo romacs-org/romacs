@@ -67,6 +67,8 @@ pub(super) struct SurfacePointers {
     /// While the capture's grab is X11's confining one: whose raw motion
     /// is the capture's, and the twins to drop.
     confined: Option<super::pointer_capture::ConfinedMotion>,
+    /// Who asks the X server which pointer a confining grab holds.
+    pub client_pointers: super::pointer_capture::ClientPointers,
     /// The buttons Lisp's mouse saw go down and not yet up: each one's
     /// release goes to Lisp even after a capture began, so a handler that
     /// captures on `down` leaves no press held in the command loop.
@@ -178,10 +180,23 @@ impl SurfacePointers {
         (capture, out)
     }
 
-    /// The capture's grab confines (X11): its raw motion is the GRABBED
-    /// pointer's alone, if known, and comes twice.
-    pub fn confine(&mut self, grabbed: Option<winit::event::DeviceId>) {
-        self.confined = Some(super::pointer_capture::ConfinedMotion::of(grabbed));
+    /// The capture's grab confines (X11): its raw motion goes as MOTION
+    /// takes it.
+    pub fn confine(&mut self, motion: super::pointer_capture::ConfinedMotion) {
+        self.confined = Some(motion);
+    }
+
+    /// The motion that waited for the confining grab's pointer, as the
+    /// capture takes it, once the X server's answers named it.
+    pub fn answered_motion(&mut self) -> Option<(f64, f64)> {
+        let mut sum = None;
+        while let Some((generation, device)) = self.client_pointers.answer() {
+            if let Some((dx, dy)) = self.confined.as_mut().and_then(|confined| confined.answered(generation, device)) {
+                let (x, y) = sum.unwrap_or((0.0, 0.0));
+                sum = Some((x + dx, y + dy));
+            }
+        }
+        sum
     }
 
     /// DEVICE's raw motion DELTA, as the capture takes it.
@@ -294,6 +309,7 @@ impl RenderApp {
     /// The loop is about to wait: the outbox goes as far as it can, then
     /// the motion waiting, if it is due and nothing is held back.
     pub(super) fn flush_surface_pointer(&mut self, now: EventTime) {
+        self.take_client_pointer_answers();
         self.send_surface_pointer(None);
         if !self.surface_pointers.outbox.is_empty() {
             self.surface_pointers.last_flush = Some(now);

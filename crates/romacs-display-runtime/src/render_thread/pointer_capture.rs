@@ -20,6 +20,8 @@ use winit::window::{CursorGrabMode, WindowId};
 
 #[cfg(target_os = "linux")]
 mod client_pointer;
+mod confined;
+pub(super) use confined::{ClientPointers, ConfinedMotion};
 
 /// Take the pointer through SET: locked where the platform locks it, else
 /// confined to the window when locking is not supported there (X11), its
@@ -32,47 +34,6 @@ pub(super) fn grab_pointer(set: impl Fn(CursorGrabMode) -> Result<(), RequestErr
             Err(_) => Err("the pointer could not be confined"),
         },
         Err(_) => Err("the pointer could not be locked"),
-    }
-}
-
-/// Raw motion under X11's confining grab, as winit-x11 hands it over:
-/// the X server gives the grabbing client each raw event of the grabbed
-/// pointer twice, back to back, once for its grab and once for its root
-/// window's selection (xserver's `FilterRawEvents` drops the second only
-/// for a grab on the root window, and winit-x11 grabs on its own). Only
-/// the grabbed pointer is the capture's, the client pointer a core grab
-/// takes: another master pointer (MPX) moves a cursor of its own. Each motion let through is remembered, and
-/// the next one identical to it is its twin, dropped; a motion repeated
-/// for real comes as a second pair, whose first goes.
-#[derive(Debug)]
-pub(super) struct ConfinedMotion {
-    /// The grabbed pointer, or the first to move under the grab when
-    /// the X server could not be asked which it is.
-    device: Option<DeviceId>,
-    twin: Option<(u64, u64)>,
-}
-
-impl ConfinedMotion {
-    /// The grab of DEVICE, if known.
-    pub fn of(device: Option<DeviceId>) -> Self {
-        Self { device, twin: None }
-    }
-
-    /// DEVICE's raw motion DELTA, as the capture takes it: none for
-    /// another pointer's, or for the twin of the motion let through before.
-    pub fn take(&mut self, device: Option<DeviceId>, delta: (f64, f64)) -> Option<(f64, f64)> {
-        if self.device.is_none() {
-            self.device = device;
-        }
-        if device != self.device {
-            return None;
-        }
-        let bits = (delta.0.to_bits(), delta.1.to_bits());
-        if self.twin.take() == Some(bits) {
-            return None;
-        }
-        self.twin = Some(bits);
-        Some(delta)
     }
 }
 
@@ -121,14 +82,26 @@ impl RenderApp {
             state.set_pointer_captured(true);
         }
         let events = self.surface_pointers.captured(ActiveCapture { window_id, surface_id, generation });
-        if mode == CursorGrabMode::Confined {
-            #[cfg(target_os = "linux")]
-            let grabbed = u32::try_from(window_id.into_raw()).ok().and_then(client_pointer::of_window);
-            #[cfg(not(target_os = "linux"))]
-            let grabbed = None;
-            self.surface_pointers.confine(grabbed);
-        }
         self.send_surface_pointer(events);
+        if mode == CursorGrabMode::Confined {
+            self.confine_capture(u32::try_from(window_id.into_raw()).ok(), generation);
+        }
+    }
+
+    /// Capture GENERATION confines X11 window WINDOW's pointer: which
+    /// pointer it holds is asked for, never waited on.
+    pub(super) fn confine_capture(&mut self, window: Option<u32>, generation: u64) {
+        self.surface_pointers.confine(ConfinedMotion::asking(generation));
+        if let Some(window) = window {
+            self.surface_pointers.client_pointers.ask(window, generation);
+        }
+    }
+
+    /// The motion that waited for the grabbed pointer, now that the X
+    /// server named it.
+    pub(super) fn take_client_pointer_answers(&mut self) {
+        let waited = self.surface_pointers.answered_motion();
+        self.send_relative(waited);
     }
 
     pub(super) fn capture_failed(&mut self, surface_id: u32, generation: u64, reason: &'static str) {
@@ -176,7 +149,14 @@ impl RenderApp {
         if self.surface_pointers.capture.is_none() {
             return;
         }
-        let Some((dx, dy)) = self.surface_pointers.raw_motion(device, delta) else { return };
+        self.take_client_pointer_answers();
+        let taken = self.surface_pointers.raw_motion(device, delta);
+        self.send_relative(taken);
+    }
+
+    /// The capture's relative motion DELTA, if any.
+    fn send_relative(&mut self, delta: Option<(f64, f64)>) {
+        let Some((dx, dy)) = delta else { return };
         let events = self.surface_pointers.for_capture(SurfacePointerKind::Relative { dx, dy }, self.modifiers);
         self.send_surface_pointer(events);
     }

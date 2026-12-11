@@ -375,7 +375,7 @@ fn a_confining_grab_takes_its_own_pointers_raw_motion_once() {
     let relative = |confined: bool, known: Option<winit::event::DeviceId>, deltas: &[(winit::event::DeviceId, (f64, f64))]| {
         let (mut app, emacs) = captured();
         if confined {
-            app.surface_pointers.confine(known);
+            app.surface_pointers.confine(ConfinedMotion::of(known));
         }
         for &(device, delta) in deltas {
             app.pointer_device_motion(Some(device), delta);
@@ -391,6 +391,78 @@ fn a_confining_grab_takes_its_own_pointers_raw_motion_once() {
     assert_eq!(relative(true, Some(grabbed), &[theirs, ours, theirs, ours, theirs]), moved(3.0, 5.0), "another pointer's");
     assert_eq!(relative(true, None, &[ours, ours, theirs, ours, ours]), moved(6.0, 10.0), "the first to move, unknown");
     assert_eq!(relative(false, Some(grabbed), &[ours, ours]), moved(6.0, 10.0), "a lock's motion comes once");
+}
+
+/// Motion under a confining grab waits while the X server is asked which
+/// pointer the grab holds: an answer for another capture is nothing; with
+/// none come by the eighth motion, the pointer that moved first is taken,
+/// and what waited goes as the capture takes it.
+#[test]
+fn motion_waits_for_the_grabbed_pointer_at_most_eight_motions() {
+    let (two, eight) = (winit::event::DeviceId::from_raw(2), winit::event::DeviceId::from_raw(8));
+    let mut motion = ConfinedMotion::asking(4);
+    for step in 1..8 {
+        assert_eq!(motion.take(Some(if step % 2 == 0 { two } else { eight }), (f64::from(step), 0.0)), None, "waits");
+    }
+    assert_eq!(motion.answered(3, Some(two)), None, "another capture's answer");
+    assert_eq!(motion.take(Some(two), (8.0, 0.0)), Some((1.0 + 3.0 + 5.0 + 7.0, 0.0)), "the first to move, 8");
+    assert_eq!(motion.answered(4, Some(two)), None, "too late");
+    assert_eq!(motion.take(Some(eight), (2.0, 1.0)), Some((2.0, 1.0)));
+    assert_eq!(motion.take(Some(two), (2.0, 1.0)), None);
+}
+
+/// The app captured in `WINDOW`, its grab's pointer asked of LOOKUP.
+fn confined_asking(lookup: impl Fn(u32) -> Option<winit::event::DeviceId> + Send + 'static)
+    -> (crate::render_thread::RenderApp, crate::thread_comm::EmacsComms) {
+    let (mut app, emacs) = captured();
+    app.surface_pointers.client_pointers = ClientPointers::with_lookup(lookup);
+    app.confine_capture(Some(7), 1);
+    (app, emacs)
+}
+
+/// An X server that never answers, its connection stalled at setup:
+/// confining takes no time, and C-g lets go at once.
+#[test]
+fn a_stalled_lookup_holds_neither_the_capture_nor_its_quit() {
+    let (stall, stalled) = std::sync::mpsc::channel::<()>();
+    let start = std::time::Instant::now();
+    let (mut app, emacs) = confined_asking(move |_| { let _ = stalled.recv(); None });
+    assert!(start.elapsed() < std::time::Duration::from_millis(50), "confining waited {:?}", start.elapsed());
+    app.pointer_device_motion(Some(winit::event::DeviceId::from_raw(2)), (3.0, 5.0));
+    let start = std::time::Instant::now();
+    quit(&mut app);
+    assert!(start.elapsed() < std::time::Duration::from_millis(50), "the quit waited {:?}", start.elapsed());
+    assert!(app.surface_pointers.capture.is_none());
+    assert_eq!(pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>(),
+               [SurfacePointerKind::Reset(PointerResetReason::Quit), SurfacePointerKind::Capture(PointerCaptureState::Released)]);
+    drop(stall);
+}
+
+/// The X server names pointer 2 after motion of pointers 8 and 2 came:
+/// pointer 2's, without its twin, goes; pointer 8's does not.
+#[test]
+fn motion_that_waited_goes_once_the_grabbed_pointer_is_named() {
+    let (two, eight) = (winit::event::DeviceId::from_raw(2), winit::event::DeviceId::from_raw(8));
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    let (mut app, emacs) = confined_asking(move |window| {
+        assert_eq!(window, 7);
+        answered.recv().ok().map(|()| winit::event::DeviceId::from_raw(2))
+    });
+    for device in [eight, two, two] {
+        app.pointer_device_motion(Some(device), (3.0, 5.0));
+    }
+    app.flush_surface_pointer_now();
+    assert!(pointer_events(&emacs).is_empty(), "waits for the answer");
+    answer.send(()).expect("the lookup");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let heard = loop {
+        app.take_client_pointer_answers();
+        app.flush_surface_pointer_now();
+        let heard = pointer_events(&emacs);
+        if !heard.is_empty() || std::time::Instant::now() > deadline { break heard }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    assert_eq!(heard.iter().map(|e| e.kind).collect::<Vec<_>>(), [SurfacePointerKind::Relative { dx: 3.0, dy: 5.0 }]);
 }
 
 /// Lisp asking for capture GENERATION of surface 9, as `PaintSender` does:
