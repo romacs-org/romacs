@@ -85,7 +85,7 @@ DISPLAY_PACKAGES = {
     'romacs-layout', 'romacs-vm-gui',
 }
 GATE_PROFILE = ['--config', 'profile.gate.inherits="release"', '--config', 'profile.gate.lto="off"',
-                '--config', 'profile.gate.codegen-units=256', '--config', 'profile.gate.incremental=false']
+                '--config', 'profile.gate.codegen-units=16', '--config', 'profile.gate.incremental=false']
 
 
 def sh(*cmd, **kw):

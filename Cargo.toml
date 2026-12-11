@@ -217,14 +217,29 @@ proptest = "1.6"
 tempfile = "3.27.0"
 
 [profile.release]
-lto = true
-codegen-units = 1
+# ThinLTO + parallel codegen: 2.5x faster clean and 6.6x faster incremental
+# builds than fat LTO + cgu=1, within ~1-2% of fat LTO runtime speed.
+# Use `--profile release-dist` (or `release-pgo`) for fat LTO + cgu=1.
+lto = "thin"
+codegen-units = 16
 debug = false
 # macOS 27's linker emits malformed proc-macro dylibs when Cargo strips their
 # debuginfo, which surfaces later as E0463 while loading crates such as strum.
 # Keep release artifacts loadable; debug=false still avoids embedding debug info
 # in the first place.
 strip = "none"
+
+# SQLite upstream recommends -O2: compiling the 260k-line amalgamation at -O3
+# sits alone on the clean critical path (~85-100s) for no runtime gain.
+[profile.release.package.libsqlite3-sys]
+opt-level = 2
+
+# Opt-in maximum-optimization build (fat LTO, single codegen unit). Default
+# `--release`, Nix, and CI intentionally use ThinLTO + 16 CGUs above.
+[profile.release-dist]
+inherits = "release"
+lto = true
+codegen-units = 1
 
 [profile.stage]
 inherits = "release"
@@ -280,6 +295,11 @@ opt-level = 3
 [profile.dev.package.romacs-gui-oracle]
 opt-level = 3
 
+# Compiling sqlite3.c at -O3 dominated clean dev/dev-fast builds (~51s);
+# -O1 halves it (~25s) and takes it off the critical path.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 1
+
 # Optimized build driven by a PGO profile. Same codegen settings as release,
 # but cargo gives it its own target/release-pgo directory, so a PGO build never
 # replaces an ordinary release binary (or invalidates its pdump fingerprint).
@@ -305,19 +325,20 @@ strip = "none"
 # training, so LTO buys it nothing and disabling it unblocks PGO builds.
 [profile.release-pgo-gen]
 inherits = "release"
-lto = false
+lto = "off"
 codegen-units = 16
 
 # Test gate: release code generation (opt-level 3, no debug assertions) without
 # the link-time work that only shipped binaries need. Fat LTO with one codegen
 # unit made each romacs-core test binary a 30+ minute single-threaded build;
-# here codegen spreads over every job and nonincremental builds let sccache
-# cache workspace crates while giving cost/codegen tests exact codegen in one build.
-# Used by tools/gate; never for shipped artifacts.
+# 16 codegen units beat 256 on both clean (-23%) and incremental (-15%, -27% CPU)
+# nonincremental builds while letting sccache cache workspace crates and giving
+# cost/codegen tests exact codegen in one build. Used by tools/gate; never for
+# shipped artifacts.
 [profile.gate]
 inherits = "release"
 lto = "off"
-codegen-units = 256
+codegen-units = 16
 incremental = false
 
 # Cheap correctness feedback only; tools/dev-loop selects a bounded subset.
