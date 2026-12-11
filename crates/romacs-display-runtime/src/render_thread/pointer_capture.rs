@@ -12,7 +12,7 @@ use super::RenderApp;
 use super::surface_pointer::ActiveCapture;
 use romacs_display_protocol::surface_pointer::{PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind};
 use winit::error::RequestError;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event::{DeviceId, ElementState, KeyEvent, WindowEvent};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, WindowId};
 
@@ -27,6 +27,47 @@ pub(super) fn grab_pointer(set: impl Fn(CursorGrabMode) -> Result<(), RequestErr
             Err(_) => Err("the pointer could not be confined"),
         },
         Err(_) => Err("the pointer could not be locked"),
+    }
+}
+
+/// Raw motion under X11's confining grab, as winit-x11 hands it over:
+/// the X server gives the grabbing client each raw event of the grabbed
+/// pointer twice, back to back, once for its grab and once for its root
+/// window's selection (xserver's `FilterRawEvents` drops the second only
+/// for a grab on the root window, and winit-x11 grabs on its own). Only
+/// the grabbed pointer is the capture's: another master pointer (MPX)
+/// moves a cursor of its own. Each motion let through is remembered, and
+/// the next one identical to it is its twin, dropped; a motion repeated
+/// for real comes as a second pair, whose first goes.
+#[derive(Debug)]
+pub(super) struct ConfinedMotion {
+    /// The grabbed pointer, or the first to move under the grab when
+    /// none had moved over the window before it.
+    device: Option<DeviceId>,
+    twin: Option<(u64, u64)>,
+}
+
+impl ConfinedMotion {
+    /// The grab of DEVICE, the pointer last seen over the window.
+    pub fn of(device: Option<DeviceId>) -> Self {
+        Self { device, twin: None }
+    }
+
+    /// DEVICE's raw motion DELTA, as the capture takes it: none for
+    /// another pointer's, or for the twin of the motion let through before.
+    pub fn take(&mut self, device: Option<DeviceId>, delta: (f64, f64)) -> Option<(f64, f64)> {
+        if self.device.is_none() {
+            self.device = device;
+        }
+        if device != self.device {
+            return None;
+        }
+        let bits = (delta.0.to_bits(), delta.1.to_bits());
+        if self.twin.take() == Some(bits) {
+            return None;
+        }
+        self.twin = Some(bits);
+        Some(delta)
     }
 }
 
@@ -76,7 +117,7 @@ impl RenderApp {
         }
         let events = self.surface_pointers.captured(ActiveCapture { window_id, surface_id, generation });
         if mode == CursorGrabMode::Confined {
-            self.surface_pointers.raw_motion_comes_twice();
+            self.surface_pointers.confine();
         }
         self.send_surface_pointer(events);
     }
@@ -104,6 +145,9 @@ impl RenderApp {
     /// focus change, and the quit key, focus loss, occlusion or the
     /// window's end let a capture go at once, whatever the evaluator does.
     pub(super) fn pointer_window_event(&mut self, window_id: WindowId, event: &WindowEvent) {
+        if let WindowEvent::PointerMoved { device_id: Some(device), .. } | WindowEvent::PointerButton { device_id: Some(device), .. } = event {
+            self.surface_pointers.pointer_device = Some(*device);
+        }
         let ours = self.surface_pointers.capture.is_none_or(|capture| capture.window_id == window_id);
         let reason = escape_reason(event, self.modifier_state);
         if reason == Some(PointerResetReason::Quit) {
@@ -120,13 +164,13 @@ impl RenderApp {
         }
     }
 
-    /// The pointing device moved DELTA, raw: while captured, relative
-    /// motion for the captured surface; nothing otherwise.
-    pub(super) fn pointer_device_motion(&mut self, delta: (f64, f64)) {
+    /// Pointing DEVICE moved DELTA, raw: while captured, relative motion
+    /// for the captured surface; nothing otherwise.
+    pub(super) fn pointer_device_motion(&mut self, device: Option<DeviceId>, delta: (f64, f64)) {
         if self.surface_pointers.capture.is_none() {
             return;
         }
-        let Some((dx, dy)) = self.surface_pointers.raw_motion(delta) else { return };
+        let Some((dx, dy)) = self.surface_pointers.raw_motion(device, delta) else { return };
         let events = self.surface_pointers.for_capture(SurfacePointerKind::Relative { dx, dy }, self.modifiers);
         self.send_surface_pointer(events);
     }

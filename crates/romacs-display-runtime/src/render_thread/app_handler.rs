@@ -18,10 +18,10 @@ impl RenderApp {
         }
     }
 
-    /// A device's raw input: its motion is a capture's relative motion.
-    pub(super) fn handle_device_event(&mut self, event: winit::event::DeviceEvent) {
+    /// DEVICE's raw input: its motion is a capture's relative motion.
+    pub(super) fn handle_device_event(&mut self, device: Option<winit::event::DeviceId>, event: winit::event::DeviceEvent) {
         if let winit::event::DeviceEvent::PointerMotion { delta } = event {
-            self.pointer_device_motion(delta);
+            self.pointer_device_motion(device, delta);
         }
     }
 }
@@ -73,8 +73,8 @@ impl ApplicationHandler for RenderApp {
         self.cancel_gpu_startup();
     }
 
-    fn device_event(&mut self, _: &dyn ActiveEventLoop, _: Option<winit::event::DeviceId>, event: winit::event::DeviceEvent) {
-        self.handle_device_event(event);
+    fn device_event(&mut self, _: &dyn ActiveEventLoop, device: Option<winit::event::DeviceId>, event: winit::event::DeviceEvent) {
+        self.handle_device_event(device, event);
     }
 
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {

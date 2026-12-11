@@ -11,7 +11,7 @@ use super::RenderApp;
 use crate::thread_comm::InputEvent;
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_display_protocol::surface_pointer::{
-    GrabTwins, PendingPointer, PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind, fold,
+    PendingPointer, PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind, fold,
 };
 use std::collections::VecDeque;
 use winit::window::WindowId;
@@ -64,9 +64,11 @@ pub(super) struct SurfacePointers {
     /// release goes there wherever the pointer is.
     pressed: [Option<u32>; 5],
     pub capture: Option<ActiveCapture>,
-    /// While the capture's grab is X11's confining one, whose raw motion
-    /// comes twice: the twins to drop.
-    twins: Option<GrabTwins>,
+    /// While the capture's grab is X11's confining one: whose raw motion
+    /// is the capture's, and the twins to drop.
+    confined: Option<super::pointer_capture::ConfinedMotion>,
+    /// The pointing device last seen over a window: the one a grab takes.
+    pub pointer_device: Option<winit::event::DeviceId>,
     /// The buttons Lisp's mouse saw go down and not yet up: each one's
     /// release goes to Lisp even after a capture began, so a handler that
     /// captures on `down` leaves no press held in the command loop.
@@ -146,7 +148,7 @@ impl SurfacePointers {
     /// CAPTURE is taken: it is told so.
     pub fn captured(&mut self, capture: ActiveCapture) -> Vec<SurfacePointerEvent> {
         self.capture = Some(capture);
-        self.twins = None;
+        self.confined = None;
         self.pressed = [None; 5];
         let active = SurfacePointerKind::Capture(PointerCaptureState::Active);
         self.pending.push(of_capture(capture, active, 0)).collect()
@@ -158,7 +160,7 @@ impl SurfacePointers {
     /// waiting then is dropped.
     pub fn let_go(&mut self, reason: PointerResetReason) -> (Option<ActiveCapture>, Vec<SurfacePointerEvent>) {
         let capture = self.capture.take();
-        self.twins = None;
+        self.confined = None;
         let mut holders = Vec::new();
         for id in std::mem::take(&mut self.pressed).into_iter().flatten() {
             if !holders.contains(&id) {
@@ -178,15 +180,16 @@ impl SurfacePointers {
         (capture, out)
     }
 
-    /// The capture's grab confines (X11): each raw motion comes twice.
-    pub fn raw_motion_comes_twice(&mut self) {
-        self.twins = Some(GrabTwins::default());
+    /// The capture's grab confines (X11): its raw motion is the grabbed
+    /// pointer's alone, and comes twice.
+    pub fn confine(&mut self) {
+        self.confined = Some(super::pointer_capture::ConfinedMotion::of(self.pointer_device));
     }
 
-    /// Raw motion DELTA, as the capture takes it: none for a twin.
-    pub fn raw_motion(&mut self, delta: (f64, f64)) -> Option<(f64, f64)> {
-        match &mut self.twins {
-            Some(twins) => twins.take(delta),
+    /// DEVICE's raw motion DELTA, as the capture takes it.
+    pub fn raw_motion(&mut self, device: Option<winit::event::DeviceId>, delta: (f64, f64)) -> Option<(f64, f64)> {
+        match &mut self.confined {
+            Some(confined) => confined.take(device, delta),
             None => Some(delta),
         }
     }

@@ -108,8 +108,8 @@ impl ApplicationHandler for StartingApp {
         }
     }
 
-    fn device_event(&mut self, _: &dyn ActiveEventLoop, _: Option<winit::event::DeviceId>, event: winit::event::DeviceEvent) {
-        self.device_event_of_running(event);
+    fn device_event(&mut self, _: &dyn ActiveEventLoop, device: Option<winit::event::DeviceId>, event: winit::event::DeviceEvent) {
+        self.device_event_of_running(device, event);
     }
 
     // Render commands are drained at about_to_wait, after native dispatch,
@@ -130,9 +130,9 @@ impl ApplicationHandler for StartingApp {
 
 impl StartingApp {
     /// A device's raw input goes to the running app, the one that captures.
-    fn device_event_of_running(&mut self, event: winit::event::DeviceEvent) {
+    fn device_event_of_running(&mut self, device: Option<winit::event::DeviceId>, event: winit::event::DeviceEvent) {
         if let Phase::Running(app) = &mut self.phase {
-            app.handle_device_event(event);
+            app.handle_device_event(device, event);
         }
     }
 
@@ -260,7 +260,7 @@ mod tests {
     fn a_captures_raw_motion_reaches_the_running_app() {
         let (app, emacs) = super::super::pointer_capture::tests::captured();
         let mut starting = StartingApp { phase: Phase::Running(Box::new(app)), can_create_surfaces: true, outcome: Rc::default(), ended: Rc::default() };
-        starting.device_event_of_running(winit::event::DeviceEvent::PointerMotion { delta: (3.0, -2.0) });
+        starting.device_event_of_running(None, winit::event::DeviceEvent::PointerMotion { delta: (3.0, -2.0) });
         let Phase::Running(app) = &mut starting.phase else { unreachable!() };
         app.flush_surface_pointer_now();
         let kinds: Vec<_> = super::super::surface_pointer::tests::pointer_events(&emacs).iter().map(|e| e.kind).collect();

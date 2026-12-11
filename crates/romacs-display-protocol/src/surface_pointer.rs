@@ -159,30 +159,6 @@ impl PendingPointer {
     }
 }
 
-/// Raw pointer motion under an X11 confining grab, as winit-x11 hands it
-/// over: the X server gives the grabbing client each raw event twice, back
-/// to back, once for its grab and once for its root window's selection
-/// (xserver's `FilterRawEvents` drops the second only for a grab on the
-/// root window, and winit-x11 grabs on its own). Each motion let through
-/// is remembered, and the next one identical to it is its twin, dropped;
-/// a motion repeated for real comes as a second pair, whose first goes.
-#[derive(Debug, Default)]
-pub struct GrabTwins {
-    twin: Option<(u64, u64)>,
-}
-
-impl GrabTwins {
-    /// DELTA, unless it is the twin of the motion let through before it.
-    pub fn take(&mut self, delta: (f64, f64)) -> Option<(f64, f64)> {
-        let bits = (delta.0.to_bits(), delta.1.to_bits());
-        if self.twin.take() == Some(bits) {
-            return None;
-        }
-        self.twin = Some(bits);
-        Some(delta)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,16 +220,6 @@ mod tests {
         assert_eq!(fold(wheel(1.0, 0.1), relative(1.0)), None);
         let button = at(7, SurfacePointerKind::Button { button: 1, pressed: true, u: None, v: None });
         assert_eq!(fold(button, button), None, "a click is never folded");
-    }
-
-    /// As an X server delivers a confining grab's raw motion: each event
-    /// twice. Every twin goes, and a motion repeated for real stays.
-    #[test]
-    fn each_raw_motion_passes_once_without_its_twin() {
-        let mut twins = GrabTwins::default();
-        let delivered = [(3.0, 5.0), (3.0, 5.0), (3.0, 5.0), (3.0, 5.0), (1.0, 0.0), (1.0, 0.0), (3.0, 5.0), (3.0, 5.0)];
-        let passed: Vec<_> = delivered.into_iter().filter_map(|delta| twins.take(delta)).collect();
-        assert_eq!(passed, [(3.0, 5.0), (3.0, 5.0), (1.0, 0.0), (3.0, 5.0)]);
     }
 
     #[test]

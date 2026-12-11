@@ -55,7 +55,7 @@ fn a_capture_with_no_focused_window_fails_and_says_why() {
 fn raw_motion_sums_into_one_relative_event_and_buttons_are_the_surfaces() {
     let (mut app, emacs) = captured();
     for _ in 0..100 {
-        app.pointer_device_motion((2.0, -1.0));
+        app.pointer_device_motion(None, (2.0, -1.0));
     }
     app.handle_mouse_input(WINDOW, winit::event::ElementState::Pressed, MouseButton::Forward);
     app.handle_cursor_moved(WINDOW, winit::dpi::PhysicalPosition::new(260.0, 30.0));
@@ -71,7 +71,7 @@ fn raw_motion_sums_into_one_relative_event_and_buttons_are_the_surfaces() {
 #[test]
 fn raw_motion_without_a_capture_sends_nothing() {
     let (mut app, emacs) = app_with_surface();
-    app.pointer_device_motion((5.0, 5.0));
+    app.pointer_device_motion(None, (5.0, 5.0));
     app.flush_surface_pointer_now();
     assert!(pointer_events(&emacs).is_empty());
 }
@@ -275,11 +275,11 @@ fn a_full_queue_neither_holds_the_render_thread_nor_reorders() {
         std::iter::from_fn(|| input.recv_timeout(std::time::Duration::from_millis(500)).ok()).collect::<Vec<_>>()
     });
     let start = std::time::Instant::now();
-    app.pointer_device_motion((2.0, 0.0));
+    app.pointer_device_motion(None, (2.0, 0.0));
     app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);
-    app.pointer_device_motion((3.0, 0.0));
+    app.pointer_device_motion(None, (3.0, 0.0));
     app.handle_mouse_input(WINDOW, Released, MouseButton::Left);
-    app.pointer_device_motion((5.0, 0.0));
+    app.pointer_device_motion(None, (5.0, 0.0));
     app.pointer_window_event(WINDOW, &WindowEvent::Focused(false));
     let held = start.elapsed();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -364,26 +364,49 @@ fn a_release_lisp_gets_while_captured_waits_in_order_on_a_full_queue() {
     assert_eq!(heard[2..], ["surface Reset(FocusLost)", "surface Capture(Released)"]);
 }
 
-/// Under X11's confining grab each raw motion comes twice: the capture
-/// takes it once, and a motion repeated for real twice; a locking grab's
-/// motion is taken as it comes.
+/// Under X11's confining grab each raw motion of the grabbed pointer
+/// comes twice: the capture takes it once, and a motion repeated for real
+/// twice; another master pointer's motion is not the capture's. A locking
+/// grab's motion is taken as it comes.
 #[test]
-fn a_confining_grabs_twin_raw_motion_is_taken_once() {
-    let relative = |twice: bool, deltas: &[(f64, f64)]| {
+fn a_confining_grab_takes_its_own_pointers_raw_motion_once() {
+    let grabbed = winit::event::DeviceId::from_raw(2);
+    let other = winit::event::DeviceId::from_raw(11);
+    let relative = |confined: bool, seen: Option<winit::event::DeviceId>, deltas: &[(winit::event::DeviceId, (f64, f64))]| {
         let (mut app, emacs) = captured();
-        if twice {
-            app.surface_pointers.raw_motion_comes_twice();
+        app.surface_pointers.pointer_device = seen;
+        if confined {
+            app.surface_pointers.confine();
         }
-        for &delta in deltas {
-            app.pointer_device_motion(delta);
+        for &(device, delta) in deltas {
+            app.pointer_device_motion(Some(device), delta);
         }
         app.flush_surface_pointer_now();
         pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>()
     };
     let moved = |dx, dy| vec![SurfacePointerKind::Relative { dx, dy }];
-    assert_eq!(relative(true, &[(3.0, 5.0), (3.0, 5.0)]), moved(3.0, 5.0));
-    assert_eq!(relative(true, &[(3.0, 5.0), (3.0, 5.0), (3.0, 5.0), (3.0, 5.0)]), moved(6.0, 10.0), "a real repeat");
-    assert_eq!(relative(false, &[(3.0, 5.0), (3.0, 5.0)]), moved(6.0, 10.0), "a lock's motion comes once");
+    let ours = (grabbed, (3.0, 5.0));
+    let theirs = (other, (3.0, 5.0));
+    assert_eq!(relative(true, Some(grabbed), &[ours, ours]), moved(3.0, 5.0));
+    assert_eq!(relative(true, Some(grabbed), &[ours, ours, ours, ours]), moved(6.0, 10.0), "a real repeat");
+    assert_eq!(relative(true, Some(grabbed), &[ours, theirs, ours, theirs, theirs]), moved(3.0, 5.0), "another pointer's");
+    assert_eq!(relative(true, None, &[ours, ours, theirs, ours, ours]), moved(6.0, 10.0), "the first to move is grabbed");
+    assert_eq!(relative(false, Some(grabbed), &[ours, ours]), moved(6.0, 10.0), "a lock's motion comes once");
+}
+
+/// The pointer a confining grab takes is the one last seen over a window.
+#[test]
+fn the_pointer_last_seen_over_the_window_is_the_one_grabbed() {
+    let (mut app, _emacs) = captured();
+    let device = winit::event::DeviceId::from_raw(11);
+    let moved = WindowEvent::PointerMoved {
+        device_id: Some(device),
+        position: winit::dpi::PhysicalPosition::new(1.0, 1.0),
+        primary: true,
+        source: winit::event::PointerSource::Mouse,
+    };
+    app.pointer_window_event(WINDOW, &moved);
+    assert_eq!(app.surface_pointers.pointer_device, Some(device));
 }
 
 /// A capture Lisp asked for before a C-g the render thread saw first is
