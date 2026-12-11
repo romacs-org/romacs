@@ -264,8 +264,10 @@ fn scrolled_through_picture_equals_whole(scale: f32, extras: Extras) {
     load_image(&mut h);
     let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
     let bands = call_count::of(romacs_renderer_wgpu::cost::BANDS_MOVED);
+    let mut kept = romacs_renderer_wgpu::RowCache::default();
     for (name, view, entered) in scrolls() {
         let frame = view_frame(view, scale, extras);
+        super::row_cache_test::rows_equal_whole(&mut h, &mut kept, &frame, scale, true, name);
         let mapping = mapping_for_scale(&frame, W, H, scale);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
@@ -420,7 +422,9 @@ fn through_picture(h: &mut Harness, frames: &[FrameGlyphBuffer], scale: f32) -> 
     h.renderer.set_scale_factor(scale);
     let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
     let bands = call_count::of(romacs_renderer_wgpu::cost::BANDS_MOVED);
+    let mut kept = romacs_renderer_wgpu::RowCache::default();
     for (at, frame) in frames.iter().enumerate() {
+        super::row_cache_test::rows_equal_whole(h, &mut kept, frame, scale, false, &format!("frame {at}"));
         let mapping = mapping_for_scale(frame, W, H, scale);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");

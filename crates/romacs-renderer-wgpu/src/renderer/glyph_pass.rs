@@ -7,9 +7,9 @@
 //! `render_child_frame` drew under it. Both collect and draw through the
 //! same layers, so a child frame's content looks as the root frame's does.
 
-use super::super::glyph_atlas::WgpuGlyphAtlas;
+use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::vertex::RectInstance;
-use super::frame_pass::{BoxSpanSet, ChromeLayerVertices, FrameParams, FramePassCtx};
+use super::frame_pass::{FrameParams, FramePassCtx};
 use super::scissor::SurfaceScissor;
 use super::layer_text::TextStreams;
 use super::{GlyphRenderStats, PassPipelines, WgpuRenderer};
@@ -58,23 +58,35 @@ pub(crate) struct ChildContent {
 }
 
 mod walk;
+pub(super) use walk::{Tessellated, count_text};
 
-/// The layers a glyph pass collects before it draws.
+/// The layers a glyph pass draws, its cursors apart.
+#[derive(Default)]
 pub(super) struct GlyphLayers {
-    pub(super) box_spans: BoxSpanSet,
     /// Window, stretch, character and image backgrounds of the text rows.
     backgrounds: Vec<RectInstance>,
     /// Fringe bitmaps, over the backgrounds and under the text.
     fringes: Vec<RectInstance>,
     /// Chrome rows' backgrounds, drawn before their text.
     pub(super) overlay_backgrounds: Vec<RectInstance>,
-    chrome: ChromeLayerVertices,
+    /// Window borders, drawn with the front cursors.
+    borders: Vec<RectInstance>,
+    /// Box runs' fills and edges: the text rows', then the chrome rows'.
+    pub(super) box_fills: [Vec<RectInstance>; 2],
+    pub(super) box_edges: [Vec<RectInstance>; 2],
     /// The text rows' glyph quads, then the chrome rows'.
     pub(super) text: [TextStreams; 2],
     /// The text rows' underlines, overlines and strike-throughs, then the chrome rows'.
     pub(super) lines: [Vec<RectInstance>; 2],
     /// The frame's glyph counts, before any is drawn.
     stats: GlyphRenderStats,
+}
+
+impl GlyphLayers {
+    /// The atlas entries its text samples, a run's first for each run.
+    pub(super) fn entries(&self) -> impl Iterator<Item = AnyAtlasEntry> + '_ {
+        self.text.iter().flat_map(TextStreams::entries)
+    }
 }
 
 /// Begin a glyph pass on VIEW in ENCODER as OPTIONS say, with DRAW's
@@ -119,17 +131,18 @@ impl WgpuRenderer {
     pub(super) fn draw_glyph_layers(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
-        mut layers: GlyphLayers,
+        layers: &GlyphLayers,
         atlas: &mut WgpuGlyphAtlas,
     ) -> GlyphRenderStats {
-        let mut stats = std::mem::take(&mut layers.stats);
+        let mut stats = layers.stats.clone();
+        let chrome = self.chrome_layers(ctx.params, layers.borders.clone());
         self.draw_background_rects(ctx, &layers.backgrounds, ctx.params.frame_glyphs.background_alpha);
         self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), &layers.fringes);
-        self.draw_box_backgrounds(ctx, &layers.box_spans.spans);
-        self.draw_pre_text_cursor_layers(ctx, &layers.chrome.cursor_bg);
+        self.draw_box_backgrounds(ctx, &layers.box_fills[0]);
+        self.draw_pre_text_cursor_layers(ctx, &chrome.cursor_bg);
         self.draw_selection_band(ctx);
-        self.draw_text_and_overlay_passes(ctx, &layers, atlas, &mut stats);
-        self.draw_cursor_layer(ctx, &layers.chrome);
+        self.draw_text_and_overlay_passes(ctx, layers, atlas, &mut stats);
+        self.draw_cursor_layer(ctx, &chrome);
         stats.cache_hits = atlas.cache_hits_this_frame;
         stats.cache_misses = atlas.cache_misses_this_frame;
         stats.glyph_texture_uploads = atlas.cache_misses_this_frame;
@@ -178,7 +191,7 @@ impl WgpuRenderer {
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
         let pass = begin_glyph_pass(&mut encoder, view, &options, &draw, None);
         let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
-        let stats = self.draw_glyph_layers(&mut ctx, layers, atlas);
+        let stats = self.draw_glyph_layers(&mut ctx, &layers, atlas);
         drop(ctx);
         stats.log_if_enabled();
         self.submit_commands([encoder.finish()]);

@@ -22,6 +22,8 @@ mod opacity_test;
 mod root_picture_test;
 #[path = "offscreen_frame/root_picture_moves_test.rs"]
 mod root_picture_moves_test;
+#[path = "offscreen_frame/row_cache_test.rs"]
+mod row_cache_test;
 #[path = "offscreen_frame/steady_state_test.rs"]
 mod steady_state_test;
 use romacs_display_protocol::frame_glyphs::{

@@ -30,6 +30,64 @@ pub(in crate::renderer) struct TextStreams {
     /// Coverage past the text area, blended over what is there.
     pub(super) overhang: PageRuns<CoverageGlyphInstance>,
     pub(super) ink: Option<Vec<Option<Rect>>>,
+    /// Which of the pass's characters, by its place among them, drew each
+    /// coverage quad: the mask's, the subpixel's, then the overhang's.
+    pub(super) owners: [Vec<u32>; 3],
+}
+
+/// What a quad of one character is painted in: its foreground and its
+/// background, as a coverage instance carries them.
+pub(in crate::renderer) type CoveragePaint = ([f32; 4], [f32; 4]);
+
+impl TextStreams {
+    /// Note that the character at INDEX drew every coverage quad not yet owned.
+    fn own(&mut self, index: usize) {
+        let index = u32::try_from(index).unwrap_or(u32::MAX);
+        let lens = [self.mask.quads().len(), self.subpixel.quads().len(), self.overhang.quads().len()];
+        for (owners, len) in self.owners.iter_mut().zip(lens) {
+            owners.resize(len, index);
+        }
+    }
+
+    /// Add OTHER's quads after these, moved DY down, each coverage quad
+    /// painted as PAINT gives its owner's paint, else as it was.
+    pub(in crate::renderer) fn extend_moved(&mut self, other: &Self, dy: f32, paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
+        let streams = [(&mut self.mask, &other.mask), (&mut self.subpixel, &other.subpixel), (&mut self.overhang, &other.overhang)];
+        for ((to, from), owners) in streams.into_iter().zip(&other.owners) {
+            to.extend_mapped(from, |at, quad| {
+                let quad = CoverageGlyphInstance { bounds: moved_bounds(quad.bounds, dy), ..quad };
+                match paint.zip(owners.get(at)).and_then(|(paint, &owner)| paint(owner)) {
+                    Some((fg_color, bg_color)) => CoverageGlyphInstance { fg_color, bg_color, ..quad },
+                    None => quad,
+                }
+            });
+        }
+        self.color.extend_mapped(&other.color, |_, vertices| vertices.map(|v| GlyphVertex { position: [v.position[0], v.position[1] + dy], ..v }));
+    }
+
+    /// The top and bottom of every quad it holds.
+    pub(in crate::renderer) fn y_extents(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        let coverage = [&self.mask, &self.subpixel, &self.overhang].into_iter().flat_map(PageRuns::quads);
+        coverage.map(|quad| (quad.bounds[1], quad.bounds[3]))
+            .chain(self.color.quads().iter().map(|v| (v[0].position[1], v[2].position[1])))
+    }
+
+    /// The atlas entries its quads sample, a run's first for each run.
+    pub(in crate::renderer) fn entries(&self) -> impl Iterator<Item = AnyAtlasEntry> + '_ {
+        let coverage = [&self.mask, &self.subpixel, &self.overhang].into_iter().flat_map(PageRuns::entries);
+        coverage.chain(self.color.entries())
+    }
+
+    /// The bytes its quads hold.
+    pub(in crate::renderer) fn bytes(&self) -> usize {
+        let coverage = self.mask.quads().len() + self.subpixel.quads().len() + self.overhang.quads().len();
+        coverage * (size_of::<CoverageGlyphInstance>() + size_of::<u32>()) + size_of_val(self.color.quads())
+    }
+}
+
+/// BOUNDS `[left, top, right, bottom]` moved DY down.
+pub(in crate::renderer) fn moved_bounds([left, top, right, bottom]: [f32; 4], dy: f32) -> [f32; 4] {
+    [left, top + dy, right, bottom + dy]
 }
 
 /// The distinct glyph keys a frame looks up, kept only for the render
@@ -125,7 +183,9 @@ impl TextTessellator<'_, '_> {
         if let FrameGlyph::Char { row_role, .. } = glyph
             && let Some(paint) = self.char_paint(index, glyph)
         {
-            self.tessellate_char::<false>(&mut out[usize::from(row_role.is_chrome())], &paint);
+            let streams = &mut out[usize::from(row_role.is_chrome())];
+            self.tessellate_char::<false>(streams, &paint);
+            streams.own(index);
         }
     }
 

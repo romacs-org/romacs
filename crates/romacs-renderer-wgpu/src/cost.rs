@@ -15,6 +15,15 @@ pub const BANDS_MOVED: &str = "render.bands-moved";
 /// under it, which it paints in its own colours. Counted apart from the
 /// rows above, which are the frame's.
 pub const CURSOR_ROWS: &str = "render.cursor-rows";
+/// Root glyph passes that drew the frame before again, as it was: no row
+/// looked up, nothing tessellated (`RowCache`).
+pub const ROOT_REPLAYS: &str = "render.root-replays";
+/// The bytes the root rows kept across frames hold, added once per root
+/// pass: a frame's count is the cache's size then.
+pub const ROWS_CACHE_BYTES: &str = "render.rows-cache-bytes";
+/// Root glyph passes over a frame showing a shader surface (a game, a
+/// browser): each new picture of one draws the frame again.
+pub const SURFACE_REPAINTS: &str = "render.surface-repaints";
 /// Glyph records handed to glyph passes, each of which walks them several
 /// times: the root frame's, a child frame's, a cursor cell's.
 pub const GLYPHS_WALKED: &str = "render.glyphs-walked";
@@ -26,11 +35,14 @@ pub const BYTES_UPLOADED: &str = "render.bytes-uploaded";
 pub const SUBMIT_INSTRUCTIONS: &str = "render.submit-instructions";
 
 /// Every count above.
-pub const COUNTS: [&str; 8] = [
+pub const COUNTS: [&str; 11] = [
     ROWS_TESSELLATED,
     ROWS_REUSED,
     BANDS_MOVED,
     CURSOR_ROWS,
+    ROOT_REPLAYS,
+    ROWS_CACHE_BYTES,
+    SURFACE_REPAINTS,
     GLYPHS_WALKED,
     FONT_IDENTITIES,
     BYTES_UPLOADED,

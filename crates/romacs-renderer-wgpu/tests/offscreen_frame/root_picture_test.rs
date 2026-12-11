@@ -275,9 +275,11 @@ fn through_picture_equals_whole(scale: f32, shared_slots: bool, alpha: f32) {
     h.renderer.set_scale_factor(scale);
     let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
     let mut order = Vec::new();
+    let mut kept = romacs_renderer_wgpu::RowCache::default();
     for (name, scene, visible) in sequence() {
         let mut frame = scene_frame(&scene, scale, shared_slots);
         frame.background_alpha = alpha;
+        super::row_cache_test::rows_equal_whole(&mut h, &mut kept, &frame, scale, visible, name);
         let mapping = mapping_for_scale(&frame, W, H, scale);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
@@ -428,7 +430,9 @@ fn a_filled_box_matches_whole_over_adjacent_ink() {
         let (actual_texture, actual_view) = make_tex(&h.renderer, label);
         let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
         let mut previous = None;
+        let mut kept = romacs_renderer_wgpu::RowCache::default();
         for (step, visible) in [("first", true), ("warm", true), ("blinked", false), ("shown", true)] {
+            super::row_cache_test::rows_equal_whole(&mut h, &mut kept, &frame, scale, visible, label);
             h.renderer.render_frame_glyphs(
                 &expected_view,
                 &frame,
@@ -543,8 +547,10 @@ fn typing_through_the_root_picture_equals_whole_frames() {
         (["WiW@", ""], (0, 3), Regions(1)),
         (["WiW", ""], (0, 3), Regions(1)),
     ];
+    let mut kept = romacs_renderer_wgpu::RowCache::default();
     for (step, (lines, cursor, expected)) in steps.into_iter().enumerate() {
         let frame = typing_frame(lines, cursor);
+        super::row_cache_test::rows_equal_whole(&mut h, &mut kept, &frame, 1.0, true, &format!("typing step {step}"));
         let mapping = mapping_for(&frame, W, H);
         h.atlas.set_current_frame_fonts(frame.font_bindings());
         h.renderer.render_frame_glyphs(

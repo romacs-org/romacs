@@ -193,11 +193,6 @@ impl BoxSpanAccumulator {
     }
 }
 
-/// All merged box spans of a frame.
-pub(super) struct BoxSpanSet {
-    pub(super) spans: Vec<BoxSpan>,
-}
-
 /// Cursor and window-border vertex sets collected before the render pass.
 /// `cursor_bg` draws before text (inverse-video filled box cursor); `cursors`
 /// draws after text.

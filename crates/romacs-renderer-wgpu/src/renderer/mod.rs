@@ -49,6 +49,8 @@ mod pipelines;
 mod resources;
 mod root_picture;
 pub use root_picture::{Painted, PaintTarget, RootPicture};
+mod rows;
+pub use rows::RowCache;
 mod scene_placements;
 mod scissor;
 mod snapshot_pool;

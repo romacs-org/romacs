@@ -10,7 +10,7 @@ use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId, Rect};
 use super::super::vertex::{RectInstance, RoundedRectVertex};
 use super::WgpuRenderer;
 use super::dynamic_buffer::FrameVertexArena;
-use super::frame_pass::{BoxSpan, BoxSpanSet, FrameParams, FramePassCtx};
+use super::frame_pass::{FrameParams, FramePassCtx};
 
 /// A floating pill's halo: how far it reaches past the pill's left and
 /// right, top, and bottom edges and its corners, and its colour, a soft
@@ -59,6 +59,7 @@ type RowBandEntry = (u32, f32, f32, bool);
 /// Vertical background bands `(top, bottom)` for non-chrome, non-boxed rows
 /// whose glyphs share a background color across different font heights (e.g.
 /// CJK fallback + ASCII on a selected row), keeping highlight bands flush.
+#[derive(Default)]
 pub(super) struct RowBgBands {
     chars: FxHashMap<CharBandKey, (f32, f32)>,
     stretches: FxHashMap<BgKey, Vec<(f32, f32)>>,
@@ -204,6 +205,25 @@ pub(super) struct BackgroundBuckets {
 }
 
 impl BackgroundBuckets {
+    /// Each kind's rects, in the order the kinds draw.
+    fn kinds(&self) -> [&Vec<RectInstance>; 7] {
+        [&self.window, &self.stretch, &self.char, &self.image, &self.fringes, &self.chrome_stretch, &self.chrome_char]
+    }
+
+    /// Add OTHER's backgrounds after these, each kind after its own, moved DY down.
+    pub(super) fn extend_moved(&mut self, other: &Self, dy: f32) {
+        let kinds = [&mut self.window, &mut self.stretch, &mut self.char, &mut self.image, &mut self.fringes,
+                     &mut self.chrome_stretch, &mut self.chrome_char];
+        for (to, from) in kinds.into_iter().zip(other.kinds()) {
+            super::layer_text::extend_moved_rects(to, from, dy);
+        }
+    }
+
+    /// Every rect it holds.
+    pub(super) fn rects(&self) -> impl Iterator<Item = &RectInstance> {
+        self.kinds().into_iter().flatten()
+    }
+
     /// The text rows' backgrounds, the fringes, and the chrome rows'
     /// backgrounds, each in draw order.
     pub(super) fn finish(mut self) -> [Vec<RectInstance>; 3] {
@@ -319,15 +339,10 @@ impl WgpuRenderer {
         }
     }
 
-    /// Draw the filled backgrounds of the boxed spans in the windows' bodies
-    /// that need one, at the frame's opacity.
-    pub(super) fn draw_box_backgrounds(&mut self, ctx: &mut FramePassCtx<'_, '_>, box_spans: &[BoxSpan]) {
-        let ((dx, dy), opacity) = (ctx.params.offset, ctx.params.frame_glyphs.background_alpha);
-        let mut fills: Vec<RectInstance> = Vec::new();
-        for span in box_spans.iter().filter(|span| !span.row_role.is_chrome()) {
-            self.append_required_box_background_fill_geometry(&mut fills, span, dx, dy);
-        }
-        self.draw_background_rects(ctx, &fills, opacity);
+    /// Draw FILLS, the filled backgrounds of the boxed spans in the windows'
+    /// bodies that need one, at the frame's opacity.
+    pub(super) fn draw_box_backgrounds(&mut self, ctx: &mut FramePassCtx<'_, '_>, fills: &[RectInstance]) {
+        self.draw_background_rects(ctx, fills, ctx.params.frame_glyphs.background_alpha);
     }
 
     /// Draw the frame's selection band (`romacs-layer-selection`), under the
@@ -372,7 +387,7 @@ impl WgpuRenderer {
     pub(super) fn draw_overlay_background_layer(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
-        spans: &BoxSpanSet,
+        box_fills: &[RectInstance],
         overlay_rect_vertices: &[RectInstance],
     ) {
         let (frame, offset) = (ctx.params.frame_glyphs, ctx.params.offset);
@@ -380,11 +395,7 @@ impl WgpuRenderer {
         self.draw_background_rects(ctx, overlay_rect_vertices, opacity);
 
         // Image textures leave their GNU margin/row-sized box slot uncovered.
-        let mut required_box_fill: Vec<RectInstance> = Vec::new();
-        for span in spans.spans.iter().filter(|span| span.row_role.is_chrome()) {
-            self.append_required_box_background_fill_geometry(&mut required_box_fill, span, offset.0, offset.1);
-        }
-        self.draw_background_rects(ctx, &required_box_fill, opacity);
+        self.draw_background_rects(ctx, box_fills, opacity);
 
         // Chrome rows' rounded backgrounds (the pane headers' pills), the opaque apart.
         let mut overlay_box_fill: Vec<RoundedRectVertex> = Vec::new();

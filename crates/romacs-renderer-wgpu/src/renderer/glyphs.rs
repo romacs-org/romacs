@@ -167,12 +167,27 @@ impl WgpuRenderer {
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
     ) {
-        self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, None);
+        self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, None, None);
+    }
+
+    /// Render the root frame's glyphs onto VIEW whole, placed by MAPPING,
+    /// from its rows: those ROWS kept from earlier frames, and the rest
+    /// tessellated and kept there (`RowCache`).
+    pub fn render_frame_rows(
+        &mut self,
+        view: &wgpu::TextureView,
+        frame_glyphs: &FrameGlyphBuffer,
+        glyph_atlas: &mut WgpuGlyphAtlas,
+        rows: &mut super::RowCache,
+        mapping: romacs_display_protocol::PresentMapping,
+        cursor_visible: bool,
+    ) {
+        self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, None, Some(rows));
     }
 
     /// Render the root frame's glyphs onto VIEW: the whole picture, cleared
     /// to the frame's background, or with PATCH the part of the picture in
-    /// that device-pixel rect, the rest kept.
+    /// that device-pixel rect, the rest kept; from ROWS' rows when given.
     pub(super) fn render_frame_glyphs_impl(
         &mut self,
         view: &wgpu::TextureView,
@@ -181,6 +196,7 @@ impl WgpuRenderer {
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
         patch: Option<(u32, u32, u32, u32)>,
+        rows: Option<&mut super::RowCache>,
     ) {
         assert_frame_mapping(mapping, frame_glyphs);
         let surface = mapping.surface();
@@ -209,7 +225,13 @@ impl WgpuRenderer {
             glyph_cull_bounds: options.scissor.map(|clip| clip.cull_bounds(surface.device_scale())),
             offset: (0.0, 0.0),
         };
-        let layers = self.collect_glyph_layers(&params, glyph_atlas);
+        let whole;
+        let layers = if let Some(rows) = rows {
+            self.row_layers(&params, glyph_atlas, rows)
+        } else {
+            whole = self.collect_glyph_layers(&params, glyph_atlas);
+            &whole
+        };
         let root_gpu_timing = self.root_gpu_timer.begin(&self.device);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Glyphs Encoder") });
         let pass = super::glyph_pass::begin_glyph_pass(&mut encoder, view, &options, &draw, root_gpu_timing.as_ref().map(|timing| timing.writes()));

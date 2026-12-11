@@ -323,7 +323,7 @@ impl RootPicture {
         let picture = self.texture.view().clone();
         for scissor in scissors {
             with_glyphs(&mut shown.indexed.frame, Vec::new(), false, |sub| {
-                renderer.render_frame_glyphs_impl(&picture, sub, atlas, mapping, false, Some(scissor));
+                renderer.render_frame_glyphs_impl(&picture, sub, atlas, mapping, false, Some(scissor), None);
             });
         }
     }
@@ -352,6 +352,7 @@ impl RootPicture {
                         mapping,
                         false,
                         Some(scissor),
+                        None,
                     );
                 });
             }
@@ -423,6 +424,7 @@ impl RootPicture {
                             mapping,
                             cursor_visible,
                             Some(scissor),
+                            None,
                         );
                     });
                 });

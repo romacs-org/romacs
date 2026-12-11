@@ -1,107 +1,166 @@
-//! The two walks a glyph pass takes over its frame's glyphs: a survey of
-//! what only whole rows tell (background bands, box runs, text rows), then
-//! one emitting every layer glyph by glyph into buckets kept in draw order.
+//! What a glyph pass draws of a run of its frame's glyphs (a row, or the
+//! whole frame): a survey of what only whole rows tell (background bands,
+//! box runs), then a walk emitting every layer glyph by glyph into buckets
+//! kept in draw order.
 
-use romacs_display_protocol::FrameFaceMap;
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
-use romacs_display_protocol::present_trace::Stage;
+use romacs_display_protocol::frame_glyphs::FrameGlyph;
 
-use super::super::super::glyph_atlas::WgpuGlyphAtlas;
+use super::super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::super::vertex::RectInstance;
-use super::super::frame_pass::{BoxSpanAccumulator, BoxSpanSet, FrameParams};
+use super::super::frame_pass::{BoxSpan, BoxSpanAccumulator, FrameParams};
 use super::super::layer_backgrounds::{BackgroundBuckets, RowBgBands, RowBgBandsBuilder};
-use super::super::layer_text::{PassLines, SeenGlyphKeys, TextStreams, TextTessellator, subpixel_allowed};
+use super::super::layer_text::{
+    CoveragePaint, PassLines, SeenGlyphKeys, TextStreams, TextTessellator, extend_moved_rects, subpixel_allowed,
+};
 use super::super::{GlyphRenderStats, WgpuRenderer};
 use super::GlyphLayers;
 
-/// What the survey learns of a frame for the emitting walk.
+/// Every layer some of a frame's glyphs draw, kept apart by kind, each in
+/// glyph order: the text rows' lines, text and boxes apart from the chrome
+/// rows'.
 #[derive(Default)]
-struct Survey {
-    bands: RowBgBandsBuilder,
-    boxes: BoxSpanAccumulator,
-    /// Each pass's last text row, its window's and row's, and its row count.
-    rows: [(Option<(i64, u32)>, usize); 2],
-}
-
-/// The layers the emitting walk fills, each pass's lines and text apart:
-/// the text rows' first, then the chrome rows'.
-#[derive(Default)]
-struct Emitted {
+pub(in crate::renderer) struct Tessellated {
     backgrounds: BackgroundBuckets,
     borders: Vec<RectInstance>,
     lines: [PassLines; 2],
     text: [TextStreams; 2],
+    /// Box runs' fills (where an image leaves its slot bare) and edges.
+    box_fills: [Vec<RectInstance>; 2],
+    box_edges: [Vec<RectInstance>; 2],
 }
 
-impl WgpuRenderer {
-    /// Collect every layer PARAMS' frame draws, its text through ATLAS.
-    pub(in crate::renderer) fn collect_glyph_layers(&mut self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas) -> GlyphLayers {
-        let frame = params.frame_glyphs;
-        let mut stats = GlyphRenderStats::new();
-        stats.total_frame_glyphs = frame.glyphs.len();
-        crate::cost::add(crate::cost::GLYPHS_WALKED, frame.glyphs.len());
-        let survey = survey(frame, params.faces, &mut stats);
-        let mut seen = super::super::stats::stats_enabled().then(SeenGlyphKeys::default);
-        let emitted = self.emit(params, &survey.bands.finish(), atlas, seen.as_mut());
-        (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
-        let [backgrounds, fringes, overlay_backgrounds] = emitted.backgrounds.finish();
-        GlyphLayers {
-            box_spans: BoxSpanSet { spans: survey.boxes.finish() },
-            backgrounds,
-            fringes,
-            overlay_backgrounds,
-            chrome: self.chrome_layers(params, emitted.borders),
-            text: emitted.text,
-            lines: emitted.lines.map(PassLines::finish),
-            stats,
+impl Tessellated {
+    /// Add OTHER's layers after these, each after its own kind, moved DY
+    /// down; its characters' coverage painted as PAINT gives the paint of
+    /// each by its place among them, when it gives one.
+    pub(in crate::renderer) fn extend_moved(&mut self, other: &Self, dy: f32, paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
+        self.backgrounds.extend_moved(&other.backgrounds, dy);
+        extend_moved_rects(&mut self.borders, &other.borders, dy);
+        for pass in 0..2 {
+            self.lines[pass].extend_moved(&other.lines[pass], dy);
+            self.text[pass].extend_moved(&other.text[pass], dy, paint);
+            extend_moved_rects(&mut self.box_fills[pass], &other.box_fills[pass], dy);
+            extend_moved_rects(&mut self.box_edges[pass], &other.box_edges[pass], dy);
         }
     }
 
-    /// Emit every layer of PARAMS' frame, glyph by glyph: backgrounds
-    /// banded by BANDS, borders, lines, and text through ATLAS, its keys
-    /// counted in SEEN when the stats count them.
-    fn emit(&self, params: &FrameParams<'_>, bands: &RowBgBands, atlas: &mut WgpuGlyphAtlas, seen: Option<&mut SeenGlyphKeys>) -> Emitted {
-        let frame = params.frame_glyphs;
-        let _tessellate = crate::diagnostics::Span::new(
-            Stage::TessellateStart,
-            Stage::TessellateEnd,
-            frame.frame_placement.frame().get(),
-            frame.presentation_id,
-        );
-        let enable_subpixel = subpixel_allowed(atlas, frame);
+    /// Every rect it holds.
+    fn rects(&self) -> impl Iterator<Item = &RectInstance> {
+        let passes = (0..2).flat_map(|pass| {
+            self.lines[pass].rects().chain(&self.box_fills[pass]).chain(&self.box_edges[pass])
+        });
+        self.backgrounds.rects().chain(&self.borders).chain(passes)
+    }
+
+    /// The top and bottom of everything it draws; None when it draws nothing.
+    pub(in crate::renderer) fn y_extent(&self) -> Option<(f32, f32)> {
+        let rects = self.rects().map(|rect| (rect.bounds[1], rect.bounds[3]));
+        rects.chain(self.text.iter().flat_map(TextStreams::y_extents))
+            .reduce(|(top, bottom), (t, b)| (top.min(t), bottom.max(b)))
+    }
+
+    /// The atlas entries its text samples, a run's first for each run.
+    pub(in crate::renderer) fn entries(&self) -> impl Iterator<Item = AnyAtlasEntry> + '_ {
+        self.text.iter().flat_map(TextStreams::entries)
+    }
+
+    /// The bytes it holds.
+    pub(in crate::renderer) fn bytes(&self) -> usize {
+        let rects = self.rects().count() * size_of::<RectInstance>();
+        rects + self.text.iter().map(TextStreams::bytes).sum::<usize>()
+    }
+
+    /// The layers a pass draws, with STATS.
+    pub(in crate::renderer) fn finish(self, stats: GlyphRenderStats) -> GlyphLayers {
+        let [backgrounds, fringes, overlay_backgrounds] = self.backgrounds.finish();
+        GlyphLayers {
+            backgrounds,
+            fringes,
+            overlay_backgrounds,
+            borders: self.borders,
+            box_fills: self.box_fills,
+            box_edges: self.box_edges,
+            text: self.text,
+            lines: self.lines.map(PassLines::finish),
+            stats,
+        }
+    }
+}
+
+impl WgpuRenderer {
+    /// Tessellate GLYPHS, some of PARAMS' frame's in its order, their text
+    /// through ATLAS, its keys counted in SEEN when the stats count them.
+    pub(in crate::renderer) fn tessellate<'g>(
+        &self,
+        params: &FrameParams<'_>,
+        glyphs: impl Iterator<Item = &'g FrameGlyph> + Clone,
+        atlas: &mut WgpuGlyphAtlas,
+        seen: Option<&mut SeenGlyphKeys>,
+    ) -> Tessellated {
+        let (bands, spans) = survey(params, glyphs.clone());
+        let mut out = Tessellated::default();
+        self.push_box_spans((&mut out.box_fills, &mut out.box_edges), params, &spans);
+        let enable_subpixel = subpixel_allowed(atlas, params.frame_glyphs);
         let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None };
-        let mut out = Emitted::default();
-        for (index, glyph) in frame.glyphs.iter().enumerate() {
-            self.push_background(&mut out.backgrounds, params, bands, glyph);
-            self.push_border(&mut out.borders, glyph, params.offset);
-            if let Some(role) = glyph.row_role() {
-                self.push_lines(&mut out.lines[usize::from(role.is_chrome())], params, glyph);
-            }
+        for (index, glyph) in glyphs.enumerate() {
+            self.push_glyph(&mut out, params, &bands, glyph);
             text.tessellate_glyph(&mut out.text, index, glyph);
         }
         out
     }
+
+    /// Add GLYPH's background, border and lines, as BANDS make its row, to OUT.
+    pub(in crate::renderer) fn push_glyph(&self, out: &mut Tessellated, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
+        self.push_background(&mut out.backgrounds, params, bands, glyph);
+        self.push_border(&mut out.borders, glyph, params.offset);
+        if let Some(role) = glyph.row_role() {
+            self.push_lines(&mut out.lines[usize::from(role.is_chrome())], params, glyph);
+        }
+    }
+
+    /// Every layer PARAMS' frame draws, tessellated whole, its text through ATLAS.
+    pub(in crate::renderer) fn collect_glyph_layers(&mut self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas) -> GlyphLayers {
+        let frame = params.frame_glyphs;
+        let mut stats = GlyphRenderStats::new();
+        count_text(frame.glyphs.iter(), &mut stats);
+        crate::cost::add_rows(stats.rows_tessellated);
+        crate::cost::add(crate::cost::GLYPHS_WALKED, frame.glyphs.len());
+        let mut seen = super::super::stats::stats_enabled().then(SeenGlyphKeys::default);
+        let tessellated = self.tessellate(params, frame.glyphs.iter(), atlas, seen.as_mut());
+        (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
+        tessellated.finish(stats)
+    }
 }
 
-/// Survey FRAME, whose faces are FACES, counting its text into STATS.
-fn survey(frame: &FrameGlyphBuffer, faces: &FrameFaceMap, stats: &mut GlyphRenderStats) -> Survey {
-    let mut survey = Survey::default();
-    for glyph in &frame.glyphs {
-        survey.bands.note(frame, faces, glyph);
-        survey.boxes.push_glyph(glyph, faces);
+/// Count GLYPHS' characters and text rows into STATS.
+pub(in crate::renderer) fn count_text<'g>(glyphs: impl Iterator<Item = &'g FrameGlyph>, stats: &mut GlyphRenderStats) {
+    stats.total_frame_glyphs = 0;
+    // Each pass's last text row, its window's and row's, and its row count.
+    let mut rows: [(Option<(i64, u32)>, usize); 2] = Default::default();
+    for glyph in glyphs {
+        stats.total_frame_glyphs += 1;
         if let FrameGlyph::Char { window_id, slot_id, row_role, composed, .. } = glyph {
             stats.text_glyphs += 1;
             stats.composed_glyphs += usize::from(composed.is_some());
-            // A pass's text rows: runs of its characters on one window's row.
-            let (last, rows) = &mut survey.rows[usize::from(row_role.is_chrome())];
+            let (last, count) = &mut rows[usize::from(row_role.is_chrome())];
             let row = Some((window_id.get(), slot_id.row));
             if row != *last {
-                (*last, *rows) = (row, *rows + 1);
+                (*last, *count) = (row, *count + 1);
             }
         }
     }
-    let rows = survey.rows[0].1 + survey.rows[1].1;
-    stats.rows_tessellated += rows;
-    crate::cost::add_rows(rows);
-    survey
+    stats.rows_tessellated = rows[0].1 + rows[1].1;
+}
+
+/// What GLYPHS of PARAMS' frame tell only whole: their rows' background
+/// bands and their box runs.
+fn survey<'g>(params: &FrameParams<'_>, glyphs: impl Iterator<Item = &'g FrameGlyph>) -> (RowBgBands, Vec<BoxSpan>) {
+    let (frame, faces) = (params.frame_glyphs, params.faces);
+    let mut bands = RowBgBandsBuilder::default();
+    let mut boxes = BoxSpanAccumulator::default();
+    for glyph in glyphs {
+        bands.note(frame, faces, glyph);
+        boxes.push_glyph(glyph, faces);
+    }
+    (bands.finish(), boxes.finish())
 }
