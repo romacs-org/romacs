@@ -3,11 +3,14 @@
 //! a scroll, cursor moves and styles, a blink, a selection and a
 //! theme change, with a mode line, a border, a scroll bar, a boxed face and
 //! a wave underline on screen; at a whole and at a fractional device scale,
-//! and with rows that share slot ids.
+//! with rows that share slot ids, and with each text row placed from a row
+//! kept across frames, as layout places them.
 use super::*;
 use romacs_display_protocol::face::UnderlineStyle;
 use romacs_display_protocol::frame_glyphs::{FringeBitmapData, FringeSide, WindowCursor};
+use romacs_display_protocol::display_rows::{DisplayRow, FrameRow, FrameRows, PlacedRow, RowExtra, RowGlyph, RowKind};
 use romacs_renderer_wgpu::RowCache;
+use std::sync::Arc;
 
 use super::row_cache_test::rows_equal_whole;
 
@@ -317,6 +320,98 @@ fn a_frame_through_rows_equals_it_drawn_whole_at_a_fractional_scale() {
     through_rows_equals_whole(1.5, false, 1.0);
 }
 
+
+/// GLYPHS, one text row of a window from TOP, frozen as layout freezes a
+/// row: under the id of a row KEPT holds alike, as a line's cache would.
+fn freeze(glyphs: &[FrameGlyph], top: f32, cell: (f32, f32), kept: &mut Vec<Arc<DisplayRow>>) -> PlacedRow {
+    let (mut palette, mut extras, mut frozen) = (Vec::new(), Vec::new(), Vec::new());
+    for glyph in glyphs {
+        let face = glyph.face_id().unwrap_or_default();
+        let ink = palette.iter().position(|&id| id == face).unwrap_or_else(|| { palette.push(face); palette.len() - 1 });
+        let row_glyph = |kind, ch, (x, y, width, height, ascent), edges| RowGlyph {
+            x, y: y - top, dy: 0.0, width, height, ascent, ch, byte: RowGlyph::NO_BYTE, ink: u16::try_from(ink).unwrap_or(u16::MAX), kind, edges,
+        };
+        frozen.push(match glyph {
+            FrameGlyph::Char { char, x, y, width, height, ascent, box_vertical_edges, .. } =>
+                row_glyph(RowKind::Char, u32::from(*char), (*x, *y, *width, *height, *ascent), *box_vertical_edges),
+            FrameGlyph::Stretch { x, y, width, height, bg, box_vertical_edges, tree, rule, .. } => {
+                extras.push(RowExtra::Stretch { bg: *bg, tree: tree.clone(), rule: *rule });
+                let at = u32::try_from(extras.len() - 1).unwrap_or(u32::MAX);
+                row_glyph(RowKind::Stretch, at, (*x, *y, *width, *height, 0.0), *box_vertical_edges)
+            }
+            _ => unreachable!("a scene's text rows hold characters and stretches"),
+        });
+    }
+    let row = DisplayRow::new(frozen, extras);
+    let at = kept.iter().position(|kept| **kept == row).unwrap_or_else(|| { kept.push(Arc::new(row.lasting())); kept.len() - 1 });
+    let row = Arc::clone(&kept[at]);
+    let first = &glyphs[0];
+    PlacedRow { origin: (0.0, top), window: first.window_id().unwrap_or_default(), role: GlyphRowRole::Text, clip: first.clip_rect(),
+        ink_clip: None, cell, palette: palette.into(), row }
+}
+
+/// FRAME with each text row of its windows placed from a row KEPT
+/// shares, as layout places the rows its line caches keep; its other
+/// glyphs as they are.
+fn placed(frame: &FrameGlyphBuffer, kept: &mut Vec<Arc<DisplayRow>>) -> FrameGlyphBuffer {
+    let line = |glyph: &FrameGlyph| match glyph {
+        FrameGlyph::Char { row_role: GlyphRowRole::Text, window_id, y, .. }
+        | FrameGlyph::Stretch { row_role: GlyphRowRole::Text, window_id, y, .. } => Some((*window_id, y.to_bits())),
+        _ => None,
+    };
+    let (glyphs, mut out) = (frame.glyph_list(), FrameGlyphBuffer { rows: FrameRows::default(), ..frame.clone() });
+    let mut at = 0;
+    while at < glyphs.len() {
+        let Some(this) = line(&glyphs[at]) else { out.rows.push(glyphs[at].clone()); at += 1; continue };
+        let end = at + glyphs[at..].iter().take_while(|glyph| line(glyph) == Some(this)).count();
+        out.rows.place(freeze(&glyphs[at..end], f32::from_bits(this.1), (frame.char_width, frame.char_height), kept));
+        at = end;
+    }
+    out
+}
+
+/// A session's frames, each text row placed from rows kept across them,
+/// read as the frame's own glyphs, drawn as the frame whole, and each row
+/// tessellated only when what it draws changes: a frame that changes none
+/// reads none of its placed rows' glyphs.
+fn placed_rows_equal_whole(scale: f32) {
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    h.renderer.set_scale_factor(scale);
+    let (mut rows, mut kept, mut tessellated) = (RowCache::default(), Vec::new(), std::collections::HashMap::new());
+    for (name, scene, visible) in sequence() {
+        let frame = scene_frame(&scene, scale, false);
+        let placed = placed(&frame, &mut kept);
+        assert_eq!(placed.rows, frame.rows, "{name}: placed rows read as the frame's glyphs");
+        assert!(placed.rows.rows().filter(|row| matches!(row, FrameRow::Placed(_))).count() >= 6, "{name}: its text rows are placed");
+        let drawn = rows_equal_whole(&mut h, &mut rows, &placed, scale, visible, name);
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        if name == "cursor blinks off" {
+            assert_eq!(drawn.walked, count(placed.rows.loose_glyphs().count()), "{name}: only the glyphs made one by one are read");
+        }
+        if drawn.tessellated == 0 {
+            assert!(drawn.walked < count(placed.len()), "{name}: kept placed rows are read only under the cursor: {drawn:?}");
+        }
+        tessellated.insert(name, drawn.tessellated);
+    }
+    for name in ["cursor blinks off", "cursor blinks on", "a bar cursor", "nothing changed"] {
+        assert_eq!(tessellated[name], 0, "{name} tessellates nothing");
+    }
+    assert_eq!(tessellated["a character is typed in the other window"], 1, "its row, not the other window's");
+    assert!(tessellated["a theme change"] >= 6, "every row's paint changed");
+}
+
+#[test]
+fn a_frame_of_placed_rows_equals_it_drawn_whole() {
+    placed_rows_equal_whole(1.0);
+}
+
+#[test]
+fn a_frame_of_placed_rows_equals_it_drawn_whole_at_a_fractional_scale() {
+    placed_rows_equal_whole(1.5);
+}
 
 #[test]
 fn a_filled_box_matches_whole_over_adjacent_ink() {

@@ -25,18 +25,29 @@ mod tests;
 
 pub use frame_rows::{FrameRow, FrameRows};
 
-/// What a frozen row is known by: minted once, when its glyphs are frozen,
-/// and never again for other glyphs. A row's copy that changes takes a new
-/// one (`PlacedRow::row_mut`).
+/// What a frozen row is known by: minted once, when a cache keeps its
+/// glyphs, and never again for other glyphs, so a frame that shows the row
+/// again is known to show the same glyphs. A row no cache keeps is frozen
+/// anew each layout and has none (`RowId::NONE`): it is known by its
+/// content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RowId(u64);
 
 impl RowId {
+    /// No id: a row known only by its content.
+    pub const NONE: Self = Self(0);
+
     /// A row id no row had before.
     #[must_use]
     pub fn mint() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Whether it names one row's glyphs for as long as they are kept.
+    #[must_use]
+    pub const fn lasts(self) -> bool {
+        self.0 != 0
     }
 
     #[must_use]
@@ -125,10 +136,12 @@ pub struct DisplayRow {
     pub glyphs: Box<[RowGlyph]>,
     pub extras: Box<[RowExtra]>,
     pub flags: RowFlags,
+    /// The top and bottom of its glyphs' cells, from its origin.
+    pub extent: (f32, f32),
 }
 
 impl DisplayRow {
-    /// GLYPHS frozen with their EXTRAS, under a new id.
+    /// GLYPHS frozen with their EXTRAS, known by their content.
     #[must_use]
     pub fn new(glyphs: Vec<RowGlyph>, extras: Vec<RowExtra>) -> Self {
         let mut flags = RowFlags::default();
@@ -140,7 +153,15 @@ impl DisplayRow {
                 RowExtra::Stretch { tree, rule, .. } => flags.marks |= tree.is_some() || rule.is_some(),
             }
         }
-        Self { id: RowId::mint(), glyphs: glyphs.into(), extras: extras.into(), flags }
+        let extent = glyphs.iter().map(|glyph| (glyph.y + glyph.dy, glyph.y + glyph.dy + glyph.height))
+            .reduce(|(top, bottom), (t, b)| (top.min(t), bottom.max(b))).unwrap_or_default();
+        Self { id: RowId::NONE, glyphs: glyphs.into(), extras: extras.into(), flags, extent }
+    }
+
+    /// It, under an id of its own: a row a cache keeps.
+    #[must_use]
+    pub fn lasting(self) -> Self {
+        Self { id: RowId::mint(), ..self }
     }
 
     /// The extra GLYPH names.
@@ -183,14 +204,6 @@ pub struct PlacedRow {
 }
 
 impl PlacedRow {
-    /// Its row's glyphs, to change: copied first when another frame shares
-    /// them, and known by a new id either way.
-    pub fn row_mut(&mut self) -> &mut DisplayRow {
-        let row = Arc::make_mut(&mut self.row);
-        row.id = RowId::mint();
-        row
-    }
-
     /// Its glyphs as a frame's.
     pub fn glyphs(&self) -> impl Iterator<Item = FrameGlyph> + '_ {
         self.row.glyphs.iter().map(|glyph| view::glyph(self, glyph))

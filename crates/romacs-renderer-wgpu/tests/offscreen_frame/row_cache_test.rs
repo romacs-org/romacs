@@ -9,23 +9,24 @@ use romacs_display_protocol::call_count;
 use romacs_renderer_wgpu::{RowCache, cost};
 
 /// What the rows path did for one frame: rows tessellated, rows reused,
-/// frames replayed.
+/// frames replayed, glyphs read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Drawn {
     pub(super) tessellated: u64,
     pub(super) reused: u64,
     pub(super) replayed: u64,
+    pub(super) walked: u64,
 }
 
 /// FRAME at SCALE through ROWS onto a new texture; what that did, and the pixels.
 fn through_rows(h: &mut Harness, rows: &mut RowCache, frame: &FrameGlyphBuffer, scale: f32, visible: bool) -> (Drawn, Vec<u8>) {
-    let counts = || [cost::ROWS_TESSELLATED, cost::ROWS_REUSED, cost::ROOT_REPLAYS].map(call_count::of);
+    let counts = || [cost::ROWS_TESSELLATED, cost::ROWS_REUSED, cost::ROOT_REPLAYS, cost::GLYPHS_WALKED].map(call_count::of);
     let mapping = mapping_for_scale(frame, W, H, scale);
     let (texture, view) = make_tex(&h.renderer, "through-rows");
     let before = counts();
     h.renderer.render_frame_rows(&view, frame, &mut h.atlas, rows, mapping, visible);
     let after = counts();
-    let drawn = Drawn { tessellated: after[0] - before[0], reused: after[1] - before[1], replayed: after[2] - before[2] };
+    let drawn = Drawn { tessellated: after[0] - before[0], reused: after[1] - before[1], replayed: after[2] - before[2], walked: after[3] - before[3] };
     (drawn, read_tex(&h.renderer, &texture))
 }
 
@@ -159,7 +160,7 @@ fn a_frame_that_repeats_the_last_replays_it_with_its_surface_s_new_pixels() {
         h.renderer.external_surface_written(SURFACE);
         through_rows(&mut h, &mut rows, &frame, 1.0, false)
     };
-    assert_eq!(drawn, Drawn { tessellated: 0, reused: 0, replayed: 1 }, "the same frame again replays");
+    assert_eq!((drawn.tessellated, drawn.reused, drawn.replayed), (0, 0, 1), "the same frame again replays");
     let expected = whole(&mut h, &frame, 1.0, false);
     assert!(differing(&expected, &blue).is_empty(), "the replay shows the surface's new pixels");
     assert_eq!(pxb(&blue, 22, 2)[..3], [0, 0, 255], "the surface is blue");

@@ -498,7 +498,7 @@ impl Shown {
         let point = self.point;
         self.walk(kept, |walk| {
             let standing = walk.standing(restart, mixed);
-            let (row, next, pointed, _) = drawn(walk, &standing, restart, &Ask { clip, point, ..Ask::default() });
+            let (row, next, pointed, _) = drawn(walk, &standing, restart, &Ask { clip, point, ..Ask::default() }, false);
             (row, next, pointed)
         })
     }
@@ -587,12 +587,12 @@ fn start_inside(shown: &Shown, kept: &mut Kept, at: usize, top: f32) -> Start {
     let point = shown.point;
     let restart = Restart { at, ..held.restart };
     let (row, next, pointed, started) = shown.walk(kept, |walk| {
-        drawn(walk, &standing, &restart, &Ask { clip: Some(Clip { y: top, body: shown.body }), point, starting: true, ..Ask::default() })
+        drawn(walk, &standing, &restart, &Ask { clip: Some(Clip { y: top, body: shown.body }), point, starting: true, ..Ask::default() }, false)
     });
     let y = if started == Started::Never && shown.seen.newline.not() { top + raw_above } else { top };
     let (row, pointed) = if y == top { (row, pointed) } else {
         // The pen's y differs from where it was walked: walk it there.
-        let (row, _, pointed, _) = shown.walk(kept, |walk| drawn(walk, &standing, &restart, &Ask { clip: Some(Clip { y, body: shown.body }), point, starting: true, ..Ask::default() }));
+        let (row, _, pointed, _) = shown.walk(kept, |walk| drawn(walk, &standing, &restart, &Ask { clip: Some(Clip { y, body: shown.body }), point, starting: true, ..Ask::default() }, false));
         (row, pointed)
     };
     let next = shown.after(kept, next);

@@ -113,8 +113,11 @@ pub(crate) struct Window {
 pub(crate) fn place(frame: &mut FrameGlyphBuilder<'_>, (row, slots): (&Arc<DisplayRow>, &[u32]), (origin, scrolled, truncated): ((f32, f32), bool, bool),
                     window: &Window, fonts: &mut Fonts<'_>) {
     let palette = window.ids.palette(slots);
-    let chars = row.glyphs.iter().filter(|glyph| matches!(glyph.kind, RowKind::Char | RowKind::Composed));
-    let ink_clip = ink::widened(window.area, window.room, (scrolled, truncated), chars.map(|glyph| (origin.0 + glyph.x, glyph.width)));
+    // Only characters ink under it: a row of none has none.
+    let mut chars = row.glyphs.iter().filter(|glyph| matches!(glyph.kind, RowKind::Char | RowKind::Composed)).peekable();
+    let ink_clip = chars.peek().is_some()
+        .then(|| ink::widened(window.area, window.room, (scrolled, truncated), chars.map(|glyph| (origin.0 + glyph.x, glyph.width))))
+        .flatten();
     let placed = PlacedRow { origin, window: window.id, role: GlyphRowRole::Text, clip: Some(window.area), ink_clip,
         cell: (frame.char_width, frame.char_height), palette, row: Arc::clone(row) };
     if row.flags.composed && let Some(resolver) = fonts.resolver() {

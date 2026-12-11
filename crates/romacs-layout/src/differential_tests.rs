@@ -457,6 +457,40 @@ fn sent_frames_share_glyphs_and_keep_them_through_cursor_edits() {
     assert_eq!(again.glyph_list(), kept, "the next blink frame has the kept glyphs");
 }
 
+/// The rows FRAME places from its lines' caches.
+fn placed_rows(frame: &romacs_display_protocol::FrameGlyphBuffer) -> Vec<std::sync::Arc<romacs_display_protocol::display_rows::DisplayRow>> {
+    frame.rows.rows().filter_map(|row| match row {
+        romacs_display_protocol::FrameRow::Placed(placed) => Some(std::sync::Arc::clone(&placed.row)),
+        romacs_display_protocol::FrameRow::Loose { .. } => None,
+    }).collect()
+}
+
+/// A line no edit reached shows again the rows its cache kept, each under
+/// the id it had; a row walked for a window whose start is inside one of
+/// them is frozen for that layout alone, and has none.
+#[test]
+fn rows_no_edit_reached_keep_their_ids() {
+    let mut engine = crate::test_fonts::engine();
+    let mut window = snapshot(&mut Rng(5), 1);
+    (window.wrap, window.width, window.height, window.hscroll, window.vscroll_px) = (LineWrap::Word, 333, 700, Hscroll::default(), 0);
+    (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
+    let long = (0..80).map(|i| simple_word(&mut Rng(i))).collect::<Vec<_>>().join(" ");
+    window.text = TextSlice { utf8: format!("{long}
+tail"), face_runs: vec![], raw: vec![], extends: vec![] };
+    (window.start_byte, window.point_byte) = (0, 0);
+    let mut lay_out = |window: &WindowSnapshot, presentation| placed_rows(&engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), presentation, None).unwrap().0);
+    let before = lay_out(&window, 1);
+    assert!(before.len() > 3 && before.iter().all(|row| row.id.lasts()), "a long line wrapped into kept rows");
+    window.text.utf8.push('!');
+    let after = lay_out(&window, 2);
+    let long_rows = before.len() - 1;
+    assert!(before[..long_rows].iter().zip(&after).all(|(a, b)| std::sync::Arc::ptr_eq(a, b)), "the long line's rows are the ones kept");
+    window.start_byte = window.text.utf8.find(' ').unwrap() + 1;
+    let inside = lay_out(&window, 3);
+    assert!(!inside[0].id.lasts(), "a row begun inside a kept one is its layout's alone");
+    assert!(inside[1..].iter().any(|row| before.iter().any(|kept| std::sync::Arc::ptr_eq(row, kept))), "the rows after it meet the kept ones");
+}
+
 /// FRAME, 30 pixels taller, with window 1's pane header across its foot:
 /// TEXT in FACES, MARKS.
 fn with_header(frame: &mut FrameSnapshot, text: TextSlice, faces: Vec<romacs_layout_input::Face>, marks: romacs_layout_input::BandMarks) {

@@ -45,15 +45,16 @@ fn extras_read_back_whole() {
     assert!(matches!(&glyphs[1], FrameGlyph::Char { char: 'e', composed: Some(text), .. } if &**text == "e\u{301}"));
 }
 
-/// A row changed through a copy takes a new id; the shared one keeps its own.
+/// A row a cache keeps is known by an id no other row has; one frozen
+/// for a single layout, by its glyphs alone. Either way a row compares by
+/// its glyphs, and knows where they reach.
 #[test]
-fn a_changed_row_is_known_anew() {
-    let mut a = placed((0.0, 0.0), DisplayRow::new(vec![glyph(RowKind::Char, (0.0, 0.0, 0.0), u32::from('a'), 0)], vec![]));
-    let b = a.clone();
-    a.row_mut().glyphs[0].ch = u32::from('b');
-    assert_ne!(a.row.id, b.row.id);
-    assert_eq!(b.glyphs().count(), 1);
-    assert!(matches!(b.glyphs().next(), Some(FrameGlyph::Char { char: 'a', .. })));
+fn only_a_kept_row_has_an_id() {
+    let row = || DisplayRow::new(vec![glyph(RowKind::Char, (0.0, 4.0, -2.0), u32::from('a'), 0)], vec![]);
+    let (passing, kept, again) = (row(), row().lasting(), row().lasting());
+    assert!(!passing.id.lasts() && kept.id.lasts() && kept.id != again.id);
+    assert_eq!(passing, kept);
+    assert_eq!(kept.extent, (2.0, 18.0));
 }
 
 /// Two frames read alike whatever their rows' ids and however they are
