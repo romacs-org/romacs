@@ -65,10 +65,6 @@ impl<'vm> Local<'vm> {
     pub fn typed_value(self) -> Result<serde_json::Value> {
         self.vm.typed_value(self.value)
     }
-    /// `eq`: the same object (or immediate) of the same `Vm`.
-    pub fn eq(self, other: Local<'_>) -> bool {
-        std::ptr::eq(self.vm, other.vm) && self.value == other.value
-    }
     /// Bytes of a unibyte or multibyte string.
     pub fn bytes(self) -> Result<&'vm [u8]> {
         self.vm.bytes_value(self.value)
@@ -133,9 +129,10 @@ impl<'vm> Local<'vm> {
     }
 }
 
+/// `eq`: the same object (or immediate) of the same `Vm`.
 impl PartialEq for Local<'_> {
     fn eq(&self, other: &Self) -> bool {
-        Local::eq(*self, *other)
+        std::ptr::eq(self.vm, other.vm) && self.value == other.value
     }
 }
 

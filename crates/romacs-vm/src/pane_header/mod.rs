@@ -38,7 +38,7 @@ impl Vm {
         let selected = self.selected_window_value()?;
         if !self.window(selected)?.mini { return Ok(selected); }
         let level = self.known_slot(Known::RomacsMinibufLevel);
-        if !self.variable_value(level)?.integer_value().is_some_and(|n| n > 0) { return Ok(selected); }
+        if self.variable_value(level)?.integer_value().is_none_or(|n| n <= 0) { return Ok(selected); }
         let origin = self.known_slot(Known::RomacsMinibufSelectedWindow);
         let origin = self.variable_value(origin)?;
         Ok(match self.object_if(origin) {

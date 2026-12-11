@@ -435,15 +435,13 @@ impl Vm {
             }
             let root = self.var(slot);
             let index = root.index(0).unwrap() - 1;
-            if let Object::Vector(values) = &self.objects[index] {
-                if values[code as usize] != Value::NIL { return values[code as usize]; }
-            }
+            if let Object::Vector(values) = &self.objects[index]
+                && values[code as usize] != Value::NIL { return values[code as usize]; }
             let entry = self.list_value(&[Value::integer(code).unwrap()]);
             if let Object::Vector(values) = self.objects.entry_mut(index) { values[code as usize] = entry; }
             return entry;
         }
-        let value = self.alloc_cons(Value::integer(code).unwrap(), matching);
-        value
+        self.alloc_cons(Value::integer(code).unwrap(), matching)
     }
     /// TABLE when it is a syntax table; builds no error.
     fn syntax_table_of(&self, table: Value) -> Option<&CharTable> {

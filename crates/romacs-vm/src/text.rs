@@ -320,8 +320,8 @@ impl TextBody {
     }
 }
 
-fn empty_props() -> Arc<[(usize, PropSet<StoreVal>)]> {
-    static EMPTY: std::sync::OnceLock<Arc<[(usize, PropSet<StoreVal>)]>> = std::sync::OnceLock::new();
+fn empty_props() -> romacs_store::ops::PropRuns<StoreVal> {
+    static EMPTY: std::sync::OnceLock<romacs_store::ops::PropRuns<StoreVal>> = std::sync::OnceLock::new();
     Arc::clone(EMPTY.get_or_init(|| Arc::from([])))
 }
 
@@ -2274,7 +2274,7 @@ mod tests {
         assert_eq!(binary.point, ByteOffset(2));
         assert_eq!(binary.restriction, ByteOffset(1)..ByteOffset(3));
         let non_empty: Vec<_> = binary.store().prop_runs(0..binary.len_bytes()).filter(|(_, s)| !s.is_empty()).map(|(r, _)| r).collect();
-        assert_eq!(non_empty, [2..3]);
+        assert_eq!(non_empty, std::slice::from_ref(&(2..3)));
         let (back, grown) = crate::text::Text::decode_binary(&binary).unwrap();
         assert_eq!(grown, [1]);
         assert_eq!(bytes_of(&back), &[b'A', 0xc1, 0xa9, b'B']);

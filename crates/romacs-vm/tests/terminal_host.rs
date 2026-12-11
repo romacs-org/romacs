@@ -585,9 +585,9 @@ fn terminal_styles_project_full_typography_and_reject_invalid_ranges() {
     assert_eq!(ordinary.faces[0].foreground, [255, 255, 255], "TERMINAL_COLORS_MUST_NOT_CHANGE_OTHER_BUFFERS");
     assert_eq!(ordinary.faces.len() + 1, terminal.faces.len(), "TERMINAL_STYLES_MUST_NOT_CREATE_GLOBAL_FACES");
 
-    for ranges in [vec![0..99], vec![0..5], vec![0..3, 2..4]] {
+    for ranges in [&[(0, 99)][..], &[(0, 5)], &[(0, 3), (2, 4)]] {
         let mut output = state.borrow_mut();
-        output.screen.styles = ranges.into_iter().map(|bytes| TerminalStyleRun { bytes, style }).collect();
+        output.screen.styles = ranges.iter().map(|&(start, end)| TerminalStyleRun { bytes: start..end, style }).collect();
         output.screen.text = "NEW\nλtwo".into();
         output.screen.revision += 1;
         output.pending = true;

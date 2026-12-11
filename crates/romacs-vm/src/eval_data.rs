@@ -404,7 +404,7 @@ impl Vm {
 
     // Properties use byte coordinates; printed intervals use Lisp characters.
     // This snapshot copies keys and Values without allocating Lisp data.
-    fn print_string_properties(&self, value: Value) -> Vec<(usize, usize, Vec<(crate::properties::Key, Value)>)> {
+    fn print_string_properties(&self, value: Value) -> Vec<crate::properties::Interval> {
         let Some(data::Object::String(s) | data::Object::RawString(s)) = self.object_if(value) else { return Vec::new(); };
         if s.properties.is_empty() { return Vec::new(); }
         let offsets: Vec<_> = (0..=s.len()).map(|i| s.byte_offset(coordinates::CharOffset(i)).unwrap()).collect();
@@ -585,10 +585,9 @@ impl Vm {
             let bytes = self.print_table(t, options.length, |vm, v| vm.print_object(v, quoted, options, depth + 1).map(String::into_bytes))?;
             return String::from_utf8(bytes).map_err(|e| e.to_string());
         }
-        if let Some(data::Object::Float(n)) = self.object_if(value) {
-            if n.is_nan() {
-                return Ok(format!("{}{}.0e+NaN", if n.is_sign_negative() { "-" } else { "" }, n.to_bits() & 0x0007_ffff_ffff_ffff));
-            }
+        if let Some(data::Object::Float(n)) = self.object_if(value)
+            && n.is_nan() {
+            return Ok(format!("{}{}.0e+NaN", if n.is_sign_negative() { "-" } else { "" }, n.to_bits() & 0x0007_ffff_ffff_ffff));
         }
         if self.print_unreadable(value) {
             match &options.unreadable {

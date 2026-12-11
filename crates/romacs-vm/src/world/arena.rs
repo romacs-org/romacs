@@ -1325,11 +1325,11 @@ fn free_pages_of_class(words: Words, list: usize, size: usize, runs: &mut usize)
 fn block_pages(at: usize, len: usize, size: usize) -> (usize, usize) {
     let end_of = |offset: usize| at + offset.div_ceil(size) * size;
     let mut start = at.next_multiple_of(PAGE);
-    while start < at + len && (start - at) % size != 0 {
+    while start < at + len && !(start - at).is_multiple_of(size) {
         start = end_of(start - at).next_multiple_of(PAGE);
     }
     let mut end = (at + len) / PAGE * PAGE;
-    while end > start && (end - at) % size != 0 {
+    while end > start && !(end - at).is_multiple_of(size) {
         end = (at + (end - at) / size * size) / PAGE * PAGE;
     }
     (start, end.max(start))
@@ -1733,7 +1733,7 @@ mod tests {
             for align in [1, 8, 16, 32, 64, 256, 4096] {
                 if let Some(class) = class_of(size, align) {
                     let block = class_size(class);
-                    assert!(block >= size && block % align == 0, "{size} {align} -> {block}");
+                    assert!(block >= size && block.is_multiple_of(align), "{size} {align} -> {block}");
                     if class > 0 && align <= 16 {
                         assert!(class_size(class - 1) < size.next_multiple_of(16), "{size}: {block} is not the least");
                     }

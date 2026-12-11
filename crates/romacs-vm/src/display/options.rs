@@ -148,7 +148,7 @@ impl Vm {
     /// (FRAME_CANON_Y_FROM_PIXEL_Y: a float unless whole).
     fn window_vscroll_of(&mut self, px: u32, pixels: bool) -> Result<Value> {
         let line = self.window_state.line.max(1);
-        if pixels || px % line == 0 { return Value::integer(i64::from(if pixels { px } else { px / line })); }
+        if pixels || px.is_multiple_of(line) { return Value::integer(i64::from(if pixels { px } else { px / line })); }
         Ok(self.allocate_object(crate::data::Object::Float(f64::from(px) / f64::from(line))))
     }
     /// Copy the selected window into Seam L. No heap handle or borrowed storage escapes.

@@ -132,10 +132,9 @@ impl Vm {
         // A circular value saves nothing, as GNU resets it.
         for _ in 0..4096 {
             let Ok((entry, rest)) = self.cons_pair(tail) else { return Ok(out) };
-            if let Ok((parameter, persistence)) = self.cons_pair(entry) {
-                if persistence != Value::NIL {
-                    out.push(parameter);
-                }
+            if let Ok((parameter, persistence)) = self.cons_pair(entry)
+                && persistence != Value::NIL {
+                out.push(parameter);
             }
             tail = rest;
         }

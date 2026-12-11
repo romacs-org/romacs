@@ -389,7 +389,7 @@ pub(crate) fn enter_site(site: impl FnOnce() -> Site) -> SiteGuard {
         return SiteGuard(None);
     }
     let site = Rc::new(site());
-    SiteGuard(with_build(|b| std::mem::replace(&mut b.site, Some(site))))
+    SiteGuard(with_build(|b| b.site.replace(site)))
 }
 
 /// Whether a query of PATH is keyed. A relative PATH resolves against the

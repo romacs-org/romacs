@@ -672,8 +672,7 @@ fn property_values(properties: &crate::data::StringProperties, end: usize, max: 
 /// than MAX + 1 are read, so a caller can bound a table before reading
 /// it whole.
 fn char_table_runs(t: &char_table::CharTable, max: usize) -> Result<Vec<(usize, usize, Value)>> {
-    let mut runs = vec![];
-    let mut at = 0;
+    let (mut runs, mut at) = (vec![], 0);
     while at < char_table::CharTable::LEN && runs.len() <= max {
         let (value, from, to) = char_table::CharTableNode::checked_span(t.root(), at)?;
         if from != at { return Err("invalid sub-char-table geometry".into()); }
@@ -697,8 +696,9 @@ struct Decoded {
     root: Edge,
 }
 
+type FrozenInterval = (usize, usize, Vec<(String, Edge)>);
 enum DecodedObject {
-    String { multibyte: bool, object: bool, bytes: Vec<u8>, runs: Vec<(usize, usize, Vec<(String, Edge)>)> },
+    String { multibyte: bool, object: bool, bytes: Vec<u8>, runs: Vec<FrozenInterval> },
     Vector(Vec<Edge>),
     Record(Vec<Edge>),
     Float(f64),

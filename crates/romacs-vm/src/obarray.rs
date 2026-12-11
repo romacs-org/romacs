@@ -238,17 +238,17 @@ impl Vm {
     #[inline(never)]
     fn obarray_add(&mut self, table: Value, name: Value) -> std::result::Result<Value, prim::Fault> {
         let view = self.str_view(name).ok_or_else(|| prim::Fault::Wrong("stringp", name))?;
-        let text = crate::symkey::from_name(view);
+        let text = crate::symkey::from_name(view).into_owned();
         if matches!(self.object_if(table), Some(Object::Obarray(t)) if t.initial) {
             let key = crate::names::key_of(view.bytes, view.multibyte).into_owned().into_boxed_slice();
-            let slot = self.new_slot(&text.into_owned(), key);
+            let slot = self.new_slot(&text, key);
             let symbol = Value::reference(slot + 1, 7);
             self.keep_symbol_name(symbol, name);
             return Ok(symbol);
         }
         if Self::image_value(table) { return Err(self.read_only_fault(table)); }
         let (bytes, chars) = (view.bytes.to_vec(), view.chars);
-        let symbol = self.new_own_symbol(text.into_owned(), name, Home::Custom);
+        let symbol = self.new_own_symbol(text, name, Home::Custom);
         if let Object::Obarray(t) = self.object_mut(table).map_err(prim::Fault::Error)? { t.insert(bytes, chars, symbol); }
         Ok(symbol)
     }
@@ -307,7 +307,7 @@ impl Vm {
     /// walked).
     pub(super) fn obarray_count(&self, table: &Obarray) -> usize {
         if !table.initial { return table.len(); }
-        2 + self.names.len() - ["nil", "t"].iter().filter(|name| self.names.contains_key(**name)).count()
+        2 + self.names.len() - ["nil", "t"].iter().filter(|name| self.names.contains_key(name)).count()
     }
     pub(super) fn obarray_next(&self, table: Value, bucket_index: usize, current: Value) -> Option<(usize, Value)> {
         let Object::Obarray(t) = self.object_if(table)? else { return None };
@@ -322,9 +322,8 @@ impl Vm {
             }
             return None;
         }
-        if current != Value::UNBOUND {
-            if let Some(symbol) = t.entries.get(&current.0).and_then(|e| e.next).and_then(|id| t.entries.get(&id)).map(|e| e.symbol) { return Some((bucket_index, symbol)); }
-        }
+        if current != Value::UNBOUND
+            && let Some(symbol) = t.entries.get(&current.0).and_then(|e| e.next).and_then(|id| t.entries.get(&id)).map(|e| e.symbol) { return Some((bucket_index, symbol)); }
         for i in bucket_index..t.buckets.len() {
             if let Some(id) = t.buckets[i] { return Some((i + 1, t.entries[&id].symbol)); }
         }

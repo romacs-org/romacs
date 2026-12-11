@@ -861,15 +861,15 @@ impl Vm {
     /// the printer shows them, each with its properties, most recently set
     /// first; None without an interval tree (text that never had
     /// properties).
-    pub(crate) fn object_intervals(&self, object: Value) -> Result<Option<Vec<(usize, usize, Vec<(Key, Value)>)>>> {
+    pub(crate) fn object_intervals(&self, object: Value) -> Result<Option<Vec<crate::properties::Interval>>> {
         fn runs_intervals(
             runs: &romacs_store::Runs<romacs_store::PropSet<StoreVal>>,
             pool: &StorePool,
             had: bool,
             len: usize,
             char_of: impl Fn(usize) -> Result<usize>,
-        ) -> Result<Option<Vec<(usize, usize, Vec<(Key, Value)>)>>> {
-            if !(had || !runs.props_is_empty()) || len == 0 {
+        ) -> Result<Option<Vec<crate::properties::Interval>>> {
+            if len == 0 || (!had && runs.props_is_empty()) {
                 return Ok(None);
             }
             if runs.is_empty() {
@@ -1373,6 +1373,7 @@ impl AnnotatedBuffer {
         let at = self.text.point;
         self.replace_with_bias(at..at, s.as_bytes(), before).is_ok()
     }
+    #[cfg(test)]
     pub fn append_utf8(&mut self, s: &str) -> bool {
         self.append_utf8_biased(s, false)
     }

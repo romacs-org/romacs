@@ -10,19 +10,19 @@ use crate::{Result, Vm};
 use std::collections::BTreeMap;
 
 trait CharacterCode {
-    fn is_ascii_whitespace(self) -> bool;
-    fn is_ascii_alphanumeric(self) -> bool;
-    fn is_ascii_digit(self) -> bool;
+    fn is_ascii_whitespace(&self) -> bool;
+    fn is_ascii_alphanumeric(&self) -> bool;
+    fn is_ascii_digit(&self) -> bool;
     fn to_digit(self, radix: u32) -> Option<u32>;
 }
 impl CharacterCode for u32 {
-    fn is_ascii_whitespace(self) -> bool {
+    fn is_ascii_whitespace(&self) -> bool {
         matches!(self, 9..=13 | 32)
     }
-    fn is_ascii_alphanumeric(self) -> bool {
-        matches!(self,48..=57|65..=90|97..=122)
+    fn is_ascii_alphanumeric(&self) -> bool {
+        matches!(self, 48..=57 | 65..=90 | 97..=122)
     }
-    fn is_ascii_digit(self) -> bool {
+    fn is_ascii_digit(&self) -> bool {
         matches!(self, 48..=57)
     }
     fn to_digit(self, radix: u32) -> Option<u32> {
@@ -559,10 +559,9 @@ impl Reader<'_, '_, '_, '_, '_> {
         let next = self.get();
         match next {
             Ok(c) => {
-                if let Some(c) = c {
-                    if let Err(e) = self.unget(c) {
-                        self.error = Some(e);
-                    }
+                if let Some(c) = c
+                    && let Err(e) = self.unget(c) {
+                    self.error = Some(e);
                 }
                 Self::dot_follows(c)
             }
@@ -700,7 +699,7 @@ impl Reader<'_, '_, '_, '_, '_> {
         }
         let mut digits = 0;
         let mut valid = true;
-        while let Some(c) = self.peek().filter(|c| c.is_ascii_alphanumeric()) {
+        while let Some(c) = self.peek().filter(CharacterCode::is_ascii_alphanumeric) {
             self.next()?;
             digits += 1;
             valid &= c.to_digit(radix).is_some();
@@ -715,7 +714,7 @@ impl Reader<'_, '_, '_, '_, '_> {
     fn numbered_dispatch(&mut self, first: u32, depth: usize) -> Result<usize> {
         let mut number = (first - 48) as u64;
         let mut prefix = format!("#{}", char::from_u32(first).unwrap());
-        while let Some(c) = self.peek().filter(|c| c.is_ascii_digit()) {
+        while let Some(c) = self.peek().filter(CharacterCode::is_ascii_digit) {
             self.next()?;
             prefix.push(char::from_u32(c).unwrap());
             number = number

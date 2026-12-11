@@ -183,7 +183,7 @@ fn content_digest(file: &std::fs::File, len: u64) -> std::io::Result<[u8; 32]> {
         }
     };
     let threads = chunks.min(8);
-    let parts: Vec<std::io::Result<Vec<(usize, [u8; 32])>>> = std::thread::scope(|scope| {
+    let parts: Vec<_> = std::thread::scope(|scope| {
         // A worker that cannot start (an address-space limit) leaves its
         // chunks to the others; this thread takes part too.
         let workers: Vec<_> = (1..threads)
@@ -1050,7 +1050,7 @@ impl World {
     /// into place, so another identity means another publication.
     fn publication(&self) -> Option<FileIdentity> {
         use std::os::unix::fs::MetadataExt;
-        let meta = host::metadata(&self.file(".json")).ok()?;
+        let meta = host::metadata(self.file(".json")).ok()?;
         Some(FileIdentity { device: meta.dev(), inode: meta.ino(), modified: (meta.mtime(), meta.mtime_nsec()) })
     }
 

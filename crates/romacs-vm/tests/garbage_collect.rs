@@ -261,7 +261,7 @@ fn a_long_finalizer_keeps_its_run_in_order() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.eval_source(setup).unwrap();
-    let mut value = |vm: &mut Vm, form: &str| vm.eval_source(&format!("(prin1-to-string {form})")).unwrap().display().unwrap();
+    let value = |vm: &mut Vm, form: &str| vm.eval_source(&format!("(prin1-to-string {form})")).unwrap().display().unwrap();
     vm.eval_source(long).unwrap();
     assert_eq!(value(&mut vm, automatic), serde_json::to_string(expected[0]).unwrap(), "automatic");
     vm.eval_source(long).unwrap();

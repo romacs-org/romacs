@@ -12,7 +12,7 @@ fn vm() -> Vm {
 }
 
 fn eval(vm: &mut Vm, source: &str) -> String {
-    vm.eval_source(source).and_then(|v| v.display()).unwrap_or_else(|e| format!("ERROR {e}"))
+    vm.eval_source(source).and_then(crate::Local::display).unwrap_or_else(|e| format!("ERROR {e}"))
 }
 
 /// SOURCE's signal as `(CONDITION . DATA)` printed, or its value.
@@ -55,11 +55,11 @@ fn thaw_gives_a_private_mutable_copy() {
 fn uncaptured_notes_name_the_object_and_the_path() {
     let mut vm = vm();
     assert_eq!(eval(&mut vm, "(condition-case e (freeze (list 1 (vector 2 (current-buffer)))) (error (list (car e) (cadr e) (eq (caddr e) (current-buffer)) (nth 3 e))))"), "(error \"Cannot freeze\" t (cdr car (aref 1)))");
-    assert_eq!(caught(&mut vm, "(freeze (lambda (x) x))").starts_with("(signalled error \"Cannot freeze\" "), true);
-    assert_eq!(caught(&mut vm, "(freeze (make-hash-table :weakness 'key))").contains("Cannot freeze"), true);
-    assert_eq!(caught(&mut vm, "(freeze (propertize \"s\" 'face (current-buffer)))").ends_with("((property 0)))"), true);
-    assert_eq!(caught(&mut vm, "(let ((h (make-hash-table))) (puthash 'k (point-marker) h) (freeze h))").ends_with("((value 0)))"), true);
-    assert_eq!(caught(&mut vm, "(freeze (symbol-function 'car))").contains("Cannot freeze"), true);
+    assert!(caught(&mut vm, "(freeze (lambda (x) x))").starts_with("(signalled error \"Cannot freeze\" "));
+    assert!(caught(&mut vm, "(freeze (make-hash-table :weakness 'key))").contains("Cannot freeze"));
+    assert!(caught(&mut vm, "(freeze (propertize \"s\" 'face (current-buffer)))").ends_with("((property 0)))"));
+    assert!(caught(&mut vm, "(let ((h (make-hash-table))) (puthash 'k (point-marker) h) (freeze h))").ends_with("((value 0)))"));
+    assert!(caught(&mut vm, "(freeze (symbol-function 'car))").contains("Cannot freeze"));
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn frozen_tables_hash_portably_across_region_ids_and_intern_orders() {
 fn frozen_values_compare_and_print_as_private_ones() {
     let mut vm = vm();
     assert_eq!(eval(&mut vm, "(let ((f (freeze (list \"a\" 1.5 (vector 'x) #s(r 1))))) (list (equal f (list \"a\" 1.5 (vector 'x) #s(r 1))) (= (sxhash-equal f) (sxhash-equal (list \"a\" 1.5 (vector 'x) #s(r 1)))) (format \"%S\" f) (prin1-to-string f)))"), "(t t \"(\\\"a\\\" 1.5 [x] #s(r 1))\" \"(\\\"a\\\" 1.5 [x] #s(r 1))\")");
-    assert_eq!(eval(&mut vm, "(let ((f (freeze (list 1 2 3)))) (list (length f) (nth 2 f) (memq 2 f) (mapcar #'1+ f) (apply #'+ f) (append f nil) (delq nil (mapcar (lambda (x) (and (= 1 (% x 2)) x)) f)) (string-match \"b\" (freeze (copy-sequence \"abc\")))))").replace("(2 3)", "(2 3)"), "(3 3 (2 3) (2 3 4) 6 (1 2 3) (1 3) 1)");
+    assert_eq!(eval(&mut vm, "(let ((f (freeze (list 1 2 3)))) (list (length f) (nth 2 f) (memq 2 f) (mapcar #'1+ f) (apply #'+ f) (append f nil) (delq nil (mapcar (lambda (x) (and (= 1 (% x 2)) x)) f)) (string-match \"b\" (freeze (copy-sequence \"abc\")))))"), "(3 3 (2 3) (2 3 4) 6 (1 2 3) (1 3) 1)");
 }
 
 /// The byte-op kernels read frozen operands as private ones and leave every

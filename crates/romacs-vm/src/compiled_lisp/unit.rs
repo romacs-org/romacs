@@ -366,12 +366,15 @@ fn object_kind(o: &Object) -> &'static str {
     }
 }
 
+/// A string's property intervals: START, END and each (key, value) reference.
+type RefIntervals = Vec<(usize, usize, Vec<(usize, Ref)>)>;
+
 /// A decoded node, its references still unresolved.
 enum Node {
     Cons(Ref, Ref),
     Float(f64),
     Bignum(Vec<u8>),
-    String(bool, Vec<u8>, Vec<(usize, usize, Vec<(usize, Ref)>)>),
+    String(bool, Vec<u8>, RefIntervals),
     Bytes(Vec<u8>),
     Vector(Vec<Ref>),
     Record(Vec<Ref>),

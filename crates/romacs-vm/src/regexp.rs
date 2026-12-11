@@ -450,7 +450,7 @@ impl Vm {
     /// The groups, in character positions, of the first match of
     /// MATCHER's pattern I in STRING; None when it does not match.
     pub(crate) fn string_matcher_groups(&mut self, matcher: &mut StringMatcher, i: usize, string: Value)
-        -> std::result::Result<Option<Vec<Option<(usize, usize)>>>, prim::Fault> {
+        -> std::result::Result<Option<crate::line_events::Registers>, prim::Fault> {
         let Some(registers) = self.string_matcher_search(matcher, i, MatcherText::String(string))? else { return Ok(None) };
         let view = self.str_view(string).ok_or_else(|| prim::Fault::Wrong("stringp", string))?;
         let input = Input::new(view.bytes(), view.chars, view.is_multibyte());
@@ -587,7 +587,7 @@ impl Vm {
     /// [`Self::string_match_no_data`]'s match, as its groups in character positions.
     pub(crate) fn string_match_groups(&mut self, pattern: Value, string: Value, key: Translation,
                                       translation: Option<regex::CaseTranslation>)
-        -> std::result::Result<Option<Vec<Option<(usize, usize)>>>, prim::Fault> {
+        -> std::result::Result<Option<crate::line_events::Registers>, prim::Fault> {
         let groups = self.string_search(pattern, string, key, translation)?
             .map(|(input, _, registers)| register_spans(&registers, |byte| Ok(input.character(byte))))
             .transpose();
@@ -606,7 +606,6 @@ impl Vm {
             let syntax = syntax::VmSyntax::new(vm, source);
             let armed = vm.arm_regexp_quit();
             let found = regex::re_search(compiled, &input.bytes, 0, input.bytes.len() as isize, &syntax, usize::MAX);
-            drop((syntax, compiled));
             vm.regexp_quit(armed)?;
             if regex::take_matcher_overflow() {
                 return Err(Fault::Text("error", regex::MATCHER_OVERFLOW_MESSAGE.into()));
@@ -635,7 +634,6 @@ impl Vm {
             input.remember(at_byte, at);
             let syntax = syntax::VmSyntax::new(vm, source);
             let found = regex::re_match(compiled, &input.bytes, at_byte, input.bytes.len(), &syntax, usize::MAX);
-            drop((syntax, compiled));
             if regex::take_matcher_overflow() { return Ok(None); }
             Ok(found.map(|(end, _)| input.character(end)))
         };
@@ -718,9 +716,8 @@ impl Vm {
             if from == Value::NIL {
                 self.mutator.regexp.groups[i] = None;
             } else {
-                if let Some(Object::Marker(m)) = self.object_if(from) {
-                    if m.buffer != Value::NIL { self.set_var(buffer_slot, m.buffer); }
-                }
+                if let Some(Object::Marker(m)) = self.object_if(from)
+                    && m.buffer != Value::NIL { self.set_var(buffer_slot, m.buffer); }
                 let a = self.regexp_match_position(from)?;
                 self.regexp_reseat(cell, from, reseat)?;
                 let (end_cell, end) = cells[i * 2 + 1];
@@ -1314,7 +1311,7 @@ impl Vm {
             let syntax: &dyn regex::SyntaxLookup = match &prepared { Some(prepared) => prepared, None => &regex::DefaultSyntaxLookup };
             let rebase = |base| { if let Some(p) = &prepared { p.set_base(base); } };
             let mut search = chunked::ChunkSearch::new(store_text, low, high, origin);
-            let (matched, failed) = search.run_repeat(compiled, syntax, &rebase, looking, count, limit, &mut point);
+            let (matched, failed) = search.run_repeat(chunked::Query { pat: compiled, syntax, rebase: &rebase }, looking, count, limit, &mut point);
             (matched, failed, search.overflow)
         };
         let character = |vm: &Self, byte: usize| vm.regexp_buffer_char(index, byte);

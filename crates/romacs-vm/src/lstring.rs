@@ -106,7 +106,7 @@ impl<'a> StrView<'a> {
         byte_parts(self.bytes, multibyte, size).map(move |part| chars_of(part, multibyte))
     }
 
-    pub(crate) fn to_owned(&self) -> OwnedStr {
+    pub(crate) fn to_owned(self) -> OwnedStr {
         OwnedStr {
             bytes: self.bytes.to_vec(),
             chars: self.chars,

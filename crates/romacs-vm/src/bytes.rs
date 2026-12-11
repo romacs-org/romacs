@@ -72,10 +72,10 @@ impl BufferState {
 }
 impl std::ops::Deref for BufferState {
     type Target = crate::modification::Modification;
-    fn deref(&self) -> &Self::Target { &*self.modification }
+    fn deref(&self) -> &Self::Target { &self.modification }
 }
 impl std::ops::DerefMut for BufferState {
-    fn deref_mut(&mut self) -> &mut Self::Target { &mut *self.modification }
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.modification }
 }
 #[derive(Clone, romacs_snapshot::Snapshot)]
 // GC_PUBLIC: buffer accessors
