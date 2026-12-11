@@ -317,3 +317,49 @@ fn a_capture_asked_again_ends_the_one_held_first() {
         (failed, 2),
     ]);
 }
+
+/// A press Lisp's mouse got before a capture, released while captured on
+/// a full queue: neither its surface release nor Lisp's holds the render
+/// thread, and Lisp's goes after the surface's, before the focus loss's
+/// reset.
+#[test]
+fn a_release_lisp_gets_while_captured_waits_in_order_on_a_full_queue() {
+    use winit::event::ElementState::{Pressed, Released};
+    let (mut app, emacs) = app_with_surface();
+    app.handle_pointer_command(PointerCommand::Subscribe(true));
+    app.handle_cursor_moved(WINDOW, winit::dpi::PhysicalPosition::new(260.0, 30.0));
+    app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);
+    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9, generation: 1 });
+    app.send_surface_pointer(events);
+    let _ = buttons_and_pointer(&emacs);
+    let filler = SurfacePointerEvent { surface_id: 0, kind: SurfacePointerKind::Leave, modifiers: 0, generation: 0 };
+    while app.comms.input_tx.try_send(InputEvent::SurfacePointer(filler)).is_ok() {}
+    let input = emacs.input_rx.clone();
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::iter::from_fn(|| input.recv_timeout(std::time::Duration::from_millis(500)).ok()).collect::<Vec<_>>()
+    });
+    let start = std::time::Instant::now();
+    app.handle_mouse_input(WINDOW, Released, MouseButton::Left);
+    app.pointer_window_event(WINDOW, &WindowEvent::Focused(false));
+    let held = start.elapsed();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        app.flush_surface_pointer(romacs_display_protocol::frame_time::observe_platform_now());
+        if app.surface_pointers.deadline().is_none() || std::time::Instant::now() > deadline { break }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let heard: Vec<String> = reader.join().expect("the reader").into_iter()
+        .map(|event| match event { InputEvent::Tracked { event, .. } => *event, event => event })
+        .filter_map(|event| match event {
+            InputEvent::SurfacePointer(e) if e.surface_id == 9 => Some(format!("surface {:?}", e.kind)),
+            InputEvent::PositionedPointer(input) => Some(format!("lisp {:?}", input.action)),
+            _ => None,
+        })
+        .collect();
+    assert!(held < std::time::Duration::from_millis(150), "the render thread waited {held:?}");
+    assert_eq!(heard.len(), 4, "{heard:#?}");
+    assert!(heard[0].starts_with("surface Button { button: 1, pressed: false"), "{heard:#?}");
+    assert!(heard[1].starts_with("lisp Button { button: 1, pressed: false"), "{heard:#?}");
+    assert_eq!(heard[2..], ["surface Reset(FocusLost)", "surface Capture(Released)"]);
+}

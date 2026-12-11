@@ -312,6 +312,13 @@ impl InputCutoff {
 
 /// Whether EVENT is a pointer's button or wheel, whose click count reads
 /// when the platform delivered it, however late it is read.
+/// A pointer action's delivery, from now: none for other input.
+fn pointer_delivery(event: &InputEvent) -> Option<romacs_display_protocol::input_progress::InputDelivery> {
+    is_pointer_action(event).then(|| {
+        romacs_display_protocol::input_progress::InputDelivery::with_ingress(Some(romacs_display_protocol::frame_time::observe_platform_now()))
+    })
+}
+
 fn is_pointer_action(event: &InputEvent) -> bool {
     matches!(
         event,
@@ -697,11 +704,25 @@ impl RenderComms {
         if let InputEvent::WindowResize { width, height, emacs_frame_id, .. } = event {
             self.tell(Fact::WindowSize { frame: emacs_frame_id, width, height });
         }
-        let delivery = is_pointer_action(&event).then(|| {
-            romacs_display_protocol::input_progress::InputDelivery::with_ingress(Some(romacs_display_protocol::frame_time::observe_platform_now()))
-        });
+        let delivery = pointer_delivery(&event);
         let terminal = matches!(event, InputEvent::WindowClose { emacs_frame_id: 0 });
         self.queue_input(event, delivery, terminal);
+    }
+
+    /// EVENT as `send_input` queues it, traced and stamped, for a sender
+    /// that queues it itself without waiting on a full queue.
+    pub(crate) fn prepared_input(&self, event: InputEvent) -> InputEvent {
+        let delivery = pointer_delivery(&event);
+        self.stamped(event, delivery)
+    }
+
+    /// EVENT traced, and with DELIVERY, stamped as the queue takes it.
+    fn stamped(&self, event: InputEvent, delivery: Option<romacs_display_protocol::input_progress::InputDelivery>) -> InputEvent {
+        Self::trace_input_received(&event);
+        match self.stamp_delivery(&event, delivery) {
+            Some(delivery) => InputEvent::Tracked { delivery, event: Box::new(event) },
+            None => event,
+        }
     }
 
     pub(super) fn send_window_close(&self, emacs_frame_id: u64, terminal: bool) {
@@ -746,11 +767,7 @@ impl RenderComms {
         if let InputEvent::WindowClose { emacs_frame_id } = event {
             self.tell(Fact::FrameClosed(emacs_frame_id));
         }
-        Self::trace_input_received(&event);
-        let event = match self.stamp_delivery(&event, delivery) {
-            Some(delivery) => InputEvent::Tracked { delivery, event: Box::new(event) },
-            None => event,
-        };
+        let event = self.stamped(event, delivery);
         let log_delivery = Self::should_log_delivery(&event);
         let event_name = Self::event_name(&event);
         if is_lossy_input_event(&event) {

@@ -354,11 +354,17 @@ impl RenderApp {
 
     /// ACTION at AT, the window's pointer, as Lisp's mouse event.
     fn send_positioned(&mut self, window_id: WindowId, at: &PointerAt, action: PointerAction) {
-        let Some(window_state) = self.frame_windows.get_by_winit(window_id) else { return };
+        if let Some(event) = self.positioned(window_id, at, action) {
+            self.comms.send_input(event);
+        }
+    }
+
+    /// ACTION at AT, the window's pointer, as the event Lisp's mouse reads.
+    fn positioned(&self, window_id: WindowId, at: &PointerAt, action: PointerAction) -> Option<InputEvent> {
+        let window_state = self.frame_windows.get_by_winit(window_id)?;
         let (x, y, target_frame_id) = at.place;
         let position = PointerPosition { x, y, target_frame_id };
-        let event = Self::positioned_pointer_input_event(&window_state.render, at.owner, position, action);
-        self.comms.send_input(event);
+        Some(Self::positioned_pointer_input_event(&window_state.render, at.owner, position, action))
     }
 
     pub(super) fn handle_mouse_input(
@@ -401,12 +407,14 @@ impl RenderApp {
         if !pressed {
             self.end_press_before_capture(window_id, number);
         }
+        // Behind the surface's own release, never waiting on a full queue.
         if !pressed
             && self.surface_pointers.lisp_release_while_captured(number)
             && let Some(at) = self.pointer_at(window_id, false)
         {
             let action = PointerAction::Button { button: u32::from(number), pressed, modifiers: self.modifiers };
-            self.send_positioned(window_id, &at, action);
+            let event = self.positioned(window_id, &at, action).map(|event| self.comms.prepared_input(event));
+            self.send_in_order(event);
         }
     }
 

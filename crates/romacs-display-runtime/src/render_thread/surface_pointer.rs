@@ -53,8 +53,9 @@ pub(super) struct SurfacePointers {
     pending: PendingPointer,
     /// What could not go yet, the evaluator's queue full, in order: it
     /// goes before anything newer; a motion or wheel turn folds into the
-    /// last one, so it grows only with clicks and the like.
-    outbox: VecDeque<SurfacePointerEvent>,
+    /// last one, so it grows only with clicks and the like. A release
+    /// Lisp's mouse gets while captured waits here too, in its place.
+    outbox: VecDeque<InputEvent>,
     /// When motion last went, or a full queue last held the outbox back.
     last_flush: Option<EventTime>,
     /// The surface the pointer is over, of those Lisp gets.
@@ -208,11 +209,14 @@ impl SurfacePointers {
 
     /// EVENT goes after everything before it, folded into the last when
     /// it can be.
-    fn queue(&mut self, event: SurfacePointerEvent) {
-        match self.outbox.back_mut() {
-            Some(last) if let Some(folded) = fold(*last, event) => *last = folded,
-            _ => self.outbox.push_back(event),
+    fn queue(&mut self, event: InputEvent) {
+        if let (Some(InputEvent::SurfacePointer(last)), InputEvent::SurfacePointer(new)) = (self.outbox.back_mut(), &event)
+            && let Some(folded) = fold(*last, *new)
+        {
+            *last = folded;
+            return;
         }
+        self.outbox.push_back(event);
     }
 }
 
@@ -231,15 +235,21 @@ impl RenderApp {
     /// queue takes them now; the rest waits in the outbox, never holding
     /// the render thread.
     pub(super) fn send_surface_pointer(&mut self, events: impl IntoIterator<Item = SurfacePointerEvent>) {
-        for pointer in events {
-            self.surface_pointers.queue(pointer);
+        self.send_in_order(events.into_iter().map(InputEvent::SurfacePointer));
+    }
+
+    /// Send EVENTS, ready to queue (`EmacsComms::prepared_input`), after
+    /// all surface pointer events before them, without waiting.
+    pub(super) fn send_in_order(&mut self, events: impl IntoIterator<Item = InputEvent>) {
+        for event in events {
+            self.surface_pointers.queue(event);
         }
         let outbox = &mut self.surface_pointers.outbox;
-        while let Some(&pointer) = outbox.front() {
-            match self.comms.input_tx.try_send(InputEvent::SurfacePointer(pointer)) {
-                Err(crossbeam_channel::TrySendError::Full(_)) => break,
-                // Sent, or no evaluator left to hear it.
-                _ => { outbox.pop_front(); }
+        while let Some(event) = outbox.pop_front() {
+            // Sent, or no evaluator left to hear it, unless the queue is full.
+            if let Err(crossbeam_channel::TrySendError::Full(event)) = self.comms.input_tx.try_send(event) {
+                outbox.push_front(event);
+                break;
             }
         }
     }
