@@ -33,6 +33,11 @@
   "Return normalized MAILDIR path for account NAME relative to ROOT."
   (romacs-mail--normalize-maildir name maildir (or root romacs-mail-root)))
 
+(defun romacs-mail-account-get (plist key &optional fallback)
+  "Return KEY from account PLIST, falling back to its `:provider' defaults."
+  (romacs-mail--plist-get-or
+   plist key (romacs-mail--provider-defaults (plist-get plist :provider)) fallback))
+
 (defun romacs-mail-known-folders ()
   "Return cached daemon mail folders list, or nil when not fetched yet."
   (and (boundp 'romacs-mail--folders) romacs-mail--folders))
