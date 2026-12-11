@@ -351,9 +351,9 @@ fn a_filled_box_matches_whole_over_adjacent_ink() {
         frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
         let row = frame_b.slot_row(16.0);
         frame_b.add_char('f', (12.0, 16.0, row), (10.0, 18.0, 12.0), FaceId::new(1), BoxVerticalEdges::Both);
-        if let Some(FrameGlyph::Char { composed, .. }) = frame_b.glyphs.last_mut() {
+        frame_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { composed, .. } = glyph {
             *composed = Some("ffi".into());
-        }
+        });
         frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
         frame_b.add_stretch((20.0, 25.0, frame_b.slot_row(25.0)), (4.0, 5.0), Color::new(0.2, 0.7, 0.2, 0.53), FaceId::new(1), romacs_display_protocol::frame_glyphs::StretchLook::default());
 
@@ -384,10 +384,7 @@ fn typing_slot(frame: &mut romacs_display_protocol::FrameGlyphBuilder<'_>, ch: c
     };
     let mut add = |ch, x, width| {
         frame.add_char(ch, (x, y, frame.slot_row(y)), (width, ROW, 9.0), FaceId::new(NORMAL), BoxVerticalEdges::Both);
-        let Some(FrameGlyph::Char { slot_id, .. }) = frame.glyphs.last_mut() else {
-            unreachable!("add_char appends a character")
-        };
-        *slot_id = slot;
+        frame.edit_last_glyph(|glyph| if let FrameGlyph::Char { slot_id, .. } = glyph { *slot_id = slot; });
     };
     if ch == '@' {
         add('i', x, 4.0);

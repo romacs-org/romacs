@@ -9,10 +9,9 @@ use crate::fringe::{self, RowMarks};
 use crate::line::{LineText, LineView, Lines};
 use crate::rows::{Cache, drawn};
 use crate::faces::Faces;
-use crate::wrap::{Ask, Clip, Context, Fill, Ink, Mode, Op, Pointed, Restart, Row as Wrapped, Started, Walk, Walked, settled_cursor};
-use crate::{CursorRect, Metrics, add_cursor, ink, px};
-use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole, StretchLook};
-use romacs_display_protocol::image::ImageSourceRect;
+use crate::wrap::{Ask, Clip, Context, Mode, Pointed, Restart, Row as Wrapped, Started, Walk, Walked, settled_cursor};
+use crate::{CursorRect, Metrics, add_cursor, frozen, ink, px};
+use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole};
 use romacs_display_protocol::{Color, DisplayWindowId, FaceId, Rect};
 use std::ops::Not;
 use crate::faces::Fonts;
@@ -345,14 +344,13 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut frame: Option<&mut Fr
         return Ok(view.end);
     }
     let (metrics, glyphless) = published.expect("a paint published its faces");
-    let ids = Ids { base: face_base, len: u32::try_from(snapshot.faces.len()).map_err(|e| e.to_string())? };
-    let (area, room) = (Rect::new(ox, oy, px::of(snapshot.width), body_height), ink::Room::of(&snapshot.chrome, padding));
+    let ids = frozen::Ids { base: face_base, len: u32::try_from(snapshot.faces.len()).map_err(|e| e.to_string())? };
+    let area = Rect::new(ox, oy, px::of(snapshot.width), body_height);
+    let placing = frozen::Window { id: window, area, room: ink::Room::of(&snapshot.chrome, padding), ids };
     for placed in &view.placed {
-        let slots = pass.slots(&placed.seen);
         let origin = (ox - placed.shift, oy + placed.y);
-        let from = frame.glyphs.len();
-        if let Some(ops) = &placed.row.ops { emit(frame, ops, origin, slots, ids, &kept.cache.line(placed.seen.key), kept.fonts); }
-        ink::clip_row(frame, from, area, room, placed.shift > 0.0, !placed.row.continued && placed.row.truncated);
+        let cut = (placed.shift > 0.0, !placed.row.continued && placed.row.truncated);
+        if let Some(row) = &placed.row.ops { frozen::place(frame, (row, pass.slots(&placed.seen)), (origin, cut.0, cut.1), &placing, kept.fonts); }
         if placed.left_mark {
             crate::glyph(frame, left_glyph, ox + placed.x0, oy + placed.y, metrics[0], FaceId::new(face_base));
         }
@@ -407,74 +405,6 @@ fn window_metrics(pass: &mut Pass, index: usize, published: Option<&[Metrics]>, 
     // A character of the bands or the text shows in nearly every face a
     // window names; only one that none does answers zeros.
     if index == 0 || pass.keeps(index) || pass.shown(kept)?[index].used { pass.metrics(index, kept) } else { Ok((0.0, 0.0, 0.0, 0.0)) }
-}
-
-/// The face ids a window's table takes in its frame: BASE its first, LEN
-/// its length.
-#[derive(Clone, Copy)]
-struct Ids {
-    base: u32,
-    len: u32,
-}
-
-impl Ids {
-    /// The id INK names: the face at its slot's table index (SLOTS), or
-    /// that face's digit or box-line face, published above the table's
-    /// band copies.
-    fn of(self, ink: Ink, slots: &[u32]) -> FaceId {
-        let derived = self.base + 3 * self.len;
-        match ink {
-            Ink::Face(slot) => FaceId::new(self.base + slots[slot as usize]),
-            Ink::Digits(slot) => FaceId::new(derived + 2 * slots[slot as usize]),
-            Ink::Line(slot) => FaceId::new(derived + 2 * slots[slot as usize] + 1),
-        }
-    }
-}
-
-/// Paint OPS, a row's glyphs, in FRAME with the row's origin at ORIGIN,
-/// its line LINE's slots at the table indexes SLOTS.
-fn emit(frame: &mut FrameGlyphBuilder<'_>, ops: &[Op], (ex, ey): (f32, f32), slots: &[u32], ids: Ids, line: &LineText, fonts: &mut Fonts<'_>) {
-    let fill = |fill: Fill| match fill {
-        Fill::Background(slot) => line.faces[slot as usize].background,
-        Fill::Foreground(slot) => line.faces[slot as usize].foreground,
-        Fill::Pixel(pixel) => Color::from_pixel(pixel),
-    };
-    // The grid row of the row's top, where most of its glyphs are. A
-    // glyph raised by DY keeps the slot it has unraised.
-    let top = frame.slot_row(ey);
-    let raised = |y: f32, dy: f32| if dy == 0.0 { y } else { y + dy };
-    for op in ops {
-        let mark = frame.glyphs.len();
-        match op {
-            Op::Char { ch, x, y, dy, width, height, ascent, ink, edges, byte: shows } => {
-                let row = if *y == 0.0 { top } else { frame.slot_row(ey + y) };
-                frame.add_char(*ch, (ex + x, raised(ey + y, *dy), row), (*width, *height, *ascent), ids.of(*ink, slots), *edges);
-                frame.set_char_bytes(mark, *shows);
-            }
-            Op::Composed { text, ch, x, dy, width, height, ascent, slot, edges, byte: shows } => {
-                let id = ids.of(Ink::Face(*slot), slots);
-                if let Some(resolver) = fonts.resolver() { crate::publish_selected_glyph(frame, resolver, id, text); }
-                frame.add_composed_char((text, *ch), (ex + x, raised(ey, *dy), top), (*width, *height, *ascent), id, *edges);
-                frame.set_char_bytes(mark, *shows);
-            }
-            Op::Stretch { x, y, dy, width, height, fill: colour, ink, edges, tree, rule } => {
-                let look = StretchLook { edges: *edges, tree: tree.clone(), rule: *rule };
-                frame.add_stretch((ex + x, raised(ey + y, *dy), frame.slot_row(ey + y)), (*width, *height), fill(*colour), ids.of(*ink, slots), look);
-            }
-            Op::Image { image, x, y, dy, width, height, source, slot, face } => {
-                let source = ImageSourceRect::new(source[0], source[1], source[2], source[3]).unwrap_or(ImageSourceRect::FULL);
-                // The face's background under the image is its body's; the
-                // slot's stretch paints the margins, where a relief goes.
-                let slot = Rect::new(ex + slot[0], raised(ey + slot[1], *dy), slot[2], slot[3]);
-                let at = (ex + x, raised(ey + y, *dy), frame.slot_row(ey + y));
-                frame.add_image((romacs_display_protocol::ImageId::new(*image), source), at, (*width, *height), slot, ids.of(Ink::Face(*face), slots));
-            }
-            Op::Surface { surface, x, y, dy, width, height, face } => {
-                let at = (ex + x, raised(ey + y, *dy), frame.slot_row(ey + y));
-                frame.add_surface(romacs_display_protocol::SurfaceId::new(*surface), at, (*width, *height), ids.of(Ink::Face(*face), slots));
-            }
-        }
-    }
 }
 
 /// The context SEEN's line is laid out in for this window.

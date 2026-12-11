@@ -1404,8 +1404,8 @@ fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paints: Paints, 
         "points":snapshot.windows.iter().map(|w| json!({"id":w.snapshot.id,"point_byte":vm.published_buffer_byte(w.snapshot.id, w.snapshot.point_byte)})).collect::<Vec<_>>() })); }
     let glyphs: Vec<_> = std::iter::once(&frame).chain(&children).filter(|_| SCENE_DUMPS.load(std::sync::atomic::Ordering::Relaxed)).flat_map(|frame| {
         let (id, origin) = (frame.frame_placement.frame().get(), frame.frame_placement.outer_in_parent());
-        frame.glyphs.iter().filter_map(move |glyph| {
-            if let romacs_display_protocol::FrameGlyph::Char { char, composed, row_role, face_id, x, y, clip_rect, .. } = glyph {
+        frame.glyphs().filter_map(move |glyph| {
+            if let romacs_display_protocol::FrameGlyph::Char { char, composed, row_role, face_id, x, y, clip_rect, .. } = &glyph {
                 let face = &frame.faces[face_id];
                 Some(json!({"char":char,"composed":composed,"role":format!("{row_role:?}"),"foreground":hex(face.foreground),
                     "background":hex(face.background),"x":x + origin.x(),"y":y + origin.y(),"clip":clip_rect,"frame":id}))
@@ -1516,12 +1516,12 @@ fn paint_prompt(
     let (glyphs, mut ends) = engine.layout_frame(snapshot, presentation, cursor)?;
     let (children, child_ends) = engine.layout_children(snapshot, presentation, cursor)?;
     ends.extend(child_ends);
-    let count = glyphs.glyphs.len();
+    let count = glyphs.len();
     let observed = SCENE_DUMPS.load(std::sync::atomic::Ordering::Relaxed).then(|| {
         std::iter::once(&glyphs).chain(&children).flat_map(|frame| {
             let (id, origin) = (frame.frame_placement.frame().get(), frame.frame_placement.outer_in_parent());
-            frame.glyphs.iter().filter_map(move |glyph| {
-                if let romacs_display_protocol::FrameGlyph::Char { char, row_role, x, y, clip_rect, .. } = glyph {
+            frame.glyphs().filter_map(move |glyph| {
+                if let romacs_display_protocol::FrameGlyph::Char { char, row_role, x, y, clip_rect, .. } = &glyph {
                     Some(json!({"char":char,"role":format!("{row_role:?}"),"x":x + origin.x(),"y":y + origin.y(),"clip":clip_rect,"frame":id}))
                 } else { None }
             })

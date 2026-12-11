@@ -12,7 +12,7 @@ impl WgpuRenderer {
     /// borders.
     pub(super) fn collect_chrome_layers(&mut self, params: &FrameParams<'_>) -> ChromeLayerVertices {
         let mut borders = Vec::new();
-        for glyph in &params.frame_glyphs.glyphs {
+        for glyph in params.frame_glyphs.rows.loose_glyphs() {
             self.push_border(&mut borders, glyph, params.offset);
         }
         self.chrome_layers(params, borders)

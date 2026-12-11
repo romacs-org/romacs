@@ -1,7 +1,7 @@
 //! Constructors, faces, cursors and queries of [`FrameGlyphBuffer`]; glyphs
 //! are added through [`super::FrameGlyphBuilder`].
 
-use super::{FrameGlyph, FrameGlyphBuffer, FringeBitmapData, Glyphs, MaterializedFaceData, WindowCursor};
+use super::{FrameGlyph, FrameGlyphBuffer, FrameRows, FringeBitmapData, MaterializedFaceData, WindowCursor};
 use crate::cursor::CursorStyle;
 use crate::face::{BoxType, Face, FaceAttributes, UnderlineStyle};
 use crate::types::{Color, DisplayWindowId, FaceId, ImageId, Px};
@@ -78,7 +78,7 @@ impl FrameGlyphBuffer {
     /// reserved for a layout to fill.
     #[must_use]
     pub fn with_glyphs(width: f32, height: f32, glyphs: Vec<FrameGlyph>) -> Self {
-        Self { width, height, glyphs: glyphs.into(), ..Self::unreserved() }
+        Self { width, height, rows: glyphs.into(), ..Self::unreserved() }
     }
 
     /// An empty buffer that has allocated nothing.
@@ -99,7 +99,7 @@ impl FrameGlyphBuffer {
             background_alpha: 1.0,
             layer: crate::layer::Layer::default(),
             layout_identity: 0,
-            glyphs: Glyphs::default(),
+            rows: FrameRows::default(),
             panes: Vec::new(),
             busy_logo_text_area: None,
             busy_logo_owner_areas: Vec::new(),
@@ -249,11 +249,40 @@ impl FrameGlyphBuffer {
         self.window_cursors.iter().find(|c| c.active)
     }
 
-    /// Image assets whose lifetime is extended by this immutable frame.
+    /// Image assets whose lifetime is extended by this immutable frame:
+    /// only rows that hold images are looked through.
     pub fn referenced_images(&self) -> impl Iterator<Item = ImageId> + '_ {
-        // A frame without images is not looked through.
-        let looked = if self.glyphs.has_images() { self.glyphs.len() } else { 0 };
-        self.glyphs.iter().take(looked).filter_map(FrameGlyph::image_id)
+        self.rows.rows().filter(|row| row.flags().images).flat_map(crate::display_rows::FrameRow::glyphs).filter_map(|glyph| glyph.image_id())
+    }
+
+    /// Every glyph, as layout drew it.
+    pub fn glyphs(&self) -> impl Iterator<Item = FrameGlyph> + '_ {
+        self.rows.glyphs()
+    }
+
+    /// A copy of every glyph, for a test or a dump to read by index.
+    #[must_use]
+    pub fn glyph_list(&self) -> Vec<FrameGlyph> {
+        self.rows.glyphs().collect()
+    }
+
+    /// Whether any glyph draws media: an image or a shader surface.
+    #[must_use]
+    pub fn has_media(&self) -> bool {
+        let flags = self.rows.flags();
+        flags.images || flags.surfaces
+    }
+
+    /// Whether any glyph is an image.
+    #[must_use]
+    pub fn has_images(&self) -> bool {
+        self.rows.flags().images
+    }
+
+    /// Whether any glyph is a shader surface.
+    #[must_use]
+    pub fn has_surfaces(&self) -> bool {
+        self.rows.flags().surfaces
     }
 
     /// Return a mutable reference to the active (selected window's) cursor.
@@ -263,11 +292,11 @@ impl FrameGlyphBuffer {
 
     /// Get glyph count
     pub fn len(&self) -> usize {
-        self.glyphs.len()
+        self.rows.len()
     }
 
     /// Check if empty
     pub fn is_empty(&self) -> bool {
-        self.glyphs.is_empty()
+        self.rows.is_empty()
     }
 }

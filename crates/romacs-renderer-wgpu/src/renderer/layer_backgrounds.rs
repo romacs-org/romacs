@@ -73,7 +73,7 @@ impl RowBgBands {
     #[cfg(test)]
     pub(super) fn collect(frame: &FrameGlyphBuffer, faces: &FrameFaceMap) -> Self {
         let mut bands = RowBgBandsBuilder::default();
-        for glyph in &frame.glyphs {
+        for glyph in &frame.glyph_list() {
             bands.note(frame, faces, glyph);
         }
         bands.finish()

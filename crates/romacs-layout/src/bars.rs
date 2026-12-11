@@ -11,7 +11,7 @@ use romacs_layout_input::{BandMarks, Columns, MeasureInput, NoFont, BAND_ACCENT,
 pub(crate) fn paint_bars(frame: &mut FrameGlyphBuffer, snapshot: &FrameSnapshot, store: &mut Store) -> Result<(), String> {
     let frame = &mut FrameGlyphBuilder::new(frame);
     if snapshot.tab_bar.is_some() || snapshot.pane_headers.is_some() {
-        frame.glyphs.begin_bars();
+        frame.rows.begin_bars();
         if let Some(tab_bar) = &snapshot.tab_bar { paint_tab_bar(frame, tab_bar, snapshot.width as f32, store.resolver()?, &snapshot.no_font)?; }
         if let Some(headers) = &snapshot.pane_headers { crate::pane_headers::paint_pane_headers(frame, headers, store)?; }
     }
@@ -52,7 +52,7 @@ fn paint_tab_bar(frame: &mut FrameGlyphBuilder<'_>, tab_bar: &TabBarSnapshot, wi
             }
             None => {
                 crate::glyph_of(frame, ch, x, 0.0, advance, (ascent, height), id);
-                frame.glyphs.len() - 1
+                frame.rows.len() - 1
             }
         };
         // Boxed characters side by side are one box run (IT_APPLY_FACE_BOX).
@@ -69,8 +69,8 @@ fn paint_tab_bar(frame: &mut FrameGlyphBuilder<'_>, tab_bar: &TabBarSnapshot, wi
 /// and width, in its text's order. Only the bars are read, not every
 /// glyph of the frame's windows.
 pub fn tab_bar_extents(frame: &FrameGlyphBuffer) -> Vec<(f32, f32)> {
-    frame.glyphs.bars().iter().filter_map(|glyph| match glyph {
-        romacs_display_protocol::FrameGlyph::Char { row_role: GlyphRowRole::TabBar, x, width, .. } => Some((*x, *width)),
+    frame.rows.bar_rows().iter().flat_map(romacs_display_protocol::FrameRow::glyphs).filter_map(|glyph| match glyph {
+        romacs_display_protocol::FrameGlyph::Char { row_role: GlyphRowRole::TabBar, x, width, .. } => Some((x, width)),
         _ => None,
     }).collect()
 }
@@ -266,7 +266,7 @@ pub(crate) fn paint_band_glyphs(frame: &mut FrameGlyphBuilder<'_>, band: &Marked
     let fill = |frame: &mut FrameGlyphBuilder<'_>, run: &mut Vec<_>, from: f32, to: f32| {
         if band_box.is_some() && to > from {
             frame.add_stretch((from, bounds.y, frame.slot_row(bounds.y)), (to - from, bounds.height), color(background), band_id, StretchLook::default());
-            run.push((frame.glyphs.len() - 1, from, to - from, band_box));
+            run.push((frame.rows.len() - 1, from, to - from, band_box));
         }
     };
     let mut filled = bounds.x + band.accent.map_or(0.0, |_| BAND_ACCENT);
@@ -281,12 +281,12 @@ pub(crate) fn paint_band_glyphs(frame: &mut FrameGlyphBuilder<'_>, band: &Marked
         let at = match glyphless.get(index, shown) {
             Some(glyph) => {
                 let at = glyphless.paint(frame, index, glyph, left, y, (ascent, height), id, true, 0.0);
-                if boxes && matches!(frame.glyphs.get(at + 1), Some(romacs_display_protocol::FrameGlyph::Char { .. })) { frame.glyphs.remove(at + 1); }
+                if boxes && matches!(frame.rows.get(at + 1), Some(romacs_display_protocol::FrameGlyph::Char { .. })) { frame.rows.remove(at + 1); }
                 at
             }
             None => {
                 frame.add_char(shown, (left, y, row), (width, height, ascent), id, romacs_display_protocol::BoxVerticalEdges::Both);
-                frame.glyphs.len() - 1
+                frame.rows.len() - 1
             }
         };
         if boxes && (own.is_some() || band_box.is_none()) { run.push((at, left, width, own)); }

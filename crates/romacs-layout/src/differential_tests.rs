@@ -441,20 +441,20 @@ fn sent_frames_share_glyphs_and_keep_them_through_cursor_edits() {
         let frame = frame(vec![window.clone()]);
         let (painted, _) = engine.layout_frame(&std::rc::Rc::new(frame.clone()), step as u64 + 1, cursor).unwrap();
         let kept = &engine.last.as_ref().unwrap().frame;
-        assert!(painted.glyphs.shares(&kept.glyphs), "step {step}: the frame sent is not a copy of the one kept");
-        sent.push((painted.glyphs.to_vec(), painted));
+        assert!(painted.rows.shares(&kept.rows), "step {step}: the frame sent is not a copy of the one kept");
+        sent.push((painted.glyph_list(), painted));
         for (n, (glyphs, earlier)) in sent.iter().enumerate() {
-            assert_eq!(&earlier.glyphs.to_vec(), glyphs, "step {step}: frame {n} sent earlier changed");
+            assert_eq!(&earlier.glyph_list(), glyphs, "step {step}: frame {n} sent earlier changed");
         }
         both(&mut engine, &frame, 100 + step as u64);
     }
     // A frame sent and then edited by its receiver leaves the engine's alone.
     let (mut painted, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), 200, cursor).unwrap();
-    let kept = engine.last.as_ref().unwrap().frame.glyphs.to_vec();
-    painted.glyphs.clear();
-    assert_eq!(engine.last.as_ref().unwrap().frame.glyphs.to_vec(), kept);
+    let kept = engine.last.as_ref().unwrap().frame.glyph_list();
+    painted.rows.clear();
+    assert_eq!(engine.last.as_ref().unwrap().frame.glyph_list(), kept);
     let (again, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window])), 201, cursor).unwrap();
-    assert_eq!(again.glyphs.to_vec(), kept, "the next blink frame has the kept glyphs");
+    assert_eq!(again.glyph_list(), kept, "the next blink frame has the kept glyphs");
 }
 
 /// FRAME, 30 pixels taller, with window 1's pane header across its foot:
@@ -485,7 +485,7 @@ fn a_changed_bar_alone_walks_no_window() {
     let (first, _) = engine.layout_frame(&std::rc::Rc::new(barred(&window, "12:00")), 1, cursor).unwrap();
     // Checked against the whole layout (`Store::check`).
     let (painted, _) = engine.layout_frame(&std::rc::Rc::new(barred(&window, "12:01")), 2, cursor).unwrap();
-    assert!(painted.glyphs.shares(&first.glyphs));
+    assert!(painted.rows.shares(&first.rows));
     assert_eq!(painted.window_cursors, first.window_cursors);
     engine.store.check = false;
     let walked = engine.counts().0;
@@ -509,9 +509,9 @@ fn a_moved_point_repaints_the_bar_and_shares_the_windows_glyphs() {
         let frame = barred(&window, &format!("{point}:0   *scratch*"));
         let (painted, _) = engine.layout_frame(&std::rc::Rc::new(frame.clone()), step as u64 + 1, cursor).unwrap();
         if let Some(held) = &held {
-            assert!(painted.glyphs.shares(held), "step {step}: the windows' glyphs were copied");
+            assert!(painted.rows.shares(held), "step {step}: the windows' glyphs were copied");
         }
-        held = Some(painted.glyphs);
+        held = Some(painted.rows.clone());
         both(&mut engine, &frame, 100 + step as u64);
     }
 }
@@ -599,7 +599,7 @@ fn a_changed_tree_alone_paints_the_new_connector() {
     let width = StretchWidth::Width { width: 30, zero_ok: false };
     let drawn = |engine: &mut LayoutEngine, window: &WindowSnapshot| -> Vec<romacs_display_protocol::TreeConnector> {
         let (painted, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), 1, None).unwrap();
-        painted.glyphs.iter().filter_map(|glyph| match glyph {
+        painted.glyph_list().iter().filter_map(|glyph| match glyph {
             romacs_display_protocol::FrameGlyph::Stretch { tree: Some(tree), .. } => Some(**tree), _ => None }).collect()
     };
     for lit in [0, 0b1, 0] {
@@ -645,10 +645,10 @@ fn a_tree_connector_survives_vscroll_on_a_tall_row() {
     window.vscroll_px = 0;
     both(&mut engine, &frame(vec![window.clone()]), 1);
     let (painted, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), 1, None).unwrap();
-    let row2_y = painted.glyphs.iter().find_map(|g| match g {
+    let row2_y = painted.glyph_list().iter().find_map(|g| match g {
         romacs_display_protocol::FrameGlyph::Char { char: 'a', y, .. } => Some(*y), _ => None,
     }).unwrap();
-    let (ty, th) = painted.glyphs.iter().find_map(|g| match g {
+    let (ty, th) = painted.glyph_list().iter().find_map(|g| match g {
         romacs_display_protocol::FrameGlyph::Stretch { y, height, tree: Some(_), .. } => Some((*y, *height)), _ => None,
     }).unwrap();
     assert_eq!((ty, th), (0.0, row2_y));
@@ -656,7 +656,7 @@ fn a_tree_connector_survives_vscroll_on_a_tall_row() {
     window.vscroll_px = 24;
     both(&mut engine, &frame(vec![window.clone()]), 2);
     let (scrolled, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), 2, None).unwrap();
-    let (sy, sh) = scrolled.glyphs.iter().find_map(|g| match g {
+    let (sy, sh) = scrolled.glyph_list().iter().find_map(|g| match g {
         romacs_display_protocol::FrameGlyph::Stretch { y, height, tree: Some(_), .. } => Some((*y, *height)), _ => None,
     }).unwrap();
     assert_eq!((sy, sh), (-24.0, row2_y));
@@ -665,7 +665,7 @@ fn a_tree_connector_survives_vscroll_on_a_tall_row() {
     assert!(f64::from(window.vscroll_px) > f64::from(row2_y));
     both(&mut engine, &frame(vec![window.clone()]), 3);
     let (gone, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), 3, None).unwrap();
-    assert!(gone.glyphs.iter().all(|g| !matches!(g, romacs_display_protocol::FrameGlyph::Stretch { tree: Some(_), .. })));
+    assert!(gone.glyph_list().iter().all(|g| !matches!(g, romacs_display_protocol::FrameGlyph::Stretch { tree: Some(_), .. })));
 }
 
 /// A `(space :align-to right :rule hairline)` in a truncating window with
@@ -682,10 +682,10 @@ fn an_edge_aligned_rule_survives_a_truncating_window_without_a_fringe() {
     window.stretches = vec![Stretch { byte: 2, width: StretchWidth::AlignTo(120), tree: None, rule: Some(RuleStyle::Hairline) }];
     both(&mut engine, &frame(vec![window.clone()]), 1);
     let (painted, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window])), 1, None).unwrap();
-    let rule = painted.glyphs.iter().find_map(|g| match g {
+    let rule = painted.glyph_list().iter().find_map(|g| match g {
         romacs_display_protocol::FrameGlyph::Stretch { x, width, rule: Some(_), .. } => Some((*x, *width)), _ => None,
     });
     // Liberation Mono at 20px: 12px columns; the `$' column starts at 108.
     assert_eq!(rule, Some((24.0, 84.0)), "the rule ends at the truncation glyph's column");
-    assert!(!painted.glyphs.iter().any(|g| matches!(g, romacs_display_protocol::FrameGlyph::Char { char: '$', .. })));
+    assert!(!painted.glyph_list().iter().any(|g| matches!(g, romacs_display_protocol::FrameGlyph::Char { char: '$', .. })));
 }

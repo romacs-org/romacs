@@ -28,7 +28,7 @@ fn agrees(h: &mut Hosted, edit: &str) {
     let (warm, warm_ends) = h.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, Some((id, color))).unwrap();
     let (fresh, fresh_ends) = romacs_layout::LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, Some((id, color))).unwrap();
     assert_eq!(warm_ends, fresh_ends, "{edit}");
-    assert!(warm.glyphs == fresh.glyphs, "{edit}: the kept engine's glyphs differ from a fresh one's");
+    assert!(warm.rows == fresh.rows, "{edit}: the kept engine's glyphs differ from a fresh one's");
 }
 
 /// Text appended a few words at a time, with the window shown far into

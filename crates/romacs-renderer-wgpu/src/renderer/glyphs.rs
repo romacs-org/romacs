@@ -240,7 +240,7 @@ impl WgpuRenderer {
             "render_frame_glyphs: frame={}x{}, {} glyphs, {} faces",
             frame_glyphs.width,
             frame_glyphs.height,
-            frame_glyphs.glyphs.len(),
+            frame_glyphs.len(),
             frame_glyphs.faces.len(),
         );
         if let Some((default_font_size, default_line_height)) = frame_default_glyph_metrics(frame_glyphs) {

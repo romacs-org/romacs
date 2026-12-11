@@ -148,10 +148,10 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     card_b.set_draw_context(DisplayWindowId::new(7), GlyphRowRole::Text, None);
     for (c, ch) in (0u16..).zip("ab R cd".chars()) {
         card_b.add_char(ch, (f32::from(c) * 8.0, 16.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-        if let Some(FrameGlyph::Char { byte, .. }) = card_b.glyphs.last_mut() { *byte = Some(u32::from(c)); }
+        card_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { byte, .. } = glyph { *byte = Some(u32::from(c)); });
     }
     let chars = |frame: &FrameGlyphBuffer| -> String {
-        frame.glyphs.iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect()
+        frame.glyph_list().iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect()
     };
     let mark = TextAnimationKind::Mark { style: MarkStyle::Spin, epoch: 1, colour: [255; 3], accent: [0; 3] };
     let badge = TextAnimation { window: 7, top: 0, cols: 2, rows: 1, anchor: Some(3), rise: Some((16.0, 16.0)), row_byte: Some(3),

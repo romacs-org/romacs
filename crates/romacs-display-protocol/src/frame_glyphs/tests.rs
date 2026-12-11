@@ -24,7 +24,7 @@ fn assert_color_eq(actual: &Color, expected: &Color) {
 #[test]
 fn new_creates_empty_buffer() {
     let buf = FrameGlyphBuffer::new();
-    assert!(buf.glyphs.is_empty());
+    assert!(buf.is_empty());
     assert!(buf.faces.is_empty());
     assert!(buf.active_cursor().is_none());
 }
@@ -60,7 +60,7 @@ fn with_size_sets_dimensions() {
     assert_eq!(buf.width, 1920.0);
     assert_eq!(buf.height, 1080.0);
     // Everything else should match new()
-    assert!(buf.glyphs.is_empty());
+    assert!(buf.is_empty());
     assert_eq!(buf.char_width, 8.0);
 }
 
@@ -112,7 +112,7 @@ fn add_char_appends_char_glyph() {
     buf_b.add_char('H', (10.0, 20.0, buf_b.slot_row(20.0)), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
 
     assert_eq!(buf.len(), 1);
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Char {
             char: ch,
             x,
@@ -129,7 +129,7 @@ fn add_char_appends_char_glyph() {
             assert_eq!(*width, 8.0);
             assert_eq!(*height, 16.0);
             assert_eq!(*ascent, 12.0);
-            assert!(!buf.glyphs[0].row_role().unwrap().is_chrome());
+            assert!(!buf.glyph_list()[0].row_role().unwrap().is_chrome());
             assert!(composed.is_none());
         }
         other => panic!("Expected Char glyph, got {:?}", other),
@@ -142,11 +142,11 @@ fn cell_rect_returns_glyph_cell_and_none_for_non_cells() {
     let mut buf_b = FrameGlyphBuilder::new(&mut buf);
     buf_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     buf_b.add_char('A', (30.0, 40.0, buf_b.slot_row(40.0)), (18.0, 33.0, 26.0), FaceId::new(0), BoxVerticalEdges::Both);
-    assert_eq!(buf_b.glyphs[0].cell_rect(), Some((30.0, 40.0, 18.0, 33.0)));
+    assert_eq!(buf_b.glyph_list()[0].cell_rect(), Some((30.0, 40.0, 18.0, 33.0)));
 
     // A border occupies no cursor cell.
     buf_b.add_border(0.0, 0.0, 100.0, 100.0, Color::BLACK);
-    let border = buf.glyphs.last().expect("border glyph");
+    let border = buf.rows.last().expect("border glyph");
     assert_eq!(border.cell_rect(), None);
 }
 
@@ -168,30 +168,30 @@ fn frame_reports_the_distinct_image_assets_its_presentation_keeps_alive() {
 }
 
 #[test]
-fn glyphs_count_their_media_as_they_are_added_and_taken() {
+fn rows_flag_their_media_as_they_are_added_and_taken() {
     let mut frame = FrameGlyphBuffer::new();
     let mut frame_b = FrameGlyphBuilder::new(&mut frame);
     frame_b.add_char('A', (0.0, 0.0, 0), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-    assert!(!frame_b.glyphs.has_media());
-    frame_b.glyphs.begin_bars();
+    assert!(!frame_b.has_media());
+    frame_b.rows.begin_bars();
     frame_b.add_surface(crate::types::SurfaceId::new(3), (8.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
-    assert!(frame_b.glyphs.has_surfaces() && !frame_b.glyphs.has_images());
-    frame_b.glyphs.drop_bars();
-    assert!(!frame_b.glyphs.has_media());
+    assert!(frame_b.has_surfaces() && !frame_b.has_images());
+    frame_b.rows.drop_bars();
+    assert!(!frame_b.has_media());
     frame_b.add_image((ImageId::new(9), crate::image::ImageSourceRect::FULL), (0.0, 0.0, 0), (16.0, 16.0), crate::types::Rect::new(0.0, 0.0, 16.0, 16.0), FaceId::new(0));
-    let copy = frame_b.glyphs.clone();
-    frame_b.glyphs.retain(|glyph| glyph.image_id().is_none());
-    assert!(!frame_b.glyphs.has_images() && copy.has_images());
-    let mut rebuilt = Glyphs::from(copy.to_vec());
-    assert!(rebuilt.has_images());
+    let copy = frame_b.rows.clone();
+    frame_b.retain_glyphs(|glyph| glyph.image_id().is_none());
+    assert!(!frame_b.has_images() && copy.flags().images);
+    let mut rebuilt = crate::FrameRows::from(copy.glyphs().collect::<Vec<_>>());
+    assert!(rebuilt.flags().images);
     rebuilt.remove(1);
-    assert!(!rebuilt.has_media());
-    rebuilt.extend(copy.to_vec());
-    assert!(rebuilt.has_images());
+    assert!(!rebuilt.flags().images && rebuilt.len() == 1);
+    rebuilt.extend(copy.glyphs());
+    assert!(rebuilt.flags().images);
 }
 
 #[test]
-fn a_glyph_lent_out_mutable_leaves_the_media_looked_for() {
+fn a_glyph_changed_in_place_keeps_its_rows_media_known() {
     let mut frame = FrameGlyphBuffer::new();
     let mut frame_b = FrameGlyphBuilder::new(&mut frame);
     for x in [0.0, 8.0, 16.0] {
@@ -200,20 +200,16 @@ fn a_glyph_lent_out_mutable_leaves_the_media_looked_for() {
     frame_b.set_char_bytes(0, Some(0));
     frame_b.add_image((ImageId::new(4), crate::image::ImageSourceRect::FULL), (24.0, 0.0, 0), (16.0, 16.0), crate::types::Rect::new(24.0, 0.0, 16.0, 16.0), FaceId::new(0));
     frame_b.add_surface(crate::types::SurfaceId::new(3), (40.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
-    let (image, surface) = (frame.glyphs[3].clone(), frame.glyphs[4].clone());
-    frame.glyphs.retain(|glyph| matches!(glyph, FrameGlyph::Char { .. }));
-    assert!(!frame.glyphs.has_media() && frame.referenced_images().next().is_none());
-    frame.glyphs[0] = image.clone();
-    assert!(frame.glyphs.has_images() && !frame.glyphs.has_surfaces());
+    let (image, surface) = (frame.glyph_list()[3].clone(), frame.glyph_list()[4].clone());
+    frame.retain_glyphs(|glyph| matches!(glyph, FrameGlyph::Char { .. }));
+    assert!(!frame.has_media() && frame.referenced_images().next().is_none());
+    frame.rows.update(0..1, |_, glyph| *glyph = image.clone());
+    assert!(frame.has_images() && !frame.has_surfaces());
     assert_eq!(frame.referenced_images().collect::<Vec<_>>(), [ImageId::new(4)]);
-    frame.glyphs[1] = surface.clone();
-    assert!(frame.glyphs.has_surfaces());
-    // Changed through update, a glyph keeps the count.
-    frame.glyphs.update(2..3, |_, glyph| *glyph = image.clone());
-    frame.glyphs.update(0..1, |_, glyph| *glyph = surface.clone());
-    assert_eq!(frame.referenced_images().collect::<Vec<_>>(), [ImageId::new(4)]);
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frame.glyphs.update(2..3, |_, _| panic!("mid-change"))));
-    assert!(caught.is_err() && frame.glyphs.has_images() && frame.glyphs.has_surfaces());
+    frame.rows.update(1..2, |_, glyph| *glyph = surface.clone());
+    assert!(frame.has_surfaces());
+    frame.rows.update(0..1, |_, glyph| *glyph = surface.clone());
+    assert!(!frame.has_images() && frame.has_surfaces() && frame.len() == 3);
 }
 
 #[test]
@@ -240,7 +236,7 @@ fn add_char_resolves_its_face_from_the_table() {
     buf_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
     buf_b.add_char('X', (0.0, 0.0, buf_b.slot_row(0.0)), (8.0, 16.0, 12.0), FaceId::new(42), BoxVerticalEdges::Both);
 
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Char { face_id, .. } => {
             assert_eq!(*face_id, FaceId::new(42));
             // The face-derived attributes are resolved from the face table.
@@ -255,7 +251,7 @@ fn add_char_resolves_its_face_from_the_table() {
             assert_eq!(rf.strike_through_color, Some(Color::RED));
             assert!(rf.overline);
             assert_eq!(rf.overline_color, Some(Color::BLUE));
-            assert!(buf.glyphs[0].row_role().unwrap().is_chrome());
+            assert!(buf.glyph_list()[0].row_role().unwrap().is_chrome());
         }
         other => panic!("Expected Char glyph, got {:?}", other),
     }
@@ -271,7 +267,7 @@ fn add_char_multiple_appends_in_order() {
 
     assert_eq!(buf.len(), 3);
     let chars: Vec<char> = buf
-        .glyphs
+        .glyph_list()
         .iter()
         .map(|g| match g {
             FrameGlyph::Char { char: ch, .. } => *ch,
@@ -287,11 +283,11 @@ fn add_char_takes_its_draw_contexts_row_role() {
     let mut buf_b = FrameGlyphBuilder::new(&mut buf);
     buf_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
     buf_b.add_char('M', (0.0, 0.0, buf_b.slot_row(0.0)), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-    assert!(buf_b.glyphs[0].row_role().unwrap().is_chrome());
+    assert!(buf_b.glyph_list()[0].row_role().unwrap().is_chrome());
 
     buf_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     buf_b.add_char('N', (0.0, 0.0, buf_b.slot_row(0.0)), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-    assert!(!buf.glyphs[1].row_role().unwrap().is_chrome());
+    assert!(!buf.glyph_list()[1].row_role().unwrap().is_chrome());
 }
 
 // =======================================================================
@@ -313,7 +309,7 @@ fn add_composed_char_stores_text_and_base() {
     );
 
     assert_eq!(buf.len(), 1);
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Char {
             char: ch,
             composed,
@@ -351,7 +347,7 @@ fn add_composed_char_uses_its_face_and_edges() {
     let mut buf_b = FrameGlyphBuilder::new(&mut buf);
     buf_b.add_composed_char(("e\u{0301}", 'e'), (0.0, 0.0, 0), (8.0, 16.0, 12.0), FaceId::new(10), BoxVerticalEdges::Left);
 
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Char { face_id, box_vertical_edges, .. } => {
             assert_eq!(*face_id, FaceId::new(10));
             assert_eq!(*box_vertical_edges, BoxVerticalEdges::Left);
@@ -383,7 +379,7 @@ fn add_cursor_appends_window_cursor_visual() {
         cursor_color,
     );
 
-    assert!(buf.glyphs.is_empty());
+    assert!(buf.is_empty());
     assert_eq!(buf.window_cursors.len(), 1);
     let cursor = &buf.window_cursors[0];
     assert_eq!(cursor.window_id.get(), 42);
@@ -436,7 +432,7 @@ fn add_cursor_all_styles() {
         c,
     );
 
-    assert!(buf.glyphs.is_empty());
+    assert!(buf.is_empty());
     assert_eq!(buf.window_cursors.len(), 4);
     let expected = [
         CursorStyle::FilledBox,
@@ -465,7 +461,7 @@ fn cursor_visual_is_not_counted_as_overlay_glyph() {
         CursorStyle::FilledBox,
         Color::WHITE,
     );
-    assert!(buf.glyphs.is_empty());
+    assert!(buf.is_empty());
     assert_eq!(buf.window_cursors.len(), 1);
 }
 
@@ -481,7 +477,7 @@ fn add_stretch_appends_stretch_glyph() {
     buf_b.add_stretch((0.0, 100.0, buf_b.slot_row(100.0)), (800.0, 16.0), bg, FaceId::new(5), StretchLook::default());
 
     assert_eq!(buf.len(), 1);
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Stretch {
             x,
             y,
@@ -497,7 +493,7 @@ fn add_stretch_appends_stretch_glyph() {
             assert_eq!(*height, 16.0);
             assert_color_eq(stretch_bg, &bg);
             assert_eq!(*face_id, FaceId::new(5));
-            assert!(!buf.glyphs[0].row_role().unwrap().is_chrome());
+            assert!(!buf.glyph_list()[0].row_role().unwrap().is_chrome());
         }
         other => panic!("Expected Stretch glyph, got {:?}", other),
     }
@@ -509,7 +505,7 @@ fn add_stretch_takes_its_draw_contexts_row_role() {
     let mut buf_b = FrameGlyphBuilder::new(&mut buf);
     buf_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
     buf_b.add_stretch((0.0, 0.0, buf_b.slot_row(0.0)), (800.0, 20.0), Color::BLUE, FaceId::new(0), StretchLook::default());
-    assert!(buf.glyphs[0].row_role().unwrap().is_chrome());
+    assert!(buf.glyph_list()[0].row_role().unwrap().is_chrome());
 }
 
 // =======================================================================
@@ -544,7 +540,7 @@ fn each_char_resolves_the_face_it_names() {
     buf_b.add_char('B', (8.0, 0.0, buf_b.slot_row(0.0)), (8.0, 16.0, 12.0), FaceId::new(5), BoxVerticalEdges::Both);
 
     // The first resolves face 0
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Char { face_id, .. } => {
             assert_eq!(*face_id, FaceId::new(0));
             let rf = buf.resolved_face(*face_id);
@@ -555,7 +551,7 @@ fn each_char_resolves_the_face_it_names() {
     }
 
     // The second resolves face 5
-    match &buf.glyphs[1] {
+    match &buf.glyph_list()[1] {
         FrameGlyph::Char { face_id, .. } => {
             assert_eq!(*face_id, FaceId::new(5));
             let rf = buf.resolved_face(*face_id);
@@ -612,7 +608,7 @@ fn set_face_with_font_updates_font_size() {
     let mut buf_b = FrameGlyphBuilder::new(&mut buf);
     buf_b.add_char('A', (0.0, 0.0, buf_b.slot_row(0.0)), (12.0, 24.0, 18.0), FaceId::new(1), BoxVerticalEdges::Both);
 
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Char { face_id, .. } => {
             assert_eq!(buf.resolved_face(*face_id).font_size, 24.0);
         }
@@ -644,7 +640,7 @@ fn set_face_with_font_decoration_attributes() {
     let mut buf_b = FrameGlyphBuilder::new(&mut buf);
     buf_b.add_char('D', (0.0, 0.0, buf_b.slot_row(0.0)), (8.0, 16.0, 12.0), FaceId::new(3), BoxVerticalEdges::Both);
 
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Char { face_id, .. } => {
             let rf = buf.resolved_face(*face_id);
             assert_eq!(rf.underline, UnderlineStyle::Wave);
@@ -695,7 +691,7 @@ fn covers_the_short_ascent_icon_under_a_tall_header_line() {
     buf_b.add_char('b', (0.0, 61.0, buf_b.slot_row(61.0)), (10.0, 26.0, 20.0), FaceId::new(0), BoxVerticalEdges::Both);
     let cursor = box_cursor((0.0, 39.0, 14.0, 22.0));
     let covered: Vec<char> = buf
-        .glyphs
+        .glyph_list()
         .iter()
         .filter(|g| cursor.covers(g))
         .filter_map(|g| match g {
@@ -718,13 +714,13 @@ fn covers_no_neighbour_sharing_an_edge_or_another_window() {
     buf_b.add_char('d', (18.0, 20.0, buf_b.slot_row(20.0)), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
     // Float rounding puts the box a hair off its glyph's origin.
     let cursor = box_cursor((18.000_002, 19.999_998, 8.0, 16.0));
-    let covered: Vec<bool> = buf.glyphs.iter().map(|g| cursor.covers(g)).collect();
+    let covered: Vec<bool> = buf.glyph_list().iter().map(|g| cursor.covers(g)).collect();
     assert_eq!(covered, vec![false, true, false, false]);
 }
 
 /// Which of BUF's characters CURSOR draws inverse.
 fn covered(buf: &FrameGlyphBuffer, cursor: &WindowCursor) -> Vec<char> {
-    buf.glyphs
+    buf.glyph_list()
         .iter()
         .filter(|g| cursor.covers(g))
         .filter_map(|g| match g {
@@ -775,7 +771,7 @@ fn covers_one_of_a_zero_width_mark_and_the_character_at_its_place() {
     buf_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     for (at, (ch, x, width)) in [(0_u32, ('a', 10.0, 10.0)), (1, ('\u{301}', 20.0, 0.0)), (3, ('B', 20.0, 10.0))] {
         buf_b.add_char(ch, (x, 0.0, buf_b.slot_row(0.0)), (width, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-        buf_b.set_char_bytes(buf_b.glyphs.len() - 1, Some(at));
+        buf_b.set_char_bytes(buf_b.len() - 1, Some(at));
     }
     let on = |x: f32, width: f32, byte: u32| WindowCursor { char_cell: Some(CharCell { x, width, byte: Some(byte) }), ..box_cursor((x, 0.0, width.max(1.0), 16.0)) };
     assert_eq!(covered(&buf, &on(20.0, 0.0, 1)), vec!['\u{301}']);
@@ -802,7 +798,7 @@ fn add_background_adds_glyph() {
 
     assert_eq!(buf.len(), 1);
 
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Background { bounds, color } => {
             assert_eq!(*bounds, Rect::new(10.0, 20.0, 780.0, 560.0));
             assert_color_eq(color, &bg);
@@ -823,7 +819,7 @@ fn add_border_appends_border_glyph() {
     buf_b.add_border(400.0, 0.0, 1.0, 600.0, border_color);
 
     assert_eq!(buf.len(), 1);
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Border {
             x,
             y,
@@ -847,7 +843,7 @@ fn border_glyph_is_not_overlay() {
     let mut buf = FrameGlyphBuffer::new();
     let mut buf_b = FrameGlyphBuilder::new(&mut buf);
     buf_b.add_border(0.0, 0.0, 1.0, 100.0, Color::WHITE);
-    assert!(!buf.glyphs[0].row_role().unwrap().is_chrome());
+    assert!(!buf.glyph_list()[0].row_role().unwrap().is_chrome());
 }
 
 // =======================================================================
@@ -861,7 +857,7 @@ fn add_image_appends_image_glyph() {
     buf_b.add_image((ImageId::new(42), crate::image::ImageSourceRect::FULL), (100.0, 200.0, buf_b.slot_row(200.0)), (320.0, 240.0), crate::types::Rect::new(100.0, 200.0, 320.0, 240.0), FaceId::new(0));
 
     assert_eq!(buf.len(), 1);
-    match &buf.glyphs[0] {
+    match &buf.glyph_list()[0] {
         FrameGlyph::Image {
             slot_id,
             image_id,
@@ -985,7 +981,7 @@ fn full_frame_simulation() {
     buf_b.add_stretch((0.0, 1060.0, buf_b.slot_row(1060.0)), (1920.0, 20.0), ml_bg, FaceId::new(10), StretchLook::default());
 
     assert_eq!(
-        buf.glyphs
+        buf.glyph_list()
             .iter()
             .filter(|glyph| matches!(glyph, FrameGlyph::Char { .. }))
             .count(),
@@ -1002,7 +998,7 @@ fn full_frame_simulation() {
 
     // Verify chrome row count
     let chrome_count = buf
-        .glyphs
+        .glyph_list()
         .iter()
         .filter(|g| g.row_role().is_some_and(GlyphRowRole::is_chrome))
         .count();

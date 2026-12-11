@@ -43,7 +43,7 @@ fn frame(utf8: &str, family: &str, fontsets: Arc<FontsetState>) -> FrameSnapshot
 
 /// Each character ROLE's row draws, with its x and advance.
 fn drawn(frame: &FrameGlyphBuffer, role: GlyphRowRole) -> Vec<(char, f32, f32)> {
-    frame.glyphs.iter().filter_map(|glyph| match glyph {
+    frame.glyph_list().iter().filter_map(|glyph| match glyph {
         FrameGlyph::Char { row_role, char, x, width, .. } if *row_role == role => Some((*char, *x, *width)),
         _ => None,
     }).collect()
@@ -118,7 +118,7 @@ fn iosevka_s_ellipsis_takes_one_column_and_no_taller_row() {
     // The row is as tall, and its baseline where, as without the ellipsis,
     // and the ellipsis cell itself fills the full face height (no highlight notch).
     let (plain, _) = LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(iosevka("ab")), 1, None).unwrap();
-    let glyph_box = |frame: &FrameGlyphBuffer, target: char| frame.glyphs.iter().find_map(|glyph| match glyph {
+    let glyph_box = |frame: &FrameGlyphBuffer, target: char| frame.glyph_list().iter().find_map(|glyph| match glyph {
         FrameGlyph::Char { row_role: GlyphRowRole::Text, char: ch, y, height, ascent, .. } if *ch == target => Some((*y, *height, *ascent)),
         _ => None,
     });

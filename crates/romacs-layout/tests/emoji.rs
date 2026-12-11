@@ -37,7 +37,7 @@ fn measured(text: &str) -> Vec<u32> {
 
 /// Each text character glyph: its character, composed text, x and width.
 fn glyphs(frame: &FrameGlyphBuffer) -> Vec<(char, Option<String>, f32, f32)> {
-    frame.glyphs.iter().filter_map(|g| match g {
+    frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { char, composed, x, width, .. } => Some((*char, composed.as_deref().map(str::to_owned), *x, *width)),
         _ => None,
     }).collect()

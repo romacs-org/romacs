@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(snapshot.windows[0].snapshot.point_byte, 3);
         let (after, _) = engine.layout_frame(&std::rc::Rc::new(snapshot.clone()), 2, None).unwrap();
         assert_eq!(format!("{:?}", before.window_cursors), format!("{:?}", after.window_cursors));
-        assert_eq!(format!("{:?}", before.glyphs), format!("{:?}", after.glyphs));
+        assert_eq!(format!("{:?}", before.glyph_list()), format!("{:?}", after.glyph_list()));
         let next = vm.frame_snapshot(1200, 800).unwrap();
         assert_eq!(next.windows[0].snapshot.text.utf8, "aλ!Δ");
         assert_eq!(next.windows[0].snapshot.point_byte, 4);

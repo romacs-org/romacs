@@ -60,7 +60,7 @@ fn set_header(snapshot: &mut FrameSnapshot, band: Band) {
 /// `places` on the painted cell, after checking every painted character
 /// is where its place says; and the markers' indices.
 fn extents(painted: &romacs_display_protocol::FrameGlyphBuffer, band: &Band) -> (Vec<Option<(f32, f32)>>, Vec<usize>) {
-    let shown: Vec<(f32, f32)> = painted.glyphs.iter().filter_map(|g| match g {
+    let shown: Vec<(f32, f32)> = painted.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { row_role: GlyphRowRole::TabLine, x, width, .. } => Some((*x, *width)),
         _ => None,
     }).collect();
@@ -79,14 +79,14 @@ fn lay_out(snapshot: FrameSnapshot) -> romacs_display_protocol::FrameGlyphBuffer
 }
 
 fn bitmaps(frame: &romacs_display_protocol::FrameGlyphBuffer) -> Vec<(u16, FringeSide, f32, f32)> {
-    frame.glyphs.iter().filter_map(|g| match g {
+    frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::FringeBitmap { bitmap_index, side, x, y, .. } => Some((*bitmap_index, *side, *x, *y)),
         _ => None,
     }).collect()
 }
 
 fn chars(frame: &romacs_display_protocol::FrameGlyphBuffer, role: GlyphRowRole) -> String {
-    frame.glyphs.iter().filter_map(|g| match g {
+    frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { char, row_role, .. } if *row_role == role => Some(*char),
         _ => None,
     }).collect()
@@ -95,7 +95,7 @@ fn chars(frame: &romacs_display_protocol::FrameGlyphBuffer, role: GlyphRowRole) 
 #[test]
 fn fringes_paint_beside_the_text_area_in_the_fringe_face() {
     let painted = lay_out(frame(window("ab", LineWrap::Window), None));
-    let fringes: Vec<_> = painted.glyphs.iter().filter_map(|g| match g {
+    let fringes: Vec<_> = painted.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Background { bounds, color } if *color == romacs_display_protocol::Color::from_pixel(0xc80000) => Some((bounds.x, bounds.width)),
         _ => None,
     }).collect();
@@ -156,7 +156,7 @@ fn a_window_with_a_left_neighbour_draws_the_vertical_border_in_its_fringe() {
     let mut snapshot = window("ab", LineWrap::Window);
     snapshot.chrome.border = Some(FaceHandle(2));
     let painted = lay_out(frame(snapshot, None));
-    let borders: Vec<_> = painted.glyphs.iter().filter_map(|g| match g {
+    let borders: Vec<_> = painted.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Border { x, width, .. } => Some((*x, *width)),
         _ => None,
     }).collect();
@@ -200,11 +200,11 @@ fn a_header_paints_its_band_and_clips_its_text() {
     assert_eq!(extents[0].unwrap().0, 4.0 + 12.0, "inside the padding");
     assert!(extents[shown.len() - 1].is_some_and(|(x, w)| x + w <= 4.0 + 108.0 - 12.0));
     assert!(extents[shown.len()..].iter().all(Option::is_none));
-    let ground = painted.glyphs.iter().any(|g| matches!(g, FrameGlyph::Background { bounds, .. }
+    let ground = painted.glyph_list().iter().any(|g| matches!(g, FrameGlyph::Background { bounds, .. }
         if (bounds.x, bounds.y, bounds.width, bounds.height) == (4.0, 150.0, 108.0, 20.0)));
     assert!(ground, "its ground across its box");
     // A run's face keeps the header's background, as a window's band does.
-    let face = painted.glyphs.iter().find_map(|g| match g {
+    let face = painted.glyph_list().iter().find_map(|g| match g {
         FrameGlyph::Char { row_role: GlyphRowRole::TabLine, face_id, .. } => Some(*face_id),
         _ => None,
     }).unwrap();
@@ -224,7 +224,7 @@ fn a_header_s_overline_runs_across_it() {
             text: TextSlice { extends: vec![], utf8: "ab".into(), face_runs: vec![], raw: vec![] },
             face: FaceHandle(0), faces: vec![bar_face], marks: Default::default(),
         });
-        lay_out(snapshot).glyphs.iter().filter_map(|g| match g {
+        lay_out(snapshot).glyph_list().iter().filter_map(|g| match g {
             FrameGlyph::Background { bounds, color } if bounds.height == 1.0 => Some((bounds.x, bounds.y, bounds.width, *color)),
             _ => None,
         }).collect::<Vec<_>>()
@@ -252,7 +252,7 @@ fn an_icon_keeps_its_colour_on_a_pill_where_it_reads() {
                            icons: vec![] },
     });
     let painted = lay_out(snapshot);
-    let colours: Vec<_> = painted.glyphs.iter().filter_map(|g| match g {
+    let colours: Vec<_> = painted.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { row_role: GlyphRowRole::TabLine, face_id, .. } => Some(painted.faces[face_id].foreground),
         _ => None,
     }).collect();
@@ -312,7 +312,7 @@ fn a_header_draws_pills_and_icons() {
     set_header(&mut snapshot, marked_band(" ab*", BandMarks {
         segments: vec![Segment { bytes: 1..3, name: "buffer".into(), pill: Some(pill) }], icons: vec![(3, '\u{F0CFB}')] }));
     let painted = lay_out(snapshot);
-    let glyphs: Vec<_> = painted.glyphs.iter().filter_map(|g| match g {
+    let glyphs: Vec<_> = painted.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { row_role: GlyphRowRole::TabLine, char, face_id, width, x, .. } => Some((*char, *face_id, *width, *x)),
         _ => None,
     }).collect();
@@ -327,7 +327,7 @@ fn a_header_draws_pills_and_icons() {
     assert_eq!(glyphs[3].0, '\u{F0CFB}');
     assert_eq!(glyphs[3].2, glyphs[0].2, "an icon is one column");
     // The accent block: the second background, 3 pixels at the left edge.
-    assert!(painted.glyphs.iter().any(|g| matches!(g, FrameGlyph::Background { bounds, .. } if bounds.y == 150.0 && bounds.width == 3.0)));
+    assert!(painted.glyph_list().iter().any(|g| matches!(g, FrameGlyph::Background { bounds, .. } if bounds.y == 150.0 && bounds.width == 3.0)));
 }
 
 /// A header's centred zone (modeline.md §14): the characters after
@@ -366,7 +366,7 @@ fn an_icon_in_text_paints_and_measures_one_column() {
     let mut snapshot = window(text, LineWrap::Window);
     snapshot.faces = vec![Face { pixel_size: 20.0, ..face([255; 3], [0; 3]) }; 3];
     let painted = lay_out(frame(snapshot.clone(), None));
-    let widths: Vec<(char, f32)> = painted.glyphs.iter().filter_map(|g| match g {
+    let widths: Vec<(char, f32)> = painted.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { row_role: GlyphRowRole::Text, char, width, .. } => Some((*char, *width)),
         _ => None,
     }).collect();
@@ -414,7 +414,7 @@ fn the_tab_bar_s_boxed_text_is_one_box_run() {
     let text = TextSlice { extends: vec![], utf8: "abc d".into(), raw: vec![], face_runs: vec![FaceRun { bytes: 0..3, face: FaceHandle(1) }] };
     let tabs = TabBarSnapshot { height: 20, text, face: FaceHandle(0), faces: vec![face([200; 3], [30, 40, 50]), boxed] };
     let painted = lay_out(frame(window("x", LineWrap::Window), Some(tabs)));
-    let cells: Vec<BoxVerticalEdges> = painted.glyphs.iter().filter_map(|glyph| match glyph {
+    let cells: Vec<BoxVerticalEdges> = painted.glyph_list().iter().filter_map(|glyph| match glyph {
         FrameGlyph::Char { box_vertical_edges, row_role: GlyphRowRole::TabBar, .. } => Some(*box_vertical_edges),
         _ => None,
     }).collect();
@@ -443,7 +443,7 @@ fn a_bar_s_box_is_one_run_and_a_segment_s_its_own() {
         let mut snapshot = frame(window("x", LineWrap::Window), None);
         set_header(&mut snapshot, bar);
         let painted = lay_out(snapshot);
-        let mut cells: Vec<(f32, char, BoxVerticalEdges, f32, f32, Option<f32>)> = painted.glyphs.iter().filter_map(|g| match g {
+        let mut cells: Vec<(f32, char, BoxVerticalEdges, f32, f32, Option<f32>)> = painted.glyph_list().iter().filter_map(|g| match g {
             FrameGlyph::Char { char, x, y, height, baseline, box_vertical_edges, row_role: GlyphRowRole::TabLine, .. } =>
                 Some((*x, *char, *box_vertical_edges, *y, *y + *height, Some(*baseline))),
             FrameGlyph::Stretch { x, y, height, box_vertical_edges, row_role: GlyphRowRole::TabLine, .. } =>
@@ -516,7 +516,7 @@ fn header_text_change_keeps_face_table_unchanged() {
     assert_eq!(third.faces, first.faces, "face table grew or shifted on second text-only update");
     assert_eq!(chars(&second, GlyphRowRole::TabLine), " 1:11 \u{F0CFB}");
     assert_eq!(chars(&third, GlyphRowRole::TabLine), " 2:99 \u{F0CFB}");
-    let pill_fg = third.glyphs.iter().find_map(|g| match g {
+    let pill_fg = third.glyph_list().iter().find_map(|g| match g {
         FrameGlyph::Char { row_role: GlyphRowRole::TabLine, char: '9', face_id, .. } => Some(third.faces[face_id].foreground),
         _ => None,
     });
@@ -540,7 +540,7 @@ fn header_face_or_pill_change_rerealizes() {
         s
     };
     let face_of = |f: &romacs_display_protocol::FrameGlyphBuffer, ch: char| {
-        let id = f.glyphs.iter().find_map(|g| match g {
+        let id = f.glyph_list().iter().find_map(|g| match g {
             FrameGlyph::Char { row_role: GlyphRowRole::TabLine, char, face_id, .. } if *char == ch => Some(*face_id),
             _ => None,
         }).unwrap();

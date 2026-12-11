@@ -9,6 +9,7 @@
 pub mod call_count;
 pub mod busy_logo;
 pub mod cursor;
+pub mod display_rows;
 pub(crate) mod effect_command;
 pub mod effect_config;
 pub mod face;

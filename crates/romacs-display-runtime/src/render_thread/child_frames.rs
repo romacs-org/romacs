@@ -138,7 +138,7 @@ impl ChildFrameManager {
         let z_order = buf.frame_placement.z_order();
         let existing = self.frames.get_mut(&frame_id.get());
 
-        let glyph_count = buf.glyphs.len();
+        let glyph_count = buf.len();
         if let Some(entry) = existing
             && entry.frame == buf
         {

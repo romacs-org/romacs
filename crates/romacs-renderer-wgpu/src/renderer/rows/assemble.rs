@@ -3,7 +3,7 @@
 //! are, in frame order, the character under a filled box cursor painted
 //! inverse as it is moved.
 
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
+use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::present_trace::Stage;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
@@ -14,7 +14,7 @@ use super::super::layer_backgrounds::RowBgBands;
 use super::super::layer_text::{CoveragePaint, SeenGlyphKeys};
 use super::super::{GlyphRenderStats, WgpuRenderer};
 use super::key::{Paints, clipped_key, row_key};
-use super::segments::{Segment, direct, opened, rows};
+use super::segments::{Segment, opened, rows};
 use super::{Row, RowCache, Under};
 use crate::cost;
 
@@ -42,9 +42,9 @@ fn origin(top: f32, period: Option<f32>) -> f32 {
     period.map_or(0.0, |period| (top / period).floor() * period)
 }
 
-/// SEGMENT's glyphs of FRAME the row draws.
-fn rowed<'f>(frame: &'f FrameGlyphBuffer, segment: &Segment) -> impl Iterator<Item = &'f FrameGlyph> + Clone {
-    frame.glyphs.range(segment.glyphs.clone()).filter(|glyph| !direct(glyph))
+/// SEGMENT's glyphs the row draws.
+fn rowed(segment: &Segment) -> impl Iterator<Item = &FrameGlyph> + Clone {
+    segment.glyphs.iter()
 }
 
 impl WgpuRenderer {
@@ -54,7 +54,7 @@ impl WgpuRenderer {
     pub(in crate::renderer) fn row_layers<'c>(&self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas, cache: &'c mut RowCache) -> &'c GlyphLayers {
         let frame = params.frame_glyphs;
         cache.begin(Under::of(self.scale_factor, frame, atlas));
-        if frame.glyphs.has_surfaces() {
+        if frame.has_surfaces() {
             cost::add(cost::SURFACE_REPAINTS, 1);
         }
         if cache.repeats(params, atlas) {
@@ -75,14 +75,14 @@ impl WgpuRenderer {
         let frame = params.frame_glyphs;
         let _tessellate = crate::diagnostics::Span::new(Stage::TessellateStart, Stage::TessellateEnd,
                                                         frame.frame_placement.frame().get(), frame.presentation_id);
-        let rows = rows(&frame.glyphs);
+        let rows = rows(frame.glyphs());
         let mut stats = GlyphRenderStats::new();
-        count_text(frame.glyphs.iter(), &mut stats);
-        cost::add(cost::GLYPHS_WALKED, frame.glyphs.len());
+        count_text(rows.segments.iter().flat_map(|segment| &segment.glyphs).chain(&rows.direct), &mut stats);
+        cost::add(cost::GLYPHS_WALKED, frame.len());
         let period = period(self.scale_factor);
         let mut paints = Paints::new(frame);
         // Every kept row's pages are pinned before any row is tessellated.
-        let looks: Vec<Look> = rows.segments.iter().map(|segment| cache.look(frame, segment, &mut paints, period, atlas)).collect();
+        let looks: Vec<Look> = rows.segments.iter().map(|segment| cache.look(segment, &mut paints, period, atlas)).collect();
         let mut seen = super::super::stats::stats_enabled().then(SeenGlyphKeys::default);
         let kept = looks.iter().filter(|look| matches!(look, Look::Kept(_))).count();
         let keys: Vec<u64> = rows.segments.iter().zip(looks)
@@ -105,7 +105,6 @@ impl WgpuRenderer {
     /// it through ATLAS into CACHE unless kept, its keys counted in SEEN.
     fn fill(&self, params: &FrameParams<'_>, (segment, origin): (&Segment, f32), look: Look,
             atlas: &mut WgpuGlyphAtlas, (cache, mut seen): (&mut RowCache, Option<&mut SeenGlyphKeys>)) -> u64 {
-        let frame = params.frame_glyphs;
         let (key, open) = match look {
             Look::Kept(key) => return key,
             Look::Open(key) => (key, true),
@@ -120,7 +119,7 @@ impl WgpuRenderer {
         if !open || cache.drawn(key).is_some_and(|row| row.inside(clip)) {
             return key;
         }
-        self.fill(params, (segment, origin), Look::Cut(clipped_key(key, rowed(frame, segment), origin)), atlas, (cache, seen))
+        self.fill(params, (segment, origin), Look::Cut(clipped_key(key, rowed(segment), origin)), atlas, (cache, seen))
     }
 
     /// SEGMENT's row tessellated from ORIGIN through ATLAS, under clips
@@ -136,7 +135,7 @@ impl WgpuRenderer {
             glyph_cull_bounds: None,
             offset: (params.offset.0, params.offset.1 - origin),
         };
-        let glyphs = rowed(params.frame_glyphs, segment);
+        let glyphs = rowed(segment);
         if open {
             let opened: Vec<FrameGlyph> = glyphs.map(opened).collect();
             return self.tessellate(&row_params, opened.iter(), atlas, seen);
@@ -144,10 +143,10 @@ impl WgpuRenderer {
         self.tessellate(&row_params, glyphs, atlas, seen)
     }
 
-    /// The layers of PARAMS' frame's glyphs at DIRECT, drawn apart from its rows.
-    fn direct_layers(&self, params: &FrameParams<'_>, direct: &[usize]) -> Tessellated {
+    /// The layers of PARAMS' frame's DIRECT glyphs, drawn apart from its rows.
+    fn direct_layers(&self, params: &FrameParams<'_>, direct: &[FrameGlyph]) -> Tessellated {
         let (mut out, bands) = (Tessellated::default(), RowBgBands::default());
-        for glyph in direct.iter().filter_map(|&at| params.frame_glyphs.glyphs.get(at)) {
+        for glyph in direct {
             self.push_glyph(&mut out, params, &bands, glyph);
         }
         out
@@ -164,7 +163,7 @@ fn move_row(out: &mut Tessellated, params: &FrameParams<'_>, (segment, origin): 
         out.extend_moved(row, origin, None);
         return;
     };
-    let glyphs: Vec<&FrameGlyph> = rowed(params.frame_glyphs, segment).collect();
+    let glyphs: Vec<&FrameGlyph> = rowed(segment).collect();
     let (fg, bg) = (inverse.paint.glyph_foreground, inverse.paint.body_background);
     let paint: CoveragePaint = (coverage_foreground_color(fg, fg.a), coverage_background_color(bg));
     let patch = |rank: u32| glyphs.get(rank as usize).filter(|glyph| inverse.covers(glyph)).map(|_| paint);
@@ -176,17 +175,17 @@ impl RowCache {
     /// Where SEGMENT's row of FRAME comes from, from its origin by PERIOD,
     /// its faces' paint in PAINTS: kept, its pages pinned in ATLAS, or to
     /// tessellate; a row that lacks a glyph is never kept.
-    fn look(&mut self, frame: &FrameGlyphBuffer, segment: &Segment, paints: &mut Paints<'_>, period: Option<f32>,
+    fn look(&mut self, segment: &Segment, paints: &mut Paints<'_>, period: Option<f32>,
             atlas: &mut WgpuGlyphAtlas) -> Look {
         let origin = origin(segment.top, period);
-        let open = row_key(paints, rowed(frame, segment), origin);
+        let open = row_key(paints, rowed(segment), origin);
         let clip = (segment.clip.0 - origin, segment.clip.1 - origin);
         let this = self.frame;
         match self.rows.get_mut(&open).filter(|row| row.whole) {
             None => Look::Open(open),
             Some(row) if row.inside(clip) => if row.keep(atlas, this) { Look::Kept(open) } else { Look::Open(open) },
             Some(_) => {
-                let cut = clipped_key(open, rowed(frame, segment), origin);
+                let cut = clipped_key(open, rowed(segment), origin);
                 let kept = self.rows.get_mut(&cut).filter(|row| row.whole).is_some_and(|row| row.keep(atlas, this));
                 if kept { Look::Kept(cut) } else { Look::Cut(cut) }
             }

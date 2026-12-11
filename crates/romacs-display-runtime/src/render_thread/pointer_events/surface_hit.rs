@@ -32,19 +32,20 @@ impl SurfaceHit {
     }
 }
 
-/// The topmost surface glyph of GLYPHS under POINT (the
+/// The topmost surface glyph of ROWS under POINT (the
 /// `webview_glyph_hit_test` mirror), within the glyph's clip rect too, as
 /// it draws: a point on a clipped-away part reaches what lies beneath. The
-/// place stays measured from the glyph's top-left, clipped or not.
+/// place stays measured from the glyph's top-left, clipped or not. Only
+/// the rows that hold a surface are looked through, the last first.
 ///
 /// Takes the witnessed point: a raw surface position stops naming the place
 /// a user points at the moment the surface's pane starts moving.
-pub(in crate::render_thread) fn surface_hit(glyphs: &romacs_display_protocol::Glyphs, point: PresentationFramePoint) -> Option<SurfaceHit> {
+pub(in crate::render_thread) fn surface_hit(rows: &romacs_display_protocol::FrameRows, point: PresentationFramePoint) -> Option<SurfaceHit> {
     let point = point.in_frame_space();
     let (x, y) = (point.x(), point.y());
     let within = |left: f32, top: f32, width: f32, height: f32| x >= left && x < left + width && y >= top && y < top + height;
-    if !glyphs.has_surfaces() { return None; }
-    glyphs.iter().rev().find_map(|glyph| match glyph {
+    let surfaces = rows.rows().rev().filter(|row| row.flags().surfaces);
+    surfaces.flat_map(|row| row.glyph_refs().collect::<Vec<_>>().into_iter().rev()).find_map(|glyph| match &*glyph {
         FrameGlyph::Surface { surface_id, x: sx, y: sy, width, height, clip_rect, .. }
             if within(*sx, *sy, *width, *height)
                 && clip_rect.is_none_or(|clip| within(clip.x, clip.y, clip.width, clip.height)) =>
@@ -57,8 +58,8 @@ pub(in crate::render_thread) fn surface_hit(glyphs: &romacs_display_protocol::Gl
 
 /// As [`surface_hit`], as `(surface_id, u, v)`: the place as a fraction of
 /// the glyph, for a shader's `iMouse`.
-pub(in crate::render_thread) fn surface_glyph_hit_test(glyphs: &romacs_display_protocol::Glyphs, point: PresentationFramePoint) -> Option<(u32, f32, f32)> {
-    surface_hit(glyphs, point).map(|hit| {
+pub(in crate::render_thread) fn surface_glyph_hit_test(rows: &romacs_display_protocol::FrameRows, point: PresentationFramePoint) -> Option<(u32, f32, f32)> {
+    surface_hit(rows, point).map(|hit| {
         let (u, v) = hit.fraction();
         (hit.surface, u, v)
     })
@@ -88,7 +89,7 @@ impl RenderApp {
     ) -> Option<(u32, f32, f32)> {
         let (frame, point) = render.glyph_hit_target(target_fid, x, y)?;
         if covered_by_pill(frame, point) { return None; }
-        surface_glyph_hit_test(&frame.glyphs, point)
+        surface_glyph_hit_test(&frame.rows, point)
     }
 
     /// The surface under the pointer at `window_state`'s logical `(x, y)`,
@@ -99,7 +100,7 @@ impl RenderApp {
         let (frame_x, frame_y, target) = Self::pointer_target_for_frame_window(window_state, x, y);
         let (frame, point) = window_state.render.glyph_hit_target(target, frame_x, frame_y)?;
         if covered_by_pill(frame, point) { return None; }
-        let hit = surface_hit(&frame.glyphs, point)?;
+        let hit = surface_hit(&frame.rows, point)?;
         let (device_x, device_y) = hit.device(window_state.scale_factor());
         Some((hit.surface, device_x, device_y))
     }

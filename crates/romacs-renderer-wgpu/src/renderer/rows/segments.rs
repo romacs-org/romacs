@@ -8,15 +8,13 @@
 //! frame: they span rows, or read where they are (a periodic fringe tiles
 //! from its absolute row).
 
-use std::ops::Range;
-
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, Glyphs};
+use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::types::{DisplayWindowId, Rect};
 
 /// One row of a frame.
 pub(super) struct Segment {
     /// The frame's glyphs it spans, `direct` ones among them aside.
-    pub(super) glyphs: Range<usize>,
+    pub(super) glyphs: Vec<FrameGlyph>,
     pub(super) window: DisplayWindowId,
     /// The top and bottom of its glyphs' cells.
     pub(super) top: f32,
@@ -40,25 +38,25 @@ pub(super) fn direct(glyph: &FrameGlyph) -> bool {
 /// A frame's rows, and the glyphs drawn apart from them.
 pub(super) struct Rows {
     pub(super) segments: Vec<Segment>,
-    pub(super) direct: Vec<usize>,
+    pub(super) direct: Vec<FrameGlyph>,
 }
 
 /// GLYPHS cut into rows.
-pub(super) fn rows(glyphs: &Glyphs) -> Rows {
+pub(super) fn rows(glyphs: impl Iterator<Item = FrameGlyph>) -> Rows {
     let mut out = Rows { segments: Vec::new(), direct: Vec::new() };
-    for (at, glyph) in glyphs.iter().enumerate() {
-        let Some((window, cell)) = glyph.window_id().zip(cell(glyph)).filter(|_| !direct(glyph)) else {
-            out.direct.push(at);
+    for glyph in glyphs {
+        let Some((window, cell)) = glyph.window_id().zip(cell(&glyph)).filter(|_| !direct(&glyph)) else {
+            out.direct.push(glyph);
             continue;
         };
-        let (top, bottom, clip) = (cell.y, cell.y + cell.height, clip_rows(glyph));
+        let (top, bottom, clip) = (cell.y, cell.y + cell.height, clip_rows(&glyph));
         match out.segments.last_mut() {
             Some(row) if row.window == window && top < row.bottom && bottom >= row.top => {
-                row.glyphs.end = at + 1;
+                row.glyphs.push(glyph);
                 (row.top, row.bottom) = (row.top.min(top), row.bottom.max(bottom));
                 row.clip = (row.clip.0.max(clip.0), row.clip.1.min(clip.1));
             }
-            _ => out.segments.push(Segment { glyphs: at..at + 1, window, top, bottom, clip }),
+            _ => out.segments.push(Segment { glyphs: vec![glyph], window, top, bottom, clip }),
         }
     }
     out

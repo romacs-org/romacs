@@ -107,7 +107,7 @@ fn overlaid_kinds_are_read_with_their_faces_and_anchored_on_their_text() {
 
 /// The x of the first CH window WINDOW shows in FRAME.
 fn char_x(frame: &romacs_display_protocol::FrameGlyphBuffer, window: u64, ch: char) -> f32 {
-    frame.glyphs.iter().find_map(|g| match g {
+    frame.glyph_list().iter().find_map(|g| match g {
         romacs_display_protocol::FrameGlyph::Char { char, x, slot_id, .. }
             if *char == ch && u64::try_from(slot_id.window_id.get()) == Ok(window) => Some(*x),
         _ => None,

@@ -19,7 +19,7 @@ fn frame_layout_consumes_real_vm_window_tree() {
     let snapshot = vm.frame_snapshot(400, 300).unwrap();
     let (frame, ends) = romacs_layout::layout_frame(&snapshot, 7).unwrap();
     assert_eq!((frame.width, frame.height), (400.0, 300.0), "frame cannot be first leaf only");
-    let chars: Vec<_> = frame.glyphs.iter().filter_map(|g| match g {
+    let chars: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { char, x, y, clip_rect, face_id, .. } => Some((*char, *x, *y, *clip_rect, *face_id)),
         _ => None,
     }).collect();

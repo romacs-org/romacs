@@ -100,7 +100,7 @@ mod tests {
             let (frame, ends) = self.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, Some((id, color))).unwrap();
             self.vm.display_apply_layout(&ends).unwrap();
             // A TAB's stretch stands for it as '\t'.
-            let glyphs = frame.glyphs.iter().filter_map(|g| match g {
+            let glyphs = frame.glyph_list().iter().filter_map(|g| match g {
                 FrameGlyph::Char { window_id, char, x, y, width, height, row_role, .. } if window_id.get() == id as i64 =>
                     Some((*char, *x, *y, *width, *height, *row_role)),
                 FrameGlyph::Stretch { window_id, x, y, width, height, row_role, .. } if window_id.get() == id as i64 =>

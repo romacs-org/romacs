@@ -1,0 +1,79 @@
+use std::sync::Arc;
+
+use super::{DisplayRow, FrameRow, FrameRows, PlacedRow, RowExtra, RowGlyph, RowKind};
+use crate::face::BoxVerticalEdges;
+use crate::frame_glyphs::{DisplaySlotId, FrameGlyph, GlyphRowRole};
+use crate::types::{Color, DisplayWindowId, FaceId, Rect};
+
+fn glyph(kind: RowKind, (x, y, dy): (f32, f32, f32), ch: u32, ink: u16) -> RowGlyph {
+    RowGlyph { x, y, dy, width: 8.0, height: 16.0, ascent: 12.0, ch, byte: RowGlyph::NO_BYTE, ink, kind, edges: BoxVerticalEdges::Both }
+}
+
+fn placed(origin: (f32, f32), row: DisplayRow) -> PlacedRow {
+    PlacedRow {
+        origin,
+        window: DisplayWindowId::new(1),
+        role: GlyphRowRole::Text,
+        clip: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+        ink_clip: None,
+        cell: (8.0, 16.0),
+        palette: [FaceId::new(5), FaceId::new(6), FaceId::new(7), FaceId::new(8)].into(),
+        row: Arc::new(row),
+    }
+}
+
+/// A glyph is drawn at `(origin + y) + dy` and keeps the slot of the top
+/// it has before settling raised it.
+#[test]
+fn a_raised_glyph_keeps_its_unraised_slot() {
+    let row = DisplayRow::new(vec![glyph(RowKind::Char, (8.0, 16.0, -9.0), u32::from('a'), 3)], vec![]);
+    let [FrameGlyph::Char { x, y, baseline, slot_id, face_id, char, byte, .. }] = placed((2.0, 32.0), row).glyphs().collect::<Vec<_>>()[..] else {
+        panic!("one character");
+    };
+    assert_eq!((x, y, baseline, char, face_id, byte), (10.0, 39.0, 51.0, 'a', FaceId::new(8), None));
+    assert_eq!(slot_id, DisplaySlotId { window_id: DisplayWindowId::new(1), row: 3, col: 1 });
+}
+
+/// A stretch reads its fill from its extra, a composed character its text.
+#[test]
+fn extras_read_back_whole() {
+    let extras = vec![RowExtra::Stretch { bg: Color::BLUE, tree: None, rule: None }, RowExtra::Composed { text: "e\u{301}".into(), base: 'e' }];
+    let row = DisplayRow::new(vec![glyph(RowKind::Stretch, (0.0, 0.0, 0.0), 0, 0), glyph(RowKind::Composed, (8.0, 0.0, 0.0), 1, 0)], extras);
+    assert!(row.flags.composed && !row.flags.images);
+    let glyphs: Vec<_> = placed((0.0, 0.0), row).glyphs().collect();
+    assert!(matches!(&glyphs[0], FrameGlyph::Stretch { bg, face_id, .. } if *bg == Color::BLUE && *face_id == FaceId::new(5)));
+    assert!(matches!(&glyphs[1], FrameGlyph::Char { char: 'e', composed: Some(text), .. } if &**text == "e\u{301}"));
+}
+
+/// A row changed through a copy takes a new id; the shared one keeps its own.
+#[test]
+fn a_changed_row_is_known_anew() {
+    let mut a = placed((0.0, 0.0), DisplayRow::new(vec![glyph(RowKind::Char, (0.0, 0.0, 0.0), u32::from('a'), 0)], vec![]));
+    let b = a.clone();
+    a.row_mut().glyphs[0].ch = u32::from('b');
+    assert_ne!(a.row.id, b.row.id);
+    assert_eq!(b.glyphs().count(), 1);
+    assert!(matches!(b.glyphs().next(), Some(FrameGlyph::Char { char: 'a', .. })));
+}
+
+/// Two frames read alike whatever their rows' ids and however they are
+/// cut into rows; a change copies only the row it is in.
+#[test]
+fn rows_compare_and_change_as_glyphs() {
+    let row = || DisplayRow::new(vec![glyph(RowKind::Char, (0.0, 0.0, 0.0), u32::from('a'), 0); 2], vec![]);
+    let mut packed = FrameRows::default();
+    packed.place(placed((0.0, 0.0), row()));
+    packed.place(placed((0.0, 16.0), row()));
+    let loose = FrameRows::from(packed.glyphs().collect::<Vec<_>>());
+    assert_eq!(packed, loose);
+    let kept = packed.clone();
+    packed.update(3..4, |_, glyph| if let FrameGlyph::Char { char, .. } = glyph { *char = 'z' });
+    assert_ne!(packed, kept);
+    let rows: Vec<_> = packed.rows().collect();
+    let kept_rows: Vec<_> = kept.rows().collect();
+    assert!(matches!((rows[0], kept_rows[0]), (FrameRow::Placed(a), FrameRow::Placed(b)) if Arc::ptr_eq(&a.row, &b.row)));
+    assert!(matches!(rows[1], FrameRow::Loose { .. }));
+    assert_eq!(packed.glyphs_from(1).count(), 3);
+    assert_eq!(packed.glyphs_from(3).count(), 1);
+    assert_eq!(packed.get(3).and_then(|glyph| if let FrameGlyph::Char { char, .. } = glyph { Some(char) } else { None }), Some('z'));
+}

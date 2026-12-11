@@ -160,7 +160,7 @@ impl TextTessellator<'_, '_> {
     /// Tessellate the characters of one pass, the chrome rows' or the
     /// text rows', into OUT, in glyph order.
     pub(in crate::renderer) fn tessellate<const INK_ONLY: bool>(&mut self, out: &mut TextStreams, want_overlay: bool) {
-        let glyphs = &self.params.frame_glyphs.glyphs;
+        let glyphs = self.params.frame_glyphs.glyph_list();
         for (index, glyph) in glyphs.iter().enumerate() {
             if let FrameGlyph::Char { row_role, .. } = glyph
                 && row_role.is_chrome() == want_overlay

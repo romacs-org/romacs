@@ -370,7 +370,7 @@ pub(crate) fn drawn(walk: &mut Walk, standing: &Standing, restart: &Restart, ask
     let mut ops = vec![];
     let walked = walk.row(standing, restart, Ask { ops: Some(&mut ops), clip: ask.clip, point: ask.point, until: ask.until, goal: None, starting: ask.starting });
     let Walked::Row { mut row, next, point, started, .. } = walked else { unreachable!("a walk with no stop answers a row") };
-    row.ops = Some(ops.into());
+    row.ops = Some(std::sync::Arc::new(crate::frozen::freeze(&ops, walk.line)));
     (row, next, point, started)
 }
 

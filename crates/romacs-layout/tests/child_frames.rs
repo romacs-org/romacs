@@ -5,7 +5,7 @@ use romacs_display_protocol::{DisplayFrameId, FrameGlyph};
 use romacs_vm::Vm;
 
 fn chars(frame: &romacs_display_protocol::FrameGlyphBuffer) -> Vec<(char, f32, f32)> {
-    frame.glyphs.iter().filter_map(|g| match g {
+    frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { char, x, y, .. } => Some((*char, *x, *y)),
         _ => None,
     }).collect()
@@ -100,7 +100,7 @@ fn a_layer_publishes_its_selection_band() {
                (12.0, Some([18.0, 6.0, 0.55]), Some(romacs_display_protocol::Color::from_pixel(0xd48a20))));
     assert_eq!(child.border_width, 0.0);
     // Its text's ink reaches into the padding, all but the layer's edge pixel.
-    let clip = child.glyphs.iter().find_map(|g| match g { FrameGlyph::Char { char: 'o', .. } => g.ink_clip(), _ => None }).unwrap();
+    let clip = child.glyph_list().iter().find_map(|g| match g { FrameGlyph::Char { char: 'o', .. } => g.ink_clip(), _ => None }).unwrap();
     assert_eq!((clip.x, clip.x + clip.width), (1.0, child.width - 1.0), "{clip:?}");
     // A layer that names no radius takes the style's, whichever is in force,
     // so a style published later reaches a layer already shown.
@@ -112,6 +112,6 @@ fn a_layer_publishes_its_selection_band() {
     vm.eval_source("(modify-frame-parameters c '((romacs-layer-radius . 12)))").unwrap();
     assert_eq!(radius(&mut vm), 12);
     let glass = romacs_display_protocol::Color::from_pixel(0x102030);
-    assert!(child.glyphs.iter().any(|g| matches!(g, FrameGlyph::Char { char: 'o', face_id, .. }
+    assert!(child.glyph_list().iter().any(|g| matches!(g, FrameGlyph::Char { char: 'o', face_id, .. }
         if child.resolved_face(*face_id).bg == glass)), "text shows the frame's background");
 }

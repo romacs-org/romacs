@@ -178,25 +178,25 @@ impl FaceTransitions {
             return false;
         }
         let frame = Arc::make_mut(frame);
-        let FrameGlyphBuffer { glyphs, faces, char_fonts, .. } = frame;
+        let FrameGlyphBuffer { rows, faces, char_fonts, .. } = frame;
         let mut made: FxHashMap<(FaceId, Ink), Option<FaceId>> = FxHashMap::default();
         let mut changed = false;
-        for glyph in glyphs.iter_mut() {
+        rows.update(0..usize::MAX, |_, glyph| {
             let FrameGlyph::Char { window_id, row_role: GlyphRowRole::Text, composed: None, x, y, char, face_id, .. } = glyph else {
-                continue;
+                return;
             };
-            let Some(t) = self.active.get(&(window_id.get(), y.to_bits(), x.to_bits())) else { continue };
+            let Some(t) = self.active.get(&(window_id.get(), y.to_bits(), x.to_bits())) else { return };
             if t.ch != *char || faces.get(face_id).is_none_or(|face| face.foreground != t.to) {
-                continue;
+                return;
             }
             let ink = quantize(t.color(now));
             let Some(id) = *made.entry((*face_id, ink)).or_insert_with(|| synthesize(faces, *face_id, ink)) else {
-                continue;
+                return;
             };
             mirror_char_font(char_fonts, *face_id, id, *char);
             *face_id = id;
             changed = true;
-        }
+        });
         if changed {
             // Its glyphs are no longer the producer's: a retained picture of
             // the same layout must not stand in for it.
@@ -259,8 +259,8 @@ fn snapshot(frame: &FrameGlyphBuffer, cells: &mut Vec<(CellKey, Cell)>) {
     // The last face looked up, as a cell of no character: runs of one face
     // look it up once.
     let mut last: Option<(FaceId, Option<Cell>)> = None;
-    for glyph in &frame.glyphs {
-        let FrameGlyph::Char { window_id, row_role: GlyphRowRole::Text, composed: None, x, y, char, face_id, .. } = glyph else {
+    for glyph in frame.glyphs() {
+        let FrameGlyph::Char { window_id, row_role: GlyphRowRole::Text, composed: None, x, y, char, face_id, .. } = &glyph else {
             continue;
         };
         let look = match last {

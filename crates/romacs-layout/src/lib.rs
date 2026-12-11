@@ -21,6 +21,7 @@ mod catalog;
 mod faces;
 mod pane_headers;
 mod fringe;
+mod frozen;
 mod px;
 mod glyphless;
 mod ink;
@@ -176,7 +177,7 @@ impl Store {
         let Some(frame) = frame else {
             let end = self.kept(columns, |kept| window::append_window(snapshot, None, kept, origin, padding, None, window::Paint::No))?;
             if self.check {
-                let mut whole = new_frame(snapshot.width.max(1), snapshot.height.max(1), 1, self.catalog, 0)?;
+                let mut whole = new_frame(snapshot.width.max(1), snapshot.height.max(1), 1, self.catalog)?;
                 let oracle = whole::append_window(snapshot, &mut FrameGlyphBuilder::new(&mut whole), self.resolver()?, origin, padding, None, no_font)?;
                 if oracle != end { self.mismatch(&format!("window {} ends {end:?}, whole {oracle:?}", snapshot.id)); }
             }
@@ -202,9 +203,9 @@ impl Store {
 
 /// Where frames A and B, which should be equal, first differ.
 fn differ(a: &FrameGlyphBuffer, b: &FrameGlyphBuffer) -> String {
-    if a.glyphs.len() != b.glyphs.len() || a.glyphs != b.glyphs {
-        let at = a.glyphs.iter().zip(&b.glyphs).position(|(a, b)| a != b).unwrap_or(a.glyphs.len().min(b.glyphs.len()));
-        return format!("glyph {at} of {}/{}: {:?} / {:?}", a.glyphs.len(), b.glyphs.len(), a.glyphs.get(at), b.glyphs.get(at));
+    if a.rows != b.rows {
+        let at = a.glyphs().zip(b.glyphs()).position(|(a, b)| a != b).unwrap_or(a.len().min(b.len()));
+        return format!("glyph {at} of {}/{}: {:?} / {:?}", a.len(), b.len(), a.rows.get(at), b.rows.get(at));
     }
     if a.faces != b.faces { return format!("faces {:?} / {:?}", a.faces.keys().collect::<Vec<_>>(), b.faces.keys().collect::<Vec<_>>()); }
     if a.char_fonts != b.char_fonts { return format!("char fonts {:?} / {:?}", a.char_fonts, b.char_fonts); }
@@ -241,7 +242,7 @@ impl Bars {
     }
 
     fn undo_glyphs(&self, frame: &mut FrameGlyphBuffer) {
-        frame.glyphs.drop_bars();
+        frame.rows.drop_bars();
         frame.rounded_fills.truncate(self.fills);
     }
 
@@ -294,14 +295,14 @@ impl LayoutEngine {
             // Only cursors moved: the same layout. Bars painted again: another.
             if bars { last.frame.layout_identity = next_layout_identity(); }
             if self.store.check {
-                let (mut whole, _) = layout_frame_inner(Shape::root(snapshot), last.frame.presentation_id.get(), cursor, (0, last.frame.glyphs.len()), &mut self.store)?;
+                let (mut whole, _) = layout_frame_inner(Shape::root(snapshot), last.frame.presentation_id.get(), cursor, 0, &mut self.store)?;
                 whole.0.layout_identity = last.frame.layout_identity;
                 if whole.0 != last.frame { self.store.mismatch(&format!("a frame of moved cursors paints otherwise than a whole one: {}", differ(&whole.0, &last.frame))); }
             }
             // It is SNAPSHOT now: its points and bars.
             last.snapshot = Rc::clone(snapshot);
         } else if !reusable {
-            let ((mut frame, bars), ends) = layout_frame_inner(Shape::root(snapshot), presentation, cursor, (0, self.last.as_ref().map_or(0, |last| last.frame.glyphs.len())), &mut self.store)?;
+            let ((mut frame, bars), ends) = layout_frame_inner(Shape::root(snapshot), presentation, cursor, 0, &mut self.store)?;
             frame.layout_identity = next_layout_identity();
             self.last = Some(Laid { snapshot: Rc::clone(snapshot), cursor, frame, bars, ends });
         }
@@ -407,7 +408,7 @@ impl LayoutEngine {
     }
     pub fn layout(&mut self, snapshot: &WindowSnapshot, presentation: u64) -> Result<FrameGlyphBuffer, String> {
         self.store.adopt_catalog();
-        let mut frame = new_frame(snapshot.width, snapshot.height, presentation, self.store.catalog, 0)?;
+        let mut frame = new_frame(snapshot.width, snapshot.height, presentation, self.store.catalog)?;
         frame.background = color(snapshot.faces.first().ok_or("missing face")?.background);
         self.store.cache.begin();
         self.store.window(snapshot, Some(&mut frame), ((0.0, 0.0), ink::Room::default()), None, &NoFont::default(), &romacs_layout_input::OneColumn)?;
@@ -476,11 +477,11 @@ fn cursors_moved(snapshot: &FrameSnapshot, frame: &mut FrameGlyphBuffer, mut bar
 
 /// SHAPE laid out with every cursor its windows own, on or off, its
 /// windows' ink reaching into the PADDING round them no window owns.
-fn layout_frame_inner(shape: Shape<'_>, presentation: u64, cursor: Option<(u64, Color)>, (padding, room): (u32, usize), store: &mut Store) -> Result<((FrameGlyphBuffer, Bars), Vec<WindowEnd>), String> {
+fn layout_frame_inner(shape: Shape<'_>, presentation: u64, cursor: Option<(u64, Color)>, padding: u32, store: &mut Store) -> Result<((FrameGlyphBuffer, Bars), Vec<WindowEnd>), String> {
     let (snapshot, windows, busy_caption) = (shape.root, shape.windows, shape.chrome.and_then(|chrome| chrome.busy_caption));
     store.rules(snapshot.font_selection, &snapshot.font_alternatives, &snapshot.fontsets, &snapshot.no_font);
     let first = windows.first().ok_or("empty frame")?;
-    let mut frame = new_frame(shape.size.0, shape.size.1, presentation, store.catalog, room)?;
+    let mut frame = new_frame(shape.size.0, shape.size.1, presentation, store.catalog)?;
     frame.background = color(first.snapshot.faces.first().ok_or("missing face")?.background);
     frame.busy_caption = busy_caption.map(|ink| (color(ink), FaceId::of_default()));
     let mut ends = Vec::with_capacity(windows.len());
@@ -577,7 +578,7 @@ fn layout_child(snapshot: &FrameSnapshot, child: &ChildFrameSnapshot, presentati
     let cursor = cursor.filter(|(id, _)| child.windows.iter().any(|w| w.snapshot.id == *id))
         .map(|(id, root)| (id, child.cursor_color.map(color).unwrap_or(root)));
     let padding = if child.radius > 0 { child.border } else { 0 };
-    let ((mut frame, _), ends) = layout_frame_inner(Shape::child(snapshot, child), presentation, cursor, (padding, 0), store)?;
+    let ((mut frame, _), ends) = layout_frame_inner(Shape::child(snapshot, child), presentation, cursor, padding, store)?;
     frame.background = color(child.background);
     frame.background_alpha = child.background_alpha;
     frame.border_width = child.border as f32;
@@ -698,7 +699,7 @@ fn paint_band(frame: &mut FrameGlyphBuilder<'_>, snapshot: &WindowSnapshot, band
     // face's run goes on into the fill, whose end closes it.
     let fill_boxed = snapshot.faces[default].decor.boxed.is_some();
     let (mut x, mut box_open, mut boxed_top) = (0.0, false, false);
-    let first_glyph = frame.glyphs.len();
+    let first_glyph = frame.rows.len();
     // The last glyph painted while a run stays open past it.
     let mut open_glyph = None;
     let mut stretches = stretches.iter().peekable();
@@ -723,7 +724,7 @@ fn paint_band(frame: &mut FrameGlyphBuilder<'_>, snapshot: &WindowSnapshot, band
                 // No side spacer pads a stretch: it owns the left edge.
                 let look = StretchLook { edges: if step.boxed { edges(opening, step.ends) } else { Edges::Both }, ..StretchLook::default() };
                 frame.add_stretch((bounds.x + x, bounds.y, frame.slot_row(bounds.y)), (advance.min(bounds.width - x), bounds.height), background, id, look);
-                let at = frame.glyphs.len() - 1;
+                let at = frame.rows.len() - 1;
                 boxed_top |= step.boxed && step.top > 0.0;
                 open_glyph = step.open.then_some(at);
             }
@@ -741,7 +742,7 @@ fn paint_band(frame: &mut FrameGlyphBuilder<'_>, snapshot: &WindowSnapshot, band
                 Some(shown) => glyphless.paint(frame, index, shown, bounds.x + x + step.lead, bounds.y, (ascent, height), id, false, step.trail),
                 None => {
                     glyph_of(frame, ch, bounds.x + x + step.lead, bounds.y, advance + step.trail, (ascent, height), id);
-                    frame.glyphs.len() - 1
+                    frame.rows.len() - 1
                 }
             };
             if step.boxed {
@@ -761,11 +762,11 @@ fn paint_band(frame: &mut FrameGlyphBuilder<'_>, snapshot: &WindowSnapshot, band
     } else if let Some(at) = open_glyph {
         // Text that fills or passes the band: its last glyph shown closes
         // the run at the band's edge.
-        let closed = match frame.glyphs[at].box_vertical_edges() { Some(Edges::Left | Edges::Both) => Edges::Both, _ => Edges::Right };
+        let closed = match frame.rows.get(at).and_then(|glyph| glyph.box_vertical_edges()) { Some(Edges::Left | Edges::Both) => Edges::Both, _ => Edges::Right };
         set_glyph_box_edges(frame, at, closed);
         // Its cell ends at the band's edge, so the edge shows
         // (pgtkterm.c clamps the box's right to the area's).
-        frame.glyphs.update(at..at + 1, |_, glyph| if let romacs_display_protocol::FrameGlyph::Char { x, width, .. } | romacs_display_protocol::FrameGlyph::Stretch { x, width, .. } = glyph {
+        frame.rows.update(at..at + 1, |_, glyph| if let romacs_display_protocol::FrameGlyph::Char { x, width, .. } | romacs_display_protocol::FrameGlyph::Stretch { x, width, .. } = glyph {
             *width = width.min(bounds.x + bounds.width - *x).max(0.0);
         });
     }
@@ -872,9 +873,9 @@ fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, top: f32, height: f32, 
             _ => None,
         },
     };
-    let row_ascent = frame.glyphs.range(from..frame.glyphs.len()).enumerate().filter_map(|(k, g)| ascent_of(from + k, g)).fold(0.0f32, f32::max);
+    let row_ascent = frame.rows.glyphs_from(from).enumerate().filter_map(|(k, g)| ascent_of(from + k, &g)).fold(0.0f32, f32::max);
     let mut bottom = height;
-    frame.glyphs.update(from..frame.glyphs.len(), |k, glyph| {
+    frame.rows.update(from..frame.rows.len(), |k, glyph| {
         let Some(own) = ascent_of(k, glyph) else { return };
         let shift = row_ascent - own;
         match glyph {
@@ -958,7 +959,7 @@ fn edges(left: bool, right: bool) -> romacs_display_protocol::BoxVerticalEdges {
 /// Which of its box run's vertical edges the glyph AT owns.
 fn set_glyph_box_edges(frame: &mut FrameGlyphBuffer, at: usize, edges: romacs_display_protocol::BoxVerticalEdges) {
     use romacs_display_protocol::FrameGlyph;
-    frame.glyphs.update(at..at + 1, |_, glyph| if let FrameGlyph::Char { box_vertical_edges, .. } | FrameGlyph::Stretch { box_vertical_edges, .. } = glyph {
+    frame.rows.update(at..at + 1, |_, glyph| if let FrameGlyph::Char { box_vertical_edges, .. } | FrameGlyph::Stretch { box_vertical_edges, .. } = glyph {
         *box_vertical_edges = edges;
     });
 }

@@ -81,9 +81,9 @@ mod tests {
         let mut frame = FrameGlyphBuffer::with_size(64.0, 64.0);
         let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
         frame_b.add_surface(SurfaceId::new(7), (2.0, 3.0, frame_b.slot_row(3.0)), (20.0, 20.0), romacs_display_protocol::FaceId::new(0));
-        if let Some(FrameGlyph::Surface { clip_rect, .. }) = frame.glyphs.last_mut() {
+        frame.edit_glyphs(|glyph| if let FrameGlyph::Surface { clip_rect, .. } = glyph {
             *clip_rect = Some(Rect { x: 4.0, y: 0.0, width: 100.0, height: 100.0 });
-        }
+        });
         let quads = super::super::layer_media::surface_quads(&mut renderer.caches.surface, &frame, (100.0, 200.0), 1.0);
         let [quad] = quads.as_slice() else { panic!("one quad, got {}", quads.len()) };
         let (top_left, bottom_right) = (quad.vertices[0], quad.vertices[2]);

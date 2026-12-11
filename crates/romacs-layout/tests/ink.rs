@@ -34,7 +34,7 @@ fn placed(x: u32, snapshot: WindowSnapshot) -> PlacedWindowSnapshot {
 
 /// The clip each text character of window ID in FRAME inks under.
 fn clips(frame: &FrameGlyphBuffer, id: i64) -> Vec<(char, Rect)> {
-    frame.glyphs.iter().filter_map(|g| match g {
+    frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Char { char, window_id, row_role: GlyphRowRole::Text, .. } if window_id.get() == id => Some((*char, g.ink_clip()?)),
         _ => None,
     }).collect()
@@ -61,7 +61,7 @@ fn a_breathing_mark_at_column_zero_reaches_into_the_left_fringe() {
     let clip = clip_of(&frame, 1, '\u{1F1D}');
     assert_eq!((clip.x, clip.x + clip.width), (1.0, 115.0), "{clip:?}");
     // Every position stays the text area's.
-    let x = frame.glyphs.iter().find_map(|g| match g { FrameGlyph::Char { char: '\u{1F1D}', x, .. } => Some(*x), _ => None });
+    let x = frame.glyph_list().iter().find_map(|g| match g { FrameGlyph::Char { char: '\u{1F1D}', x, .. } => Some(*x), _ => None });
     assert_eq!(x, Some(8.0));
 }
 
@@ -89,7 +89,7 @@ fn a_column_zero_icon_reaches_into_a_glass_layers_padding() {
     let clip = clip_of(child, 3, '\u{f07b}');
     assert_eq!((clip.x, clip.x + clip.width), (1.0, 119.0), "{clip:?}");
     assert!(clip.x > 0.0 && clip.x + clip.width < child.width, "the ink stays inside the card: {clip:?}");
-    assert_eq!(child.glyphs.iter().find_map(|g| match g { FrameGlyph::Char { char: '\u{f07b}', x, .. } => Some(*x), _ => None }), Some(10.0));
+    assert_eq!(child.glyph_list().iter().find_map(|g| match g { FrameGlyph::Char { char: '\u{f07b}', x, .. } => Some(*x), _ => None }), Some(10.0));
 }
 
 #[test]
@@ -127,7 +127,8 @@ fn face_paint_keeps_the_text_area() {
     boxed.stretches = vec![Stretch { byte: 0, width: StretchWidth::Width { width: 1, zero_ok: false }, tree: None, rule: None }];
     let frame = engine.layout_frame(&std::rc::Rc::new(root(116, vec![placed(8, boxed)], vec![])), 1, None).unwrap().0;
     let area = Some(Rect::new(8.0, 0.0, 100.0, 60.0));
-    let text: Vec<_> = frame.glyphs.iter().filter(|g| g.row_role() == Some(GlyphRowRole::Text) && g.window_id().is_some_and(|w| w.get() == 1)
+    let glyphs = frame.glyph_list();
+    let text: Vec<_> = glyphs.iter().filter(|g| g.row_role() == Some(GlyphRowRole::Text) && g.window_id().is_some_and(|w| w.get() == 1)
         && !matches!(g, FrameGlyph::FringeBitmap { .. } | FrameGlyph::Border { .. })).collect();
     assert!(text.iter().any(|g| matches!(g, FrameGlyph::Stretch { .. })), "{text:?}");
     for glyph in &text { assert_eq!(glyph.clip_rect(), area, "{glyph:?}"); }

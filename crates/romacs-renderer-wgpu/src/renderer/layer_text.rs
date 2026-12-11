@@ -79,7 +79,7 @@ impl WgpuRenderer {
             offset: (0.0, 0.0),
         };
         let enable_subpixel = subpixel_allowed(atlas, frame);
-        let mut out = TextStreams { ink: Some(vec![None; frame.glyphs.len()]), ..Default::default() };
+        let mut out = TextStreams { ink: Some(vec![None; frame.len()]), ..Default::default() };
         TextTessellator {
             renderer: self, atlas, params: &params, enable_subpixel,
             seen: None,
@@ -116,7 +116,7 @@ impl WgpuRenderer {
             // Underlines, overlines and strike-throughs, over the glyphs.
             self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), lines);
         }
-        if ctx.params.frame_glyphs.glyphs.has_images() { self.draw_inline_images(ctx, true); }
+        if ctx.params.frame_glyphs.has_images() { self.draw_inline_images(ctx, true); }
     }
 }
 
