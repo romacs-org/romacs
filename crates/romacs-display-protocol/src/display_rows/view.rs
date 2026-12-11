@@ -22,7 +22,8 @@ fn slot(placed: &PlacedRow, x: f32, y: f32) -> DisplaySlotId {
 /// GLYPH of PLACED's row, as a frame's.
 pub(super) fn glyph(placed: &PlacedRow, glyph: &RowGlyph) -> FrameGlyph {
     let (ex, ey) = placed.origin;
-    let RowGlyph { x, y: top, dy, width, height, ascent, ch, byte, kind, edges, .. } = *glyph;
+    let RowGlyph { x, y: top, dy, width, height, ascent, ch, byte, kind, look, .. } = *glyph;
+    let edges = look.edges();
     let (x, y) = (ex + x, raised(ey, top, dy));
     let slot_id = slot(placed, x, ey + top);
     let (window_id, row_role, clip_rect, face_id) = (placed.window, placed.role, placed.clip, placed.face(glyph));

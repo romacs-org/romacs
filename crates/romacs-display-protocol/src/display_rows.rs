@@ -4,7 +4,7 @@
 //! keeps (`DisplayRow`), shared by every frame that shows it.
 //!
 //! A frozen row holds only content: where a glyph is from the row's
-//! origin, and which of its line's faces it draws in (`RowGlyph::ink`).
+//! origin, and which of its line's faces it draws in (`RowGlyph::slot`).
 //! Where the row is shown, what clips it and which face ids its faces
 //! have in this frame are its placement's. Read as glyphs (`FrameGlyph`),
 //! a placed row makes each glyph whole, as layout drew them one by one
@@ -72,9 +72,70 @@ pub enum RowKind {
     Surface,
 }
 
-/// The faces a glyph's ink names, by the line's face slot: the face
-/// itself, the digits a glyphless character shows, or the lines of its box.
-pub const INKS_PER_SLOT: u16 = 3;
+/// The inks of each of a line's face slots, one palette entry each.
+pub const INKS_PER_SLOT: usize = RowInk::ALL.len();
+
+/// Which of its face slot's faces a glyph is drawn in: the face itself,
+/// the digits a glyphless character shows, or the lines of its box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowInk {
+    Face,
+    Digits,
+    Line,
+}
+
+impl RowInk {
+    /// Every ink, in a slot's palette order.
+    pub const ALL: [Self; 3] = [Self::Face, Self::Digits, Self::Line];
+
+    /// Its index in a palette, for the face slot SLOT.
+    #[must_use]
+    pub fn at(self, slot: u16) -> usize {
+        let ink = match self { Self::Face => 0, Self::Digits => 1, Self::Line => 2 };
+        usize::from(slot) * INKS_PER_SLOT + ink
+    }
+}
+
+/// A glyph's box edges and its ink, in the one byte a `RowGlyph` has for them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Look(u8);
+
+impl Look {
+    #[must_use]
+    pub const fn new(edges: BoxVerticalEdges, ink: RowInk) -> Self {
+        let edges = match edges {
+            BoxVerticalEdges::Unboxed => 0,
+            BoxVerticalEdges::Neither => 1,
+            BoxVerticalEdges::Left => 2,
+            BoxVerticalEdges::Right => 3,
+            BoxVerticalEdges::Both => 4,
+        };
+        let ink = match ink { RowInk::Face => 0, RowInk::Digits => 1, RowInk::Line => 2 };
+        Self(edges | ink << 3)
+    }
+
+    #[must_use]
+    pub const fn edges(self) -> BoxVerticalEdges {
+        match self.0 & 0b111 {
+            0 => BoxVerticalEdges::Unboxed,
+            1 => BoxVerticalEdges::Neither,
+            2 => BoxVerticalEdges::Left,
+            3 => BoxVerticalEdges::Right,
+            _ => BoxVerticalEdges::Both,
+        }
+    }
+
+    #[must_use]
+    pub const fn ink(self) -> RowInk {
+        match self.0 >> 3 { 0 => RowInk::Face, 1 => RowInk::Digits, _ => RowInk::Line }
+    }
+}
+
+impl std::fmt::Debug for Look {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Look").field(&self.edges()).field(&self.ink()).finish()
+    }
+}
 
 /// One glyph of a frozen row, from the row's origin: X its left edge, Y
 /// its top as the row was walked, DY how far settling the row on one
@@ -94,10 +155,11 @@ pub struct RowGlyph {
     /// The byte of the buffer character it shows, from its row's start;
     /// `u32::MAX` for none.
     pub byte: u32,
-    /// Its face: the placement's palette at this index (`INKS_PER_SLOT`).
-    pub ink: u16,
+    /// Its line's face slot: its face the placement's palette's for the
+    /// slot and its ink (`RowInk::at`).
+    pub slot: u16,
     pub kind: RowKind,
-    pub edges: BoxVerticalEdges,
+    pub look: Look,
 }
 
 // A frozen row holds one of these a glyph: what it grows to is a decision.
@@ -212,6 +274,6 @@ impl PlacedRow {
     /// The face id of GLYPH's ink.
     #[must_use]
     pub fn face(&self, glyph: &RowGlyph) -> FaceId {
-        self.palette.get(usize::from(glyph.ink)).copied().unwrap_or_default()
+        self.palette.get(glyph.look.ink().at(glyph.slot)).copied().unwrap_or_default()
     }
 }

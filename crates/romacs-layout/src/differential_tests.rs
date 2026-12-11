@@ -723,3 +723,23 @@ fn an_edge_aligned_rule_survives_a_truncating_window_without_a_fringe() {
     assert_eq!(rule, Some((24.0, 84.0)), "the rule ends at the truncation glyph's column");
     assert!(!painted.glyph_list().iter().any(|g| matches!(g, romacs_display_protocol::FrameGlyph::Char { char: '$', .. })));
 }
+
+/// A line of more faces than three inks a slot once fit in a `u16`,
+/// scrolled across that count: each character, and each glyphless
+/// character's digits and box, inked in its own face's.
+#[test]
+fn a_line_of_many_faces_inks_each_glyph_its_own() {
+    const FACES: usize = 21_900;
+    let mut engine = crate::test_fonts::engine();
+    let mut window = snapshot(&mut Rng(37), 1);
+    (window.wrap, window.height, window.width, window.start_byte, window.point_byte, window.vscroll_px) = (LineWrap::Truncate, 60, 600, 0, 0, 0);
+    (window.stretches, window.images, window.wrap_flips, window.line_numbers, window.mode_line, window.header_line) = (vec![], vec![], vec![], None, None, None);
+    window.faces = (0..=FACES).map(|i| { let [r, g, b, _] = small(i).to_le_bytes(); Face { foreground: [r, g, b], ..face("Liberation Mono", 16.0) } }).collect();
+    let utf8: String = (0..FACES).map(|i| if i >= 21_835 && i % 2 == 0 { '\u{0378}' } else { 'x' }).collect();
+    let face_runs = utf8.char_indices().enumerate().map(|(i, (byte, c))| FaceRun { bytes: byte..byte + c.len_utf8(), face: FaceHandle(1 + small(i)) }).collect();
+    window.text = TextSlice { utf8, face_runs, raw: vec![], extends: vec![] };
+    let (shown, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window.clone()])), 1, None).unwrap();
+    let advance = shown.glyph_list().iter().find_map(|glyph| match glyph { romacs_display_protocol::FrameGlyph::Char { width, .. } => Some(*width), _ => None }).unwrap();
+    window.hscroll = Hscroll::uniform(small(crate::px::cells(21_830.0 * advance)));
+    both(&mut engine, &frame(vec![window]), 2);
+}

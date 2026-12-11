@@ -8,7 +8,7 @@
 use super::*;
 use romacs_display_protocol::face::UnderlineStyle;
 use romacs_display_protocol::frame_glyphs::{FringeBitmapData, FringeSide, WindowCursor};
-use romacs_display_protocol::display_rows::{DisplayRow, FrameRow, FrameRows, PlacedRow, RowExtra, RowGlyph, RowKind};
+use romacs_display_protocol::display_rows::{DisplayRow, FrameRow, FrameRows, INKS_PER_SLOT, Look, PlacedRow, RowExtra, RowGlyph, RowInk, RowKind};
 use romacs_renderer_wgpu::RowCache;
 use std::sync::Arc;
 
@@ -324,12 +324,13 @@ fn a_frame_through_rows_equals_it_drawn_whole_at_a_fractional_scale() {
 /// GLYPHS, one text row of a window from TOP, frozen as layout freezes a
 /// row: under the id of a row KEPT holds alike, as a line's cache would.
 fn freeze(glyphs: &[FrameGlyph], top: f32, cell: (f32, f32), kept: &mut Vec<Arc<DisplayRow>>) -> PlacedRow {
-    let (mut palette, mut extras, mut frozen) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut faces, mut extras, mut frozen) = (Vec::new(), Vec::new(), Vec::new());
     for glyph in glyphs {
         let face = glyph.face_id().unwrap_or_default();
-        let ink = palette.iter().position(|&id| id == face).unwrap_or_else(|| { palette.push(face); palette.len() - 1 });
+        let slot = faces.iter().position(|&id| id == face).unwrap_or_else(|| { faces.push(face); faces.len() - 1 });
         let row_glyph = |kind, ch, (x, y, width, height, ascent), edges| RowGlyph {
-            x, y: y - top, dy: 0.0, width, height, ascent, ch, byte: RowGlyph::NO_BYTE, ink: u16::try_from(ink).unwrap_or(u16::MAX), kind, edges,
+            x, y: y - top, dy: 0.0, width, height, ascent, ch, byte: RowGlyph::NO_BYTE, slot: u16::try_from(slot).unwrap_or(u16::MAX), kind,
+            look: Look::new(edges, RowInk::Face),
         };
         frozen.push(match glyph {
             FrameGlyph::Char { char, x, y, width, height, ascent, box_vertical_edges, .. } =>
@@ -347,7 +348,7 @@ fn freeze(glyphs: &[FrameGlyph], top: f32, cell: (f32, f32), kept: &mut Vec<Arc<
     let row = Arc::clone(&kept[at]);
     let first = &glyphs[0];
     PlacedRow { origin: (0.0, top), window: first.window_id().unwrap_or_default(), role: GlyphRowRole::Text, clip: first.clip_rect(),
-        ink_clip: None, cell, palette: palette.into(), row }
+        ink_clip: None, cell, palette: faces.iter().flat_map(|&face| [face; INKS_PER_SLOT]).collect(), row }
 }
 
 /// FRAME with each text row of its windows placed from a row KEPT
