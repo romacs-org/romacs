@@ -257,6 +257,8 @@ impl Leaf<'_> {
         let mut walk = crate::annotations::TailWalk::new(object);
         let mut tail = object;
         while let Some((car, cdr)) = self.pair(tail) {
+            // A repeated key writes nothing, but its entry still counts.
+            if depth.steps.tick() { self.native_poll()?; }
             let (key, value, next) = if alist {
                 let (key, value) = self.pair(car).ok_or_else(|| Fault::Wrong("consp", car))?;
                 (key, value, cdr)
@@ -266,7 +268,7 @@ impl Leaf<'_> {
             };
             if seen.insert(key) {
                 let bare = self.vm.sympos_bare(key);
-                let symbol = self.symbol_key(bare).ok_or(Fault::Wrong("symbolp", key))?;
+                let symbol = self.symbol_key(bare).ok_or_else(|| Fault::Wrong("symbolp", key))?;
                 if !first { out.push(b','); }
                 first = false;
                 // The name as `symbol-name' gives it, never its escaped key.
