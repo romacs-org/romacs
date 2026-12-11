@@ -54,6 +54,7 @@ known! {
     SpecialForm = "special-form",
     PrimitiveFunction = "primitive-function",
     InterpretedFunction = "interpreted-function",
+    CompiledClosure = "compiled-closure",
     // The list heads `functionp` and the hook walk test for.
     Lambda = "lambda",
     // A macro's function cell head (`Vm::define_function`).

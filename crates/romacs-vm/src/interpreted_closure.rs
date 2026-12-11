@@ -566,6 +566,7 @@ impl Vm {
             pending: None,
             dynamic: Some(dynamic),
             environment: Some(environment),
+            artifact: false,
         });
         Ok((function, names))
     }
