@@ -29,20 +29,16 @@ const STEP: Duration = Duration::from_micros(16_667);
 
 const FOREGROUND: Color = Color::rgb8(0xe6, 0xe1, 0xd6);
 
-/// Text measured at `0.6 em` per character and `1.25 em` per line.
-struct FixedMeasure;
+/// Images at 64×48; scenes hold no text.
+struct Natural;
 
-impl Measure for FixedMeasure {
-    fn text(&mut self, text: &TextNode, _: Option<f64>) -> Measured {
-        let chars = text.text.chars().count() as f64;
-        Measured {
-            size: Size::new(chars * text.font.size * 0.6, text.font.size * 1.25),
-            lines: Vec::new(),
-        }
+impl Measure for Natural {
+    fn text(&mut self, _: &TextNode, _: Option<f64>) -> Measured {
+        Measured::default()
     }
 
-    fn cell(&mut self, font: &Font) -> Size {
-        Size::new(font.size * 0.6, font.size * 1.25)
+    fn cell(&mut self, _: &Font) -> Size {
+        Size::ZERO
     }
 
     fn image(&mut self, _: &ImageSource) -> Option<Size> {
@@ -127,7 +123,9 @@ fn line() -> Diff {
             ..PathNode::default()
         }),
     );
-    create(vec![NodeSpec::new(5, Kind::group()).child(at(line, 40.0, 110.0))])
+    create(vec![
+        NodeSpec::new(5, Kind::group()).child(at(line, 40.0, 110.0)),
+    ])
 }
 
 /// A shader (20) samples a target group (21) that comes after it among its
@@ -192,7 +190,7 @@ fn columns(cards: u32, rows: u32) -> Diff {
 }
 
 fn draw_list(s: &Scene) -> DrawList {
-    let solved = layout::solve(s, PLACEMENT, &BTreeMap::new(), &mut FixedMeasure);
+    let solved = layout::solve(s, PLACEMENT, &BTreeMap::new(), &mut Natural);
     lower::lower(s, &solved, &mut Resources)
 }
 
@@ -306,7 +304,7 @@ fn flex_lays_out_columns_with_gaps() {
         &s,
         Size::new(2560.0, 1440.0),
         &BTreeMap::new(),
-        &mut FixedMeasure,
+        &mut Natural,
     );
     let col = |c: u32| solved.boxes[&NodeId(100 + c * 1000)];
     assert!((col(0).x0 - 12.0).abs() < 1e-3);
@@ -319,18 +317,8 @@ fn flex_lays_out_columns_with_gaps() {
 #[test]
 fn one_scene_in_two_placements_has_two_layouts() {
     let s = scene(&columns(2, 3));
-    let small = layout::solve(
-        &s,
-        Size::new(300.0, 100.0),
-        &BTreeMap::new(),
-        &mut FixedMeasure,
-    );
-    let large = layout::solve(
-        &s,
-        Size::new(900.0, 300.0),
-        &BTreeMap::new(),
-        &mut FixedMeasure,
-    );
+    let small = layout::solve(&s, Size::new(300.0, 100.0), &BTreeMap::new(), &mut Natural);
+    let large = layout::solve(&s, Size::new(900.0, 300.0), &BTreeMap::new(), &mut Natural);
     assert_ne!(small.boxes[&NodeId(1100)], large.boxes[&NodeId(1100)]);
     assert_eq!(small.boxes[&NodeId(1)].size(), Size::new(300.0, 100.0));
     assert_eq!(large.boxes[&NodeId(1)].size(), Size::new(900.0, 300.0));
@@ -353,7 +341,7 @@ fn an_anchored_node_follows_its_anchor_and_hides_without_one() {
         &s,
         PLACEMENT,
         &at(Rect::new(10.0, 20.0, 90.0, 36.0)),
-        &mut FixedMeasure,
+        &mut Natural,
     );
     assert_eq!(
         before.in_scene(&s, NodeId(1)),
@@ -364,13 +352,13 @@ fn an_anchored_node_follows_its_anchor_and_hides_without_one() {
         &s,
         PLACEMENT,
         &at(Rect::new(0.0, 52.0, 120.0, 72.0)),
-        &mut FixedMeasure,
+        &mut Natural,
     );
     assert_eq!(
         after.in_scene(&s, NodeId(1)),
         Some(Rect::new(0.0, 52.0, 120.0, 72.0))
     );
-    let gone = layout::solve(&s, PLACEMENT, &BTreeMap::new(), &mut FixedMeasure);
+    let gone = layout::solve(&s, PLACEMENT, &BTreeMap::new(), &mut Natural);
     assert_eq!(gone.boxes.get(&NodeId(1)), None);
 }
 
@@ -611,34 +599,6 @@ proptest! {
 }
 
 #[test]
-fn text_nodes_measure_through_the_measure_trait() {
-    let label = NodeSpec::new(
-        1,
-        Kind::Text(TextNode {
-            text: Arc::from("abc"),
-            font: romacs_scene::node::default_font(),
-            color: FOREGROUND,
-            wrap: false,
-        }),
-    );
-    let s = scene(&Diff {
-        base: Default::default(),
-        ops: vec![Op::Insert {
-            parent: NodeId::ROOT,
-            index: 0,
-            node: label,
-        }],
-    });
-    let solved = layout::solve(&s, PLACEMENT, &BTreeMap::new(), &mut FixedMeasure);
-    // 3 characters at 0.6 × 14 px, one 1.25 × 14 px line.
-    let b = solved.boxes[&NodeId(1)];
-    assert!(
-        (b.width() - 25.2).abs() < 1e-3 && (b.height() - 17.5).abs() < 1e-3,
-        "{b:?}"
-    );
-}
-
-#[test]
 fn a_size_motion_moves_the_drawn_box_not_the_layout() {
     let s = scene(&card()).tick(Duration::ZERO, true);
     let s = s
@@ -659,7 +619,7 @@ fn a_size_motion_moves_the_drawn_box_not_the_layout() {
         )
         .unwrap()
         .tick(STEP * 3, true);
-    let solved = layout::solve(&s, PLACEMENT, &BTreeMap::new(), &mut FixedMeasure);
+    let solved = layout::solve(&s, PLACEMENT, &BTreeMap::new(), &mut Natural);
     assert_eq!(
         solved.boxes[&NodeId(2)].width(),
         260.0,

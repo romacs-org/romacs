@@ -140,8 +140,11 @@ fn structural_errors_are_named() {
 fn properties_typecheck_against_the_kind() {
     let s = apply(&empty(), vec![insert(0, 0, rect(1))]).unwrap();
     assert_eq!(
-        reason(&s, vec![set(1, Prop::Text, Value::Str(Arc::from("x")))]),
-        Reason::PropNotOnKind(Prop::Text)
+        reason(
+            &s,
+            vec![set(1, Prop::ShaderSource, Value::Str(Arc::from("x")))]
+        ),
+        Reason::PropNotOnKind(Prop::ShaderSource)
     );
     assert_eq!(
         reason(&s, vec![set(1, Prop::Radius, Value::Bool(true))]),
