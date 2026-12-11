@@ -199,7 +199,7 @@ impl Vm {
             code: optimize(b.code, &b.sites, b.next), regs: b.next,
             captures: names.len(), arity, required, rest, sites: b.sites,
             lazy: None, pending: None, dynamic: Some(self.mutator.dynamic_scope),
-            params: Some(args.to_vec()), key, macros,
+            params: Some(args.to_vec()), key, macros, artifact: false,
         });
         (id, names)
     }
@@ -351,7 +351,7 @@ impl Vm {
             lazy: Some(Arc::new(lazy)),
             pending: None,
             params: Some(args.to_vec()),
-            key, macros,
+            key, macros, artifact: false,
         });
         let regs = names.iter().map(|n| b.env[n].reg).collect();
         let site = b.sites.len();

@@ -187,7 +187,10 @@ DOC is a string where \"FUNCTION\" and \"OLDFUN\" are expected.")
 (defun advice--interactive-form-1 (function)
   "Like `interactive-form' but preserves the static context if needed."
   (let ((if (interactive-form function)))
-    (if (not (and if (interpreted-function-p function)))
+    ;; Romacs: a closure loaded from compiled Lisp, a `byte-code-function',
+    ;; keeps its lexical environment in slot 2 as an interpreted one does
+    ;; (ledger/divergences VM2-BYTECODE1).
+    (if (not (and if (closurep function)))
         if
       (cl-assert (eq 'interactive (car if)))
       (let ((form (cadr if)))

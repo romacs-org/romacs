@@ -114,8 +114,9 @@ impl Vm {
         } else if v.tag() == 1 {
             Ok(v.as_integer()?.to_string())
         } else if v.tag() == 4 {
-            self.closures.get(v.index(4)?).ok_or("invalid closure reference")?;
-            Ok("#<interpreted-function>".into())
+            let closure = self.closures.get(v.index(4)?).ok_or("invalid closure reference")?;
+            let artifact = self.functions.get(closure.function).is_some_and(|f| f.artifact);
+            Ok(if artifact { "#<compiled-closure>" } else { "#<interpreted-function>" }.into())
         } else if v.tag() == 6 {
             let name = prim::name(v).ok_or("invalid primitive")?;
             Ok(format!("#<subr {name}>"))

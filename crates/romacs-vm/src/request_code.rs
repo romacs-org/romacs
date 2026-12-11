@@ -243,6 +243,7 @@ impl Vm {
                 params: None,
                 key: None,
                 macros: Box::default(),
+                artifact: false,
             },
         );
         if self.request_code.live[id] && !self.request_code.permanent[id] {
