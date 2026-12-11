@@ -6,7 +6,7 @@
 //! exact face did not open then is classified again when failed faces are
 //! retried ([`WgpuGlyphAtlas::clear`]), the only time the answer can change.
 
-use romacs_display_protocol::font::{FontReplay, ResolvedFont, ResolvedFontId};
+use romacs_display_protocol::font::{ResolvedFont, ResolvedFontId};
 use rustc_hash::FxHashSet;
 
 use super::WgpuGlyphAtlas;
@@ -46,7 +46,7 @@ impl WgpuGlyphAtlas {
             if self.color_glyph_rasterizer.has_color_sources(&exact) {
                 self.color_fonts.color.insert(font.id);
             }
-        } else if matches!(font.replay, FontReplay::Swash { .. }) {
+        } else {
             self.color_fonts.unclassified.insert(font.id);
         }
     }

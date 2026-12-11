@@ -32,9 +32,7 @@ pub(super) struct ExactGlyph {
 impl WgpuGlyphAtlas {
     /// The exact outline face of FONT, when it has one that opens.
     pub(super) fn exact_face(&mut self, font: &ResolvedFont) -> Option<ExactFace> {
-        let FontReplay::Swash { asset } = &font.replay else {
-            return None;
-        };
+        let FontReplay::Swash { asset } = &font.replay;
         self.exact_faces.load(asset).ok().cloned()
     }
 

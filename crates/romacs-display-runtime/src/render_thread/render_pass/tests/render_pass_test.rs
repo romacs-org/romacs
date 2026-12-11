@@ -16,13 +16,13 @@ fn suspended_native_surface_is_window_not_ready_with_or_without_content() {
     let mut render = render_with_frame();
     render.set_surface_state(SurfaceState::Suspended);
     assert_eq!(
-        composition_surface(&mut render, SurfaceState::Suspended),
+        composition_mapping(&mut render, SurfaceState::Suspended),
         Err(FrameRenderFailure::WindowNotReady)
     );
     assert!(render.present_mapping().is_none());
     let mut empty = GuiFrameRenderState::new_without_device(42);
     assert_eq!(
-        composition_surface(&mut empty, SurfaceState::Suspended),
+        composition_mapping(&mut empty, SurfaceState::Suspended),
         Err(FrameRenderFailure::WindowNotReady)
     );
 }
@@ -34,7 +34,7 @@ fn drawable_native_surface_refreshes_suspended_cached_mapping() {
     let SurfaceState::Drawable(surface) = drawable() else {
         unreachable!()
     };
-    assert_eq!(composition_surface(&mut render, drawable()), Ok(surface));
+    assert_eq!(composition_mapping(&mut render, drawable()).map(PresentMapping::surface), Ok(surface));
     assert!(render.present_mapping().is_some());
 }
 
@@ -42,7 +42,7 @@ fn drawable_native_surface_refreshes_suspended_cached_mapping() {
 fn drawable_surface_without_editor_content_is_still_awaiting_content() {
     let mut render = GuiFrameRenderState::new_without_device(42);
     assert_eq!(
-        composition_surface(&mut render, drawable()),
+        composition_mapping(&mut render, drawable()),
         Err(FrameRenderFailure::AwaitingContent)
     );
 }

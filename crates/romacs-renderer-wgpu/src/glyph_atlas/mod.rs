@@ -33,7 +33,7 @@ use std::hash::{Hash, Hasher};
 use color_fonts::ColorFonts;
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::font::{
-    CharFontTable, FontCatalogGeneration, FontReplay,
+    CharFontTable, FontCatalogGeneration,
     FrameFontBindings, ResolvedFont, ResolvedFontId, ResolvedFontTable, ResolvedGlyph,
     ShapedClusterTable,
 };
@@ -1207,9 +1207,6 @@ impl WgpuGlyphAtlas {
         let mut sub_glyphs: Vec<SubGlyph> = Vec::new();
         for glyph in glyphs {
             let font = self.frame_fonts.get(&glyph.resolved_font_id)?.clone();
-            let FontReplay::Swash { .. } = &font.replay else {
-                return None;
-            };
             let exact = ExactGlyph {
                 glyph_id: glyph.glyph_id.as_u16()?,
                 font_size,
