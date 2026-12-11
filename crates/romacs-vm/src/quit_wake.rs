@@ -53,6 +53,17 @@ pub(crate) fn wake_if_taken(signal: &QuitSignal, taken: bool) -> bool {
     taken
 }
 
+/// Whether a wait has taken this signal's wake pipe, which `Vm::block`
+/// does just before it polls: a test presses then, past every safepoint
+/// before the poll, so only the wake can end the wait at once.
+#[cfg(feature = "test-hooks")]
+impl QuitSignal {
+    #[must_use]
+    pub fn wait_began(&self) -> bool {
+        host::made_quit_wake(key(self)).is_some()
+    }
+}
+
 /// A signal's pipe closes with it (once no wait holds it).
 impl Drop for QuitSignal {
     fn drop(&mut self) {

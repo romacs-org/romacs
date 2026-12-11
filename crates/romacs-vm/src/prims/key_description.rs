@@ -117,7 +117,7 @@ fn describe_modified(cx: &Leaf<'_>, key: Value, no_angles: bool) -> std::result:
     let Some(base) = base else { return Ok(None) };
     let name = match base.integer_value() {
         Some(c) => return Ok(Some((modified_character(c, bits), true))),
-        None => symbol_name_text(cx, base).ok_or(Fault::Wrong("symbolp", base))?,
+        None => symbol_name_text(cx, base).ok_or_else(|| Fault::Wrong("symbolp", base))?,
     };
     if name.chars == 1 { return Ok(Some((modified_character(i64::from(name.bytes[0]), bits), true))); }
     let mut bytes = Vec::new();

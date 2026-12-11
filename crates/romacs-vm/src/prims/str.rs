@@ -111,7 +111,7 @@ fn widen_string(cx: &mut Leaf<'_>, value: Value) -> Out {
 
 defsubr! { name = "string-bytes", gnu = "fns.c:string-bytes", effect = Pure,
 fn string_bytes(cx, string: Value) {
-    let bytes = cx.string_ref(string).ok_or(Fault::Wrong("stringp", string))?.bytes().len();
+    let bytes = cx.string_ref(string).ok_or_else(|| Fault::Wrong("stringp", string))?.bytes().len();
     Ok(Value::integer(bytes as i64).unwrap())
 }}
 

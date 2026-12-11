@@ -136,6 +136,26 @@ fn sort_large_inputs_stay_stable_and_agree_with_lisp_predicates() {
     }
 }
 
+/// Keys of 300 KB, alone or among empty ones, whose native sort polls
+/// between runs of one key (romacs#345): its order, equal keys in theirs,
+/// is a Lisp predicate's.
+#[test]
+fn sort_of_long_keys_agrees_with_a_lisp_predicate() {
+    let keyed = "(let ((p (make-string 300000 ?a)) (i 0))
+                   (mapcar (lambda (w) (cons (concat p w) (setq i (1+ i))))
+                           '(\"5x\" \"1\" \"5x\" \"12\" \"0x\" \"1\" \"9\" \"3x\" \"12\" \"0\")))";
+    let native = format!("(mapcar #'cdr (sort {keyed} :key #'car :lessp #'string-lessp))");
+    let lisp = format!("(mapcar #'cdr (sort {keyed} :key #'car :lessp (lambda (a b) (string-lessp a b))))");
+    check("long_keys", &format!("(list {native} (equal {native} {lisp}))"), "((10 5 2 6 4 9 8 1 3 7) t)");
+    // Long keys among many empty ones: the longest sizes the run.
+    let mixed = "(let ((p (make-string 300000 ?a)) (i 0) l)
+                   (dotimes (k 200) (push (cons (if (= 0 (% k 50)) (concat p (number-to-string (- 9 (/ k 50)))) \"\") (setq i (1+ i))) l))
+                   l)";
+    let native = format!("(mapcar #'cdr (sort {mixed} :key #'car :lessp #'string-lessp))");
+    let lisp = format!("(mapcar #'cdr (sort {mixed} :key #'car :lessp (lambda (a b) (string-lessp a b))))");
+    check("mixed_long_keys", &format!("(equal {native} {lisp})"), "t");
+}
+
 #[test]
 fn sort_large_lisp_predicates_are_called_n_log_n_times_and_signal() {
     check("sort_large_calls", &format!("(let ((n 0)) (sort {PAIRS} :key #'car :lessp (lambda (a b) (setq n (1+ n)) (< a b))) (< n 3000))"), "t");
