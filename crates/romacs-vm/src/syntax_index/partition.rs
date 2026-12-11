@@ -206,8 +206,8 @@ fn safe_cut<'a, T: Text>(scanner: &'a Scanner<'_, T>, total: usize) -> impl Fn(u
             return true;
         }
         let before = syntax(at - 1);
-        !matches!(before & 0xff, scan::SESCAPE | scan::SCHARQUOTE | scan::SMATH)
-            && !(scan::comstart_first(before) && scan::comstart_second(syntax(at)))
+        !(matches!(before & 0xff, scan::SESCAPE | scan::SCHARQUOTE | scan::SMATH)
+            || (scan::comstart_first(before) && scan::comstart_second(syntax(at))))
     }
 }
 

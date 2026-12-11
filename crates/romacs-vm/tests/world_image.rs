@@ -712,7 +712,7 @@ fn block() -> usize {
 
 /// The whole kernel pages within the LEN bytes at AT, by number.
 fn whole_pages(at: usize, len: usize) -> std::ops::Range<usize> {
-    at.next_multiple_of(page()) / page()..(at + len) / page()
+    at.div_ceil(page())..(at + len) / page()
 }
 
 /// How many of the whole kernel pages within the LEN bytes at AT are this

@@ -563,7 +563,9 @@ fn with_call_process_child(run: impl FnOnce(i32, &mut std::io::BufReader<std::pr
     });
     run(pid, &mut output);
     let _ = finished.send(());
-    assert!(guard.join().unwrap(), "the child needed the watchdog to end its wait");
+    let unwatched = guard.join().unwrap();
+    let _ = child.wait();
+    assert!(unwatched, "the child needed the watchdog to end its wait");
 }
 
 fn assert_child_quits(vm: &mut Vm, pid: i32) {

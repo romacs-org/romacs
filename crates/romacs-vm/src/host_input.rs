@@ -557,7 +557,7 @@ fn wait<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, display: bool) -> Result
         // current there is nothing to show, so the block is skipped, as
         // read_char skips redisplay (`Vm::echo_current').
         if redraw && m.leaf((), |vm, ()| {
-            Ok::<_, String>(!vm.redisplay_inhibited()? && !(vm.echo_current() && with_waiting(vm, |wait| wait.host.input_pending())))
+            Ok::<_, String>(!(vm.redisplay_inhibited()? || (vm.echo_current() && with_waiting(vm, |wait| wait.host.input_pending()))))
         })? {
             match crate::command_loop::non_command_scope(m, gc.by_ref(), show_before_read)? {
                 BeforeRead::Painted => redraw = false,
@@ -684,7 +684,7 @@ fn hand_typing(vm: &mut Vm) {
 /// is this read's key, not a quit (quit.rs), while the Lisp around the wait
 /// (the redisplay's) stays quittable, as GNU's is. A resize to apply, and
 /// whether the wait is over, its event in `HostWait::event`.
-fn next_event(vm: &mut Vm, (): ()) -> Result<(Option<(Option<u64>, u32, u32)>, bool)> {
+fn next_event(vm: &mut Vm, (): ()) -> Result<(Option<crate::threaded::Resize>, bool)> {
     let deadline = with_waiting(vm, |wait| wait.deadline);
     let mut timeout = deadline.map(|end| end.saturating_duration_since(crate::host::monotonic()));
     let mut fds = vm.process_wait_fds();

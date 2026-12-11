@@ -447,7 +447,7 @@ pub fn os_release() -> String {
 /// sysconf (_SC_ARG_MAX) / 4, GNU's crude bytes to characters (callproc.c:2249).
 // HOST(pure): a process, user or system query
 pub fn command_line_max() -> i64 {
-    match sys::sysconf(libc::_SC_ARG_MAX) { n if n > 0 => n as i64 / 4, _ => 4096 }
+    match sys::sysconf(libc::_SC_ARG_MAX) { n if n > 0 => n / 4, _ => 4096 }
 }
 
 /// The server this process is, as GNU's `--fg-daemon=NAME' is a daemon

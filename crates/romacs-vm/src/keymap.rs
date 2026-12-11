@@ -422,12 +422,11 @@ impl Vm {
                 None => base = item,
             }
         }
-        if let Some(name) = self.key_event_name(base) {
-            if name.chars().count() == 1 {
-                // event-convert-list uses SREF, the first byte, even for a
-                // one-character multibyte symbol (keyboard.c:7864-7866).
-                base = Value::integer(name.as_bytes()[0] as i64)?;
-            }
+        if let Some(name) = self.key_event_name(base)
+            && name.chars().count() == 1 {
+            // event-convert-list uses SREF, the first byte, even for a
+            // one-character multibyte symbol (keyboard.c:7864-7866).
+            base = Value::integer(name.as_bytes()[0] as i64)?;
         }
         if let Some(mut code) = base.integer_value() {
             if mask & (1 << 25) != 0 && (97..=122).contains(&code) {
@@ -456,7 +455,7 @@ impl Vm {
     fn lucid_event_type_list_p(&self, object: Value) -> bool {
         let Ok((head, _)) = self.cons_pair(object) else { return false };
         if ["help-echo", "vertical-line", "mode-line", "tab-line", "header-line"].iter()
-            .any(|name| self.names.get(*name).is_some_and(|&slot| head == Value::reference(slot + 1, 7))) {
+            .any(|name| self.names.get(name).is_some_and(|&slot| head == Value::reference(slot + 1, 7))) {
             return false;
         }
         let mut tail = object;

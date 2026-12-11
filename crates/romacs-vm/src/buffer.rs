@@ -1126,7 +1126,7 @@ impl Vm {
         }
         let mut inserted_properties = data::StringProperties::default();
         let inserted = if p == Insert {
-            self.insertion_text(&self.mutator.stack[start..start + n].to_vec(), &mut inserted_properties)?
+            self.insertion_text(&self.mutator.stack[start..start + n], &mut inserted_properties)?
         } else {
             vec![]
         };
@@ -1299,7 +1299,7 @@ impl Vm {
             let mut bytes = Vec::with_capacity(view.len());
             for (index, code) in view.chars().enumerate() {
                 let byte = if code > lstring::MAX_5_BYTE_CHAR { code - lstring::BYTE8_OFFSET } else { code };
-                if code >= 128 && code <= lstring::MAX_5_BYTE_CHAR { return Err(format!("Cannot convert character at index {index} to unibyte")); }
+                if (128..=lstring::MAX_5_BYTE_CHAR).contains(&code) { return Err(format!("Cannot convert character at index {index} to unibyte")); }
                 bytes.push(byte as u8);
             }
             return Ok(self.allocate_object(data::unibyte_object(bytes)));
@@ -1670,9 +1670,9 @@ mod tests {
         vm.collect(&mut []);
         let index = vm.buffer_index().unwrap();
         let Object::Buffer(buffer) = &vm.objects[index] else { panic!() };
-        for i in 0..4 {
-            assert_ne!(roots[i], buffer.case_tables[i]);
-            assert_eq!(vm.char_table_get(buffer.case_tables[i], 65).unwrap().integer_value(), Some((i + 100) as i64));
+        for (i, (&root, &table)) in roots.iter().zip(&buffer.case_tables).enumerate() {
+            assert_ne!(root, table);
+            assert_eq!(vm.char_table_get(table, 65).unwrap().integer_value(), Some((i + 100) as i64));
         }
         for multibyte in [false, true, false] {
             vm.eval_source_raw(if multibyte { "(set-buffer-multibyte t)" } else { "(set-buffer-multibyte nil)" }).unwrap();
@@ -1683,7 +1683,7 @@ mod tests {
                 Object::ByteBuffer(b) => b.case_tables,
                 _ => panic!(),
             };
-            for i in 0..4 { assert_eq!(vm.char_table_get(roots[i], 65).unwrap().integer_value(), Some((i + 100) as i64)); }
+            for (i, &root) in roots.iter().enumerate() { assert_eq!(vm.char_table_get(root, 65).unwrap().integer_value(), Some((i + 100) as i64)); }
         }
     }
     #[test]
@@ -2004,8 +2004,6 @@ mod tests {
         assert_eq!(vm.heap_stats().reclaimed, 4);
     }
 }
-
-/// The hidden slot holding the buffer list's order.
 
 fn buffer_object(vm: &Vm, object: Value) -> bool {
     matches!(vm.object_if(object), Some(Object::Buffer(_) | Object::ByteBuffer(_)))
@@ -2451,7 +2449,7 @@ impl Vm {
         if plist == Value::NIL {
             return Ok(vec![]);
         }
-        if !matches!(self.cons_pair(plist), Ok(_)) {
+        if self.cons_pair(plist).is_err() {
             return Ok(vec![(plist, Value::NIL)]);
         }
         let mut pairs = Vec::new();

@@ -98,6 +98,9 @@ struct Started {
 /// What `Ahead::finish` gives: the tree, the region the text's changes left
 /// it, and whether there were any.
 type Finished = (native::Tree, (i64, i64), bool);
+/// A parser of a buffer's own, its ahead core and whether it is shown.
+// CELL(Plain): Tree-sitter's native state and the ahead core, as `Parser` holds them.
+type OwnParser = (Rc<RefCell<native::Parser>>, Rc<RefCell<Core>>, bool);
 
 /// What a parser needs of the thread: its language, its included ranges
 /// and its old tree, edited up to the text the thread reads; none for a
@@ -326,9 +329,7 @@ impl Vm {
                 None if (start && !treeless) || first => (),
                 None => continue,
             };
-            if self.treesit_start_ahead(buffer, parser, &core, wake.clone(), started.as_mut())? {
-                state = State::Running;
-            } else if core.borrow().waiting_slot {
+            if self.treesit_start_ahead(buffer, parser, &core, wake.clone(), started.as_mut())? || core.borrow().waiting_slot {
                 state = State::Running;
             } else if core.borrow().ahead.is_some() && state == State::None {
                 state = State::Landed;
@@ -339,7 +340,7 @@ impl Vm {
     /// BUFFER's own live parsers, each with its native parser and whether
     /// it is within its notifiers: not those of another buffer sharing the
     /// text (an indirect one, shown or not, live or killed).
-    fn treesit_own_parsers(&mut self, buffer: Value) -> crate::Result<Vec<(Rc<RefCell<native::Parser>>, Rc<RefCell<Core>>, bool)>> {
+    fn treesit_own_parsers(&mut self, buffer: Value) -> crate::Result<Vec<OwnParser>> {
         let mut own = Vec::new();
         for (parser, core) in self.treesit_cores(buffer)? {
             if let data::Object::Treesit(object) = self.object(parser)?
@@ -452,12 +453,11 @@ impl Vm {
             if !twin {
                 continue;
             }
-            if let data::Object::Treesit(object) = self.object(*other)? {
-                if let super::Object::Parser(o) = &**object {
-                    let n = o.native.borrow();
-                    if !o.deleted && o.buffer == own && n.language().as_ref() == Some(&language) && n.sees_all(length) {
-                        return Ok((owned, true));
-                    }
+            if let data::Object::Treesit(object) = self.object(*other)?
+                && let super::Object::Parser(o) = &**object {
+                let n = o.native.borrow();
+                if !o.deleted && o.buffer == own && n.language().as_ref() == Some(&language) && n.sees_all(length) {
+                    return Ok((owned, true));
                 }
             }
         }

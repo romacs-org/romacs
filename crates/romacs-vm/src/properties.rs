@@ -89,6 +89,11 @@ builtin_keys! {
 }
 
 /// One character's properties, read by key.
+/// A text property set as the printer and Lisp see it: (KEY, VALUE) pairs.
+pub(crate) type PropList = Vec<(Key, Value)>;
+/// A property interval: START, END and its properties.
+pub(crate) type Interval = (usize, usize, PropList);
+
 pub(crate) trait Plist {
     fn property(&self, key: Key) -> Option<Value>;
 }

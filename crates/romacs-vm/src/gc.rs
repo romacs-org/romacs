@@ -463,7 +463,7 @@ impl Stress {
             return false;
         }
         self.entries += 1;
-        self.entries % self.every == 0
+        self.entries.is_multiple_of(self.every)
     }
     /// Fillers for the next collection: a forced one changes the count from
     /// the last, so every object with no other garbage below it moves.
@@ -479,6 +479,7 @@ impl Stress {
 }
 
 /// What a retention probe measured at each workload size.
+#[cfg(test)]
 #[derive(Clone, Debug, Default)]
 pub struct RetentionReport {
     pub sizes: Vec<usize>,
@@ -508,6 +509,7 @@ pub struct RetentionReport {
 /// WORKLOAD must leave the heap in the *same* logical state for every size --
 /// build `n` things and dispose of them -- otherwise flatness is not the
 /// property you want and this helper is the wrong tool.
+#[cfg(test)]
 pub fn assert_no_retention_growth(
     vm: &mut Vm,
     sizes: &[usize],
@@ -522,13 +524,11 @@ pub fn assert_no_retention_growth(
     let mut report = RetentionReport::default();
     for &n in sizes {
         workload(vm, n);
-        // REENTRY(collect, collector): a test helper collecting with no engine running
         vm.collect(&mut []);
         let s = vm.heap_stats();
         report.sizes.push(n);
         report.objects.push(s.live_objects);
         report.bytes.push(s.live_bytes);
-        // HOST(escape): stdout and stderr are sends another process reads
         eprintln!(
             "retention size={n} collections={} objects={} bytes={} capacity={}",
             s.collections, s.live_objects, s.live_bytes, s.capacity_bytes
@@ -1102,7 +1102,7 @@ impl Vm {
             { state.weak_visits += 1; }
             for (_, key, value) in table.entries() {
                 seen += 1;
-                if seen % KEY_POLL == 0 && key_pressed() { return None; }
+                if seen.is_multiple_of(KEY_POLL) && key_pressed() { return None; }
                 let (k, v) = (self.survives(symbols, regions, key), self.survives(symbols, regions, value));
                 if keep_all || table.weakness.keep(k, v) {
                     if !k {

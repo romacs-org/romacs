@@ -5,6 +5,9 @@ use romacs_core::window_geometry::{self, CellSize, PlanNode, Rect, SplitAxis, To
 use super::{HeaderPlacement, ROOT, placement::{self, PaneWant}};
 use crate::{Result, Value, Vm, coordinates, data::Object, known::Known};
 
+/// A box in pixels: (x, y, width, height).
+type PixelBox = (u32, u32, u32, u32);
+
 struct TopFrameLayout {
     bands: window_geometry::TopFrameBands,
     geometry: Vec<(Value, u32, u32, u32, u32)>,
@@ -207,7 +210,7 @@ impl Vm {
     /// The live window ID as a frame snapshot shows it, with its text
     /// area's box `(x, y, width, height)`; None when it is gone or has no
     /// lines.
-    pub(crate) fn shown_leaf(&mut self, id: u64) -> Result<Option<(Value, (u32, u32, u32, u32))>> {
+    pub(crate) fn shown_leaf(&mut self, id: u64) -> Result<Option<(Value, PixelBox)>> {
         let Some(v) = self.live_window(id) else { return Ok(None) };
         if self.window(v)?.height == 0 { return Ok(None); }
         let insets = self.window_text_insets(v)?;

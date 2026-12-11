@@ -11,6 +11,7 @@
 use romacs_vm::Vm;
 use std::{cell::RefCell, rc::Rc};
 #[path = "support/gui_probe.rs"]
+#[expect(dead_code, reason = "uses the display host and printer on its own VM")]
 mod gui_probe;
 
 struct Engine(Rc<RefCell<romacs_layout::LayoutEngine>>);

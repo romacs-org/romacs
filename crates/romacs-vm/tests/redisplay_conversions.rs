@@ -6,6 +6,7 @@
 //! that paints.
 use std::{cell::RefCell, rc::Rc};
 #[path = "support/gui_probe.rs"]
+#[expect(dead_code, reason = "uses the display host and printer on its own VM")]
 mod gui_probe;
 
 struct Engine(Rc<RefCell<romacs_layout::LayoutEngine>>);
@@ -621,7 +622,8 @@ fn tricky(s: &mut Session, elements: bool) {
 }
 fn tricky_text(s: &mut Session) { tricky(s, false); }
 fn tricky_elements(s: &mut Session) { tricky(s, true); }
-const PATHS: [(&str, fn(&mut Session)); 2] = [("characters", tricky_text), ("elements", tricky_elements)];
+type Path = (&'static str, fn(&mut Session));
+const PATHS: [Path; 2] = [("characters", tricky_text), ("elements", tricky_elements)];
 
 /// Compare each display change over both conversion paths.
 fn compare_tricky_changes(changes: &[(&str, &str)]) {

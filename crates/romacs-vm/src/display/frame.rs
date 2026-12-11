@@ -349,7 +349,7 @@ impl Vm {
     fn frame_colour_parameter(&mut self, frame: Value, name: &str) -> Result<Option<[u8; 3]>> {
         let value = self.frame_parameter_of(frame, name)?;
         let Some(text) = value.and_then(|v| self.source_string_if(v)) else { return Ok(None) };
-        Ok(romacs_display_protocol::x11_colors::x11_color_value(&text).map(|(r, g, b)| [r, g, b]))
+        Ok(romacs_display_protocol::x11_colors::x11_color_value(text).map(|(r, g, b)| [r, g, b]))
     }
     /// FRAME's parameter NAME when it is a `#RRGGBB' colour.
     fn frame_hex_parameter(&mut self, frame: Value, name: &str) -> Result<Option<[u8; 3]>> {
@@ -565,7 +565,7 @@ impl Vm {
     /// The conses of ROWS, the alternative families' alist, as
     /// `alternative_cells' keeps them, along the rows FONT_ALTERNATIVES
     /// names.
-    fn alternative_cells(&self, mut rows: Value) -> Vec<(u64, u64, u64)> {
+    fn alternative_cells(&self, mut rows: Value) -> Vec<super::CellBits> {
         let mut cells = vec![];
         for names in self.display_state.font_alternatives.family_alist() {
             let Ok((row, rest)) = self.cons_pair(rows) else { break };

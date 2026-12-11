@@ -212,15 +212,6 @@ impl Backtrace {
         });
         mark
     }
-    /// Activation MARK's argument window in a register file, (STACK,
-    /// OFFSET, COUNT), unless its arguments were copied.
-    #[cfg(debug_assertions)]
-    pub fn registers_window(&self, mark: usize) -> Option<(usize, usize, usize)> {
-        match self.frames.get(mark)?.args {
-            Arguments::Registers { stack, offset, count } => Some((stack, offset, count)),
-            Arguments::Copied(_) => None,
-        }
-    }
     /// ARGS copied, for a call whose registers do not outlive its entry.
     pub fn copied(&mut self, args: &[Value]) -> Arguments {
         let start = self.arguments.len();

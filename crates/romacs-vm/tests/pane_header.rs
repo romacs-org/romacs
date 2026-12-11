@@ -5,6 +5,7 @@
 //! what each header shows, and what a click there finds.
 use romacs_vm::Vm;
 #[path = "support/gui_probe.rs"]
+#[expect(dead_code, reason = "uses the session, not the probe runner")]
 mod gui_probe;
 #[path = "support/tree_lisp.rs"]
 mod tree_lisp;
