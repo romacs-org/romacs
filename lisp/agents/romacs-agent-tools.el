@@ -37,38 +37,38 @@
 (defconst romacs-agent-tools--kept 1024
   "Calls a new server keeps from a session's log.")
 
+(defconst romacs-agent-tools--dropped "older calls are no longer recorded")
+
 (defvar romacs-agent-tools--calls (make-hash-table :test #'equal)
   "Session id to its calls: a table from a call's key to its record, and
-`:forgotten' t when older calls were dropped.")
+`:forgotten', why a call not found may yet have run, if one may have.")
 
 ;;; Call records
 
-(defun romacs-agent-tools--dir (session-id)
-  (expand-file-name session-id (romacs-agent--state-root)))
+(defun romacs-agent-tools--dir (session-id) (expand-file-name session-id (romacs-agent--state-root)))
 
-(defun romacs-agent-tools--log-file (session-id)
-  (expand-file-name "calls.jsonl" (romacs-agent-tools--dir session-id)))
+(defun romacs-agent-tools--log-file (session-id) (expand-file-name "calls.jsonl" (romacs-agent-tools--dir session-id)))
 
 (defun romacs-agent-tools--load (session-id)
-  "SESSION-ID's calls as its log left them, compacted when long."
-  (let ((table (make-hash-table :test #'equal)) (order nil)
-        (file (romacs-agent-tools--log-file session-id)))
-    (when (file-readable-p file)
+  "SESSION-ID's calls as its log left them (`:forgotten'), compacted when long."
+  (let ((table (make-hash-table :test #'equal)) (order nil) (file (romacs-agent-tools--log-file session-id)))
+    (if (not (file-readable-p file))
+        (puthash :forgotten "Romacs has no call log for this session" table)
       (with-temp-buffer
         (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
         (goto-char (point-min))
         (while (not (eobp))
-          (when-let* ((line (ignore-errors (json-parse-string (buffer-substring (point) (line-end-position))
-                                                              :object-type 'hash-table)))
-                      (key (gethash "key" line)))
-            (if (equal key "forgotten")
-                (puthash :forgotten t table)
-              (unless (gethash key table) (push key order))
-              (puthash key line table)))
+          (let* ((text (buffer-substring (point) (line-end-position)))
+                 (line (ignore-errors (json-parse-string text :object-type 'hash-table)))
+                 (key (and (hash-table-p line) (gethash "key" line))))
+            (cond ((string-blank-p text))
+                  ((not (stringp key)) (puthash :forgotten "a line of the call log is damaged" table))
+                  ((equal key "forgotten") (puthash :forgotten romacs-agent-tools--dropped table))
+                  (t (unless (gethash key table) (push key order)) (puthash key line table))))
           (forward-line 1)))
       (when (> (length order) romacs-agent-tools--kept)
         (dolist (key (nthcdr romacs-agent-tools--kept order)) (remhash key table))
-        (puthash :forgotten t table)
+        (puthash :forgotten romacs-agent-tools--dropped table)
         ;; A private file renamed over the log: an interrupted compaction
         ;; leaves the log as it was.
         (let ((coding-system-for-write 'utf-8-unix))
@@ -119,11 +119,11 @@ ID, so a resumed harness reusing ids never reads another's record."
                                          "result" (romacs-agent-tools--text value))))
 
 (defun romacs-agent-tools--call (peer id name run)
-  "Run the tool call RUN for PEER, recorded when PEER is a session's
-relay: `running' on disk first, then `done' with its result.  A deferred
-call stays running until its answer is ready."
+  "Run the tool call NAME, RUN, for PEER, recorded when PEER is a session's
+relay (but romacs_call_outcome, which reads the record): `running' first,
+then `done' with its result.  A deferred call runs until it answers."
   (let ((session (and (processp peer) (process-get peer 'romacs-agent-session))))
-    (if (not (and session id))
+    (if (not (and session id (not (equal name "romacs_call_outcome"))))
         (funcall run)
       (let ((key (romacs-agent-tools--key peer id)) (start (float-time)) (done nil))
         (romacs-agent-tools--note session key (romacs-mcp--object "state" "running" "tool" name "at" start))
@@ -159,7 +159,7 @@ session's relay (romacs-mcp); the relay asks this of one running then:
          (record (and table (gethash (romacs-agent-tools--key peer (gethash "id" arguments)) table))))
     (cond ((not session) (romacs-mcp--object "outcome" "unknown" "reason" "not an agent session"))
           ((and (not record) (gethash :forgotten table))
-           (romacs-mcp--object "outcome" "unknown" "reason" "older calls are no longer recorded"))
+           (romacs-mcp--object "outcome" "unknown" "reason" (gethash :forgotten table)))
           ((not record) (romacs-mcp--object "outcome" "not executed"))
           ((equal (gethash "state" record) "running")
            (romacs-mcp--object "outcome" "unknown" "reason" "it was running when Romacs stopped"))

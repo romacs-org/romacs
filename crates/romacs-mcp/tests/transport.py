@@ -730,8 +730,29 @@ class Transport(unittest.TestCase):
         self.assertIs(done["isError"], False)
         self.assertIn("do not repeat it", done["content"][0]["text"])
         self.assertTrue(done["content"][0]["text"].endswith("42"))
+        self.assertNotIn("resultType", done)
         failed = self.outcome_given({"outcome": "done", "failed": True, "result": "boom"})
         self.assertIs(failed["isError"], True)
+
+    def test_reconnect_a_lost_modern_call_is_answered_in_the_modern_envelope(self):
+        # The question carries the call's own protocol metadata, and its
+        # answer's envelope is the call's.
+        child, peer = self.relay()
+        harness, editor = harness_end(child), editor_end(peer)
+        harness.send({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "romacs_eval", **MODERN}})
+        editor.wait("tools/call", 1)
+        self.listener.close()
+        os.unlink(self.path)
+        peer.close()
+        editor = self.successor()
+        asked = self.question(editor)
+        self.assertEqual(asked["params"]["_meta"], MODERN["_meta"])
+        editor.send({"jsonrpc": "2.0", "id": asked["id"],
+                     "result": {"content": [{"type": "text", "text": json.dumps({"outcome": "done", "result": "7"})}],
+                                "isError": False, "resultType": "complete"}})
+        reply = harness.wait(id=1)["result"]
+        self.assertEqual(reply["resultType"], "complete")
+        self.assertIn("do not repeat it", reply["content"][0]["text"])
 
     def test_reconnect_a_lost_call_of_unknown_outcome_is_said_so(self):
         unknown = self.outcome_given({"outcome": "unknown", "reason": "it was running when Romacs stopped"})

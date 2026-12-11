@@ -531,7 +531,7 @@ impl Relay {
         let taken = message.is_some_and(|m| m.get("result").is_some());
         let replay = state.upstream.as_ref().map(|upstream| internal_id("initialize", upstream.number));
         if replay.as_ref() == Some(id) { return state.handshake.answered(Tag::Replay, taken); }
-        if let Some(answer) = Self::looked_up(&mut state, id, message) {
+        if let Some(answer) = self.looked_up(&mut state, id, message) {
             drop(state);
             if let Some(answer) = answer { self.to_harness(&answer); }
             return;
@@ -692,7 +692,8 @@ impl Relay {
                     // Answered here: sent, it leaves, its reply dropped.
                     state.calls.remove(wire);
                     state.rewire_next = true;
-                } else {
+                } else if !call.lost() {
+                    // A lost call's line is its question (`outcome`).
                     call.place = Place::Written;
                 }
             }
