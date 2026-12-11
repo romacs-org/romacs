@@ -13,6 +13,11 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase};
 /// An app whose primary window, `WINDOW`, shows surface 9 as an 80 × 40
 /// glyph at (240, 20) on frame 0x42; the evaluator's end of its input.
 pub(in crate::render_thread) fn app_with_surface() -> (RenderApp, EmacsComms) {
+    app_with_surface_presented(romacs_display_protocol::SurfacePresentation::default())
+}
+
+/// As [`app_with_surface`], surface 9 drawn as PRESENTATION says.
+fn app_with_surface_presented(presentation: romacs_display_protocol::SurfacePresentation) -> (RenderApp, EmacsComms) {
     let (emacs, render) = ThreadComms::new().split();
     let mut app = RenderApp::new(render, 800, 600, "test".to_string());
     app.frame_windows.primary_winit_id = Some(WINDOW);
@@ -22,7 +27,7 @@ pub(in crate::render_thread) fn app_with_surface() -> (RenderApp, EmacsComms) {
     crate::render_thread::place_frame(&mut frame, DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     frame.presentation_id = PresentationId::new(5);
     let at = (240.0, 20.0, frame.slot_row(20.0));
-    FrameGlyphBuilder::new(&mut frame).add_surface((SurfaceId::new(9), romacs_display_protocol::SurfacePresentation::default()), at, (80.0, 40.0), FaceId::new(0));
+    FrameGlyphBuilder::new(&mut frame).add_surface((SurfaceId::new(9), presentation), at, (80.0, 40.0), FaceId::new(0));
     window.render.set_current_frame(Some(frame));
     (app, emacs)
 }
@@ -149,4 +154,22 @@ fn a_touchpads_wheel_comes_in_lines() {
         _ => None,
     });
     assert_eq!(wheel, Some(SurfacePointerKind::Wheel { dx: 0.0, dy: -2.0, u: 0.25, v: 0.25 }));
+}
+
+/// Lisp's pointer meets a letterboxed surface (`:fit contain`) only
+/// where its picture is drawn: a bar is no surface, and the place is the
+/// texture point under the pointer.
+#[test]
+fn a_letterbox_bar_is_no_surface_for_lisp() {
+    use romacs_display_protocol::{SurfaceFit, SurfacePresentation};
+    let contain = SurfacePresentation { fit: SurfaceFit::Contain, aspect: Some(1.0), ..SurfacePresentation::default() };
+    let (mut app, emacs) = app_with_surface_presented(contain);
+    app.handle_pointer_command(PointerCommand::Subscribe(true));
+    move_to(&mut app, 250.0, 30.0);
+    app.handle_mouse_input(WINDOW, ElementState::Pressed, MouseButton::Left);
+    app.handle_mouse_input(WINDOW, ElementState::Released, MouseButton::Left);
+    move_to(&mut app, 270.0, 30.0);
+    app.flush_surface_pointer_now();
+    let kinds: Vec<_> = pointer_events(&emacs).iter().map(|event| event.kind).collect();
+    assert_eq!(kinds, [SurfacePointerKind::Move { u: 0.25, v: 0.25 }], "the bar's motion and click are no surface's");
 }
