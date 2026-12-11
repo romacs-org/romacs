@@ -1,7 +1,8 @@
 //! The buffer list's order (buffer_order.rs), linked through an arena the VM
 //! owns: against pinned GNU after each step that changes it; the lead step
 //! `romacs--lead-buffer-list`, as its comment states; across a moving
-//! collection; and through a world image.
+//! collection; and through a world image, which keeps the name slots the
+//! VM's own.
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 #[path = "support/gnu_batch.rs"]
@@ -134,6 +135,12 @@ fn buffer_order_survives_a_world_image() {
         let born = vm.eval_source(first).unwrap();
         assert_eq!(born.buffer_order_node(), Some(freed), "birth uses the slot the builder released");
         vm.eval_source(r#"(get-buffer-create "bo-w5")"#).unwrap();
+        // The VM's own symbols, a name slot among them, stay in no obarray
+        // through the image, and no Lisp name reaches them (romacs#359).
+        let hidden = r##"(let ((n 0))
+          (mapatoms (lambda (s) (if (string-prefix-p "#:" (symbol-name s)) (setq n (1+ n)))))
+          (list n (intern-soft "#:vm2-buffer:bo-w2") (progn (set (intern "#:vm2-buffer:bo-w2") nil) (buffer-name (get-buffer "bo-w2")))))"##;
+        assert_eq!(vm.eval_source(hidden).unwrap().display().unwrap(), r#"(0 nil "bo-w2")"#);
         printed(vm, &format!(r#"(progn (bury-buffer-internal (get-buffer "bo-w2")) (kill-buffer "bo-w4")
                                        (garbage-collect) {names})"#))
     });
@@ -154,27 +161,27 @@ fn burying_a_killed_buffer_changes_nothing() {
     assert_eq!(printed(vm, &source), r#"(("bo-a" "bo-b") nil nil)"#);
 }
 
-/// A name slot (`#:vm2-buffer:NAME`) is a symbol Lisp can set: cleared, it no
-/// longer holds its buffer, and the order must. Under collections that move
-/// every object and the verifier, the buffer stays live and in `buffer-list`
-/// (the lane's probe, K4 review).
+/// A name slot (`#:vm2-buffer:NAME`) is the VM's own symbol: the Lisp symbol
+/// of that name is another, whose clearing leaves the buffer registered.
+/// Under collections that move every object and the verifier, the buffer
+/// stays live, found by name and in `buffer-list` (the lane's probe, K4
+/// review; romacs#359).
 #[test]
-fn buffer_order_holds_a_buffer_whose_name_slot_lisp_cleared() {
+fn buffer_order_holds_a_buffer_whose_name_lisp_tried_to_clear() {
     let mut vm = romacs_vm::Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.set_gc_moving(true);
     vm.set_gc_stress(50);
     vm.set_gc_verify(true);
     // Each step is its own top-level evaluation, which leaves nothing in a
-    // register, and none binds bo-z: once its name slot is cleared, only the
-    // order can keep it, so the mark of the order is all that saves it.
+    // register, and none binds bo-z.
     for step in [r#"(progn (get-buffer-create "bo-z") (get-buffer-create "bo-y") nil)"#,
-                 r##"(progn (set (intern-soft "#:vm2-buffer:bo-z") nil) nil)"##,
+                 r##"(progn (set (intern "#:vm2-buffer:bo-z") nil) nil)"##,
                  "(progn (dotimes (_ 300) (make-string 10 ?x)) (garbage-collect) (dotimes (_ 300) (make-string 10 ?x)) (garbage-collect) nil)"] {
         vm.eval_source(step).unwrap();
     }
     let source = format!(r#"(let ((names {NAMES}) (tail (buffer-list)) z)
       (while tail (if (equal (buffer-name (car tail)) "bo-z") (setq z (car tail))) (setq tail (cdr tail)))
-      (list (funcall names) (buffer-live-p z) (buffer-name z)))"#);
-    assert_eq!(printed(vm, &source), r#"(("bo-z" "bo-y") t "bo-z")"#);
+      (list (funcall names) (buffer-live-p z) (buffer-name z) (eq z (get-buffer "bo-z"))))"#);
+    assert_eq!(printed(vm, &source), r#"(("bo-z" "bo-y") t "bo-z" t)"#);
 }

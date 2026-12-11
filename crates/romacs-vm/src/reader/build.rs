@@ -59,13 +59,16 @@ impl Vm {
             crate::symkey::with_name(name, |view| self.make_lisp_string(view.bytes.to_vec(), view.multibyte))
         }
     }
-    /// Interning is stable for this VM's lifetime, independent of moving GC.
+    /// The symbol the Lisp name NAME (key text) interns, as GNU's `intern`:
+    /// never one of the VM's own (`own_symbol`), whatever NAME spells
+    /// (`symkey::from_lisp`). Interning is stable for this VM's lifetime,
+    /// independent of moving GC.
     pub(crate) fn intern(&mut self, name: &str) -> Value {
         match name {
             "nil" => Value::NIL,
             "t" => Value::TRUE,
             _ => {
-                let slot = self.slot(name);
+                let slot = self.slot(&crate::symkey::from_lisp(name.into()));
                 Value::reference(slot + 1, 7)
             }
         }

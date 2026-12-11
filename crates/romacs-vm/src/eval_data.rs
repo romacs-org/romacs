@@ -612,11 +612,11 @@ impl Vm {
             });
         }
         if let Some(text) = self.marker_text(value, true) { return Ok(text); }
-        if let Some(name) = value.index_if(7).and_then(|n| n.checked_sub(1)).and_then(|n| self.symbol_names.get(n)) {
+        if let Some(name) = value.index_if(7).and_then(|n| n.checked_sub(1)).and_then(|n| self.symbol_names.get(n)).map(|n| crate::symkey::lisp_text(n)) {
             let prefix = if options.gensym && self.printed_as_gensym(value) { "#:" } else { "" };
             if name.is_empty() { return Ok(if prefix.is_empty() { "##" } else { prefix }.into()); }
             if !quoted { return Ok(format!("{prefix}{name}")); }
-            let unsigned = name.strip_prefix(['+', '-']).unwrap_or(name);
+            let unsigned = name.strip_prefix(['+', '-']).unwrap_or(&name);
             let numeric = unsigned.starts_with(|c: char| c.is_ascii_digit() || c == '.') && name.parse::<f64>().is_ok();
             let confusing = numeric || name.starts_with('?') || (name.starts_with('.') && !name.chars().nth(1).is_some_and(char::is_alphabetic));
             let mut text = String::from(prefix);

@@ -1289,7 +1289,10 @@ fn call_process_quit_is_c_g_s_only_for_its_wait_s_token() {
         eval(&mut vm, &format!("(defmacro m () {call})"));
         assert_eq!(vm.eval_source("(eval '(if nil (m) 'else) t)").unwrap().display().unwrap(), "else", "{call}");
     }
-    let outstanding = "(length (symbol-value (intern \"#:vm2-call-process-quits\")))";
+    // The VM's own list, which no Lisp name reaches, handed in.
+    let quits = vm.slot("#:vm2-call-process-quits");
+    vm.declare_special_raw("quit-test-quits", Value::reference(quits + 1, 7));
+    let outstanding = "(length (symbol-value quit-test-quits))";
     assert_eq!(vm.eval_source(outstanding).unwrap().display().unwrap(), "2", "no forged call took a token");
     assert_eq!(vm.eval_source("(condition-case nil (romacs--call-process-quit quit-test-mine) (quit 'quit))").unwrap().display().unwrap(), "quit");
     vm.mutator.quit_unwinding = false;

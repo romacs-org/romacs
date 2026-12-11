@@ -345,7 +345,7 @@ impl Vm {
         use std::fmt::Write;
         self.require_live_function(entry)?;
         let mut out = format!("entry f{entry}\n");
-        let mut symbols: Vec<usize> = self.names.slots().collect();
+        let mut symbols: Vec<usize> = self.names.slots().chain(self.names.private_slots()).collect();
         symbols.sort_unstable();
         for slot in symbols {
             let _ = writeln!(&mut out, "symbol s{slot} = {}", self.symbol_names[slot]);

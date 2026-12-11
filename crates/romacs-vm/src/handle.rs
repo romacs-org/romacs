@@ -251,6 +251,13 @@ impl Vm {
         let walks = self.names.get(crate::where_is::WALKS).and_then(|&slot| self.var(slot).integer_value());
         walks.and_then(|walks| usize::try_from(walks).ok()).unwrap_or(0)
     }
+    /// The VM's own symbol NAME (`#:vm2-...`), which no Lisp name reaches
+    /// (names.rs), for a test to hand Lisp; None when the VM never made it.
+    #[cfg(feature = "test-hooks")]
+    pub fn private_symbol(&self, name: &str) -> Option<Local<'_>> {
+        let &slot = self.names.get(name).filter(|_| crate::names::is_private(name))?;
+        Some(Local::new(self, Value::reference(slot + 1, 7)))
+    }
     /// Evaluate a UTF-8 source file sequentially in this persistent strand.
     /// This call may mark and compact; the result borrows the VM.
     pub fn eval_source(&mut self, source: &str) -> Result<Local<'_>> {
