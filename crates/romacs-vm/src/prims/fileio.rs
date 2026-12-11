@@ -25,6 +25,7 @@ use crate::prim::leaf::Kind;
 use crate::forwarded::VisitedModtime;
 use crate::prim::leaf::{metadata_modtime, visited_modtime_matches};
 use super::insert_coding;
+use super::autosave::auto_saving;
 
 defsubr! { name = "visited-file-modtime", gnu = "fileio.c:6165", effect = Global,
 fn visited_file_modtime(cx) {
@@ -202,12 +203,6 @@ pub(super) fn file_name_value(cx: &mut Leaf<'_>, bytes: &[u8]) -> Value {
         return cx.make_string(bytes.to_vec(), false);
     }
     cx.make_string(crate::text::octets_as_multibyte(bytes).0, true)
-}
-
-/// GNU `auto_saving': the mode bits an auto-save file is created with while
-/// `do-auto-save' writes (prims/autosave.rs), else None.
-pub(super) fn auto_saving(cx: &mut Leaf<'_>) -> std::result::Result<Option<u32>, Fault> {
-    Ok(var(cx, super::autosave::AUTO_SAVING)?.integer_value().map(|bits| bits as u32))
 }
 
 /// Whether the current buffer auto-saves into its visited file:

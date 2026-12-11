@@ -303,7 +303,7 @@ fn set_safe_terminal_coding_system_internal(cx, coding: Value) {
     // whatever later encodes for a terminal (safe_terminal_coding).
     if cx.kind(coding) != leaf::Kind::Symbol { return Err(Fault::Wrong("symbolp", coding)); }
     let coding = cx.coding_check(coding)?;
-    let slot = cx.intern("#:vm2-safe-terminal-coding");
+    let slot = cx.vm_mut().own_symbol("#:vm2-safe-terminal-coding");
     cx.store_variable(slot, coding)?;
     Ok(Value::NIL)
 }}

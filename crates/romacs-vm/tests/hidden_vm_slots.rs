@@ -137,3 +137,46 @@ fn a_lisp_symbol_spelling_a_vm_name_prints_as_gnu() {
     // $ROMACS_GNU_ORACLE -Q --batch, the same form.
     assert_eq!(printed(&mut vm, source), r##"("#:hz-s" "\\#:hz-s" t "#:hz-s" "#:hz-t" "\\#:hz-t" t t "(\\#:hz-s \\#:hz-t)")"##);
 }
+
+/// Primitives that make a symbol from Lisp text, as `json-parse-string`'s
+/// keys and `font-spec`'s names, intern Lisp's symbol: never the VM's own.
+#[test]
+fn a_primitive_interning_lisp_text_finds_no_vm_symbol() {
+    let mut vm = vm();
+    let source = r##"(let ((a (get-buffer-create "hz-a"))
+           (alist (car (car (json-parse-string "{\"#:vm2-buffer:hz-a\":0}" :object-type 'alist))))
+           (plist (car (json-parse-string "{\"#:vm2-buffer:hz-a\":0}" :object-type 'plist)))
+           (family (font-get (font-spec :family "#:vm2-buffer:hz-a") :family))
+           (registry (font-get (font-spec :registry "#:VM2-BUFFER:HZ-A") :registry)))
+      (set alist nil) (makunbound family) (fset registry 'ignore)
+      (list (eq alist (intern "#:vm2-buffer:hz-a")) (eq family alist) (eq registry alist) (symbol-name plist)
+            (eq (get-buffer "hz-a") a)))"##;
+    assert_eq!(printed(&mut vm, source), r#"(t t t ":#:vm2-buffer:hz-a" t)"#);
+}
+
+/// A backtrace hands Lisp no VM symbol: a call of one of the VM's own subrs
+/// (`maphash`'s `#:vm2-hash-next`) shows the subr, and the VM's own dynamic
+/// bindings (`with-current-buffer`'s) are no frame's locals. So a hook that
+/// captures the frames can rebind nothing of the VM's.
+#[test]
+fn a_backtrace_hands_lisp_no_vm_symbol() {
+    let mut vm = vm();
+    let source = r##"(let* ((frames nil) (hz (get-buffer-create "hz-h"))
+            (vm-name-p (lambda (s) (let ((n (symbol-name s))) (and (> (length n) 1) (string= (substring n 0 2) "#:")))))
+            (signal-hook-function (lambda (_error _data) (unless frames (setq frames (backtrace--frames-and-locals nil))))))
+      (with-current-buffer hz (condition-case nil (maphash #'ignore nil) (error nil)))
+      (setq signal-hook-function nil)
+      (let ((vm-named 0) (subr-frame nil) (h (make-hash-table)) seen)
+        (dolist (frame frames)
+          (let ((f (nth 1 frame)))
+            (if (and (symbolp f) (funcall vm-name-p f)) (setq vm-named (1+ vm-named)))
+            (if (and (subrp f) (equal (subr-name f) "#:vm2-hash-next")) (setq subr-frame t))
+            (dolist (local (nth 4 frame))
+              (when (funcall vm-name-p (car local))
+                (setq vm-named (1+ vm-named)) (set (car local) nil)))
+            (if (and (symbolp f) (funcall vm-name-p f)) (fset f 'ignore))))
+        (puthash 1 2 h)
+        (maphash (lambda (k v) (push (cons k v) seen)) h)
+        (list (> (length frames) 0) vm-named subr-frame seen (bufferp (current-buffer)))))"##;
+    assert_eq!(printed(&mut vm, source), "(t 0 t ((1 . 2)) t)");
+}

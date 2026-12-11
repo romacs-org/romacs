@@ -76,6 +76,19 @@ impl Vm {
         self.slots.get(slot).is_some_and(|s| s.home.reclaimable())
     }
 
+    /// The VM's own symbol NAME (`names::is_private`), made if need be:
+    /// what Rust hands its own state by, where `intern` gives Lisp's.
+    pub(crate) fn own_symbol(&mut self, name: &str) -> Value {
+        debug_assert!(names::is_private(name), "{name:?} is no VM name");
+        Value::reference(self.slot(name) + 1, 7)
+    }
+
+    /// Whether SYMBOL is one of the VM's own, which Lisp must not be handed.
+    pub(crate) fn vm_symbol(&self, symbol: Value) -> bool {
+        let slot = symbol.index_if(7).and_then(|n| n.checked_sub(1));
+        slot.and_then(|slot| self.symbol_names.get(slot)).is_some_and(|name| names::is_private(name))
+    }
+
     pub(crate) fn slot(&mut self, name: &str) -> usize {
         match self.names.get(name) {
             Some(&i) => i,

@@ -542,9 +542,9 @@ impl Vm {
         let start = self.backtrace_dynamic(entry);
         let bindings = self.mutator.backtrace.binding_range(start, end).to_vec();
         let mut values = Vec::with_capacity(bindings.len());
-        let inert = self.intern(crate::binding_exchange::INERT_BINDING);
         for (at, symbol) in bindings {
-            if symbol == inert || !self.backtrace_binding_live(at) {
+            // The VM's own bindings, the inert one among them, are no Lisp's.
+            if self.vm_symbol(symbol) || !self.backtrace_binding_live(at) {
                 continue;
             }
             let successor = match successors {
@@ -612,6 +612,11 @@ impl Vm {
     /// `mapbacktrace`'s (EVALD FUNCTION ARGS FLAGS) for ENTRY.
     pub(super) fn backtrace_frame_values(&mut self, entry: Entry) -> [Value; 4] {
         let function = self.backtrace_function(entry);
+        // A call of one of the VM's own subrs names the subr, not its symbol.
+        let function = match function.index_if(7).and_then(|n| n.checked_sub(1)) {
+            Some(slot) if self.vm_symbol(function) => Some(self.slots[slot].function).filter(|&f| f != Value::UNBOUND).unwrap_or(Value::NIL),
+            _ => function,
+        };
         let args = self.backtrace_arguments(entry).to_vec();
         let args = self.list_value(&args);
         let flags = self.backtrace_flags(entry);

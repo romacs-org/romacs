@@ -59,13 +59,16 @@ impl Vm {
             crate::symkey::with_name(name, |view| self.make_lisp_string(view.bytes.to_vec(), view.multibyte))
         }
     }
-    /// Interning is stable for this VM's lifetime, independent of moving GC.
+    /// The symbol the Lisp name NAME (key text) interns, as GNU's `intern`:
+    /// never one of the VM's own (`own_symbol`), whatever NAME spells
+    /// (`symkey::from_lisp`). Interning is stable for this VM's lifetime,
+    /// independent of moving GC.
     pub(crate) fn intern(&mut self, name: &str) -> Value {
         match name {
             "nil" => Value::NIL,
             "t" => Value::TRUE,
             _ => {
-                let slot = self.slot(name);
+                let slot = self.slot(&crate::symkey::from_lisp(name.into()));
                 Value::reference(slot + 1, 7)
             }
         }
@@ -306,7 +309,7 @@ pub(super) fn symbol(vm: &mut Vm, (name, interned): (&str, bool)) -> Built {
 /// made there when it holds none (`nil` and `t` included). Only a symbol
 /// asks, so a number reads whatever `obarray` holds.
 fn read_symbol(vm: &mut Vm, name: &str) -> std::result::Result<Value, (String, Option<usize>)> {
-    let Some(table) = vm.reading_obarray() else { return Ok(vm.intern(&crate::symkey::from_lisp(name.into()))) };
+    let Some(table) = vm.reading_obarray() else { return Ok(vm.intern(name)) };
     let string = vm.symbol_name_string(name);
     vm.resolve_obarray(table).and_then(|table| vm.obarray_intern(table, string)).map_err(|fault| match fault {
         crate::prim::Fault::Wrong(predicate, value) => {
