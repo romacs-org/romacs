@@ -5,7 +5,6 @@
 //! rasterizes, or shapes, from them directly: no font database, no second
 //! selection, no synthetic family standing in for the face.
 
-use super::SubpixelBin;
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::font::{FontReplay, ResolvedFont, ResolvedFontId, ResolvedGlyph};
 
@@ -24,8 +23,6 @@ pub(super) struct ExactGlyph {
     pub glyph_id: u16,
     /// Logical pixels per em.
     pub font_size: f32,
-    pub x_bin: SubpixelBin,
-    pub y_bin: SubpixelBin,
     pub enable_subpixel: bool,
 }
 
@@ -64,8 +61,6 @@ impl WgpuGlyphAtlas {
         let request = OutlineRequest {
             glyph_id: glyph.glyph_id,
             px_size: glyph.font_size * self.scale_factor,
-            x_bin: glyph.x_bin,
-            y_bin: glyph.y_bin,
             variations: &variations,
             requested_weight: face.map_or(font.weight, |face| face.font_weight),
             face_weight: exact.weight(),
@@ -135,17 +130,15 @@ impl WgpuGlyphAtlas {
         &mut self,
         text: &str,
         face: Option<&Face>,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
         enable_subpixel: bool,
     ) -> Option<RasterizeResult> {
         if let Some(face) = face
             && let Some(glyphs) = self.shape_exact_text(text, face)
         {
             let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
-            return self.rasterize_resolved_cluster(&glyphs, Some(face), font_size, x_bin, y_bin, enable_subpixel);
+            return self.rasterize_resolved_cluster(&glyphs, Some(face), font_size, enable_subpixel);
         }
-        self.rasterize_fallback_text(text, face, x_bin, y_bin, enable_subpixel)
+        self.rasterize_fallback_text(text, face, enable_subpixel)
     }
 }
 

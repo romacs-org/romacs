@@ -4,10 +4,10 @@ use romacs_display_protocol::font::{ResolvedFontAdvance, ResolvedFontId};
 use romacs_display_protocol::types::FaceId;
 
 use super::super::tests::{test_resolved_font, try_test_atlas};
-use super::super::{RasterizeResult, SubpixelBin, WgpuGlyphAtlas};
+use super::super::{RasterizeResult, WgpuGlyphAtlas};
 
 fn draw(atlas: &mut WgpuGlyphAtlas, text: &str, face: &Face) -> Option<RasterizeResult> {
-    atlas.rasterize_unpublished_text(text, Some(face), SubpixelBin::Zero, SubpixelBin::Zero, false)
+    atlas.rasterize_unpublished_text(text, Some(face), false)
 }
 
 /// Opening a font resolver lists the platform catalog: neither the atlas,

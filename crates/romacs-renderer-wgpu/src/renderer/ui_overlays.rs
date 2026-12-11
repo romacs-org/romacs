@@ -5,7 +5,6 @@ use super::super::glyph_atlas::{
 };
 use super::super::vertex::{GlyphVertex, RectVertex};
 use super::WgpuRenderer;
-use crate::glyph_atlas::SubpixelBin;
 use romacs_display_protocol::font::GlyphSampling;
 use romacs_display_protocol::types::{Color, FaceId};
 
@@ -51,7 +50,7 @@ impl WgpuRenderer {
             // pages on a cache hit, even across a long still interval.
             let handles = atlas.get_or_create_composed_atlas(
                 &self.device, &self.queue, text, face.id, face.font_size.to_bits(),
-                Some(face), SubpixelBin::Zero, SubpixelBin::Zero, SubpixelRequest::Disabled,
+                Some(face), SubpixelRequest::Disabled,
             )?;
             let first = handles.first()?.entry.metrics().bearing_x.min(0.0);
             let origin = line.width - first;
@@ -268,8 +267,6 @@ impl WgpuRenderer {
             face_id,
             font_size_bits,
             face.as_deref(),
-            SubpixelBin::Zero,
-            SubpixelBin::Zero,
             SubpixelRequest::Disabled,
         );
         let preedit_width = shaped_preedit.as_ref().map_or_else(

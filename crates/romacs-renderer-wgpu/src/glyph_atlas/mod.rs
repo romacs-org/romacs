@@ -14,13 +14,11 @@ pub mod pages;
 mod outline;
 mod variations;
 mod procedural;
-mod subpixel_bin;
 pub mod types;
 
 use procedural::rasterize_missing_glyph_box;
 
 pub use font_identity::glyph_font_identity;
-pub use subpixel_bin::SubpixelBin;
 pub use types::SubpixelRequest;
 pub(crate) use types::{AnyAtlasEntry, GlyphAtlasError, GlyphAtlasHandle, GlyphMaterialKind};
 
@@ -59,16 +57,12 @@ pub(crate) struct GlyphKey {
     /// Font size in pixels (for text-scale-increase support)
     /// Using u32 bits of f32 for hashing
     pub font_size_bits: u32,
-    /// Subpixel X bin (fractional physical-pixel offset baked into rasterization)
-    pub x_bin: SubpixelBin,
-    /// Subpixel Y bin (fractional physical-pixel offset baked into rasterization)
-    pub y_bin: SubpixelBin,
     /// Discrete physical cell box for procedural geometric sprites (`None` for ordinary text).
     pub cell_box: Option<geometric::GeometricCellBox>,
 }
 
 /// The atlas cache identity of a single glyph: exactly the inputs the rasterized
-/// mask depends on -- character, font size, realized font, and subpixel bin.
+/// mask depends on -- character, font size, realized font, and cell box.
 ///
 /// It deliberately EXCLUDES `face_id`. The mask is a coverage bitmap; the face's
 /// colour and decorations (underline/box/strike) are applied later at draw time
@@ -89,8 +83,6 @@ pub(crate) struct GlyphIdentity {
     pub charcode: u32,
     pub font_size_bits: u32,
     pub font_identity: u64,
-    pub x_bin: SubpixelBin,
-    pub y_bin: SubpixelBin,
     pub cell_box: Option<geometric::GeometricCellBox>,
 }
 
@@ -107,16 +99,12 @@ impl GlyphKey {
             charcode,
             face_id: _,
             font_size_bits,
-            x_bin,
-            y_bin,
             cell_box,
         } = self;
         GlyphIdentity {
             charcode: *charcode,
             font_size_bits: *font_size_bits,
             font_identity,
-            x_bin: *x_bin,
-            y_bin: *y_bin,
             cell_box: *cell_box,
         }
     }
@@ -138,10 +126,6 @@ pub(crate) struct ComposedGlyphKey {
     pub font_identity: u64,
     /// Exact layout-published font/glyph/position stream, when available.
     pub glyph_stream_identity: Option<ResolvedGlyphStreamIdentity>,
-    /// Subpixel X bin (fractional physical-pixel offset baked into rasterization)
-    pub x_bin: SubpixelBin,
-    /// Subpixel Y bin (fractional physical-pixel offset baked into rasterization)
-    pub y_bin: SubpixelBin,
 }
 
 /// The atlas cache identity of a composed glyph. Excludes `face_id` for the same
@@ -152,8 +136,6 @@ pub(crate) struct ComposedGlyphIdentity {
     pub font_size_bits: u32,
     pub font_identity: u64,
     pub glyph_stream_identity: Option<ResolvedGlyphStreamIdentity>,
-    pub x_bin: SubpixelBin,
-    pub y_bin: SubpixelBin,
 }
 
 impl ComposedGlyphKey {
@@ -168,16 +150,12 @@ impl ComposedGlyphKey {
             font_size_bits,
             font_identity,
             glyph_stream_identity,
-            x_bin,
-            y_bin,
         } = self;
         ComposedGlyphIdentity {
             text: text.clone(),
             font_size_bits: *font_size_bits,
             font_identity: *font_identity,
             glyph_stream_identity: *glyph_stream_identity,
-            x_bin: *x_bin,
-            y_bin: *y_bin,
         }
     }
 }
@@ -890,8 +868,6 @@ impl WgpuGlyphAtlas {
         &mut self,
         c: char,
         face: Option<&Face>,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
         enable_subpixel: bool,
         cell_box: Option<geometric::GeometricCellBox>,
     ) -> Option<RasterizeResult> {
@@ -901,14 +877,14 @@ impl WgpuGlyphAtlas {
         match self.try_fast_single_char_glyph(c, face) {
             Some(SingleCharGlyph::Resolved(glyph)) => {
                 let font_size = effective_font_size(face.map(|f| f.font_size), self.default_font_size);
-                return self.rasterize_resolved_cluster(&[glyph], face, font_size, x_bin, y_bin, enable_subpixel);
+                return self.rasterize_resolved_cluster(&[glyph], face, font_size, enable_subpixel);
             }
             Some(SingleCharGlyph::MissingPrimaryAscii { advance_width }) => {
                 return Some(self.rasterize_missing_primary_ascii(advance_width, face?));
             }
             None => {}
         }
-        self.rasterize_unpublished_text(&c.to_string(), face, x_bin, y_bin, enable_subpixel)
+        self.rasterize_unpublished_text(&c.to_string(), face, enable_subpixel)
     }
 
     /// Whether one raster holds any color glyph, which makes the whole
@@ -951,7 +927,7 @@ impl WgpuGlyphAtlas {
             px_size: glyph.font_size * self.scale_factor,
             palette: 0,
             foreground,
-            offset: (glyph.x_bin.as_float(), glyph.y_bin.as_float()),
+            offset: (0.0, 0.0),
             variations,
         };
         let raster = self.color_glyph_rasterizer.rasterize(exact, &request)?;
@@ -1200,8 +1176,6 @@ impl WgpuGlyphAtlas {
         glyphs: &[ResolvedGlyph],
         face: Option<&Face>,
         font_size: f32,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
         enable_subpixel: bool,
     ) -> Option<RasterizeResult> {
         let mut sub_glyphs: Vec<SubGlyph> = Vec::new();
@@ -1210,8 +1184,6 @@ impl WgpuGlyphAtlas {
             let exact = ExactGlyph {
                 glyph_id: glyph.glyph_id.as_u16()?,
                 font_size,
-                x_bin,
-                y_bin,
                 enable_subpixel,
             };
             let image = self.exact_glyph_image(&font, exact, face)?;
@@ -1226,21 +1198,12 @@ impl WgpuGlyphAtlas {
         &mut self,
         text: &str,
         face: Option<&Face>,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
         enable_subpixel: bool,
     ) -> Option<RasterizeResult> {
         let face = face?;
         let glyphs = self.frame_shaped_clusters.get(&face.id)?.get(text)?.clone();
         let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
-        self.rasterize_resolved_cluster(
-            &glyphs,
-            Some(face),
-            font_size,
-            x_bin,
-            y_bin,
-            enable_subpixel,
-        )
+        self.rasterize_resolved_cluster(&glyphs, Some(face), font_size, enable_subpixel)
     }
 
     /// Update the scale factor and clear the cache so glyphs are
@@ -1590,8 +1553,6 @@ impl WgpuGlyphAtlas {
             ch = %c,
             font_size_bits = key.font_size_bits,
             font_identity,
-            x_bin = ?key.x_bin,
-            y_bin = ?key.y_bin,
             mode = ?cache_key.mode,
             cache_len = self.atlas_cache.len(),
             "single-glyph atlas MISS"
@@ -1599,7 +1560,7 @@ impl WgpuGlyphAtlas {
         let result = match whitespace_result {
             Some(result) => result,
             None => self
-                .rasterize_glyph(c, face, key.x_bin, key.y_bin, enable_subpixel, key.cell_box)
+                .rasterize_glyph(c, face, enable_subpixel, key.cell_box)
                 .ok_or(GlyphAtlasError::RasterizeFailed)?,
         };
 
@@ -1642,8 +1603,6 @@ impl WgpuGlyphAtlas {
         face_id: FaceId,
         font_size_bits: u32,
         face: Option<&Face>,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
         subpixel: SubpixelRequest,
     ) -> Option<Vec<GlyphAtlasHandle>> {
         let default_face = if face.is_none() { self.default_face.clone() } else { None };
@@ -1654,8 +1613,6 @@ impl WgpuGlyphAtlas {
             face_id,
             font_size_bits,
             face.or(default_face.as_deref()),
-            x_bin,
-            y_bin,
             subpixel,
         ) {
             Ok(handle) => Some(handle),
@@ -1674,8 +1631,6 @@ impl WgpuGlyphAtlas {
         face_id: FaceId,
         font_size_bits: u32,
         face: Option<&Face>,
-        x_bin: SubpixelBin,
-        y_bin: SubpixelBin,
         subpixel: SubpixelRequest,
     ) -> Result<Vec<GlyphAtlasHandle>, GlyphAtlasError> {
         let mut font_identity = glyph_font_identity(face);
@@ -1690,8 +1645,6 @@ impl WgpuGlyphAtlas {
             font_size_bits,
             font_identity,
             glyph_stream_identity: self.glyph_stream_identity_for_composed(face, text),
-            x_bin,
-            y_bin,
         };
         let cache_key = CachedComposedGlyphKey {
             glyph: key.identity(),
@@ -1713,8 +1666,6 @@ impl WgpuGlyphAtlas {
             face_id = ?key.face_id,
             font_size_bits = key.font_size_bits,
             font_identity = key.font_identity,
-            x_bin = ?key.x_bin,
-            y_bin = ?key.y_bin,
             mode = ?cache_key.mode,
             cache_len = self.atlas_composed_cache.len(),
             "composed atlas MISS"
@@ -1723,8 +1674,8 @@ impl WgpuGlyphAtlas {
         // only when this (face, text) wasn't published (render-side
         // fallback, e.g. renderer-owned chrome text).
         let result = self
-            .rasterize_shaped_cluster_if_published(text, face, x_bin, y_bin, enable_subpixel)
-            .or_else(|| self.rasterize_unpublished_text(text, face, x_bin, y_bin, enable_subpixel))
+            .rasterize_shaped_cluster_if_published(text, face, enable_subpixel)
+            .or_else(|| self.rasterize_unpublished_text(text, face, enable_subpixel))
             .ok_or(GlyphAtlasError::RasterizeFailed)?;
         if result.width == 0 || result.height == 0 {
             return Err(GlyphAtlasError::ZeroSize);

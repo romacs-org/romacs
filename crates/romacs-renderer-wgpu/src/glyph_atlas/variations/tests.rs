@@ -2,7 +2,6 @@ use super::*;
 use crate::font_materializer::{ExactFace, ExactFaceCache};
 use crate::glyph_atlas::exact_shaping::shape_in_exact_face;
 use crate::glyph_atlas::outline::{OutlineRequest, render_outline};
-use crate::glyph_atlas::SubpixelBin;
 use romacs_display_protocol::font::{
     FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, ResolvedFont, ResolvedFontId,
     ResolvedFontIdentity,
@@ -74,8 +73,6 @@ fn outlines_follow_each_resolved_width_in_one_scale_context() {
         let request = OutlineRequest {
             glyph_id: glyph,
             px_size: 32.0,
-            x_bin: SubpixelBin::Zero,
-            y_bin: SubpixelBin::Zero,
             variations: &variations,
             requested_weight: 400,
             face_weight: face.weight(),

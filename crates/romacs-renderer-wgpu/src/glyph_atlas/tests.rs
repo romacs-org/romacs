@@ -1,7 +1,7 @@
 use super::{
     AnyAtlasEntry, ComposedGlyphKey, FontconfigSubpixelOrder,
     GlyphAtlasError, GlyphKey, GlyphPixelKind, RasterizeResult, SingleCharGlyph,
-    SubpixelBin, SubpixelRequest, WgpuGlyphAtlas, effective_font_size,
+    SubpixelRequest, WgpuGlyphAtlas, effective_font_size,
     glyph_font_identity, key_uses_default_font_metrics,
     normalize_subpixel_mask, rasterize_missing_glyph_box, resolved_glyph_stream_identity,
 };
@@ -33,13 +33,11 @@ fn file_replay_for(identity: &ResolvedFontIdentity) -> FontReplay {
     }
 }
 
-/// Glyph ID at SIZE, unbinned and in coverage-mask mode.
+/// Glyph ID at SIZE, in coverage-mask mode.
 pub(super) fn exact_glyph(glyph_id: u16, font_size: f32) -> super::ExactGlyph {
     super::ExactGlyph {
         glyph_id,
         font_size,
-        x_bin: SubpixelBin::Zero,
-        y_bin: SubpixelBin::Zero,
         enable_subpixel: false,
     }
 }
@@ -92,8 +90,6 @@ fn composed_atlas_identity_classifies_the_published_glyph_stream() {
         font_size_bits: 16.0f32.to_bits(),
         font_identity: 11,
         glyph_stream_identity: Some(stream),
-        x_bin: SubpixelBin::Zero,
-        y_bin: SubpixelBin::Zero,
     };
 
     assert_ne!(key(stream_a).identity(), key(stream_b).identity());
@@ -134,21 +130,21 @@ fn missing_glyph_box_uses_layout_advance_and_face_line_metrics() {
 
 #[test]
 fn default_metrics_ignore_nondefault_face_zero_font_size() {
-    let key = GlyphKey::new('F' as u32, FaceId::new(0), 27.0_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero);
+    let key = GlyphKey::new('F' as u32, FaceId::new(0), 27.0_f32.to_bits());
 
     assert!(!key_uses_default_font_metrics(&key, 13.0));
 }
 
 #[test]
 fn default_metrics_accept_unspecified_default_font_size() {
-    let key = GlyphKey::new('F' as u32, FaceId::new(0), 0.0_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero);
+    let key = GlyphKey::new('F' as u32, FaceId::new(0), 0.0_f32.to_bits());
 
     assert!(key_uses_default_font_metrics(&key, 13.0));
 }
 
 #[test]
 fn default_metrics_accept_explicit_default_font_size() {
-    let key = GlyphKey::new('F' as u32, FaceId::new(0), 13.05_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero);
+    let key = GlyphKey::new('F' as u32, FaceId::new(0), 13.05_f32.to_bits());
 
     assert!(key_uses_default_font_metrics(&key, 13.0));
 }
@@ -352,14 +348,7 @@ fn renderer_keeps_missing_ascii_on_primary_font() {
         Some(SingleCharGlyph::MissingPrimaryAscii { advance_width: 5.0 })
     ));
     let result = atlas
-        .rasterize_glyph(
-            ' ',
-            Some(&face),
-            SubpixelBin::Zero,
-            SubpixelBin::Zero,
-            false,
-            None,
-        )
+        .rasterize_glyph(' ', Some(&face), false, None)
         .expect("missing ASCII renders GNU's empty box");
     assert_eq!(result.width, 5);
     assert_eq!(result.advance_width, 5.0);
@@ -854,8 +843,6 @@ fn colrv1_memory_asset_paints_through_the_color_stage() {
     let request = super::outline::OutlineRequest {
         glyph_id: glyph,
         px_size: 16.0,
-        x_bin: SubpixelBin::Zero,
-        y_bin: SubpixelBin::Zero,
         variations: &[],
         requested_weight: 400,
         face_weight: exact.weight(),
@@ -903,7 +890,7 @@ fn colrv1_cluster_shaped_by_the_renderer_paints_in_color() {
     face.font_size = 16.0;
     face.default_resolved_font_id = Some(id);
     let raster = atlas
-        .rasterize_unpublished_text("\u{1F347}", Some(&face), SubpixelBin::Zero, SubpixelBin::Zero, false)
+        .rasterize_unpublished_text("\u{1F347}", Some(&face), false)
         .expect("the renderer shapes and paints the emoji");
     assert_eq!(raster.pixel_kind, GlyphPixelKind::ColorRgba);
     assert!(raster.pixel_data.chunks_exact(4).any(|pixel| pixel[3] > 0));
@@ -942,7 +929,7 @@ fn color_rasters_are_not_shared_across_foregrounds() {
         face.foreground = foreground;
         face
     };
-    let key = GlyphKey::new('\u{1F347}' as u32, FaceId::new(11), 16.0_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero);
+    let key = GlyphKey::new('\u{1F347}' as u32, FaceId::new(11), 16.0_f32.to_bits());
     let red = atlas
         .get_or_create_atlas(
             &device,
@@ -1139,7 +1126,7 @@ fn faceless_text_draws_in_the_frames_default_face() {
         return;
     };
     let faceless = |ch: char| {
-        GlyphKey::new(ch as u32, FaceId::new(0), 0.0_f32.to_bits(), SubpixelBin::Zero, SubpixelBin::Zero)
+        GlyphKey::new(ch as u32, FaceId::new(0), 0.0_f32.to_bits())
     };
     let mut frame = romacs_display_protocol::FrameGlyphBuffer::default();
     atlas.set_current_frame_fonts(frame.font_bindings());
@@ -1360,8 +1347,8 @@ fn geometric_sprites_use_layout_cell_box_and_distinct_cache_keys_for_fallback_ro
 
     // S1: Row A uses face height (19px, ascent 14); Row B uses taller fallback row (21px, ascent 16).
     let no_box = romacs_display_protocol::BoxVerticalEdges::default();
-    let key_row_19 = GlyphKey::for_cell('│', face_id, 16.0_f32.to_bits(), (SubpixelBin::Zero, SubpixelBin::Zero), (Some(&face), no_box), (10.0, 19.0, 14.0, 1.0));
-    let key_row_21 = GlyphKey::for_cell('│', face_id, 16.0_f32.to_bits(), (SubpixelBin::Zero, SubpixelBin::Zero), (Some(&face), no_box), (10.0, 21.0, 16.0, 1.0));
+    let key_row_19 = GlyphKey::for_cell('│', face_id, 16.0_f32.to_bits(), (Some(&face), no_box), (10.0, 19.0, 14.0, 1.0));
+    let key_row_21 = GlyphKey::for_cell('│', face_id, 16.0_f32.to_bits(), (Some(&face), no_box), (10.0, 21.0, 16.0, 1.0));
     assert_ne!(key_row_19.identity(0), key_row_21.identity(0));
 
     let entry_19 = atlas
@@ -1381,7 +1368,6 @@ fn geometric_sprites_use_layout_cell_box_and_distinct_cache_keys_for_fallback_ro
         '\u{E0B2}',
         face_id,
         16.0_f32.to_bits(),
-        (SubpixelBin::Zero, SubpixelBin::Zero),
         (Some(&face), no_box),
         (10.0, 21.0, 16.0, 1.0),
     );
@@ -1439,7 +1425,6 @@ fn boxed_face_trailing_geometric_glyph_stays_inside_right_and_horizontal_borders
         '█',
         face_id,
         16.0_f32.to_bits(),
-        (SubpixelBin::Zero, SubpixelBin::Zero),
         (Some(&boxed_face), BoxVerticalEdges::Right),
         (12.0, 23.0, 16.0, 1.0),
     );
@@ -1455,7 +1440,6 @@ fn boxed_face_trailing_geometric_glyph_stays_inside_right_and_horizontal_borders
         '█',
         face_id,
         16.0_f32.to_bits(),
-        (SubpixelBin::Zero, SubpixelBin::Zero),
         (Some(&boxed_face), BoxVerticalEdges::Both),
         (10.0, 19.0, 14.0, 1.0),
     );
