@@ -48,9 +48,9 @@
 
 (defun romacs-agent-tools--task (summary)
   "The session SUMMARY says (`romacs-agent-summary') as a task record, with
-what it does now (`romacs-agent-task-read-progress'); one still running
-says what to do next, and one whose plan offer waits on its user says so
-\(planOffered)."
+what it does now (`romacs-agent-task-read-progress') and had of its parent's
+messages (`romacs-agent-task-read-messages'); one still running says what to
+do next, and one whose plan offer waits on its user says so (planOffered)."
   (let* ((null (lambda (v) (or v :null)))
          (status (romacs-agent-tools--status summary))
          (task (romacs-mcp--object
@@ -75,7 +75,8 @@ says what to do next, and one whose plan offer waits on its user says so
                            (romacs-agent-tools--running-next summary)
                          :null))))
     (when (romacs-agent-summary-plan-offer-waits summary) (puthash "planOffered" t task))
-    (maphash (lambda (key value) (puthash key value task)) (romacs-agent-task-read-progress summary))
+    (dolist (more (list (romacs-agent-task-read-progress summary) (romacs-agent-task-read-messages summary)))
+      (maphash (lambda (key value) (puthash key value task)) more))
     task))
 
 (defun romacs-agent-tools--status-of (arguments)
@@ -95,7 +96,7 @@ the caller's messages to it (`romacs-agent-sent-messages')."
 
 (defconst romacs-agent-tools--ack-keys
   '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "waitingOn"
-    "next" "planOffered")
+    "next" "planOffered" "lastMessageRead" "unreadMessages" "queued")
   "The fields of a task's record (`romacs-agent-tools--task') an action on
 it answers with: what its caller acts on next.")
 
@@ -479,13 +480,13 @@ child, sibling, or external."
 \(`romacs-agent-tools--send-modes'), answering IN-REPLY-TO when given;
 BY-USER, SENDER's user wrote it.  A sibling's parent gets a copy with
 its next wake.  Answer TARGET's task record (`romacs-agent-tools--ack')
-and the message's id."
+and the message's id and number."
   (when (string-empty-p (string-trim (or text ""))) (user-error "message is empty"))
   (unless (member mode (cons "steer" romacs-agent-tools--send-modes))
     (user-error "mode must be one of %s" (string-join romacs-agent-tools--send-modes ", ")))
   (let* ((caller (and sender (romacs-agent-id sender)))
          (kind (romacs-agent-tools--kind sender target))
-         (message (romacs-agent-tools--message kind sender in-reply-to by-user))
+         (message (romacs-agent-sent-numbered target (romacs-agent-tools--message kind sender in-reply-to by-user)))
          (delivery nil))
     (let ((replaced (and (equal mode "replace") (romacs-agent-tools--waiting-from target caller))))
       (if (not replaced)
@@ -511,8 +512,7 @@ and the message's id."
       (let ((parent (plist-get (romacs-agent-options target) :parent)))
         (puthash parent (append (gethash parent romacs-agent-tools--copies) (list (list sender target mode text)))
                  romacs-agent-tools--copies)))
-    (let ((record (romacs-agent-tools--ack target)))
-      (puthash "messageId" (plist-get message :id) record)
+    (let ((record (romacs-agent-sent-acked (romacs-agent-tools--ack target) message)))
       ;; What became of it, a steer asked for included: T3 Code's delivery.
       (puthash "delivery" (symbol-name delivery) record)
       record)))

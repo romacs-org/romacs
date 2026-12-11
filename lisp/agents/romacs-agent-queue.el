@@ -168,11 +168,11 @@ Lisp caller's string can hold) goes to no harness and no store."
   "Return (PARTS . STALE) for HEAD's turn in SESSION's queue, calling
 followers' validators.  A steer passing the queue's head goes alone."
   (let ((queue (romacs-agent-queue session)) (parts (list head)) (stale nil))
-    (when (and (eq head (car queue)) (romacs-agent--joinable-p head))
+    (when (and (eq head (car queue)) (romacs-agent--joinable-p session head))
       (let ((results (romacs-agent--results-p head)))
         ;; A validator can reorder items farther down the queue.
         (cl-loop for item in (cdr queue)
-                 while (romacs-agent--queue-group-follower-p item results)
+                 while (romacs-agent--queue-group-follower-p session item results)
                  do (if (romacs-agent--wanted-item-p session item) (push item parts) (push item stale)))))
     (cons (nreverse parts) stale)))
 
@@ -206,24 +206,24 @@ message cut by C-g as it is sent may be lost, never sent twice."
       (quit (romacs-agent--written t) (signal (car err) (cdr err))))
     (romacs-agent--written nil)))
 
-(defun romacs-agent--write-queue-group (session next parts)
-  "Write PARTS as one turn, restoring NEXT's queue record on a failure
-before it was written (`romacs-agent--written'), never after.  They are
-`sending' while it is written."
-  (romacs-agent--unkeep-item session next)
-  (condition-case err
-      (progn
-        (dolist (part parts) (setf (romacs-agent-item-held part) 'sending))
-        (let ((romacs-agent--writing parts))
-          (romacs-agent--write session (romacs-agent--joined parts))
-          ;; A write that returned has written: committed as its line was,
-          ;; and so here should it have written no line through `romacs-agent--sent'.
-          (unless (eq (romacs-agent-item-held (car parts)) 'written) (romacs-agent--written nil))))
-    ((error quit)
-     (unless (eq (romacs-agent-item-held (car parts)) 'written)
-       (dolist (part parts) (setf (romacs-agent-item-held part) nil))
-       (romacs-agent--keep-item session next))
-     (signal (car err) (cdr err)))))
+(defun romacs-agent--write-queue-group (session parts)
+  "Write PARTS as one turn, `sending' while it is written.  Their kept rows
+go after, named by its input record: a restart sends none again.  A
+per-turn harness's names none: its one kept row goes first, kept again
+on a failure before it was written (`romacs-agent--written'), never after."
+  (let ((early (romacs-agent--per-turn-p session)))
+    (when early (romacs-agent--unkeep-item session (car parts)))
+    (condition-case err
+        (progn
+          (dolist (part parts) (setf (romacs-agent-item-held part) 'sending))
+          (let ((romacs-agent--writing parts))
+            (romacs-agent--write session (romacs-agent--joined parts) (delq nil (mapcar #'romacs-agent-item-id (cdr parts))))
+            ;; Returned, it has written: committed as its line was, or here if it wrote none through `romacs-agent--sent'.
+            (unless (eq (romacs-agent-item-held (car parts)) 'written) (romacs-agent--written nil))))
+      ((error quit)
+       (unless (eq (romacs-agent-item-held (car parts)) 'written)
+         (dolist (part parts) (setf (romacs-agent-item-held part) nil)) (when early (romacs-agent--keep-item session (car parts))))
+       (signal (car err) (cdr err))))))
 
 (defun romacs-agent--notify-delivered (parts)
   "Call each of PARTS' delivery callbacks and propagate the first failure."
@@ -244,7 +244,7 @@ delivery fail, the group is what failed (`romacs-agent--failed')."
           ;; A kept row restored after the write is skipped by its journaled id.  Every accepted
           ;; entry goes off the queue before a view or a quit can run, the write quittable as its caller's.
           (let ((caller inhibit-quit) (inhibit-quit t))
-            (unwind-protect (let ((inhibit-quit caller)) (romacs-agent--write-queue-group session next parts))
+            (unwind-protect (let ((inhibit-quit caller)) (romacs-agent--write-queue-group session parts))
               (when (eq (romacs-agent-item-held (car parts)) 'written)
                 (let ((romacs-agent--queue-quiet t)) (dolist (part (append parts stale)) (romacs-agent--dequeue session part))))))
           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session)))
@@ -290,35 +290,35 @@ A harness whose directory is gone runs again first, from another
 ;; (romacs#405): a turn each, a lane with a backlog would read its
 ;; parent's answers several turns late, each turn as long as its work.
 
-(defun romacs-agent--joinable-p (item)
-  "Whether ITEM may go in one turn with others like it: messages from
-other sessions waiting for a new turn, nothing else riding on its write
-\(no images, no hold's prompt, none kept across a restart, whose record
-names the one item it was), not sent first (an interrupt's, which goes
-alone), and not held by its user (who edits it: what waits behind it
-waits); the dispatcher's own capture of it (`sending') is no hold."
+(defun romacs-agent--joinable-p (session item)
+  "Whether ITEM may go in one turn with others like it in SESSION's queue:
+messages from other sessions waiting for a new turn, nothing else riding
+on its write (no images, no hold's prompt, no row kept for a per-turn
+harness, whose record names none), not sent first (an interrupt's), and
+not held by its user; the dispatcher's own capture (`sending') is no hold."
   (and (eq (romacs-agent-item-kind item) 'next) (romacs-agent-item-messages item)
        (not (or (romacs-agent-item-images item) (romacs-agent-item-own item) (romacs-agent-item-token item)
-                (romacs-agent-item-front item) (eq (romacs-agent-item-held item) t) (romacs-agent--keepable-p item)))))
+                (romacs-agent-item-front item) (eq (romacs-agent-item-held item) t)
+                (and (romacs-agent--keepable-p item) (romacs-agent--per-turn-p session))))))
 
 (defun romacs-agent--results-p (item)
   "Whether ITEM delivers delegated tasks' results: its text is theirs."
   (and (cl-some (lambda (m) (plist-get m :wake)) (romacs-agent-item-messages item)) t))
 
-(defun romacs-agent--queue-group-follower-p (item results)
-  "Whether ITEM can follow a queue head whose result flag is RESULTS: one
-not encodable ends the group, let go as a head."
-  (and (romacs-agent--joinable-p item) (eq (romacs-agent--results-p item) results)
+(defun romacs-agent--queue-group-follower-p (session item results)
+  "Whether ITEM can follow a queue head of SESSION's whose result flag is
+RESULTS: one not encodable ends the group, let go as a head."
+  (and (romacs-agent--joinable-p session item) (eq (romacs-agent--results-p item) results)
        (romacs-agent--encodable-p item)))
 
 (defun romacs-agent--joined (parts)
-  "PARTS, the wanted messages of a queue group, as the one item
-written: the only one as it is; else their texts in order, and their
-messages, each with its own text (results' text is the delivery's)."
+  "PARTS, a queue group's wanted messages, as the one item written: the only
+one as it is; else their texts and messages in order, each message with
+its own text (results' text is the delivery's), named by the head's id."
   (if (null (cdr parts)) (car parts)
     (romacs-agent-item
      (mapconcat #'romacs-agent-item-text parts "\n\n")
-     :kind 'next
+     :kind 'next :id (romacs-agent-item-id (car parts))
      :messages (cl-loop for part in parts
                         append (mapcar (lambda (m) (if (plist-get m :text) m
                                                      (plist-put (copy-sequence m) :text (romacs-agent-item-text part))))
@@ -338,14 +338,14 @@ first).  One timer for however many records come meanwhile."
                          (setq romacs-agent--dispatching (delq session romacs-agent--dispatching))
                          (romacs-agent--dispatch session)))))
 
-(defun romacs-agent--write (session item)
-  "Write ITEM to SESSION's harness: a per-turn one's starts a turn."
+(defun romacs-agent--write (session item &optional joined)
+  "Write ITEM, joining those of ids JOINED, to SESSION's harness: a per-turn
+one's starts a turn."
   (if (romacs-agent--per-turn-p session)
       (romacs-agent--sent (lambda () (romacs-agent--turn session (romacs-agent-item-text item) (romacs-agent-item-images item)
                                                       (romacs-agent-item-messages item))))
     (romacs-agent--input session (romacs-agent-item-text item) (romacs-agent-item-images item)
-                         (romacs-agent-item-messages item) (romacs-agent-item-own item)
-                         (romacs-agent-item-id item))))
+                         (romacs-agent-item-messages item) (romacs-agent-item-own item) (romacs-agent-item-id item) joined)))
 
 (defun romacs-agent--ended-text (session)
   "What a refusal of SESSION, its harness ended, says."

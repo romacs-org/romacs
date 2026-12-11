@@ -980,8 +980,8 @@ message's record for TEXT, `interrupted' each interrupted."
       (should (equal (plist-get message :id) "m-u-1"))
       (should (equal (plist-get (plist-get message :from) :address) "dotfiles [ab12]"))
       (should (equal (plist-get (plist-get message :from) :name) "dotfiles"))
-      ;; Kept to be answered, stamped with the turn that took it.
-      (should (equal (romacs-agent-received-message session "m-u-1") (append message '(:turn 1))))
+      ;; Kept to be answered, stamped with the turn that took it and its record's seq.
+      (should (equal (romacs-agent-received-message session "m-u-1") (append message '(:turn 1 :at 1))))
       (should (equal (romacs-agent--message-reply-line message)
                      "Reply to this message with SendMessage(to=\"dotfiles [ab12]\", message=...)."))
       ;; romacs_task_reply names the call to make instead.
@@ -1435,9 +1435,8 @@ message's record for TEXT, `interrupted' each interrupted."
       (should-not (romacs-agent-delegate-tests--sent b)))))
 
 (ert-deftest romacs-agent-delegate-two-senders-messages-are-each-delivered ()
-  ;; Kept across a restart, a sent message is never joined
-  ;; (`romacs-agent--joinable-p'): each sender's goes in its own turn,
-  ;; and reads delivered once written, the other's still queued.
+  ;; Kept across a restart or not, sent messages waiting for a turn's end
+  ;; go in one turn (romacs#171), each sender's read delivered.
   (romacs-agent-delegate-tests--sending parent
     (let ((mine (gethash "messageId" (send a "from the parent")))
           (theirs (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id b))))
@@ -1445,7 +1444,6 @@ message's record for TEXT, `interrupted' each interrupted."
       (cl-flet ((theirs-read () (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id b))))
                                   (romacs-agent-delegate-tests--sent a))))
         (drain a)
+        (should-not (romacs-agent-queue a))
         (should (equal (romacs-agent-delegate-tests--sent a) `((,mine "delivered" :null :null))))
-        (should (equal (theirs-read) `((,theirs "queued" :null :null))))
-        (drain a)
         (should (equal (theirs-read) `((,theirs "delivered" :null :null))))))))

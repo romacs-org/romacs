@@ -60,9 +60,9 @@
          (valid (lambda () (ert-fail "Validity belongs to dispatch")))
          (item (romacs-agent-item "message" :kind 'next :messages (list message) :valid valid))
          (barrier (romacs-agent-item "user input" :kind 'next)))
-    (should (romacs-agent--queue-group-follower-p item nil))
-    (should-not (romacs-agent--queue-group-follower-p item t))
-    (should-not (romacs-agent--queue-group-follower-p barrier nil))))
+    (should (romacs-agent--queue-group-follower-p nil item nil))
+    (should-not (romacs-agent--queue-group-follower-p nil item t))
+    (should-not (romacs-agent--queue-group-follower-p nil barrier nil))))
 
 (ert-deftest romacs-agent-queued-messages-go-in-one-turn ()
   ;; romacs#405: messages from other sessions waiting for a turn's end go
@@ -400,7 +400,7 @@ message is sent, `romacs-agent-send' by default.")
          (item (romacs-agent-item "retry" :delivered (lambda () (cl-incf delivered)))))
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent--write)
-                   (lambda (state next)
+                   (lambda (state next &optional _joined)
                      (should (eq next item))
                      (should (eq (romacs-agent-item-held item) 'sending))
                      (romacs-agent--dispatch state)

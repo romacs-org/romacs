@@ -176,7 +176,9 @@ from the bytes before alone, or nil."
                       "images" (vconcat (romacs-agent-item-images item))
                       "messages" (vconcat (mapcar #'romacs-agent--message-json (romacs-agent-item-messages item)))
                       "own" (or (romacs-agent-item-own item) :null)
-                      "user" (if (romacs-agent-item-user item) t :false)))
+                      "user" (if (romacs-agent-item-user item) t :false)
+                      ;; An interrupt's: still first, and alone, after a restart.
+                      "front" (if (romacs-agent-item-front item) t :false)))
 
 (defun romacs-agent-store--item-from-object (id position object)
   "Decode a queued item from ID, POSITION, and parsed JSON OBJECT strictly."
@@ -184,7 +186,8 @@ from the bytes before alone, or nil."
         (user (gethash "user" object))
         (own (gethash "own" object))
         (images (gethash "images" object))
-        (messages (gethash "messages" object)))
+        (messages (gethash "messages" object))
+        (front (gethash "front" object)))
     (unless (and (stringp id) (not (string-empty-p id)))
       (error "queued.json entry missing string id"))
     (unless (numberp position)
@@ -199,6 +202,9 @@ from the bytes before alone, or nil."
       (error "queued.json entry has invalid images field"))
     (unless (or (null messages) (vectorp messages))
       (error "queued.json entry has invalid messages field"))
+    ;; None in a row kept before it was kept.
+    (unless (memq front '(nil t :false))
+      (error "queued.json entry has invalid front field"))
     (romacs-agent-item text
                        :images (append images nil)
                        :messages (mapcar (lambda (kept)
@@ -208,7 +214,7 @@ from the bytes before alone, or nil."
                                                message)))
                                          messages)
                        :kind 'next :own (romacs-agent--value own)
-                       :user (eq user t)
+                       :user (eq user t) :front (eq front t)
                        :id id :position position :kept t)))
 
 (defun romacs-agent-store--queued-write-file (file items)
@@ -353,14 +359,20 @@ new position in `DIR/queued.json'."
 (declare-function romacs-agent-events-p "romacs-agent-events" (session))
 (declare-function romacs-agent-events--db "romacs-agent-events" ())
 
+(defun romacs-agent-store--ere-quote (text)
+  "TEXT as a POSIX extended regexp matching it alone, as grep -E reads one."
+  (replace-regexp-in-string "[][\\.*^$+?(){}|]" "\\\\\\&" text t))
+
 (defun romacs-agent--sent-queued (session ids)
   "What SESSION's records say of IDS, kept messages of its: (SENT . UNSURE),
-those an input record names (romacsQueued; written as an editor ended,
-its kept row not yet let go) and those whose lookup failed.  Looked for
-as they are written, never by reading its records here: in SQLite by a
-query of its own inputs, an old chat's, and in its journal by grep."
+those an input record names (romacsQueued, or romacsJoined among those
+written with it; written as an editor ended, its kept row not yet let go)
+and those whose lookup failed.  Looked for as they are written, never by
+reading its records here: in SQLite by a query of its own inputs, an old
+chat's, which joins none, and in its journal by grep."
   ;; Its id a UUID: as JSON, itself in quotes.
   (let* ((key (lambda (id) (format "\"romacsQueued\":\"%s\"" id)))
+         (joined (lambda (id) (format "\"romacsJoined\":\\[[^]]*\"%s\"" (romacs-agent-store--ere-quote id))))
          ;; Whether its records are in SQLite too; not known, every lookup is unsure.
          (imported (condition-case nil (romacs-agent-events-p session) (error 'unknown)))
          (db (and imported (ignore-errors (romacs-agent-events--db))))
@@ -380,7 +392,8 @@ query of its own inputs, an old chat's, and in its journal by grep."
             ;; No directory, or no journal in one it can read: never written.
             (cond ((null journal) nil)
                   ((file-exists-p journal)
-                   (let ((status (condition-case nil (call-process "grep" nil nil nil "-qF" "-e" (funcall key id) journal)
+                   (let ((status (condition-case nil (call-process "grep" nil nil nil "-qE" "-e" (romacs-agent-store--ere-quote (funcall key id))
+                                                                 "-e" (funcall joined id) journal)
                                    (error 2))))
                      (cond ((eql status 0) t) ((eql status 1) nil) (t 'unsure))))
                   ((file-accessible-directory-p (romacs-agent-dir session)) nil)
