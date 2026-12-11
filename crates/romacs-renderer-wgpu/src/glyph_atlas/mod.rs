@@ -1604,7 +1604,7 @@ impl WgpuGlyphAtlas {
         font_size_bits: u32,
         face: Option<&Face>,
         subpixel: SubpixelRequest,
-    ) -> Option<Vec<GlyphAtlasHandle>> {
+    ) -> Option<GlyphAtlasHandle> {
         let default_face = if face.is_none() { self.default_face.clone() } else { None };
         match self.get_or_create_composed_atlas_result(
             device,
@@ -1632,7 +1632,7 @@ impl WgpuGlyphAtlas {
         font_size_bits: u32,
         face: Option<&Face>,
         subpixel: SubpixelRequest,
-    ) -> Result<Vec<GlyphAtlasHandle>, GlyphAtlasError> {
+    ) -> Result<GlyphAtlasHandle, GlyphAtlasError> {
         let mut font_identity = glyph_font_identity(face);
         if let Some(face) = face
             && self.composed_cluster_has_color_font(face, text)
@@ -1656,7 +1656,7 @@ impl WgpuGlyphAtlas {
             self.cache_hits_this_frame += 1;
             let handle = cached.handle;
             self.pin_entry_page(handle.entry)?;
-            return Ok(vec![handle]);
+            return Ok(handle);
         }
 
         let enable_subpixel = matches!(subpixel, SubpixelRequest::Enabled);
@@ -1696,7 +1696,7 @@ impl WgpuGlyphAtlas {
         );
         self.cache_misses_this_frame += 1;
 
-        Ok(vec![handle])
+        Ok(handle)
     }
 
     pub(crate) fn atlas_bind_group(

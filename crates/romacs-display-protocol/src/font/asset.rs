@@ -5,26 +5,6 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Sampling policy attached to a realized glyph source.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-pub enum GlyphSampling {
-    #[default]
-    Linear,
-    Nearest,
-}
-
 /// Durable instructions for reopening one exact resolved font on the render
 /// thread. Process-local font handles never cross the display protocol.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]

@@ -227,23 +227,23 @@ impl TextTessellator<'_, '_> {
         // Only painting records atlas spans, and only on a miss.
         let misses_before = self.atlas.cache_misses_this_frame;
         let atlas_start = (!INK_ONLY).then(|| present_trace::stamp(Stage::AtlasUploadStart, frame_id, presentation)).flatten();
-        let (composed, single) = self.atlas_handles(paint);
+        let handle = self.atlas_handle(paint);
         if self.atlas.cache_misses_this_frame != misses_before
             && let Some(start) = atlas_start
         {
             start.emit();
             present_trace::record(Stage::AtlasUploadEnd, frame_id, presentation);
         }
-        for handle in composed.into_iter().chain(single) {
+        if let Some(handle) = handle {
             self.emit_quad::<INK_ONLY>(out, paint, handle.entry);
         }
     }
 
-    /// The atlas handles of PAINT's character: a composed run's, or a
+    /// The atlas handle of PAINT's character: a composed run's, or a
     /// single character's.
-    fn atlas_handles(&mut self, paint: &CharPaint<'_>) -> (Vec<GlyphAtlasHandle>, Option<GlyphAtlasHandle>) {
+    fn atlas_handle(&mut self, paint: &CharPaint<'_>) -> Option<GlyphAtlasHandle> {
         let FrameGlyph::Char { char, composed, y, baseline, width, height, .. } = paint.glyph else {
-            return (Vec::new(), None);
+            return None;
         };
         let (renderer, params) = (self.renderer, self.params);
         let face = params.faces.get(&paint.face_id);
@@ -259,10 +259,9 @@ impl TextTessellator<'_, '_> {
                     glyph_stream_identity: self.atlas.glyph_stream_identity_for_composed(face, text),
                 });
             }
-            let handles = self.atlas.get_or_create_composed_atlas(
+            return self.atlas.get_or_create_composed_atlas(
                 &renderer.device, &renderer.queue, text, paint.face_id, font_size_bits, face, subpixel,
             );
-            return (handles.unwrap_or_default(), None);
         }
         let edges = paint.glyph.box_vertical_edges().unwrap_or_default();
         let cell = (*width, *height, *baseline - *y, renderer.scale_factor);
@@ -270,7 +269,7 @@ impl TextTessellator<'_, '_> {
         if let Some(seen) = self.seen.as_deref_mut() {
             seen.single.insert(key.clone());
         }
-        (Vec::new(), self.atlas.get_or_create_atlas(&renderer.device, &renderer.queue, &key, face, subpixel))
+        self.atlas.get_or_create_atlas(&renderer.device, &renderer.queue, &key, face, subpixel)
     }
 
     /// Emit the quad of ENTRY, one atlas entry of PAINT's character, to the

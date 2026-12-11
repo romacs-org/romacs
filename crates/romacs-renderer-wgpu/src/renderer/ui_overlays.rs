@@ -5,7 +5,6 @@ use super::super::glyph_atlas::{
 };
 use super::super::vertex::{GlyphVertex, RectVertex};
 use super::WgpuRenderer;
-use romacs_display_protocol::font::GlyphSampling;
 use romacs_display_protocol::types::{Color, FaceId};
 
 /// One line in the existing overlay glyph atlas. Positions and bounds are
@@ -48,22 +47,16 @@ impl WgpuRenderer {
         for (text, ink) in pieces {
             // The composed atlas retains the shaped runs and pins the
             // pages on a cache hit, even across a long still interval.
-            let handles = atlas.get_or_create_composed_atlas(
+            let handle = atlas.get_or_create_composed_atlas(
                 &self.device, &self.queue, text, face.id, face.font_size.to_bits(),
                 Some(face), SubpixelRequest::Disabled,
             )?;
-            let first = handles.first()?.entry.metrics().bearing_x.min(0.0);
-            let origin = line.width - first;
-            let mut end = origin;
-            for handle in handles {
-                let metrics = handle.entry.metrics();
-                let rect = handle.entry.rect();
-                line.top = line.top.min(-metrics.bearing_y);
-                line.bottom = line.bottom.max(rect.height() as f32 - metrics.bearing_y);
-                end = end.max(origin + metrics.bearing_x + rect.width() as f32);
-                line.glyphs.push((handle, origin, [ink.r, ink.g, ink.b, 1.0]));
-            }
-            line.width = end + gap;
+            let (metrics, rect) = (handle.entry.metrics(), handle.entry.rect());
+            let origin = line.width - metrics.bearing_x.min(0.0);
+            line.top = line.top.min(-metrics.bearing_y);
+            line.bottom = line.bottom.max(rect.height() as f32 - metrics.bearing_y);
+            line.glyphs.push((handle, origin, [ink.r, ink.g, ink.b, 1.0]));
+            line.width = (origin + metrics.bearing_x + rect.width() as f32).max(origin) + gap;
         }
         line.width -= gap;
         Some(line)
@@ -114,7 +107,7 @@ impl WgpuRenderer {
         }
 
         let mut vertices: Vec<GlyphVertex> = Vec::with_capacity(glyphs.len() * 6);
-        let mut page_ids: Vec<(GlyphMaterialKind, u32, GlyphSampling)> =
+        let mut page_ids: Vec<(GlyphMaterialKind, u32)> =
             Vec::with_capacity(glyphs.len());
 
         let font_ascent = glyph_atlas.default_font_ascent();
@@ -165,7 +158,7 @@ impl WgpuRenderer {
                     color: *color,
                 },
             ]);
-            page_ids.push(entry.binding_id_value());
+            page_ids.push(entry.page_id_value());
         }
 
         let Some(buffer) = self
@@ -207,7 +200,7 @@ impl WgpuRenderer {
             while i < glyphs.len() {
                 let (handle, _, _, _) = &glyphs[i];
                 let entry = handle.entry;
-                let page_id = entry.binding_id_value();
+                let page_id = entry.page_id_value();
                 let batch_start = vert_idx;
                 vert_idx += 6;
                 i += 1;
@@ -269,13 +262,9 @@ impl WgpuRenderer {
             face.as_deref(),
             SubpixelRequest::Disabled,
         );
-        let preedit_width = shaped_preedit.as_ref().map_or_else(
+        let preedit_width = shaped_preedit.map_or_else(
             || preedit_text.chars().count() as f32 * glyph_atlas.default_char_width(),
-            |handles| {
-                handles
-                    .first()
-                    .map_or(0.0, |handle| handle.advance_width / self.scale_factor)
-            },
+            |handle| handle.advance_width / self.scale_factor,
         );
 
         // Background and underline rects
@@ -340,14 +329,8 @@ impl WgpuRenderer {
             let c = Color::new(1.0, 1.0, 1.0, 1.0).srgb_to_linear();
             [c.r, c.g, c.b, c.a]
         };
-        let mut overlay_glyphs: Vec<(GlyphAtlasHandle, f32, f32, [f32; 4])> = shaped_preedit
-            .map(|handles| {
-                handles
-                    .into_iter()
-                    .map(|handle| (handle, px + 2.0, py, text_color))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut overlay_glyphs: Vec<(GlyphAtlasHandle, f32, f32, [f32; 4])> =
+            shaped_preedit.map(|handle| (handle, px + 2.0, py, text_color)).into_iter().collect();
         self.render_overlay_glyphs(view, &mut overlay_glyphs, glyph_atlas, &draw);
     }
 }

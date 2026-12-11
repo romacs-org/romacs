@@ -594,10 +594,7 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
             SubpixelRequest::Disabled,
         )
         .expect("the GUI test environment must provide a CJK fallback font");
-    let shaped_width = shaped
-        .first()
-        .expect("a shaped composition must have an atlas part")
-        .advance_width;
+    let shaped_width = shaped.advance_width;
     let fixed_cell_width = preedit.chars().count() as f32 * h.atlas.default_char_width();
     assert!(
         shaped_width > fixed_cell_width + 2.0,

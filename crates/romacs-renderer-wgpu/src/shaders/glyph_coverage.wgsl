@@ -44,7 +44,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, in: GlyphInstance) -> VertexOutpu
     return out;
 }
 
-// Cairo/FreeType text coverage is composited in encoded RGB. The surface
+// Text coverage is composited in encoded RGB, as GNU blends text. The surface
 // attachment is sRGB, so its fragment input/output must remain linear RGB.
 fn linear_to_srgb(rgb: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055,

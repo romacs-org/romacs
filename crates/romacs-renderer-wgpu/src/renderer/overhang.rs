@@ -35,7 +35,7 @@ impl<T> PageRuns<T> {
         self.quads.push(quad);
         let end = self.quads.len();
         match self.runs.last_mut() {
-            Some((first, run_end)) if first.binding_id_value() == entry.binding_id_value() => *run_end = end,
+            Some((first, run_end)) if first.page_id_value() == entry.page_id_value() => *run_end = end,
             _ => self.runs.push((entry, end)),
         }
     }
