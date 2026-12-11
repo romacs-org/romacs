@@ -2097,3 +2097,42 @@ and wait for it to end."
       (delete-directory dir-a t)
       (delete-directory dir-b t)
       (delete-directory warm-restart-directory t))))
+
+(define-derived-mode warm-restart-tests--skip-mode fundamental-mode "Skip")
+
+(ert-deftest warm-restart-handler-skip-declines-without-rescue ()
+  (let* ((dir (make-temp-file "romacs-wr-skip-" t))
+         (buffers (make-hash-table :test #'equal))
+         (warm-restart--problems nil))
+    (unwind-protect
+        (progn
+          (let ((desktop-buffer-mode-handlers
+                 (cons (cons 'warm-restart-tests--skip-mode
+                             (lambda (_file _name _misc)
+                               (when (eq warm-restart-handler-skipped 'armed)
+                                 (setq warm-restart-handler-skipped t))
+                               nil))
+                       desktop-buffer-mode-handlers)))
+            (warm-restart--restore-buffer
+             (list :id "s1" :name "wr-skipped-chat" :strategy 'handler :mode 'warm-restart-tests--skip-mode
+                   :misc '(:session "s1" :draft "") :point 1 :directory dir)
+             [] buffers)
+            (should-not (gethash "s1" buffers))
+            (should-not (get-buffer "wr-skipped-chat"))
+            (should-not warm-restart--problems)
+            (should-not warm-restart-handler-skipped))
+          (let ((desktop-buffer-mode-handlers
+                 (cons (cons 'warm-restart-tests--skip-mode #'ignore) desktop-buffer-mode-handlers)))
+            (warm-restart--restore-buffer
+             (list :id "s2" :name "wr-failed-chat" :strategy 'handler :mode 'warm-restart-tests--skip-mode
+                   :misc '(:session "s2" :draft "unsaved") :point 1 :directory dir)
+             [] buffers)
+            (should (buffer-live-p (get-buffer "wr-failed-chat")))
+            (should warm-restart--problems)))
+      (when-let* ((b (get-buffer "wr-skipped-chat")))
+        (with-current-buffer b (set-buffer-modified-p nil))
+        (kill-buffer b))
+      (when-let* ((b (get-buffer "wr-failed-chat")))
+        (with-current-buffer b (set-buffer-modified-p nil))
+        (kill-buffer b))
+      (delete-directory dir t))))

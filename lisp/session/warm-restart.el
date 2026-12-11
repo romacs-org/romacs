@@ -47,6 +47,7 @@
 (require 'subr-x)
 (require 'desktop)
 (require 'warm-restart-kept-out)
+(require 'warm-restart-handler)
 
 (declare-function romacs--isolate-pump "isolate" (timeout))
 (declare-function romacs--timer-check "timer.rs" ())
@@ -1023,36 +1024,23 @@ reported, not restored empty."
       (warm-restart--apply-common record)
       (current-buffer))))
 
-(defvar desktop-buffer-ok-count)
-(defvar desktop-buffer-fail-count)
-
 (defun warm-restart--restore-handler (record)
   "Recreate RECORD's buffer through its mode's desktop handler."
   (warm-restart--load-mode (plist-get record :mode) (plist-get record :library))
   (let* ((mode (plist-get record :mode))
          (handler (or (cdr (assq mode desktop-buffer-mode-handlers))
                       (error "No desktop handler for %s" mode)))
-         (desktop-buffer-file-name (plist-get record :file))
-         (desktop-buffer-name (plist-get record :name))
-         (desktop-buffer-major-mode mode)
-         (desktop-buffer-minor-modes (plist-get record :minor-modes))
-         (desktop-buffer-point (plist-get record :point))
-         (desktop-buffer-mark (list (plist-get record :mark) (plist-get record :mark-active)))
-         (desktop-buffer-read-only (plist-get record :read-only))
-         (desktop-buffer-misc (plist-get record :misc))
-         (desktop-buffer-locals (plist-get record :locals))
-         (desktop-dirname (warm-restart--directory))
-         (desktop-buffer-ok-count 0) (desktop-buffer-fail-count 0)
-         (default-directory (plist-get record :directory))
-         (buffer (save-current-buffer
-                   (funcall handler desktop-buffer-file-name desktop-buffer-name desktop-buffer-misc))))
-    (unless (buffer-live-p buffer) (error "%s's handler made no buffer" mode))
-    (with-current-buffer buffer
-      (unless (equal (buffer-name) desktop-buffer-name) (rename-buffer desktop-buffer-name t))
-      (warm-restart--apply-modes record)
-      (when-let* ((point (plist-get record :point))) (goto-char (min point (point-max))))
-      (setq buffer-read-only (plist-get record :read-only)))
-    buffer))
+         (name (plist-get record :name))
+         (result (warm-restart--call-desktop-handler handler record (warm-restart--directory))))
+    (cond ((eq result :skipped) nil)
+          ((not (buffer-live-p result)) (error "%s's handler made no buffer" mode))
+          (t
+           (with-current-buffer result
+             (unless (equal (buffer-name) name) (rename-buffer name t))
+             (warm-restart--apply-modes record)
+             (when-let* ((point (plist-get record :point))) (goto-char (min point (point-max))))
+             (setq buffer-read-only (plist-get record :read-only)))
+           result))))
 
 (defun warm-restart--rescued-text (record blobs condition)
   "What a rescue buffer of RECORD holds after CONDITION: its carried text,
@@ -1246,7 +1234,8 @@ buffer it would reuse that was edited here first is left as it is
                              ('text (warm-restart--restore-text record blobs))
                              ('indirect (warm-restart--restore-indirect record buffers))
                              ('handler (warm-restart--restore-handler record)))))
-               (with-current-buffer buffer (setq warm-restart-buffer-id (cons (plist-get record :id) buffer)))
+               (when buffer
+                 (with-current-buffer buffer (setq warm-restart-buffer-id (cons (plist-get record :id) buffer))))
                buffer)
            (error (let ((made (warm-restart--made-buffer record)))
                     (when (and made (not (eq made existing))) (warm-restart--discard made)))
