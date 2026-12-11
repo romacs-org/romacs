@@ -785,6 +785,11 @@ impl ShaderSurfaceCache {
         self.pressed = Some(id);
     }
 
+    /// Surface ID's `iMouse`.
+    pub(crate) fn mouse(&self, id: u32) -> Option<[f32; 4]> {
+        self.surfaces.get(&id).map(|surface| surface.mouse)
+    }
+
     /// End the click on whichever surface is pressed: negate `iMouse.zw`
     /// (Shadertoy "not pressed; last click was here"). No-op when nothing is
     /// pressed, so callers may invoke it on every button release.

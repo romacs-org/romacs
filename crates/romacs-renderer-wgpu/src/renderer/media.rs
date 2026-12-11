@@ -189,6 +189,12 @@ impl WgpuRenderer {
         self.caches.surface.set_mouse_release();
     }
 
+    /// Surface ID's `iMouse`, as its shader reads it.
+    #[must_use]
+    pub fn surface_mouse(&self, id: u32) -> Option<[f32; 4]> {
+        self.caches.surface.mouse(id)
+    }
+
     /// The surfaces composited since the last call, or `None` when no
     /// glyph composite ran (a retained frame), so the caller can tell "the
     /// frame lacks it" from "the frame was not recomposited".

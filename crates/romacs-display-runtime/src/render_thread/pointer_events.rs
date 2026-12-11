@@ -398,6 +398,9 @@ impl RenderApp {
             let events = self.surface_pointers.for_capture(kind, self.modifiers);
             self.send_surface_pointer(events);
         }
+        if !pressed {
+            self.end_press_before_capture(window_id, number);
+        }
         if !pressed
             && self.surface_pointers.lisp_release_while_captured(number)
             && let Some(at) = self.pointer_at(window_id, false)
@@ -405,6 +408,17 @@ impl RenderApp {
             let action = PointerAction::Button { button: u32::from(number), pressed, modifiers: self.modifiers };
             self.send_positioned(window_id, &at, action);
         }
+    }
+
+    /// BUTTON came up while captured: what its press made before the
+    /// capture began ends, as an uncaptured release ends it: a model's
+    /// drag, a document's selection, a shader's click.
+    fn end_press_before_capture(&mut self, window_id: WindowId, number: u8) {
+        if number == 1 {
+            self.route_model_button(window_id, ElementState::Released, None);
+            self.route_document_button(ElementState::Released, None);
+        }
+        self.route_shader_button(false, None);
     }
 
     pub(super) fn handle_cursor_moved(

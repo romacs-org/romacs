@@ -234,3 +234,27 @@ fn a_captured_button_past_five_goes_nowhere() {
     app.flush_surface_pointer_now();
     assert_eq!(buttons_and_pointer(&emacs), (vec![], vec![]));
 }
+
+/// A shader's click made before a capture ends when its button comes up
+/// while captured: its `iMouse.zw` turn negative, as uncaptured.
+#[test]
+fn a_shader_click_made_before_a_capture_ends_with_its_release() {
+    use winit::event::ElementState::{Pressed, Released};
+    let Some((device, queue)) = crate::external_frames::helper_tests::importing_device() else {
+        println!("skipped: no GPU");
+        return;
+    };
+    let (mut app, _emacs) = app_with_surface();
+    let mut renderer = romacs_renderer_wgpu::WgpuRenderer::offscreen(std::sync::Arc::new(device), std::sync::Arc::new(queue), 800, 600);
+    let wgsl = "fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(u.iMouse.xy, 0.0, 1.0); }";
+    renderer.create_shader_surface(9, romacs_renderer_wgpu::shader_surface::SurfaceShaderLanguage::Wgsl, wgsl, &[], 80, 40, false, None, None, false).expect("a shader");
+    app.renderer = Some(renderer);
+    app.handle_cursor_moved(WINDOW, winit::dpi::PhysicalPosition::new(260.0, 30.0));
+    app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);
+    let mouse = |app: &crate::render_thread::RenderApp| app.renderer.as_ref().and_then(|renderer| renderer.surface_mouse(9)).expect("its iMouse");
+    assert!(mouse(&app)[2] > 0.0, "clicked: {:?}", mouse(&app));
+    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9 });
+    app.send_surface_pointer(events);
+    app.handle_mouse_input(WINDOW, Released, MouseButton::Left);
+    assert!(mouse(&app)[2] < 0.0 && mouse(&app)[3] < 0.0, "released: {:?}", mouse(&app));
+}

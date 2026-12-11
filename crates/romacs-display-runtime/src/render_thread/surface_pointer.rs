@@ -50,9 +50,9 @@ pub(super) struct SurfacePointers {
     last_flush: Option<EventTime>,
     /// The surface the pointer is over, of those Lisp gets.
     hovered: Option<u32>,
-    /// The surface that holds a press, and its button: its release goes
-    /// there wherever the pointer is.
-    pressed: Option<(u32, u8)>,
+    /// The surface holding each button's press, buttons 1 to 5: its
+    /// release goes there wherever the pointer is.
+    pressed: [Option<u32>; 5],
     pub capture: Option<ActiveCapture>,
     /// The buttons Lisp's mouse saw go down and not yet up: each one's
     /// release goes to Lisp even after a capture began, so a handler that
@@ -84,12 +84,11 @@ impl SurfacePointers {
     /// surface under it, which then holds it; its release goes there too,
     /// with no place once the pointer has left it.
     pub fn button(&mut self, hit: Option<LispHit>, button: u8, pressed: bool, modifiers: u32) -> Vec<SurfacePointerEvent> {
-        let holder = self.pressed.filter(|&(_, held)| held == button && !pressed).map(|(id, _)| id);
+        let Some(held) = usize::from(button).checked_sub(1).and_then(|index| self.pressed.get_mut(index)) else { return Vec::new() };
+        let holder = if pressed { None } else { held.take() };
         let Some(surface) = holder.or(hit.map(|(id, ..)| id)) else { return Vec::new() };
-        if pressed && self.pressed.is_none() {
-            self.pressed = Some((surface, button));
-        } else if holder.is_some() {
-            self.pressed = None;
+        if pressed {
+            *held = Some(surface);
         }
         let place = hit.filter(|&(id, ..)| id == surface);
         let kind = SurfacePointerKind::Button { button, pressed, u: place.map(|(_, u, _)| u), v: place.map(|(.., v)| v) };
@@ -113,21 +112,29 @@ impl SurfacePointers {
     /// CAPTURE is taken: it is told so.
     pub fn captured(&mut self, capture: ActiveCapture) -> Vec<SurfacePointerEvent> {
         self.capture = Some(capture);
-        self.pressed = None;
+        self.pressed = [None; 5];
         let active = SurfacePointerKind::Capture(PointerCaptureState::Active);
         self.pending.push(event(capture.surface_id, active, 0)).collect()
     }
 
     /// Let go for REASON: the captured surface hears the reset and that
-    /// its capture was released; without a capture, the surface holding a
+    /// its capture was released; without a capture, each surface holding a
     /// press hears the reset, as its release will not come.
     pub fn let_go(&mut self, reason: PointerResetReason) -> (Option<ActiveCapture>, Vec<SurfacePointerEvent>) {
         let capture = self.capture.take();
-        let pressed = self.pressed.take().map(|(id, _)| id);
-        let Some(surface) = capture.map(|capture| capture.surface_id).or(pressed) else { return (None, Vec::new()) };
-        let mut out: Vec<_> = self.pending.push(event(surface, SurfacePointerKind::Reset(reason), 0)).collect();
-        if capture.is_some() {
-            out.extend(self.pending.push(event(surface, SurfacePointerKind::Capture(PointerCaptureState::Released), 0)));
+        let mut holders = Vec::new();
+        for id in std::mem::take(&mut self.pressed).into_iter().flatten() {
+            if !holders.contains(&id) {
+                holders.push(id);
+            }
+        }
+        let surfaces = capture.map_or(holders, |capture| vec![capture.surface_id]);
+        let mut out = Vec::new();
+        for surface in surfaces {
+            out.extend(self.pending.push(event(surface, SurfacePointerKind::Reset(reason), 0)));
+        }
+        if let Some(capture) = capture {
+            out.extend(self.pending.push(event(capture.surface_id, SurfacePointerKind::Capture(PointerCaptureState::Released), 0)));
         }
         (capture, out)
     }
@@ -153,7 +160,7 @@ impl SurfacePointers {
     pub fn unsubscribe(&mut self) {
         self.subscribed = false;
         self.hovered = None;
-        self.pressed = None;
+        self.pressed = [None; 5];
         if self.capture.is_none() {
             let _ = self.pending.take();
         }

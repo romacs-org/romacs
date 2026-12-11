@@ -173,3 +173,25 @@ fn a_letterbox_bar_is_no_surface_for_lisp() {
     let kinds: Vec<_> = pointer_events(&emacs).iter().map(|event| event.kind).collect();
     assert_eq!(kinds, [SurfacePointerKind::Move { u: 0.25, v: 0.25 }], "the bar's motion and click are no surface's");
 }
+
+/// Two buttons held over two surfaces: each release goes to the surface
+/// its own press went to, though the pointer left both; and a reset
+/// reaches every surface holding a press.
+#[test]
+fn each_button_releases_to_the_surface_it_pressed() {
+    let button = |button, pressed, place: Option<f32>| SurfacePointerKind::Button { button, pressed, u: place, v: place };
+    let mut pointers = SurfacePointers::default();
+    let events = [
+        pointers.button(Some((1, 0.5, 0.5)), 1, true, 0),
+        pointers.button(Some((2, 0.5, 0.5)), 3, true, 0),
+        pointers.button(None, 1, false, 0),
+        pointers.button(None, 3, false, 0),
+    ].concat();
+    assert_eq!(events.iter().map(|e| (e.surface_id, e.kind)).collect::<Vec<_>>(),
+               [(1, button(1, true, Some(0.5))), (2, button(3, true, Some(0.5))), (1, button(1, false, None)), (2, button(3, false, None))]);
+    pointers.button(Some((1, 0.5, 0.5)), 1, true, 0);
+    pointers.button(Some((2, 0.5, 0.5)), 3, true, 0);
+    let (_, events) = pointers.let_go(PointerResetReason::FocusLost);
+    let reset = SurfacePointerKind::Reset(PointerResetReason::FocusLost);
+    assert_eq!(events.iter().map(|e| (e.surface_id, e.kind)).collect::<Vec<_>>(), [(1, reset), (2, reset)]);
+}
