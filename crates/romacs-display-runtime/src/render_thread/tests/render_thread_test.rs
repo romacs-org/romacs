@@ -659,3 +659,36 @@ fn backend_recovery_rederives_quality_from_the_unchanged_request() {
     assert_eq!(app.render_policy.mode(), super::render_quality::QualityMode::Full);
     assert_eq!(app.render_policy.effective_visual_config(), &requested);
 }
+
+#[test]
+fn turning_face_transitions_off_settles_them_at_once() {
+    use romacs_display_protocol::face::{BoxVerticalEdges, Face};
+    use romacs_display_protocol::types::{DisplayWindowId, FaceId};
+    use romacs_display_protocol::{Color, FrameGlyphBuffer, FrameGlyphBuilder, GlyphRowRole};
+    let word = |fg: Color| {
+        let mut frame = FrameGlyphBuffer::new();
+        let mut face = Face::new(FaceId::new(1));
+        face.foreground = fg;
+        frame.faces.insert(face.id, face);
+        let mut build = FrameGlyphBuilder::new(&mut frame);
+        build.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+        for (col, ch) in (0u16..).zip("let".chars()) {
+            build.add_char(ch, (f32::from(col) * 8.0, 0.0, 0), (8.0, 16.0, 12.0), FaceId::new(1), BoxVerticalEdges::Both);
+        }
+        frame
+    };
+    let mut app = make_test_app();
+    app.install_backend_profile(RenderBackendProfile::hardware());
+    let duration = app.render_policy.face_transition().expect("on by default on a GPU");
+    let now = std::time::Instant::now();
+    let transitions = &mut app.frame_windows.primary_window_mut().unwrap().render.compositor.face_transitions;
+    transitions.observe(&word(Color::WHITE), now, duration);
+    transitions.observe(&word(Color::RED), now, duration);
+    assert!(transitions.is_active());
+    let mut reduced = app.requested_visual_config.clone();
+    reduced.motion.reduced = true;
+    app.handle_config(crate::thread_comm::ConfigCommand::SetVisualConfig(reduced));
+    let transitions = &app.frame_windows.primary_window().unwrap().render.compositor.face_transitions;
+    assert!(!transitions.is_active(), "reduced motion lands the new colour at once");
+    assert!(transitions.deadline().is_some(), "with one redraw to show it");
+}

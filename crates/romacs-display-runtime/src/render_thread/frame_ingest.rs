@@ -61,11 +61,20 @@ impl RenderApp {
 
     fn ingest_primary_paint(&mut self, frame: romacs_display_protocol::frame_glyphs::FrameGlyphBuffer) {
         let frame_id = frame.frame_placement.frame();
+        let face_transition = self.render_policy.face_transition();
         if let Some(primary_frame) = self
             .frame_windows
             .primary_window_mut()
             .map(|ws| &mut ws.render)
         {
+            let transitions = &mut primary_frame.compositor.face_transitions;
+            match face_transition {
+                Some(duration) => {
+                    let now = romacs_display_protocol::frame_time::observe_platform_now().into_instant();
+                    transitions.observe(&frame, now, duration);
+                }
+                None => transitions.settle(),
+            }
             let presentation = Self::ingest_top_level_render_frame(primary_frame, frame);
             if let Some(activated) = presentation {
                 self.comms.send_input(

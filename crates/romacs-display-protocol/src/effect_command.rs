@@ -112,7 +112,10 @@ impl VisualConfig {
                 ("glow-reach", EffectValue::Number(f64::from(look.glow_reach))),
                 ("style", EffectValue::Symbol(<&str>::from(look.style).to_owned())),
             ],
-            "motion" => vec![("reduced", EffectValue::Bool(self.motion.reduced))],
+            "motion" => vec![
+                ("face-transition-ms", EffectValue::Integer(i64::from(self.motion.face_transition_ms))),
+                ("reduced", EffectValue::Bool(self.motion.reduced)),
+            ],
             _ => return Err(EffectConfigError::new(format!("unknown effect `{effect}`"))),
         };
         Ok(values.into_iter().map(|(name, value)| (name.to_owned(), value)).collect())
@@ -141,6 +144,7 @@ impl VisualConfig {
                 EffectValue::Bool(on) => self.motion.reduced = *on,
                 _ => return Err(Some("a boolean")),
             },
+            ("motion", "face_transition_ms") => self.motion.face_transition_ms = milliseconds(value)?,
             _ => return Err(None),
         }
         Ok(())
@@ -187,6 +191,17 @@ fn number(property: &str, value: &EffectValue) -> Result<f32, Option<&'static st
         return Err(Some("a non-negative number"));
     }
     Ok(value as f32)
+}
+
+/// VALUE as a face transition's milliseconds: a whole number up to
+/// `MotionConfig::MAX_FACE_TRANSITION_MS`.
+fn milliseconds(value: &EffectValue) -> Result<u32, Option<&'static str>> {
+    const EXPECTED: &str = "a whole number of milliseconds from 0 to 500";
+    let max = crate::visual_config::MotionConfig::MAX_FACE_TRANSITION_MS;
+    match value {
+        EffectValue::Integer(ms) => u32::try_from(*ms).ok().filter(|ms| *ms <= max).ok_or(Some(EXPECTED)),
+        _ => Err(Some(EXPECTED)),
+    }
 }
 
 /// What a numeric property's own name says about it: the rule `number`
