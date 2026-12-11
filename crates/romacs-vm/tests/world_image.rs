@@ -1394,5 +1394,26 @@ fn a_store_is_refused_under_a_home_or_cache_others_could_replace() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// A restored process starts every live buffer it holds in its startup
+/// directory, not only `*scratch*` and the minibuffer as GNU's `init_buffer`
+/// does (VM2-WORLD3): a multibyte buffer and a unibyte one alike, neither
+/// of them `*scratch*` (romacs#315).
+#[test]
+fn a_restored_world_starts_every_live_buffer_in_its_startup_directory() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let eval = |vm: &mut Vm, source: &str| vm.eval_source(source).unwrap().display().unwrap();
+    let startup = eval(&mut vm, "default-directory");
+    let made = "(dolist (name '(\"multi\" \"bytes\") enable-multibyte-characters)
+                 (set-buffer (get-buffer-create name))
+                 (when (equal name \"bytes\") (set-buffer-multibyte nil))
+                 (setq default-directory \"/elsewhere/\"))";
+    assert_eq!(eval(&mut vm, made), "nil", "the last buffer made is unibyte");
+    vm.world_reinit();
+    let seen = "(mapcar (lambda (name) (with-current-buffer name (list enable-multibyte-characters default-directory)))
+                        '(\"multi\" \"bytes\"))";
+    assert_eq!(eval(&mut vm, seen), format!("((t {startup}) (nil {startup}))"));
+}
+
 #[path = "support/o7m_written_image.rs"]
 mod written_bits;
