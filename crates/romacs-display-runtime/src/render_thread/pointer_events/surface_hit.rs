@@ -17,8 +17,9 @@ use super::super::frame_windows::{GuiFrameRenderState, GuiFrameWindowState};
 
 /// What the hit test reads of the surfaces drawn: each one's default fit
 /// and texture size, from the renderer that draws them, at SCALE device
-/// pixels per logical one. A surface the renderer does not hold (or with
-/// no renderer) stretches over its glyph, as it would draw.
+/// pixels per logical one. A surface the renderer holds no texture for
+/// draws nothing and takes no pointer; with no renderer (tests), every
+/// surface stretches over its glyph.
 #[derive(Clone, Copy)]
 pub(in crate::render_thread) struct Surfaces<'a> {
     pub renderer: Option<&'a romacs_renderer_wgpu::WgpuRenderer>,
@@ -27,11 +28,13 @@ pub(in crate::render_thread) struct Surfaces<'a> {
 
 impl Surfaces<'_> {
     /// Surface ID's default fit and texture size, for a glyph `size`
-    /// logical pixels.
+    /// logical pixels; `None` while it draws nothing.
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a glyph edge in device pixels is at most 16384 x 4")]
-    fn geometry(self, id: u32, (width, height): (f32, f32)) -> (SurfaceFit, (u32, u32)) {
-        let stretched = || (SurfaceFit::Fill, ((width * self.scale).round() as u32, (height * self.scale).round() as u32));
-        self.renderer.and_then(|renderer| renderer.surface_geometry(id)).unwrap_or_else(stretched)
+    fn geometry(self, id: u32, (width, height): (f32, f32)) -> Option<(SurfaceFit, (u32, u32))> {
+        match self.renderer {
+            Some(renderer) => renderer.surface_geometry(id),
+            None => Some((SurfaceFit::Fill, ((width * self.scale).round() as u32, (height * self.scale).round() as u32))),
+        }
     }
 }
 
@@ -85,7 +88,7 @@ pub(in crate::render_thread) fn surface_hit(glyphs: &romacs_display_protocol::Gl
     glyphs.iter().rev().find_map(|glyph| {
         let FrameGlyph::Surface { surface_id, presentation, x, y, width, height, clip_rect, .. } = glyph else { return None };
         let surface = surface_id.get();
-        let (fit, texture) = surfaces.geometry(surface, (*width, *height));
+        let (fit, texture) = surfaces.geometry(surface, (*width, *height))?;
         let placed = surface_place(*presentation, fit, (*x, *y, *width, *height), texture, surfaces.scale)?;
         let uv = surface_hit_uv(surface_clip(placed, clip_rect.as_ref())?, point.x(), point.y())?;
         Some(SurfaceHit { surface, uv })

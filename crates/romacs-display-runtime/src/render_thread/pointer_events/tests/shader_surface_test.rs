@@ -141,3 +141,30 @@ fn a_contained_surface_hits_only_its_picture() {
     assert_eq!(hit(310.0, 30.0), None, "the bar right of it");
     assert_eq!(hit(270.0, 30.0), Some((AT_RAW_COORDINATES, 0.25, 0.25)));
 }
+
+/// A surface the renderer holds no texture for draws nothing, so the
+/// pointer over its glyph is over no surface; one with a texture is hit as
+/// the renderer places it.
+#[test]
+fn a_surface_with_no_texture_is_no_hit() {
+    let Some((device, queue)) = crate::external_frames::helper_tests::importing_device() else {
+        println!("skipped: no GPU");
+        return;
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: 40, height: 40, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Bgra8UnormSrgb,
+        usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let mut renderer = romacs_renderer_wgpu::WgpuRenderer::offscreen(std::sync::Arc::new(device), std::sync::Arc::new(queue), 800, 600);
+    renderer.install_external_surface(POINTED_AT, texture).expect("installed");
+    let surfaces = super::surface_hit::Surfaces { renderer: Some(&renderer), scale: 1.0 };
+    let render = render_showing_two_surfaces(PresentationId::new(11));
+    assert_eq!(RenderApp::surface_target_for_frame_window(&render, FRAME, (260.0, 40.0), surfaces), None, "no texture, no hit");
+    assert_eq!(RenderApp::surface_target_for_frame_window(&render, FRAME, (60.0, 40.0), surfaces), Some((POINTED_AT, 0.5, 0.5)));
+}
