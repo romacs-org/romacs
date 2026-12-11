@@ -11,9 +11,9 @@
 mod tests;
 
 use super::{LifecycleCommand, RenderCommand};
-use crossbeam_channel::{SendError, Sender, TryRecvError, TrySendError, bounded};
+use crossbeam_channel::{SendError, TryRecvError, TrySendError};
 #[cfg(test)]
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender, bounded};
 #[cfg(test)]
 use crossbeam_channel::{RecvError, RecvTimeoutError};
 #[cfg(test)]
@@ -31,19 +31,33 @@ struct Shared {
     space: Condvar,
     capacity: usize,
 }
+/// What every sender holds, so the receiver sees the last one go through
+/// its `Weak`. Tests also wait on it; production polls the queue.
+#[cfg(test)]
+type Wake = Sender<()>;
+#[cfg(not(test))]
+type Wake = ();
+
+#[cfg(test)]
+fn notify(wake: &Wake) {
+    let _ = wake.try_send(());
+}
+#[cfg(not(test))]
+const fn notify(_: &Wake) {}
+
 #[derive(Clone)]
 pub(crate) struct CommandSender {
     shared: Arc<Shared>,
-    wake: Arc<Sender<()>>,
+    wake: Arc<Wake>,
 }
 pub(crate) struct CommandReceiver {
     shared: Arc<Shared>,
-    wake: Weak<Sender<()>>,
+    wake: Weak<Wake>,
     #[cfg(test)]
     available: Receiver<()>,
 }
 
-/// Create a finite transport. The wake channel carries no command payloads.
+/// Create a finite transport. The wake carries no command payloads.
 pub(crate) fn command_channel(capacity: usize) -> (CommandSender, CommandReceiver) {
     assert!(capacity > 0);
     let shared = Arc::new(Shared {
@@ -55,10 +69,10 @@ pub(crate) fn command_channel(capacity: usize) -> (CommandSender, CommandReceive
         space: Condvar::new(),
         capacity,
     });
+    #[cfg(test)]
     let (wake, available) = bounded(1);
-    // Only tests wait on the wake channel; production polls the queue.
     #[cfg(not(test))]
-    drop(available);
+    let wake = ();
     let wake = Arc::new(wake);
     (
         CommandSender {
@@ -106,7 +120,7 @@ impl CommandSender {
             coalesce_exempt(&mut pending.queue);
         }
         // Publish and notify under the same lock.
-        let _ = self.wake.try_send(());
+        notify(&self.wake);
         Ok(())
     }
     pub fn send(&self, mut command: RenderCommand) -> Result<(), SendError<RenderCommand>> {
@@ -221,7 +235,7 @@ impl CommandReceiver {
         if (!pending.queue.is_empty() || pending.shutdown)
             && let Some(wake) = self.wake.upgrade()
         {
-            let _ = wake.try_send(());
+            notify(&wake);
         }
     }
     pub(crate) fn take_shutdown(&self) -> bool {
