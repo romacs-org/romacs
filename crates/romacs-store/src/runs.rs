@@ -8,6 +8,9 @@ use crate::live::Seen;
 use crate::tree::{Item, MonoidSummary, SubtreeDecision, Summarized, Summary, Tree};
 use std::ops::Range;
 
+/// A value and the byte run it covers.
+pub type RunView<'a, V> = (&'a V, Range<usize>);
+
 /// Direction for range and single-key property searches on [`Runs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
@@ -253,7 +256,7 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
     /// The value at byte AT, its run, and the next run if any — in one descent.
     #[must_use]
     #[inline]
-    pub fn at_with_next(&self, at: usize) -> Option<((&V, Range<usize>), Option<(&V, Range<usize>)>)> {
+    pub fn at_with_next(&self, at: usize) -> Option<(RunView<'_, V>, Option<RunView<'_, V>>)> {
         let ((r0, s0), next) = self.tree.seek_pair(at)?;
         if at >= s0 + r0.len {
             return None;

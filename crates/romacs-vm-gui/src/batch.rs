@@ -53,10 +53,8 @@ pub fn run(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Result<(),
         if !noted.is_empty() {
             return Err(noted.iter().filter_map(|error| error["error"].as_str()).collect::<Vec<_>>().join("\n"));
         }
-        if let Some(path) = init {
-            if !super::user_init::load(&mut vm, &path)? {
-                return Err(format!("Explicit init file does not exist: {}", path.display()));
-            }
+        if let Some(path) = init && !super::user_init::load(&mut vm, &path)? {
+            return Err(format!("Explicit init file does not exist: {}", path.display()));
         }
         let value = vm.eval_source(&source)?.display()?;
         println!("{value}");

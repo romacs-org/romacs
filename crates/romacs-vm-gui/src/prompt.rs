@@ -19,6 +19,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A painted frame: snapshot, selected window, presentation, window ends, text animations.
+pub type Painted = (Rc<romacs_layout_input::FrameSnapshot>, Option<u64>, u64, Vec<romacs_vm::WindowEnd>,
+                    Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>);
+
 #[derive(Default)]
 pub struct Shared {
     /// Events received but not yet dispatched: the outer loop's one input
@@ -45,7 +49,7 @@ pub struct Shared {
     /// no window it shows is selected), presentation, window ends and text
     /// animations: an unchanged redisplay answers these again
     /// (`Shared::unchanged`), and pointer input is routed over the frame.
-    pub painted: Option<(Rc<romacs_layout_input::FrameSnapshot>, Option<u64>, u64, Vec<romacs_vm::WindowEnd>, Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>)>,
+    pub painted: Option<Painted>,
     /// A server session's window (`romacs--native-window'), None in a
     /// session that is its window.
     pub server: Option<ServerWindow>,
@@ -143,7 +147,7 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
             Some(HostEvent::Resize { width, height })
         }
         &InputEvent::Key { ref key, modifiers, pressed, emacs_frame_id } => crate::native::translate(
-            InputEvent::Key { key: key.clone(), modifiers, pressed, emacs_frame_id },
+            InputEvent::Key { key: *key, modifiers, pressed, emacs_frame_id },
         )
         .map(HostEvent::Key),
         // A click on a bar is the loop's; one on a window is input.

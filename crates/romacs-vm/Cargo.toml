@@ -124,10 +124,5 @@ romacs-snapshot = { path = "../romacs-snapshot" }
 romacs-vm-test-build = { path = "../romacs-vm-test-build" }
 tempfile.workspace = true
 
-[profile.release]
-opt-level = 3
-lto = "thin"
-codegen-units = 1
-
 [lints]
 workspace = true

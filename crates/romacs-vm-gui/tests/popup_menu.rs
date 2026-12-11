@@ -31,7 +31,7 @@ fn printed(vm: &mut Vm, source: &str) -> String {
 fn command(vm: &mut Vm, event: CommandEvent, script: &[i64]) -> Option<romacs_vm::CommandSignal> {
     let keys = script.iter().map(|&c| HostEvent::Key(CommandEvent::Character(c))).collect();
     vm.set_host_input(Some(Box::new(Keys(keys))));
-    let (mut commands, mut presentation) = (command::Commands::default(), presentation::Presentation::new());
+    let (mut commands, mut presentation) = (command::Commands::default(), presentation::Presentation::default());
     presentation.command(vm, &mut commands, event).unwrap().and_then(|o| o.signal)
 }
 
