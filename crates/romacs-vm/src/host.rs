@@ -30,7 +30,7 @@ mod isolate;
 mod process;
 mod quit_wake;
 mod record;
-mod runtime_epoch;
+pub(crate) mod runtime_epoch;
 mod store;
 mod sys;
 

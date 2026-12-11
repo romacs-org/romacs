@@ -2310,7 +2310,7 @@ mod tests {
         // A restored process maps HELD: it holds its use lock shared.
         let in_use = std::fs::File::open(dir.join(format!("{held}.use"))).unwrap();
         assert!(host::lock(&in_use, host::Flock::Shared).unwrap());
-        assert_eq!(current.prune().unwrap(), [old.clone()]);
+        assert_eq!(current.prune().unwrap(), std::slice::from_ref(&old));
         let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         assert!(!names.iter().any(|n| n.starts_with(&old)), "{names:?}");
         assert_eq!(names.iter().filter(|n| n.starts_with(&held)).count(), 6);
