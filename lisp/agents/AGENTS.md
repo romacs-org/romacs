@@ -30,12 +30,12 @@ drivers, the MCP bridge, and the chat/board UI.
 
 ## Contracts
 
-- Drivers decode records purely via `:decode` and `:decode-context`
-  (`romacs-agent--decode-driver-record`); every driver has `:decode`.
-- Workers discover registered driver features dynamically via
-  `romacs-agent--driver-features`; adding a new harness requires only its
-  driver file, a glyph in `lisp/agents/romacs-agent-glyphs.el`, and a
-  `require` at the end of `lisp/agents/romacs-agent.el`.
+- Public session API, held stable: `lisp/agents/romacs-agent-api.el` (autoloaded); agents and Lisp
+  outside this directory read sessions through it, never through `--` internals.
+- Drivers decode records purely via `:decode`, which every driver has, and `:decode-context`
+  (`romacs-agent--decode-driver-record`).
+- Workers discover driver features via `romacs-agent--driver-features`; a new harness needs only its driver
+  file, a glyph in `lisp/agents/romacs-agent-glyphs.el`, and a `require` at the end of `lisp/agents/romacs-agent.el`.
 - All hooks in `lisp/agents/` run through `romacs-agent--run-hook` so draft
   admission defers observers (`romacs-agent-submit-admission-tests.el`).
 - Chat reasoning (`lisp/agents/romacs-agent-log-blocks.el`) keeps full text in

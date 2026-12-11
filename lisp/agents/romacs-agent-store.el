@@ -126,16 +126,25 @@ from the bytes before alone, or nil."
         (and (re-search-backward "\"seq\":\\([0-9]+\\),\"t\":[-+.0-9eE]+}$\\|^{\"seq\":\\([0-9]+\\)," nil t)
              (string-to-number (or (match-string 1) (match-string 2))))))))
 
-;;; Pure 23-element session row projection helpers
+;;; Pure session row projection helpers: 23 columns, then its config
+;;; directory, its harness's own conversation id and its import's path
 
 (defun romacs-agent-store-row-parent (row)
   "The id of the session that delegated the one ROW is, or nil."
   (nth 7 row))
 
+(defun romacs-agent-store-row-title (row)
+  "The title of the session ROW is."
+  (nth 5 row))
+
+(defun romacs-agent-store-row-harness-session (row)
+  "The harness's own conversation id of the session ROW is, or nil."
+  (nth 24 row))
+
 (defun romacs-agent-store--row-of (row)
   "The `romacs-agent' record constructed from session ROW alone."
   (pcase-let* ((`(,id ,dir ,harness ,provider ,model ,title ,cwd ,parent ,state ,last ,cost ,input ,done ,seen ,settled
-                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer . ,_)
+                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,_config-dir ,native . ,_)
                 row)
                (harness (intern (if (and (stringp harness) (not (string-empty-p harness))) harness "unknown"))))
     (romacs-agent--make :id id :dir dir :harness harness :provider provider :model model
@@ -145,7 +154,7 @@ from the bytes before alone, or nil."
                         :state (intern (or state "detached")) :last-time last :cost cost
                         :input-seq input :done-seq (or done 0) :seen-seq seen :settled-seq settled
                         :failed (eql failed 1) :permission-mode mode :context-used used
-                        :context-window window :plan-offer offer)))
+                        :context-window window :plan-offer offer :harness-session native)))
 
 (defun romacs-agent-store--row-settled-p (row)
   "Whether 23-element ROW is settled."
