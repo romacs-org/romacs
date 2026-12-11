@@ -1075,3 +1075,47 @@ fn forced_quit_entering_read_event_unwinds_under_inhibit_quit() {
     assert!(unwound, "forced quit at pause_busy must unwind instead of returning key 7 under inhibit-quit");
     assert_eq!(eval(&mut vm, "inhibit-quit"), "nil");
 }
+
+/// A buffer of about 10 MB of lowercase lines, undo off, current; and the
+/// `buffer-hash` of each text FORMS (region commands over the whole
+/// buffer, in a copy) leave.
+fn ten_megabytes_of_lines(vm: &mut Vm, name: &str, forms: &[&str]) -> Vec<String> {
+    eval(vm, &format!(r#"(progn (set-buffer (get-buffer-create "{name}")) (setq buffer-undo-list t)
+                         (let ((line "hello world, once again\n")) (dotimes (_ 440000) (insert line))))"#));
+    assert_eq!(eval(vm, "(>= (buffer-size) 10000000)"), "t");
+    let mut hashes = vec![eval(vm, "(buffer-hash)")];
+    for form in forms {
+        hashes.push(eval(vm, &format!("(let ((b (current-buffer))) (with-temp-buffer (insert-buffer-substring b) {form} (buffer-hash)))")));
+    }
+    hashes
+}
+
+/// Region casing over 10 MB, on its fast path and its general one: C-g
+/// ends it within 100 ms of the press, the text whole in a state one of the
+/// commands leaves (each reads the region before its change starts).
+#[test]
+fn ten_megabyte_region_casing_quits() {
+    for (case, back) in [("upcase-region", "downcase-region"), ("capitalize-region", "downcase-region")] {
+        let (mut vm, signal) = busy_vm();
+        let done = format!("({case} 1 (point-max))");
+        let states = ten_megabytes_of_lines(&mut vm, "quit-async-casing", &[&done]);
+        let quit = quit_into(&mut vm, &signal, &format!(
+            "(condition-case nil (progn (dotimes (_ 50) ({case} 1 (point-max)) ({back} 1 (point-max))) 'done) (quit 'quit))"));
+        assert_eq!(quit, "quit", "{case}");
+        let now = eval(&mut vm, "(buffer-hash)");
+        assert!(states.contains(&now), "{case}: the text is in no state the commands leave");
+    }
+}
+
+/// `subst-char-in-region` over 10 MB: C-g ends it within 100 ms of the
+/// press, every character substituted or none (the scans before its change
+/// poll; its writes, as GNU's, do not, and are short).
+#[test]
+fn ten_megabyte_subst_char_quits() {
+    let (mut vm, signal) = busy_vm();
+    let states = ten_megabytes_of_lines(&mut vm, "quit-async-subst", &["(subst-char-in-region 1 (point-max) ?w ?W)"]);
+    let quit = quit_into(&mut vm, &signal,
+        "(condition-case nil (progn (dotimes (_ 200) (subst-char-in-region 1 (point-max) ?w ?W) (subst-char-in-region 1 (point-max) ?W ?w)) 'done) (quit 'quit))");
+    assert_eq!(quit, "quit");
+    assert!(states.contains(&eval(&mut vm, "(buffer-hash)")), "the text is half substituted");
+}

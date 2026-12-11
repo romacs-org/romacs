@@ -163,7 +163,7 @@ fn append_unibyte_octets(out: &mut Vec<u8>, mut bytes: &[u8], ascii: bool) {
 /// The characters of BYTES, a multibyte string's internal text or a unibyte
 /// string's bytes.
 #[inline]
-fn chars_of(mut bytes: &[u8], multibyte: bool) -> impl Iterator<Item = u32> + '_ {
+pub(crate) fn chars_of(mut bytes: &[u8], multibyte: bool) -> impl Iterator<Item = u32> + '_ {
     std::iter::from_fn(move || {
         if bytes.is_empty() {
             return None;

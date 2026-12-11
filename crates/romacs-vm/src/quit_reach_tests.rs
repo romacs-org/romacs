@@ -1102,6 +1102,57 @@ fn list_walks_quit_inside_their_own_scope() {
     }
 }
 
+/// Region casing reads the region a chunk at a time before its change
+/// starts (no undo and no hooks, so no Lisp runs first): a quit leaves the
+/// text as it was and the buffer unmodified, on the fast path
+/// (`upcase-region`, `downcase-region`) and the general one.
+#[test]
+fn region_casing_quits_before_its_change_starts() {
+    let quiet = "(setq buffer-undo-list t before-change-functions nil after-change-functions nil first-change-hook nil)";
+    for (name, from) in [("upcase-region", 'a'), ("downcase-region", 'A'), ("capitalize-region", 'a'), ("upcase-initials-region", 'a')] {
+        let setup = format!("(progn {quiet} (insert (make-string 50000 ?{from})) (set-buffer-modified-p nil) (goto-char 1) (setq deactivate-mark nil))");
+        let check = format!("(and (string= (buffer-string) (make-string 50000 ?{from})) (not (buffer-modified-p)) (not deactivate-mark))");
+        reaches(name, &setup, "(list 1 (point-max))", &check);
+    }
+}
+
+/// `json-parse-string` steps over a long run of whitespace a bounded skip
+/// at a time, before a token, past `:`, `,`, `[` or `{`, or after the
+/// value, and `json-serialize` counts a plist's repeated keys, which write
+/// nothing: each is polled.
+#[test]
+fn json_whitespace_and_repeated_keys_quit() {
+    for (before, after) in [("", "1"), ("{\\\"a\\\":", "1}"), ("[0,", "1]"), ("[", "1]"), ("{", "}"), ("1", "")] {
+        let setup = format!("(setq s (concat \"{before}\" (make-string 5000000 ?\\s) \"{after}\"))");
+        reaches("json-parse-string", &setup, "(list s)", "t");
+    }
+    reaches("json-serialize", "(setq p (let (l) (dotimes (_ 5000) (push 1 l) (push :a l)) l))", "(list p)", "t");
+}
+
+/// `romacs-pbkdf2-hmac` asks its quit probe between runs of iterations.
+#[test]
+fn pbkdf2_quits_between_iterations() {
+    reaches("romacs-pbkdf2-hmac", "t", "(list 'sha1 \"password\" \"salt\" 20000)", "t");
+}
+
+/// `nreverse` of a multibyte string reads and writes it a part at a time,
+/// polled between parts through the engine's call target: a quit makes no
+/// string. Across parts, raw bytes and all, it reverses as GNU's does.
+#[test]
+fn nreverse_of_a_multibyte_string_quits_between_parts() {
+    let (mut vm, signal) = busy_vm();
+    let args = values_of(&mut vm, "(list (setq s (make-string 50000 ?é)))");
+    assert!(signal.interrupt(), "a busy evaluator takes the press");
+    let outcome = call_kernel(&mut vm, crate::Primitive::Nreverse, &args, true);
+    assert_eq!(outcome.err().as_deref(), Some(crate::quit::ESCAPED), "no quit between its parts");
+    vm.mutator.propagated_escape = None;
+    vm.mutator.quit_unwinding = false;
+    assert_eq!(eval(&mut vm, "(string= s (make-string 50000 ?é))"), Value::TRUE);
+    let reversed = "(let ((s (concat (let (l) (dotimes (i 40000) (push (- 40000 i) l)) (apply #'string l)) (string-to-multibyte \"\\377\\200\") \"é\")))
+                      (equal (nreverse (copy-sequence s)) (concat (reverse (append s nil)))))";
+    assert_eq!(eval(&mut vm, reversed), Value::TRUE);
+}
+
 /// Step 7's rows: each polls per chunk inside its own scope, before it
 /// makes anything, and ends in `quit` with a press counted.
 #[test]
