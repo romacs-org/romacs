@@ -685,19 +685,24 @@ Nonnegative values in older records acknowledge activity through that seq.")
 (defconst romacs-agent--received-limit 64
   "How many of the messages a session received it keeps to answer.")
 
-(defun romacs-agent--received (session messages)
+(defun romacs-agent--received (session messages &optional at)
   "Keep MESSAGES (`romacs-agent-make-message'), one delivery's to SESSION,
 to be answered: all of them, however many, and the latest of those
-before while `romacs-agent--received-limit' lasts.  Each is stamped
+before while `romacs-agent--received-limit' lasts, besides every one its
+parent numbered (`romacs-agent-sent-numbered'): which its turns had, its
+parent reads by them however many others came after.  Each is stamped
 with :turn, the number of the turn that takes it: one past the turns
-SESSION has ended, as its `turns' counts them."
+SESSION has ended, as its `turns' counts them; and :at, AT, the journal
+seq of the input record that gave them to its harness: a turn that
+ended at a later seq had them."
   (let* ((turn (1+ (romacs-agent-turns session)))
-         (messages (mapcar (lambda (m) (plist-put (copy-sequence m) :turn turn)) messages))
+         (messages (mapcar (lambda (m) (plist-put (plist-put (copy-sequence m) :turn turn) :at at)) messages))
          (ids (mapcar (lambda (m) (plist-get m :id)) messages))
-         (earlier (cl-remove-if (lambda (m) (member (plist-get m :id) ids)) (romacs-agent-received session))))
+         (earlier (cl-remove-if (lambda (m) (member (plist-get m :id) ids)) (romacs-agent-received session)))
+         (room (- romacs-agent--received-limit (length messages))))
     (setf (romacs-agent-received session)
           (append (reverse messages)
-                  (seq-take earlier (max 0 (- romacs-agent--received-limit (length messages))))))))
+                  (cl-remove-if-not (lambda (m) (or (plist-get m :number) (>= (cl-decf room) 0))) earlier)))))
 
 (defun romacs-agent--turns-counted (session count)
   "Say SESSION's turns are COUNT, more than it counted: its records' tail

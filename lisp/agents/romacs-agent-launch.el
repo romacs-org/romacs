@@ -65,6 +65,13 @@ channel each: the turn's reply when it reaches the sender
                    (romacs-agent--attribute (plist-get message :id))))
           (t "Its sender is outside Romacs and has no reply route: it reads only your turn's reply."))))
 
+(defun romacs-agent--envelope-order (message)
+  "The attributes saying MESSAGE's number, as its receiver's parent
+numbers its messages, and when it was sent (`romacs-agent-sent-numbered')."
+  (concat (if-let* ((number (plist-get message :number))) (format " number=\"%d\"" number) "")
+          (if-let* ((sent (plist-get message :sent)))
+              (format-time-string " sent=\"%F %T\"" (seconds-to-time sent)) "")))
+
 (defun romacs-agent--message-envelope (message text &optional receiver)
   "TEXT as its harness reads it when it comes from another session:
 wrapped in a <romacs-message> naming MESSAGE (`romacs-agent-make-message'),
@@ -79,6 +86,7 @@ The body cannot close the envelope early."
             ;; Its user wrote it, in that session's chat.
             (if (plist-get from :by-user) " by-user=\"true\"" "")
             (if reply (format " in-reply-to=\"%s\"" (romacs-agent--attribute reply)) "")
+            (romacs-agent--envelope-order message)
             ">\n" (replace-regexp-in-string "</romacs-message" "<\\/romacs-message" text t t)
             "\n</romacs-message>\n" (romacs-agent--message-reply-line message receiver))))
 

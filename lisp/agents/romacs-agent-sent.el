@@ -44,6 +44,101 @@ of: not one being written already."
                                         (not (memq (romacs-agent-item-held item) '(sending written)))))
                     (copy-sequence (romacs-agent-queue target))))
 
+;;; A parent's messages, numbered (romacs#169)
+
+;; A task numbers the messages its parent sends it, 1, 2, 3, ...: its
+;; parent tells whether a result answers its latest by the numbers the
+;; result's turn had.  The last number given is kept in the task's
+;; `numbered' file, so a message replaced, dropped or out of the journal's
+;; tail read never gives its number again; nor does one its queue or its
+;; turns still have, should that file be lost.
+
+(defvar romacs-agent-sent--numbers (make-hash-table :test #'eq :weakness 'key)
+  "Each task's last number given to its parent's messages, as its file was
+read or written here.")
+
+(defun romacs-agent-sent--number-file (session)
+  "SESSION's file keeping the last number its parent's messages were given."
+  (and (romacs-agent-dir session) (expand-file-name "numbered" (romacs-agent-dir session))))
+
+(defun romacs-agent-sent--kept-number (file)
+  "The number FILE keeps: 0 when there is no FILE, nil when it holds none
+\(empty or unreadable, as a crash or a full disk leaves one)."
+  (if (not (and file (file-exists-p file))) 0
+    (let ((number (ignore-errors (json-parse-string (with-temp-buffer (insert-file-contents file) (buffer-string))))))
+      (and (natnump number) number))))
+
+(defun romacs-agent-sent--last-number (session)
+  "The last number SESSION gave a message of its parent's, 0 for none:
+never below one its queue or its turns have (`romacs-agent-sent-of')."
+  (max (or (gethash session romacs-agent-sent--numbers)
+           (puthash session
+                    (or (romacs-agent-sent--kept-number (romacs-agent-sent--number-file session))
+                        (progn (message "Session %s: its numbered file holds no number; numbering goes on from its messages"
+                                        (romacs-agent-title session))
+                               0))
+                    romacs-agent-sent--numbers))
+       (apply #'max 0 (delq nil (mapcar (lambda (entry) (plist-get entry :number)) (romacs-agent-sent-of session))))))
+
+(defun romacs-agent-sent-numbered (target message)
+  "MESSAGE (`romacs-agent-make-message'), sent to session TARGET now,
+stamped :sent, its time; one from TARGET's parent (its kind \"parent\")
+also :number, one past the last TARGET gave, kept before it goes."
+  (let ((message (plist-put (copy-sequence message) :sent (float-time))))
+    (if (not (equal (plist-get message :kind) "parent")) message
+      (let ((number (1+ (romacs-agent-sent--last-number target)))
+            (file (romacs-agent-sent--number-file target)))
+        (when file (romacs-agent--write-json file number))
+        (puthash target number romacs-agent-sent--numbers)
+        (plist-put message :number number)))))
+
+(defun romacs-agent-sent-acked (record message)
+  "RECORD, the task record a message's send answers with, naming MESSAGE:
+its messageId, and its messageNumber when its receiver numbered it."
+  (puthash "messageId" (plist-get message :id) record)
+  (when-let* ((number (plist-get message :number))) (puthash "messageNumber" number record))
+  record)
+
+(defun romacs-agent-sent-read (messages seq)
+  "Of MESSAGES (`romacs-agent-sent-of'), the numbered ones, a task's
+parent's, as the turn that ended at journal SEQ had them: (LAST . UNREAD),
+LAST the highest number its harness had been given before then, 0 when
+it had none, nil when none it had is known (those before the earliest
+known, out of a journal's tail read or past `romacs-agent--received-limit',
+may have been); UNREAD the numbers waiting for it or given it after,
+ascending.  One superseded or dropped is neither.  Nil when none is
+numbered."
+  (let ((numbered nil) (first nil) (last nil) (unread nil))
+    (dolist (entry messages)
+      (when-let* ((number (plist-get entry :number)))
+        (setq numbered t first (or first (eql number 1)))
+        (pcase (plist-get entry :state)
+          ('delivered (if (and (plist-get entry :at) (< (plist-get entry :at) (or seq 0)))
+                          (setq last (max number (or last 0)))
+                        (push number unread)))
+          ('queued (push number unread)))))
+    (and numbered (cons (or last (and first 0)) (sort unread #'<)))))
+
+(defun romacs-agent-sent--numbers-text (numbers)
+  "NUMBERS, a parent's messages', as prose: \"message 4\", \"messages 4, 5\"."
+  (format "message%s %s" (if (cdr numbers) "s" "") (mapconcat #'number-to-string numbers ", ")))
+
+(defun romacs-agent-sent-read-note (messages seq)
+  "What a wake of the turn that ended at journal SEQ says of its parent's
+messages among MESSAGES (`romacs-agent-sent-read'): the last its turn had,
+when known, and those its result predates; nil when it knows neither."
+  (when-let* ((read (romacs-agent-sent-read messages seq))
+              (text (string-join
+                     (delq nil (list (pcase (car read)
+                                       ('nil nil)
+                                       (0 "its turn had none of your messages")
+                                       (last (format "its turn had your messages up to %d" last)))
+                                     (and (cdr read) (format "this result predates your %s"
+                                                             (romacs-agent-sent--numbers-text (cdr read))))))
+                     "; "))
+              ((not (string-empty-p text))))
+    (format "\n[%s%s.]" (upcase (substring text 0 1)) (substring text 1))))
+
 ;;; What left a queue
 
 (defvar romacs-agent-sent--left (make-hash-table :test #'eq :weakness 'key)
@@ -75,10 +170,13 @@ else dropped."
 
 (defun romacs-agent-sent--entry (message state)
   "MESSAGE, in STATE, as plain data: its id, sender, turn, the id it
-answers, and whether it is a task's result."
+answers, whether it is a task's result, its parent's number for it
+\(`romacs-agent-sent-numbered'), and the journal seq that gave it to its
+harness (`romacs-agent--received')."
   (list :id (plist-get message :id) :from (plist-get (plist-get message :from) :session)
         :state state :turn (plist-get message :turn)
-        :in-reply-to (plist-get message :in-reply-to) :wake (and (plist-get message :wake) t)))
+        :in-reply-to (plist-get message :in-reply-to) :wake (and (plist-get message :wake) t)
+        :number (plist-get message :number) :at (plist-get message :at)))
 
 (defun romacs-agent-sent-of (session)
   "The messages SESSION was sent by other sessions and what became of
@@ -114,17 +212,19 @@ sentMessages, from MESSAGES, TARGET's, and MINE, CALLER's own
 \(`romacs-agent-sent-of').  CALLER is a session id, or nil for outside
 Romacs.  Each says its messageId, its state (queued, delivered,
 superseded, dropped or replied), turn, the turn of TARGET's that took
-it, when known, and replyId, the message that answered it."
+it, when known, and replyId, the message that answered it; one TARGET
+numbered (a parent's) its messageNumber."
   (let ((replies (romacs-agent-sent--replies target mine)))
     (vconcat
      (cl-loop for entry in messages
               for id = (plist-get entry :id)
               for reply = (gethash id replies)
               when (and (not (plist-get entry :wake)) (equal (plist-get entry :from) caller))
-              collect (romacs-mcp--object "messageId" id
-                                          "state" (if reply "replied" (symbol-name (plist-get entry :state)))
-                                          "turn" (or (plist-get entry :turn) :null)
-                                          "replyId" (or reply :null))))))
+              collect (let ((row (romacs-mcp--object
+                                  "messageId" id "state" (if reply "replied" (symbol-name (plist-get entry :state)))
+                                  "turn" (or (plist-get entry :turn) :null) "replyId" (or reply :null))))
+                        (when (plist-get entry :number) (puthash "messageNumber" (plist-get entry :number) row))
+                        row)))))
 
 (provide 'romacs-agent-sent)
 ;;; romacs-agent-sent.el ends here

@@ -621,11 +621,12 @@ result. Talk to a running task with romacs_task_send; romacs_task_list finds you
  "romacs_task_status"
  "A delegated task's status (running; waiting, waitingOn naming its user, watched units and files or queuedMessages; limited at its usage \
 limit, limit.resets when; completed once nothing remains; failed; cancelled), provider, model, turns, cost and its last result, whole: the \
-tools that act on a task answer only its length (resultChars). What it does now: stateKey (as its chat shows it: working, waiting, watching, \
-limited, approval, question, completed, failed, idle...), activity, activeTool (its running turn's tool), turnStartedAt, lastActivityAt, \
-watchUnit, contextUsed of contextWindow, and workers: its delegated threads (taskId) and its harness's own subagents and commands, each with \
-kind, title, state and stateKey. sentMessages: your messages to it, waiting ones first, each {messageId, state (queued, delivered, \
-superseded by a replace, dropped, replied), turn (its turn that took it), replyId}. romacs_task_read reads its messages and tool calls."
+tools that act on a task answer only its length (resultChars). What it does now: stateKey (as its chat shows it: working, waiting, \
+watching, limited, approval, question, completed, failed, idle...), activity, activeTool (its running turn's tool), turnStartedAt, \
+lastActivityAt, watchUnit, contextUsed of contextWindow, and workers: its delegated threads (taskId) and its harness's own subagents and \
+commands, each with kind, title, state and stateKey. sentMessages: your messages to it, waiting ones first, each {messageId, messageNumber, \
+state (queued, delivered, superseded by a replace, dropped, replied), turn (its turn that took it), replyId}. Sent numbered messages by its \
+parent: lastMessageRead, the last its last result's turn had (null: none known), and unreadMessages, those that result predates. romacs_task_read reads its history."
  (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string")) '("taskId"))
  #'romacs-agent-tools--status-of
  (romacs-mcp--object "readOnlyHint" t))
@@ -663,12 +664,11 @@ they hold as the log grows."
 boundary. Send a message to a task you delegated, or to another task of your own parent (your parent gets a copy with its \
 next wake, never woken for it); any other session is refused. It reads it as a <romacs-message> naming you, and \
 answers as its last line says: your own task by its turn's reply when that wakes you (wake end or all), else by romacs_task_reply; inReplyTo links this one to a message it answers. An idle task gets \
-it at once; one whose harness ended is resumed for it. mode queue (default); replace: in place of your messages still \
-waiting for it; interrupt: its turn cut short, then this first. A task's next turn end wakes its parent with its reply \
-by its wake rule: end your turn then, do \
-not poll. Answers the messageId, its delivery (steered into the running turn, interrupting it, queued behind it, or \
-sent as its next turn now: a steer no turn can take is queued or sent) and the task's short record (taskId, status, \
-title, provider, model, next, resultChars), never its last result: romacs_task_status reads that."
+it at once; one whose harness ended is resumed for it. mode queue (default); replace: in place of your messages still waiting for it; \
+interrupt: its turn cut short, then this first. A task's next turn end wakes its parent with its reply by its wake rule: end your \
+turn then, do not poll. Answers the messageId (and messageNumber: a parent's messages to its task are numbered 1, 2, 3..., the task sees each, and \
+results and wakes name the last they had), its delivery (steered into the running turn, interrupting it, queued behind it, or sent as its next turn now: a steer no turn can take is queued or sent) and the task's short record \
+(taskId, status, title, provider, model, next, resultChars, lastMessageRead, unreadMessages), never its last result: romacs_task_status reads that."
  (romacs-mcp--object
   "type" "object"
   "properties" (romacs-mcp--object

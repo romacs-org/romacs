@@ -980,8 +980,8 @@ message's record for TEXT, `interrupted' each interrupted."
       (should (equal (plist-get message :id) "m-u-1"))
       (should (equal (plist-get (plist-get message :from) :address) "dotfiles [ab12]"))
       (should (equal (plist-get (plist-get message :from) :name) "dotfiles"))
-      ;; Kept to be answered, stamped with the turn that took it.
-      (should (equal (romacs-agent-received-message session "m-u-1") (append message '(:turn 1))))
+      ;; Kept to be answered, stamped with the turn that took it and its record's seq.
+      (should (equal (romacs-agent-received-message session "m-u-1") (append message '(:turn 1 :at 1))))
       (should (equal (romacs-agent--message-reply-line message)
                      "Reply to this message with SendMessage(to=\"dotfiles [ab12]\", message=...)."))
       ;; romacs_task_reply names the call to make instead.
