@@ -80,11 +80,20 @@ impl CommandSender {
     }
     /// As `try_send`, but `Full` once LIMIT commands wait: a producer that
     /// must leave the rest of the channel to others.
-    pub fn try_send_within(&self, mut command: RenderCommand, limit: usize) -> Result<(), TrySendError<RenderCommand>> {
+    pub fn try_send_within(&self, command: RenderCommand, limit: usize) -> Result<(), TrySendError<RenderCommand>> {
+        self.admit(command, limit).map(drop)
+    }
+    /// As `try_send`: a pointer capture still queued that COMMAND, a later
+    /// one, supersedes, if any; it is never taken.
+    pub fn try_send_superseding(&self, command: RenderCommand) -> Result<Option<RenderCommand>, TrySendError<RenderCommand>> {
+        self.admit(command, self.shared.capacity)
+    }
+    fn admit(&self, mut command: RenderCommand, limit: usize) -> Result<Option<RenderCommand>, TrySendError<RenderCommand>> {
         let mut pending = self.shared.pending.lock().unwrap();
         if !pending.receiver_alive {
             return Err(TrySendError::Disconnected(command));
         }
+        let mut replaced = None;
         if matches!(&command, RenderCommand::Lifecycle(LifecycleCommand::Shutdown)) {
             // Cancellation is one coalescing bit, independent of FIFO capacity.
             pending.shutdown = true;
@@ -102,12 +111,16 @@ impl CommandSender {
                 return Err(TrySendError::Full(command));
             }
             if let Some(index) = superseded { carry_input(pending.queue.remove(index), &mut command); }
+            // At most one capture waits: the newer supersedes it.
+            if is_capture(&command) && let Some(index) = pending.queue.iter().position(is_capture) {
+                replaced = pending.queue.remove(index);
+            }
             pending.queue.push_back(command);
             coalesce_exempt(&mut pending.queue);
         }
         // Publish and notify under the same lock.
         let _ = self.wake.try_send(());
-        Ok(())
+        Ok(replaced)
     }
     pub fn send(&self, mut command: RenderCommand) -> Result<(), SendError<RenderCommand>> {
         loop {
@@ -148,14 +161,20 @@ fn paint_frame(command: &RenderCommand) -> Option<u64> {
 
 /// Commands too small and rare to bound and never to be refused or kept
 /// waiting, though they keep their place in order: a frame's opacity
-/// setting (each setter counts, GNU's nil keeps the last scalar applied)
-/// and a window's destruction. A producer of them never blocks on a render
-/// thread that may itself wait on the producer's input.
+/// setting (each setter counts, GNU's nil keeps the last scalar applied),
+/// a window's destruction and a pointer capture, which is queued before a
+/// quit key that comes after it, and so refused (`SurfacePointers::quit`).
+/// A producer of them never blocks on a render thread that may itself
+/// wait on the producer's input.
 fn exempt_from_capacity(command: &RenderCommand) -> bool {
     matches!(
         command,
         RenderCommand::Window(super::WindowCommand::SetFrameAlpha { .. } | super::WindowCommand::DestroyWindow { .. })
-    )
+    ) || is_capture(command)
+}
+
+fn is_capture(command: &RenderCommand) -> bool {
+    matches!(command, RenderCommand::Config(super::ConfigCommand::Pointer(crate::render_thread::PointerCommand::Capture { .. })))
 }
 
 /// Keep the exempt commands bounded without changing what they do, after

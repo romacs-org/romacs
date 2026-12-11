@@ -471,7 +471,7 @@ fn emit(frame: &mut FrameGlyphBuilder<'_>, ops: &[Op], (ex, ey): (f32, f32), slo
             }
             Op::Surface { surface, x, y, dy, width, height, face } => {
                 let at = (ex + x, raised(ey + y, *dy), frame.slot_row(ey + y));
-                frame.add_surface(romacs_display_protocol::SurfaceId::new(*surface), at, (*width, *height), ids.of(Ink::Face(*face), slots));
+                frame.add_surface((romacs_display_protocol::SurfaceId::new(surface.0), surface.1), at, (*width, *height), ids.of(Ink::Face(*face), slots));
             }
         }
     }

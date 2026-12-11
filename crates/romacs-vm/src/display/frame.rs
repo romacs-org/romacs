@@ -184,7 +184,7 @@ impl Vm {
     pub fn frame_snapshot(&mut self, width: u32, height: u32) -> Result<romacs_layout_input::FrameSnapshot> {
         self.ensure_windows()?;
         let frame = self.frame(self.selected_top_frame())?.id;
-        self.publish_key_edges()?;
+        self.publish_input_wishes()?;
         self.frame_snapshot_of(frame, width, height)
     }
     /// Freeze every live leaf and the inactive minibuffer of the top-level

@@ -185,7 +185,7 @@ pub(crate) enum Op {
     Stretch { x: f32, y: f32, dy: f32, width: f32, height: f32, fill: Fill, ink: Ink, edges: Edges, tree: Option<Box<TreeConnector>>, rule: Option<RuleStyle> },
     /// An image in its slot; SLOT is the slot's x, y, width and height.
     Image { image: u32, x: f32, y: f32, dy: f32, width: f32, height: f32, source: [f32; 4], slot: [f32; 4], face: u16 },
-    Surface { surface: u32, x: f32, y: f32, dy: f32, width: f32, height: f32, face: u16 },
+    Surface { surface: (u32, romacs_display_protocol::SurfacePresentation), x: f32, y: f32, dy: f32, width: f32, height: f32, face: u16 },
 }
 
 /// One row of a line in a context.
@@ -616,7 +616,7 @@ impl Walk<'_> {
             s.row_height = s.row_height.max(height);
             s.mixed |= own_mixed;
             let visible = drawing && (seen(height) || (matches!(shown, Shown::Stretch(_)) && line.stretch_at(byte).is_some_and(|st| st.tree.is_some()) && clip.is_none_or(|c| c.body > 0.0 && c.y < c.body))) && s.x - shift < context.width;
-            if truncate && s.x + advance_px > last_x + shift && !matches!(shown, Shown::Inside) {
+            if truncate && s.x + advance_px > last_x + shift && shown.truncates() {
                 if drawing && ask.goal.is_some() { (s.at, s.x0) = (byte, x0); return Walked::At(s); }
                 if visible && context.glyphs_mark && let Some(ops) = ask.ops.as_deref_mut() { ops.push(self.glyph(context.special, s.x)); }
                 (s.hidden, s.cut) = (true, s.x);
@@ -872,7 +872,7 @@ impl Walk<'_> {
                 source: [px::signed(sx) / fw, px::signed(sy) / fh, px::signed(sw) / fw, px::signed(sh) / fh], slot: [x, 0.0, advance_px, height], face: slot });
         } else if image.surface != 0 {
             // A native surface (a model) composited in the slot.
-            ops.push(Op::Surface { surface: image.surface, x: bx, y: by, dy: 0.0, width: bw, height: bh, face: slot });
+            ops.push(Op::Surface { surface: (image.surface, image.presentation), x: bx, y: by, dy: 0.0, width: bw, height: bh, face: slot });
         }
         // The background slot and the image in it move together, listed
         // in glyph order.

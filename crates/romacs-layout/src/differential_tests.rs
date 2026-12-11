@@ -134,7 +134,7 @@ fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
         match rng.below(12) {
             0 => stretches.push(Stretch { byte, width: *rng.pick(&[StretchWidth::Width { width: 30, zero_ok: false }, StretchWidth::Width { width: 0, zero_ok: true },
                 StretchWidth::AlignTo(200), StretchWidth::AlignTo(10), StretchWidth::Width { width: 900, zero_ok: true }]), tree: rng.chance(50).then(|| tree(rng)), rule: None }),
-            1 => images.push(InlineImage { byte, image: 1 + small(rng.below(2)), surface: 0, width: 40, ascent: *rng.pick(&[10, 30, 50]), descent: 4, body_x: 1, body_y: 1,
+            1 => images.push(InlineImage { byte, image: 1 + small(rng.below(2)), surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 40, ascent: *rng.pick(&[10, 30, 50]), descent: 4, body_x: 1, body_y: 1,
                 source: (0, 0, 38, 30), full: (38, 30), relief: *rng.pick(&[0, 0, 2, -1]), relief_background: None }),
             _ => {}
         }

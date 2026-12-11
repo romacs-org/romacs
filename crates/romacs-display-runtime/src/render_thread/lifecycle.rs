@@ -351,6 +351,10 @@ impl RenderApp {
         if let Some(face) = self.service_face_transitions(now.into_instant()) {
             deadline = Some(deadline.map_or(face, |d| d.min(face)));
         }
+        if let Some(pointer) = self.surface_pointers.deadline() {
+            let pointer = pointer.into_instant();
+            deadline = Some(deadline.map_or(pointer, |d| d.min(pointer)));
+        }
         if let Some(busy) = self.busy_toast_deadline() {
             let busy = busy.into_instant();
             deadline = Some(deadline.map_or(busy, |d| d.min(busy)));

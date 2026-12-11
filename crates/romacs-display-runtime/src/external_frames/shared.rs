@@ -16,6 +16,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
+use romacs_display_protocol::SurfaceStreamEnd;
+
 /// One stream of pictures from another process: the browser helper's
 /// frame socket, or a socket Lisp connected
 /// (`romacs-surface-connect-stream`). Allocated counting up from 1, never
@@ -55,9 +57,9 @@ pub(crate) struct Mail {
     pub installs: Vec<Install>,
     /// The surfaces whose texture, already shown, was written.
     pub painted: HashSet<u32>,
-    /// The import threads that ended, each by its stream and the serial
-    /// its start was given.
-    pub ended: Vec<(StreamId, u64)>,
+    /// The import threads that ended, each by its stream, the serial its
+    /// start was given and how it ended.
+    pub ended: Vec<(StreamId, u64, SurfaceStreamEnd)>,
 }
 
 /// Where a producer's paints go: SURFACE, as bound at EPOCH.
@@ -241,8 +243,8 @@ impl Shared {
     /// What the import threads left since the last take.
     pub fn take_mail(&self) -> Mail { std::mem::take(&mut *lock(&self.mail)) }
 
-    /// The import thread started as SERIAL on STREAM ended.
-    pub fn ended(&self, stream: StreamId, serial: u64) { lock(&self.mail).ended.push((stream, serial)); }
+    /// The import thread started as SERIAL on STREAM ended, as END says.
+    pub fn ended(&self, stream: StreamId, serial: u64, end: SurfaceStreamEnd) { lock(&self.mail).ended.push((stream, serial, end)); }
 
     /// The keys whose texture is kept.
     #[cfg(test)]

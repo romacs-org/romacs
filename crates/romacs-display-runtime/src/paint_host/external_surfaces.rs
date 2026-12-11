@@ -71,6 +71,10 @@ impl PaintSender {
         Ok(self.external_bindings.close_stream(id))
     }
 
+    /// Whether stream `stream_id` is attached, not since detached.
+    #[must_use]
+    pub fn external_frames_attached(&self, stream_id: u64) -> bool { self.external_bindings.is_open(StreamId(stream_id)) }
+
     /// Paints of PRODUCER on stream `stream_id` draw as SURFACE, from the
     /// next one on: bound here and now, so the producer, shown next,
     /// paints into it. A surface it showed as before keeps its last

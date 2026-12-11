@@ -1981,7 +1981,7 @@ fn evaluate(
                 command_start = Instant::now();
                 if live && let InputEvent::WindowResize { width: w, height: h, scale_factor, .. } = event {
                     // A HiDPI output: images decode at its device pixels.
-                    if vm.set_device_scale(scale_factor as f32) { live_presentation.changed(); }
+                    if vm.set_device_scale(prompt::device_scale(scale_factor)) { live_presentation.changed(); }
                     if w > 0 && h > 0 && (width, height) != (w, h) {
                         width = w; height = h;
                         if let Some(server) = host.borrow_mut().server.as_mut() { server.size = (w, h); }
@@ -2001,12 +2001,11 @@ fn evaluate(
                     live_presentation.changed();
                     continue;
                 }
-                // A native model's, document view's or key's edge event runs
-                // its special-event binding, then the frame repaints. Its
-                // callbacks may read input: they get the keys queued ahead.
-                if live && matches!(event, InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_)) {
+                // A surface's special event (`prompt::surface_special`) runs its binding, then the
+                // frame repaints. Its callbacks may read input: the keys queued ahead.
+                if live && prompt::surface_special(&event) {
                     let lent = Lent { live: &mut live_presentation, width: &mut width, height: &mut height };
-                    if run_surface_event(&mut vm, &host, lent, &event, sender)? {
+                    if run_surface_event(&mut vm, &host, lent, &event, (sender, &mut trigger, &previous))? {
                         return shutdown_editor(&mut vm, sender, exit::Exit::new("window-close", "", 0));
                     }
                     continue;
@@ -2283,23 +2282,24 @@ fn leave_evaluator_busy(vm: &mut Vm, sender: &PaintSender) {
     sender.evaluator_idle();
 }
 
-/// Run a model's, document's or key edge's special event, returning whether to shut down.
+/// Run a model's, document's, key edge's, surface pointer's or surface stream end's special event; whether to shut down. An edge or pointer handler that changed nothing shown (a game forwarding input) asks no frame (trigger.rs).
 fn run_surface_event(
     vm: &mut Vm,
     host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>,
     lent: Lent<'_>,
     event: &InputEvent,
-    sender: &PaintSender,
+    (sender, trigger, previous): (&PaintSender, &mut trigger::Trigger, &Shown),
 ) -> Result<bool, String> {
     let Lent { live, width, height } = lent;
     vm.enter_non_command_busy();
     let (result, closed) = Lent { live, width, height }.run(host, |_| prompt::run_special(vm, event));
     leave_evaluator_busy(vm, sender);
     if let Err(error) = result { echo::show(vm, &error)?; }
-    if closed && close_window(vm, host, Lent { live, width, height })? {
-        return Ok(true);
-    }
-    live.changed();
+    if closed && close_window(vm, host, Lent { live, width, height })? { return Ok(true); }
+    if matches!(event, InputEvent::KeyEdge(_) | InputEvent::SurfacePointer(_)) {
+        if vm.echo_area_message_unshown() { echo::sync_current_message(vm)?; } // as after timers
+        trigger.after_lisp(vm, false, live, previous, sender, host)?;
+    } else { live.changed(); }
     Ok(false)
 }
 

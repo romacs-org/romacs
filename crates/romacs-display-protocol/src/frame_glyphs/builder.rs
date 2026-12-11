@@ -161,8 +161,9 @@ impl<'a> FrameGlyphBuilder<'a> {
         self.frame.glyphs.push(glyph);
     }
 
-    /// Add shader surface SURFACE at AT, WIDTH by HEIGHT, in face `face_id`.
-    pub fn add_surface(&mut self, surface: SurfaceId, at: GlyphAt, (width, height): (f32, f32), face_id: FaceId) {
+    /// Add shader surface SURFACE, fit as PRESENTATION says, at AT, WIDTH by
+    /// HEIGHT, in face `face_id`.
+    pub fn add_surface(&mut self, (surface, presentation): (SurfaceId, crate::SurfacePresentation), at: GlyphAt, (width, height): (f32, f32), face_id: FaceId) {
         let (x, y, row) = at;
         let glyph = FrameGlyph::Surface {
             window_id: self.window_id,
@@ -170,6 +171,7 @@ impl<'a> FrameGlyphBuilder<'a> {
             clip_rect: self.clip_rect,
             slot_id: Some(self.slot(x, row)),
             surface_id: surface,
+            presentation,
             x,
             y,
             width,

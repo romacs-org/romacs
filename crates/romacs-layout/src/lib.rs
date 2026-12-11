@@ -34,6 +34,8 @@ mod wrap;
 #[cfg(test)]
 mod differential_tests;
 #[cfg(test)]
+mod surface_truncation_tests;
+#[cfg(test)]
 mod test_fonts;
 pub use rows::Counts;
 pub use bars::tab_bar_extents;

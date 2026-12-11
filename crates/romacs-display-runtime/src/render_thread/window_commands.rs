@@ -57,12 +57,20 @@ impl RenderApp {
         self.frame_windows.clear_primary_mapping();
     }
 
+    /// Ask the compositor to show FRAME's window to the user, URGENT or not.
+    fn request_attention(&self, frame: u64, urgent: bool) {
+        if let Some(window) = self.frame_windows.get(frame).and_then(|ws| ws.window()) {
+            let attention = if urgent { UserAttentionType::Critical } else { UserAttentionType::Informational };
+            window.request_user_attention(Some(attention));
+        }
+    }
+
     pub(super) fn handle_window(&mut self, cmd: WindowCommand) {
         // PendingGpu already owns the exact primary native window, while the
         // frame lifecycle still retains CPU state. Replay only native-state
         // commands targeting that identity, never stale Lisp size requests.
         let replay_primary = match &cmd {
-            WindowCommand::SetWindowTitle { frame, .. } => {
+            WindowCommand::SetWindowTitle { frame, .. } | WindowCommand::SetFullscreen { frame, .. } => {
                 self.frame_windows.is_primary_frame_id(frame.raw_id())
             }
             _ => false,
@@ -77,20 +85,8 @@ impl RenderApp {
                     window_state.set_title(title);
                 }
             }
-            WindowCommand::RequestAttention { frame, urgent } => {
-                if let Some(window) = self
-                    .frame_windows
-                    .get(frame.raw_id())
-                    .and_then(|ws| ws.window())
-                {
-                    let attention = if urgent {
-                        Some(UserAttentionType::Critical)
-                    } else {
-                        Some(UserAttentionType::Informational)
-                    };
-                    window.request_user_attention(attention);
-                }
-            }
+            WindowCommand::SetFullscreen { frame, state } => self.frame_windows.set_fullscreen(frame.raw_id(), state),
+            WindowCommand::RequestAttention { frame, urgent } => self.request_attention(frame.raw_id(), urgent),
             WindowCommand::RealizeFrame {
                 frame,
                 width,
@@ -120,6 +116,7 @@ impl RenderApp {
             WindowCommand::DestroyWindow { frame } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!("DestroyWindow request: frame_id=0x{:x}", emacs_frame_id);
+                self.frame_windows.forget_fullscreen(emacs_frame_id);
                 // A retired window's PointerLeft is discarded.
                 let pointer_frame = if emacs_frame_id == 0 { self.frame_windows.primary_event_frame_id() } else { emacs_frame_id };
                 self.comms.tell(crate::thread_comm::Fact::PointerOver { frame: pointer_frame, at: None });

@@ -610,3 +610,45 @@ fn renderer_liveness_reaches_the_evaluator() {
     app.note_models_renderer_lost();
     assert_eq!(liveness(&emacs), vec![false]);
 }
+
+/// An orbit begun before a pointer capture ends at that button's captured
+/// release: its settling `View` waits in order behind the surface's
+/// release on a full queue, never holding the render thread.
+#[test]
+fn an_orbit_ended_while_captured_waits_in_order_on_a_full_queue() {
+    use crate::render_thread::surface_pointer::tests::WINDOW;
+    use romacs_display_protocol::surface_pointer::{SurfacePointerEvent, SurfacePointerKind};
+    let (mut app, emacs) = crate::render_thread::pointer_capture::tests::captured();
+    let mut host = FakeHost::default();
+    with_ready_model(&mut app, &mut host);
+    present(&mut app, 0x42);
+    assert!(app.models.press(0x42, hit(), (10.0, 10.0)));
+    assert!(app.models.motion(0x42, (30.0, 10.0)), "orbiting");
+    app.flush_model_events();
+    let _ = delivered(&emacs);
+    let filler = SurfacePointerEvent { surface_id: 0, kind: SurfacePointerKind::Leave, modifiers: 0, generation: 0 };
+    while app.comms.input_tx.try_send(InputEvent::SurfacePointer(filler)).is_ok() {}
+    let input = emacs.input_rx.clone();
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        std::iter::from_fn(|| input.recv_timeout(Duration::from_millis(500)).ok()).collect::<Vec<_>>()
+    });
+    let start = Instant::now();
+    app.handle_mouse_input(WINDOW, winit::event::ElementState::Released, winit::event::MouseButton::Left);
+    let held = start.elapsed();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        app.flush_surface_pointer(romacs_display_protocol::frame_time::observe_platform_now());
+        if app.surface_pointers.deadline().is_none() || Instant::now() > deadline { break }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let heard: Vec<String> = reader.join().expect("the reader").into_iter()
+        .filter_map(|event| match event {
+            InputEvent::SurfacePointer(e) if e.surface_id == 9 => Some(format!("surface {}", e.kind.name())),
+            InputEvent::Model { event, .. } => Some(format!("model {}", event.kind())),
+            _ => None,
+        })
+        .collect();
+    assert!(held < Duration::from_millis(150), "the render thread waited {held:?}");
+    assert_eq!(heard, ["surface up", "model view"]);
+}
