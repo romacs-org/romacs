@@ -13,6 +13,16 @@ use crate::px;
 use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer, Rect};
 use romacs_layout_input::WindowChrome;
 
+impl crate::Shown {
+    /// Whether this gives way to the truncation glyph past a truncated
+    /// row's last column. A cluster's inside never does, nor a surface
+    /// (Romacs's own; GNU has none): a picture shows at its place, clipped
+    /// to the text area like any glyph, never as a `$`.
+    pub(crate) fn truncates(&self) -> bool {
+        !matches!(self, crate::Shown::Inside) && !matches!(self, crate::Shown::Image(image) if image.surface != 0)
+    }
+}
+
 /// Pixels beside a window's text area, left and right.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Room {

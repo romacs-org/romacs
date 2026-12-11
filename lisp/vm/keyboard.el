@@ -116,6 +116,21 @@ Until then a redisplay reads only this, not the selected buffer's value.")
                       (lambda (_symbol value _operation _where)
                         (when value (setq romacs--key-edges-asked t))))
 
+(defvar romacs-surface-stream-ended-functions nil
+  "Functions called with STREAM-ID and REASON when a surface stream ends.
+A stream from `romacs-surface-connect-stream' whose peer hung up (REASON
+`closed') or whose stream broke or carried what Romacs does not read
+\(REASON `error') comes as the special event
+\(romacs-surface-stream-ended STREAM-ID REASON).  Its bindings stay
+until `romacs-surface-detach-stream'; a stream Lisp detached is not
+heard.")
+
+(defun romacs--surface-stream-ended (event)
+  "Run `romacs-surface-stream-ended-functions' for EVENT,
+\(romacs-surface-stream-ended STREAM-ID REASON)."
+  (interactive "e")
+  (run-hook-with-args 'romacs-surface-stream-ended-functions (nth 1 event) (nth 2 event)))
+
 (defun romacs--batch-live-p ()
   "Non-nil while a file watch or a live process could still queue input."
   (or (and (fboundp 'romacs--file-notify-watching-p) (romacs--file-notify-watching-p))

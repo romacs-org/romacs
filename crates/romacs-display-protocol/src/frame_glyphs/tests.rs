@@ -174,7 +174,7 @@ fn glyphs_count_their_media_as_they_are_added_and_taken() {
     frame_b.add_char('A', (0.0, 0.0, 0), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
     assert!(!frame_b.glyphs.has_media());
     frame_b.glyphs.begin_bars();
-    frame_b.add_surface(crate::types::SurfaceId::new(3), (8.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
+    frame_b.add_surface((crate::types::SurfaceId::new(3), crate::surface_fit::SurfacePresentation::default()), (8.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
     assert!(frame_b.glyphs.has_surfaces() && !frame_b.glyphs.has_images());
     frame_b.glyphs.drop_bars();
     assert!(!frame_b.glyphs.has_media());
@@ -199,7 +199,7 @@ fn a_glyph_lent_out_mutable_leaves_the_media_looked_for() {
     }
     frame_b.set_char_bytes(0, Some(0));
     frame_b.add_image((ImageId::new(4), crate::image::ImageSourceRect::FULL), (24.0, 0.0, 0), (16.0, 16.0), crate::types::Rect::new(24.0, 0.0, 16.0, 16.0), FaceId::new(0));
-    frame_b.add_surface(crate::types::SurfaceId::new(3), (40.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
+    frame_b.add_surface((crate::types::SurfaceId::new(3), crate::surface_fit::SurfacePresentation::default()), (40.0, 0.0, 0), (16.0, 16.0), FaceId::new(0));
     let (image, surface) = (frame.glyphs[3].clone(), frame.glyphs[4].clone());
     frame.glyphs.retain(|glyph| matches!(glyph, FrameGlyph::Char { .. }));
     assert!(!frame.glyphs.has_media() && frame.referenced_images().next().is_none());

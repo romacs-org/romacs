@@ -78,6 +78,8 @@ pub enum HostEvent {
     /// A key's edge, read as the special event `(romacs-key-edge CODE
     /// PRESSED REPEAT MODIFIERS)` (`display_host/key_edges.rs`).
     KeyEdge(romacs_display_protocol::key_edge::KeyEdge),
+    /// A surface stream's end, read as `(romacs-surface-stream-ended ID REASON)` (`display_host/surface_streams.rs`).
+    SurfaceStreamEnded { stream_id: u64, reason: romacs_display_protocol::SurfaceStreamEnd },
 }
 
 /// The embedder's keyboard, screen, and optional native clipboard.
@@ -318,11 +320,11 @@ impl Vm {
     /// parameters and fringes, whether their buffers show a mode or header
     /// line and where its pane header puts it, the frame's divider widths and
     /// pane header style, whether a window system is open, the faces' revision
-    /// and the frame's line and column). The numbers, then the objects,
+    /// the frame's line and column, the device scale). The numbers, then the objects,
     /// compared by `eq': a collection that moves them leaves it as it was.
     fn window_change_signature(&mut self) -> Result<(Vec<u64>, Vec<Value>)> {
         let mut numbers = vec![self.display_state.face_revision, u64::from(self.window_state.line), u64::from(self.window_state.column),
-                               u64::from(self.window_system_open())];
+                               u64::from(self.window_system_open()), u64::from(self.window_state.device_scale.to_bits())];
         let mut objects = vec![self.frame_value_peek()];
         let lines = [self.known_slot(crate::known::Known::ModeLineFormat), self.known_slot(crate::known::Known::HeaderLineFormat)];
         for frame in self.frames() {
@@ -803,9 +805,7 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
     let (event, age) = from_native(vm, event);
     // kbd_buffer_store_event: input inside `while-no-input' sets
     // `quit-flag' to `throw-on-input', for the next safepoint to throw.
-    if let HostEvent::Key(_) = event {
-        vm.note_input_for_throw();
-    }
+    if let HostEvent::Key(_) = event { vm.note_input_for_throw(); }
     let value = match event {
         HostEvent::Key(CommandEvent::Character(c)) => Value::integer(c)?,
         HostEvent::Key(CommandEvent::Named(name)) => vm.intern(&name),
@@ -823,14 +823,13 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
         HostEvent::Model { id, event } => vm.model_event_value(id, &event),
         HostEvent::Document { id, event } => vm.document_event_value(id, &event),
         HostEvent::KeyEdge(edge) => vm.key_edge_value(edge),
+        HostEvent::SurfaceStreamEnded { stream_id, reason } => vm.surface_stream_ended_value(stream_id, reason)?,
         HostEvent::Resize { .. } | HostEvent::Background | HostEvent::Process => unreachable!("background events are consumed by the wait"),
         // A window of one of several visible top-level frames closed:
         // GNU's `(delete-frame (FRAME))' special event, which
         // `handle-delete-frame' answers by deleting it.
-        HostEvent::Closed if closed_among_others(vm, frame)?.is_some() => {
-            let closing = closed_among_others(vm, frame)?.expect("checked");
-            let head = vm.intern("delete-frame");
-            let inner = vm.list_value(&[closing]);
+        HostEvent::Closed if let Some(closing) = closed_among_others(vm, frame)? => {
+            let (head, inner) = (vm.intern("delete-frame"), vm.list_value(&[closing]));
             vm.list_value(&[head, inner])
         }
         HostEvent::Closed => {

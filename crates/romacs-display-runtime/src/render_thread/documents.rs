@@ -161,7 +161,7 @@ impl RenderApp {
         let Some(window_state) = self.frame_windows.get_by_winit(window_id) else { return };
         let (x, y) = window_state.render.mouse_pos;
         let (ev_x, ev_y, target) = Self::pointer_target_for_frame_window(window_state, x, y);
-        let hit = Self::surface_target_for_frame_window(&window_state.render, target, ev_x, ev_y)
+        let hit = Self::surface_target_for_frame_window(&window_state.render, target, (ev_x, ev_y), Self::surfaces_of(self.renderer.as_ref(), window_state))
             .filter(|(id, _, _)| self.documents.contains(*id));
         match state {
             winit::event::ElementState::Pressed => {

@@ -547,6 +547,20 @@ impl PaintSender {
         result
     }
 
+    /// Ask FRAME's native window to be STATE (its `fullscreen` parameter).
+    /// Sent rather than tried: a dropped request would leave the window as it was.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn set_fullscreen(&self, frame: u64, state: romacs_display_protocol::FrameFullscreen) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.set_fullscreen");
+        let result = self.commands
+            .send(RenderCommand::Window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(frame), state }))
+            .map_err(|error| error.to_string());
+        self.proxy.wake_up();
+        result
+    }
+
     /// Close a server's window of FRAME; the render loop and the GPU stay.
     pub fn hide(&self, frame: u64) -> Result<(), String> {
         romacs_display_protocol::call_count::count("sender.hide");

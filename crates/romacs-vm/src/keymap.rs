@@ -85,9 +85,11 @@ impl Vm {
         self.declare_special_raw("#:vm2-global-keymap", global);
         self.declare_special_raw("meta-prefix-char", Value::integer(27).unwrap());
         // keyboard.c keys_of_keyboard: the file notification, focus and
-        // frame deletion events' special bindings.
+        // frame deletion events' special bindings; and a surface stream's
+        // end (lisp/vm/keyboard.el).
         let special = self.var(self.names["special-event-map"]);
-        for (event, command) in [("file-notify", "file-notify-handle-event"), ("focus-in", "handle-focus-in"), ("focus-out", "handle-focus-out"), ("delete-frame", "handle-delete-frame")] {
+        for (event, command) in [("file-notify", "file-notify-handle-event"), ("focus-in", "handle-focus-in"), ("focus-out", "handle-focus-out"),
+                                 ("delete-frame", "handle-delete-frame"), ("romacs-surface-stream-ended", "romacs--surface-stream-ended")] {
             let (event, command) = (self.intern(event), self.intern(command));
             self.keymap_store(special, event, command, false).unwrap();
         }

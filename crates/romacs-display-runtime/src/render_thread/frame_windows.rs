@@ -16,8 +16,9 @@ use super::cursor::CursorTarget;
 use super::PixelPolicy;
 use super::state::ImeCursorArea;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
-use romacs_display_protocol::{DeviceScale, RetainedImageSet, SurfaceState};
+use romacs_display_protocol::{DeviceScale, FrameFullscreen, RetainedImageSet, SurfaceState};
 
+mod fullscreen;
 mod native;
 mod render_state;
 pub(crate) use native::GuiFrameNativeWindowState;
@@ -67,6 +68,8 @@ pub(crate) struct GuiFrameWindowState {
     ime_enabled: bool,
     /// The IME cursor area last asked of the native window.
     last_ime_cursor_area: Option<ImeCursorArea>,
+    /// The `fullscreen` parameter last asked, replayed onto a made window.
+    pub(super) fullscreen: FrameFullscreen,
     pub render: GuiFrameRenderState,
 }
 
@@ -139,6 +142,7 @@ impl GuiFrameWindowState {
             mouse_hidden_for_typing: false,
             ime_enabled: false,
             last_ime_cursor_area: None,
+            fullscreen: FrameFullscreen::Off,
             render: GuiFrameRenderState::new_without_device(frame),
         }
     }
@@ -237,6 +241,9 @@ impl GuiFrameWindowState {
         if let FrameLifecycle::Pending { title, .. } = &self.lifecycle {
             window.set_title(title);
             apply_window_size_floor(pixels, window);
+            if self.fullscreen != FrameFullscreen::Off {
+                fullscreen::apply(self.fullscreen, window);
+            }
         }
     }
 

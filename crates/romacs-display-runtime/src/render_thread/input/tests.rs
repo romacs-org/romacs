@@ -860,12 +860,12 @@ fn a_pointer_over_a_surface_says_where_in_it_in_device_pixels() {
     crate::render_thread::place_frame(&mut frame, DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
     frame.presentation_id = PresentationId::new(5);
     let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
-    frame_b.add_surface(romacs_display_protocol::SurfaceId::new(9), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
+    frame_b.add_surface((romacs_display_protocol::SurfaceId::new(9), romacs_display_protocol::SurfacePresentation::default()), (240.0, 20.0, frame_b.slot_row(20.0)), (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
     window.render.set_current_frame(Some(frame));
     let window = app.frame_windows.primary_window().unwrap();
-    assert_eq!(RenderApp::surface_at_window_point(window, 260.0, 30.0), Some((9, 40.0, 20.0)));
-    assert_eq!(RenderApp::surface_at_window_point(window, 10.0, 10.0), None, "no surface there");
-    assert_eq!(RenderApp::surface_target_for_frame_window(&window.render, 0x42, 260.0, 30.0), Some((9, 0.25, 0.25)), "the shader's fraction, as before");
+    assert_eq!(RenderApp::surface_at_window_point(window, 260.0, 30.0, RenderApp::surfaces_of(None, window)), Some((9, 40.0, 20.0)));
+    assert_eq!(RenderApp::surface_at_window_point(window, 10.0, 10.0, RenderApp::surfaces_of(None, window)), None, "no surface there");
+    assert_eq!(RenderApp::surface_target_for_frame_window(&window.render, 0x42, (260.0, 30.0), RenderApp::surfaces_of(None, window)), Some((9, 0.25, 0.25)), "the shader's fraction, as before");
 }
 
 /// A press over a `(surface :id ID ...)` glyph reaches the evaluator in the
@@ -889,7 +889,7 @@ fn a_press_over_a_surface_reaches_the_evaluator_in_logical_pixels_at_any_scale()
         crate::render_thread::place_frame(&mut frame, DisplayFrameId::new(0x42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
         frame.presentation_id = PresentationId::new(5);
         let at = (240.0, 20.0, frame.slot_row(20.0));
-        romacs_display_protocol::FrameGlyphBuilder::new(&mut frame).add_surface(romacs_display_protocol::SurfaceId::new(9), at, (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
+        romacs_display_protocol::FrameGlyphBuilder::new(&mut frame).add_surface((romacs_display_protocol::SurfaceId::new(9), romacs_display_protocol::SurfacePresentation::default()), at, (80.0, 40.0), romacs_display_protocol::FaceId::new(0));
         window.render.set_current_frame(Some(frame));
 
         app.handle_cursor_moved(window_id, PhysicalPosition::new(f64::from(260.0 * scale), f64::from(30.0 * scale)));
@@ -910,7 +910,7 @@ fn a_press_over_a_surface_reaches_the_evaluator_in_logical_pixels_at_any_scale()
             .collect();
         assert_eq!(presses, [(260.0, 30.0)], "at scale {scale}");
         let window = app.frame_windows.primary_window().unwrap();
-        let device = RenderApp::surface_at_window_point(window, 260.0, 30.0);
+        let device = RenderApp::surface_at_window_point(window, 260.0, 30.0, RenderApp::surfaces_of(None, window));
         assert_eq!(device, Some((9, 20.0 * scale, 10.0 * scale)), "at scale {scale}");
     }
 }

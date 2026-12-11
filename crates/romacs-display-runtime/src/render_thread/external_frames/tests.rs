@@ -11,7 +11,8 @@ use romacs_browser_proto::frame::{self, Paint, Plane};
 use romacs_record::{Decoder, Hello};
 
 use crate::external_frames::{Key, StreamId};
-use crate::thread_comm::{AssetCommand, EmacsComms, RenderCommand, ThreadComms};
+use crate::thread_comm::{AssetCommand, EmacsComms, InputEvent, RenderCommand, ThreadComms};
+use romacs_display_protocol::SurfaceStreamEnd;
 use crate::render_thread::RenderApp;
 
 /// The stream the tests attach, and its producer KEY.
@@ -243,6 +244,41 @@ fn a_refused_peer_hears_the_end_and_its_socket_is_let_go() {
         app.service_external_frames();
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert_eq!(stream_ends(&emacs), [(1, SurfaceStreamEnd::Error)], "Lisp hears the end");
+}
+
+/// The streams whose end the evaluator was told, and how.
+fn stream_ends(emacs: &EmacsComms) -> Vec<(u64, SurfaceStreamEnd)> {
+    std::iter::from_fn(|| emacs.input_rx.try_recv().ok())
+        .filter_map(|event| match event {
+            InputEvent::SurfaceStreamEnded { stream_id, reason } => Some((stream_id, reason)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A peer that hangs up is heard as closed; a stream detached first is
+/// not heard at all: Lisp ended it.
+#[test]
+fn a_peer_hanging_up_is_heard_and_a_detach_is_not() {
+    let (mut app, emacs) = app();
+    let waker = winit::event_loop::EventLoopProxy::new(Arc::new(Wakes::default()));
+    app.process_commands_with_waker(Some(waker.clone()));
+    drop(attach(&emacs));
+    app.process_commands_with_waker(Some(waker.clone()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.external_frames.reading.is_empty() {
+        assert!(Instant::now() < deadline, "the ended thread's socket is still held");
+        app.service_external_frames();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(stream_ends(&emacs), [(1, SurfaceStreamEnd::Closed)]);
+    let _helper = attach(&emacs);
+    app.process_commands_with_waker(Some(waker));
+    app.handle_external_frames_detach(STREAM);
+    std::thread::sleep(Duration::from_millis(50));
+    app.service_external_frames();
+    assert!(stream_ends(&emacs).is_empty(), "{:?}", app.external_frames.reading.keys().collect::<Vec<_>>());
 }
 
 /// An ended thread's note lets go only its own socket: one attached since
@@ -252,8 +288,8 @@ fn an_ended_thread_lets_go_only_its_own_socket() {
     let mut frames = super::ExternalFrames::new(Arc::default());
     let (socket, _peer) = UnixStream::pair().expect("a socketpair");
     frames.reading.insert(STREAM, (2, socket));
-    frames.forget_ended(&[(STREAM, 1)]);
+    assert!(frames.forget_ended(&[(STREAM, 1, SurfaceStreamEnd::Closed)]).is_empty(), "an earlier thread's end is not the stream's");
     assert!(frames.reading.contains_key(&STREAM), "a later attach's socket stays");
-    frames.forget_ended(&[(STREAM, 2)]);
+    assert_eq!(frames.forget_ended(&[(STREAM, 2, SurfaceStreamEnd::Closed)]), [(STREAM, SurfaceStreamEnd::Closed)]);
     assert!(frames.reading.is_empty());
 }

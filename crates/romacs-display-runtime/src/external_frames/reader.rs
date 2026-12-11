@@ -15,6 +15,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 
 use romacs_browser_proto::frame::{self, Paint, PopupPaint};
+use romacs_display_protocol::SurfaceStreamEnd;
 use romacs_browser_proto::{FRAME_CLASS, frame_class};
 use romacs_record::surface::{self, DmabufPaint, RegionMap, SURFACE_CLASS, ShmPaint, surface_class};
 use romacs_record::{ClassRange, Decoder, Hello, Record};
@@ -49,10 +50,16 @@ pub(super) struct Reader<'a> {
     /// Descriptors received and not yet taken by a record, in order: each
     /// rides on the first byte of its record's send.
     fds: VecDeque<OwnedFd>,
+    /// The peer closed its end: a read found end of file.
+    closed: bool,
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(stream: &'a UnixStream) -> Self { Self { stream, decoder: Decoder::default(), fds: VecDeque::new() } }
+    pub fn new(stream: &'a UnixStream) -> Self { Self { stream, decoder: Decoder::default(), fds: VecDeque::new(), closed: false } }
+
+    /// Whether the stream ended because the peer closed it, not because it
+    /// broke or carried what this side does not read.
+    pub fn closed(&self) -> bool { self.closed }
 
     /// The next event; `None` once the stream ends or breaks, a hello
     /// shares neither class, a frame is malformed, or a record is short of
@@ -123,10 +130,25 @@ impl<'a> Reader<'a> {
     fn receive(&mut self) -> Option<()> {
         let mut buffer = [0u8; 4096];
         let mut fds = Vec::new();
-        let count = romacs_record::channel::receive(self.stream, &mut buffer, &mut fds).ok().filter(|&count| count > 0)?;
+        let count = romacs_record::channel::receive(self.stream, &mut buffer, &mut fds)
+            .inspect_err(|error| self.closed = end_of(error) == SurfaceStreamEnd::Closed)
+            .ok()?;
+        self.closed = count == 0;
+        if self.closed {
+            return None;
+        }
         self.decoder.push(&buffer[..count]);
         self.fds.extend(fds);
         Some(())
+    }
+}
+
+/// How ERROR, a read or write of the socket failing, ends its stream:
+/// closed when the peer hung up.
+pub(super) fn end_of(error: &std::io::Error) -> SurfaceStreamEnd {
+    match error.kind() {
+        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset => SurfaceStreamEnd::Closed,
+        _ => SurfaceStreamEnd::Error,
     }
 }
 

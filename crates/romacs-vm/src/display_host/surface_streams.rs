@@ -1,0 +1,30 @@
+//! External surface streams' ends as Lisp reads them: a stream whose
+//! import thread ended on its own (the peer hung up, or the stream broke)
+//! comes as the special event `(romacs-surface-stream-ended STREAM-ID
+//! REASON)`, REASON `closed` or `error`, which `special-event-map` runs at
+//! once (`romacs--surface-stream-ended`, lisp/vm/keyboard.el). A stream
+//! Lisp detached is not heard.
+use crate::{Result, Value, Vm};
+use romacs_display_protocol::SurfaceStreamEnd;
+
+impl Vm {
+    /// Stream STREAM's END as the special event Lisp reads.
+    pub(crate) fn surface_stream_ended_value(&mut self, stream: u64, end: SurfaceStreamEnd) -> Result<Value> {
+        let head = self.intern("romacs-surface-stream-ended");
+        let id = Value::integer(i64::try_from(stream).map_err(|error| error.to_string())?)?;
+        let reason = self.intern(end.name());
+        Ok(self.list_value(&[head, id, reason]))
+    }
+
+    /// Run stream STREAM's END as the special event it is, between
+    /// commands, as [`Vm::run_key_edge`] does a key's.
+    ///
+    /// # Errors
+    /// What the binding signalled, or a quit.
+    pub fn run_surface_stream_ended(&mut self, stream: u64, end: SurfaceStreamEnd) -> Result<()> {
+        let value = self.surface_stream_ended_value(stream, end)?;
+        // REENTRY(call_prepared_source_raw, clean): the event list is only the call's argument; its value is discarded, and nothing heap from before it is used after
+        self.call_prepared_source_raw("(lambda (event) (romacs--run-special-event event))", &[value])?;
+        Ok(())
+    }
+}

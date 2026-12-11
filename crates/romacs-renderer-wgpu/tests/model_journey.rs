@@ -54,7 +54,7 @@ fn frame(with_model: bool) -> FrameGlyphBuffer {
     let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
     frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     if with_model {
-        frame_b.add_surface(SurfaceId::new(MODEL), (8.0, 8.0, frame_b.slot_row(8.0)), (32.0, 32.0), romacs_display_protocol::FaceId::new(0));
+        frame_b.add_surface((SurfaceId::new(MODEL), romacs_display_protocol::SurfacePresentation::default()), (8.0, 8.0, frame_b.slot_row(8.0)), (32.0, 32.0), romacs_display_protocol::FaceId::new(0));
     }
     frame
 }

@@ -7,6 +7,7 @@
 //! recently (`mark_drawn` stamps `active_until`); scrolled offscreen, its
 //! demand lapses and `iTime` freezes until it is shown again.
 
+use romacs_display_protocol::SurfaceFit;
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -169,11 +170,12 @@ pub struct CachedShaderSurface {
     /// The texture holds premultiplied colour (a scene placement's root);
     /// every other surface holds straight alpha.
     pub premultiplied: bool,
-    /// The texture's pixels map 1:1 to device pixels from the glyph's
-    /// top-left (a browser page's paint), not stretched over the glyph: a
-    /// texture painted for another size shows cropped or short, never
-    /// squashed.
-    pixel_native: bool,
+    /// How a glyph whose `:fit` is the default fits the texture
+    /// (`present.rs`): native for another process's pictures, else fill.
+    default_fit: SurfaceFit,
+    /// `composite_bind_group` sampling nearest, made for the first glyph
+    /// that asks (`:filter nearest`), gone with the view it samples.
+    nearest_bind_group: Option<wgpu::BindGroup>,
 }
 
 /// A rendered-texture surface entry built by
@@ -185,13 +187,6 @@ impl PreparedSurface {
     /// composite paths blend it premultiplied.
     pub fn premultiplied(mut self) -> Self {
         self.0.premultiplied = true;
-        self
-    }
-
-    /// The same entry, marked as drawing its pixels 1:1 from the glyph's
-    /// top-left ([`CachedShaderSurface::native_px`]).
-    pub fn pixel_native(mut self) -> Self {
-        self.0.pixel_native = true;
         self
     }
 }
@@ -438,8 +433,7 @@ impl ShaderSurfaceCache {
         .map_err(|err| format!("shader surface {id}: {err}"))?;
 
         let (texture, view) = Self::make_texture(device, width_px, height_px, target_format, true);
-        let composite_bind_group =
-            Self::composite_bind_group(device, composite_layout, composite_sampler, &view);
+        let composite_bind_group = Self::composite_bind_group(device, composite_layout, composite_sampler, &view);
 
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Shader Surface Uniform Buffer"),
@@ -490,7 +484,8 @@ impl ShaderSurfaceCache {
                 height_px,
                 scale: usable_scale(scale),
                 premultiplied: false,
-                pixel_native: false,
+                default_fit: SurfaceFit::Fill,
+                nearest_bind_group: None,
             },
         );
         tracing::info!(
@@ -573,7 +568,8 @@ impl ShaderSurfaceCache {
                 height_px: height,
                 scale: 1.0,
                 premultiplied: false,
-                pixel_native: false,
+                default_fit: SurfaceFit::Fill,
+                nearest_bind_group: None,
             },
         );
         tracing::info!("pixel surface {id} created: {width}x{height}px");
@@ -624,7 +620,8 @@ impl ShaderSurfaceCache {
             height_px,
             scale: 1.0,
             premultiplied: false,
-            pixel_native: false,
+            default_fit: SurfaceFit::Fill,
+            nearest_bind_group: None,
         }))
     }
 
@@ -683,12 +680,8 @@ impl ShaderSurfaceCache {
                 continue;
             }
             let (texture, view) = Self::make_texture(device, new_w, new_h, target_format, true);
-            surface.composite_bind_group =
-                Self::composite_bind_group(device, composite_layout, composite_sampler, &view);
-            surface.texture = texture;
-            surface.view = view;
-            surface.width_px = new_w;
-            surface.height_px = new_h;
+            let group = Self::composite_bind_group(device, composite_layout, composite_sampler, &view);
+            surface.retarget(texture, view, group);
             surface.dirty = true;
             rescaled.push((*id, new_w, new_h));
         }
@@ -716,12 +709,8 @@ impl ShaderSurfaceCache {
         surface.height = height;
         if (width_px, height_px) != (surface.width_px, surface.height_px) {
             let (texture, view) = Self::make_texture(device, width_px, height_px, target_format, true);
-            surface.composite_bind_group =
-                Self::composite_bind_group(device, composite_layout, composite_sampler, &view);
-            surface.texture = texture;
-            surface.view = view;
-            surface.width_px = width_px;
-            surface.height_px = height_px;
+            let group = Self::composite_bind_group(device, composite_layout, composite_sampler, &view);
+            surface.retarget(texture, view, group);
         }
         surface.dirty = true;
         Some((width_px, height_px))
@@ -1063,13 +1052,6 @@ impl ShaderSurfaceCache {
 }
 
 impl CachedShaderSurface {
-    /// The texture's size in device pixels, `(width, height)`, when it
-    /// draws 1:1 from the glyph's top-left; `None` when it stretches over
-    /// the glyph.
-    pub fn native_px(&self) -> Option<(u32, u32)> {
-        self.pixel_native.then(|| (self.texture.width(), self.texture.height()))
-    }
-
     /// Takes a wall-clock `Instant`, matching `active_until`: this is the
     /// lifetime question, not the phase one.
     fn is_active(&self, now: Instant) -> bool {
@@ -1078,6 +1060,7 @@ impl CachedShaderSurface {
 }
 
 pub(crate) mod charges;
+mod present;
 
 #[cfg(test)]
 mod tests;

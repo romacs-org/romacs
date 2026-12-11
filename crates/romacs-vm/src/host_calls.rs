@@ -46,7 +46,8 @@ const SIDES: &[(&str, Side)] = &[
     // fonts.rs: the launch screen's report, a lock in the host's own process.
     ("display.startup_progress", Own),
     // main.rs: hooks that call the paint sender.
-    ("display.set_frame_alpha", Through), ("display.set_visual_config", Through), ("display.lose_device", Through),
+    ("display.set_frame_alpha", Through), ("display.set_frame_fullscreen", Through), ("display.set_visual_config", Through),
+    ("display.lose_device", Through),
     // fonts.rs: native models and document views go to the renderer through the paint sender.
     ("display.model_available", Through), ("display.create_model", Through), ("display.update_model", Through),
     ("display.create_document", Through), ("display.update_document", Through),
@@ -95,7 +96,7 @@ const SIDES: &[(&str, Side)] = &[
     ("browser.pending_flag", Own),
     // paint_host.rs, one-way commands queued for the render thread:
     ("sender.submit_scene", Cross), ("sender.load_image", Cross), ("sender.retire_image", Cross),
-    ("sender.debug_lose_device", Cross), ("sender.set_frame_alpha", Cross), ("sender.set_title", Cross),
+    ("sender.debug_lose_device", Cross), ("sender.set_frame_alpha", Cross), ("sender.set_fullscreen", Cross), ("sender.set_title", Cross),
     ("sender.hide", Cross), ("sender.set_visual_config", Cross), ("sender.set_key_edges", Cross), ("sender.raise", Cross),
     ("sender.shutdown", Cross), ("sender.on_render", Cross), ("sender.create_model", Cross), ("sender.update_model", Cross),
     ("sender.create_document", Cross), ("sender.update_document", Cross), ("sender.free_surface", Cross),
@@ -203,6 +204,7 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
         fn set_fontsets(&mut self, state: std::sync::Arc<FontsetState>);
         fn opened_def_font(&mut self, font: &OpenedDefFont) -> Option<OpenedFont>;
         fn set_frame_alpha(&mut self, frame: u64, alpha: [f32; 2], limit: f32);
+        fn set_frame_fullscreen(&mut self, frame: u64, state: romacs_display_protocol::FrameFullscreen);
         fn set_visual_config(&mut self, config: &romacs_display_protocol::VisualConfig);
         fn lose_device(&mut self) -> bool;
         fn startup_progress(&mut self, stage: &str, label: &str, count: Option<(u64, u64)>, failed: bool) -> bool;

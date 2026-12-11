@@ -143,6 +143,7 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
         InputEvent::Model { id, event } => Some(HostEvent::Model { id: *id, event: event.clone() }),
         InputEvent::Document { id, event } => Some(HostEvent::Document { id: *id, event: event.clone() }),
         &InputEvent::KeyEdge(edge) => Some(HostEvent::KeyEdge(edge)),
+        &InputEvent::SurfaceStreamEnded { stream_id, reason } => Some(HostEvent::SurfaceStreamEnded { stream_id, reason }),
         &InputEvent::WindowResize { width, height, .. } if width > 0 && height > 0 => {
             Some(HostEvent::Resize { width, height })
         }
@@ -163,13 +164,20 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
 fn special(event: &InputEvent) -> bool {
     match event {
         InputEvent::Tracked { event, .. } => special(event),
-        InputEvent::WindowFocus { .. } | InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_) => true,
-        _ => false,
+        InputEvent::WindowFocus { .. } => true,
+        event => surface_special(event),
     }
 }
 
-/// Run EVENT, a model's, document view's or key edge's, as the special
-/// event it is, between commands; any other event is not one.
+/// Whether EVENT is one [`run_special`] runs: a model's, document view's,
+/// key edge's or surface stream end's.
+pub fn surface_special(event: &InputEvent) -> bool {
+    matches!(event, InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_) | InputEvent::SurfaceStreamEnded { .. })
+}
+
+/// Run EVENT, a model's, document view's, key edge's or surface stream
+/// end's, as the special event it is, between commands; any other event is
+/// not one.
 ///
 /// # Errors
 /// What its binding signalled, or a quit.
@@ -178,6 +186,7 @@ pub fn run_special(vm: &mut romacs_vm::Vm, event: &InputEvent) -> Result<(), Str
         InputEvent::Model { id, event } => vm.run_model_event(*id, event),
         InputEvent::Document { id, event } => vm.run_document_event(*id, event),
         &InputEvent::KeyEdge(edge) => vm.run_key_edge(edge),
+        &InputEvent::SurfaceStreamEnded { stream_id, reason } => vm.run_surface_stream_ended(stream_id, reason),
         _ => Ok(()),
     }
 }
@@ -193,7 +202,7 @@ fn note(shared: &mut Shared, event: &HostEvent) {
             PointerAction::Wheel { .. } => {}
         },
         HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background | HostEvent::Process | HostEvent::Timeout | HostEvent::Focus(_)
-        | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) => {}
+        | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) | HostEvent::SurfaceStreamEnded { .. } => {}
     }
 }
 
@@ -647,6 +656,16 @@ mod tests {
     fn model_events_reach_a_lisp_read() {
         let event = romacs_display_protocol::model::ModelEvent::Readiness { current: true, rev: 2, req: 1 };
         assert_eq!(classify(&InputEvent::Model { id: 3, event: event.clone() }, None, false), Some(HostEvent::Model { id: 3, event }));
+    }
+
+    /// A surface stream's end reaches a Lisp read as its special event, and
+    /// is no pending input.
+    #[test]
+    fn a_surface_stream_end_reaches_a_lisp_read() {
+        let reason = romacs_display_protocol::SurfaceStreamEnd::Closed;
+        let event = InputEvent::SurfaceStreamEnded { stream_id: 5, reason };
+        assert_eq!(classify(&event, None, false), Some(HostEvent::SurfaceStreamEnded { stream_id: 5, reason }));
+        assert!(special(&event) && surface_special(&event));
     }
 
     /// `discard-input` drops queued keys and clicks at or before the cutoff

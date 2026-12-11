@@ -58,6 +58,55 @@ picture until it is destroyed.
 
 Free surface ID, unbinding whatever it showed.  =t= when it was live.
 
+** Showing a surface: =(surface :id ID :fit FIT :aspect RATIO :filter FILTER)=
+
+The display spec's =:width= and =:height= make the glyph's box; the
+optional keys say how the picture fills it.  The draw and the pointer's
+hit test place it the same way: a pointer on a letterbox bar hits no
+surface, and one on the picture names the texture point under it.
+
+- =:fit= =native= draws one texture pixel per device pixel from the box's
+  top-left, cropped where the picture is larger, short where it is
+  smaller.  =contain= draws the largest rectangle of the picture's aspect
+  centered in the box.  =fill= stretches it over the whole box.  Omitted
+  or =nil=: =native= for a stream's surface, =fill= for a shader's, a
+  model's or a document's.
+- =:aspect= a positive number, width over height, that =contain= keeps
+  instead of the texture's: a 256x224 console picture shown 4:3 is
+  =:aspect 1.3333=.
+- =:filter= =nearest= samples each device pixel's nearest texel, so a
+  scaled pixel-art picture stays sharp; omitted, =nil= or =linear=
+  blends.
+
+Any other value makes the spec invalid, as an unknown key's value does.
+Under =truncate-lines= a surface wider than the window is clipped at its
+edge, never replaced by the =$= glyph; text and images still truncate.
+
+** =romacs-device-scale-change-functions=
+
+Functions called with FRAME, OLD-SCALE and NEW-SCALE when the display's
+device scale (=romacs-device-scale=) changes, the window moved to an
+output of another scale: once per frame, after
+=window-size-change-functions= ran for the change (a new scale is a size
+change though no pixel size changed).  A stream peer painting at native
+size resizes its buffers here.
+
+** =romacs-surface-stream-ended-functions=
+
+When a stream ends on its own, Lisp reads the special event
+
+#+begin_src emacs-lisp
+(romacs-surface-stream-ended STREAM-ID REASON)
+#+end_src
+
+REASON is =closed= when the peer hung up, =error= when the stream broke,
+carried what Romacs does not read, its hello shared no class, or the GPU
+did not finish a paint in time.  Its default binding in
+=special-event-map= runs =romacs-surface-stream-ended-functions= with
+STREAM-ID and REASON.  A stream Lisp detached is not heard.  The stream stays attached and its surfaces keep
+their last picture until Lisp calls =romacs-surface-detach-stream= and
+=romacs-surface-destroy=.
+
 ** =romacs-key-edge-events=
 
 A buffer-local variable, =nil= by default.  While the selected window

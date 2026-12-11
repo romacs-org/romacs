@@ -84,7 +84,7 @@ impl Helper {
 
 /// An import thread on GPU reading one end of a socketpair; the helper's
 /// end, the shared state and the count of wakes.
-fn start(gpu: Gpu) -> (Helper, Arc<Shared>, Arc<AtomicUsize>, std::thread::JoinHandle<()>) {
+fn start(gpu: Gpu) -> (Helper, Arc<Shared>, Arc<AtomicUsize>, std::thread::JoinHandle<romacs_display_protocol::SurfaceStreamEnd>) {
     let (ours, theirs) = UnixStream::pair().expect("a socketpair");
     let shared = Arc::new(Shared::default());
     shared.set_gpu(Some(gpu));
@@ -120,7 +120,7 @@ fn a_bound_pages_paint_lands_in_its_surface_and_is_acked() {
     assert_eq!(wakes.load(Ordering::Relaxed), 2);
     assert!(super::paint_counts().0 >= imported + 2, "each copy is counted, as the status reports it");
     drop(helper);
-    thread.join().expect("the thread ends when the helper hangs up");
+    assert_eq!(thread.join().expect("the thread ends when the helper hangs up"), romacs_display_protocol::SurfaceStreamEnd::Closed);
 }
 
 #[test]

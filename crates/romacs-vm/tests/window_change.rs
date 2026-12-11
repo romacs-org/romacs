@@ -93,3 +93,43 @@ fn frame_snapshots_run_window_change_functions_on_changes() {
     assert_eq!(vm.eval_source("(prog1 (reverse wc-log) (setq window-size-change-functions nil window-buffer-change-functions nil))").unwrap().display().unwrap(),
                "(unchanged size mode-line buffer size)");
 }
+
+/// A new device scale at the same size is a size change, buffers unchanged;
+/// then `romacs-device-scale-change-functions' run with the frame, the old
+/// scale and the new one, which `romacs-device-scale' already answers.
+#[test]
+fn a_new_device_scale_runs_the_size_and_scale_functions() {
+    let mut vm = gnu_lisp(&[]);
+    vm.set_display_host(Some(Box::new(Pgtk)));
+    assert!(vm.open_display());
+    vm.eval_source(&tree_lisp::text("vm/window-change.el")).unwrap();
+    vm.eval_source(r#"(progn (delete-other-windows) (switch-to-buffer (get-buffer-create "sc-a")) (setq sc-log nil))"#).unwrap();
+    vm.frame_snapshot(800, 600).unwrap();
+    vm.frame_snapshot(800, 600).unwrap();
+    vm.eval_source(r"(progn
+  (add-hook 'window-size-change-functions (lambda (_) (push 'size sc-log)))
+  (add-hook 'window-buffer-change-functions (lambda (_) (push 'buffer sc-log)))
+  (add-hook 'romacs-device-scale-change-functions
+            (lambda (frame old new) (push (list (eq frame (selected-frame)) old new (romacs-device-scale)) sc-log))))").unwrap();
+    vm.frame_snapshot(800, 600).unwrap();
+    assert!(vm.set_device_scale(2.0));
+    vm.frame_snapshot(800, 600).unwrap();
+    vm.frame_snapshot(800, 600).unwrap();
+    assert_eq!(vm.eval_source("(reverse sc-log)").unwrap().display().unwrap(), "(size (t 1.0 2.0 2.0))");
+    assert!(vm.set_device_scale(1.5));
+    assert!(!vm.set_device_scale(1.5));
+    vm.frame_snapshot(1000, 600).unwrap();
+    assert_eq!(vm.eval_source("(reverse sc-log)").unwrap().display().unwrap(), "(size (t 1.0 2.0 2.0) size (t 2.0 1.5 1.5))",
+               "a size and scale change together run the size functions once");
+}
+
+/// A window system that answers nothing about fonts.
+struct Pgtk;
+impl romacs_vm::DisplayHost for Pgtk {
+    fn window_system(&self) -> &'static str { "pgtk" }
+    fn display_name(&self) -> String { String::new() }
+    fn list_fonts(&mut self, _: &romacs_vm::FontQuery) -> Vec<romacs_vm::FontEntity> { vec![] }
+    fn font_families(&mut self) -> Vec<String> { vec![] }
+    fn open_font(&mut self, _: &romacs_vm::FontEntity, _: i64) -> Option<romacs_vm::OpenedFont> { None }
+    fn char_font(&mut self, _: &romacs_vm::FaceFont, _: char) -> Option<(romacs_vm::OpenedFont, u32)> { None }
+}

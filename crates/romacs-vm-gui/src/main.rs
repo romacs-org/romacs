@@ -2001,10 +2001,10 @@ fn evaluate(
                     live_presentation.changed();
                     continue;
                 }
-                // A native model's, document view's or key's edge event runs
-                // its special-event binding, then the frame repaints. Its
-                // callbacks may read input: they get the keys queued ahead.
-                if live && matches!(event, InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_)) {
+                // A native model's, document view's, key edge's or surface stream
+                // end's event runs its special-event binding, then the frame
+                // repaints. Its callbacks may read input: the keys queued ahead.
+                if live && prompt::surface_special(&event) {
                     let lent = Lent { live: &mut live_presentation, width: &mut width, height: &mut height };
                     if run_surface_event(&mut vm, &host, lent, &event, sender)? {
                         return shutdown_editor(&mut vm, sender, exit::Exit::new("window-close", "", 0));

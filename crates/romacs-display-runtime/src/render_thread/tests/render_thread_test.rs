@@ -692,3 +692,18 @@ fn turning_face_transitions_off_settles_them_at_once() {
     assert!(!transitions.is_active(), "reduced motion lands the new colour at once");
     assert!(transitions.deadline().is_some(), "with one redraw to show it");
 }
+
+/// `(set-frame-parameter nil 'fullscreen ...)` reaches the frame's window,
+/// kept for its native window while that is still to be made.
+#[test]
+fn a_fullscreen_command_reaches_the_frames_window() {
+    use romacs_display_protocol::FrameFullscreen;
+    let mut app = make_test_app();
+    app.frame_windows.adopt_primary_frame_id(0x42);
+    for state in [FrameFullscreen::Full, FrameFullscreen::Maximized, FrameFullscreen::Off] {
+        app.handle_window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(0x42), state });
+        assert_eq!(app.frame_windows.primary_window().map(|window| window.fullscreen), Some(state));
+    }
+    app.handle_window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(0x99), state: FrameFullscreen::Full });
+    assert_eq!(app.frame_windows.primary_window().map(|window| window.fullscreen), Some(FrameFullscreen::Off), "another frame's");
+}

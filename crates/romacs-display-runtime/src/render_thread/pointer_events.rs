@@ -295,7 +295,7 @@ impl RenderApp {
         let (x, y) = window_state.render.mouse_pos;
         let (ev_x, ev_y, target_fid) = Self::pointer_target_for_frame_window(window_state, x, y);
         let hit =
-            Self::surface_target_for_frame_window(&window_state.render, target_fid, ev_x, ev_y)
+            Self::surface_target_for_frame_window(&window_state.render, target_fid, (ev_x, ev_y), Self::surfaces_of(self.renderer.as_ref(), window_state))
                 .filter(|(id, _, _)| self.models.contains(*id))
                 .map(|(id, u, v)| romacs_renderer_wgpu::model::GlyphHit { id, u, v });
         match state {
@@ -337,14 +337,14 @@ impl RenderApp {
         document_press: Option<u32>,
         documents: &mut romacs_renderer_wgpu::document::DocumentStore,
         model_wheel: &mut ModelWheel,
-        renderer: Option<&mut romacs_renderer_wgpu::WgpuRenderer>,
+        (renderer, scale): (Option<&mut romacs_renderer_wgpu::WgpuRenderer>, f32),
     ) -> bool {
         let (target_fid, ev_x, ev_y) = target;
         let mut dirty = false;
         // A press on a document view drags a selection over it.
         if let Some(id) = document_press
             && let Some((surface_id, u, v)) =
-                Self::surface_target_for_frame_window(render, target_fid, ev_x, ev_y)
+                Self::surface_target_for_frame_window(render, target_fid, (ev_x, ev_y), surface_hit::Surfaces { renderer: renderer.as_deref(), scale })
             && surface_id == id
             && documents.motion(id, (u, v))
         {
@@ -354,7 +354,7 @@ impl RenderApp {
         // leaves that model's glyph. Asked only while one is pending,
         // since the surface search reads every glyph in the frame.
         if model_wheel.pending_model().is_some() {
-            let over = Self::surface_target_for_frame_window(render, target_fid, ev_x, ev_y)
+            let over = Self::surface_target_for_frame_window(render, target_fid, (ev_x, ev_y), surface_hit::Surfaces { renderer: renderer.as_deref(), scale })
                 .map(|(id, _, _)| id);
             model_wheel.pointer_over(over);
         }
@@ -373,7 +373,7 @@ impl RenderApp {
         if let Some(renderer) = renderer
             && renderer.has_shader_surfaces()
             && let Some((surface_id, u, v)) =
-                Self::surface_target_for_frame_window(render, target_fid, ev_x, ev_y)
+                Self::surface_target_for_frame_window(render, target_fid, (ev_x, ev_y), surface_hit::Surfaces { renderer: Some(&*renderer), scale })
         {
             renderer.surface_mouse_hover(surface_id, u, v);
         }
@@ -426,8 +426,8 @@ impl RenderApp {
                     && let Some((surface_id, u, v)) = Self::surface_target_for_frame_window(
                         &window_state.render,
                         target_fid,
-                        ev_x,
-                        ev_y,
+                        (ev_x, ev_y),
+                        Self::surfaces_of(self.renderer.as_ref(), window_state),
                     )
                     && let Some(renderer) = self.renderer.as_mut()
                 {
@@ -492,7 +492,7 @@ impl RenderApp {
                 self.document_press,
                 &mut self.documents,
                 &mut self.model_wheel,
-                self.renderer.as_mut(),
+                (self.renderer.as_mut(), surface_hit::scale_of(window_state)),
             );
             if dirty {
                 window_state.render.mark_dirty();
@@ -582,7 +582,7 @@ impl RenderApp {
             let surface_hit = if self.modifiers == 0
                 && (!self.documents.is_empty() || !self.models.is_empty())
             {
-                Self::surface_target_for_frame_window(&window_state.render, target_fid, ev_x, ev_y)
+                Self::surface_target_for_frame_window(&window_state.render, target_fid, (ev_x, ev_y), Self::surfaces_of(self.renderer.as_ref(), window_state))
                     .map(|(surface_id, _, _)| surface_id)
             } else {
                 None

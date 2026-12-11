@@ -3606,6 +3606,7 @@ name = "romacs-layout-input"
 version = "0.1.2"
 dependencies = [
  "memchr",
+ "romacs-display-protocol",
  "romacs-snapshot",
 ]
 

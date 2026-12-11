@@ -244,6 +244,7 @@ impl PageScene {
             clip_rect: block.clip,
             slot_id: None,
             surface_id: SurfaceId::new(self.surfaces.placement),
+            presentation: romacs_display_protocol::SurfacePresentation::default(),
             x: (block.origin.x + shown.x0) as f32,
             y: (block.origin.y + shown.y0) as f32,
             width: shown.width() as f32,

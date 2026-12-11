@@ -290,6 +290,20 @@ impl Windows<'_> {
         Ok(())
     }
 
+    /// The window system's `fullscreen` handler (pgtkfns.c
+    /// `pgtk_set_fullscreen`) for FRAME: VALUE asks its native window to be
+    /// fullscreen, maximized or neither (`FrameFullscreen::of_parameter`);
+    /// a value naming none of these is only stored.
+    pub(crate) fn set_frame_fullscreen(&mut self, frame: Value, value: Value) -> std::result::Result<(), Fault> {
+        self.live_frame(frame)?;
+        let frame = if frame == Value::NIL { self.frame() } else { frame };
+        let name = (value != Value::NIL).then(|| self.vm.symbol_name_of(value).unwrap_or_default());
+        let Some(state) = romacs_display_protocol::FrameFullscreen::of_parameter(name.as_deref()) else { return Ok(()) };
+        let id = self.vm.frame(frame).map_err(internal)?.id;
+        self.vm.with_window_system_host(|host| host.set_frame_fullscreen(id, state));
+        Ok(())
+    }
+
     /// frame.c:286: the frame's type.
     pub(crate) fn frame_p(&mut self, object: Value) -> Value {
         if matches!(self.vm.object_if(object), Some(Object::Frame(_))) { self.vm.frame_type() } else { Value::NIL }

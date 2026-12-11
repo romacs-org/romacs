@@ -8,6 +8,7 @@ use crate::Vm;
 mod models;
 mod documents;
 mod key_edges;
+mod surface_streams;
 pub(crate) use models::Surfaces;
 
 /// An installed font face: GNU's font-entity, with styles in font.c's
@@ -127,6 +128,9 @@ pub trait DisplayHost {
     /// inactive, negative leaving its opacity alone, raised to LIMIT,
     /// `frame-alpha-lower-limit'.
     fn set_frame_alpha(&mut self, _frame: u64, _alpha: [f32; 2], _limit: f32) {}
+    /// Ask the native window of the frame the display knows as FRAME to
+    /// be STATE: a `fullscreen` setter (pgtkfns.c `pgtk_set_fullscreen`).
+    fn set_frame_fullscreen(&mut self, _frame: u64, _state: romacs_display_protocol::FrameFullscreen) {}
     /// Show CONFIG, the visual configuration Lisp asked for
     /// (`romacs--effect-set'): cursor motion, transitions, effects.
     fn set_visual_config(&mut self, _config: &romacs_display_protocol::VisualConfig) {}

@@ -235,6 +235,8 @@ pub enum FrameGlyph {
         clip_rect: Option<Rect>,
         slot_id: Option<DisplaySlotId>,
         surface_id: SurfaceId,
+        /// How the texture fits the glyph (`:fit`, `:aspect`, `:filter`).
+        presentation: crate::surface_fit::SurfacePresentation,
         x: f32,
         y: f32,
         width: f32,

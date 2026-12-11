@@ -128,6 +128,8 @@ pub enum InputEvent {
     /// A key's press or release by its place on the keyboard, while the
     /// evaluator asked for them (`ConfigCommand::KeyEdges`).
     KeyEdge(romacs_display_protocol::key_edge::KeyEdge),
+    /// External surface stream `stream_id`'s import thread ended, as `reason` says.
+    SurfaceStreamEnded { stream_id: u64, reason: romacs_display_protocol::SurfaceStreamEnd },
     /// Renderer installed this presentation as its drawing and hit-test source.
     /// This editor-snapshot lifetime event is neither GPU submission nor native
     /// display confirmation. Ingestion emits it independently of frame pacing.
@@ -246,6 +248,7 @@ pub fn is_discardable_user_input(event: &InputEvent) -> bool {
         | InputEvent::Document { .. }
         | InputEvent::Model { .. }
         | InputEvent::KeyEdge(_)
+        | InputEvent::SurfaceStreamEnded { .. }
         | InputEvent::PresentationActivated { .. } => false,
     }
 }
@@ -329,6 +332,8 @@ pub(crate) enum WindowCommand {
     SetFrameAlpha { frame: u64, alpha: [f32; 2], limit: f32 },
     /// Set a top-level frame's window title
     SetWindowTitle { frame: FrameRef, title: String },
+    /// Make a top-level frame's window fullscreen, maximized or neither.
+    SetFullscreen { frame: FrameRef, state: romacs_display_protocol::FrameFullscreen },
     /// One bounded admission owns creation, readiness and independent rollback.
     RealizeFrame {
         frame: FrameRef,
@@ -661,6 +666,7 @@ impl RenderComms {
             InputEvent::Model { .. } => "model",
             InputEvent::Document { .. } => "document",
             InputEvent::KeyEdge(_) => "key-edge",
+            InputEvent::SurfaceStreamEnded { .. } => "surface-stream-ended",
             InputEvent::PresentationActivated { .. } => "presentation-activated",
         }
     }

@@ -77,6 +77,8 @@ pub struct ImageCache {
     bind_group_layout: wgpu::BindGroupLayout,
     /// Sampler for image textures
     sampler: wgpu::Sampler,
+    /// The same, sampling nearest: surfaces with `:filter nearest`.
+    nearest_sampler: wgpu::Sampler,
     /// Total cached memory
     total_memory: usize,
     /// Monotonic clock stamping `CachedImage::last_access` (LRU order).
@@ -119,14 +121,15 @@ fn image_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-fn image_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+/// The sampler images and surfaces are drawn through, FILTER scaling.
+fn image_sampler(device: &wgpu::Device, filter: wgpu::FilterMode) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("Image Sampler"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge,
         address_mode_w: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
+        mag_filter: filter,
+        min_filter: filter,
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
         ..Default::default()
     })
@@ -164,7 +167,8 @@ impl ImageCache {
             residency: ImageResidencyLifecycle::default(),
             retained_images: RetainedImageSet::default(),
             bind_group_layout: image_bind_group_layout(device),
-            sampler: image_sampler(device),
+            sampler: image_sampler(device, wgpu::FilterMode::Linear),
+            nearest_sampler: image_sampler(device, wgpu::FilterMode::Nearest),
             total_memory: 0,
             access_clock: Cell::new(0),
         }
@@ -185,6 +189,11 @@ impl ImageCache {
     /// Get sampler (shared with shader surfaces)
     pub fn sampler(&self) -> &wgpu::Sampler {
         &self.sampler
+    }
+
+    /// The sampler a surface glyph with `:filter nearest` draws through.
+    pub fn nearest_sampler(&self) -> &wgpu::Sampler {
+        &self.nearest_sampler
     }
 
     /// Texture bytes resident in this cache.

@@ -12,6 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use crate::external_frames::{Binding, Gpu, Install, Shared, StreamId};
+use romacs_display_protocol::SurfaceStreamEnd;
 
 use super::RenderApp;
 
@@ -50,13 +51,18 @@ impl ExternalFrames {
     }
 
     /// Forget the sockets of the threads that ENDED, each by its stream
-    /// and serial: not a later thread's on the same stream.
-    fn forget_ended(&mut self, ended: &[(StreamId, u64)]) {
-        for (id, serial) in ended {
-            if self.reading.get(id).is_some_and(|(running, _)| running == serial) {
-                self.reading.remove(id);
+    /// and serial: not a later thread's on the same stream. The streams
+    /// whose own thread ended, and how: a thread ended by a detach, a new
+    /// attach or the exit was forgotten already.
+    fn forget_ended(&mut self, ended: &[(StreamId, u64, SurfaceStreamEnd)]) -> Vec<(StreamId, SurfaceStreamEnd)> {
+        let mut gone = vec![];
+        for &(id, serial, end) in ended {
+            if self.reading.get(&id).is_some_and(|(running, _)| *running == serial) {
+                self.reading.remove(&id);
+                gone.push((id, end));
             }
         }
+        gone
     }
 }
 
@@ -122,7 +128,9 @@ impl RenderApp {
     /// the windows showing them redraw (`redraw_written_surfaces`).
     pub(super) fn service_external_frames(&mut self) {
         let mail = self.external_frames.shared.take_mail();
-        self.external_frames.forget_ended(&mail.ended);
+        for (id, reason) in self.external_frames.forget_ended(&mail.ended) {
+            self.comms.send_input(crate::thread_comm::InputEvent::SurfaceStreamEnded { stream_id: id.0, reason });
+        }
         let installs = self.current_installs(mail.installs);
         let Some(renderer) = self.renderer.as_mut() else { return };
         for install in installs {
@@ -167,8 +175,8 @@ impl RenderApp {
         let serial = self.external_frames.serial;
         let started = std::thread::Builder::new().name(format!("romacs-frames-{}", id.0)).spawn(move || {
             let waker = proxy.clone();
-            crate::external_frames::run(id, &stream, Arc::clone(&shared), move || waker.wake_up());
-            shared.ended(id, serial);
+            let end = crate::external_frames::run(id, &stream, Arc::clone(&shared), move || waker.wake_up());
+            shared.ended(id, serial, end);
             proxy.wake_up();
         });
         match started {

@@ -155,6 +155,14 @@ impl WgpuRenderer {
         !self.caches.surface.is_empty()
     }
 
+    /// Surface ID's default fit and texture size in device pixels, which
+    /// placement reads (`romacs_display_protocol::surface_fit`): the hit test
+    /// asks the very values the draw used. None for a surface not held.
+    #[must_use]
+    pub fn surface_geometry(&self, id: u32) -> Option<(romacs_display_protocol::SurfaceFit, (u32, u32))> {
+        self.caches.surface.get(id).map(crate::shader_surface_cache::CachedShaderSurface::geometry)
+    }
+
     /// Route the pointer's hover position over a surface glyph into its
     /// `iMouse.xy`. `u`/`v` are that position normalized inside the composited
     /// quad (top-left origin); click state (`zw`) is untouched.
