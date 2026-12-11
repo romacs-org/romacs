@@ -551,6 +551,49 @@ fn a_key_never_overtakes_the_motion_that_waits() {
     drop(stall);
 }
 
+/// On a full input queue, motion settled into the outbox by a key stays
+/// ahead of that key and its key edge: they wait behind it, and the render
+/// thread waits for neither.
+#[test]
+fn a_key_on_a_full_queue_waits_behind_the_motion_before_it() {
+    use crate::host_types::FrontendKey;
+    let (mut app, emacs) = captured();
+    app.key_edges = true;
+    app.pointer_device_motion(None, (3.0, 5.0));
+    let filler = SurfacePointerEvent { surface_id: 0, kind: SurfacePointerKind::Leave, modifiers: 0, generation: 0 };
+    while app.comms.input_tx.try_send(InputEvent::SurfacePointer(filler)).is_ok() {}
+    let input = emacs.input_rx.clone();
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::iter::from_fn(|| input.recv_timeout(std::time::Duration::from_millis(500)).ok()).collect::<Vec<_>>()
+    });
+    let start = std::time::Instant::now();
+    // As the window's key event goes: the capture's flush, the edge, the key.
+    let a = key(winit::event::ElementState::Pressed, KeyCode::KeyA, "a", Some("a"));
+    app.pointer_window_event(WINDOW, &a);
+    app.send_key_edge(PhysicalKey::Code(KeyCode::KeyA), true, false);
+    let pressed = InputEvent::Key { key: FrontendKey::Character('a'), modifiers: 0, pressed: true, emacs_frame_id: 0x42 };
+    app.send_native_key(WINDOW, PhysicalKey::Code(KeyCode::KeyA), pressed, None);
+    let held = start.elapsed();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        app.flush_surface_pointer(romacs_display_protocol::frame_time::observe_platform_now());
+        if app.surface_pointers.deadline().is_none() || std::time::Instant::now() > deadline { break }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let heard: Vec<String> = reader.join().expect("the reader").into_iter()
+        .map(|event| match event { InputEvent::Tracked { event, .. } => *event, event => event })
+        .filter_map(|event| match event {
+            InputEvent::SurfacePointer(e) if e.surface_id == 9 => Some(format!("surface {}", e.kind.name())),
+            InputEvent::KeyEdge(_) => Some("key edge".to_owned()),
+            InputEvent::Key { .. } => Some("key".to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(held < std::time::Duration::from_millis(150), "the render thread waited {held:?}");
+    assert_eq!(heard, ["surface relative", "key edge", "key"]);
+}
+
 /// Lisp asking for capture GENERATION of surface 9, as `PaintSender` does:
 /// the command enters the channel, full or not.
 fn ask(emacs: &crate::thread_comm::EmacsComms, generation: u64) {

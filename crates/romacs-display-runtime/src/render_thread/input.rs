@@ -381,14 +381,16 @@ impl RenderApp {
         let Some(code) = physical_key_code(key) else { return };
         let (modifiers, held) = edge_modifiers(self.modifiers, self.edge_modifier_keys, code, pressed);
         self.edge_modifier_keys = held;
-        self.comms.send_input(InputEvent::KeyEdge(KeyEdge { code: Some(code), pressed, repeat, modifiers }));
+        let event = self.comms.prepared_input(InputEvent::KeyEdge(KeyEdge { code: Some(code), pressed, repeat, modifiers }));
+        self.send_after_pointer(event);
     }
 
     /// The window lost focus: every key the evaluator heard held is let
     /// go, as it will hear no release of them.
-    pub(super) fn reset_key_edges(&self) {
+    pub(super) fn reset_key_edges(&mut self) {
         if self.key_edges {
-            self.comms.send_input(InputEvent::KeyEdge(KeyEdge::RESET));
+            let event = self.comms.prepared_input(InputEvent::KeyEdge(KeyEdge::RESET));
+            self.send_after_pointer(event);
         }
     }
 

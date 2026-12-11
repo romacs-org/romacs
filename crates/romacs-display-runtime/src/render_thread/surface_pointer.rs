@@ -311,6 +311,17 @@ impl RenderApp {
         }
     }
 
+    /// EVENT, ready to queue (`EmacsComms::prepared_input`), lossless: it
+    /// waits for room only when no surface pointer event waits before it,
+    /// and otherwise waits behind those, never holding the render thread.
+    pub(super) fn send_after_pointer(&mut self, event: InputEvent) {
+        if self.surface_pointers.outbox.is_empty() {
+            self.comms.send_prepared(event);
+        } else {
+            self.send_in_order([event]);
+        }
+    }
+
     /// The loop is about to wait: the outbox goes as far as it can, then
     /// the motion waiting, if it is due and nothing is held back.
     pub(super) fn flush_surface_pointer(&mut self, now: EventTime) {

@@ -25,7 +25,10 @@ impl RenderApp {
         ingress: Option<romacs_display_protocol::frame_time::EventTime>,
     ) {
         let pressed = matches!(&event, InputEvent::Key { pressed: true, .. });
-        let read = self.comms.send_key_input_with_receipt(event, ingress);
+        let read = self.comms.prepared_key_input(event, ingress).and_then(|(event, receipt)| {
+            self.send_after_pointer(event);
+            receipt
+        });
         if pressed {
             self.key_repeats.queued(window, key, read);
             // The key may start a long command: look at the evaluator later.
@@ -685,12 +688,13 @@ impl RenderApp {
                     };
                     for ch in text.chars() {
                         if ch != '\0' {
-                            self.comms.send_input(InputEvent::Key {
+                            let event = self.comms.prepared_input(InputEvent::Key {
                                 key: FrontendKey::Character(ch),
                                 modifiers: 0,
                                 pressed: true,
                                 emacs_frame_id: self.emacs_frame_for_window_event(window_id),
                             });
+                            self.send_after_pointer(event);
                         }
                     }
                 }

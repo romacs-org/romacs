@@ -633,19 +633,31 @@ impl RenderComms {
 
     /// Native key repeats use evaluator consumption, not bridge dequeueing,
     /// to bound their backlog. Physical presses still use lossless delivery.
+    #[cfg(test)]
     pub(super) fn send_key_input_with_receipt(
         &self,
         event: InputEvent,
         ingress: Option<romacs_display_protocol::frame_time::EventTime>,
     ) -> Option<romacs_display_protocol::input_progress::InputReceipt> {
+        let (event, receipt) = self.prepared_key_input(event, ingress)?;
+        self.send_prepared(event);
+        receipt
+    }
+
+    /// Key EVENT, which the platform delivered at INGRESS, ready to queue,
+    /// with the receipt of a press: none when the quit hook took it.
+    pub(super) fn prepared_key_input(
+        &self,
+        event: InputEvent,
+        ingress: Option<romacs_display_protocol::frame_time::EventTime>,
+    ) -> Option<(InputEvent, Option<romacs_display_protocol::input_progress::InputReceipt>)> {
         if self.input_interrupt.as_ref().is_some_and(|hook| hook.interrupt(&event)) {
             return None;
         }
         let delivery = matches!(&event, InputEvent::Key { pressed: true, .. })
             .then(|| romacs_display_protocol::input_progress::InputDelivery::with_ingress(ingress));
         let receipt = delivery.as_ref().map(|delivery| delivery.receipt());
-        self.queue_input(event, delivery, false);
-        receipt
+        Some((self.stamped(event, delivery), receipt))
     }
 
     fn stamp_delivery(
@@ -698,6 +710,16 @@ impl RenderComms {
         // A full keyboard queue must not keep the close behind the turn
         // that needs it before it can read another event.
         if terminal && let Some(hook) = &self.input_interrupt { hook.window_closed(); }
+        self.deliver(event, log_delivery, event_name);
+    }
+
+    /// EVENT, ready to queue (`prepared_input`), lossless: waits for room.
+    pub(crate) fn send_prepared(&self, event: InputEvent) {
+        let (log_delivery, event_name) = (Self::should_log_delivery(&event), Self::event_name(&event));
+        self.deliver(event, log_delivery, event_name);
+    }
+
+    fn deliver(&self, event: InputEvent, log_delivery: bool, event_name: &str) {
         match self.input_tx.send(event) {
             Ok(()) => {
                 if log_delivery {
