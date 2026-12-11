@@ -1,5 +1,5 @@
-//! A frame drawn through the root picture equals the same frame drawn whole,
-//! byte for byte, over a sequence of frames: edits in either of two windows,
+//! A frame drawn from rows kept across frames equals the same frame drawn
+//! whole, byte for byte, over a sequence of frames: edits in either of two windows,
 //! a scroll, cursor moves and styles, a blink, a selection and a
 //! theme change, with a mode line, a border, a scroll bar, a boxed face and
 //! a wave underline on screen; at a whole and at a fractional device scale,
@@ -7,7 +7,9 @@
 use super::*;
 use romacs_display_protocol::face::UnderlineStyle;
 use romacs_display_protocol::frame_glyphs::{FringeBitmapData, FringeSide, WindowCursor};
-use romacs_renderer_wgpu::{PaintTarget, Painted, RootPicture, SnapshotSize};
+use romacs_renderer_wgpu::RowCache;
+
+use super::row_cache_test::rows_equal_whole;
 
 #[derive(Clone)]
 struct Scene {
@@ -267,121 +269,52 @@ fn sequence() -> Vec<(&'static str, Scene, bool)> {
     steps
 }
 
-fn through_picture_equals_whole(scale: f32, shared_slots: bool, alpha: f32) {
+fn through_rows_equals_whole(scale: f32, shared_slots: bool, alpha: f32) {
     let Some(mut h) = try_harness() else {
         eprintln!("SKIP: no GPU adapter");
         return;
     };
     h.renderer.set_scale_factor(scale);
-    let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
-    let mut order = Vec::new();
-    let mut kept = romacs_renderer_wgpu::RowCache::default();
+    let mut rows = RowCache::default();
+    let mut tessellated = std::collections::HashMap::new();
     for (name, scene, visible) in sequence() {
         let mut frame = scene_frame(&scene, scale, shared_slots);
         frame.background_alpha = alpha;
-        super::row_cache_test::rows_equal_whole(&mut h, &mut kept, &frame, scale, visible, name);
-        let mapping = mapping_for_scale(&frame, W, H, scale);
-        h.atlas.set_current_frame_fonts(frame.font_bindings());
-        let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(
-            &whole_view,
-            &frame,
-            &mut h.atlas,
-            mapping,
-            visible,
-        );
-        let whole = read_tex(&h.renderer, &whole_texture);
-        let (texture, view) = make_tex(&h.renderer, "through-picture");
-        let target = PaintTarget {
-            view: &view,
-            mapping,
-            cursor_visible: visible,
-        };
-        order.push((name, picture.paint(&mut h.renderer, &mut h.atlas, &frame, target)));
-        let through = read_tex(&h.renderer, &texture);
-        let differing = (0..W * H)
-            .filter(|&i| {
-                whole[i as usize * 4..i as usize * 4 + 4] != through[i as usize * 4..i as usize * 4 + 4]
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            differing.is_empty(),
-            "{name} at {scale}: {} pixels differ, at {:?}, the first: whole {:?}, through the picture {:?}",
-            differing.len(),
-            differing.iter().map(|i| (i % W, i / W)).collect::<Vec<_>>(),
-            differing.first().map(|&i| pxb(&whole, i % W, i / W)),
-            differing.first().map(|&i| pxb(&through, i % W, i / W)),
-        );
+        tessellated.insert(name, rows_equal_whole(&mut h, &mut rows, &frame, scale, visible, name).tessellated);
     }
-    // The picture did what each step asks of it, no more. A frame after one
-    // drawn directly pictures itself whole first.
-    let painted: std::collections::HashMap<_, _> = order.iter().copied().collect();
-    for pair in order.windows(2) {
-        if pair[0].1 == Painted::Direct {
-            assert!(
-                matches!(pair[1].1, Painted::Whole | Painted::Direct),
-                "{} after a direct frame: {:?}",
-                pair[1].0,
-                pair[1].1
-            );
-        }
+    // A row is tessellated only when what it draws changes; a cursor
+    // changes none.
+    for name in ["cursor blinks off", "cursor blinks on", "a bar cursor", "a hollow cursor", "nothing changed"] {
+        assert_eq!(tessellated[name], 0, "{name} tessellates nothing");
     }
-    let after_direct = |name: &str| {
-        order
-            .windows(2)
-            .any(|p| p[1].0 == name && p[0].1 == Painted::Direct)
-    };
-    assert_eq!(painted["start"], Painted::Direct, "nothing to compare with");
-    assert_eq!(
-        painted["cursor moves"],
-        Painted::Whole,
-        "a frame repeating one drawn directly is pictured"
-    );
-    for name in [
-        "cursor blinks off",
-        "cursor blinks on",
-        "a bar cursor",
-        "a hollow cursor",
-    ] {
-        if !after_direct(name) {
-            assert_eq!(painted[name], Painted::Clean, "{name} repaints nothing");
-        }
+    for name in ["cursor moves", "cursor moves down"] {
+        assert_eq!(tessellated[name], 1, "{name}: the mode line's row alone, which shows point's column");
     }
-    assert_eq!(
-        painted["cursor moves down"],
-        Painted::Regions(1),
-        "the mode line's row alone"
-    );
-    assert_eq!(
-        painted["a character is typed in the other window"],
-        Painted::Regions(1),
-        "its row, not the other window's"
-    );
-    assert_eq!(painted["a theme change"], Painted::Direct);
-    assert_eq!(painted["nothing changed"], Painted::Whole);
+    assert_eq!(tessellated["a character is typed in the other window"], 1, "its row, not the other window's");
+    assert!(tessellated["a theme change"] >= 6, "every row's paint changed");
 }
 
 #[test]
-fn a_frame_through_the_root_picture_equals_it_drawn_whole() {
-    through_picture_equals_whole(1.0, false, 1.0);
+fn a_frame_through_rows_equals_it_drawn_whole() {
+    through_rows_equals_whole(1.0, false, 1.0);
 }
 
 #[test]
-fn a_translucent_frame_through_the_root_picture_equals_it_drawn_whole() {
+fn a_translucent_frame_through_rows_equals_it_drawn_whole() {
     // A frame whose background lets the desktop through (`alpha-background').
-    through_picture_equals_whole(1.0, false, 0.9);
+    through_rows_equals_whole(1.0, false, 0.9);
 }
 
 #[test]
-fn a_frame_through_the_root_picture_equals_it_drawn_whole_where_rows_share_slots() {
+fn a_frame_through_rows_equals_it_drawn_whole_where_rows_share_slots() {
     // Rows two to a grid slot: the cursor inverts the glyph it covers, never
     // its slot-mate a row away, in the whole pass and in its patch alike.
-    through_picture_equals_whole(1.0, true, 1.0);
+    through_rows_equals_whole(1.0, true, 1.0);
 }
 
 #[test]
-fn a_frame_through_the_root_picture_equals_it_drawn_whole_at_a_fractional_scale() {
-    through_picture_equals_whole(1.5, false, 1.0);
+fn a_frame_through_rows_equals_it_drawn_whole_at_a_fractional_scale() {
+    through_rows_equals_whole(1.5, false, 1.0);
 }
 
 
@@ -424,52 +357,18 @@ fn a_filled_box_matches_whole_over_adjacent_ink() {
         frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
         frame_b.add_stretch((20.0, 25.0, frame_b.slot_row(25.0)), (4.0, 5.0), Color::new(0.2, 0.7, 0.2, 0.53), FaceId::new(1), romacs_display_protocol::frame_glyphs::StretchLook::default());
 
-        h.atlas.set_current_frame_fonts(frame.font_bindings());
-        let mapping = mapping_for_scale(&frame, W, H, scale);
-        let (expected_texture, expected_view) = make_tex(&h.renderer, label);
-        let (actual_texture, actual_view) = make_tex(&h.renderer, label);
-        let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
-        let mut previous = None;
-        let mut kept = romacs_renderer_wgpu::RowCache::default();
+        let mut rows = RowCache::default();
+        let mut previous: Option<Vec<u8>> = None;
         for (step, visible) in [("first", true), ("warm", true), ("blinked", false), ("shown", true)] {
-            super::row_cache_test::rows_equal_whole(&mut h, &mut kept, &frame, scale, visible, label);
-            h.renderer.render_frame_glyphs(
-                &expected_view,
-                &frame,
-                &mut h.atlas,
-                mapping,
-                visible,
-            );
-            let expected = read_tex(&h.renderer, &expected_texture);
-            let painted = picture.paint(
-                &mut h.renderer,
-                &mut h.atlas,
-                &frame,
-                PaintTarget {
-                    view: &actual_view,
-                    mapping,
-                    cursor_visible: visible,
-                },
-            );
-            let actual = read_tex(&h.renderer, &actual_texture);
-            let differing: Vec<_> = expected.chunks_exact(4).zip(actual.chunks_exact(4))
-                .enumerate().filter(|(_, (a, b))| a != b).collect();
-            assert!(
-                differing.is_empty(),
-                "{label}, {step}, {painted:?}: {} pixels differ, first {:?}",
-                differing.len(),
-                differing.first().map(|(i, (a, b))| (i % W as usize, i / W as usize, a, b)),
-            );
-            if let Some(previous) = previous.as_ref().filter(|_| step != "warm") {
-                assert_ne!(&expected, previous, "{label}, {step} must visibly change");
+            let drawn = rows_equal_whole(&mut h, &mut rows, &frame, scale, visible, &format!("{label}, {step}"));
+            if step != "first" {
+                assert_eq!(drawn.tessellated, 0, "{label}, {step}: the rows are kept");
             }
-            let expected_path = match (step, base_alpha == 1.0) {
-                (_, false) | ("first", true) => Painted::Direct,
-                ("warm", true) => Painted::Whole,
-                _ => Painted::Clean,
-            };
-            assert_eq!(painted, expected_path, "{label}, {step}");
-            previous = Some(expected);
+            let whole = super::row_cache_test::whole(&mut h, &frame, scale, visible);
+            if let Some(previous) = previous.as_ref().filter(|_| step != "warm") {
+                assert_ne!(&whole, previous, "{label}, {step} must visibly change");
+            }
+            previous = Some(whole);
         }
     }
 }
@@ -531,133 +430,23 @@ fn typing_frame(lines: [&str; 2], (row, col): (u32, u16)) -> FrameGlyphBuffer {
 }
 
 #[test]
-fn typing_through_the_root_picture_equals_whole_frames() {
-    use Painted::{Clean, Direct, Regions, Whole};
-
+fn typing_through_rows_equals_whole_frames() {
     let mut h = try_harness().expect("typing pixel comparison requires an offscreen GPU adapter");
-    let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
+    // Each step's lines and cursor, and the rows it tessellates.
     let steps = [
-        (["WiW", ""], (0, 3), Direct),
-        (["WiW", ""], (0, 3), Whole),
-        (["WiWi", ""], (0, 4), Regions(1)),
+        (["WiW", ""], (0, 3), 1),
+        (["WiW", ""], (0, 3), 0),
+        (["WiWi", ""], (0, 4), 1),
         // Inserting the cluster wraps it to the next row. The empty cursor
         // slot follows two glyphs tied at the preceding column.
-        (["WiWi", "@"], (1, 1), Regions(1)),
-        (["WiWi", "@"], (1, 0), Clean),
-        (["WiW@", ""], (0, 3), Regions(1)),
-        (["WiW", ""], (0, 3), Regions(1)),
+        (["WiWi", "@"], (1, 1), 1),
+        (["WiWi", "@"], (1, 0), 0),
+        (["WiW@", ""], (0, 3), 1),
+        (["WiW", ""], (0, 3), 0),
     ];
-    let mut kept = romacs_renderer_wgpu::RowCache::default();
-    for (step, (lines, cursor, expected)) in steps.into_iter().enumerate() {
-        let frame = typing_frame(lines, cursor);
-        super::row_cache_test::rows_equal_whole(&mut h, &mut kept, &frame, 1.0, true, &format!("typing step {step}"));
-        let mapping = mapping_for(&frame, W, H);
-        h.atlas.set_current_frame_fonts(frame.font_bindings());
-        h.renderer.render_frame_glyphs(
-            &h.view, &frame, &mut h.atlas, mapping, true,
-        );
-        let whole = read_back(&h);
-        let target = PaintTarget { view: &h.view, mapping, cursor_visible: true };
-        let painted = picture.paint(&mut h.renderer, &mut h.atlas, &frame, target);
-        let retained = read_back(&h);
-        assert!(retained == whole, "typing step {step}, {lines:?}, cursor {cursor:?}");
-        assert_eq!(painted, expected, "typing step {step}, {lines:?}");
-    }
-}
-
-/// A box cursor moving off the short-ascent glyph under a tall header line
-/// (`cursor_test::tall_header_frame`) and back, the glyphs unchanged: the
-/// picture shows each frame as the whole pass draws it, the glyph it left
-/// in its own colours and the one it reached in the cursor's.
-#[test]
-fn a_cursor_moving_under_a_tall_header_line_patches_as_drawn_whole() {
-    let Some(mut h) = try_harness() else {
-        return;
-    };
-    h.renderer.cursor_look = romacs_display_protocol::CursorLookConfig {
-        style: romacs_display_protocol::CursorLookStyle::Plain,
-        ..Default::default()
-    };
-    let on_icon = super::cursor_test::tall_header_frame(CursorStyle::FilledBox, Some(Color::BLACK));
-    let mut on_a = on_icon.clone();
-    let cursor = &mut on_a.window_cursors[0];
-    (cursor.x, cursor.y, cursor.width, cursor.height) = (7.0, 16.0, 7.0, 12.0);
-    cursor.char_cell = Some(romacs_display_protocol::CharCell { x: 7.0, width: 7.0, byte: None });
-    let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
-    let mut painted = Vec::new();
-    for (name, frame) in [("first", &on_icon), ("pictured", &on_icon), ("moved", &on_a), ("back", &on_icon)] {
-        let mapping = mapping_for(frame, W, H);
-        h.atlas.set_current_frame_fonts(frame.font_bindings());
-        let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true);
-        let whole = read_tex(&h.renderer, &whole_texture);
-        let (texture, view) = make_tex(&h.renderer, "through-picture");
-        let target = PaintTarget { view: &view, mapping, cursor_visible: true };
-        painted.push(picture.paint(&mut h.renderer, &mut h.atlas, frame, target));
-        assert_eq!(whole, read_tex(&h.renderer, &texture), "{name}: the picture differs from the whole pass");
-    }
-    assert_eq!(&painted[2..], &[Painted::Clean, Painted::Clean], "cursor moves repaint only the cursors' patches");
-}
-
-/// A box narrower and shorter than the character it covers (a box run's
-/// side, a glyph taller than point's row): the whole pass draws all of the
-/// character in the cursor's colours, and so must the cursor's patch.
-#[test]
-fn a_box_smaller_than_its_character_patches_all_of_it() {
-    let Some(mut h) = try_harness() else {
-        return;
-    };
-    h.renderer.cursor_look = romacs_display_protocol::CursorLookConfig {
-        style: romacs_display_protocol::CursorLookStyle::Plain,
-        ..Default::default()
-    };
-    let mut frame = filled_box_frame();
-    let cursor = &mut frame.window_cursors[0];
-    (cursor.x, cursor.width, cursor.height) = (19.0, 2.0, 4.0);
-    let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
-    let mut moved = frame.clone();
-    moved.window_cursors[0].x = 60.0;
-    moved.window_cursors[0].char_cell = None;
-    for (name, frame) in [("first", &frame), ("pictured", &frame), ("moved", &moved), ("back", &frame)] {
-        let mapping = mapping_for(frame, W, H);
-        h.atlas.set_current_frame_fonts(frame.font_bindings());
-        let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true);
-        let whole = read_tex(&h.renderer, &whole_texture);
-        let (texture, view) = make_tex(&h.renderer, "through-picture");
-        let target = PaintTarget { view: &view, mapping, cursor_visible: true };
-        picture.paint(&mut h.renderer, &mut h.atlas, frame, target);
-        assert_eq!(whole, read_tex(&h.renderer, &texture), "{name}: the picture differs from the whole pass");
-    }
-}
-
-/// A box clamped to the text area's edge off the character it shows on,
-/// partly scrolled out on the left (`cursor_test::scrolled_frame`), and
-/// moved there from the character after it: the picture shows each frame
-/// as the whole pass draws it.
-#[test]
-fn a_cursor_clamped_off_its_character_patches_as_drawn_whole() {
-    let Some(mut h) = try_harness() else {
-        return;
-    };
-    h.renderer.cursor_look = romacs_display_protocol::CursorLookConfig {
-        style: romacs_display_protocol::CursorLookStyle::Plain,
-        ..Default::default()
-    };
-    let on_b = super::cursor_test::scrolled_frame(Color::BLACK);
-    let mut on_c = on_b.clone();
-    let cursor = &mut on_c.window_cursors[0];
-    (cursor.x, cursor.char_cell) = (15.0, Some(romacs_display_protocol::CharCell { x: 15.0, width: 10.0, byte: None }));
-    let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
-    for (name, frame) in [("first", &on_c), ("pictured", &on_c), ("moved", &on_b), ("back", &on_c)] {
-        let mapping = mapping_for(frame, W, H);
-        h.atlas.set_current_frame_fonts(frame.font_bindings());
-        let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, true);
-        let whole = read_tex(&h.renderer, &whole_texture);
-        let (texture, view) = make_tex(&h.renderer, "through-picture");
-        let target = PaintTarget { view: &view, mapping, cursor_visible: true };
-        picture.paint(&mut h.renderer, &mut h.atlas, frame, target);
-        assert_eq!(whole, read_tex(&h.renderer, &texture), "{name}: the picture differs from the whole pass");
+    let mut rows = RowCache::default();
+    for (step, (lines, cursor, tessellated)) in steps.into_iter().enumerate() {
+        let drawn = rows_equal_whole(&mut h, &mut rows, &typing_frame(lines, cursor), 1.0, true, &format!("typing step {step}, {lines:?}"));
+        assert_eq!(drawn.tessellated, tessellated, "typing step {step}, {lines:?}");
     }
 }

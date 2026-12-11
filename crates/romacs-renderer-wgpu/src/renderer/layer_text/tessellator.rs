@@ -5,7 +5,7 @@
 use crate::glyph_atlas::SubpixelBin;
 use rustc_hash::FxHashSet;
 
-use romacs_display_protocol::frame_glyphs::{DisplaySlotId, FrameGlyph, MaterializedFaceData};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 use romacs_display_protocol::present_trace::{self, Stage};
 use romacs_display_protocol::types::{FaceId, Rect};
 
@@ -110,11 +110,8 @@ impl SeenGlyphKeys {
 struct CharPaint<'g> {
     index: usize,
     glyph: &'g FrameGlyph,
-    slot_id: DisplaySlotId,
     face_id: FaceId,
     font_size: f32,
-    /// Its advance cell in the target.
-    cell: Rect,
     /// Its origin in whole device pixels, and the subpixel bins of the rest.
     origin: (f32, f32),
     bins: (SubpixelBin, SubpixelBin),
@@ -191,7 +188,7 @@ impl TextTessellator<'_, '_> {
 
     /// The face-derived paint of GLYPH, character INDEX.
     fn char_paint<'g>(&mut self, index: usize, glyph: &'g FrameGlyph) -> Option<CharPaint<'g>> {
-        let FrameGlyph::Char { slot_id, x, y, baseline, width, height, face_id, clip_rect, .. } = glyph else {
+        let FrameGlyph::Char { x, y, baseline, width, height, face_id, clip_rect, .. } = glyph else {
             return None;
         };
         let face_id = FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect).face_id();
@@ -215,10 +212,8 @@ impl TextTessellator<'_, '_> {
         Some(CharPaint {
             index,
             glyph,
-            slot_id: *slot_id,
             face_id,
             font_size: rf.font_size,
-            cell: Rect::new(*x + offset.0, *y + offset.1, *width, *height),
             origin: (x_int as f32, y_int as f32),
             bins: (x_bin, y_bin),
             strict: moved(*clip_rect, offset),
@@ -291,7 +286,6 @@ impl TextTessellator<'_, '_> {
         let sf = self.renderer.scale_factor;
         let (left, top) = ((paint.origin.0 + metrics.bearing_x) / sf, (paint.origin.1 - metrics.bearing_y) / sf);
         let ink = Rect::new(left, top, content.width() as f32 / sf, content.height() as f32 / sf);
-        super::super::root_picture::reach::note(paint.slot_id.window_id.get(), paint.cell, ink);
         if self.skip_ink::<INK_ONLY>(out, paint.index, ink, paint.ink_clip) {
             return;
         }

@@ -30,7 +30,7 @@ fn through_rows(h: &mut Harness, rows: &mut RowCache, frame: &FrameGlyphBuffer, 
 }
 
 /// FRAME at SCALE drawn whole.
-fn whole(h: &mut Harness, frame: &FrameGlyphBuffer, scale: f32, visible: bool) -> Vec<u8> {
+pub(super) fn whole(h: &mut Harness, frame: &FrameGlyphBuffer, scale: f32, visible: bool) -> Vec<u8> {
     let mapping = mapping_for_scale(frame, W, H, scale);
     let (texture, view) = make_tex(&h.renderer, "whole");
     h.renderer.render_frame_glyphs(&view, frame, &mut h.atlas, mapping, visible);
@@ -166,4 +166,21 @@ fn a_frame_that_repeats_the_last_replays_it_with_its_surface_s_new_pixels() {
     let moved = band_frame(1.0, 8.0, 1, 8, true);
     let scrolled = rows_equal_whole(&mut h, &mut rows, &moved, 1.0, false, "scrolled");
     assert_eq!((scrolled.replayed, scrolled.tessellated), (0, 1), "a scroll by a row tessellates the row that entered");
+}
+
+#[test]
+fn rows_kept_under_another_frame_background_equal_it_drawn_whole() {
+    // The same glyphs and faces, the frame's background and its opacity
+    // changed: what the kept rows draw from them follows.
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut rows = RowCache::default();
+    let frame = band_frame(1.0, 8.0, 0, 0, false);
+    rows_equal_whole(&mut h, &mut rows, &frame, 1.0, false, "opaque");
+    let mut translucent = frame.clone();
+    (translucent.background, translucent.background_alpha) = (Color::rgb(0.2, 0.3, 0.4), 0.9);
+    rows_equal_whole(&mut h, &mut rows, &translucent, 1.0, false, "translucent");
+    rows_equal_whole(&mut h, &mut rows, &frame, 1.0, false, "opaque again");
 }

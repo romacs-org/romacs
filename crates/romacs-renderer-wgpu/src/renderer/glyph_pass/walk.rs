@@ -123,7 +123,6 @@ impl WgpuRenderer {
         let frame = params.frame_glyphs;
         let mut stats = GlyphRenderStats::new();
         count_text(frame.glyphs.iter(), &mut stats);
-        crate::cost::add_rows(stats.rows_tessellated);
         crate::cost::add(crate::cost::GLYPHS_WALKED, frame.glyphs.len());
         let mut seen = super::super::stats::stats_enabled().then(SeenGlyphKeys::default);
         let tessellated = self.tessellate(params, frame.glyphs.iter(), atlas, seen.as_mut());

@@ -16,6 +16,7 @@
 //! drawing it would resolve them against the wrong table.
 
 use crate::render_thread::frame_stats;
+use romacs_display_protocol::call_count;
 use crate::render_thread::frame_windows::GuiFrameRenderState;
 
 #[cfg(test)]
@@ -41,52 +42,16 @@ pub(super) fn render_frame_root_glyphs(
     // The cursor's light is the renderer's before any root is painted: a
     // child frame drawn after the root reads it too.
     renderer.cursor_focused = render.cursor.focused();
-    let size = romacs_renderer_wgpu::SnapshotSize::new(renderer.width(), renderer.height())
-        .filter(|_| pictured(frame));
-    if let Some(size) = size
-        && render.compositor.root_picture.as_ref().is_none_or(|picture| !picture.fits(size))
-    {
-        render.compositor.root_picture = Some(romacs_renderer_wgpu::RootPicture::new(renderer, size));
-    }
     let atlas = render.compositor.glyph_atlas.as_mut().unwrap();
-    match render.compositor.root_picture.as_mut().filter(|_| size.is_some()) {
-        Some(picture) => {
-            let target = romacs_renderer_wgpu::PaintTarget {
-                view: surface_view,
-                mapping: present_mapping,
-                cursor_visible,
-            };
-            let painted = picture.paint(renderer, atlas, frame, target);
-            if painted == romacs_renderer_wgpu::Painted::Clean {
-                frame_stats::count(&frame_stats::RETAINED_ROOT_BLITS);
-            }
-        }
-        None => renderer.render_frame_glyphs(
-            surface_view,
-            frame,
-            atlas,
-            present_mapping,
-            cursor_visible,
-        ),
+    let rows = render.compositor.root_picture.get_or_insert_with(romacs_renderer_wgpu::RowCache::default);
+    let replays = call_count::of(romacs_renderer_wgpu::cost::ROOT_REPLAYS);
+    renderer.render_frame_rows(surface_view, frame, atlas, rows, present_mapping, cursor_visible);
+    if call_count::of(romacs_renderer_wgpu::cost::ROOT_REPLAYS) > replays {
+        frame_stats::count(&frame_stats::RETAINED_ROOT_BLITS);
     }
 
     // The root pass draws the panes (VM2-PANE-CHROME).
     frame_stats::add(&frame_stats::CHROME_DIVIDER_QUADS, renderer.take_pane_quads() as u64);
-}
-
-/// Whether FRAME's root pass is drawn through the root picture: whether its
-/// pixels, cursors apart, are a function of its glyphs, tables and settings
-/// alone. Not with media glyphs, whose textures
-/// change under the frame; nor under `ROMACS_DISABLE_RETAINED_ROOT`, read
-/// once.  A translucent frame is pictured too: through the picture it holds
-/// the same pixels, alpha and all, as its whole pass draws
-/// (root_picture_test, translucent).
-fn pictured(
-    frame: &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
-) -> bool {
-    static DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    !frame.glyphs.has_media()
-        && !*DISABLED.get_or_init(|| std::env::var_os("ROMACS_DISABLE_RETAINED_ROOT").is_some())
 }
 
 #[allow(clippy::too_many_arguments)]

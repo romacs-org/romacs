@@ -295,17 +295,10 @@ impl WgpuRenderer {
     /// with the backgrounds so it sits below the text (magit's section
     /// fold arrows).
     fn push_fringe(&self, out: &mut Vec<RectInstance>, frame: &FrameGlyphBuffer, glyph: &FrameGlyph, (dx, dy): (f32, f32)) {
-        let FrameGlyph::FringeBitmap { window_id, x, y, width, height, bitmap_index, face_id, .. } = glyph else { return };
+        let FrameGlyph::FringeBitmap { x, y, width, height, bitmap_index, face_id, .. } = glyph else { return };
         let Some(bitmap) = frame.fringe_bitmaps.get(bitmap_index) else { return };
         let face = frame.resolved_face(*face_id);
-        let start = out.len();
         self.render_fringe_bitmap(out, *x + dx, *y + dy, *width, *height, &face.fg, bitmap);
-        // A bitmap wider than its column spills past it.
-        super::root_picture::reach::note_points(
-            window_id.get(),
-            Rect::new(*x + dx, *y + dy, *width, *height),
-            out[start..].iter().flat_map(RectInstance::corners),
-        );
     }
 
     /// Draw background RECTS at OPACITY, the frame's: replacing what is

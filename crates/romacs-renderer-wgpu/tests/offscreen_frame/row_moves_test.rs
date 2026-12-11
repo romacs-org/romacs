@@ -1,17 +1,17 @@
-//! A scrolled frame drawn through the root picture equals it drawn whole,
-//! byte for byte: scrolls up and down by a line, by several and by more
+//! A scrolled frame drawn from rows kept across frames equals it drawn
+//! whole, byte for byte: scrolls up and down by a line, by several and by more
 //! than a window, over rows of mixed heights, past an image whose box is
 //! larger than it and a fringe bitmap wider than its column, with the
 //! cursor moving as it scrolls; at device scales one, two and one and a
-//! half (where nothing moves), with ink that leaves its rows, with a fringe bitmap that tiles in
+//! half, with ink that leaves its rows, with a fringe bitmap that tiles in
 //! a period the rows' heights are no multiple of, with a border its clip
 //! cuts, and with an underline whose first glyphs change face as its row
-//! moves. A scroll by a line repaints the row that entered and no other.
+//! moves. A scroll by a line tessellates the row that entered and no other.
+use super::row_cache_test::rows_equal_whole;
 use super::*;
-use romacs_display_protocol::call_count;
 use romacs_display_protocol::frame_glyphs::{FringeBitmapData, FringeSide};
 use romacs_display_protocol::types::Rect;
-use romacs_renderer_wgpu::{PaintTarget, Painted, RootPicture, SnapshotSize};
+use romacs_renderer_wgpu::RowCache;
 
 const ROW: f32 = 8.0;
 const CELL: f32 = 5.0;
@@ -50,7 +50,7 @@ struct View {
 }
 
 /// What a session's frames hold besides plain text.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "independent things a test frame may hold")]
 struct Extras {
     /// A line whose glyphs leave its row.
@@ -220,28 +220,30 @@ fn view_frame(view: View, scale: f32, extras: Extras) -> FrameGlyphBuffer {
     frame
 }
 
-/// The views a session scrolls through, and the text rows a scroll by a
-/// line repaints at a whole scale, where it moves the rest.
-fn scrolls() -> Vec<(&'static str, View, Option<u64>)> {
+/// The views a session scrolls through, and the rows each tessellates
+/// at a scale of one with plain text: those no frame before it drew.
+fn scrolls() -> Vec<(&'static str, View, u64)> {
     let at = |first, cursor| View { first, cursor, lead: UNDER };
     vec![
-        ("start", at(0, (0, 0)), None),
-        ("the start again", at(0, (0, 0)), None),
-        ("down a line", at(1, (0, 0)), Some(1)),
-        ("down a line past the image", at(2, (0, 0)), Some(1)),
-        ("up a line", at(1, (0, 0)), Some(1)),
-        ("up a line as the underline's head changes face", View { lead: UNDER_LOW, ..at(0, (0, 0)) }, None),
-        ("down a line again", at(1, (0, 0)), None),
-        ("down three lines", at(4, (0, 0)), Some(2)),
-        ("down a line onto the taller lines", at(5, (1, 2)), None),
-        ("down a line with the cursor moving", at(6, (2, 3)), None),
-        ("a taller line leaves", at(9, (0, 0)), None),
-        ("another", at(10, (0, 0)), None),
-        ("down past a window", at(30, (0, 0)), None),
-        ("there again", at(30, (0, 0)), None),
-        ("up past a window", at(13, (0, 1)), None),
-        ("there again too", at(13, (0, 1)), None),
-        ("up a line again", at(12, (0, 1)), Some(1)),
+        ("start", at(0, (0, 0)), 8),
+        ("the start again", at(0, (0, 0)), 0),
+        ("down a line", at(1, (0, 0)), 1),
+        ("down a line past the image", at(2, (0, 0)), 1),
+        ("up a line", at(1, (0, 0)), 0),
+        ("up a line as the underline's head changes face", View { lead: UNDER_LOW, ..at(0, (0, 0)) }, 0),
+        ("down a line again", at(1, (0, 0)), 0),
+        ("down three lines", at(4, (0, 0)), 1),
+        // The rows below the taller lines lie at new offsets from their
+        // origins, and the mode line's row holds a new cursor row.
+        ("down a line onto the taller lines", at(5, (1, 2)), 1),
+        ("down a line with the cursor moving", at(6, (2, 3)), 2),
+        ("a taller line leaves", at(9, (0, 0)), 3),
+        ("another", at(10, (0, 0)), 3),
+        ("down past a window", at(30, (0, 0)), 7),
+        ("there again", at(30, (0, 0)), 0),
+        ("up past a window", at(13, (0, 1)), 5),
+        ("there again too", at(13, (0, 1)), 0),
+        ("up a line again", at(12, (0, 1)), 0),
     ]
 }
 
@@ -255,110 +257,81 @@ fn load_image(h: &mut Harness) {
     upload_test_image(&mut h.renderer, IMAGE, (6, 6), rgba);
 }
 
-fn scrolled_through_picture_equals_whole(scale: f32, extras: Extras) {
+fn scrolled_through_rows_equals_whole(scale: f32, extras: Extras) {
     let Some(mut h) = try_harness() else {
         eprintln!("SKIP: no GPU adapter");
         return;
     };
     h.renderer.set_scale_factor(scale);
     load_image(&mut h);
-    let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
-    let bands = call_count::of(romacs_renderer_wgpu::cost::BANDS_MOVED);
-    let mut kept = romacs_renderer_wgpu::RowCache::default();
-    for (name, view, entered) in scrolls() {
-        let frame = view_frame(view, scale, extras);
-        super::row_cache_test::rows_equal_whole(&mut h, &mut kept, &frame, scale, true, name);
-        let mapping = mapping_for_scale(&frame, W, H, scale);
-        h.atlas.set_current_frame_fonts(frame.font_bindings());
-        let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, &frame, &mut h.atlas, mapping, true);
-        let whole = read_tex(&h.renderer, &whole_texture);
-        let (texture, view) = make_tex(&h.renderer, "through-picture");
-        let target = PaintTarget { view: &view, mapping, cursor_visible: true };
-        let rows = call_count::of(romacs_renderer_wgpu::cost::ROWS_TESSELLATED);
-        let painted = picture.paint(&mut h.renderer, &mut h.atlas, &frame, target);
-        let rows = call_count::of(romacs_renderer_wgpu::cost::ROWS_TESSELLATED) - rows;
-        let through = read_tex(&h.renderer, &texture);
-        let differing = (0..W * H)
-            .filter(|&i| whole[i as usize * 4..i as usize * 4 + 4] != through[i as usize * 4..i as usize * 4 + 4])
-            .collect::<Vec<_>>();
-        assert!(
-            differing.is_empty(),
-            "{name} at {scale}, {painted:?}: {} pixels differ, at {:?}, the first: whole {:?}, through the picture {:?}",
-            differing.len(),
-            differing.iter().map(|i| (i % W, i / W)).collect::<Vec<_>>(),
-            differing.first().map(|&i| pxb(&whole, i % W, i / W)),
-            differing.first().map(|&i| pxb(&through, i % W, i / W)),
-        );
-        if let Some(entered) = entered.filter(|_| (scale - 1.0).abs() < f32::EPSILON && !(extras.inky || extras.tiled || extras.bordered || extras.underlined || extras.paned || extras.cornered)) {
-            assert!(matches!(painted, Painted::Regions(_)), "{name}: {painted:?}");
-            assert_eq!(rows, entered, "{name}: the rows that entered, and no other");
+    let mut rows = RowCache::default();
+    for (name, view, tessellated) in scrolls() {
+        let drawn = rows_equal_whole(&mut h, &mut rows, &view_frame(view, scale, extras), scale, true, name);
+        if (scale - 1.0).abs() < f32::EPSILON && extras == Extras::default() {
+            assert_eq!(drawn.tessellated, tessellated, "{name}: the rows no frame before drew, and no other");
         }
     }
-    if (extras.paned || extras.cornered) && (scale - 1.5).abs() > f32::EPSILON {
-        assert!(call_count::of(romacs_renderer_wgpu::cost::BANDS_MOVED) > bands, "bands move under the pane's edge");
-    }
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole() {
-    scrolled_through_picture_equals_whole(1.0, Extras::default());
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole() {
+    scrolled_through_rows_equals_whole(1.0, Extras::default());
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole_at_a_scale_of_two() {
-    scrolled_through_picture_equals_whole(2.0, Extras::default());
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole_at_a_scale_of_two() {
+    scrolled_through_rows_equals_whole(2.0, Extras::default());
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole_at_a_fractional_scale() {
-    // No band moves at a scale that is no whole number: every frame is
-    // repainted, and still equals the frame drawn whole.
-    scrolled_through_picture_equals_whole(1.5, Extras::default());
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole_at_a_fractional_scale() {
+    // Rows move whole device pixels only from origins two logical pixels
+    // apart: a row is kept under its offset from its origin.
+    scrolled_through_rows_equals_whole(1.5, Extras::default());
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole_where_ink_leaves_its_rows() {
-    scrolled_through_picture_equals_whole(1.0, Extras { inky: true, ..Extras::default() });
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole_where_ink_leaves_its_rows() {
+    scrolled_through_rows_equals_whole(1.0, Extras { inky: true, ..Extras::default() });
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole_where_a_fringe_tiles() {
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole_where_a_fringe_tiles() {
     // A row moves by eight pixels, the tiles' phase by two of three.
-    scrolled_through_picture_equals_whole(1.0, Extras { tiled: true, ..Extras::default() });
+    scrolled_through_rows_equals_whole(1.0, Extras { tiled: true, ..Extras::default() });
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole_where_a_border_is_clipped() {
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole_where_a_border_is_clipped() {
     // The border runs the window's height, its clip two rows of it: moved
     // with the rows, its visible stretch would move too.
-    scrolled_through_picture_equals_whole(1.0, Extras { bordered: true, ..Extras::default() });
+    scrolled_through_rows_equals_whole(1.0, Extras { bordered: true, ..Extras::default() });
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole_in_a_pane() {
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole_in_a_pane() {
     // The pane's corners and edges stay where the rows move under them; its
-    // top edge lies on the first row and is drawn over each band moved.
-    scrolled_through_picture_equals_whole(1.0, Extras { paned: true, ..Extras::default() });
+    // top edge lies on the first row and is drawn over the rows moved.
+    scrolled_through_rows_equals_whole(1.0, Extras { paned: true, ..Extras::default() });
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole_in_a_pane_at_a_scale_of_two() {
-    scrolled_through_picture_equals_whole(2.0, Extras { paned: true, ..Extras::default() });
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole_in_a_pane_at_a_scale_of_two() {
+    scrolled_through_rows_equals_whole(2.0, Extras { paned: true, ..Extras::default() });
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole_beside_a_pane_s_corner() {
-    // Ink far from the rows reaches past its cell: the rows' band, drawn
-    // by its own ink, stays clear of the corner beside it, and moves.
-    scrolled_through_picture_equals_whole(1.0, Extras { cornered: true, ..Extras::default() });
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole_beside_a_pane_s_corner() {
+    // Ink far from the rows reaches past its cell: the fringe bitmap is
+    // drawn apart from the rows, and the rows beside it move.
+    scrolled_through_rows_equals_whole(1.0, Extras { cornered: true, ..Extras::default() });
 }
 
 #[test]
-fn a_scrolled_frame_through_the_root_picture_equals_it_drawn_whole_where_an_underline_changes_its_head() {
+fn a_scrolled_frame_through_rows_equals_it_drawn_whole_where_an_underline_changes_its_head() {
     // The underline run takes its line from its first glyphs, which change
     // face as the row moves; its shorter tail does not change.
-    scrolled_through_picture_equals_whole(1.0, Extras { underlined: true, ..Extras::default() });
+    scrolled_through_rows_equals_whole(1.0, Extras { underlined: true, ..Extras::default() });
 }
 
 /// Two underlined faces whose lines lie two pixels apart in a 12-pixel row.
@@ -416,35 +389,12 @@ fn drawn_whole(h: &mut Harness, frame: &FrameGlyphBuffer) -> Vec<u8> {
     read_tex(&h.renderer, &texture)
 }
 
-/// FRAMES painted in turn through one picture at SCALE, each against it
-/// drawn whole, byte for byte; the bands the picture moved.
-fn through_picture(h: &mut Harness, frames: &[FrameGlyphBuffer], scale: f32) -> u64 {
+/// FRAMES drawn in turn through one row cache at SCALE, each against it
+/// drawn whole, byte for byte; the rows reused.
+fn through_rows(h: &mut Harness, frames: &[FrameGlyphBuffer], scale: f32) -> u64 {
     h.renderer.set_scale_factor(scale);
-    let mut picture = RootPicture::new(&h.renderer, SnapshotSize::new(W, H).unwrap());
-    let bands = call_count::of(romacs_renderer_wgpu::cost::BANDS_MOVED);
-    let mut kept = romacs_renderer_wgpu::RowCache::default();
-    for (at, frame) in frames.iter().enumerate() {
-        super::row_cache_test::rows_equal_whole(h, &mut kept, frame, scale, false, &format!("frame {at}"));
-        let mapping = mapping_for_scale(frame, W, H, scale);
-        h.atlas.set_current_frame_fonts(frame.font_bindings());
-        let (whole_texture, whole_view) = make_tex(&h.renderer, "whole");
-        h.renderer.render_frame_glyphs(&whole_view, frame, &mut h.atlas, mapping, false);
-        let whole = read_tex(&h.renderer, &whole_texture);
-        let (texture, view) = make_tex(&h.renderer, "through-picture");
-        let target = PaintTarget { view: &view, mapping, cursor_visible: false };
-        let painted = picture.paint(&mut h.renderer, &mut h.atlas, frame, target);
-        let through = read_tex(&h.renderer, &texture);
-        let differing: Vec<u32> = (0..W * H)
-            .filter(|&i| whole[i as usize * 4..i as usize * 4 + 4] != through[i as usize * 4..i as usize * 4 + 4])
-            .collect();
-        assert!(
-            differing.is_empty(),
-            "frame {at} at {scale}, {painted:?}: {} pixels differ, at {:?}",
-            differing.len(),
-            differing.iter().map(|i| (i % W, i / W)).collect::<Vec<_>>(),
-        );
-    }
-    call_count::of(romacs_renderer_wgpu::cost::BANDS_MOVED) - bands
+    let mut rows = RowCache::default();
+    frames.iter().enumerate().map(|(at, frame)| rows_equal_whole(h, &mut rows, frame, scale, false, &format!("frame {at}")).reused).sum()
 }
 
 #[test]
@@ -470,12 +420,12 @@ fn a_scrolled_window_beside_an_underlined_neighbour_equals_it_drawn_whole() {
         return;
     };
     let frames = [0, 0, 1].map(|first| seam_frame(&SEAM_ROWS, first, true));
-    assert!(through_picture(&mut h, &frames, 1.0) > 0, "the right window's rows move");
+    assert!(through_rows(&mut h, &frames, 1.0) > 0, "the right window's rows move");
 }
 
 #[test]
 #[expect(clippy::cast_precision_loss, reason = "the test surface's few pixels")]
-fn a_band_moved_to_a_dimmed_pane_s_edge_at_seven_times_equals_it_drawn_whole() {
+fn a_row_moved_to_a_dimmed_pane_s_edge_at_seven_times_equals_it_drawn_whole() {
     // At 7x a pane 9 logical pixels tall has its bottom edge on device row
     // 62, a seventh of a pixel above its end. Rows three tall move from 1
     // and 4 to 3 and 6, into the edge: the edge is drawn over them, and the
@@ -510,7 +460,7 @@ fn a_band_moved_to_a_dimmed_pane_s_edge_at_seven_times_equals_it_drawn_whole() {
     };
     let old = frame([(1.0, "ab"), (4.0, "cd")]);
     let new = frame([(3.0, "ab"), (6.0, "cd")]);
-    assert!(through_picture(&mut h, &[old.clone(), old, new], 7.0) > 0, "the rows move");
+    assert!(through_rows(&mut h, &[old.clone(), old, new], 7.0) > 0, "the rows move");
 }
 
 /// Two windows side by side, rows ROW tall: the left one showing lines from
@@ -549,16 +499,16 @@ fn split_frame(left: usize, right: usize) -> FrameGlyphBuffer {
 }
 
 #[test]
-fn a_band_moved_beside_another_window_keeps_that_window_s_reach() {
+fn a_row_moved_beside_another_window_keeps_that_window_s_reach() {
     // The left window scrolls over the rows where the right window's bitmap
     // reaches past its cells; then the right window scrolls the bitmap's
-    // row down. Its band holds the bitmap's ink.
+    // row down. The bitmap's ink, past its cells, is drawn whole.
     let Some(mut h) = try_harness() else {
         eprintln!("SKIP: no GPU adapter");
         return;
     };
     let frames = [(0, 1), (0, 1), (1, 1), (1, 0)].map(|(left, right)| split_frame(left, right));
-    assert!(through_picture(&mut h, &frames, 1.0) > 0, "the windows' rows move");
+    assert!(through_rows(&mut h, &frames, 1.0) > 0, "the windows' rows move");
 }
 
 /// One window's rows ROW tall from x 10, showing lines from FIRST, and a
@@ -588,14 +538,14 @@ fn beside_frame(first: usize, at: f32) -> FrameGlyphBuffer {
 }
 
 #[test]
-fn a_band_moved_past_its_window_s_bitmap_keeps_the_bitmap_s_reach() {
+fn a_row_moved_past_its_window_s_bitmap_keeps_the_bitmap_s_reach() {
     // The text's rows scroll down over the heights of the bitmap beside
     // them, which stays; then the rows and the bitmap scroll down together.
-    // The second band holds all the bitmap's ink.
+    // All the bitmap's ink is drawn.
     let Some(mut h) = try_harness() else {
         eprintln!("SKIP: no GPU adapter");
         return;
     };
     let frames = [(2, 16.0), (2, 16.0), (1, 16.0), (0, 24.0)].map(|(first, at)| beside_frame(first, at));
-    assert!(through_picture(&mut h, &frames, 1.0) > 0, "the rows move");
+    assert!(through_rows(&mut h, &frames, 1.0) > 0, "the rows move");
 }

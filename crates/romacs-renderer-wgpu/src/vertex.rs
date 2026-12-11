@@ -47,12 +47,6 @@ impl RectInstance {
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         instance_layout::<Self>(&Self::ATTRIBUTES)
     }
-
-    /// Its top-left and bottom-right corners.
-    pub fn corners(&self) -> [[f32; 2]; 2] {
-        let [left, top, right, bottom] = self.bounds;
-        [[left, top], [right, bottom]]
-    }
 }
 
 /// How a stream encodes a solid rectangle: as six triangle-list vertices,

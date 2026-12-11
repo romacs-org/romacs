@@ -2,7 +2,7 @@
 //!
 //! The compositor holds the immutable editor scene the render thread is
 //! currently presenting, plus every piece of renderer-owned visual state
-//! layered over it: the retained root picture, cursor visuals, child-frame
+//! layered over it: the root pass's kept rows, cursor visuals, child-frame
 //! presentations, and media surfaces.
 //!
 //! GNU-compatible editor state stays authoritative and changes atomically;
@@ -38,10 +38,10 @@ pub(crate) struct FrameCompositor {
     pub glyph_atlas: Option<WgpuGlyphAtlas>,
     /// Content of the scene changed: the next frame must repaint layers.
     pub dirty: bool,
-    /// The root glyph pass's cursorless picture, kept up to date by the
-    /// rows each frame changes (`romacs_renderer_wgpu::RootPicture`; the
-    /// pass decides when a frame is drawn through it, `render_pass::scene`).
-    pub(in crate::render_thread) root_picture: Option<romacs_renderer_wgpu::RootPicture>,
+    /// The root glyph pass's rows, kept across frames
+    /// (`romacs_renderer_wgpu::RowCache`, `render_pass::scene`). Its
+    /// instances sample the glyph atlas: it goes with it on a device reset.
+    pub(in crate::render_thread) root_picture: Option<romacs_renderer_wgpu::RowCache>,
     /// The surfaces the last presented picture referenced, root and child
     /// frames, drawn or not: the window to redraw when one is written.
     shown_surfaces: HashSet<u32>,

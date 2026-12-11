@@ -6,7 +6,6 @@ use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, Resolve
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::glyph_pass::GlyphPassOptions;
 use super::{PassPipelines, WgpuRenderer};
-use super::scissor::SurfaceScissor;
 use romacs_display_protocol::frame_glyphs::{CursorStyle, FrameGlyphBuffer};
 use romacs_display_protocol::types::{Color, Rect};
 
@@ -167,7 +166,7 @@ impl WgpuRenderer {
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
     ) {
-        self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, None, None);
+        self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, None);
     }
 
     /// Render the root frame's glyphs onto VIEW whole, placed by MAPPING,
@@ -182,12 +181,11 @@ impl WgpuRenderer {
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
     ) {
-        self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, None, Some(rows));
+        self.render_frame_glyphs_impl(view, frame_glyphs, glyph_atlas, mapping, cursor_visible, Some(rows));
     }
 
-    /// Render the root frame's glyphs onto VIEW: the whole picture, cleared
-    /// to the frame's background, or with PATCH the part of the picture in
-    /// that device-pixel rect, the rest kept; from ROWS' rows when given.
+    /// Render the root frame's glyphs onto VIEW, cleared to the frame's
+    /// background; from ROWS' rows when given.
     pub(super) fn render_frame_glyphs_impl(
         &mut self,
         view: &wgpu::TextureView,
@@ -195,22 +193,11 @@ impl WgpuRenderer {
         glyph_atlas: &mut WgpuGlyphAtlas,
         mapping: romacs_display_protocol::PresentMapping,
         cursor_visible: bool,
-        patch: Option<(u32, u32, u32, u32)>,
         rows: Option<&mut super::RowCache>,
     ) {
         assert_frame_mapping(mapping, frame_glyphs);
         let surface = mapping.surface();
-        let load = match patch {
-            // A retained frame may briefly describe cells outside a newly
-            // resized surface. An empty clip has no pixels to update and
-            // must not become an invalid WGPU scissor.
-            Some(rect) => match SurfaceScissor::intersect(rect, surface.device_width().get(), surface.device_height().get()) {
-                Some(scissor) => (wgpu::LoadOp::Load, Some(scissor)),
-                None => return,
-            },
-            None => (wgpu::LoadOp::Clear(root_clear_color(frame_glyphs)), None),
-        };
-        let options = GlyphPassOptions { load: load.0, scissor: load.1 };
+        let options = GlyphPassOptions { load: wgpu::LoadOp::Clear(root_clear_color(frame_glyphs)), scissor: None };
         if self.may_reset_arenas() {
             self.arenas.begin_frame();
         }
@@ -222,7 +209,7 @@ impl WgpuRenderer {
             cursor_visible,
             cursor_inverse_video: self.active_cursor_inverse_video(frame_glyphs, cursor_visible),
             device_scale: surface.device_scale(),
-            glyph_cull_bounds: options.scissor.map(|clip| clip.cull_bounds(surface.device_scale())),
+            glyph_cull_bounds: None,
             offset: (0.0, 0.0),
         };
         let whole;

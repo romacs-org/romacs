@@ -18,12 +18,12 @@ mod gl33_test;
 mod ink_test;
 #[path = "offscreen_frame/opacity_test.rs"]
 mod opacity_test;
-#[path = "offscreen_frame/root_picture_test.rs"]
-mod root_picture_test;
-#[path = "offscreen_frame/root_picture_moves_test.rs"]
-mod root_picture_moves_test;
 #[path = "offscreen_frame/row_cache_test.rs"]
 mod row_cache_test;
+#[path = "offscreen_frame/row_moves_test.rs"]
+mod row_moves_test;
+#[path = "offscreen_frame/row_scenes_test.rs"]
+mod row_scenes_test;
 #[path = "offscreen_frame/steady_state_test.rs"]
 mod steady_state_test;
 use romacs_display_protocol::frame_glyphs::{

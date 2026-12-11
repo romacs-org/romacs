@@ -194,15 +194,12 @@ impl WgpuRenderer {
             self.add_rect(vertices, gx, baseline_y - *ascent / 3.0, *width, ul_thick.max(1.0), &color);
         }
         super::clip::clip_new_rects(vertices, start, moved(paint.clip(), params.offset).as_ref());
-        // A wave or a low underline can leave the cell.
-        super::root_picture::reach::note_points(window_id.get(), Rect::new(gx, gy, *width, *height),
-                                                vertices[start..].iter().flat_map(RectInstance::corners));
     }
 
     /// Add the lines GLYPH, a stretch, takes from its face to VERTICES,
     /// clipped as it is.
     fn push_stretch_lines(&self, vertices: &mut Vec<RectInstance>, params: &FrameParams<'_>, glyph: &FrameGlyph) {
-        let FrameGlyph::Stretch { window_id, x, y, width, height, face_id, clip_rect, .. } = glyph else { return };
+        let FrameGlyph::Stretch { x, y, width, height, face_id, clip_rect, .. } = glyph else { return };
         let (frame, (dx, dy)) = (params.frame_glyphs, params.offset);
         let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
         let Some(face) = frame.faces.get(&paint.face_id()) else { return };
@@ -229,8 +226,6 @@ impl WgpuRenderer {
             self.add_rect(vertices, gx, baseline_y - ascent / 3.0, *width, ul_thick.max(1.0), &color);
         }
         super::clip::clip_new_rects(vertices, start, moved(paint.clip(), params.offset).as_ref());
-        super::root_picture::reach::note_points(window_id.get(), Rect::new(gx, gy, *width, *height),
-                                                vertices[start..].iter().flat_map(RectInstance::corners));
     }
 
     /// Add SPANS' fills and edges to FILLS and EDGES, each pass's apart:
@@ -241,12 +236,9 @@ impl WgpuRenderer {
         for span in spans {
             let pass = usize::from(span.row_role.is_chrome());
             self.append_required_box_background_fill_geometry(&mut fills[pass], span, dx, dy);
-            let start = edges[pass].len();
             if let Some(face) = params.faces.get(&span.face_id) {
                 self.append_box_border_geometry(&mut edges[pass], span, face, params.device_scale, dx, dy);
             }
-            super::root_picture::reach::note_points(span.window, Rect::new(span.x + dx, span.y + dy, span.width, span.height),
-                                                    edges[pass][start..].iter().flat_map(RectInstance::corners));
         }
     }
 }
