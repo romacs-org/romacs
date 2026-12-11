@@ -5,7 +5,7 @@
 use crate::glyph_atlas::SubpixelBin;
 use rustc_hash::FxHashSet;
 
-use romacs_display_protocol::frame_glyphs::{DisplaySlotId, FrameGlyph, GlyphRowRole, MaterializedFaceData};
+use romacs_display_protocol::frame_glyphs::{DisplaySlotId, FrameGlyph, MaterializedFaceData};
 use romacs_display_protocol::present_trace::{self, Stage};
 use romacs_display_protocol::types::{FaceId, Rect};
 
@@ -16,15 +16,12 @@ use super::super::super::vertex::{CoverageGlyphInstance, GlyphVertex};
 use super::super::WgpuRenderer;
 use super::super::clip::{FacePaint, clip_geometry, moved};
 use super::super::frame_pass::FrameParams;
-use super::super::glyphs::{
-    CHAR_OVERLAP_MIN_AXIS, RenderedCharBounds, RenderedGlyphGeometry, coverage_background_color,
-    coverage_foreground_color,
-};
+use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::overhang::{PageRuns, clip_coverage, push_coverage};
 use super::super::text_geometry::snap_glyph_origin;
 
 /// One pass's glyph quad streams, split by pipeline and batched by atlas
-/// page, with the drawn characters' bounds for the geometry diagnostics.
+/// page.
 #[derive(Default)]
 pub(in crate::renderer) struct TextStreams {
     pub(super) mask: PageRuns<CoverageGlyphInstance>,
@@ -32,7 +29,6 @@ pub(in crate::renderer) struct TextStreams {
     pub(super) color: PageRuns<[GlyphVertex; 6]>,
     /// Coverage past the text area, blended over what is there.
     pub(super) overhang: PageRuns<CoverageGlyphInstance>,
-    pub(super) bounds: Vec<RenderedCharBounds>,
     pub(super) ink: Option<Vec<Option<Rect>>>,
 }
 
@@ -57,7 +53,6 @@ struct CharPaint<'g> {
     index: usize,
     glyph: &'g FrameGlyph,
     slot_id: DisplaySlotId,
-    row_role: GlyphRowRole,
     face_id: FaceId,
     font_size: f32,
     /// Its advance cell in the target.
@@ -73,17 +68,6 @@ struct CharPaint<'g> {
     bg: [f32; 4],
 }
 
-impl CharPaint<'_> {
-    /// Its character as the geometry diagnostics name it.
-    fn label(&self) -> String {
-        match self.glyph {
-            FrameGlyph::Char { composed: Some(text), .. } => text.to_string(),
-            FrameGlyph::Char { char, .. } => char.to_string(),
-            _ => String::new(),
-        }
-    }
-}
-
 /// The per-glyph atlas tessellation of one text pass.
 pub(in crate::renderer) struct TextTessellator<'r, 'p> {
     pub(in crate::renderer) renderer: &'r WgpuRenderer,
@@ -93,8 +77,6 @@ pub(in crate::renderer) struct TextTessellator<'r, 'p> {
     /// Where the looked-up keys are counted, when the stats count them.
     pub(in crate::renderer) seen: Option<&'r mut SeenGlyphKeys>,
     pub(in crate::renderer) glyph_face_cache: Option<(FaceId, MaterializedFaceData)>,
-    /// Collect [`RenderedCharBounds`] for the geometry diagnostics.
-    pub(in crate::renderer) geometry_diagnostics: bool,
 }
 
 /// Whether FRAME's text may draw subpixel masks through ATLAS: only over
@@ -109,7 +91,7 @@ impl TextTessellator<'_, '_> {
     /// to CLIP instead.
     #[inline]
     fn skip_ink<const INK_ONLY: bool>(&self, out: &mut TextStreams, index: usize, ink: Rect, clip: Option<Rect>) -> bool {
-        if !self.geometry_diagnostics && self.params.glyph_cull_bounds.is_some_and(|bounds| !bounds.intersects(&ink)) {
+        if self.params.glyph_cull_bounds.is_some_and(|bounds| !bounds.intersects(&ink)) {
             return true;
         }
         if !INK_ONLY { return false; }
@@ -149,7 +131,7 @@ impl TextTessellator<'_, '_> {
 
     /// The face-derived paint of GLYPH, character INDEX.
     fn char_paint<'g>(&mut self, index: usize, glyph: &'g FrameGlyph) -> Option<CharPaint<'g>> {
-        let FrameGlyph::Char { slot_id, x, y, baseline, width, height, face_id, row_role, clip_rect, .. } = glyph else {
+        let FrameGlyph::Char { slot_id, x, y, baseline, width, height, face_id, clip_rect, .. } = glyph else {
             return None;
         };
         let face_id = FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect).face_id();
@@ -174,7 +156,6 @@ impl TextTessellator<'_, '_> {
             index,
             glyph,
             slot_id: *slot_id,
-            row_role: *row_role,
             face_id,
             font_size: rf.font_size,
             cell: Rect::new(*x + offset.0, *y + offset.1, *width, *height),
@@ -261,18 +242,6 @@ impl TextTessellator<'_, '_> {
             bg_color: paint.bg,
         };
         let Some(quad) = clip_coverage(quad, paint.ink_clip.as_ref()) else { return };
-        let [x0, y0, x1, y1] = quad.bounds;
-        if self.geometry_diagnostics && x1 - x0 > CHAR_OVERLAP_MIN_AXIS && y1 - y0 > CHAR_OVERLAP_MIN_AXIS {
-            out.bounds.push(RenderedCharBounds {
-                glyph_index: paint.index,
-                row_role: paint.row_role,
-                slot_id: paint.slot_id,
-                label: paint.label(),
-                face_id: paint.face_id,
-                font_size: paint.font_size,
-                geometry: RenderedGlyphGeometry::new(paint.cell, Rect::new(x0, y0, x1 - x0, y1 - y0), ink),
-            });
-        }
         if matches!(entry, AnyAtlasEntry::Color(_)) {
             out.color.push(entry, color_quad(&quad));
             return;

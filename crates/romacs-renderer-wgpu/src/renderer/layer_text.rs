@@ -18,7 +18,6 @@ use super::super::vertex::{QUAD_VERTICES, RectInstance};
 use super::frame_pass::{BoxSpanSet, FrameParams, FramePassCtx};
 use super::glyph_pass::GlyphLayers;
 use super::overhang::draw_page_runs;
-use super::glyphs::{glyph_geometry_diagnostics_enabled, log_rendered_char_overlaps, trace_face_debug_enabled};
 use super::{GlyphRenderStats, WgpuRenderer};
 
 /// One text pass's decoration lines, kept apart by kind so they draw as
@@ -61,7 +60,6 @@ impl WgpuRenderer {
             cursor_inverse_video: None,
             device_scale,
             glyph_cull_bounds: Some(area),
-            face_debug_call_id: 0,
             offset: (0.0, 0.0),
         };
         let enable_subpixel = subpixel_allowed(atlas, frame);
@@ -69,7 +67,7 @@ impl WgpuRenderer {
         TextTessellator {
             renderer: self, atlas, params: &params, enable_subpixel,
             seen: None,
-            glyph_face_cache: None, geometry_diagnostics: false,
+            glyph_face_cache: None,
         }.tessellate::<true>(&mut out, false);
         out.ink.unwrap_or_default()
     }
@@ -88,7 +86,6 @@ impl WgpuRenderer {
         glyph_atlas: &mut WgpuGlyphAtlas,
         stats: &mut GlyphRenderStats,
     ) {
-        let geometry_diagnostics = glyph_geometry_diagnostics_enabled();
         for (pass, (streams, lines)) in layers.text.iter().zip(&layers.lines).enumerate() {
             let want_overlay = pass == 1;
             // === Step 3: buffer media, then overlay backgrounds before overlay text ===
@@ -96,14 +93,9 @@ impl WgpuRenderer {
                 self.draw_buffer_media(ctx);
                 self.draw_overlay_background_layer(ctx, &layers.box_spans, &layers.overlay_backgrounds);
             }
-            if geometry_diagnostics {
-                let frame_id = ctx.params.frame_glyphs.frame_placement.frame().get();
-                let pass_name = if want_overlay { "overlay" } else { "text" };
-                log_rendered_char_overlaps(frame_id, pass_name, &streams.bounds);
-            }
             self.draw_box_borders(ctx, want_overlay, &layers.box_spans);
             self.draw_stretch_vectors(ctx, want_overlay);
-            self.draw_text_glyph_batches(ctx, want_overlay, glyph_atlas, streams, stats);
+            self.draw_text_glyph_batches(ctx, glyph_atlas, streams, stats);
             // Underlines, overlines and strike-throughs, over the glyphs.
             self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), lines);
         }
@@ -117,21 +109,10 @@ impl WgpuRenderer {
     fn draw_text_glyph_batches(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
-        want_overlay: bool,
         glyph_atlas: &WgpuGlyphAtlas,
         streams: &TextStreams,
         stats: &mut GlyphRenderStats,
     ) {
-        if trace_face_debug_enabled() {
-            tracing::info!(
-                "face-debug call={} milestone=after_glyph_loop overlay={} mask={} subpixel={} color={}",
-                ctx.params.face_debug_call_id,
-                want_overlay,
-                streams.mask.len(),
-                streams.subpixel.len(),
-                streams.color.len()
-            );
-        }
         let pass = &mut ctx.pass;
         // Grayscale coverage keeps the foreground/background contract of LCD masks.
         let grayscale =

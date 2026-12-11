@@ -40,10 +40,6 @@ impl<T> PageRuns<T> {
         }
     }
 
-    pub(super) fn len(&self) -> usize {
-        self.quads.len()
-    }
-
     /// Each run's atlas entry and the range of its quads.
     fn runs(&self) -> impl Iterator<Item = (AnyAtlasEntry, Range<u32>)> + '_ {
         let index = |i: usize| u32::try_from(i).unwrap_or(u32::MAX);

@@ -162,7 +162,6 @@ impl WgpuRenderer {
             cursor_inverse_video: self.active_cursor_inverse_video(frame, cursor_visible),
             device_scale,
             glyph_cull_bounds: scissor.map(|scissor| scissor.cull_bounds(device_scale)),
-            face_debug_call_id: 0,
             offset: content.offset,
         };
         let layers = self.collect_glyph_layers(&params, atlas);

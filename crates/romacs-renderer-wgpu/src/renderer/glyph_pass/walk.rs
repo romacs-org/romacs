@@ -9,7 +9,6 @@ use romacs_display_protocol::present_trace::Stage;
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::super::vertex::RectInstance;
 use super::super::frame_pass::{BoxSpanAccumulator, BoxSpanSet, FrameParams};
-use super::super::glyphs::{glyph_geometry_diagnostics_enabled, trace_face_debug_enabled};
 use super::super::layer_backgrounds::{BackgroundBuckets, RowBgBands, RowBgBandsBuilder};
 use super::super::layer_text::{PassLines, SeenGlyphKeys, TextStreams, TextTessellator, subpixel_allowed};
 use super::super::{GlyphRenderStats, WgpuRenderer};
@@ -69,13 +68,8 @@ impl WgpuRenderer {
             frame.frame_placement.frame().get(),
             frame.presentation_id,
         );
-        if trace_face_debug_enabled() {
-            tracing::info!("face-debug call={} milestone=before_glyph_loop", params.face_debug_call_id);
-        }
         let enable_subpixel = subpixel_allowed(atlas, frame);
-        let geometry_diagnostics = glyph_geometry_diagnostics_enabled();
-        let mut text =
-            TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None, geometry_diagnostics };
+        let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None };
         let mut out = Emitted::default();
         for (index, glyph) in frame.glyphs.iter().enumerate() {
             self.push_background(&mut out.backgrounds, params, bands, glyph);
