@@ -17,7 +17,7 @@ drivers, the MCP bridge, and the chat/board UI.
   (queue/draft), `lisp/agents/romacs-agent-kept.el` (snapshots), `lisp/agents/romacs-agent-fold.el`
   (folding), `lisp/agents/romacs-agent-wake.el` (wakes/asks; read back by `lisp/agents/romacs-agent-incoming.el`), `lisp/agents/romacs-agent-reap.el`,
   `lisp/agents/romacs-agent-delegate.el`, `lisp/agents/romacs-agent-sent.el`, `lisp/agents/romacs-agent-task-read.el`,
-  `lisp/agents/romacs-agent-tools.el`, `lisp/agents/romacs-agent-context.el` (context),
+  `lisp/agents/romacs-agent-tools.el`, `lisp/agents/romacs-agent-diagnose.el` (failed eval as data), `lisp/agents/romacs-agent-context.el` (context),
   `lisp/agents/romacs-agent-rows.el` (rows), and leaf bridges (`lisp/agents/romacs-agent-gnosis.el`,
   `lisp/agents/romacs-agent-documents.el`, `lisp/agents/romacs-agent-browser.el`, `lisp/agents/romacs-agent-mail.el`, `lisp/agents/romacs-agent-term.el`). Chat log DAG:
   `lisp/agents/romacs-agent-log-core.el` -> `lisp/agents/romacs-agent-log-blocks.el` ->

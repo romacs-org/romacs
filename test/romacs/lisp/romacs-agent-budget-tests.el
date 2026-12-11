@@ -42,7 +42,7 @@ text and whether it is an error."
                 "(let ((end (+ (float-time) 5))) (while (< (float-time) end)) 'ran-out)" 100)))
     (should failed)
     (should (string-prefix-p "Deadline: the call ran past its budgetMs" text))
-    (should (string-suffix-p "budgetMs: 100" text))
+    (should (string-suffix-p "budgetMs: 100" (car (split-string text "\n"))))
     (should (string-match-p "run-at-time" text))
     (should (string-match-p "isolate-spawn" text))
     (should (string-match-p "romacs_dev_guide \"sleep-for\"" text))
@@ -55,7 +55,7 @@ text and whether it is an error."
     (pcase-let ((`(,text . ,failed) (romacs-agent-budget-tests--eval "(sleep-for 0.5) 'slept" 100)))
       (should failed)
       (should (string-prefix-p "Deadline: the call ran past its budgetMs" text))
-      (should (string-suffix-p "budgetMs: 100" text))
+      (should (string-suffix-p "budgetMs: 100" (car (split-string text "\n"))))
       (should (< (- (float-time) start) 5)))))
 
 (ert-deftest romacs-agent-budget-a-quit-before-the-budget-stays-a-quit ()

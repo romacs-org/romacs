@@ -31,7 +31,7 @@
 (require 'romacs-agent-wake)
 (require 'romacs-agent-reap)
 (require 'romacs-agent-delegate)
-(require 'romacs-agent-budget)
+(require 'romacs-agent-diagnose)
 
 ;; A session's calls are a log, calls.jsonl in its directory: one line per
 ;; state a call reaches, appended (no rewrite per call).  A new server
@@ -253,9 +253,9 @@ call stays running until its answer is ready."
 ;;; Evaluation
 
 (defun romacs-agent-tools--eval (arguments)
-  "`romacs_eval' with a budget."
+  "`romacs_eval' with a budget and a diagnosed failure."
   (romacs-mcp--instance arguments)
-  (romacs-agent-budget-call
+  (romacs-agent-diagnose-call
    arguments
    ;; A command the agent's code starts gets no editor launch variable
    ;; either (`romacs-agent--editor-variable-p').
@@ -519,10 +519,10 @@ the user sees what an agent changed.  VERB names it."
 (romacs-mcp-register-tool
  "romacs_eval"
  "Evaluate Emacs Lisp in the running editor (its buffers, frames and state) and return the last value printed. \
-Runs at a wait point of the editor's command loop; C-g or budgetMs (default 0, none) quits it at its next \
-safepoint. instance (from romacs_identity) is optional: given, a call that would reach a restarted Romacs is \
-refused. Never safe to repeat after an unknown outcome: on `Romacs instance mismatch', call romacs_identity, \
-then romacs_call_outcome for your in-flight ids."
+Runs at a wait point of the editor's command loop; C-g or budgetMs (default 0, none) quits it at its next safepoint. \
+A failure answers its message, then a diagnosis as JSON (failingForm, frames, likelyCause, nextStep, devGuideQuery). instance \
+\(from romacs_identity) is optional: given, a call that would reach a restarted Romacs is refused. Never safe to \
+repeat after an unknown outcome: on `Romacs instance mismatch', call romacs_identity, then romacs_call_outcome for your in-flight ids."
  (romacs-mcp--schema '(("instance" . "string") ("code" . "string") ("budgetMs" . "integer")) '("code"))
  #'romacs-agent-tools--eval)
 
