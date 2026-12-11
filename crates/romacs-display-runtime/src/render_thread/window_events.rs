@@ -283,6 +283,29 @@ impl RenderApp {
         }
     }
 
+    /// Window `window_id`'s native focus became FOCUSED: the evaluator hears
+    /// it behind the capture's and the key edges' resets a loss makes.
+    pub(super) fn handle_native_focus(&mut self, window_id: WindowId, focused: bool) {
+        let emacs_fid = self.emacs_frame_for_window_event(window_id);
+        self.handle_window_focus_models(emacs_fid, focused);
+        if let Some(window) = self.frame_windows.get_by_winit_mut(window_id) {
+            window.render.compositor.focus_animations(focused);
+            if window.render.cursor.set_focused(focused) {
+                window.render.mark_dirty();
+            }
+        }
+        if !focused { self.forget_held_keys(); }
+        if !focused && let Some(window) = self.frame_windows.get_by_winit_mut(window_id) {
+            window.render.cancel_pointer_interaction();
+        }
+        // GNU whole-frame active/inactive alpha follows native focus,
+        // including a loss with no evaluator content change.
+        self.frame_opacity.focus(emacs_fid, focused);
+        self.refresh_frame_opacity();
+        let event = self.comms.prepared_input(InputEvent::WindowFocus { focused, emacs_frame_id: emacs_fid });
+        self.send_after_pointer(event);
+    }
+
     pub(super) fn handle_window_event(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
@@ -380,28 +403,7 @@ impl RenderApp {
                 self.apply_native_surface_resize(window_id, size);
             }
 
-            WindowEvent::Focused(focused) => {
-                let emacs_fid = self.emacs_frame_for_window_event(window_id);
-                self.handle_window_focus_models(emacs_fid, focused);
-                if let Some(window) = self.frame_windows.get_by_winit_mut(window_id) {
-                    window.render.compositor.focus_animations(focused);
-                    if window.render.cursor.set_focused(focused) {
-                        window.render.mark_dirty();
-                    }
-                }
-                if !focused { self.forget_held_keys(); }
-                if !focused && let Some(window) = self.frame_windows.get_by_winit_mut(window_id) {
-                    window.render.cancel_pointer_interaction();
-                }
-                // GNU whole-frame active/inactive alpha follows native focus,
-                // including a loss with no evaluator content change.
-                self.frame_opacity.focus(emacs_fid, focused);
-                self.refresh_frame_opacity();
-                self.comms.send_input(InputEvent::WindowFocus {
-                    focused,
-                    emacs_frame_id: emacs_fid,
-                });
-            }
+            WindowEvent::Focused(focused) => self.handle_native_focus(window_id, focused),
 
             WindowEvent::Occluded(occluded) => {
                 tracing::info!("WindowEvent::Occluded: {occluded}");

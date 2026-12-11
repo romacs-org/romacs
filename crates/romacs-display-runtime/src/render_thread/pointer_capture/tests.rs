@@ -594,6 +594,57 @@ fn a_key_on_a_full_queue_waits_behind_the_motion_before_it() {
     assert_eq!(heard, ["surface relative", "key edge", "key"]);
 }
 
+/// An IME commit never overtakes the motion before it, waiting for the
+/// grabbed pointer or to be sent: that has gone when the text goes.
+#[test]
+fn an_ime_commit_never_overtakes_the_motion_that_waits() {
+    let (stall, stalled) = std::sync::mpsc::channel::<()>();
+    let (mut app, emacs) = confined_asking(move |_| { let _ = stalled.recv(); None });
+    app.pointer_device_motion(Some(winit::event::DeviceId::from_raw(2)), (3.0, 5.0));
+    assert!(pointer_events(&emacs).is_empty(), "waits");
+    app.pointer_window_event(WINDOW, &WindowEvent::Ime(winit::event::Ime::Commit("é".into())));
+    assert_eq!(pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>(), [SurfacePointerKind::Relative { dx: 3.0, dy: 5.0 }]);
+    drop(stall);
+}
+
+/// Focus lost on a full input queue: the evaluator hears it behind the
+/// capture's end and the key edges' reset, and the render thread waits
+/// for none of them.
+#[test]
+fn focus_lost_on_a_full_queue_comes_behind_its_resets() {
+    let (mut app, emacs) = captured();
+    app.key_edges = true;
+    let filler = SurfacePointerEvent { surface_id: 0, kind: SurfacePointerKind::Leave, modifiers: 0, generation: 0 };
+    while app.comms.input_tx.try_send(InputEvent::SurfacePointer(filler)).is_ok() {}
+    let input = emacs.input_rx.clone();
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::iter::from_fn(|| input.recv_timeout(std::time::Duration::from_millis(500)).ok()).collect::<Vec<_>>()
+    });
+    let start = std::time::Instant::now();
+    // As the window's focus loss goes: the capture's escape, then focus.
+    app.pointer_window_event(WINDOW, &WindowEvent::Focused(false));
+    app.handle_native_focus(WINDOW, false);
+    let held = start.elapsed();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        app.flush_surface_pointer(romacs_display_protocol::frame_time::observe_platform_now());
+        if app.surface_pointers.deadline().is_none() || std::time::Instant::now() > deadline { break }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let heard: Vec<String> = reader.join().expect("the reader").into_iter()
+        .map(|event| match event { InputEvent::Tracked { event, .. } => *event, event => event })
+        .filter_map(|event| match event {
+            InputEvent::SurfacePointer(e) if e.surface_id == 9 => Some(format!("surface {}", e.kind.name())),
+            InputEvent::KeyEdge(_) => Some("key edge".to_owned()),
+            InputEvent::WindowFocus { focused, .. } => Some(format!("focus {focused}")),
+            _ => None,
+        })
+        .collect();
+    assert!(held < std::time::Duration::from_millis(150), "the render thread waited {held:?}");
+    assert_eq!(heard, ["surface reset", "surface capture", "key edge", "focus false"]);
+}
+
 /// Lisp asking for capture GENERATION of surface 9, as `PaintSender` does:
 /// the command enters the channel, full or not.
 fn ask(emacs: &crate::thread_comm::EmacsComms, generation: u64) {

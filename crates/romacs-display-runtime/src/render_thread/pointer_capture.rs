@@ -147,7 +147,7 @@ impl RenderApp {
             self.release_pointer(reason);
         }
         // Nothing waits when the release reset a capture or press.
-        if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::Focused(false)) {
+        if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::Focused(false) | WindowEvent::Ime(winit::event::Ime::Commit(_))) {
             self.flush_surface_pointer_now();
         }
     }
