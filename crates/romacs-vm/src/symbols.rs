@@ -54,7 +54,7 @@ impl Vm {
         Ok(())
     }
 
-    /// Record whether `names' maps SLOT's name to SLOT.
+    /// Record whether `names` maps SLOT's name to SLOT.
     pub(crate) fn set_initial_obarray(&mut self, slot: usize, interned: bool) {
         self.slots.set_home(slot, if interned { slots::Home::Initial } else { slots::Home::Kept });
         // A void symbol's interning changes no command.
