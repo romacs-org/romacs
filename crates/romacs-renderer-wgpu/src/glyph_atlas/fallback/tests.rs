@@ -6,7 +6,7 @@ use romacs_display_protocol::types::FaceId;
 use super::super::tests::{test_resolved_font, try_test_atlas};
 use super::super::{RasterizeResult, SubpixelBin, WgpuGlyphAtlas};
 
-fn draw(atlas: &mut WgpuGlyphAtlas, text: &str, face: &Face) -> Option<Vec<RasterizeResult>> {
+fn draw(atlas: &mut WgpuGlyphAtlas, text: &str, face: &Face) -> Option<RasterizeResult> {
     atlas.rasterize_unpublished_text(text, Some(face), SubpixelBin::Zero, SubpixelBin::Zero, false)
 }
 
@@ -46,12 +46,11 @@ fn a_miss_draws_mixed_scripts_in_one_raster() {
     let latin = draw(&mut atlas, "A", &face).expect("the fallback draws Latin text");
     assert!(atlas.fallback.is_open(), "the first miss opens the resolver");
     let mixed = draw(&mut atlas, "A\u{4F60}", &face).expect("the fallback draws mixed-script text");
-    assert_eq!(mixed.len(), 1, "one raster for the whole text");
     assert!(
-        mixed[0].advance_width > latin[0].advance_width,
+        mixed.advance_width > latin.advance_width,
         "the CJK run adds its advance: {} vs {}",
-        mixed[0].advance_width,
-        latin[0].advance_width
+        mixed.advance_width,
+        latin.advance_width
     );
     assert_eq!(atlas.unresolved_face_text_total(), 2, "each miss is counted");
 }

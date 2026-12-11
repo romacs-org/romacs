@@ -3,7 +3,6 @@
 //! Caches rasterized glyphs on shared atlas texture pages.
 
 pub mod allocator;
-mod bitmap_fonts;
 mod color_fonts;
 mod exact;
 mod exact_shaping;
@@ -31,7 +30,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 
-use bitmap_fonts::BitmapFontReplayCache;
 use color_fonts::ColorFonts;
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::font::{
@@ -230,13 +228,6 @@ enum SingleCharGlyph {
     MissingPrimaryAscii { advance_width: f32 },
 }
 
-enum BitmapCharRasterization {
-    NotBitmap,
-    Rasterized(RasterizeResult),
-    Missing { advance_width: f32 },
-    Failed,
-}
-
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 struct CachedGlyphKey {
     glyph: GlyphIdentity,
@@ -265,8 +256,6 @@ pub(crate) struct RasterizeResult {
     pub pixel_kind: GlyphPixelKind,
     /// Horizontal advance width (physical pixels)
     pub advance_width: f32,
-    /// Texture filtering required by the realized glyph source.
-    pub sampling: romacs_display_protocol::font::GlyphSampling,
 }
 
 /// Mutually exclusive pixel representations produced by glyph rasterization.
@@ -280,6 +269,17 @@ pub(crate) enum GlyphPixelKind {
     SubpixelRgba,
 }
 
+impl GlyphPixelKind {
+    /// The atlas material whose pages hold pixels of this kind.
+    fn material(self) -> GlyphMaterialKind {
+        match self {
+            Self::AlphaMask => GlyphMaterialKind::AlphaMask,
+            Self::ColorRgba => GlyphMaterialKind::ColorRgba,
+            Self::SubpixelRgba => GlyphMaterialKind::SubpixelMask,
+        }
+    }
+}
+
 struct CachedAtlasGlyph {
     entry: AnyAtlasEntry,
     advance_width: f32,
@@ -287,9 +287,7 @@ struct CachedAtlasGlyph {
 }
 
 struct CachedComposedGlyph {
-    /// Sampling-homogeneous atlas parts. A mixed bitmap/outline/color cluster
-    /// must retain each realized source's texture filtering.
-    handles: Vec<GlyphAtlasHandle>,
+    handle: GlyphAtlasHandle,
     last_accessed: u64,
 }
 
@@ -302,11 +300,6 @@ struct SubGlyph {
     pixel_data: Vec<u8>,
     pixel_kind: GlyphPixelKind,
     advance_width: f32,
-}
-
-struct SampledSubGlyph {
-    glyph: SubGlyph,
-    sampling: romacs_display_protocol::font::GlyphSampling,
 }
 
 fn normalize_subpixel_mask(
@@ -352,7 +345,7 @@ fn normalize_subpixel_mask(
     mask.to_vec()
 }
 
-use pages::{GlyphAtlasPages, PageAllocResult};
+use pages::{AtlasPage, GlyphAtlasPages, PageAllocResult, PageGpu};
 use types::*;
 
 /// Fold a face foreground into a glyph identity.
@@ -440,8 +433,7 @@ pub struct WgpuGlyphAtlas {
     fallback: FallbackFonts,
     scale_context: ScaleContext,
     bind_group_layout: wgpu::BindGroupLayout,
-    linear_sampler: wgpu::Sampler,
-    nearest_sampler: wgpu::Sampler,
+    sampler: wgpu::Sampler,
     default_font_size: f32,
     default_line_height: f32,
     scale_factor: f32,
@@ -449,8 +441,6 @@ pub struct WgpuGlyphAtlas {
     frame_number: u64,
     cached_char_width: Option<f32>,
     cached_font_ascent: Option<f32>,
-    /// Reopens layout-recorded fixed strikes without rerunning font selection.
-    bitmap_font_cache: Option<BitmapFontReplayCache>,
     subpixel_order: FontconfigSubpixelOrder,
     pub(crate) cache_hits_this_frame: usize,
     pub(crate) cache_misses_this_frame: usize,
@@ -499,15 +489,6 @@ pub struct WgpuGlyphAtlas {
     default_face: Option<std::sync::Arc<Face>>,
 }
 
-/// Whether the single-char cmap fast path in [`WgpuGlyphAtlas::rasterize_glyph`]
-/// is enabled. On by default; set `ROMACS_GLYPH_FASTPATH=0` to force every
-/// glyph through full shaping (for A/B measurement or if a font
-/// ever needs isolated-codepoint GSUB substitution). Read once per process.
-fn glyph_fast_path_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("ROMACS_GLYPH_FASTPATH").as_deref() != Ok("0"))
-}
-
 impl WgpuGlyphAtlas {
     /// Create a new wgpu glyph atlas
     pub fn new(device: &wgpu::Device) -> Self {
@@ -534,8 +515,8 @@ impl WgpuGlyphAtlas {
             ],
         });
 
-        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("Glyph Linear Sampler"),
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Glyph Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
@@ -544,17 +525,6 @@ impl WgpuGlyphAtlas {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
-        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("Glyph Nearest Sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            ..Default::default()
-        });
-
         let atlas_config = GlyphAtlasConfig::default_for_device(device);
 
         Self {
@@ -571,8 +541,7 @@ impl WgpuGlyphAtlas {
             fallback: FallbackFonts::default(),
             scale_context: ScaleContext::new(),
             bind_group_layout,
-            linear_sampler,
-            nearest_sampler,
+            sampler,
             default_font_size: 13.0,
             default_line_height: 17.0,
             scale_factor: 1.0,
@@ -580,7 +549,6 @@ impl WgpuGlyphAtlas {
             frame_number: 0,
             cached_char_width: None,
             cached_font_ascent: None,
-            bitmap_font_cache: BitmapFontReplayCache::new().ok(),
             subpixel_order: default_subpixel_order(),
             frame_fonts: ResolvedFontTable::default(),
             frame_char_fonts: CharFontTable::default(),
@@ -649,10 +617,7 @@ impl WgpuGlyphAtlas {
 
     /// Composite rasterized sub-glyphs into one texture: the shared tail of
     /// `rasterize_fallback_text` and `rasterize_resolved_cluster`.
-    fn composite_sub_glyphs(
-        sub_glyphs: Vec<SubGlyph>,
-        sampling: romacs_display_protocol::font::GlyphSampling,
-    ) -> Option<RasterizeResult> {
+    fn composite_sub_glyphs(sub_glyphs: Vec<SubGlyph>) -> Option<RasterizeResult> {
         if sub_glyphs.is_empty() {
             return None;
         }
@@ -669,7 +634,6 @@ impl WgpuGlyphAtlas {
                     bearing_y: glyph.bearing_y,
                     pixel_kind: glyph.pixel_kind,
                     advance_width: glyph.advance_width,
-                    sampling,
                 });
             } else {
                 return None;
@@ -744,7 +708,6 @@ impl WgpuGlyphAtlas {
                 bearing_y: -min_y,
                 pixel_kind: GlyphPixelKind::AlphaMask,
                 advance_width: total_advance,
-                sampling,
             });
         }
 
@@ -825,43 +788,7 @@ impl WgpuGlyphAtlas {
                 GlyphPixelKind::SubpixelRgba
             },
             advance_width: total_advance,
-            sampling,
         })
-    }
-
-    /// Composite only adjacent glyphs with the same texture-filtering policy.
-    /// Keeping these as separate atlas parts is what lets a fixed monochrome
-    /// glyph stay nearest-neighbor while an outline or color neighbor remains
-    /// linear inside the same logical composition.
-    fn composite_sampled_sub_glyphs(
-        sub_glyphs: Vec<SampledSubGlyph>,
-    ) -> Option<Vec<RasterizeResult>> {
-        let total_advance = sub_glyphs
-            .iter()
-            .map(|sub| sub.glyph.advance_width)
-            .sum::<f32>();
-        let mut runs: Vec<(romacs_display_protocol::font::GlyphSampling, Vec<SubGlyph>)> =
-            Vec::new();
-        for sub in sub_glyphs {
-            if let Some((_, glyphs)) = runs
-                .last_mut()
-                .filter(|(sampling, _)| *sampling == sub.sampling)
-            {
-                glyphs.push(sub.glyph);
-            } else {
-                runs.push((sub.sampling, vec![sub.glyph]));
-            }
-        }
-        let results = runs
-            .into_iter()
-            .filter_map(|(sampling, glyphs)| {
-                Self::composite_sub_glyphs(glyphs, sampling).map(|mut result| {
-                    result.advance_width = total_advance;
-                    result
-                })
-            })
-            .collect::<Vec<_>>();
-        (!results.is_empty()).then_some(results)
     }
 
     /// FAST PATH for a single, non-composed character. Prefer layout's exact
@@ -958,52 +885,6 @@ impl WgpuGlyphAtlas {
         rasterize_missing_glyph_box(advance_width, line_height, ascent, self.scale_factor)
     }
 
-    fn try_rasterize_bitmap_char(
-        &mut self,
-        c: char,
-        face: Option<&Face>,
-    ) -> BitmapCharRasterization {
-        let published = face.and_then(|face| self.resolved_glyph_for_char(c, face));
-        let Some(font) = face
-            .and_then(|face| {
-                published
-                    .and_then(|glyph| self.frame_fonts.get(&glyph.resolved_font_id))
-                    .or_else(|| self.resolved_font_for_char(c, face))
-            })
-            .filter(|font| matches!(&font.replay, FontReplay::FreeTypeBitmap { .. }))
-            .cloned()
-        else {
-            return BitmapCharRasterization::NotBitmap;
-        };
-        let Some(cache) = self.bitmap_font_cache.as_mut() else {
-            tracing::warn!(
-                target: "font_boundary",
-                identity = %font.identity.stable_key,
-                "renderer bitmap materializer is unavailable"
-            );
-            return BitmapCharRasterization::Failed;
-        };
-        let rasterized = match published {
-            Some(glyph) => cache.rasterize_glyph(&font, glyph.glyph_id).map(Some),
-            None => cache.rasterize_char(&font, c),
-        };
-        match rasterized {
-            Ok(Some(glyph)) => BitmapCharRasterization::Rasterized(glyph),
-            Ok(None) => BitmapCharRasterization::Missing {
-                advance_width: font.space_advance_px,
-            },
-            Err(error) => {
-                tracing::warn!(
-                    target: "font_boundary",
-                    identity = %font.identity.stable_key,
-                    ?error,
-                    "renderer could not replay layout's exact bitmap font"
-                );
-                BitmapCharRasterization::Failed
-            }
-        }
-    }
-
     /// Rasterize a single glyph and return pixel data (convenience wrapper)
     fn rasterize_glyph(
         &mut self,
@@ -1017,46 +898,17 @@ impl WgpuGlyphAtlas {
         if let Some(glyph) = self.try_rasterize_geometric_char(c, face, cell_box) {
             return Some(glyph);
         }
-        match self.try_rasterize_bitmap_char(c, face) {
-            BitmapCharRasterization::Rasterized(glyph) => return Some(glyph),
-            BitmapCharRasterization::Missing { advance_width } if c.is_ascii() => {
+        match self.try_fast_single_char_glyph(c, face) {
+            Some(SingleCharGlyph::Resolved(glyph)) => {
+                let font_size = effective_font_size(face.map(|f| f.font_size), self.default_font_size);
+                return self.rasterize_resolved_cluster(&[glyph], face, font_size, x_bin, y_bin, enable_subpixel);
+            }
+            Some(SingleCharGlyph::MissingPrimaryAscii { advance_width }) => {
                 return Some(self.rasterize_missing_primary_ascii(advance_width, face?));
             }
-            BitmapCharRasterization::Missing { .. } | BitmapCharRasterization::Failed => {
-                return None;
-            }
-            BitmapCharRasterization::NotBitmap => {}
-        }
-        let fast_path_enabled = glyph_fast_path_enabled();
-        // ASCII coverage policy is correctness, not an optimization: even
-        // when the cmap fast path is disabled for A/B testing, inspect the
-        // primary face so a missing glyph cannot escape into fallback shaping.
-        if c.is_ascii() || fast_path_enabled {
-            match self.try_fast_single_char_glyph(c, face) {
-                Some(SingleCharGlyph::Resolved(glyph)) if fast_path_enabled => {
-                    let font_size =
-                        effective_font_size(face.map(|f| f.font_size), self.default_font_size);
-                    return self
-                        .rasterize_resolved_cluster(
-                            &[glyph],
-                            face,
-                            font_size,
-                            x_bin,
-                            y_bin,
-                            enable_subpixel,
-                        )
-                        .and_then(|mut parts| (parts.len() == 1).then(|| parts.remove(0)));
-                }
-                Some(SingleCharGlyph::Resolved(_)) => {}
-                Some(SingleCharGlyph::MissingPrimaryAscii { advance_width }) => {
-                    let face = face?;
-                    return Some(self.rasterize_missing_primary_ascii(advance_width, face));
-                }
-                None => {}
-            }
+            None => {}
         }
         self.rasterize_unpublished_text(&c.to_string(), face, x_bin, y_bin, enable_subpixel)
-            .and_then(|mut parts| (parts.len() == 1).then(|| parts.remove(0)))
     }
 
     /// Whether one raster holds any color glyph, which makes the whole
@@ -1231,7 +1083,6 @@ impl WgpuGlyphAtlas {
         // Drop, never open, the fallback resolver: a miss reopens it.
         self.fallback = FallbackFonts::default();
         self.exact_faces = ExactFaceCache::new();
-        self.bitmap_font_cache = BitmapFontReplayCache::new().ok();
         self.frame_fonts.clear();
         self.frame_char_fonts.clear();
         self.frame_shaped_clusters.clear();
@@ -1352,51 +1203,24 @@ impl WgpuGlyphAtlas {
         x_bin: SubpixelBin,
         y_bin: SubpixelBin,
         enable_subpixel: bool,
-    ) -> Option<Vec<RasterizeResult>> {
-        if glyphs.is_empty() {
-            return None;
-        }
-        let scale = self.scale_factor;
-        let mut sub_glyphs: Vec<SampledSubGlyph> = Vec::new();
+    ) -> Option<RasterizeResult> {
+        let mut sub_glyphs: Vec<SubGlyph> = Vec::new();
         for glyph in glyphs {
             let font = self.frame_fonts.get(&glyph.resolved_font_id)?.clone();
-            match &font.replay {
-                FontReplay::Swash { .. } => {
-                    let exact = ExactGlyph {
-                        glyph_id: glyph.glyph_id.as_u16()?,
-                        font_size,
-                        x_bin,
-                        y_bin,
-                        enable_subpixel,
-                    };
-                    let image = self.exact_glyph_image(&font, exact, face)?;
-                    sub_glyphs.extend(self.placed_sub_glyph(&image, glyph, 0.0, enable_subpixel));
-                }
-                FontReplay::FreeTypeBitmap { .. } => {
-                    let image = self
-                        .bitmap_font_cache
-                        .as_mut()?
-                        .rasterize_glyph(&font, glyph.glyph_id)
-                        .ok()?;
-                    if image.width == 0 || image.height == 0 {
-                        continue;
-                    }
-                    sub_glyphs.push(SampledSubGlyph {
-                        glyph: SubGlyph {
-                            bearing_x: (glyph.x * scale).round() + image.bearing_x,
-                            bearing_y: (glyph.y * scale).round() + image.bearing_y,
-                            width: image.width,
-                            height: image.height,
-                            pixel_data: image.pixel_data,
-                            pixel_kind: image.pixel_kind,
-                            advance_width: glyph.x_advance * scale,
-                        },
-                        sampling: image.sampling,
-                    });
-                }
-            }
+            let FontReplay::Swash { .. } = &font.replay else {
+                return None;
+            };
+            let exact = ExactGlyph {
+                glyph_id: glyph.glyph_id.as_u16()?,
+                font_size,
+                x_bin,
+                y_bin,
+                enable_subpixel,
+            };
+            let image = self.exact_glyph_image(&font, exact, face)?;
+            sub_glyphs.extend(self.placed_sub_glyph(&image, glyph, 0.0, enable_subpixel));
         }
-        Self::composite_sampled_sub_glyphs(sub_glyphs)
+        Self::composite_sub_glyphs(sub_glyphs)
     }
 
     /// Rasterize a composed cluster from the layout-published shaped table,
@@ -1408,7 +1232,7 @@ impl WgpuGlyphAtlas {
         x_bin: SubpixelBin,
         y_bin: SubpixelBin,
         enable_subpixel: bool,
-    ) -> Option<Vec<RasterizeResult>> {
+    ) -> Option<RasterizeResult> {
         let face = face?;
         let glyphs = self.frame_shaped_clusters.get(&face.id)?.get(text)?.clone();
         let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
@@ -1543,21 +1367,12 @@ impl WgpuGlyphAtlas {
         result: &RasterizeResult,
     ) -> Result<RasterizedGlyphPixels, GlyphAtlasError> {
         let size = PixelSize::new(result.width, result.height).ok_or(GlyphAtlasError::ZeroSize)?;
-        let pixels = match result.pixel_kind {
-            GlyphPixelKind::ColorRgba => RasterizedGlyphPixels::Color {
-                size,
-                rgba_srgb: result.pixel_data.clone(),
-            },
-            GlyphPixelKind::SubpixelRgba => RasterizedGlyphPixels::Subpixel {
-                size,
-                rgba: result.pixel_data.clone(),
-            },
-            GlyphPixelKind::AlphaMask => RasterizedGlyphPixels::Alpha {
-                size,
-                bytes: result.pixel_data.clone(),
-            },
-        };
-        pixels.validated()
+        RasterizedGlyphPixels {
+            material: result.pixel_kind.material(),
+            size,
+            bytes: result.pixel_data.clone(),
+        }
+        .validated()
     }
 
     fn upload_to_atlas_page(
@@ -1595,190 +1410,58 @@ impl WgpuGlyphAtlas {
         );
     }
 
-    fn remove_alpha_page_entries(&mut self, evicted_id: PageId<AlphaMask>) {
-        self.atlas_cache
-            .retain(|_, v| !(matches!(v.entry, AnyAtlasEntry::Alpha(e) if e.page() == evicted_id)));
-        self.atlas_composed_cache.retain(|_, v| {
-            !v.handles.iter().any(
-                |handle| matches!(handle.entry, AnyAtlasEntry::Alpha(e) if e.page() == evicted_id),
-            )
-        });
+    /// Forget every cached glyph on the MATERIAL page EVICTED.
+    fn remove_page_entries(&mut self, material: GlyphMaterialKind, evicted: PageId) {
+        let on_page = |entry: AnyAtlasEntry| {
+            entry.material_kind() == material && entry.entry().page() == evicted
+        };
+        self.atlas_cache.retain(|_, v| !on_page(v.entry));
+        self.atlas_composed_cache.retain(|_, v| !on_page(v.handle.entry));
     }
 
-    fn remove_subpixel_page_entries(&mut self, evicted_id: PageId<SubpixelMask>) {
-        self.atlas_cache.retain(
-            |_, v| !(matches!(v.entry, AnyAtlasEntry::Subpixel(e) if e.page() == evicted_id)),
-        );
-        self.atlas_composed_cache.retain(
-            |_, v| {
-                !v.handles.iter().any(
-                    |handle| matches!(handle.entry, AnyAtlasEntry::Subpixel(e) if e.page() == evicted_id),
-                )
-            },
-        );
-    }
-
-    fn remove_color_page_entries(&mut self, evicted_id: PageId<ColorRgba>) {
-        self.atlas_cache
-            .retain(|_, v| !(matches!(v.entry, AnyAtlasEntry::Color(e) if e.page() == evicted_id)));
-        self.atlas_composed_cache.retain(|_, v| {
-            !v.handles.iter().any(
-                |handle| matches!(handle.entry, AnyAtlasEntry::Color(e) if e.page() == evicted_id),
-            )
-        });
-    }
-
-    fn allocate_alpha_with_eviction(
+    fn allocate_page_slot(
         &mut self,
+        material: GlyphMaterialKind,
         size: PixelSize,
         device: &wgpu::Device,
-    ) -> Result<PageAllocResult<AlphaMask>, GlyphAtlasError> {
+    ) -> Option<PageAllocResult> {
+        let gpu = PageGpu { device, layout: &self.bind_group_layout, sampler: &self.sampler };
+        self.atlas_pages.allocate(material, size, &gpu, self.frame_number)
+    }
+
+    /// A SIZE slot on a MATERIAL page, evicting the least recently used
+    /// unpinned page of that material when every page is full.
+    fn allocate_with_eviction(
+        &mut self,
+        material: GlyphMaterialKind,
+        size: PixelSize,
+        device: &wgpu::Device,
+    ) -> Result<PageAllocResult, GlyphAtlasError> {
         if !self.atlas_config.can_fit(size) {
             return Err(GlyphAtlasError::GlyphTooLarge);
         }
-
-        if let Some(allocation) = self.atlas_pages.allocate_alpha(
-            size,
-            device,
-            &self.bind_group_layout,
-            &self.linear_sampler,
-            &self.nearest_sampler,
-            self.frame_number,
-        ) {
+        if let Some(allocation) = self.allocate_page_slot(material, size, device) {
             return Ok(allocation);
         }
-
-        let victim =
-            self.atlas_pages
-                .lru_unpinned_alpha()
-                .ok_or(GlyphAtlasError::AllPagesPinned {
-                    material: GlyphMaterialKind::AlphaMask,
-                })?;
+        let victim = self
+            .atlas_pages
+            .lru_unpinned(material)
+            .ok_or(GlyphAtlasError::AllPagesPinned { material })?;
         let (evicted_id, _) = self
             .atlas_pages
-            .reset_alpha_page(victim, self.frame_number)
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::AlphaMask,
-            })?;
-
+            .reset_page(material, victim, self.frame_number)
+            .ok_or(GlyphAtlasError::PageBudgetExhausted { material })?;
         tracing::debug!(
             target: "glyph_atlas_invalidate",
+            ?material,
             ?evicted_id,
             frame = self.frame_number,
-            "alpha atlas page evicted (working set exceeds page budget)"
+            "atlas page evicted (working set exceeds page budget)"
         );
-        self.remove_alpha_page_entries(evicted_id);
+        self.remove_page_entries(material, evicted_id);
         self.page_evictions_this_frame += 1;
-        self.atlas_pages
-            .allocate_alpha(
-                size,
-                device,
-                &self.bind_group_layout,
-                &self.linear_sampler,
-                &self.nearest_sampler,
-                self.frame_number,
-            )
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::AlphaMask,
-            })
-    }
-
-    fn allocate_subpixel_with_eviction(
-        &mut self,
-        size: PixelSize,
-        device: &wgpu::Device,
-    ) -> Result<PageAllocResult<SubpixelMask>, GlyphAtlasError> {
-        if !self.atlas_config.can_fit(size) {
-            return Err(GlyphAtlasError::GlyphTooLarge);
-        }
-
-        if let Some(allocation) = self.atlas_pages.allocate_subpixel(
-            size,
-            device,
-            &self.bind_group_layout,
-            &self.linear_sampler,
-            &self.nearest_sampler,
-            self.frame_number,
-        ) {
-            return Ok(allocation);
-        }
-
-        let victim =
-            self.atlas_pages
-                .lru_unpinned_subpixel()
-                .ok_or(GlyphAtlasError::AllPagesPinned {
-                    material: GlyphMaterialKind::SubpixelMask,
-                })?;
-        let (evicted_id, _) = self
-            .atlas_pages
-            .reset_subpixel_page(victim, self.frame_number)
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::SubpixelMask,
-            })?;
-
-        self.remove_subpixel_page_entries(evicted_id);
-        self.page_evictions_this_frame += 1;
-        self.atlas_pages
-            .allocate_subpixel(
-                size,
-                device,
-                &self.bind_group_layout,
-                &self.linear_sampler,
-                &self.nearest_sampler,
-                self.frame_number,
-            )
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::SubpixelMask,
-            })
-    }
-
-    fn allocate_color_with_eviction(
-        &mut self,
-        size: PixelSize,
-        device: &wgpu::Device,
-    ) -> Result<PageAllocResult<ColorRgba>, GlyphAtlasError> {
-        if !self.atlas_config.can_fit(size) {
-            return Err(GlyphAtlasError::GlyphTooLarge);
-        }
-
-        if let Some(allocation) = self.atlas_pages.allocate_color(
-            size,
-            device,
-            &self.bind_group_layout,
-            &self.linear_sampler,
-            &self.nearest_sampler,
-            self.frame_number,
-        ) {
-            return Ok(allocation);
-        }
-
-        let victim =
-            self.atlas_pages
-                .lru_unpinned_color()
-                .ok_or(GlyphAtlasError::AllPagesPinned {
-                    material: GlyphMaterialKind::ColorRgba,
-                })?;
-        let (evicted_id, _) = self
-            .atlas_pages
-            .reset_color_page(victim, self.frame_number)
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::ColorRgba,
-            })?;
-
-        self.remove_color_page_entries(evicted_id);
-        self.page_evictions_this_frame += 1;
-        self.atlas_pages
-            .allocate_color(
-                size,
-                device,
-                &self.bind_group_layout,
-                &self.linear_sampler,
-                &self.nearest_sampler,
-                self.frame_number,
-            )
-            .ok_or(GlyphAtlasError::PageBudgetExhausted {
-                material: GlyphMaterialKind::ColorRgba,
-            })
+        self.allocate_page_slot(material, size, device)
+            .ok_or(GlyphAtlasError::PageBudgetExhausted { material })
     }
 
     fn rasterize_result_to_atlas_entry(
@@ -1787,166 +1470,44 @@ impl WgpuGlyphAtlas {
         queue: &wgpu::Queue,
         result: &RasterizeResult,
     ) -> Result<AnyAtlasEntry, GlyphAtlasError> {
-        let pixels = Self::rasterize_result_to_pixels(result)?;
-        let size = pixels.size();
-        let page_size = self.atlas_config.page_size;
+        let RasterizedGlyphPixels { material, size, bytes } = Self::rasterize_result_to_pixels(result)?;
+        let PageAllocResult { page_id, generation, allocation } =
+            self.allocate_with_eviction(material, size, device)?;
+        let page = self
+            .atlas_pages
+            .page(material, page_id)
+            .ok_or(GlyphAtlasError::StaleAtlasEntry { material, page: page_id.get() })?;
+        Self::upload_to_atlas_page(
+            queue,
+            &page.texture,
+            allocation.content_rect,
+            &bytes,
+            size.width(),
+            size.height(),
+            material.bytes_per_pixel(),
+        );
+        let uv = UvRect::from_content_rect(allocation.content_rect, self.atlas_config.page_size);
         let metrics = GlyphMetrics {
             bearing_x: result.bearing_x,
             bearing_y: result.bearing_y,
             advance_width: result.advance_width,
         };
+        let entry = AtlasEntry::new(page_id, generation, allocation.content_rect, uv, metrics);
+        Ok(AnyAtlasEntry::new(material, entry))
+    }
 
-        match pixels {
-            RasterizedGlyphPixels::Alpha { bytes, .. } => {
-                let PageAllocResult {
-                    page_id,
-                    generation,
-                    allocation,
-                } = self.allocate_alpha_with_eviction(size, device)?;
-                let page = self.atlas_pages.alpha_page(page_id).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: page_id.get(),
-                    },
-                )?;
-                Self::upload_to_atlas_page(
-                    queue,
-                    &page.texture,
-                    allocation.content_rect,
-                    &bytes,
-                    size.width(),
-                    size.height(),
-                    AlphaMask::BYTES_PER_PIXEL,
-                );
-                let uv = UvRect::from_content_rect(allocation.content_rect, page_size);
-                Ok(AnyAtlasEntry::Alpha(AtlasEntry::new_with_sampling(
-                    page_id,
-                    generation,
-                    allocation.content_rect,
-                    uv,
-                    metrics,
-                    result.sampling,
-                )))
-            }
-            RasterizedGlyphPixels::Subpixel { rgba, .. } => {
-                let PageAllocResult {
-                    page_id,
-                    generation,
-                    allocation,
-                } = self.allocate_subpixel_with_eviction(size, device)?;
-                let page = self.atlas_pages.subpixel_page(page_id).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: page_id.get(),
-                    },
-                )?;
-                Self::upload_to_atlas_page(
-                    queue,
-                    &page.texture,
-                    allocation.content_rect,
-                    &rgba,
-                    size.width(),
-                    size.height(),
-                    SubpixelMask::BYTES_PER_PIXEL,
-                );
-                let uv = UvRect::from_content_rect(allocation.content_rect, page_size);
-                Ok(AnyAtlasEntry::Subpixel(AtlasEntry::new_with_sampling(
-                    page_id,
-                    generation,
-                    allocation.content_rect,
-                    uv,
-                    metrics,
-                    result.sampling,
-                )))
-            }
-            RasterizedGlyphPixels::Color { rgba_srgb, .. } => {
-                let PageAllocResult {
-                    page_id,
-                    generation,
-                    allocation,
-                } = self.allocate_color_with_eviction(size, device)?;
-                let page = self.atlas_pages.color_page(page_id).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: page_id.get(),
-                    },
-                )?;
-                Self::upload_to_atlas_page(
-                    queue,
-                    &page.texture,
-                    allocation.content_rect,
-                    &rgba_srgb,
-                    size.width(),
-                    size.height(),
-                    ColorRgba::BYTES_PER_PIXEL,
-                );
-                let uv = UvRect::from_content_rect(allocation.content_rect, page_size);
-                Ok(AnyAtlasEntry::Color(AtlasEntry::new_with_sampling(
-                    page_id,
-                    generation,
-                    allocation.content_rect,
-                    uv,
-                    metrics,
-                    result.sampling,
-                )))
-            }
-        }
+    /// The page ENTRY lives on, while it still holds ENTRY's generation.
+    fn live_page(&self, entry: AnyAtlasEntry) -> Result<&AtlasPage, GlyphAtlasError> {
+        let (material, glyph) = (entry.material_kind(), entry.entry());
+        self.atlas_pages
+            .page(material, glyph.page())
+            .filter(|page| glyph.matches_generation(page.generation))
+            .ok_or(GlyphAtlasError::StaleAtlasEntry { material, page: glyph.page().get() })
     }
 
     fn pin_entry_page(&mut self, entry: AnyAtlasEntry) -> Result<(), GlyphAtlasError> {
-        match entry {
-            AnyAtlasEntry::Alpha(e) => {
-                let generation = self
-                    .atlas_pages
-                    .alpha_page(e.page())
-                    .map(|p| p.generation)
-                    .ok_or(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: e.page().get(),
-                    })?;
-                if !e.matches_generation(generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: e.page().get(),
-                    });
-                }
-                self.atlas_pages.pin_alpha(e.page(), self.frame_number);
-            }
-            AnyAtlasEntry::Subpixel(e) => {
-                let generation = self
-                    .atlas_pages
-                    .subpixel_page(e.page())
-                    .map(|p| p.generation)
-                    .ok_or(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: e.page().get(),
-                    })?;
-                if !e.matches_generation(generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: e.page().get(),
-                    });
-                }
-                self.atlas_pages.pin_subpixel(e.page(), self.frame_number);
-            }
-            AnyAtlasEntry::Color(e) => {
-                let generation = self
-                    .atlas_pages
-                    .color_page(e.page())
-                    .map(|p| p.generation)
-                    .ok_or(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: e.page().get(),
-                    })?;
-                if !e.matches_generation(generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: e.page().get(),
-                    });
-                }
-                self.atlas_pages.pin_color(e.page(), self.frame_number);
-            }
-        }
+        self.live_page(entry)?;
+        self.atlas_pages.pin(entry.material_kind(), entry.entry().page(), self.frame_number);
         Ok(())
     }
 
@@ -2007,39 +1568,20 @@ impl WgpuGlyphAtlas {
             if self.whitespace_skip.contains(&cache_key) {
                 return Err(GlyphAtlasError::Whitespace);
             }
-            let bitmap = self.try_rasterize_bitmap_char(c, face);
-            match bitmap {
-                BitmapCharRasterization::Missing { advance_width } if c.is_ascii() => {
+            match self.try_fast_single_char_glyph(c, face) {
+                Some(SingleCharGlyph::MissingPrimaryAscii { advance_width }) => {
                     let face = face.ok_or(GlyphAtlasError::RasterizeFailed)?;
                     Some(self.rasterize_missing_primary_ascii(advance_width, face))
                 }
-                BitmapCharRasterization::Failed => {
-                    return Err(GlyphAtlasError::RasterizeFailed);
-                }
-                BitmapCharRasterization::Rasterized(_)
-                | BitmapCharRasterization::Missing { .. } => {
+                _ => {
+                    // Memoize ASCII only: its primary-font result is
+                    // stable across this realized face. Non-ASCII
+                    // whitespace can still engage semantic fallback
+                    // for legacy producers without an exact binding.
                     if c.is_ascii() {
                         self.whitespace_skip.insert(cache_key);
                     }
                     return Err(GlyphAtlasError::Whitespace);
-                }
-                BitmapCharRasterization::NotBitmap => {
-                    match self.try_fast_single_char_glyph(c, face) {
-                        Some(SingleCharGlyph::MissingPrimaryAscii { advance_width }) => {
-                            let face = face.ok_or(GlyphAtlasError::RasterizeFailed)?;
-                            Some(self.rasterize_missing_primary_ascii(advance_width, face))
-                        }
-                        _ => {
-                            // Memoize ASCII only: its primary-font result is
-                            // stable across this realized face. Non-ASCII
-                            // whitespace can still engage semantic fallback
-                            // for legacy producers without an exact binding.
-                            if c.is_ascii() {
-                                self.whitespace_skip.insert(cache_key);
-                            }
-                            return Err(GlyphAtlasError::Whitespace);
-                        }
-                    }
                 }
             }
         } else {
@@ -2162,11 +1704,9 @@ impl WgpuGlyphAtlas {
         if let Some(cached) = self.atlas_composed_cache.get_mut(&cache_key) {
             cached.last_accessed = self.generation;
             self.cache_hits_this_frame += 1;
-            let handles = cached.handles.clone();
-            for handle in &handles {
-                self.pin_entry_page(handle.entry)?;
-            }
-            return Ok(handles);
+            let handle = cached.handle;
+            self.pin_entry_page(handle.entry)?;
+            return Ok(vec![handle]);
         }
 
         let enable_subpixel = matches!(subpixel, SubpixelRequest::Enabled);
@@ -2185,108 +1725,37 @@ impl WgpuGlyphAtlas {
         // Prefer the layout-shaped exact glyphs; re-shape the cluster text
         // only when this (face, text) wasn't published (render-side
         // fallback, e.g. renderer-owned chrome text).
-        let results = self
+        let result = self
             .rasterize_shaped_cluster_if_published(text, face, x_bin, y_bin, enable_subpixel)
             .or_else(|| self.rasterize_unpublished_text(text, face, x_bin, y_bin, enable_subpixel))
             .ok_or(GlyphAtlasError::RasterizeFailed)?;
-
-        let mut handles = Vec::with_capacity(results.len());
-        for result in results {
-            if result.width == 0 || result.height == 0 {
-                return Err(GlyphAtlasError::ZeroSize);
-            }
-            let entry = self.rasterize_result_to_atlas_entry(device, queue, &result)?;
-            self.pin_entry_page(entry)?;
-            handles.push(GlyphAtlasHandle {
-                entry,
-                advance_width: result.advance_width,
-            });
+        if result.width == 0 || result.height == 0 {
+            return Err(GlyphAtlasError::ZeroSize);
         }
+        let entry = self.rasterize_result_to_atlas_entry(device, queue, &result)?;
+        self.pin_entry_page(entry)?;
+        let handle = GlyphAtlasHandle {
+            entry,
+            advance_width: result.advance_width,
+        };
 
         self.atlas_composed_cache.insert(
             cache_key,
             CachedComposedGlyph {
-                handles: handles.clone(),
+                handle,
                 last_accessed: self.generation,
             },
         );
         self.cache_misses_this_frame += 1;
 
-        Ok(handles)
+        Ok(vec![handle])
     }
 
     pub(crate) fn atlas_bind_group(
         &self,
         entry: AnyAtlasEntry,
     ) -> Result<&wgpu::BindGroup, GlyphAtlasError> {
-        match entry {
-            AnyAtlasEntry::Alpha(e) => {
-                let page = self.atlas_pages.alpha_page(e.page()).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: e.page().get(),
-                    },
-                )?;
-                if !e.matches_generation(page.generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::AlphaMask,
-                        page: e.page().get(),
-                    });
-                }
-                Ok(match e.sampling() {
-                    romacs_display_protocol::font::GlyphSampling::Linear => {
-                        &page.linear_bind_group
-                    }
-                    romacs_display_protocol::font::GlyphSampling::Nearest => {
-                        &page.nearest_bind_group
-                    }
-                })
-            }
-            AnyAtlasEntry::Subpixel(e) => {
-                let page = self.atlas_pages.subpixel_page(e.page()).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: e.page().get(),
-                    },
-                )?;
-                if !e.matches_generation(page.generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::SubpixelMask,
-                        page: e.page().get(),
-                    });
-                }
-                Ok(match e.sampling() {
-                    romacs_display_protocol::font::GlyphSampling::Linear => {
-                        &page.linear_bind_group
-                    }
-                    romacs_display_protocol::font::GlyphSampling::Nearest => {
-                        &page.nearest_bind_group
-                    }
-                })
-            }
-            AnyAtlasEntry::Color(e) => {
-                let page = self.atlas_pages.color_page(e.page()).ok_or(
-                    GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: e.page().get(),
-                    },
-                )?;
-                if !e.matches_generation(page.generation) {
-                    return Err(GlyphAtlasError::StaleAtlasEntry {
-                        material: GlyphMaterialKind::ColorRgba,
-                        page: e.page().get(),
-                    });
-                }
-                Ok(match e.sampling() {
-                    romacs_display_protocol::font::GlyphSampling::Linear => {
-                        &page.linear_bind_group
-                    }
-                    romacs_display_protocol::font::GlyphSampling::Nearest => {
-                        &page.nearest_bind_group
-                    }
-                })
-            }
-        }
+        self.live_page(entry).map(|page| &page.bind_group)
     }
 
     /// Bytes every resident atlas page occupies on the GPU.
