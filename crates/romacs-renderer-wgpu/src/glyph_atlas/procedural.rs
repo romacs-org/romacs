@@ -43,6 +43,7 @@ fn box_border_insets(
 
 impl GlyphKey {
     /// Construct a single-glyph render request without layout cell geometry.
+    #[cfg(test)]
     pub(crate) fn new(
         charcode: u32,
         face_id: FaceId,

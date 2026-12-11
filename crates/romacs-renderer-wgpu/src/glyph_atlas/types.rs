@@ -345,6 +345,7 @@ pub enum AnyAtlasEntry {
 }
 
 impl AnyAtlasEntry {
+    #[cfg(test)]
     pub(crate) fn material_kind(self) -> GlyphMaterialKind {
         match self {
             Self::Alpha(_) => GlyphMaterialKind::AlphaMask,
