@@ -180,3 +180,57 @@ fn focus_loss_resets_a_held_press() {
     let kinds: Vec<_> = pointer_events(&emacs).iter().map(|e| e.kind).collect();
     assert_eq!(kinds.last(), Some(&SurfacePointerKind::Reset(PointerResetReason::FocusLost)));
 }
+
+/// Lisp's mouse button events, as `(button, pressed)`, and the surface's
+/// pointer events, in the order the evaluator got them.
+fn buttons_and_pointer(emacs: &crate::thread_comm::EmacsComms) -> (Vec<(u32, bool)>, Vec<SurfacePointerKind>) {
+    let (mut buttons, mut pointer) = (Vec::new(), Vec::new());
+    for event in std::iter::from_fn(|| emacs.input_rx.try_recv().ok()) {
+        let event = match event { InputEvent::Tracked { event, .. } => *event, event => event };
+        match event {
+            InputEvent::PositionedPointer(input) => {
+                if let crate::thread_comm::PointerAction::Button { button, pressed, .. } = input.action {
+                    buttons.push((button, pressed));
+                }
+            }
+            InputEvent::SurfacePointer(event) => pointer.push(event.kind),
+            _ => {}
+        }
+    }
+    (buttons, pointer)
+}
+
+/// A handler that captures on `down`: the press Lisp's mouse got before
+/// the capture gets its release, so the command loop holds no button
+/// (`mouse-drag-region`, the prompt's pressed state); a click made while
+/// captured stays the surface's alone.
+#[test]
+fn a_press_made_before_a_capture_is_released_to_lisp() {
+    use winit::event::ElementState::{Pressed, Released};
+    let (mut app, emacs) = app_with_surface();
+    app.handle_pointer_command(PointerCommand::Subscribe(true));
+    app.handle_cursor_moved(WINDOW, winit::dpi::PhysicalPosition::new(260.0, 30.0));
+    app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);
+    let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9 });
+    app.send_surface_pointer(events);
+    app.handle_mouse_input(WINDOW, Released, MouseButton::Left);
+    app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);
+    app.handle_mouse_input(WINDOW, Released, MouseButton::Left);
+    app.flush_surface_pointer_now();
+    let (buttons, pointer) = buttons_and_pointer(&emacs);
+    assert_eq!(buttons, [(1, true), (1, false)], "the press before the capture, and its release");
+    let button = |pressed| SurfacePointerKind::Button { button: 1, pressed, u: None, v: None };
+    assert_eq!(pointer.iter().filter(|kind| matches!(kind, SurfacePointerKind::Button { .. })).count(), 4);
+    assert_eq!(pointer[pointer.len() - 3..], [button(false), button(true), button(false)]);
+}
+
+/// While captured, a button past 5 is neither the surface's nor Lisp's,
+/// as uncaptured it is no surface's.
+#[test]
+fn a_captured_button_past_five_goes_nowhere() {
+    let (mut app, emacs) = captured();
+    app.handle_mouse_input(WINDOW, winit::event::ElementState::Pressed, MouseButton::Button7);
+    app.handle_mouse_input(WINDOW, winit::event::ElementState::Released, MouseButton::Button7);
+    app.flush_surface_pointer_now();
+    assert_eq!(buttons_and_pointer(&emacs), (vec![], vec![]));
+}

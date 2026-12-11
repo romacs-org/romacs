@@ -365,11 +365,8 @@ impl RenderApp {
         button: MouseButton,
     ) {
         let (pressed, number) = (state == ElementState::Pressed, mouse_button_number(button));
-        // A captured pointer's buttons are the surface's, not Lisp's clicks.
         if self.pointer_captured_in(window_id) {
-            let kind = SurfacePointerKind::Button { button: number, pressed, u: None, v: None };
-            let events = self.surface_pointers.for_capture(kind, self.modifiers);
-            return self.send_surface_pointer(events);
+            return self.captured_button(window_id, number, pressed);
         }
         let at = self.pointer_at(window_id, self.button_wants_hit());
         let hit = at.as_ref().and_then(|at| at.hit);
@@ -383,8 +380,28 @@ impl RenderApp {
             let events = self.surface_pointers.button(self.lisp_hit(hit), number, pressed, self.modifiers);
             self.send_surface_pointer(events);
         }
+        self.surface_pointers.lisp_button(number, pressed);
         let action = PointerAction::Button { button: u32::from(number), pressed, modifiers: self.modifiers };
         self.send_positioned(window_id, &at, action);
+    }
+
+    /// A captured pointer's BUTTON went down or up (PRESSED): the
+    /// surface's, buttons 1 to 5 as uncaptured, not Lisp's clicks; but the
+    /// release of a press Lisp's mouse got before the capture goes to Lisp
+    /// too, where the pointer was held, so no drag or press stays open.
+    fn captured_button(&mut self, window_id: WindowId, number: u8, pressed: bool) {
+        if number <= 5 {
+            let kind = SurfacePointerKind::Button { button: number, pressed, u: None, v: None };
+            let events = self.surface_pointers.for_capture(kind, self.modifiers);
+            self.send_surface_pointer(events);
+        }
+        if !pressed
+            && self.surface_pointers.lisp_release_while_captured(number)
+            && let Some(at) = self.pointer_at(window_id, false)
+        {
+            let action = PointerAction::Button { button: u32::from(number), pressed, modifiers: self.modifiers };
+            self.send_positioned(window_id, &at, action);
+        }
     }
 
     pub(super) fn handle_cursor_moved(

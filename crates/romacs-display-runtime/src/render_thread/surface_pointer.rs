@@ -54,6 +54,10 @@ pub(super) struct SurfacePointers {
     /// there wherever the pointer is.
     pressed: Option<(u32, u8)>,
     pub capture: Option<ActiveCapture>,
+    /// The buttons Lisp's mouse saw go down and not yet up: each one's
+    /// release goes to Lisp even after a capture began, so a handler that
+    /// captures on `down` leaves no press held in the command loop.
+    lisp_held: Vec<u8>,
 }
 
 fn event(surface_id: u32, kind: SurfacePointerKind, modifiers: u32) -> SurfacePointerEvent {
@@ -126,6 +130,22 @@ impl SurfacePointers {
             out.extend(self.pending.push(event(surface, SurfacePointerKind::Capture(PointerCaptureState::Released), 0)));
         }
         (capture, out)
+    }
+
+    /// BUTTON went down or up (PRESSED) as Lisp's mouse event.
+    pub fn lisp_button(&mut self, button: u8, pressed: bool) {
+        self.lisp_held.retain(|&held| held != button);
+        if pressed {
+            self.lisp_held.push(button);
+        }
+    }
+
+    /// BUTTON came up while captured: whether Lisp's mouse saw it go down,
+    /// before the capture, and so gets this release too.
+    pub fn lisp_release_while_captured(&mut self, button: u8) -> bool {
+        let held = self.lisp_held.contains(&button);
+        self.lisp_button(button, false);
+        held
     }
 
     /// Lisp stopped asking: what waits and what was hovered or held is
