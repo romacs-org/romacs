@@ -129,9 +129,7 @@ impl RenderApp {
         self.complete_pending_scale_change(window_id);
         super::frame_stats::count(&super::frame_stats::REDRAW_EVENTS);
         if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
-            use super::frame_sched::{
-                ClockSource, FrameTick, NativeWindowId, PacingAction,
-            };
+            use super::frame_sched::{FrameTick, NativeWindowId, PacingAction};
             let sched_id = NativeWindowId(emacs_fid);
             let now = romacs_display_protocol::frame_time::observe_platform_now();
             let estimated_interval = self
@@ -143,12 +141,7 @@ impl RenderApp {
                     )
                 })
                 .unwrap_or(std::time::Duration::from_millis(16));
-            let tick = FrameTick {
-                frame_time: now,
-                target_presentation_time: now.plus(estimated_interval),
-                estimated_interval,
-                source: ClockSource::Synthetic,
-            };
+            let tick = FrameTick { frame_time: now, estimated_interval };
             let mut plan = self.frame_coordinator.begin_frame(sched_id, tick);
             // Occluded/hidden windows present nothing. begin_frame
             // already returns no work while ineligible; skipping the

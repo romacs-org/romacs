@@ -223,7 +223,7 @@ impl super::RenderApp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::frame_sched::{ClockSource, FrameTick, LoopWake};
+    use super::super::frame_sched::{FrameTick, LoopWake};
     use super::*;
 
     fn ms(n: u64) -> Duration {
@@ -336,12 +336,7 @@ mod tests {
                 times.push((elapsed, glitched));
                 coordinator.begin_frame(
                     id,
-                    FrameTick {
-                        frame_time: now,
-                        target_presentation_time: now,
-                        estimated_interval: ms(16),
-                        source: ClockSource::Synthetic,
-                    },
+                    FrameTick { frame_time: now, estimated_interval: ms(16) },
                 );
                 if times.len() == 11 {
                     break;
