@@ -736,6 +736,7 @@ fn next_event(vm: &mut Vm, (): ()) -> Result<(Option<crate::threaded::Resize>, b
         HostEvent::Background => (None, false),
         // Lisp reads it (command_loop/idle.rs).
         HostEvent::Process => (None, ended(vm, HostEvent::Timeout)),
+        HostEvent::SurfaceStreamEnded { stream_id, .. } if vm.surface_stream_detached(stream_id) => (None, false),
         event => (None, ended_from(vm, event, frame)),
     })
 }

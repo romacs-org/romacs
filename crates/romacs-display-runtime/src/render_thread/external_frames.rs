@@ -128,7 +128,9 @@ impl RenderApp {
     /// the windows showing them redraw (`redraw_written_surfaces`).
     pub(super) fn service_external_frames(&mut self) {
         let mail = self.external_frames.shared.take_mail();
-        for (id, reason) in self.external_frames.forget_ended(&mail.ended) {
+        // A stream Lisp detached is not heard, though its detach is still queued.
+        let ended = self.external_frames.forget_ended(&mail.ended);
+        for (id, reason) in ended.into_iter().filter(|(id, _)| self.external_frames.shared.is_open(*id)) {
             self.comms.send_input(crate::thread_comm::InputEvent::SurfaceStreamEnded { stream_id: id.0, reason });
         }
         let installs = self.current_installs(mail.installs);

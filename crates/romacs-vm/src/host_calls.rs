@@ -52,9 +52,10 @@ const SIDES: &[(&str, Side)] = &[
     ("display.model_available", Through), ("display.create_model", Through), ("display.update_model", Through),
     ("display.create_document", Through), ("display.update_document", Through),
     ("display.bind_browser_surface", Through), ("display.attach_surface_stream", Through),
-    ("display.detach_surface_stream", Through), ("display.bind_external_surface", Through),
-    ("display.unbind_external_surface", Through), ("display.set_key_edges", Through),
-    ("display.set_surface_pointers", Through), ("display.capture_pointer", Through), ("display.release_pointer", Through),
+    ("display.detach_surface_stream", Through), ("display.surface_stream_attached", Through),
+    ("display.bind_external_surface", Through), ("display.unbind_external_surface", Through),
+    ("display.set_key_edges", Through), ("display.set_surface_pointers", Through),
+    ("display.capture_pointer", Through), ("display.release_pointer", Through),
     // fonts.rs: noted in the evaluator's own residency list; the command
     // goes later, as `sender.free_surface`.
     ("display.free_surface", Own),
@@ -224,6 +225,7 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
         fn bind_browser_surface(&mut self, page: u64, id: u32) -> Result<(), String>;
         fn attach_surface_stream(&mut self, stream: std::os::unix::net::UnixStream) -> Result<u64, String>;
         fn detach_surface_stream(&mut self, stream: u64) -> Result<bool, String>;
+        fn surface_stream_attached(&mut self, stream: u64) -> bool;
         fn bind_external_surface(&mut self, stream: u64, producer: u64, id: u32) -> Result<(), String>;
         fn unbind_external_surface(&mut self, stream: u64, producer: u64);
         fn set_key_edges(&mut self, on: bool);

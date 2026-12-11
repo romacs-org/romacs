@@ -545,6 +545,7 @@ impl romacs_vm::DisplayHost for Display {
     fn release_pointer(&mut self, reason: romacs_display_protocol::surface_pointer::PointerResetReason) { if let Some(sender) = self.models.as_ref() { let _ = sender.release_pointer(reason); } }
     fn attach_surface_stream(&mut self, stream: std::os::unix::net::UnixStream) -> Result<u64, String> { self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.attach_external_frames(stream) }
     fn detach_surface_stream(&mut self, stream: u64) -> Result<bool, String> { self.models.as_ref().map_or(Ok(false), |sender| sender.detach_external_frames(stream)) }
+    fn surface_stream_attached(&mut self, stream: u64) -> bool { self.models.as_ref().is_some_and(|sender| sender.external_frames_attached(stream)) }
     fn bind_external_surface(&mut self, stream: u64, producer: u64, id: u32) -> Result<(), String> { self.models.as_ref().ok_or(romacs_vm::NO_MODELS)?.bind_external_surface(stream, producer, id); Ok(()) }
     fn unbind_external_surface(&mut self, stream: u64, producer: u64) { if let Some(sender) = self.models.as_ref() { sender.unbind_external_surface(stream, producer); } }
     fn free_surface(&mut self, id: u32) {

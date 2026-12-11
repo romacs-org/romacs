@@ -217,6 +217,9 @@ pub trait DisplayHost {
     /// # Errors
     /// The display's refusal (busy); the stream stays attached.
     fn detach_surface_stream(&mut self, _stream: u64) -> Result<bool, String> { Ok(false) }
+    /// Whether stream STREAM is attached, not since detached: only an
+    /// attached stream's end is Lisp's to hear.
+    fn surface_stream_attached(&mut self, _stream: u64) -> bool { false }
     /// Draw PRODUCER's paints on stream STREAM as surface ID, from its
     /// next paint on.
     /// # Errors
