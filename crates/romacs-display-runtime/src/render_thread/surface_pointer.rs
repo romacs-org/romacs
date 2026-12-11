@@ -3,14 +3,17 @@
 //! capture (`pointer_capture.rs`). Events go to the evaluator as
 //! [`InputEvent::SurfacePointer`]; motion waits in [`PendingPointer`] and
 //! goes at most once a [`FLUSH_INTERVAL`], so a 1000 Hz mouse sends a
-//! frame's worth, not a thousand.
+//! frame's worth, not a thousand. Nothing waits on a full queue: what
+//! cannot go yet waits in order in the outbox, so the render thread is
+//! never held and nothing overtakes what came before it.
 
 use super::RenderApp;
 use crate::thread_comm::InputEvent;
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_display_protocol::surface_pointer::{
-    PendingPointer, PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind,
+    PendingPointer, PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind, fold,
 };
+use std::collections::VecDeque;
 use winit::window::WindowId;
 
 /// The least time between two motion samples sent: 240 a second.
@@ -46,7 +49,11 @@ pub(super) struct SurfacePointers {
     /// Whether the pointer over surfaces goes to Lisp.
     pub subscribed: bool,
     pending: PendingPointer,
-    /// When motion last went.
+    /// What could not go yet, the evaluator's queue full, in order: it
+    /// goes before anything newer; a motion or wheel turn folds into the
+    /// last one, so it grows only with clicks and the like.
+    outbox: VecDeque<SurfacePointerEvent>,
+    /// When motion last went, or a full queue last held the outbox back.
     last_flush: Option<EventTime>,
     /// The surface the pointer is over, of those Lisp gets.
     hovered: Option<u32>,
@@ -119,7 +126,8 @@ impl SurfacePointers {
 
     /// Let go for REASON: the captured surface hears the reset and that
     /// its capture was released; without a capture, each surface holding a
-    /// press hears the reset, as its release will not come.
+    /// press hears the reset, as its release will not come. Motion still
+    /// waiting then is dropped.
     pub fn let_go(&mut self, reason: PointerResetReason) -> (Option<ActiveCapture>, Vec<SurfacePointerEvent>) {
         let capture = self.capture.take();
         let mut holders = Vec::new();
@@ -129,6 +137,10 @@ impl SurfacePointers {
             }
         }
         let surfaces = capture.map_or(holders, |capture| vec![capture.surface_id]);
+        if !surfaces.is_empty() {
+            // The motion waiting is the reset's past.
+            let _ = self.pending.take();
+        }
         let mut out = Vec::new();
         for surface in surfaces {
             out.extend(self.pending.push(event(surface, SurfacePointerKind::Reset(reason), 0)));
@@ -180,17 +192,21 @@ impl SurfacePointers {
         self.pending.take()
     }
 
-    /// When the waiting motion is due, if one waits.
+    /// When the waiting motion or the outbox is next due, if any waits.
     pub fn deadline(&self) -> Option<EventTime> {
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && self.outbox.is_empty() {
             return None;
         }
         self.last_flush.map(|last| last.plus(FLUSH_INTERVAL))
     }
 
-    /// EVENT, motion, could not go: it waits again.
-    pub fn retry(&mut self, event: SurfacePointerEvent) {
-        self.pending.retry(event);
+    /// EVENT goes after everything before it, folded into the last when
+    /// it can be.
+    fn queue(&mut self, event: SurfacePointerEvent) {
+        match self.outbox.back_mut() {
+            Some(last) if let Some(folded) = fold(*last, event) => *last = folded,
+            _ => self.outbox.push_back(event),
+        }
     }
 }
 
@@ -205,25 +221,31 @@ impl RenderApp {
         }
     }
 
-    /// Send EVENTS to the evaluator in order. Motion never waits on a full
-    /// queue: it waits in the pending sample instead, and a relative motion
-    /// is summed, never lost.
+    /// Send EVENTS to the evaluator after all before them, as far as its
+    /// queue takes them now; the rest waits in the outbox, never holding
+    /// the render thread.
     pub(super) fn send_surface_pointer(&mut self, events: impl IntoIterator<Item = SurfacePointerEvent>) {
         for pointer in events {
-            if pointer.kind.is_motion() {
-                if let Err(crossbeam_channel::TrySendError::Full(InputEvent::SurfacePointer(unsent))) =
-                    self.comms.input_tx.try_send(InputEvent::SurfacePointer(pointer))
-                {
-                    self.surface_pointers.retry(unsent);
-                }
-            } else {
-                self.comms.send_input(InputEvent::SurfacePointer(pointer));
+            self.surface_pointers.queue(pointer);
+        }
+        let outbox = &mut self.surface_pointers.outbox;
+        while let Some(&pointer) = outbox.front() {
+            match self.comms.input_tx.try_send(InputEvent::SurfacePointer(pointer)) {
+                Err(crossbeam_channel::TrySendError::Full(_)) => break,
+                // Sent, or no evaluator left to hear it.
+                _ => { outbox.pop_front(); }
             }
         }
     }
 
-    /// The loop is about to wait: the motion waiting goes, if it is due.
+    /// The loop is about to wait: the outbox goes as far as it can, then
+    /// the motion waiting, if it is due and nothing is held back.
     pub(super) fn flush_surface_pointer(&mut self, now: EventTime) {
+        self.send_surface_pointer(None);
+        if !self.surface_pointers.outbox.is_empty() {
+            self.surface_pointers.last_flush = Some(now);
+            return;
+        }
         let due = self.surface_pointers.take_due(now);
         self.send_surface_pointer(due);
     }

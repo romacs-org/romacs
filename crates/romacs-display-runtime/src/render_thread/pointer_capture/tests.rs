@@ -258,3 +258,49 @@ fn a_shader_click_made_before_a_capture_ends_with_its_release() {
     app.handle_mouse_input(WINDOW, Released, MouseButton::Left);
     assert!(mouse(&app)[2] < 0.0 && mouse(&app)[3] < 0.0, "released: {:?}", mouse(&app));
 }
+
+/// The evaluator's queue full: a capture's motion, clicks and focus-loss
+/// release never hold the render thread, and reach the evaluator in the
+/// order they came once it reads again, the motion waiting at the reset
+/// dropped.
+#[test]
+fn a_full_queue_neither_holds_the_render_thread_nor_reorders() {
+    use winit::event::ElementState::{Pressed, Released};
+    let (mut app, emacs) = captured();
+    let filler = SurfacePointerEvent { surface_id: 0, kind: SurfacePointerKind::Leave, modifiers: 0 };
+    while app.comms.input_tx.try_send(InputEvent::SurfacePointer(filler)).is_ok() {}
+    let input = emacs.input_rx.clone();
+    // The evaluator reads again only later.
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::iter::from_fn(|| input.recv_timeout(std::time::Duration::from_millis(500)).ok()).collect::<Vec<_>>()
+    });
+    let start = std::time::Instant::now();
+    app.pointer_device_motion((2.0, 0.0));
+    app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);
+    app.pointer_device_motion((3.0, 0.0));
+    app.handle_mouse_input(WINDOW, Released, MouseButton::Left);
+    app.pointer_device_motion((5.0, 0.0));
+    app.pointer_window_event(WINDOW, &WindowEvent::Focused(false));
+    let held = start.elapsed();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // The loop's passes, each about to wait, until nothing waits.
+    loop {
+        app.flush_surface_pointer(romacs_display_protocol::frame_time::observe_platform_now());
+        if app.surface_pointers.deadline().is_none() || std::time::Instant::now() > deadline { break }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let kinds: Vec<_> = reader.join().expect("the reader").into_iter()
+        .filter_map(|event| match event { InputEvent::SurfacePointer(e) if e.surface_id == 9 => Some(e.kind), _ => None })
+        .collect();
+    assert!(held < std::time::Duration::from_millis(150), "the render thread waited {held:?}");
+    let button = |pressed| SurfacePointerKind::Button { button: 1, pressed, u: None, v: None };
+    assert_eq!(kinds, [
+        SurfacePointerKind::Relative { dx: 2.0, dy: 0.0 },
+        button(true),
+        SurfacePointerKind::Relative { dx: 3.0, dy: 0.0 },
+        button(false),
+        SurfacePointerKind::Reset(PointerResetReason::FocusLost),
+        SurfacePointerKind::Capture(PointerCaptureState::Released),
+    ]);
+}

@@ -98,19 +98,25 @@ pub struct SurfacePointerEvent {
     pub modifiers: u32,
 }
 
-/// OLDER and NEWER as one sample, when they fold: the newer place of two
-/// moves, the sum of two relative motions, over the same surface.
-fn fold(older: SurfacePointerEvent, newer: SurfacePointerEvent) -> Option<SurfacePointerEvent> {
+/// OLDER and NEWER, one after the other, as one event, when they fold:
+/// the newer place of two moves, the sum of two relative motions or of two
+/// wheel turns (at the newer place), over the same surface.
+#[must_use]
+pub fn fold(older: SurfacePointerEvent, newer: SurfacePointerEvent) -> Option<SurfacePointerEvent> {
     if older.surface_id != newer.surface_id {
         return None;
     }
-    match (older.kind, newer.kind) {
-        (SurfacePointerKind::Move { .. }, SurfacePointerKind::Move { .. }) => Some(newer),
+    let kind = match (older.kind, newer.kind) {
+        (SurfacePointerKind::Move { .. }, SurfacePointerKind::Move { .. }) => newer.kind,
         (SurfacePointerKind::Relative { dx, dy }, SurfacePointerKind::Relative { dx: ndx, dy: ndy }) => {
-            Some(SurfacePointerEvent { kind: SurfacePointerKind::Relative { dx: dx + ndx, dy: dy + ndy }, ..newer })
+            SurfacePointerKind::Relative { dx: dx + ndx, dy: dy + ndy }
         }
-        _ => None,
-    }
+        (SurfacePointerKind::Wheel { dx, dy, .. }, SurfacePointerKind::Wheel { dx: ndx, dy: ndy, u, v }) => {
+            SurfacePointerKind::Wheel { dx: dx + ndx, dy: dy + ndy, u, v }
+        }
+        _ => return None,
+    };
+    Some(SurfacePointerEvent { kind, ..newer })
 }
 
 /// At most one motion sample waiting to go: a mouse reporting at 1000 Hz
@@ -141,16 +147,6 @@ impl PendingPointer {
     /// The waiting sample, now due.
     pub fn take(&mut self) -> Option<SurfacePointerEvent> {
         self.waiting.take()
-    }
-
-    /// EVENT could not go (the evaluator's queue is full): it waits again,
-    /// ahead of whatever came since, folded into it; a relative motion is
-    /// never lost. Motion that cannot fold gives way to the newer sample.
-    pub fn retry(&mut self, event: SurfacePointerEvent) {
-        self.waiting = match self.waiting {
-            None => Some(event),
-            Some(newer) => Some(fold(event, newer).unwrap_or(newer)),
-        };
     }
 
     /// Whether a sample waits.
@@ -213,15 +209,14 @@ mod tests {
     }
 
     #[test]
-    fn a_relative_motion_that_could_not_go_is_kept() {
-        let mut pending = PendingPointer::default();
-        let _ = pending.push(at(7, SurfacePointerKind::Relative { dx: 2.0, dy: 0.0 }));
-        let unsent = pending.take().unwrap();
-        let _ = pending.push(at(7, SurfacePointerKind::Relative { dx: 3.0, dy: 1.0 }));
-        pending.retry(unsent);
-        assert_eq!(pending.take(), Some(at(7, SurfacePointerKind::Relative { dx: 5.0, dy: 1.0 })));
-        pending.retry(unsent);
-        assert_eq!(pending.take(), Some(unsent));
+    fn relative_motions_and_wheel_turns_fold_into_their_sum() {
+        let relative = |dx| at(7, SurfacePointerKind::Relative { dx, dy: 1.0 });
+        assert_eq!(fold(relative(2.0), relative(3.0)), Some(at(7, SurfacePointerKind::Relative { dx: 5.0, dy: 2.0 })));
+        let wheel = |dy, u| at(7, SurfacePointerKind::Wheel { dx: 0.0, dy, u, v: 0.5 });
+        assert_eq!(fold(wheel(1.0, 0.1), wheel(2.0, 0.2)), Some(wheel(3.0, 0.2)), "the sum, at the newer place");
+        assert_eq!(fold(wheel(1.0, 0.1), relative(1.0)), None);
+        let button = at(7, SurfacePointerKind::Button { button: 1, pressed: true, u: None, v: None });
+        assert_eq!(fold(button, button), None, "a click is never folded");
     }
 
     #[test]

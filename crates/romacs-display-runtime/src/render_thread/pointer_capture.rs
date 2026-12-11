@@ -101,13 +101,15 @@ impl RenderApp {
     /// focus change, and the quit key, focus loss, occlusion or the
     /// window's end let a capture go at once, whatever the evaluator does.
     pub(super) fn pointer_window_event(&mut self, window_id: WindowId, event: &WindowEvent) {
+        let ours = self.surface_pointers.capture.is_none_or(|capture| capture.window_id == window_id);
+        if let Some(reason) = escape_reason(event, self.modifier_state)
+            && (ours || reason == PointerResetReason::Quit)
+        {
+            self.release_pointer(reason);
+        }
+        // Nothing waits when the release reset a capture or press.
         if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::Focused(false)) {
             self.flush_surface_pointer_now();
-        }
-        let Some(reason) = escape_reason(event, self.modifier_state) else { return };
-        let ours = self.surface_pointers.capture.is_none_or(|capture| capture.window_id == window_id);
-        if ours || reason == PointerResetReason::Quit {
-            self.release_pointer(reason);
         }
     }
 

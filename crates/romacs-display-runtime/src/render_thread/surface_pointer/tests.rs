@@ -195,3 +195,14 @@ fn each_button_releases_to_the_surface_it_pressed() {
     let reset = SurfacePointerKind::Reset(PointerResetReason::FocusLost);
     assert_eq!(events.iter().map(|e| (e.surface_id, e.kind)).collect::<Vec<_>>(), [(1, reset), (2, reset)]);
 }
+
+/// With nothing captured or pressed, the motion waiting still goes ahead
+/// of a focus loss.
+#[test]
+fn motion_goes_ahead_of_a_focus_loss() {
+    let (mut app, emacs) = app_with_surface();
+    app.handle_pointer_command(PointerCommand::Subscribe(true));
+    move_to(&mut app, 260.0, 30.0);
+    app.pointer_window_event(WINDOW, &winit::event::WindowEvent::Focused(false));
+    assert_eq!(kinds(&pointer_events(&emacs)), [SurfacePointerKind::Move { u: 0.25, v: 0.25 }]);
+}
