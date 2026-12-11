@@ -10,6 +10,8 @@ use crate::subprocess::{self as sp, Channel, Process, Slot, Writer};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 
 type Result<T> = std::result::Result<T, Fault>;
+/// The descriptors a process select polls, and the owner and meaning of each.
+type SelectSet = (Vec<(RawFd, i16)>, Vec<(Value, Wake)>);
 
 /// Vprocess_alist: ((NAME . PROCESS) ...), newest first.
 const ALIST: &str = crate::subprocess::PROCESS_ALIST;
@@ -535,7 +537,7 @@ impl Leaf<'_> {
     /// A queue a send left (`Writer::Send`) is no wait's to write: only the
     /// send's own wait, given its process as SEND_PROC, polls it, to end once
     /// it can take more.
-    fn select_set(&mut self, wait_proc: Value, just_this: bool, send_proc: Value) -> (Vec<(RawFd, i16)>, Vec<(Value, Wake)>) {
+    fn select_set(&mut self, wait_proc: Value, just_this: bool, send_proc: Value) -> SelectSet {
         let mut fds: Vec<(RawFd, i16)> = Vec::new();
         let mut owners: Vec<(Value, Wake)> = Vec::new();
         let candidates = if wait_proc != Value::NIL && just_this { vec![wait_proc] } else { self.process_values() };
@@ -1032,11 +1034,10 @@ impl Leaf<'_> {
         if (pty_in || pty_out) && let Ok((master, name)) = crate::host::allocate_pty() {
             let tty = crate::host::open_tty(&name).map_err(|e| self.file_errno("Opening pty", &e))?;
             sp::set_nonblocking(master.as_fd()).map_err(|e| self.file_errno("Opening pty", &e))?;
-            let mut channel = Channel::default();
-            channel.outfd = Some(sp::dup(&master).map_err(|e| self.file_errno("Opening pty", &e))?);
-            channel.infd = Some(master);
-            channel.child_stdin = Some(tty);
-            channel.reading = self.process(proc)?.get(Slot::Filter) != Value::TRUE;
+            let channel = Channel {
+                outfd: Some(sp::dup(&master).map_err(|e| self.file_errno("Opening pty", &e))?), infd: Some(master),
+                child_stdin: Some(tty), reading: self.process(proc)?.get(Slot::Filter) != Value::TRUE, ..Channel::default()
+            };
             let name = self.make_string(name, false);
             let run = self.sym("run");
             let p = self.process_mut(proc);
@@ -1181,14 +1182,10 @@ impl Leaf<'_> {
         };
         sp::set_nonblocking(fd.as_fd()).map_err(|e| self.file_errno("Setting socket", &e))?;
         let local = sp::socket_address(fd.as_fd(), true).ok().flatten();
-        let mut channel = Channel::default();
-        channel.outfd = Some(sp::dup(&fd).map_err(|e| self.file_errno("Setting socket", &e))?);
-        channel.infd = Some(fd);
+        let outfd = Some(sp::dup(&fd).map_err(|e| self.file_errno("Setting socket", &e))?);
         let filter = self.process(proc)?.get(Slot::Filter);
-        channel.reading = server || (filter != Value::TRUE && !nowait);
-        if nowait {
-            channel.connecting = Some(rest);
-        }
+        let channel = Channel { outfd, infd: Some(fd), reading: server || (filter != Value::TRUE && !nowait),
+                                connecting: nowait.then_some(rest), ..Channel::default() };
         self.attach_channel(proc, channel);
         let port = match local {
             Some(sp::Address::V4(_, port) | sp::Address::V6(_, port)) => fixnum(port.into()),
@@ -1294,9 +1291,8 @@ impl Leaf<'_> {
         };
         sp::set_nonblocking(fd.as_fd()).map_err(|e| self.file_errno("Setting socket", &e))?;
         let local = sp::socket_address(fd.as_fd(), true).ok().flatten();
-        let mut channel = Channel::default();
-        channel.outfd = Some(sp::dup(&fd).map_err(|e| self.file_errno("Setting socket", &e))?);
-        channel.infd = Some(fd);
+        let outfd = Some(sp::dup(&fd).map_err(|e| self.file_errno("Setting socket", &e))?);
+        let channel = Channel { outfd, infd: Some(fd), ..Channel::default() };
         let serial = self.vm.subprocesses.insert(channel);
         self.vm.subprocesses.connect_counter += 1;
         let (host, service, suffix) = match &remote {
@@ -1329,17 +1325,15 @@ impl Leaf<'_> {
         Ok(proc)
     }
 
-    /// call_process's child: run ARGV synchronously with INFILE on stdin.
-    /// OUTPUT is `pipe' (collect), `discard', or a file; ERROR is t (as
-    /// output), nil (discard) or a file. With WAIT nil, record the child
-    /// for reaping and return None; else its pid and the pipe its output
-    /// comes from (OUTPUT `pipe'), for `call_process_wait'.
-    pub(crate) fn call_process_spawn(&mut self, argv: &[Vec<u8>], env: &[Vec<u8>], dir: &[u8], infile: &[u8],
-                                     output: CallOutput, error: CallOutput, wait: bool) -> Result<Option<(i32, Option<OwnedFd>)>> {
+    /// `call_process`'s child CALL, run synchronously. With WAIT nil, record
+    /// the child for reaping and return None; else its pid and the pipe its
+    /// output comes from (OUTPUT `pipe'), for `call_process_wait`.
+    pub(crate) fn call_process_spawn(&mut self, call: CallSpec) -> Result<Option<(i32, Option<OwnedFd>)>> {
         use std::os::unix::ffi::OsStrExt;
+        let CallSpec { argv, env, dir, infile, output, error, wait } = call;
         let path = |b: &[u8]| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b));
-        let input = crate::host::open_child_input(path(infile)).map_err(|e| {
-            let name = self.make_string(infile.to_vec(), false);
+        let input = crate::host::open_child_input(path(&infile)).map_err(|e| {
+            let name = self.make_string(infile.clone(), false);
             self.file_errno_value("Opening process input file", &e, name)
         })?;
         let open_out = |cx: &mut Self, spec: &CallOutput, what: &str| -> Result<Option<OwnedFd>> {
@@ -1365,7 +1359,7 @@ impl Leaf<'_> {
             ref spec => open_out(self, spec, "Cannot redirect stderr")?,
         };
         let spawn = sp::Spawn {
-            argv, env, dir, stdin: input.as_fd(), stdout: out_fd.as_fd(),
+            argv: &argv, env: &env, dir: &dir, stdin: input.as_fd(), stdout: out_fd.as_fd(),
             stderr: err_fd.as_ref().map_or(out_fd.as_fd(), |f| f.as_fd()), controlling_tty: false,
         };
         let pid = sp::spawn(&spawn).map_err(|e| self.file_errno("Doing vfork", &e))?;
@@ -1489,6 +1483,12 @@ pub(crate) enum CallOutput {
     Same,
     File(Vec<u8>),
 }
+
+/// `call_process`'s child: ARGV run in DIR with ENV and INFILE on its stdin.
+/// OUTPUT is `pipe' (collect), `discard', or a file; ERROR is t (as output),
+/// nil (discard) or a file. WAIT: the caller waits for the child.
+pub(crate) struct CallSpec { pub argv: Vec<Vec<u8>>, pub env: Vec<Vec<u8>>, pub dir: Vec<u8>, pub infile: Vec<u8>,
+                             pub output: CallOutput, pub error: CallOutput, pub wait: bool }
 
 /// emacs_strerror.
 pub(crate) fn strerror(errno: i32) -> String {

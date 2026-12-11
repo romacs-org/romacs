@@ -40,12 +40,12 @@ fn out_string(out: &mut Vec<u8>, bytes: &[u8], multibyte: bool, skip: usize) -> 
             if !multibyte || c <= 0xc1 { return None; }
             let n = match c {
                 ..=0xdf => 2,
-                ..=0xef => {
+                0xe0..=0xef => {
                     let v = (u32::from(c & 0x0f) << 12) | (u32::from(bytes[p + 1] & 0x3f) << 6) | u32::from(bytes[p + 2] & 0x3f);
                     if (0xd800..=0xdfff).contains(&v) { return None; }
                     3
                 }
-                ..=0xf7 => {
+                0xf0..=0xf7 => {
                     let v = (u32::from(c & 0x07) << 18) | (u32::from(bytes[p + 1] & 0x3f) << 12)
                         | (u32::from(bytes[p + 2] & 0x3f) << 6) | u32::from(bytes[p + 3] & 0x3f);
                     if v > 0x10ffff { return None; }
@@ -130,7 +130,7 @@ impl Leaf<'_> {
     fn json_config(&mut self, args: &[Value], object_types: bool) -> std::result::Result<Config, Fault> {
         let (null, false_) = (self.vm.known_symbol(Known::KeyNull), self.vm.known_symbol(Known::KeyFalse));
         let mut conf = Config { object: ObjectType::HashTable, array: ArrayType::Array, null, false_ };
-        if args.len() % 2 != 0 {
+        if !args.len().is_multiple_of(2) {
             let list = args.iter().rev().fold(Value::NIL, |tail, &v| self.cons(v, tail));
             return Err(Fault::Wrong("plistp", list));
         }

@@ -171,12 +171,10 @@ fn got_lock_name(cx: &mut Leaf<'_>, lock: Value, saved: &[Value]) -> Next {
             Ok(Owner::Ours) => host::remove_file(&path),
             other => other.map(drop),
         };
-        if let Err(e) = result {
-            if e.raw_os_error() != Some(libc::ENOENT) {
-                let Fault::Signal(condition, data) = io_fault(cx, "Unlocking file", saved[0], e) else { unreachable!() };
-                let error = cx.cons(condition, data);
-                return call(cx, "userlock--handle-unlock-error", vec![error], nil_done, vec![]);
-            }
+        if let Err(e) = result && e.raw_os_error() != Some(libc::ENOENT) {
+            let Fault::Signal(condition, data) = io_fault(cx, "Unlocking file", saved[0], e) else { unreachable!() };
+            let error = cx.cons(condition, data);
+            return call(cx, "userlock--handle-unlock-error", vec![error], nil_done, vec![]);
         }
         return Ok(Step::Done(Value::NIL));
     }

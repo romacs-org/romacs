@@ -118,7 +118,7 @@ fn frame_alist(cx: &mut Leaf<'_>, frame: Value, font: bool) -> std::result::Resu
     let name_key = cx.intern("name");
     let name = stored.iter().find(|(k, _)| *k == name_key).map_or(Value::NIL, |(_, v)| *v);
     let mut alist: Vec<(Value, Value)> = stored.into_iter().filter(|(k, _)| *k != name_key).collect();
-    let mut store = |alist: &mut Vec<(Value, Value)>, key: Value, value: Value| match alist.iter_mut().find(|(k, _)| *k == key) {
+    let store = |alist: &mut Vec<(Value, Value)>, key: Value, value: Value| match alist.iter_mut().find(|(k, _)| *k == key) {
         Some(entry) => entry.1 = value,
         None => alist.insert(0, (key, value)),
     };

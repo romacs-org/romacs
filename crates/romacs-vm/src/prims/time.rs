@@ -286,10 +286,8 @@ fn time_convert(cx, time: Value; optional form: Value) {
         if cx.bigint_value(time).is_some() { return Ok(time); }
         return Ok(cx.bigint(floor_ratio(stamp.ticks, &stamp.hz)));
     }
-    if let Some((_, tail)) = cx.pair(time) {
-        if (form == Value::TRUE && cx.pair(tail).is_none()) || form == tail {
-            return Ok(time);
-        }
+    if let Some((_, tail)) = cx.pair(time) && ((form == Value::TRUE && cx.pair(tail).is_none()) || form == tail) {
+        return Ok(time);
     }
     if form == Value::TRUE { return Ok(exact_pair(cx, stamp)); }
     let hz = cx.bigint_value(form).filter(|n| *n > BigInt::from(0))
@@ -420,8 +418,8 @@ fn numeric_zone(offset: i64) -> Zone {
     let n = offset.unsigned_abs();
     let sign = if offset < 0 { '-' } else { '+' };
     let name = if offset == 0 { "GMT".into() }
-        else if n % 3600 == 0 { format!("{sign}{:02}", n/3600) }
-        else if n % 60 == 0 { format!("{sign}{:02}{:02}", n/3600,n/60%60) }
+        else if n.is_multiple_of(3600) { format!("{sign}{:02}", n/3600) }
+        else if n.is_multiple_of(60) { format!("{sign}{:02}{:02}", n/3600,n/60%60) }
         else { format!("{sign}{:02}{:02}{:02}", n/3600,n/60%60,n%60) };
     Zone { offset, name, dst: false }
 }
@@ -588,8 +586,8 @@ fn format_calendar(format: &str, c: &Calendar, z: &Zone, seconds: i64, nanos: i6
                 let n=z.offset.unsigned_abs(); let sign=if z.offset<0 {'-'} else {'+'};
                 match colons { 0=>format!("{sign}{:02}{:02}",n/3600,n/60%60), 1=>format!("{sign}{:02}:{:02}",n/3600,n/60%60),
                     2=>format!("{sign}{:02}:{:02}:{:02}",n/3600,n/60%60,n%60),
-                    3 if n%3600==0=>format!("{sign}{:02}",n/3600),
-                    3 if n%60==0=>format!("{sign}{:02}:{:02}",n/3600,n/60%60),
+                    3 if n.is_multiple_of(3600)=>format!("{sign}{:02}",n/3600),
+                    3 if n.is_multiple_of(60)=>format!("{sign}{:02}:{:02}",n/3600,n/60%60),
                     3=>format!("{sign}{:02}:{:02}:{:02}",n/3600,n/60%60,n%60), _=>chars[begin..i].iter().collect() }
             },
             'N'=> { let w=if width==0 {9} else {width}; let mut s=format!("{nanos:09}"); s.truncate(w); while s.len()<w { s.push('0'); } s },

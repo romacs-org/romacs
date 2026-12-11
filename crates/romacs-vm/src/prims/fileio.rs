@@ -244,16 +244,16 @@ fn file_offset(cx: &Leaf<'_>, v: Value) -> std::result::Result<u64, Fault> {
     Err(Fault::Wrong("file-offset", v))
 }
 
-/// GNU Finsert_file_contents (fileio.c:4057) up to the coding decision:
-/// the read-only and visit checks, the handler dispatch, the open (a
-/// visited missing file goes on to notfound with no bytes), the
-/// regular-file refusal, the read of BEG..END and the lock
-/// checks. Every refusal precedes the first change to the buffer. GNU
-/// decides the coding system before reading when the buffer has text and
-/// after reading otherwise; insert_coding.rs follows both orders, so this
-/// reads first in either case and records where its
-/// `set-auto-coding-function' tail sample would start.
-/// REPLACE of a non-empty accessible region is insert_coding.rs's.
+// GNU Finsert_file_contents (fileio.c:4057) up to the coding decision:
+// the read-only and visit checks, the handler dispatch, the open (a
+// visited missing file goes on to notfound with no bytes), the
+// regular-file refusal, the read of BEG..END and the lock
+// checks. Every refusal precedes the first change to the buffer. GNU
+// decides the coding system before reading when the buffer has text and
+// after reading otherwise; insert_coding.rs follows both orders, so this
+// reads first in either case and records where its
+// `set-auto-coding-function' tail sample would start.
+// REPLACE of a non-empty accessible region is insert_coding.rs's.
 defsubr! { name = "insert-file-contents", gnu = "fileio.c:4057", effect = Global,
 fn insert_file_contents(cx, filename: Value; optional visit: Value, beg: Value, end: Value,
                         replace: Value) -> Step {
@@ -532,8 +532,8 @@ fn position(cx: &Leaf<'_>, v: Value) -> std::result::Result<i64, Fault> {
     }
 }
 defsubr! { name = "write-region", gnu = "fileio.c:5461", effect = Global,
-fn write_region(cx, start: Value, end: Value, filename: Value; optional append: Value,
-                visit: Value, lockname: Value, mustbenew: Value) -> Step {
+#[expect(clippy::too_many_arguments, reason = "a fixed-arity primitive: its parameters are its Lisp arguments")]
+fn write_region(cx, start: Value, end: Value, filename: Value; optional append: Value, visit: Value, lockname: Value, mustbenew: Value) -> Step {
     // fileio.c:5539-5540 validate_region (editfns.c:2504): START and END
     // become ordered positions, once in range, before the name is expanded
     // or a handler sees them.
@@ -651,8 +651,8 @@ fn written(_: &mut Leaf<'_>, value: Value, _: &[Value]) -> Next { Ok(Step::Done(
 // Internal: write-region's tail inside its restriction extent, from the
 // coding choice on. Its arguments are write-region's, resolved as above.
 defsubr! { name = "romacs--write-region-body", gnu = "fileio.c:5617", effect = Global,
-fn write_region_body(cx, start: Value, end: Value, filename: Value, append: Value, visit: Value,
-                     lockname: Value, mustbenew: Value, visit_file: Value) -> Step {
+#[expect(clippy::too_many_arguments, reason = "a fixed-arity primitive: its parameters are its Lisp arguments")]
+fn write_region_body(cx, start: Value, end: Value, filename: Value, append: Value, visit: Value, lockname: Value, mustbenew: Value, visit_file: Value) -> Step {
     use super::write_coding as w;
     if !cx.is_string(start) {
         for v in [start, end] { if v.integer_value().is_none() { return Err(Fault::Wrong("fixnump", v)); } }

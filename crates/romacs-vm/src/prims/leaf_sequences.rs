@@ -41,7 +41,7 @@ fn sort(cx, sequence: Value; rest options) -> Step {
     if options.len() == 1 {
         lessp = options[0];
         inplace = Value::TRUE;
-    } else if options.len() % 2 != 0 {
+    } else if !options.len().is_multiple_of(2) {
         return Err(Fault::Error("Invalid argument list".into()));
     } else {
         for pair in options.chunks_exact(2) {

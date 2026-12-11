@@ -370,7 +370,7 @@ fn inheritance_cycle(cx: &mut Leaf<'_>, frame: Value, face: Value, child: Value,
     if depth > 256 { return Ok(false); }
     let keys = cx.face_keys();
     let special = |_: &mut Leaf<'_>, v: Value| v == Value::NIL || is_special(&keys, v);
-    let mut check = |cx: &mut Leaf<'_>, member: Value| -> std::result::Result<Option<bool>, Fault> {
+    let check = |cx: &mut Leaf<'_>, member: Value| -> std::result::Result<Option<bool>, Fault> {
         let resolved = resolve(cx, member, false)?;
         let lface = if cx.kind(resolved) == Kind::Symbol { cx.face_lookup(resolved, frame)? } else { Value::NIL };
         if lface == Value::NIL { return Ok(None); }
@@ -482,10 +482,10 @@ pub(super) fn validate(cx: &mut Leaf<'_>, keys: &FaceKeys, face: Value, attr: Va
         },
         HEIGHT => if !special {
             if face == keys.default {
-                if !value.integer_value().is_some_and(|n| n > 0) {
+                if value.integer_value().is_none_or(|n| n <= 0) {
                     return Err(signal(cx, "Default face height not absolute and positive", value));
                 }
-            } else if !test_height(cx, value)?.is_some_and(|n| n > 0) {
+            } else if test_height(cx, value)?.is_none_or(|n| n <= 0) {
                 return Err(signal(cx, "Face height does not produce a positive integer", value));
             }
         },
@@ -747,9 +747,9 @@ fn merge_named_face(cx: &mut Leaf<'_>, face: Value, frame: Value, attrs: &mut [V
     let inherit = lface_slot(":inherit");
     let parent = cx.vector_get(lface, Value::integer(inherit as i64).unwrap())?;
     if parent != unspecified { merge_face_ref(cx, parent, frame, attrs, depth + 1)?; }
-    for index in 1..LFACE_VECTOR_SIZE {
+    for (index, attr) in attrs.iter_mut().enumerate().take(LFACE_VECTOR_SIZE).skip(1) {
         let value = cx.vector_get(lface, Value::integer(index as i64).unwrap())?;
-        if value != unspecified && index != inherit { attrs[index] = value; }
+        if value != unspecified && index != inherit { *attr = value; }
     }
     Ok(())
 }

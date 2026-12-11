@@ -4,7 +4,7 @@
 //! composed from the `romacs--proc-*' leaves below.
 use super::*;
 use crate::quit::{Quit, WaitRecord};
-use crate::prim::CallOutput;
+use crate::prim::{CallOutput, CallSpec};
 use crate::subprocess::Slot;
 
 fn check_process(cx: &Leaf<'_>, v: Value) -> std::result::Result<(), Fault> {
@@ -350,7 +350,7 @@ fn internal_default_signal_process(cx, process: Value, sigcode: Value; optional 
         crate::subprocess::signal_number(&name).ok_or_else(|| Fault::Error(format!("Undefined signal name {name}")))?
     };
     let result = if crate::host::kill(pid as i32, signo).is_ok() { 0 } else { -1 };
-    Ok(Value::integer(result).map_err(Fault::Error)?)
+    Value::integer(result).map_err(Fault::Error)
 }}
 
 // Internal leaves for lisp/vm/subprocess.el.
@@ -429,6 +429,7 @@ fn proc_pipe(cx, process: Value) { cx.process_pipe(process) }}
 // SERVICE is a port for FAMILY ipv4, ipv6 or nil (either), or the socket
 // path for FAMILY `local'.
 defsubr! { name = "romacs--proc-network", gnu = "process.c:3827", effect = Global,
+#[expect(clippy::too_many_arguments, reason = "a fixed-arity primitive: its parameters are its Lisp arguments")]
 fn proc_network(cx, process: Value, server: Value, nowait: Value, host: Value, service: Value, family: Value, contact: Value) {
     use crate::prim::Target;
     let target = if family == cx.intern("local") {
@@ -635,6 +636,7 @@ fn call_output(cx: &Leaf<'_>, spec: Value) -> std::result::Result<CallOutput, Fa
 // the wait can publish it (`romacs--call-process-retire').  Its waits are
 // parks (prim/leaf/call_process_wait.rs).
 defsubr! { name = "romacs--call-process-run", gnu = "callproc.c:351", effect = Global,
+#[expect(clippy::too_many_arguments, reason = "a fixed-arity primitive: its parameters are its Lisp arguments")]
 fn call_process_run(cx, argv: Value, env: Value, dir: Value, infile: Value, output: Value, error: Value, wait: Value, token: Value) -> Step {
     crate::prim::leaf::call_process(cx, &[argv, env, dir, infile, output, error, wait, token], call_process_spawn)
 }}
@@ -650,7 +652,7 @@ fn call_process_spawn(cx: &mut Leaf<'_>, args: &[Value]) -> std::result::Result<
     let infile = cx.string_view(infile)?.bytes().to_vec();
     let output = if output == Value::TRUE { CallOutput::Pipe } else { call_output(cx, output)? };
     let error = call_output(cx, error)?;
-    cx.call_process_spawn(&argv, &env, &dir, &infile, output, error, wait != Value::NIL)
+    cx.call_process_spawn(CallSpec { argv, env, dir, infile, output, error, wait: wait != Value::NIL })
 }
 
 // The quit `romacs--call-process-run' took in its wait, raised again once

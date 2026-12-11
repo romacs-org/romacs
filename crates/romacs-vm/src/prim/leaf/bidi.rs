@@ -22,7 +22,7 @@ impl Leaf<'_> {
     }
 
     fn paragraph_direction_here(&mut self, buffer: Value) -> super::super::Out {
-        let mut var = |leaf: &mut Self, name: &str| -> std::result::Result<Value, Fault> {
+        let var = |leaf: &mut Self, name: &str| -> std::result::Result<Value, Fault> {
             let symbol = leaf.intern(name);
             Ok(leaf.variable_value(symbol)?.unwrap_or(Value::NIL))
         };
@@ -32,7 +32,7 @@ impl Leaf<'_> {
         }
         let given = var(self, "bidi-paragraph-direction")?;
         if given != Value::NIL { return Ok(given); }
-        let mut regexp = |leaf: &mut Self, name: &str, default: &str| -> std::result::Result<Value, Fault> {
+        let regexp = |leaf: &mut Self, name: &str, default: &str| -> std::result::Result<Value, Fault> {
             let value = var(leaf, name)?;
             Ok(if leaf.is_readable_string(value) { value }
                 else { leaf.vm.allocate_object(Object::String(Box::new(crate::data::LispString::new(default)))) })

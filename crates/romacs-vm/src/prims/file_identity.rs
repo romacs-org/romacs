@@ -30,8 +30,8 @@ fn selected(cx: &mut Leaf<'_>, name: Value, operation: &str) -> std::result::Res
     Ok(find_file_name_handler(cx, name, operation)? != Value::NIL)
 }
 
-/// files.el `find-buffer-visiting' natively where no file name handler
-/// applies to the operations it would ask; GNU's own Lisp where one does.
+// files.el `find-buffer-visiting' natively where no file name handler
+// applies to the operations it would ask; GNU's own Lisp where one does.
 defsubr! { name = "romacs-find-buffer-visiting", gnu = "files.el:2354", effect = Global,
 fn find_buffer_visiting(cx, filename: Value) -> Step {
     let lisp = |cx: &mut Leaf<'_>| Ok(Step::Call { f: cx.intern("find-buffer-visiting"), args: vec![filename],

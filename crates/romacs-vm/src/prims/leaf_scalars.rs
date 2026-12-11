@@ -107,24 +107,20 @@ fn float_text(n: f64, custom: Option<&str>) -> String {
         .and_then(|s| s.strip_prefix("%."))
     {
         let (digits, mode) = format.split_at(format.char_indices().last().map_or(0, |(i, _)| i));
-        if digits.bytes().all(|b| b.is_ascii_digit()) && matches!(mode, "f" | "e" | "g") {
-            if let Ok(p) = if digits.is_empty() {
-                Ok(0)
-            } else {
-                digits.parse::<usize>()
-            } {
-                if p <= 15 && (p != 0 || mode == "f" || digits.is_empty()) {
-                    let mut out = match mode {
-                        "f" => format!("{n:.p$}"),
-                        "e" => scientific(n, p),
-                        _ => general(n, p.max(1)),
-                    };
-                    if !(p == 0 && mode == "f" && !digits.is_empty()) && !out.contains(['.', 'e']) {
-                        out.push_str(".0");
-                    }
-                    return out;
-                }
+        let precision = if digits.is_empty() { Ok(0) } else { digits.parse::<usize>() };
+        if digits.bytes().all(|b| b.is_ascii_digit()) && matches!(mode, "f" | "e" | "g")
+            && let Ok(p) = precision
+            && p <= 15 && (p != 0 || mode == "f" || digits.is_empty())
+        {
+            let mut out = match mode {
+                "f" => format!("{n:.p$}"),
+                "e" => scientific(n, p),
+                _ => general(n, p.max(1)),
+            };
+            if !(out.contains(['.', 'e']) || (p == 0 && mode == "f" && !digits.is_empty())) {
+                out.push_str(".0");
             }
+            return out;
         }
     }
     // GNU dtoastr starts at one significant digit for subnormals, DBL_DIG
