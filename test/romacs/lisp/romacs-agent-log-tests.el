@@ -185,6 +185,35 @@ them inherits."
     (should-not (string-match-p "not recorded" (romacs-agent-log-tests--transcript)))
     (should-not romacs-agent-log--asks)))
 
+(ert-deftest romacs-agent-log-a-background-command-shows-with-the-composer ()
+  ;; A command its harness runs in the background, its turn parked or
+  ;; ended: a line above the composer while it runs, none once it ends.
+  (romacs-agent-log-tests--with
+    (let ((romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+          (romacs-agent-ui--children-timer 'coalesced)
+          (romacs-agent-ui-changed-hook '(romacs-agent-log--headers-refresh)))
+      (save-window-excursion
+        (switch-to-buffer (current-buffer))
+        (cl-flet ((deliver (event)
+                    (romacs-agent-ui-track-workers session event)
+                    (apply #'draw event)
+                    (romacs-agent-ui--children-flush)
+                    (setq romacs-agent-ui--children-timer 'coalesced))
+                  (chrome () (buffer-substring-no-properties romacs-agent-log--end romacs-agent-log--input)))
+          (deliver (list :type 'tool :state 'started :id "cmd" :name "Bash"
+                         :input (romacs-agent-log-tests--input "command" "cargo build --release")))
+          (deliver '(:type task :id "cmd" :state started :background t :title "Build the release binary"))
+          (should (string-match-p "Commands (1)\n.*Build the release binary" (chrome)))
+          ;; It ends between two parts of a reply: its row goes, the reply
+          ;; stays one, and no note of its end comes between.
+          (deliver '(:type delta :text "Waiting on the" :message "m"))
+          (deliver (list :type 'tool :state 'completed :id "cmd" :output "Finished"))
+          (deliver '(:type task-end :id "cmd" :state completed))
+          (deliver '(:type delta :text " build." :message "m"))
+          (should-not (string-match-p "Commands\\|Build the release binary" (chrome)))
+          (should (string-match-p "Waiting on the build\\." (romacs-agent-log-tests--transcript)))
+          (should-not (string-match-p "task completed" (romacs-agent-log-tests--transcript))))))))
+
 (ert-deftest romacs-agent-log-live-subagents-stay-with-the-composer ()
   (romacs-agent-log-tests--with
     (let ((romacs-agent-ui--children-changed (make-hash-table :test #'eq))

@@ -84,13 +84,13 @@ back, never to a harness stopped or ended."
 (defun romacs-agent--goes-p (session item)
   "Whether ITEM goes to SESSION's open harness now: a new turn when none
 is under way, a waiting message when the open turn is parked on
-background workers (`romacs-agent--background-waiting-p'), but its tasks'
-results, which wait for the turn's end, else a steer of the turn it was
-sent into, still running."
+background workers (`romacs-agent--background-waiting-p'), delegated
+tasks' results too: a parked turn ends only once its workers do, or
+when a message comes (Antigravity's), so they would wait as long as a
+build runs.  Else a steer of the turn it was sent into, still running."
   (or (romacs-agent--per-turn-p session)
       (not (romacs-agent--turn-under-way-p session))
       (and (romacs-agent--background-waiting-p session)
-           (not (romacs-agent--results-p item))
            (romacs-agent--steerable-p session)
            (not (romacs-agent--cwd-gone-p session)))
       (romacs-agent--steer-p session item)))
@@ -124,9 +124,8 @@ which its harness can steer."
 (defun romacs-agent--next-item (session)
   "The first message SESSION may send now, or nil.
 One that goes now (`romacs-agent--goes-p') may pass one that waits: a
-steer passes a message waiting for a new turn, and a message passes a
-wake waiting for the end of a turn parked on background workers.  A
-hold's own prompt waits first.  An automatic renewal supplies a message
+steer passes a message waiting for a new turn.  A hold's own prompt
+waits first.  An automatic renewal supplies a message
 to an empty queue."
   (if-let* ((head (car (romacs-agent-queue session))))
       ;; Its gate asked first: a hold predicate may wait, and what waits
