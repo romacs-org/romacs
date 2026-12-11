@@ -6,7 +6,9 @@
 //! [`DeviceEvent::PointerMotion`] either way.
 //!
 //! The render thread lets go on its own, never waiting on the evaluator:
-//! on the quit key, focus loss, occlusion and the window's destruction.
+//! on the quit key, focus loss, occlusion and the window's destruction. A
+//! capture asked for before the quit key, queued at once however full the
+//! channel, is refused at the next drain of the evaluator's commands.
 
 use super::RenderApp;
 use super::surface_pointer::ActiveCapture;

@@ -409,24 +409,58 @@ fn the_pointer_last_seen_over_the_window_is_the_one_grabbed() {
     assert_eq!(app.surface_pointers.pointer_device, Some(device));
 }
 
+/// Lisp asking for capture GENERATION of surface 9, as `PaintSender` does:
+/// the command enters the channel, full or not.
+fn ask(emacs: &crate::thread_comm::EmacsComms, generation: u64) {
+    use crate::thread_comm::{ConfigCommand, RenderCommand};
+    let command = PointerCommand::Capture { surface_id: 9, generation };
+    emacs.cmd_tx.try_send(RenderCommand::Config(ConfigCommand::Pointer(command))).expect("sent");
+}
+
+fn captures_heard(emacs: &crate::thread_comm::EmacsComms) -> Vec<(SurfacePointerKind, u64)> {
+    pointer_events(emacs).iter().map(|e| (e.kind, e.generation)).collect()
+}
+
+fn failed(reason: &'static str) -> SurfacePointerKind {
+    SurfacePointerKind::Capture(PointerCaptureState::Failed(reason))
+}
+
+fn quit(app: &mut crate::render_thread::RenderApp) {
+    app.modifier_state = ModifiersState::CONTROL;
+    app.pointer_window_event(WINDOW, &key_g(winit::event::ElementState::Pressed));
+}
+
 /// A capture Lisp asked for before a C-g the render thread saw first is
 /// refused at the drain that follows, never grabbed, and its generation
 /// hears why; one asked for after that drain is tried as ever (here it
 /// finds no focused window).
 #[test]
 fn a_capture_queued_before_a_quit_is_refused_at_the_next_drain() {
-    use crate::thread_comm::{ConfigCommand, RenderCommand};
     let (mut app, emacs) = app_with_surface();
-    let ask = |generation| RenderCommand::Config(ConfigCommand::Pointer(PointerCommand::Capture { surface_id: 9, generation }));
-    emacs.cmd_tx.try_send(ask(1)).expect("sent");
-    app.modifier_state = ModifiersState::CONTROL;
-    app.pointer_window_event(WINDOW, &key_g(winit::event::ElementState::Pressed));
+    ask(&emacs, 1);
+    quit(&mut app);
     app.process_commands();
     assert!(app.surface_pointers.capture.is_none());
-    let failed = |reason| SurfacePointerKind::Capture(PointerCaptureState::Failed(reason));
-    let heard = |emacs| pointer_events(emacs).iter().map(|e| (e.kind, e.generation)).collect::<Vec<_>>();
-    assert_eq!(heard(&emacs), [(failed("a quit came before the capture was taken"), 1)]);
-    emacs.cmd_tx.try_send(ask(2)).expect("sent");
+    assert_eq!(captures_heard(&emacs), [(failed("a quit came before the capture was taken"), 1)]);
+    ask(&emacs, 2);
     app.process_commands();
-    assert_eq!(heard(&emacs), [(failed("the window is not focused"), 2)]);
+    assert_eq!(captures_heard(&emacs), [(failed("the window is not focused"), 2)]);
+}
+
+/// A capture asked for while the command channel is full waits for no
+/// room: it is queued at once, in order, so a C-g after it refuses it at
+/// the next drain, never on a later one after the quit was forgotten.
+#[test]
+fn a_capture_asked_on_a_full_channel_is_queued_before_a_quit() {
+    use crate::thread_comm::{ConfigCommand, RenderCommand};
+    let (mut app, emacs) = app_with_surface();
+    while emacs.cmd_tx.try_send(RenderCommand::Config(ConfigCommand::KeyEdges(false))).is_ok() {}
+    ask(&emacs, 1);
+    quit(&mut app);
+    app.process_commands();
+    assert!(app.surface_pointers.capture.is_none());
+    assert_eq!(captures_heard(&emacs), [(failed("a quit came before the capture was taken"), 1)]);
+    ask(&emacs, 2);
+    app.process_commands();
+    assert_eq!(captures_heard(&emacs), [(failed("the window is not focused"), 2)]);
 }
