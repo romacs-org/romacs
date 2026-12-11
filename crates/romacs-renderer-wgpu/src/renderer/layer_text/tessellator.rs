@@ -1,8 +1,6 @@
 //! One text pass's characters tessellated through the glyph atlas into
 //! quads, batched by pipeline and atlas page in glyph order.
 
-
-use crate::glyph_atlas::SubpixelBin;
 use rustc_hash::FxHashSet;
 
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
@@ -112,9 +110,8 @@ struct CharPaint<'g> {
     glyph: &'g FrameGlyph,
     face_id: FaceId,
     font_size: f32,
-    /// Its origin in whole device pixels, and the subpixel bins of the rest.
+    /// Its origin in whole device pixels.
     origin: (f32, f32),
-    bins: (SubpixelBin, SubpixelBin),
     /// The text area its face paints.
     strict: Option<Rect>,
     /// The room its ink may take.
@@ -201,7 +198,7 @@ impl TextTessellator<'_, '_> {
         // Snap glyph origins, where they land in the target, to whole
         // physical pixels: the atlas key must be position-invariant or
         // scrolling re-rasterizes every glyph.
-        let (x_int, y_int, x_bin, y_bin) = snap_glyph_origin((*x + offset.0) * sf, (*baseline + offset.1) * sf);
+        let (x_int, y_int) = snap_glyph_origin((*x + offset.0) * sf, (*baseline + offset.1) * sf);
         // The character under a visible filled box cursor is drawn inverse.
         let (fg, bg) = match self.params.cursor_inverse_video {
             Some(inverse) if self.params.cursor_visible && inverse.covers(glyph) => {
@@ -215,7 +212,6 @@ impl TextTessellator<'_, '_> {
             face_id,
             font_size: rf.font_size,
             origin: (x_int as f32, y_int as f32),
-            bins: (x_bin, y_bin),
             strict: moved(*clip_rect, offset),
             ink_clip: moved(glyph.ink_clip(), offset),
             fg: coverage_foreground_color(fg, fg.a),
@@ -231,28 +227,28 @@ impl TextTessellator<'_, '_> {
         // Only painting records atlas spans, and only on a miss.
         let misses_before = self.atlas.cache_misses_this_frame;
         let atlas_start = (!INK_ONLY).then(|| present_trace::stamp(Stage::AtlasUploadStart, frame_id, presentation)).flatten();
-        let (composed, single) = self.atlas_handles(paint);
+        let handle = self.atlas_handle(paint);
         if self.atlas.cache_misses_this_frame != misses_before
             && let Some(start) = atlas_start
         {
             start.emit();
             present_trace::record(Stage::AtlasUploadEnd, frame_id, presentation);
         }
-        for handle in composed.into_iter().chain(single) {
+        if let Some(handle) = handle {
             self.emit_quad::<INK_ONLY>(out, paint, handle.entry);
         }
     }
 
-    /// The atlas handles of PAINT's character: a composed run's, or a
+    /// The atlas handle of PAINT's character: a composed run's, or a
     /// single character's.
-    fn atlas_handles(&mut self, paint: &CharPaint<'_>) -> (Vec<GlyphAtlasHandle>, Option<GlyphAtlasHandle>) {
+    fn atlas_handle(&mut self, paint: &CharPaint<'_>) -> Option<GlyphAtlasHandle> {
         let FrameGlyph::Char { char, composed, y, baseline, width, height, .. } = paint.glyph else {
-            return (Vec::new(), None);
+            return None;
         };
         let (renderer, params) = (self.renderer, self.params);
         let face = params.faces.get(&paint.face_id);
         let subpixel = if self.enable_subpixel { SubpixelRequest::Enabled } else { SubpixelRequest::Disabled };
-        let (font_size_bits, (x_bin, y_bin)) = (paint.font_size.to_bits(), paint.bins);
+        let font_size_bits = paint.font_size.to_bits();
         if let Some(text) = composed {
             if let Some(seen) = self.seen.as_deref_mut() {
                 seen.composed.insert(ComposedGlyphKey {
@@ -261,22 +257,19 @@ impl TextTessellator<'_, '_> {
                     font_size_bits,
                     font_identity: self.atlas.glyph_font_identity_for_char(face, *char),
                     glyph_stream_identity: self.atlas.glyph_stream_identity_for_composed(face, text),
-                    x_bin,
-                    y_bin,
                 });
             }
-            let handles = self.atlas.get_or_create_composed_atlas(
-                &renderer.device, &renderer.queue, text, paint.face_id, font_size_bits, face, x_bin, y_bin, subpixel,
+            return self.atlas.get_or_create_composed_atlas(
+                &renderer.device, &renderer.queue, text, paint.face_id, font_size_bits, face, subpixel,
             );
-            return (handles.unwrap_or_default(), None);
         }
         let edges = paint.glyph.box_vertical_edges().unwrap_or_default();
         let cell = (*width, *height, *baseline - *y, renderer.scale_factor);
-        let key = GlyphKey::for_cell(*char, paint.face_id, font_size_bits, (x_bin, y_bin), (face, edges), cell);
+        let key = GlyphKey::for_cell(*char, paint.face_id, font_size_bits, (face, edges), cell);
         if let Some(seen) = self.seen.as_deref_mut() {
             seen.single.insert(key.clone());
         }
-        (Vec::new(), self.atlas.get_or_create_atlas(&renderer.device, &renderer.queue, &key, face, subpixel))
+        self.atlas.get_or_create_atlas(&renderer.device, &renderer.queue, &key, face, subpixel)
     }
 
     /// Emit the quad of ENTRY, one atlas entry of PAINT's character, to the

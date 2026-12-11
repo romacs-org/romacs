@@ -4,7 +4,6 @@
 //! fallback resolver chose them, so no two paths can drift in hinting, variation, emboldening, skew or
 //! subpixel policy.
 
-use super::SubpixelBin;
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
@@ -19,8 +18,6 @@ pub(super) struct OutlineRequest<'a> {
     pub glyph_id: u16,
     /// Device pixels per em.
     pub px_size: f32,
-    pub x_bin: SubpixelBin,
-    pub y_bin: SubpixelBin,
     /// The axis values a variable face is set to; axes it lacks are skipped.
     pub variations: &'a [(Tag, f32)],
     /// The weight the face asked for, which decides synthetic emboldening
@@ -75,11 +72,7 @@ pub(super) fn render_outline(
         }));
     }
     let mut scaler = builder.build();
-    let offset = if request.pixel_font {
-        Vector::new(request.x_bin.as_float().round() + 1.0, request.y_bin.as_float().round())
-    } else {
-        Vector::new(request.x_bin.as_float(), request.y_bin.as_float())
-    };
+    let offset = if request.pixel_font { Vector::new(1.0, 0.0) } else { Vector::ZERO };
     let skew = request
         .fake_italic
         .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0)));

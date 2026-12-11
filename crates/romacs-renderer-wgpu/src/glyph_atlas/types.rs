@@ -4,7 +4,6 @@
 //! These types enforce invariants at construction time so the renderer
 //! cannot accidentally use zero-size rectangles or stale atlas coordinates.
 
-use romacs_display_protocol::font::GlyphSampling;
 use std::fmt;
 use std::num::NonZeroU32;
 
@@ -286,15 +285,9 @@ impl AnyAtlasEntry {
         self.metrics().advance_width
     }
 
+    /// The draw-batch key of this entry's page.
     pub(crate) fn page_id_value(self) -> (GlyphMaterialKind, u32) {
         (self.material_kind(), self.entry().page().get())
-    }
-
-    /// The draw-batch key of this entry's page. Every atlas page samples
-    /// linearly; the sampling slot stays for the batchers that spell it.
-    pub(crate) fn binding_id_value(self) -> (GlyphMaterialKind, u32, GlyphSampling) {
-        let (material, page) = self.page_id_value();
-        (material, page, GlyphSampling::Linear)
     }
 
     pub fn rect(self) -> AtlasContentRect {
