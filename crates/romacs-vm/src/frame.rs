@@ -14,7 +14,7 @@ pub(crate) const UNREAD_SWITCH_FRAME: &str = "#:vm2-unread-switch-frame";
 /// (frame.c gui_set_left_fringe).
 pub(crate) const DEFAULT_FRINGE: u32 = 8;
 /// Live frames, newest first: GNU's `Vframe_list' (frame.c:1438).
-const FRAME_LIST: &str = "#:vm2-frame-list";
+pub(crate) const FRAME_LIST: &str = "#:vm2-frame-list";
 #[path = "frame_geometry.rs"]
 mod geometry;
 pub(super) use geometry::TopGeometry;
@@ -179,7 +179,7 @@ impl Vm {
     }
     /// Live frames, newest first, read in place: no copy of the list.
     pub(super) fn frame_list(&self) -> impl Iterator<Item = Value> + '_ {
-        let mut tail = self.names.get(FRAME_LIST).map_or(Value::NIL, |&i| self.var(i));
+        let mut tail = self.known_slot_peek(crate::known::Known::FrameList).map_or(Value::NIL, |i| self.var(i));
         std::iter::from_fn(move || {
             let (frame, rest) = self.cons_pair_if(tail)?;
             tail = rest;
@@ -188,7 +188,7 @@ impl Vm {
     }
     fn set_frames(&mut self, frames: &[Value]) {
         let list = self.list_value(frames);
-        let slot = self.slot(FRAME_LIST);
+        let slot = self.known_slot(crate::known::Known::FrameList);
         self.set_var(slot, list);
     }
     /// FRAME's parent chain, nearest first.

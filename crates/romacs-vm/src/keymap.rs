@@ -122,7 +122,7 @@ impl Vm {
         }
     }
     pub(super) fn resolve_keymap(&self, value: Value) -> Option<Value> {
-        self.resolve_keymap_as(value, Value::reference(*self.names.get("keymap")? + 1, 7))
+        self.resolve_keymap_as(value, Value::reference(self.known_slot_peek(crate::known::Known::Keymap)? + 1, 7))
     }
     /// `resolve_keymap' with KEYMAP, the symbol, already found: a walk
     /// resolves every entry it meets.
@@ -155,7 +155,7 @@ impl Vm {
     /// function is a keymap's autoload, `(autoload FILE DOC INTERACTIVE
     /// keymap)', is a keymap before its file loads.
     pub(crate) fn autoloaded_keymap(&self, object: Value) -> bool {
-        let (Some(&autoload), Some(&keymap)) = (self.names.get("autoload"), self.names.get("keymap")) else { return false };
+        let (Some(autoload), Some(keymap)) = (self.known_slot_peek(crate::known::Known::Autoload), self.known_slot_peek(crate::known::Known::Keymap)) else { return false };
         if object == Value::NIL || object.index_if(7).is_none() { return false; }
         let mut value = object;
         for _ in 0..=self.slots.len() {

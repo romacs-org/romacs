@@ -535,11 +535,11 @@ impl Vm {
             return Ok(false);
         }
         let set = |value: Result<Value>| value.is_ok_and(|value| value != Value::NIL && value != Value::UNBOUND);
-        let (asks, functions) = (self.slot("romacs-fontify-after-frame"), self.slot("fontification-functions"));
+        let (asks, functions) = (self.known_slot(crate::known::Known::FontifyAfterFrame), self.known_slot(crate::known::Known::FontificationFunctions));
         if !set(self.value_in_buffer(asks, buffer)) || !set(self.value_in_buffer(functions, buffer)) {
             return Ok(false);
         }
-        let (last, typed) = (self.slot("real-last-command"), self.intern("self-insert-command"));
+        let (last, typed) = (self.known_slot(crate::known::Known::RealLastCommand), self.known_symbol(crate::known::Known::SelfInsertCommand));
         if self.variable_value(last)? != typed {
             return Ok(false);
         }

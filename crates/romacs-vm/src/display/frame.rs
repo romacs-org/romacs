@@ -24,7 +24,7 @@ impl Vm {
     /// can know it.  A block out of the window's rows holds its motion.
     pub fn text_animations(&mut self) -> Result<Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>> {
         use romacs_display_protocol::text_animation::{TextAnimation, TextAnimationKind};
-        let slot = self.slot("romacs-animate--elements");
+        let slot = self.known_slot(crate::known::Known::AnimateElements);
         let list = self.variable_value(slot).unwrap_or(Value::NIL);
         if list == Value::NIL || list == Value::UNBOUND { return Ok(vec![]); }
         let natural = |v: Value| v.integer_value().and_then(|n| u64::try_from(n).ok()).ok_or("natural number required");

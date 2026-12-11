@@ -255,10 +255,10 @@ impl Vm {
     /// The windows argument `romacs--pre-redisplay' takes now, when it has
     /// anything to do.
     pub(crate) fn pre_redisplay_call(&mut self) -> Result<Option<Value>> {
-        let slot = self.slot("pre-redisplay-function");
+        let slot = self.known_slot(crate::known::Known::PreRedisplayFunction);
         let function = self.variable_value(slot)?;
-        if matches!(function, Value::NIL | Value::UNBOUND) || function == self.display_symbol("ignore") { return Ok(None); }
-        if function == self.display_symbol("redisplay--pre-redisplay-functions") && !self.pre_redisplay_has_work()? { return Ok(None); }
+        if matches!(function, Value::NIL | Value::UNBOUND) || function == self.known_symbol(crate::known::Known::Ignore) { return Ok(None); }
+        if function == self.known_symbol(crate::known::Known::RunPreRedisplayFunctions) && !self.pre_redisplay_has_work()? { return Ok(None); }
         self.pre_redisplay_windows().map(Some)
     }
     /// Whether `pre-redisplay-functions', in any shown buffer, holds more
@@ -267,11 +267,11 @@ impl Vm {
     /// whose region a wrapper drew keeps its highlight, overlays to remove
     /// once the mark goes; the native one's answer is no overlay.
     fn pre_redisplay_has_work(&mut self) -> Result<bool> {
-        let (hook, mark) = (self.slot("pre-redisplay-functions"), self.slot("mark-active"));
-        let (region, global) = (self.display_symbol("redisplay--update-region-highlight"), self.default_value(hook)?);
-        let highlight = self.slot("redisplay-highlight-region-function");
-        let native = self.variable_value(highlight)? == self.display_symbol("romacs--native-region");
-        let (overlay, token) = (self.display_symbol("internal-region-overlay"), self.display_symbol("romacs-native-region"));
+        let (hook, mark) = (self.known_slot(crate::known::Known::PreRedisplayFunctions), self.known_slot(crate::known::Known::MarkActive));
+        let (region, global) = (self.known_symbol(crate::known::Known::UpdateRegionHighlight), self.default_value(hook)?);
+        let highlight = self.known_slot(crate::known::Known::HighlightRegionFunction);
+        let native = self.variable_value(highlight)? == self.known_symbol(crate::known::Known::NativeRegion);
+        let (overlay, token) = (self.known_symbol(crate::known::Known::InternalRegionOverlay), self.known_symbol(crate::known::Known::NativeRegionToken));
         let saved = self.buffer_cell();
         let mut work = false;
         for window in self.displayed_windows() {
@@ -389,13 +389,13 @@ impl Vm {
     }
 
     pub(crate) fn redisplay_inhibited(&mut self) -> Result<bool> {
-        let slot = self.slot("inhibit-redisplay");
+        let slot = self.known_slot(crate::known::Known::InhibitRedisplay);
         Ok(self.variable_value(slot)? != Value::NIL)
     }
 
     pub(crate) fn current_message(&mut self) -> Result<Value> {
-        let noninteractive = self.slot("noninteractive");
-        let message = self.slot(crate::prim::ECHO_AREA_MESSAGE);
+        let noninteractive = self.known_slot(crate::known::Known::Noninteractive);
+        let message = self.known_slot(crate::known::Known::EchoAreaMessage);
         self.current_message_at(noninteractive, message)
     }
 
