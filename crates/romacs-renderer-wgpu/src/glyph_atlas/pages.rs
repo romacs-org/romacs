@@ -159,11 +159,17 @@ impl GlyphAtlasPages {
         }
     }
 
-    pub(crate) fn pin(&mut self, material: GlyphMaterialKind, id: PageId, frame: u64) {
-        if let Some(page) = self.pages[material.index()].iter_mut().find(|p| p.id == id) {
-            page.pinned_this_frame = true;
-            page.last_used_frame = frame;
-        }
+    /// Pin ENTRY's page for FRAME, in one scan, while it still holds
+    /// ENTRY's generation.
+    pub(crate) fn pin(&mut self, entry: AnyAtlasEntry, frame: u64) -> Result<(), GlyphAtlasError> {
+        let (material, glyph) = (entry.material_kind(), entry.entry());
+        let page = self.pages[material.index()]
+            .iter_mut()
+            .find(|p| p.id == glyph.page() && glyph.matches_generation(p.generation))
+            .ok_or(GlyphAtlasError::StaleAtlasEntry { material, page: glyph.page().get() })?;
+        page.pinned_this_frame = true;
+        page.last_used_frame = frame;
+        Ok(())
     }
 
     /// The least recently used unpinned MATERIAL page; None, counted as a
@@ -206,7 +212,7 @@ impl super::WgpuGlyphAtlas {
     /// Pin ENTRY's page for this frame, so no glyph this frame rasterizes
     /// evicts it; false when the page no longer holds ENTRY.
     pub(crate) fn pin_live(&mut self, entry: AnyAtlasEntry) -> bool {
-        self.pin_entry_page(entry).is_ok()
+        self.atlas_pages.pin(entry, self.frame_number).is_ok()
     }
 
     /// The glyphs refused a slot so far because every page they could take

@@ -140,7 +140,7 @@ pub(crate) struct ComposedGlyphIdentity {
 
 impl ComposedGlyphKey {
     /// The atlas cache identity for this request (drops `face_id`).
-    pub fn identity(&self) -> ComposedGlyphIdentity {
+    pub fn identity(self) -> ComposedGlyphIdentity {
         // Exhaustive destructure -- see `GlyphKey::identity`: a new field on
         // ComposedGlyphKey must be classified (into the identity, or bound to `_`)
         // or this fails to compile.
@@ -151,12 +151,7 @@ impl ComposedGlyphKey {
             font_identity,
             glyph_stream_identity,
         } = self;
-        ComposedGlyphIdentity {
-            text: text.clone(),
-            font_size_bits: *font_size_bits,
-            font_identity: *font_identity,
-            glyph_stream_identity: *glyph_stream_identity,
-        }
+        ComposedGlyphIdentity { text, font_size_bits, font_identity, glyph_stream_identity }
     }
 }
 
@@ -887,17 +882,22 @@ impl WgpuGlyphAtlas {
         self.rasterize_unpublished_text(&c.to_string(), face, enable_subpixel)
     }
 
-    /// Whether one raster holds any color glyph, which makes the whole
-    /// cluster foreground-dependent (the same rule single glyphs follow).
-    fn composed_cluster_has_color_font(&self, face: &Face, text: &str) -> bool {
-        self.frame_shaped_clusters
-            .get(&face.id)
-            .and_then(|by_text| by_text.get(text))
-            .is_some_and(|glyphs| {
-                glyphs
-                    .iter()
-                    .any(|glyph| self.color_fonts.contains(glyph.resolved_font_id))
-            })
+    /// The font identity and published glyph stream of TEXT's composed
+    /// raster in FACE, from one shaped-table lookup. Any color glyph makes
+    /// the whole cluster foreground-dependent (the rule single glyphs follow).
+    fn composed_identity(&self, face: Option<&Face>, text: &str) -> (u64, Option<ResolvedGlyphStreamIdentity>) {
+        let font_identity = self.font_identities.of(face);
+        let Some((face, glyphs)) =
+            face.and_then(|face| Some((face, self.frame_shaped_clusters.get(&face.id)?.get(text)?)))
+        else {
+            return (font_identity, None);
+        };
+        let identity = if glyphs.iter().any(|glyph| self.color_fonts.contains(glyph.resolved_font_id)) {
+            mix_foreground(font_identity, hash_foreground(face.foreground))
+        } else {
+            font_identity
+        };
+        (identity, Some(resolved_glyph_stream_identity(glyphs)))
     }
 
     /// Rasterize `glyph_id` from the face's layered color source, when the
@@ -1108,9 +1108,9 @@ impl WgpuGlyphAtlas {
         self.font_identities.count();
         let mut hasher = DefaultHasher::new();
         self.font_identities.of(face).hash(&mut hasher);
-        if let Some(face) = face
-            && let Some(glyph) = self.resolved_glyph_for_char(c, face)
-        {
+        let Some(face) = face else { return hasher.finish() };
+        let glyph = self.resolved_glyph_for_char(c, face);
+        if let Some(glyph) = glyph {
             glyph.resolved_font_id.hash(&mut hasher);
             glyph.glyph_id.hash(&mut hasher);
         }
@@ -1118,11 +1118,10 @@ impl WgpuGlyphAtlas {
         // foreground and is drawn untinted, so faces that differ only in
         // colour must not share glyph identities.  Mask glyphs are excluded:
         // their colour is applied when the mask is drawn, so their identities
-        // (and cache hit rates) stay colour-independent.
-        if let Some(face) = face
-            && let Some(font) = self.resolved_font_for_char(c, face)
-            && self.color_fonts.contains(font.id)
-        {
+        // (and cache hit rates) stay colour-independent.  Only installed
+        // fonts are classified, so the id alone answers.
+        let font = glyph.map(|glyph| glyph.resolved_font_id).or(face.default_resolved_font_id);
+        if font.is_some_and(|id| self.color_fonts.contains(id)) {
             hash_foreground(face.foreground).hash(&mut hasher);
         }
         hasher.finish()
@@ -1465,12 +1464,6 @@ impl WgpuGlyphAtlas {
             .ok_or(GlyphAtlasError::StaleAtlasEntry { material, page: glyph.page().get() })
     }
 
-    fn pin_entry_page(&mut self, entry: AnyAtlasEntry) -> Result<(), GlyphAtlasError> {
-        self.live_page(entry)?;
-        self.atlas_pages.pin(entry.material_kind(), entry.entry().page(), self.frame_number);
-        Ok(())
-    }
-
     pub(crate) fn get_or_create_atlas(
         &mut self,
         device: &wgpu::Device,
@@ -1514,7 +1507,7 @@ impl WgpuGlyphAtlas {
                 entry: cached.entry,
                 advance_width: cached.advance_width,
             };
-            self.pin_entry_page(handle.entry)?;
+            self.atlas_pages.pin(handle.entry, self.frame_number)?;
             return Ok(handle);
         }
 
@@ -1633,29 +1626,15 @@ impl WgpuGlyphAtlas {
         face: Option<&Face>,
         subpixel: SubpixelRequest,
     ) -> Result<GlyphAtlasHandle, GlyphAtlasError> {
-        let mut font_identity = glyph_font_identity(face);
-        if let Some(face) = face
-            && self.composed_cluster_has_color_font(face, text)
-        {
-            font_identity = mix_foreground(font_identity, hash_foreground(face.foreground));
-        }
-        let key = ComposedGlyphKey {
-            text: text.into(),
-            face_id,
-            font_size_bits,
-            font_identity,
-            glyph_stream_identity: self.glyph_stream_identity_for_composed(face, text),
-        };
-        let cache_key = CachedComposedGlyphKey {
-            glyph: key.identity(),
-            mode: self.render_mode_from_request(subpixel),
-        };
+        let (font_identity, glyph_stream_identity) = self.composed_identity(face, text);
+        let key = ComposedGlyphKey { text: text.into(), face_id, font_size_bits, font_identity, glyph_stream_identity };
+        let cache_key = CachedComposedGlyphKey { glyph: key.identity(), mode: self.render_mode_from_request(subpixel) };
 
         if let Some(cached) = self.atlas_composed_cache.get_mut(&cache_key) {
             cached.last_accessed = self.generation;
             self.cache_hits_this_frame += 1;
             let handle = cached.handle;
-            self.pin_entry_page(handle.entry)?;
+            self.atlas_pages.pin(handle.entry, self.frame_number)?;
             return Ok(handle);
         }
 
@@ -1663,9 +1642,9 @@ impl WgpuGlyphAtlas {
         tracing::debug!(
             target: "glyph_atlas_invalidate",
             text,
-            face_id = ?key.face_id,
-            font_size_bits = key.font_size_bits,
-            font_identity = key.font_identity,
+            ?face_id,
+            font_size_bits,
+            font_identity,
             mode = ?cache_key.mode,
             cache_len = self.atlas_composed_cache.len(),
             "composed atlas MISS"
@@ -1681,7 +1660,7 @@ impl WgpuGlyphAtlas {
             return Err(GlyphAtlasError::ZeroSize);
         }
         let entry = self.rasterize_result_to_atlas_entry(device, queue, &result)?;
-        self.pin_entry_page(entry)?;
+        self.atlas_pages.pin(entry, self.frame_number)?;
         let handle = GlyphAtlasHandle {
             entry,
             advance_width: result.advance_width,
