@@ -338,7 +338,7 @@ tools' groups, short, since every session pays for it.")
      "romacs_task_watch" "romacs_task_switch" "romacs_task_cancel" "romacs_task_adopt" "romacs_task_answer"
      "romacs_orchestrator_capabilities")
     ("restart" "romacs_restart" "romacs_restart_status" "romacs_restart_request" "romacs_call_outcome")
-    ("development" "romacs_dev_check" "romacs_dev_guide" "romacs_live_update" "romacs_live_test")
+    ("development" "romacs_dev_check" "romacs_dev_guide" "romacs_live_update" "romacs_live_test" "romacs_usage_query")
     ("documents" . "document_") ("browser" . "browser_") ("terminals" . "term_")
     ("gnosis" . "gnosis_") ("mail" . "mail_"))
   "The tools' groups for `romacs_help': names, or a prefix; the rest are other.")
