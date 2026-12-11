@@ -256,7 +256,7 @@ impl QuitSignal {
     /// busy; false when it waits for input (or on the first press of a
     /// non-command span), which then reads the key itself.
     pub fn interrupt(&self) -> bool {
-        wake::wake_if_taken(self.try_interrupt() == Interrupt::Taken)
+        wake::wake_if_taken(self, self.try_interrupt() == Interrupt::Taken)
     }
 
     /// The terminal stops the running turn, including child cleanup.
@@ -1007,7 +1007,7 @@ impl Vm {
             Quit::Due => quit.due() || quit.terminal_closed(),
         };
         let wake = self.wait_wake(shared);
-        let set: Vec<_> = fds.iter().copied().chain(wake.map(|(fd, _)| (fd, libc::POLLIN))).collect();
+        let set: Vec<_> = fds.iter().copied().chain(wake.as_ref().map(|wake| (wake.fd(), libc::POLLIN))).collect();
         let turn_quit = self.mutator.quit.clone();
         let may_stop = !self.mutator.quit_unwinding && !self.aftermath_held();
         let mut stop = || pending() || (may_stop && turn_quit.terminal_closed())
@@ -1016,7 +1016,7 @@ impl Vm {
         // `inhibit-quit' holds does not wake the next wait).
         let mut poll = |_vm: &mut Self, timeout| -> std::io::Result<(Vec<i16>, Option<wake::Wake>)> {
             let mut revents = crate::subprocess::poll_retrying(&set, timeout, &mut stop)?;
-            let woken = wake.filter(|_| revents.pop().is_some_and(|r| r != 0)).map(|(_, kind)| kind.drained());
+            let woken = wake.as_ref().filter(|_| revents.pop().is_some_and(|r| r != 0)).map(wake::WaitWake::drained);
             Ok((revents, woken))
         };
         if !shared && debug == 0 && (wait.quit == Quit::Pressed || !pending()) {

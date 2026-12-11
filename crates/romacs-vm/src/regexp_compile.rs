@@ -18,7 +18,10 @@ impl Vm {
     pub(super) fn regexp_pattern(&mut self, pattern: &Input<'_>, posix: bool, key: Translation,
                                  translation: impl FnOnce() -> Option<regex::CaseTranslation>, source: &syntax::SyntaxSource)
         -> SearchResult<PatternId> {
-        let Some(expanded) = self.regexp_spaces(&pattern.bytes)?.and_then(|spaces| expand_spaces(&pattern.bytes, &spaces)) else {
+        let spaces = self.regexp_spaces(&pattern.bytes)?;
+        let expanded = spaces.map(|spaces| expand_spaces(&pattern.bytes, &spaces)).transpose()
+            .map_err(|message| Fault::Text("invalid-regexp", message.to_string()))?.flatten();
+        let Some(expanded) = expanded else {
             return self.regexp_pattern_text(pattern, posix, key, translation, source);
         };
         let chars = if pattern.multibyte { characters_in(&expanded) } else { expanded.len() };
@@ -143,21 +146,36 @@ impl Vm {
     }
 }
 
+/// The longest text an expansion makes: GNU's compiler signals
+/// "Regular expression too big" past `MAX_BUF_SIZE` bytes of compiled
+/// pattern, which a pattern's text this long fills (a literal compiles to
+/// about a byte a character). An expansion stops at it, however long
+/// SPACES or many the runs.
+const EXPANSION_MAX: usize = 1 << 15;
+
 /// PATTERN with each run of spaces the regexp compiler reads as a token
 /// replaced by SPACES (cut at a NUL, as GNU reads it as a C string), as
 /// GNU's compiler reads SPACES in their place (`splice`). A run before a
 /// repetition (`*`, `+`, `?`, `\{`) stays, and so does a space in a
-/// bracket expression or escaped. None when no run is replaced.
-pub(crate) fn expand_spaces(pattern: &[u8], spaces: &[u8]) -> Option<Vec<u8>> {
-    let spaces = splice(&spaces[..spaces.iter().position(|&b| b == 0).unwrap_or(spaces.len())]);
+/// bracket expression or escaped. None when no run is replaced; the
+/// compiler's message when SPACES ends in a lone backslash or the
+/// expansion grows past [`EXPANSION_MAX`].
+pub(crate) fn expand_spaces(pattern: &[u8], spaces: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
+    let spliced = splice(&spaces[..spaces.iter().position(|&b| b == 0).unwrap_or(spaces.len())]);
     let (mut out, mut copied, mut i) = (Vec::new(), 0, 0);
     while i < pattern.len() {
         i = match pattern[i] {
             b' ' => {
                 let end = i + pattern[i..].iter().take_while(|&&b| b == b' ').count();
                 if !repetition_at(pattern, end) {
-                    out.extend_from_slice(&pattern[copied..i]);
-                    out.extend_from_slice(&spaces);
+                    let spaces = spliced.as_deref().map_err(|&message| message)?;
+                    let (before, after) = (i > 0 && pattern[i - 1] == b'$', pattern.get(end) == Some(&b'^'));
+                    let parts: [&[u8]; 4] = [&pattern[copied..i], if before { SEPARATE } else { b"" }, spaces,
+                                             if after { SEPARATE } else { b"" }];
+                    if out.len() + parts.iter().map(|part| part.len()).sum::<usize>() > EXPANSION_MAX {
+                        return Err("Regular expression too big");
+                    }
+                    for part in parts { out.extend_from_slice(part); }
                     copied = end;
                 }
                 end
@@ -167,18 +185,27 @@ pub(crate) fn expand_spaces(pattern: &[u8], spaces: &[u8]) -> Option<Vec<u8>> {
             _ => i + 1,
         };
     }
-    if copied == 0 { return None; }
+    if copied == 0 { return Ok(None); }
+    if out.len() + pattern.len() - copied > EXPANSION_MAX { return Err("Regular expression too big"); }
     out.extend_from_slice(&pattern[copied..]);
-    Some(out)
+    Ok(Some(out))
 }
+
+/// An empty group, which keeps a `$` before a run and a `^` after it the
+/// literals GNU reads them as there (a run, even one read as nothing,
+/// stands between them and the pattern's end or start).
+const SEPARATE: &[u8] = b"\\(?:\\)";
 
 /// SPACES as a pattern reads it in place of a run: raw, so a group in it
 /// is numbered and an alternative in it alternates in the pattern, but
 /// for a `^` that begins it and an unescaped `$` that ends it, which GNU
 /// reads as anchors at the ends of SPACES as at a pattern's
 /// (`regex_compile`'s `p == pattern + 1` and `p == pend`): each kept an
-/// anchor in a shy group of its own.
-fn splice(spaces: &[u8]) -> Vec<u8> {
+/// anchor in a shy group of its own. A lone backslash ending it is GNU's
+/// "Trailing backslash".
+fn splice(spaces: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let trailing = spaces.iter().rev().take_while(|&&b| b == b'\\').count();
+    if trailing % 2 == 1 { return Err("Trailing backslash"); }
     let rest = spaces.strip_prefix(b"^");
     let body = rest.unwrap_or(spaces);
     let escapes = body.iter().rev().skip(1).take_while(|&&b| b == b'\\').count();
@@ -187,7 +214,7 @@ fn splice(spaces: &[u8]) -> Vec<u8> {
     if rest.is_some() { out.extend_from_slice(b"\\(?:^\\)"); }
     out.extend_from_slice(if end { &body[..body.len() - 1] } else { body });
     if end { out.extend_from_slice(b"\\(?:$\\)"); }
-    out
+    Ok(out)
 }
 
 /// Whether a repetition operator starts at AT, which a run of spaces

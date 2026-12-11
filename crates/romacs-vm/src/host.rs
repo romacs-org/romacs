@@ -80,7 +80,7 @@ pub use isolate::{
     thread_id, user_signal_waiting,
 };
 
-pub use quit_wake::{drain_quit_wake, quit_wake_fd, wake_quit_wait};
+pub use quit_wake::{QuitWake, forget_quit_wake, made_quit_wake, quit_wake};
 
 pub(crate) use process::LOCAL_SOCKET_PATH_MAX;
 pub use process::{

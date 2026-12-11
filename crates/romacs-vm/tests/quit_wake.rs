@@ -1,9 +1,8 @@
 //! A host's C-g wakes the main VM's quittable wait at once, through the
 //! quit wake pipe `QuitSignal::interrupt` writes, not at the wait's next
 //! 40 ms slice (romacs#344). Each press lands 10 ms into the wait, so a wait
-//! that only looks at its slice ends about 30 ms after it. The pipe is the
-//! process's, so the tests here take turns: a wait of one test's VM would
-//! drain another's press.
+//! that only looks at its slice ends about 30 ms after it. Each signal has
+//! its own pipe, so a wait of one VM drains no press meant for another's.
 use romacs_vm::{QuitSignal, Vm};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,9 +11,6 @@ use std::time::{Duration, Instant};
 /// How long after a press a woken wait may take to return: well under
 /// the 30 ms a slice would leave.
 const PROMPT: Duration = Duration::from_millis(20);
-
-/// Held by each test while its VM waits.
-static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn busy_vm() -> (Vm, Arc<QuitSignal>) {
     let mut vm = Vm::new();
@@ -40,7 +36,6 @@ fn marker(name: &str) -> PathBuf {
 /// writes it just before its wait); asserts the wait returned within
 /// [`PROMPT`] of the press.
 fn quit_wait(source: &str, marker: &Path) -> String {
-    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut vm, signal) = busy_vm();
     let marker_ = marker.to_path_buf();
     let presser = std::thread::spawn(move || {
@@ -92,7 +87,6 @@ fn a_press_wakes_call_process_and_its_stop_at_once() {
 
 #[test]
 fn a_press_taken_outside_a_wait_does_not_cut_the_next_wait_short() {
-    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut vm, signal) = busy_vm();
     // The first wait makes the pipe; the press then lands in a loop, which
     // takes it at a safepoint and leaves its byte in the pipe.
@@ -110,4 +104,46 @@ fn a_press_taken_outside_a_wait_does_not_cut_the_next_wait_short() {
     eval(&mut vm, "(romacs--proc-select nil nil 0.03)");
     assert!(started.elapsed() >= Duration::from_millis(30), "the stale wake ended the wait early: {:?}", started.elapsed());
     drop(signal);
+}
+
+/// SOURCE (a `sleep-for` writing MARKER first) on its own thread and VM:
+/// its signal, once MARKER exists, and the wait's value and end.
+fn waiter(name: &str) -> (Arc<QuitSignal>, std::thread::JoinHandle<(String, Instant)>) {
+    let m = marker(name);
+    let source = format!("(condition-case nil (progn (write-region \"\" nil {:?}) (sleep-for 10)) (quit 'quit))", m.display().to_string());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let thread = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
+        let (mut vm, signal) = busy_vm();
+        tx.send(signal).unwrap();
+        let value = eval(&mut vm, &source);
+        (value, Instant::now())
+    }).unwrap();
+    let signal = rx.recv().unwrap();
+    let start = Instant::now();
+    while !m.exists() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let _ = std::fs::remove_file(&m);
+    (signal, thread)
+}
+
+#[test]
+fn a_press_wakes_its_own_wait_and_not_another_vms() {
+    for round in 0..3 {
+        let (a, a_wait) = waiter(&format!("a{round}"));
+        let (b, b_wait) = waiter(&format!("b{round}"));
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(a.interrupt());
+        let a_press = Instant::now();
+        let (a_value, a_ended) = a_wait.join().unwrap();
+        assert_eq!(a_value, "quit");
+        assert!(a_ended.saturating_duration_since(a_press) < PROMPT, "round {round}: A returned {:?} after its C-g", a_ended - a_press);
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(!b_wait.is_finished(), "round {round}: A's press ended B's wait");
+        assert!(b.interrupt());
+        let b_press = Instant::now();
+        let (b_value, b_ended) = b_wait.join().unwrap();
+        assert_eq!(b_value, "quit");
+        assert!(b_ended.saturating_duration_since(b_press) < PROMPT, "round {round}: B returned {:?} after its C-g", b_ended - b_press);
+    }
 }

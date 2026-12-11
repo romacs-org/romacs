@@ -1,10 +1,13 @@
 //! A host's C-g wakes the main VM's quittable wait at once (romacs#344):
-//! the press `QuitSignal::interrupt` counts writes a byte to the process's
-//! quit wake pipe (`host::quit_wake_fd`), which `Vm::block` polls beside
-//! its descriptors, as a worker's waits poll its isolate wake pipe. Without
-//! it a press is seen only at the wait's next 40 ms slice.
+//! the press `QuitSignal::interrupt` counts writes a byte to its signal's
+//! quit wake pipe (`host::quit_wake`), which `Vm::block` polls beside its
+//! descriptors, as a worker's waits poll its isolate wake pipe. Without it
+//! a press is seen only at the wait's next 40 ms slice.
+use super::QuitSignal;
 use crate::Vm;
+use crate::host::{self, QuitWake};
 use std::os::fd::RawFd;
+use std::sync::Arc;
 
 /// What woke a wait besides its descriptors (`Vm::wait_wake`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,32 +20,55 @@ pub(crate) enum Wake {
     Quit,
 }
 
-impl Wake {
-    /// This wake, its pipe emptied, so it does not wake the next wait.
-    pub(crate) fn drained(self) -> Self {
-        match self {
-            Self::Worker => crate::host::drain_isolate_wake(),
-            Self::Quit => crate::host::drain_quit_wake(),
+/// The wake pipe a wait polls, held open while it waits.
+pub(crate) struct WaitWake {
+    fd: RawFd,
+    quit: Option<Arc<QuitWake>>,
+}
+
+impl WaitWake {
+    pub(crate) fn fd(&self) -> RawFd {
+        self.fd
+    }
+
+    /// What woke the wait, its pipe emptied, so it does not wake the next.
+    pub(crate) fn drained(&self) -> Wake {
+        match &self.quit {
+            Some(quit) => { quit.drain(); Wake::Quit }
+            None => { host::drain_isolate_wake(); Wake::Worker }
         }
-        self
     }
 }
 
-/// TAKEN, a press `QuitSignal::interrupt` counted, after waking the wait
-/// it may end: never blocking the input thread that pressed.
-pub(crate) fn wake_if_taken(taken: bool) -> bool {
-    if taken { crate::host::wake_quit_wait(); }
+/// SIGNAL's key among the quit wake pipes: its address, which its `Arc`
+/// keeps while any wait or host holds it.
+fn key(signal: &QuitSignal) -> usize {
+    std::ptr::from_ref(signal).addr()
+}
+
+/// TAKEN, a press SIGNAL's `interrupt` counted, after waking the wait it
+/// may end: never blocking the input thread that pressed.
+pub(crate) fn wake_if_taken(signal: &QuitSignal, taken: bool) -> bool {
+    if taken && let Some(wake) = host::made_quit_wake(key(signal)) { wake.wake(); }
     taken
+}
+
+/// A signal's pipe closes with it (once no wait holds it).
+impl Drop for QuitSignal {
+    fn drop(&mut self) {
+        host::forget_quit_wake(key(self));
+    }
 }
 
 impl Vm {
     /// The wake pipe a wait polls beside its descriptors: a worker's
     /// isolate wake, or, while a host shares the signal (SHARED), the main
-    /// VM's quit wake. A forked worker inherits the quit wake and never
-    /// polls it, so it drains no press of its spawner's.
-    pub(crate) fn wait_wake(&self, shared: bool) -> Option<(RawFd, Wake)> {
-        if let Some(fd) = self.worker_wake_fd() { return Some((fd, Wake::Worker)); }
+    /// VM's signal's quit wake. A forked worker inherits the quit wakes and
+    /// never polls them, so it drains no press of its spawner's.
+    pub(crate) fn wait_wake(&self, shared: bool) -> Option<WaitWake> {
+        if let Some(fd) = self.worker_wake_fd() { return Some(WaitWake { fd, quit: None }); }
         let main = shared && !self.isolate_has_parent();
-        main.then(crate::host::quit_wake_fd).flatten().map(|fd| (fd, Wake::Quit))
+        let quit = main.then(|| host::quit_wake(key(&self.mutator.quit))).flatten()?;
+        Some(WaitWake { fd: quit.fd(), quit: Some(quit) })
     }
 }

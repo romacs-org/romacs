@@ -128,3 +128,44 @@ fn isearch_and_replace_lax_whitespace_match_runs_of_whitespace() {
         (let ((replace-regexp-lax-whitespace t)) (perform-replace \"a b\" \"Z\" nil t nil)) (buffer-string)))");
     assert_eq!(got, "((8 3) nil \"x Z, Z\" \"x Z, Z\")");
 }
+
+#[test]
+fn a_dollar_before_a_run_and_a_caret_after_it_stay_literal() {
+    let mut vm = vm();
+    for (spaces, pattern, subject, gnu) in [
+        ("\"\"", "a$ ", "a", "nil"),
+        ("\"\"", "a$ ", "a$", "0"),
+        ("\"\"", " ^a", "a", "nil"),
+        ("\"\"", " ^a", "^a", "0"),
+        ("\"\"", "a$  b", "a$b", "0"),
+        ("\"\"", "a b", "ab", "0"),
+        ("\"\"", "a\\$ ", "a$", "0"),
+        ("\"\"", "a$ $", "a$", "0"),
+        ("\"\"", "^ ^a", "^a", "0"),
+        ("\"x\"", "a$ ", "a$x", "0"),
+        ("\"\\\\|\"", "a$ b", "a$b", "0"),
+        ("\"\\\\(\"", " ^a\\)", "^a", "0"),
+        ("\"\\\\)\"", "a$ ", "a$)", "(invalid-regexp \"Unmatched ) or \\\\)\")"),
+        // A lone backslash ending it, when a run reads it.
+        ("\"x\\\\\"", "a b", "axb", "(invalid-regexp \"Trailing backslash\")"),
+        ("\"\\\\\"", "a b", "ab", "(invalid-regexp \"Trailing backslash\")"),
+        ("\"x\\\\\"", "a *b", "a b", "0"),
+        ("\"x\\\\\\\\\"", "a b", "ax\\b", "0"),
+    ] {
+        let got = eval(&mut vm, &format!("(let ((search-spaces-regexp {spaces})) (condition-case e (string-match {pattern:?} {subject:?}) (error e)))"));
+        assert_eq!(got, gnu, "{spaces} {pattern:?} in {subject:?}");
+    }
+}
+
+#[test]
+fn an_expansion_too_big_is_refused_at_once() {
+    let mut vm = vm();
+    let started = std::time::Instant::now();
+    let got = eval(&mut vm, "(let ((search-spaces-regexp (make-string 1048576 ?x)))
+        (condition-case e (string-match (mapconcat #'identity (make-list 8193 \"a\") \" \") \"a\") (error e)))");
+    assert_eq!(got, "(invalid-regexp \"Regular expression too big\")");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+    let got = eval(&mut vm, "(mapcar (lambda (n) (let ((search-spaces-regexp (make-string n ?x)))
+        (condition-case e (string-match \"a b\" \"a\") (error e)))) '(40000 20000))");
+    assert_eq!(got, "((invalid-regexp \"Regular expression too big\") nil)");
+}
