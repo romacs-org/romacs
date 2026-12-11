@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Install Romacs for the current user on x86_64 Linux.
+# Install Romacs for the current user on x86_64 or aarch64 Linux.
 #
 #   curl -fsSL https://thanosapollo.org/romacs/install.sh | bash
 #
 # Arguments, after `bash -s --' when piped:
 #
-#   --nightly     the rolling build of beta, not the latest stable release
 #   --with-cef    install the CEF browser runtime if missing
 #   --no-cef      skip CEF browser runtime setup
 #   --yes, -y     accept prompts non-interactively (installs CEF unless --no-cef)
@@ -36,9 +35,10 @@
 set -euo pipefail
 
 releases=${ROMACS_RELEASES:-https://github.com/romacs-org/romacs/releases}
-name=romacs-x86_64-linux
+arch=''
+name=''
 opt=$HOME/.local/opt
-prefix=$opt/$name
+prefix=''
 bin=$HOME/.local/bin
 share=$HOME/.local/share
 # XDG: a relative XDG_DATA_HOME is invalid and ignored.
@@ -64,10 +64,14 @@ cef_old=''
 work=''
 min_glibc=2.39
 
-# Pinned stable CEF minimal Linux64 build (API >= 15100; matches Arch's CEF 158).
+# Pinned stable CEF minimal Linux builds (API >= 15100; matches Arch's CEF 158).
 default_cef_version='158.0.7+g8900448+chromium-158.0.8127.108'
-default_cef_url='https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linux64_minimal.tar.bz2'
-default_cef_sha256='c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085'
+default_cef_url=''
+default_cef_sha256=''
+default_cef_url_x86_64='https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linux64_minimal.tar.bz2'
+default_cef_sha256_x86_64='c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085'
+default_cef_url_aarch64='https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linuxarm64_minimal.tar.bz2'
+default_cef_sha256_aarch64='db98ffce22dc76d5cadc4a5ca3df0b861a17515d597d05112c7966511352e405'
 
 libraries=(libfontconfig.so.1 libfreetype.so.6 libz.so.1 libwayland-client.so.0
            libxkbcommon.so.0 libvulkan.so.1 libX11.so.6 libX11-xcb.so.1
@@ -114,10 +118,9 @@ usage() {
     cat <<'EOF'
 Usage: install.sh [OPTIONS]
 
-Install Romacs for the current user on x86_64 Linux.
+Install Romacs for the current user on x86_64 or aarch64 Linux.
 
 Options:
-  --nightly     Install the rolling build of beta instead of latest stable
   --with-cef    Install the CEF browser runtime if missing
   --no-cef      Skip CEF browser runtime setup
   --yes, -y     Accept prompts non-interactively (installs CEF unless --no-cef)
@@ -140,12 +143,9 @@ EOF
         "$c_reset" "$c_dim" "$c_reset"
 }
 
-# The release URL of CHANNEL (stable or nightly).
+# The latest stable release download URL.
 release_url() {
-    case $1 in
-        nightly) printf '%s/download/nightly\n' "$releases" ;;
-        *) printf '%s/latest/download\n' "$releases" ;;
-    esac
+    printf '%s/latest/download\n' "$releases"
 }
 
 # True when dotted version $1 is at least $2.
@@ -208,9 +208,28 @@ detect_distro() {
     fi
 }
 
+init_platform() {
+    arch=$(uname -m)
+    name=romacs-$arch-linux
+    prefix=$opt/$name
+    case $arch in
+        x86_64)
+            default_cef_url=$default_cef_url_x86_64
+            default_cef_sha256=$default_cef_sha256_x86_64
+            ;;
+        aarch64)
+            default_cef_url=$default_cef_url_aarch64
+            default_cef_sha256=$default_cef_sha256_aarch64
+            ;;
+    esac
+}
+
 check_platform() {
     [ "$(uname -s)" = Linux ] || die "Romacs needs Linux; this is $(uname -s)."
-    [ "$(uname -m)" = x86_64 ] || die "releases are x86_64 only; this is $(uname -m). See README.md to build from source."
+    case $arch in
+        x86_64 | aarch64) ;;
+        *) die "releases are x86_64 and aarch64 only; this is $arch. See README.md to build from source." ;;
+    esac
     detected_glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}') || true
     [ -n "$detected_glibc" ] || die "releases need glibc; this system has another C library. See README.md to build from source."
     version_at_least "$detected_glibc" "$min_glibc" ||
@@ -505,18 +524,25 @@ tilde() {
     esac
 }
 
-# Download the release to directory $2 and verify it.
+# Verify FILE in DIR against its single entry in DIR/SHA256SUMS.
+verify_release_checksum() {
+    local dir=$1 file=$2 entry
+    entry=$(awk -v f="$file" 'NF == 2 && ($2 == f || $2 == "*" f) { print; n++ } END { exit (n == 1 ? 0 : 1) }' "$dir/SHA256SUMS") || return 1
+    (cd "$dir" && printf '%s\n' "$entry" | sha256sum --check --quiet - >/dev/null 2>&1)
+}
+
+# Download the latest release to directory $1 and verify it.
 fetch_release() {
     local url size
-    url=$(release_url "$1")
-    say "Downloading Romacs ($1)"
-    curl_download "$2/$name.tar.gz" "$url/$name.tar.gz" ||
+    url=$(release_url)
+    say "Downloading Romacs"
+    curl_download "$1/$name.tar.gz" "$url/$name.tar.gz" ||
         die "couldn't download $url/$name.tar.gz; check your connection and run this again."
-    curl -fsSL -o "$2/SHA256SUMS" "$url/SHA256SUMS" ||
+    curl -fsSL -o "$1/SHA256SUMS" "$url/SHA256SUMS" ||
         die "couldn't download $url/SHA256SUMS; check your connection and run this again."
-    (cd "$2" && sha256sum --check --quiet SHA256SUMS >/dev/null 2>&1) ||
+    verify_release_checksum "$1" "$name.tar.gz" ||
         die "the download doesn't match its SHA256SUMS; nothing was installed."
-    size=$(du -h --apparent-size "$2/$name.tar.gz" | cut -f1)
+    size=$(du -h --apparent-size "$1/$name.tar.gz" | cut -f1)
     ok "Verified $name.tar.gz ($size) against SHA256SUMS"
 }
 
@@ -878,7 +904,7 @@ gpu_vulkan_advice() {
 print_summary() {
     local cef_found=''
     say "System summary"
-    printf '    %sPlatform:%s x86_64 Linux (glibc %s)\n' "$c_bold" "$c_reset" "$detected_glibc"
+    printf '    %sPlatform:%s %s Linux (glibc %s)\n' "$c_bold" "$c_reset" "$arch" "$detected_glibc"
     printf '    %sDistro:%s   %s\n' "$c_bold" "$c_reset" "$distro_name"
     if gpu_vulkan_driver; then
         printf '    %sGPU:%s      %s✓%s Vulkan GPU driver installed\n' "$c_bold" "$c_reset" "$c_green" "$c_reset"
@@ -931,21 +957,36 @@ print_cheatsheet() {
     printf '  %sC-x C-a%s   open the Romacs agent\n' "$c_bold" "$c_reset"
 }
 
+# True when another architecture's Romacs installation exists in $opt.
+other_arch_installed() {
+    local candidate
+    for candidate in "$opt"/romacs-*-linux; do
+        [ -e "$candidate" ] || continue
+        [ "$candidate" = "$prefix" ] && continue
+        return 0
+    done
+    return 1
+}
+
 uninstall() {
     lock_install
-    if ! launcher_is_ours && [ ! -e "$prefix" ] && [ ! -f "$cef_dir/$cef_marker" ]; then
-        ok "Romacs isn't installed in $(tilde "$opt"); nothing to remove."
-        return 0
+    if ! launcher_is_ours && [ ! -e "$prefix" ]; then
+        if other_arch_installed || [ ! -f "$cef_dir/$cef_marker" ]; then
+            ok "Romacs isn't installed in $(tilde "$opt"); nothing to remove."
+            return 0
+        fi
     fi
     if launcher_is_ours; then rm -f -- "$launcher"; fi
     rm -rf -- "$prefix"
-    rm -f -- "$desktop_file" "$icon_file"
-    if command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database -q "${desktop_file%/*}" 2>/dev/null || true
-    fi
-    # Only a CEF runtime this installer placed; never a hand-installed one.
-    if [ -f "$cef_dir/$cef_marker" ]; then
-        rm -rf -- "$cef_dir"
+    if ! other_arch_installed; then
+        rm -f -- "$desktop_file" "$icon_file"
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q "${desktop_file%/*}" 2>/dev/null || true
+        fi
+        # Only a CEF runtime this installer placed; never a hand-installed one.
+        if [ -f "$cef_dir/$cef_marker" ]; then
+            rm -rf -- "$cef_dir"
+        fi
     fi
     ok 'Removed Romacs; your init and data stay where they were.'
 }
@@ -965,12 +1006,11 @@ interrupted() {
 }
 
 main() {
-    local channel=stable cef_mode=auto do_uninstall=0
+    local cef_mode=auto do_uninstall=0
     trap cleanup EXIT
     trap interrupted INT TERM HUP
     while [ $# -gt 0 ]; do
         case $1 in
-            --nightly)    channel=nightly ;;
             --with-cef)   cef_mode=install ;;
             --no-cef)     cef_mode=skip ;;
             --yes | -y)   auto_yes=1 ;;
@@ -982,6 +1022,7 @@ main() {
         shift
     done
     init_style
+    init_platform
     if [ "$do_uninstall" -eq 1 ]; then
         uninstall
         return 0
@@ -997,7 +1038,7 @@ main() {
     check_tools
     install_libraries
     work=$(mktemp -d)
-    fetch_release "$channel" "$work"
+    fetch_release "$work"
     place_release "$work/$name.tar.gz"
     setup_cef "$work" "$cef_mode"
     report_session
