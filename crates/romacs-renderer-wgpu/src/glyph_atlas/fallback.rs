@@ -91,7 +91,7 @@ impl WgpuGlyphAtlas {
         x_bin: SubpixelBin,
         y_bin: SubpixelBin,
         enable_subpixel: bool,
-    ) -> Option<Vec<RasterizeResult>> {
+    ) -> Option<RasterizeResult> {
         self.count_fallback(text, face);
         let font_size = effective_font_size(face.map(|f| f.font_size), self.default_font_size);
         let request = self.fallback_request(text, face, font_size);
@@ -120,7 +120,7 @@ impl WgpuGlyphAtlas {
             }
             pen_x += glyphs.iter().map(|glyph| glyph.x_advance).sum::<f32>();
         }
-        Self::composite_sampled_sub_glyphs(sub_glyphs)
+        Self::composite_sub_glyphs(sub_glyphs)
     }
 
     /// What the fallback selects TEXT's fonts by: the family, weight and

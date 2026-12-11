@@ -6,8 +6,7 @@ use super::types::*;
 pub(crate) struct AtlasPage<M: GlyphMaterial> {
     pub id: PageId<M>,
     pub texture: wgpu::Texture,
-    pub linear_bind_group: wgpu::BindGroup,
-    pub nearest_bind_group: wgpu::BindGroup,
+    pub bind_group: wgpu::BindGroup,
     pub allocator: ShelfAllocator,
     pub generation: u32,
     pub pinned_this_frame: bool,
@@ -124,8 +123,7 @@ impl GlyphAtlasPages {
         size: PixelSize,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        linear_sampler: &wgpu::Sampler,
-        nearest_sampler: &wgpu::Sampler,
+        sampler: &wgpu::Sampler,
         frame: u64,
     ) -> Option<PageAllocResult<AlphaMask>> {
         if !self.config.can_fit(size) {
@@ -153,26 +151,18 @@ impl GlyphAtlasPages {
             self.config.page_size,
             "Atlas Alpha Page",
         );
-        let linear_bind_group = Self::create_bind_group(
+        let bind_group = Self::create_bind_group(
             device,
             layout,
-            linear_sampler,
+            sampler,
             &view,
-            "Atlas Alpha Page Linear Bind Group",
-        );
-        let nearest_bind_group = Self::create_bind_group(
-            device,
-            layout,
-            nearest_sampler,
-            &view,
-            "Atlas Alpha Page Nearest Bind Group",
+            "Atlas Alpha Page Bind Group",
         );
         let allocator = ShelfAllocator::new(self.config.page_size, self.config.padding);
         self.alpha.push(AtlasPage {
             id,
             texture,
-            linear_bind_group,
-            nearest_bind_group,
+            bind_group,
             allocator,
             generation: 0,
             pinned_this_frame: true,
@@ -193,8 +183,7 @@ impl GlyphAtlasPages {
         size: PixelSize,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        linear_sampler: &wgpu::Sampler,
-        nearest_sampler: &wgpu::Sampler,
+        sampler: &wgpu::Sampler,
         frame: u64,
     ) -> Option<PageAllocResult<SubpixelMask>> {
         if !self.config.can_fit(size) {
@@ -222,26 +211,18 @@ impl GlyphAtlasPages {
             self.config.page_size,
             "Atlas Subpixel Page",
         );
-        let linear_bind_group = Self::create_bind_group(
+        let bind_group = Self::create_bind_group(
             device,
             layout,
-            linear_sampler,
+            sampler,
             &view,
-            "Atlas Subpixel Page Linear Bind Group",
-        );
-        let nearest_bind_group = Self::create_bind_group(
-            device,
-            layout,
-            nearest_sampler,
-            &view,
-            "Atlas Subpixel Page Nearest Bind Group",
+            "Atlas Subpixel Page Bind Group",
         );
         let allocator = ShelfAllocator::new(self.config.page_size, self.config.padding);
         self.subpixel.push(AtlasPage {
             id,
             texture,
-            linear_bind_group,
-            nearest_bind_group,
+            bind_group,
             allocator,
             generation: 0,
             pinned_this_frame: true,
@@ -262,8 +243,7 @@ impl GlyphAtlasPages {
         size: PixelSize,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        linear_sampler: &wgpu::Sampler,
-        nearest_sampler: &wgpu::Sampler,
+        sampler: &wgpu::Sampler,
         frame: u64,
     ) -> Option<PageAllocResult<ColorRgba>> {
         if !self.config.can_fit(size) {
@@ -291,26 +271,18 @@ impl GlyphAtlasPages {
             self.config.page_size,
             "Atlas Color Page",
         );
-        let linear_bind_group = Self::create_bind_group(
+        let bind_group = Self::create_bind_group(
             device,
             layout,
-            linear_sampler,
+            sampler,
             &view,
-            "Atlas Color Page Linear Bind Group",
-        );
-        let nearest_bind_group = Self::create_bind_group(
-            device,
-            layout,
-            nearest_sampler,
-            &view,
-            "Atlas Color Page Nearest Bind Group",
+            "Atlas Color Page Bind Group",
         );
         let allocator = ShelfAllocator::new(self.config.page_size, self.config.padding);
         self.color.push(AtlasPage {
             id,
             texture,
-            linear_bind_group,
-            nearest_bind_group,
+            bind_group,
             allocator,
             generation: 0,
             pinned_this_frame: true,

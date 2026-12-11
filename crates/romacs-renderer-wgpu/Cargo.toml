@@ -16,7 +16,6 @@ test-gpu = []
 rustc-hash.workspace = true
 sha2.workspace = true
 allsorts.workspace = true
-freetype-rs.workspace = true
 swash.workspace = true
 harfrust.workspace = true
 tiny-skia.workspace = true

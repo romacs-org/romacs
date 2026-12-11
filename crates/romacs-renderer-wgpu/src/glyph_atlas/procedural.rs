@@ -5,7 +5,6 @@ use super::{GlyphKey, GlyphPixelKind, RasterizeResult, WgpuGlyphAtlas};
 use super::SubpixelBin;
 use romacs_display_protocol::{BoxVerticalEdges, DeviceScale};
 use romacs_display_protocol::face::{BoxLineWidth, BoxType, Face};
-use romacs_display_protocol::font::GlyphSampling;
 use romacs_display_protocol::types::FaceId;
 
 /// Logical `(left, right, vertical)` box-border insets painted by
@@ -132,7 +131,6 @@ pub(super) fn rasterize_missing_glyph_box(
         bearing_y: ascent.max(0.0) * scale,
         pixel_kind: GlyphPixelKind::AlphaMask,
         advance_width: advance_width * scale,
-        sampling: GlyphSampling::Linear,
     }
 }
 
@@ -201,7 +199,6 @@ impl WgpuGlyphAtlas {
             bearing_y: geometric::i32_to_f32(resolved_box.ascent),
             pixel_kind: GlyphPixelKind::AlphaMask,
             advance_width: geometric::u32_to_f32(resolved_box.width),
-            sampling: GlyphSampling::Linear,
-        })
+            })
     }
 }

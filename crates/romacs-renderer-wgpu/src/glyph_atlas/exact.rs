@@ -7,14 +7,14 @@
 
 use super::SubpixelBin;
 use romacs_display_protocol::face::Face;
-use romacs_display_protocol::font::{FontReplay, GlyphSampling, ResolvedFont, ResolvedFontId, ResolvedGlyph};
+use romacs_display_protocol::font::{FontReplay, ResolvedFont, ResolvedFontId, ResolvedGlyph};
 
 use super::exact_shaping::shape_in_exact_face;
 use super::itemize::{Coverage, visual_runs};
 use super::outline::{OutlineRequest, render_outline};
 use super::variations::variation_settings;
 use super::{
-    RasterGlyphImage, RasterizeResult, SampledSubGlyph, SubGlyph, WgpuGlyphAtlas, effective_font_size, synthetic_italic,
+    RasterGlyphImage, RasterizeResult, SubGlyph, WgpuGlyphAtlas, effective_font_size, synthetic_italic,
 };
 use crate::font_materializer::ExactFace;
 
@@ -111,7 +111,7 @@ impl WgpuGlyphAtlas {
         glyph: &ResolvedGlyph,
         pen_x: f32,
         enable_subpixel: bool,
-    ) -> Option<SampledSubGlyph> {
+    ) -> Option<SubGlyph> {
         let (width, height) = (image.width, image.height);
         if width == 0 || height == 0 {
             return None;
@@ -120,17 +120,14 @@ impl WgpuGlyphAtlas {
         let (pixel_data, pixel_kind) = self.image_sub_glyph_payload(image, width, height, enable_subpixel);
         #[expect(clippy::cast_precision_loss, reason = "bearings are far below 2^24")]
         let (left, top) = (image.left as f32, image.top as f32);
-        Some(SampledSubGlyph {
-            glyph: SubGlyph {
-                bearing_x: ((pen_x + glyph.x) * scale).round() + left,
-                bearing_y: (glyph.y * scale).round() + top,
-                width,
-                height,
-                pixel_data,
-                pixel_kind,
-                advance_width: glyph.x_advance * scale,
-            },
-            sampling: GlyphSampling::Linear,
+        Some(SubGlyph {
+            bearing_x: ((pen_x + glyph.x) * scale).round() + left,
+            bearing_y: (glyph.y * scale).round() + top,
+            width,
+            height,
+            pixel_data,
+            pixel_kind,
+            advance_width: glyph.x_advance * scale,
         })
     }
 
@@ -143,7 +140,7 @@ impl WgpuGlyphAtlas {
         x_bin: SubpixelBin,
         y_bin: SubpixelBin,
         enable_subpixel: bool,
-    ) -> Option<Vec<RasterizeResult>> {
+    ) -> Option<RasterizeResult> {
         if let Some(face) = face
             && let Some(glyphs) = self.shape_exact_text(text, face)
         {

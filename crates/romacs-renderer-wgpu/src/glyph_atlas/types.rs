@@ -279,7 +279,6 @@ pub struct AtlasEntry<M: GlyphMaterial> {
     rect: AtlasContentRect,
     uv: UvRect,
     metrics: GlyphMetrics,
-    sampling: GlyphSampling,
 }
 
 impl<M: GlyphMaterial> AtlasEntry<M> {
@@ -290,24 +289,12 @@ impl<M: GlyphMaterial> AtlasEntry<M> {
         uv: UvRect,
         metrics: GlyphMetrics,
     ) -> Self {
-        Self::new_with_sampling(page, generation, rect, uv, metrics, GlyphSampling::Linear)
-    }
-
-    pub(crate) fn new_with_sampling(
-        page: PageId<M>,
-        generation: u32,
-        rect: AtlasContentRect,
-        uv: UvRect,
-        metrics: GlyphMetrics,
-        sampling: GlyphSampling,
-    ) -> Self {
         Self {
             page,
             generation,
             rect,
             uv,
             metrics,
-            sampling,
         }
     }
 
@@ -331,9 +318,6 @@ impl<M: GlyphMaterial> AtlasEntry<M> {
     }
     pub fn metrics(self) -> GlyphMetrics {
         self.metrics
-    }
-    pub fn sampling(self) -> GlyphSampling {
-        self.sampling
     }
 }
 
@@ -369,17 +353,11 @@ impl AnyAtlasEntry {
         }
     }
 
+    /// The draw-batch key of this entry's page. Every atlas page samples
+    /// linearly; the sampling slot stays for the batchers that spell it.
     pub(crate) fn binding_id_value(self) -> (GlyphMaterialKind, u32, GlyphSampling) {
         let (material, page) = self.page_id_value();
-        (material, page, self.sampling())
-    }
-
-    pub fn sampling(self) -> GlyphSampling {
-        match self {
-            Self::Alpha(e) => e.sampling(),
-            Self::Subpixel(e) => e.sampling(),
-            Self::Color(e) => e.sampling(),
-        }
+        (material, page, GlyphSampling::Linear)
     }
 
     pub fn rect(self) -> AtlasContentRect {
