@@ -210,7 +210,7 @@ frame, and killing the buffer or changing its mode puts the frame back.
   "Select the window EVENT, a press, is in.
 Bound to `down-mouse-1' in place of `mouse-drag-region', whose region
 drag would wait for a release a captured pointer keeps from it."
-  (interactive "e")
+  (interactive "e" romacs-surface-view-mode)
   (let ((window (posn-window (event-start event))))
     (when (window-live-p window)
       (select-window window))))
