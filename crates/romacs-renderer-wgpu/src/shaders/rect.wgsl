@@ -18,7 +18,6 @@ struct VertexOutput {
 
 struct Uniforms {
     screen_size: vec2<f32>,
-    time: f32,
     content_alpha: f32,
 }
 

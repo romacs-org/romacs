@@ -300,11 +300,7 @@ fn encode(
     let Some(texture) = pool.get(target.id) else {
         return;
     };
-    let uniforms = crate::vertex::Uniforms {
-        screen_size: [texture.size[0] as f32, texture.size[1] as f32],
-        time: 0.0,
-        content_alpha: 1.0,
-    };
+    let uniforms = crate::vertex::Uniforms::new([texture.size[0] as f32, texture.size[1] as f32], 1.0);
     queue.write_buffer(&texture.uniforms, 0, bytemuck::bytes_of(&uniforms));
     let buffer = |label, contents: &[u8], usage| {
         (!contents.is_empty()).then(|| {

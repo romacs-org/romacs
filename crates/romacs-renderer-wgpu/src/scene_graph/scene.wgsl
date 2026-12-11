@@ -2,10 +2,10 @@
 // linear and premultiplied; the target is sRGB, so blending is in linear
 // light. Every pipeline uses premultiplied-alpha blending.
 
+// The leading field of the renderer's draw uniforms (`vertex::Uniforms`),
+// the only one this pass reads.
 struct Uniforms {
     screen_size: vec2<f32>,
-    time: f32,
-    content_alpha: f32,
 }
 
 @group(0) @binding(0)

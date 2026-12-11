@@ -136,7 +136,7 @@ impl WgpuRenderer {
     ) {
         let logical_w = surface_width as f32 / self.scale_factor;
         let logical_h = surface_height as f32 / self.scale_factor;
-        let draw = self.parameters([logical_w, logical_h], 0.0);
+        let draw = self.parameters([logical_w, logical_h]);
 
         let (r, g, b, a) = (1.0_f32, 1.0_f32, 1.0_f32, alpha.clamp(0.0, 1.0));
         let color = [r, g, b, a];
@@ -381,7 +381,7 @@ impl WgpuRenderer {
     ) {
         let logical_w = surface_width as f32 / self.scale_factor;
         let logical_h = surface_height as f32 / self.scale_factor;
-        let draw = self.parameters_with_alpha([logical_w, logical_h], 0.0, alpha);
+        let draw = self.parameters_with_alpha([logical_w, logical_h], alpha);
 
         let bw = child.border_width;
         let frame_w = child.width;

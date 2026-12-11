@@ -154,7 +154,7 @@ impl WgpuRenderer {
             self.arenas.coverage.begin_frame();
         }
         let logical = [width as f32 / self.scale_factor, height as f32 / self.scale_factor];
-        let draw = self.parameters_with_alpha(logical, 0.0, content.alpha);
+        let draw = self.parameters_with_alpha(logical, content.alpha);
         let params = FrameParams {
             frame_glyphs: frame,
             faces: &frame.faces,

@@ -3,7 +3,7 @@
 use super::super::glyph_atlas::{
     AnyAtlasEntry, GlyphAtlasHandle, GlyphMaterialKind, SubpixelRequest, WgpuGlyphAtlas,
 };
-use super::super::vertex::{GlyphVertex, RectVertex, Uniforms};
+use super::super::vertex::{GlyphVertex, RectVertex};
 use super::WgpuRenderer;
 use crate::glyph_atlas::SubpixelBin;
 use romacs_display_protocol::font::GlyphSampling;
@@ -83,7 +83,7 @@ impl WgpuRenderer {
         let mut glyphs = line.glyphs.into_iter()
             .map(|(handle, x, color)| (handle, (origin[0] + x) / scale, y, color))
             .collect::<Vec<_>>();
-        let draw = self.parameters(screen.map(|edge| edge / scale), 0.0);
+        let draw = self.parameters(screen.map(|edge| edge / scale));
         self.render_overlay_glyphs(view, &mut glyphs, atlas, &draw);
     }
 
@@ -253,12 +253,7 @@ impl WgpuRenderer {
 
         let logical_w = surface_width as f32 / self.scale_factor;
         let logical_h = surface_height as f32 / self.scale_factor;
-        let uniforms = Uniforms {
-            screen_size: [logical_w, logical_h],
-            time: 0.0,
-            content_alpha: 1.0,
-        };
-        let draw = self.parameters(uniforms.screen_size, uniforms.time);
+        let draw = self.parameters([logical_w, logical_h]);
 
         // A preedit update is one replaceable Unicode text run.  Shape it as
         // a whole, just like ordinary frame text: advancing once per Rust

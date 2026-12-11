@@ -534,8 +534,8 @@ impl WgpuRenderer {
         self.surface_format
     }
 
-    fn parameters(&self, size: [f32; 2], time: f32) -> draw::DrawParameters {
-        self.parameters_with_alpha(size, time, 1.0)
+    fn parameters(&self, size: [f32; 2]) -> draw::DrawParameters {
+        self.parameters_with_alpha(size, 1.0)
     }
 
     /// Draw parameters carrying a global content-alpha multiplier.
@@ -544,8 +544,8 @@ impl WgpuRenderer {
     /// border, shadow and glyphs alike -- by one value, and carrying that in
     /// the shared uniform snapshot is what keeps the multiply out of every
     /// vertex builder.
-    fn parameters_with_alpha(&self, size: [f32; 2], time: f32, alpha: f32) -> draw::DrawParameters {
-        self.draw_parameters.get(&self.device, size, time, alpha)
+    fn parameters_with_alpha(&self, size: [f32; 2], alpha: f32) -> draw::DrawParameters {
+        self.draw_parameters.get(&self.device, crate::vertex::Uniforms::new(size, alpha))
     }
 
     /// Lease a full-frame texture from the snapshot pool.

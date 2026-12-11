@@ -330,9 +330,7 @@ impl WgpuRenderer {
         // Projection therefore follows the resolved mapping's live-surface
         // extent; using source bounds here non-uniformly stretches stale text.
         let logical_size = mapping.surface_logical_size();
-        // No glyph-pass shader reads `time`: a live clock here would key a
-        // new parameter buffer and bind group into the cache every frame.
-        self.parameters([logical_size.width(), logical_size.height()], 0.0)
+        self.parameters([logical_size.width(), logical_size.height()])
     }
 
     /// Draw the rect vertices into the render pass through PIPELINE, a rect one.

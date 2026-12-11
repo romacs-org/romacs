@@ -271,21 +271,27 @@ impl RoundedRectVertex {
 
 /// Uniforms passed to shaders.
 ///
-/// Layout must match the WGSL `Uniforms` structs field for field. Shaders
-/// that read only `screen_size` are unaffected by the extra bytes — a
-/// larger buffer binds fine.
+/// Layout must match the WGSL `Uniforms` structs field for field, padded
+/// to the uniform address space's 16-byte multiple.
 #[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+#[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
 pub struct Uniforms {
     pub screen_size: [f32; 2],
-    /// Elapsed time in seconds since renderer creation (for animated effects)
-    pub time: f32,
     /// Global multiplier on every alpha this draw produces.
     ///
     /// The child-frame composition path scales a translucent frame's whole
     /// picture — background, border, shadow and glyphs alike — by one
     /// value; everything else passes 1.0.
     pub content_alpha: f32,
+    _padding: f32,
+}
+
+impl Uniforms {
+    /// A draw onto a target SCREEN_SIZE logical pixels large, every alpha
+    /// it produces scaled by CONTENT_ALPHA.
+    pub const fn new(screen_size: [f32; 2], content_alpha: f32) -> Self {
+        Self { screen_size, content_alpha, _padding: 0.0 }
+    }
 }
 
 #[cfg(test)]
