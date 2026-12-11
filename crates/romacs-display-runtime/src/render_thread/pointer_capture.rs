@@ -130,4 +130,4 @@ impl RenderApp {
 
 #[cfg(test)]
 #[path = "pointer_capture/tests.rs"]
-mod tests;
+pub(super) mod tests;

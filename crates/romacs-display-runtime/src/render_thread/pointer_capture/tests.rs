@@ -33,7 +33,7 @@ fn locking_falls_back_to_confining_where_it_is_not_supported() {
 
 /// The app with surface 9 captured in `WINDOW`, as a successful grab
 /// leaves it, the capture's own events read.
-fn captured() -> (crate::render_thread::RenderApp, crate::thread_comm::EmacsComms) {
+pub(in crate::render_thread) fn captured() -> (crate::render_thread::RenderApp, crate::thread_comm::EmacsComms) {
     let (mut app, emacs) = app_with_surface();
     let events = app.surface_pointers.captured(ActiveCapture { window_id: WINDOW, surface_id: 9 });
     app.send_surface_pointer(events);

@@ -108,6 +108,10 @@ impl ApplicationHandler for StartingApp {
         }
     }
 
+    fn device_event(&mut self, _: &dyn ActiveEventLoop, _: Option<winit::event::DeviceId>, event: winit::event::DeviceEvent) {
+        self.device_event_of_running(event);
+    }
+
     // Render commands are drained at about_to_wait, after native dispatch,
     // using the same wake-only contract as RenderApp.
     fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {}
@@ -125,6 +129,13 @@ impl ApplicationHandler for StartingApp {
 }
 
 impl StartingApp {
+    /// A device's raw input goes to the running app, the one that captures.
+    fn device_event_of_running(&mut self, event: winit::event::DeviceEvent) {
+        if let Phase::Running(app) = &mut self.phase {
+            app.handle_device_event(event);
+        }
+    }
+
     /// End the loop with OUTCOME, dropping the app (which tears it down).
     fn stop(&mut self, event_loop: &dyn ActiveEventLoop, outcome: Outcome) {
         *self.outcome.borrow_mut() = outcome;
@@ -237,5 +248,22 @@ fn describe(error: &winit::error::EventLoopError) -> String {
             )
         }
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use romacs_display_protocol::surface_pointer::SurfacePointerKind;
+
+    #[test]
+    fn a_captures_raw_motion_reaches_the_running_app() {
+        let (app, emacs) = super::super::pointer_capture::tests::captured();
+        let mut starting = StartingApp { phase: Phase::Running(Box::new(app)), can_create_surfaces: true, outcome: Rc::default(), ended: Rc::default() };
+        starting.device_event_of_running(winit::event::DeviceEvent::PointerMotion { delta: (3.0, -2.0) });
+        let Phase::Running(app) = &mut starting.phase else { unreachable!() };
+        app.flush_surface_pointer_now();
+        let kinds: Vec<_> = super::super::surface_pointer::tests::pointer_events(&emacs).iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [SurfacePointerKind::Relative { dx: 3.0, dy: -2.0 }]);
     }
 }
