@@ -489,15 +489,6 @@ pub struct WgpuGlyphAtlas {
     default_face: Option<std::sync::Arc<Face>>,
 }
 
-/// Whether the single-char cmap fast path in [`WgpuGlyphAtlas::rasterize_glyph`]
-/// is enabled. On by default; set `ROMACS_GLYPH_FASTPATH=0` to force every
-/// glyph through full shaping (for A/B measurement or if a font
-/// ever needs isolated-codepoint GSUB substitution). Read once per process.
-fn glyph_fast_path_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("ROMACS_GLYPH_FASTPATH").as_deref() != Ok("0"))
-}
-
 impl WgpuGlyphAtlas {
     /// Create a new wgpu glyph atlas
     pub fn new(device: &wgpu::Device) -> Self {
@@ -907,31 +898,15 @@ impl WgpuGlyphAtlas {
         if let Some(glyph) = self.try_rasterize_geometric_char(c, face, cell_box) {
             return Some(glyph);
         }
-        let fast_path_enabled = glyph_fast_path_enabled();
-        // ASCII coverage policy is correctness, not an optimization: even
-        // when the cmap fast path is disabled for A/B testing, inspect the
-        // primary face so a missing glyph cannot escape into fallback shaping.
-        if c.is_ascii() || fast_path_enabled {
-            match self.try_fast_single_char_glyph(c, face) {
-                Some(SingleCharGlyph::Resolved(glyph)) if fast_path_enabled => {
-                    let font_size =
-                        effective_font_size(face.map(|f| f.font_size), self.default_font_size);
-                    return self.rasterize_resolved_cluster(
-                        &[glyph],
-                        face,
-                        font_size,
-                        x_bin,
-                        y_bin,
-                        enable_subpixel,
-                    );
-                }
-                Some(SingleCharGlyph::Resolved(_)) => {}
-                Some(SingleCharGlyph::MissingPrimaryAscii { advance_width }) => {
-                    let face = face?;
-                    return Some(self.rasterize_missing_primary_ascii(advance_width, face));
-                }
-                None => {}
+        match self.try_fast_single_char_glyph(c, face) {
+            Some(SingleCharGlyph::Resolved(glyph)) => {
+                let font_size = effective_font_size(face.map(|f| f.font_size), self.default_font_size);
+                return self.rasterize_resolved_cluster(&[glyph], face, font_size, x_bin, y_bin, enable_subpixel);
             }
+            Some(SingleCharGlyph::MissingPrimaryAscii { advance_width }) => {
+                return Some(self.rasterize_missing_primary_ascii(advance_width, face?));
+            }
+            None => {}
         }
         self.rasterize_unpublished_text(&c.to_string(), face, x_bin, y_bin, enable_subpixel)
     }
