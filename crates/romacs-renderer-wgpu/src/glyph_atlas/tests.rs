@@ -595,8 +595,8 @@ fn renderer_replays_a_native_memory_asset() {
         .as_ref()
         .clone();
     let identity = ResolvedFontIdentity::from_memory(
-        FontBackendKind::CoreText,
-        "coretext:test:Spleen".to_owned(),
+        FontBackendKind::Fontconfig,
+        "memory:test:Spleen".to_owned(),
         0,
         Some("Spleen-8x16".to_owned()),
     );
