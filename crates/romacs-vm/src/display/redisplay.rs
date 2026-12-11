@@ -664,7 +664,7 @@ mod tests {
     use crate::Vm;
 
     /// A buffer that fontifies after the frame shows a typed character
-    /// first, whether `self-insert-command' or Org's own command typed it;
+    /// first, whether `self-insert-command` or Org's own command typed it;
     /// any other command's edit is fontified before its frame.
     #[test]
     fn typed_characters_show_before_their_fontification() {
