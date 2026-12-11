@@ -90,7 +90,7 @@ pub(crate) fn freeze(ops: &[Op], line: &LineText) -> DisplayRow {
                 ..frozen(RowKind::Image, (*x, *y, *dy), (*width, *height, 0.0), (Ink::Face(*face), BoxVerticalEdges::Both)) }
         }
         Op::Surface { surface, x, y, dy, width, height, face } => RowGlyph {
-            ch: extra(RowExtra::Surface(SurfaceId::new(*surface))),
+            ch: extra(RowExtra::Surface(SurfaceId::new(surface.0), surface.1)),
             ..frozen(RowKind::Surface, (*x, *y, *dy), (*width, *height, 0.0), (Ink::Face(*face), BoxVerticalEdges::Both))
         },
     }).collect();

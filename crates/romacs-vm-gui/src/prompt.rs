@@ -130,6 +130,10 @@ pub fn closes(event: &InputEvent) -> bool {
 /// tracked event's receipt must not be cloned or dropped here, only consumed
 /// with the event itself. PAINTED is the frame on screen, and PRESSED
 /// whether a press a read took is held, for a pointer's.
+/// A window's SCALE-FACTOR as the VM keeps its device scale.
+#[expect(clippy::cast_possible_truncation, reason = "a display scale factor fits in f32")]
+pub fn device_scale(scale_factor: f64) -> f32 { scale_factor as f32 }
+
 fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>, pressed: bool) -> Option<HostEvent> {
     match event {
         // A platform key keeps its ingress for the command step reading it.
@@ -143,8 +147,10 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
         InputEvent::Model { id, event } => Some(HostEvent::Model { id: *id, event: event.clone() }),
         InputEvent::Document { id, event } => Some(HostEvent::Document { id: *id, event: event.clone() }),
         &InputEvent::KeyEdge(edge) => Some(HostEvent::KeyEdge(edge)),
-        &InputEvent::WindowResize { width, height, .. } if width > 0 && height > 0 => {
-            Some(HostEvent::Resize { width, height })
+        &InputEvent::SurfaceStreamEnded { stream_id, reason } => Some(HostEvent::SurfaceStreamEnded { stream_id, reason }),
+        &InputEvent::SurfacePointer(pointer) => Some(HostEvent::SurfacePointer(pointer)),
+        &InputEvent::WindowResize { width, height, scale_factor, .. } if width > 0 && height > 0 => {
+            Some(HostEvent::Resize { width, height, scale: device_scale(scale_factor) })
         }
         &InputEvent::Key { ref key, modifiers, pressed, emacs_frame_id } => crate::native::translate(
             InputEvent::Key { key: *key, modifiers, pressed, emacs_frame_id },
@@ -163,13 +169,20 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
 fn special(event: &InputEvent) -> bool {
     match event {
         InputEvent::Tracked { event, .. } => special(event),
-        InputEvent::WindowFocus { .. } | InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_) => true,
-        _ => false,
+        InputEvent::WindowFocus { .. } => true,
+        event => surface_special(event),
     }
 }
 
-/// Run EVENT, a model's, document view's or key edge's, as the special
-/// event it is, between commands; any other event is not one.
+/// Whether EVENT is one [`run_special`] runs: a model's, document view's,
+/// key edge's, surface pointer's or surface stream end's.
+pub fn surface_special(event: &InputEvent) -> bool {
+    matches!(event, InputEvent::Model { .. } | InputEvent::Document { .. } | InputEvent::KeyEdge(_) | InputEvent::SurfacePointer(_) | InputEvent::SurfaceStreamEnded { .. })
+}
+
+/// Run EVENT, a model's, document view's, key edge's, surface pointer's or
+/// surface stream end's, as the special event it is, between commands; any other event is
+/// not one.
 ///
 /// # Errors
 /// What its binding signalled, or a quit.
@@ -178,6 +191,8 @@ pub fn run_special(vm: &mut romacs_vm::Vm, event: &InputEvent) -> Result<(), Str
         InputEvent::Model { id, event } => vm.run_model_event(*id, event),
         InputEvent::Document { id, event } => vm.run_document_event(*id, event),
         &InputEvent::KeyEdge(edge) => vm.run_key_edge(edge),
+        &InputEvent::SurfaceStreamEnded { stream_id, reason } => vm.run_surface_stream_ended(stream_id, reason),
+        &InputEvent::SurfacePointer(pointer) => vm.run_surface_pointer(pointer),
         _ => Ok(()),
     }
 }
@@ -186,14 +201,14 @@ pub fn run_special(vm: &mut romacs_vm::Vm, event: &InputEvent) -> Result<(), Str
 fn note(shared: &mut Shared, event: &HostEvent) {
     match *event {
         HostEvent::Closed => shared.closed = true,
-        HostEvent::Resize { width, height } => shared.size = Some((width, height)),
+        HostEvent::Resize { width, height, .. } => shared.size = Some((width, height)),
         HostEvent::Key(CommandEvent::Pointer(ref event)) | HostEvent::NativeKey(CommandEvent::Pointer(ref event), _) => match event.action {
             PointerAction::Press(_) => shared.pressed = true,
             PointerAction::Release(_) => shared.pressed = false,
             PointerAction::Wheel { .. } => {}
         },
         HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background | HostEvent::Process | HostEvent::Timeout | HostEvent::Focus(_)
-        | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) => {}
+        | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) | HostEvent::SurfacePointer(_) | HostEvent::SurfaceStreamEnded { .. } => {}
     }
 }
 
@@ -648,6 +663,16 @@ mod tests {
     fn model_events_reach_a_lisp_read() {
         let event = romacs_display_protocol::model::ModelEvent::Readiness { current: true, rev: 2, req: 1 };
         assert_eq!(classify(&InputEvent::Model { id: 3, event: event.clone() }, None, false), Some(HostEvent::Model { id: 3, event }));
+    }
+
+    /// A surface stream's end reaches a Lisp read as its special event, and
+    /// is no pending input.
+    #[test]
+    fn a_surface_stream_end_reaches_a_lisp_read() {
+        let reason = romacs_display_protocol::SurfaceStreamEnd::Closed;
+        let event = InputEvent::SurfaceStreamEnded { stream_id: 5, reason };
+        assert_eq!(classify(&event, None, false), Some(HostEvent::SurfaceStreamEnded { stream_id: 5, reason }));
+        assert!(special(&event) && surface_special(&event));
     }
 
     /// `discard-input` drops queued keys and clicks at or before the cutoff

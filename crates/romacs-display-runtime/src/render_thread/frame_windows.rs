@@ -16,8 +16,9 @@ use super::cursor::CursorTarget;
 use super::PixelPolicy;
 use super::state::ImeCursorArea;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
-use romacs_display_protocol::{DeviceScale, RetainedImageSet, SurfaceState};
+use romacs_display_protocol::{DeviceScale, FrameFullscreen, RetainedImageSet, SurfaceState};
 
+mod fullscreen;
 mod native;
 mod render_state;
 pub(crate) use native::GuiFrameNativeWindowState;
@@ -64,9 +65,14 @@ pub(crate) struct GuiFrameWindowState {
     pub(super) pending_scale_factor: Option<f64>,
     /// Typing hid the pointer over this window.
     mouse_hidden_for_typing: bool,
+    /// A surface captured the pointer: it stays hidden whatever typing does.
+    pointer_captured: bool,
     ime_enabled: bool,
     /// The IME cursor area last asked of the native window.
     last_ime_cursor_area: Option<ImeCursorArea>,
+    /// The `fullscreen` parameter last asked, replayed onto a made window;
+    /// None leaves the window as the platform makes it.
+    pub(super) fullscreen: Option<FrameFullscreen>,
     pub render: GuiFrameRenderState,
 }
 
@@ -137,8 +143,10 @@ impl GuiFrameWindowState {
             lifecycle: FrameLifecycle::Pending { width, height, scale_factor: 1.0, title },
             pending_scale_factor: None,
             mouse_hidden_for_typing: false,
+            pointer_captured: false,
             ime_enabled: false,
             last_ime_cursor_area: None,
+            fullscreen: None,
             render: GuiFrameRenderState::new_without_device(frame),
         }
     }
@@ -237,6 +245,9 @@ impl GuiFrameWindowState {
         if let FrameLifecycle::Pending { title, .. } = &self.lifecycle {
             window.set_title(title);
             apply_window_size_floor(pixels, window);
+            if let Some(state) = self.fullscreen {
+                fullscreen::apply(state, window);
+            }
         }
     }
 
@@ -249,11 +260,25 @@ impl GuiFrameWindowState {
 
     pub(super) fn set_mouse_hidden_for_typing(&mut self, hidden: bool) {
         if self.mouse_hidden_for_typing != hidden
+            && !self.pointer_captured
             && let Some(window) = self.window()
         {
             window.set_cursor_visible(!hidden);
         }
         self.mouse_hidden_for_typing = hidden;
+    }
+
+    /// A capture took the pointer (CAPTURED), hiding it, or let it go:
+    /// its grab dropped and the pointer shown, whatever typing did.
+    pub(super) fn set_pointer_captured(&mut self, captured: bool) {
+        self.pointer_captured = captured;
+        self.mouse_hidden_for_typing = false;
+        if let Some(window) = self.window() {
+            if !captured && let Err(error) = window.set_cursor_grab(winit::window::CursorGrabMode::None) {
+                tracing::warn!("releasing the pointer grab: {error}");
+            }
+            window.set_cursor_visible(!captured);
+        }
     }
 
     pub(super) fn reset_ime_cursor_area(&mut self) {
@@ -384,6 +409,8 @@ pub(crate) struct GuiFrameWindowManager {
     ready_reply: Option<(u64, u64)>,
     /// Readiness answers to send, by request (`take_answers`).
     answers: Vec<(u64, Result<(), String>)>,
+    /// The `fullscreen` state asked of a frame before it had a window.
+    fullscreen_ahead: HashMap<u64, FrameFullscreen>,
 }
 
 impl GuiFrameWindowManager {
@@ -395,6 +422,7 @@ impl GuiFrameWindowManager {
             primary_winit_id: None,
             ready_reply: None,
             answers: Vec::new(),
+            fullscreen_ahead: HashMap::new(),
         }
     }
 
@@ -418,6 +446,7 @@ impl GuiFrameWindowManager {
             ws.render.set_emacs_frame_id(emacs_frame_id);
         }
         self.sync_primary_mapping();
+        self.settle_fullscreen(emacs_frame_id);
     }
 
     #[cfg(test)]
@@ -529,6 +558,7 @@ impl GuiFrameWindowManager {
         self.windows
             .insert(FrameKey::Adopted(frame), GuiFrameWindowState::pending(frame, width, height, title));
         self.sync_primary_mapping();
+        self.settle_fullscreen(frame);
     }
 
     /// Answer the waiting request, now that the GPU is up and this pass made

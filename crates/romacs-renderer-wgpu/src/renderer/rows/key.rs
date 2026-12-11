@@ -224,7 +224,10 @@ fn hash_glyph(h: &mut DefaultHasher, paints: &mut Paints<'_>, glyph: &FrameGlyph
             paints.of(*face_id).hash(h);
         }
         FrameGlyph::Surface {
-            window_id: _, slot_id: _, surface_id: _,
+            window_id: _, slot_id: _,
+            // Its texture, placed as its presentation fits it, is drawn
+            // every frame (`layer_media.rs`), as an image's is.
+            surface_id: _, presentation: _,
             row_role, clip_rect, x, y: top, width, height, face_id, box_vertical_edges,
         } => {
             (3_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits()).hash(h);

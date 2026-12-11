@@ -88,7 +88,7 @@ fn band_frame(scale: f32, tall: f32, first: usize, identity: u64, surface: bool)
         y += tall;
     }
     if surface {
-        frame_b.add_surface(SurfaceId::new(SURFACE), (20.0, 0.0, frame_b.slot_row(0.0)), (8.0, 8.0), FaceId::new(0));
+        frame_b.add_surface((SurfaceId::new(SURFACE), romacs_display_protocol::SurfacePresentation::default()), (20.0, 0.0, frame_b.slot_row(0.0)), (8.0, 8.0), FaceId::new(0));
     }
     frame
 }

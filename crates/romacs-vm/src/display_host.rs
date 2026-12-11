@@ -8,6 +8,8 @@ use crate::Vm;
 mod models;
 mod documents;
 mod key_edges;
+mod surface_streams;
+mod surface_pointer;
 pub(crate) use models::Surfaces;
 
 /// An installed font face: GNU's font-entity, with styles in font.c's
@@ -127,6 +129,9 @@ pub trait DisplayHost {
     /// inactive, negative leaving its opacity alone, raised to LIMIT,
     /// `frame-alpha-lower-limit'.
     fn set_frame_alpha(&mut self, _frame: u64, _alpha: [f32; 2], _limit: f32) {}
+    /// Ask the native window of the frame the display knows as FRAME to
+    /// be STATE: a `fullscreen` setter (pgtkfns.c `pgtk_set_fullscreen`).
+    fn set_frame_fullscreen(&mut self, _frame: u64, _state: romacs_display_protocol::FrameFullscreen) {}
     /// Show CONFIG, the visual configuration Lisp asked for
     /// (`romacs--effect-set'): cursor motion, transitions, effects.
     fn set_visual_config(&mut self, _config: &romacs_display_protocol::VisualConfig) {}
@@ -212,6 +217,9 @@ pub trait DisplayHost {
     /// # Errors
     /// The display's refusal (busy); the stream stays attached.
     fn detach_surface_stream(&mut self, _stream: u64) -> Result<bool, String> { Ok(false) }
+    /// Whether stream STREAM is attached, not since detached: only an
+    /// attached stream's end is Lisp's to hear.
+    fn surface_stream_attached(&mut self, _stream: u64) -> bool { false }
     /// Draw PRODUCER's paints on stream STREAM as surface ID, from its
     /// next paint on.
     /// # Errors
@@ -225,6 +233,18 @@ pub trait DisplayHost {
     /// Send each key's press and release as a key edge (ON) or not: the
     /// selected buffer's `romacs-key-edge-events`.
     fn set_key_edges(&mut self, _on: bool) {}
+    /// Send the pointer over surfaces (ON) or not: the selected buffer's
+    /// `romacs-surface-pointer-function`.
+    fn set_surface_pointers(&mut self, _on: bool) {}
+    /// Capture the pointer for SURFACE as GENERATION; the display answers
+    /// with a `capture` surface pointer event of that generation. A
+    /// capture asked for before and not yet taken is superseded, never
+    /// answered: its generation, if any.
+    /// # Errors
+    /// The display's refusal (no renderer, or busy); nothing was sent.
+    fn capture_pointer(&mut self, _surface: u32, _generation: u64) -> Result<Option<u64>, String> { Err(NO_MODELS.into()) }
+    /// Let any pointer capture go for REASON.
+    fn release_pointer(&mut self, _reason: romacs_display_protocol::surface_pointer::PointerResetReason) {}
     /// Lisp's request for document view ID.
     /// # Errors
     /// The display's refusal (no renderer, or busy); nothing was sent.
@@ -282,6 +302,10 @@ pub(crate) struct Display {
     pub surfaces: Surfaces,
     /// Whether the display was told to send key edges (`set_key_edges`).
     pub key_edges: bool,
+    /// Whether it was told to send the pointer over surfaces.
+    pub surface_pointers: bool,
+    /// The last pointer capture asked of it: each request's own number.
+    pub capture_generation: u64,
 }
 
 impl Vm {
@@ -294,7 +318,7 @@ impl Vm {
         self.set_var(objects, crate::Value::NIL);
         // Nor are the pane headers it painted: their bands and click maps.
         self.pane_headers = crate::display::HeaderParts::default();
-        let display = host.map(|host| Display { host: Box::new(crate::host_calls::Counted(host)), open: false, face_fonts: rustc_hash::FxHashMap::default(), font_objects: FontObjects::default(), surfaces: Surfaces::default(), key_edges: false });
+        let display = host.map(|host| Display { host: Box::new(crate::host_calls::Counted(host)), open: false, face_fonts: rustc_hash::FxHashMap::default(), font_objects: FontObjects::default(), surfaces: Surfaces::default(), key_edges: false, surface_pointers: false, capture_generation: 0 });
         self.ui_set(display, |ui| &mut ui.display);
     }
     /// Put the frame on the attached display, as GNU's window-system

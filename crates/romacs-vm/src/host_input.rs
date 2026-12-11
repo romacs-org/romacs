@@ -55,8 +55,8 @@ pub enum HostEvent {
     /// A key from the platform, with the instant it was delivered
     /// (`InputDelivery::ingress`): the command step reading it claims it.
     NativeKey(CommandEvent, romacs_display_protocol::frame_time::EventTime),
-    /// The frame was resized; the read redisplays and keeps waiting.
-    Resize { width: u32, height: u32 },
+    /// The frame was resized, or its device scale changed; the read redisplays and keeps waiting.
+    Resize { width: u32, height: u32, scale: f32 },
     /// The frame is gone: the read signals `quit' so every level unwinds.
     Closed,
     /// Native background state changed.
@@ -69,15 +69,16 @@ pub enum HostEvent {
     /// The frame gained (true) or lost focus: keyboard.c's FOCUS_IN_EVENT
     /// and FOCUS_OUT_EVENT, read as GNU's special events.
     Focus(bool),
-    /// The renderer's event about native model ID, read as the special
-    /// event `(romacs-model ID TYPE PLIST)` (`display_host/models.rs`).
+    /// The renderer's event about native model ID, read as `(romacs-model ID TYPE PLIST)` (`display_host/models.rs`).
     Model { id: u32, event: romacs_display_protocol::model::ModelEvent },
-    /// The renderer's event about document view ID, read as the special
-    /// event `(romacs-document ID TYPE PLIST)` (`display_host/documents.rs`).
+    /// The renderer's event about document view ID, read as `(romacs-document ID TYPE PLIST)` (`display_host/documents.rs`).
     Document { id: u32, event: romacs_display_protocol::document::DocumentEvent },
-    /// A key's edge, read as the special event `(romacs-key-edge CODE
-    /// PRESSED REPEAT MODIFIERS)` (`display_host/key_edges.rs`).
+    /// A key's edge, read as `(romacs-key-edge CODE PRESSED REPEAT MODIFIERS)` (`display_host/key_edges.rs`).
     KeyEdge(romacs_display_protocol::key_edge::KeyEdge),
+    /// The pointer over a surface, read as `(romacs-surface-pointer ID KIND ...)` (`display_host/surface_pointer.rs`).
+    SurfacePointer(romacs_display_protocol::surface_pointer::SurfacePointerEvent),
+    /// A surface stream's end, read as `(romacs-surface-stream-ended ID REASON)` (`display_host/surface_streams.rs`).
+    SurfaceStreamEnded { stream_id: u64, reason: romacs_display_protocol::SurfaceStreamEnd },
 }
 
 /// The embedder's keyboard, screen, and optional native clipboard.
@@ -318,11 +319,11 @@ impl Vm {
     /// parameters and fringes, whether their buffers show a mode or header
     /// line and where its pane header puts it, the frame's divider widths and
     /// pane header style, whether a window system is open, the faces' revision
-    /// and the frame's line and column). The numbers, then the objects,
+    /// the frame's line and column, the device scale). The numbers, then the objects,
     /// compared by `eq': a collection that moves them leaves it as it was.
     fn window_change_signature(&mut self) -> Result<(Vec<u64>, Vec<Value>)> {
         let mut numbers = vec![self.display_state.face_revision, u64::from(self.window_state.line), u64::from(self.window_state.column),
-                               u64::from(self.window_system_open())];
+                               u64::from(self.window_system_open()), u64::from(self.window_state.device_scale.to_bits())];
         let mut objects = vec![self.frame_value_peek()];
         let lines = [self.known_slot(crate::known::Known::ModeLineFormat), self.known_slot(crate::known::Known::HeaderLineFormat)];
         for frame in self.frames() {
@@ -726,7 +727,7 @@ fn next_event(vm: &mut Vm, (): ()) -> Result<(Option<crate::threaded::Resize>, b
         }
     }
     Ok(match event {
-        HostEvent::Resize { width, height } => (Some((frame, width, height)), false),
+        HostEvent::Resize { width, height, scale } => { vm.set_device_scale(scale); (Some((frame, width, height)), false) }
         // A completed background command ends the wait as a timeout does:
         // Lisp may run its callback between commands
         // (command_loop/idle.rs).
@@ -735,6 +736,7 @@ fn next_event(vm: &mut Vm, (): ()) -> Result<(Option<crate::threaded::Resize>, b
         HostEvent::Background => (None, false),
         // Lisp reads it (command_loop/idle.rs).
         HostEvent::Process => (None, ended(vm, HostEvent::Timeout)),
+        HostEvent::SurfaceStreamEnded { stream_id, .. } if vm.surface_stream_detached(stream_id) => (None, false),
         event => (None, ended_from(vm, event, frame)),
     })
 }
@@ -803,9 +805,7 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
     let (event, age) = from_native(vm, event);
     // kbd_buffer_store_event: input inside `while-no-input' sets
     // `quit-flag' to `throw-on-input', for the next safepoint to throw.
-    if let HostEvent::Key(_) = event {
-        vm.note_input_for_throw();
-    }
+    if let HostEvent::Key(_) = event { vm.note_input_for_throw(); }
     let value = match event {
         HostEvent::Key(CommandEvent::Character(c)) => Value::integer(c)?,
         HostEvent::Key(CommandEvent::Named(name)) => vm.intern(&name),
@@ -823,14 +823,14 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
         HostEvent::Model { id, event } => vm.model_event_value(id, &event),
         HostEvent::Document { id, event } => vm.document_event_value(id, &event),
         HostEvent::KeyEdge(edge) => vm.key_edge_value(edge),
+        HostEvent::SurfaceStreamEnded { stream_id, reason } => vm.surface_stream_ended_value(stream_id, reason)?,
+        HostEvent::SurfacePointer(pointer) => vm.take_surface_pointer(pointer)?,
         HostEvent::Resize { .. } | HostEvent::Background | HostEvent::Process => unreachable!("background events are consumed by the wait"),
         // A window of one of several visible top-level frames closed:
         // GNU's `(delete-frame (FRAME))' special event, which
         // `handle-delete-frame' answers by deleting it.
-        HostEvent::Closed if closed_among_others(vm, frame)?.is_some() => {
-            let closing = closed_among_others(vm, frame)?.expect("checked");
-            let head = vm.intern("delete-frame");
-            let inner = vm.list_value(&[closing]);
+        HostEvent::Closed if let Some(closing) = closed_among_others(vm, frame)? => {
+            let (head, inner) = (vm.intern("delete-frame"), vm.list_value(&[closing]));
             vm.list_value(&[head, inner])
         }
         HostEvent::Closed => {
@@ -1022,7 +1022,7 @@ mod tests {
     /// the frame, then redisplays and goes on waiting.
     #[test]
     fn a_resize_during_the_wait_resizes_and_waits_on() {
-        let mut vm = waiting(vec![HostEvent::Resize { width: 1000, height: 700 }, HostEvent::Key(CommandEvent::Character(120))]);
+        let mut vm = waiting(vec![HostEvent::Resize { width: 1000, height: 700, scale: 1.0 }, HostEvent::Key(CommandEvent::Character(120))]);
         vm.set_gc_stress(0);
         assert_eq!(shown(&mut vm, "(romacs--read-host-event)"), "120");
         let native = vm.top_geometry(vm.selected_top_frame()).unwrap();

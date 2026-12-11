@@ -92,7 +92,7 @@ Includes the active-section beacon and unfold/completion flashes."
 
 (defcustom romacs-org-modern-study-polish t
   "When non-nil, enable study polish in styled Org buffers.
-Hides emphasis markers with reveal-at-point and prettifies prose arrows."
+Dims emphasis markers and checked items, and prettifies prose arrows."
   :type 'boolean
   :group 'org-modern)
 
@@ -231,8 +231,6 @@ saving a base of the user's own; else give that base back, if ours is on."
       (push (cons 'org-modern-hide-stars nil) opts))
     (when romacs-org-modern-blocks
       (push (cons 'org-modern-block-fringe nil) opts))
-    (when romacs-org-modern-study-polish
-      (push (cons 'org-hide-emphasis-markers t) opts))
     (nreverse opts)))
 
 (defun romacs-org-modern--options (on)

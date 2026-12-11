@@ -568,28 +568,65 @@ prose arrows prettify while src blocks stay untouched; mode off restores all."
       (search-forward "->")
       (should-not (get-text-property (match-beginning 0) 'display)))))
 
-(ert-deftest romacs-org-chrome-reveals-emphasis-markers-at-point ()
-  "Hidden emphasis markers reveal when point enters the span and re-hide on exit."
+(ert-deftest romacs-org-chrome-dims-emphasis-markers-by-default ()
+  "Emphasis markers stay visible and dimmed by default; code and comments stay untouched."
   (require 'romacs-org-chrome)
   (romacs-org-modern-tests--with-mode t
     (with-temp-buffer
-      (insert "* Heading\n+ *Optic vesicle* -> lens\n")
+      (insert "* Heading\n"
+              "+ *Optic vesicle* and /cup/ and =code=\n"
+              "# *commented*\n"
+              "#+begin_src rust\nlet x = *a + *b;\n#+end_src\n")
       (org-mode)
       (font-lock-ensure)
-      (goto-char (point-min))
-      (search-forward "*Optic")
-      (let ((star (match-beginning 0)))
+      (should-not org-hide-emphasis-markers)
+      (let ((faces-at (lambda (pos) (ensure-list (get-text-property pos 'face)))))
         (goto-char (point-min))
-        (run-hooks 'post-command-hook)
-        (should (get-text-property star 'invisible))
-        ;; Move inside the bold span: markers reveal.
-        (goto-char (+ star 2))
-        (run-hooks 'post-command-hook)
-        (should-not (get-text-property star 'invisible))
-        ;; Leave the bold span: markers re-hide.
+        (search-forward "*Optic vesicle*")
+        (let ((beg (match-beginning 0)) (end (match-end 0)))
+          (should-not (get-text-property beg 'invisible))
+          (should (memq 'romacs-org-chrome-emphasis-marker (funcall faces-at beg)))
+          (should (memq 'romacs-org-chrome-emphasis-marker (funcall faces-at (1- end))))
+          (should-not (memq 'romacs-org-chrome-emphasis-marker (funcall faces-at (1+ beg))))
+          (should (memq 'bold (funcall faces-at (1+ beg)))))
+        (search-forward "/cup/")
+        (should (memq 'romacs-org-chrome-emphasis-marker (funcall faces-at (match-beginning 0))))
+        (should (memq 'italic (funcall faces-at (1+ (match-beginning 0)))))
+        (search-forward "=code=")
+        (should (memq 'romacs-org-chrome-emphasis-marker (funcall faces-at (match-beginning 0))))
+        (search-forward "*commented*")
+        (should-not (memq 'romacs-org-chrome-emphasis-marker (funcall faces-at (match-beginning 0))))
+        (search-forward "*a")
+        (should-not (memq 'romacs-org-chrome-emphasis-marker (funcall faces-at (match-beginning 0))))
+        (romacs-org-modern-mode -1)
+        (font-lock-ensure)
         (goto-char (point-min))
-        (run-hooks 'post-command-hook)
-        (should (get-text-property star 'invisible))))))
+        (search-forward "*Optic vesicle*")
+        (should-not (memq 'romacs-org-chrome-emphasis-marker (funcall faces-at (match-beginning 0))))))))
+
+(ert-deftest romacs-org-chrome-reveals-emphasis-markers-at-point ()
+  "Hidden emphasis markers reveal when point enters the span and re-hide on exit."
+  (require 'romacs-org-chrome)
+  (let ((org-hide-emphasis-markers t))
+    (romacs-org-modern-tests--with-mode t
+      (with-temp-buffer
+        (insert "* Heading\n+ *Optic vesicle* -> lens\n")
+        (org-mode)
+        (font-lock-ensure)
+        (goto-char (point-min))
+        (search-forward "*Optic")
+        (let ((star (match-beginning 0)))
+          (goto-char (point-min))
+          (run-hooks 'post-command-hook)
+          (should (get-text-property star 'invisible))
+          ;; Move inside the bold span: markers reveal.
+          (goto-char (+ star 2))
+          (run-hooks 'post-command-hook)
+          (should-not (get-text-property star 'invisible))
+          ;; Leave the bold span: markers re-hide.
+          (goto-char (point-min))
+          (run-hooks 'post-command-hook)
+          (should (get-text-property star 'invisible)))))))
 
 (ert-deftest romacs-org-table-newline-exits-raw-editing ()
   "Inserting a newline after the last row of a raw-edited table crystallizes it."

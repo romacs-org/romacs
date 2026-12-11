@@ -177,7 +177,8 @@ pub enum RowExtra {
     Stretch { bg: Color, tree: Option<Box<TreeConnector>>, rule: Option<RuleStyle> },
     /// SLOT its cell's x, y, width and height from the row's origin.
     Image { image: ImageId, source: ImageSourceRect, slot: [f32; 4] },
-    Surface(SurfaceId),
+    /// The surface and how its texture fits the glyph.
+    Surface(SurfaceId, crate::SurfacePresentation),
 }
 
 /// What a frozen row holds, so a frame asks it without a look at its glyphs.
@@ -211,7 +212,7 @@ impl DisplayRow {
             match extra {
                 RowExtra::Composed { .. } => flags.composed = true,
                 RowExtra::Image { .. } => flags.images = true,
-                RowExtra::Surface(_) => flags.surfaces = true,
+                RowExtra::Surface(..) => flags.surfaces = true,
                 RowExtra::Stretch { tree, rule, .. } => flags.marks |= tree.is_some() || rule.is_some(),
             }
         }

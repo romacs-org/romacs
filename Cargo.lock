@@ -3395,6 +3395,7 @@ dependencies = [
  "nutype",
  "romacs-infra",
  "romacs-logo",
+ "romacs-snapshot",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
@@ -3440,6 +3441,7 @@ dependencies = [
  "wayland-protocols",
  "wgpu",
  "winit",
+ "x11rb",
 ]
 
 [[package]]
@@ -3605,6 +3607,7 @@ name = "romacs-layout-input"
 version = "0.1.2"
 dependencies = [
  "memchr",
+ "romacs-display-protocol",
  "romacs-snapshot",
 ]
 

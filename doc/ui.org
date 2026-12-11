@@ -578,8 +578,9 @@ which keeps a =romacs-ui-section-heading= chevron true.
     haloed =match= orb on the active level-1 section; smaller hollow ring on
     level 2 distinct from =–= list dashes), continuous 3px GPU left rails on
     blocks with undertone-matched surfaces and quiet rail-only bottom caps
-    that reveal raw =#+end_*= text at point, dimmed completed checklist items,
-    clean emphasis with reveal-at-point, and prose pathway arrows (=->= as =→=).
+    that reveal raw =#+end_*= text at point, dimmed emphasis markers
+    (with reveal-at-point when =org-hide-emphasis-markers= is set),
+    dimmed completed checklist items, and prose pathway arrows (=->= as =→=).
   - *GPU motion & newline transitions (=lisp/ui/romacs-org-motion.el=):*
     brief active-section entry beacon, one-shot GPU =rule-sweep= on
     =-----<RET>=, title/heading/block commit washes on =RET=, and subtle

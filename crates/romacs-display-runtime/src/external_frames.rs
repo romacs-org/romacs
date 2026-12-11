@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use romacs_browser_proto::{FRAME_CLASS, frame};
 use romacs_record::surface::{self, SURFACE_CLASS};
+use romacs_display_protocol::SurfaceStreamEnd;
 
 use importer::Importer;
 use reader::Event;
@@ -90,17 +91,18 @@ impl Ack {
 /// cannot be read, or the GPU does not finish a paint in time. WAKE is
 /// called after each copy, for the render thread. However it ends, the
 /// socket is shut: the render thread holds a duplicate of it, and the
-/// peer must hear the end at once.
-pub(crate) fn run(id: StreamId, stream: &UnixStream, shared: Arc<Shared>, wake: impl Fn()) {
-    serve(id, stream, shared, wake);
+/// peer must hear the end at once. How it ended.
+pub(crate) fn run(id: StreamId, stream: &UnixStream, shared: Arc<Shared>, wake: impl Fn()) -> SurfaceStreamEnd {
+    let end = serve(id, stream, shared, wake);
     let _ = stream.shutdown(std::net::Shutdown::Both);
+    end
 }
 
-fn serve(id: StreamId, stream: &UnixStream, shared: Arc<Shared>, wake: impl Fn()) {
+fn serve(id: StreamId, stream: &UnixStream, shared: Arc<Shared>, wake: impl Fn()) -> SurfaceStreamEnd {
     let mut hello = Vec::new();
     romacs_record::Hello { epoch: 0, pid: std::process::id(), classes: reader::classes() }.record().encode_into(&mut hello);
-    if romacs_record::channel::send_all(stream, &hello, &[]).is_err() {
-        return;
+    if let Err(error) = romacs_record::channel::send_all(stream, &hello, &[]) {
+        return reader::end_of(&error);
     }
     let mut reader = reader::Reader::new(stream);
     let mut importer = Importer::new(id, shared, wake);
@@ -110,15 +112,19 @@ fn serve(id: StreamId, stream: &UnixStream, shared: Arc<Shared>, wake: impl Fn()
         let ack = match importer.handle(event) {
             Ok(Some(ack)) => ack,
             Ok(None) => continue,
-            Err(error) => return tracing::warn!(stream = id.0, %error, "external frame stream ended"),
+            Err(error) => {
+                tracing::warn!(stream = id.0, %error, "external frame stream ended");
+                return SurfaceStreamEnd::Error;
+            }
         };
         seq += 1;
         let mut bytes = Vec::new();
         ack.encode(seq, &mut bytes);
-        if romacs_record::channel::send_all(stream, &bytes, &[]).is_err() {
-            return;
+        if let Err(error) = romacs_record::channel::send_all(stream, &bytes, &[]) {
+            return reader::end_of(&error);
         }
     }
+    if reader.closed() { SurfaceStreamEnd::Closed } else { SurfaceStreamEnd::Error }
 }
 
 /// Count PRODUCER's paint SEQ as RESULT says: imported when delivered,

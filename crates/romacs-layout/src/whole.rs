@@ -325,7 +325,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
         row_height = row_height.max(height);
         row_mixed |= own_mixed;
         let visible = drawing && body_height > 0.0 && y < body_height && (y + height > 0.0 || tree.is_some()) && x - shift < snapshot.width as f32;
-        if truncate && x + advance_px > last_x + shift && !matches!(shown, Shown::Inside) {
+        if truncate && x + advance_px > last_x + shift && shown.truncates() {
             if visible && glyphs_mark { glyph(frame, special, ox + x - shift, oy + y, metrics[0], default_id); }
             (hidden, cut) = (true, x);
             if at_point {
@@ -386,7 +386,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
                         frame.add_image((romacs_display_protocol::ImageId::new(image.image), source), (bx, by, frame.slot_row(by)), (bw, bh), slot, id);
                     } else if image.surface != 0 {
                         // A native surface (a model) composited in the slot.
-                        frame.add_surface(romacs_display_protocol::SurfaceId::new(image.surface), (bx, by, frame.slot_row(by)), (bw, bh), id);
+                        frame.add_surface((romacs_display_protocol::SurfaceId::new(image.surface), image.presentation), (bx, by, frame.slot_row(by)), (bw, bh), id);
                     }
                     // The background slot and the image in it move together,
                     // listed in glyph order.

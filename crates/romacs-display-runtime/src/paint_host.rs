@@ -547,6 +547,20 @@ impl PaintSender {
         result
     }
 
+    /// Ask FRAME's native window to be STATE (its `fullscreen` parameter).
+    /// Sent rather than tried: a dropped request would leave the window as it was.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn set_fullscreen(&self, frame: u64, state: romacs_display_protocol::FrameFullscreen) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.set_fullscreen");
+        let result = self.commands
+            .send(RenderCommand::Window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(frame), state }))
+            .map_err(|error| error.to_string());
+        self.proxy.wake_up();
+        result
+    }
+
     /// Close a server's window of FRAME; the render loop and the GPU stay.
     pub fn hide(&self, frame: u64) -> Result<(), String> {
         romacs_display_protocol::call_count::count("sender.hide");
@@ -578,6 +592,52 @@ impl PaintSender {
         romacs_display_protocol::call_count::count("sender.set_key_edges");
         let result = self.commands
             .send(RenderCommand::Config(crate::thread_comm::ConfigCommand::KeyEdges(on)))
+            .map_err(|error| error.to_string());
+        self.proxy.wake_up();
+        result
+    }
+
+    /// Whether the pointer over a surface also comes back as an
+    /// `InputEvent::SurfacePointer`: the selected buffer wants it.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn set_surface_pointers(&self, on: bool) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.set_surface_pointers");
+        self.send_pointer(crate::render_thread::PointerCommand::Subscribe(on))
+    }
+
+    /// Capture the pointer for SURFACE as GENERATION: the render thread
+    /// answers with a `capture` event of it, active or failed. A capture
+    /// asked for before, still waiting, is superseded, never taken nor
+    /// answered: its generation, if any. Never waits on a full channel.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn capture_pointer(&self, surface_id: u32, generation: u64) -> Result<Option<u64>, String> {
+        use crate::render_thread::PointerCommand;
+        romacs_display_protocol::call_count::count("sender.capture_pointer");
+        let command = RenderCommand::Config(crate::thread_comm::ConfigCommand::Pointer(PointerCommand::Capture { surface_id, generation }));
+        let replaced = self.commands.try_send_superseding(command).map_err(|error| error.to_string());
+        self.proxy.wake_up();
+        Ok(match replaced? {
+            Some(RenderCommand::Config(crate::thread_comm::ConfigCommand::Pointer(PointerCommand::Capture { generation, .. }))) => Some(generation),
+            _ => None,
+        })
+    }
+
+    /// Let any pointer capture go for REASON, which the surface hears.
+    ///
+    /// # Errors
+    /// The render thread is gone.
+    pub fn release_pointer(&self, reason: romacs_display_protocol::surface_pointer::PointerResetReason) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.release_pointer");
+        self.send_pointer(crate::render_thread::PointerCommand::Release(reason))
+    }
+
+    fn send_pointer(&self, command: crate::render_thread::PointerCommand) -> Result<(), String> {
+        let result = self.commands
+            .send(RenderCommand::Config(crate::thread_comm::ConfigCommand::Pointer(command)))
             .map_err(|error| error.to_string());
         self.proxy.wake_up();
         result

@@ -36,6 +36,7 @@ mod media;
 mod models;
 mod documents;
 mod page_scenes;
+mod pointer_capture;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
 mod render_quality;
@@ -44,6 +45,7 @@ mod render_quality;
 mod runtime_tests;
 mod scroll_input;
 mod startup;
+mod surface_pointer;
 mod state;
 mod text_animations;
 #[cfg(test)]
@@ -95,6 +97,7 @@ pub(crate) use display_selection::PixelPolicy;
 pub(crate) use startup::InitialWindowSize;
 pub use startup::{RenderLoopError, RenderLoopExit};
 pub use state::RenderShutdownReason;
+pub(crate) use surface_pointer::PointerCommand;
 use state::{ImeCursorArea, RenderApp};
 
 pub use romacs_renderer_wgpu::SvgResourceContext;

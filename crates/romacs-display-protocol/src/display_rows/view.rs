@@ -43,8 +43,8 @@ pub(super) fn glyph(placed: &PlacedRow, glyph: &RowGlyph) -> FrameGlyph {
             slot_rect: Rect::new(ex + sx, raised(ey, *sy, dy), *sw, *sh), box_rect: Rect::new(x, y, width, height),
             x, y, width, height, face_id, box_vertical_edges: edges,
         },
-        (RowKind::Surface, Some(RowExtra::Surface(surface_id))) => FrameGlyph::Surface {
-            window_id, row_role, clip_rect, slot_id: Some(slot_id), surface_id: *surface_id, x, y, width, height, face_id,
+        (RowKind::Surface, Some(RowExtra::Surface(surface_id, presentation))) => FrameGlyph::Surface {
+            window_id, row_role, clip_rect, slot_id: Some(slot_id), surface_id: *surface_id, presentation: *presentation, x, y, width, height, face_id,
             box_vertical_edges: edges,
         },
         _ => char(char::from_u32(ch).unwrap_or(char::REPLACEMENT_CHARACTER), None),
