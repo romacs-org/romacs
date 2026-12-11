@@ -43,6 +43,7 @@ pub(in crate::render_thread) fn surface_hit(glyphs: &romacs_display_protocol::Gl
     let point = point.in_frame_space();
     let (x, y) = (point.x(), point.y());
     let within = |left: f32, top: f32, width: f32, height: f32| x >= left && x < left + width && y >= top && y < top + height;
+    if !glyphs.has_surfaces() { return None; }
     glyphs.iter().rev().find_map(|glyph| match glyph {
         FrameGlyph::Surface { surface_id, x: sx, y: sy, width, height, clip_rect, .. }
             if within(*sx, *sy, *width, *height)

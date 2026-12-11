@@ -22,6 +22,8 @@ mod opacity_test;
 mod root_picture_test;
 #[path = "offscreen_frame/root_picture_moves_test.rs"]
 mod root_picture_moves_test;
+#[path = "offscreen_frame/steady_state_test.rs"]
+mod steady_state_test;
 use romacs_display_protocol::frame_glyphs::{
     CursorStyle, DisplaySlotId, FrameGlyph, FrameGlyphBuffer, GlyphRowRole, WindowCursor,
 };
@@ -587,8 +589,8 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
             FaceId::new(0),
             0.0_f32.to_bits(),
             None,
-            cosmic_text::SubpixelBin::Zero,
-            cosmic_text::SubpixelBin::Zero,
+            romacs_renderer_wgpu::glyph_atlas::SubpixelBin::Zero,
+            romacs_renderer_wgpu::glyph_atlas::SubpixelBin::Zero,
             SubpixelRequest::Disabled,
         )
         .expect("the GUI test environment must provide a CJK fallback font");

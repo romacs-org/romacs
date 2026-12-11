@@ -173,7 +173,7 @@ impl Store {
         let Some(frame) = frame else {
             let end = self.kept(columns, |kept| window::append_window(snapshot, None, kept, origin, padding, None, window::Paint::No))?;
             if self.check {
-                let mut whole = new_frame(snapshot.width.max(1), snapshot.height.max(1), 1, self.catalog)?;
+                let mut whole = new_frame(snapshot.width.max(1), snapshot.height.max(1), 1, self.catalog, 0)?;
                 let oracle = whole::append_window(snapshot, &mut FrameGlyphBuilder::new(&mut whole), self.resolver()?, origin, padding, None, no_font)?;
                 if oracle != end { self.mismatch(&format!("window {} ends {end:?}, whole {oracle:?}", snapshot.id)); }
             }
@@ -291,7 +291,7 @@ impl LayoutEngine {
             // Only cursors moved: the same layout. Bars painted again: another.
             if bars { last.frame.layout_identity = next_layout_identity(); }
             if self.store.check {
-                let (mut whole, _) = layout_frame_inner(snapshot, last.frame.presentation_id.get(), cursor, 0, &mut self.store)?;
+                let (mut whole, _) = layout_frame_inner(snapshot, last.frame.presentation_id.get(), cursor, (0, last.frame.glyphs.len()), &mut self.store)?;
                 whole.0.layout_identity = last.frame.layout_identity;
                 if whole.0 != last.frame { self.store.mismatch(&format!("a frame of moved cursors paints otherwise than a whole one: {}", differ(&whole.0, &last.frame))); }
             }
@@ -302,7 +302,7 @@ impl LayoutEngine {
                 last.snapshot.pane_headers.clone_from(&snapshot.pane_headers);
             }
         } else if !reusable {
-            let ((mut frame, bars), ends) = layout_frame_inner(snapshot, presentation, cursor, 0, &mut self.store)?;
+            let ((mut frame, bars), ends) = layout_frame_inner(snapshot, presentation, cursor, (0, self.last.as_ref().map_or(0, |last| last.frame.glyphs.len())), &mut self.store)?;
             frame.layout_identity = next_layout_identity();
             self.last = Some(Laid { snapshot: snapshot.clone(), cursor, frame, bars, ends });
         }
@@ -408,7 +408,7 @@ impl LayoutEngine {
     }
     pub fn layout(&mut self, snapshot: &WindowSnapshot, presentation: u64) -> Result<FrameGlyphBuffer, String> {
         self.store.adopt_catalog();
-        let mut frame = new_frame(snapshot.width, snapshot.height, presentation, self.store.catalog)?;
+        let mut frame = new_frame(snapshot.width, snapshot.height, presentation, self.store.catalog, 0)?;
         frame.background = color(snapshot.faces.first().ok_or("missing face")?.background);
         self.store.cache.begin();
         self.store.window(snapshot, Some(&mut frame), ((0.0, 0.0), ink::Room::default()), None, &NoFont::default(), &romacs_layout_input::OneColumn)?;
@@ -488,10 +488,10 @@ fn hide_cursors_off(frame: &mut FrameGlyphBuffer, snapshot: &FrameSnapshot) {
 
 /// SNAPSHOT laid out with every cursor its windows own, on or off, its
 /// windows' ink reaching into the PADDING round them no window owns.
-fn layout_frame_inner(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, padding: u32, store: &mut Store) -> Result<((FrameGlyphBuffer, Bars), Vec<WindowEnd>), String> {
+fn layout_frame_inner(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, (padding, room): (u32, usize), store: &mut Store) -> Result<((FrameGlyphBuffer, Bars), Vec<WindowEnd>), String> {
     store.rules(snapshot.font_selection, &snapshot.font_alternatives, &snapshot.fontsets, &snapshot.no_font);
     let first = snapshot.windows.first().ok_or("empty frame")?;
-    let mut frame = new_frame(snapshot.width, snapshot.height, presentation, store.catalog)?;
+    let mut frame = new_frame(snapshot.width, snapshot.height, presentation, store.catalog, room)?;
     frame.background = color(first.snapshot.faces.first().ok_or("missing face")?.background);
     frame.busy_caption = snapshot.chrome.busy_caption.map(|ink| (color(ink), FaceId::of_default()));
     let mut ends = Vec::with_capacity(snapshot.windows.len());
@@ -632,7 +632,7 @@ fn layout_child(snapshot: &FrameSnapshot, child: &ChildFrameSnapshot, presentati
     let cursor = cursor.filter(|(id, _)| child.windows.iter().any(|w| w.snapshot.id == *id))
         .map(|(id, root)| (id, child.cursor_color.map(color).unwrap_or(root)));
     let padding = if child.radius > 0 { child.border } else { 0 };
-    let ((mut frame, _), ends) = layout_frame_inner(&frame_snapshot, presentation, cursor, padding, store)?;
+    let ((mut frame, _), ends) = layout_frame_inner(&frame_snapshot, presentation, cursor, (padding, 0), store)?;
     frame.background = color(child.background);
     frame.background_alpha = child.background_alpha;
     frame.border_width = child.border as f32;
@@ -820,9 +820,9 @@ fn paint_band(frame: &mut FrameGlyphBuilder<'_>, snapshot: &WindowSnapshot, band
         set_glyph_box_edges(frame, at, closed);
         // Its cell ends at the band's edge, so the edge shows
         // (pgtkterm.c clamps the box's right to the area's).
-        if let romacs_display_protocol::FrameGlyph::Char { x, width, .. } | romacs_display_protocol::FrameGlyph::Stretch { x, width, .. } = &mut frame.glyphs[at] {
+        frame.glyphs.update(at..at + 1, |_, glyph| if let romacs_display_protocol::FrameGlyph::Char { x, width, .. } | romacs_display_protocol::FrameGlyph::Stretch { x, width, .. } = glyph {
             *width = width.min(bounds.x + bounds.width - *x).max(0.0);
-        }
+        });
     }
     // One baseline for the band, a box's top included.
     if boxed_top { settle_row(frame, first_glyph, bounds.y, bounds.height, true, &[], metrics, face_base + offset, (&mut None, 0.0)); }
@@ -929,10 +929,10 @@ fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, top: f32, height: f32, 
     };
     let row_ascent = frame.glyphs.range(from..frame.glyphs.len()).enumerate().filter_map(|(k, g)| ascent_of(from + k, g)).fold(0.0f32, f32::max);
     let mut bottom = height;
-    for k in from..frame.glyphs.len() {
-        let Some(own) = ascent_of(k, &frame.glyphs[k]) else { continue };
+    frame.glyphs.update(from..frame.glyphs.len(), |k, glyph| {
+        let Some(own) = ascent_of(k, glyph) else { return };
         let shift = row_ascent - own;
-        match &mut frame.glyphs[k] {
+        match glyph {
             FrameGlyph::Char { y, baseline, height: h, .. } => { *y += shift; *baseline += shift; bottom = bottom.max(*y + *h - top); }
             FrameGlyph::Stretch { y, height: h, .. } | FrameGlyph::Surface { y, height: h, .. } => {
                 *y += shift;
@@ -946,7 +946,7 @@ fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, top: f32, height: f32, 
             }
             _ => {}
         }
-    }
+    });
     // The cursor sits on its glyph: down by as much, within this row.
     if let Some(cursor) = cursor.as_mut().filter(|c| c.1 == row_y) {
         let shift = (row_ascent - cursor.4).max(0.0);
@@ -1013,9 +1013,9 @@ fn edges(left: bool, right: bool) -> romacs_display_protocol::BoxVerticalEdges {
 /// Which of its box run's vertical edges the glyph AT owns.
 fn set_glyph_box_edges(frame: &mut FrameGlyphBuffer, at: usize, edges: romacs_display_protocol::BoxVerticalEdges) {
     use romacs_display_protocol::FrameGlyph;
-    if let Some(FrameGlyph::Char { box_vertical_edges, .. } | FrameGlyph::Stretch { box_vertical_edges, .. }) = frame.glyphs.get_mut(at) {
+    frame.glyphs.update(at..at + 1, |_, glyph| if let FrameGlyph::Char { box_vertical_edges, .. } | FrameGlyph::Stretch { box_vertical_edges, .. } = glyph {
         *box_vertical_edges = edges;
-    }
+    });
 }
 
 /// Draw CH at X, Y in face ID, whose ascent, height and nominal advance

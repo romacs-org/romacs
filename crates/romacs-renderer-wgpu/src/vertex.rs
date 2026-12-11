@@ -31,6 +31,50 @@ impl RectVertex {
     }
 }
 
+/// One solid rectangle, drawn as an instanced quad: four strip vertices the
+/// vertex shader places from its bounds, where a vertex list needs six.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct RectInstance {
+    /// `[left, top, right, bottom]` in logical pixels.
+    pub bounds: [f32; 4],
+    pub color: [f32; 4],
+}
+
+impl RectInstance {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        instance_layout::<Self>(&Self::ATTRIBUTES)
+    }
+
+    /// Its top-left and bottom-right corners.
+    pub fn corners(&self) -> [[f32; 2]; 2] {
+        let [left, top, right, bottom] = self.bounds;
+        [[left, top], [right, bottom]]
+    }
+}
+
+/// How a stream encodes a solid rectangle: as six triangle-list vertices,
+/// or as one instance.
+pub(crate) trait SolidRect: Sized {
+    /// Append the rectangle BOUNDS, `[left, top, right, bottom]`, in COLOR.
+    fn push_solid(out: &mut Vec<Self>, bounds: [f32; 4], color: [f32; 4]);
+}
+
+impl SolidRect for RectVertex {
+    fn push_solid(out: &mut Vec<Self>, [x0, y0, x1, y1]: [f32; 4], color: [f32; 4]) {
+        let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y0], [x1, y1], [x0, y1]];
+        out.extend(corners.map(|position| Self { position, color }));
+    }
+}
+
+impl SolidRect for RectInstance {
+    fn push_solid(out: &mut Vec<Self>, bounds: [f32; 4], color: [f32; 4]) {
+        out.push(Self { bounds, color });
+    }
+}
+
 /// Vertex for textured quads (images, video, webkit).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -98,51 +142,42 @@ impl GlyphVertex {
     }
 }
 
-/// Linear foreground/background paint required by grayscale and LCD coverage.
-/// Unlike image quads, a coverage quad cannot omit its background.
+/// One grayscale or LCD coverage glyph, drawn as an instanced quad: four
+/// strip vertices the vertex shader places from these, where a vertex list
+/// would repeat them six times. Unlike an image quad, a coverage quad
+/// cannot omit its background: grayscale and LCD coverage both compose the
+/// linear foreground over it.
 #[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-pub(crate) struct CoverageGlyphVertex {
-    pub position: [f32; 2],
-    pub tex_coords: [f32; 2],
+#[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct CoverageGlyphInstance {
+    /// `[left, top, right, bottom]` in logical pixels.
+    pub bounds: [f32; 4],
+    /// `[u_min, v_min, u_max, v_max]`: the atlas texels at those corners.
+    pub uv: [f32; 4],
     pub fg_color: [f32; 4],
     pub bg_color: [f32; 4],
 }
 
-impl CoverageGlyphVertex {
+impl CoverageGlyphInstance {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
+
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<CoverageGlyphVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() + std::mem::size_of::<[f32; 2]>())
-                        as wgpu::BufferAddress,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-                wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>()
-                        + std::mem::size_of::<[f32; 2]>()
-                        + std::mem::size_of::<[f32; 4]>())
-                        as wgpu::BufferAddress,
-                    shader_location: 3,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-            ],
-        }
+        instance_layout::<Self>(&Self::ATTRIBUTES)
     }
 }
+
+/// A buffer of one T per instance, read through ATTRIBUTES.
+fn instance_layout<T>(attributes: &'static [wgpu::VertexAttribute]) -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<T>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes,
+    }
+}
+
+/// The vertices of an instanced quad: a four-vertex triangle strip.
+pub(crate) const QUAD_VERTICES: std::ops::Range<u32> = 0..4;
 
 /// Vertex for SDF rounded rectangle borders.
 ///

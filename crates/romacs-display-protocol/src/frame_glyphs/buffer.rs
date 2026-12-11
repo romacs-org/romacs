@@ -68,12 +68,10 @@ impl FrameGlyphBuffer {
         }
     }
 
+    /// An empty buffer. It reserves nothing: its glyphs grow as a layout
+    /// adds them, so a small child frame never holds a full frame's room.
     pub fn new() -> Self {
-        Self {
-            glyphs: Glyphs::with_capacity(10000),
-            window_cursors: Vec::with_capacity(8),
-            ..Self::unreserved()
-        }
+        Self::unreserved()
     }
 
     /// A WIDTH by HEIGHT buffer of GLYPHS, moved in as they are: no room
@@ -253,7 +251,9 @@ impl FrameGlyphBuffer {
 
     /// Image assets whose lifetime is extended by this immutable frame.
     pub fn referenced_images(&self) -> impl Iterator<Item = ImageId> + '_ {
-        self.glyphs.iter().filter_map(FrameGlyph::image_id)
+        // A frame without images is not looked through.
+        let looked = if self.glyphs.has_images() { self.glyphs.len() } else { 0 };
+        self.glyphs.iter().take(looked).filter_map(FrameGlyph::image_id)
     }
 
     /// Return a mutable reference to the active (selected window's) cursor.

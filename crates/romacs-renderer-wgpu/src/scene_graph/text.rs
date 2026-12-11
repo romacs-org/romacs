@@ -16,7 +16,7 @@ use crate::glyph_atlas::{
     GlyphAtlasHandle, GlyphKey, SubpixelRequest, WgpuGlyphAtlas,
 };
 use crate::vertex::GlyphVertex;
-use cosmic_text::SubpixelBin;
+use crate::glyph_atlas::SubpixelBin;
 use kurbo::{Affine, Point};
 use romacs_display_protocol::face::Face;
 use unicode_script::{Script, UnicodeScript};

@@ -110,11 +110,10 @@ impl<'a> FrameGlyphBuilder<'a> {
     /// the characters from glyph FROM on show: the glyphs layout just
     /// made of it.
     pub fn set_char_bytes(&mut self, from: usize, byte: Option<u32>) {
-        for k in from..self.frame.glyphs.len() {
-            if let Some(FrameGlyph::Char { byte: at, .. }) = self.frame.glyphs.get_mut(k) {
-                *at = byte;
-            }
-        }
+        let all = from..self.frame.glyphs.len();
+        self.frame.glyphs.update(all, |_, glyph| if let FrameGlyph::Char { byte: at, .. } = glyph {
+            *at = byte;
+        });
     }
 
     /// Add a stretch (whitespace) at AT, WIDTH by HEIGHT, filled with BG,

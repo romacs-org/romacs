@@ -1,16 +1,16 @@
 //! Background collection and overlay-background draw phases of
 //! `render_frame_glyphs` (z-order steps 1 and 5).
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, MaterializedFaceData};
 use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId, Rect};
 
-use super::super::vertex::{RectVertex, RoundedRectVertex};
+use super::super::vertex::{RectInstance, RoundedRectVertex};
 use super::WgpuRenderer;
 use super::dynamic_buffer::FrameVertexArena;
-use super::frame_pass::{BoxSpan, BoxSpanSet, FrameParams, FramePassCtx, collect_frame_box_spans};
+use super::frame_pass::{BoxSpan, BoxSpanSet, FrameParams, FramePassCtx};
 
 /// A floating pill's halo: how far it reaches past the pill's left and
 /// right, top, and bottom edges and its corners, and its colour, a soft
@@ -60,8 +60,8 @@ type RowBandEntry = (u32, f32, f32, bool);
 /// whose glyphs share a background color across different font heights (e.g.
 /// CJK fallback + ASCII on a selected row), keeping highlight bands flush.
 pub(super) struct RowBgBands {
-    chars: HashMap<CharBandKey, (f32, f32)>,
-    stretches: HashMap<BgKey, Vec<(f32, f32)>>,
+    chars: FxHashMap<CharBandKey, (f32, f32)>,
+    stretches: FxHashMap<BgKey, Vec<(f32, f32)>>,
 }
 
 impl RowBgBands {
@@ -69,47 +69,13 @@ impl RowBgBands {
         [bg.r.to_bits(), bg.g.to_bits(), bg.b.to_bits(), bg.a.to_bits()]
     }
 
+    #[cfg(test)]
     pub(super) fn collect(frame: &FrameGlyphBuffer, faces: &FrameFaceMap) -> Self {
-        let mut by_bg: HashMap<BgKey, Vec<RowBandEntry>> = HashMap::new();
+        let mut bands = RowBgBandsBuilder::default();
         for glyph in &frame.glyphs {
-            let FrameGlyph::Char { window_id, y, height, baseline, face_id, row_role, .. } = glyph else { continue };
-            if row_role.is_chrome() || face_is_boxed(faces, *face_id) { continue; }
-            let bg = frame.resolved_face(*face_id).bg;
-            if bg.a <= f32::EPSILON { continue; }
-            let (base, bottom) = (baseline.to_bits(), *y + *height);
-            let rows = by_bg.entry((window_id.get(), Self::color_key(bg))).or_default();
-            if let Some((_, top, bot, mixed)) = rows.iter_mut().find(|r| r.0 == base) {
-                if (*y - *top).abs() > 0.25 || (bottom - *bot).abs() > 0.25 { *mixed = true; }
-                (*top, *bot) = (top.min(*y), bot.max(bottom));
-            } else {
-                rows.push((base, *y, bottom, false));
-            }
+            bands.note(frame, faces, glyph);
         }
-        for glyph in &frame.glyphs {
-            let FrameGlyph::Stretch { window_id, y, height, face_id, row_role, .. } = glyph else { continue };
-            if row_role.is_chrome() || face_is_boxed(faces, *face_id) { continue; }
-            let bg = frame.resolved_face(*face_id).bg;
-            if bg.a <= f32::EPSILON { continue; }
-            let bottom = *y + *height;
-            if let Some(rows) = by_bg.get_mut(&(window_id.get(), Self::color_key(bg)))
-                && let Some((_, top, bot, mixed)) = rows.iter_mut().find(|r| r.1 < bottom && *y < r.2)
-                && ((*y - *top).abs() > 0.25 || (bottom - *bot).abs() > 0.25)
-            {
-                *mixed = true;
-                (*top, *bot) = (top.min(*y), bot.max(bottom));
-            }
-        }
-        let mut chars = HashMap::new();
-        let mut stretches: HashMap<BgKey, Vec<(f32, f32)>> = HashMap::new();
-        for ((wid, bg), rows) in by_bg {
-            for (base, top, bot, mixed) in rows {
-                if mixed {
-                    chars.insert((wid, base, bg), (top, bot));
-                    stretches.entry((wid, bg)).or_default().push((top, bot));
-                }
-            }
-        }
-        Self { chars, stretches }
+        bands.finish()
     }
 
     pub(super) fn char_span(
@@ -144,255 +110,197 @@ impl RowBgBands {
     }
 }
 
+/// Builds [`RowBgBands`] in one walk over a frame's glyphs: characters
+/// band their rows as they come, and stretches, which only widen a band
+/// characters made, wait until every character is in.
+#[derive(Default)]
+pub(super) struct RowBgBandsBuilder {
+    by_bg: FxHashMap<BgKey, Vec<RowBandEntry>>,
+    /// Each banded stretch's key, top and bottom, in glyph order.
+    stretches: Vec<(BgKey, f32, f32)>,
+    /// The last face looked up: its id and banded background, if any.
+    face: Option<(FaceId, Option<Color>)>,
+}
+
+impl RowBgBandsBuilder {
+    /// Note GLYPH of FRAME, whose faces are FACES.
+    pub(super) fn note(&mut self, frame: &FrameGlyphBuffer, faces: &FrameFaceMap, glyph: &FrameGlyph) {
+        match glyph {
+            FrameGlyph::Char { window_id, y, height, baseline, face_id, row_role, .. } if !row_role.is_chrome() => {
+                let Some(bg) = self.banded_background(frame, faces, *face_id) else { return };
+                let (base, bottom) = (baseline.to_bits(), *y + *height);
+                let rows = self.by_bg.entry((window_id.get(), RowBgBands::color_key(bg))).or_default();
+                if let Some((_, top, bot, mixed)) = rows.iter_mut().find(|r| r.0 == base) {
+                    if (*y - *top).abs() > 0.25 || (bottom - *bot).abs() > 0.25 { *mixed = true; }
+                    (*top, *bot) = (top.min(*y), bot.max(bottom));
+                } else {
+                    rows.push((base, *y, bottom, false));
+                }
+            }
+            FrameGlyph::Stretch { window_id, y, height, face_id, row_role, .. } if !row_role.is_chrome() => {
+                if let Some(bg) = self.banded_background(frame, faces, *face_id) {
+                    self.stretches.push(((window_id.get(), RowBgBands::color_key(bg)), *y, *y + *height));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The background the face's text rows band by, None for none: a boxed
+    /// face's stays tight to its box, and a clear one draws nothing.
+    fn banded_background(&mut self, frame: &FrameGlyphBuffer, faces: &FrameFaceMap, face_id: FaceId) -> Option<Color> {
+        match self.face {
+            Some((id, bg)) if id == face_id => bg,
+            _ => {
+                let bg = Some(frame.resolved_face(face_id).bg)
+                    .filter(|bg| bg.a > f32::EPSILON && !face_is_boxed(faces, face_id));
+                self.face.insert((face_id, bg)).1
+            }
+        }
+    }
+
+    /// The bands: where a row's characters mix heights, its band spans them all.
+    pub(super) fn finish(mut self) -> RowBgBands {
+        for (key, y, bottom) in self.stretches {
+            if let Some(rows) = self.by_bg.get_mut(&key)
+                && let Some((_, top, bot, mixed)) = rows.iter_mut().find(|r| r.1 < bottom && y < r.2)
+                && ((y - *top).abs() > 0.25 || (bottom - *bot).abs() > 0.25)
+            {
+                *mixed = true;
+                (*top, *bot) = (top.min(y), bot.max(bottom));
+            }
+        }
+        let mut chars = FxHashMap::default();
+        let mut stretches: FxHashMap<BgKey, Vec<(f32, f32)>> = FxHashMap::default();
+        for ((wid, bg), rows) in self.by_bg {
+            for (base, top, bot, mixed) in rows {
+                if mixed {
+                    chars.insert((wid, base, bg), (top, bot));
+                    stretches.entry((wid, bg)).or_default().push((top, bot));
+                }
+            }
+        }
+        RowBgBands { chars, stretches }
+    }
+}
+
+/// A frame's background layers, filled glyph by glyph and kept apart by
+/// kind so they draw as they always have: window, stretch, character and
+/// image backgrounds under the text rows, then the chrome rows' stretches
+/// and characters.
+#[derive(Default)]
+pub(super) struct BackgroundBuckets {
+    window: Vec<RectInstance>,
+    stretch: Vec<RectInstance>,
+    char: Vec<RectInstance>,
+    image: Vec<RectInstance>,
+    /// Fringe bitmaps, over the backgrounds and under the text.
+    fringes: Vec<RectInstance>,
+    chrome_stretch: Vec<RectInstance>,
+    chrome_char: Vec<RectInstance>,
+    /// The last face the text rows' and the chrome rows' backgrounds resolved.
+    text_face: Option<(FaceId, MaterializedFaceData)>,
+    chrome_face: Option<(FaceId, MaterializedFaceData)>,
+}
+
+impl BackgroundBuckets {
+    /// The text rows' backgrounds, the fringes, and the chrome rows'
+    /// backgrounds, each in draw order.
+    pub(super) fn finish(mut self) -> [Vec<RectInstance>; 3] {
+        for kind in [&mut self.stretch, &mut self.char, &mut self.image] {
+            self.window.append(kind);
+        }
+        self.chrome_stretch.append(&mut self.chrome_char);
+        [self.window, self.fringes, self.chrome_stretch]
+    }
+}
+
+/// The face resolved in FRAME, through the one-entry CACHE: glyphs
+/// arrive in face runs, so each run resolves once.
+fn cached_face(
+    cache: &mut Option<(FaceId, MaterializedFaceData)>,
+    frame: &FrameGlyphBuffer,
+    face_id: FaceId,
+) -> MaterializedFaceData {
+    match *cache {
+        Some((id, data)) if id == face_id => data,
+        _ => cache.insert((face_id, frame.resolved_face(face_id))).1,
+    }
+}
+
 impl WgpuRenderer {
-    /// Merge adjacent boxed glyphs into spans.
-    pub(super) fn collect_box_spans(&self, params: &FrameParams<'_>) -> BoxSpanSet {
-        BoxSpanSet {
-            spans: collect_frame_box_spans(params.frame_glyphs, params.faces),
-        }
-    }
-
-    /// Collect the non-overlay background layer: window
-    /// backgrounds, stretches, char backgrounds, fringe bitmaps, line
-    /// highlight, indent guides, and whitespace dots.
-    pub(super) fn collect_non_overlay_backgrounds(
-        &self,
-        params: &FrameParams<'_>,
-    ) -> (Vec<RectVertex>, Vec<RectVertex>) {
-        let frame_glyphs = params.frame_glyphs;
-        let (faces, (dx, dy)) = (params.faces, params.offset);
-        let row_bands = RowBgBands::collect(frame_glyphs, faces);
-        // --- Collect non-overlay backgrounds ---
-        let mut non_overlay_rect_vertices: Vec<RectVertex> = Vec::new();
-        let mut foreground_rect_vertices: Vec<RectVertex> = Vec::new();
-
-        // Window backgrounds
-        for glyph in &frame_glyphs.glyphs {
-            if let FrameGlyph::Background { bounds, color } = glyph {
-                self.add_rect(
-                    &mut non_overlay_rect_vertices,
-                    bounds.x + dx,
-                    bounds.y + dy,
-                    bounds.width,
-                    bounds.height,
-                    color,
-                );
+    /// Add GLYPH's background, or its fringe bitmap, to OUT: a text row's
+    /// as tall as BANDS make its row.
+    pub(super) fn push_background(&self, out: &mut BackgroundBuckets, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
+        let (frame, faces, (dx, dy)) = (params.frame_glyphs, params.faces, params.offset);
+        match glyph {
+            FrameGlyph::Background { bounds, color } => {
+                self.add_rect(&mut out.window, bounds.x + dx, bounds.y + dy, bounds.width, bounds.height, color);
             }
-        }
-        // Non-overlay stretches
-        for glyph in &frame_glyphs.glyphs {
-            if let FrameGlyph::Stretch { window_id, x, y, width, height, bg, face_id, row_role, clip_rect, .. } = glyph && !row_role.is_chrome() {
-                let (by, bh) = row_bands.stretch_span(*window_id, *face_id, faces, *bg, *y, *height);
+            FrameGlyph::Stretch { x, y, width, height, bg, face_id, row_role, clip_rect, .. } if row_role.is_chrome() => {
+                let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
+                self.add_paint_rect(&mut out.chrome_stretch, bg, paint, dx, dy);
+            }
+            FrameGlyph::Stretch { window_id, x, y, width, height, bg, face_id, clip_rect, .. } => {
+                let (by, bh) = bands.stretch_span(*window_id, *face_id, faces, *bg, *y, *height);
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
-                self.add_paint_rect(
-                    &mut non_overlay_rect_vertices,
-                    bg,
-                    paint,
-                    dx,
-                    dy,
-                );
+                self.add_paint_rect(&mut out.stretch, bg, paint, dx, dy);
             }
-        }
-        // Non-overlay char backgrounds
-        let mut bg_face_cache: Option<(FaceId, MaterializedFaceData)> = None;
-        for glyph in &frame_glyphs.glyphs {
-            if let FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, row_role, clip_rect, .. } = glyph && !row_role.is_chrome() {
-                let rf = match bg_face_cache {
-                    Some((id, ref data)) if id == *face_id => *data,
-                    _ => { let data = frame_glyphs.resolved_face(*face_id); bg_face_cache = Some((*face_id, data)); data }
-                };
-                let (by, bh) = row_bands.char_span(*window_id, *face_id, faces, *baseline, rf.bg, *y, *height);
+            FrameGlyph::Char { x, y, width, height, face_id, row_role, clip_rect, .. } if row_role.is_chrome() => {
+                let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
+                let rf = cached_face(&mut out.chrome_face, frame, paint.face_id());
+                self.add_paint_rect(&mut out.chrome_char, &rf.bg, paint, dx, dy);
+            }
+            FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, clip_rect, .. } => {
+                let rf = cached_face(&mut out.text_face, frame, *face_id);
+                let (by, bh) = bands.char_span(*window_id, *face_id, faces, *baseline, rf.bg, *y, *height);
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
-                self.add_paint_rect(
-                    &mut non_overlay_rect_vertices,
-                    &rf.bg,
-                    paint,
-                    dx,
-                    dy,
-                );
+                self.add_paint_rect(&mut out.char, &rf.bg, paint, dx, dy);
             }
-        }
-
-        // Non-overlay image backgrounds: the image texture covers only its
-        // margin-inset content rect, so the face background for the full GNU
-        // box extent must be painted here, exactly like the char path above.
-        // Without it a masked/transparent image (telega's reply icon) shows
-        // the window background through its slot instead of the face
-        // background GNU paints behind the glyph.
-        for glyph in &frame_glyphs.glyphs {
-            if let FrameGlyph::Image {
-                face_id,
-                row_role,
-                clip_rect,
-                box_rect,
-                ..
-            } = glyph
-                && !row_role.is_chrome()
-            {
-                let paint = super::clip::FacePaint::new(
-                    *face_id,
-                    *box_rect,
-                    *clip_rect,
-                );
-                let face_id = paint.face_id();
-                let rf = match bg_face_cache {
-                    Some((id, ref data)) if id == face_id => *data,
-                    _ => {
-                        let data = frame_glyphs.resolved_face(face_id);
-                        bg_face_cache = Some((face_id, data));
-                        data
-                    }
-                };
-                self.add_paint_rect(
-                    &mut non_overlay_rect_vertices,
-                    &rf.bg,
-                    paint,
-                    dx,
-                    dy,
-                );
+            // The image texture covers only its margin-inset content rect,
+            // so its face's background fills the whole box behind it, as
+            // GNU paints it: a masked image (telega's reply icon) shows
+            // that, not the window's background, through its slot.
+            FrameGlyph::Image { face_id, row_role, clip_rect, box_rect, .. } if !row_role.is_chrome() => {
+                let paint = super::clip::FacePaint::new(*face_id, *box_rect, *clip_rect);
+                let rf = cached_face(&mut out.text_face, frame, paint.face_id());
+                self.add_paint_rect(&mut out.image, &rf.bg, paint, dx, dy);
             }
+            FrameGlyph::FringeBitmap { .. } => self.push_fringe(&mut out.fringes, frame, glyph, params.offset),
+            _ => {}
         }
-
-        // --- Fringe bitmaps (own fringe column, drawn with the non-overlay
-        // backgrounds so they sit below text — magit section fold arrows). ---
-        for glyph in &frame_glyphs.glyphs {
-            if let FrameGlyph::FringeBitmap {
-                window_id,
-                x,
-                y,
-                width,
-                height,
-                bitmap_index,
-                face_id,
-                ..
-            } = glyph
-            {
-                let Some(bitmap) = frame_glyphs.fringe_bitmaps.get(bitmap_index) else {
-                    continue;
-                };
-                let face = frame_glyphs.resolved_face(*face_id);
-                let start = foreground_rect_vertices.len();
-                self.render_fringe_bitmap(
-                    &mut foreground_rect_vertices,
-                    *x + dx,
-                    *y + dy,
-                    *width,
-                    *height,
-                    &face.fg,
-                    bitmap,
-                );
-                // A bitmap wider than its column spills past it.
-                super::root_picture::reach::note_points(
-                    window_id.get(),
-                    romacs_display_protocol::types::Rect::new(*x + dx, *y + dy, *width, *height),
-                    foreground_rect_vertices[start..].iter().map(|v| v.position),
-                );
-            }
-        }
-
-        (non_overlay_rect_vertices, foreground_rect_vertices)
     }
 
-    /// Collect the overlay (mode-line/echo area) background layer.
-    pub(super) fn collect_overlay_backgrounds(
-        &self,
-        params: &FrameParams<'_>,
-    ) -> Vec<RectVertex> {
-        let (frame_glyphs, (dx, dy)) = (params.frame_glyphs, params.offset);
-        // --- Collect overlay backgrounds ---
-        let mut overlay_rect_vertices: Vec<RectVertex> = Vec::new();
-
-        // Overlay stretches
-        for glyph in &frame_glyphs.glyphs {
-            if let FrameGlyph::Stretch {
-                x,
-                y,
-                width,
-                height,
-                bg,
-                face_id,
-                row_role,
-                clip_rect,
-                ..
-            } = glyph
-                && row_role.is_chrome()
-            {
-                let paint = super::clip::FacePaint::new(
-                    *face_id,
-                    romacs_display_protocol::Rect::new(*x, *y, *width, *height),
-                    *clip_rect,
-                );
-                self.add_paint_rect(
-                    &mut overlay_rect_vertices,
-                    bg,
-                    paint,
-                    dx,
-                    dy,
-                );
-            }
-        }
-        // Overlay char backgrounds
-        let mut overlay_bg_face_cache: Option<(FaceId, MaterializedFaceData)> = None;
-        for glyph in &frame_glyphs.glyphs {
-            if let FrameGlyph::Char {
-                x,
-                y,
-                width,
-                height,
-                face_id,
-                row_role,
-                clip_rect,
-                ..
-            } = glyph
-                && row_role.is_chrome()
-            {
-                let paint = super::clip::FacePaint::new(
-                    *face_id,
-                    romacs_display_protocol::Rect::new(*x, *y, *width, *height),
-                    *clip_rect,
-                );
-                let face_id = paint.face_id();
-                // Background was inlined as `Some(face.background)`.
-                let rf = match overlay_bg_face_cache {
-                    Some((id, ref data)) if id == face_id => *data,
-                    _ => {
-                        let data = frame_glyphs.resolved_face(face_id);
-                        overlay_bg_face_cache = Some((face_id, data));
-                        data
-                    }
-                };
-                self.add_paint_rect(
-                    &mut overlay_rect_vertices,
-                    &rf.bg,
-                    paint,
-                    dx,
-                    dy,
-                );
-            }
-        }
-
-        overlay_rect_vertices
+    /// Add GLYPH's fringe bitmap, in its own fringe column, to OUT: drawn
+    /// with the backgrounds so it sits below the text (magit's section
+    /// fold arrows).
+    fn push_fringe(&self, out: &mut Vec<RectInstance>, frame: &FrameGlyphBuffer, glyph: &FrameGlyph, (dx, dy): (f32, f32)) {
+        let FrameGlyph::FringeBitmap { window_id, x, y, width, height, bitmap_index, face_id, .. } = glyph else { return };
+        let Some(bitmap) = frame.fringe_bitmaps.get(bitmap_index) else { return };
+        let face = frame.resolved_face(*face_id);
+        let start = out.len();
+        self.render_fringe_bitmap(out, *x + dx, *y + dy, *width, *height, &face.fg, bitmap);
+        // A bitmap wider than its column spills past it.
+        super::root_picture::reach::note_points(
+            window_id.get(),
+            Rect::new(*x + dx, *y + dy, *width, *height),
+            out[start..].iter().flat_map(RectInstance::corners),
+        );
     }
 
-    /// Draw background VERTICES at OPACITY, the frame's: replacing what is
+    /// Draw background RECTS at OPACITY, the frame's: replacing what is
     /// under them where it is below one rather than blending over it.
-    pub(super) fn draw_background_rects(&mut self, ctx: &mut FramePassCtx<'_, '_>, vertices: &[RectVertex], opacity: f32) {
+    pub(super) fn draw_background_rects(&mut self, ctx: &mut FramePassCtx<'_, '_>, rects: &[RectInstance], opacity: f32) {
         if opacity == 1.0 {
-            self.draw_rect_vertex_layer(&mut ctx.pass, ctx.pipes.rect(), vertices);
+            self.draw_quad_layer(&mut ctx.pass, ctx.pipes.quad(), rects);
             return;
         }
-        let mut vertices = vertices.to_vec();
-        for vertex in &mut vertices {
-            for channel in &mut vertex.color[..3] {
-                *channel *= opacity;
-            }
-        }
-        if let Some(upload) = self.arenas.rect.upload(&self.device, &self.queue, &vertices) {
-            ctx.pass.set_blend_constant(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: opacity as f64 });
-            ctx.pass.set_pipeline(ctx.pipes.background_rect());
-            ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
-            ctx.pass.draw(0..u32::try_from(vertices.len()).unwrap_or(u32::MAX), 0..1);
-        }
+        let rects: Vec<RectInstance> = rects.iter().map(|rect| {
+            let [r, g, b, a] = rect.color;
+            RectInstance { color: [r * opacity, g * opacity, b * opacity, a], ..*rect }
+        }).collect();
+        ctx.pass.set_blend_constant(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: f64::from(opacity) });
+        self.draw_quad_layer(&mut ctx.pass, ctx.pipes.background_quad(), &rects);
     }
 
     /// Draw rounded background VERTICES at OPACITY, as `draw_background_rects`.
@@ -415,7 +323,7 @@ impl WgpuRenderer {
     /// that need one, at the frame's opacity.
     pub(super) fn draw_box_backgrounds(&mut self, ctx: &mut FramePassCtx<'_, '_>, box_spans: &[BoxSpan]) {
         let ((dx, dy), opacity) = (ctx.params.offset, ctx.params.frame_glyphs.background_alpha);
-        let mut fills: Vec<RectVertex> = Vec::new();
+        let mut fills: Vec<RectInstance> = Vec::new();
         for span in box_spans.iter().filter(|span| !span.row_role.is_chrome()) {
             self.append_required_box_background_fill_geometry(&mut fills, span, dx, dy);
         }
@@ -465,14 +373,14 @@ impl WgpuRenderer {
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
         spans: &BoxSpanSet,
-        overlay_rect_vertices: &[RectVertex],
+        overlay_rect_vertices: &[RectInstance],
     ) {
         let (frame, offset) = (ctx.params.frame_glyphs, ctx.params.offset);
         let opacity = frame.background_alpha;
         self.draw_background_rects(ctx, overlay_rect_vertices, opacity);
 
         // Image textures leave their GNU margin/row-sized box slot uncovered.
-        let mut required_box_fill: Vec<RectVertex> = Vec::new();
+        let mut required_box_fill: Vec<RectInstance> = Vec::new();
         for span in spans.spans.iter().filter(|span| span.row_role.is_chrome()) {
             self.append_required_box_background_fill_geometry(&mut required_box_fill, span, offset.0, offset.1);
         }
@@ -541,5 +449,22 @@ mod row_bg_band_tests {
         box_only_b.add_char('田', (40.0, 0.0, 0), (20.0, 28.0, 21.0), FaceId::new(1), edges);
         let box_bands = RowBgBands::collect(&box_only, &box_only.faces);
         assert_eq!(box_bands.stretch_span(wid, FaceId::new(3), &box_only.faces, hl, 3.0, 25.0), (3.0, 25.0));
+    }
+
+    #[test]
+    fn background_buckets_join_in_the_order_the_layers_draw() {
+        let tagged = |tag: f32| vec![RectInstance { bounds: [0.0; 4], color: [tag, 0.0, 0.0, 1.0] }];
+        let buckets = BackgroundBuckets {
+            window: tagged(0.0),
+            stretch: tagged(1.0),
+            char: tagged(2.0),
+            image: tagged(3.0),
+            fringes: tagged(4.0),
+            chrome_stretch: tagged(5.0),
+            chrome_char: tagged(6.0),
+            ..BackgroundBuckets::default()
+        };
+        let tags = buckets.finish().map(|rects| rects.iter().map(|rect| rect.color[0]).collect::<Vec<_>>());
+        assert_eq!(tags, [vec![0.0, 1.0, 2.0, 3.0], vec![4.0], vec![5.0, 6.0]]);
     }
 }

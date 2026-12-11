@@ -285,6 +285,10 @@ pub enum FrameGlyph {
 
 }
 
+// A frame holds thousands of glyphs, each paying for the largest kind:
+// what one grows to is a decision, not an accident.
+const _: () = assert!(std::mem::size_of::<FrameGlyph>() <= 128);
+
 impl FrameGlyph {
     /// Slot identity for displayed content that occupies a character cell.
     pub fn slot_id(&self) -> Option<DisplaySlotId> {

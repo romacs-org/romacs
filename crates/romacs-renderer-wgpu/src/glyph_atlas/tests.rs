@@ -47,7 +47,7 @@ pub(super) fn exact_glyph(glyph_id: u16, font_size: f32) -> super::ExactGlyph {
 /// The first glyph TEXT shapes to in FONT's exact face.
 pub(super) fn first_exact_glyph(atlas: &mut WgpuGlyphAtlas, font: &ResolvedFont, text: &str) -> u16 {
     let exact = atlas.exact_face(font).expect("renderer opens the exact face");
-    super::exact_shaping::shape_in_exact_face(&exact, font, text, 16.0)
+    super::exact_shaping::shape_in_exact_face(&exact, font, text, 16.0, None)
         .and_then(|glyphs| glyphs.first()?.glyph_id.as_u16())
         .expect("the exact face shapes the text")
 }
@@ -258,8 +258,7 @@ fn effective_font_size_resolves_zero_sentinel_to_default() {
     // font_size 0.0 is the "unspecified" sentinel (see
     // key_uses_default_font_metrics): a face that inherits the frame default
     // font (minibuffer/echo-area) carries it, and it MUST resolve to the
-    // default. Feeding 0 into cosmic-text's Metrics panics ("line height
-    // cannot be 0").
+    // default: a zero size has no glyphs to scale to.
     assert_eq!(effective_font_size(Some(0.0), 13.0), 13.0);
     // A degenerate (negative / non-finite) size is equally unusable and falls
     // back to the default.
@@ -809,7 +808,7 @@ fn reused_resolved_font_id_invalidates_renderer_identity_caches() {
         &Default::default(),
         &Default::default(),
     );
-    atlas.color_font_ids.insert(id);
+    atlas.color_fonts.mark_color(id);
 
     let mut replacement = ResolvedFontTable::default();
     replacement.insert(id, font("/fonts/replacement.ttf"));
@@ -820,7 +819,7 @@ fn reused_resolved_font_id_invalidates_renderer_identity_caches() {
         &Default::default(),
     );
 
-    assert!(!atlas.color_font_ids.contains(&id));
+    assert!(!atlas.color_fonts.contains(id));
     assert_eq!(
         atlas.frame_fonts.get(&id).unwrap().identity,
         replacement.get(&id).unwrap().identity
@@ -972,7 +971,7 @@ fn colrv1_variation_instances_paint_differently() {
     );
 }
 
-/// Regression for issue #542: a COLRv1 face materializes through fontdb, but
+/// Regression for issue #542: a COLRv1 face materializes through Swash, but
 /// nothing in the Swash source chain can paint it — its emoji glyphs have
 /// paint graphs in `BaseGlyphList` and empty `glyf` outlines, so the Swash
 /// chain returns an empty bitmap and the cell stays blank. The color stage
@@ -1045,40 +1044,6 @@ fn colrv1_cluster_shaped_by_the_renderer_paints_in_color() {
     assert_eq!(parts[0].pixel_kind, GlyphPixelKind::ColorRgba);
     assert!(parts[0].pixel_data.chunks_exact(4).any(|pixel| pixel[3] > 0));
     assert_eq!(atlas.unresolved_face_text_total(), 0, "exact text is no emergency");
-}
-
-/// A face that arrived through semantic fallback (`prime_file`) carries no
-/// recorded asset, so the color stage derives one from fontdb's own source: a
-/// face fontdb loaded from a file still names that file, which is all the
-/// rasterizer needs to classify and open it.
-#[test]
-fn colrv1_file_face_paints_through_a_derived_asset() {
-    let Some(mut atlas) = try_test_atlas() else {
-        return;
-    };
-    let path = romacs_test_fonts::noto_color_emoji_colrv1();
-    let ids = atlas
-        .emergency
-        .font_system
-        .db_mut()
-        .load_font_source(fontdb::Source::File(path.into()));
-    let fontdb_id = *ids.first().expect("fontdb loads the fixture");
-    let glyph = atlas
-        .emergency
-        .font_system
-        .get_font(fontdb_id, fontdb::Weight::NORMAL)
-        .map(|font| font.as_swash().charmap().map('\u{1F347}'))
-        .expect("the fixture face is openable");
-    let asset = atlas
-        .emergency
-        .color_asset(fontdb_id)
-        .expect("a file face has a derived asset");
-
-    let exact = atlas.exact_faces.load(&asset).expect("the file face opens").clone();
-    let image = atlas
-        .color_glyph_image(&exact, exact_glyph(glyph, 16.0), None, &[])
-        .expect("a file face paints through a derived asset");
-    assert_eq!(image.content, super::RasterContent::Color);
 }
 
 /// A color face's paint graph may resolve palette index 0xFFFF to the text
@@ -1216,6 +1181,88 @@ fn mask_glyph_identities_ignore_the_foreground() {
     );
 }
 
+/// Frames resend every font they use, and a font installed unchanged is not
+/// classified again; so a cache clear between frames must not forget that a
+/// color font's glyph identities fold in the foreground.
+#[test]
+fn a_color_font_resent_after_a_cache_clear_keeps_its_classification() {
+    use romacs_display_protocol::font::{CharFontTable, ResolvedFontTable, ShapedClusterTable};
+
+    let Some(mut atlas) = try_test_atlas() else {
+        return;
+    };
+    let (color_id, color_font) = install_colrv1_memory_face(&mut atlas);
+    atlas.set_metrics(31.0, 37.0);
+    let mut fonts = ResolvedFontTable::default();
+    fonts.insert(color_id, color_font);
+    let faces = romacs_display_protocol::FrameFaceMap::default();
+    atlas.install_frame_fonts(&faces, &fonts, &CharFontTable::default(), &ShapedClusterTable::default());
+    let face_in = |foreground| {
+        let mut face = Face::new(FaceId::new(21));
+        face.default_resolved_font_id = Some(color_id);
+        face.foreground = foreground;
+        face
+    };
+    assert_ne!(
+        atlas.glyph_font_identity_for_char(Some(&face_in(romacs_display_protocol::Color::rgb(1.0, 0.0, 0.0))), '\u{1F347}'),
+        atlas.glyph_font_identity_for_char(Some(&face_in(romacs_display_protocol::Color::rgb(0.0, 0.0, 1.0))), '\u{1F347}'),
+        "the color classification must survive the clear"
+    );
+}
+
+/// A color font whose file could not be read when it was installed is
+/// classified again once failed faces are retried, within the same catalog,
+/// though frames keep resending it unchanged.
+#[test]
+fn a_color_font_whose_file_comes_back_is_classified_again() {
+    use romacs_display_protocol::font::{CharFontTable, ResolvedFontAdvance, ResolvedFontTable, ShapedClusterTable};
+
+    let Some(mut atlas) = try_test_atlas() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("romacs-color-font-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("emoji.ttf");
+    let _ = std::fs::remove_file(&path);
+    let identity = ResolvedFontIdentity::from_file(&test_font_path(path.clone()), 0, None);
+    let id = ResolvedFontId(612);
+    let font = ResolvedFont {
+        replay: file_replay_for(&identity),
+        identity,
+        ..test_resolved_font(id, "Emoji", 12.0, 8.0, ResolvedFontAdvance::default())
+    };
+    let mut fonts = ResolvedFontTable::default();
+    fonts.insert(id, font);
+    let faces = romacs_display_protocol::FrameFaceMap::default();
+    let install = |atlas: &mut WgpuGlyphAtlas| {
+        atlas.install_frame_fonts(&faces, &fonts, &CharFontTable::default(), &ShapedClusterTable::default());
+    };
+    let identities = |atlas: &WgpuGlyphAtlas| {
+        let face_in = |foreground| {
+            let mut face = Face::new(FaceId::new(21));
+            face.default_resolved_font_id = Some(id);
+            face.foreground = foreground;
+            face
+        };
+        let red = romacs_display_protocol::Color::rgb(1.0, 0.0, 0.0);
+        let blue = romacs_display_protocol::Color::rgb(0.0, 0.0, 1.0);
+        (
+            atlas.glyph_font_identity_for_char(Some(&face_in(red)), '\u{1F347}'),
+            atlas.glyph_font_identity_for_char(Some(&face_in(blue)), '\u{1F347}'),
+        )
+    };
+    install(&mut atlas);
+    let (red, blue) = identities(&atlas);
+    assert_eq!(red, blue, "an unread font is not known to paint in color");
+
+    std::fs::copy(romacs_test_fonts::noto_color_emoji_colrv1(), &path).expect("restore the file");
+    atlas.clear();
+    install(&mut atlas);
+    let (red, blue) = identities(&atlas);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_ne!(red, blue, "the restored color font folds the foreground in");
+}
+
 /// The renderer's own text (the busy indicator, the FPS readout) asks for
 /// glyphs with no face. It draws in the frame's default face, from the font
 /// layout resolved: choosing a font on the render thread opens every font
@@ -1273,7 +1320,7 @@ fn faceless_text_draws_in_the_frames_default_face() {
     assert_eq!(atlas.unresolved_face_text_total(), 1, "no font chosen on the render thread");
 }
 
-fn test_resolved_font(
+pub(super) fn test_resolved_font(
     id: ResolvedFontId,
     family: &str,
     ascent_px: f32,

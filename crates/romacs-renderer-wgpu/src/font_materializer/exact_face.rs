@@ -6,7 +6,7 @@
 //! shaping straight from them, with no font database in between.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use romacs_display_protocol::font::{FontMemoryAsset, FontOutlineAsset};
 
@@ -23,6 +23,19 @@ pub struct ExactFace {
     key: swash::CacheKey,
     /// The face's own `OS/2` weight class.
     weight: u16,
+    /// `HarfRust`'s tables for the face, read on its first shaping and
+    /// shared by every clone.
+    shaper_data: SharedShaperData,
+}
+
+/// `HarfRust`'s per-face shaping tables, read once.
+#[derive(Clone, Default)]
+struct SharedShaperData(Arc<OnceLock<harfrust::ShaperData>>);
+
+impl std::fmt::Debug for SharedShaperData {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_tuple("SharedShaperData").field(&self.0.get().is_some()).finish()
+    }
 }
 
 impl ExactFace {
@@ -37,7 +50,7 @@ impl ExactFace {
             .map_err(|_| rejected())?
             .weight()
             .to_number();
-        Ok(Self { offset: font.offset, key: font.key, weight, source })
+        Ok(Self { offset: font.offset, key: font.key, weight, source, shaper_data: SharedShaperData::default() })
     }
 
     /// The face as Swash reads it.
@@ -56,6 +69,14 @@ impl ExactFace {
     #[must_use]
     pub fn index(&self) -> u32 {
         self.source.index
+    }
+
+    /// The face as `HarfRust` reads it, with its shaping tables.
+    #[must_use]
+    pub fn shaper_font(&self) -> Option<(harfrust::FontRef<'_>, &harfrust::ShaperData)> {
+        let font = harfrust::FontRef::from_index(self.bytes(), self.index()).ok()?;
+        let data = self.shaper_data.0.get_or_init(|| harfrust::ShaperData::new(&font));
+        Some((font, data))
     }
 
     /// The face's own weight class.

@@ -14,7 +14,7 @@ use crate::engine::class::{
     PosixClassCaseMode, posix_class_matches, regex_char_to_unibyte, regex_scalar_char,
     regex_unibyte_to_char,
 };
-use crate::engine::opcode::RegexOp;
+use crate::engine::opcode::{CHARSET_ASCII_CLASSES, RegexOp};
 use crate::engine::pattern::CompiledPattern;
 use crate::engine::syntax::SyntaxLookup;
 use crate::engine::translate::{CaseTranslation, re_tr};
@@ -185,28 +185,17 @@ pub fn match_charset_at(
         let translated = re_tr(translate, first_byte as u32);
         if translated < 0x80 {
             let negate = bytecode[charset_op_pos] == RegexOp::CharsetNot as u8;
-            let bitmap_len = bytecode[charset_op_pos + 1] as usize & 0x7F;
+            let header = bytecode[charset_op_pos + 1];
+            let bitmap_len = (header & !CHARSET_ASCII_CLASSES) as usize;
             let bitmap_start = charset_op_pos + 2;
             let c = translated as usize;
             let bitmap_hit =
                 (c / 8) < bitmap_len && (bytecode[bitmap_start + c / 8] >> (c % 8)) & 1 != 0;
+            // An unflagged charset's classes admit no ASCII character its
+            // bitmap lacks: a miss is final, with no class-bit lookup.
             let in_set = bitmap_hit
-                || pattern
-                    .charset_class_bits
-                    .get(&charset_op_pos)
-                    .copied()
-                    .map(|bits| {
-                        let class_case_mode =
-                            PosixClassCaseMode::from_translation(translate.as_ref());
-                        posix_class_matches(
-                            first_byte as u32,
-                            bits,
-                            Some(d),
-                            syntax,
-                            class_case_mode,
-                        )
-                    })
-                    .unwrap_or(false);
+                || (header & CHARSET_ASCII_CLASSES != 0
+                    && ascii_class_hit(pattern, charset_op_pos, first_byte, d, translate.as_ref(), syntax));
             return if negate != in_set { Some(1) } else { None };
         }
     }
@@ -221,6 +210,23 @@ pub fn match_charset_at(
         translate,
         syntax,
     )
+}
+
+/// Whether the classes of the flagged charset at `charset_op_pos` admit the
+/// untranslated ASCII byte at `d`.
+#[inline]
+fn ascii_class_hit(
+    pattern: &CompiledPattern,
+    charset_op_pos: usize,
+    byte: u8,
+    d: usize,
+    translate: Option<&CaseTranslation>,
+    syntax: &dyn SyntaxLookup,
+) -> bool {
+    pattern.charset_class_bits.get(&charset_op_pos).is_some_and(|&bits| {
+        let case_mode = PosixClassCaseMode::from_translation(translate);
+        posix_class_matches(u32::from(byte), bits, Some(d), syntax, case_mode)
+    })
 }
 
 /// Non-ASCII / translation-escapes-ASCII remainder of the charset test.

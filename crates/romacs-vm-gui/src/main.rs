@@ -27,7 +27,7 @@ fn diagnostic_line(value: &serde_json::Value) {
     romacs_vm_gui::stderr::line(&value.to_string());
 }
 
-use romacs_vm_gui::{browser_service, command, echo, fonts, grammars, host_wait, live_image, loading, loadup, measure, native, presentation, quit, startup, terminal};
+use romacs_vm_gui::{browser_service, bundled_fonts, command, echo, fonts, grammars, host_wait, live_image, loading, loadup, measure, native, presentation, quit, startup, terminal};
 mod latency;
 mod title;
 mod selected_window;
@@ -830,10 +830,10 @@ fn run() -> Result<Option<exit::Exit>, String> {
     if argv.first().map(String::as_str) == Some("--restart-supervise") { std::process::exit(restart::supervise(&argv)); }
     romacs_vm::host::catch_user_signals().map_err(|e| format!("user signals: {e}"))?;
     grammars::register();
-    // Before any font resolver is built (ledger/divergences VM2-FONT-BUNDLED).
-    for problem in fonts::register_bundled_fonts() {
-        eprintln!("romacs: {problem}");
-    }
+    // Fontconfig's configuration loads and the bundled fonts register on a
+    // helper while the window and the world open; each font resolver waits
+    // for them (`bundled_fonts::bundled_fonts_registered`).
+    bundled_fonts::register_bundled_fonts_soon();
     let mut args = argv.into_iter();
     let mut serve = None;
     let mut serve_frame = false;
@@ -1025,10 +1025,6 @@ fn run() -> Result<Option<exit::Exit>, String> {
     // The session from here: its every end says why.
     exit::install();
     let display = DisplaySelection::from_env(socket.as_deref().map(std::ffi::OsStr::new))?;
-    // Fontconfig's configuration loads on a helper while the window and the
-    // world open: the evaluator's first font question finds it loaded, or
-    // waits for it.
-    if live { std::thread::spawn(romacs_font::load_catalog); }
     if serve.is_some() && !live { return Err("--serve needs a live session".into()); }
     // A server runs GNU's server.el and its own Lisp on GNU's (romacs-server.el).
     if serve.is_some() && launch == startup::Launch::Workspace {
@@ -1056,17 +1052,16 @@ fn run() -> Result<Option<exit::Exit>, String> {
         // The main VM's one-second rule, watched from its start (watchdog.rs).
         if live && let Some(threshold) = romacs_vm_gui::watchdog::threshold() { romacs_vm_gui::watchdog::start(threshold, input_epoch); }
         let sender = std::sync::Arc::new(sender);
-        let mut first_presentation = 1;
         // The launch screen, from the window's first moment until the
         // session's first frame (loading.rs), in the font the session's
         // default face will have; a server shows it in the window a client
-        // asked for at its start.
+        // asked for at its start. Its painter says whether its first frame
+        // painted; the world opens meanwhile.
         let loading = if live && (!serving || serve_frame) {
             let started = loading::start(sender.clone(), width, height, world::LaunchFont::session().screen(), loading::profile_path());
-            romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "loading-frame", "painted": started.is_ok(),
-                                                               "error": started.as_ref().err()}));
-            // A first frame that failed may still have been submitted.
-            if started.is_err() { first_presentation = 2; }
+            if let Err(error) = &started {
+                romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "loading-frame", "painted": false, "error": error}));
+            }
             started.ok()
         } else { None };
         // The installation's world serves first, unless a store was named:
@@ -1105,7 +1100,7 @@ fn run() -> Result<Option<exit::Exit>, String> {
         startup::mark_phase(if restored.is_some() { "world-restored" } else { "world-none" });
         // What both loops share (prompt.rs), the launch screen with it: a
         // startup that fails keeps its screen (`hold_failed_startup`).
-        let host = std::rc::Rc::new(std::cell::RefCell::new(prompt::Shared { presentation: first_presentation, loading, ..Default::default() }));
+        let host = std::rc::Rc::new(std::cell::RefCell::new(prompt::Shared { presentation: 1, loading, ..Default::default() }));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             evaluate(&sender, &display, floor, force_gc, g1, live, launch, width, height, load_user_init, quick, restored,
                      isolate_world, store_problem, &host, quit, prune, serve, serve_landing, &mut early_window)
@@ -1239,7 +1234,7 @@ const FAILED_SIGNAL_LOOK: std::time::Duration = std::time::Duration::from_millis
 fn failed_screen(host: &std::cell::RefCell<prompt::Shared>, early_window: &mut Option<crossbeam_channel::Receiver<Result<(), String>>>,
                  error: &str) -> Option<loading::Loading> {
     // No screen to show: no wait for a window to show it in.
-    host.borrow().loading.as_ref()?;
+    host.borrow().loading.as_ref().filter(|loading| loading.shown())?;
     // A window asked for at the start is not yet shown, only being made.
     let early = early_window.take().map(|ready| made(&ready));
     if early == Some(false) { return None; }
@@ -1714,7 +1709,7 @@ fn evaluate(
     }
     // After the world's first Lisp error is taken: an engine that fails to
     // start ends a session whose screen shows that error first.
-    let engine = std::rc::Rc::new(std::cell::RefCell::new(romacs_layout::LayoutEngine::new()?));
+    let engine = std::rc::Rc::new(std::cell::RefCell::new(bundled_fonts::layout_engine()?));
     startup::mark_phase("layout-engine");
     // Measuring primitives ask the engine that paints (VM2-WTPS1).
     vm.set_layout_host(Some(Box::new(measure::Host { engine: engine.clone() })));

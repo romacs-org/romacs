@@ -16,16 +16,14 @@
 
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::types::FaceId;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use romacs_display_protocol::DeviceScale;
 use romacs_display_protocol::face::{BoxType, BoxVerticalEdges};
-use romacs_display_protocol::frame_glyphs::{
-    FrameGlyphBuffer, GlyphRowRole,
-};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole};
 use romacs_display_protocol::types::{Color, Rect};
 
-use super::super::vertex::RectVertex;
+use super::super::vertex::RectInstance;
 use super::cursor_presentation::InverseVideoCell;
 
 /// Immutable per-frame inputs shared by every render phase.
@@ -35,8 +33,6 @@ pub(super) struct FrameParams<'a> {
     pub(super) cursor_visible: bool,
     /// The glyph the active filled-box cursor covers, drawn in inverse video.
     pub(super) cursor_inverse_video: Option<InverseVideoCell>,
-    /// Logical frame width from `prepare_frame_uniforms`.
-    pub(super) logical_w: f32,
     /// Native pixels per logical pixel for device-defined decoration widths.
     pub(super) device_scale: DeviceScale,
     pub(super) glyph_cull_bounds: Option<Rect>,
@@ -115,7 +111,7 @@ impl BoxGroupKey {
 #[derive(Default)]
 pub(super) struct BoxSpanAccumulator {
     spans: Vec<BoxSpan>,
-    open_group: HashMap<BoxGroupKey, usize>,
+    open_group: FxHashMap<BoxGroupKey, usize>,
 }
 
 impl BoxSpanAccumulator {
@@ -157,37 +153,37 @@ impl BoxSpanAccumulator {
 /// Main and child-frame rendering deliberately share this semantic pass.  The
 /// only difference between those paths is the later coordinate offset; box
 /// membership, material identity, and terminal ownership must not drift.
+#[cfg(test)]
 pub(super) fn collect_frame_box_spans(
     frame_glyphs: &FrameGlyphBuffer,
     faces: &FrameFaceMap,
 ) -> Vec<BoxSpan> {
     let mut box_spans = BoxSpanAccumulator::default();
     for glyph in &frame_glyphs.glyphs {
-        let Some(rect) = glyph.box_rect() else {
-            continue;
+        box_spans.push_glyph(glyph, faces);
+    }
+    box_spans.finish()
+}
+
+impl BoxSpanAccumulator {
+    /// Add GLYPH's box to the runs, when its face draws one.
+    pub(super) fn push_glyph(&mut self, glyph: &FrameGlyph, faces: &FrameFaceMap) {
+        let (Some(rect), Some(face_id), Some(row_role)) = (glyph.box_rect(), glyph.face_id(), glyph.row_role()) else {
+            return;
         };
-        let (gx, gy, gw, gh) = (rect.x, rect.y, rect.width, rect.height);
-        let Some(face_id) = glyph.face_id() else {
-            continue;
-        };
-        let Some(row_role) = glyph.row_role() else {
-            continue;
-        };
-        let Some(face) = faces.get(&face_id) else {
-            continue;
-        };
+        let Some(face) = faces.get(&face_id) else { return };
         // A box shows when either axis has edges (`:line-width (3 . 0)').
         let visible = face.box_line_width.is_visible()
             || face.box_vertical_line_width.is_some_and(|width| width.is_visible());
         if matches!(face.box_type, BoxType::None) || !visible {
-            continue;
+            return;
         }
-        box_spans.push(BoxSpan {
+        self.push(BoxSpan {
             window: glyph.window_id().map_or(0, romacs_display_protocol::types::DisplayWindowId::get),
-            x: gx,
-            y: gy,
-            width: gw,
-            height: gh,
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
             face_id,
             row_role,
             bg: Some(face.background),
@@ -196,7 +192,6 @@ pub(super) fn collect_frame_box_spans(
             box_vertical_edges: glyph.box_vertical_edges().unwrap_or_default(),
         });
     }
-    box_spans.finish()
 }
 
 /// All merged box spans of a frame.
@@ -208,8 +203,8 @@ pub(super) struct BoxSpanSet {
 /// `cursor_bg` draws before text (inverse-video filled box cursor); `cursors`
 /// draws after text.
 pub(super) struct ChromeLayerVertices {
-    pub(super) cursor_bg: Vec<RectVertex>,
+    pub(super) cursor_bg: Vec<RectInstance>,
     /// The light around cursors (`romacs-cursor-look-glow-*'), behind text.
     pub(super) cursor_glow: Vec<crate::vertex::RoundedRectVertex>,
-    pub(super) cursors: Vec<RectVertex>,
+    pub(super) cursors: Vec<RectInstance>,
 }

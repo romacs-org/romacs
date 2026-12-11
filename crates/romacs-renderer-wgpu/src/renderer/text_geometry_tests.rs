@@ -1,5 +1,5 @@
 use super::{UnderlineRun, snap_glyph_origin, underline_segments};
-use cosmic_text::SubpixelBin;
+use crate::glyph_atlas::SubpixelBin;
 use romacs_display_protocol::face::{UnderlineGeometry, UnderlinePosition, UnderlineStyle};
 
 /// Regression guard for the glyph-rasterization hotspot fix.

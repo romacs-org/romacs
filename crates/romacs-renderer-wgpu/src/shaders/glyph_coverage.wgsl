@@ -1,12 +1,14 @@
 // Background-aware glyph rendering for grayscale and LCD masks.
 //
 // The glyph texture stores per-channel coverage in RGB. We composite the glyph
-// against the per-vertex background color directly in the shader so black text
+// against the per-glyph background color directly in the shader so black text
 // can preserve colored subpixel fringes instead of collapsing back to grayscale.
 
-struct VertexInput {
-    @location(0) position: vec2<f32>,
-    @location(1) tex_coords: vec2<f32>,
+// One glyph quad, drawn instanced: its bounds as (left, top, right,
+// bottom), the atlas rect it samples at those corners, and its colors.
+struct GlyphInstance {
+    @location(0) bounds: vec4<f32>,
+    @location(1) uv: vec4<f32>,
     @location(2) fg_color: vec4<f32>,
     @location(3) bg_color: vec4<f32>,
 }
@@ -32,13 +34,23 @@ var glyph_texture: texture_2d<f32>;
 @group(1) @binding(1)
 var glyph_sampler: sampler;
 
+// Whether triangle-strip vertex VERTEX of a quad takes its far edges,
+// right and bottom: it visits top-right, top-left, bottom-right, then
+// bottom-left, so both triangles share the top-left to bottom-right
+// diagonal six-vertex quads were cut along.
+fn far_corner(vertex: u32) -> vec2<bool> {
+    return vec2<bool>((vertex & 1u) == 0u, vertex >= 2u);
+}
+
 @vertex
-fn vs_main(in: VertexInput) -> VertexOutput {
+fn vs_main(@builtin(vertex_index) vertex: u32, in: GlyphInstance) -> VertexOutput {
     var out: VertexOutput;
-    let x = (in.position.x / uniforms.screen_size.x) * 2.0 - 1.0;
-    let y = 1.0 - (in.position.y / uniforms.screen_size.y) * 2.0;
+    let far = far_corner(vertex);
+    let p = select(in.bounds.xy, in.bounds.zw, far);
+    let x = (p.x / uniforms.screen_size.x) * 2.0 - 1.0;
+    let y = 1.0 - (p.y / uniforms.screen_size.y) * 2.0;
     out.clip_position = vec4<f32>(x, y, 0.0, 1.0);
-    out.tex_coords = in.tex_coords;
+    out.tex_coords = select(in.uv.xy, in.uv.zw, far);
     out.fg_color = in.fg_color;
     out.bg_color = in.bg_color;
     return out;

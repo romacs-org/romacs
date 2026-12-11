@@ -2,7 +2,7 @@ use super::*;
 use crate::font_materializer::{ExactFace, ExactFaceCache};
 use crate::glyph_atlas::exact_shaping::shape_in_exact_face;
 use crate::glyph_atlas::outline::{OutlineRequest, render_outline};
-use cosmic_text::SubpixelBin;
+use crate::glyph_atlas::SubpixelBin;
 use romacs_display_protocol::font::{
     FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, ResolvedFont, ResolvedFontId,
     ResolvedFontIdentity,
@@ -59,7 +59,7 @@ fn resolved_axes_come_with_weight_only_when_they_lack_it() {
 fn a_resolved_width_shapes_the_advance_layout_measured() {
     let (narrow_face, narrow) = noto_mono_at(62.5);
     let (wide_face, wide) = noto_mono_at(100.0);
-    let advance = |face, font| shape_in_exact_face(face, font, "M", 32.0).expect("shape")[0].x_advance;
+    let advance = |face, font| shape_in_exact_face(face, font, "M", 32.0, None).expect("shape")[0].x_advance;
     let (narrow_advance, wide_advance) = (advance(&narrow_face, &narrow), advance(&wide_face, &wide));
     assert!(narrow_advance < wide_advance, "wdth 62.5 shapes narrower: {narrow_advance} vs {wide_advance}");
 }
