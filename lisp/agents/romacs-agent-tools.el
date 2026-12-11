@@ -26,7 +26,7 @@
 (require 'romacs-agent-wake)
 (require 'romacs-agent-reap)
 (require 'romacs-agent-delegate)
-(require 'romacs-agent-budget)
+(require 'romacs-agent-diagnose)
 
 ;; A session's calls are a log, calls.jsonl in its directory: one line per
 ;; state a call reaches, appended (no rewrite per call).  A new server
@@ -253,9 +253,9 @@ session's relay (romacs-mcp); the relay asks this of one running then:
 ;;; Evaluation
 
 (defun romacs-agent-tools--eval (arguments)
-  "`romacs_eval' with a budget."
+  "`romacs_eval' with a budget and a diagnosed failure."
   (romacs-mcp--instance arguments)
-  (romacs-agent-budget-call
+  (romacs-agent-diagnose-call
    arguments
    ;; A command the agent's code starts gets no editor launch variable
    ;; either (`romacs-agent--editor-variable-p').
@@ -519,10 +519,10 @@ the user sees what an agent changed.  VERB names it."
 (romacs-mcp-register-tool
  "romacs_eval"
  "Evaluate Emacs Lisp in the running editor (its buffers, frames and state) and return the last value printed. \
-Runs at a wait point of the editor's command loop; C-g or budgetMs (default 0, none) quits it at its next \
-safepoint. instance (from romacs_identity) is optional: given, a call that would reach a restarted Romacs is \
-refused. Across a Romacs restart a call is held, sent again if it never ran, or answered what it did. Never \
-repeat one blind after `outcome unknown' or `Romacs instance mismatch': romacs_identity, then romacs_call_outcome."
+Runs at a wait point of the editor's command loop; C-g or budgetMs (default 0, none) quits it at its next safepoint. \
+A failure answers its message, then a JSON diagnosis (failingForm, frames, likelyCause, nextStep, devGuideQuery). \
+instance (from romacs_identity) is optional: across a Romacs restart a call is held, sent again if it never ran, or \
+answered what it did; never repeat blind after `outcome unknown' or `Romacs instance mismatch': call romacs_call_outcome."
  (romacs-mcp--schema '(("instance" . "string") ("code" . "string") ("budgetMs" . "integer")) '("code"))
  #'romacs-agent-tools--eval)
 

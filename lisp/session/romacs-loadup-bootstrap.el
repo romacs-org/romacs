@@ -200,6 +200,8 @@ and load nothing when none is."
 (load "romacs-help.el" nil t t)
 ;; GNU's eval.c `funcall-with-delayed-message', over a timer.
 (load "romacs-eval.el" nil t t)
+;; GNU primitives absent by design signal why, not `void-function'.
+(load "romacs-absent.el" nil t t)
 (load "font-core.el" nil t t)
 (load "emacs-lisp/syntax.el" nil t t)
 ;; The syntax summaries' switches (ledger/divergences VM2-SYNTAX-SUMMARIES).
