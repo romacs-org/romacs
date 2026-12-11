@@ -98,7 +98,7 @@ fn session() -> Session {
         (advice-add 'romacs-layer--toast-stack :before (lambda (&rest _) (push 'stack toast-calls)))
         (advice-add 'romacs-layer-hide :before (lambda (&rest _) (push 'hide toast-calls)))
         (add-hook 'minibuffer-setup-hook (lambda () (push (length romacs-layer--toasts) toast-minibuffer)) 90))").unwrap();
-    Session { vm, engine, keys, presentation: presentation::Presentation::new() }
+    Session { vm, engine, keys, presentation: presentation::Presentation::default() }
 }
 
 /// The newest toast's timer, as seconds.

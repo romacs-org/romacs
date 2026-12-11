@@ -43,7 +43,7 @@ fn paint(vm: &mut Vm, engine: &Engine) {
 /// Run the command of KEYS as the GUI's outer loop does, the frame laid
 /// out before each key.
 fn keys(vm: &mut Vm, engine: &Engine, codes: &[i64]) {
-    let (mut commands, mut presentation) = (command::Commands::default(), presentation::Presentation::new());
+    let (mut commands, mut presentation) = (command::Commands::default(), presentation::Presentation::default());
     for &code in codes {
         paint(vm, engine);
         presentation.command(vm, &mut commands, CommandEvent::Character(code)).unwrap();

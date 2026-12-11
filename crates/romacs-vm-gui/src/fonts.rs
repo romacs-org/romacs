@@ -106,6 +106,12 @@ pub fn register_bundled_fonts() -> Vec<String> {
 #[path = "residency.rs"]
 pub mod residency;
 
+/// Characters' fonts by face (`FaceFont::key`) and character, with the glyph.
+type CharFonts = HashMap<((String, u32, u16, bool, u16), char), Option<(OpenedFont, u32)>>;
+/// An `alpha` setter for the window (`set_frame_alpha`): display id, active and inactive alpha, limit.
+type AlphaHook = Box<dyn FnMut(u64, [f32; 2], f32)>;
+type VisualHook = Box<dyn FnMut(&romacs_display_protocol::VisualConfig)>;
+
 pub struct Display {
     name: String,
     resolver: FontResolver,
@@ -113,7 +119,7 @@ pub struct Display {
     /// family, pixel size and character: `frame-parameters' asks for the
     /// frame's font each time.
     opened: HashMap<(String, u32, i64), Option<OpenedFont>>,
-    chars: HashMap<((String, u32, u16, bool, u16), char), Option<(OpenedFont, u32)>>,
+    chars: CharFonts,
     /// Each family's fonts as `family_fonts' listed them from `catalog', one
     /// listing per family asked for (empty for one not installed), kept
     /// until Fontconfig reloads its catalog or the font cache is cleared.
@@ -121,8 +127,8 @@ pub struct Display {
     catalog: Option<entity::Catalog>,
     /// Where `alpha' setters go, with the frame's display id: the window's
     /// opacity state.
-    alpha_hook: Option<Box<dyn FnMut(u64, [f32; 2], f32)>>,
-    visual_hook: Option<Box<dyn FnMut(&romacs_display_protocol::VisualConfig)>>,
+    alpha_hook: Option<AlphaHook>,
+    visual_hook: Option<VisualHook>,
     lose_device_hook: Option<Box<dyn FnMut() -> bool>>,
     /// The window's render thread, which draws native models.
     models: Option<std::sync::Arc<romacs_display_runtime::paint_host::PaintSender>>,

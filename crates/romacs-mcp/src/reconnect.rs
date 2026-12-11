@@ -499,7 +499,7 @@ impl Relay {
     }
 
     /// One line from the server.
-    fn from_server(&self, line: &str) {
+    fn server_line(&self, line: &str) {
         let message = raw::read(line);
         let id = message.as_ref().and_then(|_| Id::of(line)).filter(|id| !id.is_null());
         // Notifications, and the server's own requests, are the harness's.
@@ -729,7 +729,7 @@ impl Relay {
         std::thread::spawn(move || relay.write_lines(waiting, stream));
         let relay = self.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(reading).lines().map_while(Result::ok) { relay.from_server(&line); }
+            for line in BufReader::new(reading).lines().map_while(Result::ok) { relay.server_line(&line); }
             relay.lost(number);
         });
         true
