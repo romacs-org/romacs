@@ -231,18 +231,28 @@ A variable with no local value before has none again."
       (kill-local-variable entry))))
 
 (defun romacs-surface-view--enter-fullscreen ()
-  "Show the current buffer alone and without chrome on a fullscreen frame."
-  (let ((frame (selected-frame)))
-    (setq romacs-surface-view--fullscreen
-          (list (current-window-configuration frame) frame (frame-parameter frame 'fullscreen)
-                (romacs-surface-view--save-locals)))
-    (pop-to-buffer-same-window (current-buffer))
-    (delete-other-windows)
-    (dolist (variable romacs-surface-view--chrome)
-      (set (make-local-variable variable) nil))
-    (when (display-graphic-p frame)
-      (set-frame-parameter frame 'fullscreen 'fullboth))
-    (force-mode-line-update)))
+  "Show the current buffer alone and without chrome on a fullscreen frame.
+The frame's parameter `romacs-surface-view-fullscreen-owner' names the
+buffer it is fullscreen for: another one gives the frame back first, so
+what is saved is the frame as it was before either."
+  (let ((buffer (current-buffer))
+        (frame (selected-frame)))
+    (let ((owner (frame-parameter frame 'romacs-surface-view-fullscreen-owner)))
+      (when (and (buffer-live-p owner) (not (eq owner buffer)))
+        (with-current-buffer owner (romacs-surface-view--unwind))))
+    ;; Restoring the owner's windows may have made another buffer current.
+    (with-current-buffer buffer
+      (setq romacs-surface-view--fullscreen
+            (list (current-window-configuration frame) frame (frame-parameter frame 'fullscreen)
+                  (romacs-surface-view--save-locals)))
+      (set-frame-parameter frame 'romacs-surface-view-fullscreen-owner buffer)
+      (pop-to-buffer-same-window buffer)
+      (delete-other-windows)
+      (dolist (variable romacs-surface-view--chrome)
+        (set (make-local-variable variable) nil))
+      (when (display-graphic-p frame)
+        (set-frame-parameter frame 'fullscreen 'fullboth))
+      (force-mode-line-update))))
 
 (defun romacs-surface-view--leave-fullscreen ()
   "Give back what `romacs-surface-view--enter-fullscreen' took."
@@ -251,6 +261,8 @@ A variable with no local value before has none again."
     (romacs-surface-view--restore-locals locals)
     (force-mode-line-update)
     (when (frame-live-p frame)
+      (when (eq (frame-parameter frame 'romacs-surface-view-fullscreen-owner) (current-buffer))
+        (set-frame-parameter frame 'romacs-surface-view-fullscreen-owner nil))
       (when (display-graphic-p frame)
         (set-frame-parameter frame 'fullscreen fullscreen))
       (set-window-configuration configuration))))
@@ -268,7 +280,8 @@ pane header go, and the frame's `fullscreen' parameter becomes
 `fullboth' (where the window manager owns fullscreen, as a tiling one
 does, its own key does that).  Toggled again, the windows, the lines
 and the frame's `fullscreen' are as they were: a frame already
-fullscreen stays so."
+fullscreen stays so.  A frame is fullscreen for one buffer at a time:
+another buffer's toggle puts the frame back for the first one first."
   (interactive nil romacs-surface-view-mode)
   (if romacs-surface-view--fullscreen
       (romacs-surface-view--leave-fullscreen)
