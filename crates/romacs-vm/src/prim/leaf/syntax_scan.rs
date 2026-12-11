@@ -1139,27 +1139,26 @@ impl Leaf<'_> {
 
     /// The summaries' parse of SPAN (character positions) of the buffer at
     /// INDEX under TABLE, from STATE into STATE: false, STATE as it was,
-    /// where they do not serve it. Under `romacs-syntax-summaries-check' the
-    /// scanner parses too, and a difference signals.
+    /// where they do not serve it (`SyntaxIndex::parse_checked`). A poll
+    /// runs with the summaries borrowed by nothing, then the parse again.
     fn summarized(&mut self, index: usize, table: Value, served: &Served, options: scan::Options,
                   (from, to): (i64, i64), state: &mut ParseState) -> std::result::Result<bool, Fault> {
         let (begv, zv, _) = self.syntax_bounds(index)?;
-        let view = View::new(self.vm, index, table, options.propertize_done.is_some(), false);
-        let Body::Multibyte(text, _) = &view.body else { return Ok(false) };
         let ppss = BTreeMap::new();
-        let mut scanner = Scanner { text: &view, begv, zv, options, ppss: &ppss, defun_start: None, modiff: 0 };
-        let stopped = |_| Fault::Error("syntax summaries: a served parse stopped for Lisp".into());
-        let start = state.clone();
-        let summarized = text.syntax.borrow_mut()
-            .parse(&mut scanner, text.len_chars(), served.context.clone(), from, to, state).map_err(stopped)?;
-        if summarized && served.check {
-            let mut plain = start;
-            scanner.scan_sexps_forward(&mut plain, scan::Text::pos(&view, from), to, i64::MIN, false, 0).map_err(stopped)?;
-            if plain != *state {
-                return Err(Fault::Error(format!("romacs-syntax-summaries-check: {from}..{to}: summaries {state:?}, scanner {plain:?}")));
+        loop {
+            {
+                let view = View::new(self.vm, index, table, options.propertize_done.is_some(), true);
+                let Body::Multibyte(text, _) = &view.body else { return Ok(false) };
+                let mut scanner = Scanner { text: &view, begv, zv, options, ppss: &ppss, defun_start: None, modiff: 0 };
+                let parsed = text.syntax.borrow_mut().parse_checked(&mut scanner, text.len_chars(), served.context.clone(), (from, to), state, served.check);
+                match parsed {
+                    Err(Halt::Poll) => {}
+                    Err(_) => return Err(Fault::Error("syntax summaries: a served parse stopped for Lisp".into())),
+                    Ok(checked) => return checked.map_err(Fault::Error),
+                }
             }
+            self.vm.native_poll()?;
         }
-        Ok(summarized)
     }
 
     fn initial_summary(&mut self, parse: Option<&ParseArgs>,

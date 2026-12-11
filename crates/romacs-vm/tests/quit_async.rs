@@ -86,6 +86,41 @@ fn a_long_nreverse_quits() {
     assert_eq!(quit, "quit");
 }
 
+/// `parse-partial-sexp` over 10 MB whose syntax summaries are not built
+/// yet: C-g ends the build, wherever the press lands in it, before it is
+/// done, and the parse run again goes on from what it made to the
+/// scanner's state and GNU's. The bound between two polls, a leaf or
+/// `POLL_STEPS` steps, is `syntax_index::parse_tests`'s; here the press is
+/// timed as the other quits here are.
+#[test]
+fn a_syntax_summary_build_over_ten_megabytes_quits() {
+    let (mut vm, signal) = busy_vm();
+    let marker = std::env::temp_dir().join(format!("quit-async-ppss-{}.ran", std::process::id()));
+    let _cleanup = Cleanup([marker.clone()]);
+    eval(&mut vm, r#"(progn (set-buffer (get-buffer-create "quit-async-ppss"))
+                       (let ((chunk (apply #'concat (make-list 100 "(defun f (x) \"s\" (list x 'y)) (g [1 2])\n"))))
+                         (dotimes (_ 2500) (insert chunk))))"#);
+    assert_eq!(eval(&mut vm, "(>= (buffer-size) 10000000)"), "t");
+    let quit = quit_after_marker(&mut vm, &signal, &format!(
+        "(condition-case nil (progn (write-region \"\" nil {:?}) (parse-partial-sexp (point-min) (point-max)) 'done) (quit 'quit))",
+        marker.display().to_string()), &marker);
+    assert_eq!(quit, "quit");
+    // The press may land before the cut or the first leaf: then nothing is made.
+    let built = eval(&mut vm, "(let ((stats (romacs-syntax-summaries-stats))) (list (plist-get stats :leaf-scans) (plist-get stats :leaves)))");
+    let [scans, leaves] = built.trim_matches(['(', ')']).split(' ').map(|n| n.parse::<u64>().unwrap()).collect::<Vec<_>>()[..] else { panic!("{built}") };
+    assert!(leaves <= 1 || scans < leaves, "{built}: leaf scans, leaves");
+    // Checked against the scanner as it is served (`romacs-syntax-summaries-check').
+    let served = eval(&mut vm, "(progn (setq romacs-syntax-summaries-check t)
+                                       (prog1 (parse-partial-sexp (point-min) (point-max)) (setq romacs-syntax-summaries-check nil)))");
+    assert_eq!(eval(&mut vm, "(plist-get (romacs-syntax-summaries-stats) :served)"), "1");
+    let plain = eval(&mut vm, "(progn (setq romacs-inhibit-syntax-summaries t)
+                                      (prog1 (parse-partial-sexp (point-min) (point-max)) (setq romacs-inhibit-syntax-summaries nil)))");
+    assert_eq!(eval(&mut vm, "(plist-get (romacs-syntax-summaries-stats) :served)"), "1");
+    assert_eq!(served, plain);
+    // Pinned GNU's, on the same text.
+    assert_eq!(served, "(0 nil 9999991 nil nil nil 0 nil nil nil nil)");
+}
+
 /// `mapc` of a leaf over a long list: the callee makes no frame, so only
 /// the mapping loop's back edge (`MapNext`) can poll. C-g ends it within
 /// 100 ms.
