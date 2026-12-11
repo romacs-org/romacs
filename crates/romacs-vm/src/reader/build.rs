@@ -306,7 +306,7 @@ pub(super) fn symbol(vm: &mut Vm, (name, interned): (&str, bool)) -> Built {
 /// made there when it holds none (`nil` and `t` included). Only a symbol
 /// asks, so a number reads whatever `obarray` holds.
 fn read_symbol(vm: &mut Vm, name: &str) -> std::result::Result<Value, (String, Option<usize>)> {
-    let Some(table) = vm.reading_obarray() else { return Ok(vm.intern(name)) };
+    let Some(table) = vm.reading_obarray() else { return Ok(vm.intern(&crate::symkey::from_lisp(name.into()))) };
     let string = vm.symbol_name_string(name);
     vm.resolve_obarray(table).and_then(|table| vm.obarray_intern(table, string)).map_err(|fault| match fault {
         crate::prim::Fault::Wrong(predicate, value) => {

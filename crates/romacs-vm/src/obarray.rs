@@ -274,7 +274,8 @@ impl Vm {
         let initial = matches!(self.object_if(table), Some(Object::Obarray(t)) if t.initial);
         if initial {
             let name = if symbol == Value::NIL { "nil".to_owned() } else if symbol == Value::TRUE { "t".to_owned() } else { self.symbol_names[symbol.payload() as usize - 1].clone() };
-            if let Some(&slot) = self.names.get(&name).filter(|&&slot| Value::reference(slot + 1, 7) == symbol) {
+            // A VM symbol of its own is in no obarray (names.rs).
+            if let Some(&slot) = self.names.get(&name).filter(|&&slot| Value::reference(slot + 1, 7) == symbol && self.in_initial_obarray(slot)) {
                 self.names.remove(&name);
                 self.special_changes += 1;
                 self.set_initial_obarray(slot, false);

@@ -83,13 +83,20 @@ impl Vm {
         }
     }
 
-    /// The slot of a new symbol interned in the initial obarray, named NAME
-    /// (key text) whose key (names.rs) is KEY: no name names it yet.
+    /// The slot of a new symbol named NAME (key text) whose key (names.rs) is
+    /// KEY: no name names it yet. It is interned in the initial obarray, or,
+    /// one of the VM's own (`names::is_private`), kept in none.
     pub(crate) fn new_slot(&mut self, name: &str, key: Box<[u8]>) -> usize {
         let i = self.slots.len();
-        self.names.insert_key(key, i);
+        let home = if names::is_private(name) {
+            self.names.insert_private(name, i);
+            slots::Home::Kept
+        } else {
+            self.names.insert_key(key, i);
+            slots::Home::Initial
+        };
         self.symbol_names.push(name.to_owned());
-        self.slots.push(Slot::with_home(slots::Home::Initial));
+        self.slots.push(Slot::with_home(home));
         let was_unmade = self.unmade_specials.remove(name);
         if was_unmade { self.slots.set_special(i, true); }
         self.initialize_variable_redirect(name, i);
