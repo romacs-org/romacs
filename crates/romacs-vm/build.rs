@@ -777,9 +777,8 @@ fn generate_variable_sites(root: &Path, out: &Path) {
             if seen.insert(name.clone()) { rows.push_str(&format!("    ({name:?}, {relative:?}, {line}, {:?}),\n", format!("{name:?}"))); }
         };
         for i in 0..toks.len() {
-            if text(i) == "CVariable" && text(i + 1) == "{" && text(i + 2) == "name" && text(i + 3) == ":" {
-                if let Some(name) = string(i + 4) { add(name, toks[i + 4].line); }
-            }
+            if text(i) == "CVariable" && text(i + 1) == "{" && text(i + 2) == "name" && text(i + 3) == ":"
+                && let Some(name) = string(i + 4) { add(name, toks[i + 4].line); }
             if text(i) != "declare_special_raw" || text(i + 1) != "(" { continue; }
             if let Some(name) = string(i + 2) { add(name, toks[i + 2].line); continue; }
             // `for NAME in [...]' or `for (NAME, ..) in [...]' before it.
@@ -797,14 +796,14 @@ fn generate_variable_sites(root: &Path, out: &Path) {
             } else { continue };
             let tuples = text(head + 1) == "(";
             let mut depth = 0;
-            for j in open..toks.len() {
+            for (j, tok) in toks.iter().enumerate().skip(open) {
                 match text(j) {
                     "[" | "(" => depth += 1,
                     "]" | ")" => { depth -= 1; if depth == 0 { break; } }
                     _ => {}
                 }
                 let first = if tuples { depth == 2 && text(j - 1) == "(" } else { depth == 1 };
-                if first { if let Some(name) = string(j) { add(name, toks[j].line); } }
+                if first && let Some(name) = string(j) { add(name, tok.line); }
             }
         }
     }
