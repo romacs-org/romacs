@@ -78,7 +78,8 @@ surface, and one on the picture names the texture point under it.
   scaled pixel-art picture stays sharp; omitted, =nil= or =linear=
   blends.
 
-Any other value makes the spec invalid, as an unknown key's value does.
+Any other value of these keys makes the spec invalid: its text shows
+instead.  Other keys are ignored.
 Under =truncate-lines= a surface wider than the window is clipped at its
 edge, never replaced by the =$= glyph; text and images still truncate.
 
@@ -93,7 +94,8 @@ size resizes its buffers here.
 
 ** =romacs-surface-stream-ended-functions=
 
-When a stream ends on its own, Lisp reads the special event
+When a stream ends on its own (one =romacs-surface-connect-stream=
+made, or the browser helper's frame socket), Lisp reads the special event
 
 #+begin_src emacs-lisp
 (romacs-surface-stream-ended STREAM-ID REASON)

@@ -702,8 +702,28 @@ fn a_fullscreen_command_reaches_the_frames_window() {
     app.frame_windows.adopt_primary_frame_id(0x42);
     for state in [FrameFullscreen::Full, FrameFullscreen::Maximized, FrameFullscreen::Off] {
         app.handle_window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(0x42), state });
-        assert_eq!(app.frame_windows.primary_window().map(|window| window.fullscreen), Some(state));
+        assert_eq!(app.frame_windows.primary_window().and_then(|window| window.fullscreen), Some(state));
     }
-    app.handle_window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(0x99), state: FrameFullscreen::Full });
-    assert_eq!(app.frame_windows.primary_window().map(|window| window.fullscreen), Some(FrameFullscreen::Off), "another frame's");
+}
+
+/// A frame `make-frame` asks fullscreen of before its window exists (a
+/// server's frame, `default-frame-alist`) shows so once the window comes;
+/// one destroyed first leaves nothing behind.
+#[test]
+fn a_fullscreen_asked_before_the_window_is_kept_for_it() {
+    use romacs_display_protocol::FrameFullscreen;
+    let mut app = make_test_app();
+    app.comms.keep_alive_without_frames = true;
+    app.frame_windows.take_primary_window();
+    app.handle_window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(0x45), state: FrameFullscreen::Maximized });
+    app.handle_window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(0x46), state: FrameFullscreen::Full });
+    app.handle_window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(0x46) });
+    let realize = |frame| WindowCommand::RealizeFrame {
+        frame: FrameRef::Frame(frame), width: 640, height: 480, title: "server".into(), visual: None, adopt_primary: true, request: None,
+    };
+    app.handle_window(realize(0x45));
+    assert_eq!(app.frame_windows.primary_window().and_then(|window| window.fullscreen), Some(FrameFullscreen::Maximized));
+    app.handle_window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(0x45) });
+    app.handle_window(realize(0x46));
+    assert_eq!(app.frame_windows.primary_window().and_then(|window| window.fullscreen), None, "the destroyed frame's ask is gone");
 }

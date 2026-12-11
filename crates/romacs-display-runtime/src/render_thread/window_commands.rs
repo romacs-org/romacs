@@ -85,11 +85,7 @@ impl RenderApp {
                     window_state.set_title(title);
                 }
             }
-            WindowCommand::SetFullscreen { frame, state } => {
-                if let Some(window_state) = self.frame_windows.get_mut(frame.raw_id()) {
-                    window_state.set_fullscreen(state);
-                }
-            }
+            WindowCommand::SetFullscreen { frame, state } => self.frame_windows.set_fullscreen(frame.raw_id(), state),
             WindowCommand::RequestAttention { frame, urgent } => self.request_attention(frame.raw_id(), urgent),
             WindowCommand::RealizeFrame {
                 frame,
@@ -120,6 +116,7 @@ impl RenderApp {
             WindowCommand::DestroyWindow { frame } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!("DestroyWindow request: frame_id=0x{:x}", emacs_frame_id);
+                self.frame_windows.forget_fullscreen(emacs_frame_id);
                 // A retired window's PointerLeft is discarded.
                 let pointer_frame = if emacs_frame_id == 0 { self.frame_windows.primary_event_frame_id() } else { emacs_frame_id };
                 self.comms.tell(crate::thread_comm::Fact::PointerOver { frame: pointer_frame, at: None });

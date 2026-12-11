@@ -124,23 +124,25 @@ order: a window's (local SYMBOL BUFFER WINDOW CHECK-LIVE) runs BUFFER's
 own SYMBOL functions with WINDOW, while it lives when CHECK-LIVE; a
 frame's (frame FRAME BUFFER SIZE SELECTION DELETED) its default ones
 for what changed.  Then `window-state-change-hook', when a frame's state
-changed, and `romacs-device-scale-change-functions', when the scale did
-\(a new scale is a size change in the plan)."
+changed, and `romacs-device-scale-change-functions', when the scale did:
+a new scale is a size change in the plan, so only a size change looks."
   (let ((inhibit-redisplay t)
-        (state-change-hook nil))
+        (state-change-hook nil)
+        (size-change nil))
     (dolist (call plan)
       (if (eq (car call) 'local)
           (let ((window (nth 3 call)))
             (when (or (null (nth 4 call)) (window-live-p window))
               (save-current-buffer
                 (romacs--window-change-locally (nth 1 call) (nth 2 call) window))))
+        (when (nth 3 call) (setq size-change t))
         (when (and (frame-live-p (nth 1 call))
                    (apply #'romacs--window-change-frame (cdr call)))
           (setq state-change-hook t))))
     (when (and state-change-hook (default-value 'window-state-change-hook))
       (condition-case err (run-hooks 'window-state-change-hook)
         (error (message "Error in window-state-change-hook: %S" err))))
-    (romacs--device-scale-change)))
+    (when size-change (romacs--device-scale-change))))
 
 (defun romacs--window-change-frame (frame buffer-change size-change selection-change deleted)
   "FRAME's default window change functions for what changed in its

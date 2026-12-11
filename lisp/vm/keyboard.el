@@ -118,7 +118,8 @@ Until then a redisplay reads only this, not the selected buffer's value.")
 
 (defvar romacs-surface-stream-ended-functions nil
   "Functions called with STREAM-ID and REASON when a surface stream ends.
-A stream from `romacs-surface-connect-stream' whose peer hung up (REASON
+A stream (one `romacs-surface-connect-stream' made, or the browser
+helper's frame socket) whose peer hung up (REASON
 `closed') or whose stream broke or carried what Romacs does not read
 \(REASON `error') comes as the special event
 \(romacs-surface-stream-ended STREAM-ID REASON).  Its bindings stay

@@ -68,8 +68,9 @@ pub(crate) struct GuiFrameWindowState {
     ime_enabled: bool,
     /// The IME cursor area last asked of the native window.
     last_ime_cursor_area: Option<ImeCursorArea>,
-    /// The `fullscreen` parameter last asked, replayed onto a made window.
-    pub(super) fullscreen: FrameFullscreen,
+    /// The `fullscreen` parameter last asked, replayed onto a made window;
+    /// None leaves the window as the platform makes it.
+    pub(super) fullscreen: Option<FrameFullscreen>,
     pub render: GuiFrameRenderState,
 }
 
@@ -142,7 +143,7 @@ impl GuiFrameWindowState {
             mouse_hidden_for_typing: false,
             ime_enabled: false,
             last_ime_cursor_area: None,
-            fullscreen: FrameFullscreen::Off,
+            fullscreen: None,
             render: GuiFrameRenderState::new_without_device(frame),
         }
     }
@@ -241,8 +242,8 @@ impl GuiFrameWindowState {
         if let FrameLifecycle::Pending { title, .. } = &self.lifecycle {
             window.set_title(title);
             apply_window_size_floor(pixels, window);
-            if self.fullscreen != FrameFullscreen::Off {
-                fullscreen::apply(self.fullscreen, window);
+            if let Some(state) = self.fullscreen {
+                fullscreen::apply(state, window);
             }
         }
     }
@@ -391,6 +392,8 @@ pub(crate) struct GuiFrameWindowManager {
     ready_reply: Option<(u64, u64)>,
     /// Readiness answers to send, by request (`take_answers`).
     answers: Vec<(u64, Result<(), String>)>,
+    /// The `fullscreen` state asked of a frame before it had a window.
+    fullscreen_ahead: HashMap<u64, FrameFullscreen>,
 }
 
 impl GuiFrameWindowManager {
@@ -402,6 +405,7 @@ impl GuiFrameWindowManager {
             primary_winit_id: None,
             ready_reply: None,
             answers: Vec::new(),
+            fullscreen_ahead: HashMap::new(),
         }
     }
 
@@ -425,6 +429,7 @@ impl GuiFrameWindowManager {
             ws.render.set_emacs_frame_id(emacs_frame_id);
         }
         self.sync_primary_mapping();
+        self.settle_fullscreen(emacs_frame_id);
     }
 
     #[cfg(test)]
@@ -536,6 +541,7 @@ impl GuiFrameWindowManager {
         self.windows
             .insert(FrameKey::Adopted(frame), GuiFrameWindowState::pending(frame, width, height, title));
         self.sync_primary_mapping();
+        self.settle_fullscreen(frame);
     }
 
     /// Answer the waiting request, now that the GPU is up and this pass made
