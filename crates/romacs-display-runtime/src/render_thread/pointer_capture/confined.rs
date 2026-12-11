@@ -28,58 +28,95 @@ type RawMotion = (Option<DeviceId>, (f64, f64));
 pub(in crate::render_thread) struct ConfinedMotion {
     /// The capture's generation, which an answer names.
     generation: u64,
-    /// The grabbed pointer, or the first to move under the grab when the X
-    /// server could not say which it is.
-    device: Option<DeviceId>,
-    /// While the grabbed pointer is asked for: the raw motion so far.
-    awaiting: Option<Vec<RawMotion>>,
+    grabbed: Grabbed,
     twin: Option<(u64, u64)>,
+}
+
+/// Which pointer the grab holds, as far as is known.
+#[derive(Debug)]
+enum Grabbed {
+    /// Asked for, not answered: the raw motion so far, waiting.
+    Asking(Vec<RawMotion>),
+    /// Not answered, but motion had to go: the pointer that moved first,
+    /// until the answer names the grabbed one.
+    Guessed(Option<DeviceId>),
+    /// Named by the X server, or known: none until a pointer moves when it
+    /// could not say.
+    Named(Option<DeviceId>),
 }
 
 impl ConfinedMotion {
     /// The grab of DEVICE, known.
     #[cfg(test)]
     pub fn of(device: Option<DeviceId>) -> Self {
-        Self { generation: 0, device, awaiting: None, twin: None }
+        Self { generation: 0, grabbed: Grabbed::Named(device), twin: None }
     }
 
     /// The grab of capture GENERATION, its pointer asked for.
     pub fn asking(generation: u64) -> Self {
-        Self { generation, device: None, awaiting: Some(Vec::new()), twin: None }
+        Self { generation, grabbed: Grabbed::Asking(Vec::new()), twin: None }
     }
 
     /// DEVICE's raw motion DELTA, as the capture takes it: none for
     /// another pointer's, for the twin of the motion let through before,
-    /// or while the grabbed pointer is not known yet; what waited, once
-    /// the last motion that may wait has come.
+    /// or while the grabbed pointer is asked for; what waited, once the
+    /// last motion that may wait has come.
     pub fn take(&mut self, device: Option<DeviceId>, delta: (f64, f64)) -> Option<(f64, f64)> {
-        let Some(waiting) = &mut self.awaiting else { return self.filter(device, delta) };
+        let Grabbed::Asking(waiting) = &mut self.grabbed else { return self.filter(device, delta) };
         waiting.push((device, delta));
         if waiting.len() < AWAITED {
             return None;
         }
-        self.answered(self.generation, None)
+        self.settle()
+    }
+
+    /// Motion must go now, a click or the wheel behind it: what waited, as
+    /// the capture takes it, the pointer that moved first guessed to be
+    /// the grabbed one until the X server names it.
+    pub fn settle(&mut self) -> Option<(f64, f64)> {
+        let Grabbed::Asking(waited) = std::mem::replace(&mut self.grabbed, Grabbed::Guessed(None)) else {
+            return None;
+        };
+        self.grabbed = Grabbed::Guessed(waited.first().and_then(|&(device, _)| device));
+        self.replay(waited)
     }
 
     /// The X server named DEVICE as capture GENERATION's grabbed pointer,
     /// or none if it could not say: the motion that waited, as the capture
-    /// takes it. Another capture's answer is nothing.
+    /// takes it. A guess gives way to the name; another capture's answer
+    /// is nothing.
     pub fn answered(&mut self, generation: u64, device: Option<DeviceId>) -> Option<(f64, f64)> {
         if generation != self.generation {
             return None;
         }
-        let waited = self.awaiting.take()?;
-        self.device = device.or_else(|| waited.first().and_then(|&(device, _)| device));
+        match (&mut self.grabbed, device) {
+            (Grabbed::Asking(_), None) => self.settle(),
+            (Grabbed::Asking(waited), Some(device)) => {
+                let waited = std::mem::take(waited);
+                self.grabbed = Grabbed::Named(Some(device));
+                self.replay(waited)
+            }
+            (Grabbed::Guessed(_), Some(device)) => {
+                self.grabbed = Grabbed::Named(Some(device));
+                self.twin = None;
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn replay(&mut self, waited: Vec<RawMotion>) -> Option<(f64, f64)> {
         waited.into_iter()
             .filter_map(|(device, delta)| self.filter(device, delta))
             .reduce(|sum, (dx, dy)| (sum.0 + dx, sum.1 + dy))
     }
 
     fn filter(&mut self, device: Option<DeviceId>, delta: (f64, f64)) -> Option<(f64, f64)> {
-        if self.device.is_none() {
-            self.device = device;
+        let (Grabbed::Guessed(grabbed) | Grabbed::Named(grabbed)) = &mut self.grabbed else { return None };
+        if grabbed.is_none() {
+            *grabbed = device;
         }
-        if device != self.device {
+        if device != *grabbed {
             return None;
         }
         let bits = (delta.0.to_bits(), delta.1.to_bits());
@@ -94,13 +131,18 @@ impl ConfinedMotion {
 /// Which pointer an X11 window's client grabs: the lookup.
 type Lookup = Box<dyn Fn(u32) -> Option<DeviceId> + Send>;
 
+/// Wakes the render thread's event loop.
+type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// The worker asking the X server which pointer a grab holds, started at
 /// the first confining grab (never on Wayland). It takes one question at a
 /// time; one asked while it is busy is not asked, and that capture's
 /// motion goes as [`ConfinedMotion::take`] says once enough has waited.
+/// Each answer wakes the event loop, which takes it at once.
 pub(in crate::render_thread) struct ClientPointers {
     /// Until the worker starts.
     lookup: Option<Lookup>,
+    wake: Option<Wake>,
     worker: Option<Worker>,
 }
 
@@ -129,7 +171,17 @@ impl std::fmt::Debug for ClientPointers {
 impl ClientPointers {
     /// Asking LOOKUP.
     pub fn with_lookup(lookup: impl Fn(u32) -> Option<DeviceId> + Send + 'static) -> Self {
-        Self { lookup: Some(Box::new(lookup)), worker: None }
+        Self { lookup: Some(Box::new(lookup)), wake: None, worker: None }
+    }
+
+    /// Whether no WAKE is known yet for the worker to call.
+    pub fn wants_wake(&self) -> bool {
+        self.wake.is_none()
+    }
+
+    /// WAKE wakes the event loop when an answer comes.
+    pub fn wake_with(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.wake = Some(std::sync::Arc::new(wake));
     }
 
     /// Ask which pointer X11 window WINDOW's client grabs, for capture
@@ -140,10 +192,14 @@ impl ClientPointers {
         {
             let (ask, questions) = std::sync::mpsc::sync_channel::<(u32, u64)>(1);
             let (answer, answers) = std::sync::mpsc::channel();
+            let wake = self.wake.clone();
             let worker = std::thread::Builder::new().name("romacs-x11-client-pointer".into()).spawn(move || {
                 for (window, generation) in questions {
                     if answer.send((generation, lookup(window))).is_err() {
                         break;
+                    }
+                    if let Some(wake) = &wake {
+                        wake();
                     }
                 }
             });

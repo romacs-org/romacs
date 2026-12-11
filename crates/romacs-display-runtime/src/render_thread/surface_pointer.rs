@@ -186,6 +186,11 @@ impl SurfacePointers {
         self.confined = Some(motion);
     }
 
+    /// Motion must go now: what waited for the confining grab's pointer.
+    pub fn settle_confined(&mut self) -> Option<(f64, f64)> {
+        self.confined.as_mut().and_then(super::pointer_capture::ConfinedMotion::settle)
+    }
+
     /// The motion that waited for the confining grab's pointer, as the
     /// capture takes it, once the X server's answers named it.
     pub fn answered_motion(&mut self) -> Option<(f64, f64)> {

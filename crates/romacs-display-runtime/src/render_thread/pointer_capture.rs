@@ -97,6 +97,15 @@ impl RenderApp {
         }
     }
 
+    /// Before a captured click or wheel turn: the motion that came before
+    /// it goes first, whether or not the X server named the grabbed
+    /// pointer yet.
+    pub(super) fn settle_captured_motion(&mut self) {
+        self.take_client_pointer_answers();
+        let waited = self.surface_pointers.settle_confined();
+        self.send_relative(waited);
+    }
+
     /// The motion that waited for the grabbed pointer, now that the X
     /// server named it.
     pub(super) fn take_client_pointer_answers(&mut self) {

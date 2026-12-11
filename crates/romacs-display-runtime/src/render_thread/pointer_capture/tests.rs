@@ -396,7 +396,8 @@ fn a_confining_grab_takes_its_own_pointers_raw_motion_once() {
 /// Motion under a confining grab waits while the X server is asked which
 /// pointer the grab holds: an answer for another capture is nothing; with
 /// none come by the eighth motion, the pointer that moved first is taken,
-/// and what waited goes as the capture takes it.
+/// and what waited goes as the capture takes it; and when the answer then
+/// names another pointer, that one is the capture's from then on.
 #[test]
 fn motion_waits_for_the_grabbed_pointer_at_most_eight_motions() {
     let (two, eight) = (winit::event::DeviceId::from_raw(2), winit::event::DeviceId::from_raw(8));
@@ -405,10 +406,14 @@ fn motion_waits_for_the_grabbed_pointer_at_most_eight_motions() {
         assert_eq!(motion.take(Some(if step % 2 == 0 { two } else { eight }), (f64::from(step), 0.0)), None, "waits");
     }
     assert_eq!(motion.answered(3, Some(two)), None, "another capture's answer");
-    assert_eq!(motion.take(Some(two), (8.0, 0.0)), Some((1.0 + 3.0 + 5.0 + 7.0, 0.0)), "the first to move, 8");
-    assert_eq!(motion.answered(4, Some(two)), None, "too late");
+    assert_eq!(motion.take(Some(two), (8.0, 0.0)), Some((1.0 + 3.0 + 5.0 + 7.0, 0.0)), "the first to move, 8, guessed");
     assert_eq!(motion.take(Some(eight), (2.0, 1.0)), Some((2.0, 1.0)));
-    assert_eq!(motion.take(Some(two), (2.0, 1.0)), None);
+    assert_eq!(motion.answered(3, Some(two)), None, "another capture's answer still");
+    assert_eq!(motion.take(Some(eight), (4.0, 1.0)), Some((4.0, 1.0)), "8 is still the guess");
+    assert_eq!(motion.answered(4, Some(two)), None, "the answer names 2");
+    assert_eq!(motion.take(Some(eight), (2.0, 1.0)), None, "8 is not the capture's now");
+    assert_eq!(motion.take(Some(two), (3.0, 5.0)), Some((3.0, 5.0)));
+    assert_eq!(motion.take(Some(two), (3.0, 5.0)), None, "its twin");
 }
 
 /// The app captured in `WINDOW`, its grab's pointer asked of LOOKUP.
@@ -463,6 +468,48 @@ fn motion_that_waited_goes_once_the_grabbed_pointer_is_named() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     };
     assert_eq!(heard.iter().map(|e| e.kind).collect::<Vec<_>>(), [SurfacePointerKind::Relative { dx: 3.0, dy: 5.0 }]);
+}
+
+/// The X server's answer wakes the event loop, and the motion that waited
+/// goes on that wake alone, with no other event.
+#[test]
+fn an_answer_wakes_the_loop_and_what_waited_goes() {
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    let (woke, wakes) = std::sync::mpsc::channel::<()>();
+    let (mut app, emacs) = captured();
+    app.surface_pointers.client_pointers = ClientPointers::with_lookup(move |_| answered.recv().ok().map(|()| winit::event::DeviceId::from_raw(2)));
+    let woke = std::sync::Mutex::new(woke);
+    app.surface_pointers.client_pointers.wake_with(move || { let _ = woke.lock().expect("the waker").send(()); });
+    app.confine_capture(Some(7), 1);
+    app.pointer_device_motion(Some(winit::event::DeviceId::from_raw(2)), (3.0, 5.0));
+    app.flush_surface_pointer_now();
+    assert!(pointer_events(&emacs).is_empty(), "waits for the answer");
+    answer.send(()).expect("the lookup");
+    wakes.recv_timeout(std::time::Duration::from_secs(5)).expect("the loop woken");
+    // What the woken loop runs before it waits again.
+    app.flush_surface_pointer(romacs_display_protocol::frame_time::observe_platform_now().plus(std::time::Duration::from_secs(1)));
+    assert_eq!(pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>(), [SurfacePointerKind::Relative { dx: 3.0, dy: 5.0 }]);
+}
+
+/// A click while the grabbed pointer is still asked for comes after the
+/// motion before it, never ahead of it; the wheel too.
+#[test]
+fn a_click_or_wheel_never_overtakes_the_motion_that_waits() {
+    let (stall, stalled) = std::sync::mpsc::channel::<()>();
+    let (mut app, emacs) = confined_asking(move |_| { let _ = stalled.recv(); None });
+    let two = winit::event::DeviceId::from_raw(2);
+    app.pointer_device_motion(Some(two), (3.0, 5.0));
+    app.handle_mouse_input(WINDOW, winit::event::ElementState::Pressed, MouseButton::Left);
+    app.pointer_device_motion(Some(two), (1.0, 0.0));
+    app.handle_mouse_wheel(WINDOW, Some(two), winit::event::MouseScrollDelta::LineDelta(0.0, 1.0), winit::event::TouchPhase::Moved);
+    app.flush_surface_pointer_now();
+    assert_eq!(pointer_events(&emacs).iter().map(|e| e.kind).collect::<Vec<_>>(), [
+        SurfacePointerKind::Relative { dx: 3.0, dy: 5.0 },
+        SurfacePointerKind::Button { button: 1, pressed: true, u: None, v: None },
+        SurfacePointerKind::Relative { dx: 1.0, dy: 0.0 },
+        SurfacePointerKind::Wheel { dx: 0.0, dy: 1.0, u: 0.5, v: 0.5 },
+    ]);
+    drop(stall);
 }
 
 /// Lisp asking for capture GENERATION of surface 9, as `PaintSender` does:

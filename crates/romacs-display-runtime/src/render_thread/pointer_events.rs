@@ -399,6 +399,7 @@ impl RenderApp {
     /// release of a press Lisp's mouse got before the capture goes to Lisp
     /// too, where the pointer was held, so no drag or press stays open.
     fn captured_button(&mut self, window_id: WindowId, number: u8, pressed: bool) {
+        self.settle_captured_motion();
         if number <= 5 {
             let kind = SurfacePointerKind::Button { button: number, pressed, u: None, v: None };
             let events = self.surface_pointers.for_capture(kind, self.modifiers);
@@ -519,6 +520,7 @@ impl RenderApp {
         // A captured pointer's wheel is the surface's, its place the centre.
         if self.pointer_captured_in(window_id) {
             let Some((dx, dy)) = wheel_amount(delta, scale) else { return };
+            self.settle_captured_motion();
             let kind = SurfacePointerKind::Wheel { dx, dy, u: 0.5, v: 0.5 };
             let events = self.surface_pointers.for_capture(kind, self.modifiers);
             return self.send_surface_pointer(events);
