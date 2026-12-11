@@ -43,7 +43,7 @@
 
 (defconst romacs-agent-log-activity--delegated-states
   '((working chip-working "Working") (approval chip-you "Needs approval") (question chip-you "Asks you")
-    (watching watching "Job") (waiting waiting "Workers")
+    (watching watching "Job") (waiting waiting "Workers") (queued message "Queued") (limited limited "Limit")
     (idle task-idle "Idle") (completed completed nil) (failed failure "Failed"))
   "The glyph roles and labels for delegated threads.")
 

@@ -70,7 +70,10 @@ says what to do next, and one whose plan offer waits on its user says so
                 "branch" (funcall null (romacs-agent-summary-branch summary))
                 "pendingApproval" (if (> (romacs-agent-summary-waiting-count summary) 0) t :false)
                 "limit" (romacs-agent-tools--limit-object summary)
-                "next" (if (equal status "running") (romacs-agent-tools--running-next summary) :null))))
+                "waitingOn" (romacs-agent-tools--waiting-on summary status)
+                "next" (if (romacs-agent-tools--goes-by-itself-p summary status)
+                           (romacs-agent-tools--running-next summary)
+                         :null))))
     (when (romacs-agent-summary-plan-offer-waits summary) (puthash "planOffered" t task))
     (maphash (lambda (key value) (puthash key value task)) (romacs-agent-task-read-progress summary))
     task))
@@ -91,8 +94,8 @@ the caller's messages to it (`romacs-agent-sent-messages')."
                                   task)))))
 
 (defconst romacs-agent-tools--ack-keys
-  '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "next"
-    "planOffered")
+  '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "waitingOn"
+    "next" "planOffered")
   "The fields of a task's record (`romacs-agent-tools--task') an action on
 it answers with: what its caller acts on next.")
 
@@ -179,19 +182,6 @@ or, its journal a copy of some of them, whichever are more."
 \(`romacs-agent-tools--resolve'), to act on."
   (romacs-agent-get (romacs-agent-tools--resolve id)))
 
-(defun romacs-agent-tools--limit-object (summary)
-  "The last end at its instance's usage limit of the session SUMMARY says,
-with the instances that have room, as a task record says it; or null."
-  (if-let* ((limited (romacs-agent-summary-limited summary)))
-      (romacs-mcp--object
-       "provider" (plist-get limited :provider) "model" (or (plist-get limited :model) :null)
-       "text" (or (plist-get limited :text) :null)
-       "window" (or (plist-get limited :window) :null) "resets" (or (plist-get limited :resets) :null)
-       "alternatives" (vconcat (mapcar (lambda (a) (romacs-mcp--object "provider" (plist-get a :provider)
-                                                                       "lossless" (if (plist-get a :lossless) t :false)))
-                                       (romacs-agent-summary-alternatives summary))))
-    :null))
-
 (defconst romacs-agent-tools--child-note
   "You are a delegated task: your parent sees only your final reply.  Do the work yourself, \
 start no delegated tasks unless your task says to, and end with a self-contained result.  A later \
@@ -240,13 +230,17 @@ otherwise withdraw the call (and retire this wait) and drop its answer."
      (lambda ()
        (let* ((summary (romacs-agent-summary-held child))
               (status (romacs-agent-tools--status summary)) (seq (romacs-agent-summary-done-seq summary)))
-         (cond ((member status '("completed" "failed"))
+         ;; Waiting on its watches alone, its turn is over: its result too.
+         (cond ((or (member status '("completed" "failed" "limited"))
+                    (and (equal status "waiting") (not (romacs-agent-tools--at-work-p summary))))
                 (let ((new (romacs-agent-tools--wanted-p child seq)))
                   (when new (romacs-agent-tools--answer child seq))
                   (list (romacs-agent-tools--ack
                          child (and new (romacs-agent-tools--wake-result
                                          (romacs-agent-id child) (or (romacs-agent-summary-reply summary) "")))))))
-               ((member status '("cancelled" "waiting")) (list (romacs-agent-tools--ack child)))
+               ((and (member status '("cancelled" "waiting"))
+                     (not (romacs-agent-tools--goes-by-itself-p summary status)))
+                (list (romacs-agent-tools--ack child)))
                ((> (float-time) deadline)
                 (let ((ack (romacs-agent-tools--ack child))) (puthash "waitTimedOut" t ack) (list ack))))))
      deadline)))

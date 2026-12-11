@@ -88,6 +88,16 @@ stopped or settled (`romacs-agent-settled-p')."
               ((not (romacs-agent-watch--stopped-p session))))
     unit))
 
+(defun romacs-agent-watch-waits (session)
+  "What SESSION waits on of its watches, as (:units UNITS :files FILES),
+each key only with some; nil when it watches neither.  Interval watches
+are its own checkpoints, not something it waits on."
+  (when-let* ((watches (gethash (romacs-agent-id session) romacs-agent-watch--watches))
+              ((not (romacs-agent-watch--stopped-p session))))
+    (cl-loop for key in '(:unit :file) for name in '(:units :files)
+             for values = (delq nil (mapcar (lambda (watch) (plist-get watch key)) watches))
+             when values append (list name values))))
+
 ;;; Records
 
 (defun romacs-agent-watch--file (session)
