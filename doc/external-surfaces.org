@@ -105,9 +105,9 @@ REASON is =closed= when the peer hung up, =error= when the stream broke,
 carried what Romacs does not read, its hello shared no class, or the GPU
 did not finish a paint in time.  Its default binding in
 =special-event-map= runs =romacs-surface-stream-ended-functions= with
-STREAM-ID and REASON.  A stream Lisp detached is not heard.  The stream stays attached and its surfaces keep
-their last picture until Lisp calls =romacs-surface-detach-stream= and
-=romacs-surface-destroy=.
+STREAM-ID and REASON.  A stream Lisp detached is not heard.  The stream
+stays attached and its surfaces keep their last picture until Lisp
+calls =romacs-surface-detach-stream= and =romacs-surface-destroy=.
 
 ** =romacs-key-edge-events=
 
@@ -182,28 +182,35 @@ whose global binding calls the function with the buffer current, as
 | =leave=    | =nil=         | =nil=                                      |
 | =down=     | the place     | the button: 1 left, 2 middle, 3 right, 4 back, 5 forward |
 | =up=       | place or =nil= | the button                                |
-| =wheel=    | the place     | =(DX . DY)=, lines                         |
+| =wheel=    | the place     | =(DX . DY)=, lines, from mice and touchpads |
 | =relative= | =nil=         | =(DX . DY)=, the device's raw units        |
 | =capture=  | =nil=         | =active=, =released= or =(failed REASON)=  |
 | =reset=    | =nil=         | =quit=, =focus-lost=, =occluded=, =destroyed=, =buffer-changed= or =released= |
 
-U and V are fractions of the surface from its top-left, in =[0, 1)=.
-MODIFIERS is the list of modifier symbols held, as for key edges.  A
+U and V name the texture point under the pointer as fractions of the
+picture from its top-left, in =[0, 1)=, placed as it is drawn (=:fit=,
+=:aspect=): a letterbox bar is no surface.  A touchpad's wheel comes in
+lines too, 50 logical pixels a line.  MODIFIERS is the list of modifier
+symbols held, as for key edges.  An uncaptured surface's events go to
+the selected window's buffer whichever buffer shows that surface, so a
+function compares ID with its own surfaces' ids.  A
 =down= over a surface holds it: its =up= goes there even after the
 pointer has left (with no place).  The wheel over the surface is the
 surface's and scrolls no buffer.  Motion is coalesced: at most one
 =move= or summed =relative= goes about every 4 ms, however fast the
 mouse reports, ahead of any other event.  The ordinary mouse events
-still come beside these, until a capture.
+still come beside these, until a capture; a press they carried before a
+capture began still gets its release, so no drag or press stays open.
 
 ** =(romacs-surface-capture-pointer ID)=
 
 Capture the pointer for surface ID on behalf of the current buffer:
-=t= when asked, =nil= without a display.  The display hides the pointer
+=t= when asked, =nil= without a display; an error when ID is no live
+surface (never made, or destroyed).  The display hides the pointer
 and grabs it: locked in place on Wayland, confined to the window on
 X11 (which winit cannot lock); either way its raw motion comes as
-=relative= events, and its buttons and wheel as the surface's, not as
-mouse clicks.  A =capture= event says =active=, or =(failed REASON)=
+=relative= events, and its buttons (1 to 5) and wheel as the surface's,
+not as mouse clicks.  A =capture= event says =active=, or =(failed REASON)=
 when the window is not focused or the grab is refused.
 
 The display lets go on its own, never waiting on a busy evaluator, on
@@ -221,10 +228,15 @@ the selected window's buffer.
 A major mode (lisp/graphics/romacs-surface.el), from =special-mode=, for
 a buffer that is a surface: no cursor, fringes, scroll bars or line
 numbers, lines truncated and never scrolled sideways.  Derive a game's
-or a player's mode from it.  =romacs-surface-view-toggle-fullscreen=
-gives the frame to the surface: one window, no mode line or header
-line, the frame full screen; again, it restores them.  A frame with no
-window showing a mode line runs no redisplay for a handler that changes
+or a player's mode from it.  A press of the first button only selects
+its window (=romacs-surface-view-select-window=): no region drag starts,
+so a handler may capture the pointer on =down=.
+=romacs-surface-view-toggle-fullscreen= gives the frame to the surface:
+one window, no header line, mode line or pane header, and the frame's
+=fullscreen= parameter =fullboth=; again, it restores the windows, each
+line's own value and the frame's =fullscreen= as they were, as killing
+the buffer or changing its mode does.  A frame where no window shows a
+mode line or a header line runs no redisplay for a handler that changes
 nothing shown, so forwarding input to a process costs no layout.
 
 * Wire

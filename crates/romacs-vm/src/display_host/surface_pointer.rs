@@ -78,9 +78,15 @@ impl Vm {
     /// whether the request went to a display.
     ///
     /// # Errors
-    /// The display refused the request.
+    /// SURFACE is no live surface of the display (never made, or
+    /// destroyed), or the display refused the request.
     pub(crate) fn capture_surface_pointer(&mut self, surface: u32) -> std::result::Result<bool, String> {
-        let sent = self.with_display(|display| display.open.then(|| display.host.capture_pointer(surface)));
+        let sent = self.with_display(|display| display.open.then(|| {
+            if !display.surfaces.contains(surface) {
+                return Err(format!("No live surface {surface}"));
+            }
+            display.host.capture_pointer(surface)
+        }));
         let Some(Some(sent)) = sent else { return Ok(false) };
         sent?;
         let id = Value::integer(i64::from(surface))?;

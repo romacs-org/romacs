@@ -89,7 +89,8 @@ impl Leaf<'_> {
 
     /// `romacs-surface-capture-pointer` ID: ask the display to capture the
     /// pointer for surface ID on behalf of the current buffer: t when
-    /// asked, nil with no display. ID must be a fixnum.
+    /// asked, nil with no display. ID must be a fixnum naming a live
+    /// surface: one never made or destroyed signals, grabbing nothing.
     pub(crate) fn surface_capture_pointer(&mut self, id: Value) -> Out {
         let n = id.integer_value().ok_or_else(|| Fault::Wrong("fixnump", id))?;
         let surface = u32::try_from(n).map_err(|_| Fault::Wrong("natnump", id))?;

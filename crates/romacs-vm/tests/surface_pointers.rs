@@ -36,6 +36,7 @@ impl romacs_vm::DisplayHost for Display {
         Ok(())
     }
     fn release_pointer(&mut self, _: PointerResetReason) { self.0.borrow_mut().push(Told::Release); }
+    fn bind_external_surface(&mut self, _: u64, _: u64, _: u32) -> Result<(), String> { Ok(()) }
 }
 
 fn session() -> (Vm, Rc<RefCell<Vec<Told>>>) {
@@ -46,6 +47,13 @@ fn session() -> (Vm, Rc<RefCell<Vec<Told>>>) {
     vm.set_display_host(Some(Box::new(Display(told.clone()))));
     assert!(vm.open_display());
     (vm, told)
+}
+
+/// N surfaces bound to another process's pictures, live from now on: 1 to N.
+fn surfaces(vm: &mut Vm, n: u32) {
+    for id in 1..=n {
+        assert_eq!(eval(vm, &format!("(romacs-surface-bind 1 {id})")), id.to_string());
+    }
 }
 
 fn eval(vm: &mut Vm, source: &str) -> String {
@@ -127,14 +135,15 @@ fn a_capture_goes_when_its_buffer_leaves_the_selected_window() {
     let (mut vm, told) = session();
     eval(&mut vm, TWO_BUFFERS);
     show(&mut vm, "a");
-    assert_eq!(eval(&mut vm, "(with-current-buffer \"a\" (romacs-surface-capture-pointer 7))"), "t");
-    assert_eq!(eval(&mut vm, "(car romacs--surface-capture)"), "7");
+    surfaces(&mut vm, 1);
+    assert_eq!(eval(&mut vm, "(with-current-buffer \"a\" (romacs-surface-capture-pointer 1))"), "t");
+    assert_eq!(eval(&mut vm, "(car romacs--surface-capture)"), "1");
     vm.frame_snapshot(800, 600).unwrap();
     assert!(!told.borrow().contains(&Told::Release), "kept while its buffer shows");
     show(&mut vm, "b");
     vm.frame_snapshot(800, 600).unwrap();
     assert_eq!(eval(&mut vm, "romacs--surface-capture"), "nil");
-    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(7) | Told::Release)).collect::<Vec<_>>(), [&Told::Capture(7), &Told::Release]);
+    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(1) | Told::Release)).collect::<Vec<_>>(), [&Told::Capture(1), &Told::Release]);
 }
 
 /// The capture's owner hears its end wherever it shows, even when the
@@ -145,12 +154,13 @@ fn the_owner_hears_the_end_of_its_capture_after_leaving() {
     eval(&mut vm, TWO_BUFFERS);
     eval(&mut vm, "(with-current-buffer \"b\" (setq romacs-surface-pointer-function nil))");
     show(&mut vm, "a");
-    eval(&mut vm, "(with-current-buffer \"a\" (romacs-surface-capture-pointer 7))");
+    surfaces(&mut vm, 1);
+    eval(&mut vm, "(with-current-buffer \"a\" (romacs-surface-capture-pointer 1))");
     show(&mut vm, "b");
     vm.frame_snapshot(800, 600).unwrap();
-    vm.run_surface_pointer(pointer(7, SurfacePointerKind::Reset(PointerResetReason::BufferChanged))).unwrap();
-    vm.run_surface_pointer(pointer(7, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
-    vm.run_surface_pointer(pointer(7, SurfacePointerKind::Reset(PointerResetReason::FocusLost))).unwrap();
+    vm.run_surface_pointer(pointer(1, SurfacePointerKind::Reset(PointerResetReason::BufferChanged))).unwrap();
+    vm.run_surface_pointer(pointer(1, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
+    vm.run_surface_pointer(pointer(1, SurfacePointerKind::Reset(PointerResetReason::FocusLost))).unwrap();
     assert_eq!(eval(&mut vm, "(mapcar (lambda (call) (list (car call) (nth 2 call) (nth 5 call))) (reverse seen))"),
                "((\"a\" reset buffer-changed) (\"a\" capture released))", "later events are the selected buffer's");
     assert_eq!(eval(&mut vm, "romacs--surface-capture-owner"), "nil");
@@ -162,7 +172,8 @@ fn the_owner_hears_the_end_of_its_capture_after_leaving() {
 fn a_capture_from_a_buffer_reading_no_pointer_still_follows_it() {
     let (mut vm, told) = session();
     eval(&mut vm, "(get-buffer-create \"b\")");
-    eval(&mut vm, "(romacs-surface-capture-pointer 7)");
+    surfaces(&mut vm, 1);
+    eval(&mut vm, "(romacs-surface-capture-pointer 1)");
     show(&mut vm, "b");
     vm.frame_snapshot(800, 600).unwrap();
     assert_eq!(told.borrow().last(), Some(&Told::Release));
@@ -171,17 +182,35 @@ fn a_capture_from_a_buffer_reading_no_pointer_still_follows_it() {
 #[test]
 fn a_capture_goes_with_its_surface_and_when_the_display_ends_it() {
     let (mut vm, told) = session();
-    eval(&mut vm, "(romacs-surface-capture-pointer 7)");
-    eval(&mut vm, "(romacs-surface-destroy 7)");
+    surfaces(&mut vm, 2);
+    eval(&mut vm, "(romacs-surface-capture-pointer 1)");
+    eval(&mut vm, "(romacs-surface-destroy 1)");
     assert_eq!(eval(&mut vm, "romacs--surface-capture"), "nil");
     assert_eq!(told.borrow().last(), Some(&Told::Release));
 
-    eval(&mut vm, "(romacs-surface-capture-pointer 8)");
-    vm.run_surface_pointer(pointer(9, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
-    assert_eq!(eval(&mut vm, "(car romacs--surface-capture)"), "8", "another surface's release");
-    vm.run_surface_pointer(pointer(8, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
+    eval(&mut vm, "(romacs-surface-capture-pointer 2)");
+    vm.run_surface_pointer(pointer(3, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
+    assert_eq!(eval(&mut vm, "(car romacs--surface-capture)"), "2", "another surface's release");
+    vm.run_surface_pointer(pointer(2, SurfacePointerKind::Capture(PointerCaptureState::Released))).unwrap();
     assert_eq!(eval(&mut vm, "romacs--surface-capture"), "nil");
     assert_eq!(eval(&mut vm, "(romacs-surface-release-pointer)"), "nil", "idempotent");
+}
+
+/// Only a live surface is captured: one never made, or destroyed, signals
+/// and grabs nothing; a surface with no meshes (another process's
+/// pictures) is captured.
+#[test]
+fn only_a_live_surface_is_captured() {
+    let (mut vm, told) = session();
+    surfaces(&mut vm, 1);
+    assert_eq!(eval(&mut vm, "(romacs-surface-capture-pointer 1)"), "t", "a bound surface, no meshes");
+    eval(&mut vm, "(romacs-surface-destroy 1)");
+    for id in [1, 5] {
+        assert_eq!(eval(&mut vm, &format!("(condition-case e (romacs-surface-capture-pointer {id}) (error (car (cdr e))))")),
+                   format!("\"No live surface {id}\""));
+    }
+    assert_eq!(eval(&mut vm, "romacs--surface-capture"), "nil");
+    assert_eq!(told.borrow().iter().filter(|t| matches!(t, Told::Capture(_))).collect::<Vec<_>>(), [&Told::Capture(1)]);
 }
 
 /// A handler that forwards input and changes nothing a frame shows leaves

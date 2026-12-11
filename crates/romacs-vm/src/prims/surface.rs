@@ -31,7 +31,8 @@ fn romacs_surface_bind(cx, stream: Value, producer: Value) { cx.surface_bind(str
 // buffer's `romacs-surface-pointer-function' as `relative', `down' and
 // `up' events, until C-g, focus loss, another buffer in the selected
 // window, or `romacs-surface-release-pointer'.  A `capture' event says
-// whether it was taken.  t when asked, nil when there is no display.
+// whether it was taken.  t when asked, nil when there is no display; an
+// error when SURFACE-ID is no live surface (never made, or destroyed).
 defsubr! { name = "romacs-surface-capture-pointer", gnu = "romacs:display", effect = Global,
 fn romacs_surface_capture_pointer(cx, id: Value) { cx.surface_capture_pointer(id) }}
 
