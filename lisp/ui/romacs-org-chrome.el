@@ -6,7 +6,7 @@
 ;; Bold, calm Romacs UI chrome for Org buffers: fixed-axis GPU SDF
 ;; heading markers, fold line-count pills, a visible muted
 ;; `#+title:' keyword, continuous 3px GPU left rails with reveal-at-point block
-;; caps, dimmed done checklist items, emphasis reveal-at-point, and
+;; caps, dimmed emphasis markers, dimmed done checklist items, and
 ;; prose pathway arrows.  GPU motion lives in `romacs-org-motion'.
 
 ;;; Code:
@@ -50,7 +50,7 @@
   :group 'romacs-org-chrome)
 
 (defcustom romacs-org-chrome-study-polish t
-  "Enable emphasis reveal-at-point, done-item dimming, and prose arrows."
+  "Enable dimmed emphasis markers, done-item dimming, and prose arrows."
   :type 'boolean
   :group 'romacs-org-chrome)
 
@@ -67,6 +67,10 @@ Nil keeps it breathing while the buffer has focus."
 
 (defface romacs-org-chrome-done-item '((t :inherit romacs-ui-muted))
   "Dimmed text face for checked `[X]' Org checklist items.")
+
+(defface romacs-org-chrome-emphasis-marker
+  '((t :inherit romacs-ui-muted :weight normal :slant normal :underline nil :strike-through nil))
+  "Dimmed delimiter face for Org emphasis markers.")
 
 (defface romacs-org-chrome-fold-badge '((t :inherit romacs-ui-pill-muted :height 0.83 :weight normal))
   "Compact soft pill showing hidden line count on a folded heading.")
@@ -110,29 +114,28 @@ Nil keeps it breathing while the buffer has focus."
     tint))
 
 (defun romacs-org-chrome--refresh-faces (&rest _)
-  "Derive block bands, done-item dim, fold badge, and beacon faces from theme."
-  (let* ((colours (romacs-ui-faces-colours))
-         (bg (plist-get colours :bg))
-         (fg (plist-get colours :fg))
-         (label-fg nil))
-    (when (and bg fg)
-      (let* ((band (romacs-org-chrome--surface-band bg fg))
-             (info-hue (romacs-ui-faces--hue (romacs-color-hex (face-foreground 'romacs-ui-info nil t))))
-             (info-band (romacs-org-chrome--callout-tint bg fg info-hue))
-             (done-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.50) (list bg) 2.8)))
-        (setq label-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.45) (list bg band) 3.8))
-        (romacs-ui-faces--set 'romacs-org-chrome-src-band `(:background ,band :extend t))
-        (romacs-ui-faces--set 'romacs-org-chrome-callout-info `(:background ,info-band :extend t))
-        (romacs-ui-faces--set 'romacs-org-chrome-done-item `(:foreground ,done-fg))
-        (romacs-ui-faces--set 'romacs-org-chrome-meta-label `(:foreground ,label-fg :weight normal)))))
+  "Derive block bands, done-item dim, emphasis marker, and beacon faces from theme."
+  (when-let* ((colours (romacs-ui-faces-colours))
+              (bg (plist-get colours :bg))
+              (fg (plist-get colours :fg)))
+    (let* ((band (romacs-org-chrome--surface-band bg fg))
+           (info-hue (romacs-ui-faces--hue (romacs-color-hex (face-foreground 'romacs-ui-info nil t))))
+           (info-band (romacs-org-chrome--callout-tint bg fg info-hue))
+           (done-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.50) (list bg) 2.8))
+           (marker-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.55) (list bg band) 2.6))
+           (label-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.45) (list bg band) 3.8)))
+      (romacs-ui-faces--set 'romacs-org-chrome-src-band `(:background ,band :extend t))
+      (romacs-ui-faces--set 'romacs-org-chrome-callout-info `(:background ,info-band :extend t))
+      (romacs-ui-faces--set 'romacs-org-chrome-done-item `(:foreground ,done-fg))
+      (romacs-ui-faces--set 'romacs-org-chrome-emphasis-marker
+                            `(:foreground ,marker-fg :weight normal :slant normal :underline nil :strike-through nil))
+      (romacs-ui-faces--set 'romacs-org-chrome-meta-label `(:foreground ,label-fg :weight normal))))
   (let ((pill-spec '((t :inherit romacs-ui-pill-muted :height 0.83 :weight normal))))
     (unless (equal pill-spec (get 'romacs-org-chrome-fold-badge 'face-defface-spec))
       (face-spec-set 'romacs-org-chrome-fold-badge pill-spec 'face-defface-spec)))
   (let* ((lead (and (facep 'romacs-org-modern-level-1)
                     (not (equal (get 'romacs-org-modern-level-1 'face-defface-spec) '((t))))))
-         (target (cond (lead 'romacs-ui-accent)
-                       ((facep 'org-level-1) 'org-level-1)
-                       (t 'romacs-ui-accent)))
+         (target (if (or lead (not (facep 'org-level-1))) 'romacs-ui-accent 'org-level-1))
          (spec `((t :inherit ,target))))
     (unless (equal spec (get 'romacs-org-chrome-beacon 'face-defface-spec))
       (face-spec-set 'romacs-org-chrome-beacon spec 'face-defface-spec))))
@@ -468,44 +471,65 @@ O(1): only the overlays on point's line and the one cap revealed before."
                beg beg-eol (match-beginning 0) (match-end 0) type rest))))))
     (romacs-org-chrome--update-block-caps)))
 
-;;;; Study polish: emphasis reveal-at-point, done-item dimming & pathway arrows
+;;;; Study polish: dimmed emphasis markers, done-item dimming & pathway arrows
 
 (defconst romacs-org-chrome--arrow-table
   '(("<->" . "↔") ("->" . "→") ("<-" . "←") ("=>" . "⇒"))
   "Prose pathway arrow replacements.")
 
 (defconst romacs-org-chrome--polish-keywords
-  `((,(regexp-opt (mapcar #'car romacs-org-chrome--arrow-table) t)
+  `((romacs-org-chrome--dim-emphasis-markers)
+    (,(regexp-opt (mapcar #'car romacs-org-chrome--arrow-table) t)
      (0 (romacs-org-chrome--fontify-arrow)))
     ("^[ \t]*[-+*0-9.)]+[ \t]+\\[X\\][ \t]+\\(.+\\)$"
      (1 'romacs-org-chrome-done-item prepend)))
-  "Font-lock keywords for prose pathway arrows and dimmed done checklist items.")
+  "Font-lock keywords for dimmed emphasis markers, prose arrows, and done items.")
+
+(defun romacs-org-chrome--face-any-p (face targets)
+  "Return non-nil if FACE mentions any face symbol in TARGETS."
+  (cond ((symbolp face) (memq face targets))
+        ((and (consp face) (keywordp (car face)))
+         (romacs-org-chrome--face-any-p (plist-get face :inherit) targets))
+        ((consp face) (cl-some (lambda (f) (romacs-org-chrome--face-any-p f targets)) face))))
 
 (defun romacs-org-chrome--in-code-or-table-p (pos)
   "Return non-nil if POS is inside an Org table, src block, or code span."
-  (let ((faces (ensure-list (get-text-property pos 'face))))
-    (or (save-excursion (goto-char pos) (beginning-of-line) (looking-at-p "^[ \t]*|"))
-        (cl-some (lambda (f) (memq f '(org-block org-code org-verbatim org-meta-line org-table)))
-                 faces))))
+  (or (save-excursion (goto-char pos) (beginning-of-line) (looking-at-p "^[ \t]*|"))
+      (romacs-org-chrome--face-any-p
+       (get-text-property pos 'face) '(org-block org-code org-verbatim org-meta-line org-table))))
+
+(defun romacs-org-chrome--dim-emphasis-markers (limit)
+  "Dim opening and closing delimiters of Org emphasis spans up to LIMIT."
+  (let ((pos (point))
+        (skip '(org-block org-block-begin-line org-block-end-line org-meta-line
+                font-lock-comment-face org-document-title org-document-info)))
+    (while (< pos limit)
+      (let ((end (next-single-property-change pos 'org-emphasis nil limit)))
+        (when (and (get-text-property pos 'org-emphasis)
+                   (not (get-text-property pos 'src-block))
+                   (not (romacs-org-chrome--face-any-p (get-text-property pos 'face) skip)))
+          (when (or (= pos (point-min)) (not (get-text-property (1- pos) 'org-emphasis)))
+            (font-lock-prepend-text-property pos (1+ pos) 'face 'romacs-org-chrome-emphasis-marker))
+          (when (and (> end (1+ pos))
+                     (or (= end (point-max)) (not (get-text-property end 'org-emphasis))))
+            (font-lock-prepend-text-property (1- end) end 'face 'romacs-org-chrome-emphasis-marker)))
+        (setq pos end))))
+  nil)
 
 (defun romacs-org-chrome--fontify-arrow ()
   "Apply typographic display glyph to a matched prose arrow."
-  (let ((beg (match-beginning 0))
-        (end (match-end 0)))
+  (let ((beg (match-beginning 0)) (end (match-end 0)))
     (unless (romacs-org-chrome--in-code-or-table-p beg)
-      (when-let* ((glyph (cdr (assoc (match-string-no-properties 1)
-                                     romacs-org-chrome--arrow-table))))
-        (put-text-property beg end 'display
-                           (propertize glyph 'face 'romacs-org-chrome-arrow)))))
+      (when-let* ((glyph (cdr (assoc (match-string-no-properties 1) romacs-org-chrome--arrow-table))))
+        (put-text-property beg end 'display (propertize glyph 'face 'romacs-org-chrome-arrow)))))
   nil)
 
 (defun romacs-org-chrome--clear-reveal ()
   "Restore any emphasis markers currently revealed at point."
-  (when romacs-org-chrome--reveal-range
-    (pcase-let ((`(,beg ,end ,inv) romacs-org-chrome--reveal-range))
+  (when-let* ((range romacs-org-chrome--reveal-range))
+    (pcase-let ((`(,beg ,end ,inv) range))
       (when (and (marker-buffer beg) (marker-buffer end))
-        (let ((b (marker-position beg))
-              (e (marker-position end)))
+        (let ((b (marker-position beg)) (e (marker-position end)))
           (when (and (< b e) (<= e (point-max)))
             (with-silent-modifications
               (put-text-property b (min (1+ b) e) 'invisible inv)
@@ -516,21 +540,11 @@ O(1): only the overlays on point's line and the one cap revealed before."
 
 (defun romacs-org-chrome--emphasis-bounds (pos)
   "Return (BEG . END) of an Org emphasis span enclosing POS, or nil."
-  (save-excursion
-    (let ((bol (line-beginning-position))
-          (eol (line-end-position))
-          (found nil))
-      (goto-char bol)
-      (while (and (not found)
-                  (re-search-forward
-                   "\\(?:^\\|[[:space:]({\"'/-]\\)\\([*/=_~+]\\)[^ \t\n]\\(?:[^\n]*?[^ \t\n]\\)?\\1\\(?:$\\|[[:space:])},.;:!?\"'/-]\\)"
-                   eol t))
-        (let ((beg (match-beginning 1))
-              (end (save-excursion (goto-char (match-end 1))
-                                   (search-forward (match-string 1) eol t))))
-          (when (and end (<= beg pos) (<= pos end))
-            (setq found (cons beg end)))))
-      found)))
+  (when-let* ((p (cond ((get-text-property pos 'org-emphasis) pos)
+                       ((and (> pos (point-min)) (get-text-property (1- pos) 'org-emphasis)) (1- pos)))))
+    (cons (if (or (= p (point-min)) (not (get-text-property (1- p) 'org-emphasis))) p
+            (previous-single-property-change p 'org-emphasis nil (point-min)))
+          (next-single-property-change p 'org-emphasis nil (point-max)))))
 
 (defun romacs-org-chrome--on-emphasis-p ()
   "Non-nil when point touches Org emphasis, the only text that hides markers."
@@ -549,17 +563,13 @@ O(1): only the overlays on point's line and the one cap revealed before."
                           (marker-position (nth 1 romacs-org-chrome--reveal-range))))))
     (unless (equal bounds prev)
       (romacs-org-chrome--clear-reveal)
-      (when bounds
-        (let* ((b (car bounds))
-               (e (cdr bounds))
-               (inv (or (get-text-property b 'invisible)
-                        (get-text-property (1- e) 'invisible))))
-          (when inv
-            (with-silent-modifications
-              (remove-text-properties b (min (1+ b) e) '(invisible nil))
-              (remove-text-properties (max b (1- e)) e '(invisible nil)))
-            (setq romacs-org-chrome--reveal-range
-                  (list (copy-marker b nil) (copy-marker e t) inv))))))))
+      (when-let* ((b (car bounds)) (e (cdr bounds))
+                  (inv (or (get-text-property b 'invisible) (get-text-property (1- e) 'invisible))))
+        (with-silent-modifications
+          (remove-text-properties b (min (1+ b) e) '(invisible nil))
+          (remove-text-properties (max b (1- e)) e '(invisible nil)))
+        (setq romacs-org-chrome--reveal-range
+              (list (copy-marker b nil) (copy-marker e t) inv))))))
 
 ;;;; Lifecycle & hooks
 
