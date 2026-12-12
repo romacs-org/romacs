@@ -1047,8 +1047,9 @@ error event raised on a session, newest first, and `sent' each line written."
            (session (progn (make-directory dir t)
                            (romacs-agent-test-attach
                             (romacs-agent--make :id id :harness 'claude :state 'running :title "drop") t))))
-      (romacs-agent-send-later session "keep me")
+      (romacs-agent-send-later session "keep me" nil nil nil nil t)
       (let ((item (car (romacs-agent-queue session))))
+        (should (romacs-agent-queue-own-p item))
         (cl-letf (((symbol-function 'romacs-agent--write-json) (lambda (&rest _) (error "disk full"))))
           (should-not (romacs-agent-queue-drop session item)))
         (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("keep me")))

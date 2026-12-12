@@ -301,7 +301,7 @@ as the composer says it; an empty composer leaves it as it was."
          (next (or (cadr (memq item items)) (car (last (remq item items))))))
     (when (eq item romacs-agent-log-queue--editing)
       (user-error "It is in the composer: %s puts it back first" (romacs-agent-log-queue--send-key)))
-    (romacs-agent-log-queue--change 'drop item)
+    (romacs-agent-log-queue--change 'drop item t)
     (romacs-agent-log--separator t)
     (when next (romacs-agent-log-queue--goto next))))
 

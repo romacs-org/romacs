@@ -317,6 +317,21 @@ Calls DONE with `(ok t)' or `(error ERR)'."
                (list item))))
    done))
 
+(defun romacs-agent-store-queued-update (id &rest items)
+  "Replace the kept rows among ITEMS for session ID in one write.
+Signal a user error if any kept row is missing or cannot be saved."
+  (when-let* ((kept (cl-remove-if-not #'romacs-agent-item-kept items)))
+    (let ((answer (romacs-agent-store--queued-mutate
+                   id (lambda (rows _file)
+                        (dolist (item kept)
+                          (let* ((key (romacs-agent-item-id item))
+                                 (old (cl-find key rows :key #'romacs-agent-item-id :test #'equal)))
+                            (unless old (error "Missing queued message %s" key))
+                            (setq rows (cons item (delq old rows)))))
+                        rows))))
+      (when (eq (car answer) 'error)
+        (user-error "Message still queued unchanged: %s" (error-message-string (cadr answer)))))))
+
 (defun romacs-agent-store--queued-places (id places)
   "Move each kept item of session ID in PLACES, (ITEM-ID . POSITION), to its
 new position in `DIR/queued.json'."
