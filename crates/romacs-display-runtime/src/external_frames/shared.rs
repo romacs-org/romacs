@@ -84,6 +84,8 @@ struct Bindings {
     keys: HashMap<Key, Binding>,
     /// Each bound surface's key: the inverse of `keys`.
     surfaces: HashMap<u32, Key>,
+    /// The textures belong to their bindings and retire under the same lock.
+    textures: HashMap<Key, PageTexture>,
     last_epoch: u64,
 }
 
@@ -97,6 +99,7 @@ impl Bindings {
     fn remove(&mut self, key: Key) -> Option<u32> {
         let old = self.keys.remove(&key)?;
         self.surfaces.remove(&old.surface);
+        self.textures.remove(&key);
         Some(old.surface)
     }
 }
@@ -112,9 +115,7 @@ struct Streams {
 pub(crate) struct Shared {
     gpu: Mutex<Option<Gpu>>,
     streams: Mutex<Streams>,
-    /// Taken before `textures` wherever both are.
     bindings: Mutex<Bindings>,
-    textures: Mutex<HashMap<Key, PageTexture>>,
     mail: Mutex<Mail>,
     /// How long each copy took, for the tests' measurements.
     #[cfg(test)]
@@ -128,7 +129,7 @@ impl Shared {
     /// textures of the last one go.
     pub fn set_gpu(&self, gpu: Option<Gpu>) {
         *lock(&self.gpu) = gpu;
-        lock(&self.textures).clear();
+        lock(&self.bindings).textures.clear();
     }
 
     pub(super) fn gpu(&self) -> Option<Gpu> { lock(&self.gpu).clone() }
@@ -155,7 +156,6 @@ impl Shared {
         for key in keys {
             bindings.remove(key);
         }
-        lock(&self.textures).retain(|key, _| key.stream != stream);
         was
     }
 
@@ -165,30 +165,25 @@ impl Shared {
     pub fn bind(&self, key: Key, surface: u32) -> Option<u32> {
         let mut bindings = lock(&self.bindings);
         let epoch = bindings.next_epoch();
-        let mut textures = lock(&self.textures);
         if let Some(other) = bindings.surfaces.get(&surface).copied().filter(|other| *other != key) {
-            bindings.keys.remove(&other);
-            textures.remove(&other);
+            bindings.remove(other);
         }
         let old = bindings.remove(key);
         bindings.keys.insert(key, Binding { surface, epoch });
         bindings.surfaces.insert(surface, key);
-        textures.remove(&key);
         old
     }
 
     /// KEY's paints are dropped, and its texture; the surface it showed as.
     pub fn unbind(&self, key: Key) -> Option<u32> {
-        let old = lock(&self.bindings).remove(key);
-        lock(&self.textures).remove(&key);
-        old
+        lock(&self.bindings).remove(key)
     }
 
     /// Whatever SURFACE shows is unbound, as it is freed.
     pub fn unbind_surface(&self, surface: u32) {
-        let key = lock(&self.bindings).surfaces.get(&surface).copied();
-        if let Some(key) = key {
-            self.unbind(key);
+        let mut bindings = lock(&self.bindings);
+        if let Some(key) = bindings.surfaces.get(&surface).copied() {
+            bindings.remove(key);
         }
     }
 
@@ -204,7 +199,7 @@ impl Shared {
                 binding.epoch = epoch;
             }
         }
-        lock(&self.textures).retain(|key, _| key.stream != stream);
+        bindings.textures.retain(|key, _| key.stream != stream);
     }
 
     /// Where KEY's paints go now.
@@ -216,14 +211,14 @@ impl Shared {
     /// KEY's texture and popup when they were copied for BINDING on
     /// device GENERATION.
     pub(super) fn kept(&self, key: Key, binding: Binding, generation: u64) -> Option<PageTexture> {
-        lock(&self.textures).get(&key).filter(|kept| kept.binding == binding && kept.generation == generation).cloned()
+        lock(&self.bindings).textures.get(&key).filter(|kept| kept.binding == binding && kept.generation == generation).cloned()
     }
 
     /// Keep KEPT as KEY's texture and tell the render thread, when KEY is
     /// still bound as KEPT was copied for; whether it was. FRESH says the
     /// texture is new to the render thread.
     pub(super) fn deliver(&self, key: Key, kept: PageTexture, fresh: bool) -> bool {
-        let bindings = lock(&self.bindings);
+        let mut bindings = lock(&self.bindings);
         if bindings.keys.get(&key) != Some(&kept.binding) {
             return false;
         }
@@ -235,8 +230,7 @@ impl Shared {
             mail.painted.insert(kept.binding.surface);
         }
         drop(mail);
-        lock(&self.textures).insert(key, kept);
-        drop(bindings);
+        bindings.textures.insert(key, kept);
         true
     }
 
@@ -248,7 +242,7 @@ impl Shared {
 
     /// The keys whose texture is kept.
     #[cfg(test)]
-    pub fn kept_keys(&self) -> Vec<Key> { lock(&self.textures).keys().copied().collect() }
+    pub fn kept_keys(&self) -> Vec<Key> { lock(&self.bindings).textures.keys().copied().collect() }
 }
 
 #[cfg(test)]
@@ -283,6 +277,25 @@ mod tests {
         shared.unbind_surface(42);
         assert_eq!(shared.binding(key(2, 9)), None);
         shared.unbind_surface(42);
+    }
+
+    #[test]
+    fn freeing_a_surface_and_rebinding_its_producer_commute() {
+        let shared = Shared::default();
+        let producer = key(1, 1);
+        for free_first in [true, false] {
+            shared.bind(producer, 40);
+            let old = shared.binding(producer).unwrap();
+            if free_first {
+                shared.unbind_surface(40);
+            }
+            assert_eq!(shared.bind(producer, 42), (!free_first).then_some(40));
+            let replacement = shared.binding(producer).unwrap();
+            assert_eq!(replacement.surface, 42);
+            assert_ne!(replacement.epoch, old.epoch);
+            shared.unbind_surface(40);
+            assert!(shared.is_current(producer, replacement));
+        }
     }
 
     #[test]
