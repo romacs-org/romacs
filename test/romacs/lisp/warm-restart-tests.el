@@ -2117,7 +2117,8 @@ and wait for it to end."
              (list :id "s1" :name "wr-skipped-chat" :strategy 'handler :mode 'warm-restart-tests--skip-mode
                    :misc '(:session "s1" :draft "") :point 1 :directory dir)
              [] buffers)
-            (should-not (gethash "s1" buffers))
+            (should-not (gethash "s1" buffers :missing))
+            (should (warm-restart--keep-p '(:buffers 0 :skipped 1 :records 2)))
             (should-not (get-buffer "wr-skipped-chat"))
             (should-not warm-restart--problems)
             (should-not warm-restart-handler-skipped))

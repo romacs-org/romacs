@@ -1024,23 +1024,16 @@ reported, not restored empty."
       (warm-restart--apply-common record)
       (current-buffer))))
 
-(defun warm-restart--restore-handler (record)
-  "Recreate RECORD's buffer through its mode's desktop handler."
+(defun warm-restart--restore-handler (record buffers)
+  "Recreate RECORD through its desktop handler, recording declines in BUFFERS."
   (warm-restart--load-mode (plist-get record :mode) (plist-get record :library))
-  (let* ((mode (plist-get record :mode))
-         (handler (or (cdr (assq mode desktop-buffer-mode-handlers))
-                      (error "No desktop handler for %s" mode)))
-         (name (plist-get record :name))
-         (result (warm-restart--call-desktop-handler handler record (warm-restart--directory))))
-    (cond ((eq result :skipped) nil)
-          ((not (buffer-live-p result)) (error "%s's handler made no buffer" mode))
-          (t
-           (with-current-buffer result
-             (unless (equal (buffer-name) name) (rename-buffer name t))
-             (warm-restart--apply-modes record)
-             (when-let* ((point (plist-get record :point))) (goto-char (min point (point-max))))
-             (setq buffer-read-only (plist-get record :read-only)))
-           result))))
+  (when-let* ((result (warm-restart--call-desktop-handler record (warm-restart--directory) buffers)))
+    (with-current-buffer result
+      (unless (equal (buffer-name) (plist-get record :name)) (rename-buffer (plist-get record :name) t))
+      (warm-restart--apply-modes record)
+      (when-let* ((point (plist-get record :point))) (goto-char (min point (point-max))))
+      (setq buffer-read-only (plist-get record :read-only)))
+    result))
 
 (defun warm-restart--rescued-text (record blobs condition)
   "What a rescue buffer of RECORD holds after CONDITION: its carried text,
@@ -1233,7 +1226,7 @@ buffer it would reuse that was edited here first is left as it is
                              ('file (warm-restart--restore-file record blobs))
                              ('text (warm-restart--restore-text record blobs))
                              ('indirect (warm-restart--restore-indirect record buffers))
-                             ('handler (warm-restart--restore-handler record)))))
+                             ('handler (warm-restart--restore-handler record buffers)))))
                (when buffer
                  (with-current-buffer buffer (setq warm-restart-buffer-id (cons (plist-get record :id) buffer))))
                buffer)
@@ -1804,7 +1797,7 @@ the count done and the problems."
   (let ((report (warm-restart--report file start state)))
     (romacs-startup-progress 'restore (if (plist-get report :error) "Session restore failed" "Session restored")
                              (list :status (if (plist-get report :error) 'failed 'done)
-                                   :done (plist-get report :buffers) :of (plist-get report :records)
+                                   :done (warm-restart--accounted report) :of (plist-get report :records)
                                    :error (plist-get report :error) :seconds (plist-get report :seconds)))
     report))
 
@@ -1814,6 +1807,7 @@ the report."
   (let* ((form (plist-get state :form))
          (records (plist-get state :records))
          (buffers (plist-get state :buffers))
+         (skipped 0)
          (warm-restart--problems nil))
     (if (plist-get state :laid-out)
         ;; Laid out before every buffer was back: their windows' histories
@@ -1833,20 +1827,26 @@ the report."
     (when (and (fboundp 'romacs-keeper-attached-p) (romacs-keeper-attached-p))
       (ignore-errors (romacs-keeper-close-orphans)))
     (let ((modified (cl-loop for buffer being the hash-values of buffers
-                             when (buffer-modified-p buffer) collect buffer)))
+                             if (null buffer) do (cl-incf skipped)
+                             else if (buffer-modified-p buffer) collect buffer)))
       (run-at-time 0 nil #'warm-restart--lock modified))
-    (list :buffers (hash-table-count buffers) :records (length records) :lost (plist-get form :lost)
+    (list :buffers (- (hash-table-count buffers) skipped) :skipped skipped
+          :records (length records) :lost (plist-get form :lost)
           :companions (cl-loop for record in records
                                for buffer = (gethash (plist-get record :id) buffers)
                                when (and (plist-get record :companion) (buffer-live-p buffer))
                                collect (list :buffer (plist-get record :companion) :carried-in (buffer-name buffer)))
           :problems (append (plist-get state :problems) (nreverse warm-restart--problems)))))
 
+(defun warm-restart--accounted (report)
+  "How many of REPORT's records were restored or explicitly declined."
+  (+ (or (plist-get report :buffers) 0) (or (plist-get report :skipped) 0)))
+
 (defun warm-restart--keep-p (report)
   "Non-nil when REPORT says carried text may not have arrived."
   (or (plist-get report :error)
       (cl-some (lambda (p) (plist-get p :text)) (plist-get report :problems))
-      (< (plist-get report :buffers) (plist-get report :records))))
+      (< (warm-restart--accounted report) (plist-get report :records))))
 
 (defun warm-restart--consume (file)
   "Keep FILE as the last restored image, replacing the previous one."
