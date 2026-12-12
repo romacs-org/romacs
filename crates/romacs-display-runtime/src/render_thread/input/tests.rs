@@ -965,6 +965,34 @@ fn key_edges_go_only_while_asked_for() {
     assert!(key_edges(&emacs).is_empty(), "off again");
 }
 
+#[test]
+fn modifier_state_survives_a_gap_in_edge_delivery() {
+    use crate::thread_comm::ConfigCommand::KeyEdges;
+    for (native_first, held) in [(true, false), (false, false), (true, true), (false, true)] {
+        let (mut app, emacs) = make_test_app_with_input(200, 100, 1.0);
+        let ctrl = TransportModifierBit::Ctrl.mask();
+        let send = |app: &mut crate::render_thread::RenderApp, code, pressed, mask| {
+            if native_first { app.modifiers = mask; }
+            app.send_key_edge(PhysicalKey::Code(code), pressed, false);
+            if !native_first { app.modifiers = mask; }
+        };
+        app.handle_config(KeyEdges(true));
+        if !held {
+            send(&mut app, KeyCode::ControlLeft, true, ctrl);
+            assert_eq!(key_edges(&emacs).len(), 1);
+        }
+        app.handle_config(KeyEdges(false));
+        let expected = if held { ctrl } else { 0 };
+        send(&mut app, KeyCode::ControlLeft, held, expected);
+        assert!(key_edges(&emacs).is_empty());
+        app.handle_config(KeyEdges(true));
+        send(&mut app, KeyCode::ControlRight, true, ctrl);
+        send(&mut app, KeyCode::ControlRight, false, expected);
+        let got: Vec<_> = key_edges(&emacs).into_iter().map(|edge| (edge.pressed, edge.modifiers)).collect();
+        assert_eq!(got, [(true, ctrl), (false, expected)], "native first {native_first}, left held {held}");
+    }
+}
+
 /// A bare modifier's own edges say it held as it goes down and let go as
 /// it comes up, before the platform's `ModifiersChanged` (Wayland sends it
 /// after the key) and after it alike.

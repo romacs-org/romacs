@@ -46,7 +46,7 @@ pub(in crate::render_thread) fn captured() -> (crate::render_thread::RenderApp, 
 #[test]
 fn a_capture_with_no_focused_window_fails_and_says_why() {
     let (mut app, emacs) = app_with_surface();
-    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9, generation: 1 });
+    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9, generation: 1, refusal: None });
     let failed = SurfacePointerKind::Capture(PointerCaptureState::Failed("the window is not focused"));
     assert_eq!(pointer_events(&emacs).iter().map(|e| (e.surface_id, e.kind)).collect::<Vec<_>>(), [(9, failed)]);
     assert!(app.surface_pointers.capture.is_none());
@@ -310,7 +310,7 @@ fn a_full_queue_neither_holds_the_render_thread_nor_reorders() {
 #[test]
 fn a_capture_asked_again_ends_the_one_held_first() {
     let (mut app, emacs) = captured();
-    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9, generation: 2 });
+    app.handle_pointer_command(PointerCommand::Capture { surface_id: 9, generation: 2, refusal: None });
     let failed = SurfacePointerKind::Capture(PointerCaptureState::Failed("the window is not focused"));
     assert_eq!(pointer_events(&emacs).iter().map(|e| (e.kind, e.generation)).collect::<Vec<_>>(), [
         (SurfacePointerKind::Reset(PointerResetReason::Released), 1),
@@ -650,7 +650,7 @@ fn focus_lost_on_a_full_queue_comes_behind_its_resets() {
 /// the command enters the channel, full or not.
 fn ask(emacs: &crate::thread_comm::EmacsComms, generation: u64) {
     use crate::thread_comm::{ConfigCommand, RenderCommand};
-    let command = PointerCommand::Capture { surface_id: 9, generation };
+    let command = PointerCommand::Capture { surface_id: 9, generation, refusal: None };
     emacs.cmd_tx.try_send(RenderCommand::Config(ConfigCommand::Pointer(command))).expect("sent");
 }
 
@@ -665,6 +665,64 @@ fn failed(reason: &'static str) -> SurfacePointerKind {
 fn quit(app: &mut crate::render_thread::RenderApp) {
     app.modifiers = transport_modifiers(ModifiersState::CONTROL);
     app.pointer_window_event(WINDOW, &key_g(winit::event::ElementState::Pressed));
+}
+
+#[test]
+fn late_events_after_retirement_cannot_refuse_a_new_grab() {
+    let (mut app, emacs) = app_with_surface();
+    app.retire_primary_window();
+    app.frame_windows.prepare_primary(0x43, 800, 600, "replacement".into());
+    app.frame_windows.primary_winit_id = Some(WindowId::from_raw(2));
+    ask(&emacs, 1);
+    for late in [WindowEvent::Focused(false), WindowEvent::Occluded(true), WindowEvent::Destroyed] {
+        app.pointer_window_event(WINDOW, &late);
+    }
+    app.process_commands();
+    // The grab reaches the native path, where this fixture has no focused window.
+    assert_eq!(captures_heard(&emacs), [(failed("the window is not focused"), 1)]);
+    ask(&emacs, 2);
+    quit(&mut app);
+    app.process_commands();
+    assert_eq!(captures_heard(&emacs), [(failed("a quit came before the capture was taken"), 2)]);
+}
+
+#[test]
+fn retirement_releases_a_grab_without_waiting_for_destroyed() {
+    let (mut app, emacs) = captured();
+    app.retire_primary_window();
+    assert!(app.surface_pointers.capture.is_none());
+    app.pointer_window_event(WINDOW, &WindowEvent::Destroyed);
+    assert_eq!(captures_heard(&emacs), [
+        (SurfacePointerKind::Reset(PointerResetReason::Destroyed), 1),
+        (SurfacePointerKind::Capture(PointerCaptureState::Released), 1),
+    ]);
+}
+
+#[test]
+fn regaining_focus_before_dispatch_does_not_revive_a_waiting_capture() {
+    for staged in [false, true] {
+        let (mut app, emacs) = app_with_surface();
+        ask(&emacs, 1);
+        if staged {
+            app.startup_commands.push_back(app.comms.cmd_rx.try_recv().unwrap());
+        }
+        app.pointer_window_event(WINDOW, &WindowEvent::Focused(false));
+        app.pointer_window_event(WINDOW, &WindowEvent::Focused(true));
+        app.process_commands();
+        assert_eq!(captures_heard(&emacs), [(failed("the window lost focus before the capture was taken"), 1)]);
+    }
+}
+
+#[test]
+fn a_new_capture_after_focus_returns_can_supersede_the_old_one_before_dispatch() {
+    let (mut app, emacs) = app_with_surface();
+    ask(&emacs, 1);
+    app.pointer_window_event(WINDOW, &WindowEvent::Focused(false));
+    app.pointer_window_event(WINDOW, &WindowEvent::Focused(true));
+    ask(&emacs, 2);
+    app.process_commands();
+    // The new request reaches the native grab path. This fixture has no native window.
+    assert_eq!(captures_heard(&emacs), [(failed("the window is not focused"), 2)]);
 }
 
 /// A capture Lisp asked for before a C-g the render thread saw first is

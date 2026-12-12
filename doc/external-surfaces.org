@@ -220,9 +220,12 @@ is busy, one capture waits.
 
 The display lets go on its own, never waiting on a busy evaluator, on
 =C-g= (which still quits), focus loss, occlusion and the window's end:
-the surface hears =reset= with the reason, then =capture released=.  The
-evaluator lets go as soon as the selected window shows another buffer
-(the minibuffer too), when the surface is destroyed, and on
+the surface hears =reset= with the reason, then =capture released=.  A
+request still waiting at that point fails even if the window regains
+focus before the display handles it.  A newer request can still
+supersede it.  The evaluator lets go as soon as the selected window
+shows another buffer (the minibuffer too), when the surface is
+destroyed, and on
 =(romacs-surface-release-pointer)=, which is idempotent.  The buffer
 that asked hears its capture's =capture= and =reset= events wherever it
 shows, until =capture released= or =failed=; every other event goes to

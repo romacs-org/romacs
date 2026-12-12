@@ -112,6 +112,28 @@ fn a_bound_producers_picture_lands_in_its_surface_and_is_acked() {
 }
 
 #[test]
+fn a_rebound_producer_paints_the_replacement_after_the_old_surface_is_freed() {
+    let Some(gpu) = gpu() else { return };
+    let shared = Arc::new(Shared::default());
+    shared.set_gpu(Some(gpu));
+    let stream = shared.new_stream();
+    let key = producer(stream, 1);
+    let mut peer = connect(stream, &shared);
+    let paint = |peer: &mut Peer, surface| {
+        let seq = peer.paint(1, (4, 2), PixelFormat::Rgba8Unorm, [1, 2, 3, 0xff], 0);
+        assert_eq!(peer.ack(), (1, seq));
+        let installs = shared.take_mail().installs;
+        assert_eq!(installs.len(), 1);
+        assert_eq!((installs[0].surface, installs[0].epoch), (surface, shared.binding(key).unwrap().epoch));
+    };
+    shared.bind(key, 40);
+    paint(&mut peer, 40);
+    shared.bind(key, 42);
+    shared.unbind_surface(40);
+    paint(&mut peer, 42);
+}
+
+#[test]
 fn a_new_size_or_format_makes_a_new_texture() {
     let Some(gpu) = gpu() else { return };
     let shared = Arc::new(Shared::default());

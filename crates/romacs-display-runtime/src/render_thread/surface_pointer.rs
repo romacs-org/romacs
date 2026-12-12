@@ -27,7 +27,8 @@ pub(crate) enum PointerCommand {
     Subscribe(bool),
     /// Capture the pointer for surface `surface_id`: raw relative motion.
     /// The evaluator's GENERATION names this capture in its events.
-    Capture { surface_id: u32, generation: u64 },
+    /// An escape before dispatch marks the request with its refusal.
+    Capture { surface_id: u32, generation: u64, refusal: Option<&'static str> },
     /// Let any capture go, for the reason given.
     Release(PointerResetReason),
 }
@@ -73,10 +74,6 @@ pub(super) struct SurfacePointers {
     /// release goes to Lisp even after a capture began, so a handler that
     /// captures on `down` leaves no press held in the command loop.
     lisp_held: Vec<u8>,
-    /// Whether the quit key came since the evaluator's commands were last
-    /// drained: a capture already asked for then is refused, not taken
-    /// after the quit.
-    quit_pending: bool,
 }
 
 /// KIND over surface `surface_id`, of no capture.
@@ -132,17 +129,6 @@ impl SurfacePointers {
             Some(capture) => self.pending.push(of_capture(capture, kind, modifiers)).collect(),
             None => Vec::new(),
         }
-    }
-
-    /// The quit key came: captures asked for before it are refused.
-    pub fn quit(&mut self) {
-        self.quit_pending = true;
-    }
-
-    /// The evaluator's commands were drained: captures asked for from now
-    /// on come after the quit, if any.
-    pub fn drained(&mut self) {
-        self.quit_pending = false;
     }
 
     /// CAPTURE is taken: it is told so.
@@ -280,10 +266,10 @@ impl RenderApp {
         match command {
             PointerCommand::Subscribe(true) => self.surface_pointers.subscribed = true,
             PointerCommand::Subscribe(false) => self.surface_pointers.unsubscribe(),
-            PointerCommand::Capture { surface_id, generation } if self.surface_pointers.quit_pending => {
-                self.capture_failed(surface_id, generation, "a quit came before the capture was taken");
-            }
-            PointerCommand::Capture { surface_id, generation } => self.capture_pointer(surface_id, generation),
+            PointerCommand::Capture { surface_id, generation, refusal } => match refusal {
+                Some(reason) => self.capture_failed(surface_id, generation, reason),
+                None => self.capture_pointer(surface_id, generation),
+            },
             PointerCommand::Release(reason) => self.release_pointer(reason),
         }
     }
