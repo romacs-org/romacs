@@ -7,8 +7,8 @@
 //!
 //! The render thread lets go on its own, never waiting on the evaluator:
 //! on the quit key, focus loss, occlusion and the window's destruction. A
-//! capture asked for before the quit key, queued at once however full the
-//! channel, is refused at the next drain of the evaluator's commands.
+//! capture already queued at such a break is refused at dispatch, even
+//! if the window has regained focus by then.
 
 use super::RenderApp;
 use super::surface_pointer::ActiveCapture;
@@ -141,13 +141,15 @@ impl RenderApp {
     /// window's end let a capture go at once, whatever the evaluator does.
     pub(super) fn pointer_window_event(&mut self, window_id: WindowId, event: &WindowEvent) {
         let ours = self.surface_pointers.capture.is_none_or(|capture| capture.window_id == window_id);
-        let reason = escape_reason(event, self.modifiers);
-        if reason == Some(PointerResetReason::Quit) {
-            self.surface_pointers.quit();
-        }
-        if let Some(reason) = reason
+        if let Some(reason) = escape_reason(event, self.modifiers)
             && (ours || reason == PointerResetReason::Quit)
         {
+            let refusal = match reason {
+                PointerResetReason::Quit => "a quit came before the capture was taken",
+                PointerResetReason::FocusLost => "the window lost focus before the capture was taken",
+                _ => "the window disappeared before the capture was taken",
+            };
+            self.comms.cmd_rx.refuse_captures(&mut self.startup_commands, refusal);
             self.release_pointer(reason);
         }
         // Nothing waits when the release reset a capture or press.

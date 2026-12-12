@@ -177,7 +177,7 @@ fn paint_frame(command: &RenderCommand) -> Option<u64> {
 /// waiting, though they keep their place in order: a frame's opacity
 /// setting (each setter counts, GNU's nil keeps the last scalar applied),
 /// a window's destruction and a pointer capture, which is queued before a
-/// quit key that comes after it, and so refused (`SurfacePointers::quit`).
+/// quit key that comes after it, and so refused (`CommandReceiver::refuse_captures`).
 /// A producer of them never blocks on a render thread that may itself
 /// wait on the producer's input.
 fn exempt_from_capacity(command: &RenderCommand) -> bool {
@@ -225,6 +225,18 @@ fn startup_command(command: &RenderCommand, daemon: bool) -> bool {
 }
 
 impl CommandReceiver {
+    /// Mark captures waiting at the instant of an escape, keeping their
+    /// place in order. A newer capture can still supersede a queued one.
+    pub(crate) fn refuse_captures(&self, staged: &mut VecDeque<RenderCommand>, reason: &'static str) {
+        use crate::render_thread::PointerCommand;
+        let mut pending = self.shared.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for command in staged.iter_mut().chain(&mut pending.queue) {
+            if let RenderCommand::Config(super::ConfigCommand::Pointer(PointerCommand::Capture { refusal, .. })) = command {
+                refusal.get_or_insert(reason);
+            }
+        }
+    }
+
     fn take(
         &self,
         select: impl FnOnce(&VecDeque<RenderCommand>) -> Option<usize>,

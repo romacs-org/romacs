@@ -494,6 +494,7 @@ fn at_most_one_capture_waits_the_newest() {
     let capture = |generation: u64| RenderCommand::Config(ConfigCommand::Pointer(PointerCommand::Capture {
         surface_id: 1 + u32::from(generation.is_multiple_of(2)),
         generation,
+        refusal: None,
     }));
     let generation_of = |command: Option<RenderCommand>| match command {
         Some(RenderCommand::Config(ConfigCommand::Pointer(PointerCommand::Capture { generation, .. }))) => Some(generation),

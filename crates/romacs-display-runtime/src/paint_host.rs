@@ -617,7 +617,8 @@ impl PaintSender {
     pub fn capture_pointer(&self, surface_id: u32, generation: u64) -> Result<Option<u64>, String> {
         use crate::render_thread::PointerCommand;
         romacs_display_protocol::call_count::count("sender.capture_pointer");
-        let command = RenderCommand::Config(crate::thread_comm::ConfigCommand::Pointer(PointerCommand::Capture { surface_id, generation }));
+        let capture = PointerCommand::Capture { surface_id, generation, refusal: None };
+        let command = RenderCommand::Config(crate::thread_comm::ConfigCommand::Pointer(capture));
         let replaced = self.commands.try_send_superseding(command).map_err(|error| error.to_string());
         self.proxy.wake_up();
         Ok(match replaced? {
