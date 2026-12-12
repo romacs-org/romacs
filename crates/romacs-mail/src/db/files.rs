@@ -34,20 +34,27 @@ pub fn only_in_archive_export_folders(conn: &Connection, msg_id: i64) -> Result<
     Ok(!folders.is_empty() && folders.iter().all(|f| is_archive_export_folder(f)))
 }
 
-/// Return true if every indexed file of `msg_id` lives in a `Spam`/`Junk` folder.
+/// Return true when `msg_id` has managed copies, all in `Spam` or `Junk`.
+/// Standalone archive exports do not participate in server-side moves.
 ///
 /// # Errors
 /// Returns `MailError::Db` on `SQLite` failure.
 pub fn only_in_spam_folders(conn: &Connection, msg_id: i64) -> Result<bool, MailError> {
     let mut stmt = conn.prepare_cached("SELECT folder FROM files WHERE message_id = ?1")?;
-    let folders = stmt
-        .query_map([msg_id], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(!folders.is_empty()
-        && folders.iter().all(|f| {
-            let leaf = f.rsplit('/').next().unwrap_or(f).to_ascii_lowercase();
-            leaf == "spam" || leaf == "junk"
-        }))
+    let mut found = false;
+    let mut rows = stmt.query([msg_id])?;
+    while let Some(row) = rows.next()? {
+        let folder: String = row.get(0)?;
+        if is_archive_export_folder(&folder) {
+            continue;
+        }
+        let leaf = folder.rsplit('/').next().unwrap_or(&folder);
+        if !leaf.eq_ignore_ascii_case("spam") && !leaf.eq_ignore_ascii_case("junk") {
+            return Ok(false);
+        }
+        found = true;
+    }
+    Ok(found)
 }
 
 /// Load saved Maildir subdirectory mtimes from `dirs`.
