@@ -169,7 +169,11 @@ flate2 = "1"
 
 # GPU / windowing
 # The fork revision and branch are documented in [patch.crates-io].
-winit = "=0.31.0-beta.3"
+# On Wayland without server decorations, use font fallback for
+# characters missing from the title font, as in a frame named 中文.md.
+winit = { version = "=0.31.0-beta.3", default-features = false, features = [
+    "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-cosmic-text",
+] }
 # "glsl" gates ShaderSource::Glsl, which the render thread needs to compile
 # composed Shadertoy-dialect surface shaders (shader_surface.rs).
 wgpu = { version = "30", features = ["glsl"] }
