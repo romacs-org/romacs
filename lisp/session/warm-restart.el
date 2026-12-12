@@ -1001,10 +1001,8 @@ reported, not restored empty."
   (let ((base (gethash (plist-get record :base) buffers)))
     (unless (buffer-live-p base) (error "Its base buffer was not restored"))
     (with-current-buffer (make-indirect-buffer base (generate-new-buffer-name (plist-get record :name)) nil t)
-      (if warm-restart--defer
-          (warm-restart--defer-modes record nil)
-        (let ((inhibit-read-only t) (inhibit-modification-hooks t)) (warm-restart--set-mode record))
-        (warm-restart--apply-modes record))
+      (let ((inhibit-read-only t) (inhibit-modification-hooks t))
+        (warm-restart--initialize-modes record nil nil))
       (warm-restart--apply-common record)
       (current-buffer))))
 

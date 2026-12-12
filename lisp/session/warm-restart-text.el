@@ -48,6 +48,27 @@ it was dropped instead."
                              (list (list :buffer (buffer-name) :reason "modified flag differs from the image")))))))
 
 (defun warm-restart--preserve-edits (text properties function)
+  "Protect TEXT during FUNCTION, or the live base text of an indirect view.
+An indirect record has no text of its own.  At wake its base may already
+hold newer edits, undo and PROPERTIES than the image."
+  (if-let* ((base (buffer-base-buffer)))
+      (let ((view (current-buffer)) (modified (buffer-modified-p))
+            (start (point-min)) (end (point-max)) (position (point)))
+        (unwind-protect
+            (with-current-buffer base
+              (warm-restart--preserve-text
+               (save-restriction (widen) (buffer-string)) nil
+               (lambda () (with-current-buffer view (funcall function)))))
+          (when (buffer-live-p base)
+            (with-current-buffer base (set-buffer-modified-p modified)))
+          (when (buffer-live-p view)
+            (with-current-buffer view
+              (widen)
+              (narrow-to-region start end)
+              (goto-char position)))))
+    (warm-restart--preserve-text text properties function)))
+
+(defun warm-restart--preserve-text (text properties function)
   "Run FUNCTION on carried TEXT and preserve it with PROPERTIES and undo.
 Leave mode overlays intact when setup did not change the characters."
   (let ((buffer (current-buffer)) (tick (buffer-chars-modified-tick))

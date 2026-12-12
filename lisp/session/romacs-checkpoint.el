@@ -262,9 +262,9 @@ file; `beside' for text whose buffer here holds edits, else `restore-text'."
                 (format "Recovered from crash checkpoint; %s was edited here first" (plist-get record :name)))
               'face 'warning))
 
-(defun romacs-checkpoint--beside (record blobs action)
-  "Put RECORD's text in a new \"NAME (recovered)\" buffer visiting no file,
-offered to be saved at exit; its result."
+(defun romacs-checkpoint--beside (record blobs buffers action)
+  "Recover RECORD from BLOBS in a non-file buffer offered for save on exit.
+Register it in BUFFERS for verification and return the result of ACTION."
   (let ((text (warm-restart--carried-text record blobs)) (name (plist-get record :name)))
     (if (not text)
         (list :buffer name :action action :lost t)
@@ -275,6 +275,7 @@ offered to be saved at exit; its result."
         (setq-local buffer-offer-save t)
         (set-buffer-modified-p t)
         (goto-char (max (point-min) (min (or (plist-get record :point) 1) (point-max))))
+        (puthash (plist-get record :id) (current-buffer) buffers)
         (list :buffer name :action action :into (buffer-name) :conflict (eq action 'conflict-beside))))))
 
 (defun romacs-checkpoint--restore (record blobs buffers action)
@@ -292,7 +293,7 @@ when no buffer holds its text."
   (let ((action (romacs-checkpoint--record-action record)))
     (pcase action
       ('already-saved (list :buffer (plist-get record :name) :action action))
-      ((or 'beside 'conflict-beside) (romacs-checkpoint--beside record blobs action))
+      ((or 'beside 'conflict-beside) (romacs-checkpoint--beside record blobs buffers action))
       (_ (romacs-checkpoint--restore record blobs buffers action)))))
 
 (defun romacs-checkpoint--recover-image (claim)

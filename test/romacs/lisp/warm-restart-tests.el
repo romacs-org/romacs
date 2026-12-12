@@ -2140,6 +2140,52 @@ and wait for it to end."
 
 (defvar romacs-org-chrome--heading-overlays)
 
+(defun warm-restart-tests--write-view (file name)
+  "Write an image with edits to FILE and an indirect view NAME, then kill both."
+  (with-temp-file file (insert "disk\n"))
+  (with-current-buffer (find-file-noselect file)
+    (buffer-enable-undo)
+    (goto-char (point-max))
+    (insert "line  \n")
+    (undo-boundary)
+    (goto-char 4)
+    (with-current-buffer (clone-indirect-buffer name nil) (text-mode) (goto-char 2)))
+  (prog1 (warm-restart-write)
+    (with-current-buffer (get-file-buffer file) (set-buffer-modified-p nil) (kill-buffer))))
+
+(ert-deftest warm-restart-indirect-modes-preserve-base-edits-even-after-wake ()
+  (dolist (startup '(nil t))
+    (let* ((warm-restart-directory (make-temp-file "warm-base-" t))
+           (file (expand-file-name "base.el" warm-restart-directory))
+           (name (generate-new-buffer-name "wr-view"))
+           (expected (if startup "disk\nline  \nnew  \n" "disk\nline  \n"))
+           (trimmed nil))
+      (unwind-protect
+          (save-window-excursion
+            (let* ((image (warm-restart-tests--write-view file name))
+                   (text-mode-hook (list #'delete-trailing-whitespace (lambda () (setq trimmed (buffer-string))))))
+              (warm-restart-tests--restore-image image startup)
+              (when startup
+                (with-current-buffer (get-file-buffer file)
+                  (save-excursion (goto-char (point-max)) (insert "new  \n") (undo-boundary))))
+              (with-current-buffer name
+                (should (eq (and warm-restart--deferred t) startup))
+                (warm-restart--wake (current-buffer))
+                (should (eq major-mode 'text-mode))
+                (should (eq (get-file-buffer file) (buffer-base-buffer)))
+                (should (= (point) 2))
+                (should (equal trimmed (if startup "disk\nline\nnew\n" "disk\nline\n")))
+                (should (equal (buffer-string) expected))))
+            (with-current-buffer (get-file-buffer file)
+              (should (equal (buffer-string) expected))
+              (should (buffer-modified-p))
+              (should (= (point) 4))
+              (undo-only)
+              (should (equal (buffer-string) (if startup "disk\nline  \n" "disk\n")))))
+        (when-let* ((base (get-file-buffer file)))
+          (with-current-buffer base (set-buffer-modified-p nil) (kill-buffer)))
+        (delete-directory warm-restart-directory t)))))
+
 (ert-deftest warm-restart-a-deferred-mode-must-not-replace-carried-text-or-undo ()
   (let* ((warm-restart--defer t)
          (text-mode-hook (list (lambda () (erase-buffer) (insert "template"))))
