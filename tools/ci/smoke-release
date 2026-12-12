@@ -38,6 +38,9 @@ export HOME=$work/home XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$work/config \
 unset ROMACS_RUNTIME_ROOT ROMACS_LISP_DIR WAYLAND_DISPLAY DISPLAY
 
 bash "$repo/tools/check-installed-runtime.sh" "$prefix" "$repo"
+for notice in COPYING NOTICE; do
+    cmp "$repo/$notice" "$prefix/$notice"
+done
 
 for helper in romacs-vm-gui romacs-keeper romacs-mcp romacs-agent-host romacs-browser romacs-mail romacs-remote; do
     if [ ! -x "$prefix/bin/$helper" ]; then
