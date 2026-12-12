@@ -140,9 +140,12 @@ impl RenderApp {
     /// focus change, and the quit key, focus loss, occlusion or the
     /// window's end let a capture go at once, whatever the evaluator does.
     pub(super) fn pointer_window_event(&mut self, window_id: WindowId, event: &WindowEvent) {
-        let ours = self.surface_pointers.capture.is_none_or(|capture| capture.window_id == window_id);
+        // A retired primary can still send Destroyed after its replacement
+        // has requested a grab. During startup the GPU owns the native id.
         if let Some(reason) = escape_reason(event, self.modifiers)
-            && (ours || reason == PointerResetReason::Quit)
+            && (reason == PointerResetReason::Quit
+                || self.frame_windows.is_primary_winit(window_id)
+                || self.gpu_startup.as_ref().is_some_and(|pending| pending.window_id() == window_id))
         {
             let refusal = match reason {
                 PointerResetReason::Quit => "a quit came before the capture was taken",

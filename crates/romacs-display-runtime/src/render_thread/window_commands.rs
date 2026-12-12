@@ -47,6 +47,7 @@ impl RenderApp {
     /// Drop the primary window: its frame shows no model and is charged no
     /// GPU memory any more.
     pub(super) fn retire_primary_window(&mut self) {
+        self.release_pointer(romacs_display_protocol::surface_pointer::PointerResetReason::Destroyed);
         let frame = self.frame_windows.primary_event_frame_id();
         if self.frame_windows.take_primary_window().is_some() && frame != 0 {
             self.note_models_window_destroyed(frame);

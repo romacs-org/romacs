@@ -668,6 +668,37 @@ fn quit(app: &mut crate::render_thread::RenderApp) {
 }
 
 #[test]
+fn late_events_after_retirement_cannot_refuse_a_new_grab() {
+    let (mut app, emacs) = app_with_surface();
+    app.retire_primary_window();
+    app.frame_windows.prepare_primary(0x43, 800, 600, "replacement".into());
+    app.frame_windows.primary_winit_id = Some(WindowId::from_raw(2));
+    ask(&emacs, 1);
+    for late in [WindowEvent::Focused(false), WindowEvent::Occluded(true), WindowEvent::Destroyed] {
+        app.pointer_window_event(WINDOW, &late);
+    }
+    app.process_commands();
+    // The grab reaches the native path, where this fixture has no focused window.
+    assert_eq!(captures_heard(&emacs), [(failed("the window is not focused"), 1)]);
+    ask(&emacs, 2);
+    quit(&mut app);
+    app.process_commands();
+    assert_eq!(captures_heard(&emacs), [(failed("a quit came before the capture was taken"), 2)]);
+}
+
+#[test]
+fn retirement_releases_a_grab_without_waiting_for_destroyed() {
+    let (mut app, emacs) = captured();
+    app.retire_primary_window();
+    assert!(app.surface_pointers.capture.is_none());
+    app.pointer_window_event(WINDOW, &WindowEvent::Destroyed);
+    assert_eq!(captures_heard(&emacs), [
+        (SurfacePointerKind::Reset(PointerResetReason::Destroyed), 1),
+        (SurfacePointerKind::Capture(PointerCaptureState::Released), 1),
+    ]);
+}
+
+#[test]
 fn regaining_focus_before_dispatch_does_not_revive_a_waiting_capture() {
     for staged in [false, true] {
         let (mut app, emacs) = app_with_surface();
