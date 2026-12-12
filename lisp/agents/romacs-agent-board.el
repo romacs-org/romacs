@@ -833,7 +833,7 @@ all transcripts."
            (romacs-agent-summary-children-rows summary)))
 
 (defun romacs-agent-board-settle ()
-  "Hide this thread in Settled and close its chat, or restore a settled one."
+  "Hide this thread in Settled or restore it.  Keep unfinished drafts open."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--acting)
   (let* ((row (romacs-list-row))

@@ -58,7 +58,7 @@
   waiting-count queue-length attached
   ;; The plan it offers to proceed with, by its event's seq, in plan
   ;; mode only (`romacs-agent-plan-offered'); what waits on its user,
-  ;; `approval', `question' or `plan', and how many; its state's key
+  ;; `approval', `question', `plan' or `queue-edit', and how many; its state's key
   ;; (`romacs-agent-ui--states'); the unit it watches; the tool its
   ;; running turn called last; the model it is to run (else the one it
   ;; runs), and the effort its harness reported for the model it runs.
@@ -219,12 +219,16 @@ every view of it shows it, KNOWN whether its parent is known.")
 answers (`romacs-agent--user-answers-p'), a `question' when its state
 KEY says so, else `approval', while it is DOING `waiting'; and the plan
 it OFFERs to proceed with while that waits on the user
-\(`romacs-agent-plan-offer-waits'), `plan' when nothing else waits."
+\(`romacs-agent-plan-offer-waits'), else `queue-edit' when an edit
+holds the head of an idle session's queue."
   (let ((asks (cl-loop for id being the hash-keys of (romacs-agent-approvals session)
-                       count (romacs-agent--user-answers-p session id))))
+                       count (romacs-agent--user-answers-p session id)))
+        (editing (and (eq (romacs-agent-state session) 'idle)
+                      (eq (romacs-agent-item-held (car (romacs-agent-queue session))) t))))
     (cons (cond ((eq doing 'waiting) (if (eq key 'question) 'question 'approval))
-                (offer 'plan))
-          (+ asks (if offer 1 0)))))
+                (offer 'plan)
+                (editing 'queue-edit))
+          (+ asks (if offer 1 0) (if editing 1 0)))))
 
 (defun romacs-agent-summary--reported-effort (session)
   "The effort SESSION's harness reported for its running model, or nil."
@@ -398,6 +402,12 @@ are passed over on disk (`romacs-agent-index-unloaded'), never read."
 ;; with the reset, failed, cancelled, and completed only when nothing
 ;; remains: romacs_task_status, romacs_task_list and a wait read it here.
 
+(defun romacs-agent-summary-parent-messages (summary)
+  "Return the messages SUMMARY's current parent sent to this session."
+  (when-let* ((parent (romacs-agent-summary-parent summary)))
+    (seq-filter (lambda (entry) (equal (plist-get entry :from) parent))
+                (romacs-agent-summary-messages summary))))
+
 (defun romacs-agent-tools--status (summary)
   "The task status of the session SUMMARY says (`romacs-agent-summary'), in
 T3 Code's words: a plan it offers waits on its user as an approval does.
@@ -453,9 +463,9 @@ when nothing does."
                          (or (romacs-agent-summary-done-seq summary) 0))))))
 
 (defun romacs-agent-tools--asks-user-p (summary)
-  "Whether the session SUMMARY says waits on its user: at an approval, or
-offering its plan."
+  "Whether SUMMARY waits on approval, a plan decision or a queue edit."
   (or (eq (romacs-agent-summary-state summary) 'waiting-approval)
+      (eq (romacs-agent-summary-user-wait-kind summary) 'queue-edit)
       (and (romacs-agent-summary-plan-offer-waits summary) t)))
 
 (defun romacs-agent-tools--goes-by-itself-p (summary status)
@@ -478,7 +488,7 @@ fires wakes it anew."
 
 (defun romacs-agent-tools--waiting-on (summary status)
   "What the task SUMMARY says, its status STATUS, waits on, as a task
-record says it: user (approval, question or plan), units, files and
+record says it: user (approval, question, plan or queue-edit), units, files and
 queuedMessages, each only when it waits on some; null unless waiting."
   (if (not (equal status "waiting")) :null
     (let ((waits (romacs-agent-tools--waits summary)) (object (romacs-mcp--object)))

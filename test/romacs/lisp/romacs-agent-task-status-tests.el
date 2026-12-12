@@ -110,6 +110,26 @@ completes it (`romacs-agent--completed-turn'), its parent not told."
     (setf (romacs-agent-state child) 'running)
     (should (equal (car (funcall surfaces)) "running"))))
 
+(ert-deftest romacs-agent-task-status-a-queued-edit-needs-its-user ()
+  (romacs-agent-task-status-tests--with
+    (let ((item (romacs-agent-item "waiting" :user t :kind 'next)))
+      (setf (romacs-agent-options child) '(:parent "lead" :wake "all"))
+      (romacs-agent--enqueue child item)
+      (romacs-agent-queue-hold child item t)
+      (pcase-let ((`(,status ,task ,_ ,_ ,_) (funcall surfaces)))
+        (should (equal status "waiting"))
+        (should (equal (gethash "user" (gethash "waitingOn" task)) "queue-edit"))
+        (let ((ack (car (funcall (cadr (romacs-agent-tools--wait child 600000 (float-time)))))))
+          (should (equal (gethash "user" (gethash "waitingOn" ack)) "queue-edit")))
+        (should (eq (gethash "next" task) :null))
+        (should (romacs-agent-tools--all-pending-p lead)))
+      (setf (romacs-agent-state child) 'running)
+      (should (equal (car (funcall surfaces)) "running"))
+      (setf (romacs-agent-state child) 'idle)
+      (cl-letf (((symbol-function 'romacs-agent--dispatch-soon) #'ignore))
+        (romacs-agent-queue-hold child item nil))
+      (should (string-match-p "end your turn" (gethash "next" (nth 1 (funcall surfaces))))))))
+
 (ert-deftest romacs-agent-task-status-a-watch-alone-holds-no-wake ()
   ;; Its turn over, a task waiting on its watches alone is not at work: an
   ;; "all" sibling's end goes, and its parent's own task is completed.

@@ -1818,6 +1818,25 @@ a state root of its own, and a service of its own on `socket'."
           (should (= projections (length notices) 1))
           (should (equal (gethash "reason" (gethash "tool" (car notices))) "updated")))))))
 
+(defun romacs-agent-service-tests--keep-draft (id settle floating)
+  "Check SETTLE keeps ID's draft in a FLOATING or inline composer."
+  (cl-letf (((symbol-function 'romacs-agent-composer-active-p) (lambda () floating))
+            ((symbol-function 'romacs-agent-composer-sync-pill) #'ignore))
+    (let ((chat (romacs-agent-log-chat (romacs-agent-get id) t)))
+      (unwind-protect
+          (progn
+            (with-current-buffer chat
+              (should (eq (and romacs-agent-log--floating t) floating))
+              (romacs-agent-log--edit-draft (lambda () (goto-char (point-max)) (insert "draft\n"))))
+            (dolist (on '(t :false))
+              (let ((reply (funcall settle (format "%s-%s" floating on) id on)))
+                (should (equal "applied" (gethash "state" reply)))
+                (should (eq (not (romacs-agent-settled-p (romacs-agent-get id))) (eq on :false)))
+                (should (buffer-live-p chat))
+                (should (eq chat (romacs-agent-log-chat (romacs-agent-get id) t)))
+                (should (equal "draft\n" (with-current-buffer chat (romacs-agent-log--draft-raw)))))))
+        (when (buffer-live-p chat) (kill-buffer chat))))))
+
 ;; As the board's settle does: settled, brought back; an unknown id, unknown.
 (ert-deftest romacs-agent-service-settles-and-brings-back ()
   (romacs-agent-service-tests--with-stored
@@ -1853,7 +1872,8 @@ a state root of its own, and a service of its own on `socket'."
               (should-not (equal (funcall key) "settled"))
               (cl-letf (((symbol-function 'romacs-agent-index-session) #'ignore))
                 (should (equal (gethash "state" (funcall settle "c3" "nope" t)) "unknown"))))
-          (when (buffer-live-p chat) (kill-buffer chat)))))))
+          (when (buffer-live-p chat) (kill-buffer chat)))
+        (dolist (floating '(nil t)) (romacs-agent-service-tests--keep-draft id settle floating))))))
 
 (ert-deftest romacs-agent-service-select-reads-what-is-named ()
   ;; What is not named stays as it runs, on its own account.

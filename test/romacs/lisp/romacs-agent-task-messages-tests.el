@@ -148,6 +148,63 @@ messages: (LAST-READ UNREAD)."
      (should (equal (romacs-agent-task-messages-tests--read a) '(2 [])))
      (should (equal (romacs-agent-task-messages-tests--note) "[Its turn had your messages up to 2.]")))))
 
+(ert-deftest romacs-agent-task-messages-a-new-parent-is-not-credited-with-previous-messages ()
+  (romacs-agent-task-messages-tests--with
+   (lambda (_parent child adopter)
+     (romacs-agent-task-messages-tests--send child "first")
+     (romacs-agent-task-messages-tests--take child 40)
+     (romacs-agent-task-messages-tests--send child "second")
+     (romacs-agent-adopt-session (romacs-agent-id child) (romacs-agent-id adopter) "end" t)
+     (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id adopter))))
+       (romacs-agent-task-messages-tests--end child adopter 50 "old work")
+       (should (equal (romacs-agent-task-messages-tests--read child) '(nil nil)))
+       (should romacs-agent-task-messages-tests--woken)
+       (should-not (romacs-agent-task-messages-tests--note))
+       (setf (romacs-agent-state child) 'running)
+       (should (eql (gethash "messageNumber" (romacs-agent-task-messages-tests--send child "third")) 3))
+       (should (equal (romacs-agent-task-messages-tests--read child) '(:null [3])))
+       (romacs-agent-task-messages-tests--take child 60)
+       (romacs-agent-task-messages-tests--end child adopter 70 "new work")
+       (should (equal (romacs-agent-task-messages-tests--read child) '(3 [])))
+       (should (equal (romacs-agent-task-messages-tests--note) "[Its turn had your messages up to 3.]"))))))
+
+(ert-deftest romacs-agent-task-messages-parked-delivery-keeps-the-new-prompt ()
+  (dolist (mode '("queue" "interrupt"))
+    (romacs-agent-task-messages-tests--with
+     (lambda (_parent child _other)
+       (setf (romacs-agent-harness child) 'agy
+             (romacs-agent-harness-session child) "parked"
+             (romacs-agent-driver-state child) (list :ready t :waiting-bg t :prompt "session/prompt:1"
+                                                     :bg-tools '("command")))
+       (should (romacs-agent--background-waiting-p child))
+       (let ((ack (romacs-agent-task-messages-tests--send child "replacement" mode)))
+         (should (equal (mapcar (lambda (line) (gethash "method" (nth 1 line)))
+                                romacs-agent-task-messages-tests--lines)
+                        '("session/prompt")))
+         (should-not (romacs-agent-queue child))
+         (should (equal (gethash "delivery" ack) "sent"))))
+     t)))
+
+(ert-deftest romacs-agent-task-messages-edit-holds-an-all-wake-until-delivery ()
+  (romacs-agent-task-messages-tests--with
+   (lambda (parent child _other)
+     (setf (romacs-agent-options child) (plist-put (romacs-agent-options child) :wake "all"))
+     (let ((item (romacs-agent-send-later child "draft" nil nil nil nil t)))
+       (romacs-agent-queue-hold child item t)
+       (romacs-agent-task-messages-tests--end child parent 10 "first")
+       (romacs-agent--dispatch child)
+       (should-not romacs-agent-task-messages-tests--woken)
+       (should-not romacs-agent-task-messages-tests--written)
+       (romacs-agent-queue-edit child item "edited")
+       (romacs-agent--dispatch child)
+       (should (= (length romacs-agent-task-messages-tests--written) 1))
+       (romacs-agent-task-messages-tests--end child parent 20 "last")
+       (romacs-agent-tools--flush parent)
+       (should (= (length romacs-agent-task-messages-tests--woken) 1))
+       (let ((wake (car romacs-agent-task-messages-tests--woken)))
+         (should (string-match-p "first" wake))
+         (should (string-match-p "last" wake)))))))
+
 (ert-deftest romacs-agent-task-messages-numbers-never-go-back ()
   ;; A replaced message keeps its number, and so does one dropped: the
   ;; next is numbered past them, by a restarted Romacs too, as the task's

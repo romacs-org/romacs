@@ -855,27 +855,25 @@ no longer waiting, or not its user's to change."
     t))
 
 (defun romacs-agent-queue-edit (session item text)
-  "Make ITEM, waiting for SESSION, say TEXT, in its place, and let it go:
-its kept record too.  Nil when ITEM is no
-longer waiting, or not its user's to change."
+  "Persist TEXT before changing ITEM in SESSION and releasing its hold.
+Return nil if ITEM is gone or not editable.  Signal a storage error."
   (when (romacs-agent--queue-mine session item)
-    (setf (romacs-agent-item-text item) text)
-    (romacs-agent--draft-edited session item)
-    ;; Its row as it is now, under the one key all its writes share: a
-    ;; retry of an older write never lands after this one.
-    (when (romacs-agent-item-kept item)
-      (romacs-agent-store-queued-put (romacs-agent-id session) item))
-    (romacs-agent-queue-hold session item nil)))
+    (let ((updated (copy-sequence item)) (inhibit-quit t))
+      (setf (romacs-agent-item-text updated) text)
+      (romacs-agent-store-queued-update (romacs-agent-id session) updated)
+      (setf (romacs-agent-item-text item) text)
+      (romacs-agent--draft-edited session item)
+      (romacs-agent-queue-hold session item nil))))
 
-(defun romacs-agent-queue-drop (session item)
+(defun romacs-agent-queue-drop (session item &optional signal-failure)
   "Take ITEM out of SESSION's queue, unsent, its kept record with it.
-Nil when ITEM is no longer waiting, not its user's to change, or its
-durable delete fails (leaving the draft queued in memory and on disk)."
+Return nil if ITEM is gone, not editable or the delete failed.
+With SIGNAL-FAILURE, signal a user error on a failed delete."
   (when (romacs-agent--queue-mine session item)
     (let ((unkept (romacs-agent--unkeep-item session item)))
       (if (eq (car-safe unkept) 'error)
           (progn
-            (message "Romacs: could not remove queued draft: %s"
+            (funcall (if signal-failure #'user-error #'message) "Message still queued: %s"
                      (if (consp (cadr unkept)) (error-message-string (cadr unkept)) (cadr unkept)))
             nil)
         (when (romacs-agent--dequeue session item t)
@@ -883,30 +881,25 @@ durable delete fails (leaving the draft queued in memory and on disk)."
           (romacs-agent--changed session)
           t)))))
 
+(defun romacs-agent--swap-places (item other)
+  "Exchange the queue positions and front flags of ITEM and OTHER."
+  (cl-rotatef (romacs-agent-item-position item) (romacs-agent-item-position other))
+  (cl-rotatef (romacs-agent-item-front item) (romacs-agent-item-front other)))
+
 (defun romacs-agent-queue-move (session item delta)
-  "Move ITEM DELTA places in SESSION's queue (-1 one sooner, 1 one later):
-it and the one there change places, positions and being put first, so
-a load merging kept messages keeps the order chosen; their kept rows
-with them.  Nil when ITEM is no longer waiting, not its
-user's to change, or has no place there."
+  "Move ITEM by DELTA in SESSION's queue, saving both positions together.
+Return nil if ITEM is gone, not editable or the new place is out of bounds.
+Signal a storage error before changing the queue."
   (let* ((queue (romacs-agent-queue session))
          (at (and (romacs-agent--queue-mine session item) (cl-position item queue)))
          (to (and at (+ at delta))))
     (when (and at (<= 0 to) (< to (length queue)))
-      (let* ((other (nth to queue))
-             (position (romacs-agent-item-position item))
-             (front (romacs-agent-item-front item)))
-        ;; The cells stay, their items change places: the tail holds.
-        (setf (nth at queue) other (nth to queue) item
-              (romacs-agent-item-position item) (romacs-agent-item-position other)
-              (romacs-agent-item-position other) position
-              (romacs-agent-item-front item) (romacs-agent-item-front other)
-              (romacs-agent-item-front other) front)
-        ;; The two rows as they are now, each under the one key all its
-        ;; writes share: an older write's retry never lands after these.
-        (dolist (moved (list item other))
-          (when (romacs-agent-item-kept moved)
-            (romacs-agent-store-queued-put (romacs-agent-id session) moved)))
+      (let* ((other (nth to queue)) (a (copy-sequence item)) (b (copy-sequence other))
+             (inhibit-quit t))
+        (romacs-agent--swap-places a b)
+        (romacs-agent-store-queued-update (romacs-agent-id session) a b)
+        (romacs-agent--swap-places item other)
+        (setf (nth at queue) other (nth to queue) item)
         (romacs-agent--dispatch-soon session)
         (romacs-agent--changed session)
         t))))
@@ -926,6 +919,7 @@ loaded or not."
 ;; worth having after a restart.
 
 (declare-function romacs-agent-store-queued-put "romacs-agent-store" (id item &optional done))
+(declare-function romacs-agent-store-queued-update "romacs-agent-store" (id &rest items))
 (declare-function romacs-agent-store-queued "romacs-agent-store" (id))
 (declare-function romacs-agent-store-queued-delete "romacs-agent-store" (id item-id &optional done))
 (declare-function romacs-agent-store-queued-clear "romacs-agent-store" (id))

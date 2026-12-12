@@ -11,8 +11,8 @@
   (require 'romacs-agent-claude)
   (require 'romacs-agent-log)
   (require 'romacs-agent-menu))
-(require 'romacs-agent-test-attached)
-(require 'romacs-agent-test-stored)
+(dolist (helper '(romacs-agent-test-attached romacs-agent-test-stored))
+  (require helper (expand-file-name (symbol-name helper) (file-name-directory (or (macroexp-file-name) buffer-file-name)))))
 
 ;; These tests start no supervisor or harness.
 (advice-add 'romacs-agent--check-companions :override #'ignore)
@@ -84,6 +84,35 @@
   "Point to the Nth queued row, by n from the transcript's end."
   (goto-char romacs-agent-log--end)
   (dotimes (_ n) (romacs-agent-log-queue-tests--key romacs-agent-log-queue-map "n")))
+
+(ert-deftest romacs-agent-log-queue-failed-changes-stay-pending ()
+  (romacs-agent-test-with-store
+    (make-directory (file-name-directory (romacs-agent-store--file)) t)
+    (let* ((id "abcdabcd-0000-4000-8000-000000000000")
+           (session (romacs-agent-test-attach (romacs-agent--make :id id :harness 'claude :state 'running) t))
+           (sent nil))
+      (romacs-agent-log-queue-tests--writing sent
+        (romacs-agent-log-queue-tests--chat session
+          (romacs-agent-log-queue-tests--queue "first")
+          (romacs-agent-log-queue-tests--queue "second")
+          (romacs-agent-log-queue-tests--row 1)
+          (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file) (lambda (&rest _) (error "disk full"))))
+            (dolist (command '(romacs-agent-log-queue-drop romacs-agent-log-queue-later))
+              (should (string-match-p "disk full" (error-message-string (should-error (funcall command))))))
+            (romacs-agent-log-queue-edit)
+            (romacs-agent-log-queue-tests--compose "edited")
+            (should (string-match-p "disk full" (error-message-string (should-error (romacs-agent-log-queue-put-back))))))
+          (should (equal (romacs-agent-log--draft-raw) "edited"))
+          (should (eq romacs-agent-log-queue--editing (car (romacs-agent-queue session))))
+          (should (romacs-agent-item-held romacs-agent-log-queue--editing))
+          (should (equal (mapcar #'car (romacs-agent-queue session)) '("first" "second")))
+          (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first" "second")))
+          (romacs-agent-log-queue-put-back)
+          (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("edited" "second")))
+          (should-not sent))
+        (let ((fresh (romacs-agent-test-attach (romacs-agent--make :id id :harness 'claude :state 'idle) t)))
+          (romacs-agent-store--requeue fresh nil)
+          (should (equal sent '("edited"))))))))
 
 (ert-deftest romacs-agent-log-queue-acceptance ()
   ;; Three queued as the user does; the second edited in the composer, the
