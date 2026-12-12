@@ -529,6 +529,34 @@ as it is: a rebuild would close the columns."
 
 ;;;; Romacs Org Chrome (Headings, Blocks, Study Polish)
 
+(ert-deftest romacs-org-chrome-narrowed-refresh-keeps-whole-document ()
+  "Refresh and cycle in a subtree without losing the rest of the chrome."
+  (require 'romacs-org-chrome)
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "#+title: Notes\n* First\n#+begin_quote\nA\n#+end_quote\n"
+            (make-string 3000 ?x) "\n* Later\n#+begin_quote\nB\n#+end_quote\n")
+    (org-mode)
+    (romacs-org-chrome-mode 1)
+    (let ((text (buffer-string))
+          (undo buffer-undo-list))
+      (dolist (heading '("* Later" "* First"))
+        (goto-char (point-min))
+        (search-forward heading)
+        (org-narrow-to-subtree)
+        (let ((bounds (list (point-min) (point) (point-max))))
+          (romacs-org-chrome-refresh)
+          (romacs-org-chrome--on-cycle 'subtree)
+          (should (equal bounds (list (point-min) (point) (point-max)))))
+        (widen)
+        (should (equal text (buffer-string)))
+        (should (eq undo buffer-undo-list))
+        (let ((kinds (mapcar (lambda (ov) (overlay-get ov 'romacs-org-chrome))
+                             (overlays-in (point-min) (point-max)))))
+          (should (= (cl-count 'title kinds) 1))
+          (should (= (cl-count 'heading kinds) 2))
+          (should (= (cl-count 'block-end kinds) 2)))))))
+
 (ert-deftest romacs-org-chrome-styles-headings-blocks-and-arrows ()
   "Headings get geometric markers and level-1 trailing rules; blocks get rails;
 prose arrows prettify while src blocks stay untouched; mode off restores all."

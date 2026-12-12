@@ -13,11 +13,11 @@
 
 (require 'cl-lib)
 (require 'face-remap)
+(require 'org-macs)
 (require 'romacs-ui)
 (require 'romacs-ui-faces)
 (require 'romacs-org-motion)
 
-(declare-function org-invisible-p "org-macs" (&optional pos folding-only))
 (declare-function org-end-of-subtree "org" (&optional invisible-ok to-heading element))
 (declare-function org-entry-is-done-p "org" ())
 (declare-function romacs-color-from-oklab "crates/romacs-vm/src/prims/colour.rs" (lab))
@@ -362,7 +362,7 @@ BOL is nil before the first level-1 heading; END is the next one's start."
     (romacs-org-chrome--cache-active-l1 (romacs-org-chrome--l1-section))
     (let ((active-bol (and romacs-org-chrome--active-l1
                            (marker-position romacs-org-chrome--active-l1))))
-      (save-excursion
+      (org-with-wide-buffer
         (goto-char (point-min))
         (while (re-search-forward "^\\(\\*+\\) " nil t)
           (let* ((bol (match-beginning 0))
@@ -382,7 +382,7 @@ BOL is nil before the first level-1 heading; END is the next one's start."
   "Give `#+title:' the muted label `#+author:' and `#+date:' wear."
   (romacs-org-chrome--clear-title)
   (when romacs-org-chrome-title
-    (save-excursion
+    (org-with-wide-buffer
       (goto-char (point-min))
       (let ((case-fold-search t))
         (when (re-search-forward "^\\([ \t]*#\\+title:\\)[ \t]*\\(.*\\)$" (min (point-max) 2048) t)
@@ -458,7 +458,7 @@ O(1): only the overlays on point's line and the one cap revealed before."
   "Rebuild continuous-rail overlays for Org blocks in this buffer."
   (romacs-org-chrome--clear-blocks)
   (when romacs-org-chrome-blocks
-    (save-excursion
+    (org-with-wide-buffer
       (goto-char (point-min))
       (let ((case-fold-search t))
         (while (re-search-forward "^[ \t]*#\\+begin_\\([^ \t\n]+\\)\\(.*\\)$" nil t)
