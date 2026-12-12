@@ -459,6 +459,18 @@ of the piece of advice."
 (defsubst advice--strip-macro (x)
   (if (eq 'macro (car-safe x)) (cdr x) x))
 
+(defun advice--set-macro-expander (symbol expander)
+  "Keep SYMBOL's macro descriptor and publish EXPANDER to the compiler."
+  (let ((cell (symbol-function symbol)))
+    (setcdr cell expander)
+    (fset symbol cell)
+    expander))
+
+(defun advice--macro-expander (symbol)
+  "Return the expander of the macro named SYMBOL."
+  (declare (gv-setter advice--set-macro-expander))
+  (cdr (symbol-function symbol)))
+
 (defun advice--symbol-function (symbol)
   ;; The value conceptually stored in `symbol-function' is split into two
   ;; parts:
@@ -521,7 +533,7 @@ HOW can be one of:
 	 (nf (advice--normalize symbol f)))
     (unless (eq f nf) (fset symbol nf))
     (add-function how (cond
-                       ((eq (car-safe nf) 'macro) (cdr nf))
+                       ((eq (car-safe nf) 'macro) (advice--macro-expander symbol))
                        ;; Reasons to delay installation of the advice:
                        ;; - If the function is not yet defined, installing
                        ;;   the advice would affect `fboundp'ness.
@@ -577,7 +589,7 @@ of the piece of advice."
     (remove-function (cond ;This is `advice--symbol-function' but as a "place".
                       ((get symbol 'advice--pending)
                        (get symbol 'advice--pending))
-                      ((eq (car-safe f) 'macro) (cdr f))
+                      ((eq (car-safe f) 'macro) (advice--macro-expander symbol))
                       (t (symbol-function symbol)))
                      function)
     (unless (advice--p (advice--symbol-function symbol))

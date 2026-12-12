@@ -131,6 +131,18 @@ fn infinities_and_nans_read_as_gnu_reads_them() {
     assert_eq!(actual, String::from_utf8(output.stdout).unwrap());
 }
 
+/// Unescaped these names read as numbers, but an interned symbol must
+/// survive the same print/read round trip as an ordinary name.
+#[test]
+fn numeric_symbol_names_round_trip_through_the_reader() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    for token in ["1E+NaN", "1e+NaN", "+7.0e+NaN", "-3.5e+NaN", "1E+INF", "-1e+INF", "1e2", "42.", "42", "ordinary"] {
+        let source = format!("(let ((sym (intern {token:?}))) (eq sym (read (prin1-to-string sym))))");
+        assert_eq!(vm.eval_source(&source).and_then(romacs_vm::Local::display).as_deref(), Ok("t"), "{token}");
+    }
+}
+
 /// A NaN literal in source, as subr-tests.el's `(oddp 3.0e+NaN)` reads
 /// it: a float inside a form and a list, printed as pinned GNU prints it.
 #[test]
