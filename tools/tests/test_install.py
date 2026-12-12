@@ -245,6 +245,80 @@ class InstallTests(unittest.TestCase):
         entry = (self.home / '.local/share/applications/romacs.desktop').read_text()
         self.assertEqual(entry, f'Exec="{self.home}/.local/bin/romacs" %F\n')
 
+    def test_desktop_and_icon_follow_the_data_home(self):
+        xdg = self.root / 'desktop data'
+        default = self.home / '.local/share'
+        for value, data in ((str(xdg), xdg), ('relative', default)):
+            with self.subTest(value=value):
+                env = {'XDG_DATA_HOME': value}
+                run = self.run_script('--no-cef', env_extra=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                desktop = data / 'applications/romacs.desktop'
+                icon = data / 'icons/hicolor/scalable/apps/romacs.svg'
+                self.assertTrue(desktop.is_file())
+                self.assertEqual(icon.read_bytes(), (self.prefix / 'share/icons/hicolor/scalable/apps/romacs.svg').read_bytes())
+                run = self.run_script('--uninstall', env_extra=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertFalse(desktop.exists())
+                self.assertFalse(icon.exists())
+
+    def test_upgrade_moves_legacy_desktop_files_to_xdg(self):
+        xdg = self.root / 'desktop data'
+        env = {'XDG_DATA_HOME': str(xdg)}
+        old = self.home / '.local/share'
+        files = ['applications/romacs.desktop', 'icons/hicolor/scalable/apps/romacs.svg']
+        self.assertEqual(self.run_script('--no-cef').returncode, 0)
+        expected = {p: (old / p).read_bytes() for p in files}
+        stubs = self.root / 'interrupt'
+        stub(stubs, 'update-desktop-database', 'kill -INT $PPID\n')
+        run = self.run_script('--no-cef', path=f'{stubs}{os.pathsep}{self.base_path}', env_extra=env)
+        self.assertEqual(run.returncode, 130, run.stderr)
+        for path, data in expected.items():
+            self.assertEqual((old / path).read_bytes(), data)
+            self.assertFalse((xdg / path).exists())
+        for _ in range(2):
+            run = self.run_script('--no-cef', env_extra=env)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            for path, data in expected.items():
+                self.assertEqual((xdg / path).read_bytes(), data)
+                self.assertFalse((old / path).exists())
+
+    def test_legacy_install_does_not_own_custom_xdg_files(self):
+        xdg = self.root / 'desktop data'
+        env = {'XDG_DATA_HOME': str(xdg)}
+        self.assertEqual(self.run_script('--no-cef').returncode, 0)
+        old = self.home / '.local/share'
+        files = ['applications/romacs.desktop', 'icons/hicolor/scalable/apps/romacs.svg']
+        for path in files:
+            (xdg / path).parent.mkdir(parents=True)
+            (xdg / path).write_text('my file')
+        run = self.run_script('--no-cef', env_extra=env)
+        self.assertNotEqual(run.returncode, 0)
+        for path in files:
+            self.assertEqual((xdg / path).read_text(), 'my file')
+            self.assertTrue((old / path).exists())
+        run = self.run_script('--uninstall', env_extra=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for path in files:
+            self.assertEqual((xdg / path).read_text(), 'my file')
+            self.assertFalse((old / path).exists())
+
+    def test_legacy_uninstall_keeps_everything_if_comparison_fails(self):
+        env = {'XDG_DATA_HOME': str(self.root / 'desktop data')}
+        self.assertEqual(self.run_script('--no-cef').returncode, 0)
+        (self.prefix / 'kept').write_text('still here\n')
+        before = self.installed_state()
+        missing = path_without(self.root, self.base_path, 'cmp')
+        broken = self.root / 'broken'
+        stub(broken, 'cmp', 'case "$3" in *.svg) exit 2 ;; esac\n'
+             f'exec "{shutil.which("cmp")}" "$@"\n')
+        for path in [missing, f'{broken}{os.pathsep}{self.base_path}']:
+            with self.subTest(missing=path == missing):
+                run = self.run_script('--uninstall', path=path, env_extra=env)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn(b'cmp', run.stderr)
+                self.assertEqual(self.installed_state(), before)
+
     def test_a_reinstall_leaves_nothing_of_the_old_tree(self):
         self.run_script('--no-compile')
         (self.prefix / 'stale').write_text('old\n')

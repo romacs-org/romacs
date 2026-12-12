@@ -164,4 +164,8 @@ cargo build --release --locked -p romacs-vm-gui
 tools/romacs
 ```
 
+To register this checkout with your desktop and show its icon in the dock,
+run `python3 tools/install-desktop`. Keep the checkout in place while using
+its launcher.
+
 See [NOTICE](NOTICE) for Romacs's relation to GNU Emacs.

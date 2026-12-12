@@ -40,7 +40,6 @@ name=''
 opt=$HOME/.local/opt
 prefix=''
 bin=$HOME/.local/bin
-share=$HOME/.local/share
 # XDG: a relative XDG_DATA_HOME is invalid and ignored.
 case ${XDG_DATA_HOME:-} in
     /*) data_home=$XDG_DATA_HOME ;;
@@ -50,10 +49,13 @@ cef_dir=$data_home/romacs/cef
 cef_marker=.romacs-installer-managed
 launcher=$bin/romacs
 install_lock=$HOME/.local/.romacs-install.lock
-desktop_file=$share/applications/romacs.desktop
-icon_file=$share/icons/hicolor/scalable/apps/romacs.svg
+desktop_path=applications/romacs.desktop
+icon_path=icons/hicolor/scalable/apps/romacs.svg
+desktop_file=$data_home/$desktop_path
+icon_file=$data_home/$icon_path
 # The files outside $prefix a release writes; a rollback puts each back.
 integration=("$launcher" "$desktop_file" "$icon_file")
+legacy_desktop=()
 staging=''
 icon_tmp=''
 desktop_tmp=''
@@ -441,12 +443,13 @@ install_libraries() {
 check_tools() {
     local tool command
     local -a missing=() pkgs=()
-    for tool in curl tar gzip sha256sum mktemp flock; do
+    for tool in curl tar gzip sha256sum mktemp flock cmp; do
         command -v "$tool" >/dev/null 2>&1 && continue
         missing+=("$tool")
         case $tool in
             sha256sum | mktemp) pkgs+=(coreutils) ;;
             flock)     pkgs+=(util-linux) ;;
+            cmp)       pkgs+=(diffutils) ;;
             *)         pkgs+=("$tool") ;;
         esac
     done
@@ -585,7 +588,37 @@ write_desktop_entry() {
             'Exec=romacs' | 'Exec=romacs '*) line="Exec=$exec${line#Exec=romacs}" ;;
         esac
         printf '%s\n' "$line"
-    done <"$prefix/share/applications/romacs.desktop"
+    done <"$prefix/share/$desktop_path"
+}
+
+# An older installer always wrote both files in ~/.local/share. Compare
+# them to the installed release before moving or removing them.
+desktop_asset_is_ours() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -f "$prefix/share/$2" ] || return 1
+    command -v cmp >/dev/null 2>&1 || die 'comparing desktop files requires cmp (diffutils).'
+    case $2 in
+        *.desktop) write_desktop_entry | cmp -s - "$1" ;;
+        *) cmp -s "$prefix/share/$2" "$1" ;;
+    esac && return 0
+    [ "$?" -eq 1 ] || die "cmp failed while checking $(tilde "$1")."
+    return 1
+}
+
+prepare_desktop_move() {
+    local path old new
+    [ "$data_home" != "$HOME/.local/share" ] || return 0
+    for path in "$desktop_path" "$icon_path"; do
+        new=$data_home/$path
+        old=$HOME/.local/share/$path
+        if [ -e "$new" ] || [ -L "$new" ]; then
+            desktop_asset_is_ours "$new" "$path" ||
+                die "$(tilde "$new") already exists and isn't this installer's; move it and run this again."
+        fi
+        if [[ ! "${old%/*}" -ef "${new%/*}" ]] && desktop_asset_is_ours "$old" "$path"; then
+            legacy_desktop+=("$old")
+        fi
+    done
+    integration+=("${legacy_desktop[@]}")
 }
 
 # Hold the install lock until this installer exits, so that two installs,
@@ -604,6 +637,7 @@ lock_install() {
 place_release() {
     local i
     lock_install
+    prepare_desktop_move
     mkdir -p -- "$opt" "$bin" "${desktop_file%/*}" "${icon_file%/*}"
     staging=$(mktemp -d "$opt/.romacs-new.XXXXXX")
     tar -xzf "$1" -C "$staging" || die "couldn't unpack the release; nothing was installed."
@@ -620,7 +654,7 @@ place_release() {
     # Each is written beside its destination and renamed into place: one
     # that is a symlink is replaced, never written through.
     icon_tmp=$(mktemp "${icon_file%/*}/.romacs-install.XXXXXX")
-    cp -- "$prefix/share/icons/hicolor/scalable/apps/romacs.svg" "$icon_tmp"
+    cp -- "$prefix/share/$icon_path" "$icon_tmp"
     chmod 0644 -- "$icon_tmp"
     mv -T -- "$icon_tmp" "$icon_file"
     icon_tmp=''
@@ -629,6 +663,7 @@ place_release() {
     chmod 0644 -- "$desktop_tmp"
     mv -T -- "$desktop_tmp" "$desktop_file"
     desktop_tmp=''
+    if [ "${#legacy_desktop[@]}" -gt 0 ]; then rm -f -- "${legacy_desktop[@]}"; fi
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database -q "${desktop_file%/*}" || true
     fi
@@ -968,6 +1003,24 @@ other_arch_installed() {
     return 1
 }
 
+remove_desktop_files() {
+    local dir path
+    local -a dirs=("$data_home") files=()
+    if [ "$data_home" != "$HOME/.local/share" ]; then dirs+=("$HOME/.local/share"); fi
+    # Finish all comparisons before removing anything, so a failed read is retryable.
+    for dir in "${dirs[@]}"; do
+        for path in "$desktop_path" "$icon_path"; do
+            if desktop_asset_is_ours "$dir/$path" "$path"; then files+=("$dir/$path"); fi
+        done
+    done
+    if [ "${#files[@]}" -gt 0 ]; then rm -f -- "${files[@]}"; fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        for dir in "${dirs[@]}"; do
+            update-desktop-database -q "$dir/applications" 2>/dev/null || true
+        done
+    fi
+}
+
 uninstall() {
     lock_install
     if ! launcher_is_ours && [ ! -e "$prefix" ]; then
@@ -976,18 +1029,15 @@ uninstall() {
             return 0
         fi
     fi
-    if launcher_is_ours; then rm -f -- "$launcher"; fi
-    rm -rf -- "$prefix"
     if ! other_arch_installed; then
-        rm -f -- "$desktop_file" "$icon_file"
-        if command -v update-desktop-database >/dev/null 2>&1; then
-            update-desktop-database -q "${desktop_file%/*}" 2>/dev/null || true
-        fi
+        remove_desktop_files
         # Only a CEF runtime this installer placed; never a hand-installed one.
         if [ -f "$cef_dir/$cef_marker" ]; then
             rm -rf -- "$cef_dir"
         fi
     fi
+    if launcher_is_ours; then rm -f -- "$launcher"; fi
+    rm -rf -- "$prefix"
     ok 'Removed Romacs; your init and data stay where they were.'
 }
 
