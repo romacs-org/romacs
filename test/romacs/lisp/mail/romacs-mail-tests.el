@@ -2612,6 +2612,47 @@ search again, as for changed mail, keeps the row at point."
           (romacs-mail-html--delete-temp other (file-name-directory other))
           (should (file-exists-p other)))))))
 
+(ert-deftest romacs-mail-html-browser-failure-releases-only-the-unopened-file ()
+  "Discard failed opens and reloads without losing the previous document."
+  (let* ((romacs-mail-html-window 'same)
+         (romacs-mail--conn nil)
+         (msg (romacs-agent-rpc-object "id" 30 "subject" "Failure" "has_html" t))
+         (dir (make-temp-file "rmail-failed" t))
+         (old (expand-file-name "html-30-123-1.html" dir))
+         (new (expand-file-name "html-30-123-2.html" dir))
+         (browser (generate-new-buffer "*web*"))
+         callback failure)
+    (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
+              ((symbol-function 'romacs-mail-request)
+               (lambda (_method _params cb) (setq callback cb)))
+              ((symbol-function 'romacs-browser-open-url)
+               (lambda (_url &optional _fresh)
+                 (if failure (signal failure '("Browser stopped")) browser))))
+      (unwind-protect
+          (progn
+            (with-temp-file old (insert "old"))
+            (romacs-mail-html-open-message msg)
+            (funcall callback (romacs-agent-rpc-object "path" old "tmp_dir" dir) nil)
+            (dolist (action '(open reload))
+              (dolist (reason '(error quit))
+                (with-temp-file new (insert "new"))
+                (if (eq action 'open)
+                    (romacs-mail-html-open-message msg)
+                  (with-current-buffer browser (romacs-mail-html-toggle-remote-media)))
+                (setq failure reason)
+                (should (eq reason
+                            (condition-case err
+                                (funcall callback (romacs-agent-rpc-object "path" new "tmp_dir" dir) nil)
+                              ((error quit) (car err)))))
+                (should-not (file-exists-p new))
+                (should (file-exists-p old))
+                (should (equal old (buffer-local-value 'romacs-mail-html--temp-file browser)))
+                (should-not (buffer-local-value 'romacs-mail-html--remote-media browser))))
+            (kill-buffer browser)
+            (should-not (file-exists-p old)))
+        (when (buffer-live-p browser) (kill-buffer browser))
+        (delete-directory dir t)))))
+
 (defun romacs-mail-tests--html-show-result (id)
   "Return a single HTML message for the show request for ID."
   (romacs-agent-rpc-object
