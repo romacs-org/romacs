@@ -2653,6 +2653,49 @@ search again, as for changed mail, keeps the row at point."
         (when (buffer-live-p browser) (kill-buffer browser))
         (delete-directory dir t)))))
 
+(ert-deftest romacs-mail-html-reload-owns-the-buffer-returned-after-page-close ()
+  "A replacement browser owns the new document and its remote-media setting."
+  (require 'romacs-browser-mode)
+  (let* ((romacs-mail-html-window 'same)
+         (romacs-mail--conn nil)
+         (msg (romacs-agent-rpc-object "id" 30 "subject" "Closed" "has_html" t))
+         (dir (make-temp-file "rmail-closed" t))
+         (old (expand-file-name "html-30-123-1.html" dir))
+         (new (expand-file-name "html-30-123-2.html" dir))
+         (original (generate-new-buffer "*web*"))
+         (replacement (generate-new-buffer "*web*"))
+         (browsers (list original replacement))
+         callback)
+    (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
+              ((symbol-function 'romacs-mail-request)
+               (lambda (_method _params cb) (setq callback cb)))
+              ((symbol-function 'romacs-browser-make-buffer) (lambda (_url) (pop browsers))))
+      (unwind-protect
+          (save-window-excursion
+            (dolist (buf browsers) (with-current-buffer buf (romacs-browser-mode)))
+            (with-temp-file old (insert "old"))
+            (with-temp-file new (insert "new"))
+            (romacs-mail-html-open-message msg)
+            (funcall callback (romacs-agent-rpc-object "path" old "tmp_dir" dir) nil)
+            (with-current-buffer original
+              (should-not romacs-browser-page)
+              (romacs-mail-html-toggle-remote-media))
+            (funcall callback (romacs-agent-rpc-object "path" new "tmp_dir" dir) nil)
+            (with-current-buffer replacement
+              (should romacs-mail-html-view-mode)
+              (should (eq romacs-mail-html--message msg))
+              (should romacs-mail-html--remote-media)
+              (should (equal romacs-mail-html--temp-file new)))
+            (should-not (buffer-local-value 'romacs-mail-html--remote-media original))
+            (kill-buffer original)
+            (should-not (file-exists-p old))
+            (should (file-exists-p new))
+            (kill-buffer replacement)
+            (should-not (file-exists-p new)))
+        (dolist (buf (list original replacement))
+          (when (buffer-live-p buf) (kill-buffer buf)))
+        (delete-directory dir t)))))
+
 (defun romacs-mail-tests--html-show-result (id)
   "Return a single HTML message for the show request for ID."
   (romacs-agent-rpc-object
