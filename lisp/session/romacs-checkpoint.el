@@ -450,7 +450,7 @@ said in the echo area when called interactively."
 
 ;;;; Starting
 
-(defun romacs-checkpoint--restart-under-way-p ()
+(defun romacs-checkpoint-restart-under-way-p ()
   "Non-nil when this session restores a planned restart's image: the
 server adopted one, `--restore' started it, or its restore ran or waits."
   (or romacs-checkpoint--inhibit-recovery
@@ -467,7 +467,7 @@ server adopted one, `--restore' started it, or its restore ran or waits."
 (defun romacs-checkpoint--startup-check ()
   "At a session's start, recover the stale checkpoints, or say there are
 some (`romacs-checkpoint-auto-recover'); not after a planned restart."
-  (unless (romacs-checkpoint--restart-under-way-p)
+  (unless (romacs-checkpoint-restart-under-way-p)
     (if romacs-checkpoint-auto-recover
         (romacs-checkpoint--announce (romacs-checkpoint-recover))
       (when-let* ((stale (romacs-checkpoint-stale)))

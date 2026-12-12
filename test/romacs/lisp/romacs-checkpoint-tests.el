@@ -555,17 +555,17 @@ knows; and an indirect buffer of it, edited."
   (rct--with
     (let ((warm-restart-directory rct-root) (romacs-server-name nil) (command-line-args '("romacs")))
       (cl-letf (((symbol-function 'romacs-checkpoint--read-file) #'ignore))
-        (should-not (romacs-checkpoint--restart-under-way-p))
+        (should-not (romacs-checkpoint-restart-under-way-p))
         (let ((command-line-args '("romacs" "--restore" "x.image")))
-          (should (romacs-checkpoint--restart-under-way-p)))
+          (should (romacs-checkpoint-restart-under-way-p)))
         (let ((timer (run-at-time 3600 nil #'warm-restart--restore-later "x.image")))
-          (unwind-protect (should (romacs-checkpoint--restart-under-way-p)) (cancel-timer timer)))
+          (unwind-protect (should (romacs-checkpoint-restart-under-way-p)) (cancel-timer timer)))
         (let ((romacs-server-name "probe"))
-          (should-not (romacs-checkpoint--restart-under-way-p))
+          (should-not (romacs-checkpoint-restart-under-way-p))
           (write-region "x.image" nil (expand-file-name "pending-probe" rct-root))
-          (should (romacs-checkpoint--restart-under-way-p))))
+          (should (romacs-checkpoint-restart-under-way-p))))
       ;; This process's own command line.
-      (should-not (romacs-checkpoint--restart-under-way-p)))))
+      (should-not (romacs-checkpoint-restart-under-way-p)))))
 
 ;;;; What never reaches the disk
 
