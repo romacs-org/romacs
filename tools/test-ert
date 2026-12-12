@@ -4,7 +4,7 @@
 As GNU's test/Makefile.in runs its own: each test file in a fresh process with
 a private HOME and the run's short, private XDG_RUNTIME_DIR, under SELECTOR,
 the default leaving out expensive and unstable tests.  With neither --module
-nor --file, every bundled package with suites runs.  A suite is a file under
+nor --file, every suite runs.  A suite is a file under
 test/packages (the bundled packages') or
 test/romacs/lisp (Romacs's own Lisp's) that defines a test; the rest are
 support files its suites require.  The run first prepares one batch world in a
@@ -95,8 +95,8 @@ def module_suites(module, bases):
     return sorted({p for tests in SUITES for pattern in patterns for p in tests.rglob(pattern) if is_suite(p)})
 
 
-def all_suites(bases):
-    return [p for d in packages(bases) for p in suites_under(d)]
+def all_suites():
+    return [p for root in SUITES for p in suites_under(root)]
 
 
 def driver(path, selector):
@@ -252,7 +252,7 @@ def selection(args, bases):
         return sorted({p.resolve() for p in files})
     if args.module:
         return module_suites(args.module, bases)
-    return all_suites(bases)
+    return all_suites()
 
 
 def runtime_directory():

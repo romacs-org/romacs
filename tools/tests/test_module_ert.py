@@ -367,6 +367,15 @@ signal.pause()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('EMPTY', result.stdout)
 
+    def test_default_covers_packages_and_loose_and_nested_editor_suites_once(self):
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        files = runner['all_suites']()
+        self.assertEqual(len(files), len(set(files)))
+        self.assertIn(ROOT / 'test/packages/gnosis/gnosis-test-demo.el', files)
+        self.assertIn(ROOT / 'test/romacs/lisp/edit-loops-tests.el', files)
+        self.assertIn(ROOT / 'test/romacs/lisp/mail/romacs-mail-tests.el', files)
+        self.assertNotIn(ROOT / 'test/romacs/lisp/romacs-agent-test-stored.el', files)
+
     def test_package_selection_keeps_suites_and_leaves_support_to_require(self):
         select = runpy.run_path(str(ROOT / 'tools/test-ert'))
         names = {path.name for path in select['module_suites']('gnosis', select['directories'](ROOT))}
