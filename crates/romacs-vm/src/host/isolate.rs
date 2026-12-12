@@ -271,7 +271,7 @@ pub fn user_signal_waiting(mask: u8) -> bool {
 // HOST(take): takes a signal the host delivered: consumed, nonblocking
 pub fn take_user_signals(mask: u8) -> bool {
     USER_SIGNALS.iter().enumerate().filter(|&(i, count)| {
-        mask & 1 << i != 0 && count.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
+        mask & 1 << i != 0 && count.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
     }).count() != 0
 }
 
@@ -287,7 +287,7 @@ pub fn catch_user_signals() -> io::Result<()> {
 // HOST(take): takes a signal the host delivered: consumed, nonblocking
 pub fn take_user_signal() -> Option<&'static str> {
     USER_SIGNALS.iter().zip(USER_SIGNAL_EVENTS).find_map(|(count, (_, event))| {
-        count.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+        count.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .ok().map(|_| event)
     })
 }

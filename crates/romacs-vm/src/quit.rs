@@ -268,7 +268,7 @@ impl QuitSignal {
 
     fn try_interrupt(&self) -> Interrupt {
         let mut outcome = Interrupt::Queued;
-        let _ = self.word.fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
+        let _ = self.word.try_update(Ordering::AcqRel, Ordering::Acquire, |word| {
             if word & BUSY == 0 {
                 outcome = Interrupt::Queued;
                 return None;
@@ -325,7 +325,7 @@ impl QuitSignal {
         // Pair the idle publication with the host's completion-watch load.
         let order = if busy { Ordering::AcqRel } else { Ordering::SeqCst };
         let bits = state.to_bits();
-        let previous = self.word.fetch_update(order, Ordering::Acquire, |word| {
+        let previous = self.word.try_update(order, Ordering::Acquire, |word| {
             Some(if busy {
                 (word & !BUSY_MODE_BITS) | bits
             } else if keep_input {
@@ -436,7 +436,7 @@ impl QuitSignal {
 
     /// A synchronous child uses one press to interrupt and the next to kill.
     pub(crate) fn take_one(&self) -> u32 {
-        u32::from(self.word.fetch_update(Ordering::AcqRel, Ordering::Acquire, |word|
+        u32::from(self.word.try_update(Ordering::AcqRel, Ordering::Acquire, |word|
             (word & PRESSES != 0).then(|| word - 1)).is_ok())
     }
 

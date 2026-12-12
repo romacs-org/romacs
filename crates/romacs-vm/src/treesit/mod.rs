@@ -135,7 +135,7 @@ pub(crate) struct EarlySlot;
 impl EarlySlot {
     /// A slot, unless too many are running.
     pub(crate) fn take() -> Option<Self> {
-        EARLY_RUNNING.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < EARLY_LIMIT).then_some(n + 1)).ok().map(|_| EarlySlot)
+        EARLY_RUNNING.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < EARLY_LIMIT).then_some(n + 1)).ok().map(|_| EarlySlot)
     }
 }
 /// Whether no thread holds a frozen text, which shares its rope's reference
