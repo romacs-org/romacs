@@ -64,6 +64,8 @@ reply context.  Nil disables automatic quote folding."
   "Hash table caching decoded body plists (:text :html :sig-status :sig-info).")
 (defvar-local romacs-mail-show--generation 0
   "Monotonic generation guarding async `show' replies for this buffer.")
+(defvar-local romacs-mail-show--visit nil
+  "Identity of the current selection, preserved across tag refreshes.")
 (defvar-local romacs-mail-show--rendered nil
   "Ids of the messages last rendered, to keep the view when they render again.")
 (defvar-local romacs-mail-show--rendering nil
@@ -558,15 +560,15 @@ render ends."
 
 (defun romacs-mail-show--apply-fetch (thread-id one mark-read result)
   "Render `show' RESULT for THREAD-ID, marking unread when MARK-READ is non-nil."
-  (let* ((vec (and (hash-table-p result) (gethash "messages" result)))
+  (let* ((buf (current-buffer)) (visit romacs-mail-show--visit)
+         (vec (and (hash-table-p result) (gethash "messages" result)))
          (msgs (and (vectorp vec) (append vec nil))))
     (setq-local romacs-mail-author-palette
                 (if (buffer-live-p romacs-mail-show--tree)
                     (buffer-local-value 'romacs-mail-author-palette romacs-mail-show--tree)
                   (romacs-mail-author-palette msgs)))
     (setq romacs-mail-show--messages msgs
-          romacs-mail-show--expanded
-          (or romacs-mail-show--expanded (romacs-mail-show--initial-expanded msgs)))
+          romacs-mail-show--expanded (or romacs-mail-show--expanded (romacs-mail-show--initial-expanded msgs)))
     (when msgs (romacs-mail-rename-for-subject "*romacs-mail-message:" "Message" (gethash "subject" (car msgs))))
     (romacs-mail-show--render)
     (when mark-read
@@ -576,19 +578,17 @@ render ends."
               (romacs-mail-tag-message (gethash "message_id" (car msgs)) nil '("unread"))
               (when-let* ((on-read (romacs-mail-show--tree-op :read))) (funcall on-read one)))
           (romacs-mail-tag-thread thread-id nil '("unread"))))
-      (when-let* ((win (get-buffer-window (current-buffer))))
-        (let ((buf (current-buffer)))
-          (romacs-mail-html-maybe-auto-open
-           msgs (lambda (m) (romacs-mail-show--message-data m t))
-           (list :buffer buf :window win
-                 :valid-p (lambda ()
-                            (and (eql (buffer-local-value 'romacs-mail-show--thread-id buf) thread-id)
-                                 (eql (buffer-local-value 'romacs-mail-show--message-id buf) one))))))))))
+      (when-let* ((win (get-buffer-window buf)))
+        (romacs-mail-html-maybe-auto-open
+         msgs (lambda (m) (romacs-mail-show--message-data m t))
+         (list :buffer buf :window win
+               :valid-p (lambda () (eq visit (buffer-local-value 'romacs-mail-show--visit buf)))))))))
 
 (defun romacs-mail-show--fetch (thread-id &optional mark-read)
   "Fetch THREAD-ID asynchronously and render it in the current buffer.
 In a buffer showing one message, fetch only `romacs-mail-show--message-id'.
 When MARK-READ is non-nil, remove `unread' if any message shown is unread."
+  (when mark-read (setq romacs-mail-show--visit (cons thread-id romacs-mail-show--message-id)))
   (if romacs-mail-show--rendering
       (setq romacs-mail-show--pending-refresh t)
     (let ((buf (current-buffer))
