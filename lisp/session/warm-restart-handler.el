@@ -30,11 +30,12 @@
 A desktop restore handler may set this to t (only when `eq' to `armed')
 and return nil to decline restoring a buffer without error or rescue.")
 
-(defun warm-restart--call-desktop-handler (handler record dirname)
-  "Call desktop HANDLER for RECORD under DIRNAME's desktop dynamic bindings.
-Return `:skipped' when HANDLER explicitly declined, otherwise HANDLER's
-return value."
+(defun warm-restart--call-desktop-handler (record dirname buffers)
+  "Call RECORD's desktop handler with DIRNAME's bindings, returning its buffer.
+Record an explicit decline in BUFFERS with a nil value for RECORD's id."
   (let* ((mode (plist-get record :mode))
+         (handler (or (cdr (assq mode desktop-buffer-mode-handlers))
+                      (error "No desktop handler for %s" mode)))
          (desktop-buffer-file-name (plist-get record :file))
          (desktop-buffer-name (plist-get record :name))
          (desktop-buffer-major-mode mode)
@@ -51,7 +52,9 @@ return value."
          (warm-restart-handler-skipped 'armed)
          (buffer (save-current-buffer
                    (funcall handler desktop-buffer-file-name desktop-buffer-name desktop-buffer-misc))))
-    (if (eq warm-restart-handler-skipped t) :skipped buffer)))
+    (cond ((eq warm-restart-handler-skipped t) (puthash (plist-get record :id) nil buffers))
+          ((buffer-live-p buffer) buffer)
+          (t (error "%s's handler made no buffer" mode)))))
 
 (provide 'warm-restart-handler)
 ;;; warm-restart-handler.el ends here

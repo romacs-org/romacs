@@ -27,13 +27,12 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-checkpoint-write)
+(require 'warm-restart-text)
 
 (declare-function warm-restart--buffer-id "warm-restart" ())
 (declare-function warm-restart--read "warm-restart" (file))
 (declare-function warm-restart--ordered "warm-restart" (records))
 (declare-function warm-restart--restore-one "warm-restart" (record blobs buffers))
-(declare-function warm-restart--put-text "warm-restart" (text unibyte))
-(declare-function warm-restart--carried-text "warm-restart" (record blobs))
 (declare-function timer--function "timer" (timer))
 (defvar warm-restart-last-report)
 (defvar romacs-server-name)
@@ -304,9 +303,14 @@ when no buffer holds its text."
   (condition-case err
       (pcase-let* ((`(,form . ,blobs) (warm-restart--read claim))
                    (buffers (make-hash-table :test #'equal))
+                   (records (warm-restart--ordered (plist-get form :buffers)))
                    (results (mapcar (lambda (record) (romacs-checkpoint--recover-record record blobs buffers))
-                                    (warm-restart--ordered (plist-get form :buffers)))))
-        (list :file claim :records results :ok (not (cl-some (lambda (r) (plist-get r :lost)) results))
+                                    records))
+                   (problem (or (car (warm-restart--verify records buffers))
+                                (cl-loop for r in results for reason = (car (plist-get r :problems))
+                                         when reason return (list :buffer (plist-get r :buffer) :reason reason)))))
+        (list :file claim :records results :ok (not (or problem (cl-some (lambda (r) (plist-get r :lost)) results)))
+              :error (and problem (format "%s: %s" (plist-get problem :buffer) (plist-get problem :reason)))
               :left-out (cl-loop for e in (plist-get form :lost) when (plist-get e :unsaved)
                                  collect (plist-get e :buffer))))
     (error (list :file claim :ok nil :error (error-message-string err)))))
@@ -450,7 +454,7 @@ said in the echo area when called interactively."
 
 ;;;; Starting
 
-(defun romacs-checkpoint--restart-under-way-p ()
+(defun romacs-checkpoint-restart-under-way-p ()
   "Non-nil when this session restores a planned restart's image: the
 server adopted one, `--restore' started it, or its restore ran or waits."
   (or romacs-checkpoint--inhibit-recovery
@@ -467,7 +471,7 @@ server adopted one, `--restore' started it, or its restore ran or waits."
 (defun romacs-checkpoint--startup-check ()
   "At a session's start, recover the stale checkpoints, or say there are
 some (`romacs-checkpoint-auto-recover'); not after a planned restart."
-  (unless (romacs-checkpoint--restart-under-way-p)
+  (unless (romacs-checkpoint-restart-under-way-p)
     (if romacs-checkpoint-auto-recover
         (romacs-checkpoint--announce (romacs-checkpoint-recover))
       (when-let* ((stale (romacs-checkpoint-stale)))

@@ -2117,7 +2117,8 @@ and wait for it to end."
              (list :id "s1" :name "wr-skipped-chat" :strategy 'handler :mode 'warm-restart-tests--skip-mode
                    :misc '(:session "s1" :draft "") :point 1 :directory dir)
              [] buffers)
-            (should-not (gethash "s1" buffers))
+            (should-not (gethash "s1" buffers :missing))
+            (should (warm-restart--keep-p '(:buffers 0 :skipped 1 :records 2)))
             (should-not (get-buffer "wr-skipped-chat"))
             (should-not warm-restart--problems)
             (should-not warm-restart-handler-skipped))
@@ -2138,6 +2139,48 @@ and wait for it to end."
       (delete-directory dir t))))
 
 (defvar romacs-org-chrome--heading-overlays)
+
+(ert-deftest warm-restart-a-deferred-mode-must-not-replace-carried-text-or-undo ()
+  (let* ((warm-restart--defer t)
+         (text-mode-hook (list (lambda () (erase-buffer) (insert "template"))))
+         (record (list :id "text" :mode 'text-mode :strategy 'text :name "wr-delayed"
+                       :blob 0 :point 2 :modified t :directory temporary-file-directory))
+         (buffers (make-hash-table :test #'equal)))
+    (unwind-protect
+        (progn
+          (warm-restart--restore-buffer record ["draft"] buffers)
+          (with-current-buffer (gethash "text" buffers)
+            (should warm-restart--deferred)
+            (buffer-enable-undo)
+            (goto-char (point-max))
+            (insert "!")
+            (undo-boundary)
+            (warm-restart--wake (current-buffer))
+            (should (eq major-mode 'text-mode))
+            (should (equal (buffer-string) "draft!"))
+            (should (buffer-modified-p))
+            (undo-only)
+            (should (equal (buffer-string) "draft"))))
+      (when-let* ((buffer (gethash "text" buffers)))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
+
+(ert-deftest warm-restart-a-carried-hexl-view-is-already-encoded ()
+  (require 'hexl)
+  (let* ((view "00000000: 5a62 6364                                Zbcd\n")
+         (record (list :id "hex" :mode 'hexl-mode :strategy 'text :name "wr-hex"
+                       :blob 0 :point 1 :modified t :directory temporary-file-directory))
+         (buffers (make-hash-table :test #'equal)))
+    (unwind-protect
+        (progn
+          (warm-restart--restore-buffer record (vector view) buffers)
+          (with-current-buffer (gethash "hex" buffers)
+            (should (eq major-mode 'hexl-mode))
+            (should (= hexl-max-address 15))
+            (should (equal (buffer-string) view))))
+      (when-let* ((buffer (gethash "hex" buffers)))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
 
 (ert-deftest warm-restart-a-modified-file-keeps-mode-overlays-on-carried-text ()
   ;; Carried text must be inserted before file and major modes run so
