@@ -780,13 +780,11 @@ fn start(locked: &mut Locked) -> u8 {
 
 /// A builder's backing file: unlinked, in memory, RESERVE bytes long and
 /// sparse, so only pages the arena touched hold blocks. None when there is
-/// none: a builder without one cannot publish (`write_image`). The path is
-/// a C string, so the open allocates nothing.
+/// none: a builder without one cannot publish (`write_image`). Use a memfd
+/// so touching a page cannot exhaust a small /dev/shm mount and raise SIGBUS.
 fn backing_file(reserve: usize) -> Option<OwnedFd> {
-    let flags = rustix::fs::OFlags::TMPFILE | rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC;
-    // HOST(rustix::file, pure): in-process memory: a builder backs its arena with an unlinked memory file
-    // at its first allocation, before host.rs can run, which no other process sees; no Lisp value depends on it
-    let fd = rustix::fs::open(c"/dev/shm", flags, rustix::fs::Mode::from_raw_mode(0o600)).ok()?;
+    // HOST(rustix::file, pure): private arena memory before host.rs can run. The static name needs no allocation.
+    let fd = rustix::fs::memfd_create(c"romacs-world", rustix::fs::MemfdFlags::CLOEXEC).ok()?;
     // HOST(rustix::file, pure): in-process memory: sizing the arena's unlinked memory file, which no
     // other process sees; no Lisp value depends on it
     rustix::fs::ftruncate(&fd, reserve as u64).ok()?;
