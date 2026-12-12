@@ -185,6 +185,17 @@ messages: (LAST-READ UNREAD)."
          (should (equal (gethash "delivery" ack) "sent"))))
      t)))
 
+(ert-deftest romacs-agent-task-messages-send-waits-behind-a-draft-under-edit ()
+  (romacs-agent-task-messages-tests--with
+   (lambda (_parent child _other)
+     (let ((draft (romacs-agent-send-later child "draft" nil nil nil nil t)))
+       (romacs-agent-queue-hold child draft t)
+       (setf (romacs-agent-state child) 'idle)
+       (should (equal (gethash "delivery" (romacs-agent-task-messages-tests--send child "later")) "queued"))
+       (should (equal (gethash "delivery" (romacs-agent-task-messages-tests--send child "fresh" "replace")) "queued"))
+       (should-not romacs-agent-task-messages-tests--written)
+       (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue child)) '("draft" "fresh")))))))
+
 (ert-deftest romacs-agent-task-messages-edit-holds-an-all-wake-until-delivery ()
   (romacs-agent-task-messages-tests--with
    (lambda (parent child _other)

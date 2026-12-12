@@ -381,46 +381,60 @@ owns the sessions none delegated); else a `user-error' saying who may do WHAT."
   (when (romacs-agent-cancelled session)
     (user-error "Task %s (%s) was cancelled" (romacs-agent-id session) (romacs-agent-title session))))
 
-(defun romacs-agent-tools--tell (child text &optional mode valid messages)
-  "Send TEXT to CHILD as its next message by the session's own send:
-now when it is idle, once its running turn ends, once its harness is
-back when it had ended.  MODE `steer' writes it into the running turn,
-as the chat's steer does (a harness run per turn takes it after);
-`interrupt' interrupts the turn and sends it first.  VALID, when given,
-is asked before a waiting message goes: nil drops it.  MESSAGES, when
-given, say it comes from other sessions (`romacs-agent--input').  Its
-next turn end wakes its parent by its wake rule, as its first did.  An
-empty TEXT sends nothing.  Return how it went (`romacs-agent-tools--delivery'),
-`queued' for an interrupt the turn could not take yet, `discarded' for a
-rejected steer, and nil for empty text."
+(defvar romacs-agent-tools--replacing nil
+  "The session a `replace' admits into, its messages held meanwhile.")
+
+(defun romacs-agent-tools--replacing-p (session)
+  "Whether a `replace' holds SESSION's messages (`romacs-agent-hold-functions')."
+  (eq session romacs-agent-tools--replacing))
+
+(add-hook 'romacs-agent-hold-functions #'romacs-agent-tools--replacing-p)
+
+(defun romacs-agent-tools--next-message (child text delivery valid messages replaced)
+  "Queue TEXT for CHILD's next turn and return its item.
+Hold REPLACED until admission succeeds, then retire those items before
+dispatch.  DELIVERY is the expected route, VALID and MESSAGES as in
+`romacs-agent-tools--tell'."
+  (let (item)
+    (let ((romacs-agent-tools--replacing (if replaced child romacs-agent-tools--replacing)))
+      ;; Attaching a starting child again would take its supervisor.
+      (unless (eq (romacs-agent-state child) 'starting) (romacs-agent--continue child))
+      (when (eq delivery 'queued) (romacs-agent-issues-told child))
+      (setq item (romacs-agent-send-later child text nil nil valid messages))
+      (dolist (old replaced)
+        (romacs-agent-sent-record child old 'superseded)
+        (romacs-agent--dequeue child old)))
+    (when replaced
+      (condition-case err (romacs-agent--dispatch child)
+        (error
+         (unless (memq item (romacs-agent-queue child)) (signal (car err) (cdr err)))
+         (romacs-agent--raise child (list :type 'error :text (error-message-string err))))))
+    item))
+
+(defun romacs-agent-tools--tell (child text &optional mode valid messages replaced)
+  "Send TEXT to CHILD and report what happened to its queue item.
+MODE `steer' asks to write into the running turn, `interrupt' cuts it
+short, `replace' supersedes REPLACED, otherwise send as the next turn.
+VALID, when given, is asked before a waiting message goes.  Nil drops
+it.  MESSAGES records its senders (`romacs-agent--input').
+Return `sent' or `steered' for a write, `interrupting' or `queued' if
+waiting, `discarded' if dropped, and nil for empty text."
   (romacs-agent-tools--check-message-target child)
   (unless (string-empty-p (string-trim text))
-    (pcase (romacs-agent-tools--delivery child mode)
-      ('steered
-       (let ((item (romacs-agent-send child text nil valid nil messages)))
-         (cond ((eq (romacs-agent-item-held item) 'written) 'steered)
-               ((memq item (romacs-agent-queue child)) 'queued)
-               (t 'discarded))))
-      ('interrupting
-       (let ((item (romacs-agent-send-later child text t nil valid messages)))
-         (cond ((eq (romacs-agent-item-held item) 'written) 'sent)
-               ((not (memq item (romacs-agent-queue child))) 'discarded)
-               (t (condition-case nil (progn (romacs-agent-interrupt child) 'interrupting)
-                    (user-error 'queued))))))
-      (delivery
-       ;; One starting is going on already: attaching it again would take its
-       ;; supervisor from the attachment under way.
-       (unless (eq (romacs-agent-state child) 'starting) (romacs-agent--continue child))
-       ;; It waits for the turn running: that turn's result is made before it.
-       (when (eq delivery 'queued) (romacs-agent-issues-told child))
-       (let ((item (romacs-agent-send-later child text nil nil valid messages)))
-         (if (eq (romacs-agent-item-held item) 'written) 'sent delivery))))))
+    (let* ((delivery (romacs-agent-tools--delivery child mode))
+           (item (pcase delivery
+                   ('steered (romacs-agent-send child text nil valid nil messages))
+                   ('interrupting (romacs-agent-send-later child text t nil valid messages))
+                   (_ (romacs-agent-tools--next-message child text delivery valid messages replaced)))))
+      (cond ((eq (romacs-agent-item-held item) 'written) (if (eq delivery 'steered) 'steered 'sent))
+            ((not (memq item (romacs-agent-queue child))) 'discarded)
+            ((eq delivery 'interrupting)
+             (condition-case nil (progn (romacs-agent-interrupt child) 'interrupting)
+               (user-error 'queued)))
+            (t 'queued)))))
 
 (defun romacs-agent-tools--delivery (child mode)
-  "How a message by MODE reaches CHILD as it is now: `steered' into its
-running turn, `interrupting' that turn, `queued' behind it, or `sent' as
-its next turn at once.  A steer a turn cannot take (none runs, or its
-harness runs a process a turn) is queued or sent."
+  "Choose how to try MODE for CHILD.  Only dispatch decides what goes."
   (let ((busy (memq (romacs-agent-state child) '(running waiting-approval))))
     (cond ((and busy (eq mode 'steer) (not (romacs-agent--per-turn-p child))) 'steered)
           ((and busy (eq mode 'interrupt)) 'interrupting)
@@ -432,15 +446,6 @@ harness runs a process a turn) is queued or sent."
   "How romacs_task_send delivers, as its schema names them: after the running
 turn (into it with steer), in place of what the sender has waiting, or
 cutting the turn short.  `steer' is taken as a mode too, as it was one.")
-
-(defvar romacs-agent-tools--replacing nil
-  "The session a `replace' admits into, its messages held meanwhile.")
-
-(defun romacs-agent-tools--replacing-p (session)
-  "Whether a `replace' holds SESSION's messages (`romacs-agent-hold-functions')."
-  (eq session romacs-agent-tools--replacing))
-
-(add-hook 'romacs-agent-hold-functions #'romacs-agent-tools--replacing-p)
 
 (defun romacs-agent-tools--send-route (target caller sender)
   "Whether CALLER may send to the session the summary TARGET says, needs a
@@ -487,26 +492,8 @@ and the message's id and number."
   (let* ((caller (and sender (romacs-agent-id sender)))
          (kind (romacs-agent-tools--kind sender target))
          (message (romacs-agent-sent-numbered target (romacs-agent-tools--message kind sender in-reply-to by-user)))
-         (delivery nil))
-    (let ((replaced (and (equal mode "replace") (romacs-agent-tools--waiting-from target caller))))
-      (if (not replaced)
-          (setq delivery (romacs-agent-tools--tell target text (intern mode) nil (list message)))
-        ;; Nothing goes meanwhile, so no message it replaces is written
-        ;; first; its replacement admitted, they go: now, not at dispatch,
-        ;; so each stays all data the store keeps; a refusal keeps them.
-        (let ((romacs-agent-tools--replacing target))
-          (setq delivery (romacs-agent-tools--tell target text (intern mode) nil (list message)))
-          (dolist (item replaced)
-            (romacs-agent-sent-record target item 'superseded)
-            (romacs-agent--dequeue target item)))
-        (condition-case err
-            (romacs-agent--dispatch target)
-          (error
-           (unless (cl-some (lambda (item) (memq message (romacs-agent-item-messages item)))
-                            (romacs-agent-queue target))
-             (signal (car err) (cdr err)))
-           (setq delivery 'queued)
-           (romacs-agent--raise target (list :type 'error :text (error-message-string err)))))))
+         (replaced (and (equal mode "replace") (romacs-agent-tools--waiting-from target caller)))
+         (delivery (romacs-agent-tools--tell target text (intern mode) nil (list message) replaced)))
     ;; Text no harness takes is never copied: it would ride every wake after.
     (when (and (equal kind "sibling") (romacs-agent--encodable-p (romacs-agent-item text)))
       (let ((parent (plist-get (romacs-agent-options target) :parent)))

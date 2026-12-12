@@ -722,7 +722,7 @@ message's record for TEXT, `interrupted' each interrupted."
   (romacs-agent-delegate-tests--sending parent
     (send a "stale")
     (setf (romacs-agent-state a) 'idle)
-    (send a "fresh" "replace")
+    (should (equal (gethash "delivery" (send a "fresh" "replace")) "sent"))
     (should (equal (mapcar #'cdr written) '("fresh")))
     (should (= (romacs-agent-queue-length a) 0))))
 
