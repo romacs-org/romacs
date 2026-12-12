@@ -99,7 +99,7 @@ result: with where it could go on at a limit, then, never cut, which of
 its parent's messages its turn had (`romacs-agent-sent-read-note')."
   (concat (romacs-agent-tools--wake-result (romacs-agent-summary-id summary)
                                            (concat (or (nth 1 end) "") (and (nth 2 end) (romacs-agent-tools--limit-note summary))))
-          (romacs-agent-sent-read-note (romacs-agent-summary-messages summary) (car end))))
+          (romacs-agent-sent-read-note (romacs-agent-summary-parent-messages summary) (car end))))
 
 (defun romacs-agent-tools--end-state (summary end)
   "What a wake says of the turn END, (SEQ RESULT FAILED), of the session

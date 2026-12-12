@@ -402,19 +402,19 @@ rejected steer, and nil for empty text."
                ((memq item (romacs-agent-queue child)) 'queued)
                (t 'discarded))))
       ('interrupting
-       ;; First in line before the cut: a turn not yet under way
-       ;; (Codex's before it names it) cannot be cut, and it goes after.
-       (romacs-agent-send-later child text t nil valid messages)
-       (condition-case nil (progn (romacs-agent-interrupt child) 'interrupting)
-         (user-error 'queued)))
+       (let ((item (romacs-agent-send-later child text t nil valid messages)))
+         (cond ((eq (romacs-agent-item-held item) 'written) 'sent)
+               ((not (memq item (romacs-agent-queue child))) 'discarded)
+               (t (condition-case nil (progn (romacs-agent-interrupt child) 'interrupting)
+                    (user-error 'queued))))))
       (delivery
        ;; One starting is going on already: attaching it again would take its
        ;; supervisor from the attachment under way.
        (unless (eq (romacs-agent-state child) 'starting) (romacs-agent--continue child))
        ;; It waits for the turn running: that turn's result is made before it.
        (when (eq delivery 'queued) (romacs-agent-issues-told child))
-       (romacs-agent-send-later child text nil nil valid messages)
-       delivery))))
+       (let ((item (romacs-agent-send-later child text nil nil valid messages)))
+         (if (eq (romacs-agent-item-held item) 'written) 'sent delivery))))))
 
 (defun romacs-agent-tools--delivery (child mode)
   "How a message by MODE reaches CHILD as it is now: `steered' into its
