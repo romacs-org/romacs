@@ -357,12 +357,21 @@ pub(super) fn atom(vm: &mut Vm, (token, escaped, shorthands): (&str, bool, bool)
     let symbol = read_symbol(vm, longhand.as_deref().unwrap_or(token))?;
     Ok(keep(vm, symbol))
 }
-/// The number TOKEN spells, rooted, or None.
-fn number(vm: &mut Vm, token: &str) -> Result<Option<usize>> {
+/// The printer must quote a symbol when its name would read as a number.
+pub(crate) fn numeric_token(token: &str) -> bool {
+    decimal_integer(token).is_some() || float_token(token).is_some()
+}
+
+fn decimal_integer(token: &str) -> Option<&str> {
     // GNU also accepts decimal integers with a trailing dot.
     let integer = token.strip_suffix('.').unwrap_or(token);
     let digits = integer.strip_prefix(['+', '-']).unwrap_or(integer);
-    if !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) {
+    (!digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())).then_some(integer)
+}
+
+/// The number TOKEN spells, rooted, or None.
+fn number(vm: &mut Vm, token: &str) -> Result<Option<usize>> {
+    if let Some(integer) = decimal_integer(token) {
         // A fixnum when it fits, else a bignum.
         let value = match integer.parse::<i64>().ok().and_then(|n| Value::integer(n).ok()) {
             Some(value) => value,
@@ -373,6 +382,13 @@ fn number(vm: &mut Vm, token: &str) -> Result<Option<usize>> {
         };
         return Ok(Some(keep(vm, value)));
     }
+    Ok(float_token(token).map(|n| {
+        let value = vm.allocate_object(Object::Float(n));
+        keep(vm, value)
+    }))
+}
+
+fn float_token(token: &str) -> Option<f64> {
     // A lone `.' token here was followed by `)` or `]`, which GNU's dot
     // test excludes (`dot_follows`): it is the symbol `.`, so `(a .)` is a
     // list of `a` and `.`. Numeric-looking floats/bignums are not interned
@@ -381,12 +397,11 @@ fn number(vm: &mut Vm, token: &str) -> Result<Option<usize>> {
     let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
     let numeric_leading = unsigned.starts_with(|c: char| c.is_ascii_digit())
         || unsigned.strip_prefix('.').is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit()));
-    if numeric_leading && (token.contains('.') || token.contains(['e', 'E']))
-        && let Some(n) = special_float(token).or_else(|| token.parse::<f64>().ok()) {
-        let value = vm.allocate_object(Object::Float(n));
-        return Ok(Some(keep(vm, value)));
+    if numeric_leading && token.contains(['.', 'e', 'E']) {
+        special_float(token).or_else(|| token.parse::<f64>().ok())
+    } else {
+        None
     }
-    Ok(None)
 }
 /// GNU `string_to_number`'s infinities and NaNs: digits, a fraction or
 /// not, then `e+INF`, or `e+NaN`, a quiet NaN whose payload is the low 51

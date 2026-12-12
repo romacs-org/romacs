@@ -12,6 +12,7 @@ use crate::{Form, Result, Value, Vm, data::Object};
 mod build;
 mod chunk;
 mod parse;
+pub(crate) use build::numeric_token;
 use parse::Input;
 
 /// What a read hands its THEN at once: the datum, with the offsets it began

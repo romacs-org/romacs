@@ -615,8 +615,7 @@ impl Vm {
             let prefix = if options.gensym && self.printed_as_gensym(value) { "#:" } else { "" };
             if name.is_empty() { return Ok(if prefix.is_empty() { "##" } else { prefix }.into()); }
             if !quoted { return Ok(format!("{prefix}{name}")); }
-            let unsigned = name.strip_prefix(['+', '-']).unwrap_or(&name);
-            let numeric = unsigned.starts_with(|c: char| c.is_ascii_digit() || c == '.') && name.parse::<f64>().is_ok();
+            let numeric = crate::reader::numeric_token(&name);
             let confusing = numeric || name.starts_with('?') || (name.starts_with('.') && !name.chars().nth(1).is_some_and(char::is_alphabetic));
             let mut text = String::from(prefix);
             for (i, c) in name.chars().enumerate() {
