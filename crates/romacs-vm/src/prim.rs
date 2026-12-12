@@ -2795,11 +2795,10 @@ impl Vm {
         self.entry_step(Err(fault), target, args)
     }
     /// Run a T2 continuation with the callback's value and the saved registers.
+    /// Like `leaf_value`, keep its indirect call separate from opcode dispatch.
+    #[inline(never)]
     pub(crate) fn resume_generated(
-        &mut self,
-        then: Then,
-        result: Value,
-        saved: &[Value],
+        &mut self, then: Then, result: Value, saved: &[Value],
     ) -> std::result::Result<Step, Option<(Value, Value)>> {
         crate::gap_probe::within(self, move || "(continuation)", |vm| no_collection(vm, |vm| then(&mut Leaf::new(vm), result, saved)))
             .map_err(|fault| self.step_fault(fault))

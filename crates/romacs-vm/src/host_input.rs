@@ -493,8 +493,8 @@ const ECHO_SYNC: &str = "(lambda () (and (fboundp 'romacs--echo-sync) (romacs--e
 /// engine as `load` is (`Nested::Loader`): redisplay unless NODISPLAY or
 /// input is pending, then wait for one event, or nil once SECONDS pass; its
 /// value goes to OUT. Lisp runs timers between reads (`lisp/vm/keyboard.el`).
-/// Orchestration: the Lisp the wait runs (the wait-state probe, echo-sync,
-/// image errors' log lines, redisplay, a resize) is requests, the rest leaves.
+/// The wait requests Lisp and runs leaves. Keep its calls out of opcode dispatch.
+#[inline(never)]
 pub(crate) fn wait_for_event<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, args: &RootFrame, out: Out<'_>) -> Result<()> {
     let Some(display) = m.leaf(args, take_host)? else { return Ok(()) };
     let waited = wait(m, gc.by_ref(), display);
