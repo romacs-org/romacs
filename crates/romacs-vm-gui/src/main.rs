@@ -748,13 +748,12 @@ fn snapshot(vm: &mut Vm, g1: bool, width: u32, height: u32) -> Result<romacs_lay
 /// `--help`.
 const USAGE: &str = "\
 usage: romacs-vm-gui [--loadup | --gnu-lisp | --no-gnu-lisp] [OPTION...] [FILE...]
+  --version             print the Romacs release and exit
   --loadup              run GNU's loadup chain; a live launch boots from its world
   --world-store DIR     keep worlds in DIR (default $XDG_CACHE_HOME/romacs/worlds)
-  --world-build         make the worlds a live --loadup launch and a --batch
-                        session would boot from usable, with no window, and
-                        exit (what an installer runs); before --batch, the
-                        batch world alone (an installation's, in
-                        --world-store EXECUTABLE.worlds)
+  --world-build         prepare the live and batch worlds without opening
+                        a window, then exit. Before --batch, prepare only
+                        the batch world in the selected store.
   --world-census        print what the base world of a live --loadup launch
                         holds, kind by kind (JSON), reading the store only
   --world-reset         forget the store's failed builds and what builds could
@@ -879,6 +878,7 @@ fn run() -> Result<Option<exit::Exit>, String> {
             "--world-reset" => world_reset = Some(false),
             "--world-reset=all" => world_reset = Some(true),
             "--help" => { print!("{USAGE}"); return Ok(None); }
+            "--version" => { println!("Romacs {}", env!("CARGO_PKG_VERSION")); return Ok(None); }
             "--wayland" => { socket = Some(args.next().ok_or("missing socket")?); live = false; },
             "--geometry" => geometry = Some(parse_geometry(&args.next().ok_or("missing geometry WIDTHxHEIGHT")?)?),
             "--live" => live = true,
@@ -887,12 +887,8 @@ fn run() -> Result<Option<exit::Exit>, String> {
             "--trace-latency" => trace_latency = true,
             "--trace-scene" => trace_scene = true,
             "--gc-floor" => {
-                floor = Some(
-                    args.next()
-                        .ok_or("missing GC floor")?
-                        .parse::<usize>()
-                        .map_err(|e| e.to_string())?,
-                )
+                let value = args.next().ok_or("missing GC floor")?;
+                floor = Some(value.parse::<usize>().map_err(|e| e.to_string())?);
             }
             "--gc-between-snapshot-and-paint" => force_gc = true,
             "--g1" => g1 = true,
