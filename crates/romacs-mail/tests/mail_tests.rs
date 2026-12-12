@@ -2196,6 +2196,59 @@ fn spam_training_excludes_archive_exports_but_keeps_imap_archive_and_eligible_pa
     assert_eq!(tok_counts(&conn, "b:archivecopyonlytok"), None);
 }
 
+fn sync_mail_copy(conn: &mut rusqlite::Connection, cfg: &MailConfig, folder: &str, raw: &str) -> usize {
+    use romacs_mail::sync::store::{SyncCommit, apply_commit};
+    let local_folder = format!("Acct/{folder}");
+    let path = write_msg(Path::new(&cfg.root), &format!("{local_folder}/new"), "5000.1", raw);
+    let mut batch = SyncCommit {
+        account: "Acct".into(),
+        folder: folder.into(),
+        local_folder,
+        uidvalidity: 1,
+        highest: 1,
+        new_files: vec![path],
+        ..SyncCommit::default()
+    };
+    apply_commit(conn, cfg, &mut batch).unwrap().inbox_arrivals
+}
+
+#[test]
+fn inbox_rescue_ignores_only_standalone_exports() {
+    let raw = "Message-ID: <rescue@example.test>\r\nFrom: Alice <a@example.test>\r\nSubject: Post\r\n\r\nBody\r\n";
+    let clock = Clock { now: 1_800_000_000, utc_offset: 0 };
+    for (folder, export_first) in [("list-archive", false), ("list-archive", true), ("Acct/2025-archive", false)] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("Mail");
+        let cfg = MailConfig {
+            root: root.to_string_lossy().into_owned(),
+            readonly: false,
+            ..MailConfig::default()
+        };
+        let mut conn = open_writer(&tmp.path().join("index.sqlite")).unwrap();
+        let copy = write_msg(&root, &format!("{folder}/new"), "other", raw);
+        if export_first {
+            index_maildir(&mut conn, &cfg, |_, _| {}).unwrap();
+        }
+        assert_eq!(sync_mail_copy(&mut conn, &cfg, "Junk", raw), 0);
+        index_maildir(&mut conn, &cfg, |_, _| {}).unwrap();
+        assert_eq!(message_tags(&conn, "rescue@example.test"), ["spam", "unread"]);
+        let rescued = folder == "list-archive";
+        for pass in 0..2 {
+            let arrivals = sync_mail_copy(&mut conn, &cfg, "Inbox", raw);
+            if rescued && pass == 0 {
+                assert_eq!(arrivals, 1);
+            }
+            let tags = message_tags(&conn, "rescue@example.test");
+            assert_eq!(tags.iter().any(|tag| tag == "spam"), !rescued);
+            let query = execute_search(&mut conn, None, "tag:inbox", clock, 1, None).unwrap();
+            assert_eq!(read_thread_page(&conn, &query, 10).unwrap().len(), usize::from(rescued));
+            assert_eq!(execute_count(&conn, None, "tag:inbox", clock).unwrap(), i64::from(rescued));
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), raw);
+            index_maildir(&mut conn, &cfg, |_, _| {}).unwrap();
+        }
+    }
+}
+
 #[test]
 fn archive_copy_does_not_clobber_inbox_flags_in_any_index_or_sync_path() {
     let tmp = TempDir::new().expect("tempdir");
