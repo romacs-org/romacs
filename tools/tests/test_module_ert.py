@@ -241,6 +241,19 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('files=2 selected=2 started=2 completed=2 passed=2', result.stdout)
 
+    def test_imported_tests_run_once_when_their_suite_is_selected(self):
+        dependency = self.home / 'dependency.el'
+        dependency.write_text("(require 'ert)\n(ert-deftest imported-test () (should t))\n")
+        self.fixture.write_text(f"""(load {json.dumps(str(dependency))} nil t t)
+(ert-deftest local-test () (should t))
+""")
+        for args in ((), ('--file', str(dependency))):
+            for selector in ('t', 'nil', '()'):
+                with self.subTest(args=args, selector=selector):
+                    result = self.invoke(*args, '--selector', selector)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn('selected=2 started=2 completed=2 passed=2', result.stdout)
+
     def test_run_has_a_short_private_runtime_directory_even_on_failure(self):
         deep = self.home / ('deep-' * 16)
         deep.mkdir()
