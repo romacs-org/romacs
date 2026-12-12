@@ -2,6 +2,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;;; Commentary:
+;; A mode can rewrite a buffer as it starts.  Keep the edits and undo
+;; carried by the image across that setup.  An indirect view shares its
+;; base buffer's current text, which may have changed since the restore.
+
 ;;; Code:
 
 (require 'cl-lib)
