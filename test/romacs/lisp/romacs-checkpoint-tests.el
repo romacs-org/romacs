@@ -362,6 +362,42 @@ knows; and an indirect buffer of it, edited."
 
 ;;;; Recovering
 
+(ert-deftest romacs-checkpoint-tests-file-hooks-cannot-rewrite-carried-edits ()
+  (rct--with
+    (let* ((file (rct--file "draft.md" "disk\n"))
+           (buffer (find-file-noselect file))
+           (find-file-hook '(delete-trailing-whitespace)))
+      (with-current-buffer buffer
+        (buffer-enable-undo)
+        (goto-char (point-max))
+        (insert "hard break  \nline\n")
+        (undo-boundary))
+      (rct--crash)
+      (rct--forget buffer)
+      (should (plist-get (car (romacs-checkpoint-recover)) :ok))
+      (with-current-buffer (find-buffer-visiting file)
+        (should (equal (buffer-string) "disk\nhard break  \nline\n"))
+        (should (buffer-modified-p))
+        (undo-only)
+        (should (equal (buffer-string) "disk\n"))))))
+
+(ert-deftest romacs-checkpoint-tests-preserve-claim-if-a-later-hook-changes-a-recovered-buffer ()
+  (rct--with
+    (let ((buffers (mapcar (lambda (name) (find-file-noselect (rct--file name "disk")))
+                           '("a.txt" "b.txt"))))
+      (dolist (buffer buffers) (with-current-buffer buffer (insert "draft")))
+      (rct--crash)
+      (mapc #'rct--forget buffers)
+      (let* ((first nil)
+             (find-file-hook (list (lambda ()
+                                     (if first (with-current-buffer first (erase-buffer))
+                                       (setq first (current-buffer))))))
+             (result (car (romacs-checkpoint-recover))))
+        (should (buffer-live-p first))
+        (should-not (plist-get result :ok))
+        (should (file-exists-p (plist-get result :file)))
+        (should (cdr (romacs-checkpoint--summary (list result))))))))
+
 (ert-deftest romacs-checkpoint-tests-an-unchanged-file-comes-back-dirty ()
   (rct--with
     (let* ((file (rct--file "a.txt" "disk\n")) (buffer (find-file-noselect file)))
