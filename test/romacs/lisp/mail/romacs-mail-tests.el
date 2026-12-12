@@ -2574,6 +2574,44 @@ search again, as for changed mail, keeps the row at point."
                 (should (eq (gethash "allow_remote_media" pparams) t))
                 (should (eq (gethash "allow_scripts" pparams) :false))))))))))
 
+(ert-deftest romacs-mail-html-cleans-up-custom-daemon-files ()
+  "Release custom daemon files on reload, kill and rejected replies."
+  (let ((romacs-mail-tests--capabilities ["html" "configure"])
+        (romacs-mail-html-window 'same)
+        (msg (romacs-agent-rpc-object "id" 30 "subject" "Custom" "has_html" t))
+        files browser)
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (if (equal method "html")
+              (let* ((dir (expand-file-name "custom" runtime))
+                     (file (expand-file-name (format "html-30-123-%d.html" id) dir)))
+                (make-directory dir t)
+                (with-temp-file file (insert "rendered"))
+                (push file files)
+                (romacs-agent-rpc-result id (romacs-agent-rpc-object "path" file "tmp_dir" dir)))
+            (romacs-mail-tests--default-handler method params id)))
+      (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
+                ((symbol-function 'romacs-browser-open-url)
+                 (lambda (_url &optional fresh)
+                   (if fresh (setq browser (generate-new-buffer "*web*")) (current-buffer)))))
+        (romacs-mail-html-open-message msg)
+        (should (romacs-mail-tests--wait (lambda () browser)))
+        (let ((first (car files)) (other (expand-file-name "custom/other.html" runtime)))
+          (with-temp-file other (insert "unrelated"))
+          (should (file-exists-p first))
+          (with-current-buffer browser (romacs-mail-html-toggle-remote-media))
+          (should (romacs-mail-tests--wait
+                   (lambda () (buffer-local-value 'romacs-mail-html--remote-media browser))))
+          (should-not (file-exists-p first))
+          (should (file-exists-p (car files)))
+          (kill-buffer browser)
+          (should-not (file-exists-p (car files)))
+          (romacs-mail-html-open-message msg nil nil (list :buffer (current-buffer) :window nil))
+          (should (romacs-mail-tests--wait
+                   (lambda () (and (= (length files) 3) (not (file-exists-p (car files)))))))
+          (romacs-mail-html--delete-temp other (file-name-directory other))
+          (should (file-exists-p other)))))))
+
 (defun romacs-mail-tests--html-show-result (id)
   "Return a single HTML message for the show request for ID."
   (romacs-agent-rpc-object

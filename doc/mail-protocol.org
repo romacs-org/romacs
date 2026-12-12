@@ -213,11 +213,16 @@ text terms.
 → ={"path":S}=, a temporary file holding the decoded part, for Lisp to open.
 
 ** html ={message, allow_scripts?, allow_remote_media?, block_forms?}=
-→ ={"path":S}=, a private (0600) temporary =.html= file holding the
+→ ={"path":S, "tmp_dir":S}=, a private (0600) temporary =.html= file holding the
 message's HTML parts as one document for a browser view; =not_found= when
 the message has none (=has_html= false).  The flags default to the safe
 policy: =allow_scripts= false, =allow_remote_media= false, =block_forms=
 true; null means the default, any other non-boolean is =invalid=.
+
+Both paths are absolute.  The client removes the returned file under
+=tmp_dir= when replacing or closing the view or discarding a stale
+reply.  For older daemons omitting =tmp_dir= it uses the default mail
+temporary directory.
 
 The document is hardened whatever the flags: =<base>= and every =<meta>=
 the mail carries (refresh, its own CSP, viewport alike) are stripped,

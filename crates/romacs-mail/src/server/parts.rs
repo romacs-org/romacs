@@ -31,10 +31,11 @@ pub(super) fn handle_html(
 ) -> Result<Value, MailError> {
     let message_id = req_i64(params, "message")?;
     let policy = html_policy(params)?;
+    let tmp_dir = std::path::absolute(&shared.paths.tmp_dir)?;
     let path = with_reader(reader_conn, shared, |conn| {
-        extract_message_html(conn, message_id, policy, &shared.paths.tmp_dir)
+        extract_message_html(conn, message_id, policy, &tmp_dir)
     })?;
-    Ok(json!({ "path": path.to_string_lossy() }))
+    Ok(json!({ "path": path.to_string_lossy(), "tmp_dir": tmp_dir.to_string_lossy() }))
 }
 
 /// The policy `params` ask for, each flag absent or null at its default.
