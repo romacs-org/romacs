@@ -148,8 +148,8 @@ mod control_tests {
             program.entries.push(entry);
             program.inline_bodies.push(Some(InlineBody {
                 primitive: None,
-                left: InlineOperand::Integer(10 + site as i64),
-                right: InlineOperand::Nil,
+                left: InlineOperand::Immediate(Imm::literal(Value::integer(10 + site as i64).unwrap()).unwrap()),
+                right: InlineOperand::Immediate(Imm::NIL),
             }));
         }
         program.code.push(Code::for_test(instructions[..2].to_vec()));
@@ -463,15 +463,24 @@ struct EntryCache {
 #[derive(Clone, Copy)]
 enum InlineOperand {
     Argument(usize),
-    Integer(i64),
-    Nil,
-    True,
+    Immediate(Imm),
 }
 #[derive(Clone, Copy)]
 struct InlineBody {
     primitive: Option<Primitive>,
     left: InlineOperand,
     right: InlineOperand,
+}
+
+fn inline_primitive(vm: &Vm, slot: usize, argc: usize, sealed: bool) -> Option<Primitive> {
+    let target = if sealed { sealed::target(&vm.symbol_names[slot], argc)? } else { vm.slots[slot].function };
+    let primitive = prim::legacy(target)?;
+    let arity = match primitive {
+        Primitive::Inc | Primitive::Dec | Primitive::Null => 1,
+        Primitive::Add | Primitive::Sub | Primitive::Mul | Primitive::Less | Primitive::Equal | Primitive::Eq => 2,
+        _ => return None,
+    };
+    (argc == arity && (sealed || !vm.is_macro(slot))).then_some(primitive)
 }
 
 // Recognize at most three setup/primitive ops and a return. One pure primitive
@@ -488,73 +497,32 @@ fn inline_body(vm: &Vm, function: usize) -> Option<InlineBody> {
     for (n, operand) in operands.iter_mut().take(f.arity).enumerate() {
         *operand = Some(InlineOperand::Argument(n));
     }
-    let mut body = None;
-    let mut result_reg = None;
+    let mut result = None;
     for (index, op) in f.code.iter().enumerate() {
         match *op {
-            Op::Const(dst, value) => {
-                operands[dst] = Some(if let Some(n) = value.integer_value() {
-                    InlineOperand::Integer(n)
-                } else if value == Value::NIL {
-                    InlineOperand::Nil
-                } else if value == Value::TRUE {
-                    InlineOperand::True
-                } else {
-                    return None;
-                });
-                if result_reg == Some(dst) {
-                    return None;
-                }
+            Op::Const(dst, value) if !matches!(result, Some((reg, _)) if reg == dst) => {
+                operands[dst] = Some(InlineOperand::Immediate(Imm::literal(value)?));
             }
-            Op::Move(dst, src) => {
-                if result_reg == Some(src) {
-                    result_reg = Some(dst);
-                } else {
-                    operands[dst] = operands[src];
-                    if result_reg == Some(dst) {
-                        return None;
-                    }
-                }
-            }
+            Op::Move(dst, src) => match &mut result {
+                Some((reg, _)) if *reg == src => *reg = dst,
+                Some((reg, _)) if *reg == dst => return None,
+                _ => operands[dst] = operands[src],
+            },
             Op::Direct(dst, slot, start, argc)
-            | Op::Sealed(dst, slot, start, argc) if body.is_none() => {
-                let sealed = matches!(*op, Op::Sealed(..));
-                let target = if sealed { sealed::target(&vm.symbol_names[slot], argc)? } else { vm.slots[slot].function };
-                let primitive = prim::legacy(target)?;
-                let arity = match primitive {
-                    Primitive::Inc | Primitive::Dec | Primitive::Null => 1,
-                    Primitive::Add
-                    | Primitive::Sub
-                    | Primitive::Mul
-                    | Primitive::Less
-                    | Primitive::Equal
-                    | Primitive::Eq => 2,
-                    _ => return None,
-                };
-                if argc != arity || !sealed && vm.is_macro(slot) {
-                    return None;
-                }
-                body = Some(InlineBody {
+            | Op::Sealed(dst, slot, start, argc) if result.is_none() => {
+                let primitive = inline_primitive(vm, slot, argc, matches!(*op, Op::Sealed(..)))?;
+                let body = InlineBody {
                     primitive: Some(primitive),
                     left: operands[start]?,
-                    right: if argc == 2 {
-                        operands[start + 1]?
-                    } else {
-                        InlineOperand::Nil
-                    },
-                });
-                result_reg = Some(dst);
+                    right: if argc == 2 { operands[start + 1]? } else { InlineOperand::Immediate(Imm::NIL) },
+                };
+                result = Some((dst, body));
                 operands[dst] = None;
             }
             Op::Return(src) if index + 1 == f.code.len() => {
-                return if let Some(body) = body {
-                    (result_reg == Some(src)).then_some(body)
-                } else {
-                    Some(InlineBody {
-                        primitive: None,
-                        left: operands[src]?,
-                        right: InlineOperand::Nil,
-                    })
+                return match result {
+                    Some((reg, body)) => (reg == src).then_some(body),
+                    None => Some(InlineBody { primitive: None, left: operands[src]?, right: InlineOperand::Immediate(Imm::NIL) }),
                 };
             }
             _ => return None,
@@ -575,9 +543,7 @@ impl InlineBody {
     fn evaluate(&self, args: &[Value], positioned: bool) -> Option<Value> {
         let read = |operand| match operand {
             InlineOperand::Argument(n) => args.get(n).copied(),
-            InlineOperand::Integer(n) => Value::integer(n).ok(),
-            InlineOperand::Nil => Some(Value::NIL),
-            InlineOperand::True => Some(Value::TRUE),
+            InlineOperand::Immediate(value) => Some(value.get()),
         };
         let x = read(self.left)?;
         let Some(p) = self.primitive else {
