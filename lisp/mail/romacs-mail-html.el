@@ -219,19 +219,6 @@ any message content."
   (romacs-mail-html--delete-temp romacs-mail-html--temp-file romacs-mail-html--temp-dir)
   (setq romacs-mail-html--temp-file nil romacs-mail-html--temp-dir nil))
 
-(defun romacs-mail-html--adopt-file (path dir open)
-  "Give PATH from DIR to the live view returned by OPEN, else remove it."
-  (let (owner)
-    (unwind-protect
-        (when-let* ((buf (funcall open))
-                    ((buffer-live-p buf)))
-          (with-current-buffer buf
-            (unless (equal path romacs-mail-html--temp-file)
-              (romacs-mail-html--cleanup-buffer))
-            (setq romacs-mail-html--temp-file path romacs-mail-html--temp-dir dir
-                  owner buf)))
-      (unless owner (romacs-mail-html--delete-temp path dir)))))
-
 (defun romacs-mail-html--cleanup-all ()
   "Delete temporary HTML files owned by any live buffer on editor exit."
   (dolist (buf (buffer-list))
@@ -310,9 +297,29 @@ Uses local hardening when decrypted HTML must be used, else daemon RPC `html'."
     (and (buffer-live-p buf) (window-live-p win) (eq (window-buffer win) buf)
          (or (null valid-p) (funcall valid-p)))))
 
-(defun romacs-mail-html--new-view (path msg policy body-html window origin)
-  "Display hardened HTML file PATH for MSG in `romacs-browser'.
-Applies POLICY metadata and opens according to WINDOW placement.  When
+(defun romacs-mail-html--adopt-file (path dir msg body-html remote-media open)
+  "Give PATH from DIR to the live view returned by OPEN, else remove it.
+Keep MSG, BODY-HTML and REMOTE-MEDIA on that view, including on reload."
+  (let (owner)
+    (unwind-protect
+        (when-let* ((buf (funcall open))
+                    ((buffer-live-p buf)))
+          (with-current-buffer buf
+            (unless romacs-mail-html-view-mode
+              (romacs-mail-rename-for-subject "*web*" "Mail HTML" (gethash "subject" msg))
+              (romacs-mail-html-view-mode 1))
+            (unless (equal path romacs-mail-html--temp-file)
+              (romacs-mail-html--cleanup-buffer))
+            (setq romacs-mail-html--temp-file path romacs-mail-html--temp-dir dir
+                  romacs-mail-html--message msg romacs-mail-html--body-html body-html
+                  romacs-mail-html--remote-media (and remote-media t)
+                  owner buf)
+            (force-mode-line-update)
+            owner))
+      (unless owner (romacs-mail-html--delete-temp path dir)))))
+
+(defun romacs-mail-html--new-view (path window origin)
+  "Display hardened HTML file PATH according to WINDOW placement.  When
 ORIGIN is non-nil (auto-open), return nil if the view moved on."
   (cond
    ((and origin (not (romacs-mail-html--origin-valid-p origin))) nil)
@@ -321,26 +328,18 @@ ORIGIN is non-nil (auto-open), return nil if the view moved on."
     nil)
    (t
     (require 'browse-url)
-    (let* ((url (browse-url-file-url (expand-file-name path)))
-           (win (and origin (plist-get origin :window)))
-           (buf (if (and win (window-live-p win))
-                    (with-selected-window win (romacs-mail-html--open-in-cef url window))
-                  (romacs-mail-html--open-in-cef url window))))
-      (when (buffer-live-p buf)
-        (with-current-buffer buf
-          (romacs-mail-rename-for-subject "*web*" "Mail HTML" (gethash "subject" msg))
-          (romacs-mail-html-view-mode 1)
-          (setq romacs-mail-html--message msg
-                romacs-mail-html--body-html body-html
-                romacs-mail-html--remote-media (and (plist-get policy :allow-remote-media) t))
-          (force-mode-line-update)))
-      buf))))
+    (let ((url (browse-url-file-url (expand-file-name path)))
+          (win (and origin (plist-get origin :window))))
+      (if (and win (window-live-p win))
+          (with-selected-window win (romacs-mail-html--open-in-cef url window))
+        (romacs-mail-html--open-in-cef url window))))))
 
 (defun romacs-mail-html--display-file (path msg policy body-html window &optional origin dir)
   "Open MSG in WINDOW with POLICY and BODY-HTML, releasing unused PATH in DIR.
 ORIGIN guards automatic opens against stale replies."
   (romacs-mail-html--adopt-file
-   path dir (lambda () (romacs-mail-html--new-view path msg policy body-html window origin))))
+   path dir msg body-html (plist-get policy :allow-remote-media)
+   (lambda () (romacs-mail-html--new-view path window origin))))
 
 (defun romacs-mail-html-open-message (msg &optional remote-media body-html origin)
   "Open HTML view for message hash table MSG in `romacs-browser'.
@@ -356,20 +355,13 @@ daemon-unseen HTML).  ORIGIN guards automatic opens against stale replies."
        msg policy body-html
        (lambda (path dir) (romacs-mail-html--display-file path msg policy body-html window origin dir))))))
 
-(defun romacs-mail-html--reload-in-buffer (buf gen path dir remote-media)
-  "Navigate BUF to PATH from DIR when GEN matches and record REMOTE-MEDIA."
-  (when (romacs-mail-html--adopt-file
-         path dir
-         (lambda ()
-           (when (and (buffer-live-p buf) (= (buffer-local-value 'romacs-mail-html--generation buf) gen))
-             (require 'browse-url)
-             (unless (fboundp 'romacs-browser-open-url) (require 'romacs-browser-mode nil t))
-             (with-current-buffer buf
-               (romacs-browser-open-url (browse-url-file-url (expand-file-name path)))))))
+(defun romacs-mail-html--reload-in-buffer (buf gen path)
+  "Return the browser opening PATH for BUF when its generation is still GEN."
+  (when (and (buffer-live-p buf) (= (buffer-local-value 'romacs-mail-html--generation buf) gen))
+    (require 'browse-url)
+    (unless (fboundp 'romacs-browser-open-url) (require 'romacs-browser-mode nil t))
     (with-current-buffer buf
-      (setq romacs-mail-html--remote-media (and remote-media t))
-      (force-mode-line-update)
-      (message "HTML email remote media %s" (if remote-media "allowed" "blocked")))))
+      (romacs-browser-open-url (browse-url-file-url (expand-file-name path))))))
 
 (defun romacs-mail-html-toggle-remote-media ()
   "Toggle remote media in the current HTML email browser buffer and reload."
@@ -384,7 +376,11 @@ daemon-unseen HTML).  ORIGIN guards automatic opens against stale replies."
          (policy (let ((romacs-mail-html-allow-remote-media next)) (romacs-mail-html-policy))))
     (romacs-mail-html--prepare
      msg policy body-html
-     (lambda (path dir) (romacs-mail-html--reload-in-buffer buf gen path dir next)))))
+     (lambda (path dir)
+       (when (romacs-mail-html--adopt-file
+              path dir msg body-html next
+              (lambda () (romacs-mail-html--reload-in-buffer buf gen path)))
+         (message "HTML email remote media %s" (if next "allowed" "blocked")))))))
 
 ;;; Mail-show integration
 
