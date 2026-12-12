@@ -2006,6 +2006,8 @@ fn message_db_id(index: &Path, message_id: &str) -> i64 {
 fn html_file(client: &mut MailClient, params: &Value) -> String {
     let res = client.call("html", params).expect("html");
     let path = Path::new(res["path"].as_str().expect("path")).to_owned();
+    assert!(path.is_absolute());
+    assert_eq!(path.parent(), Some(Path::new(res["tmp_dir"].as_str().expect("tmp_dir"))));
     let mode = std::fs::metadata(&path).expect("html file").permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
     std::fs::read_to_string(path).expect("read html")
