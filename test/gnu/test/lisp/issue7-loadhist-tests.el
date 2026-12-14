@@ -1,0 +1,13 @@
+;;; issue7-loadhist-tests.el --- GNU loadhist validation for issue #7 -*- lexical-binding:t -*-
+(require (quote ert))
+(require (quote loadhist))
+(ert-deftest issue7-loadhist-file-provides ()
+  (should (memq (quote loadhist) (file-provides "loadhist")))
+  (should (listp (file-loadhist-lookup "loadhist"))))
+(ert-deftest issue7-loadhist-unload-feature-basic ()
+  (require (quote dired-x))
+  (should-error (unload-feature (quote dired)))
+  (unload-feature (quote dired-x)))
+(ert-deftest issue7-loadhist-unload-feature-special-hooks ()
+  (should (listp unload-feature-special-hooks)))
+(provide (quote issue7-loadhist-tests))
