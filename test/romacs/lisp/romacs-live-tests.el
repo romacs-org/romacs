@@ -77,6 +77,11 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
   (declare (indent 2))
   `(let* ((,fixture (romacs-live-tests--fixture ,files))
           (load-path (cons (expand-file-name "lisp" (plist-get ,fixture :build)) load-path))
+          ;; Deletion unloads a file for real: it changes the global
+          ;; `features' and `load-history'.  Bind them to copies so a test's
+          ;; require, load and unload reach only its own bindings, restored
+          ;; when it ends: a fixture feature cannot leak into a later test.
+          (features (copy-sequence features)) (load-history (copy-sequence load-history))
           (romacs-live-ledger nil) (romacs-live-last-report nil) (romacs-live--running nil)
           (romacs-live-mode-line nil) (global-mode-string nil)
           (romacs-live-directory (expand-file-name "store" (plist-get ,fixture :top)))
@@ -280,6 +285,185 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
     (romacs-live-tests--update fx)
     (should (equal (get 'rlt-fc-face 'face-defface-spec) '((t :slant italic))))
     (should (eq (face-attribute 'rlt-fc-face :slant nil t) 'italic))))
+
+(defvar rlt-dv2-shared)
+(defvar rlt-dv3-shared)
+(defvar rlt-dv3-option)
+(defvar rlt-dv5-alias)
+(defvar rlt-dv5-base)
+
+;;;; Deleted files: variable state
+
+(ert-deftest romacs-live-a-deleted-files-new-variable-is-unbound ()
+  ;; A variable the deleted live patch introduced has no owner left: GNU's
+  ;; unload semantics make it void, and the ledger drops the file.
+  (romacs-live-tests--with fx nil
+    ;; The build has no such file: the source adds it, so it is staged.
+    (romacs-live-tests--edit fx "lisp/rlt-dv1.el"
+                             (romacs-live-tests--file "rlt-dv1"
+                                 "(defvar rlt-dv1-new 1)"
+                                 "(defun rlt-dv1-f () 1)"))
+    (let ((report (romacs-live-tests--update fx)))
+      (should (eq (plist-get (romacs-live-tests--row report "lisp/rlt-dv1.el") :action) 'stage)))
+    (require 'rlt-dv1)
+    (should (= rlt-dv1-new 1))
+    ;; The source drops it: a plain report row would leave the variable.
+    (delete-file (expand-file-name "lisp/rlt-dv1.el" (plist-get fx :src)))
+    (let ((report (romacs-live-tests--update fx)))
+      (should (eq (plist-get (romacs-live-tests--row report "lisp/rlt-dv1.el") :action) 'deleted))
+      (should (memq 'rlt-dv1-new (plist-get (romacs-live-tests--row report "lisp/rlt-dv1.el") :variables)))
+      (should-not (default-boundp 'rlt-dv1-new)))))
+
+(ert-deftest romacs-live-a-deleted-file-keeps-a-build-owned-variable ()
+  ;; A live patch that also defines a build-owned variable cannot take it
+  ;; away: deleting the patch leaves the build's definition and value.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-dv2.el" . ,(romacs-live-tests--file "rlt-dv2"
+                                 "(defvar rlt-dv2-shared 10)"
+                                 "(defun rlt-dv2-f () 1)"))
+        ("lisp/rlt-dv2b.el" . ,(romacs-live-tests--file "rlt-dv2b"
+                                  "(require 'rlt-dv2)"
+                                  "(defvar rlt-dv2-shared 10)")))
+    (require 'rlt-dv2b)
+    (should (= rlt-dv2-shared 10))
+    ;; A patch file the source adds defines the same variable.
+    (romacs-live-tests--edit fx "lisp/rlt-dv2p.el"
+                             (romacs-live-tests--file "rlt-dv2p"
+                                 "(defvar rlt-dv2-shared 20)"
+                                 "(defun rlt-dv2p-f () 2)"))
+    (romacs-live-tests--update fx)
+    (require 'rlt-dv2p)
+    (should (= rlt-dv2-shared 10))
+    (delete-file (expand-file-name "lisp/rlt-dv2p.el" (plist-get fx :src)))
+    (let ((report (romacs-live-tests--update fx)))
+      (should (eq (plist-get (romacs-live-tests--row report "lisp/rlt-dv2p.el") :action) 'deleted))
+      (should (default-boundp 'rlt-dv2-shared))
+      (should (= rlt-dv2-shared 10))
+      (should (cdr (assq 'rlt-dv2-shared
+                         (plist-get (romacs-live-tests--row report "lisp/rlt-dv2p.el") :preserved)))))))
+
+(ert-deftest romacs-live-a-deleted-file-keeps-user-and-custom-values ()
+  ;; A variable the user changed is not restored from a reload snapshot when
+  ;; another loaded file still defines it: no silent loss of user state.  An
+  ;; option introduced only by the deleted patch follows GNU and is unbound.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-dv3.el" . ,(romacs-live-tests--file "rlt-dv3"
+                                 "(defvar rlt-dv3-shared 10)"
+                                 "(defun rlt-dv3-f () 1)"))
+        ("lisp/rlt-dv3b.el" . ,(romacs-live-tests--file "rlt-dv3b"
+                                  "(require 'rlt-dv3)"
+                                  "(defvar rlt-dv3-shared 10)")))
+    (require 'rlt-dv3b)
+    (setq rlt-dv3-shared 99)
+    ;; The patch the source adds and then drops defines an option of its own
+    ;; and redefines the shared variable.
+    (romacs-live-tests--edit fx "lisp/rlt-dv3p.el"
+                             (romacs-live-tests--file "rlt-dv3p"
+                                 "(defcustom rlt-dv3-option 1 \"An option.\" :type 'integer :group 'romacs-live)"
+                                 "(defvar rlt-dv3-shared 10)"
+                                 "(defun rlt-dv3p-f () 2)"))
+    (romacs-live-tests--update fx)
+    (require 'rlt-dv3p)
+    (setopt rlt-dv3-option 42)
+    (should (= rlt-dv3-option 42))
+    (delete-file (expand-file-name "lisp/rlt-dv3p.el" (plist-get fx :src)))
+    (let ((report (romacs-live-tests--update fx)))
+      (should-not (plist-get report :failed))
+      ;; The option was introduced by the deleted file: GNU unloads it.
+      (should-not (default-boundp 'rlt-dv3-option))
+      ;; The shared variable was user-modified and survives, unchanged.
+      (should (= rlt-dv3-shared 99)))))
+
+(ert-deftest romacs-live-a-deleted-file-cancels-timers-and-kills-local-values ()
+  ;; GNU's symbol unload cancels timers in buffer-local and default values
+  ;; and kills every local binding before it makes the variable void.
+  (romacs-live-tests--with fx nil
+    (romacs-live-tests--edit fx "lisp/rlt-dv4.el"
+                             (romacs-live-tests--file "rlt-dv4"
+                                 "(defvar rlt-dv4-timer nil)"
+                                 "(defun rlt-dv4-f () 1)"))
+    (romacs-live-tests--update fx)
+    (require 'rlt-dv4)
+    (let ((default-timer (run-at-time 3600 nil #'ignore))
+          (local-timer (run-at-time 3600 nil #'ignore))
+          (buf1 (generate-new-buffer " *rlt-dv4-1*"))
+          (buf2 (generate-new-buffer " *rlt-dv4-2*")))
+      (unwind-protect
+          (progn
+            (setq-default rlt-dv4-timer default-timer)
+            (with-current-buffer buf1
+              (setq-local rlt-dv4-timer local-timer)
+              (should (timerp rlt-dv4-timer)))
+            (with-current-buffer buf2
+              (setq-local rlt-dv4-timer 7)
+              (should (= rlt-dv4-timer 7)))
+            (delete-file (expand-file-name "lisp/rlt-dv4.el" (plist-get fx :src)))
+            (romacs-live-tests--update fx)
+            (should-not (timer--triggered default-timer))
+            (should-not (timer--triggered local-timer))
+            (should-not (default-boundp 'rlt-dv4-timer))
+            (should-not (local-variable-p 'rlt-dv4-timer buf1))
+            (should-not (local-variable-p 'rlt-dv4-timer buf2)))
+        (kill-buffer buf1)
+        (kill-buffer buf2)))))
+
+(ert-deftest romacs-live-a-deleted-file-deletes-an-indirect-variable ()
+  ;; GNU's symbol unload deletes an indirect variable's alias instead of
+  ;; making the alias symbol void.
+  (romacs-live-tests--with fx nil
+    (romacs-live-tests--edit fx "lisp/rlt-dv5.el"
+                             (romacs-live-tests--file "rlt-dv5"
+                                 "(defvar rlt-dv5-base 1)"
+                                 "(defvar rlt-dv5-alias 1)"
+                                 "(defvaralias 'rlt-dv5-alias 'rlt-dv5-base)"
+                                 "(defun rlt-dv5-f () 1)"))
+    (romacs-live-tests--update fx)
+    (require 'rlt-dv5)
+    (should (eq (indirect-variable 'rlt-dv5-alias) 'rlt-dv5-base))
+    (delete-file (expand-file-name "lisp/rlt-dv5.el" (plist-get fx :src)))
+    (romacs-live-tests--update fx)
+    (should (eq (indirect-variable 'rlt-dv5-alias) 'rlt-dv5-alias))
+    (should-not (default-boundp 'rlt-dv5-alias))))
+
+(ert-deftest romacs-live-a-deleted-file-refuses-when-its-copy-is-unreadable ()
+  ;; No load-history entry or no readable live copy: refuse before touching
+  ;; any variable, rather than guessing and losing state.
+  (romacs-live-tests--with fx nil
+    (romacs-live-tests--edit fx "lisp/rlt-dv6.el"
+                             (romacs-live-tests--file "rlt-dv6"
+                                 "(defvar rlt-dv6-new 1)"
+                                 "(defun rlt-dv6-f () 1)"))
+    (romacs-live-tests--update fx)
+    (require 'rlt-dv6)
+    (let* ((entry (car (plist-get romacs-live-ledger :entries)))
+           (file (plist-get entry :file)))
+      (delete-file file)
+      (delete-file (expand-file-name "lisp/rlt-dv6.el" (plist-get fx :src)))
+      (let ((report (romacs-live-tests--update fx)))
+        (should (plist-get report :failed))
+        (should (default-boundp 'rlt-dv6-new))
+        (should (= rlt-dv6-new 1))))))
+
+(ert-deftest romacs-live-unload-variable-state-refuses-before-mutating ()
+  ;; The helper is atomic with respect to an already-refused unload: no
+  ;; timer is cancelled and no binding is killed.
+  (romacs-live-tests--with fx nil
+    (romacs-live-tests--edit fx "lisp/rlt-dv7.el"
+                             (romacs-live-tests--file "rlt-dv7" "(defvar rlt-dv7-new 1)"))
+    (romacs-live-tests--update fx)
+    (require 'rlt-dv7)
+    (setq rlt-dv7-new 7)
+    (let ((timer (run-at-time 3600 nil #'ignore))
+          (entry (romacs-live--history-entry
+                  (gethash "lisp/rlt-dv7.el"
+                           (romacs-live--loaded (romacs-live--lisp-roots (plist-get fx :build)))))))
+      (setq-default rlt-dv7-new timer)
+      (should-not (romacs-live--unload-variable-state
+                   entry
+                   (romacs-live-forms-read "(defvar rlt-dv7-new 1)")
+                   '("earlier refusal")))
+      (should (eq (default-value 'rlt-dv7-new) timer))
+      (should-not (timer--triggered timer)))))
 
 ;;;; Advice and hooks
 
@@ -972,6 +1156,311 @@ reader; the report."
                (lambda (source &rest _) (setq captured source))))
       (romacs-live-mcp-update args)
       (should (equal captured '(:kind files :files ("/tmp/repo/lisp/a.el" "/tmp/abs.el")))))))
+
+(ert-deftest romacs-live-a-deleted-provider-without-dependents-returns-to-the-build ()
+  ;; The source deletes a file the session loads live: its implementation
+  ;; unloads, the build's own copy loads back (the install still has it),
+  ;; the live-only residue goes with it, and the ledger entry retires so
+  ;; a restart's image carries no removed override.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-dd.el" . ,(romacs-live-tests--file "rlt-dd" "(defun rlt-dd-f () 1)")))
+    (require 'rlt-dd)
+    (romacs-live-tests--edit fx "lisp/rlt-dd.el"
+                             (romacs-live-tests--file "rlt-dd" "(defun rlt-dd-f () 2)"
+                                                      "(defun rlt-dd-extra () 42)" "(defvar rlt-dd-xvar 42)"))
+    (romacs-live-tests--update fx)
+    (should (= (funcall 'rlt-dd-extra) 42))
+    (delete-file (expand-file-name "lisp/rlt-dd.el" (plist-get fx :src)))
+    (let ((report (romacs-live-tests--update fx)))
+      (should-not (plist-get report :refusals))
+      (should-not (plist-get report :failed))
+      (let ((row (romacs-live-tests--row report "lisp/rlt-dd.el")))
+        (should (eq (plist-get row :action) 'deleted))
+        (should (plist-get row :restored)))
+      ;; The build's implementation runs again; the live-only residue is
+      ;; gone with the file.
+      (should (= (funcall 'rlt-dd-f) 1))
+      (should-not (fboundp 'rlt-dd-extra))
+      (should-not (boundp 'rlt-dd-xvar))
+      (should (featurep 'rlt-dd))
+      ;; One load-history entry says what the file is now: the build's.
+      (should (= 1 (cl-count-if (lambda (e) (and (stringp (car e)) (string-suffix-p "rlt-dd.el" (car e)))) load-history)))
+      ;; The ledger is empty: nothing left for a restart's image to put back.
+      (should-not romacs-live-ledger)
+      (should-not (romacs-live--image-part)))))
+
+(ert-deftest romacs-live-a-deleted-file-the-build-no-longer-has-is-unloaded-whole ()
+  ;; The install no longer has the file either: the unload is the whole
+  ;; of it — features unprovided, definitions unbound, the ledger empty,
+  ;; and a restart's image carries nothing.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-dn.el" . ,(romacs-live-tests--file "rlt-dn" "(defun rlt-dn-f () 1)")))
+    (require 'rlt-dn)
+    (romacs-live-tests--edit fx "lisp/rlt-dn.el" (romacs-live-tests--file "rlt-dn" "(defun rlt-dn-f () 2)"))
+    (romacs-live-tests--update fx)
+    (should (= (funcall 'rlt-dn-f) 2))
+    ;; The build loses the file too: nothing to load back.
+    (delete-file (expand-file-name "lisp/rlt-dn.el" (plist-get fx :build)))
+    (delete-file (expand-file-name "lisp/rlt-dn.el" (plist-get fx :src)))
+    (let ((report (romacs-live-tests--update fx)))
+      (should-not (plist-get report :refusals))
+      (should-not (plist-get report :failed))
+      (let ((row (romacs-live-tests--row report "lisp/rlt-dn.el")))
+        (should (eq (plist-get row :action) 'deleted))
+        (should (plist-get row :unloaded)))
+      (should-not (fboundp 'rlt-dn-f))
+      (should-not (featurep 'rlt-dn))
+      (should-not (cl-some (lambda (e) (and (stringp (car e)) (string-suffix-p "rlt-dn.el" (car e)))) load-history))
+      (should-not romacs-live-ledger)
+      (should-not (romacs-live--image-part)))))
+
+(ert-deftest romacs-live-a-surviving-dependent-refuses-the-deletion ()
+  ;; A loaded library requires the deleted file's feature and is not
+  ;; deleted with it: `unload-feature' refuses such a deletion, and the
+  ;; update refuses it whole — nothing changes, the report says why, and
+  ;; names the way out (`romacs-session-reset').
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-dr.el" . ,(romacs-live-tests--file "rlt-dr" "(defun rlt-dr-f () 1)"))
+        ("lisp/rlt-sd.el" . ,(romacs-live-tests--file "rlt-sd" "(require 'rlt-dr)" "(defun rlt-sd-f () (rlt-dr-f))")))
+    (require 'rlt-dr)
+    (require 'rlt-sd)
+    (romacs-live-tests--edit fx "lisp/rlt-dr.el" (romacs-live-tests--file "rlt-dr" "(defun rlt-dr-f () 2)"))
+    (romacs-live-tests--update fx)
+    (delete-file (expand-file-name "lisp/rlt-dr.el" (plist-get fx :src)))
+    (let ((report (romacs-live-tests--update fx)))
+      (should (cl-some (lambda (r) (string-match-p "lisp/rlt-sd.el is loaded and requires" r)) (plist-get report :refusals)))
+      (should (cl-some (lambda (r) (string-match-p "lisp/rlt-dr.el" r)) (plist-get report :refusals)))
+      (should (cl-some (lambda (r) (string-match-p "romacs-session-reset" r)) (plist-get report :refusals)))
+      (should-not (plist-get report :failed))
+      ;; Nothing changed: the live copy keeps running, recorded in the ledger.
+      (should (= (funcall 'rlt-dr-f) 2))
+      (should (= (funcall 'rlt-sd-f) 2))
+      (should (featurep 'rlt-dr))
+      (should (= 1 (length (plist-get romacs-live-ledger :entries)))))))
+
+(ert-deftest romacs-live-a-deleted-provider-of-two-features-refuses-for-both ()
+  ;; The deleted file provides two features, each with a loaded user: the
+  ;; refusal names both, and nothing changes.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-mf.el" . ,(romacs-live-tests--file "rlt-mf"
+                                                      "(provide 'rlt-mf-one)" "(provide 'rlt-mf-two)" "(defun rlt-mf-f () 1)"))
+        ("lisp/rlt-m1.el" . ,(romacs-live-tests--file "rlt-m1" "(require 'rlt-mf-one \"rlt-mf\")" "(defun rlt-m1-f () (rlt-mf-f))"))
+        ("lisp/rlt-m2.el" . ,(romacs-live-tests--file "rlt-m2" "(require 'rlt-mf-two \"rlt-mf\")" "(defun rlt-m2-f () (rlt-mf-f))")))
+    (require 'rlt-m1)
+    (require 'rlt-m2)
+    (should (featurep 'rlt-mf-one))
+    (should (featurep 'rlt-mf-two))
+    (should (= (funcall 'rlt-m1-f) 1))
+    (romacs-live-tests--edit fx "lisp/rlt-mf.el"
+                             (romacs-live-tests--file "rlt-mf"
+                                 "(provide 'rlt-mf-one)" "(provide 'rlt-mf-two)" "(defun rlt-mf-f () 2)"))
+    (romacs-live-tests--update fx)
+    (should (= (funcall 'rlt-mf-f) 2))
+    (should (= (funcall 'rlt-m1-f) 2))
+    (delete-file (expand-file-name "lisp/rlt-mf.el" (plist-get fx :src)))
+    (let ((report (romacs-live-tests--update fx)))
+      (should (cl-some (lambda (r) (string-match-p "lisp/rlt-m1.el is loaded and requires" r)) (plist-get report :refusals)))
+      (should (cl-some (lambda (r) (string-match-p "lisp/rlt-m2.el is loaded and requires" r)) (plist-get report :refusals)))
+      (should (= (funcall 'rlt-mf-f) 2))
+      (should (= 1 (length (plist-get romacs-live-ledger :entries)))))))
+
+(ert-deftest romacs-live-dependents-deleted-with-their-provider-all-unload ()
+  ;; Two loaded libraries depend on one deleted file, and the update
+  ;; deletes them all: the deletion is one, no refusal, and the build's
+  ;; implementations are back for all three; the ledger is empty.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-ft.el" . ,(romacs-live-tests--file "rlt-ft" "(defun rlt-ft-f () 1)"))
+        ("lisp/rlt-fa.el" . ,(romacs-live-tests--file "rlt-fa" "(require 'rlt-ft)" "(defun rlt-fa-f () (rlt-ft-f))"))
+        ("lisp/rlt-fb.el" . ,(romacs-live-tests--file "rlt-fb" "(require 'rlt-ft)" "(defun rlt-fb-f () (rlt-ft-f))")))
+    (require 'rlt-fa)
+    (require 'rlt-fb)
+    (dolist (n '(2 3))
+      (romacs-live-tests--edit fx "lisp/rlt-ft.el" (romacs-live-tests--file "rlt-ft" (format "(defun rlt-ft-f () %d)" n)))
+      (romacs-live-tests--edit fx "lisp/rlt-fa.el" (romacs-live-tests--file "rlt-fa" "(require 'rlt-ft)" (format "(defun rlt-fa-f () (rlt-ft-f))")))
+      (romacs-live-tests--edit fx "lisp/rlt-fb.el" (romacs-live-tests--file "rlt-fb" "(require 'rlt-ft)" (format "(defun rlt-fb-f () (rlt-ft-f))")))
+      (romacs-live-tests--update fx))
+    (should (= (funcall 'rlt-fa-f) 3))
+    (dolist (name '("lisp/rlt-ft.el" "lisp/rlt-fa.el" "lisp/rlt-fb.el"))
+      (delete-file (expand-file-name name (plist-get fx :src))))
+    (let ((report (romacs-live-tests--update fx)))
+      (should-not (plist-get report :refusals))
+      (should-not (plist-get report :failed))
+      (should (= (funcall 'rlt-ft-f) 1))
+      (should (= (funcall 'rlt-fa-f) 1))
+      (should (= (funcall 'rlt-fb-f) 1))
+      (should-not romacs-live-ledger))))
+
+(ert-deftest romacs-live-deleted-files-unload-dependents-first ()
+  ;; The plan orders the deleted files for unloading as the reverse of
+  ;; their load order: a dependent before the file it depends on, so the
+  ;; unload of a dependency never faces a loaded dependent (which would
+  ;; have to be forced past, or refused).  `romacs-live-plan''s
+  ;; `:deleted' says the order.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-uo-a.el" . ,(romacs-live-tests--file "rlt-uo-a" "(defun rlt-uo-a-f () 1)"))
+        ("lisp/rlt-uo-b.el" . ,(romacs-live-tests--file "rlt-uo-b" "(require 'rlt-uo-a)" "(defun rlt-uo-b-f () (rlt-uo-a-f))"))
+        ("lisp/rlt-uo-c.el" . ,(romacs-live-tests--file "rlt-uo-c" "(require 'rlt-uo-b)" "(defun rlt-uo-c-f () (rlt-uo-b-f))")))
+    (require 'rlt-uo-c)
+    (should (= (funcall 'rlt-uo-c-f) 1))
+    (dolist (name '("lisp/rlt-uo-a.el" "lisp/rlt-uo-b.el" "lisp/rlt-uo-c.el"))
+      (delete-file (expand-file-name name (plist-get fx :src))))
+    (let* ((roots (romacs-live--lisp-roots (plist-get (romacs-live-build) :root)))
+           (plan (romacs-live-plan (romacs-live-survey (romacs-live--request (list :kind 'worktree :directory (plist-get fx :src))))
+                                   (romacs-live--loaded roots))))
+      (should-not (plist-get plan :refusals))
+      (should (equal (mapcar (lambda (r) (plist-get r :path)) (plist-get plan :deleted))
+                     '("lisp/rlt-uo-c.el" "lisp/rlt-uo-b.el" "lisp/rlt-uo-a.el"))))))
+
+(ert-deftest romacs-live-a-multi-level-deleted-chain-unloads-clean ()
+  ;; Four levels of require, all deleted together: the plan's `:deleted'
+  ;; order is the load order reversed (the last to load unloads first),
+  ;; and the update ends with the build's implementations back and the
+  ;; ledger empty.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-lv-a.el" . ,(romacs-live-tests--file "rlt-lv-a" "(defun rlt-lv-a-f () 1)"))
+        ("lisp/rlt-lv-b.el" . ,(romacs-live-tests--file "rlt-lv-b" "(require 'rlt-lv-a)" "(defun rlt-lv-b-f () (rlt-lv-a-f))"))
+        ("lisp/rlt-lv-c.el" . ,(romacs-live-tests--file "rlt-lv-c" "(require 'rlt-lv-b)" "(defun rlt-lv-c-f () (rlt-lv-b-f))"))
+        ("lisp/rlt-lv-d.el" . ,(romacs-live-tests--file "rlt-lv-d" "(require 'rlt-lv-c)" "(defun rlt-lv-d-f () (rlt-lv-c-f))")))
+    (require 'rlt-lv-d)
+    (romacs-live-tests--edit fx "lisp/rlt-lv-d.el" (romacs-live-tests--file "rlt-lv-d" "(require 'rlt-lv-c)" "(defun rlt-lv-d-f () 9)"))
+    (romacs-live-tests--update fx)
+    (should (= (funcall 'rlt-lv-d-f) 9))
+    (dolist (name '("lisp/rlt-lv-a.el" "lisp/rlt-lv-b.el" "lisp/rlt-lv-c.el" "lisp/rlt-lv-d.el"))
+      (delete-file (expand-file-name name (plist-get fx :src))))
+    (let* ((roots (romacs-live--lisp-roots (plist-get (romacs-live-build) :root)))
+           (plan (romacs-live-plan (romacs-live-survey (romacs-live--request (list :kind 'worktree :directory (plist-get fx :src))))
+                                   (romacs-live--loaded roots))))
+      (should-not (plist-get plan :refusals))
+      (should (equal (mapcar (lambda (r) (plist-get r :path)) (plist-get plan :deleted))
+                     '("lisp/rlt-lv-d.el" "lisp/rlt-lv-c.el" "lisp/rlt-lv-b.el" "lisp/rlt-lv-a.el")))
+      (should-not (plist-get (romacs-live-tests--update fx) :failed))
+      (should (= (funcall 'rlt-lv-a-f) 1))
+      (should (= (funcall 'rlt-lv-b-f) 1))
+      (should (= (funcall 'rlt-lv-c-f) 1))
+      (should (= (funcall 'rlt-lv-d-f) 1))
+      (should-not romacs-live-ledger))))
+
+(ert-deftest romacs-live-deleted-files-that-depend-in-a-circle-are-refused ()
+  ;; The update deletes two files that require each other: no order
+  ;; unloads them (each keeps a loaded dependent), so the plan refuses,
+  ;; and nothing changes.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-cy-a.el" . ,(romacs-live-tests--file "rlt-cy-a" "(defun rlt-cy-a-f () 1)"))
+        ("lisp/rlt-cy-b.el" . ,(romacs-live-tests--file "rlt-cy-b" "(require 'rlt-cy-a)" "(defun rlt-cy-b-f () (rlt-cy-a-f))")))
+    (require 'rlt-cy-b)
+    (romacs-live-tests--edit fx "lisp/rlt-cy-a.el"
+                             (romacs-live-tests--file "rlt-cy-a" "(require 'rlt-cy-b)" "(defun rlt-cy-a-f () 2)"))
+    (romacs-live-tests--update fx)
+    ;; Both live: a requires b and b requires a.
+    (should (= (funcall 'rlt-cy-a-f) 2))
+    (dolist (name '("lisp/rlt-cy-a.el" "lisp/rlt-cy-b.el"))
+      (delete-file (expand-file-name name (plist-get fx :src))))
+    (let* ((report (romacs-live-tests--update fx))
+           (refusal (car (cl-remove-if-not (lambda (r) (string-match-p "circle" r)) (plist-get report :refusals)))))
+      (should (string-match-p "lisp/rlt-cy-a.el" refusal))
+      (should (string-match-p "lisp/rlt-cy-b.el" refusal))
+      (should (= (funcall 'rlt-cy-a-f) 2))
+      (should (= (funcall 'rlt-cy-b-f) 2))
+      (should (= 1 (length (plist-get romacs-live-ledger :entries)))))))
+
+(ert-deftest romacs-live-a-feature-two-files-provide-is-ambiguous ()
+  ;; A deleted file's feature is also provided by a loaded file that the
+  ;; update does not delete: neither file owns it, and an unload would
+  ;; take it from the other, so the update refuses.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-am-a.el" . ,(romacs-live-tests--file "rlt-am-a" "(defun rlt-am-a-f () 1)"))
+        ("lisp/rlt-am-b.el" . ,(romacs-live-tests--file "rlt-am-b" "(provide 'rlt-am-shared)" "(defun rlt-am-b-f () 1)")))
+    (require 'rlt-am-a)
+    (require 'rlt-am-b)
+    (romacs-live-tests--edit fx "lisp/rlt-am-a.el"
+                             (romacs-live-tests--file "rlt-am-a" "(provide 'rlt-am-shared)" "(defun rlt-am-a-f () 2)"))
+    (romacs-live-tests--update fx)
+    (should (featurep 'rlt-am-shared))
+    (delete-file (expand-file-name "lisp/rlt-am-a.el" (plist-get fx :src)))
+    (let ((report (romacs-live-tests--update fx)))
+      (should (cl-some (lambda (r) (string-match-p "rlt-am-shared" r)) (plist-get report :refusals)))
+      (should (cl-some (lambda (r) (string-match-p "also provided" r)) (plist-get report :refusals)))
+      (should (= (funcall 'rlt-am-a-f) 2))
+      (should (= 1 (length (plist-get romacs-live-ledger :entries)))))))
+
+(ert-deftest romacs-live-a-file-that-provides-nothing-unloads-and-says-no-more ()
+  ;; A file need not provide a feature: it unloads like any other.  But
+  ;; the dependency analysis has nothing to see — a library that calls
+  ;; it (which cannot `require' it) is not a dependent the deletion could
+  ;; refuse for, and the call breaks.  The update cannot know such a
+  ;; user; that is the limitation, and it is not hidden.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-np-u.el" . ,(concat ";;; rlt-np-u.el --- a fixture  -*- lexical-binding: t -*-\n"
+                                       "(defun rlt-np-u-f () 1)\n"))
+        ("lisp/rlt-np-v.el" . ,(romacs-live-tests--file "rlt-np-v" "(defun rlt-np-v-f () (rlt-np-u-f))")))
+    (load "rlt-np-u" nil t)
+    (require 'rlt-np-v)
+    (should (= (funcall 'rlt-np-v-f) 1))
+    (romacs-live-tests--edit fx "lisp/rlt-np-u.el" (concat ";;; rlt-np-u.el --- a fixture  -*- lexical-binding: t -*-\n"
+                                                           "(defun rlt-np-u-f () 2)\n"))
+    (romacs-live-tests--update fx)
+    (should (= (funcall 'rlt-np-u-f) 2))
+    ;; The build no longer has the file: the unload is the whole of it.
+    (delete-file (expand-file-name "lisp/rlt-np-u.el" (plist-get fx :build)))
+    (delete-file (expand-file-name "lisp/rlt-np-u.el" (plist-get fx :src)))
+    (let ((report (romacs-live-tests--update fx)))
+      (should-not (plist-get report :refusals))
+      (should-not (plist-get report :failed))
+      (should (eq (plist-get (romacs-live-tests--row report "lisp/rlt-np-u.el") :action) 'deleted))
+      (should-not (fboundp 'rlt-np-u-f))
+      (should-not romacs-live-ledger)
+      ;; The library that uses it at runtime had nothing to require: the
+      ;; analysis could not see it, so the call breaks (`void-function').
+      (should-error (funcall 'rlt-np-v-f) :type 'void-function))))
+
+;;;; End-to-end: delete a live override and restore the installed build
+
+(ert-deftest romacs-live-deleted-file-fully-retired-across-restart ()
+  "A live override that the source deletes is unloaded, the build's
+implementation returns, and no restart image replays it.
+This walks the whole path: build -> live edit -> delete -> unload ->
+ledger/image retirement -> a successor restoring the image."
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-e2e.el" . ,(romacs-live-tests--file "rlt-e2e" "(defun rlt-e2e-f () 1)")))
+    ;; 1-2. A build containing the file; load it from that build.
+    (require 'rlt-e2e)
+    (should (= (funcall 'rlt-e2e-f) 1))
+    ;; 3-6. Modify the source, update: the live implementation is active
+    ;; and its ledger entry is present.
+    (romacs-live-tests--edit fx "lisp/rlt-e2e.el"
+                             (romacs-live-tests--file "rlt-e2e" "(defun rlt-e2e-f () 2)"
+                                                      "(defun rlt-e2e-live-only () 9)"))
+    (romacs-live-tests--update fx)
+    (should (= (funcall 'rlt-e2e-f) 2))
+    (should (romacs-live--entry "lisp/rlt-e2e.el"))
+    ;; Capture the image part while the override is still live: this is
+    ;; what a successor would have restored had the delete not retired it.
+    (let ((stale-image (romacs-live--image-part)))
+      (should stale-image)
+      ;; 7-10. Delete the source file, update again: it unloads properly and
+      ;; the build's implementation returns.
+      (delete-file (expand-file-name "lisp/rlt-e2e.el" (plist-get fx :src)))
+      (let ((report (romacs-live-tests--update fx)))
+        (should-not (plist-get report :refusals))
+        (should-not (plist-get report :failed))
+        (should (eq (plist-get (romacs-live-tests--row report "lisp/rlt-e2e.el") :action) 'deleted))
+        (should (= (funcall 'rlt-e2e-f) 1))
+        (should-not (fboundp 'rlt-e2e-live-only)))
+      ;; 11-13. The ledger entry retires; load-path no longer points to an
+      ;; obsolete live copy; the image part has no retired entry.
+      (should-not (romacs-live--entry "lisp/rlt-e2e.el"))
+      (should-not (romacs-live--image-part))
+      (dolist (dir load-path)
+        (should-not (and (stringp dir) (string-match-p "rlt-e2e" dir))))
+      ;; 14-15. A fresh successor session restores the image this session
+      ;; carries: the retired entry is not in it, so the stale override is
+      ;; not replayed and the build's implementation is what remains.
+      (let* ((image (romacs-live--image-part))
+             (successor-report (and image (romacs-live-tests--restart (cdr image)))))
+        (should-not image)
+        (should-not (and successor-report (plist-get successor-report :failed)))
+        (should (= (funcall 'rlt-e2e-f) 1))
+        (should-not (fboundp 'rlt-e2e-live-only))))))
 
 (provide 'romacs-live-tests)
 ;;; romacs-live-tests.el ends here

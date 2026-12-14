@@ -32,13 +32,30 @@
 ;; A file the session has not loaded is staged: its directory goes first
 ;; on `load-path', so a later `require' gets it.  The report says what
 ;; changed, file by file and definition by definition.
+;; A file the source no longer has is deleted from the session: its loaded
+;; implementation is unloaded with `unload-feature''s semantics (definitions
+;; restored or unbound, features unprovided, hooks and `auto-mode-alist'
+;; cleaned, timers cancelled), the build's own copy loads back when the
+;; install still has it, and the ledger entry retires, so a restart's image
+;; carries no removed override.  A loaded library that depends on the
+;; deleted file refuses the deletion, as `unload-feature' refuses to
+;; unload a required feature; a dependent the update deletes too unloads
+;; before the file it depends on.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'loadhist)
+(require 'romacs-live-unload)
 (require 'romacs-live-forms)
 
+(declare-function romacs-live-unload-file "romacs-live-unload" (file &optional keep))
+(declare-function romacs-live-unload--hooks "romacs-live-unload" (entry keep))
+(declare-function romacs-live-unload--owned-elsewhere "romacs-live-unload" (name entry))
+(declare-function romacs-live-unload--entry "romacs-live-unload" (file))
+(declare-function loadhist-unload-element "loadhist" (x))
+(declare-function unload--set-major-mode "loadhist" ())
 (declare-function romacs-runtime-epoch "crates/romacs-vm/src/prims/sysname.rs" ())
 (declare-function isolate-spawn "isolate" (function &rest args))
 (declare-function isolate-on-done "isolate" (future callback))
@@ -521,9 +538,14 @@ macro or struct of, not among RECORDS: they load again after them."
 (defun romacs-live-plan (survey loaded)
   "The plan of SURVEY (`romacs-live-survey') for a session that LOADED
 \(`romacs-live--loaded'): a plist `:label', `:records' in load order,
-`:refusals' and `:warnings'.  A record is the survey's file with
-`:action' (`load', `stage', `revert', `dependent' or `deleted'), its
-`:forms', `:old-forms', `:diff', `:requires' and `:provides'."
+`:deleted' (the `deleted' records, in unload order: a dependent before
+the file it depends on), `:refusals' and `:warnings'.  A record is the
+survey's file with `:action' (`load', `stage', `revert', `dependent' or
+`deleted'), its `:forms', `:old-forms', `:diff', `:requires' and
+`:provides'.  A `deleted' record's file is gone from the source: the
+session's load of it is unloaded, and a reason a deletion cannot be
+safe (`romacs-live--deleted-analysis') is a refusal, before any file
+changes."
   (let* ((refusals (copy-sequence (plist-get survey :refusals)))
          (warnings (copy-sequence (plist-get survey :warnings)))
          (records nil)
@@ -558,12 +580,16 @@ macro or struct of, not among RECORDS: they load again after them."
                   records)))
     (setq records (nreverse records))
     ;; The files that use a changed macro join the changed ones in one
-    ;; order, so a changed file that requires them loads after them.
-    (let ((dependents (romacs-live--dependents (cl-remove-if-not (lambda (r) (memq (plist-get r :action) '(load revert))) records)
-                                               loaded)))
+    ;; order, so a changed file that requires them loads after them.  The
+    ;; deletions' analysis sees those users too: a load that needs a
+    ;; deleted file the build does not have refuses the update.
+    (let* ((dependents (romacs-live--dependents (cl-remove-if-not (lambda (r) (memq (plist-get r :action) '(load revert))) records)
+                                                loaded))
+           (deleted (romacs-live--deleted-analysis (append records dependents) loaded)))
       (list :label (plist-get survey :label) :declared romacs-live-forms--declared :dropped (plist-get survey :dropped)
+            :deleted (plist-get deleted :order)
             :records (romacs-live--order (append records dependents))
-            :refusals refusals
+            :refusals (append (plist-get deleted :refusals) refusals)
             :warnings (append warnings (romacs-live--relocation-warnings records))))))
 
 (defun romacs-live--relocation-warnings (records)
@@ -574,6 +600,283 @@ from their store copy, where those files are not."
                      (string-match-p "\\_<load-\\(?:true-\\)?file-name\\_>" (plist-get r :text)))
            collect (format "%s reads load-file-name: it runs from its store copy, so files it finds beside itself are looked up there"
                            (plist-get r :path))))
+
+;;;; Deleted files: dependents, order, unload
+
+(defun romacs-live--deleted-features (record loaded)
+  "What RECORD, a deleted file, provides and requires as the session has it:
+its old text (what it loaded) and its load-history entry (`file-provides',
+`file-requires') joined.  A plist `:name' (the name it loaded by), `:provides'
+and `:requires'."
+  (let ((name (gethash (plist-get record :path) loaded)))
+    (list :name name
+          :provides (delete-dups (append (romacs-live-forms-provides (plist-get record :old-forms))
+                                         (and name (file-provides name))))
+          :requires (delete-dups (append (romacs-live-forms-requires (plist-get record :old-forms))
+                                         (and name (file-requires name)))))))
+
+(defun romacs-live--deleted-refusals (records info loaded)
+  "Why the deletions that INFO describes cannot proceed, for a session that
+LOADED (`romacs-live--loaded').  A loaded library that requires a deleted
+file's feature refuses the deletion, as `unload-feature' refuses one; a
+library this update loads can pass only when the build still has the
+deleted file, whose copy is then loaded back over it.  A record that
+failed to load before cannot unload whole.  A feature a loaded file that
+survives the update also provides has no one owner: either unload would
+take it from the other."
+  (let ((refusals nil)
+        (record-paths (mapcar (lambda (r) (plist-get r :path)) records))
+        (deleted-paths (mapcar (lambda (r) (plist-get r :path))
+                               (cl-remove-if-not (lambda (r) (eq (plist-get r :action) 'deleted)) records)))
+        (provided (make-hash-table :test #'eq)))
+    (maphash (lambda (path name)
+               (dolist (feature (file-provides name))
+                 (push path (gethash feature provided))))
+             loaded)
+    (dolist (r records)
+      (when (eq (plist-get r :action) 'deleted)
+        (let* ((path (plist-get r :path))
+               (info (gethash path info))
+               (provides (plist-get info :provides)))
+          (when-let* ((entry (romacs-live--entry path))
+                      ((eq (plist-get entry :state) 'partial)))
+            (push (format "Cannot delete %s: it failed to load before, so what of it ran is not known and cannot be unloaded whole.  Reset onto the build (`romacs-session-reset') to retire it."
+                          path)
+                  refusals))
+          ;; A feature a loaded file that is not deleted too provides:
+          ;; neither file owns it, and an unload would take it from the
+          ;; other.  A provider the update deletes too goes with it.
+          (dolist (feature provides)
+            (let ((others (cl-remove-if (lambda (p) (or (equal p path) (member p deleted-paths)))
+                                        (gethash feature provided))))
+              (when others
+                (push (format "Cannot delete %s: %s is also provided by the loaded %s; no one file owns it, so neither can unload safely.  Reset onto the build (`romacs-session-reset') to retire them."
+                              path feature (mapconcat #'identity others ", "))
+                      refusals))))
+          ;; A file of this update that requires a deleted feature fails
+          ;; when it loads, unless the build still has the deleted file.
+          (dolist (r2 records)
+            (unless (or (eq r2 r) (eq (plist-get r2 :action) 'deleted))
+              (let ((used (cl-intersection (plist-get r2 :requires) provides :test #'eq)))
+                (when (and used (null (plist-get r :build-blob)))
+                  (push (format "Cannot delete %s: %s requires %s and this update loads it, but the build does not have %s.  Reset onto the build (`romacs-session-reset') once the source's files are in the build."
+                                path (plist-get r2 :path)
+                                (mapconcat #'symbol-name used ", ") path)
+                        refusals)))))
+          ;; A loaded library the update does not touch keeps its
+          ;; requirement broken; `unload-feature' refuses this, and so
+          ;; does the plan, before anything changes.
+          (maphash (lambda (dpath dname)
+                     (unless (member dpath record-paths)
+                       (let ((used (cl-intersection (file-requires dname) provides :test #'eq)))
+                         (when used
+                           (push (format "Cannot delete %s: %s is loaded and requires %s; delete them together, or reset onto the build (`romacs-session-reset')."
+                                         path dpath (mapconcat #'symbol-name used ", "))
+                                 refusals)))))
+                   loaded))))
+    (nreverse refusals)))
+
+(defun romacs-live--deleted-order (deleted info)
+  "DELETED records in the order their files unload: a dependent before the
+file it depends on, the reverse of `romacs-live--order''s load order; each
+file depends on the deleted record that provides a feature it requires.
+The value is (ORDER . CYCLE): CYCLE, when non-nil, the paths of a
+dependency circle among DELETED, for which no unload order exists."
+  (let* ((by-feature (make-hash-table :test #'eq))
+         (edges (make-hash-table :test #'eq))
+         (done nil) (visiting nil) (out nil) (cycle nil))
+    (dolist (r deleted)
+      (dolist (f (plist-get (gethash (plist-get r :path) info) :provides))
+        (puthash f r by-feature)))
+    (dolist (r deleted)
+      (dolist (f (plist-get (gethash (plist-get r :path) info) :requires))
+        (when-let* ((dep (gethash f by-feature)) ((not (eq dep r))))
+          ;; EDGES runs provider -> dependents, so visiting a provider
+          ;; visits its dependents first: dependents unload first.
+          (push r (gethash dep edges)))))
+    (cl-labels ((visit (r)
+                  (cond ((memq r done) nil)
+                        ((memq r visiting)
+                         (setq cycle (cons r (cl-loop for x in visiting until (eq x r) collect x))))
+                        (t (push r visiting)
+                           (dolist (dependent (gethash r edges)) (visit dependent))
+                           (setq visiting (delq r visiting))
+                           (push r done)
+                           (push r out)))))
+      (mapc #'visit (reverse deleted)))
+    (cons (nreverse out)
+          (and cycle (mapcar (lambda (r) (plist-get r :path)) (nreverse cycle))))))
+
+(defun romacs-live--deleted-analysis (records loaded)
+  "What the apply of RECORDS must refuse and in what order it must unload,
+for a session that LOADED (`romacs-live--loaded'): a plist `:refusals'
+(reasons no file of the update may change) and `:order' (the `deleted'
+records, in the order their files unload: a dependent before the file it
+depends on).  A deleted file is one the source no longer has; what the
+session loaded of it must be unloaded (`romacs-live--apply-deleted'), and
+the analysis is done here, before anything changes, so a refusal leaves
+the session as it was.  Dependents of a deleted file are the loaded
+libraries that require the features it provides (`file-provides',
+`file-requires'), and the features of several deleted files, or of a
+loaded one, are ambiguous: refused."
+  (let* ((deleted (cl-remove-if-not (lambda (r) (eq (plist-get r :action) 'deleted)) records))
+         (info (make-hash-table :test #'equal))
+         (refusals nil))
+    (dolist (r deleted)
+      (puthash (plist-get r :path) (romacs-live--deleted-features r loaded) info))
+    (setq refusals (romacs-live--deleted-refusals records info loaded))
+    (let ((ordered (romacs-live--deleted-order deleted info)))
+      (when (cdr ordered)
+        (push (format "Cannot delete %s: the deleted files depend on each other in a circle, so no order unloads them.  Reset onto the build (`romacs-session-reset') to retire them."
+                      (mapconcat #'identity (cdr ordered) ", "))
+              refusals))
+      (list :refusals refusals :order (car ordered)))))
+
+(defun romacs-live--unload-file (file)
+  "Unload FILE, a file the Live Update loaded from its store, with
+`romacs-live-unload-file' (GNU element semantics).  A function or variable
+another loaded file owns is kept: for a deleted file whose predecessor is
+an earlier live or build copy no loaded file owns any longer, restoring it
+would leave the deleted implementation running, so the primitive is told to
+leave owned symbols alone rather than resurrect them.  Return t when the
+exact `load-history' entry was removed; nil when the session had none.
+Dependency safety was decided by the plan before any runtime change, so no
+forced unloading is used here."
+  (let ((entry (romacs-live-unload--entry file)))
+    (and entry
+         (let ((keep (cl-loop for item in (cdr entry)
+                              when (and (symbolp item)
+                                        (romacs-live-unload--owned-elsewhere item entry))
+                              collect item)))
+           (romacs-live-unload-file file keep)))))
+
+(defun romacs-live--unload-residue (live build)
+  "Unload the entries of LIVE, the live file's load-history element, that
+BUILD's element (the build's copy loaded back over it) also does not have;
+the entries unloaded.  Called after the build's copy loaded, so the
+session's record of the file is BUILD's: an entry both have defines what
+the build defines, and unloading it would remove the build's own
+definition, not the live one's.  Each residue symbol another loaded file
+owns goes on KEEP, so the primitive leaves the owner's state alone."
+  (let* ((residue (and build
+                       (cl-remove-if (lambda (x) (cl-member x (cdr build) :test #'equal))
+                                     (cdr live))))
+         (keep (cl-loop for x in residue
+                        when (and (symbolp x)
+                                  (romacs-live-unload--owned-elsewhere x build))
+                        collect x)))
+    (when residue
+      (let ((loadhist-unload-filename (car live))
+            (unload-function-defs-list live))
+        (romacs-live-unload--hooks live keep)
+        (unload--set-major-mode)
+        (dolist (x residue)
+          (cond
+           ((and (consp x) (memq (car-safe x) '(defun autoload))
+                 (or (memq (cdr x) keep) (romacs-live-unload--owned-elsewhere (cdr x) build)))
+            nil)
+           ((and (symbolp x) (memq x keep)) nil)
+           (t (loadhist-unload-element x))))))
+    residue))
+(defun romacs-live--apply-deleted (record loaded label defaults roots)
+  "Retire RECORD's deleted file from the session: its loaded implementation
+unloaded (`romacs-live--unload-file'), the build's own copy loaded back
+when the install still has it (`romacs-live--restore-deleted'), its ledger
+entry gone, so a restart's image carries the removed override no more; the
+report row.  A failure leaves the file as it was, entry and all, and the
+update stops, like a load's failure: a refusal, never a false success."
+  (let* ((path (plist-get record :path))
+         (loaded-p (gethash path loaded))
+         (entry (romacs-live--entry path))
+         (row (list :path path :action 'deleted :diff (plist-get record :diff))))
+    (cond
+     ;; Nothing live-loaded: the build's own file, or a file never loaded;
+     ;; there is no override to retire.  (A partial record was refused by
+     ;; the plan.)
+     ((or (null entry) (null loaded-p)) row)
+     ((plist-get record :build-blob)
+      (romacs-live--restore-deleted record loaded label defaults roots))
+     (t
+      ;; The build has no copy: nothing stands behind the live file.  Plan
+      ;; its variable state first (it reads `load-history', still whole),
+      ;; then unload; a refused plan leaves everything as it was.
+      (let* ((live-entry (romacs-live--history-entry loaded-p))
+             (live-forms (and (stringp loaded-p) (file-regular-p loaded-p)
+                              (ignore-errors
+                                (romacs-live-forms-read
+                                 (romacs-live--text (romacs-live--bytes loaded-p)) path))))
+             (vstate (and live-entry live-forms
+                          (romacs-live--unload-variable-state live-entry live-forms))))
+        (cond
+         ((and live-entry (not live-forms))
+          (append row (list :error (format "not unloaded: %s's live copy cannot be read, so the variable state of the deleted file is unknown; reset onto the installed build with `romacs-session-reset'" path))))
+         ((and vstate (plist-get vstate :refusals))
+          (append row (list :error (mapconcat #'identity (plist-get vstate :refusals) "; "))))
+         (t
+          (condition-case err
+              (progn (romacs-live--unload-file loaded-p)
+                     (romacs-live--set-entry (list :path path))
+                     (setq row (append (plist-put row :unloaded t)
+                                       (and vstate
+                                            (list :variables (plist-get vstate :variables)
+                                                  :preserved (plist-get vstate :preserved)
+                                                  :variable-lives (plist-get vstate :lives))))))
+            (error (plist-put row :error (format "not unloaded: %s" (error-message-string err))))))))))))
+
+(defun romacs-live--restore-deleted (record loaded label defaults roots)
+  "Load the build's copy of RECORD's deleted file, loaded as LOADED (the
+`romacs-live--loaded' table) names it, over what the session has of it,
+then unload what the live copy alone had: the build's implementation runs
+again (`romacs-live--unload-residue'), and the report row says so
+\(`:action' `deleted', `:restored' t).  A build's copy that cannot be read
+leaves the file alone and the row says why."
+  (let* ((path (plist-get record :path))
+         (loaded-p (gethash path loaded))
+         (entry (romacs-live--history-entry loaded-p))
+         (build (and (string-prefix-p "lisp/" path)
+                     (romacs-live--read-file (expand-file-name (substring path 5) (car roots)))))
+         (text (and build (romacs-live--text (cdr build)))))
+    (if (null text)
+        (list :path path :action 'deleted :diff (plist-get record :diff)
+              :error "the build's copy could not be read: nothing unloaded")
+      (let ((row
+             (condition-case err
+                 (let* ((forms (romacs-live-forms-read text path))
+                        (restore (copy-sequence record)))
+                   (setf (plist-get restore :action) 'revert
+                         (plist-get restore :forms) forms
+                         (plist-get restore :diff) (romacs-live-forms-diff (plist-get record :old-forms) forms))
+                   (romacs-live--load restore loaded label defaults roots))
+               (error (list :path path :action 'deleted :diff (plist-get record :diff)
+                            :error (format "the build's copy did not read: nothing unloaded (%s)"
+                                           (error-message-string err)))))))
+        (cond ((plist-get row :error) row)
+              (t
+               (let* ((target (locate-file (file-name-sans-extension (romacs-live--load-name path roots))
+                                           load-path (get-load-suffixes)))
+                      (build (assoc target load-history)))
+                 (if (null build)
+                     (plist-put row :warnings
+                                (cons (format "the live-only definitions of %s could not be told from the build's: they stay" path)
+                                      (plist-get row :warnings)))
+                   (romacs-live--unload-residue entry build)
+                   ;; The variables only the live copy defined have no
+                   ;; owner in the build: GNU's symbol unload takes them.
+                   (let ((live-vars (cl-loop for x in (cdr entry) when (and x (symbolp x)) collect x))
+                         (build-vars (cl-loop for x in (cdr build) when (and x (symbolp x)) collect x))
+                         (variables nil) (preserved nil))
+                     (dolist (var live-vars)
+                       (cond
+                        ((memq var build-vars)
+                         (push (cons var "the build's copy defines it") preserved))
+                        ((romacs-live-unload--owned-elsewhere var entry)
+                         (push (cons var "another loaded file defines it") preserved))
+                        (t
+                         (loadhist-unload-element var)
+                         (push var variables))))
+                     (setq row (append row (list :variables (nreverse variables)
+                                                 :preserved (nreverse preserved))))))
+                 (plist-put (plist-put row :action 'deleted) :restored t))))))))
 
 ;;;; Keymaps, in place
 
@@ -750,6 +1053,113 @@ report rows."
                         (progn (set-default var new) (list :variable var :defaulted t))
                       (list :variable var :kept "its value changed since it was defined")))))
 
+(defun romacs-live--variable-definers (var)
+  "The files `load-history' says define VAR, in load order.
+`load-history' records a variable it defines as a bare symbol in the
+file's entry, while other definitions are conses (`defun', `provide',
+`require', `defface', ...).  A `setq' or use of VAR in a file does not
+make that file VAR's definer."
+  (cl-loop for entry in load-history
+           when (and (stringp (car entry)) (memq var (cdr entry)))
+           collect (car entry)))
+
+(defun romacs-live--variable-forms (entry forms)
+  "The variables ENTRY's file defines, as (DEFINED . NAMED).
+DEFINED is what the file's load-history ENTRY records as variables:
+its bare symbols, which include `defvaralias' aliases and variables a
+macro defined.  NAMED is what FORMS (`romacs-live-forms-read') name as
+`defvar', `defconst', `defcustom', `defvar-local' or `defvaralias'.
+The two differ for a definition a conditional never ran, which
+load-history does not record, and for a macro's variable, which forms
+do not name."
+  (cons (delete-dups (cl-loop for item in (cdr entry) when (symbolp item) collect item))
+        (delete-dups
+         (append (cl-loop for (key . _) in (car (romacs-live-forms-definitions forms))
+                          when (memq (car key) '(variable constant option)) collect (cadr key))
+                 (cl-loop for form in (romacs-live-forms-flatten forms)
+                          when (eq (car-safe form) 'defvaralias)
+                          collect (romacs-live-forms--quoted (nth 1 form)))))))
+
+(defun romacs-live--variable-plan (entry forms)
+  "Plan the variable cleanup for ENTRY's file being unloaded.
+FORMS are the file's forms (`romacs-live-forms-read').  The value is a
+plist: `:unload', the symbols the file currently defines and whose
+state GNU's unload may remove; `:preserved', an alist of (VAR .
+REASON) for variables left alone; and `:refusals', reasons the
+cleanup cannot identify the file's variables safely.
+
+What the file defined is its `load-history' entry's bare symbols: the
+current record, not a snapshot, and not merely its text, which may
+name a variable a conditional never defined.  A variable another
+loaded file defines — the installed build or a live patch — belongs to
+that file too: unloading this one must leave it alone.  A variable the
+file's text names but its load-history does not record is likewise
+left alone.  This plan is data: it changes no runtime state, so an
+unload that refuses for another reason can leave the session alone."
+  (let ((file (and (consp entry) (car entry)))
+        (refusals nil) (unload nil) (preserved nil))
+    (if (not (and (stringp file) file))
+        (push "No load-history file: variable state cannot be identified" refusals)
+      (pcase-let* ((`(,defined . ,named) (romacs-live--variable-forms entry forms)))
+        (dolist (var defined)
+          (let ((others (cl-remove file (romacs-live--variable-definers var) :test #'equal)))
+            (if others
+                (push (cons var (format "also defined by %s" (car others))) preserved)
+              (push var unload))))
+        (dolist (var named)
+          (unless (memq var defined)
+            (push (cons var "not defined by this file's load-history") preserved)))))
+    (list :unload (nreverse unload)
+          :preserved (nreverse preserved)
+          :refusals (nreverse refusals))))
+
+(defun romacs-live--unload-variable (var)
+  "Unload VAR through GNU `loadhist-unload-element' symbol semantics.
+Return non-nil when GNU leaves a default binding in place."
+  (let ((loadhist-unload-filename (and (boundp 'loadhist-unload-filename)
+                                       loadhist-unload-filename)))
+    (loadhist-unload-element var)
+    ;; GNU removes a default binding only when no local-variable-if-set-p
+    ;; remains; report that case for the caller's bookkeeping.
+    (and (boundp var) (local-variable-if-set-p var))))
+(defun romacs-live--unload-variable-state (entry forms &optional refusals)
+  "Unload the variable state of ENTRY's file, which is being deleted.
+ENTRY is the file's `load-history' entry, FORMS its forms as read from
+the live copy (`romacs-live-forms-read').  When REFUSALS is non-nil,
+the unload has already refused: do nothing and return nil, so no
+state is lost on a refused or partial unload.
+
+The value is a plist: `:unload', the symbols whose state was removed
+with GNU's `loadhist-unload-element' symbol semantics (the same list
+is `:variables'); `:preserved', an alist of (VARIABLE . REASON) for
+variables left alone; `:lives', variables whose default binding GNU
+leaves in place; `:refusals', reasons this helper refused; and
+`:warnings', notes about state it could not clean.  The caller adds
+`:refusals' to its own.
+
+Nothing from `romacs-live--before-values' is restored here: those
+snapshots describe an earlier load's values, not the user's current
+state, and restoring them over a deleted file would silently discard
+changes made since."
+  (unless refusals
+    (let* ((plan (romacs-live--variable-plan entry forms))
+           (unloaded nil) (lives nil))
+      (if (plist-get plan :refusals)
+          (list :unload nil :variables nil :preserved (plist-get plan :preserved)
+                :lives nil :refusals (plist-get plan :refusals) :warnings nil)
+        (dolist (var (plist-get plan :unload))
+          (when (romacs-live--unload-variable var)
+            (push var lives))
+          (push var unloaded))
+        (setq unloaded (nreverse unloaded)
+              lives (nreverse lives))
+        (list :unload unloaded :variables unloaded
+              :preserved (plist-get plan :preserved)
+              :lives lives :refusals nil
+              :warnings (mapcar (lambda (var)
+                                  (format "%s keeps a local-variable-if-set-p default" var))
+                                lives))))))
+
 ;;;; Apply
 
 (defun romacs-live--load-name (path roots)
@@ -900,22 +1310,33 @@ their list, or t)."
          (late (cl-loop for r in (plist-get plan :records)
                         when (and (eq (plist-get r :action) 'stage) (gethash (plist-get r :path) loaded))
                         append (romacs-live--layout-refusals (plist-get r :path) (plist-get r :old-forms) (plist-get r :forms))))
+         ;; A deletion's dependents, checked again with the session as it
+         ;; is now: a file loaded since the survey may depend on a
+         ;; deleted file.  Before anything changes.
+         (deleted (romacs-live--deleted-analysis (plist-get plan :records) loaded))
+         (refusals (append (plist-get deleted :refusals) late))
          (start (float-time)))
-    (if late
-        (list :label (plist-get plan :label) :refusals late)
+    (if refusals
+        (list :label (plist-get plan :label) :refusals refusals)
       (romacs-live--apply-records plan loaded defaults roots start unbind-gone))))
 
 (defun romacs-live--apply-records (plan loaded defaults roots start unbind-gone)
   "Load PLAN's records with LOADED, DEFAULTS and ROOTS, begun at START,
-and UNBIND-GONE; the report (`romacs-live-apply')."
+and UNBIND-GONE; the report (`romacs-live-apply').  The deleted files
+\(PLAN's `:deleted', in unload order) go first: their unload is what a
+later load may depend on."
   (let ((rows nil) (failed nil))
+    (dolist (record (plist-get plan :deleted))
+      (when failed (cl-return))
+      (let ((row (romacs-live--apply-deleted record loaded (plist-get plan :label) defaults roots)))
+        (push row rows)
+        (when (plist-get row :error) (setq failed (plist-get row :path)))))
     (cl-loop for record in (plist-get plan :records)
              until failed
-             do (if (eq (plist-get record :action) 'deleted)
-                    (push (list :path (plist-get record :path) :action 'deleted :diff (plist-get record :diff)) rows)
-                  (let ((row (romacs-live--load record loaded (plist-get plan :label) defaults roots)))
-                    (push row rows)
-                    (when (plist-get row :error) (setq failed (plist-get row :path))))))
+             unless (eq (plist-get record :action) 'deleted)
+             do (let ((row (romacs-live--load record loaded (plist-get plan :label) defaults roots)))
+                  (push row rows)
+                  (when (plist-get row :error) (setq failed (plist-get row :path)))))
     (setq rows (nreverse rows))
     (let* ((gone (romacs-live--gone rows))
            (unbound (and gone unbind-gone (or (eq unbind-gone t) (funcall unbind-gone gone))
@@ -959,8 +1380,11 @@ survey, or signals' text as (:error TEXT)."
 given to CALLBACK."
   (let* ((roots (romacs-live--lisp-roots (plist-get (romacs-live-build) :root)))
          (loaded (romacs-live--loaded roots))
+         ;; A deleted file whose build still has it loads the build's copy
+         ;; back: its defaults are wanted too, from the copy it loaded.
          (wanted (cl-loop for r in (plist-get plan :records)
-                          for vars = (and (memq (plist-get r :action) '(load revert dependent))
+                          for vars = (and (or (memq (plist-get r :action) '(load revert dependent))
+                                              (and (eq (plist-get r :action) 'deleted) (plist-get r :build-blob)))
                                           (romacs-live--keymap-variables (romacs-live--history-entry (gethash (plist-get r :path) loaded))))
                           when vars collect (list (plist-get r :path) (gethash (plist-get r :path) loaded) vars)))
          (ledger (mapcar (lambda (e) (plist-get e :file)) (plist-get romacs-live-ledger :entries)))
@@ -1140,12 +1564,13 @@ paths start at one column.")
 
 (defun romacs-live--count (report what)
   "How many of REPORT's rows WHAT is: `whole' (loaded whole), `partial',
-`staged'."
+`staged', `deleted'."
   (cl-count-if (lambda (r)
                  (pcase what
                    ('whole (and (memq (plist-get r :action) '(load revert dependent)) (not (plist-get r :error))))
                    ('partial (plist-get r :error))
-                   ('staged (eq (plist-get r :action) 'stage))))
+                   ('staged (eq (plist-get r :action) 'stage))
+                   ('deleted (eq (plist-get r :action) 'deleted))))
                (plist-get report :rows)))
 
 (defun romacs-live--outcome (report)
@@ -1163,6 +1588,7 @@ paths start at one column.")
   (string-join (delq nil (list (format "%d loaded" (romacs-live--count report 'whole))
                                (let ((n (romacs-live--count report 'partial))) (and (> n 0) (format "%d partial" n)))
                                (let ((n (romacs-live--count report 'staged))) (and (> n 0) (format "%d staged" n)))
+                               (let ((n (romacs-live--count report 'deleted))) (and (> n 0) (format "%d deleted" n)))
                                (and (plist-get report :gone) (format "%d gone" (length (plist-get report :gone))))
                                (and (plist-get report :ms) (format "%d ms" (plist-get report :ms)))))
                " · "))
