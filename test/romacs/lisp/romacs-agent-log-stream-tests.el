@@ -4,6 +4,22 @@
 (require 'ert)
 (require 'romacs-agent-log-blocks)
 
+(ert-deftest romacs-agent-log-stream-subagent-partial-lines ()
+  (with-temp-buffer
+    (setq romacs-agent-log--end (copy-marker (point-min) t)
+          romacs-agent-log--blocks (make-hash-table :test #'equal))
+    (romacs-agent-log--tool-started '(:type tool :state started :id "sub" :name "Agent"))
+    (let ((block (car (romacs-agent-log--where '(:parent "sub")))))
+      (dolist (chunk '("α" "" "β" "γ\nsecond\nthi" "rd"))
+        (romacs-agent-log--stream-under block 'text chunk 1))
+      (should (string-match-p "αβγ.*\n.*second" (buffer-string)))
+      (should-not (string-search "third" (buffer-string)))
+      (romacs-agent-log--stream-under block 'thinking "think" 1)
+      (should (string-search "third" (buffer-string)))
+      (romacs-agent-log--stream-under block 'thinking "ing" 1)
+      (romacs-agent-log--flush block)
+      (should (string-search "thinking" (buffer-string))))))
+
 (ert-deftest romacs-agent-log-stream-closing-a-pending-table ()
   "Only a retained reply draws its final table.  Both release the stream."
   (dolist (discard '(nil discard))

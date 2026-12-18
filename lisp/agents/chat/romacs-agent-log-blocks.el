@@ -235,26 +235,32 @@ coordinate AT when given."
 
 (setq romacs-agent-log--subagent-sync-function #'romacs-agent-log--subagent-sync)
 
+(defun romacs-agent-log--take-line (block tail)
+  "Finish BLOCK's pending line with TAIL and clear its chunks."
+  (let ((chunks (romacs-agent-log-call-held block)))
+    (setf (romacs-agent-log-call-held block) nil)
+    (if chunks (apply #'concat (nreverse (cons tail chunks))) tail)))
+
 (defun romacs-agent-log--stream-under (block kind text depth)
   "Stream TEXT of KIND under BLOCK's call, DEPTH deep, in whole lines,
 the rest held for what follows."
-  (let ((same (eq (romacs-agent-log-call-kind block) kind)))
-    (unless same (romacs-agent-log--flush block))
-    (let* ((state (and (eq kind 'text) (romacs-agent-log--subagent-state block)))
-           (raw-base (and state (nth 2 state))))
-      (when state
-        (push text (nth 0 state))
-        (setf (nth 1 state) (+ (nth 1 state) (length text))
-              (nth 4 state) t)
-        (when (and (not (nth 5 state)) (or (string-search "[" text) (string-search "<" text)))
-          (setf (nth 5 state) t)))
-      (pcase-let ((`(,lines . ,rest) (romacs-agent-log--whole-lines
-                                      (concat (if same (romacs-agent-log-call-held block) "") text))))
-        (setf (romacs-agent-log-call-kind block) kind
-              (romacs-agent-log-call-held block) rest)
-        (when lines
-          (when state (setf (nth 2 state) (- (nth 1 state) (length rest))))
-          (romacs-agent-log--under block kind lines depth state raw-base))))))
+  (unless (eq (romacs-agent-log-call-kind block) kind)
+    (romacs-agent-log--flush block)
+    (setf (romacs-agent-log-call-kind block) kind))
+  (let* ((state (and (eq kind 'text) (romacs-agent-log--subagent-state block)))
+         (raw-base (and state (nth 2 state))))
+    (when state
+      (push text (nth 0 state))
+      (setf (nth 1 state) (+ (nth 1 state) (length text))
+            (nth 4 state) t)
+      (when (and (not (nth 5 state)) (or (string-search "[" text) (string-search "<" text)))
+        (setf (nth 5 state) t)))
+    (pcase-let ((`(,lines . ,rest) (romacs-agent-log--whole-lines text)))
+      (when lines
+        (when state (setf (nth 2 state) (- (nth 1 state) (length rest))))
+        (romacs-agent-log--under block kind (romacs-agent-log--take-line block lines) depth state raw-base))
+      (unless (string-empty-p rest)
+        (push rest (romacs-agent-log-call-held block))))))
 
 (defun romacs-agent-log--stream (event kind text)
   "Stream TEXT, KIND `text' or `thinking', at the end, or under EVENT's
@@ -330,10 +336,9 @@ decoration, its run tagged `romacs-agent-log-prose' by message."
   (let* ((held (romacs-agent-log-call-held block))
          (state (and romacs-agent-log--subagent-msgs (gethash block romacs-agent-log--subagent-msgs)))
          (raw-base (and state (nth 2 state))))
-    (unless (string-empty-p held)
-      (setf (romacs-agent-log-call-held block) "")
+    (when held
       (when state (setf (nth 2 state) (nth 1 state)))
-      (romacs-agent-log--under block (romacs-agent-log-call-kind block) held
+      (romacs-agent-log--under block (romacs-agent-log-call-kind block) (romacs-agent-log--take-line block "")
                                (1+ (romacs-agent-log-call-depth block)) state raw-base))
     (when state (romacs-agent-log--subagent-annotate state)))
   (romacs-agent-log--close-subagent-msg block)
