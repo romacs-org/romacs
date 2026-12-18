@@ -917,10 +917,9 @@ Set it to nil for remote directories, which suffer from a slow connection."
 
 (defvar dired--subdir-pass nil
   "Holder of the running pass's index of `dired-subdir-alist', or nil.
-`dired-mark-if' and `dired-map-over-marks' bind it to a new
-`dired--new-subdir-pass' and `dired--subdir-index' keeps the index in
-its car, so their lookups over a recursive listing find each line's
-directory in logarithmic rather than linear time.")
+Bulk marking, collecting, saving and restoring marks bind it to a new
+`dired--new-subdir-pass'.  `dired--subdir-index' keeps the index in
+its car for logarithmic directory lookups in recursive listings.")
 
 (defvar dired--subdir-alist-changes 0
   "How many times a `dired-subdir-alist' was changed in place.
@@ -2386,7 +2385,8 @@ change; the point does."
   "Return alist of files and their marks, from BEG to END."
   (if (dired--find-hidden-pos (point-min) (point-max))
       (dired--unhide (point-min) (point-max))) ;Must unhide to make this work.
-  (let (fil chr alist)
+  (let ((dired--subdir-pass (dired--new-subdir-pass))
+        fil chr alist)
     (save-excursion
       (goto-char beg)
       (while (re-search-forward dired-re-mark end t)
@@ -2400,7 +2400,8 @@ change; the point does."
 Each element of ALIST looks like (FILE . MARKERCHAR)."
   (save-excursion
     (if (nthcdr 8 alist)
-        (let ((marks (make-hash-table :test #'equal :size (length alist)))
+        (let ((dired--subdir-pass (dired--new-subdir-pass))
+              (marks (make-hash-table :test #'equal :size (length alist)))
               (not-found (cons nil nil)))
           (dolist (elt alist)
             (let ((fil (car elt)))

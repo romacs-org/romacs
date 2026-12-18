@@ -205,6 +205,24 @@
       (should (= builds 3))
       (should (equal files expected)))))
 
+(ert-deftest dired-subdir-pass-remembers-and-restores-recursive-marks ()
+  (dired-subdir-pass-tests--with-listing
+    (should (= (dired-mark-files-regexp "\\.\\(el\\|txt\\)\\'") 10))
+    (let ((expected (dired-subdir-pass-tests--marked-filenames))
+          (build (symbol-function 'dired--subdir-index-build))
+          (builds 0)
+          (inhibit-read-only t)
+          marks)
+      (cl-letf (((symbol-function 'dired--subdir-index-build)
+                 (lambda () (cl-incf builds) (funcall build))))
+        (setq marks (dired-remember-marks (point-min) (point-max)))
+        (should (= builds 1))
+        (dired-unmark-all-marks)
+        (should-not (dired-subdir-pass-tests--marked-filenames))
+        (dired-mark-remembered marks)
+        (should (= builds 2)))
+      (should (equal expected (dired-subdir-pass-tests--marked-filenames))))))
+
 (ert-deftest dired-subdir-pass-collects-hidden-subdirs-as-before ()
   (dired-subdir-pass-tests--with-listing
     (dired-mark-files-regexp "\\.txt\\'")
