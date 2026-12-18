@@ -1,4 +1,4 @@
-;;; romacs-agent-thread-word-tests.el --- The working thread says busy or idle alone -*- lexical-binding: t; -*-
+;;; romacs-agent-thread-word-tests.el --- Chat status without motion -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
@@ -15,10 +15,10 @@
   (romacs-agent-log--separator t)
   (string-trim (buffer-substring-no-properties romacs-agent-log--end romacs-agent-log--input)))
 
-(ert-deftest romacs-agent-thread-word-busy-or-idle-has-no-word ()
-  ;; The thread's motion says busy or idle; what runs, its row says.
-  ;; What waits on the user, or failed, is said in words.
-  (let ((session (romacs-agent--make :id "T" :harness 'claude :state 'running
+(ert-deftest romacs-agent-thread-word-working-is-readable-and-idle-is-quiet ()
+  (let ((romacs-motion-reduced t)
+        (romacs-agent-composer-floating nil)
+        (session (romacs-agent--make :id "T" :harness 'claude :state 'running
                                      :tools (make-hash-table :test #'equal)
                                      :streamed (make-hash-table :test #'equal))))
     (with-temp-buffer
@@ -27,11 +27,12 @@
             romacs-agent-log--end (point-min-marker)
             romacs-agent-log--input (point-min-marker))
       (set-marker-insertion-type romacs-agent-log--end t)
+      (romacs-agent-log--separator t)
       (let ((input (make-hash-table :test #'equal)))
         (puthash "command" "ls" input)
         (romacs-agent-log-draw session (list :type 'tool :state 'started :id "a" :name "Bash" :input input)))
       (should (equal (romacs-agent-log--doing session) '(working)))
-      (should-not (string-match-p "[[:alpha:]]" (romacs-agent-thread-word-tests--separator)))
+      (should (equal "Working" (string-trim (car (string-lines (romacs-agent-thread-word-tests--separator))))))
       (setf (romacs-agent-state session) 'idle)
       (should (equal (romacs-agent-log--doing session) '(idle)))
       (should-not (string-match-p "[[:alpha:]]" (romacs-agent-thread-word-tests--separator)))
