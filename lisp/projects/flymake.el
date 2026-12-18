@@ -2259,19 +2259,15 @@ some of this variable's contents the diagnostic listings.")
 
 (cl-defun flymake--project-diagnostics (&optional (project (project-current)))
   "Get all known relevant diagnostics for PROJECT."
-  (let* ((root (project-root project))
-         (visited-buffers (cl-remove-if-not #'buffer-file-name (project-buffers project)))
-         buffer-annotated-diags
-         relevant-foreign-diags
-         list-only-diags
-         annotated-diag-files)
-    (setq buffer-annotated-diags
-          (cl-loop for buf in visited-buffers
-                   for diags = (with-current-buffer buf
-                                 (flymake-diagnostics))
-                   when diags do
-                   (push (buffer-file-name buf) annotated-diag-files)
-                   append (cl-sort diags #'< :key #'flymake-diagnostic-beg)))
+  (let ((root (expand-file-name (project-root project)))
+        (visited-buffers (cl-remove-if-not #'buffer-file-name (project-buffers project)))
+        (annotated-diag-files (make-hash-table :test #'equal))
+        groups)
+    (dolist (buf visited-buffers)
+      (let ((diags (with-current-buffer buf (flymake-diagnostics))))
+        (when diags
+          (puthash (buffer-file-name buf) t annotated-diag-files)
+          (push (cl-sort diags #'< :key #'flymake-diagnostic-beg) groups))))
     (cl-loop
      for buf in visited-buffers
      do (with-current-buffer buf
@@ -2286,19 +2282,16 @@ some of this variable's contents the diagnostic listings.")
                   ;; think we can get away without some kind of
                   ;; `cl-remove-duplicates' here that utilizes
                   ;; `flymake--equal-diagnostic-p'.
-                  (unless (member foreign-file annotated-diag-files)
-                    (push foreign-file annotated-diag-files)
-                    (setq relevant-foreign-diags
-                          (append relevant-foreign-diags
-                                  diags))))
+                  (unless (gethash foreign-file annotated-diag-files)
+                    (puthash foreign-file t annotated-diag-files)
+                    (push diags groups)))
                 (flymake--state-foreign-diags state)))
              flymake--state))))
-    (setq list-only-diags
-          (cl-loop for (file-name . diags) in flymake-list-only-diagnostics
-                   if (and (string-prefix-p (expand-file-name root) file-name)
-                           (not (member file-name annotated-diag-files)))
-                   append diags))
-    (append buffer-annotated-diags relevant-foreign-diags list-only-diags)))
+    (pcase-dolist (`(,file-name . ,diags) flymake-list-only-diagnostics)
+      (when (and (string-prefix-p root file-name)
+                 (not (gethash file-name annotated-diag-files)))
+        (push diags groups)))
+    (apply #'append (nreverse (cons nil groups)))))
 
 (defun flymake--project-diagnostics-buffer (root)
   (get-buffer-create (format "*Flymake diagnostics for `%s'*" root)))
