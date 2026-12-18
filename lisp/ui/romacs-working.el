@@ -11,7 +11,6 @@
 ;;   idle     slack and still: a line sagging in its middle
 ;;   running  a wave travels along it; a knot, thicker and in the
 ;;            text's colour, rides it a step for each piece of progress
-;;   background  a light sweeps along a quiet track between turns
 ;;   waiting  a taut, solid bar, still (no clock runs while the user is
 ;;            asked): the work waits on its user
 ;;   failed   cut, still
@@ -53,8 +52,6 @@ Its colour is derived from the theme (`romacs-working--derive').")
 (defface romacs-working-waiting '((t :inherit warning))
   "Work that waits on its user: the working thread, and every view's
 mark of it.  Its colour is derived from the theme (`romacs-working--derive').")
-(defface romacs-working-background '((t :inherit success))
-  "Work continuing in the background.")
 (defface romacs-working-failed '((t :inherit error)) "The working thread, failed.")
 
 (defconst romacs-working-fps 30 "Frames a second of a moving thread.")
@@ -157,18 +154,16 @@ user's own spec still wins."
       (intern (format "romacs-working-%s" work))))
 
 (defun romacs-working--moving-p (work)
-  (memq work '(running background)))
+  (eq work 'running))
 
 (defun romacs-working-still (cols work &optional running-face)
   "COLS characters of the thread for WORK at rest, in its face: idle a
 line sagging in its middle, waiting a taut solid bar, failed cut in
-two, background a dotted track, running a line the display sets
-moving.  RUNNING-FACE overrides
+two, running a line the display sets moving.  RUNNING-FACE overrides
 the running face when given."
   (propertize (pcase work
                 ('idle (if (< cols 3) (make-string cols ?⠤)
                          (concat "⠤" (make-string (- cols 2) ?⣀) "⠤")))
-                ('background (make-string cols ?⠒))
                 ('waiting (make-string cols ?⠿))
                 ('failed (if (< cols 3) (make-string cols ?⠤)
                            (let* ((gap (max 1 (/ cols 6))) (left (- (/ cols 2) gap)))
@@ -202,11 +197,9 @@ the display reads as it freezes each frame, its state, colour and beats."
   (when-let* ((thread (gethash id romacs-working--threads))
               ((marker-position (plist-get thread :start))))
     (list :start (plist-get thread :start) :cols (plist-get thread :cols) :rows 1
-          :kind (if (eq (plist-get thread :work) 'background)
-                    '(rule-sweep 0 romacs-working-idle romacs-working-background t)
-                  (list 'working (plist-get thread :work) 0
-                        (romacs-working--face (plist-get thread :work) (plist-get thread :running-face))
-                        (plist-get thread :beats))))))
+          :kind (list 'working (plist-get thread :work) 0
+                      (romacs-working--face (plist-get thread :work) (plist-get thread :running-face))
+                      (plist-get thread :beats)))))
 
 (defun romacs-working--animate (id thread)
   "Let the display draw THREAD's motion while its work moves, its motion
@@ -241,8 +234,7 @@ A thread ID shown already moves there."
   id)
 
 (defun romacs-working-set (id work)
-  "Set thread ID to WORK.
-WORK is `idle', `running', `background', `waiting' or `failed'."
+  "Thread ID's work goes as WORK now: `idle', `running', `waiting' or `failed'."
   (when-let* ((thread (gethash id romacs-working--threads))
               ((not (eq (plist-get thread :work) work))))
     (plist-put thread :work work)

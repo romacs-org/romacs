@@ -110,6 +110,8 @@ user's own spec still wins."
   "A message waiting for the turn under way to end.")
 (defface romacs-agent-log-rule '((t :inherit shadow))
   "A turn's end, and the separator above the composer.")
+(defface romacs-agent-log-background '((t :inherit success))
+  "Work continuing between turns.")
 (defface romacs-agent-log-rule-line '((t :inherit romacs-agent-log-rule :strike-through t :extend t))
   "The separator's rule: a line through its line's newline, extended to
 each window's right edge.  What a window extends is drawn in the faces
@@ -409,13 +411,6 @@ its source says it, or nil."
 the oldest first, `romacs-agent-log-ask's."
   (let ((approvals (romacs-agent-log--act #'romacs-agent-log-source-approvals)))
     (reverse (cl-remove-if-not (lambda (ask) (gethash (romacs-agent-log-ask-id ask) approvals)) romacs-agent-log--asks))))
-
-(defconst romacs-agent-log--thread-cols 8
-  "Characters of the working thread that starts the separator.")
-
-(defun romacs-agent-log--work (doing)
-  "The working thread's work for DOING (`romacs-working')."
-  (pcase (car doing) ('waiting 'waiting) ('working 'running) ('background 'background) ('failed 'failed) (_ 'idle)))
 
 (defun romacs-agent-log--divider-marker ()
   "The divider's marker, also in a chat predating the activity view."

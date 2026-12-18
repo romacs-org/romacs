@@ -26,7 +26,6 @@
 (require 'romacs-agent-actions)
 (require 'romacs-agent-rows)
 (require 'romacs-agent-store)
-(require 'romacs-working)
 (require 'romacs-agent-log-activity)
 (require 'romacs-agent-workers)
 (require 'romacs-agent-log-attach)
@@ -69,7 +68,6 @@ says what the chat's session says after each."
          (when (> (or (plist-get event :host-seq) 0) romacs-agent-log--seq)
            (romacs-agent-log--refill-ring session)))
         (_ (romacs-agent-log-draw session event)))
-      (romacs-agent-log--progress event)
       (when (and seq (plist-get event :last)) (setq romacs-agent-log--seq seq))
       (romacs-agent-composer-observe-event (current-buffer) session event)
       (romacs-agent-log--separator)
@@ -77,14 +75,6 @@ says what the chat's session says after each."
     (romacs-agent-log--header-show)))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-log--on-event)
-
-(defun romacs-agent-log--progress (event)
-  "Step the working thread on for EVENT when it is progress: a call begun
-or ended, a line of its output, a message ended."
-  (pcase (plist-get event :type)
-    ((or 'tool 'message-end) (romacs-working-advance (current-buffer)))
-    ;; A line of output each.
-    ('tool-output (romacs-working-advance (current-buffer) (cl-count ?\n (or (plist-get event :text) ""))))))
 
 ;;; The chat
 
@@ -145,8 +135,6 @@ where the chat reads and acts on SESSION, this editor by default
               romacs-agent-log--input (point-min-marker))
         (set-marker-insertion-type romacs-agent-log--end t)
         (romacs-agent-log--separator t)
-        (romacs-working-show buffer buffer (romacs-agent-log--divider-marker) romacs-agent-log--thread-cols
-                             (romacs-agent-log--work romacs-agent-log--state))
         (puthash (romacs-agent-id session) buffer chats)
         (add-hook 'kill-buffer-hook #'romacs-agent-log--unregister-chat nil t)
         (add-hook 'window-buffer-change-functions #'romacs-agent-log--shown nil t)))

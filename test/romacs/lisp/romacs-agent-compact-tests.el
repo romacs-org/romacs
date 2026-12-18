@@ -86,7 +86,7 @@
         (setf (romacs-agent-input-seq session) 1)
         (romacs-agent-log--separator t)
         (should (string-search "Waiting · last reported context 95%" (buffer-string)))
-        (should (eq (romacs-agent-log--work romacs-agent-log--state) 'running))
+        (should (eq (car romacs-agent-log--state) 'working))
         (romacs-agent-log-draw session '(:type tool :state started :id "build" :name "Bash"))
         (romacs-agent-log-draw session '(:type tool :state started :id "quick" :name "Bash"))
         (romacs-agent-log-draw session '(:type tool :state completed :id "quick" :output "ok"))

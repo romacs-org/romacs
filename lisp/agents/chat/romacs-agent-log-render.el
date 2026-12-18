@@ -14,6 +14,8 @@
 (require 'seq)
 (require 'romacs-agent-glyphs)
 (require 'romacs-working)
+(require 'romacs-animate)
+(require 'romacs-truncate)
 (require 'romacs-agent-log-images)
 (require 'romacs-agent-composer)
 (require 'romacs-agent-log-core)
@@ -478,7 +480,7 @@ on RET."
     (format "Waiting · last reported context %d%%" pct)))
 
 (defun romacs-agent-log--working-label (session)
-  "Describe SESSION's current work beside its animated thread."
+  "Describe SESSION's current work beside the divider."
   (let ((state (romacs-agent-driver-state session)))
     (cond ((plist-get state :compaction) "Compacting context")
           ((plist-get state :thinking) "Thinking")
@@ -490,7 +492,7 @@ This chat's own facts come first: a request it shows still pending, or
 a plan it offers, waits on the user, though the session's state may not
 say so yet (a remote mirror's row comes after its requests).  Else STATE
 is the session's own (`romacs-agent-doing').  WORDS is nil when the
-working thread says it alone: busy or idle."
+divider supplies its own default."
   (let* ((state (romacs-agent-state session))
          (pending (romacs-agent-log--pending))
          (doing (if pending 'waiting (romacs-agent-doing session))))
@@ -506,7 +508,7 @@ working thread says it alone: busy or idle."
       (cons 'waiting (substitute-command-keys
                       (concat (romacs-agent-glyph 'asks) " plan ready: \\<romacs-agent-log-mode-map>\\[romacs-agent-log-allow] proceeds, leaving plan mode · type to keep planning"))))
      ((romacs-agent-composer-slash-doing (current-buffer)))
-     ;; Busy or idle, the thread's motion says; what runs, its row does.
+     ;; Busy or idle, the divider's motion says; what runs, its row does.
      ((eq doing 'working) (cons 'working (romacs-agent-log--working-label session)))
      ;; Keep the word unless the transcript ends with the failure itself.
      ((eq doing 'failed)
@@ -530,18 +532,64 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
   (when-let* ((units (and (eq romacs-agent-log--source romacs-agent-log-local)
                          (plist-get (romacs-agent-watch-waits session) :units))))
     (propertize (if (cdr units) (format "%d background jobs" (length units))
-                  (concat "Background · " (truncate-string-to-width
-                                           (string-remove-suffix ".service" (car units)) 36 nil nil t)))
-                'face 'romacs-working-background 'help-echo (string-join units "\n"))))
+                  ;; The eight-cell track, spaces and label fit a 40-column split.
+                  (concat "Job · " (romacs-truncate-middle (string-remove-suffix ".service" (car units)) 22)))
+                'romacs-agent-log-job-unit (and (not (cdr units)) (car units))
+                'face 'romacs-agent-log-background 'help-echo (string-join units "\n"))))
+
+(defun romacs-agent-log--accent (doing)
+  "Theme accent for DOING, or nil for a quiet divider."
+  (pcase (car doing)
+    ('working 'romacs-working-running)
+    ('background 'romacs-agent-log-background)
+    ('waiting 'romacs-working-waiting)
+    ('failed 'romacs-working-failed)))
+
+(defun romacs-agent-log--track-width (doing)
+  "Columns of moving light before DOING's label, or nil at rest."
+  (pcase (car doing)
+    ('working (if (cdr doing) 8 12))
+    ('background 8)))
 
 (defun romacs-agent-log--divider-text (doing)
-  "The divider line for DOING, (STATE . WORDS): its rule is its newline's
-face, which each window showing it extends to that window's edge."
-  (let ((face (pcase (car doing) ('waiting 'romacs-agent-log-ask) ('working 'romacs-working-running)
-                ('failed 'romacs-agent-log-denied) ('background 'romacs-working-background) (_ 'romacs-agent-log-rule))))
-    (concat (romacs-working-still romacs-agent-log--thread-cols (romacs-agent-log--work doing))
-            (if (cdr doing) (concat " " (propertize (cdr doing) 'face (list face 'bold)) " ") " ")
-            (propertize "\n" 'face 'romacs-agent-log-rule-line))))
+  "Hairline for DOING.  A steady label keeps activity clear without motion."
+  (let ((accent (romacs-agent-log--accent doing))
+        (label (or (cdr doing) (and (eq (car doing) 'working) "Working")))
+        (line 'romacs-agent-log-rule-line))
+    (concat (if-let* ((cols (romacs-agent-log--track-width doing)))
+                ;; The sweep paints its own line at the row's midpoint.
+                (propertize (make-string cols ?\s) 'face 'romacs-agent-log-rule)
+              (concat (propertize "      " 'face line)
+                      (propertize "  " 'face (if accent (list accent line) line))))
+            (when label
+              (let ((face (pcase (car doing)
+                            ('waiting 'romacs-agent-log-ask)
+                            ('failed 'romacs-agent-log-denied)
+                            (_ (or accent 'romacs-agent-log-rule)))))
+                (concat " " (propertize label 'face (list face 'bold)) " ")))
+            (propertize "\n" 'face line))))
+
+(defun romacs-agent-log--sweep (_window)
+  "Draw light only before the label, while its marker is live."
+  (when-let* ((cols (romacs-agent-log--track-width romacs-agent-log--state))
+              (start romacs-agent-log--divider)
+              ((marker-position start)))
+    (list :start start :cols cols :rows 1
+          :kind (list 'rule-sweep 0 'romacs-agent-log-rule
+                      (romacs-agent-log--accent romacs-agent-log--state) t))))
+
+(defun romacs-agent-log--stop-sweep ()
+  "Release this chat's animation before its local markers disappear."
+  (romacs-animate-stop (current-buffer)))
+
+(defun romacs-agent-log--sync-sweep ()
+  "Keep a single sweep through changes to the label or queue."
+  (let ((id (current-buffer)))
+    (cond ((not (romacs-agent-log--track-width romacs-agent-log--state))
+           (romacs-animate-stop id))
+          ((romacs-animate-buffer id) (romacs-animate-refresh id))
+          (t (add-hook 'change-major-mode-hook #'romacs-agent-log--stop-sweep nil t)
+             (romacs-animate-start id id romacs-working-fps #'ignore #'romacs-agent-log--sweep)))))
 
 (defun romacs-agent-log--separator-field (text)
   "TEXT as read-only chrome, including its boundary with the composer."
@@ -553,10 +601,11 @@ face, which each window showing it extends to that window's edge."
          (end (marker-position romacs-agent-log--end))
          (bounds (romacs-agent-log-activity-bounds))
          (start (if bounds (marker-position (cdr bounds)) end))
-         (gap (cond ((and romacs-agent-log--jobs (not (eq (car romacs-agent-log--state) 'background)))
-                     (concat "\n" romacs-agent-log--jobs "\n"))
-                    ((eq (car romacs-agent-log--state) 'waiting) "\n")
-                    (t "")))
+         (gap (concat (and (not bounds)
+                           (or romacs-agent-log--jobs (eq (car romacs-agent-log--state) 'waiting))
+                           "\n")
+                      (and romacs-agent-log--jobs (not (eq (car romacs-agent-log--state) 'background))
+                           (concat romacs-agent-log--jobs "\n"))))
          (old (- (if romacs-agent-log--floating (point-max) romacs-agent-log--input) start))
          (prompt (if romacs-agent-log--floating
                      rows
@@ -580,11 +629,15 @@ face, which each window showing it extends to that window's edge."
       (widen)
       (let ((text (romacs-agent-log-activity-lines (romacs-agent-children-rows romacs-agent-log--session)
                                                    romacs-agent-log-row-width))
+            (prior (romacs-agent-log-activity-bounds))
             (end (marker-position romacs-agent-log--end)))
         (romacs-agent-log--writing
           (romacs-agent-log-activity-set
            (romacs-agent-log--separator-field (if (string-empty-p text) text (concat text "\n"))) end)
-          (set-marker romacs-agent-log--end end))))))
+          (set-marker romacs-agent-log--end end))
+        (when (and (or romacs-agent-log--jobs (eq (car romacs-agent-log--state) 'waiting))
+                   (not (eq (null prior) (string-empty-p text))))
+          (romacs-agent-log--separator t))))))
 
 (defun romacs-agent-log--separator (&optional force)
   "Write the separator again when what the session does, or what waits to
@@ -609,8 +662,7 @@ more (`romacs-agent-log--offer-moved')."
               (romacs-agent-log--write-separator (romacs-agent-log--divider-text doing) rows)))
           (romacs-agent-log-attach-place))
         (when on (romacs-agent-log-queue--goto on)))
-      ;; The thread moves as the session does, drawn by the display.
-      (romacs-working-set (current-buffer) (romacs-agent-log--work doing)))))
+      (romacs-agent-log--sync-sweep))))
 
 (defun romacs-agent-log--marks-changed ()
   "A mark of `romacs-agent-glyph-alist' changed: every chat's separator,

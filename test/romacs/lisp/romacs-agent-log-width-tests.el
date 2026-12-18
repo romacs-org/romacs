@@ -163,20 +163,29 @@
                        faces)))))
 
 (defun romacs-agent-log-width-tests--check-state (work label face)
-  "Check the divider's WORK glyph and its optional LABEL in FACE."
+  "Check the hairline, its steady WORK accent and optional LABEL in FACE."
   (let* ((divider (romacs-agent-log-width-tests--divider))
-         (glyph (romacs-working-still romacs-agent-log--thread-cols work)))
-    (should (string-prefix-p glyph divider))
-    (should (eq (get-text-property 0 'face divider) (get-text-property 0 'face glyph)))
+         (accent (pcase work
+                   ('running 'romacs-working-running)
+                   ('waiting 'romacs-working-waiting)
+                   ('failed 'romacs-working-failed)))
+         (end (if (eq work 'running) 12 8)))
+    (should (string-match-p "\\` +\\'" (substring divider 0 end)))
+    (dotimes (i end)
+      (let ((faces (ensure-list (get-text-property i 'face divider))))
+        (if (eq work 'running)
+            (should (equal faces '(romacs-agent-log-rule)))
+          (should (memq 'romacs-agent-log-rule-line faces))
+          (when (and accent (>= i (- end 2))) (should (memq accent faces))))))
     (if label
         (let ((start (string-search label divider)))
           (should start)
           (should (memq face (ensure-list (get-text-property start 'face divider)))))
       (should-not (string-match-p "[[:alpha:]]" divider)))))
 
-(ert-deftest romacs-agent-log-width-divider-keeps-labels-faces-and-thread ()
+(ert-deftest romacs-agent-log-width-divider-keeps-labels-faces-and-rule ()
   (romacs-agent-log-width-tests--shown
-    (romacs-agent-log-width-tests--check-state 'running nil nil)
+    (romacs-agent-log-width-tests--check-state 'running "Working" 'romacs-working-running)
     (setf (romacs-agent-state session) 'idle)
     (romacs-agent-log--separator)
     (romacs-agent-log-width-tests--check-state 'idle nil nil)
