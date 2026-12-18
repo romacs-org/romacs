@@ -21662,15 +21662,26 @@ properties, clocking lines, logbook drawers, and blank lines."
       (setq line-pos (1- line-pos)))
     is-invisible))
 
-(defun org--forward-heading-same-level-indexed (cur-beg level count invisible-ok)
-  "Find COUNT-th forward same-level heading from CUR-BEG at LEVEL via index.
-Respect narrowing and INVISIBLE-OK.  Return target position, or nil."
+(defun org--nav-previous-heading-at-or-above (cur level)
+  "Return the nearest heading before CUR at LEVEL or shallower."
+  (when (> (car cur) (point-min))
+    (let ((prev (romacs-org--heading-nav 'at-or-before (1- (car cur)))))
+      (while (and prev (> (nth 2 prev) level))
+        (setq prev (romacs-org--heading-nav 'parent (car prev))))
+      prev)))
+
+(defun org--heading-same-level-indexed (cur-beg level count invisible-ok backward)
+  "Find the COUNT-th heading at LEVEL from CUR-BEG using the index.
+Search BACKWARD when non-nil.  Respect INVISIBLE-OK and return the
+target position, or nil to use the search fallback."
   (let ((cur (romacs-org--heading-nav 'at-or-before cur-beg)))
     (when (and level cur (= (car cur) cur-beg) (= (nth 2 cur) level) (< level 255))
       (let ((pmax (point-max))
             (result cur-beg))
         (while (and (> count 0) cur)
-          (let ((nxt (org--nav-next-heading-at-or-above cur pmax)))
+          (let ((nxt (if backward
+                         (org--nav-previous-heading-at-or-above cur level)
+                       (org--nav-next-heading-at-or-above cur pmax))))
             (if (and nxt (= (nth 2 nxt) level))
                 (progn
                   (when (or invisible-ok
@@ -21712,10 +21723,10 @@ non-nil it will also look at invisible ones."
       (let* ((cur-beg (point))
              (level (org-current-level))
              (count (if arg (abs arg) 1))
-             (indexed (and (not backward?)
+             (indexed (and (or (not backward?) (not (buffer-narrowed-p)))
                            (org--nav-index-eligible-p)
-                           (org--forward-heading-same-level-indexed
-                            cur-beg level count invisible-ok))))
+                           (org--heading-same-level-indexed
+                            cur-beg level count invisible-ok backward?))))
         (if indexed
             (goto-char indexed)
           (org--forward-heading-same-level-search

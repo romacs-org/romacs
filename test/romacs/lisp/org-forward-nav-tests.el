@@ -117,6 +117,35 @@ Return `(RESULT POINT)' or `(:error TYPE)'."
     (search-forward target)
     (goto-char (match-beginning 0))))
 
+(ert-deftest org-backward-nav-skips-descendants ()
+  (with-temp-buffer
+    (insert "* Left\n")
+    (dotimes (_ 512) (insert "*** Child\n***** Leaf\n"))
+    (let ((right (point)))
+      (insert "* Right\n")
+      (org-mode)
+      (goto-char right)
+      (let ((search (symbol-function 're-search-backward)))
+        (cl-letf (((symbol-function 're-search-backward)
+                   (lambda (regexp &rest args)
+                     (prog1 (apply search regexp args)
+                       (when (and (equal regexp org-outline-regexp-bol)
+                                  (< (point-min) (point) right))
+                         (ert-fail "Searched through child headings"))))))
+          (org-backward-heading-same-level 1)))
+      (should (= (point) (point-min))))))
+
+(ert-deftest org-backward-nav-visibility-and-parent-boundary ()
+  (dolist (count '(1 2 5))
+    (dolist (invisible-ok '(nil t))
+      (org-forward-nav-tests--assert-parity
+       org-forward-nav-tests--invisibility-doc
+       (lambda ()
+         (org-forward-nav-tests--goto "** Hidden2")
+         (put-text-property (point) (line-end-position) 'invisible t)
+         (org-forward-nav-tests--goto "** Hidden4"))
+       (lambda () (org-backward-heading-same-level count invisible-ok))))))
+
 (ert-deftest org-forward-nav-invisibility-siblings ()
   "Forward same-level navigation skips fully invisible siblings and honors INVISIBLE-OK."
   (let ((setup (lambda ()
