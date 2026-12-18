@@ -668,6 +668,20 @@ in the `project-current' call, the timeout is determined by
             (project--set-cached dir 'project-vc (or res 'none))
             res)))))
 
+(defun project--matching-markers (dir literals regexp)
+  "Find root markers in DIR by name for LITERALS, otherwise by REGEXP."
+  (if (and literals
+           (not (find-file-name-handler dir 'directory-files))
+           (file-readable-p dir)
+           (file-accessible-directory-p dir)
+           (not (file-name-case-insensitive-p dir)))
+      ;; Like a directory listing, count dangling symlinks too.
+      (cl-remove-if-not (lambda (name) (file-attributes (expand-file-name name dir)))
+                        literals)
+    (condition-case nil
+        (directory-files dir nil regexp t)
+      (file-missing nil))))
+
 (defun project-try-vc--search (dir timeout)
   (let* ((backend-markers
           (delete
@@ -675,15 +689,13 @@ in the `project-current' call, the timeout is determined by
            (mapcar
             (lambda (b) (assoc-default b project-vc-backend-markers-alist))
             vc-handled-backends)))
-         (marker-re
-          (concat
-           "\\`"
-           (mapconcat
-            (lambda (m) (format "\\(%s\\)" (wildcard-to-regexp m)))
-            (append backend-markers
-                    (project--value-in-dir 'project-vc-extra-root-markers dir timeout))
-            "\\|")
-           "\\'"))
+         (markers (append backend-markers
+                          (project--value-in-dir 'project-vc-extra-root-markers dir timeout)))
+         (literals (and (cl-every (lambda (m) (string-match-p "\\`[[:alnum:]_.-]+\\'" m))
+                                  markers)
+                        markers))
+         (marker-re (concat "\\`" (mapconcat (lambda (m) (format "\\(%s\\)" (wildcard-to-regexp m)))
+                                            markers "\\|") "\\'"))
          (locate-dominating-stop-dir-regexp
           (or vc-ignore-dir-regexp locate-dominating-stop-dir-regexp))
          last-matches
@@ -691,11 +703,7 @@ in the `project-current' call, the timeout is determined by
           (locate-dominating-file
            dir
            (lambda (d)
-             ;; Maybe limit count to 100 when we can drop Emacs < 28.
-             (setq last-matches
-                   (condition-case nil
-                       (directory-files d nil marker-re t)
-                     (file-missing nil))))))
+             (setq last-matches (project--matching-markers d literals marker-re)))))
          (backend
           (cl-find-if
            (lambda (b)
