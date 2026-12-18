@@ -94,7 +94,7 @@ The value should lie between 0 and romacs-complete-count/2."
   "Cons of last minibuffer contents and point or t.")
 
 (defvar-local romacs-complete--candidates nil
-  "List of candidates.")
+  "Vector of ordered candidates, or nil if there are none.")
 
 (defvar-local romacs-complete--metadata nil
   "Completion metadata.")
@@ -103,7 +103,7 @@ The value should lie between 0 and romacs-complete-count/2."
   "Base string, which is concatenated with the candidate.")
 
 (defvar-local romacs-complete--total 0
-  "Length of the candidate list `romacs-complete--candidates'.")
+  "Length of `romacs-complete--candidates'.")
 
 (defvar-local romacs-complete--lock-candidate nil
   "Lock-in current candidate.")
@@ -231,7 +231,7 @@ MISSING means the default is absent from the candidates for empty input."
   (when romacs-complete--lock-candidate
     (if (< romacs-complete--index 0)
         (and allow-prompt -1)
-      (seq-position all (nth romacs-complete--index romacs-complete--candidates)))))
+      (seq-position all (aref romacs-complete--candidates romacs-complete--index)))))
 
 (defun romacs-complete--goto (index)
   "Go to candidate with INDEX."
@@ -290,7 +290,7 @@ MISSING means the default is absent from the candidates for empty input."
   (let ((content (or (car-safe romacs-complete--input) (minibuffer-contents-no-properties))))
     (cond
      ((>= romacs-complete--index 0)
-      (let ((cand (substring (nth romacs-complete--index romacs-complete--candidates))))
+      (let ((cand (substring (aref romacs-complete--candidates romacs-complete--index))))
         ;; XXX Drop the completions-common-part face which is added by the
         ;; `completion--twq-all' hack.  This should better be fixed in Emacs
         ;; itself, the corresponding code is already marked as fixme.
