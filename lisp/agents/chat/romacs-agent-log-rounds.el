@@ -7,7 +7,7 @@
 ;; the agent did in answer.  Who each block is reads by shape and colour,
 ;; before any word:
 ;;
-;; - the user's message opens a round: its lines behind a thick bar in
+;; - the user's message opens a round: a single prompt mark in
 ;;   the colour that means the user everywhere (`romacs-working-waiting',
 ;;   what waits on them on the board);
 ;; - a message from elsewhere (another session's, a delegated task's
@@ -32,9 +32,6 @@
 (require 'romacs-markdown)
 (require 'romacs-markdown-links)
 
-(defface romacs-agent-log-you-bar '((t :inherit romacs-working-waiting))
-  "The bar the user's messages stand behind: the colour that means the
-user, what waits on them, on every view of agents.")
 (defface romacs-agent-log-other-mark '((t :inherit romacs-working-running))
   "The mark of what came from elsewhere, and the bar it is quoted behind:
 the theme's colour for work.")
@@ -46,35 +43,12 @@ the theme's colour for work.")
   :type 'natnum
   :group 'romacs-agent)
 
-
-(defun romacs-agent-log-rounds--you-line (line)
-  "LINE of the user's message behind its bar, in two runs: its bar, and
-its words in the prompt's face, its mark's too (a note keeps its own).
-Each run is a face realized and a run shaped on every redraw of the
-chat (romacs#377): the fewer, the cheaper."
-  (let ((line (copy-sequence line)) (at 0) (end (length line)))
-    (while (< at end)
-      (let ((next (next-single-property-change at 'face line end)))
-        (unless (eq (get-text-property at 'face line) 'romacs-agent-log-note)
-          (put-text-property at next 'face 'romacs-agent-log-prompt line))
-        (setq at next)))
-    (concat (propertize (concat (romacs-agent-glyph 'you-bar) " ") 'face 'romacs-agent-log-you-bar 'romacs-agent-decor t) line)))
-
 (defun romacs-agent-log-rounds-you (text)
-  "TEXT, the user's message as a chat draws it, as its round's opener:
-each of its lines behind its bar, a blank line more before it than
-between a round's parts, the air a round begins with.  The round
-before it ends."
+  "Open a round with TEXT, keeping its prompt mark and body intact."
   (romacs-agent-log-rounds-end)
-  (let* ((text (string-trim-right text "\n"))
-         (first (or (string-match "[^\n]" text) 0))
-         (text (concat (romacs-agent-log-rounds--air)
-                       (substring text 0 first)
-                       ;; Blank lines between its own too: its bar runs on.
-                       (mapconcat #'romacs-agent-log-rounds--you-line (split-string (substring text first) "\n") "\n")
-                       "\n")))
+  (let ((text (concat (romacs-agent-log-rounds--air) (string-trim-right text "\n") "\n\n")))
     (put-text-property 0 1 'romacs-agent-log-round t text)
-    (concat text "\n")))
+    text))
 
 (defun romacs-agent-log-rounds--air ()
   "The blank line more a round opens after, unless the transcript is

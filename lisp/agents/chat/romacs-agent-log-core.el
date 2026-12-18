@@ -60,8 +60,8 @@ all reasoning; `hide' hides reasoning blocks completely."
   "A message the user sent.")
 (defface romacs-agent-compose-sending '((t :inherit shadow))
   "The composer's prompt while its draft is sent, until its session answers.")
-(defface romacs-agent-log-prompt-mark '((t :inherit (romacs-working-running bold)))
-  "The mark before a message the user sent: the theme's colour for work.")
+(defface romacs-agent-log-prompt-mark '((t :inherit (romacs-working-waiting bold)))
+  "The mark before a message the user sent.")
 (defface romacs-agent-log-thinking '((t :inherit (shadow italic)))
   "What the agent thinks.")
 (defface romacs-agent-log-tool '((t :inherit shadow))
@@ -415,7 +415,7 @@ the oldest first, `romacs-agent-log-ask's."
 
 (defun romacs-agent-log--work (doing)
   "The working thread's work for DOING (`romacs-working')."
-  (pcase (car doing) ('waiting 'waiting) ('working 'running) ('failed 'failed) (_ 'idle)))
+  (pcase (car doing) ('waiting 'waiting) ('working 'running) ('background 'background) ('failed 'failed) (_ 'idle)))
 
 (defun romacs-agent-log--divider-marker ()
   "The divider's marker, also in a chat predating the activity view."

@@ -99,11 +99,26 @@
         (romacs-working-stop i))
       (should (equal kill-buffer-hook before)))))
 
+(ert-deftest romacs-working-background-sweeps-without-progress-beats ()
+  (with-temp-buffer
+    (insert (romacs-working-still 8 'idle))
+    (romacs-working-show 'job (current-buffer) 1 8)
+    (romacs-working-set 'job 'background)
+    (should (romacs-animate--get 'job))
+    (should (equal (buffer-string) (make-string 8 ?⠒)))
+    (should (eq (get-text-property 1 'face) 'romacs-working-background))
+    (romacs-working-advance 'job)
+    (romacs-working-set 'job 'running)
+    (should (equal (plist-get (romacs-working--element 'job) :kind)
+                   '(working running 0 romacs-working-running 0)))
+    (romacs-working-set 'job 'idle)
+    (should-not (romacs-animate--get 'job))))
+
 (ert-deftest romacs-working-still-frames-are-as-wide-as-asked ()
-  (dolist (work '(idle running waiting failed))
+  (dolist (work '(idle running background waiting failed))
     (dolist (cols '(1 2 3 9))
       (should (= (length (romacs-working-still cols work)) cols))
-      (should (string-match-p (if (and (eq work 'running) (= cols 1)) "⣶" "[⠤⠿⣀]")
+      (should (string-match-p (if (and (eq work 'running) (= cols 1)) "⣶" "[⠤⠿⣀⠒]")
                               (romacs-working-still cols work))))))
 
 (ert-deftest romacs-working-leaves-text-that-is-not-its-own ()

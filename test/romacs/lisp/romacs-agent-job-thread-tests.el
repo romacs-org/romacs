@@ -1,0 +1,85 @@
+;;; romacs-agent-job-thread-tests.el --- Jobs in a chat divider  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+(require 'ert)
+(require 'romacs-agent)
+(require 'romacs-agent-log)
+(require 'romacs-agent-watch)
+
+(defmacro romacs-agent-job-thread-tests--chat (&rest body)
+  (declare (indent 0))
+  `(let* ((romacs-agent-composer-floating nil)
+          (romacs-agent-watch--watches (make-hash-table :test #'equal))
+          (romacs-agent-log--chats (make-hash-table :test #'equal))
+          (session (romacs-agent--make :id "job" :state 'idle :harness 'claude))
+          (romacs-agent-event-functions '(romacs-agent-log--on-event))
+          (jobs '((:unit "build.service") (:unit "check.service"))))
+     (with-temp-buffer
+       (romacs-agent-log-mode)
+       (setq romacs-agent-log--session session romacs-agent-log--filled t
+             romacs-agent-log--end (copy-marker 1 t) romacs-agent-log--input (point-min-marker))
+       (puthash "job" (current-buffer) romacs-agent-log--chats)
+       (romacs-agent-log--separator t)
+       (romacs-working-show (current-buffer) (current-buffer) (romacs-agent-log--divider-marker) 8)
+       ,@body)))
+
+(ert-deftest romacs-agent-job-thread-follows-watches-between-turns ()
+  (romacs-agent-job-thread-tests--chat
+    (goto-char (point-max))
+    (insert "draft")
+    (backward-char)
+    (romacs-agent-watch--set session jobs)
+    (should (eq (car romacs-agent-log--state) 'background))
+    (should (string-search "2 background jobs" (buffer-string)))
+    (should (eq (car (plist-get (romacs-working--element (current-buffer)) :kind)) 'rule-sweep))
+    (setf (romacs-agent-state session) 'running)
+    (romacs-agent-watch--set session (cdr jobs))
+    (should (eq (car romacs-agent-log--state) 'working))
+    (should (string-search "Background · check" (buffer-string)))
+    (should (eq (char-after (romacs-agent-log--divider-marker)) ?⠤))
+    (setf (romacs-agent-state session) 'waiting-approval)
+    (romacs-agent-log--separator)
+    (should (eq (car romacs-agent-log--state) 'waiting))
+    (should (string-search "Background · check" (buffer-string)))
+    (setf (romacs-agent-state session) 'idle)
+    (romacs-agent-watch--set session '((:file "notes") (:interval "tick")))
+    (should (eq (car romacs-agent-log--state) 'idle))
+    (should-not (string-search "Background" (buffer-string)))
+    (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "draft"))
+    (should (= (point) (1- (point-max))))))
+
+(ert-deftest romacs-agent-job-thread-keeps-session-status-and-selection ()
+  (romacs-agent-job-thread-tests--chat
+    (let ((romacs-agent-log-separator-rows-function
+           (lambda () (propertize "Next message\n" 'romacs-agent-log-queued 'next))))
+      (romacs-agent-log-draw session '(:type delta :text "Reply"))
+      (romacs-agent-watch--set session jobs)
+      (should (romacs-agent-log-queue--goto 'next))
+      (dolist (state '(running waiting-approval detached ended unstarted))
+        (setf (romacs-agent-state session) state)
+        (romacs-agent-log--separator)
+        (should (eq (romacs-agent-log-queue--item-at) 'next))
+        (should (string-search "Reply\n\n2 background jobs\n" (buffer-string)))
+        (when (memq state '(detached ended unstarted))
+          (should (equal romacs-agent-log--state (cons 'idle (symbol-name state))))
+          (should (string-search (symbol-name state) (buffer-string)))
+          (should-not (romacs-animate--get (current-buffer))))))))
+
+(ert-deftest romacs-agent-job-thread-updates-details-without-a-count-change ()
+  (romacs-agent-job-thread-tests--chat
+    (romacs-agent-watch--set session jobs)
+    (romacs-agent-watch--set session (cons '(:unit "other.service") (cdr jobs)))
+    (goto-char (point-min))
+    (search-forward "2 background jobs")
+    (should (equal (get-text-property (match-beginning 0) 'help-echo)
+                   "other.service\ncheck.service"))
+    (let ((name (concat (make-string 80 ?a) ".service")))
+      (romacs-agent-watch--set session (list (list :unit name)))
+      (should (<= (string-width romacs-agent-log--jobs) (+ 36 (length "Background · "))))
+      (should (equal (get-text-property 0 'help-echo romacs-agent-log--jobs) name)))
+    (let ((romacs-agent-log--source 'another-source))
+      (should-not (romacs-agent-log--job-label session)))))
+
+(provide 'romacs-agent-job-thread-tests)
+;;; romacs-agent-job-thread-tests.el ends here

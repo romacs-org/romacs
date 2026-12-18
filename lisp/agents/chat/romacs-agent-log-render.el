@@ -20,6 +20,7 @@
 (require 'romacs-agent-log-activity)
 (require 'romacs-agent-log-header)
 (require 'romacs-agent-state)
+(require 'romacs-agent-watch-state)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
@@ -521,11 +522,23 @@ working thread says it alone: busy or idle."
 its rule and the composer's prompt, each ending in a newline (what waits
 to be sent: romacs-agent-log-queue.el), or nil for none.")
 
+(defvar-local romacs-agent-log--jobs nil
+  "Watched jobs last shown on this chat's separator.")
+
+(defun romacs-agent-log--job-label (session)
+  "Describe SESSION's background units, keeping full names on hover."
+  (when-let* ((units (and (eq romacs-agent-log--source romacs-agent-log-local)
+                         (plist-get (romacs-agent-watch-waits session) :units))))
+    (propertize (if (cdr units) (format "%d background jobs" (length units))
+                  (concat "Background · " (truncate-string-to-width
+                                           (string-remove-suffix ".service" (car units)) 36 nil nil t)))
+                'face 'romacs-working-background 'help-echo (string-join units "\n"))))
+
 (defun romacs-agent-log--divider-text (doing)
   "The divider line for DOING, (STATE . WORDS): its rule is its newline's
 face, which each window showing it extends to that window's edge."
   (let ((face (pcase (car doing) ('waiting 'romacs-agent-log-ask) ('working 'romacs-working-running)
-                ('failed 'romacs-agent-log-denied) (_ 'romacs-agent-log-rule))))
+                ('failed 'romacs-agent-log-denied) ('background 'romacs-working-background) (_ 'romacs-agent-log-rule))))
     (concat (romacs-working-still romacs-agent-log--thread-cols (romacs-agent-log--work doing))
             (if (cdr doing) (concat " " (propertize (cdr doing) 'face (list face 'bold)) " ") " ")
             (propertize "\n" 'face 'romacs-agent-log-rule-line))))
@@ -540,7 +553,10 @@ face, which each window showing it extends to that window's edge."
          (end (marker-position romacs-agent-log--end))
          (bounds (romacs-agent-log-activity-bounds))
          (start (if bounds (marker-position (cdr bounds)) end))
-         (gap (if (eq (car romacs-agent-log--state) 'waiting) "\n" ""))
+         (gap (cond ((and romacs-agent-log--jobs (not (eq (car romacs-agent-log--state) 'background)))
+                     (concat "\n" romacs-agent-log--jobs "\n"))
+                    ((eq (car romacs-agent-log--state) 'waiting) "\n")
+                    (t "")))
          (old (- (if romacs-agent-log--floating (point-max) romacs-agent-log--input) start))
          (prompt (if romacs-agent-log--floating
                      rows
@@ -575,11 +591,14 @@ face, which each window showing it extends to that window's edge."
 be sent, changed; a plan row its session no longer offers takes y no
 more (`romacs-agent-log--offer-moved')."
   (romacs-agent-log--offer-moved)
-  (let ((doing (romacs-agent-log--doing romacs-agent-log--session))
-        (rows (and romacs-agent-log-separator-rows-function (funcall romacs-agent-log-separator-rows-function))))
-    (when (or force (not (equal doing romacs-agent-log--state))
+  (let* ((jobs (romacs-agent-log--job-label romacs-agent-log--session))
+         (doing (romacs-agent-log--doing romacs-agent-log--session))
+         (doing (if (and jobs (equal doing '(idle))) (cons 'background jobs) doing))
+         (rows (and romacs-agent-log-separator-rows-function (funcall romacs-agent-log-separator-rows-function))))
+    (when (or force (not (equal-including-properties jobs romacs-agent-log--jobs))
+              (not (equal doing romacs-agent-log--state))
               (not (equal-including-properties rows romacs-agent-log--rows)))
-      (setq romacs-agent-log--state doing romacs-agent-log--rows rows)
+      (setq romacs-agent-log--state doing romacs-agent-log--rows rows romacs-agent-log--jobs jobs)
       (let ((on (romacs-agent-log-queue--item-at)))
         (romacs-agent-log--writing
           (save-restriction

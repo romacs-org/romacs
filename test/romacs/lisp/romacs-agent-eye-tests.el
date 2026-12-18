@@ -65,10 +65,7 @@ them inherits."
     (romacs-markdown-hide-markup (point-min) (point-max))
     (should (eq (get-text-property 1 'invisible) 'fold))))
 
-(ert-deftest romacs-agent-eye-the-user-stands-behind-a-bar ()
-  ;; Each line of the user's message behind a bar in the colour that means
-  ;; them; a message from elsewhere behind a thin one; the bar is never
-  ;; part of what is copied.
+(ert-deftest romacs-agent-eye-the-user-has-one-prompt-mark ()
   (let ((session (romacs-agent--make :id "E" :harness 'claude :state 'running
                                      :tools (make-hash-table :test #'equal)
                                      :streamed (make-hash-table :test #'equal))))
@@ -80,12 +77,10 @@ them inherits."
       (set-marker-insertion-type romacs-agent-log--end t)
       (romacs-agent-log-draw session '(:type input :text "first line\nsecond line" :request 1))
       (goto-char (point-min))
-      (dolist (words '("first line" "second line"))
-        (search-forward words)
-        (let ((bol (line-beginning-position)))
-          (should (eq (char-after bol) ?▌))
-          (should (get-text-property bol 'romacs-agent-decor))
-          (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-you-bar (get-text-property bol 'face)))))
+      (should (looking-at "❯ first line\nsecond line"))
+      (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (point) 'face)))
+      (forward-line)
+      (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt (get-text-property (point) 'face)))
       (should (equal (string-trim (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))
                      "❯ first line\nsecond line")))))
 
@@ -267,10 +262,10 @@ them inherits."
         (should (eql (get-text-property mark-sub 'romacs-agent-log-at) 50))
         (should (memq 'romacs-agent-log-note (ensure-list (get-text-property mark-sub 'face))))))))
 
-(ert-deftest romacs-agent-eye-a-blank-line-keeps-the-bar ()
+(ert-deftest romacs-agent-eye-a-blank-line-stays-empty ()
   (romacs-agent-eye-tests--chat
     (draw :type 'input :text "one\n\ntwo" :request 1)
-    (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end) "▌ ❯ one\n▌ \n▌ two\n\n"))))
+    (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end) "❯ one\n\ntwo\n\n"))))
 
 (ert-deftest romacs-agent-eye-a-failure-is-marked ()
   (should (string-match-p "✗ failed" (romacs-agent-rows--said-state "failed")))
@@ -289,7 +284,7 @@ them inherits."
     (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end)
                    "💭 First thought.\n\n💭 Second thought.\n\n💭 Third.\n"))))
 
-(ert-deftest romacs-agent-eye-copy-leaves-the-bar-out ()
+(ert-deftest romacs-agent-eye-copy-keeps-the-prompt-mark ()
   (romacs-agent-eye-tests--chat
     (draw :type 'input :text "keep **this**" :request 1)
     (goto-char (point-min))

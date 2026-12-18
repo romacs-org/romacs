@@ -574,7 +574,7 @@ EXPECTED, when given with identical text, supplies the original faces."
                           (romacs-agent-fill-skip-tests--claude-text-message "msg-b" reply))))
     (romacs-agent-fill-skip-tests--check-live-window
      store records "msg-b" (cadr first)
-     (concat (cadr first) "\n\n\n▌ ❯ Continue the inventory\n\n"
+     (concat (cadr first) "\n\n\n❯ Continue the inventory\n\n"
              (apply #'concat reply) "\n"))))
 
 (romacs-agent-fill-skip-tests--case live-window-last-block-whole (harness store claude)

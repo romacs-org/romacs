@@ -35,7 +35,6 @@
     (earlier "↑" "Before the line that shows earlier turns")
     (rolled-back "↶" "Before a rollback's note")
     (image "▣" "Before an image's link")
-    (you-bar "▌" "The bar the user's message stands behind")
     (other-bar "┃" "The bar a message from elsewhere is quoted behind")
     (from "←" "Before whom a message from elsewhere is from")
     ;; A call's row

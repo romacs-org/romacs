@@ -87,7 +87,7 @@ them inherits."
     (draw :type 'message-end)
     (draw :type 'input :text "next")
     (should (equal (romacs-agent-log-tests--transcript)
-                   "💭 I think.\n\nPara one.\n\nPara two.\n\n\n▌ ❯ next\n\n"))))
+                   "💭 I think.\n\nPara one.\n\nPara two.\n\n\n❯ next\n\n"))))
 
 (ert-deftest romacs-agent-log-tool-rows-indent-and-mark-failures ()
   (romacs-agent-log-tests--with
@@ -658,7 +658,7 @@ IDS, `started' and `ended', units of SEQ starting and ending `t9'."
     (draw :type 'input :text "two")
     (goto-char (point-min))
     (romacs-agent-log-next-prompt 1)
-    (should (looking-at-p "\n+▌ ❯ two"))
+    (should (looking-at-p "\n+❯ two"))
     ;; Past the last prompt: said, never a hang.
     (should-error (romacs-agent-log-next-prompt 1) :type 'user-error)
     (goto-char (point-min))
@@ -1817,13 +1817,13 @@ decoration, left out of the entry's copy; none trails its message."
       (should-not (string-match-p "❯ Delegated" text)))
     (goto-char (point-min))
     (search-forward "do it")
-    (should (romacs-agent-log-tests--face-p 'romacs-agent-log-you-bar (get-text-property (line-beginning-position) 'face)))
+    (should (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face)))
     (search-forward "lane x")
     (should (memq 'romacs-agent-log-other-head (ensure-list (get-text-property (match-beginning 0) 'face))))
     ;; Nothing the GUI host does not draw.
     (should-not (text-property-not-all (point-min) (point-max) 'line-prefix nil))
     (should-not (text-property-not-all (point-min) (point-max) 'wrap-prefix nil))
-    (should-not (romacs-agent-log-tests--face-p 'romacs-agent-log-you-bar (get-text-property (line-beginning-position) 'face))))
+    (should-not (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face))))
   ;; Only whole envelopes, each of a batch; anything else is the user's.
   (should (equal (mapcar (lambda (i) (plist-get i :text))
                          (romacs-agent-incoming-of (concat "<romacs-message id=\"1\" kind=\"child\" from=\"a\">\none\n</romacs-message>\nReply to this message with romacs_task_reply(messageId=\"1\", text=...).\n\n"
@@ -2073,14 +2073,14 @@ none when dropped.")
     (should band)
     (should (>= (romacs-color-contrast band "#090909") 1.2))
     (should (>= (romacs-color-contrast "#696969" band) 3.0)))
-  ;; Each line of the user's message behind its bar, blank ones too.
+  ;; A single prompt mark, with blank lines preserved.
   (romacs-agent-log-tests--with
     (draw :type 'input :text "first" :request 1)
     (draw :type 'input :text "second\n\nthird" :request 2)
     (goto-char (point-min))
     (search-forward "second")
     (forward-line 0)
-    (should (looking-at "▌ ❯ second\n▌ \n▌ third\n"))))
+    (should (looking-at "❯ second\n\nthird\n"))))
 
 ;;; From elsewhere, quoted
 
@@ -2158,13 +2158,13 @@ none when dropped.")
     ;; Two prompts, two rounds: the air a round opens after between them.
     (draw :type 'input :text "one" :request 1)
     (draw :type 'input :text "two" :request 2)
-    (should (equal (romacs-agent-log-tests--transcript) "▌ ❯ one\n\n\n▌ ❯ two\n\n"))
+    (should (equal (romacs-agent-log-tests--transcript) "❯ one\n\n\n❯ two\n\n"))
     ;; Thinking of line breaks only, a call, then the reply: no trace of
     ;; the thinking, one blank line before the reply.
     (draw :type 'thinking :text "\n\n")
     (draw :type 'tool :state 'started :id "t1" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
     (draw :type 'delta :text "Done.")
-    (should (string-match-p "\\`▌ ❯ one\n\n\n▌ ❯ two\n\n  \\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
+    (should (string-match-p "\\`❯ one\n\n\n❯ two\n\n  \\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-rounds-arrival-without-its-call-is-top-level ()
   ;; Its parent call never drawn: a round of its own at the top level.
