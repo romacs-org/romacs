@@ -15,7 +15,7 @@ mod gui_probe;
 use gui_probe::gnu_session;
 
 fn window(vm: &mut Vm) -> WindowSnapshot {
-    vm.frame_snapshot(1216, 876).unwrap().windows[0].snapshot.clone()
+    vm.frame_snapshot(1216, 876).unwrap().windows[0].snapshot.as_ref().clone()
 }
 
 /// The face the character at BYTE of the window's text shows in.

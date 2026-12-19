@@ -1201,7 +1201,7 @@ fn sideband_hyperlinks_marks_and_events_reach_lisp() {
         commands: vec![TerminalCommand { prompt: Some(0), input: Some(2), output: Some(5), done: Some(10), exit: Some(0) }],
         ..TerminalSideband::default()
     };
-    let faces = |vm: &mut Vm| vm.frame_snapshot(800, 600).unwrap().windows.remove(0).snapshot.faces;
+    let faces = |vm: &mut Vm| vm.frame_snapshot(800, 600).unwrap().windows[0].snapshot.faces.clone();
     let style = TerminalStyle { foreground: TerminalColor::Rgb([12, 34, 56]), ..Default::default() };
     {
         let mut s = state.borrow_mut();

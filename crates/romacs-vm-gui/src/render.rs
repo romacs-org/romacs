@@ -109,7 +109,7 @@ fn snapshot(vm: &mut Vm, g1: bool, width: u32, height: u32) -> Result<romacs_lay
             id: 1, width: 400, height: 300,
             background_alpha: 1.0, children: vec![], tab_bar: None, chrome: romacs_layout_input::FrameChrome::default(), pane_headers: None, windows: vec![romacs_layout_input::PlacedWindowSnapshot {
                 buffer_id: None,
-                x: 0, y: 0, snapshot: vm.display_snapshot(400, 300)?,
+                x: 0, y: 0, snapshot: vm.display_snapshot(400, 300)?.into(),
             }],
         })
     } else { vm.frame_snapshot(width, height) }

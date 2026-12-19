@@ -10,7 +10,7 @@ fn counted(indexed: bool) -> (Hosted, Rc<std::cell::Cell<usize>>) {
     (h, reads)
 }
 
-fn line_view(h: &mut Hosted, edit: &str) -> (WindowSnapshot, Paint) {
+fn line_view(h: &mut Hosted, edit: &str) -> (std::sync::Arc<WindowSnapshot>, Paint) {
     h.eval(edit);
     let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
     let window = frame.windows.into_iter().next().unwrap().snapshot;

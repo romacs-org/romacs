@@ -739,7 +739,7 @@ mod tests {
         let taken = crate::prim::RUN_CHARS.get();
         let snapshot = vm.frame_snapshot(800, 280);
         crate::prim::NO_RUNS.set(false);
-        (snapshot.unwrap().windows[0].snapshot.clone(), crate::prim::RUN_CHARS.get() - taken)
+        (snapshot.unwrap().windows[0].snapshot.as_ref().clone(), crate::prim::RUN_CHARS.get() - taken)
     }
 
     /// Plain characters taken as runs show as the same characters taken one

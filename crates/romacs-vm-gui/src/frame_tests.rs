@@ -177,10 +177,10 @@ fn a_child_decoration_alone_repaints() {
     assert!(repaints(|c| c.selection = Some(0)));
     assert!(repaints(|c| c.background_alpha = c.background_alpha.next_down()));
     assert!(repaints(|c| {
-        let window = &mut c.windows[0].snapshot;
+        let window = std::sync::Arc::make_mut(&mut c.windows[0].snapshot);
         window.cursor_off = !window.cursor_off;
     }));
-    assert!(!repaints(|c| c.windows[0].snapshot.buffer_version += 1));
+    assert!(!repaints(|c| std::sync::Arc::make_mut(&mut c.windows[0].snapshot).buffer_version += 1));
 }
 
 /// A frame differing only in a pane header or its tab bar paints

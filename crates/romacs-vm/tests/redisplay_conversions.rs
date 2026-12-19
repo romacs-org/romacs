@@ -61,7 +61,7 @@ impl Session {
         let (frame, ends) = self.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot.clone()), self.presentation, None).unwrap();
         self.vm.display_apply_layout(&ends).unwrap();
         let cursors = frame.window_cursors.iter().map(|c| (c.window_id.get(), [c.x, c.y, c.width, c.height])).collect();
-        (snapshot.windows.iter().map(|w| w.snapshot.clone()).collect(), cursors)
+        (snapshot.windows.iter().map(|w| w.snapshot.as_ref().clone()).collect(), cursors)
     }
     /// Paint, and everything the windows show and where: text, start, point,
     /// scrolls and cursors, for a twin to show the same.

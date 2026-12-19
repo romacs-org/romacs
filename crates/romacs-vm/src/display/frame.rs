@@ -300,7 +300,7 @@ impl Vm {
         // (frame.c gui_set_background_color): text whose faces leave the
         // background unspecified shows it.
         if background != default.background {
-            for face in windows.iter_mut().flat_map(|w| w.snapshot.faces.iter_mut()) {
+            for face in windows.iter_mut().flat_map(|w| std::sync::Arc::make_mut(&mut w.snapshot).faces.iter_mut()) {
                 if face.background == default.background { face.background = background; }
             }
         }

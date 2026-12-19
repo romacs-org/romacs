@@ -171,7 +171,7 @@ impl Screen {
             font_selection: FontSelectionState::default(), font_alternatives: FontAlternativeState::default(),
             fontsets: Arc::default(), no_font: NoFont::default(), width, height,
             id: 1, background_alpha: 1.0, children: vec![], tab_bar: None, chrome: FrameChrome::default(),
-            pane_headers: None, windows: vec![PlacedWindowSnapshot { buffer_id: None, x: 0, y: 0, snapshot }],
+            pane_headers: None, windows: vec![PlacedWindowSnapshot { buffer_id: None, x: 0, y: 0, snapshot: snapshot.into() }],
         }
     }
 }

@@ -87,7 +87,7 @@ pub(super) struct DisplayState {
     /// an unpruned map would grow for the life of the VM once windows start
     /// churning.
     #[snapshot(fresh)]
-    previous: BTreeMap<u64, WindowSnapshot>,
+    previous: BTreeMap<u64, std::sync::Arc<WindowSnapshot>>,
     /// Per window id, what its last full snapshot read (`ShownKey`), for
     /// GNU's redisplay shortcuts (`Vm::reuse_shown`).
     #[snapshot(fresh)]

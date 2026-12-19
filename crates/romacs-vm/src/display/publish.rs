@@ -4,6 +4,7 @@ use super::{Bands, Graph, ShownText, shown_rows};
 use crate::{Result, Value, Vm, data::Object};
 use romacs_face::BoundedDatum;
 use romacs_layout_input::{BandStretches, Face, FaceHandle, TextSlice, WindowSnapshot};
+use std::sync::Arc;
 
 /// Copies of the lists a conversion read, each with its value as read.
 type ReadCopies = Vec<(Value, BoundedDatum)>;
@@ -255,7 +256,13 @@ struct FreshBands {
 
 impl FreshBands {
     /// SNAPSHOT, a reused window's last publication, painting these bands.
-    fn apply(self, snapshot: &mut WindowSnapshot) {
+    fn apply(self, snapshot: &mut Arc<WindowSnapshot>) {
+        if self.added.is_empty() && self.mode_line == snapshot.mode_line && self.header_line == snapshot.header_line
+            && self.band_stretches == snapshot.band_stretches && self.header_line_rule == snapshot.header_line_rule
+            && self.mode_line_face == snapshot.mode_line_face && self.header_line_face == snapshot.header_line_face {
+            return;
+        }
+        let snapshot = Arc::make_mut(snapshot);
         (snapshot.mode_line, snapshot.header_line, snapshot.band_stretches, snapshot.header_line_rule) = (self.mode_line, self.header_line, self.band_stretches, self.header_line_rule);
         (snapshot.mode_line_face, snapshot.header_line_face) = (self.mode_line_face, self.header_line_face);
         snapshot.faces.extend(self.added);
@@ -269,7 +276,7 @@ impl Vm {
         slot: usize,
         width: u32,
         height: u32,
-    ) -> Result<WindowSnapshot> {
+    ) -> Result<Arc<WindowSnapshot>> {
         match self.reuse_shown(root, slot, width, height)? {
             Some(snapshot) => {
                 self.display_state.stats.reused += 1;
@@ -281,7 +288,7 @@ impl Vm {
     }
     /// The window in ROOT redisplayed in full (`rebuild_window`), the rows
     /// its questions convert kept while it runs and no longer (`shown_rows`).
-    fn rebuild_keeping_rows(&mut self, root: usize, slot: usize, width: u32, height: u32) -> Result<WindowSnapshot> {
+    fn rebuild_keeping_rows(&mut self, root: usize, slot: usize, width: u32, height: u32) -> Result<Arc<WindowSnapshot>> {
         let id = self.window(self.var(root))?.id;
         let outer = self.display_state.conversion.replace(Conversion::new(id));
         self.display_state.walks.remove(&id);
@@ -293,7 +300,7 @@ impl Vm {
     /// The window in ROOT redisplayed in full: its point kept visible, its
     /// text fontified and read, its bands expanded, and the record made
     /// that the next redisplay reuses it by.
-    fn rebuild_window(&mut self, root: usize, slot: usize, width: u32, height: u32) -> Result<WindowSnapshot> {
+    fn rebuild_window(&mut self, root: usize, slot: usize, width: u32, height: u32) -> Result<Arc<WindowSnapshot>> {
         self.display_state.stats.rebuilt += 1;
         let bands = self.redisplay_and_build_mode_line(root, slot, height, true)?;
         let window = self.var(root);
@@ -320,7 +327,7 @@ impl Vm {
         self.display_state.height = height;
         let (at_zv, table_id, marks, snapshot) = self.assemble_window_snapshot(root, (width, height), shown, bands, (&band_face, &header_face))?;
         let len = snapshot.text.utf8.len();
-        let snapshot = self.publish_window(snapshot);
+        let snapshot = self.publish_window(Arc::new(snapshot));
         let point = self.window_point_value(window)?.as_integer()?;
         let key = self.shown_key(window, width, height)?;
         let (read, strings, images) = self.reads_of(&key, &snapshot);
@@ -370,7 +377,7 @@ impl Vm {
         Ok((at_zv, table.id(), marks, snapshot))
     }
     /// Record SNAPSHOT as its window's last publication.
-    fn publish_window(&mut self, mut snapshot: WindowSnapshot) -> WindowSnapshot {
+    fn publish_window(&mut self, mut snapshot: Arc<WindowSnapshot>) -> Arc<WindowSnapshot> {
         // The owned last publication also covers mutation paths with specialised
         // fast dispatch (point moves, regexp, yank), without retaining GC handles.
         // Keyed per window: one shared snapshot made each window compare
@@ -378,6 +385,9 @@ impl Vm {
         // two unchanged windows repainted the frame every time.
         let id = snapshot.id;
         if let Some(previous) = self.display_state.previous.get(&id) {
+            // An unrelated edit advances the VM version, but this publication
+            // still names the same byte mapping for a delayed display_picture.
+            if Arc::ptr_eq(previous, &snapshot) { return snapshot; }
             // A table grows as other windows show faces: that changes nothing here.
             let changed = !previous.lays_out_like(&snapshot) || previous.cursor_off != snapshot.cursor_off;
             if changed {
@@ -387,7 +397,9 @@ impl Vm {
             // A window's first publication is itself a change.
             self.display_state.version += 1;
         }
-        snapshot.buffer_version = self.display_state.version;
+        if snapshot.buffer_version != self.display_state.version {
+            Arc::make_mut(&mut snapshot).buffer_version = self.display_state.version;
+        }
         self.display_state.previous.insert(id, snapshot.clone());
         snapshot
     }
@@ -575,7 +587,7 @@ impl Vm {
     /// and start stand, and only its mode line is evaluated again, so a
     /// blink or a cursor motion draws only the cursor and the mode line
     /// (`try_cursor_movement`). None when a full redisplay is due.
-    fn reuse_shown(&mut self, root: usize, slot: usize, width: u32, height: u32) -> Result<Option<WindowSnapshot>> {
+    fn reuse_shown(&mut self, root: usize, slot: usize, width: u32, height: u32) -> Result<Option<Arc<WindowSnapshot>>> {
         let window = self.var(root);
         let w = self.window(window)?;
         let (id, mini, forced, cursor_off) = (w.id, w.mini, w.viewport.force_start, w.cursor_off);
@@ -585,46 +597,25 @@ impl Vm {
         let Some(shown_point) = self.display_state.shown.get(&id).map(|s| s.point) else {
             return Ok(None);
         };
-        let key = self.shown_key(window, width, height)?;
+        let Some(key) = self.shown_key_if_headed(id, window, width, height)? else { return Ok(None) };
         if self.display_state.shown.get(&id).is_none_or(|s| s.key != key || s.reported_start != key.start) || !self.read_as_published(id) {
             return Ok(None);
         }
         let point = self.window_point_value(window)?.as_integer()?;
         let mut snapshot = self.display_state.previous[&id].clone();
-        snapshot.cursor_off = cursor_off;
         // The frame's `cursor-type' is no part of the key.
-        let buffer = self.window(window)?.buffer;
-        snapshot.cursor = self.window_cursor_kinds(window, buffer)?;
+        let cursor = self.window_cursor_kinds(window, key.buffer)?;
+        if (cursor_off, cursor) != (snapshot.cursor_off, snapshot.cursor) {
+            let changed = Arc::make_mut(&mut snapshot);
+            (changed.cursor_off, changed.cursor) = (cursor_off, cursor);
+        }
         if mini {
             // No mode line: a mini-window with point unmoved is as it was.
             return Ok((point == shown_point).then_some(snapshot));
         }
         if point != shown_point {
-            let region = key.variables[MARK_ACTIVE] != Value::NIL && key.variables[TRANSIENT_MARK_MODE] != Value::NIL;
-            // Line numbers count by what they show there.
-            if region || snapshot.line_numbers.is_some() {
-                return Ok(None);
-            }
-            // Point's row must be one the last paint showed whole, and its
-            // cursor in the text area: the point-visibility step's checks.
-            let Ok(b) = self.shown_text(key.buffer) else { return Ok(None) };
-            let byte_of = |pos: i64| b.byte_of_char(crate::coordinates::CharOffset::from_position(pos).unwrap_or_default()).map(|at| at.0);
-            let point_byte = byte_of(point)?;
-            let (start_byte, offset) = if self.display_state.segments(id).is_some() {
-                // A clipped row has segments but no element marks.
-                // Rebuild on point motion so XOf sees the true line.
-                let shown = self.display_state.shown.get(&id).and_then(|shown| shown.elements.as_ref());
-                let Some(offset) = shown.and_then(|elements| elements.at_point(point)) else { return Ok(None) };
-                (byte_of(key.start)?, offset)
-            } else {
-                let base = self.display_state.base(id);
-                (base + snapshot.start_byte, point_byte.wrapping_sub(base))
-            };
-            if offset > snapshot.text.utf8.len() || !self.point_on_visible_rows(window, start_byte, point_byte)?
-                || self.hscroll_window(window, Some((&snapshot, offset)))? {
-                return Ok(None);
-            }
-            snapshot.point_byte = offset;
+            let Some(offset) = self.reused_point(window, &key, &snapshot, point)? else { return Ok(None) };
+            Arc::make_mut(&mut snapshot).point_byte = offset;
         }
         let Some(bands) = self.fresh_bands(root, slot, width, height, &key)? else { return Ok(None) };
         bands.apply(&mut snapshot);
@@ -632,26 +623,55 @@ impl Vm {
         shown.point = point;
         Ok(Some(snapshot))
     }
+    /// The new cursor offset when point can move on the published rows.
+    fn reused_point(&mut self, window: Value, key: &ShownKey, snapshot: &WindowSnapshot, point: i64) -> Result<Option<usize>> {
+        let id = snapshot.id;
+        let region = key.variables[MARK_ACTIVE] != Value::NIL && key.variables[TRANSIENT_MARK_MODE] != Value::NIL;
+        // Line numbers count by what they show there.
+        if region || snapshot.line_numbers.is_some() {
+            return Ok(None);
+        }
+        // Point's row must be one the last paint showed whole, and its
+        // cursor in the text area: the point-visibility step's checks.
+        let Ok(b) = self.shown_text(key.buffer) else { return Ok(None) };
+        let byte_of = |pos: i64| b.byte_of_char(crate::coordinates::CharOffset::from_position(pos).unwrap_or_default()).map(|at| at.0);
+        let point_byte = byte_of(point)?;
+        let (start_byte, offset) = if self.display_state.segments(id).is_some() {
+            // A clipped row has segments but no element marks.
+            // Rebuild on point motion so XOf sees the true line.
+            let shown = self.display_state.shown.get(&id).and_then(|shown| shown.elements.as_ref());
+            let Some(offset) = shown.and_then(|elements| elements.at_point(point)) else { return Ok(None) };
+            (byte_of(key.start)?, offset)
+        } else {
+            let base = self.display_state.base(id);
+            (base + snapshot.start_byte, point_byte.wrapping_sub(base))
+        };
+        if offset > snapshot.text.utf8.len() || !self.point_on_visible_rows(window, start_byte, point_byte)?
+            || self.hscroll_window(window, Some((snapshot, offset)))? {
+            return Ok(None);
+        }
+        Ok(Some(offset))
+    }
     /// The bands of the window in ROOT expanded again over its last full
     /// snapshot's record KEY, as reuse paints them (`reuse_shown`), with
     /// the faces they ask for; None when their Lisp changed what the window
     /// shows or what the record rests on, so a full redisplay is due.
     fn fresh_bands(&mut self, root: usize, slot: usize, width: u32, height: u32, key: &ShownKey) -> Result<Option<FreshBands>> {
         let id = self.window(self.var(root))?.id;
-        // Face and font changes, `force-window-update' and new faces advance
-        // the display version and drop the records this reuse rests on.
-        let version = self.display_state.version;
-        let bands = self.redisplay_and_build_mode_line(root, slot, height, false)?;
-        // The band's Lisp may have changed what the window shows, or
-        // collected and moved the window: only ROOT's traced copy is current.
-        if self.gc.stats.collections != key.collections || self.display_state.version != version
-            || !self.display_state.previous.contains_key(&id) {
-            return Ok(None);
-        }
+        let Some(old) = self.display_state.previous.get(&id) else { return Ok(None) };
+        let bands = if old.mode_line.is_none() && old.header_line.is_none() && !self.window_wants_band(self.var(root))? {
+            Bands::default()
+        } else {
+            // Band Lisp can collect, invalidate the publication or change what the window shows.
+            let version = self.display_state.version;
+            let bands = self.redisplay_and_build_mode_line(root, slot, height, false)?;
+            if self.gc.stats.collections != key.collections || self.display_state.version != version
+                || !self.display_state.previous.contains_key(&id) || self.shown_key(self.var(root), width, height)? != *key {
+                return Ok(None);
+            }
+            bands
+        };
         let window = self.var(root);
-        if self.shown_key(window, width, height)? != *key {
-            return Ok(None);
-        }
         let (face, header_face) = (self.mode_line_face_name(window)?, self.header_line_face_name(window)?);
         let table = self.window_faces(window)?;
         // A remapping changes the table with no change of face: the
@@ -692,5 +712,85 @@ mod tests {
         let key = vm.shown_key(window, 400, 200).unwrap();
         assert_ne!(before, key.collections);
         assert!(vm.read_copies(&key).is_none());
+    }
+
+    #[test]
+    fn unrelated_edits_keep_the_same_publication_and_picture() {
+        let mut vm = Vm::new();
+        vm.set_gc_stress(0);
+        vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+        vm.eval_source_raw(r#"(progn (insert "one") (setq mode-line-format nil)
+            (set-window-new-pixel (selected-window) 290)
+            (setq lower (split-window-internal (selected-window) 290 nil 0.5))
+            (set-window-buffer lower (get-buffer-create "other")))"#).unwrap();
+        let frame = |vm: &mut Vm| vm.frame_snapshot(800, 600).unwrap();
+        frame(&mut vm);
+        let first = frame(&mut vm);
+        let same = frame(&mut vm);
+        assert!(first.windows.iter().zip(&same.windows).all(|(a, b)| std::sync::Arc::ptr_eq(&a.snapshot, &b.snapshot)));
+        let lower = &first.windows[1].snapshot;
+        assert!(vm.display_picture(&first, lower.id).is_some());
+        vm.eval_source_raw(r#"(insert "two")"#).unwrap();
+        let changed = frame(&mut vm);
+        assert_eq!(first.windows[0].snapshot.text.utf8, "one");
+        assert_eq!(changed.windows[0].snapshot.text.utf8, "onetwo");
+        assert!(std::sync::Arc::ptr_eq(lower, &changed.windows[1].snapshot));
+        assert!(vm.display_picture(&first, lower.id).is_some());
+        assert!(vm.display_picture(&first, first.windows[0].snapshot.id).is_none());
+        assert!(vm.display_picture(&changed, changed.windows[0].snapshot.id).is_some());
+    }
+
+    #[test]
+    fn reused_publications_match_full_conversions_across_changes() {
+        let mut vm = Vm::new();
+        vm.set_gc_stress(0);
+        vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+        vm.eval_source_raw(r#"(progn (setq mode-line-format nil buffer-invisibility-spec (list 'hide))
+            (insert "abcd") (goto-char 1))"#).unwrap();
+        vm.display_apply_layout(&[]).unwrap();
+        let pane = |vm: &mut Vm| {
+            let window = vm.selected_window_value().unwrap();
+            let (width, height) = vm.window_body_size(window).unwrap();
+            vm.snapshot_window(window, width, height).unwrap()
+        };
+        pane(&mut vm);
+        for (change, reuse) in [
+            ("(internal-show-cursor nil nil)", true), ("(internal-show-cursor nil t)", true),
+            ("(goto-char 4)", true), ("(put-text-property 2 3 'invisible 'hide)", false),
+            ("(setcar buffer-invisibility-spec 'other)", false),
+            (r#"(set-window-parameter nil 'mode-line-format "on")"#, true),
+            ("(set-window-parameter nil 'mode-line-format 'none)", true),
+            (r#"(setq header-line-format "head")"#, false), ("(setq header-line-format nil)", false),
+            (r##"(setq face-remapping-alist '((default :foreground "#00ff00")))"##, false),
+            ("(garbage-collect)", false),
+        ] {
+            vm.eval_source_raw(change).unwrap();
+            let before = vm.display_state.stats.reused;
+            let reused = pane(&mut vm);
+            assert_eq!(vm.display_state.stats.reused - before, u64::from(reuse), "{change}");
+            vm.display_state.shown.remove(&reused.id);
+            let fresh = pane(&mut vm);
+            assert!(reused.paints_like(&fresh), "{change}");
+            let len = fresh.text.utf8.len();
+            vm.display_apply_layout(&[crate::WindowEnd {
+                id: fresh.id, end: len, visible_end: len + 1, body_height: 580.0, rows: vec![], origin_y: 0.0, point: None,
+            }]).unwrap();
+        }
+    }
+
+    #[test]
+    fn child_background_is_private_to_the_placed_window() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+        vm.eval_source_raw(r##"(set-buffer (window-buffer))
+            (romacs--create-frame `((parent-frame . ,(selected-frame))
+                (width . 30) (height . 8) (background-color . "#123456")))"##).unwrap();
+        for _ in 0..3 {
+            let frame = vm.frame_snapshot(800, 600).unwrap();
+            let child = &frame.children[0].windows[0].snapshot;
+            assert_eq!(child.faces[0].background, [0x12, 0x34, 0x56]);
+            assert_eq!(vm.display_state.previous[&child.id].faces[0].background, frame.windows[0].snapshot.faces[0].background);
+        }
     }
 }

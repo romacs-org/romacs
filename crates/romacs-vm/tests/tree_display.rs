@@ -37,7 +37,7 @@ fn gui() -> Vm {
 
 fn stretches(vm: &mut Vm) -> (String, Vec<Stretch>) {
     let snapshot = vm.frame_snapshot(800, 600).unwrap().windows[0].snapshot.clone();
-    (snapshot.text.utf8, snapshot.stretches)
+    (snapshot.text.utf8.clone(), snapshot.stretches.clone())
 }
 
 #[test]
