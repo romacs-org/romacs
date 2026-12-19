@@ -1,0 +1,46 @@
+;;; romacs-agent-complete-ui-tests.el --- Floating completion interaction  -*- lexical-binding: t -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'ert)
+(require 'cl-lib)
+(require 'romacs-agent-complete-ui)
+
+(ert-deftest romacs-agent-complete-ui-viewport ()
+  (let* ((rows '(("one" "") ("two" "") ("three" "several\nlines\there") ("four" "abcdef")))
+         (lines (romacs-agent-complete-ui--lines rows 2 16 2)))
+    (should (= (length lines) 2))
+    (should (string-prefix-p "› three" (cadr lines)))
+    (dolist (line lines)
+      (should (<= (string-width line) 16))
+      (should-not (string-match-p "[\n\t]" line)))
+    (should (string-prefix-p "› four" (cadr (romacs-agent-complete-ui--lines rows 3 16 2))))))
+
+(ert-deftest romacs-agent-complete-ui-draft-keys ()
+  (with-temp-buffer
+    (use-local-map (make-sparse-keymap))
+    (local-set-key (kbd "RET") #'newline)
+    (romacs-agent-complete-ui-setup)
+    (insert "/c")
+    (let ((rows '(("/clear" "new") ("/compact" "compress"))) accepted)
+      (cl-letf (((symbol-function 'romacs-agent-complete-ui--draw) (lambda () t))
+                ((symbol-function 'romacs-agent-complete-accept) (lambda (row) (setq accepted row))))
+        (setq romacs-agent-complete-ui--stamp (romacs-agent-complete-ui--state))
+        (romacs-agent-complete-ui--show rows)
+        (should (eq (key-binding (kbd "RET")) #'romacs-agent-complete-ui-choose))
+        (should (eq (key-binding (kbd "TAB")) #'romacs-agent-complete-ui-choose))
+        (romacs-agent-complete-ui-previous)
+        (romacs-agent-complete-ui-choose)
+        (should (equal accepted (cadr rows)))
+        (should (eq (key-binding (kbd "RET")) #'newline))
+        (romacs-agent-complete-ui--show rows)
+        (should (eq (key-binding (kbd "C-g")) #'romacs-agent-complete-ui-dismiss))
+        (romacs-agent-complete-ui-dismiss)
+        (should romacs-agent-complete-ui--dismissed)
+        (should-not romacs-agent-complete-ui--rows)
+        (should (equal (buffer-string) "/c"))
+        (insert "lear")
+        (should (romacs-agent-complete-ui--submitted-p (car rows)))
+        (should-not (romacs-agent-complete-ui--submitted-p (cadr rows)))))))
+
+(provide 'romacs-agent-complete-ui-tests)
+;;; romacs-agent-complete-ui-tests.el ends here
