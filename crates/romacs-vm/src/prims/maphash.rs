@@ -1,6 +1,4 @@
-//! fns.c `maphash`, for callers that name it at run time (`apply`,
-//! `funcall` of a variable). A call written (maphash F TABLE) is compiled
-//! to the same walk in place (expand.rs).
+//! GNU `maphash` resumes at the next slot after each Lisp callback.
 use super::{Leaf, Next, Step, Value};
 
 // Fmaphash over DOHASH_SAFE: FUNCTION on each used slot's key and value,

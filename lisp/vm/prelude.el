@@ -5,12 +5,8 @@
 
 ;;; Commentary:
 
-;; A Rust primitive never calls Lisp from a loop (PRIMITIVE-DOCTRINE section 3).
-;; A loop whose body calls Lisp is written here instead, as ordinary compiled
-;; Lisp over leaf cursors (`car'/`cdr', `aref', `length'), the same shape as the
-;; `maphash' expansion over `#:vm2-hash-next' in expand.rs.  Every value such a
-;; loop keeps across a callback is then a register of a traced Lisp frame by
-;; construction, and a collection inside the callback forwards it.
+;; These loops keep their state in the registers of a traced Lisp frame.
+;; A collection inside a callback forwards the values the loop still needs.
 
 ;;; Code:
 

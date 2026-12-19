@@ -75,11 +75,7 @@ impl Vm {
                     .map_err(HashFault::Internal)?;
                 Ok(value)
             }
-            HashNext | HashKeyAt | HashValueAt => {
-                let index = args[1].integer_value().ok_or_else(|| HashFault::Wrong("integerp", args[1]))?;
-                let at = usize::try_from(index.max(0)).unwrap_or(usize::MAX);
-                self.table(args[0])?.iterate(p, at)
-            }
+            HashNext | HashKeyAt | HashValueAt => Err(HashFault::Error("Retired maphash cursor", None)),
             _ => self.hash_table_property(p, args[0]),
         }
     }
@@ -261,17 +257,6 @@ impl Vm {
 }
 
 impl HashTable {
-    fn iterate(&self, p: Primitive, at: usize) -> Hashed<Value> {
-        if p == Primitive::HashNext {
-            return Ok(self.next_used(at).map_or(Value::NIL, Value::expect_fixnum));
-        }
-        // Primitive calls never collect, so the slot found by HashNext
-        // is still the one the lowered loop reads.
-        let (key, value) = self.entry(at)
-            .ok_or_else(|| HashFault::Internal("maphash slot vanished".into()))?;
-        Ok(if p == Primitive::HashKeyAt { key } else { value })
-    }
-
     /// GNU `print_object`'s `PVEC_HASH_TABLE` arm. The caller prints the
     /// elements with the same quoting, graph labels and escapes as outside
     /// the table. The limit counts entries, not individual keys and values.
