@@ -1236,13 +1236,14 @@ is recomputed to fit the newly transformed image."
                      "Use %k for further adjustments"))
 
 (defun image--delayed-change-size (size position)
-  ;; Wait for a bit of idle-time before actually performing the change,
-  ;; so as to batch together sequences of closely consecutive size changes.
-  ;; `image--change-size' just changes two values in a plist.  The actual
-  ;; image resizing happens later during redisplay.  So if those
-  ;; consecutive calls happen without any redisplay between them,
-  ;; the costly operation of image resizing should happen only once.
-  (run-with-idle-timer 0.3 nil #'image--change-size size position))
+  (let* ((at (copy-marker (or position (point))))
+         (image (image--get-image at)))
+    (run-with-idle-timer
+     0.3 nil (lambda ()
+               (when (marker-buffer at)
+                 (with-current-buffer (marker-buffer at)
+                   (when (eq image (ignore-errors (image--get-image at)))
+                     (image--change-size size at))))))))
 
 (defun image-decrease-size (&optional n position)
   "Decrease the image size at POSITION by a factor specified by N.
@@ -1348,9 +1349,7 @@ POSITION can be a buffer position or a marker, and defaults to point."
 (declare-function image-size "image.c" (spec &optional pixels frame))
 
 (defun image--current-scaling (image new-image)
-  ;; The image may be scaled due to many reasons (:scale, :max-width,
-  ;; etc), so find out what the current scaling is based on the
-  ;; original image size and the displayed size.
+  ;; Derive the effective scale from displayed and original widths.
   (let ((image-width (car (image-size new-image t)))
         (display-width (car (image-size image t))))
     (/ (float display-width) image-width)))

@@ -676,5 +676,63 @@ PNG files in a fresh directory, and `composer' its draft's text."
       (romacs-agent-log-attach-yank)
       (should (equal (composer) "words")))))
 
+(ert-deftest romacs-agent-log-attach-video-draft-and-sent-target ()
+  (romacs-agent-log-attach-tests--with
+    (let ((movie (expand-file-name "demo (1).MP4" dir)) seen)
+      (should (equal (mapcar #'caddr (romacs-agent-log-images-links (concat "[file](/tmp/.env) " (link movie))))
+                     (list movie)))
+      (write-region "clip" nil movie nil 'silent)
+      (insert (link movie) " " (link a) " `[file](ignored.webm)` [x](https://example.org/a.gif) [cfg](/tmp/.env)")
+      (goto-char romacs-agent-log--input)
+      (cl-letf (((symbol-function 'romacs-attach-view)
+                 (lambda (item &rest args) (setq seen (cons item (plist-get args :siblings))))))
+        (romacs-agent-log-attach-view))
+      (should (equal (files) (list movie a)))
+      (should (equal (car seen) (car romacs-attach-items)))
+      (should (equal (cdr seen) romacs-attach-items))
+      (let ((sent (romacs-agent-log-images-message (link movie))))
+        (should (equal (cdr (get-text-property 0 'romacs-markdown-link-target (car sent))) movie))
+        (should-not (cdr sent)))
+      (romacs-attach-set-items (cdr romacs-attach-items))
+      (should-not (string-search movie (composer)))
+      (should (string-search (link a) (composer))))))
+
+(ert-deftest romacs-agent-log-attach-reply-opens-local-file ()
+  (romacs-agent-log-attach-tests--with
+    (let (seen)
+      (romacs-agent-log-draw romacs-agent-log--session
+                             (list :type 'attachments :attachments (list (list :path a :alt "Snapshot"))))
+      (goto-char (point-min))
+      (search-forward "Snapshot")
+      (backward-char)
+      (cl-letf (((symbol-function 'romacs-attach-view) (lambda (file) (setq seen file))))
+        (romacs-agent-log-attach-view))
+      (should (equal seen a)))))
+
+(ert-deftest romacs-agent-log-attach-view-completion-scope ()
+  (let* ((command 'romacs-agent-log-attach-view)
+         (predicate (get command 'completion-predicate)))
+    (with-temp-buffer
+      (should-not (funcall predicate command (current-buffer)))
+      (let ((romacs-agent-log--end (point-marker)))
+        (should (funcall predicate command (current-buffer))))
+      (let ((romacs-agent-log--input (point-marker)))
+        (should (funcall predicate command (current-buffer)))))))
+
+(ert-deftest romacs-agent-log-attach-preview-finds-hidden-composer ()
+  (romacs-agent-log-attach-tests--with
+    (let ((chat (current-buffer)) viewed)
+      (with-temp-buffer
+        (let ((draft (current-buffer)))
+          (romacs-agent-composer-mode)
+          (setq-local romacs-agent-composer--chat chat)
+          (insert (link a))
+          (with-current-buffer chat
+            (let ((romacs-agent-log--floating t) (romacs-agent-log--composer draft))
+              (cl-letf (((symbol-function 'romacs-attach-view)
+                         (lambda (item &rest _) (setq viewed (plist-get item :path)))))
+                (romacs-agent-log-attach-view))))))
+      (should (equal viewed a)))))
+
 (provide 'romacs-agent-log-attach-tests)
 ;;; romacs-agent-log-attach-tests.el ends here

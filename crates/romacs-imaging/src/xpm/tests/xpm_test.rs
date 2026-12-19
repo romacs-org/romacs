@@ -244,3 +244,17 @@ static char * test[] = {
     // (1,1) = white
     assert_eq!(&rgba[12..16], &[255, 255, 255, 255]);
 }
+
+#[test]
+fn svg_view_box_is_not_an_xpm_header() {
+    assert_eq!(query_xpm_dimensions(br#"<svg viewBox="5000 5000 100 100"/>"#), None);
+}
+
+#[test]
+fn xpm_after_a_copyright_notice_has_the_same_probe_and_decode_size() {
+    let data = br#"/* Copyright "A" */
+/*  XPM   */
+static char *icon[] = {"1 1 1 1", "x c red", "x"};"#;
+    assert_eq!(query_xpm_dimensions(data), Some((1, 1)));
+    assert_eq!(decode_xpm_data(data, FALLBACK).map(|(w,h,_)| (w,h)), Some((1, 1)));
+}

@@ -107,6 +107,31 @@ text carries."
                     (get-text-property beg romacs-agent-log-attach--id))))
           links))
 
+(declare-function romacs-agent-log-links-local-file "romacs-agent-log-links" (pos))
+
+(defun romacs-agent-log-attach-view ()
+  "Preview the link at point or browse the draft starting at its last attachment."
+  (interactive)
+  (let* ((draft (and (markerp romacs-agent-log--input) (>= (point) romacs-agent-log--input)))
+         (file (and (not draft) (romacs-agent-log-links-local-file (point))))
+         (buffer (if romacs-agent-log--floating romacs-agent-log--composer (current-buffer))))
+    (cond
+     (file (romacs-attach-view file))
+     ((and (buffer-live-p buffer) (or draft romacs-agent-log--floating))
+      (with-current-buffer buffer
+        (romacs-agent-log-attach-sync)
+        (let* ((id (get-text-property (point) romacs-agent-log-attach--id))
+               (item (or (and id (seq-find (lambda (it) (equal (plist-get it :id) id)) romacs-attach-items))
+                         (car (last romacs-attach-items)))))
+          (unless item (user-error "No attachments in the draft"))
+          (romacs-attach-view item :siblings romacs-attach-items :context buffer))))
+     (t (user-error "Move to a local attachment link")))))
+
+(put 'romacs-agent-log-attach-view 'completion-predicate
+     (lambda (symbol buffer)
+       (or (romacs-agent-log--buffer-p symbol buffer)
+           (markerp (buffer-local-value 'romacs-agent-log--input buffer)))))
+
 ;;;; Reading: the draft's links as chips
 
 (defun romacs-agent-log-attach-sync ()

@@ -206,5 +206,34 @@ chrome's bottom layers end and `window' has no placement."
     (should (eq (romacs-complete--mode-line-top (selected-frame)) 'chrome-bottom))
     (should-not (romacs-complete--window-placement (selected-frame) 3))))
 
+(ert-deftest romacs-complete-placement-local-media-only ()
+  (let ((file (make-temp-file "recording" nil ".webm")))
+    (unwind-protect
+        (progn
+          (should (eq 'media (car (romacs-complete--preview-image file (selected-frame) 20 8))))
+          (should-not (romacs-complete--preview-image "/ssh:host:/a.mp4" (selected-frame) 20 8))
+          (let ((romacs-media-extensions nil))
+            (should-not (romacs-complete--preview-image file (selected-frame) 20 8))))
+      (delete-file file))))
+
+(ert-deftest romacs-complete-placement-retains-gif-until-selection-changes ()
+  (with-temp-buffer
+    (let ((romacs-complete--preview-buffer (buffer-name))
+          (placement '((20 . 20) 20 8)))
+      (cl-letf (((symbol-function 'romacs-popup-show) #'ignore)
+                ((symbol-function 'image-multi-frame-p) (lambda (_) '(2 . 0.1))))
+        (romacs-complete--preview-draw
+         (list 'image :file "demo.gif" :type 'gif :max-width 120 :max-height 80) placement)
+        (romacs-media-preview-toggle (current-buffer))
+        (let* ((image (get-text-property (point-min) 'display))
+               (timer (image-animate-timer image)))
+          (should (timerp timer))
+          (romacs-complete--preview-draw
+           (list 'image :file "demo.gif" :type 'gif :max-width 90 :max-height 70) placement)
+          (should (eq timer (image-animate-timer (get-text-property (point-min) 'display))))
+          (should (= 90 (plist-get (cdr image) :max-width)))
+          (romacs-complete--preview-draw '(media "other.mp4" 100 80) placement)
+          (should-not (image-animate-timer image)))))))
+
 (provide 'romacs-complete-placement-tests)
 ;;; romacs-complete-placement-tests.el ends here

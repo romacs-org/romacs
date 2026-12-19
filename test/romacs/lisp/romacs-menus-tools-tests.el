@@ -115,5 +115,18 @@
             (should (eq major-mode 'wdired-mode))))
       (kill-buffer buffer))))
 
+(ert-deftest romacs-menus-tools-image-mode ()
+  (require 'image-mode)
+  (with-temp-buffer
+    (setq major-mode 'image-mode)
+    (use-local-map image-mode-map)
+    (cl-letf (((symbol-function 'keymap-popup)
+               (lambda (map) (should (eq map image-mode-map)))))
+      (should (romacs-mode-menu)))
+    (romacs-menus-tools-tests--check-menu
+     image-mode-map '(("View" . 5) ("Files" . 3) ("Animation" . 3)) "C-g")
+    (dolist (key '("+" "=" "-" "s w" "s r" "n" "p" "RET" "q"))
+      (should (commandp (key-binding (kbd key)))))))
+
 (provide 'romacs-menus-tools-tests)
 ;;; romacs-menus-tools-tests.el ends here

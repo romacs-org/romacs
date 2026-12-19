@@ -180,5 +180,38 @@
         (should-not (romacs-media-visit file))
       (delete-file file))))
 
+(ert-deftest romacs-media-prefix-controls ()
+  (with-temp-buffer
+    (romacs-media-mode)
+    (let ((current-prefix-arg 3) commands)
+      (cl-letf (((symbol-function 'romacs-media-client-command)
+                 (lambda (&rest args) (push args commands)))
+                ((symbol-function 'read-number) (lambda (&rest _) 32.5)))
+        (dolist (key '("C-f" "<left>" "<up>" "C-n" "M-g g" "]" "["))
+          (call-interactively (key-binding (kbd key))))
+        (should (< (abs (- 1.0 (* (string-to-number (nth 2 (pop commands)))
+                                  (string-to-number (nth 2 (pop commands)))))) 0.00001))
+        (should (equal (reverse commands)
+                       '(("seek" "15" "relative") ("seek" "-15" "relative")
+                         ("add" "volume" "15") ("add" "volume" "-15")
+                         ("seek" "32.5" "absolute"))))))))
+
+(ert-deftest romacs-media-quit-from-fullscreen ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let ((origin (selected-window)) (player (generate-new-buffer " *media quit*")))
+      (unwind-protect
+          (progn
+            (pop-to-buffer player '(display-buffer-pop-up-window))
+            (romacs-media-mode)
+            (should (= (length (window-list)) 2))
+            (call-interactively (key-binding "f"))
+            (should (one-window-p))
+            (call-interactively (key-binding "q"))
+            (should-not (buffer-live-p player))
+            (should (eq (selected-window) origin))
+            (should (one-window-p)))
+        (when (buffer-live-p player) (kill-buffer player))))))
+
 (provide 'romacs-media-tests)
 ;;; romacs-media-tests.el ends here

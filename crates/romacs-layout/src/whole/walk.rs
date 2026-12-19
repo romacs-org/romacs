@@ -326,7 +326,7 @@ impl Walk<'_> {
         self.ink.settle |= (item.ascent, item.height) != (ascent, height) && !matches!(item.shown, Shown::Image(_));
         let visible = pen.drawing && chrome.area.height > 0.0 && pen.y < chrome.area.height
             && (pen.y + item.height > 0.0 || item.stretch.is_some_and(|s| s.tree.is_some())) && pen.x - pen.shift < chrome.area.width;
-        if truncate && pen.x + width > self.last_x + pen.shift && item.shown.truncates() {
+        if truncate && pen.x + width > self.last_x + pen.shift && item.shown.truncates(Px(pen.x) == Px(pen.x0)) {
             if visible && chrome.snapshot.chrome.right_fringe == 0 {
                 glyph(frame, self.special, chrome.area.x + pen.x - pen.shift, chrome.area.y + pen.y, chrome.metrics[0], FaceId::new(chrome.face_base));
             }
@@ -334,7 +334,8 @@ impl Walk<'_> {
             if at_point { self.truncated_point(item.ascent); }
         } else {
             let x = pen.x;
-            self.paint(frame, resolver, item, width, visible && self.in_from_left(x, width), at_point);
+            let panned = matches!(item.shown, Shown::Image(image) if image.image != 0) && x + width > pen.x0 + pen.shift;
+            self.paint(frame, resolver, item, width, visible && (panned || self.in_from_left(x, width)), at_point);
             if !matches!(item.shown, Shown::Stretch(_)) || width > 0.0 { self.pen.hpos += 1; }
         }
         // Past the truncation the rest of the line still counts toward point's x.
@@ -430,8 +431,9 @@ impl Walk<'_> {
             }
             Shown::Image(image) => {
                 if visible {
-                    let slot = Rect::new(self.chrome.area.x - pen.shift + pen.x, self.chrome.area.y + pen.y, width, item.height);
-                    paint_image(frame, image, slot, &self.chrome.snapshot.faces[item.index], item.id);
+                    let cut = if self.chrome.snapshot.line_numbers.is_some() { (pen.x0 + pen.shift - pen.x).max(0.0) } else { 0.0 };
+                    let slot = Rect::new(self.chrome.area.x - pen.shift + pen.x + cut, self.chrome.area.y + pen.y, width - cut, item.height);
+                    paint_image(frame, &ink::crop_image(*image, cut), slot, &self.chrome.snapshot.faces[item.index], item.id);
                     // The slot and every component of the image move together.
                     self.ink.images.extend((mark..frame.rows.len()).map(|at| (at, item.ascent)));
                 }

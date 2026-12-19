@@ -11,6 +11,7 @@
 (require 'romacs-media)
 (require 'romacs-media-client)
 (require 'thingatpt)
+(require 'dnd)
 
 (defvar romacs-markdown-link-at-point-function)
 (declare-function org-element-context "org-element" (&optional element))
@@ -44,6 +45,11 @@
 
 (defun romacs-media-inline--source (target)
   (if (string-match-p "\\`https?://" target) target
+    (when (string-prefix-p "file://" target)
+      (setq target (dnd-get-local-file-name
+                    (or (and (string-prefix-p "file:///" target) target)
+                        (dnd-get-local-file-uri target)
+                        (user-error "Not a local file URL")))))
     (let ((file (expand-file-name target)))
       (unless (and (member (downcase (or (file-name-extension file) "")) romacs-media-extensions)
                    (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))
@@ -56,6 +62,8 @@
     (with-current-buffer buffer
       (when (eq overlay romacs-media-inline--overlay)
         (setq romacs-media-inline--overlay nil)
+        (remove-hook 'window-size-change-functions #'romacs-media-inline--resize t)
+        (remove-hook 'window-buffer-change-functions #'romacs-media-inline--resize t)
         (remove-hook 'before-change-functions #'romacs-media-inline--check t)
         (remove-hook 'kill-buffer-hook #'romacs-media-inline--stop t)
         (remove-hook 'change-major-mode-hook #'romacs-media-inline--stop t)
@@ -76,17 +84,38 @@
   (when (eq overlay romacs-media-inline--overlay)
     (romacs-media-inline--stop)))
 
+(defun romacs-media-inline--surface (window surface width height)
+  "Fit SURFACE of WIDTH by HEIGHT into half of WINDOW."
+  (let* ((w (max 1 (min 640 (window-body-width window t))))
+         (h (max 1 (/ (window-body-height window t) 2)))
+         (ratio (if (> height 0) (/ (float width) height) (/ 16.0 9))))
+    `(surface :id ,surface :fit contain :width ,(max 1 (min w (round (* h ratio))))
+              :height ,(max 1 (min h (round (/ w ratio)))))))
+
+(defun romacs-media-inline--resize (window)
+  "Refit paused or playing video when its source WINDOW changes."
+  (when-let* ((overlay romacs-media-inline--overlay)
+              (buffer (overlay-buffer overlay))
+              ((eq window (get-buffer-window buffer t)))
+              (video (overlay-get overlay 'romacs-media-video)))
+    (romacs-media-inline--display overlay (apply #'romacs-media-inline--surface window video))))
+
+(defun romacs-media-inline--display (overlay display)
+  (unless (equal display (overlay-get overlay 'display))
+    (overlay-put overlay 'display display)))
+
 (defun romacs-media-inline--show (overlay surface status)
   (when-let* ((buffer (overlay-buffer overlay)))
-    (let* ((window (or (get-buffer-window buffer t) (selected-window)))
-           (width (min 640 (window-body-width window t)))
-           (display (if (and surface (> (or (alist-get 'width status) 0) 0))
-                        `(surface :id ,surface :fit contain :width ,width
-                                  :height ,(max 1 (min (/ (window-body-height window t) 2)
-                                                       (/ (* width 9) 16))))
-                      (if (alist-get 'pause status) "[Paused]" "[Playing]"))))
-      (unless (equal display (overlay-get overlay 'display))
-        (overlay-put overlay 'display display)))))
+    (let* ((width (or (alist-get 'width status) 0))
+           (height (or (alist-get 'height status) 0))
+           (video (and surface (> width 0) (list surface width height))))
+      (unless (equal video (overlay-get overlay 'romacs-media-video))
+        (overlay-put overlay 'romacs-media-video video))
+      (romacs-media-inline--display
+       overlay (if video
+                   (apply #'romacs-media-inline--surface
+                          (or (get-buffer-window buffer t) (selected-window)) video)
+                 (if (alist-get 'pause status) "[Paused]" "[Playing]"))))))
 
 (defun romacs-media-inline--start (beg end source)
   (romacs-media-inline--stop)
@@ -96,6 +125,8 @@
     (setq romacs-media-inline--overlay overlay)
     (overlay-put overlay 'romacs-media-owner owner)
     (overlay-put overlay 'romacs-media-source (current-buffer))
+    (add-hook 'window-size-change-functions #'romacs-media-inline--resize nil t)
+    (add-hook 'window-buffer-change-functions #'romacs-media-inline--resize nil t)
     (add-hook 'before-change-functions #'romacs-media-inline--check nil t)
     (overlay-put overlay 'modification-hooks '(romacs-media-inline--edited))
     (overlay-put overlay 'display "[Loading media]")

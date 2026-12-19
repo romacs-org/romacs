@@ -81,7 +81,16 @@ fn extract_strings(data: &[u8]) -> Vec<&[u8]> {
         return extract_xpm2_lines(data);
     }
 
-    // XPM3 format: extract C string literals between double quotes
+    // A copyright notice may precede the marker. SVG viewBox numbers
+    // are quoted too, but are not an XPM header.
+    let Some(offset) = data.windows(2).enumerate().find_map(|(i, part)| {
+        let rest = (part == b"/*").then(|| data[i + 2..].trim_ascii_start())?;
+        let end = rest.strip_prefix(b"XPM")?.trim_ascii_start();
+        end.starts_with(b"*/").then_some(data.len() - end.len() + 2)
+    }) else {
+        return Vec::new();
+    };
+    let data = &data[offset..];
     let mut strings = Vec::new();
     let mut i = 0;
     while i < data.len() {
