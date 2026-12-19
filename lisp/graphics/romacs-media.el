@@ -179,11 +179,17 @@ Set to nil to play files only with `romacs-media-play'."
   "g" #'revert-buffer
   "q" #'romacs-media-quit)
 
+(defun romacs-media--release-guard ()
+  ;; A normal revisit after a literal one reads bytes into the same buffer.
+  (unless (eq major-mode 'romacs-media-mode)
+    (remove-hook 'find-file-hook #'romacs-media--release-guard t)
+    (remove-hook 'write-file-functions #'romacs-media--refuse-save t)))
+
+(put 'romacs-media--release-guard 'permanent-local-hook t)
+
 (defun romacs-media--refuse-save ()
   (if find-file-literally
-      (progn
-        (remove-hook 'write-file-functions #'romacs-media--refuse-save t)
-        nil)
+      (progn (romacs-media--release-guard) nil)
     (user-error "Cannot save playback controls over a media file")))
 
 (defun romacs-media--leave ()
@@ -194,6 +200,7 @@ Set to nil to play files only with `romacs-media-play'."
   (setq buffer-read-only t)
   (auto-save-mode -1)
   (setq-local revert-buffer-function #'romacs-media--open)
+  (add-hook 'find-file-hook #'romacs-media--release-guard nil t)
   (add-hook 'write-file-functions #'romacs-media--refuse-save nil t)
   (add-hook 'write-contents-functions #'romacs-media--refuse-save nil t))
 

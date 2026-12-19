@@ -115,6 +115,21 @@
         (kill-buffer buffer))
       (delete-file file))))
 
+(ert-deftest romacs-media-normal-revisit-after-literal ()
+  (let ((file (make-temp-file "media" nil ".mp4" "original bytes"))
+        (find-file-viewer-functions '(romacs-media-visit))
+        buffer)
+    (unwind-protect
+        (save-window-excursion
+          (setq buffer (find-file-noselect file))
+          (cl-letf (((symbol-function 'y-or-n-p) #'always))
+            (find-file-literally file)
+            (find-file file))
+          (should (equal (buffer-string) "original bytes"))
+          (should-not (memq #'romacs-media--refuse-save write-file-functions)))
+      (when (buffer-live-p buffer) (kill-buffer buffer))
+      (delete-file file))))
+
 (ert-deftest romacs-media-keep-save-guard-after-mode-change ()
   (let ((file (make-temp-file "romacs-media" nil ".mp4" "original bytes"))
         buffer)
