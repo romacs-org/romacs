@@ -266,11 +266,13 @@ def run_suite(path, selector, inventory, binary, timeout, load_paths, store, run
         command += load_switches(load_paths + [path.parent])
         started = time.monotonic()
         status = run_host(command + ['-l', str(script)], env, home, home / 'output', timeout, interrupted)
-        if interrupted():
-            return None
         output = (home / 'output').read_text(encoding='utf-8', errors='replace')
-    result = (dict(NOTHING, status='timeout', reason=f'no result within {timeout:g}s')
-              if status is None else verdict(output, status))
+    if status is not None:
+        result = verdict(output, status)
+    elif interrupted():
+        result = dict(NOTHING, status='incomplete', reason='interrupted')
+    else:
+        result = dict(NOTHING, status='timeout', reason=f'no result within {timeout:g}s')
     return dict(result, path=path, output=output, elapsed=time.monotonic() - started)
 
 
@@ -351,12 +353,11 @@ def run_files(args, files, binary, load_paths, interrupted):
             results = []
             for future in futures:
                 result = future.result()
-                if interrupted():
-                    for pending in futures:
-                        pending.cancel()
-                    break
-                results.append(result)
-                report(result, args.logs)
+                # On interruption queued suites return None. Keep the logs of
+                # every suite that started, including later files in the pool.
+                if result is not None:
+                    results.append(result)
+                    report(result, args.logs)
     return results
 
 

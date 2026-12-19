@@ -58,12 +58,13 @@ def _record(row, started, results, require):
     vacuous = row.get('vacuous_void_function')
     require(isinstance(vacuous, list) and all(isinstance(x, str) and x for x in vacuous),
             'invalid vacuous-pass evidence')
-    results[name] = dict(outcome=row['outcome'], as_expected=row['as_expected'])
+    result = dict(outcome=row['outcome'], as_expected=row['as_expected'])
     if 'defined_here' in row:
         require(type(row['defined_here']) is bool, 'invalid ERT suite ownership')
-        results[name]['defined_here'] = row['defined_here']
+        result['defined_here'] = row['defined_here']
     if vacuous:
-        results[name]['vacuous_void_function'] = vacuous
+        result['vacuous_void_function'] = vacuous
+    results[name] = result
 
 
 def _summary(native_summary, results, returncode, require):

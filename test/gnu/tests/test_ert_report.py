@@ -38,16 +38,22 @@ class Parser(unittest.TestCase):
         self.rejects(report().replace(', "vacuous_void_function": []', ''))
 
     def rejects(self, text, rc=0):
-        with self.assertRaises(ValueError, msg=f'{inspect.stack()[1].function}: invalid ERT report accepted') as caught:
+        message = f'{inspect.stack()[1].function}: invalid ERT report accepted'
+        with self.assertRaises(ert_report.ReportError, msg=message) as caught:
             ert_report.parse_report(text, rc)
-        self.assertEqual(getattr(caught.exception, 'output'), text)
+        self.assertEqual(caught.exception.output, text)
+        self.assertNotIsInstance(caught.exception, ert_report.EmptySelection,
+                                 'incomplete run classified as filtered')
+        return caught.exception.evidence
 
     def test_suite_ownership_is_optional_and_boolean(self):
         def marked(value):
             return report().replace('"outcome":', f'"defined_here": {value}, "outcome":')
         self.assertNotIn('defined_here', ert_report.parse_report(report(), 0)['results']['a'])
         self.assertIs(ert_report.parse_report(marked('false'), 0)['results']['a']['defined_here'], False)
-        self.rejects(marked('1'))
+        evidence = self.rejects(marked('1'))
+        self.assertEqual(evidence['terminal'], [], 'invalid ownership credited a result')
+        self.assertEqual(evidence['results'], {})
 
     def test_valid_report(self):
         value = ert_report.parse_report(report(), 0)
@@ -71,10 +77,26 @@ class Parser(unittest.TestCase):
 
     def test_zero_registered_is_not_success(self):
         self.rejects(report([]))
-        self.rejects(report([]).replace(event('done'), event('empty')))
+        empty = report([]).replace(event('done'), event('empty'))
+        with self.assertRaises(ert_report.EmptySelection, msg='invalid ERT report accepted') as caught:
+            ert_report.parse_report(empty, 0)
+        self.assertEqual(caught.exception.output, empty)
 
     def test_nonempty_selection_cannot_end_as_empty(self):
         self.rejects(report().replace(event('done'), event('empty')))
+
+    def test_only_completed_zero_runs_are_empty(self):
+        empty = report([]).replace(event('done'), event('empty'))
+        for text, status in [(empty.split('Ran ')[0], 0), (empty.split(event('empty'))[0], 0),
+                             (empty, -9), (empty, 1),
+                             (empty.replace('Ran 0', 'Aborted: Ran 0'), 0)]:
+            with self.subTest(text=text, status=status):
+                self.rejects(text, status)
+
+    def test_short_summary_cannot_hide_missing_selected_tests(self):
+        partial = report().replace('["a"]', '["a", "b"]')
+        self.rejects(partial)
+        self.rejects(partial.replace('Ran 1', event('started', test='b') + 'Ran 1'))
 
     def test_death_even_with_complete_output(self):
         self.rejects(report(), -9)
@@ -84,12 +106,13 @@ class Parser(unittest.TestCase):
                 + event('started', test='a')
                 + event('result', test='a', outcome='passed', as_expected=True)
                 + event('started', test='b'))
-        with self.assertRaises(ert_report.ReportError) as caught:
-            ert_report.parse_report(text, -9)
-        self.assertEqual(caught.exception.evidence['execution'],
-                         dict(selected=2, started=2, terminal=1))
-        self.assertEqual(caught.exception.evidence['terminal'], ['a'])
-        self.assertFalse(caught.exception.evidence['complete'])
+        for suffix, status in [('', -9), ('', 0), ('ERT-SCOREBOARD {"event":"result",', 0)]:
+            with self.subTest(suffix=suffix, status=status):
+                evidence = self.rejects(text + suffix, status)
+                self.assertEqual(evidence['execution'], dict(selected=2, started=2, terminal=1),
+                                 'lost partial execution evidence')
+                self.assertEqual(evidence['terminal'], ['a'])
+                self.assertFalse(evidence['complete'])
 
     def test_starts_are_required_once_and_in_order(self):
         start = event('started', test='a')
