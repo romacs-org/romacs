@@ -170,7 +170,6 @@ struct Placed {
     row: Wrapped,
     y: f32,
     shift: f32,
-    x0: f32,
     /// It shows its line's left truncation glyph.
     left_mark: bool,
 }
@@ -376,12 +375,12 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
     let area = Rect::new(ox, oy, px::of(snapshot.width), body_height);
     frame.set_draw_context(window, GlyphRowRole::Text, Some(area));
     let placing = frozen::Window { id: window, area, room: ink::Room::of(&snapshot.chrome, padding), ids };
-    for placed in &view.placed {
+    for placed in view.placed {
         let origin = (ox - placed.shift, oy + placed.y);
         let cut = (placed.shift > 0.0, !placed.row.continued && placed.row.truncated);
-        if let Some(row) = &placed.row.ops { frozen::place(frame, (row, pass.slots(&placed.seen)), (origin, cut.0, cut.1), &placing, kept.fonts); }
+        if let Some(row) = placed.row.ops { frozen::place(frame, (row, pass.slots(&placed.seen)), (origin, cut.0, cut.1), &placing, kept.fonts); }
         if placed.left_mark {
-            crate::glyph(frame, layout.geom.left_glyph, ox + placed.x0, oy + placed.y, metrics[0], FaceId::new(face_base));
+            crate::glyph(frame, layout.geom.left_glyph, ox + placed.row.x0, oy + placed.y, metrics[0], FaceId::new(face_base));
         }
     }
     let chrome = crate::chrome::Chrome { snapshot, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
@@ -455,15 +454,13 @@ impl Shown {
         with(&mut walk)
     }
 
-    /// The line's own row INDEX at Y: as kept when all of it is in view,
-    /// else walked for this place; none past the line's last row.
+    /// A top cut that drops a glyph can also change the settled baseline.
+    /// Walk the row again for its place unless every glyph survives.
     fn kept(&self, kept: &mut Kept, index: usize, y: f32) -> Option<Got> {
-        let row = kept.cache.row(self.seen.key, self.layout, index, false, kept.faces, kept.fonts)?;
+        let clip = Clip { y, body: self.body };
+        let row = kept.cache.row(self.seen.key, self.layout, index, self.paint.then_some(clip), kept.faces, kept.fonts)?;
         let next = if row.continued { Next::Kept(index + 1) } else { Next::Done };
-        // A row clipped at the text area's top may lose glyphs and settle
-        // otherwise: it is walked for its place.
-        if self.body > 0.0 && y >= 0.0 {
-            let row = if self.paint { kept.cache.row(self.seen.key, self.layout, index, true, kept.faces, kept.fonts)? } else { row };
+        if clip.keeps(&row) {
             let pointed = self.on(&row).and_then(|point| self.probe(kept, &row.restart, point));
             return Some(Got { row, pointed, next });
         }
@@ -522,7 +519,7 @@ impl Shown {
     /// still read.
     fn place_at(&self, kept: &mut Kept, next: Next) -> Option<PointPlace> {
         let restart = match next {
-            Next::Kept(index) => kept.cache.row(self.seen.key, self.layout, index, false, kept.faces, kept.fonts)?.restart,
+            Next::Kept(index) => kept.cache.row(self.seen.key, self.layout, index, None, kept.faces, kept.fonts)?.restart,
             Next::Loose(restart) => restart,
             Next::Done => return None,
         };
@@ -546,13 +543,13 @@ struct Start {
 fn start_inside(shown: &Shown, kept: &mut Kept, at: usize, top: f32) -> Start {
     let (key, layout) = (shown.seen.key, shown.layout);
     let index = kept.cache.locate(key, layout, at, kept.faces, kept.fonts);
-    let row = kept.cache.row(key, layout, index, false, kept.faces, kept.fonts).expect("a line has the row that holds its byte");
+    let row = kept.cache.row(key, layout, index, None, kept.faces, kept.fonts).expect("a line has the row that holds its byte");
     let (mixed, raw_above) = kept.cache.above(key, layout, index);
     // The usual start: where a row of the line begins after a row with
     // some width, no glyph of another font's metrics above it (or a row
     // settled whatever is above).
-    if row.restart.at == at && index > 0 {
-        let held = kept.cache.row(key, layout, index - 1, false, kept.faces, kept.fonts).expect("the row above");
+    let held = if row.restart.at == at && index > 0 {
+        let held = kept.cache.row(key, layout, index - 1, None, kept.faces, kept.fonts).expect("the row above");
         if held.pen != held.x0 {
             if !mixed || row.settled.is_some() {
                 let got = shown.kept(kept, index, top).expect("the row");
@@ -562,9 +559,9 @@ fn start_inside(shown: &Shown, kept: &mut Kept, at: usize, top: f32) -> Start {
             let next = shown.after(kept, next);
             return Start { started: Started::Broke, got: Got { row, pointed, next }, y: top };
         }
-    }
+        held
+    } else { row };
     // The state at the start, read off the row that holds it.
-    let held = if row.restart.at == at && index > 0 { kept.cache.row(key, layout, index - 1, false, kept.faces, kept.fonts).expect("the row above") } else { row };
     let seeded = if row_is_above(&held, at) { kept.cache.above(key, layout, index - 1).0 } else { mixed };
     let standing = shown.walk(kept, |walk| {
         let from = walk.standing(&held.restart, seeded);
@@ -658,7 +655,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
             };
             let Got { row, pointed, next: after } = got;
             next = after;
-            let last = !row.continued;
+            let (last, row_height) = (!row.continued, row.height);
             let ends_text = last && !seen.newline;
             let row_end = if !last { seen.start + row.end } else if seen.newline { seen.end + 1 } else { text_len };
             if visible_end == row_start && fully_visible(y, row.raw_height) {
@@ -669,19 +666,19 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
             if !ends_text || y < body {
                 let shift = shown.context.shift;
                 let scrolled = shift > 0.0 && (seen.newline || row_start < text_len);
-                rows.push(Row { start: row_start, y, height: row.height });
+                rows.push(Row { start: row_start, y, height: row_height });
                 let continuation = starts || row.restart.continuation;
                 marks.push(if last { RowMarks::last(continuation, scrolled, row.truncated) } else { RowMarks::wrapped(continuation) });
                 let marked = last && scrolled && left_mark(frame, shift) > 0.0 && y + default.1 > 0.0;
                 if let Some(pointed) = pointed {
-                    let (dy, height) = row.settled.map_or((0.0, pointed.rect.2), |ascent| settled_cursor(pointed.rect, ascent, row.height));
+                    let (dy, height) = row.settled.map_or((0.0, pointed.rect.2), |ascent| settled_cursor(pointed.rect, ascent, row_height));
                     cursor = Some((pointed.rect.0, y + dy, pointed.rect.1, height, pointed.rect.3, pointed.cell));
                 }
-                if paint { placed.push(Placed { seen, y, shift, x0: row.x0, left_mark: marked, row: row.clone() }); }
+                if paint { placed.push(Placed { seen, y, shift, left_mark: marked, row }); }
             } else if let Some(pointed) = pointed {
                 cursor = Some((pointed.rect.0, y, pointed.rect.1, pointed.rect.2, pointed.rect.3, pointed.cell));
             }
-            y += row.height;
+            y += row_height;
             if ends_text { count(kept, wrapped); break 'lines true; }
             if last { break; }
             row_start = row_end;

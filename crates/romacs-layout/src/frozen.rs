@@ -110,7 +110,7 @@ pub(crate) struct Window {
 /// FRAME with its origin at ORIGIN in WINDOW's text area, its ink cut on
 /// the left when SCROLLED and on the right when TRUNCATED; its composed
 /// sequences' glyphs published through FONTS.
-pub(crate) fn place(frame: &mut FrameGlyphBuilder<'_>, (row, slots): (&Arc<DisplayRow>, &[u32]), (origin, scrolled, truncated): ((f32, f32), bool, bool),
+pub(crate) fn place(frame: &mut FrameGlyphBuilder<'_>, (row, slots): (Arc<DisplayRow>, &[u32]), (origin, scrolled, truncated): ((f32, f32), bool, bool),
                     window: &Window, fonts: &mut Fonts<'_>) {
     let palette = window.ids.palette(slots);
     // Only characters ink under it: a row of none has none.
@@ -119,8 +119,8 @@ pub(crate) fn place(frame: &mut FrameGlyphBuilder<'_>, (row, slots): (&Arc<Displ
         .then(|| ink::widened(window.area, window.room, (scrolled, truncated), chars.map(|glyph| (origin.0 + glyph.x, glyph.width))))
         .flatten();
     let placed = PlacedRow { origin, window: window.id, role: GlyphRowRole::Text, clip: Some(window.area), ink_clip,
-        cell: (frame.char_width, frame.char_height), palette, row: Arc::clone(row) };
-    if row.flags.composed && let Some(resolver) = fonts.resolver() {
+        cell: (frame.char_width, frame.char_height), palette, row };
+    if placed.row.flags.composed && let Some(resolver) = fonts.resolver() {
         for glyph in placed.row.glyphs.iter().filter(|glyph| glyph.kind == RowKind::Composed) {
             if let Some(RowExtra::Composed { text, .. }) = placed.row.extra(glyph) {
                 crate::publish_selected_glyph(frame, resolver, placed.face(glyph), text);

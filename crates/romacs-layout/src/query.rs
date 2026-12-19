@@ -329,7 +329,7 @@ impl LineHandle {
     fn row(&mut self, index: usize, kept: &mut Kept) -> Option<Wrapped> {
         match &mut self.kind {
             LineKind::Cells(rows) => rows.row(index),
-            LineKind::Cached { key, layout } => kept.cache.row(*key, *layout, index, false, kept.faces, kept.fonts),
+            LineKind::Cached { key, layout } => kept.cache.row(*key, *layout, index, None, kept.faces, kept.fonts),
             LineKind::Fast(row) => (index == 0).then(|| row.clone()),
             LineKind::Direct { line, rows } => {
                 // Extend a partial line from its last row, wrapping each once.
