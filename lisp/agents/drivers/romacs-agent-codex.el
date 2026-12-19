@@ -415,6 +415,7 @@ thread: its rollout, wherever its day put it."
   :manual-renew-only t
   :credentials-stamp #'romacs-agent--codex-credentials-stamp
   :select #'romacs-agent--codex-select
+  :skills-probe #'romacs-agent--codex-skills-probe
   :models-probe #'romacs-agent--codex-models-probe
   :argv #'romacs-agent--codex-argv
   :next #'romacs-agent--codex-next

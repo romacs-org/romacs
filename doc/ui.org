@@ -106,6 +106,18 @@ Press =i= or =a= to open the floating composer in Insert. =RET= sends,
 Escape hides the draft. Reopen it with =i= to continue writing.
 Inline chats keep their existing typing behavior.
 
+In a local floating draft, type =/= at the start of a line to discover
+commands, =$= for Codex skills, or =@= for buffers and project paths.
+Use =@region= for an active selection or add a range like =:12-24= to
+a file name. Modified buffers and regions insert an editable reference
+to the live buffer. Choose =#fetch= to load up to 100 open GitHub issues
+and pull requests with =gh=, then search with =#= by number or title.
+
+While the menu is open, use =C-n= and =C-p= or the arrow keys to move,
+=TAB= or =RET= to choose, and =C-g= or Escape to dismiss. Choosing a
+command opens its picker or leaves it in the draft for a separate send.
+Use =/contact= or =/settle= on the final line.
+
 On approval rows, =y= yanks in Normal and Visual state. Use =C-c C-y=
 to allow, =C-c C-d= to deny, or =C-c != to allow for the session.
 Dot repeat cannot answer another request or resend a message.

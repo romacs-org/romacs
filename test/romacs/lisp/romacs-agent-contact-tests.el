@@ -12,6 +12,8 @@
   (require 'romacs-agent-menu))
 (require 'romacs-agent-claude)
 (require 'romacs-agent-codex)
+(require 'romacs-agent-complete-slash)
+(require 'romacs-agent-composer)
 (require 'romacs-agent-test-attached)
 (require 'romacs-agent-test-stored)
 
@@ -307,7 +309,13 @@
                      name)))
           (call-interactively choose)
           (should (equal (romacs-agent-log--draft) (concat "Who runs next?\n/contact " (romacs-agent-id peer))))
-          (should-error (call-interactively choose) :type 'user-error))
+          (should-error (call-interactively choose) :type 'user-error)
+          (erase-buffer)
+          (insert "Ask them\n/co")
+          (let ((romacs-agent-composer--chat (current-buffer)))
+            (funcall (nth 2 (assoc "/contact" (romacs-agent-complete-slash sender "co")))
+                     sender (line-beginning-position) (point)))
+          (should (equal (buffer-string) (concat "Ask them\n/contact " (romacs-agent-id peer)))))
         (should-error (romacs-agent-contact-tests--send peer) :type 'user-error)
         (should-not wires)))))
 

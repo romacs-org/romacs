@@ -94,6 +94,9 @@ instances) is derived again when it changes.")
                            a `selection-ack' event; nil when its
                            next message carries them; else `restart':
                            resumed with the new option words
+  :skills-probe (INSTANCE CWD) optional: like :models-probe, answers
+                           (:skills ((NAME . DESCRIPTION) ...)) for
+                           enabled skills in CWD, or (:error TEXT)
   :models-probe (INSTANCE) optional: how INSTANCE's program is asked for
                            its models with no session, nil when it is
                            not to be, or a string saying why not now
