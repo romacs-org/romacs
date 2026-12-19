@@ -71,5 +71,16 @@
       (funcall (romacs-service-spec-on-state (romacs-service-spec service)) service 'handshaking 'ready)
       (should-not (buffer-live-p owner)))))
 
+(ert-deftest romacs-media-client-control-rejection ()
+  "A seek rejected while loading must not stop playback."
+  (cl-letf (((symbol-function 'romacs-service-connect) #'ignore)
+            ((symbol-function 'romacs-service-request)
+             (lambda (_name _method _params _ok fail)
+               (funcall fail (romacs-service-object "message" "Cannot seek")))))
+    (with-temp-buffer
+      (romacs-media-client-open "test.mp4" #'ignore #'ignore #'ert-fail)
+      (romacs-media-client-command "seek" "5" "relative")
+      (should romacs-media-client--current))))
+
 (provide 'romacs-media-client-tests)
 ;;; romacs-media-client-tests.el ends here

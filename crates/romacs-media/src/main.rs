@@ -57,10 +57,16 @@ fn commands(
 ) -> io::Result<bool> {
     for _ in 0..16 {
         match requests.try_recv() {
-            Ok(request) => control::send(
-                socket,
-                &control::reply(&request, |args| player.command(args)),
-            )?,
+            Ok(request) => {
+                let id = request["id"].as_u64();
+                let result = id
+                    .zip(control::args(&request))
+                    .ok_or_else(|| "Invalid media command".to_owned())
+                    .and_then(|(id, args)| player.command(id, &args));
+                if result.is_err() {
+                    control::send(socket, &control::reply(id, result))?;
+                }
+            }
             Err(TryRecvError::Disconnected) => return Ok(false),
             Err(TryRecvError::Empty) => return Ok(true),
         }
@@ -69,13 +75,29 @@ fn commands(
     Ok(true)
 }
 
-fn paint(player: &mut Player, surface: &mut Surface, pending: bool) -> Result<bool, String> {
-    let changed = player.poll()?;
+// Bound each shared slot to 4096² RGBA pixels, even for 8K or anamorphic input.
+fn render_size(w: u32, h: u32) -> (u32, u32) {
+    let edge = w.max(h).max(4096);
+    let scale = |n: u32| {
+        u32::try_from(u64::from(n) * 4096 / u64::from(edge))
+            .unwrap_or(4096)
+            .max(1)
+    };
+    (scale(w), scale(h))
+}
+
+fn paint(
+    changed: bool,
+    player: &mut Player,
+    surface: &mut Surface,
+    pending: bool,
+) -> Result<bool, String> {
     if !(changed || pending) {
         surface.poll()?;
         return Ok(false);
     }
     if let Some((w, h)) = dimensions(player) {
+        let (w, h) = render_size(w, h);
         if surface.paint(w, h, |rgba, stride| player.render(w, h, stride, rgba))? {
             return Ok(false);
         }
@@ -95,15 +117,18 @@ fn serve(
     requests: &Receiver<Value>,
     frames: &UnixListener,
 ) -> Result<(), String> {
-    let owner = thread::current();
-    let mut player = Player::new(move || owner.unpark())?;
     let mut surface =
         Surface::new(accept(frames).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let owner = thread::current();
+    let mut player = Player::new(move || owner.unpark())?;
     let mut previous = Value::Null;
     let mut next = Instant::now();
     let mut pending = false;
     while commands(&mut player, socket, requests).map_err(|e| e.to_string())? {
-        pending = paint(&mut player, &mut surface, pending)?;
+        let changed = player.poll(|id, result| {
+            control::send(socket, &control::reply(Some(id), result)).map_err(|e| e.to_string())
+        })?;
+        pending = paint(changed, &mut player, &mut surface, pending)?;
         if Instant::now() >= next {
             let current = status(&player);
             if current != previous {
@@ -176,4 +201,15 @@ fn main() -> io::Result<()> {
         return Err(io::Error::other(message));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_size;
+    #[test]
+    fn scale_only_beyond_slot_limit() {
+        assert_eq!(render_size(3840, 2160), (3840, 2160));
+        assert_eq!(render_size(7680, 4320), (4096, 2304));
+        assert_eq!(render_size(1, u32::MAX), (1, 4096));
+    }
 }

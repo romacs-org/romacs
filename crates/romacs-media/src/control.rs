@@ -1,4 +1,4 @@
-//! One service connection per player. Command replies acknowledge submission.
+//! One service connection per player. Replies follow libmpv completion.
 //! Playback errors (including asynchronous load failures) arrive as events.
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -52,7 +52,7 @@ pub fn event(method: &str, params: &Value) -> Value {
     json!({"jsonrpc":"2.0","method":method,"params":params})
 }
 
-fn args(request: &Value) -> Option<Vec<&str>> {
+pub fn args(request: &Value) -> Option<Vec<&str>> {
     if request["jsonrpc"] != "2.0" || request["method"] != "command" || !request["id"].is_u64() {
         return None;
     }
@@ -71,11 +71,7 @@ fn args(request: &Value) -> Option<Vec<&str>> {
     }
 }
 
-pub fn reply(request: &Value, command: impl FnOnce(&[&str]) -> Result<(), String>) -> Value {
-    let id = request["id"].as_u64();
-    let result = args(request)
-        .ok_or_else(|| "Invalid media command".to_owned())
-        .and_then(|values| command(&values));
+pub fn reply(id: Option<u64>, result: Result<(), String>) -> Value {
     match result {
         Ok(()) => json!({"jsonrpc":"2.0","id":id,"result":{}}),
         Err(message) => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":message}}),
@@ -101,6 +97,6 @@ mod tests {
             "params":{"args":["loadfile","a b\nc"]}});
         assert_eq!(args(&req), Some(vec!["loadfile", "a b\nc"]));
         req["params"]["args"] = json!(["cycle", null]);
-        assert_eq!(reply(&req, |_| Ok(()))["error"]["code"], -32602);
+        assert!(args(&req).is_none());
     }
 }

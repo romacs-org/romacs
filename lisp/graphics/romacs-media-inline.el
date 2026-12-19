@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'romacs-media)
+(require 'romacs-media-client)
 (require 'thingatpt)
 
 (defvar romacs-markdown-link-at-point-function)

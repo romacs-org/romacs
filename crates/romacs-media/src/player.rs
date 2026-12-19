@@ -157,6 +157,12 @@ impl Player {
             ] {
                 api.check((api.mpv_set_option_string)(self.handle, name.as_ptr(), value.as_ptr()))?;
             }
+            // Fast swscale substantially reduces CPU work for software RGBA.
+            // Older builds may lack either option. Keep their default scaler.
+            let option = api.mpv_set_option_string;
+            if option(self.handle, c"sws-fast".as_ptr(), c"yes".as_ptr()) >= 0 {
+                option(self.handle, c"sws-allow-zimg".as_ptr(), c"no".as_ptr());
+            }
             api.check((api.mpv_initialize)(self.handle))?;
             (api.mpv_set_wakeup_callback)(self.handle, notify, wake);
             for (index, key) in KEYS.iter().enumerate() {
@@ -175,7 +181,7 @@ impl Player {
         Ok(())
     }
 
-    pub(crate) fn command(&mut self, args: &[&str]) -> Result<(), String> {
+    pub(crate) fn command(&mut self, id:u64, args: &[&str]) -> Result<(), String> {
         if args.is_empty() {
             return Err("missing mpv command".into());
         }
@@ -187,7 +193,7 @@ impl Player {
         let pointers: Vec<_> = args.iter().map(|s| s.as_ptr()).chain([null()]).collect();
         // SAFETY: UNSAFE(no safe binding for mpv async command). mpv copies the null-terminated array
         // and its C strings before returning. The handle is live and initialized.
-        let result = unsafe { (self.api.mpv_command_async)(self.handle, 0, pointers.as_ptr()) };
+        let result = unsafe { (self.api.mpv_command_async)(self.handle, id, pointers.as_ptr()) };
         self.api.check(result)
     }
 
@@ -196,7 +202,7 @@ impl Player {
     }
 
     /// Drain all events before sleeping again. Each true result needs render or skip.
-    pub(crate) fn poll(&mut self) -> Result<bool, String> {
+    pub(crate) fn poll(&mut self, mut reply: impl FnMut(u64,Result<(),String>)->Result<(),String>) -> Result<bool, String> {
         // SAFETY: UNSAFE(no safe binding for mpv event queue). Sole consumer, zero timeout. Copy each
         // event before waiting again. Payload type follows its tag, format 1
         // gives char**; mpv owns all fields until the next wait.
@@ -206,7 +212,7 @@ impl Player {
                 match event.id {
                     0 => break,
                     1 => return Err("libmpv shut down".into()),
-                    5 => self.api.check(event.error)?,
+                    5 => reply(event.token, self.api.check(event.error))?,
                     7 => {
                         let end = &*event.data.cast::<EndFile>();
                         if end.reason == 4 {

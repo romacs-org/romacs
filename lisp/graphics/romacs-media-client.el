@@ -3,6 +3,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;;; Commentary:
+
+;; One supervised child owns playback.  Only commands and status cross
+;; this connection.  The display reads pictures on its own stream.
+
 ;;; Code:
 
 (require 'romacs-service)
@@ -63,9 +68,11 @@
      (romacs-media-client--name client) "command"
      (romacs-service-object "args" (vconcat strings)) #'ignore
      (lambda (err)
-       (romacs-media-client--fail
-        client (if (hash-table-p err) (gethash "message" err "Media command failed")
-                 (plist-get err :message)))))))
+       (let ((reason (if (hash-table-p err) (gethash "message" err "Media command failed")
+                       (plist-get err :message))))
+         (if (equal (car strings) "loadfile")
+             (romacs-media-client--fail client reason)
+           (romacs-media-client--dispatch client #'message "Media control failed: %s" reason)))))))
 
 (defun romacs-media-client--status (params)
   (cl-loop for key in '(time duration volume speed pause width height audio subtitle)
