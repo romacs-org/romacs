@@ -1179,7 +1179,7 @@ they had none before."
       '(menu-item "Show History" vc-print-log
 		  :help "List the change log of the current file set in a window"))
     (define-key map [vc-print-root-log]
-      '(menu-item "Show Top of the Tree History " vc-print-root-log
+      '(menu-item "Show Repository History" vc-log-graph-repository
 		  :help "List the change log for the current tree in a window"))
     (define-key map [separator3] menu-bar-separator)
     (define-key map [vc-insert-header]
