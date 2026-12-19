@@ -60,20 +60,23 @@ fn eval(vm: &mut Vm, source: &str) -> String {
     eval_signal(vm, source, "ERROR")
 }
 
-/// A listening socket in a fresh directory: its path.
-fn listener(test: &str) -> (std::path::PathBuf, UnixListener) {
-    let dir = std::env::temp_dir().join(format!("romacs-surface-stream-{}-{test}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("peer.sock");
+/// Keep the socket below sun_path even when the test runner has a deep TMPDIR.
+fn socket_path() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = dir.path().join("peer.sock");
+    (dir, path)
+}
+
+fn listener() -> (tempfile::TempDir, std::path::PathBuf, UnixListener) {
+    let (dir, path) = socket_path();
     let listener = UnixListener::bind(&path).unwrap();
-    (path, listener)
+    (dir, path, listener)
 }
 
 #[test]
 fn a_stream_is_connected_bound_unbound_and_detached() {
     let (mut vm, log) = session();
-    let (path, listener) = listener("bound");
+    let (_dir, path, listener) = listener();
     assert_eq!(eval(&mut vm, &format!("(romacs-surface-connect-stream {:?})", path.to_str().unwrap())), "7");
     let (peer, _) = listener.accept().unwrap();
     assert_eq!(log.borrow().attached[0].peer_addr().unwrap().as_pathname(), peer.local_addr().unwrap().as_pathname());
@@ -85,13 +88,12 @@ fn a_stream_is_connected_bound_unbound_and_detached() {
     assert_eq!(eval(&mut vm, &format!("(list (romacs-surface-destroy {id}) (romacs-surface-destroy {id}))")), "(t nil)");
     assert_eq!(log.borrow().freed, [id]);
     assert_eq!(eval(&mut vm, "(list (romacs-surface-detach-stream 7) (romacs-surface-detach-stream 7) (romacs-surface-detach-stream 99))"), "(t nil nil)");
-    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
 #[test]
 fn a_failed_connection_or_bad_ids_signal() {
     let (mut vm, log) = session();
-    let (path, listener) = listener("refused");
+    let (_dir, path, listener) = listener();
     drop(listener);
     let got = eval(&mut vm, &format!("(romacs-surface-connect-stream {:?})", path.to_str().unwrap()));
     assert!(got.starts_with("ERROR"), "{got}");
@@ -99,18 +101,16 @@ fn a_failed_connection_or_bad_ids_signal() {
     assert!(eval(&mut vm, "(romacs-surface-unbind 1 'x)").contains("natnump"));
     assert!(log.borrow().attached.is_empty() && log.borrow().bound.is_empty());
     assert!(eval(&mut vm, "(romacs-surface-detach-stream 13)").contains("channel is full"), "a busy display signals");
-    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
 #[test]
 fn without_a_display_there_is_no_stream_and_no_surface() {
     let mut batch = Vm::new();
     batch.install_lisp_prelude().unwrap();
-    let (path, _listener) = listener("batch");
+    let (_dir, path, _listener) = listener();
     let got = eval(&mut batch, &format!("(romacs-surface-connect-stream {:?})", path.to_str().unwrap()));
     assert!(got.contains("no display"), "{got}");
     assert_eq!(eval(&mut batch, "(list (romacs-surface-bind 1 1) (romacs-surface-detach-stream 1) (romacs-surface-unbind 1 1))"), "(nil nil nil)");
-    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
 /// A peer that never accepts, its listen queue full: connecting fails at
@@ -121,10 +121,7 @@ fn without_a_display_there_is_no_stream_and_no_surface() {
 fn a_full_listen_queue_refuses_at_once() {
     use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, listen, socket};
     let (mut vm, log) = session();
-    let dir = std::env::temp_dir().join(format!("romacs-surface-stream-{}-full", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("peer.sock");
+    let (_dir, path) = socket_path();
     let listener = socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
     bind(&listener, &SocketAddrUnix::new(&path).unwrap()).unwrap();
     listen(&listener, 0).unwrap();
@@ -134,5 +131,4 @@ fn a_full_listen_queue_refuses_at_once() {
     assert!(refused.as_ref().is_some_and(|got| got.contains("unavailable")), "a full queue refuses: {refused:?}");
     assert!(started.elapsed() < std::time::Duration::from_secs(5), "never waited: {:?}", started.elapsed());
     assert!(!log.borrow().attached.is_empty(), "the queue took some first");
-    let _ = std::fs::remove_dir_all(&dir);
 }
