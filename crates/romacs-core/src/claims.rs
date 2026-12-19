@@ -254,6 +254,37 @@ mod tests {
     }
 
     #[test]
+    fn quits_before_and_after_handoff_preserve_fifo() {
+        let mut claims = Claims::default();
+        let owner = TurnId(1);
+        let first = TurnId(2);
+        let middle = TurnId(4);
+        assert!(claims.grant(A, owner));
+        assert!(claims.grant(B, first));
+        for waiter in [first, TurnId(3), middle, TurnId(5), TurnId(6)] {
+            assert_eq!(claims.claim(A, waiter), Err(Busy { holder: owner }));
+        }
+
+        // A caught quit leaves the queue. A retry joins behind the survivors.
+        claims.withdraw(middle);
+        assert_eq!(claims.release_key(A, middle), None);
+        assert_eq!(claims.release(owner), [(A, first)]);
+        assert_eq!(claims.claim(A, middle), Err(Busy { holder: first }));
+
+        // Quit after handoff passes A on immediately while the turn keeps B.
+        claims.withdraw(first);
+        assert_eq!(claims.release_key(A, first), Some(TurnId(3)));
+        assert_eq!(claims.holder(B), Some(first));
+        assert_eq!(claims.release(first), []);
+        assert_eq!(claims.release(TurnId(3)), [(A, TurnId(5))]);
+        assert_eq!(claims.release(TurnId(5)), [(A, TurnId(6))]);
+        assert_eq!(claims.release(TurnId(6)), [(A, middle)]);
+        assert_eq!(claims.release(middle), []);
+        assert!(claims.is_empty());
+        assert_invariants(&claims);
+    }
+
+    #[test]
     fn one_buffer_released_early_goes_on_and_the_rest_stay() {
         let mut claims = Claims::default();
         assert_eq!(claims.claim(A, TurnId(1)), Ok(()));
