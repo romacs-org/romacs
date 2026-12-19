@@ -133,26 +133,41 @@ fn cons(vm: &mut Vm, _: Op, start: usize, n: usize) -> Result<Value> {
 fn length(vm: &mut Vm, _: Op, start: usize, n: usize) -> Result<Value> {
     if n != 1 { return Err("wrong primitive arity".into()); }
     let value = vm.mutator.stack[start];
-    let len = match value.tag() {
-        4 => vm.closure_length(value)?,
-        0 if value != Value::NIL => object_length(vm.object(value)?)?,
-        _ => match vm.gnu_tails(value) {
+    let len = if value.tag_is(3) {
+        match vm.gnu_tails(value) {
             TailEnd::Proper(len) => len,
             TailEnd::Dotted(_) => return Err("list required".into()),
             TailEnd::Circular(_) => return Err("circular list".into()),
-        },
+        }
+    } else {
+        vm.non_cons_length(value).map_err(|fault| match fault {
+            prim::Fault::Error(msg) => msg,
+            _ => "sequence required".into(),
+        })?
     };
     Value::integer(len)
 }
 
-fn object_length(object: &Object) -> Result<usize> {
-    match object {
-        Object::String(s) | Object::RawString(s) => Ok(s.len()),
-        Object::Vector(v) | Object::Record(v) => Ok(v.len()),
-        Object::BoolVector(v) => Ok(v.len),
-        Object::CharTable(_) => Ok(char_table::CharTable::LEN),
-        Object::Bytes(v) => Ok(v.len()),
-        _ => Err("sequence required".into()),
+impl Vm {
+    /// Length of any non-cons value accepted by GNU `Flength`: nil, strings,
+    /// vectors, records, bool-vectors, char-tables (including syntax tables),
+    /// and closures. Preserves errors from `closure_length`.
+    pub(crate) fn non_cons_length(&mut self, value: Value) -> std::result::Result<usize, prim::Fault> {
+        if value == Value::NIL {
+            return Ok(0);
+        }
+        match value.tag() {
+            4 => self.closure_length(value).map_err(prim::Fault::Error),
+            0 => match self.object_if(value) {
+                Some(Object::String(s) | Object::RawString(s)) => Ok(s.len()),
+                Some(Object::Vector(v) | Object::Record(v)) => Ok(v.len()),
+                Some(Object::BoolVector(v)) => Ok(v.len),
+                Some(Object::CharTable(_) | Object::SyntaxTable(_)) => Ok(char_table::CharTable::LEN),
+                Some(Object::Bytes(v)) => Ok(v.len()),
+                _ => Err(prim::Fault::Wrong("sequencep", value)),
+            },
+            _ => Err(prim::Fault::Wrong("sequencep", value)),
+        }
     }
 }
 

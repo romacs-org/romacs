@@ -1,6 +1,11 @@
 ;;; romacs-agent-complete.el --- Complete agent drafts at point  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Dispatch trigger-prefixed draft tokens to completion sources, filter
+;; and accept candidates without sending the draft, and expose textual
+;; references via completion at point.
+
 ;;; Code:
 
 (require 'romacs-agent-complete-engine)

@@ -1,6 +1,10 @@
 ;;; romacs-agent-complete-skills.el --- Complete enabled harness skills -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Probe the local session's harness asynchronously for enabled skills,
+;; cache results per composer buffer, and refresh completion when they arrive.
+
 ;;; Code:
 
 (require 'romacs-agent-providers)
