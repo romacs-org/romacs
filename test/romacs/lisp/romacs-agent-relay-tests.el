@@ -335,6 +335,32 @@
 (ert-deftest romacs-agent-relay-attached-stop-expires-on-other-editor-resume ()
   (romacs-agent-relay-tests--other-editor-resumes t))
 
+(ert-deftest romacs-agent-relay-stop-rechecks-marker-after-host-verification ()
+  (romacs-agent-relay-tests--with-runtime
+   (lambda (_root)
+     (let* ((task (romacs-agent-relay-tests--session "recheck"))
+            (verify (symbol-function 'romacs-agent-tools--host-pid-p))
+            (host (romacs-agent-relay-tests--host task))
+            target)
+       (unwind-protect
+           (progn
+             (romacs-agent-relay-tests--wait (lambda () (romacs-agent-harness-pid task)))
+             (setf (romacs-agent-state task) 'starting)
+             (cl-letf (((symbol-function 'run-at-time) #'ignore)
+                       ((symbol-function 'romacs-agent-tools--host-pid-p)
+                        (lambda (pid record socket)
+                          (should (funcall verify pid record socket))
+                          (should (romacs-agent--set-stopped task nil))))
+                       ((symbol-function 'romacs-agent--term-detached)
+                        (lambda (pid _child) (setq target pid))))
+               (romacs-agent-stop task)
+               (should (romacs-agent-stopped task))
+               (romacs-agent--stop-when-ready task (should (gethash task romacs-agent--pending-stops)))
+               (should-not (romacs-agent-stopped task))
+               (should-not target)
+               (should-not (gethash task romacs-agent--pending-stops))))
+         (when (process-live-p host) (delete-process host)))))))
+
 (ert-deftest romacs-agent-relay-markerless-retries-for-relaunch-and-cancellation ()
   (dolist (cancelled '(nil t))
     (romacs-agent-relay-tests--with-runtime
