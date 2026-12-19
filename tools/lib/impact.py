@@ -558,17 +558,18 @@ def runs(answer, root, leave=(), structural=None):
 
 
 def quick_runs(paths, root, metadata):
-    """Unit targets of directly changed crates and directly reached test files.
+    """Return (focused runs, packages without a focused target).
+    Select unit targets of directly changed crates and directly reached test files.
     Keep folded identities. No automatic structural or downstream expansion."""
     answer = select(paths, root, metadata, direct=True)
     if answer['everything']:
-        return None
+        return [], []
     targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
     files = {}
     for key in answer['files']:
         package, name = key.split('::')
         files.setdefault(package, set()).add(name)
-    result = []
+    runs, missing = [], []
     for package in sorted(answer['packages'].keys() | files.keys()):
         flags = []
         if package in answer['packages']:
@@ -589,10 +590,11 @@ def quick_runs(paths, root, metadata):
             if modules:
                 term += f" & test(/^({'|'.join(modules)})::/)"
             terms.append(term)
-        if not flags:
-            return None
-        result.append((package, flags, ' | '.join(terms) if names else 'all()'))
-    return result
+        if flags:
+            runs.append((package, flags, ' | '.join(terms) if names else 'all()'))
+        else:
+            missing.append(package)
+    return runs, missing
 
 
 def metadata_of(root):
