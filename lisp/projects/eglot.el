@@ -3521,6 +3521,7 @@ object.  The originator of this \"push\" is usually either regular
       (with-current-buffer buffer
         (if (and version (/= version eglot--docver))
             (cl-return-from eglot--flymake-handle-push))
+        (setf (alist-get path flymake-list-only-diagnostics nil t #'equal) nil)
         ;; if no explicit version received, assume it's current.
         (setq version eglot--docver)
         (funcall then diagnostics))
