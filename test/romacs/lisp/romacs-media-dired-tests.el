@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'dired)
+(require 'romacs-media-client)
 
 (ert-deftest romacs-media-dired-selection ()
   (let* ((dir (make-temp-file "media-list-" t))
@@ -37,7 +38,6 @@
 
 (ert-deftest romacs-media-dired-advance ()
   (require 'romacs-media)
-  (require 'romacs-media-client)
   (with-temp-buffer
     (romacs-media-mode)
     (let* ((romacs-media--playlist ["/a one.mp4" "/b.mp3" "/c.mp4"])
@@ -69,7 +69,6 @@
         (should (equal (car calls) ["playlist-prev"]))))))
 
 (ert-deftest romacs-media-dired-stop-during-load ()
-  (require 'romacs-media-client)
   (with-temp-buffer
     (let ((romacs-media-client--current (make-romacs-media-client :buffer (current-buffer)))
           calls reply)
@@ -80,3 +79,18 @@
         (setq romacs-media-client--current nil)
         (funcall reply nil)
         (should (= (length calls) 1))))))
+
+(ert-deftest romacs-media-dired-track-error ()
+  (with-temp-buffer
+    (let* ((client (make-romacs-media-client :buffer (current-buffer) :playlist t))
+           (romacs-media-client--current client)
+           (params (make-hash-table :test #'equal)) failed)
+      (puthash "message" "bad track" params)
+      (cl-letf (((symbol-function 'romacs-media-client--fail)
+                 (lambda (_ reason) (setq failed reason))))
+        (romacs-media-client--event client #'ignore "track-error" params)
+        (should-not failed)
+        (should (eq romacs-media-client--current client))
+        (setf (romacs-media-client--playlist client) nil)
+        (romacs-media-client--event client #'ignore "track-error" params)
+        (should (equal failed "bad track"))))))

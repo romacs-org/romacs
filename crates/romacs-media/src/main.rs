@@ -136,8 +136,12 @@ fn serve(
     let mut next = Instant::now();
     let mut pending = false;
     while commands(&mut player, socket, requests).map_err(|e| e.to_string())? {
-        let changed = player.poll(|id, result| {
-            control::send(socket, &control::reply(Some(id), result)).map_err(|e| e.to_string())
+        let changed = player.poll(|notice| {
+            let message = match notice {
+                player::Notice::Reply(id, result) => control::reply(Some(id), result),
+                player::Notice::TrackError(reason) => control::event("track-error", &json!({"message": reason})),
+            };
+            control::send(socket, &message).map_err(|e| e.to_string())
         })?;
         pending = paint(changed, &mut player, &mut surface, pending)?;
         if Instant::now() >= next {

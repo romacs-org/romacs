@@ -19,7 +19,7 @@
 
 (cl-defstruct (romacs-media-client (:conc-name romacs-media-client--))
   "A buffer and its current playback resources and callbacks."
-  buffer name stream surface ended on-error)
+  buffer name stream surface ended on-error playlist)
 
 (defvar-local romacs-media-client--current nil)
 
@@ -86,6 +86,11 @@
 (defun romacs-media-client--event (client on-status method params)
   (pcase method
     ("status" (romacs-media-client--dispatch client on-status (romacs-media-client--status params)))
+    ("track-error"
+     (let ((reason (gethash "message" params "Playback failed")))
+       (if (romacs-media-client--playlist client)
+           (romacs-media-client--dispatch client #'message "Skipping unplayable media: %s" reason)
+         (romacs-media-client--fail client reason))))
     ("error" (romacs-media-client--fail client (gethash "message" params "Playback failed")))))
 
 (defun romacs-media-client--load (source)
@@ -141,7 +146,8 @@ Call ON-READY with a surface id, ON-STATUS with a symbol-keyed alist
 and ON-ERROR with an error string, all in this buffer."
   (romacs-media-client-close)
   (let* ((name (make-symbol (format "media-%d-%x" (emacs-pid) (random most-positive-fixnum))))
-         (client (make-romacs-media-client :buffer (current-buffer) :name name :on-error on-error)))
+         (client (make-romacs-media-client :buffer (current-buffer) :name name :on-error on-error
+                                            :playlist (and (vectorp source) (> (length source) 1)))))
     (setq romacs-media-client--current client)
     (add-hook 'kill-buffer-hook #'romacs-media-client-close nil t)
     (add-hook 'change-major-mode-hook #'romacs-media-client-close nil t)

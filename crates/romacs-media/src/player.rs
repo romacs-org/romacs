@@ -90,6 +90,11 @@ impl Api {
     }
 }
 
+pub(crate) enum Notice {
+    Reply(u64, Result<(), String>),
+    TrackError(String),
+}
+
 const KEYS: &[&str] = &[
     "time-pos",
     "duration",
@@ -244,7 +249,7 @@ impl Player {
     }
 
     /// Drain all events before sleeping again. Each true result needs render or skip.
-    pub(crate) fn poll(&mut self, mut reply: impl FnMut(u64,Result<(),String>)->Result<(),String>) -> Result<bool, String> {
+    pub(crate) fn poll(&mut self, mut notify: impl FnMut(Notice) -> Result<(), String>) -> Result<bool, String> {
         // SAFETY: UNSAFE(no safe binding for mpv event queue). Sole consumer, zero timeout. Copy each
         // event before waiting again. Payload type follows its tag, format 1
         // gives char**; mpv owns all fields until the next wait.
@@ -257,13 +262,13 @@ impl Player {
                     5 => {
                         let id = event.token;
                         if let Some(result) = self.complete(id, self.api.check(event.error)) {
-                            reply(id, result)?;
+                            notify(Notice::Reply(id, result))?;
                         }
                     }
                     7 => {
                         let end = &*event.data.cast::<EndFile>();
-                        if end.reason == 4 {
-                            self.api.check(end.error)?;
+                        if end.reason == 4 && let Err(reason) = self.api.check(end.error) {
+                            notify(Notice::TrackError(reason))?;
                         }
                     }
                     22 => {
