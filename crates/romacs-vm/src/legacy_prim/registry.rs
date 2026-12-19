@@ -153,6 +153,7 @@ legacy! {
     HashTableKeys = "hash-table-keys", (1, Some(1));
     HashTableValues = "hash-table-values", (1, Some(1));
     HashTableContainsP = "hash-table-contains-p", (2, Some(2));
+    // Retired inline maphash cursors. Keep their image ordinals.
     HashNext = "#:vm2-hash-next", (2, Some(2));
     HashKeyAt = "#:vm2-hash-key", (2, Some(2));
     HashValueAt = "#:vm2-hash-value", (2, Some(2));
