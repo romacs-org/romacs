@@ -19,6 +19,7 @@
 (require 'romacs-agent-events)
 (require 'romacs-agent-wire)
 (require 'romacs-agent-service-peer)
+(require 'romacs-agent-service-complete)
 
 (defvar romacs-agent-service--units (make-hash-table :test #'equal)
   "Each subscribed session's record unit under way: its events, last first.")
@@ -384,6 +385,7 @@ It reads nothing."
 (defun romacs-agent-service--close (rpc params)
   "`agents/session.close': session ID's subscription let go."
   (let ((id (gethash "id" params)))
+    (romacs-agent-service--drop-completion (romacs-agent-rpc-data rpc) id)
     (remhash id (romacs-agent-service--peer-open (romacs-agent-rpc-data rpc)))
     (unless (romacs-agent-service--subscriptions id) (remhash id romacs-agent-service--units))
     (romacs-agent-rpc-object)))

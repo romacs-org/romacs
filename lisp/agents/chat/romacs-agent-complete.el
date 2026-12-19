@@ -3,19 +3,16 @@
 
 ;;; Code:
 
-(require 'romacs-orderless)
+(require 'romacs-agent-complete-engine)
 (require 'romacs-agent-log-core)
 
 (autoload 'romacs-agent-complete-slash "romacs-agent-complete-slash")
-(autoload 'romacs-agent-complete-skills "romacs-agent-complete-skills")
-(autoload 'romacs-agent-complete-paths "romacs-agent-complete-paths")
-(autoload 'romacs-agent-complete-issues "romacs-agent-complete-issues")
 
 (defvar romacs-agent-complete-sources
   '((?/ . romacs-agent-complete-slash)
-    (?$ . romacs-agent-complete-skills)
-    (?@ . romacs-agent-complete-paths)
-    (?# . romacs-agent-complete-issues))
+    (?$ . (lambda (session query) (romacs-agent-complete--discover session ?$ query)))
+    (?@ . (lambda (session query) (romacs-agent-complete--discover session ?@ query)))
+    (?# . (lambda (session query) (romacs-agent-complete--discover session ?# query))))
   "Alist of trigger characters and draft completion functions.
 Each function receives the local session and query without its trigger.
 Return rows (TEXT DESCRIPTION &optional ACTION), including the trigger
@@ -46,27 +43,59 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
            (not (and (eq trigger ?/) romacs-agent-log-queue--editing))
            romacs-agent-log--session))))
 
-(defun romacs-agent-complete-flex (query table)
-  "Match QUERY as a single case-insensitive abbreviation in TABLE."
-  (let ((orderless-matching-styles '(orderless-flex))
-        (orderless-style-dispatchers nil)
-        (orderless-smart-case nil)
-        (completion-ignore-case t))
-    (orderless-filter query table)))
+(defvar-local romacs-agent-complete--state nil)
+(defvar-local romacs-agent-complete--reported nil)
 
-(defun romacs-agent-complete--filter (rows trigger query)
-  "Prefer prefixes in ROWS, then match QUERY in order for TRIGGER."
-  (if (or (eq trigger ?@) (string-empty-p query))
-      rows
-    (let ((matches (romacs-agent-complete-flex query (mapcar #'car rows)))
-          prefixes others)
-      (dolist (row rows)
-        (cond ((string-prefix-p query (substring (car row) 1) t) (push row prefixes))
-              ((or (member (car row) matches)
-                   (and (eq trigger ?#) (not (nth 2 row))
-                        (string-search (downcase query) (downcase (cadr row)))))
-               (push row others))))
-      (nconc (nreverse prefixes) (nreverse others)))))
+(defun romacs-agent-complete--dispose ()
+  (when romacs-agent-complete--state
+    (romacs-agent-complete-dispose romacs-agent-complete--state)
+    (setq romacs-agent-complete--state nil
+          romacs-agent-complete--reported nil)))
+
+(defun romacs-agent-complete--state ()
+  "Return the current composer's discovery state."
+  (or romacs-agent-complete--state
+      (let ((buffer (current-buffer)))
+        (add-hook 'kill-buffer-hook #'romacs-agent-complete--dispose nil t)
+        (add-hook 'change-major-mode-hook #'romacs-agent-complete--dispose nil t)
+        (setq romacs-agent-complete--state
+              (romacs-agent-complete-state-create
+               (lambda ()
+                 (when (buffer-live-p buffer)
+                   (with-current-buffer buffer (romacs-agent-complete-refresh))))
+               (list buffer romacs-agent-composer--chat))))))
+
+(defun romacs-agent-complete--fetch (session beg end)
+  (let ((state (romacs-agent-complete--state)))
+    (setf (alist-get ?# romacs-agent-complete--reported) nil)
+    (romacs-agent-complete-fetch session state)
+    (when-let* ((failure (romacs-agent-complete-error state ?#)))
+      (user-error "%s" failure)))
+  (delete-region (1+ beg) end)
+  (message "Fetching GitHub issues and pull requests..."))
+
+(defun romacs-agent-complete--editor-row (row)
+  "Adapt a discovery action in ROW to a composer edit."
+  (pcase (nth 2 row)
+    ('nil row)
+    ('fetch (list (car row) (cadr row) #'romacs-agent-complete--fetch))
+    (resolve
+     (list (car row) (cadr row)
+           (lambda (_session beg end)
+             (let ((text (funcall resolve)))
+               (atomic-change-group
+                 (delete-region beg end)
+                 (insert text)
+                 (when (eobp) (insert " ")))))))))
+
+(defun romacs-agent-complete--discover (session trigger query)
+  (let* ((state (romacs-agent-complete--state))
+         (rows (romacs-agent-complete-discover session trigger query state)))
+    (when (romacs-agent-complete-pending-p state trigger)
+      (setf (alist-get trigger romacs-agent-complete--reported) nil))
+    (or (mapcar #'romacs-agent-complete--editor-row rows)
+        (when (and (eq trigger ?@) (romacs-agent-complete-pending-p state trigger))
+          (list (list (concat "@" query) "Indexing files…" #'ignore))))))
 
 (defun romacs-agent-complete-candidates ()
   "Return completion rows for the current draft token."
@@ -75,13 +104,7 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
               (source (alist-get trigger romacs-agent-complete-sources))
               (session (romacs-agent-complete--session trigger))
               (query (nth 2 token)))
-    (let* ((rows (romacs-agent-complete--filter (funcall source session query) trigger query))
-           (text (concat (char-to-string trigger) query))
-           (exact (assoc text rows)))
-      (cond (exact (cons exact (remq exact rows)))
-            ((and rows (eq trigger ?#) (string-match-p "\\`[0-9]+\\'" query))
-             (cons (list text "Keep this issue number") rows))
-            (t rows)))))
+    (romacs-agent-complete--rank (funcall source session query) trigger query)))
 
 (defun romacs-agent-complete-accept (row)
   "Accept a current ROW without sending the draft."
@@ -112,7 +135,13 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
 (defun romacs-agent-complete-refresh ()
   "Refresh completion in the originating composer after discovery."
   (when romacs-agent-complete-refresh-function
-    (funcall romacs-agent-complete-refresh-function)))
+    (funcall romacs-agent-complete-refresh-function))
+  (when romacs-agent-complete--state
+    (dolist (trigger '(?@ ?$ ?#))
+      (let ((failure (romacs-agent-complete-error romacs-agent-complete--state trigger)))
+        (unless (eq failure (alist-get trigger romacs-agent-complete--reported))
+          (setf (alist-get trigger romacs-agent-complete--reported) failure)
+          (when failure (message "%s" failure)))))))
 
 (provide 'romacs-agent-complete)
 ;;; romacs-agent-complete.el ends here

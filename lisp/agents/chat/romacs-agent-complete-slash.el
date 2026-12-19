@@ -8,26 +8,12 @@
 
 ;;; Code:
 
-(require 'romacs-agent-composer-slash)
-(require 'romacs-agent-drivers)
+(require 'romacs-agent-complete-engine)
+(require 'romacs-agent-log-attach)
 
-(defvar romacs-agent-slash-commands)
 (declare-function romacs-agent-composer--with-chat "romacs-agent-composer" (fn &rest args))
 (declare-function romacs-agent-composer-menu "romacs-agent-composer" ())
 (declare-function romacs-agent-composer-attach "romacs-agent-composer" (&optional ask))
-
-(defun romacs-agent-complete--submitted (session)
-  "Commands submitted to SESSION, with the same summaries as its header."
-  (let (rows)
-    (dolist (entry romacs-agent-composer-slash-commands)
-      (unless (and (equal (car entry) "compact")
-                   (or (romacs-agent-brief session)
-                       (not (romacs-agent--harness-get session :compact-input))))
-        (push (list (concat "/" (car entry)) (plist-get (cdr entry) :summary)) rows)))
-    (dolist (entry (bound-and-true-p romacs-agent-slash-commands))
-      (unless (romacs-agent-composer-slash-spec (car entry))
-        (push (list (concat "/" (car entry)) (nth 2 entry)) rows)))
-    rows))
 
 (defun romacs-agent-complete--context (session)
   "Show SESSION's reported context usage."
@@ -35,52 +21,56 @@
       (message "Context used: %d%% (%d tokens)" percent (romacs-agent-context-used session))
     (message "No context usage reported yet")))
 
-(defun romacs-agent-complete--picker (name description command)
-  "Offer NAME with DESCRIPTION to run COMMAND on selection."
-  (list name description
-        (lambda (session beg end)
-          (delete-region (if (and (eq command 'romacs-agent-chat-contact) (eq (char-before beg) ?\n))
-                             (1- beg) beg) end)
-          (pcase command
-            ('attach (romacs-agent-composer-attach t))
-            ('help (romacs-agent-composer-menu))
-            ('context (romacs-agent-complete--context session))
-            (_
-             (require 'romacs-agent-menu)
-             (romacs-agent-composer--with-chat #'call-interactively command))))))
+(defconst romacs-agent-complete--commands
+  '(("model" . romacs-agent-chat-model)
+    ("effort" . romacs-agent-chat-effort)
+    ("mode" . romacs-agent-chat-permission-mode)
+    ("attach" . attach)
+    ("context" . context)
+    ("handoff" . romacs-agent-chat-handoff)
+    ("help" . help)
+    ("contact" . romacs-agent-chat-contact)))
 
-(defun romacs-agent-complete--pickers (session)
-  "Picker actions available in SESSION."
-  (delq nil
-        (list
-         (romacs-agent-complete--picker "/model" "Choose model" 'romacs-agent-chat-model)
-         (romacs-agent-complete--picker "/effort" "Choose reasoning effort" 'romacs-agent-chat-effort)
-         (when (romacs-agent-modes session)
-           (romacs-agent-complete--picker "/mode" "Choose permission mode" 'romacs-agent-chat-permission-mode))
-         (romacs-agent-complete--picker "/attach" "Choose a file" 'attach)
-         (romacs-agent-complete--picker "/context" "Show context usage" 'context)
-         (romacs-agent-complete--picker "/handoff" "Choose harness and model" 'romacs-agent-chat-handoff)
-         (romacs-agent-complete--picker "/help" "Open chat actions" 'help))))
+(defun romacs-agent-complete--picker (row)
+  "Translate the picker ID in ROW into a composer action."
+  (if-let* ((command (cdr (assoc (nth 2 row) romacs-agent-complete--commands))))
+      (list (car row) (cadr row)
+            (lambda (session beg end)
+              (when (and (eq command 'romacs-agent-chat-contact) (eq (char-before beg) ?\n))
+                (setq beg (1- beg)))
+              (delete-region beg end)
+              (pcase command
+                ('attach (romacs-agent-composer-attach t))
+                ('help (romacs-agent-composer-menu))
+                ('context (romacs-agent-complete--context session))
+                (_
+                 (require 'romacs-agent-menu)
+                 (romacs-agent-composer--with-chat #'call-interactively command)))))
+    row))
 
-(defun romacs-agent-complete--directives (session start)
-  "Offer final-line directives at START in a root SESSION."
-  (when (and (= start (line-beginning-position))
-             (not (plist-get (romacs-agent-options session) :parent))
-             (save-excursion
-               (goto-char start)
-               (not (re-search-backward "^/\\(?:contact \\|settle[ \t]*$\\)" nil t))))
-    (list (romacs-agent-complete--picker "/contact" "Choose a session to message" 'romacs-agent-chat-contact)
-          '("/settle" "Settle after the reply"))))
+(defun romacs-agent-complete--facts (start)
+  "Describe the slash token from START to point."
+  (let ((plan (romacs-attach-plan 'agent-chat nil romacs-attach-items)))
+    (list :pickers (mapcar #'car romacs-agent-complete--commands)
+          :has-native-images (seq-some (lambda (item) (eq (plist-get (cdr item) :kind) 'image)) plan)
+          :appends-text (seq-some
+                         (lambda (item)
+                           (and (eq (plist-get (cdr item) :kind) 'path)
+                                (not (assoc (plist-get (car item) :id) romacs-agent-log-attach--shown))))
+                         plan)
+          :at-start (save-excursion (goto-char start) (skip-chars-backward " \t\n\r") (bobp))
+          :at-end (save-excursion (skip-chars-forward " \t\n\r") (eobp))
+          :line-start (= start (line-beginning-position))
+          :has-directive (save-excursion
+                           (goto-char start)
+                           (re-search-backward "^/\\(?:contact \\|settle[ \t]*$\\)" nil t)))))
 
 (defun romacs-agent-complete-slash (session query)
   "Return slash candidates for SESSION at point after / and QUERY."
   (let ((start (- (point) (length query) 1)))
-    (when (and session (>= start (point-min))
-               (save-excursion (skip-chars-forward " \t\n\r") (eobp)))
-      (append (when (save-excursion (goto-char start) (skip-chars-backward " \t\n\r") (bobp))
-                (romacs-agent-complete--submitted session))
-              (romacs-agent-complete--directives session start)
-              (romacs-agent-complete--pickers session)))))
+    (when (and session (>= start (point-min)))
+      (mapcar #'romacs-agent-complete--picker
+              (romacs-agent-complete--slash-rows session (romacs-agent-complete--facts start))))))
 
 (provide 'romacs-agent-complete-slash)
 ;;; romacs-agent-complete-slash.el ends here

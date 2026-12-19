@@ -4,7 +4,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 (require 'ert)
-(require 'romacs-agent-complete)
+(require 'romacs-agent-complete-engine)
 (require 'romacs-agent-complete-paths)
 (require 'project)
 
@@ -22,52 +22,73 @@
             (should (member "src/" paths))))
       (delete-directory dir t))))
 
+(defun romacs-agent-complete-paths-tests--state (&rest files)
+  (let ((state (romacs-agent-complete-state-create)))
+    (setf (romacs-agent-complete-state-paths state)
+          (make-romacs-agent-complete--cache :key '("/tmp/" . project)
+                                             :expiry (+ 60 (float-time)) :rows files))
+    state))
+
 (ert-deftest romacs-agent-complete-paths-live ()
   (let ((source (generate-new-buffer "paths-live.el"))
-        (session (romacs-agent--make :cwd "/tmp/")))
+        (session (romacs-agent--make :cwd "/tmp/"))
+        (state (romacs-agent-complete-paths-tests--state "paths-live.el" "src/" "src/other.el")))
     (unwind-protect
         (with-temp-buffer
           (with-current-buffer source
             (setq buffer-file-name "/tmp/paths-live.el")
             (insert "draft"))
-          (setq romacs-agent-complete-paths--cache
-                (list "/tmp/" (float-time) "paths-live.el" "src/" "src/other.el"))
-          (should (equal (romacs-agent-complete-paths session "sothel:2-5")
+          (should (equal (romacs-agent-complete-discover session ?@ "sothel:2-5" state)
                          '(("@src/other.el:2-5" "file"))))
-          (let ((rows (romacs-agent-complete-paths session "PATHS-LIVE:1")))
+          (let ((rows (romacs-agent-complete-discover session ?@ "PATHS-LIVE:1" state)))
             (should (equal (mapcar #'car rows) '("@paths-live.el:1")))
-            (insert "See @PATHS-LIVE:1")
-            (funcall (nth 2 (car rows)) session 5 (point))
-            (should (equal (buffer-string) "See Romacs buffer \"paths-live.el\":1 "))))
+            (let ((resolve (nth 2 (car rows))))
+              (should (equal (funcall resolve) "Romacs buffer \"paths-live.el\":1"))
+              (setf (romacs-agent-complete-state-exclude state) (list source))
+              (should (equal (romacs-agent-complete-discover session ?@ "paths-live" state)
+                             '(("@paths-live.el" "file"))))
+              (with-current-buffer source (rename-buffer "renamed-live.el" t))
+              (should-error (funcall resolve) :type 'user-error))))
       (kill-buffer source))))
 
 (ert-deftest romacs-agent-complete-paths-region ()
   (let ((source (generate-new-buffer "selected-file"))
-        (session (romacs-agent--make :cwd "/tmp/")))
+        (session (romacs-agent--make :cwd "/tmp/"))
+        (state (romacs-agent-complete-paths-tests--state "paths-live.el" "src/" "src/other.el")))
     (unwind-protect
         (with-temp-buffer
           (with-current-buffer source
             (insert "excerpt")
             (setq-local transient-mark-mode t)
             (push-mark 1 t t))
-          (setq romacs-agent-complete-paths--cache (list "/tmp/" (float-time)))
-          (insert "@region")
-          (let ((action (nth 2 (assoc "@region" (romacs-agent-complete-paths session "region")))))
-            (funcall action session 1 (point))
-            (should (string-match-p "selected-file.*characters 1 to 8" (buffer-string)))
+          (let ((action (nth 2 (assoc "@region" (romacs-agent-complete-discover session ?@ "region" state)))))
+            (should (string-match-p "selected-file.*characters 1 to 8" (funcall action)))
             (with-current-buffer source (insert "changed"))
-            (should-error (funcall action session 1 (point)) :type 'user-error)))
+            (should-error (funcall action) :type 'user-error)))
       (kill-buffer source))))
 
-;;; romacs-agent-complete-paths-tests.el ends here
-
 (ert-deftest romacs-agent-complete-paths-expiry ()
-  (with-temp-buffer
-    (setq romacs-agent-complete-paths--cache '("/tmp/" 0 "seen.el"))
-    (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) 'pending))
-              ((symbol-function 'isolate-on-done) (lambda (&rest _) nil)))
-      (should (equal (romacs-agent-complete-paths--files "/tmp/") '("seen.el")))
-      (should-not (romacs-agent-complete-paths--files "/elsewhere/")))))
+  (let ((state (romacs-agent-complete-paths-tests--state "seen.el"))
+        callbacks cancelled)
+    (setf (romacs-agent-complete--expiry (romacs-agent-complete-state-paths state)) 0)
+    (cl-letf (((symbol-function 'isolate-spawn) (lambda (_ dir &rest _) dir))
+              ((symbol-function 'isolate-future-cancel) (lambda (future) (push future cancelled)))
+              ((symbol-function 'isolate-on-done) (lambda (future done) (push done callbacks) future))
+              ((symbol-function 'isolate-await) (lambda (done) (cons 'project (list done)))))
+      (should (equal (romacs-agent-complete--files state "/tmp/" nil) '("seen.el")))
+      (should (equal (romacs-agent-complete--files state "/tmp/" nil) '("seen.el")))
+      (should-not (romacs-agent-complete--files state "/elsewhere/" nil))
+      (should (= 2 (length callbacks)))
+      (should (equal cancelled '("/tmp/")))
+      (funcall (cadr callbacks) "late")
+      (should (romacs-agent-complete-pending-p state ?@))
+      (funcall (car callbacks) "fresh")
+      (should (equal (romacs-agent-complete--files state "/elsewhere/" "src/") '("fresh")))
+      (romacs-agent-complete--files state "/third/" nil)
+      (romacs-agent-complete-dispose state)
+      (should (equal cancelled '("/third/" "/tmp/")))
+      (funcall (car callbacks) "disposed")
+      (should-not (romacs-agent-complete-state-paths state)))))
 
 (ert-deftest romacs-agent-complete-paths-subdirectory ()
   (let* ((dir (file-name-as-directory (make-temp-file "agent-folder" t)))
@@ -85,6 +106,7 @@
   (let ((paths (append (mapcar (lambda (n) (format "a%d/pkg/index.ts" n)) (number-sequence 1 80))
                        '("pkg/index.ts"))))
     (should (equal "pkg/index.ts" (car (romacs-agent-complete-paths--top "pkg/index.ts" paths)))))
-  (with-temp-buffer
-    (setq romacs-agent-complete-paths--cache (list "/tmp/" (float-time) "region"))
-    (should (assoc "@./region" (romacs-agent-complete-paths (romacs-agent--make :cwd "/tmp/") "region")))))
+  (let ((state (romacs-agent-complete-paths-tests--state "region")))
+    (should (assoc "@./region" (romacs-agent-complete-discover (romacs-agent--make :cwd "/tmp/") ?@ "region" state)))))
+
+;;; romacs-agent-complete-paths-tests.el ends here
