@@ -1993,6 +1993,25 @@ to the tab argument will be applied after all functions are called."
   :group 'tab-bar
   :version "27.1")
 
+(defun tab-bar--drop-inherited-buffer-history (window buffer)
+  "Drop BUFFER from WINDOW's prev/next buffer lists and quit-restore parameters."
+  (when (and (window-live-p window)
+             (not (eq (window-buffer window) buffer)))
+    (set-window-prev-buffers
+     window (seq-remove (lambda (entry) (eq (car entry) buffer))
+                        (window-prev-buffers window)))
+    (set-window-next-buffers
+     window (remq buffer (window-next-buffers window)))
+    (let ((qr (window-parameter window 'quit-restore))
+          (qr-prev (window-parameter window 'quit-restore-prev)))
+      (when (eq (car-safe (nth 1 qr-prev)) buffer)
+        (setq qr-prev nil)
+        (set-window-parameter window 'quit-restore-prev nil))
+      (when (eq (car-safe (nth 1 qr)) buffer)
+        (set-window-parameter window 'quit-restore qr-prev)
+        (when qr-prev
+          (set-window-parameter window 'quit-restore-prev nil))))))
+
 (defun tab-bar-new-tab-to (&optional tab-number)
   "Add a new tab at the absolute position TAB-NUMBER.
 TAB-NUMBER counts from 1.  If no TAB-NUMBER is specified, then add
@@ -2012,17 +2031,6 @@ After the tab is created, the hooks in
       ;; Handle the case when it's called in the active minibuffer.
       (when (window-minibuffer-p)
         (select-window (get-mru-window)))
-
-      (let ((buffer
-             (if (and (functionp tab-bar-new-tab-choice)
-                      (not (memq tab-bar-new-tab-choice '(clone window))))
-                 (funcall tab-bar-new-tab-choice)
-               (if (stringp tab-bar-new-tab-choice)
-                   (or (get-buffer tab-bar-new-tab-choice)
-                       (find-file-noselect tab-bar-new-tab-choice))))))
-        (when (buffer-live-p buffer)
-          (switch-to-buffer buffer)))
-
       (let ((ignore-window-parameters t)
             (window--sides-inhibit-check t))
         (if (eq tab-bar-new-tab-choice 'clone)
@@ -2040,7 +2048,21 @@ After the tab is created, the hooks in
             ;; Create a new window to get rid of old window parameters
             ;; (e.g. prev/next buffers) of old window.
             (split-window nil window-safe-min-width t)
-            (delete-window)))))
+            (delete-window))))
+
+      (let* ((new-window (selected-window))
+             (old-buffer (window-buffer new-window))
+             (buffer
+              (if (and (functionp tab-bar-new-tab-choice)
+                       (not (memq tab-bar-new-tab-choice '(clone window))))
+                  (funcall tab-bar-new-tab-choice)
+                (if (stringp tab-bar-new-tab-choice)
+                    (or (get-buffer tab-bar-new-tab-choice)
+                        (find-file-noselect tab-bar-new-tab-choice))))))
+        (when (buffer-live-p buffer)
+          (switch-to-buffer buffer))
+        (unless (memq tab-bar-new-tab-choice '(t clone window))
+          (tab-bar--drop-inherited-buffer-history new-window old-buffer))))
 
     (when from-index
       (setf (nth from-index tabs) from-tab))
