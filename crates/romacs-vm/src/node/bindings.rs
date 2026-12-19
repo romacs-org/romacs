@@ -148,8 +148,13 @@ impl Vm {
             None
         } else {
             let reg = b.copy_register(payload);
-            let binding = b.prepare_binding(reg, !self.binds_dynamically(variable, None));
-            self.bind_local(b, (variable.clone(), binding))
+            // GNU's internal_lisp_condition_case extends a lexical environment
+            // even for special variables. In dynamic scope keep compiler
+            // temporaries distinct from real uninterned symbols.
+            let slot = (self.mutator.dynamic_scope && self.binds_dynamically(variable, None))
+                .then(|| self.name_slot(variable));
+            let binding = b.prepare_binding(reg, slot.is_none());
+            b.install_binding(variable.clone(), binding, slot)
         };
         let result = b.sequence(body, |b, form| self.expr(b, form))?;
         b.emit(Op::Move(dest, result));
