@@ -276,7 +276,7 @@ came in."
           (romacs-agent--run-hook 'romacs-agent-models-changed-functions instance)))))
 
 (defconst romacs-agent--probe-timeout 30
-  "Seconds a harness has to answer a models probe.")
+  "Seconds a harness has to answer a discovery probe.")
 
 (defun romacs-agent--probe-lines (pending text)
   "PENDING, a partial line, and TEXT as (LINES . REST): its whole lines,
@@ -306,7 +306,12 @@ will not ask now is not asked, DONE told why, and stays due."
           (pcase (funcall probe instance)
             ((and (pred stringp) why) (when done (funcall done (list :error why))) nil)
             ((and (pred consp) asked)
-             (puthash name (romacs-agent--probe-process instance asked done) romacs-agent--models-probes)))
+             (let ((finish (lambda (outcome)
+                             (puthash name (float-time) romacs-agent--models-probes)
+                             (when (eq (car outcome) :models)
+                               (romacs-agent--keep-models instance (cadr outcome)))
+                             (when done (funcall done outcome)))))
+               (puthash name (romacs-agent--probe-process instance asked finish) romacs-agent--models-probes))))
         (error (puthash name (float-time) romacs-agent--models-probes)
                (when done (funcall done (list :error (error-message-string err))))
                nil)))))
@@ -318,11 +323,8 @@ will not ask now is not asked, DONE told why, and stays due."
       (let ((line (car (last (split-string (buffer-string) "\n" t "[ \t]+")))))
         (and line (truncate-string-to-width line 200))))))
 
-(defun romacs-agent--probe-ended (instance outcome errors done)
-  "INSTANCE's probe ended with OUTCOME, ERRORS its stderr pipe: what it
-reported kept, then DONE called with OUTCOME."
-  (puthash (plist-get instance :name) (float-time) romacs-agent--models-probes)
-  (when (eq (car outcome) :models) (romacs-agent--keep-models instance (cadr outcome)))
+(defun romacs-agent--probe-ended (outcome errors done)
+  "Close the probe's ERRORS pipe and call DONE with OUTCOME."
   (let ((said (and (eq (car outcome) :error) (romacs-agent--probe-said (process-buffer errors)))))
     (when (buffer-live-p (process-buffer errors)) (kill-buffer (process-buffer errors)))
     (delete-process errors)
@@ -337,22 +339,22 @@ buffer should it not start."
            (signal (car err) (cdr err)))))
 
 (defun romacs-agent--probe-process (instance probe done)
-  "Run PROBE, of INSTANCE's driver, as `romacs-agent--probe-models' says."
+  "Run INSTANCE's discovery PROBE asynchronously and call DONE with its outcome."
   (let* ((process-environment (romacs-agent--harness-environment))
          (default-directory (expand-file-name "~/"))
          (variable (plist-get (romacs-agent--driver-of (plist-get instance :harness)) :config-variable))
-         (errors (make-pipe-process :name "romacs-agent-models stderr" :noquery t
-                                    :buffer (generate-new-buffer " *romacs-agent-models*" t)))
+         (errors (make-pipe-process :name "romacs-agent-probe stderr" :noquery t
+                                    :buffer (generate-new-buffer " *romacs-agent-probe*" t)))
          (pending "") (over nil)
          (finish (lambda (process outcome)
                    (unless over
                      (setq over t)
                      (delete-process process)
-                     (romacs-agent--probe-ended instance outcome errors done))))
+                     (romacs-agent--probe-ended outcome errors done))))
          (process
           (romacs-agent--probe-spawn
            errors
-           :name "romacs-agent-models" :connection-type 'pipe :noquery t :stderr errors
+           :name "romacs-agent-probe" :connection-type 'pipe :noquery t :stderr errors
            :command (append (romacs-agent--env-words variable (romacs-agent--config-dir instance))
                             (plist-get probe :argv))
            :filter (lambda (process text)

@@ -1,15 +1,16 @@
-;;; romacs-agent-codex-models.el --- Codex launch options and model probe -*- lexical-binding: t -*-
+;;; romacs-agent-codex-models.el --- Codex launch options and discovery -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
 ;; Codex executable resolution (preferring Codex's auto-updated managed
 ;; app-server binary when using the default bare `codex' command) and
-;; `model/list' probing/decoding.
+;; model and skill discovery.
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'subr-x)
 (require 'json)
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
@@ -83,17 +84,58 @@ managed app-server binary exists under its home, return that path so
       ("model/list:2" (if err (list :error err)
                         (list :models (romacs-agent--codex-models (gethash "result" line))))))))
 
-(defun romacs-agent--codex-models-probe (instance)
-  "Build the `:models-probe' spec for Codex INSTANCE: `initialize',
-`initialized', and `model/list' against its resolved `app-server' binary."
+(defun romacs-agent--codex-probe (instance method params read)
+  "Ask INSTANCE for METHOD with PARAMS and decode its replies with READ."
   (list :argv (append (list (romacs-agent--codex-program instance) "app-server")
                       (plist-get instance :arguments))
         :input (mapconcat (lambda (object) (concat (json-serialize object) "\n"))
                           (list (romacs-agent--codex-initialize 1)
                                 (romacs-mcp--object "method" "initialized")
-                                (romacs-agent-driver-rpc-request "model/list" 2 (romacs-mcp--object)))
+                                (romacs-agent-driver-rpc-request method 2 params))
                           "")
-        :read #'romacs-agent--codex-probed-models))
+        :read read))
+
+(defun romacs-agent--codex-models-probe (instance)
+  "Build the model discovery request for Codex INSTANCE."
+  (romacs-agent--codex-probe instance "model/list" (romacs-mcp--object)
+                             #'romacs-agent--codex-probed-models))
+
+(defun romacs-agent--codex-skills (result)
+  "Enabled skill names and one-line descriptions in a single-cwd RESULT."
+  (let* ((data (and (hash-table-p result) (gethash "data" result)))
+         (entry (and (vectorp data) (eq (length data) 1) (aref data 0)))
+         (skills (and (hash-table-p entry) (gethash "skills" entry)))
+         (seen (make-hash-table :test #'equal)))
+    (if (not (vectorp skills)) '(:error "Malformed skills/list response")
+      (list :skills
+            (cl-loop for skill across skills
+                     for name = (and (hash-table-p skill) (gethash "name" skill))
+                     when (and (stringp name) (string-match-p "\\`[[:alnum:]_.:-]+\\'" name)
+                               (eq (gethash "enabled" skill) t)
+                               (not (gethash name seen)))
+                     do (puthash name t seen)
+                     and
+                     collect (cons name (romacs-agent--codex-skill-description skill)))))))
+
+(defun romacs-agent--codex-skill-description (skill)
+  "Return the shortest description offered by Codex for SKILL."
+  (let* ((interface (gethash "interface" skill))
+         (text (cl-find-if #'stringp
+                           (list (gethash "shortDescription" skill)
+                                 (and (hash-table-p interface) (gethash "shortDescription" interface))
+                                 (gethash "description" skill) ""))))
+    (string-clean-whitespace text)))
+
+(defun romacs-agent--codex-skills-probe (instance cwd)
+  "Build the skill discovery request for Codex INSTANCE in CWD."
+  (romacs-agent--codex-probe
+   instance "skills/list" (romacs-mcp--object "cwds" (vector cwd))
+   (lambda (line)
+     (let ((err (romacs-agent-driver-rpc-error line)))
+       (pcase (gethash "id" line)
+         ("initialize:1" (and err (list :error err)))
+         ("skills/list:2" (if err (list :error err)
+                            (romacs-agent--codex-skills (gethash "result" line)))))))))
 
 (provide 'romacs-agent-codex-models)
 ;;; romacs-agent-codex-models.el ends here
