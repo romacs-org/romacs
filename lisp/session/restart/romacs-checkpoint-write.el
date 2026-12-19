@@ -281,13 +281,22 @@ file's would): asked without calling one."
   (not (or (find-file-name-handler file 'file-attributes)
            (find-file-name-handler file 'verify-visited-file-modtime))))
 
+(defun romacs-checkpoint--visited-attributes (file)
+  "Return local FILE's attributes, following links as the visit did."
+  (let ((attributes (file-attributes file)))
+    (if (stringp (file-attribute-type attributes))
+        (let ((file-name-handler-alist nil))
+          (file-attributes (file-truename file)))
+      attributes)))
+
 (defun romacs-checkpoint--disk-meta (record)
   "RECORD with `:disk-meta' (:size SIZE :inode INODE), the current buffer's
 local file as it was read, when its modification time still matches:
 the baseline a recovery checks the file against."
   (let* ((file (plist-get record :file))
          (attributes (and file (eq (plist-get record :strategy) 'file) (romacs-checkpoint--local-p file)
-                          (verify-visited-file-modtime (current-buffer)) (file-attributes file))))
+                          (verify-visited-file-modtime (current-buffer))
+                          (romacs-checkpoint--visited-attributes file))))
     (if (not attributes)
         record
       (plist-put record :disk-meta (list :size (file-attribute-size attributes)
