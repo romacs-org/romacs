@@ -71,6 +71,43 @@ fn a_parked_turn_resumes_in_its_own_busy_state() {
 }
 
 #[test]
+fn a_claim_deadline_quits_the_waiter_and_withdraws_it_before_handoff() {
+    use crate::host::call_deadline;
+    if !crate::alone_tests::in_child() { return; }
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source_raw(r#"(set-buffer (get-buffer-create "trial"))"#).unwrap();
+    let (holder, waiter, next) = (TurnId(1), TurnId(2), TurnId(3));
+    let held = vm.run_turn(holder, r#"(progn (insert "a") (condition-case nil (sleep-for 60) (quit nil)))"#).unwrap();
+    assert!(matches!(held, Step::Waiting(Wait::Poll { .. })), "{held:?}");
+    let waiting = vm.run_turn(waiter, r#"(condition-case nil
+        (unwind-protect (progn (romacs--call-deadline 17 60000) (insert "b"))
+          (romacs--call-deadline nil))
+      (quit (setq result 'expired) (condition-case nil (sleep-for 60) (quit nil))))"#).unwrap();
+    let Step::Waiting(Wait::ClaimUntil { key, deadline }) = waiting else {
+        panic!("the claim must publish the call deadline: {waiting:?}");
+    };
+    assert_eq!(deadline, vm.owner_turns.waiting[&waiter].call_deadline.unwrap().at());
+    assert_eq!(vm.run_turn(next, r#"(insert "c")"#).unwrap(), Step::Waiting(Wait::Claim(key)));
+    assert!(vm.resume_turn(next, Woke::ClaimDeadline).is_err());
+
+    // Make the suspended budget due without racing the evaluator against a timer.
+    let signal = vm.quit_signal();
+    call_deadline::arm(signal.clone(), 17, std::time::Duration::ZERO);
+    vm.owner_turns.waiting.get_mut(&waiter).unwrap().call_deadline = call_deadline::suspend(&signal);
+    drop(signal);
+    let caught = vm.resume_turn(waiter, Woke::ClaimDeadline).unwrap();
+    assert!(matches!(caught, Step::Waiting(Wait::Poll { .. })), "{caught:?}");
+    assert_eq!(show(&mut vm, "(list result (buffer-string))"), r#"(expired "a")"#);
+    // The waiter is still alive, so end-of-turn cleanup cannot hide a stale entry.
+    assert_eq!(vm.resume_turn(holder, Woke::Quit).unwrap(), Step::Done);
+    assert_eq!(vm.take_handed_turns(), vec![(next, key)]);
+    assert_eq!(vm.resume_turn(next, Woke::Claimed(key)).unwrap(), Step::Done);
+    assert_eq!(show(&mut vm, "(buffer-string)"), r#""ac""#);
+    assert_eq!(vm.resume_turn(waiter, Woke::Quit).unwrap(), Step::Done);
+}
+
+#[test]
 fn a_parked_turn_leaves_one_holder_of_the_quit_signal() {
     let mut vm = Vm::new();
     let signal = Arc::new(QuitSignal::new());
