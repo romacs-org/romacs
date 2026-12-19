@@ -115,6 +115,9 @@ fn render_frame_window_contents_to_surface(
     let referenced = renderer.take_referenced_surfaces();
     if result.is_ok() {
         render.compositor.note_shown_surfaces(referenced);
+        if render.has_ime_preedit() {
+            window_state.sync_ime_cursor_area();
+        }
     }
     result
 }

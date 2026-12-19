@@ -69,7 +69,7 @@ pub(in crate::render_thread::render_pass) fn draw_panels(
     let glyph_atlas = render.compositor.glyph_atlas.as_mut().unwrap();
 
     if let Some(preedit) = ime_preedit {
-        renderer.render_ime_composition(
+        render.input_method.painted_caret_x = renderer.render_ime_composition(
             surface_view,
             preedit.text,
             preedit.cursor,
