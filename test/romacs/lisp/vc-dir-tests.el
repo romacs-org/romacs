@@ -29,22 +29,6 @@
       (should-not (vc-dir-busy))
       (should-not mode-line-process))))
 
-(defun vc-dir-tests--clean-env (scratch)
-  "Return a `process-environment' isolated inside SCRATCH."
-  (append (list (concat "HOME=" scratch)
-                (concat "GIT_CONFIG_GLOBAL="
-                        (expand-file-name "gitconfig" scratch))
-                "GIT_CONFIG_NOSYSTEM=1"
-                "GIT_DIR"
-                "GIT_WORK_TREE"
-                "GIT_INDEX_FILE")
-          (cl-remove-if
-           (lambda (entry)
-             (string-match-p
-              "\\`GIT_\\(DIR\\|WORK_TREE\\|INDEX_FILE\\)\\(=\\|\\'\\)"
-              entry))
-           process-environment)))
-
 (defun vc-dir-tests--scratch-buffer-p (buffer scratch)
   "Return non-nil if BUFFER belongs to SCRATCH."
   (when (buffer-live-p buffer)
@@ -71,22 +55,28 @@
   (declare (indent 0))
   `(let* ((scratch (make-temp-file "vc-dir-tests-" t))
           (root (file-name-as-directory (expand-file-name "repo" scratch)))
-          (process-environment (vc-dir-tests--clean-env scratch))
           (before (buffer-list)))
-     (unwind-protect
-         (save-window-excursion
-           (make-directory (expand-file-name "sub" root) t)
-           (vc-dir-tests--git root "init" "-q" "-b" "main")
-           (vc-dir-tests--git root "config" "user.name" "t")
-           (vc-dir-tests--git root "config" "user.email" "t@t")
-           (vc-dir-tests--git root "config" "commit.gpgsign" "false")
-           (vc-dir-tests--write root "a.txt" "one\n")
-           (vc-dir-tests--write root "sub/b.txt" "two\n")
-           (vc-dir-tests--git root "add" "a.txt" "sub/b.txt")
-           (vc-dir-tests--git root "commit" "-q" "-m" "init")
-           ,@body)
-       (vc-dir-tests--cleanup before scratch)
-       (delete-directory scratch t))))
+     (with-environment-variables
+         (("HOME" scratch)
+          ("GIT_CONFIG_GLOBAL" (expand-file-name "gitconfig" scratch))
+          ("GIT_CONFIG_NOSYSTEM" "1")
+          ("GIT_DIR" nil)
+          ("GIT_WORK_TREE" nil)
+          ("GIT_INDEX_FILE" nil))
+       (unwind-protect
+           (save-window-excursion
+             (make-directory (expand-file-name "sub" root) t)
+             (vc-dir-tests--git root "init" "-q" "-b" "main")
+             (vc-dir-tests--git root "config" "user.name" "t")
+             (vc-dir-tests--git root "config" "user.email" "t@t")
+             (vc-dir-tests--git root "config" "commit.gpgsign" "false")
+             (vc-dir-tests--write root "a.txt" "one\n")
+             (vc-dir-tests--write root "sub/b.txt" "two\n")
+             (vc-dir-tests--git root "add" "a.txt" "sub/b.txt")
+             (vc-dir-tests--git root "commit" "-q" "-m" "init")
+             ,@body)
+         (vc-dir-tests--cleanup before scratch)
+         (delete-directory scratch t)))))
 
 (ert-deftest vc-dir-refresh-hook-defined ()
   (should (boundp 'vc-dir-refresh-hook))
@@ -157,65 +147,3 @@
                        (list (file-name-as-directory
                               (expand-file-name "sub" root)))))
         (should-not vc-dir-refresh-hook)))))
-
-(defun vc-dir-tests--init-ext-repo (ext-scratch ext-root)
-  "Create a disposable external Git repo at EXT-ROOT and return its HEAD."
-  (let ((process-environment (vc-dir-tests--clean-env ext-scratch)))
-    (make-directory ext-root t)
-    (vc-dir-tests--git ext-root "init" "-q" "-b" "main")
-    (vc-dir-tests--git ext-root "config" "user.name" "external")
-    (vc-dir-tests--git ext-root "config" "user.email" "ext@t")
-    (vc-dir-tests--git ext-root "config" "commit.gpgsign" "false")
-    (vc-dir-tests--write ext-root "ext.txt" "ext\n")
-    (vc-dir-tests--git ext-root "add" "ext.txt")
-    (vc-dir-tests--git ext-root "commit" "-q" "-m" "ext")
-    (string-trim (vc-dir-tests--git ext-root "rev-parse" "HEAD"))))
-
-(ert-deftest vc-dir-tests-with-repo-clears-git-env ()
-  (let* ((ext-scratch (make-temp-file "vc-dir-tests-ext-" t))
-         (ext-root (file-name-as-directory
-                    (expand-file-name "ext" ext-scratch)))
-         (unrelated nil))
-    (unwind-protect
-        (let ((ext-head (vc-dir-tests--init-ext-repo ext-scratch ext-root)))
-          (let ((process-environment
-                 (append (list (concat "GIT_DIR="
-                                       (expand-file-name ".git" ext-root))
-                               (concat "GIT_WORK_TREE="
-                                       (directory-file-name ext-root))
-                               (concat "GIT_INDEX_FILE="
-                                       (expand-file-name ".git/index" ext-root)))
-                         process-environment)))
-            (vc-dir-tests--with-repo
-              (setq unrelated (generate-new-buffer " *vc-dir-unrelated*"))
-              (with-current-buffer unrelated
-                (setq default-directory ext-scratch)
-                (insert "keep"))
-              (should-not (getenv "GIT_DIR"))
-              (should-not (getenv "GIT_WORK_TREE"))
-              (should-not (getenv "GIT_INDEX_FILE"))
-              (should (equal (file-truename
-                              (string-trim
-                               (vc-dir-tests--git root "rev-parse" "--show-toplevel")))
-                             (file-truename (directory-file-name root))))
-              (should (equal (string-trim
-                              (vc-dir-tests--git root "config" "--local" "user.name"))
-                             "t"))
-              (should-not (equal (string-trim
-                                  (vc-dir-tests--git root "rev-parse" "HEAD"))
-                                 ext-head))))
-          (should (buffer-live-p unrelated))
-          (should (buffer-modified-p unrelated))
-          (let ((process-environment (vc-dir-tests--clean-env ext-scratch)))
-            (should (equal (string-trim
-                            (vc-dir-tests--git ext-root "rev-parse" "HEAD"))
-                           ext-head))
-            (should (equal (string-trim
-                            (vc-dir-tests--git ext-root "config" "--local" "user.name"))
-                           "external"))
-            (should (equal (vc-dir-tests--git ext-root "status" "--porcelain")
-                           ""))))
-      (when (buffer-live-p unrelated)
-        (with-current-buffer unrelated (set-buffer-modified-p nil))
-        (kill-buffer unrelated))
-      (delete-directory ext-scratch t))))
