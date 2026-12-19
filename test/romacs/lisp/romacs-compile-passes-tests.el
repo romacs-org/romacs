@@ -46,6 +46,25 @@
                      ((defconst pass-second 2) pass-second pass-first)
                      ((message "before") pass-first))))))
 
+(ert-deftest romacs-compile-defun-shadows-earlier-macros ()
+  "Calls follow the latest definition, even across changes of kind."
+  (let* ((name (make-symbol "pass-target"))
+         (call (list name))
+         (byte-compile-macro-environment nil)
+         (romacs-compile--emitted nil))
+    (dolist (value '(0 1))
+      (romacs-compile--file-form
+       (romacs-compile-passes-tests--pre `(defmacro ,name () ,value)))
+      (should (equal (romacs-compile-passes-tests--pre call) value)))
+    (romacs-compile--file-form
+     (romacs-compile-passes-tests--pre `(defun ,name () 2)))
+    (let ((passed (romacs-compile-passes-tests--pre call)))
+      (eval (caar romacs-compile--emitted) t)
+      (should (equal (eval passed t) 2)))
+    (romacs-compile--file-form
+     (romacs-compile-passes-tests--pre `(defmacro ,name () 3)))
+    (should (equal (romacs-compile-passes-tests--pre call) 3))))
+
 (ert-deftest romacs-compile-inline-call-arguments ()
   "Open and frozen calls both evaluate arguments once from left to right."
   (let* ((name 'romacs-compile-passes-tests--pair)
