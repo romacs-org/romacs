@@ -129,9 +129,10 @@ impl Source<'_, '_> {
     }
 
     /// Layout needs the original `Bidi_Control` and `Join_Control` characters
-    /// to resolve isolates, overrides and shaping, plus U+200B for wrapping. Replacing
-    /// them with a space changes the text the algorithms see.
+    /// to resolve isolates, overrides and shaping. Only word wrapping needs
+    /// the original U+200B break opportunity instead of its glyphless display.
     fn layout_control(&mut self, c: u32) -> R<bool> {
+        if c == 0x200b && !self.look.word_wrap { return Ok(false); }
         if !matches!(c, 0x061c | 0x200b..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069) {
             return Ok(false);
         }

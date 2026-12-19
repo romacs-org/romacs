@@ -101,6 +101,7 @@ struct Look {
     nobreak: NoBreak,
     raw_hex: bool,
     glyphless: Value,
+    word_wrap: bool,
     unibyte_via_language: bool,
 }
 
@@ -614,6 +615,7 @@ impl Look {
             },
             raw_hex: var(leaf, "display-raw-bytes-as-hex")? != Value::NIL,
             glyphless: var(leaf, "glyphless-char-display")?,
+            word_wrap: var(leaf, "word-wrap")? != Value::NIL,
             unibyte_via_language: var(leaf, "unibyte-display-via-language-environment")? != Value::NIL,
         })
     }

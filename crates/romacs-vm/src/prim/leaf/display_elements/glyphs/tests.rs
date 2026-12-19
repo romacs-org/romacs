@@ -1,7 +1,7 @@
 //! Exercise the element iterator through the window text it publishes.
 use crate::Vm;
 
-const CONTROLS: &str = "\u{061c}\u{200b}\u{200c}\u{200d}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+const CONTROLS: &str = "\u{061c}\u{200c}\u{200d}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
 
 fn window(text: &str, method: &str) -> Vm {
     let mut vm = Vm::new();
@@ -54,18 +54,30 @@ fn disabling_bidi_restores_glyphless_methods() {
 
 #[test]
 fn explicit_display_vectors_boxes_and_unrelated_glyphless_methods_win() {
-    let mut vm = window("a\u{2067}b\u{2069}\u{200b}\u{2063}c", "thin-space");
+    let mut vm = window("a\u{2067}b\u{2069}\u{200b}c", "thin-space");
     vm.eval_source(
         "(progn
         (put 'display-table 'char-table-extra-slots 18)
         (setq buffer-display-table (make-char-table 'display-table nil))
         (aset buffer-display-table #x2067 [88])
         (aset glyphless-char-display #x2069 'hex-code)
-        (aset glyphless-char-display #x200b 'thin-space)
-        (aset glyphless-char-display #x2063 'thin-space))",
+        (aset glyphless-char-display #x200b 'thin-space))",
     )
     .unwrap();
     let shown = vm.display_snapshot(800, 600).unwrap();
-    assert_eq!(shown.text.utf8, "aXb \u{200b} c");
+    assert_eq!(shown.text.utf8, "aXb  c");
     assert_eq!(shown.stretches.len(), 2);
+}
+
+#[test]
+fn a_word_break_survives_glyphless_display_only_when_needed() {
+    let text = "a\u{200b}b";
+    let mut vm = window(text, "thin-space");
+    vm.eval_source("(aset glyphless-char-display #x200b 'thin-space)").unwrap();
+    for (wrap, expected, spaces) in [("nil", "a b", 1), ("t", text, 0), ("nil", "a b", 1)] {
+        vm.eval_source(&format!("(setq word-wrap {wrap})")).unwrap();
+        let shown = vm.display_snapshot(800, 600).unwrap();
+        assert_eq!(shown.text.utf8, expected);
+        assert_eq!(shown.stretches.len(), spaces);
+    }
 }
