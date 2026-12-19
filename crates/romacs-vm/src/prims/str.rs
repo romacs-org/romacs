@@ -259,59 +259,41 @@ fn string_to_char(cx, string: Value) {
     Ok(Value::integer(cx.string_char(string, 0)?.unwrap_or(0)).unwrap())
 }}
 
-// GNU length_internal takes an int even though its callers hold EMACS_INT.
-// Dotted list tails are deliberately not checked (fns.c:181-193).
-fn length_internal(cx: &Leaf<'_>, mut tail: Value, bound: i64) -> Result<i64, Fault> {
-    let bound = crate::repr::low_word(bound.cast_unsigned()).cast_signed();
-    let mut remaining = bound;
-    let mut tortoise = tail;
-    let mut traversed = 0u64;
-    while let Some((_, cdr)) = cx.pair(tail) {
-        remaining = remaining.wrapping_sub(1);
-        if remaining <= 0 { return Ok(-1); }
-        tail = cdr;
-        if bound >= 0xffff {
-            if tail == tortoise { return Err(Fault::Circular(tail)); }
-            traversed += 1;
-            if traversed >= 4096 && traversed.is_power_of_two() { tortoise = tail; }
+fn compare_sequence_length(cx: &mut Leaf<'_>, sequence: Value, length: Value, expected: std::cmp::Ordering) -> Out {
+    use std::cmp::Ordering;
+    let target = super::fns::integer_i64_clamped(cx, length)?;
+    let actual = if cx.pair(sequence).is_some() {
+        if target <= 0 {
+            Ordering::Greater
+        } else {
+            let tail = super::fns::internal_nthcdr(cx, target - 1, length, sequence, super::fns::NthcdrMode::LengthProbe)?;
+            match cx.pair(tail) {
+                None => Ordering::Less,
+                Some((_, cdr)) if cx.pair(cdr).is_some() => Ordering::Greater,
+                Some(_) => Ordering::Equal,
+            }
         }
-    }
-    Ok(i64::from(remaining))
-}
-
-fn sequence_length(cx: &Leaf<'_>, value: Value) -> Result<i64, Fault> {
-    if value == Value::NIL { return Ok(0); }
-    let len = match cx.kind(value) {
-        Kind::String | Kind::Bytes => cx.string_shape(value)?.0,
-        Kind::Vector => cx.vector_len(value)?,
-        _ => return Err(Fault::Wrong("sequencep", value)),
+    } else {
+        let len = i64::try_from(cx.non_cons_length(sequence)?)
+            .map_err(|_| Fault::Error("Sequence too long".into()))?;
+        len.cmp(&target)
     };
-    i64::try_from(len).map_err(|_| Fault::Error("Sequence too long".into()))
+    Ok(Value::from_bool(actual == expected))
 }
 
 defsubr! { name = "length<", gnu = "fns.c:196", effect = Pure,
 fn length_less(cx, sequence: Value, length: Value) {
-    let len = length.integer_value().ok_or_else(|| Fault::Wrong("fixnump", length))?;
-    let result = if cx.pair(sequence).is_some() { length_internal(cx, sequence, len)? != -1 }
-        else { sequence_length(cx, sequence)? < len };
-    Ok(if result { Value::TRUE } else { Value::NIL })
+    compare_sequence_length(cx, sequence, length, std::cmp::Ordering::Less)
 }}
 
 defsubr! { name = "length>", gnu = "fns.c:211", effect = Pure,
 fn length_greater(cx, sequence: Value, length: Value) {
-    let len = length.integer_value().ok_or_else(|| Fault::Wrong("fixnump", length))?;
-    let result = if cx.pair(sequence).is_some() { length_internal(cx, sequence, len + 1)? == -1 }
-        else { sequence_length(cx, sequence)? > len };
-    Ok(if result { Value::TRUE } else { Value::NIL })
+    compare_sequence_length(cx, sequence, length, std::cmp::Ordering::Greater)
 }}
 
 defsubr! { name = "length=", gnu = "fns.c:226", effect = Pure,
 fn length_equal(cx, sequence: Value, length: Value) {
-    let len = length.integer_value().ok_or_else(|| Fault::Wrong("fixnump", length))?;
-    if len < 0 { return Ok(Value::NIL); }
-    let result = if cx.pair(sequence).is_some() { length_internal(cx, sequence, len + 1)? == 1 }
-        else { sequence_length(cx, sequence)? == len };
-    Ok(if result { Value::TRUE } else { Value::NIL })
+    compare_sequence_length(cx, sequence, length, std::cmp::Ordering::Equal)
 }}
 
 #[cfg(test)]
@@ -397,9 +379,14 @@ mod tests {
     }
     #[test]
     fn gnu_int_arguments_use_the_low_signed_word() {
+        assert_eq!(printed("(list (capitalize #x100000061) (capitalize #x180000061))"), "(65 6442451041)");
+    }
+
+    #[test]
+    fn length_comparisons_do_not_truncate_large_integers() {
         assert_eq!(printed("(list (length< '(x) #x100000001) (length= '(x) #x100000001)
-            (length> '(x y) #x100000001) (length< '(x) #x80000000)
-            (capitalize #x100000061) (capitalize #x180000061))"), "(nil t t t 65 6442451041)");
+            (length> '(x y) #x100000001) (length< '(x) #x80000000) (length> '(x) #x80000000))"),
+            "(t nil nil t nil)");
     }
 
     #[test]
@@ -431,7 +418,7 @@ mod tests {
     }
     #[test] fn str_length_equal() {
         assert_eq!(printed("(length= \"λ雪\" 2)"), "t");
-        assert_eq!(printed("(length= 'bad -1)"), "nil");
+        assert_eq!(printed("(length= 'bad -1)"), "(wrong-type-argument sequencep bad)");
     }
 }
 

@@ -154,6 +154,11 @@ impl Leaf<'_> {
     pub fn vector_len(&self, v: Value) -> std::result::Result<usize, Fault> {
         self.vector_slots(v).map(<[Value]>::len).ok_or_else(|| Fault::Wrong("vectorp", v))
     }
+    /// GNU `Flength` on any non-cons sequence (nil, string, vector, record,
+    /// bool-vector, char-table, syntax-table, closure).
+    pub(crate) fn non_cons_length(&mut self, value: Value) -> std::result::Result<usize, Fault> {
+        self.vm.non_cons_length(value)
+    }
     pub fn vector_get(&self, v: Value, index: Value) -> std::result::Result<Value, Fault> {
         let n = index.integer_value().ok_or_else(|| Fault::Wrong("integerp", index))?;
         let slots = self.vector_slots(v).ok_or_else(|| Fault::Wrong("vectorp", v))?;

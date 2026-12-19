@@ -26,6 +26,20 @@ impl Vm {
         if limit == Value::NIL { Ok(None) } else { self.text_property_position(limit).map(Some) }
     }
 
+    /// GNU `CHECK_FIXNUM_COERCE_MARKER` + `CHECK_FIXNAT` for buffer
+    /// `next/previous-single-char-property-change` LIMIT (`ab5082fa325`).
+    /// Coerces markers/bignums first (`integer-or-marker-p` and detached
+    /// marker errors precede `wholenump`), then rejects coerced limits `< 0`.
+    /// Strings keep `property_limit` because GNU's string branch returns the
+    /// coerced LIMIT directly from `next/previous-single-property-change`.
+    fn buffer_char_property_limit(&self, limit: Value) -> std::result::Result<Option<i64>, Fault> {
+        let Some(limit) = self.property_limit(limit)? else { return Ok(None); };
+        if limit < 0 {
+            return Err(Fault::Wrong("wholenump", integer(limit)?));
+        }
+        Ok(Some(limit))
+    }
+
     pub(crate) fn next_property_change_values(&mut self, position: Value, object: Value, limit: Value) -> Out {
         if limit == Value::TRUE {
             return Err(Fault::Error(
@@ -115,7 +129,8 @@ impl Vm {
     fn next_char_change(&mut self, position: Value, property: Value, object: Value, limit: Value) -> Out {
         let text = self.property_text(object)?;
         let buffer = matches!(text, PropertyText::Buffer(_));
-        // Strings validate the limit first. Buffers read the initial value first.
+        // Strings validate LIMIT first (without CHECK_FIXNAT). Buffers read
+        // the initial value at POSITION before validating LIMIT.
         let string_limit = if buffer { None } else { self.property_limit(limit)? };
         let pos = self.text_property_position(position)?;
         let (start, end) = text.bounds().map_err(Fault::Error)?;
@@ -124,7 +139,7 @@ impl Vm {
         }
         let at = text.byte(pos).map_err(Fault::Error)?;
         let initial = self.get_char_property_values(integer(pos)?, property, object).map_err(Fault::Error)?;
-        let bound = if buffer { self.property_limit(limit)?.unwrap_or(end).min(end) } else { string_limit.unwrap_or(end) };
+        let bound = if buffer { self.buffer_char_property_limit(limit)?.unwrap_or(end).min(end) } else { string_limit.unwrap_or(end) };
         if bound <= pos { return integer(bound); }
         let stop = self.property_text(object)?.byte(bound.min(end)).map_err(Fault::Error)?;
         let hit = if buffer {
@@ -168,13 +183,15 @@ impl Vm {
         Ok(None)
     }
 
-    /// The character before POSITION supplies the initial value. Walk over
-    /// deciding text runs and overlay ends, including in an octet buffer
-    /// whose overlays live in a multibyte mirror.
+    /// The character before POSITION supplies the initial value. Validate
+    /// LIMIT (including `wholenump`) before comparing `position <= limit` or
+    /// reading POSITION's initial property. Walk over deciding text runs and
+    /// overlay ends, including in an octet buffer whose overlays live in a
+    /// multibyte mirror.
     fn previous_char_change(&mut self, position: Value, property: Value, object: Value, limit: Value) -> Out {
         let position = self.text_property_position(position)?;
         let (begv, zv) = self.text(object).map_err(Fault::Error)?.bounds().map_err(Fault::Error)?;
-        let limit = self.property_limit(limit)?.unwrap_or(begv);
+        let limit = self.buffer_char_property_limit(limit)?.unwrap_or(begv);
         if position <= limit { return integer(limit.max(begv)); }
         let initial = self.char_property_accessible(position - i64::from(position >= 0), property)?;
         if position > zv {
@@ -238,5 +255,72 @@ impl Vm {
             }
             _ => Ok(text.runs().map_or(end, |r| ByteOffset(r.next_change(at.0, end.0)))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check_cases(vm: &mut Vm, cases: &[(&str, &str)]) {
+        for &(expr, want) in cases {
+            let value = vm.eval_source_raw(&format!("(condition-case e {expr} (error e))")).unwrap();
+            assert_eq!(vm.display(value).unwrap(), want, "{expr}");
+        }
+    }
+
+    #[test]
+    fn buffer_negative_limit_and_narrowed_bounds() {
+        let neg_big = format!("(wrong-type-argument wholenump {})", Value::MIN_FIXNUM);
+        for mb in ["t", "nil"] {
+            let mut vm = Vm::new();
+            vm.eval_source_raw(&format!(
+                "(progn (set-buffer-multibyte {mb}) (insert (make-string 100 ?x)) (narrow-to-region 10 (point-max)))"
+            )).unwrap();
+            check_cases(&mut vm, &[
+                ("(previous-single-char-property-change (point) 'foo nil 1)", "(args-out-of-range 9)"),
+                ("(previous-single-char-property-change (point) 'foo nil -1)", "(wrong-type-argument wholenump -1)"),
+                ("(next-single-char-property-change (point-min) 'foo nil -1)", "(wrong-type-argument wholenump -1)"),
+                ("(next-single-char-property-change (point-min) 'foo nil 0)", "0"),
+                ("(previous-single-char-property-change 0 'foo nil 0)", "10"),
+                ("(previous-single-char-property-change (point) 'foo nil (- (expt 2 100)))", &neg_big),
+                ("(next-single-char-property-change (point-min) 'foo nil (- (expt 2 100)))", &neg_big),
+            ]);
+        }
+    }
+
+    #[test]
+    fn buffer_limit_error_order_markers_and_strings() {
+        let mut vm = Vm::new();
+        vm.eval_source_raw(
+            "(progn (insert \"abcdef\") (setq m (copy-marker 4) dm (make-marker)
+               ob (get-buffer-create \" *limit-other*\")
+               s (concat (propertize \"a\" 'p 1) \"bc\"))
+               (with-current-buffer ob (insert \"1234567890\") (setq om (copy-marker 8))))"
+        ).unwrap();
+        let min_fix = Value::MIN_FIXNUM.to_string();
+        check_cases(&mut vm, &[
+            ("(next-single-char-property-change 99 'p nil -1)", "(args-out-of-range 99)"),
+            ("(previous-single-char-property-change 99 'p nil -1)", "(wrong-type-argument wholenump -1)"),
+            ("(previous-single-char-property-change -5 'p nil -1)", "(wrong-type-argument wholenump -1)"),
+            ("(next-single-char-property-change 2 'p nil -1.5)", "(wrong-type-argument integer-or-marker-p -1.5)"),
+            ("(next-single-char-property-change 2 'p nil dm)", "(error \"Marker does not point anywhere\")"),
+            ("(previous-single-char-property-change 2 'p nil dm)", "(error \"Marker does not point anywhere\")"),
+            ("(let ((orig (current-buffer)))
+               (list (condition-case e (next-single-char-property-change 1 'p ob -1) (error e))
+                     (condition-case e (previous-single-char-property-change 2 'p ob -1) (error e))
+                     (eq (current-buffer) orig)))",
+             "((wrong-type-argument wholenump -1) (wrong-type-argument wholenump -1) t)"),
+            ("(next-single-char-property-change 2 'p nil m)", "4"),
+            ("(next-single-char-property-change 2 'p nil om)", "7"),
+            ("(previous-single-char-property-change 6 'p nil m)", "4"),
+            ("(previous-single-char-property-change 6 'p nil om)", "8"),
+            ("(next-single-char-property-change 0 'p s -1)", "-1"),
+            ("(previous-single-char-property-change 1 'p s -1)", "-1"),
+            ("(previous-single-char-property-change 3 'p s -1)", "1"),
+            ("(next-single-char-property-change 0 'p \"abc\" (- (expt 2 100)))", &min_fix),
+            ("(previous-single-char-property-change 2 'p \"abc\" (- (expt 2 100)))", &min_fix),
+            ("(previous-single-char-property-change 2 'p \"abc\" m)", "4"),
+        ]);
     }
 }
