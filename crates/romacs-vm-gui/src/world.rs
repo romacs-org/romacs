@@ -260,11 +260,11 @@ pub fn installed_store() -> Option<PathBuf> {
     crate::batch::beside_executable("worlds").filter(|store| store.is_dir())
 }
 
-/// This launch's world from the installation's store ([`installed_store`]),
-/// restored read only without asking its records again
-/// (`World::restore_read_only`): None, saying why on stderr, when the store
-/// has no world for this executable and Lisp tree, and the launch goes on
-/// to the user's store. Nothing is built or written there.
+/// Restore the world without writing to [`installed_store`]. To validate
+/// the saved user identity, `World::restore_read_only` replays the build's
+/// `initial-environment` reads, `uid` and `euid` queries, and passwd lookups
+/// by UID or name. On a restore error, report why on stderr and return
+/// `None` so the launch tries the user's store.
 pub fn installed() -> Option<(World, Box<Vm>, Carry)> {
     let store = installed_store()?;
     match World::restore_read_only::<Carry>(&store, recipe().ok()?) {
@@ -280,13 +280,11 @@ pub fn installed() -> Option<(World, Box<Vm>, Carry)> {
     }
 }
 
-/// In a worker isolate: the world of KEY in STORE, restored as its session
-/// restored it, when this executable and Lisp tree key it as KEY: a worker
-/// exec'd after its executable was replaced by another build's refuses it.
-/// From the installation's store ([`installed_store`]) read only, its
-/// records not asked again and nothing written there, as a launch reads it
-/// ([`installed`]); from any other store checked and used as
-/// `World::restore_only` does.
+/// Restore the session's world in a worker isolate. Refuse it if the
+/// worker's executable and Lisp tree no longer give the session's KEY.
+/// For the installation's store, use the same read-only restore and
+/// identity checks as [`installed`]. For any other store, use
+/// `World::restore_only`, which checks every manifest record.
 pub fn adopt(store: &Path, key: [u8; 32]) -> Result<(Box<Vm>, Carry), String> {
     let installed = installed_store().and_then(|installed| std::fs::canonicalize(installed).ok());
     if installed.is_some() && std::fs::canonicalize(store).ok() == installed {

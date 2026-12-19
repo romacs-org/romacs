@@ -1,4 +1,5 @@
 """Exercise the module ERT command with real GNU ERT and negative hosts."""
+from contextlib import nullcontext
 import errno
 import hashlib
 import json
@@ -503,6 +504,82 @@ signal.pause()
         self.assertIn('abnormal ERT process exit', result.stderr)
         self.assertIn('passed=1', result.stdout)
         self.assertIn('incomplete=1', result.stdout)
+
+    def test_passing_sibling_cannot_hide_clean_early_exit(self):
+        self.fixture.write_text('(ert-deftest fixture-pass () (should t))')
+        other = self.home / 'other.el'
+        for source, marker in [
+                ('(ert-deftest fixture-stop () (message "in body") (kill-emacs 0))', 'in body'),
+                ("""(ert-deftest fixture-stop () (should t))
+(advice-add 'ert-run-tests-batch :after (lambda (&rest _) (kill-emacs 0)))""", 'Ran 1 tests'),
+                ("""(ert-deftest filtered () (should nil))
+(advice-add 'ert-run-tests-batch :after (lambda (&rest _) (kill-emacs 0)))""", 'Ran 0 tests')]:
+            with self.subTest(marker=marker):
+                other.write_text(source)
+                result = self.invoke('--file', str(other), '--selector', '"^fixture-"')
+                self.assertEqual(result.returncode, 1, 'passing sibling hid an incomplete report')
+                self.assertIn(marker, result.stdout)
+                self.assertIn('incomplete ERT report', result.stderr)
+                self.assertIn('passed=1', result.stdout)
+                self.assertIn('incomplete=1', result.stdout)
+
+    def test_interruption_during_suite_setup_leaves_no_result_or_log(self):
+        run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
+        interrupted = (self.home / 'driver.el').exists
+        with (patch.object(tempfile, 'TemporaryDirectory', return_value=nullcontext(self.home)),
+              patch.object(subprocess, 'Popen') as spawn):
+            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None,
+                               str(self.home), False, interrupted)
+        self.assertTrue(interrupted())
+        spawn.assert_not_called()
+        self.assertIsNone(result, 'queued suite reported after interruption')
+        self.assertFalse((self.home / 'output').exists())
+
+    def test_interrupted_silent_host_is_incomplete(self):
+        run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
+        with patch.object(subprocess, 'Popen') as spawn:
+            spawn.return_value.returncode = None
+            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None,
+                               str(self.home), False, lambda: spawn.called)
+        self.assertEqual(result['status'], 'incomplete')
+        self.assertEqual(result['reason'], 'interrupted')
+        self.assertEqual(result['output'], '')
+
+    def test_interrupted_run_keeps_started_files_and_no_success_summary(self):
+        first, ready, logs = self.home / 'first.el', self.home / 'ready', self.home / 'logs'
+        first.write_text('(ert-deftest first () (should t))')
+        queued = self.home / 'waiting.el'
+        queued.write_text('(error "queued file should not load")')
+        self.fixture.write_text(f"""(ert-deftest before () (should t))
+(ert-deftest interrupted () (write-region "ready" nil {json.dumps(str(ready))}) (sleep-for 120))
+(ert-deftest remaining () (should t))""")
+        command = [sys.executable, str(ROOT / 'tools/test-ert'), '--binary', str(self.binary),
+                   '--file', str(first), '--file', str(self.fixture), '--file', str(queued),
+                   '--selector', 't', '--jobs', '1',
+                   '--store', str(self.home / 'store'), '--logs', str(logs), '--timeout', '120']
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as runner:
+            try:
+                deadline = time.monotonic() + 90
+                while not ready.exists() and runner.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                runner.terminate()
+                stdout, stderr = runner.communicate(timeout=30)
+            finally:
+                if runner.poll() is None:
+                    runner.kill()
+        self.assertTrue(ready.exists(), stdout + stderr)
+        self.assertEqual(runner.returncode, 128 + signal.SIGTERM, 'interruption lost signal status')
+        self.assertIn('ERT interrupted by SIGTERM', stderr)
+        self.assertIn('PASS', stdout)
+        self.assertNotIn('ERT complete:', stdout, 'interrupted run printed completion')
+        self.assertNotIn('waiting.el', stdout, 'queued suite reported after interruption')
+        self.assertEqual(len(list(logs.glob('*.log'))), 2, 'interrupted suite lost its log')
+        self.assertIn('INCOMPLETE', stdout)
+        output = next(logs.glob('*tests.el.log')).read_text()
+        events = [json.loads(line.removeprefix('ERT-SCOREBOARD ')) for line in output.splitlines()
+                  if line.startswith('ERT-SCOREBOARD ')]
+        self.assertEqual([row['event'] for row in events], ['selected', 'started', 'result', 'started'])
+        self.assertEqual(events[-1]['test'], 'interrupted')
 
     def test_empty_requires_a_complete_zero_report_and_clean_exit(self):
         verdict = runpy.run_path(str(ROOT / 'tools/test-ert'))['verdict']

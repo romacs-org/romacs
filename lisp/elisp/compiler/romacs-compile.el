@@ -44,8 +44,7 @@ compile-time definition, held here and never installed.")
 (defvar romacs-compile--not-inlined nil
   "Inline-eligible functions called without a definition to inline.")
 (defvar romacs-compile--sources nil
-  "This file's inline-eligible lambdas that calls may open-code: (NAME . LAMBDA).
-Preprocessed, as `romacs-compile--defalias' got them.")
+  "Open-code candidates (NAME . SOURCE) from `romacs-compile--inline-definition'.")
 (defvar romacs-compile--native nil
   "Entries (NAME) for the macros Romacs's compiler lowers itself.
 In a macro environment they keep a NAME form as is, its arguments
@@ -219,6 +218,10 @@ holds before the form being compiled: they come first here too."
   "The forms being preprocessed, expanded, innermost first: a form an
 `eval-when-compile' preprocesses lies inside the one that holds it.")
 
+(defvar romacs-compile--declarations nil
+  "Special names in `romacs-compile--forms', collected on first use.
+An eq table, or t if the walk exceeded its budget.")
+
 (defun romacs-compile--preprocess (form)
   "`byte-compile-preprocess' for the walk: FORM fully expanded.
 A macro the compiler lowers itself keeps its form, unless the file
@@ -226,7 +229,8 @@ defines it (`romacs-compile--native')."
   (let ((romacs-compile--forms (cons (macroexpand-all
                                       form (append byte-compile-macro-environment
                                                    romacs-compile--native))
-                                     romacs-compile--forms)))
+                                     romacs-compile--forms))
+        (romacs-compile--declarations nil))
     (romacs-compile--inline (car romacs-compile--forms))))
 
 (defun romacs-compile--declare (name)
@@ -297,45 +301,70 @@ is recorded as t, as `byte-compile-file-form-defalias' records it
      (when (alist-get name byte-compile-macro-environment)
        (push (list name) byte-compile-macro-environment))
      (when (romacs-compile--eligible-p name)
-       (push (cons name (eval definition (romacs-compile--lexenv))) romacs-compile--functions)
-       (push (cons name (romacs-compile--openable (cadr definition))) romacs-compile--sources)))
+       (pcase-let ((`(,fn . ,source) (romacs-compile--inline-definition definition)))
+         (push (cons name fn) romacs-compile--functions)
+         (push (cons name source) romacs-compile--sources))))
     (_ (push (cons name t) romacs-compile--functions))))
 
-(defun romacs-compile--openable (lambda)
-  "LAMBDA without its declarations, when its calls may be open-coded, else nil.
+(defun romacs-compile--inline-definition (definition)
+  "Return (FUNCTION . SOURCE) for an inline-eligible DEFINITION.
+SOURCE is (LAMBDA . LOCALS) for open coding, or nil.  Even when
+free variables prevent open coding, construct FUNCTION directly
+for lexical locals.  Outside a source load the file compiler
+gets their bindings immediately.  An `eval' closure would recheck
+their specialness at run time, after later defvars."
+  (pcase-let* ((`(,args . ,rest) (cdr-safe (cadr definition)))
+               (`(,decls . ,body) (macroexp-parse-body rest))
+               (symbols (and lexical-binding (listp args)
+                             (not (assq 'interactive decls))
+                             (romacs-compile--symbols body)))
+               (locals (cdr symbols))
+               (plain (and symbols `(lambda ,args ,@body)))
+               (source (and plain (romacs-compile--openable-p plain (car symbols))
+                            (cons plain locals)))
+               (env (romacs-compile--lexenv)))
+    (cons (if locals
+              (make-interpreted-closure args body (if (eq env t) '(t) env))
+            (eval definition env))
+          source)))
+
+(defun romacs-compile--openable-p (lambda candidates)
+  "Whether LAMBDA can be open-coded given variable CANDIDATES.
 GNU inlines a defsubst's compiled body (`byte-compile-unfold-bcf'),
 whose free variables mean what they meant at its definition.  A `let'
 of its source means the same only when every free variable is special:
-a lexical variable of the caller's could capture another.  An
-interactive body is not open-coded either."
-  (pcase-let* ((`(,args . ,rest) (cdr-safe lambda))
-               (`(,decls . ,body) (macroexp-parse-body rest)))
-    (when (and lexical-binding (listp args)
-               (not (assq 'interactive decls)))
-      (let* ((plain `(lambda ,args ,@body))
-             (free (condition-case nil
-                       (car (cconv-fv `(function ,plain)
-                                      (romacs-compile--symbols body) nil))
-                     (error t))))
-        (and (listp free)
-             (seq-every-p (lambda (var)
-                            (or (special-variable-p var)
-                                (memq var byte-compile-bound-variables)))
-                          free)
-             plain)))))
+a lexical variable of the caller's could capture another."
+  (let ((free (condition-case nil
+                  (car (cconv-fv `(function ,lambda) candidates nil))
+                (error t))))
+    (and (listp free)
+         (seq-every-p (lambda (var)
+                        (or (special-variable-p var)
+                            (memq var byte-compile-bound-variables)))
+                      free))))
 
 (defun romacs-compile--symbols (form)
-  "The variable-like symbols FORM mentions anywhere: candidates for `cconv-fv'."
-  (let ((found nil) (todo (list form)))
+  "Return (CANDIDATES . LOCALS) for FORM.
+CANDIDATES are variable-like symbols for `cconv-fv'.  LOCALS are
+potentially lexical `let' and `let*' names."
+  (let ((found nil) (locals nil) (todo (list form)))
     (while todo
       (let ((x (pop todo)))
+        (when (memq (car-safe x) '(let let*))
+          (let ((bindings (car-safe (cdr x))))
+            (while (consp bindings)
+              (let* ((binding (pop bindings))
+                     (var (if (consp binding) (car binding) binding)))
+                (when (and (symbolp var) (not (macroexp--dynamic-variable-p var))
+                           (not (memq var locals)))
+                  (push var locals))))))
         (while (consp x)
           (push (car x) todo)
           (setq x (cdr x)))
         (when (and x (symbolp x) (not (eq x t)) (not (keywordp x))
                    (not (memq x found)))
           (push x found))))
-    found))
+    (cons found locals)))
 
 (defun romacs-compile--eligible-p (name)
   "Whether calls to NAME are inlined: `defsubst' marked it."
@@ -359,12 +388,15 @@ loaded."
 (defun romacs-compile--open-code (name args)
   "The call (NAME ARGS...) open-coded as a `let' of NAME's body, or nil.
 Only for NAME's latest definition in this file, when it was openable
-\(`romacs-compile--openable'), ARGS fit its arity and no argument is
-dynamically bound (`macroexp--unfold-lambda' then gives the call back)."
-  (let ((local (assq name romacs-compile--functions))
-        (lambda (cdr (assq name romacs-compile--sources))))
+\(`romacs-compile--openable-p'), ARGS fit its arity and its lexical
+bindings stay lexical in the caller."
+  (let* ((local (assq name romacs-compile--functions))
+         (source (cdr (assq name romacs-compile--sources)))
+         (lambda (car source)))
     (when (and lambda local (not (eq (cdr local) t))
-               (romacs-compile--arity-p (cadr lambda) (length args)))
+               (romacs-compile--arity-p (cadr lambda) (length args))
+               (not (seq-some #'romacs-compile--declared-p (cadr lambda)))
+               (not (seq-some #'romacs-compile--dynamic-p (cdr source))))
       (let ((form (macroexp--unfold-lambda (cons lambda args))))
         (unless (eq (car-safe form) lambda) form)))))
 
@@ -479,36 +511,36 @@ A larger or circular form stops the count there."
           (setq next (cdr next)))))
     count))
 
-(defun romacs-compile--declares-p (form symbol)
-  "Whether FORM is a declaration that makes SYMBOL special.
-`defvar' and `defconst' of it, `custom-declare-variable' of it quoted,
-and `defvaralias' with it quoted as either the alias or the base: an
-alias makes both special."
-  (pcase form
-    (`(,(or 'defvar 'defconst) ,(pred (eq symbol)) . ,_) t)
-    (`(custom-declare-variable (quote ,(pred (eq symbol))) . ,_) t)
-    (`(defvaralias (quote ,(pred (eq symbol))) . ,_) t)
-    (`(defvaralias ,_ (quote ,(pred (eq symbol))) . ,_) t)))
+(defun romacs-compile--collect-declarations (forms)
+  "Collect names declared special anywhere in FORMS, or t if too large.
+A `defvaralias' makes both the alias and its base special."
+  (let ((pending (copy-sequence forms)) (names (make-hash-table :test #'eq)) (budget 100000))
+    (while (and pending (> budget 0))
+      (let ((next (pop pending)))
+        (while (and (consp next) (> budget 0))
+          (setq budget (1- budget))
+          (pcase next
+            (`(,(or 'defvar 'defconst) ,name . ,_) (puthash name t names))
+            (`(custom-declare-variable ',name . ,_) (puthash name t names))
+            (`(defvaralias ,alias ,base . ,_)
+             (pcase alias (`',name (puthash name t names)))
+             (pcase base (`',name (puthash name t names)))))
+          (push (car next) pending)
+          (setq next (cdr next)))))
+    (or (<= budget 0) names)))
 
-(defun romacs-compile--special-p (symbol)
-  "Whether a `let' of SYMBOL here could bind it dynamically.
-Special globally, declared special earlier in the file or by an
-enclosing form being expanded (`macroexp--dynvars'), or declared
-anywhere in the forms being preprocessed (`romacs-compile--declares-p')."
-  (or (special-variable-p symbol)
-      (memq symbol byte-compile-bound-variables)
-      (and (boundp 'macroexp--dynvars) (memq symbol macroexp--dynvars))
-      (let ((pending (copy-sequence romacs-compile--forms)) (found nil) (budget 100000))
-        (while (and pending (not found) (> budget 0))
-          (let ((next (pop pending)))
-            (while (and (consp next) (not found) (> budget 0))
-              (setq budget (1- budget))
-              (if (romacs-compile--declares-p next symbol)
-                  (setq found t))
-              (push (car next) pending)
-              (setq next (cdr next)))))
-        ;; Forms too large to search are taken to declare it.
-        (or found (<= budget 0)))))
+(defun romacs-compile--declared-p (symbol)
+  "Whether a declaration in the caller could make SYMBOL special.
+Macro expansion has already unwound its local `macroexp--dynvars'."
+  (unless romacs-compile--declarations
+    (setq romacs-compile--declarations
+          (romacs-compile--collect-declarations romacs-compile--forms)))
+  (or (eq romacs-compile--declarations t)
+      (gethash symbol romacs-compile--declarations)))
+
+(defun romacs-compile--dynamic-p (var)
+  "Whether a `let' of VAR could bind dynamically in this caller."
+  (or (macroexp--dynamic-variable-p var) (romacs-compile--declared-p var)))
 
 (defun romacs-compile--mapping-p (form)
   "Whether FORM is (mapcar|mapc (function (lambda (ARG) BODY...)) SEQ).
@@ -523,7 +555,7 @@ dynamically, the parameter not), with a body that is not documentation,
           (not (memq arg '(&optional &rest)))
           (not (and (stringp (car body)) (cdr body)))
           (not (memq (car-safe (car body)) '(interactive declare :documentation)))
-          (not (romacs-compile--special-p arg))))))
+          (not (romacs-compile--dynamic-p arg))))))
 
 (defun romacs-compile--mapping (form)
   "FORM, a `romacs-compile--mapping-p' call, as a loop over a list.

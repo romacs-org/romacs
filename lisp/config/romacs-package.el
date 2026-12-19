@@ -70,6 +70,26 @@ the old files, which a worker has deleted by now."
           (unless (equal (package--library-stem file) autoloads)
             (load file t t t)))))))
 
+(defun romacs-package--merge-selection (selected changes)
+  "Apply the worker's (ADDED . REMOVED) CHANGES to the session's SELECTED."
+  (cl-set-difference (cl-union (car changes) selected) (cdr changes)))
+
+(defun romacs-package--activations (before packages)
+  "Return (DESC . OLD-DIR) pairs to activate in PACKAGES order.
+BEFORE maps package names to directories.  OLD-DIR is nil for a new package."
+  (cl-loop for (name desc) in packages
+           for old = (alist-get name before)
+           unless (equal old (package-desc-dir desc))
+           collect (cons desc old)))
+
+(defun romacs-package--obsolete-dirs (before packages)
+  "Return directories in BEFORE replaced or removed from PACKAGES.
+Consult the package alist after activation, which can run package code."
+  (cl-loop for (name . dir) in before
+           for desc = (cadr (assq name packages))
+           unless (equal dir (and desc (package-desc-dir desc)))
+           collect dir))
+
 (defun romacs-package--settled (&optional changes)
   "The session takes in what a worker left on disk: the descriptors and the
 archives' contents, and CHANGES to the selected packages, as (ADDED . REMOVED).
@@ -79,20 +99,16 @@ loaded; a directory gone leaves `load-path'."
                          collect (cons name (package-desc-dir desc)))))
     (when changes
       (romacs-package--save-selected
-       (cl-set-difference (cl-union (car changes) package-selected-packages)
-                          (cdr changes))))
+       (romacs-package--merge-selection package-selected-packages changes)))
     (setq package-alist nil)
     (package-read-all-archive-contents)
     (package-load-all-descriptors)
-    (pcase-dolist (`(,name ,desc) package-alist)
-      (let ((old (alist-get name before)))
-        (unless (equal old (package-desc-dir desc))
-          (package-activate-1 desc nil t)
-          (when old (romacs-package--reload old desc)))))
-    (pcase-dolist (`(,name . ,dir) before)
-      (unless (equal dir (let ((new (cadr (assq name package-alist))))
-                           (and new (package-desc-dir new))))
-        (setq load-path (delete (directory-file-name dir) (delete dir load-path)))))
+    (pcase-dolist (`(,desc . ,old) (romacs-package--activations before package-alist))
+      (package-activate-1 desc nil t)
+      (when old (romacs-package--reload old desc)))
+    (dolist (dir (romacs-package--obsolete-dirs before package-alist))
+      (setq load-path (delete (directory-file-name dir)
+                              (delete (file-name-as-directory dir) load-path))))
     (add-hook 'post-command-hook #'package-menu--post-refresh)))
 
 (defun romacs-package--crossing (argument)

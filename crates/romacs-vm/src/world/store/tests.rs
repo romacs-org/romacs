@@ -134,6 +134,66 @@ fn a_worlds_digest_asks_its_environment_records_of_the_given_environment() {
     let _ = std::fs::remove_dir_all(&store);
 }
 
+#[test]
+fn an_installed_world_replays_initial_but_not_process_environment_reads() {
+    let store = marked_store("installed-env");
+    let world = World::new(store.clone(), vec![]).unwrap();
+    std::fs::write(world.file(".rwi"), b"image").unwrap();
+    let current = |name: &str| host::getenv(name).map_or(Json::Null, |v| host::encoded(v.as_encoded_bytes()));
+    let changed = |value: &Json| if value.is_null() { json!("builder") } else { Json::Null };
+    let login = current("LOGNAME");
+    let process = json!({"kind": "env", "form": "process", "name": "EMACS_TEST_DIRECTORY",
+                         "value": changed(&current("EMACS_TEST_DIRECTORY"))});
+    let initial = |value: &Json| json!({"kind": "env", "form": "initial", "name": "LOGNAME", "value": value});
+    let publish = |value: &Json| {
+        let manifest = json!({"image": hex(&tree_digest(b"image")), "records": [process, initial(value)]});
+        std::fs::write(world.file(".json"), manifest.to_string()).unwrap();
+    };
+
+    // The installer checks the first record. A launch skips it and checks the login.
+    publish(&login);
+    assert!(World::read_only(&store, vec![], true).is_err_and(|why| why["stale"] == process));
+    assert!(World::read_only(&store, vec![], false).is_ok());
+    let other = changed(&login);
+    publish(&other);
+    assert!(World::read_only(&store, vec![], false).is_err_and(|why| why["stale"] == initial(&other) && why["now"] == initial(&login)));
+    let _ = std::fs::remove_dir_all(&store);
+}
+
+#[test]
+fn an_installed_world_checks_the_account_and_the_ids_that_selected_it() {
+    let store = marked_store("installed-account");
+    let world = World::new(store.clone(), vec![]).unwrap();
+    std::fs::write(world.file(".rwi"), b"image").unwrap();
+    let publish = |record: &Json| {
+        let manifest = json!({"image": hex(&tree_digest(b"image")), "records": [
+            {"kind": "host", "fact": "system-name", "value": null},
+            {"kind": "user-db", "key": "users", "result": null},
+            {"kind": "user-db", "key": {"gid": 0}, "result": null},
+            record
+        ]});
+        std::fs::write(world.file(".json"), manifest.to_string()).unwrap();
+    };
+
+    // With NAME unset the full name comes from a passwd lookup by login
+    // or effective uid. Its result binds GECOS even when the login holds.
+    let login = crate::user_db::by_uid(host::uid()).map_or_else(|| "unknown".into(), |a| a.name);
+    for stale in [
+        json!({"kind": "user-db", "key": {"name": login}, "result": "00".repeat(32)}),
+        json!({"kind": "user-db", "key": {"uid": host::euid()}, "result": "00".repeat(32)}),
+        json!({"kind": "host", "fact": "uid", "value": u64::MAX}),
+        json!({"kind": "host", "fact": "euid", "value": u64::MAX}),
+    ] {
+        let current = host::replay(&stale).unwrap();
+        publish(&current);
+        assert!(World::read_only(&store, vec![], false).is_ok(), "{current}");
+        publish(&stale);
+        assert!(World::read_only(&store, vec![], false)
+            .is_err_and(|why| why["stale"] == stale && why["now"] == current), "{stale}");
+    }
+    let _ = std::fs::remove_dir_all(&store);
+}
+
 /// A world built over a tree holds over a copy of it, whose files have
 /// other inodes: a stat record is kept by what the file holds and its
 /// times, not by where it lies. Another mtime is a stale world.

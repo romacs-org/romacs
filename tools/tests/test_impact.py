@@ -316,6 +316,13 @@ class FocusERT(unittest.TestCase):
         self.assertFalse(list(self.cache.iterdir()))
 
 
+class QuickTools(unittest.TestCase):
+    def test_makefile_quick_checks_include_the_receipt_environment(self):
+        self.assertEqual(impact.python_files(['Makefile'], quick=True), [
+            'tools/tests/test_gate_changed.py', 'tools/tests/test_gate_evidence.py',
+            'tools/tests/test_module_ert.py'])
+
+
 class Select(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -43,7 +43,7 @@
 (require 'romacs-key-hint)
 (require 'vc-change-marks)
 (require 'vc-change-syntax)
-(require 'vc-change-patch)
+(require 'vc-change-hunk)
 (require 'vc-commit)
 
 (declare-function log-view-current-tag "log-view" (&optional pos))
@@ -378,12 +378,6 @@ Return the sections."
 
 ;;;; Patches
 
-(defun vc-change--hunk-data (header)
-  "HEADER, a hunk's @@ line, as (:hunk t :old LINE :new LINE)."
-  (if (string-match "\\`@@ -\\([0-9]+\\)\\(?:,[0-9]+\\)? \\+\\([0-9]+\\)" header)
-      (list :hunk t :old (string-to-number (match-string 1 header)) :new (string-to-number (match-string 2 header)))
-    (list :hunk t :old 1 :new 1)))
-
 (defun vc-change--hunks (start end)
   "The hunks of the patch between START and END in this buffer:
 each (HEADER BODY-START . BODY-END), HEADER its @@ line."
@@ -412,8 +406,8 @@ file's or a mode change's, its diff, index and file name lines left out."
 (defun vc-change--hunk-heading (header)
   "HEADER, a hunk's @@ line, in its faces: the function it names apart."
   (let ((heading (propertize header 'face 'vc-change-hunk-heading)))
-    (when (string-match "\\`@@ [^@]* @@ ?" heading)
-      (put-text-property (match-end 0) (length heading) 'face 'vc-change-hunk-context heading))
+    (when-let* ((start (vc-change--hunk-context-start header)))
+      (put-text-property start (length heading) 'face 'vc-change-hunk-context heading))
     heading))
 
 (defun vc-change--indent (start end)
@@ -484,20 +478,17 @@ A file a call has no patch of, as an untracked one, is fetched alone."
 ;;;; Visiting
 
 (defun vc-change--hunk-line (hunk pos)
-  "Where POS in HUNK is: (base . LINE) on a removed line, else (target . LINE)."
-  (let ((old (plist-get (romacs-section-data hunk) :old))
-        (new (plist-get (romacs-section-data hunk) :new)))
-    (if (romacs-sections-heading-p hunk pos)
-        (cons 'target new)
-      (save-excursion
-        (let ((line (progn (goto-char pos) (line-beginning-position))))
-          (goto-char (romacs-section-body hunk))
-          (while (< (point) line)
-            (pcase (char-after)
-              (?+ (cl-incf new)) (?- (cl-incf old)) (?\\ nil)
-              (_ (cl-incf old) (cl-incf new)))
-            (forward-line 1))
-          (if (eq (char-after) ?-) (cons 'base old) (cons 'target new)))))))
+  "Return (SIDE . LINE) for POS in HUNK, on the target for its heading."
+  (save-excursion
+    (goto-char pos)
+    (pcase-let* ((line (line-beginning-position))
+                 (`(,side ,start ,skip)
+                  (vc-change--hunk-origin (romacs-section-data hunk) (char-after line))))
+      (goto-char (romacs-section-body hunk))
+      (while (< (point) line)
+        (unless (memq (char-after) skip) (cl-incf start))
+        (forward-line 1))
+      (cons side start))))
 
 (defun vc-change--goto (buffer line)
   "Show BUFFER at LINE."
@@ -553,36 +544,38 @@ starts, else where point is; nil where there is none."
   (count-lines (romacs-section-body hunk) (save-excursion (goto-char pos) (line-beginning-position))))
 
 (defun vc-change--region-lines (hunk)
-  "(FROM . TO), the indices of HUNK's body lines the active region covers,
-or nil when the region is not active; a region with none of them is
-refused, never widened to the whole hunk."
+  "Return the inclusive body line indices selected in HUNK, or nil if inactive.
+Refuse an active region outside the body instead of widening to all lines."
   (when (use-region-p)
-    (let ((beg (max (region-beginning) (romacs-section-body hunk)))
-          (end (min (region-end) (romacs-section-end hunk))))
-      (if (>= beg end) (user-error "No change in the region")
-        (cons (vc-change--line-index hunk beg)
-              (vc-change--line-index hunk (if (= end (save-excursion (goto-char end) (line-beginning-position)))
-                                              (max beg (1- end))
-                                            end)))))))
+    (let ((bounds (vc-change--hunk-bounds
+                   (romacs-section-body hunk) (romacs-section-end hunk)
+                   (region-beginning) (region-end))))
+      (unless bounds (user-error "No change in the region"))
+      (cons (vc-change--line-index hunk (car bounds))
+            (vc-change--line-index hunk (cdr bounds))))))
+
+(defun vc-change--hunk-selection (hunk lines)
+  "Read HUNK's header and body without display properties for LINES."
+  (let ((body (romacs-section-body hunk)))
+    (list (buffer-substring-no-properties (romacs-section-start hunk) (1- body))
+          (buffer-substring-no-properties body (romacs-section-end hunk))
+          (car lines) (cdr lines))))
 
 (defun vc-change--patch-of (entry hunk &optional lines reverse)
-  "A new buffer holding the patch of HUNK, a section of ENTRY's in this view;
-with LINES, (FROM . TO), only the changes of those body lines, to apply
-forward or with REVERSE backward (`vc-change-hunk-subset')."
+  "Return a new buffer holding the patch of ENTRY's HUNK in this view.
+With LINES, apply only those body lines (FROM . TO), backward if REVERSE."
   (let* ((view (current-buffer))
-         (cut (and lines
-                   (or (vc-change-hunk-subset
-                        (buffer-substring-no-properties (romacs-section-start hunk) (1- (romacs-section-body hunk)))
-                        (split-string (buffer-substring-no-properties (romacs-section-body hunk) (romacs-section-end hunk))
-                                      "\n" t)
-                        (car lines) (cdr lines) reverse)
-                       (user-error "No change in the region"))))
-         (patch (generate-new-buffer " *vc-change-patch*" t)))
-    (with-current-buffer patch
-      (insert (vc-change--patch-header entry cut))
-      (if cut (insert cut)
-        (insert-buffer-substring-no-properties view (romacs-section-start hunk) (romacs-section-end hunk))))
-    patch))
+         (selection (and lines (vc-change--hunk-selection hunk lines)))
+         (plan (vc-change--hunk-patch entry selection reverse)))
+    (when (eq (car plan) 'user-error) (signal 'user-error (cdr plan)))
+    (let ((patch (generate-new-buffer " *vc-change-patch*" t)))
+      (with-current-buffer patch
+        (insert (car plan))
+        (if (eq (cdr plan) 'whole)
+            (insert-buffer-substring-no-properties
+             view (romacs-section-start hunk) (romacs-section-end hunk))
+          (insert (cdr plan))))
+      patch)))
 
 (defun vc-change--hunk-new-lines (hunk)
   "The lines HUNK's target side has: its context and added lines."

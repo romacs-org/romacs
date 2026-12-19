@@ -70,6 +70,25 @@ the whole text, then whether a piece was unibyte, with
   (should (equal (process-read-tests--decode 'raw-text-dos '("\316\r\n"))
                  (list "\316\n" t))))
 
+(ert-deftest process-read-pty-preserves-byte-255 ()
+  "One canonical read must return the whole line, including byte 255."
+  (let* ((line (unibyte-string ?A 255 ?B ?\n))
+         (got "")
+         (process (make-process :name "process-read-pty"
+                                :command '("python3" "-c" "import os; os.write(1, os.read(0, 512))")
+                                :connection-type 'pty :coding 'binary :noquery t
+                                :filter (lambda (_ bytes) (setq got (concat got bytes)))
+                                :sentinel #'ignore)))
+    (unwind-protect
+        (progn
+          (should (process-tty-name process))
+          (process-send-string process line)
+          (process-read-tests--until process (lambda () (not (process-live-p process))))
+          (while (accept-process-output process 0))
+          (should (zerop (process-exit-status process)))
+          (should (equal got line)))
+      (delete-process process))))
+
 (ert-deftest process-read-carries-an-unfinished-character ()
   ;; A character cut at a read's end is whole in the next text; one never
   ;; finished comes as its bytes at end of file.

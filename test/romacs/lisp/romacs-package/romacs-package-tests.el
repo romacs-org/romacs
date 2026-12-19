@@ -221,6 +221,36 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (prin1 `(progn (defun ,name () ',result) (provide ',name)) (current-buffer)))
     dir))
 
+(ert-deftest romacs-package-activation-transitions ()
+  "Keep the leading descriptors in order and retire only superseded paths."
+  (let* ((before '((same . "/same") (gone . "/gone") (upgrade . "/old")))
+         (same (package-desc-create :name 'same :dir "/same"))
+         (new (package-desc-create :name 'new :dir "/new"))
+         (old (package-desc-create :name 'upgrade :dir "/old"))
+         (upgrade (package-desc-create :name 'upgrade :dir "/upgrade"))
+         (after `((new ,new) (same ,same) (upgrade ,upgrade ,old)))
+         (actions (romacs-package--activations before after)))
+    (should (equal actions (list (cons new nil) (cons upgrade "/old"))))
+    (should (eq (caar actions) new))
+    (should (eq (caadr actions) upgrade))
+    (should (equal (romacs-package--obsolete-dirs before after)
+                   '("/gone" "/old")))))
+
+(ert-deftest romacs-package-removal-retires-both-directory-spellings ()
+  (romacs-package-tests--with-archive
+    (let* ((name (intern (format "rp-del-%d" (random 1000000))))
+           (romacs-package-tests--autoloads nil)
+           (dir (romacs-package-tests--write name "1.0" 'one)))
+      (romacs-package--settled)
+      (should (member dir load-path))
+      (push (file-name-as-directory dir) load-path)
+      (romacs-package--settled)
+      (should (equal romacs-package-tests--autoloads '("1.0")))
+      (delete-directory dir t)
+      (romacs-package--settled)
+      (should-not (member dir load-path))
+      (should-not (member (file-name-as-directory dir) load-path)))))
+
 (ert-deftest romacs-package-an-upgrade-reloads-what-the-old-one-loaded ()
   "The session runs the new code, with the old directory off `load-path'."
   (romacs-package-tests--with-archive
@@ -237,6 +267,18 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (should (equal romacs-package-tests--autoloads '("2.0" "1.0")))
         (should-not (member old load-path))
         (should-not (member (directory-file-name old) load-path))))))
+
+(ert-deftest romacs-package-merging-a-worker-selection-is-idempotent ()
+  (let* ((selected (list 'kept 'dropped))
+         (changes '((installed) . (dropped)))
+         (merged (romacs-package--merge-selection selected changes)))
+    (should (equal selected '(kept dropped)))
+    (should (memq 'installed merged))
+    (should (memq 'kept merged))
+    (should-not (memq 'dropped merged))
+    (should (eq (romacs-package--merge-selection selected '(nil . nil)) selected))
+    (should (equal (romacs-package--merge-selection merged changes) merged))
+    (should-not (romacs-package--merge-selection '(dropped) '(nil dropped)))))
 
 (ert-deftest romacs-package-a-job-changes-the-selection-it-changed ()
   "A selection made while a job ran survives its result."

@@ -139,6 +139,28 @@ fn a_chrome_value_alone_repaints() {
 }
 
 #[test]
+fn a_blink_reuses_layout_but_repaints() {
+    let mut vm = workspace();
+    let painted = frame(&mut vm);
+    vm.eval_source("(internal-show-cursor nil nil)").unwrap();
+    let blinked = frame(&mut vm);
+    assert!(painted.snapshot.lays_out_like(&blinked.snapshot));
+    assert!(!frames_alike(&painted.snapshot, &blinked.snapshot));
+    vm.eval_source("(internal-show-cursor nil t)").unwrap();
+    assert!(frame(&mut vm) == painted);
+}
+
+#[test]
+fn a_new_busy_badge_owner_repaints_even_with_identical_text() {
+    let mut vm = workspace();
+    let mut painted = frame(&mut vm);
+    std::rc::Rc::make_mut(&mut painted.snapshot).windows[0].buffer_id = Some(1);
+    let mut next = (*painted.snapshot).clone();
+    next.windows[0].buffer_id = Some(2);
+    assert!(!frames_alike(&painted.snapshot, &next));
+}
+
+#[test]
 fn a_child_decoration_alone_repaints() {
     let mut vm = workspace();
     vm.eval_source("(romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 10) (height . 3) (romacs-layer-radius . 8)))").unwrap();
@@ -151,6 +173,12 @@ fn a_child_decoration_alone_repaints() {
     assert!(repaints(|c| c.glow = Some([1, 2, 3])));
     assert!(repaints(|c| c.outline = Some([4, 5, 6])));
     assert!(repaints(|c| c.shadow = !c.shadow));
+    assert!(repaints(|c| c.selection = Some(0)));
+    assert!(repaints(|c| c.background_alpha = c.background_alpha.next_down()));
+    assert!(repaints(|c| {
+        let window = &mut c.windows[0].snapshot;
+        window.cursor_off = !window.cursor_off;
+    }));
     assert!(!repaints(|c| c.windows[0].snapshot.buffer_version += 1));
 }
 

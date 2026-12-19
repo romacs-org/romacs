@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'ert-x)
+(require 'gv)
 (require 'romacs-compile)
 
 (defun romacs-compile-passes-tests--pre (form)
@@ -86,6 +88,77 @@
             (dolist (form (list open frozen))
               (should (equal (eval `(let ((n 0)) ,form) t) '(1 10))))))
       (setplist name properties))))
+
+(ert-deftest romacs-compile-inline-respects-caller-local-defvar ()
+  "A reference getter must see the caller's dynamic binding."
+  (let ((name (make-symbol "pass-deref"))
+        (romacs-compile--functions nil)
+        (romacs-compile--sources nil)
+        (romacs-compile--emitted nil))
+    (romacs-compile--file-form
+     (romacs-compile-passes-tests--pre
+      `(defsubst ,name (pass-ref) (funcall (car pass-ref)))))
+    (let ((passed (romacs-compile-passes-tests--pre
+                   `(progn
+                      (defvar pass-ref)
+                      (let ((pass-ref :outer))
+                        (,name (gv-ref pass-ref)))))))
+      (should (eq (eval passed t) :outer)))
+    (should (eq (car (romacs-compile-passes-tests--pre `(,name reference))) 'let))))
+
+(ert-deftest romacs-compile-inline-preserves-body-bindings ()
+  "A caller's local or file declaration must not expose a defsubst's locals."
+  (dolist (binding '((let ((pass-local :inner)))
+                     (let* ((value :inner) (pass-local value)))
+                     (let (pass-local))))
+    (let* ((name (make-symbol "pass-read"))
+           (romacs-compile--functions nil)
+           (romacs-compile--sources nil)
+           (romacs-compile--emitted nil)
+           (byte-compile-bound-variables nil)
+           (call `(,name (lambda () pass-local)))
+           (caller `(let ((pass-local :outer)) ,call)))
+      (romacs-compile--file-form
+       (romacs-compile-passes-tests--pre
+        `(defsubst ,name (read-it) (,@binding (funcall read-it)))))
+      (should (eq (car (romacs-compile-passes-tests--pre call)) 'let))
+      (should (eq :outer (eval (romacs-compile-passes-tests--pre
+                                `(progn (defvar pass-local) ,caller)) t)))
+      (romacs-compile--file-form '(defvar pass-local))
+      (should (eq :outer (eval (romacs-compile-passes-tests--pre caller)
+                               byte-compile-bound-variables))))))
+
+(ert-deftest romacs-compile-frozen-body-before-initialized-defvar ()
+  "A later special declaration must not expose a frozen function's local."
+  ;; The ERT driver runs inside a source load, where interpreted closures
+  ;; bind late.  Run the pass at top level as the file compiler does.
+  (let ((compiler (should (locate-library "romacs-compile.el" t)))
+        (probe
+         '(let ((lexical-binding t)
+                (byte-compile-bound-variables nil))
+            (romacs-compile--file-form
+             (romacs-compile--preprocess
+              '(defsubst pass-read ()
+                 (let ((pass-later (1+ pass-later)))
+                   (list pass-later (symbol-value 'pass-later))))))
+            (let ((before (romacs-compile--preprocess '(pass-read))))
+              (romacs-compile--file-form '(defvar pass-later 9))
+              (let ((call (romacs-compile--preprocess '(pass-read))))
+                (eval (caar romacs-compile--emitted) t)
+                (prin1 (list (car before) (car call) (special-variable-p 'pass-later)
+                             (eval call byte-compile-bound-variables))))))))
+    (ert-with-temp-file stderr
+      (with-temp-buffer
+        (let ((status (call-process (expand-file-name invocation-name invocation-directory)
+                                    nil (list t stderr) nil
+                                    "-Q" "--batch" "-l" compiler
+                                    "--eval" (prin1-to-string probe))))
+          (unless (equal status 0)
+            (ert-fail (list :status status :stdout (buffer-string)
+                            :stderr (with-temp-buffer
+                                      (insert-file-contents stderr)
+                                      (buffer-string))))))
+        (should (equal (read (buffer-string)) '(funcall funcall t (10 9))))))))
 
 ;;; Constant folding
 

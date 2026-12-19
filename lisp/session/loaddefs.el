@@ -28695,6 +28695,11 @@ Interactively, the revision at point in a log, else one read.
 (register-definition-prefixes "vc-change" '("vc-change-"))
 
 
+;;; Generated autoloads from ../vc/vc-change-hunk.el
+
+(register-definition-prefixes "vc-change-hunk" '("vc-change--hunk-"))
+
+
 ;;; Generated autoloads from ../vc/vc-change-marks.el
 
 (register-definition-prefixes "vc-change-marks" '("vc-change-marks-"))
@@ -29018,6 +29023,11 @@ for backends without `region-history-stream'.
 "List the current repository's work in flight: its worktrees, and its
 branches with commits the trunk (`vc-review-trunk') lacks, for review." t)
 (register-definition-prefixes "vc-review" '("vc-review-"))
+
+
+;;; Generated autoloads from ../vc/vc-review-view.el
+
+(register-definition-prefixes "vc-review-view" '("vc-review-"))
 
 
 ;;; Generated autoloads from ../vc/vc-status.el

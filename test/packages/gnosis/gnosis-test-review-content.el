@@ -58,14 +58,14 @@
         (with-temp-buffer
           (gnosis-test-content--state mode)
           (let* ((answer (gnosis-test-content--answer kind))
-                 (scheduled (gnosis-sqlite-select gnosis-db "SELECT * FROM scheduler_state")))
+                 (scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state")))
             (gnosis-review-result 222 (car answer) (cdr answer))
             (let ((once (gnosis-test-content--evidence)))
               (gnosis-review-result 222 (car answer) (cdr answer))
               (should (equal once (gnosis-test-content--evidence))))
             (should-not (gnosis-review-state-remaining gnosis-review--state))
             (when (eq mode 'practice)
-              (should (equal scheduled (gnosis-sqlite-select gnosis-db "SELECT * FROM scheduler_state"))))))))))
+              (should (equal scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state"))))))))))
 
 (ert-deftest gnosis-test-content-edit-action ()
   "Native e/save/Next or Quit accepts the original answer exactly once."
@@ -228,7 +228,8 @@
                             ('successor
                              (let ((successor (copy-gnosis-review-state gnosis-review--state)))
                                (setf (gnosis-review-state-session-id successor) "successor")
-                               (gnosis-review--save-session successor))))
+                               (gnosis-sqlite-with-transaction gnosis-db
+                                 (gnosis-review--save-session successor)))))
                           (setq expected (gnosis-test-content--evidence))))))
                 (unwind-protect
                     (cl-letf (((symbol-function 'gnosis-review--read-action) (lambda (&rest _) (pop choices)))
