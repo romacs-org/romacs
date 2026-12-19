@@ -10,10 +10,6 @@
 
 [![Mozart (Hardstyle Remix) playing on YouTube in the Romacs browser beside a staged Codex chat about rewriting the Linux kernel as a Romacs extension](https://romacs.org/screenshots/mozart-boot.webp)](https://romacs.org/screenshots/mozart-boot.webp)
 
-I use Romacs to write software, study medicine, read mail and browse the web.
-My agents work in the same buffers I do. We can both change how Romacs works
-while it's running.
-
 ## Install
 
 You'll need Linux (x86_64 or aarch64), glibc 2.39 or newer, a Vulkan driver
