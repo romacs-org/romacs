@@ -813,4 +813,18 @@ Each names the result and the text."
         (dolist (command '(keep-lines flush-lines))
           (edit-loops--check-oracle command text (list pattern)))))))
 
+(ert-deftest edit-loops-keep-lines-fallback-dense-matches ()
+  "Non-line-local `keep-lines' skips redundant line work while preserving matches."
+  (when (fboundp 'romacs--line-events)
+    (with-temp-buffer
+      (insert "aaaa\n")
+      (should-not (replace--line-plan "\\w" 'keep 1 1 (point-max)))))
+  (let ((dense (make-string 64 ?a)))
+    (dolist (text (list (concat dense "\n   \n" dense "\n")
+                        (concat "   \n" dense "\n   \n" dense)
+                        "ab\nvictim\ndrop\nab\n"
+                        "a\n\naa\n   \nb"))
+      (dolist (pattern '("\\w" "\\w*" "\\b" "[^ ]" "\\(a\\)\\1" "a\\|b\n" "a\\|\n"))
+        (edit-loops--check-oracle 'keep-lines text (list pattern))))))
+
 ;;; edit-loops-tests.el ends here
