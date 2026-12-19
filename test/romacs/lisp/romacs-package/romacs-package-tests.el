@@ -273,6 +273,10 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
          (changes '((installed) . (dropped)))
          (merged (romacs-package--merge-selection selected changes)))
     (should (equal selected '(kept dropped)))
+    (should (memq 'installed merged))
+    (should (memq 'kept merged))
+    (should-not (memq 'dropped merged))
+    (should (eq (romacs-package--merge-selection selected '(nil . nil)) selected))
     (should (equal (romacs-package--merge-selection merged changes) merged))
     (should-not (romacs-package--merge-selection '(dropped) '(nil dropped)))))
 
