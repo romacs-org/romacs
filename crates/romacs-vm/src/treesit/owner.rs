@@ -81,8 +81,10 @@ impl Table<data::Object> {
 
     /// The coding decision left BUFFER unibyte for good.
     pub(crate) fn treesit_retire_held(&mut self, index: usize, buffer: Value) {
-        let Some(held) = held_parsers(self.entry_mut(index)) else { return };
-        let parsers = std::mem::take(held);
+        let data::Object::ByteBuffer(bytes) = self.entry_mut(index) else { return };
+        // A committed byte buffer no longer has a coding decision in flight.
+        let Some(mut held) = bytes.held.take() else { return };
+        let parsers = std::mem::take(&mut held.treesit.parsers);
         self.treesit_retire(buffer, parsers);
     }
 
