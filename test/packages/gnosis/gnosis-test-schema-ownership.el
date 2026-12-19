@@ -27,6 +27,18 @@
     (when (gnosis-table-exists-p 'practice-encounters)
       (gnosis--insert-into 'practice-encounters `([,practice-id (:response "Answer")])))))
 
+(defun gnosis-test-ownership--seed-invalid (version)
+  "Populate the damaged VERSION fixture before testing the public opener."
+  (gnosis-sqlite-with-transaction gnosis-db
+    (gnosis-fixture-create-v9)
+    (when (= version 10)
+      (sqlite-execute gnosis-db
+        "CREATE TABLE practice_encounters (event_id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL, FOREIGN KEY (event_id) REFERENCES practice_events (event_id) ON DELETE CASCADE)")
+      (gnosis-db--create-encounter-guards gnosis-db)
+      (sqlite-execute gnosis-db "PRAGMA user_version = 10"))
+    (gnosis-test-ownership--add-evidence 101)
+    (gnosis-test-ownership--add-evidence 102)))
+
 (defun gnosis-test-ownership--reject (table column parent parent-column)
   "Refuse missing/noncascading TABLE ownership through the public opener.
 COLUMN references PARENT's PARENT-COLUMN in the released fixture."
@@ -53,14 +65,7 @@ COLUMN references PARENT's PARENT-COLUMN in the released fixture."
             (let ((gnosis-db (gnosis-sqlite-open file)))
               (unwind-protect
                   (progn
-                    (gnosis-fixture-create-v9)
-                    (when (= version 10)
-                      (sqlite-execute gnosis-db
-                        "CREATE TABLE practice_encounters (event_id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL, FOREIGN KEY (event_id) REFERENCES practice_events (event_id) ON DELETE CASCADE)")
-                      (gnosis-db--create-encounter-guards gnosis-db)
-                      (sqlite-execute gnosis-db "PRAGMA user_version = 10"))
-                    (gnosis-test-ownership--add-evidence 101)
-                    (gnosis-test-ownership--add-evidence 102)
+                    (gnosis-test-ownership--seed-invalid version)
                     ;; These checks cannot detect absent declarations.
                     (should (equal '(("ok")) (sqlite-select gnosis-db "PRAGMA quick_check")))
                     (should-not (sqlite-select gnosis-db "PRAGMA foreign_key_check")))
@@ -98,7 +103,7 @@ COLUMN references PARENT's PARENT-COLUMN in the released fixture."
         (when (= version 9)
           (let ((gnosis-db (gnosis-sqlite-open file)))
             (unwind-protect
-                (progn
+                (gnosis-sqlite-with-transaction gnosis-db
                   (gnosis-fixture-create-v9)
                   (gnosis-test-ownership--add-evidence 100))
               (sqlite-close gnosis-db))))
@@ -130,7 +135,7 @@ COLUMN references PARENT's PARENT-COLUMN in the released fixture."
       (let ((file (expand-file-name "gnosis.db" gnosis-dir)))
         (let ((gnosis-db (gnosis-sqlite-open file)))
           (unwind-protect
-              (progn
+              (gnosis-sqlite-with-transaction gnosis-db
                 (gnosis-fixture-create-v9)
                 (gnosis-test-ownership--add-evidence 101)
                 (gnosis--insert-into 'study-history '(["retained" (:summary "Keep history")])))
