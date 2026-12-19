@@ -13,36 +13,38 @@
         :message message))
 
 (defun eglot-diagnostics-tests--call-with-env (fn)
-  (let* ((dir (file-name-as-directory
-               (file-truename (make-temp-file "eglot-diag-test-" t))))
-         (proc (make-pipe-process :name "eglot-diag-test"))
-         (server (make-instance 'eglot-lsp-server :name "eglot-diag-test" :process proc))
-         (project (cons 'transient dir))
-         (flymake-list-only-diagnostics nil)
-         (flymake-no-changes-timeout 0.5)
-         (buffers nil))
-    (unwind-protect
-        (funcall fn dir server project
-                 (lambda (file)
-                   (let ((buf (generate-new-buffer (file-name-nondirectory file))))
-                     (push buf buffers)
-                     (with-current-buffer buf
-                       (setq default-directory dir
-                             buffer-file-name file
-                             eglot--docver 0))
-                     (setf (eglot--managed-buffers server) buffers)
-                     buf)))
-      (dolist (buf buffers)
-        (when (buffer-live-p buf)
-          (kill-buffer buf)))
-      (when (process-live-p proc)
-        (set-process-sentinel proc #'ignore)
-        (delete-process proc))
-      (dolist (aux (list (jsonrpc-stderr-buffer server)
-                         (jsonrpc--events-buffer server)))
-        (when (buffer-live-p aux)
-          (kill-buffer aux)))
-      (delete-directory dir t))))
+  (with-temp-buffer
+    (let* ((dir (file-name-as-directory
+                 (file-truename (make-temp-file "eglot-diag-test-" t))))
+           (default-directory dir)
+           (proc (make-pipe-process :name "eglot-diag-test"))
+           (server (make-instance 'eglot-lsp-server :name "eglot-diag-test" :process proc))
+           (project (cons 'transient dir))
+           (flymake-list-only-diagnostics nil)
+           (flymake-no-changes-timeout 0.5)
+           (buffers nil))
+      (unwind-protect
+          (funcall fn dir server project
+                   (lambda (file)
+                     (let ((buf (generate-new-buffer (file-name-nondirectory file))))
+                       (push buf buffers)
+                       (with-current-buffer buf
+                         (setq default-directory dir
+                               buffer-file-name file
+                               eglot--docver 0))
+                       (setf (eglot--managed-buffers server) buffers)
+                       buf)))
+        (dolist (buf buffers)
+          (when (buffer-live-p buf)
+            (kill-buffer buf)))
+        (when (process-live-p proc)
+          (set-process-sentinel proc #'ignore)
+          (delete-process proc))
+        (dolist (aux (list (jsonrpc-stderr-buffer server)
+                           (jsonrpc--events-buffer server)))
+          (when (buffer-live-p aux)
+            (kill-buffer aux)))
+        (delete-directory dir t)))))
 
 (ert-deftest eglot-publish-diagnostics-drops-stale-list-only-entry ()
   "Fresh `textDocument/publishDiagnostics' drops pre-visit list-only diagnostics."
