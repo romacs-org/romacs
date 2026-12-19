@@ -165,8 +165,9 @@
   (should (eq (romacs-agent--next-stop-retry 0 nil 5) 'exhausted))
   (should (eq (romacs-agent--next-stop-retry 0 t 5) 'exhausted)))
 
-(ert-deftest romacs-agent-relay-cancel-retries-until-exhausted ()
-  (let ((task (romacs-agent--make :id "missing" :state 'detached :cancelled t))
+(defun romacs-agent-relay-tests--check-exhaustion (cancelled)
+  "Check the retry budget and final report for Stop or a CANCELLED task."
+  (let ((task (romacs-agent--make :id "missing" :state 'detached :cancelled cancelled))
         (romacs-agent--launch-tries 2)
         timers reports)
     (cl-letf (((symbol-function 'run-at-time)
@@ -177,13 +178,20 @@
       (should-not timers)
       (setf (romacs-agent-state task) 'starting)
       (romacs-agent--stop-harness task)
-      (setf (romacs-agent-state task) 'ended)
+      (when cancelled (setf (romacs-agent-state task) 'ended))
       (dotimes (_ 2)
         (should-not reports)
         (should (= (length timers) 1))
         (let ((timer (pop timers))) (apply (car timer) (cdr timer))))
       (should-not timers)
+      (should-not (gethash task romacs-agent--pending-stops))
       (should (equal reports '("Could not verify or stop supervisor for session missing"))))))
+
+(ert-deftest romacs-agent-relay-cancel-retries-until-exhausted ()
+  (romacs-agent-relay-tests--check-exhaustion t))
+
+(ert-deftest romacs-agent-relay-stop-waits-until-exhausted ()
+  (romacs-agent-relay-tests--check-exhaustion nil))
 
 (ert-deftest romacs-agent-relay-stop-expires-on-next-attempt ()
   (dolist (cancelled '(nil t))
