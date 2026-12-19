@@ -99,24 +99,3 @@ pub(super) fn iteration(head: &str, args: &[Form]) -> Result<Form> {
     };
     Ok(binding(source, spec[1].clone(), loop_body))
 }
-
-pub(super) fn quoted_maphash(form: &Form) -> bool {
-    matches!(form, Form::List(items) if matches!(items.as_slice(),
-        [Form::Sym(head), Form::Sym(name)] if (head == "function" || head == "quote") && name == "maphash"))
-}
-
-/// Inline GNU's `DOHASH_SAFE` slot walk. Indices survive collection inside
-/// FUNCTION, and the primitive key and value reads cannot collect.
-pub(super) fn maphash(function_form: &Form, table_form: &Form) -> Form {
-    let [function, table, at, slot] = std::array::from_fn(|_| temporary());
-    let next = call("#:vm2-hash-next", vec![table.clone(), at.clone()]);
-    let key = call("#:vm2-hash-key", vec![table.clone(), slot.clone()]);
-    let value = call("#:vm2-hash-value", vec![table.clone(), slot.clone()]);
-    let step = call("while", vec![
-        call("setq", vec![slot.clone(), next]),
-        call("setq", vec![at.clone(), call("1+", vec![slot.clone()])]),
-        call("funcall", vec![function.clone(), key, value]),
-    ]);
-    let walk = binding(at, Form::Int(0), binding(slot, nil(), progn(vec![step, nil()])));
-    binding(function, function_form.clone(), binding(table, table_form.clone(), walk))
-}

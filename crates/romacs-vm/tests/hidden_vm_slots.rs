@@ -14,7 +14,7 @@ fn vm() -> Vm {
 }
 
 /// Some of the VM's own symbols: a name slot, state the compiler binds,
-/// state the window tree keeps, and subrs only expansions call.
+/// state the window tree keeps, and private subrs.
 const PRIVATE: [&str; 7] = ["#:vm2-buffer:hz-a", "#:vm2-current-buffer", "#:vm2-window-replacer", "#:vm2-global-keymap",
                             "#:vm2-match-buffer", "#:vm2-hash-next", "#:vm2-insert"];
 
@@ -152,17 +152,17 @@ fn a_primitive_interning_lisp_text_finds_no_vm_symbol() {
     assert_eq!(printed(&mut vm, source), r#"(t t t ":#:vm2-buffer:hz-a" t)"#);
 }
 
-/// A backtrace hands Lisp no VM symbol: a call of one of the VM's own subrs
-/// (`maphash`'s `#:vm2-hash-next`) shows the subr, and the VM's own dynamic
-/// bindings (`with-current-buffer`'s) are no frame's locals. So a hook that
-/// captures the frames can rebind nothing of the VM's.
+/// A backtrace shows the private subr itself and omits the VM's dynamic
+/// bindings from `with-current-buffer`. A hook that captures the frames
+/// therefore gets no VM symbol it could rebind.
 #[test]
 fn a_backtrace_hands_lisp_no_vm_symbol() {
     let mut vm = vm();
+    hand_in(&mut vm, "#:vm2-hash-next");
     let source = r##"(let* ((frames nil) (hz (get-buffer-create "hz-h"))
             (vm-name-p (lambda (s) (let ((n (symbol-name s))) (and (> (length n) 1) (string= (substring n 0 2) "#:")))))
             (signal-hook-function (lambda (_error _data) (unless frames (setq frames (backtrace--frames-and-locals nil))))))
-      (with-current-buffer hz (condition-case nil (maphash #'ignore nil) (error nil)))
+      (with-current-buffer hz (condition-case nil (funcall hidden-slots-test nil 0) (error nil)))
       (setq signal-hook-function nil)
       (let ((vm-named 0) (subr-frame nil) (h (make-hash-table)) seen)
         (dolist (frame frames)
@@ -175,21 +175,21 @@ fn a_backtrace_hands_lisp_no_vm_symbol() {
             (if (and (symbolp f) (funcall vm-name-p f)) (fset f 'ignore))))
         (puthash 1 2 h)
         (maphash (lambda (k v) (push (cons k v) seen)) h)
-        (list (> (length frames) 0) vm-named subr-frame seen (bufferp (current-buffer)))))"##;
-    assert_eq!(printed(&mut vm, source), "(t 0 t ((1 . 2)) t)");
+        (list (> (length frames) 0) vm-named subr-frame (funcall hidden-slots-test h 0) seen (bufferp (current-buffer)))))"##;
+    assert_eq!(printed(&mut vm, source), "(t 0 t 0 ((1 . 2)) t)");
 }
 
 /// A profiler log hands Lisp no VM symbol either: a sample taken while one
-/// of the VM's own subrs (`maphash`'s `#:vm2-hash-next`) is on the stack
-/// shows the subr.
+/// of the VM's own subrs is on the stack shows the subr.
 #[test]
 fn a_profiler_log_hands_lisp_no_vm_symbol() {
     let mut vm = vm();
+    hand_in(&mut vm, "#:vm2-hash-next");
     let source = r##"(let ((h (make-hash-table)) (vm-named 0) (subr-frame nil) log
             (vm-name-p (lambda (s) (let ((n (symbol-name s))) (and (> (length n) 1) (string= (substring n 0 2) "#:"))))))
       (puthash 1 2 h)
       (profiler-memory-start)
-      (dotimes (_ 2000) (condition-case nil (maphash #'ignore nil) (error (make-string 100 ?x))))
+      (dotimes (_ 2000) (condition-case nil (funcall hidden-slots-test nil 0) (error (make-string 100 ?x))))
       (setq log (profiler-memory-log))
       (profiler-memory-stop)
       (maphash (lambda (trace _count)

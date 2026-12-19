@@ -293,7 +293,7 @@ impl Walk {
 /// the compiler meets (`Vm::expr_call`) is rewritten exactly when a tree is.
 pub(crate) fn rewrites(head: &str) -> bool {
     matches!(head, "`" | "and" | "cl-decf" | "cl-incf" | "cond" | "declare" | "declare-function" | "defface"
-        | "dolist" | "dotimes" | "funcall" | "maphash" | "or" | "pop" | "prog1" | "prog2" | "push"
+        | "dolist" | "dotimes" | "or" | "pop" | "prog1" | "prog2" | "push"
         | "save-current-buffer" | "setf" | "unless" | "when" | "with-current-buffer" | "with-temp-buffer")
 }
 
@@ -320,11 +320,6 @@ pub(crate) fn expand(form: &Form) -> Result<Option<Form>> {
         ("cond", _) => flow::cond(args),
         ("prog1" | "prog2", _) => flow::prog(head, args)?,
         ("dotimes" | "dolist", _) => flow::iteration(head, args)?,
-        // GNU's byte compiler turns (funcall #'maphash F TABLE) into a direct call.
-        ("funcall", [function, rest @ ..]) if rest.len() == 2 && flow::quoted_maphash(function) => {
-            call("maphash", rest.to_vec())
-        }
-        ("maphash", [function, table]) => flow::maphash(function, table),
         ("push", _) => return places::push(args),
         ("pop", _) => return places::pop(args),
         ("setf", _) => return places::setf(args),
