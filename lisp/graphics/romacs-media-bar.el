@@ -94,7 +94,7 @@ keeps it visible until the pointer leaves."
       (when-let* ((pos (overlay-start overlay))
                   (at (posn-at-point pos window))
                   (xy (posn-x-y at))
-                  (spec (cdr (overlay-get overlay 'display)))
+                  (spec (cdr-safe (overlay-get overlay 'display)))
                   (width (plist-get spec :width))
                   (height (plist-get spec :height)))
         (pcase-let* ((`(,l ,top ,r ,bottom) edges)
@@ -132,7 +132,7 @@ keeps it visible until the pointer leaves."
   (when-let* ((window (posn-window posn))
               ((window-live-p window))
               (xy (posn-x-y posn))
-              (edges (window-edges window t nil t)))
+              (edges (window-edges window (null (posn-area posn)) nil t)))
     (cons (+ (car edges) (car xy)) (+ (cadr edges) (cdr xy)))))
 
 (defun romacs-media-bar-press (event)
@@ -142,10 +142,14 @@ keeps it visible until the pointer leaves."
               (window (posn-window start))
               ((window-live-p window)))
     (with-current-buffer (window-buffer window)
-      (when (derived-mode-p 'romacs-surface-view-mode)
-        (romacs-surface-view-select-window event))
-      (when-let* ((bar romacs-media-bar--current))
-        (setf (romacs-media-bar--press bar) (romacs-media-bar--placement bar))))))
+      (let* ((bar romacs-media-bar--current)
+             (place (and bar (romacs-media-bar--placement bar))))
+        (when bar (setf (romacs-media-bar--press bar) place))
+        (cond
+         ((derived-mode-p 'romacs-surface-view-mode)
+          (romacs-surface-view-select-window event))
+         ((not (and place (romacs-media-bar--over place (romacs-media-bar--point start))))
+          (mouse-set-point event)))))))
 
 (put 'romacs-media-bar-press 'completion-predicate #'ignore)
 

@@ -113,6 +113,7 @@
       (with-current-buffer buffer
         (if video (romacs-media-bar-status status overlay) (romacs-media-bar-close)))
       (unless (equal video (overlay-get overlay 'romacs-media-video))
+        (overlay-put overlay 'follow-link (and video #'ignore))
         (overlay-put overlay 'keymap (and video romacs-media-bar-map))
         (overlay-put overlay 'romacs-media-video video))
       (romacs-media-inline--display

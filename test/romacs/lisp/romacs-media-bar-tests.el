@@ -133,3 +133,27 @@
                    (lambda (_ place hover) (setq shown (list (car place) hover)))))
           (romacs-media-bar--refresh bar 'other-frame '(40 . 30))
           (should (equal shown (list (selected-frame) nil))))))))
+
+(ert-deftest romacs-media-bar-inline-link-click ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (propertize "clip" 'follow-link t))
+      (let ((overlay (make-overlay 1 5))
+            (pos (list (selected-window) 1 '(10 . 10) 0)))
+        (should (mouse-on-link-p pos))
+        (overlay-put overlay 'display "[Loading media]")
+        (should-not (romacs-media-bar--bounds (selected-window) overlay))
+        (romacs-media-inline--show overlay 1 '((width . 640) (height . 360)))
+        (should-not (mouse-on-link-p pos))
+        (romacs-media-bar-press (list 'down-mouse-1 pos))
+        (should (= (point) 1))
+        (delete-overlay overlay)
+        (should (mouse-on-link-p pos))))))
+
+(ert-deftest romacs-media-bar-drag-to-window-chrome ()
+  (cl-letf (((symbol-function 'window-edges)
+             (lambda (_window body &rest _) (if body '(30 20 400 300) '(10 0 400 320)))))
+    (let ((window (selected-window)))
+      (should (= 80 (car (romacs-media-bar--point (list window 1 '(50 . 260) 0)))))
+      (should (= 80 (car (romacs-media-bar--point (list window 'mode-line '(70 . 305) 0))))))))
