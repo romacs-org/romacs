@@ -548,29 +548,32 @@ one records no prompt width."
       (setq romacs-complete--prompt-height
             (window-pixel-height (minibuffer-window (frame-parent frame)))))))
 
+(defun romacs-complete--outer-panel (depth)
+  "Return (MINIBUFFER . CANDIDATES) to resume after DEPTH, or nil to hide."
+  (when-let* ((outer (1- depth))
+              ((> outer 0))
+              (mini (get-buffer (format " *Minibuf-%d*" outer)))
+              (candidates (get-buffer (romacs-complete--candidates-name outer))))
+    (cons mini candidates)))
+
 (defun romacs-complete--minibuffer-exit ()
   "Release this prompt's candidates before its caller can park.
-Hide the layer or show the enclosing minibuffer's candidates again."
-  (when-let* ((buffer (get-buffer (romacs-complete--candidates-name (minibuffer-depth)))))
-    (romacs--release-claim buffer))
-  (romacs-complete--preview-clear)
-  (when (frame-live-p romacs-complete--layer)
-    (if (<= (minibuffer-depth) 1)
-        (progn (romacs-complete--prompt-clear-metrics)
-               (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))
-      (let* ((depth (1- (minibuffer-depth)))
-             (outer (get-buffer (romacs-complete--candidates-name depth)))
-             (outer-minibuffer (get-buffer (format " *Minibuf-%d*" depth))))
-        ;; This hook runs before the outer minibuffer is current again:
-        ;; measure the outer one's own buffer, not this one.
-        (if (romacs-complete--prompt-only-p outer-minibuffer)
-            (romacs-complete--prompt-record romacs-complete--layer outer-minibuffer)
-          (romacs-complete--prompt-clear-metrics))
-        (when outer
-          (romacs-complete--show outer (with-current-buffer outer
-                                         (if (= (buffer-size) 0) 0 (count-lines (point-min) (point-max)))))
-          (when outer-minibuffer
-            (with-current-buffer outer-minibuffer (romacs-complete--preview))))))))
+Restore the outer panel before its minibuffer becomes current again."
+  (let ((depth (minibuffer-depth)))
+    (when-let* ((buffer (get-buffer (romacs-complete--candidates-name depth))))
+      (romacs--release-claim buffer))
+    (romacs-complete--preview-clear)
+    (when (frame-live-p romacs-complete--layer)
+      (romacs-complete--prompt-clear-metrics)
+      (pcase (romacs-complete--outer-panel depth)
+        (`(,mini . ,candidates)
+         (with-current-buffer mini
+           (when (romacs-complete--prompt-only-p mini)
+             (romacs-complete--prompt-record romacs-complete--layer mini))
+           (romacs-complete--show candidates (length romacs-complete--lines)
+                                  romacs-complete--current-line)
+           (romacs-complete--preview)))
+        (_ (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))))))
 
 ;;;; Messages (Romacs): toasts (romacs-layer.el)
 
