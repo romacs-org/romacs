@@ -15,7 +15,7 @@
 (declare-function romacs-media-client-close "romacs-media-client" ())
 (declare-function romacs-media-client-command "romacs-media-client" (&rest strings))
 
-(require 'romacs-media-preview)
+(require 'romacs-media-bar)
 
 (defface romacs-media-state
   '((t :inherit mode-line-emphasis))
@@ -25,12 +25,6 @@
 (defvar-local romacs-media--source nil)
 (defvar-local romacs-media--surface nil)
 (defvar-local romacs-media--playback nil)
-
-(defun romacs-media--clock (seconds)
-  (if seconds
-      (let ((n (truncate seconds)))
-        (format "%d:%02d" (/ n 60) (% n 60)))
-    "--:--"))
 
 (defun romacs-media--track (id)
   (unless (equal id "no") id))
@@ -76,6 +70,7 @@
       (force-mode-line-update)))
   (cond
    ((and romacs-media--surface (> (or (alist-get 'width status) 0) 0))
+    (romacs-media-bar-status status)
     (unless (get-text-property (point-min) 'display)
       (romacs-media--fit (or (get-buffer-window (current-buffer) t) (selected-window)))))
    ((and (romacs-media--track (alist-get 'audio status)) (not (get-text-property (point-min) 'display)))
@@ -84,11 +79,13 @@
         (romacs-media--show title))))))
 
 (defun romacs-media--failed (reason)
+  (romacs-media-bar-close)
   (setq romacs-media--surface nil romacs-media--playback nil)
   (force-mode-line-update)
   (romacs-media--show (propertize reason 'face 'error)))
 
 (defun romacs-media--open (&rest _)
+  (romacs-media-bar-close)
   (romacs-media-client-close)
   (setq romacs-media--surface nil romacs-media--playback nil)
   (when buffer-file-name
@@ -116,6 +113,7 @@
 (defun romacs-media-seek-forward (&optional count)
   "Seek forward COUNT five-second steps, default one."
   (interactive "p" romacs-media-mode)
+  (romacs-media-bar-reveal)
   (romacs-media-client-command "seek" (number-to-string (* 5 (or count 1))) "relative"))
 
 (defun romacs-media-seek-backward (&optional count)
@@ -127,11 +125,13 @@
   "Jump to SECONDS from the start of playback."
   (interactive (list (read-number "Go to time (seconds): ")) romacs-media-mode)
   (when (< seconds 0) (user-error "Time must be nonnegative"))
+  (romacs-media-bar-reveal)
   (romacs-media-client-command "seek" (number-to-string seconds) "absolute"))
 
 (defun romacs-media-volume-up (&optional count)
   "Raise playback volume by COUNT five-point steps, default one."
   (interactive "p" romacs-media-mode)
+  (romacs-media-bar-reveal)
   (romacs-media-client-command "add" "volume" (number-to-string (* 5 (or count 1)))))
 
 (defun romacs-media-volume-down (&optional count)
@@ -142,6 +142,7 @@
 (defun romacs-media-faster (&optional count)
   "Increase speed by COUNT ten-percent steps, default one."
   (interactive "p" romacs-media-mode)
+  (romacs-media-bar-reveal)
   (romacs-media-client-command "multiply" "speed" (number-to-string (expt 1.1 (or count 1)))))
 
 (defun romacs-media-slower (&optional count)
@@ -159,6 +160,29 @@
   (interactive nil romacs-media-mode)
   (romacs-media-client-command "cycle" "audio"))
 
+(defun romacs-media-toggle-bar ()
+  "Show or hide the current timeline until the next playback interaction."
+  (interactive nil romacs-media-mode)
+  (if-let* ((bar romacs-media-bar--current))
+      (if (romacs-media-bar--placement bar)
+          (progn
+            (when (eq romacs-media-bar-visibility 'always)
+              (setq-local romacs-media-bar-visibility 'auto))
+            (setf (romacs-media-bar--until bar) 0)
+            (romacs-media-bar--hide bar))
+        (when (eq romacs-media-bar-visibility 'hidden)
+          (setq-local romacs-media-bar-visibility 'auto))
+        (romacs-media-bar-reveal))
+    (message "%s" romacs-media--playback)))
+
+(defun romacs-media-cycle-bar ()
+  "Cycle the current video's timeline through always, hidden and automatic."
+  (interactive nil romacs-media-mode)
+  (setq-local romacs-media-bar-visibility
+              (pcase romacs-media-bar-visibility ('auto 'always) ('always 'hidden) (_ 'auto)))
+  (romacs-media-bar-reveal)
+  (message "Video timeline %s" romacs-media-bar-visibility))
+
 (defun romacs-media-quit ()
   "Stop playback and kill the media buffer."
   (interactive nil romacs-media-mode)
@@ -168,6 +192,11 @@
 (defvar-keymap romacs-media-mode-map
   :doc "Playback controls for `romacs-media-mode'."
   :parent romacs-surface-view-mode-map
+  "<down-mouse-1>" #'romacs-media-bar-press
+  "<mouse-1>" #'romacs-media-bar-seek
+  "<drag-mouse-1>" #'romacs-media-bar-seek
+  "i" #'romacs-media-toggle-bar
+  "I" #'romacs-media-cycle-bar
   "SPC" #'romacs-media-toggle-pause
   "<right>" #'romacs-media-seek-forward
   "<left>" #'romacs-media-seek-backward
@@ -202,6 +231,8 @@
   romacs-media-cycle-audio "Cycle audio"
   romacs-media-cycle-subtitles "Cycle subtitles"
   :group "Player"
+  romacs-media-toggle-bar "Toggle timeline"
+  romacs-media-cycle-bar "Timeline visibility"
   romacs-surface-view-toggle-fullscreen "Toggle fullscreen"
   revert-buffer "Reload"
   romacs-media-quit "Quit")
@@ -253,6 +284,7 @@
                        (concat (romacs-media--menu-hint) " Menu  ")
                        '((romacs-media-toggle-pause . "Play/pause")
                          (romacs-surface-view-toggle-fullscreen . "Fullscreen")
+                         (romacs-media-toggle-bar . "Timeline")
                          (romacs-media-quit . "Quit"))))
               mode-line-format '("" romacs-media--playback "   " mode-line-buffer-identification))
   (add-hook 'change-major-mode-hook #'romacs-media--leave nil t)

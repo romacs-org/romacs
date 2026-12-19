@@ -83,6 +83,16 @@ helper. Press `C-;` for the player menu, `SPC` to pause or resume, `C-b` or
 keys work too. Press `f` for fullscreen without the header or mode line,
 `f` again to restore the previous layout, and `q` to quit.
 
+Move the pointer over a video to see elapsed and remaining time. Hover
+over the timeline to preview a timestamp. Click or drag it to seek on
+release. Press `i` to show or dismiss the timeline and `I` to cycle
+between automatic, always visible and hidden for this player.
+
+The automatic timeline disappears after three seconds of inactivity
+and after 1.5 seconds on pause. Customize `romacs-media-bar-delay`,
+`romacs-media-bar-pause-delay` and `romacs-media-bar-visibility` to change
+these defaults. Inline videos use the same timeline and pointer controls.
+
 Use `M-x romacs-media-inline` on a media link to play it in place.
 Repeat to pause or resume. Use a prefix argument to stop.
 

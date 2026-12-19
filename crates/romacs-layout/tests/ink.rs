@@ -47,7 +47,7 @@ fn layer(window: WindowSnapshot, border: u32, radius: u32) -> ChildFrameSnapshot
     let (left, right) = window.chrome.insets();
     ChildFrameSnapshot { id: 2, x: 30, y: 5, width: window.width + left + right + 2 * border, height: window.height + 2 * border, border, border_color: [0; 3],
         background: [20; 3], background_alpha: 1.0, windows: vec![support::placed(border + left, border, window)],
-        selection: None, radius, glow: None, shadow: false, outline: None, cursor_color: None }
+        selection: None, radius, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None }
 }
 
 #[test]

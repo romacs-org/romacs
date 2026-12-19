@@ -61,6 +61,7 @@
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
       (when (eq overlay romacs-media-inline--overlay)
+        (romacs-media-bar-close)
         (setq romacs-media-inline--overlay nil)
         (remove-hook 'window-size-change-functions #'romacs-media-inline--resize t)
         (remove-hook 'window-buffer-change-functions #'romacs-media-inline--resize t)
@@ -109,7 +110,10 @@
     (let* ((width (or (alist-get 'width status) 0))
            (height (or (alist-get 'height status) 0))
            (video (and surface (> width 0) (list surface width height))))
+      (with-current-buffer buffer
+        (if video (romacs-media-bar-status status overlay) (romacs-media-bar-close)))
       (unless (equal video (overlay-get overlay 'romacs-media-video))
+        (overlay-put overlay 'keymap (and video romacs-media-bar-map))
         (overlay-put overlay 'romacs-media-video video))
       (romacs-media-inline--display
        overlay (if video
