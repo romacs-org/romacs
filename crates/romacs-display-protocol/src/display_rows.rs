@@ -64,6 +64,8 @@ pub enum RowKind {
     /// A composed sequence, its text `RowExtra::Composed` at `ch`, drawn
     /// through its base character's font.
     Composed,
+    /// An editable cell of positioned glyphs, `RowExtra::Shaped` at `ch`.
+    Shaped,
     /// A stretch, `RowExtra::Stretch` at `ch`.
     Stretch,
     /// An image, `RowExtra::Image` at `ch`.
@@ -173,6 +175,7 @@ impl RowGlyph {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowExtra {
     Composed { text: Box<str>, base: char },
+    Shaped(crate::font::ShapedSpan),
     Stretch { bg: Color, tree: Option<Box<TreeConnector>>, rule: Option<RuleStyle> },
     /// SLOT its cell's x, y, width and height from the row's origin.
     Image { image: ImageId, source: ImageSourceRect, slot: [f32; 4] },
@@ -187,6 +190,7 @@ pub struct RowFlags {
     pub images: bool,
     pub surfaces: bool,
     pub composed: bool,
+    pub shaped: bool,
     /// A stretch draws a reply tree's connector or a `:rule`.
     pub marks: bool,
 }
@@ -210,6 +214,7 @@ impl DisplayRow {
         for extra in &extras {
             match extra {
                 RowExtra::Composed { .. } => flags.composed = true,
+                RowExtra::Shaped(_) => flags.shaped = true,
                 RowExtra::Image { .. } => flags.images = true,
                 RowExtra::Surface(..) => flags.surfaces = true,
                 RowExtra::Stretch { tree, rule, .. } => flags.marks |= tree.is_some() || rule.is_some(),
@@ -238,6 +243,10 @@ impl DisplayRow {
         std::mem::size_of::<Self>()
             + self.glyphs.len() * std::mem::size_of::<RowGlyph>()
             + self.extras.len() * std::mem::size_of::<RowExtra>()
+            + self.extras.iter().map(|extra| match extra {
+                RowExtra::Shaped(span) => size_of_val(&*span.glyphs) + 2 * size_of::<usize>(),
+                _ => 0,
+            }).sum::<usize>()
     }
 }
 

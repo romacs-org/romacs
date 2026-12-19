@@ -10,9 +10,9 @@ use romacs_display_protocol::px;
 use romacs_display_protocol::font::{FontReplay, ResolvedFont, ResolvedFontId, ResolvedGlyph};
 
 use super::exact_shaping::shape_in_exact_face;
-use super::itemize::{Coverage, visual_runs};
+use romacs_font::itemize::{Coverage, visual_runs};
 use super::outline::{OutlineRequest, render_outline};
-use super::variations::variation_settings;
+use romacs_font::variations::variation_settings;
 use super::{
     RasterGlyphImage, RasterizeResult, WgpuGlyphAtlas, effective_font_size, synthetic_italic,
 };

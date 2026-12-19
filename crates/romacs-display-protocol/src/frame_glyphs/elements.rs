@@ -66,9 +66,9 @@ impl WindowCursor {
     /// after it); a gutter digit or band character never is one.
     #[must_use]
     pub fn covers(&self, glyph: &FrameGlyph) -> bool {
-        let (Some(cell), Some(bounds), FrameGlyph::Char { window_id, row_role: GlyphRowRole::Text, x, y, height, byte, .. }) =
-            (self.char_cell, self.inverse_bounds(), glyph)
-        else {
+        let Some((cell, bounds)) = self.char_cell.zip(self.inverse_bounds()) else { return false };
+        let (FrameGlyph::Char { window_id, row_role: GlyphRowRole::Text, x, y, height, byte, .. }
+            | FrameGlyph::Shaped { window_id, row_role: GlyphRowRole::Text, x, y, height, byte, .. }) = glyph else {
             return false;
         };
         let top = self.y + 0.5;

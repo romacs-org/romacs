@@ -2,6 +2,9 @@
 //! frame, and the walk from the window start's line breaks rows and emits
 //! glyphs independently of the line cache. Measurement shares its geometry.
 mod walk;
+mod script;
+#[cfg(test)]
+mod tests;
 
 use crate::chrome::Chrome;
 use crate::{BoxStep, Glyphless, Metrics, Shown, advance, box_step, color, escaped, face_at, faces,
@@ -16,7 +19,7 @@ use romacs_layout_input::{Decor, Face, FaceHandle, MeasureInput, Measured, NoFon
 pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuilder<'_>, resolver: &mut FontResolver, (ox, oy): (f32, f32),
                             padding: ink::Room, cursor: Option<(bool, Color)>, no_font: &NoFont) -> Result<WindowEnd, String> {
     if window::validate(snapshot)? {
-        return Ok(WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], origin_y: 0.0, point: None });
+        return Ok(WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
     }
     let face_base = frame.faces.keys().map(|id| id.get() + 1).max().unwrap_or(0);
     let (metrics, glyphless) = window_faces(snapshot, frame, resolver, face_base, no_font)?;
@@ -35,7 +38,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
     let window = DisplayWindowId::new(i64::try_from(snapshot.id).map_err(|e| e.to_string())?);
     frame.set_draw_context(window, GlyphRowRole::Text, Some(area));
     let chrome = Chrome { snapshot, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
-    let (end, marks, rect) = walk::layout(&chrome, frame, resolver, padding);
+    let (end, marks, rect) = walk::layout(&chrome, frame, resolver, padding, no_font)?;
     chrome.paint(frame, &end.rows, &marks, end.end == snapshot.text.utf8.len(), (cursor, rect), (oy, header))?;
     Ok(end)
 }
@@ -46,7 +49,7 @@ fn window_faces(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuilder<'_>, re
     let bands = [(&snapshot.header_line, snapshot.header_line_face), (&snapshot.mode_line, snapshot.mode_line_face)];
     let mut slices = vec![(&snapshot.text, 0)];
     slices.extend(bands.iter().filter_map(|(band, face)| Some(((*band).as_ref()?, face.0))));
-    let mut face_text = face_text(snapshot.faces.len(), &slices);
+    let mut face_text = face_text(snapshot.faces.len(), &slices)?;
     if let Some(numbers) = &snapshot.line_numbers {
         for face in [numbers.face, numbers.current] { face_text[face.0 as usize].push_str("0123456789 "); }
     }
@@ -131,51 +134,45 @@ impl WordBreaks {
         self.next == Some(byte)
     }
 
-    /// The next break after the rows already found, or None at the text's end.
+    /// The next break after the rows already found, or None at the line's end.
     fn row_break(&mut self, chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, last_x: f32) -> Option<usize> {
         let snapshot = chrome.snapshot;
         let text = &snapshot.text.utf8;
         let stretch_at = |byte: usize| snapshot.stretches.binary_search_by_key(&byte, |s| s.byte).ok().map(|i| snapshot.stretches[i].width);
         let image_at = |byte: usize| snapshot.images.binary_search_by_key(&byte, |i| i.byte).ok().map(|i| snapshot.images[i]);
-        while self.row < text.len() {
-            let (row, x0) = (self.row, chrome.gutter(self.row).0);
-            let (mut x, mut hpos, mut may_wrap, mut wrap_at) = (x0, 0usize, false, None::<(usize, f32, bool)>);
-            let (mut end, mut inside) = (None, 0);
-            for (byte, ch) in text[row..].char_indices().map(|(at, ch)| (row + at, ch)) {
-                if ch == '\n' { end = Some((byte + 1, None)); self.box_open = false; break; }
-                let whitespace = (ch == ' ' || ch == '\t') != snapshot.wrap_flips.binary_search(&byte).is_ok();
-                // The box state before BYTE, where the row may restart.
-                let before = self.box_open;
-                if may_wrap && !whitespace { wrap_at = Some((byte, x, before)); }
-                may_wrap = whitespace;
-                let handle = face_at(&snapshot.text, byte, 0);
-                let index = handle as usize;
-                let metrics = chrome.metrics[index];
-                let id = FaceId::new(chrome.face_base + handle);
-                let shown = match image_at(byte) {
-                    Some(image) => Shown::Image(image),
-                    None => shown_at(&snapshot.text, (byte, ch), stretch_at(byte), &mut inside, frame, id, metrics.2),
-                };
-                // A box run's sides count as painting counts them.
-                let step = if self.boxes { box_step(&snapshot.faces, &snapshot.text, (0, index), (byte, ch), shows_glyphs(&shown), self.box_open, false) } else { BoxStep::NONE };
-                self.box_open = step.open;
-                let advance = shown_advance(frame, &shown, id, metrics, snapshot.tab_width, (x, x + self.continued, x0), Some(last_x))
-                    + step.lead + step.trail;
-                // No row breaks inside a composed sequence.
-                if hpos > 0 && x + advance > last_x && !matches!(shown, Shown::Inside) {
-                    let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { last_x } else { x }, before));
-                    self.box_open = open;
-                    end = Some((at, Some(x)));
-                    break;
-                }
-                if !matches!(shown, Shown::Stretch(_)) || advance > 0.0 { hpos += 1; }
-                x += advance;
+        let (row, x0) = (self.row, chrome.gutter(self.row).0);
+        let (mut x, mut hpos, mut may_wrap, mut wrap_at) = (x0, 0usize, false, None::<(usize, f32, bool)>);
+        let mut inside = 0;
+        for (byte, ch) in text[row..].char_indices().map(|(at, ch)| (row + at, ch)) {
+            if ch == '\n' { return None; }
+            let whitespace = (ch == ' ' || ch == '\t') != snapshot.wrap_flips.binary_search(&byte).is_ok();
+            // The box state before BYTE, where the row may restart.
+            let before = self.box_open;
+            if may_wrap && !whitespace { wrap_at = Some((byte, x, before)); }
+            may_wrap = whitespace;
+            let handle = face_at(&snapshot.text, byte, 0);
+            let index = handle as usize;
+            let metrics = chrome.metrics[index];
+            let id = FaceId::new(chrome.face_base + handle);
+            let shown = match image_at(byte) {
+                Some(image) => Shown::Image(image),
+                None => shown_at(&snapshot.text, (byte, ch), stretch_at(byte), &mut inside, frame, id, metrics.2),
+            };
+            // A box run's sides count as painting counts them.
+            let step = if self.boxes { box_step(&snapshot.faces, &snapshot.text, (0, index), (byte, ch), shows_glyphs(&shown), self.box_open, false) } else { BoxStep::NONE };
+            self.box_open = step.open;
+            let advance = shown_advance(frame, &shown, id, metrics, snapshot.tab_width, (x, x + self.continued, x0), Some(last_x))
+                + step.lead + step.trail;
+            // No row breaks inside a composed sequence.
+            if hpos > 0 && x + advance > last_x && !matches!(shown, Shown::Inside) {
+                let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { last_x } else { x }, before));
+                self.box_open = open;
+                self.row = at;
+                self.continued += x;
+                return Some(at);
             }
-            match end {
-                None => { self.row = text.len(); }
-                Some((at, None)) => { (self.row, self.continued) = (at, 0.0); }
-                Some((at, Some(x))) => { (self.row, self.continued) = (at, self.continued + x); return Some(at); }
-            }
+            if !matches!(shown, Shown::Stretch(_)) || advance > 0.0 { hpos += 1; }
+            x += advance;
         }
         None
     }
@@ -184,7 +181,7 @@ impl WordBreaks {
 /// Each face's painted characters. Publishing the whole window for every
 /// color-only face multiplies Unicode bindings by the face-table size,
 /// even when those faces are unused.
-pub(super) fn face_text(faces: usize, slices: &[(&TextSlice, u32)]) -> Vec<String> {
+pub(super) fn face_text(faces: usize, slices: &[(&TextSlice, u32)]) -> Result<Vec<String>, String> {
     let mut text = vec![String::new(); faces];
     // The continuation and truncation glyphs, in the default face.
     text[0].push_str("\\$");
@@ -192,7 +189,8 @@ pub(super) fn face_text(faces: usize, slices: &[(&TextSlice, u32)]) -> Vec<Strin
         // A composed sequence's characters are all its first one's face's,
         // which draws it (and needs its representative's font).
         let mut inside = 0;
-        for (byte, ch) in slice.utf8.char_indices() {
+        for (i, (byte, ch)) in slice.utf8.char_indices().enumerate() {
+            crate::poll(i)?;
             if byte < inside { continue; }
             let face = &mut text[face_at(slice, byte, *default) as usize];
             if !ch.is_ascii() && !slice.is_raw(byte) && let Some(end) = romacs_layout_input::cluster::cluster_end(&slice.utf8, byte) {
@@ -207,7 +205,7 @@ pub(super) fn face_text(faces: usize, slices: &[(&TextSlice, u32)]) -> Vec<Strin
             }
         }
     }
-    text
+    Ok(text)
 }
 
 /// Each face's ascent, height, nominal advance and space width, as
@@ -385,41 +383,94 @@ pub(super) fn measure_inner(input: &MeasureInput, resolver: &mut FontResolver) -
     if input.faces.is_empty() { return Err("missing face".into()); }
     validate_runs(&input.text, input.faces.len())?;
     let mut frame = new_frame(1, 1, 1, 1, romacs_display_protocol::font::FontCatalogGeneration::INITIAL)?;
-    let face_text = face_text(input.faces.len(), &[(&input.text, 0)]);
+    let face_text = face_text(input.faces.len(), &[(&input.text, 0)])?;
     // A face no character uses answers no row height (0).
     let (metrics, _) = realize_faces(&input.faces, &face_text, |_| false, (&mut frame, 0), resolver, UnderlineRules::default(), &input.no_font)?;
-    let pixels = |value: f32| if value.fract() == 0.0 && (0.0..=px::of(u32::MAX)).contains(&value) { Ok(px::extent(value)) }
-        else { Err(format!("fractional or negative advance {value}")) };
     let face_heights = metrics.iter().map(|m| pixels(m.1)).collect::<Result<Vec<_>, _>>()?;
     let face_ascents: Vec<u32> = metrics.iter().map(|m| px::extent(m.0.round())).collect();
-    let mut glyphs = Vec::with_capacity(input.text.utf8.len());
-    let mut ascents = Vec::with_capacity(input.text.utf8.len());
-    let mut fallback = Vec::with_capacity(input.text.utf8.len());
-    let mut cluster_rise = (px::of(face_ascents[0]), px::of(face_heights[0]));
-    let mut inside = 0;
-    // A box run's outside side edges add to its first and last glyphs'
-    // advances, as append_window paints them.
-    let (boxes, mut box_open) = (shows_box(&input.faces, &input.text), false);
-    for (byte, ch) in input.text.utf8.char_indices() {
-        if ch == '\n' { glyphs.push((0, face_heights[0])); ascents.push(face_ascents[0]); fallback.push(false); box_open = false; continue; }
-        let handle = face_at(&input.text, byte, 0);
-        let index = handle as usize;
-        let (_, _, cell, space) = metrics[index];
-        let id = FaceId::new(handle);
-        let shown = shown_at(&input.text, (byte, ch), None, &mut inside, &frame, id, cell);
-        let step = if boxes { box_step(&input.faces, &input.text, (0, index), (byte, ch), shows_glyphs(&shown), box_open, false) } else { BoxStep::NONE };
-        box_open = step.open;
-        let width = step.lead + step.trail + match shown {
-            Shown::Tab | Shown::Stretch(_) | Shown::Image(_) => space,
-            Shown::Glyphs(shown) => shown.chars().map(|glyph| advance(&frame, id, glyph, cell)).sum::<f32>(),
-            Shown::Composed { advance, .. } => advance,
-            Shown::Inside => 0.0,
-        };
-        let face = (px::of(face_ascents[index]), px::of(face_heights[index]));
-        let (ascent, height) = if escaped(&input.text, byte, ch) { face } else { shown_rise(&frame, id, (&input.text.utf8, byte, ch), &shown, face, &mut cluster_rise) };
-        glyphs.push((pixels(width)?, pixels(height)?));
-        ascents.push(px::extent(ascent));
-        fallback.push((ascent, height) != face);
+    let mut result = Measured { glyphs: vec![], face_heights, ascents: vec![], face_ascents, fallback: vec![] };
+    let mut scripts = script::Scripts::new(&input.faces, &input.no_font);
+    let mut start = 0;
+    let boxes = shows_box(&input.faces, &input.text);
+    for text in input.text.utf8.split('\n') {
+        let shaped = scripts.measure(&input.text, start, text, resolver)?;
+        let line = MeasureLine { input, frame: &frame, metrics: &metrics, boxes, shaped, start };
+        line.append(text, &mut result)?;
+        start += text.len();
+        if start < input.text.utf8.len() {
+            result.glyphs.push((0, result.face_heights[0]));
+            result.ascents.push(result.face_ascents[0]);
+            result.fallback.push(false);
+            start += 1;
+        }
     }
-    Ok(Measured { glyphs, face_heights, ascents, face_ascents, fallback })
+    Ok(result)
+}
+
+fn pixels(value: f32) -> Result<u32, String> {
+    if value.fract() == 0.0 && (0.0..=px::of(u32::MAX)).contains(&value) { Ok(px::extent(value)) }
+    else { Err(format!("fractional or negative advance {value}")) }
+}
+
+struct MeasureLine<'a> {
+    input: &'a MeasureInput,
+    frame: &'a FrameGlyphBuffer,
+    metrics: &'a [Metrics],
+    boxes: bool,
+    shaped: Option<crate::shaping::ShapedLine>,
+    start: usize,
+}
+
+impl MeasureLine<'_> {
+    fn append(&self, text: &str, result: &mut Measured) -> Result<(), String> {
+        let slice = &self.input.text;
+        let mut cluster = (px::of(result.face_ascents[0]), px::of(result.face_heights[0]));
+        let (mut inside, mut shaped_end, mut box_open) = (0, 0, false);
+        for (i, (offset, ch)) in text.char_indices().enumerate() {
+            crate::poll(i)?;
+            let byte = self.start + offset;
+            let handle = face_at(slice, byte, 0);
+            let index = handle as usize;
+            let (_, _, cell, space) = self.metrics[index];
+            let id = FaceId::new(handle);
+            let face = (px::of(result.face_ascents[index]), px::of(result.face_heights[index]));
+            let (width, rise) = if offset < shaped_end {
+                (0.0, cluster)
+            } else if let Some(item) = self.shaped.as_ref().and_then(|line| line.cell(offset)) {
+                shaped_end = item.end;
+                cluster = item.rise;
+                let step = self.step(index, self.start + item.end, true, &mut box_open);
+                (item.width + step.lead + step.trail, cluster)
+            } else {
+                let shown = shown_at(slice, (byte, ch), None, &mut inside, self.frame, id, cell);
+                let step = self.step(index, byte + ch.len_utf8(), shows_glyphs(&shown), &mut box_open);
+                let width = step.lead + step.trail + match shown {
+                    Shown::Tab | Shown::Stretch(_) | Shown::Image(_) => space,
+                    Shown::Glyphs(g) => g.chars().map(|glyph| advance(self.frame, id, glyph, cell)).sum::<f32>(),
+                    Shown::Composed { advance, .. } => advance,
+                    Shown::Inside => 0.0,
+                };
+                let rise = if escaped(slice, byte, ch) { face } else { shown_rise(self.frame, id, (&slice.utf8, byte, ch), &shown, face, &mut cluster) };
+                (width, rise)
+            };
+            result.glyphs.push((pixels(width)?, pixels(rise.1)?));
+            result.ascents.push(px::extent(rise.0));
+            result.fallback.push(rise != face);
+        }
+        Ok(())
+    }
+
+    fn step(&self, index: usize, end: usize, pads: bool, open: &mut bool) -> BoxStep {
+        if !self.boxes { return BoxStep::NONE; }
+        let step = box_through(&self.input.faces, &self.input.text, index, end, pads, *open);
+        *open = step.open;
+        step
+    }
+}
+
+/// A shaped grapheme can end several characters past the face that drew it.
+fn box_through(faces: &[Face], text: &TextSlice, index: usize, end: usize, pads: bool, open: bool) -> BoxStep {
+    let Some(boxed) = faces[index].decor.boxed else { return BoxStep::NONE };
+    let ends = end == text.utf8.len() || text.utf8[end..].starts_with('\n') || faces[face_at(text, end, 0) as usize].decor.boxed.is_none();
+    BoxStep::new(boxed, pads, open, ends)
 }

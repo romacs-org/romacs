@@ -5,6 +5,17 @@ use romacs_display_protocol::{busy_logo::BusyMark, frame_time::EventTime};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+impl crate::Vm {
+    /// A redisplay yields to a new C-g even when the evaluator is idle
+    /// and the host will queue it as a key. Sampling never consumes a key
+    /// or a pending quit. The next cycle starts at the new generation.
+    pub fn redisplay_probe(&self) -> impl Fn() -> bool + 'static + use<> {
+        let signal = self.quit_signal();
+        let start = signal.presses.load(Ordering::Acquire);
+        move || signal.presses.load(Ordering::Acquire) != start
+    }
+}
+
 impl QuitSignal {
     /// An interrupt with no native window, as in batch.
     pub fn interrupt(&self) -> bool {
@@ -15,7 +26,9 @@ impl QuitSignal {
     /// Keep a first press from another frame in its key queue and apply
     /// the usual second-press escape for stuck background work.
     pub fn interrupt_from(&self, frame: Option<u64>) -> bool {
-        super::wake::wake_if_taken(self, self.try_interrupt(frame) == super::Interrupt::Taken)
+        let taken = self.try_interrupt(frame) == super::Interrupt::Taken;
+        self.presses.fetch_add(1, Ordering::Release);
+        super::wake::wake_if_taken(self, taken)
     }
 
     pub(super) fn other_root(&self, frame: Option<u64>) -> bool {

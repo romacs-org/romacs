@@ -1,9 +1,22 @@
-# Romacs
+<p align="center">
+  <a href="https://romacs.org/"><img src="https://raw.githubusercontent.com/romacs-org/.github/main/profile/romacs.svg" width="200" alt="Romacs"></a>
+</p>
 
-An agent-native computing environment built on an Emacs Lisp machine written in Rust.
+<h1 align="center">Romacs</h1>
 
-[About Romacs](https://romacs.org/about) shows how agents work together,
-how I use Romacs to study medicine and how you can extend it while it runs.
+<p align="center">An agent-native computing environment built on an Emacs Lisp machine written in Rust.</p>
+
+<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="https://romacs.org/about">About</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/getting-started.md">Getting started</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/benchmarks.md">Benchmarks</a></p>
+
+[![Mozart (Hardstyle Remix) playing on YouTube in the Romacs browser beside a staged Codex chat about rewriting the Linux kernel as a Romacs extension](https://romacs.org/screenshots/mozart-boot.webp)](https://romacs.org/screenshots/mozart-boot.webp)
+
+- Emacs Lisp VM written in Rust.
+- Smalltalk-inspired world images.
+- Persistent treaps with monoidal summaries and O(1) buffer snapshots.
+- Parallel Lisp execution through isolated worker VMs.
+- GPU rendering on a dedicated thread.
+- Native agent orchestration across Codex, Claude and Antigravity.
+- Programmable at runtime by you and your agents.
 
 ## Install
 

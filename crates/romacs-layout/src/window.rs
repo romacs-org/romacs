@@ -30,6 +30,7 @@ pub(crate) struct Kept<'a, 'f> {
 #[derive(Clone, Copy)]
 struct Seen {
     key: u64,
+    rtl: bool,
     start: usize,
     end: usize,
     newline: bool,
@@ -78,7 +79,7 @@ impl<'a> Pass<'a> {
     fn line(&mut self, n: usize, kept: &mut Kept) -> Result<Option<Seen>, String> {
         while self.seen.len() <= n {
             if !self.lines.next(&mut self.view, &mut self.table, kept.faces, kept.fonts)? { return Ok(None); }
-            let seen = see(&self.view, self.snapshot, &mut self.slots, kept);
+            let seen = see(&self.view, self.snapshot, &mut self.slots, kept)?;
             self.seen.push(seen);
         }
         Ok(Some(self.seen[n]))
@@ -107,7 +108,7 @@ impl<'a> Pass<'a> {
             let mut slots = vec![];
             while above_start(&mut above, &mut self.view, self.from, &mut self.table, kept)? {
                 slots.clear();
-                let seen = see(&self.view, snapshot, &mut slots, kept);
+                let seen = see(&self.view, snapshot, &mut slots, kept)?;
                 merge(&mut shown, &kept.cache.line(seen.key), &slots);
             }
             let mut n = 0;
@@ -148,12 +149,13 @@ fn above_start(lines: &mut Lines, view: &mut LineView, from: usize, table: &mut 
 }
 
 /// VIEW's line as a pass keeps it, its slots' indexes added to SLOTS.
-fn see(view: &LineView, snapshot: &WindowSnapshot, slots: &mut Vec<u32>, kept: &mut Kept) -> Seen {
+fn see(view: &LineView, snapshot: &WindowSnapshot, slots: &mut Vec<u32>, kept: &mut Kept) -> Result<Seen, String> {
+    romacs_layout_input::cancel::check()?;
     let text = &snapshot.text.utf8[view.start..view.end];
-    let key = kept.cache.key(view, text, snapshot.id);
+    let key = kept.cache.key(view, text, snapshot.id)?;
     let from = slots.len();
     slots.extend_from_slice(&view.indexes);
-    Seen { key, start: view.start, end: view.end, newline: view.newline.is_some(), slots: (from, slots.len()) }
+    Ok(Seen { key, rtl: kept.cache.line(key).rtl(), start: view.start, end: view.end, newline: view.newline.is_some(), slots: (from, slots.len()) })
 }
 
 /// Add what LINE shows to SHOWN, by the table index SLOTS gives each slot.
@@ -170,9 +172,8 @@ struct Placed {
     row: Wrapped,
     y: f32,
     shift: f32,
-    x0: f32,
-    /// It shows its line's left truncation glyph.
-    left_mark: bool,
+    /// X of the truncation glyph on the side scrolled out of view.
+    scroll_mark: Option<f32>,
 }
 
 /// What a window's rows come to: the journal, each row's marks, the rows
@@ -192,9 +193,9 @@ pub(crate) struct WrapGeom {
     pub(crate) word: bool,
     pub(crate) special: char,
     pub(crate) left_glyph: char,
-    pub(crate) glyphs_mark: bool,
-    pub(crate) last_x: f32,
-    pub(crate) dollar: f32,
+    glyphs_mark: [bool; 2],
+    special_width: f32,
+    dollar: f32,
     pub(crate) tab_width: u32,
     pub(crate) numbers_cell: f32,
 }
@@ -210,22 +211,32 @@ impl WrapGeom {
         let word = wrap == LineWrap::Word && !truncate;
         let [truncation, continuation] = line_glyphs;
         let special = if truncate { truncation.unwrap_or('$') } else { continuation.unwrap_or('\\') };
-        let glyphs_mark = fringes[1] == 0;
-        let last_x = px::of(width) - if glyphs_mark { default.advance(special, kept.faces, kept.fonts) } else { 0.0 };
+        let glyphs_mark = fringes.map(|width| width == 0);
+        let special_width = if glyphs_mark.contains(&true) { default.advance(special, kept.faces, kept.fonts) } else { 0.0 };
         let left_glyph = truncation.unwrap_or('$');
-        let dollar = if fringes[0] == 0 { default.advance(left_glyph, kept.faces, kept.fonts) } else { 0.0 };
-        Self { width: px::of(width), truncate, word, special, left_glyph, glyphs_mark, last_x, dollar, tab_width, numbers_cell }
+        let dollar = if glyphs_mark.contains(&true) { default.advance(left_glyph, kept.faces, kept.fonts) } else { 0.0 };
+        Self { width: px::of(width), truncate, word, special, left_glyph, glyphs_mark, special_width, dollar, tab_width, numbers_cell }
+    }
+
+    /// Each missing fringe costs space on its own physical side. A
+    /// continuation takes the left fringe in a right-to-left paragraph.
+    pub(crate) fn directed(&self, mut context: Context, rtl: bool) -> Context {
+        let leading = usize::from(rtl);
+        context.glyphs_mark = self.glyphs_mark[1 - leading];
+        context.last_x = self.width - if context.glyphs_mark { self.special_width } else { 0.0 };
+        context.dollar = if self.glyphs_mark[leading] { self.dollar } else { 0.0 };
+        context
     }
 
     pub(crate) fn context(&self, line_numbers: Option<&LineNumbers>, line_start: usize, shift: f32, ghosts: Option<std::rc::Rc<[u64]>>) -> Context {
-        Context {
+        self.directed(Context {
             width: self.width,
             mode: if self.truncate { Mode::Truncate } else if self.word { Mode::Word } else { Mode::Window },
-            last_x: self.last_x, glyphs_mark: self.glyphs_mark, special: self.special,
-            left_glyph: self.left_glyph, dollar: self.dollar, tab_width: self.tab_width,
+            last_x: self.width, glyphs_mark: false, special: self.special,
+            left_glyph: self.left_glyph, dollar: 0.0, tab_width: self.tab_width,
             x0: gutter(line_numbers, self.numbers_cell, line_start).0,
             number_cell: self.numbers_cell, numbered: line_numbers.is_some(), shift, ghosts,
-        }
+        }, false)
     }
 }
 
@@ -347,7 +358,7 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
 pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kept: &mut Kept, (ox, top): (f32, f32), padding: ink::Room,
                             cursor: Option<(bool, Color)>) -> Result<WindowEnd, String> {
     if validate(snapshot)? {
-        return Ok(WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], origin_y: 0.0, point: None });
+        return Ok(WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
     }
     let line_start = snapshot.text.utf8[..snapshot.start_byte].rfind('\n').map_or(0, |at| at + 1);
     let mut pass = Pass::new(snapshot, line_start);
@@ -377,11 +388,13 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
     frame.set_draw_context(window, GlyphRowRole::Text, Some(area));
     let placing = frozen::Window { id: window, area, room: ink::Room::of(&snapshot.chrome, padding), ids };
     for placed in &view.placed {
-        let origin = (ox - placed.shift, oy + placed.y);
+        let rtl = placed.seen.rtl;
+        let origin = (if rtl { ox + placed.shift } else { ox - placed.shift }, oy + placed.y);
         let cut = (placed.shift > 0.0, !placed.row.continued && placed.row.truncated);
+        let cut = if rtl { (cut.1, cut.0) } else { cut };
         if let Some(row) = &placed.row.ops { frozen::place(frame, (row, pass.slots(&placed.seen)), (origin, cut.0, cut.1), &placing, kept.fonts); }
-        if placed.left_mark {
-            crate::glyph(frame, layout.geom.left_glyph, ox + placed.x0, oy + placed.y, metrics[0], FaceId::new(face_base));
+        if let Some(x) = placed.scroll_mark {
+            crate::glyph(frame, layout.geom.left_glyph, ox + x, oy + placed.y, metrics[0], FaceId::new(face_base));
         }
     }
     let chrome = crate::chrome::Chrome { snapshot, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
@@ -413,7 +426,8 @@ fn context_of(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, seen: &
         }
         ghosts = bits.iter().any(|&word| word != 0).then(|| bits.into());
     }
-    Ok(frame.geom.context(snapshot.line_numbers.as_ref(), seen.start, shift, ghosts))
+    let context = frame.geom.context(snapshot.line_numbers.as_ref(), seen.start, shift, ghosts);
+    Ok(frame.geom.directed(context, seen.rtl))
 }
 
 /// Where a line's next row for a window comes from: the line's own row at
@@ -457,62 +471,62 @@ impl Shown {
 
     /// The line's own row INDEX at Y: as kept when all of it is in view,
     /// else walked for this place; none past the line's last row.
-    fn kept(&self, kept: &mut Kept, index: usize, y: f32) -> Option<Got> {
-        let row = kept.cache.row(self.seen.key, self.layout, index, false, kept.faces, kept.fonts)?;
+    fn kept(&self, kept: &mut Kept, index: usize, y: f32) -> Result<Option<Got>, String> {
+        let Some(row) = kept.cache.row(self.seen.key, self.layout, index, false, kept.faces, kept.fonts)? else { return Ok(None) };
         let next = if row.continued { Next::Kept(index + 1) } else { Next::Done };
         // A row clipped at the text area's top may lose glyphs and settle
         // otherwise: it is walked for its place.
         if self.body > 0.0 && y >= 0.0 {
-            let row = if self.paint { kept.cache.row(self.seen.key, self.layout, index, true, kept.faces, kept.fonts)? } else { row };
-            let pointed = self.on(&row).and_then(|point| self.probe(kept, &row.restart, point));
-            return Some(Got { row, pointed, next });
+            let row = if self.paint { kept.cache.row(self.seen.key, self.layout, index, true, kept.faces, kept.fonts)?.ok_or("missing measured row during paint")? } else { row };
+            let pointed = self.on(&row).map(|point| self.probe(kept, &row.restart, point)).transpose()?.flatten();
+            return Ok(Some(Got { row, pointed, next }));
         }
-        let (row, _, pointed) = self.loose(kept, &row.restart, false, y);
-        Some(Got { row, pointed, next })
+        let (row, _, pointed) = self.loose(kept, &row.restart, false, y)?;
+        Ok(Some(Got { row, pointed, next }))
     }
 
     /// Where POINT is on the row from RESTART, all of it in view.
-    fn probe(&self, kept: &mut Kept, restart: &Restart, point: usize) -> Option<Pointed> {
+    fn probe(&self, kept: &mut Kept, restart: &Restart, point: usize) -> Result<Option<Pointed>, String> {
         self.walk(kept, |walk| {
             let standing = walk.standing(restart, false);
-            match walk.row(&standing, restart, Ask { point: Some(point), ..Ask::default() }) {
+            Ok(match walk.row(&standing, restart, Ask { point: Some(point), ..Ask::default() })? {
                 Walked::Row { point, .. } => point,
                 Walked::At(_) => None,
-            }
+            })
         })
     }
 
     /// The row from RESTART at Y, walked for this place and kept nowhere:
     /// with what follows it and point when it is on it. MIXED: a glyph of
     /// another font's metrics was on the rows above the window's start.
-    fn loose(&self, kept: &mut Kept, restart: &Restart, mixed: bool, y: f32) -> (Wrapped, Option<Restart>, Option<Pointed>) {
+    fn loose(&self, kept: &mut Kept, restart: &Restart, mixed: bool, y: f32) -> Result<(Wrapped, Option<Restart>, Option<Pointed>), String> {
         let clip = Some(Clip { y, body: self.body });
         let point = self.point;
         self.walk(kept, |walk| {
             let standing = walk.standing(restart, mixed);
-            let (row, next, pointed, _) = drawn(walk, &standing, restart, &Ask { clip, point, ..Ask::default() }, false);
-            (row, next, pointed)
+            let (row, next, pointed, _) = drawn(walk, &standing, restart, &Ask { clip, point, ..Ask::default() }, false)?;
+            Ok((row, next, pointed))
         })
     }
 
     /// The row after a loose one that left NEXT: the line's own again when
     /// one of them starts there in that state.
-    fn after(&self, kept: &mut Kept, next: Option<Restart>) -> Next {
-        let Some(next) = next else { return Next::Done };
-        match kept.cache.find(self.seen.key, self.layout, &next, kept.faces, kept.fonts) {
+    fn after(&self, kept: &mut Kept, next: Option<Restart>) -> Result<Next, String> {
+        let Some(next) = next else { return Ok(Next::Done) };
+        Ok(match kept.cache.find(self.seen.key, self.layout, &next, kept.faces, kept.fonts)? {
             Some(index) => Next::Kept(index),
             None => Next::Loose(next),
-        }
+        })
     }
 
     /// The next row of the line at Y.
-    fn next(&self, kept: &mut Kept, next: Next, y: f32) -> Option<Got> {
+    fn next(&self, kept: &mut Kept, next: Next, y: f32) -> Result<Option<Got>, String> {
         match next {
-            Next::Done => None,
+            Next::Done => Ok(None),
             Next::Kept(index) => self.kept(kept, index, y),
             Next::Loose(restart) => {
-                let (row, next, pointed) = self.loose(kept, &restart, false, y);
-                Some(Got { row, pointed, next: self.after(kept, next) })
+                let (row, next, pointed) = self.loose(kept, &restart, false, y)?;
+                Ok(Some(Got { row, pointed, next: self.after(kept, next)? }))
             }
         }
     }
@@ -520,14 +534,17 @@ impl Shown {
     /// Point placed at the first byte of the row NEXT would give: a row
     /// below the text area, whose first character the frame-at-once loop
     /// still read.
-    fn place_at(&self, kept: &mut Kept, next: Next) -> Option<PointPlace> {
+    fn place_at(&self, kept: &mut Kept, next: Next) -> Result<Option<PointPlace>, String> {
         let restart = match next {
-            Next::Kept(index) => kept.cache.row(self.seen.key, self.layout, index, false, kept.faces, kept.fonts)?.restart,
+            Next::Kept(index) => {
+                let Some(row) = kept.cache.row(self.seen.key, self.layout, index, false, kept.faces, kept.fonts)? else { return Ok(None) };
+                row.restart
+            }
             Next::Loose(restart) => restart,
-            Next::Done => return None,
+            Next::Done => return Ok(None),
         };
-        self.point.filter(|&point| point == restart.at)?;
-        self.probe(kept, &restart, restart.at).map(|pointed| pointed.place)
+        if self.point != Some(restart.at) { return Ok(None); }
+        Ok(self.probe(kept, &restart, restart.at)?.map(|pointed| pointed.place))
     }
 }
 
@@ -543,36 +560,30 @@ struct Start {
 /// as the frame-at-once loop finds it: from the state the rows above the
 /// start leave. TOP is the text area's top less the window's vscroll.
 #[expect(clippy::float_cmp, reason = "layout coordinates are whole pixels, compared as the frame-at-once loop compared them")]
-fn start_inside(shown: &Shown, kept: &mut Kept, at: usize, top: f32) -> Start {
+fn start_inside(shown: &Shown, kept: &mut Kept, at: usize, top: f32) -> Result<Start, String> {
     let (key, layout) = (shown.seen.key, shown.layout);
-    let index = kept.cache.locate(key, layout, at, kept.faces, kept.fonts);
-    let row = kept.cache.row(key, layout, index, false, kept.faces, kept.fonts).expect("a line has the row that holds its byte");
+    let index = kept.cache.locate(key, layout, at, kept.faces, kept.fonts)?;
+    let row = kept.cache.row(key, layout, index, false, kept.faces, kept.fonts)?.expect("a line has the row that holds its byte");
     let (mixed, raw_above) = kept.cache.above(key, layout, index);
     // The usual start: where a row of the line begins after a row with
     // some width, no glyph of another font's metrics above it (or a row
     // settled whatever is above).
     if row.restart.at == at && index > 0 {
-        let held = kept.cache.row(key, layout, index - 1, false, kept.faces, kept.fonts).expect("the row above");
+        let held = kept.cache.row(key, layout, index - 1, false, kept.faces, kept.fonts)?.expect("the row above");
         if held.pen != held.x0 {
             if !mixed || row.settled.is_some() {
-                let got = shown.kept(kept, index, top).expect("the row");
-                return Start { started: Started::Broke, got, y: top };
+                let got = shown.kept(kept, index, top)?.expect("the row");
+                return Ok(Start { started: Started::Broke, got, y: top });
             }
-            let (row, next, pointed) = shown.loose(kept, &row.restart, true, top);
-            let next = shown.after(kept, next);
-            return Start { started: Started::Broke, got: Got { row, pointed, next }, y: top };
+            let (row, next, pointed) = shown.loose(kept, &row.restart, true, top)?;
+            let next = shown.after(kept, next)?;
+            return Ok(Start { started: Started::Broke, got: Got { row, pointed, next }, y: top });
         }
     }
     // The state at the start, read off the row that holds it.
-    let held = if row.restart.at == at && index > 0 { kept.cache.row(key, layout, index - 1, false, kept.faces, kept.fonts).expect("the row above") } else { row };
+    let held = if row.restart.at == at && index > 0 { kept.cache.row(key, layout, index - 1, false, kept.faces, kept.fonts)?.expect("the row above") } else { row };
     let seeded = if row_is_above(&held, at) { kept.cache.above(key, layout, index - 1).0 } else { mixed };
-    let standing = shown.walk(kept, |walk| {
-        let from = walk.standing(&held.restart, seeded);
-        match walk.row(&from, &held.restart, Ask { clip: Some(Clip { y: 0.0, body: 0.0 }), until: Some(at), ..Ask::default() }) {
-            Walked::At(standing) => standing,
-            Walked::Row { .. } => from,
-        }
-    });
+    let standing = shown.walk(kept, |walk| crate::rows::standing_at(walk, &held.restart, at, seeded))?;
     // Where no row is drawn before the text ends, the pen's y is where the
     // rows above left it.
     let raw_above = if row_is_above(&held, at) { raw_above - held.raw_height } else { raw_above };
@@ -580,15 +591,15 @@ fn start_inside(shown: &Shown, kept: &mut Kept, at: usize, top: f32) -> Start {
     let restart = Restart { at, ..held.restart };
     let (row, next, pointed, started) = shown.walk(kept, |walk| {
         drawn(walk, &standing, &restart, &Ask { clip: Some(Clip { y: top, body: shown.body }), point, starting: true, ..Ask::default() }, false)
-    });
+    })?;
     let y = if started == Started::Never && shown.seen.newline.not() { top + raw_above } else { top };
     let (row, pointed) = if y == top { (row, pointed) } else {
         // The pen's y differs from where it was walked: walk it there.
-        let (row, _, pointed, _) = shown.walk(kept, |walk| drawn(walk, &standing, &restart, &Ask { clip: Some(Clip { y, body: shown.body }), point, starting: true, ..Ask::default() }, false));
+        let (row, _, pointed, _) = shown.walk(kept, |walk| drawn(walk, &standing, &restart, &Ask { clip: Some(Clip { y, body: shown.body }), point, starting: true, ..Ask::default() }, false))?;
         (row, pointed)
     };
-    let next = shown.after(kept, next);
-    Start { started, got: Got { row, pointed, next }, y }
+    let next = shown.after(kept, next)?;
+    Ok(Start { started, got: Got { row, pointed, next }, y })
 }
 
 /// Whether HELD, the row a start state is read off, ends at AT: the row
@@ -607,7 +618,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
     let mut end_byte = snapshot.start_byte;
     let mut visible_end = snapshot.start_byte;
     let fully_visible = |y: f32, height: f32| y >= 0.0 && y + height <= body;
-    let (mut rows, mut marks, mut placed) = (vec![], vec![], vec![]);
+    let (mut rows, mut marks, mut placed, mut visual_spans) = (vec![], vec![], vec![], Vec::new());
     let (mut place, mut cursor): (Option<PointPlace>, Option<CursorRect>) = (None, None);
     let mut n = 0;
     let reached_end = 'lines: loop {
@@ -622,7 +633,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
         let (mut first, mut next) = (None, Next::Kept(0));
         let mut row_start = seen.start;
         if let Some(at) = at {
-            let start = start_inside(&shown, kept, at, top);
+            let start = start_inside(&shown, kept, at, top)?;
             y = start.y;
             row_start = snapshot.start_byte;
             if start.y >= body {
@@ -646,7 +657,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
         } else if y >= body {
             // The line's first character is read and nothing more.
             if seen.end == seen.start && !seen.newline && snapshot.point_byte == text_len {
-                place = shown.probe(kept, &Restart::start((default.0, default.1)), 0).map(|p| p.place);
+                place = shown.probe(kept, &Restart::start((default.0, default.1)), 0)?.map(|p| p.place);
             }
             count(kept, wrapped);
             break 'lines end_byte == text_len;
@@ -654,7 +665,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
         loop {
             let (got, starts) = match first.take() {
                 Some(first) => first,
-                None => match shown.next(kept, next, y) { Some(got) => (got, false), None => break },
+                None => match shown.next(kept, next, y)? { Some(got) => (got, false), None => break },
             };
             let Got { row, pointed, next: after } = got;
             next = after;
@@ -665,21 +676,22 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
                 visible_end = if ends_text { text_len + 1 } else { row_end };
             }
             end_byte = row_end;
+            if let Some(runs) = row.spans.as_deref() { visual_spans.extend(runs.iter().map(|r| row_start + r.start..row_start + r.end)); }
             if pointed.is_some() { place = pointed.map(|p| p.place); }
             if !ends_text || y < body {
                 let shift = shown.context.shift;
                 let scrolled = shift > 0.0 && (seen.newline || row_start < text_len);
                 rows.push(Row { start: row_start, y, height: row.height });
                 let continuation = starts || row.restart.continuation;
-                marks.push(if last { RowMarks::last(continuation, scrolled, row.truncated) } else { RowMarks::wrapped(continuation) });
-                let marked = last && scrolled && left_mark(frame, shift) > 0.0 && y + default.1 > 0.0;
+                let mark = if last { RowMarks::last(continuation, scrolled, row.truncated) } else { RowMarks::wrapped(continuation) };
+                marks.push(mark.directed(seen.rtl));
                 if let Some(pointed) = pointed {
                     let (dy, height) = row.settled.map_or((0.0, pointed.rect.2), |ascent| settled_cursor(pointed.rect, ascent, row.height));
-                    cursor = Some((pointed.rect.0, y + dy, pointed.rect.1, height, pointed.rect.3, pointed.cell));
+                    cursor = Some((pointed.rect.0, y + dy, pointed.rect.1, height, pointed.rect.3, pointed.cell, pointed.rtl));
                 }
-                if paint { placed.push(Placed { seen, y, shift, x0: row.x0, left_mark: marked, row: row.clone() }); }
+                if paint { placed.push(shown.placed(&row, y, last && scrolled && y + default.1 > 0.0)); }
             } else if let Some(pointed) = pointed {
-                cursor = Some((pointed.rect.0, y, pointed.rect.1, pointed.rect.2, pointed.rect.3, pointed.cell));
+                cursor = Some((pointed.rect.0, y, pointed.rect.1, pointed.rect.2, pointed.rect.3, pointed.cell, pointed.rtl));
             }
             y += row.height;
             if ends_text { count(kept, wrapped); break 'lines true; }
@@ -688,18 +700,23 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
             if y >= body {
                 // The character the next row starts with is read: point
                 // there is placed.
-                if let Some(at) = shown.place_at(kept, next) { place = Some(at); }
+                if let Some(at) = shown.place_at(kept, next)? { place = Some(at); }
                 count(kept, wrapped);
                 break 'lines false;
             }
         }
         count(kept, wrapped);
     };
-    Ok(View { end: WindowEnd { id: snapshot.id, end: end_byte, visible_end, body_height: body, rows, origin_y: 0.0, point: place }, marks, placed, cursor, reached_end })
+    Ok(View { end: WindowEnd { id: snapshot.id, end: end_byte, visible_end, body_height: body, rows, visual_spans, origin_y: 0.0, point: place }, marks, placed, cursor, reached_end })
 }
 
-/// The advance of a scrolled row's left truncation glyph.
-fn left_mark(frame: &Frame, shift: f32) -> f32 { if shift > 0.0 { frame.geom.dollar } else { 0.0 } }
+impl Shown {
+    fn placed(&self, row: &Wrapped, y: f32, scrolled: bool) -> Placed {
+        let width = self.context.left_mark();
+        let scroll_mark = (scrolled && width > 0.0).then_some(if self.seen.rtl { self.context.width - width } else { row.x0 });
+        Placed { seen: self.seen, y, shift: self.context.shift, scroll_mark, row: row.clone() }
+    }
+}
 
 /// Count the line a window just showed: laid out when a row of it was
 /// wrapped since BEFORE, else served.

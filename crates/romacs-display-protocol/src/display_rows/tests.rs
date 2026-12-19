@@ -92,3 +92,34 @@ fn a_glyph_keeps_its_slot_ink_and_edges() {
     let at: Vec<usize> = slots.into_iter().flat_map(|slot| RowInk::ALL.map(|ink| ink.at(slot))).collect();
     assert!(at.windows(2).all(|pair| pair[0] < pair[1]) && at[at.len() - 1] == 3 * usize::from(u16::MAX) + 2, "{at:?}");
 }
+
+#[test]
+fn shaped_rows_preserve_contextual_forms_and_logical_cursor_identity() {
+    use crate::font::{ResolvedFontId, ResolvedGlyph, ShapedSpan};
+    use crate::{CharCell, CursorStyle, WindowCursor};
+
+    let form = |id: u16| RowExtra::Shaped(ShapedSpan {
+        base: 'ب',
+        glyphs: [ResolvedGlyph {
+            resolved_font_id: ResolvedFontId(7), glyph_id: id.into(),
+            x: -0.5, y: 1.25, x_advance: 8.0, cluster_start: 0, cluster_end: 2,
+        }].into(),
+    });
+    let cell = |x, ch, byte| RowGlyph { byte, ..glyph(RowKind::Shaped, (x, 0.0, 0.0), ch, (0, RowInk::Face)) };
+    let row = DisplayRow::new(vec![cell(0.0, 0, 2), cell(8.0, 1, 0)], vec![form(42), form(43)]);
+    assert!(row.flags.shaped);
+    let placed = placed((2.0, 16.0), row.lasting());
+    let cursor = WindowCursor {
+        window_id: placed.window, x: 10.0, y: 16.0, width: 8.0, height: 16.0,
+        style: CursorStyle::FilledBox, color: Color::BLUE, cursor_fg: Color::BLACK, active: true,
+        char_cell: Some(CharCell { x: 10.0, width: 8.0, byte: Some(0) }),
+    };
+    for (index, item) in placed.glyphs().enumerate() {
+        let FrameGlyph::Shaped { span, .. } = &item else { panic!("lost shaped span") };
+        assert_eq!(span.glyphs[0].glyph_id.as_u16(), Some([42, 43][index]));
+        assert_eq!(item.ink_clip(), placed.clip);
+        assert_eq!(cursor.covers(&item), index == 1);
+        let wire = serde_json::to_string(&item).expect("serialize glyph");
+        assert_eq!(serde_json::from_str::<FrameGlyph>(&wire).expect("read glyph"), item);
+    }
+}

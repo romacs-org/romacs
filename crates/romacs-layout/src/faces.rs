@@ -93,7 +93,7 @@ impl std::fmt::Debug for Realized {
 }
 
 /// The ascent and height a character drawn in FONT adds to its row.
-fn rise_of(font: &ResolvedFont) -> (f32, f32) {
+pub(crate) fn rise_of(font: &ResolvedFont) -> (f32, f32) {
     let ascent = font.ascent_px.round();
     (ascent, ascent + font.descent_px.round())
 }
@@ -162,6 +162,11 @@ pub(crate) struct Faces {
 }
 
 impl Faces {
+    /// The exact instance selected by a binding, including its size and variations.
+    pub(crate) fn resolved(&self, id: ResolvedFontId) -> Option<&ResolvedFont> {
+        self.fonts.get(&id)
+    }
+
     /// Adopt `NO_FONT`; true when it changed, which drops every face: their
     /// glyphless glyphs were laid out under the old one.
     pub(crate) fn set_no_font(&mut self, no_font: &NoFont) -> bool {
@@ -256,6 +261,20 @@ fn realize(face: &Face, fallback: Option<(&str, u32)>, resolver: &mut FontResolv
 }
 
 impl Realized {
+    /// Use the same primary and fallback instances that publication binds.
+    /// ASCII in a fixed face has no individual binding.
+    pub(crate) fn shaping_font(&self, ch: char, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Option<ResolvedFontId> {
+        match self.bound(ch, faces, fonts) {
+            Bound::Font(glyph, _) => Some(glyph.resolved_font_id),
+            Bound::Cell if ch.is_ascii() => {
+                let primary = &self.font.as_ref()?.primary;
+                faces.fonts.entry(primary.id).or_insert_with(|| primary.clone());
+                Some(primary.id)
+            }
+            Bound::Cell | Bound::Glyphless(..) => None,
+        }
+    }
+
     /// FACE in character cells LINE tall and COL wide: its baseline at
     /// the row's bottom, no font, and no box that grows the row.
     fn cell(face: &Face, fallback: Option<(&str, u32)>, (line, col): (f32, f32)) -> Realized {
@@ -556,7 +575,11 @@ pub(crate) fn publish(table: &mut Table, shown: &[Shows], keep: &[bool], (frame,
         if shows.selector { wide.push('\u{1F600}'); }
         wide.sort_unstable();
         wide.dedup();
-        let unresolved: Vec<char> = wide.into_iter().filter(|&ch| !real.bind(frame, id, ch, faces, resolver)).collect();
+        let mut unresolved = Vec::new();
+        for (i, ch) in wide.into_iter().enumerate() {
+            crate::poll(i)?;
+            if !real.bind(frame, id, ch, faces, resolver) { unresolved.push(ch); }
+        }
         if real.per_glyph { bind_ascii(&real, frame, id, shows.ascii, faces, resolver); }
         if unresolved.is_empty() { continue; }
         bind_glyphless(&real, (index, id), (derived, count), &unresolved, (frame, &mut glyphless), faces, resolver)?;

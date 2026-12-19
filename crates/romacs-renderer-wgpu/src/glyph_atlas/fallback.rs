@@ -14,7 +14,7 @@ use romacs_display_protocol::face::{Face, FaceAttributes};
 use romacs_display_protocol::font::{FontSlantKind, ResolvedFont};
 use romacs_font::{FontRequest, FontResolver};
 
-use super::itemize::{Coverage, visual_runs};
+use romacs_font::itemize::{Coverage, visual_runs};
 
 use super::exact::ExactGlyph;
 use super::exact_shaping::shape_in_exact_face;

@@ -102,9 +102,13 @@ impl WgpuRenderer {
         Self::push_box_spans((&mut out.box_fills, &mut out.box_edges), params, &spans);
         let enable_subpixel = subpixel_allowed(atlas, params.frame_glyphs);
         let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None };
-        for (index, glyph) in glyphs.enumerate() {
+        let mut glyphs = glyphs.enumerate().peekable();
+        let mut previous = None;
+        while let Some((index, glyph)) = glyphs.next() {
             Self::push_glyph(&mut out, params, &bands, glyph);
-            text.tessellate_glyph(&mut out.text, index, glyph);
+            let next = glyphs.peek().map(|(_, g)| *g);
+            text.tessellate_glyph(&mut out.text, index, glyph, [previous, next]);
+            previous = Some(glyph);
         }
         out
     }
@@ -138,9 +142,9 @@ pub(in crate::renderer) fn count_text<'g>(glyphs: impl Iterator<Item = &'g Frame
     let mut rows: [(Option<(i64, u32)>, usize); 2] = Default::default();
     for glyph in glyphs {
         stats.total_frame_glyphs += 1;
-        if let FrameGlyph::Char { window_id, slot_id, row_role, composed, .. } = glyph {
+        if let FrameGlyph::Char { window_id, slot_id, row_role, .. } | FrameGlyph::Shaped { window_id, slot_id, row_role, .. } = glyph {
             stats.text_glyphs += 1;
-            stats.composed_glyphs += usize::from(composed.is_some());
+            stats.composed_glyphs += usize::from(matches!(glyph, FrameGlyph::Char { composed: Some(_), .. }));
             let (last, count) = &mut rows[usize::from(row_role.is_chrome())];
             let row = Some((window_id.get(), slot_id.row));
             if row != *last {

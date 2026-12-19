@@ -28,6 +28,7 @@ fn flags_of(glyph: &FrameGlyph) -> RowFlags {
         images: matches!(glyph, FrameGlyph::Image { .. }),
         surfaces: matches!(glyph, FrameGlyph::Surface { .. }),
         composed: false,
+        shaped: matches!(glyph, FrameGlyph::Shaped { .. }),
         marks: matches!(glyph, FrameGlyph::Stretch { tree, rule, .. } if tree.is_some() || rule.is_some()),
     }
 }
@@ -36,6 +37,7 @@ fn add(flags: &mut RowFlags, other: RowFlags) {
     flags.images |= other.images;
     flags.surfaces |= other.surfaces;
     flags.composed |= other.composed;
+    flags.shaped |= other.shaped;
     flags.marks |= other.marks;
 }
 

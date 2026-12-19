@@ -272,10 +272,8 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
     let selected = vm.selected_root_id();
     for root in vm.native_roots().into_iter().filter(|r| r.visible) {
         let id = root.id;
-        if id == selected {
-            host.borrow_mut().roots.clear_peer(id);
-            continue;
-        }
+        if id == selected { continue; }
+        romacs_layout_input::cancel::check()?;
         let lost = paints.images.borrow().must_repaint(paints.sender, id);
         let current = !lost && !stale(vm, host, id);
         if vm.root_size(id).is_none() { continue; }
@@ -288,11 +286,14 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
         let snapshot = result?;
         let frame = Frame { snapshot: Rc::new(snapshot), selected: None, animations: vm.text_animations()? };
         let accepted = vm.display_acceptance()?;
-        if let Some(w) = host.borrow_mut().roots.windows.get_mut(&id) { w.accepted = Some(accepted); }
-        if !lost && host.borrow().roots.keep_peer(vm, id, Some(&frame))? { continue; }
+        if !lost && host.borrow().roots.keep_peer(vm, id, Some(&frame))? {
+            if let Some(w) = host.borrow_mut().roots.windows.get_mut(&id) { w.accepted = Some(accepted); }
+            continue;
+        }
         let p = next_presentation(host)?;
         let shown = paint(&mut engine.borrow_mut(), vm, paints, p, frame, Wait::Peer, &mut None)?;
         if let Some(w) = host.borrow_mut().roots.windows.get_mut(&id) {
+            w.accepted = Some(accepted);
             w.pending = Some(p);
             w.shown = Some(shown);
         }

@@ -1475,11 +1475,49 @@ instead of deleted."
 Called with one argument LINES.
 Insert the region as a list of lines.")
 
+(defun simple--composed-char-count (n)
+  "Count characters spanning N forward compositions from point."
+  (let* ((start (point)) (pos start))
+    (dotimes (_ n)
+      (let ((cmp (find-composition pos)))
+        (setq pos
+              (cond ((null cmp) (1+ pos))
+                    ((and (= (length cmp) 3) (booleanp (nth 2 cmp))) (cadr cmp))
+                    ((<= (cadr cmp) pos) (1+ pos))
+                    (t (lgstring-glyph-boundary (nth 2 cmp) (car cmp) (1+ pos)))))))
+    (- pos start)))
+
+(defun simple--delete-chars (n killflag backward interactivep)
+  "Delete N characters, counting graphemes when INTERACTIVEP.
+BACKWARD reverses direction.  KILLFLAG saves deleted text."
+  (unless (integerp n)
+    (signal 'wrong-type-argument (list 'integerp n)))
+  (if (and (use-region-p) delete-active-region (= n 1))
+      (if (eq delete-active-region 'kill)
+          (kill-region (region-beginning) (region-end) 'region)
+        (funcall region-extract-function 'delete-only))
+    (let* ((delta (if backward (- n) n))
+           (count (cond (interactivep (romacs--grapheme-char-count delta))
+                        ((and (not backward) (> n 0)) (simple--composed-char-count n))
+                        (t delta))))
+      (if (and backward overwrite-mode (> n 0)
+               (not (memq (char-before) '(?\t ?\n)))
+               (not (eolp)))
+          (let ((ocol (current-column)))
+            (delete-char count killflag)
+            (save-excursion
+              (insert-char ?\s (- ocol (current-column)) nil)))
+        (delete-char count killflag)))))
+
 (defun delete-backward-char (n &optional killflag)
   "Delete the previous N characters (following if N is negative).
 If Transient Mark mode is enabled, the mark is active, and N is 1,
 delete the text in the region and deactivate the mark instead.
 To disable this, set option `delete-active-region' to nil.
+
+Interactively, count extended grapheme clusters in logical order.
+From inside a cluster, delete up to its boundary in that direction.
+Lisp calls count individual characters.
 
 Optional second arg KILLFLAG, if non-nil, means to kill (save in
 kill ring) instead of delete.  If called interactively, a numeric
@@ -1495,27 +1533,7 @@ tabs with spaces so as to back over columns, unless point is at
 the end of the line."
   (declare (interactive-only delete-char))
   (interactive "p\nP")
-  (unless (integerp n)
-    (signal 'wrong-type-argument (list 'integerp n)))
-  (cond ((and (use-region-p)
-	      delete-active-region
-	      (= n 1))
-	 ;; If a region is active, kill or delete it.
-	 (if (eq delete-active-region 'kill)
-	     (kill-region (region-beginning) (region-end) 'region)
-           (funcall region-extract-function 'delete-only)))
-	;; In Overwrite mode, maybe untabify while deleting
-	((null (or (null overwrite-mode)
-		   (<= n 0)
-		   (memq (char-before) '(?\t ?\n))
-		   (eobp)
-		   (eq (char-after) ?\n)))
-	 (let ((ocol (current-column)))
-           (delete-char (- n) killflag)
-	   (save-excursion
-	     (insert-char ?\s (- ocol (current-column)) nil))))
-	;; Otherwise, do simple deletion.
-	(t (delete-char (- n) killflag))))
+  (simple--delete-chars n killflag t (called-interactively-p 'any)))
 
 (defun delete-forward-char (n &optional killflag)
   "Delete the following N characters (previous if N is negative).
@@ -1523,10 +1541,9 @@ If Transient Mark mode is enabled, the mark is active, and N is 1,
 delete the text in the region and deactivate the mark instead.
 To disable this, set variable `delete-active-region' to nil.
 
-If N is positive, characters composed into a single grapheme cluster
-count as a single character and are deleted together.  Thus,
-\"\\[universal-argument] 2 \\[delete-forward-char]\" when two grapheme clusters follow point will
-delete the characters composed into both of the grapheme clusters.
+Interactively, count extended grapheme clusters in logical order.
+From inside a cluster, delete up to its boundary in that direction.
+Positive N in a direct Lisp call counts compositions as single characters.
 
 Optional second arg KILLFLAG non-nil means to kill (save in kill
 ring) instead of delete.  If called interactively, a numeric
@@ -1538,47 +1555,7 @@ When killing, the killed text is filtered by
 the actual saved text might be different from what was killed."
   (declare (interactive-only delete-char))
   (interactive "p\nP")
-  (unless (integerp n)
-    (signal 'wrong-type-argument (list 'integerp n)))
-  (cond ((and (use-region-p)
-	      delete-active-region
-	      (= n 1))
-	 ;; If a region is active, kill or delete it.
-	 (if (eq delete-active-region 'kill)
-	     (kill-region (region-beginning) (region-end) 'region)
-	   (funcall region-extract-function 'delete-only)))
-
-	;; For forward deletion, treat composed characters as a single
-	;; character to delete.
-        ((>= n 1)
-         (let ((pos (point))
-               start cmp)
-           (setq start pos)
-           (while (> n 0)
-             ;; 'find-composition' will return (FROM TO ....) or nil.
-             (setq cmp (find-composition pos))
-             (setq pos
-                   (if cmp
-                       (let ((from (car cmp))
-                             (to (cadr cmp)))
-                         (cond
-                          ((and (= (length cmp) 3) ; static composition
-                                (booleanp (nth 2 cmp)))
-                           to)
-                          ;; TO can be at POS, in which case we want
-                          ;; to make sure we advance at least by 1
-                          ;; character.
-                          ((<= to pos)
-                           (1+ pos))
-                          (t
-                           (lgstring-glyph-boundary (nth 2 cmp)
-                                                    from (1+ pos)))))
-                     (1+ pos)))
-             (setq n (1- n)))
-           (delete-char (- pos start) killflag)))
-
-	;; Otherwise, do simple deletion.
-	(t (delete-char n killflag))))
+  (simple--delete-chars n killflag nil (called-interactively-p 'any)))
 
 (defun mark-whole-buffer ()
   "Put point at beginning and mark at end of buffer.
@@ -3235,11 +3212,7 @@ previous element of the minibuffer history in the minibuffer."
 	   ;; logical line, so the next `previous-line-or-history-element'
 	   ;; would move to the previous history element, not to a possible upper
 	   ;; visual line from the end of logical line in `line-move-visual' mode.
-	   (end-of-visual-line)
-	   ;; Since `end-of-visual-line' puts the cursor at the beginning
-	   ;; of the next visual line, move it one char back to the end
-	   ;; of the first visual line (bug#22544).
-	   (unless (eolp) (backward-char 1))))))))
+	   (end-of-visual-line)))))))
 
 (defun next-complete-history-element (n)
   "Get next history element that completes the minibuffer before the point.
@@ -6885,6 +6858,41 @@ Can be `untabify' -- turn a tab to many spaces, then delete one space;
   :version "20.3"
   :group 'killing)
 
+(defun simple--backward-count (arg interactivep)
+  "Return the character count for ARG backward steps."
+  (if interactivep (- (romacs--grapheme-char-count (- arg))) arg))
+
+(defun simple--untabify-count (arg interactivep)
+  "Expand tabs reached by ARG backward steps and return characters to delete."
+  (let* ((n (simple--backward-count arg interactivep))
+         (limit (max (point-min) (- (point) n))))
+    (if (or (<= n 0)
+            (save-excursion
+              (skip-chars-backward "^\t" limit)
+              (= (point) limit)))
+        n
+      (let ((target
+             (save-excursion
+               (while (and (> arg 0) (not (bobp)))
+                 (when (= (preceding-char) ?\t)
+                   (let ((col (current-column)))
+                     (backward-char)
+                     (insert-char ?\s (- col (current-column)))
+                     (delete-char 1)))
+                 (backward-char (simple--backward-count 1 interactivep))
+                 (setq arg (1- arg)))
+               (- (point) arg))))
+        (- (point) target)))))
+
+(defun simple--hungry-count (arg skip interactivep)
+  "Count a run of SKIP characters as one of ARG backward steps."
+  (let ((oldpt (point)))
+    (save-excursion
+      (skip-chars-backward skip)
+      (constrain-to-field nil oldpt)
+      (let ((wh (- oldpt (point))))
+        (+ wh (simple--backward-count (if (zerop wh) arg (1- arg)) interactivep))))))
+
 (defun backward-delete-char-untabify (arg &optional killp)
   "Delete characters backward, changing tabs into spaces.
 The exact behavior depends on `backward-delete-char-untabify-method'.
@@ -6895,39 +6903,20 @@ If Transient Mark mode is enabled, the mark is active, and ARG is 1,
 delete the text in the region and deactivate the mark instead.
 To disable this, set option `delete-active-region' to nil.
 
-Interactively, ARG is the prefix arg (default 1)
-and KILLP is t if a prefix arg was specified."
+Interactively, ARG counts logical graphemes (default 1).
+A hungry whitespace run counts as one.  A prefix also sets KILLP."
   (interactive "*p\nP")
-  (if (and (use-region-p)
-           delete-active-region
-           (= arg 1))
-      ;; Delete the text of the region and deactivate the mark, in the
-      ;; same way that `delete-backward-char' does.
-      (with-no-warnings (delete-backward-char 1 killp))
-    (when (eq backward-delete-char-untabify-method 'untabify)
-      (let ((count arg))
-        (save-excursion
-	  (while (and (> count 0) (not (bobp)))
-	    (if (= (preceding-char) ?\t)
-	        (let ((col (current-column)))
-		  (forward-char -1)
-		  (setq col (- col (current-column)))
-		  (insert-char ?\s col)
-		  (delete-char 1)))
-	    (forward-char -1)
-	    (setq count (1- count))))))
-    (let* ((skip (cond ((eq backward-delete-char-untabify-method 'hungry) " \t")
-                       ((eq backward-delete-char-untabify-method 'all)
-                        " \t\n\r")))
-           (n (if skip
-                  (let* ((oldpt (point))
-                         (wh (- oldpt (save-excursion
-                                        (skip-chars-backward skip)
-                                        (constrain-to-field nil oldpt)))))
-                    (+ arg (if (zerop wh) 0 (1- wh))))
-                arg)))
-      ;; Avoid warning about delete-backward-char
-      (with-no-warnings (delete-backward-char n killp)))))
+  (let* ((interactivep (called-interactively-p 'any))
+         (n (cond ((and (use-region-p) delete-active-region (= arg 1)) 1)
+                  ((and interactivep (<= arg 0)) (simple--backward-count arg t))
+                  ((eq backward-delete-char-untabify-method 'untabify)
+                   (simple--untabify-count arg interactivep))
+                  ((eq backward-delete-char-untabify-method 'hungry)
+                   (simple--hungry-count arg " \t" interactivep))
+                  ((eq backward-delete-char-untabify-method 'all)
+                   (simple--hungry-count arg " \t\n\r" interactivep))
+                  (t (simple--backward-count arg interactivep)))))
+    (with-no-warnings (delete-backward-char n killp))))
 
 (defun char-uppercase-p (char)
   "Return non-nil if CHAR is an upper-case character.
@@ -8394,6 +8383,17 @@ a buffer-local setting."
 
 ;;; Editing based on visual lines, as opposed to logical lines.
 
+(defun simple--visual-row-end (&optional exclusive)
+  "Return the current row's last cursor position.
+At a soft wrap, EXCLUSIVE requests the position after the last grapheme
+instead, so a kill includes that grapheme."
+  (save-excursion
+    (cond (truncate-lines (line-end-position))
+          ((zerop (vertical-motion 1)) (point))
+          ((bolp) (1- (point)))
+          (exclusive (point))
+          (t (+ (point) (romacs--grapheme-char-count -1))))))
+
 (defun end-of-visual-line (&optional n)
   "Move point to end of current visual line.
 With argument N not nil or 1, move forward N - 1 visual lines first.
@@ -8406,7 +8406,7 @@ To ignore intangibility, bind `inhibit-point-motion-hooks' to t."
 	(line-move (1- n) t)))
   ;; Unlike `move-beginning-of-line', `move-end-of-line' doesn't
   ;; constrain to field boundaries, so we don't either.
-  (vertical-motion (cons (window-width) 0)))
+  (goto-char (simple--visual-row-end)))
 
 (defun beginning-of-visual-line (&optional n)
   "Move point to beginning of current visual line.
@@ -8448,28 +8448,12 @@ even beep.)"
   ;; Like in `kill-line', it's better to move point to the other end
   ;; of the kill before killing.
   (let ((opoint (point))
-        (kill-whole-line (and kill-whole-line (bolp)))
-        (orig-vlnum (cdr (nth 6 (posn-at-point)))))
+        (kill-whole-line (and kill-whole-line (bolp))))
     (if arg
-	(vertical-motion (prefix-numeric-value arg))
-      (end-of-visual-line 1)
-      (if (= (point) opoint)
-	  (vertical-motion 1)
-        ;; The first condition below verifies we are still on the same
-        ;; screen line, i.e. that the line isn't continued, and that
-        ;; end-of-visual-line didn't overshoot due to complications
-        ;; like display or overlay strings, intangible text, etc.:
-        ;; otherwise, we don't want to kill a character that's
-        ;; unrelated to the place where the visual line wraps.
-        (and (numberp (cdr (nth 6 (posn-at-point))))
-             (= (cdr (nth 6 (posn-at-point))) orig-vlnum)
-             ;; Make sure we delete the character where the line wraps
-             ;; under visual-line-mode, be it whitespace or a
-             ;; character whose category set permits wrapping at it.
-             (or (looking-at-p "[ \t]")
-                 (and word-wrap-by-category
-                      (aref (char-category-set (following-char)) ?\|)))
-             (forward-char))))
+        (vertical-motion (prefix-numeric-value arg))
+      (goto-char (simple--visual-row-end t))
+      (when (= (point) opoint)
+        (vertical-motion 1)))
     (kill-region opoint (if (and kill-whole-line (= (following-char) ?\n))
 			    (1+ (point))
 			  (point)))))

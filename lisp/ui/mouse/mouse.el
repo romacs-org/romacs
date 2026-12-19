@@ -1591,12 +1591,12 @@ point determined by `mouse-select-region-move-to-beginning'."
   (if (and promote-to-region (> (event-click-count event) 1))
       (progn
         (mouse-set-region event)
-        (when mouse-select-region-move-to-beginning
-          (when (> (posn-point (event-start event)) (region-beginning))
-            (exchange-point-and-mark))))
-    ;; Use event-end in case called from mouse-drag-region.
-    ;; If EVENT is a click, event-end and event-start give same value.
-    (posn-set-point (event-end event))))
+        (when (and mouse-select-region-move-to-beginning
+                   (> (posn-point (event-start event)) (region-beginning)))
+          (exchange-point-and-mark)))
+    (let ((end (event-end event)))
+      (prog1 (posn-set-point end)
+        (when (eq (car-safe event) 'mouse-1) (romacs--mouse-caret end))))))
 
 (defvar mouse-last-region-beg nil)
 (defvar mouse-last-region-end nil)

@@ -31,6 +31,11 @@ pub enum Slice<'a> {
 /// Scratch `&mut Vec` sinks avoid steady-state allocations and keep the trait
 /// usable through `dyn LayoutHost`.
 pub trait TextView {
+    /// Certify that the entire accessible hard line at AT needs no
+    /// direction analysis or shaping under an LTR base.
+    fn simple_ltr(&self, _at: usize) -> bool { false }
+    /// Automatic paragraph base, accounting for lines outside the query.
+    fn paragraph_rtl(&self, _at: usize) -> Option<bool> { None }
     /// Accessible byte range (`BEGV..ZV` for a buffer, `0..len` for a slice).
     fn bounds(&self) -> Range<usize>;
     /// Certify that RANGE holds only single-byte printable ASCII in
@@ -192,8 +197,9 @@ impl TextView for SliceView<'_> {
 }
 
 /// Borrowed window and font context for pure layout queries over `TextView`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct WindowCtx<'a> {
+    pub bidi: crate::BidiPolicy,
     pub window_id: u64,
     pub width: u32,
     pub body_height: f32,
@@ -206,6 +212,9 @@ pub struct WindowCtx<'a> {
     pub line_glyphs: [Option<char>; 2],
     pub line_numbers: Option<&'a LineNumbers>,
     pub faces: &'a [Face],
+    /// Window start in this view's bytes. Point and arrow queries share
+    /// the first painted row even when it starts inside a natural row.
+    pub start_byte: Option<usize>,
     pub point_byte: Option<usize>,
     pub font_selection: FontSelectionState,
     pub font_alternatives: &'a FontAlternativeState,
@@ -231,6 +240,12 @@ pub enum Query {
     PositionAtXy { win_start: usize, x: f32, y: f32 },
     /// Place `pos` on its row (`PointPlace`).
     XOf { pos: usize },
+    /// The split boundary immediately before or after a cell start.
+    Split { win_start: usize, pos: usize, before: bool },
+    /// Step one editable display cell to the physical right or left.
+    /// ANCHOR is the half-open display range sharing POS's source byte,
+    /// when a replacement or overlay string gives it several cells.
+    Visual { pos: usize, right: bool, anchor: Option<(usize, usize)> },
     /// Visibility and cursor rectangle of `pos` (or the last visible row if
     /// `None`) in a window starting at `start`.
     Visible { start: usize, pos: Option<usize> },
@@ -261,10 +276,25 @@ pub enum Reply {
     PositionAt(usize),
     PositionAtXy(Option<PlacedPos>),
     XOf(PointPlace),
+    Split(Option<Split>),
+    /// The display byte at the adjacent visual stop.
+    Visual(usize),
+    /// No stop in this direction within the accessible text.
+    VisualBoundary { end: bool },
     Visible(Option<PlacedPos>),
     Start(usize),
     Centre(Option<usize>),
     JustVisible(Visibility),
+}
+
+/// A single logical boundary with two physical positions on one row.
+/// CELL is the preceding editable grapheme, POINT the following one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Split {
+    pub cell: usize,
+    pub point: usize,
+    pub cell_rtl: bool,
+    pub row_rtl: bool,
 }
 
 /// Result of `Query::JustVisible`.

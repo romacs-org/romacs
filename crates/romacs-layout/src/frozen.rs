@@ -80,6 +80,10 @@ pub(crate) fn freeze(ops: &[Op], line: &LineText) -> DisplayRow {
             ch: extra(RowExtra::Composed { text: text.clone(), base: *ch }), byte: byte.unwrap_or(RowGlyph::NO_BYTE),
             ..frozen(RowKind::Composed, (*x, 0.0, *dy), (*width, *height, *ascent), (Ink::Face(*slot), *edges))
         },
+        Op::Shaped { span, x, dy, width, height, ascent, slot, edges, byte } => RowGlyph {
+            ch: extra(RowExtra::Shaped(span.clone())), byte: byte.unwrap_or(RowGlyph::NO_BYTE),
+            ..frozen(RowKind::Shaped, (*x, 0.0, *dy), (*width, *height, *ascent), (Ink::Face(*slot), *edges))
+        },
         Op::Stretch { x, y, dy, width, height, fill: colour, ink, edges, tree, rule } => RowGlyph {
             ch: extra(RowExtra::Stretch { bg: fill(*colour), tree: tree.clone(), rule: *rule }),
             ..frozen(RowKind::Stretch, (*x, *y, *dy), (*width, *height, 0.0), (*ink, *edges))
@@ -114,7 +118,7 @@ pub(crate) fn place(frame: &mut FrameGlyphBuilder<'_>, (row, slots): (&Arc<Displ
                     window: &Window, fonts: &mut Fonts<'_>) {
     let palette = window.ids.palette(slots);
     // Only characters ink under it: a row of none has none.
-    let mut chars = row.glyphs.iter().filter(|glyph| matches!(glyph.kind, RowKind::Char | RowKind::Composed)).peekable();
+    let mut chars = row.glyphs.iter().filter(|glyph| matches!(glyph.kind, RowKind::Char | RowKind::Composed | RowKind::Shaped)).peekable();
     let ink_clip = chars.peek().is_some()
         .then(|| ink::widened(window.area, window.room, (scrolled, truncated), chars.map(|glyph| (origin.0 + glyph.x, glyph.width))))
         .flatten();

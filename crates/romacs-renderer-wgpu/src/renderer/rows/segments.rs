@@ -122,7 +122,7 @@ fn cell(glyph: &FrameGlyph) -> Option<Rect> {
 /// The frame rows GLYPH's clips let it draw in.
 fn clip_rows(glyph: &FrameGlyph) -> (f32, f32) {
     let ink = match glyph {
-        FrameGlyph::Char { ink_clip, .. } => *ink_clip,
+        FrameGlyph::Char { ink_clip, .. } | FrameGlyph::Shaped { ink_clip, .. } => *ink_clip,
         _ => None,
     };
     let ((a, b), (c, d)) = (rows_of(glyph.clip_rect()), rows_of(ink));
@@ -141,7 +141,7 @@ pub(super) fn opened(glyph: &FrameGlyph) -> FrameGlyph {
     };
     let mut glyph = glyph.clone();
     match &mut glyph {
-        FrameGlyph::Char { clip_rect, ink_clip, .. } => {
+        FrameGlyph::Char { clip_rect, ink_clip, .. } | FrameGlyph::Shaped { clip_rect, ink_clip, .. } => {
             open(clip_rect);
             open(ink_clip);
         }

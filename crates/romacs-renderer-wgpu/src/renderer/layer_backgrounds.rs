@@ -213,7 +213,7 @@ impl RowBgBandsBuilder {
     /// Note GLYPH of FRAME, whose faces are FACES.
     pub(super) fn note(&mut self, frame: &FrameGlyphBuffer, faces: &FrameFaceMap, glyph: &FrameGlyph) {
         match glyph {
-            FrameGlyph::Char { window_id, y, height, baseline, face_id, row_role, .. } if !row_role.is_chrome() => {
+            FrameGlyph::Char { window_id, y, height, baseline, face_id, row_role, .. } | FrameGlyph::Shaped { window_id, y, height, baseline, face_id, row_role, .. } if !row_role.is_chrome() => {
                 let Some(bg) = self.banded_background(frame, faces, *face_id) else { return };
                 let (key, bottom) = ((window_id.get(), baseline.to_bits(), bg), *y + *height);
                 if let Some((last_key, top, bot, mixed, _)) = &mut self.last_row
@@ -374,12 +374,12 @@ impl WgpuRenderer {
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
                 Self::add_paint_rect(&mut out.stretch, bg, paint, dx, dy);
             }
-            FrameGlyph::Char { x, y, width, height, face_id, row_role, clip_rect, .. } if row_role.is_chrome() => {
+            FrameGlyph::Char { x, y, width, height, face_id, row_role, clip_rect, .. } | FrameGlyph::Shaped { x, y, width, height, face_id, row_role, clip_rect, .. } if row_role.is_chrome() => {
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
                 let rf = cached_face(&mut out.chrome_face, frame, paint.face_id());
                 Self::add_paint_rect(&mut out.chrome_char, &rf.bg, paint, dx, dy);
             }
-            FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, clip_rect, .. } => {
+            FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, clip_rect, .. } | FrameGlyph::Shaped { window_id, x, y, baseline, width, height, face_id, clip_rect, .. } => {
                 let rf = cached_face(&mut out.text_face, frame, *face_id);
                 let (by, bh) = bands.char_span(*window_id, *face_id, faces, *baseline, rf.bg, *y, *height);
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);

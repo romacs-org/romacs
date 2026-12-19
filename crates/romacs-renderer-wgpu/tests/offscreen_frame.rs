@@ -27,6 +27,8 @@ mod row_cache_test;
 mod row_moves_test;
 #[path = "offscreen_frame/row_scenes_test.rs"]
 mod row_scenes_test;
+#[path = "offscreen_frame/shaped_test.rs"]
+mod shaped_test;
 #[path = "offscreen_frame/steady_state_test.rs"]
 mod steady_state_test;
 use romacs_display_protocol::frame_glyphs::{

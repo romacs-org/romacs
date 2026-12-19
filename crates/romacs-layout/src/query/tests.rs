@@ -1,4 +1,8 @@
+mod bidi_geometry;
 mod cells;
+mod directions;
+mod forced_start;
+mod visual;
 
 use super::*;
 use romacs_layout_input::{
@@ -30,9 +34,10 @@ impl CtxHold {
     }
     fn ctx(&self, width: u32, body_height: f32, wrap: LineWrap, hscroll: Hscroll) -> WindowCtx<'_> {
         WindowCtx {
+            bidi: romacs_layout_input::BidiPolicy::default(),
             window_id: 1, width, body_height, vscroll_px: 0, hscroll, wrap, tab_width: 8,
             left_fringe: 8, right_fringe: 8, line_glyphs: [None; 2],
-            line_numbers: self.line_numbers.as_ref(), faces: &self.faces, point_byte: None,
+            line_numbers: self.line_numbers.as_ref(), faces: &self.faces, start_byte: None, point_byte: None,
             font_selection: FontSelectionState::default(), font_alternatives: &self.alts,
             fontsets: &self.fontsets, no_font: &self.no_font,
         }
@@ -43,9 +48,10 @@ fn plain_slice(s: &str) -> TextSlice {
     TextSlice { utf8: s.into(), face_runs: vec![], raw: vec![], extends: vec![] }
 }
 
-struct CountingSlice<'a> { inner: SliceView<'a>, bytes_read: Cell<usize>, scan_bytes: Cell<usize> }
+struct CountingSlice<'a> { inner: SliceView<'a>, ascii: bool, bytes_read: Cell<usize>, scan_bytes: Cell<usize> }
 
 impl TextView for CountingSlice<'_> {
+    fn simple_ltr(&self, _: usize) -> bool { self.ascii }
     fn bounds(&self) -> Range<usize> { self.inner.bounds() }
     fn slices<'a>(&'a self, range: Range<usize>, out: &mut Vec<Slice<'a>>) {
         self.bytes_read.set(self.bytes_read.get() + range.end.saturating_sub(range.start));
@@ -209,7 +215,7 @@ fn long_truncated_line_reads_bounded_prefix_only() {
     let counts = [10_000, 1_000_000].map(|len| {
         let s = format!("before\n{}\nafter\n", "x".repeat(len));
         let slice = plain_slice(&s);
-        let view = CountingSlice { inner: SliceView::new(&slice), bytes_read: Cell::new(0), scan_bytes: Cell::new(0) };
+        let view = CountingSlice { inner: SliceView::new(&slice), ascii: s.is_ascii(), bytes_read: Cell::new(0), scan_bytes: Cell::new(0) };
         // Row-0 visible and hit-test on a huge truncated line must neither scan backward nor forward past the prefix.
         let mid_start = 7 + len / 2;
         let vis0 = q_vis(&mut engine, &view, &ctx, mid_start, Some(mid_start + 3)).unwrap();

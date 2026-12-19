@@ -24,6 +24,8 @@ impl<'a> Indexed<'a> {
 }
 
 impl TextView for Indexed<'_> {
+    fn simple_ltr(&self, _: usize) -> bool { true }
+
     fn bounds(&self) -> Range<usize> { self.inner.bounds() }
 
     fn plain_ascii(&self, range: Range<usize>) -> Result<bool, String> {
@@ -283,4 +285,23 @@ fn truncated_projection_preserves_point_shift_and_skips_only_hidden_tails() {
     assert!(view.fetched.get() < 1024);
     ctx.point_byte = Some(15000);
     assert_eq!(engine.query(&view, &ctx, &OneColumn, q).unwrap(), Reply::Projection(None));
+}
+
+#[test]
+fn certified_ascii_still_honours_a_right_to_left_base() {
+    use romacs_layout_input::{BidiPolicy, Reply};
+    let text = plain_slice(&"-".repeat(512));
+    let view = Indexed::new(&text);
+    let (mut engine, hold) = (LayoutEngine::cells(10, 10), CtxHold::new());
+    let q = Query::Project { start: 0, limit: text.utf8.len(), rows: 2 };
+    for wrap in [LineWrap::Window, LineWrap::Truncate] {
+        let mut ctx = hold.ctx(80, 20.0, wrap, Hscroll::default());
+        ctx.bidi = BidiPolicy::fixed(true);
+        assert_eq!(engine.query(&view, &ctx, &OneColumn, q).unwrap(), Reply::Projection(None));
+        let place = super::q_x(&mut engine, &view, &ctx, 0);
+        assert_eq!(crate::Px(place.x), crate::Px(70.0));
+        ctx.bidi = BidiPolicy::disabled();
+        let place = super::q_x(&mut engine, &view, &ctx, 0);
+        assert_eq!(crate::Px(place.x), crate::Px(0.0));
+    }
 }

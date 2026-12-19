@@ -251,6 +251,17 @@ pub struct ResolvedGlyph {
     pub cluster_end: u32,
 }
 
+/// The exact glyphs visible through one editable cell. Layout has already
+/// resolved joining, direction, fallback and mirroring. Each X is relative
+/// to the cell's left edge, Y is positive above its baseline. A ligature
+/// spanning cells appears in each, with X shifted to keep one pen position.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ShapedSpan {
+    /// First source character, unchanged by shaping.
+    pub base: char,
+    pub glyphs: std::sync::Arc<[ResolvedGlyph]>,
+}
+
 /// Per-frame shaped composed-cluster table: `face_id → cluster text →
 /// shaped glyphs`.
 ///

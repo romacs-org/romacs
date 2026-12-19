@@ -1,7 +1,6 @@
 //! xdisp.c `Fcurrent_bidi_paragraph_direction` over `romacs_core::bidi`'s search.
 use super::{Fault, Leaf, Value};
 use crate::data::Object;
-use romacs_core::bidi::{self, Direction, Re};
 
 impl Leaf<'_> {
     /// `current-bidi-paragraph-direction`: BUFFER's (default the current
@@ -32,23 +31,7 @@ impl Leaf<'_> {
         }
         let given = var(self, "bidi-paragraph-direction")?;
         if given != Value::NIL { return Ok(given); }
-        let regexp = |leaf: &mut Self, name: &str, default: &str| -> std::result::Result<Value, Fault> {
-            let value = var(leaf, name)?;
-            Ok(if leaf.is_readable_string(value) { value }
-                else { leaf.vm.allocate_object(Object::String(Box::new(crate::data::LispString::new(default)))) })
-        };
-        // The trailing blank's pattern is no option: always the default.
-        let patterns = [regexp(self, "bidi-paragraph-start-re", bidi::START_RE)?,
-            regexp(self, "bidi-paragraph-separate-re", bidi::SEPARATE_RE)?,
-            self.vm.allocate_object(Object::String(Box::new(crate::data::LispString::new(bidi::TRAILING_BLANK_RE))))];
-        let direction = self.vm.with_buffer_looking_at(&patterns, |text, point, looks| {
-            bidi::paragraph_direction(text, point, &mut |re, at| looks(re as usize, at))
-        })?;
-        Ok(match direction {
-            Direction::LeftToRight => left,
-            Direction::RightToLeft => self.intern("right-to-left"),
-        })
+        let rtl = self.vm.with_paragraphs(None, |_, point, base| base(point))?;
+        Ok(if rtl { self.intern("right-to-left") } else { left })
     }
 }
-
-const _: () = assert!(Re::Start as usize == 0 && Re::Separate as usize == 1 && Re::TrailingBlank as usize == 2);

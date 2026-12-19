@@ -20,8 +20,8 @@ impl Pass<'_, '_> {
         };
         if n == 0 {
             let mut handle = self.read_line(kept, cur, zv, false, None)?;
-            let i = handle.row_holding(from.saturating_sub(handle.start), kept);
-            let Some(row) = handle.row(i, kept) else { return Ok(MotionRows { pos: from, moved: 0, height: self.metrics0.1, next: handle.next_line_start(self.view, zv) }); };
+            let i = handle.row_holding(from.saturating_sub(handle.start), kept)?;
+            let Some(row) = handle.row(i, kept)? else { return Ok(MotionRows { pos: from, moved: 0, height: self.metrics0.1, next: handle.next_line_start(self.view, zv) }); };
             let rstart = handle.start + row.restart.at;
             let next = if rstart > from { Some(rstart) } else { row_next(&handle, &row) };
             let (pos, height) = if rstart <= from { (rstart, row.height) } else { (from, self.metrics0.1) };
@@ -30,11 +30,11 @@ impl Pass<'_, '_> {
         loop {
             let mut handle = self.read_line(kept, cur, zv, false, None)?;
             let base = if past_from { 0 } else {
-                let i = handle.row_holding(from.saturating_sub(handle.start), kept);
-                match handle.row(i, kept) { Some(r) if handle.start + r.restart.at <= from => { last_h = r.height; i + 1 } _ => i }
+                let i = handle.row_holding(from.saturating_sub(handle.start), kept)?;
+                match handle.row(i, kept)? { Some(r) if handle.start + r.restart.at <= from => { last_h = r.height; i + 1 } _ => i }
             };
             let want = usize::try_from(n - moved).unwrap_or(usize::MAX);
-            if let Some(row) = handle.row(base.saturating_add(want - 1), kept) {
+            if let Some(row) = handle.row(base.saturating_add(want - 1), kept)? {
                 return Ok(MotionRows { pos: handle.start + row.restart.at, moved: n, height: row.height, next: row_next(&handle, &row) });
             }
             let (len, tail_h) = handle.len_and_last_height(kept);
@@ -63,8 +63,8 @@ impl Pass<'_, '_> {
         while left > 0 && cur_line > bounds.start {
             let prev_start = line_start(self.view, cur_line - 1);
             let mut handle = self.read_line(kept, prev_start, cur_line, false, None)?;
-            let count = handle.row_holding(usize::MAX, kept) + 1;
-            let (pos, height) = handle.geometry(count.saturating_sub(left), kept).unwrap_or((handle.start, self.metrics0.1));
+            let count = handle.row_holding(usize::MAX, kept)? + 1;
+            let (pos, height) = handle.geometry(count.saturating_sub(left), kept)?.unwrap_or((handle.start, self.metrics0.1));
             if count >= left { return Ok(MotionRows { pos, moved: n, height, next: None }); }
             (left, taken, top) = (left - count, taken + count, (pos, height));
             cur_line = prev_start;
@@ -77,8 +77,8 @@ impl Pass<'_, '_> {
     /// row when it has fewer: both found by a search of its rows.
     fn row_above(&mut self, kept: &mut Kept, start: usize, from: usize, want: usize) -> Result<(usize, (usize, f32)), String> {
         let mut handle = self.read_line(kept, start, self.view.bounds().end, false, None)?;
-        let at = handle.row_holding(from.saturating_sub(handle.start), kept);
-        let row = handle.geometry(at.saturating_sub(want), kept);
+        let at = handle.row_holding(from.saturating_sub(handle.start), kept)?;
+        let row = handle.geometry(at.saturating_sub(want), kept)?;
         Ok((at, row.unwrap_or((handle.start, self.metrics0.1))))
     }
 
@@ -89,7 +89,7 @@ impl Pass<'_, '_> {
             if y_limit.is_some_and(|limit| span.height >= limit) { break; }
             let mut handle = self.read_line(kept, span.end, to, false, None)?;
             let mut i = 0;
-            while let Some(row) = handle.row(i, kept) {
+            while let Some(row) = handle.row(i, kept)? {
                 span.widest = span.widest.max(row.pen);
                 span.rows.push(Row { start: handle.start + row.restart.at, y: span.height, height: row.height });
                 span.height += row.height;
@@ -119,19 +119,19 @@ impl Pass<'_, '_> {
         let bounds = self.view.bounds();
         let mut line = line_start(self.view, pos);
         let mut handle = self.read_line(kept, line, bounds.end, false, None)?;
-        let mut at = handle.row_holding(pos.saturating_sub(line), kept);
-        let (mut top, point_height) = handle.geometry(at, kept).unwrap_or((line, self.metrics0.1));
+        let mut at = handle.row_holding(pos.saturating_sub(line), kept)?;
+        let (mut top, point_height) = handle.geometry(at, kept)?.unwrap_or((line, self.metrics0.1));
         let (mut above, mut count) = (0.0, 0);
         loop {
             for i in (0..at).rev() {
-                let Some((start, height)) = handle.geometry(i, kept) else { continue };
+                let Some((start, height)) = handle.geometry(i, kept)? else { continue };
                 if !can_add(above, height, count, point_height) { return Ok(top); }
                 (top, above, count) = (start, above + height, count + 1);
             }
             if line <= bounds.start || !can_add(above, 0.001, count, point_height) { return Ok(top); }
             let prev = line_start(self.view, line - 1);
             handle = self.read_line(kept, prev, line, false, None)?;
-            at = handle.row_holding(usize::MAX, kept) + 1;
+            at = handle.row_holding(usize::MAX, kept)? + 1;
             line = prev;
         }
     }
@@ -143,8 +143,8 @@ impl Pass<'_, '_> {
         let (mut found, mut taken, mut total) = (false, 0usize, 0.0f32);
         while taken < lines {
             let mut handle = self.read_line(kept, cur, zv, false, None)?;
-            let mut i = if found { 0 } else { handle.row_holding(pos.saturating_sub(handle.start), kept) };
-            while let Some(row) = handle.row(i, kept) {
+            let mut i = if found { 0 } else { handle.row_holding(pos.saturating_sub(handle.start), kept)? };
+            while let Some(row) = handle.row(i, kept)? {
                 let rstart = handle.start + row.restart.at;
                 if (found || !row.continued || pos < handle.start + row.end) && (found || rstart <= pos) {
                     found = true;

@@ -2,6 +2,8 @@
 //! ledger/divergences VM2-VMOTION1): plain buffers borrow `&TextBody` directly
 //! via `BufferView` with zero snapshot or text copying; buffers with display
 //! specs, invisibility, overlays, or face properties fall back to `ShownText`.
+mod affinity;
+
 use crate::coordinates::{ByteOffset, CharOffset};
 use crate::display::ShownText;
 use crate::known::Known;
@@ -20,6 +22,45 @@ const MOTION_STEP: i64 = 1024;
 const ZERO_VSCROLL: QueryOpts = QueryOpts { width: None, body_height: None, vscroll_px: Some(0), point_byte: None };
 
 impl Vm {
+    /// Current window geometry, independent of the last submitted frame.
+    pub(crate) fn visual_motion(&mut self, window: Value, buffer: Value, pt: usize, right: bool) -> Result<Reply> {
+        let pt = self.caret_byte(window, buffer, pt)?;
+        let opts = QueryOpts { point_byte: Some(pt), ..ZERO_VSCROLL };
+        if let Some(reply) = self.query_redisplay(window, buffer, opts, Query::Visual { pos: pt, right, anchor: None })? {
+            return Ok(reply);
+        }
+        // A shown line can contain several buffer lines. Extend it only
+        // when crossing a hard break needs the next line's reading edge.
+        let bounds = self.shown_text(buffer)?.accessible();
+        let mut from = self.visible_line_start(window, buffer, pt)?;
+        let mut to = self.next_visible_line(window, buffer, pt, bounds.end.0)?.unwrap_or(bounds.end.0);
+        loop {
+            let shown = self.window_text_kept(window, 0, Some(from..to), true, Some(pt))?;
+            let pos = shown.point_byte;
+            let opts = QueryOpts { point_byte: Some(pos), ..ZERO_VSCROLL };
+            // Only display cell starts are tested. The byte after PT
+            // delimits all generated strings and the cell at that anchor.
+            let anchor = shown.has_segments().then(|| {
+                let past = if pt == bounds.end.0 { shown.text.utf8.len() + 1 } else { shown.display_byte(pt + 1) };
+                (shown.display_byte(pt), past)
+            });
+            let q = Query::Visual { pos, right, anchor };
+            match self.query_shown(window, buffer, &shown, opts, q)?.ok_or("missing visual layout")? {
+                Reply::VisualBoundary { end: false } if from > bounds.start.0 => {
+                    from = self.visible_line_start(window, buffer, from - 1)?;
+                }
+                Reply::Visual(at) if at < shown.text.utf8.len() || to == bounds.end.0 => {
+                    return Ok(Reply::Visual(shown.buffer_byte(at)));
+                }
+                Reply::Visual(_) | Reply::VisualBoundary { end: true } if to < bounds.end.0 => {
+                    to = self.next_visible_line(window, buffer, to, bounds.end.0)?.unwrap_or(bounds.end.0);
+                }
+                reply => return Ok(reply),
+            }
+            self.native_poll_text()?;
+        }
+    }
+
     /// GNU's vertical-motion over paint's rows, stepping in [`MOTION_STEP`]
     /// chunks with quit polls. None with no layout host.
     pub(crate) fn rows_vertical_motion(&mut self, window: Value, pt: usize, lines: i64, goal_x: Option<f32>) -> Result<Option<(usize, i64)>> {
@@ -116,8 +157,9 @@ impl Vm {
             };
             let from = if lines < 0 { self.visible_line_start(window, buffer, from)? } else { from };
             let to = self.visible_line_end(window, buffer, to, zv)?;
-            let shown = self.window_text_kept(window, 0, Some(from..to), true, Some(pt))?;
-            let q = Query::Rows { from: shown.point_byte, n: lines, anchor: None, row_start };
+            let shown = self.shown_query_span(window, buffer, from..to, Some(pt))?;
+            let anchor = (lines >= 0 && from > shown.range.start).then(|| shown.display_byte(from));
+            let q = Query::Rows { from: shown.point_byte, n: lines, anchor, row_start };
             let Some(Reply::Rows(r)) = self.query_shown(window, buffer, &shown, ZERO_VSCROLL, q)? else { return Ok(None) };
             let hit_edge = if lines >= 0 { to >= zv } else { from <= begv };
             if hit_edge || (r.moved == lines && (lines < 0 || r.pos < shown.text.utf8.len())) {
@@ -145,9 +187,22 @@ impl Vm {
         let zv = self.shown_text(buffer)?.accessible().end.0;
         let to = self.shown_text(buffer)?.newline_after(from, zv).map_or(zv, |nl| nl + 1);
         let to = self.visible_line_end(window, buffer, to, zv)?;
-        let shown = self.window_text_kept(window, 0, Some(from..to), true, None)?;
-        let Some(Reply::PositionAt(byte)) = self.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::PositionAt { row_start: 0, goal: Goal::Text(goal_x) })? else { return Ok(None) };
+        let shown = self.shown_query_span(window, buffer, from..to, None)?;
+        let row_start = shown.display_byte(from);
+        let Some(Reply::PositionAt(byte)) = self.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::PositionAt { row_start, goal: Goal::Text(goal_x) })? else { return Ok(None) };
         Ok(Some(shown.buffer_byte(byte)))
+    }
+
+    /// Explicit shown spans start at the line head for shaping. The
+    /// window's marker can be further along, after display substitutions.
+    pub(crate) fn query_start_byte(&self, window: Value, buffer: Value, shown: Option<&ShownText>, q: Query) -> Result<Option<usize>> {
+        if !matches!(q, Query::XOf { .. } | Query::Visual { .. }) { return Ok(None); }
+        let (_, start) = self.motion_bounds(window, buffer)?;
+        Ok(match shown {
+            None => Some(start),
+            Some(s) if (s.range.start..=s.range.end).contains(&start) => Some(s.display_byte(start)),
+            Some(_) => None,
+        })
     }
 
     fn motion_bounds(&self, window: Value, buffer: Value) -> Result<(usize, usize)> {
@@ -201,8 +256,8 @@ impl Vm {
             let mut lines = vm.rows_held(window, body)?.saturating_add(1);
             loop {
                 let to = { let b = vm.shown_text(buffer)?; let f = b.newlines_after(top, zv, lines); f.last.filter(|_| f.count == lines).map_or(zv, |nl| nl + 1) };
-                let shown = vm.window_text_kept(window, 0, Some(top..to), true, None)?;
-                let q = Query::RowsBetween { from: 0, to: shown.text.utf8.len(), y_limit: Some(limit) };
+                let shown = vm.shown_query_span(window, buffer, top..to, None)?;
+                let q = Query::RowsBetween { from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
                 let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
                 if to >= zv || span.height >= limit {
                     return Ok(Some(if span.end >= shown.text.utf8.len() && to >= zv { zv } else { shown_row_start(&shown, vm.shown_text(buffer)?, top, span.end) }));
@@ -553,8 +608,9 @@ impl Vm {
                 let zv = vm.shown_text(buffer)?.accessible().end.0;
                 let to = vm.shown_text(buffer)?.newline_after(pt, zv).map_or(zv, |nl| nl + 1);
                 let to = vm.visible_line_end(window, buffer, to, zv)?;
-                let shown = vm.window_text_kept(window, 0, Some(from..to), true, Some(pt))?;
-                vm.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::Rows { from: shown.point_byte, n: 0, anchor: None, row_start: false })?
+                let shown = vm.shown_query_span(window, buffer, from..to, Some(pt))?;
+                let anchor = Some(shown.display_byte(from));
+                vm.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::Rows { from: shown.point_byte, n: 0, anchor, row_start: false })?
             };
             Ok(match reply { Some(Reply::Rows(r)) => Some(r), _ => None })
         })

@@ -29,23 +29,49 @@ struct ScreenScan {
     last_bottom: f32,
 }
 
+impl LineHandle {
+    fn row_starting(&mut self, at: usize, kept: &mut Kept) -> Result<Option<usize>, String> {
+        let i = self.row_holding(at, kept)?;
+        Ok(self.row(i, kept)?.is_some_and(|row| row.restart.at == at).then_some(i))
+    }
+}
+
 impl Pass<'_, '_> {
     pub(super) fn position_at(&mut self, kept: &mut Kept, start: usize, goal: Goal) -> Result<usize, String> {
         if self.ctx.width == 0 { return Ok(start); }
         let mut handle = self.read_line(kept, start, self.view.bounds().end, false, None)?;
-        Ok(handle.row(0, kept).map_or(start, |row| handle.start + handle.goal(&row, goal, kept)))
+        let Some(row) = handle.row(0, kept)? else { return Ok(start) };
+        Ok(handle.start + handle.goal(&row, goal, kept)?)
     }
 
     pub(super) fn x_of(&mut self, kept: &mut Kept, pos: usize) -> Result<PointPlace, String> {
         if self.ctx.width == 0 { return Ok(PointPlace::default()); }
         let start = line_start(self.view, pos);
         let mut handle = self.read_line(kept, start, self.view.bounds().end, true, Some(pos))?;
+        if self.ctx.start_byte.is_some_and(|at| at <= pos)
+            && let Some(at) = self.forced_start(&mut handle, kept)?
+        {
+            if handle.sample(0, kept).0.levels.is_some() {
+                handle.restart_at(at, kept)?;
+            } else {
+                handle = self.read_line(kept, start + at, self.view.bounds().end, true, Some(pos))?;
+            }
+        }
         let local = pos - handle.start;
-        let i = handle.row_holding(local, kept);
-        if let Some(row) = handle.row(i, kept) && row.restart.at <= local && (local < row.end || !row.continued) {
-            return Ok(handle.probe(&row.restart, local, None, kept).1.map_or_else(PointPlace::default, |p| p.place));
+        let i = handle.row_holding(local, kept)?;
+        if let Some(row) = handle.row(i, kept)? && row.restart.at <= local && (local < row.end || !row.continued) {
+            return Ok(handle.probe(&row.restart, local, None, kept)?.1.map_or_else(PointPlace::default, |p| p.place));
         }
         Ok(PointPlace::default())
+    }
+
+    /// Only a start inside a natural row changes the row breaks. Keep
+    /// natural continuations intact so arrows can cross them in either direction.
+    pub(super) fn forced_start(&self, line: &mut LineHandle, kept: &mut Kept) -> Result<Option<usize>, String> {
+        let Some(start) = self.ctx.start_byte else { return Ok(None) };
+        if start <= line.start || start > line.end { return Ok(None); }
+        let at = start - line.start;
+        Ok(line.row_starting(at, kept)?.is_none().then_some(at))
     }
 
     fn first_line_rows(&mut self, kept: &mut Kept, start: usize) -> Result<(LineHandle, usize), String> {
@@ -59,8 +85,7 @@ impl Pass<'_, '_> {
             return Ok((self.read_line(kept, start, zv, false, None)?, 0));
         }
         let mut handle = self.read_line(kept, line, zv, false, None)?;
-        let i = handle.row_holding(start - line, kept);
-        if handle.row(i, kept).is_some_and(|row| row.restart.at == start - line) { return Ok((handle, i)); }
+        if let Some(i) = handle.row_starting(start - line, kept)? { return Ok((handle, i)); }
         Ok((self.read_line(kept, start, zv, false, None)?, 0))
     }
 
@@ -80,9 +105,9 @@ impl Pass<'_, '_> {
         loop {
             let mut i = first_idx;
             first_idx = 0;
-            while let Some(row) = handle.row(i, kept) {
+            while let Some(row) = handle.row(i, kept)? {
                 if y >= body { return Ok(None); }
-                let row = if y < 0.0 { handle.probe(&row.restart, 0, Some(Clip { y, body }), kept).0 } else { row };
+                let row = if y < 0.0 { handle.probe(&row.restart, 0, Some(Clip { y, body }), kept)?.0 } else { row };
                 let row_h = row.height;
                 let continued = row.continued;
                 if let ControlFlow::Break(done) = visit(&handle, VisRow { row, y, vpos }, kept) {
@@ -114,7 +139,7 @@ impl Pass<'_, '_> {
             }
             ControlFlow::Continue(())
         })?;
-        if pos.is_some() { return Ok(found); }
+        if pos.is_some() { return found.transpose(); }
         Ok(last_vis.map(|(vpos, row_start, row_y, row_height)| PlacedPos {
             byte: row_start, row_start, row_y, row_height, vpos,
             rect: [0.0, row_y, 0.0, row_height], text_x: 0.0, left_hidden: false, right_hidden: false,
@@ -130,10 +155,10 @@ impl Pass<'_, '_> {
             let row_bottom = vis.y + vis.row.height;
             let wins = row_bottom > click_y || row_bottom >= body || (!vis.row.continued && handle.next_line_start(view, zv).is_none());
             if !wins { return ControlFlow::Continue(()); }
-            let shift = handle.context.shift;
-            let hit = handle.start + handle.goal(&vis.row, Goal::Window(click_x + shift), kept);
-            ControlFlow::Break(place_on_row(handle, &vis, hit, body, kept))
-        })
+            let shift = handle.shift(kept);
+            let hit = handle.goal(&vis.row, Goal::Window(click_x + shift), kept);
+            ControlFlow::Break(hit.and_then(|at| place_on_row(handle, &vis, handle.start + at, body, kept)))
+        })?.transpose()
     }
 
     fn just_visible_start(&mut self, kept: &mut Kept, pos: usize, body: f32, margin: f32, at_top: bool) -> Result<usize, String> {
@@ -239,29 +264,31 @@ fn place_on_row(
     target: usize,
     body: f32,
     kept: &mut Kept,
-) -> PlacedPos {
+) -> Result<PlacedPos, String> {
     let row_start = handle.start + vis.row.restart.at;
     let cut_past = matches!(handle.after, After::Prefix(_)) && target > handle.end;
     let probe_local = if cut_past { handle.end - handle.start } else { target - handle.start };
     let clip = (vis.y < 0.0).then_some(Clip { y: vis.y, body });
-    let (probed_row, pointed) = handle.probe(&vis.row.restart, probe_local, clip, kept);
-    let shift = f64::from(handle.context.shift);
+    let (probed_row, pointed) = handle.probe(&vis.row.restart, probe_local, clip, kept)?;
+    let shift = f64::from(handle.shift(kept)) + f64::from(vis.row.restart.continued);
     let (mut rect, text_x, left_hidden, right_hidden) = match pointed {
         Some(p) => {
             let (dy, h) = probed_row.settled.map_or((0.0, p.rect.2), |ascent| settled_cursor(p.rect, ascent, probed_row.height));
             let left = place_truncated_left(p.place, shift);
             let right = cut_past || place_truncated_right(p.place, shift);
             let rx = if left { px::narrow(f64::from(p.place.line_x) - shift) } else { p.rect.0 };
-            let tx = (p.place.line_x - vis.row.restart.continued - p.place.gutter).max(0.0);
+            // Text goals are unscrolled. An RTL row can extend left of its gutter.
+            let tx = p.place.line_x - vis.row.restart.continued - p.place.gutter;
+            let tx = if p.place.rtl_width.is_some() { tx } else { tx.max(0.0) };
             ([rx, vis.y + dy, p.rect.1, h], tx, left, right)
         }
         None => ([0.0, vis.y, 0.0, probed_row.height], 0.0, false, cut_past),
     };
     if cut_past { rect[0] = rect[0].max(0.0); }
-    PlacedPos {
+    Ok(PlacedPos {
         byte: target, row_start, row_y: vis.y, row_height: probed_row.height,
         vpos: vis.vpos, rect, text_x, left_hidden, right_hidden,
-    }
+    })
 }
 
 fn row_margin_fit(y: f32, h: f32, body: f32, margin: f32, at_bob: bool) -> (bool, bool) {

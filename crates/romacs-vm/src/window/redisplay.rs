@@ -451,6 +451,18 @@ impl Vm {
 #[derive(Clone, Copy)]
 enum Step { Columns(i64), Fraction(f64) }
 
+/// Express an RTL cell in coordinates increasing from the right margin.
+/// The gutter stays reserved and the cursor's right edge leads the cell.
+fn from_leading_edge(mut place: PointPlace, width: u32) -> PointPlace {
+    if let Some(cell) = place.rtl_width.take() {
+        let edge = px::of(width) + place.gutter - cell;
+        place.x = edge - place.x;
+        place.line_x = edge - place.line_x;
+        std::mem::swap(&mut place.truncated_left, &mut place.truncated_right);
+    }
+    place
+}
+
 impl Step {
     fn of(integer: Option<i64>, float: Option<f64>) -> Self {
         match (integer, float) {
@@ -464,6 +476,7 @@ impl Step {
     /// cursor, except at end of line where it leaves four columns clear.
     fn position(self, scroll: Viewport, place: PointPlace, current_line: bool,
                 width: u32, column: u32, margin: i64) -> i64 {
+        let place = from_leading_edge(place, width);
         let column = i64::from(column);
         let width = i64::from(width);
         let margin = margin.clamp(0, 1_000_000) * column;
@@ -493,6 +506,19 @@ impl Step {
 mod tests {
     use super::{Viewport, PointPlace, Step, Value, rows_end};
     use crate::coordinates::ByteOffset;
+
+    #[test]
+    fn rtl_scroll_uses_the_right_edge_of_the_cursor_cell() {
+        let rtl = PointPlace {
+            rtl_width: Some(7.0), gutter: 15.0, x: 15.0, line_x: -85.0,
+            truncated_left: true, ..PointPlace::default()
+        };
+        let scroll = Viewport::default();
+        assert_eq!(Step::Columns(0).position(scroll, rtl, false, 100, 10, 1), 14);
+        let start = PointPlace { x: 93.0, line_x: 93.0, truncated_right: true, truncated_left: false, ..rtl };
+        let scrolled = Viewport { hscroll: 14, ..Viewport::default() };
+        assert_eq!(Step::Columns(0).position(scrolled, start, false, 100, 10, 1), 0);
+    }
 
     #[test]
     fn horizontal_steps_move_in_columns_or_fractions_with_a_minimum() {

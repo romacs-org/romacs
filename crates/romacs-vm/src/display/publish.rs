@@ -33,7 +33,7 @@ impl super::DisplayState {
 
 /// The buffer-local variables a window's text, faces, start or mode line
 /// read, besides its buffer's text and the window itself.
-pub(super) const DISPLAY_VARIABLES: [&str; 39] = [
+pub(super) const DISPLAY_VARIABLES: [&str; 45] = [
     "mode-line-format", "header-line-format", "truncate-lines", "word-wrap", "tab-width",
     // HOST(delayed-variable): the window record's display variables, read through variable_value,
     // which checks the fence
@@ -52,6 +52,8 @@ pub(super) const DISPLAY_VARIABLES: [&str; 39] = [
     "ctl-arrow", "nobreak-char-display", "nobreak-char-ascii-display", "display-raw-bytes-as-hex",
     "unibyte-display-via-language-environment", "word-wrap-by-category", "char-property-alias-alist", "default-text-properties",
     "standard-display-table", "glyphless-char-display", "char-width-table",
+    "bidi-display-reordering", "bidi-paragraph-direction", "bidi-paragraph-start-re",
+    "bidi-paragraph-separate-re", "redisplay--inhibit-bidi", "bidi-inhibit-bpa",
 ];
 
 /// NAME's index in `DISPLAY_VARIABLES`.
@@ -305,12 +307,7 @@ impl Vm {
         self.set_var(slot, buffer);
         let mut shown = self.window_text(window, height, None)?;
         // The mini-window shows its overlay strings (icomplete's candidates).
-        let segments = if mini { self.splice_mini_window(window, buffer, &mut shown)? } else { shown.segments.take() };
-        self.display_state.bases.insert(id, shown.base);
-        match segments {
-            Some(segments) => { self.display_state.segments.insert(id, segments); }
-            None => { self.display_state.segments.remove(&id); }
-        }
+        if mini { shown.segments = self.splice_mini_window(window, buffer, &mut shown)?; }
         // No version bump here: this runs once per WINDOW, and
         // `display_state.width/height` is frame-wide, so each window's own
         // dimensions looked like a frame resize and every `frame_snapshot`
@@ -336,19 +333,26 @@ impl Vm {
         &mut self,
         root: usize,
         (width, height): (u32, u32),
-        shown: ShownText,
+        mut shown: ShownText,
         bands: Bands,
         (band_face, header_face): (&str, &str),
     ) -> Result<(bool, u64, Option<shown_rows::Published>, WindowSnapshot)> {
         let window = self.var(root);
         let w = self.window(window)?;
         let (id, buffer) = (w.id, w.buffer);
+        let bidi = self.shown_bidi(window, buffer, &shown)?;
+        self.display_state.bases.insert(id, shown.base);
+        match shown.segments.take() {
+            Some(segments) => { self.display_state.segments.insert(id, segments); }
+            None => { self.display_state.segments.remove(&id); }
+        }
         let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, line_numbers, marks } = shown;
         let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
         let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
         // Before FACES is published: what it asks for is realised as it asks.
         let chrome = self.text_chrome(window, &table, range.start, at_zv)?;
         let snapshot = WindowSnapshot {
+            bidi,
             id, width, height, start_byte, point_byte,
             buffer_version: self.display_state.version,
             text,

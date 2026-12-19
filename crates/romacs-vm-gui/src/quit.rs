@@ -66,6 +66,25 @@ mod tests {
     }
 
     #[test]
+    fn redisplay_yields_to_a_queued_quit_without_taking_it() {
+        let vm = romacs_vm::Vm::new();
+        let signal = vm.quit_signal();
+        let hook = QuitHook(signal.clone(), Arc::new(InputCutoff::default()));
+        signal.set_busy(false);
+        let stop = vm.redisplay_probe();
+        assert!(!hook.interrupt(&key('x', 0)));
+        assert!(!stop());
+        assert!(!hook.interrupt(&quit_key(1)), "queued for read_char");
+        assert!(stop());
+        let retry = vm.redisplay_probe();
+        assert!(!retry());
+        assert_eq!(signal.set_busy(true), 0);
+        assert!(hook.interrupt(&quit_key(1)));
+        assert!(retry());
+        assert_eq!(signal.set_busy(false), 1, "the evaluator still owns its quit");
+    }
+
+    #[test]
     fn the_hook_takes_it_only_from_a_busy_evaluator() {
         let signal = Arc::new(QuitSignal::new());
         let hook = QuitHook(signal.clone(), Arc::new(InputCutoff::default()));

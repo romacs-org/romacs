@@ -1,4 +1,5 @@
-//! Splitting text the renderer shapes itself into the runs it is shaped in.
+//! Script and coverage boundaries for shaping. Standalone UI text also
+//! uses `visual_runs` here. Buffer layout supplies its own resolved levels.
 //!
 //! A run is one direction, one script and one font: the text's bidi runs in
 //! visual order, each split into whole grapheme clusters, so an emoji
@@ -6,14 +7,15 @@
 
 use std::ops::Range;
 
-use romacs_font::cluster::{is_composition_joiner, representative_char_for_cluster};
+use crate::cluster::{is_composition_joiner, representative_char_for_cluster};
 use unicode_bidi::BidiInfo;
-use unicode_script::{Script, UnicodeScript};
+pub use unicode_script::Script;
+use unicode_script::UnicodeScript;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// One run of text shaped in one font, one direction and one script.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Run<F> {
+pub struct Run<F> {
     pub font: F,
     /// The run's bytes of the text.
     pub range: Range<usize>,
@@ -23,13 +25,14 @@ pub(super) struct Run<F> {
 
 impl<F> Run<F> {
     /// The direction the run is shaped in.
-    pub(super) fn direction(&self) -> harfrust::Direction {
+    #[must_use]
+    pub fn direction(&self) -> harfrust::Direction {
         if self.rtl { harfrust::Direction::RightToLeft } else { harfrust::Direction::LeftToRight }
     }
 }
 
 /// The fonts text can be shaped in.
-pub(super) trait Coverage {
+pub trait Coverage {
     type Font;
     /// The font for a cluster CH represents.
     fn font_for(&mut self, ch: char) -> Option<Self::Font>;
@@ -42,7 +45,7 @@ pub(super) trait Coverage {
 /// a run in the font FONTS choose for the character that represents it, as
 /// layout chooses (`representative_char_for_cluster`). A cluster no font
 /// covers is left out.
-pub(super) fn visual_runs<C: Coverage>(text: &str, fonts: &mut C) -> Vec<Run<C::Font>> {
+pub fn visual_runs<C: Coverage>(text: &str, fonts: &mut C) -> Vec<Run<C::Font>> {
     let bidi = BidiInfo::new(text, None);
     let mut runs = Vec::new();
     for paragraph in &bidi.paragraphs {
@@ -92,7 +95,8 @@ fn logical_runs<C: Coverage>(text: &str, range: Range<usize>, rtl: bool, fonts: 
 /// presentation sequence, the emoji that represents it (a keycap's digit
 /// alone is in every text font); else its characters but the joiners and
 /// selectors, which need no glyph of their own.
-fn coverage_keys(cluster: &str) -> Vec<char> {
+#[must_use]
+pub fn coverage_keys(cluster: &str) -> Vec<char> {
     if cluster.contains('\u{FE0F}') {
         return representative_char_for_cluster(cluster).into_iter().collect();
     }
@@ -101,7 +105,8 @@ fn coverage_keys(cluster: &str) -> Vec<char> {
 }
 
 /// The script of CLUSTER's first character that has one, else Common.
-fn cluster_script(cluster: &str) -> Script {
+#[must_use]
+pub fn cluster_script(cluster: &str) -> Script {
     cluster
         .chars()
         .map(|ch| ch.script())
@@ -111,7 +116,8 @@ fn cluster_script(cluster: &str) -> Script {
 
 /// The script of a run of RUN's script that a cluster of CLUSTER's script
 /// extends, or `None` when the two differ.
-fn joined_script(run: Script, cluster: Script) -> Option<Script> {
+#[must_use]
+pub fn joined_script(run: Script, cluster: Script) -> Option<Script> {
     match (is_neutral(run), is_neutral(cluster)) {
         (_, true) => Some(run),
         (true, false) => Some(cluster),

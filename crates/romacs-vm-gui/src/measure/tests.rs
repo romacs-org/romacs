@@ -7,6 +7,7 @@ use super::*;
 use romacs_display_protocol::{px, FrameGlyph, frame_glyphs::GlyphRowRole};
 use romacs_vm::Vm;
 
+mod affinity;
 mod elements;
 mod fontification;
 mod line_move;

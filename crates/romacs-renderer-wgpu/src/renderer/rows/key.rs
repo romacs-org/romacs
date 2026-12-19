@@ -166,7 +166,7 @@ pub(super) fn clipped_key(key: u64, segment: &Segment<'_>, origin: f32) -> u64 {
         _ => segment.with_glyphs(|glyphs| {
             for glyph in glyphs {
                 let ink = match glyph {
-                    FrameGlyph::Char { ink_clip, .. } => *ink_clip,
+                    FrameGlyph::Char { ink_clip, .. } | FrameGlyph::Shaped { ink_clip, .. } => *ink_clip,
                     _ => None,
                 };
                 (rows(glyph.clip_rect()), rows(ink)).hash(&mut h);
@@ -186,20 +186,7 @@ fn hash_columns(h: &mut DefaultHasher, clip: Option<Rect>) {
 fn hash_glyph(h: &mut DefaultHasher, paints: &mut Paints<'_>, glyph: &FrameGlyph, origin: f32) {
     let y = |v: f32| (v - origin).to_bits();
     match glyph {
-        FrameGlyph::Char {
-            // Where it is, not what it paints: the cursor patch reads the
-            // frame's own glyph (`WindowCursor::covers`).
-            window_id: _, slot_id: _, byte: _,
-            row_role, clip_rect, ink_clip, char, composed, x, y: top, baseline, width, height, ascent, face_id,
-            box_vertical_edges,
-        } => {
-            (0_u8, row_role, char, composed, box_vertical_edges).hash(h);
-            (x.to_bits(), y(*top), y(*baseline), [width, height, ascent].map(|v| v.to_bits())).hash(h);
-            hash_columns(h, *clip_rect);
-            hash_columns(h, *ink_clip);
-            paints.of(*face_id).hash(h);
-            hash_resolution(h, paints.frame, *face_id, *char, composed.as_deref());
-        }
+        FrameGlyph::Char { .. } | FrameGlyph::Shaped { .. } => hash_text(h, paints, glyph, origin),
         FrameGlyph::Stretch {
             window_id: _, slot_id: _,
             // Drawn every frame from the frame's own glyphs (`rule.rs`).
@@ -239,14 +226,51 @@ fn hash_glyph(h: &mut DefaultHasher, paints: &mut Paints<'_>, glyph: &FrameGlyph
     }
 }
 
+/// The cursor patch reads the frame's window, slot and byte directly.
+/// Every other field contributes to the text's paint or placement.
+fn hash_text(h: &mut DefaultHasher, paints: &mut Paints<'_>, glyph: &FrameGlyph, origin: f32) {
+    match glyph {
+        FrameGlyph::Char {
+            window_id: _, slot_id: _, byte: _, row_role, clip_rect, ink_clip, char: _, composed: _,
+            x, y, baseline, width, height, ascent, face_id, box_vertical_edges,
+        } | FrameGlyph::Shaped {
+            window_id: _, slot_id: _, byte: _, row_role, clip_rect, ink_clip, span: _,
+            x, y, baseline, width, height, ascent, face_id, box_vertical_edges,
+        } => {
+            (row_role, box_vertical_edges, x.to_bits(), (y - origin).to_bits(), (baseline - origin).to_bits()).hash(h);
+            [width, height, ascent].map(|v| v.to_bits()).hash(h);
+            hash_columns(h, *clip_rect);
+            hash_columns(h, *ink_clip);
+            paints.of(*face_id).hash(h);
+        }
+        _ => return,
+    }
+    match glyph {
+        FrameGlyph::Char { char, composed, face_id, .. } => {
+            (0_u8, char, composed).hash(h);
+            hash_resolution(h, paints.frame, *face_id, *char, composed.as_deref());
+        }
+        FrameGlyph::Shaped { span, .. } => {
+            (4_u8, span.base).hash(h);
+            hash_stream(h, &span.glyphs);
+        }
+        _ => {}
+    }
+}
+
+fn hash_stream(h: &mut DefaultHasher, glyphs: &[ResolvedGlyph]) {
+    glyphs.len().hash(h);
+    for ResolvedGlyph { resolved_font_id, glyph_id, x, y, x_advance, cluster_start, cluster_end } in glyphs {
+        (resolved_font_id, glyph_id, cluster_start, cluster_end, [x, y, x_advance].map(|v| v.to_bits())).hash(h);
+    }
+}
+
 /// Hash the font and glyph FRAME's layout resolved CHAR, or the shaped
 /// COMPOSED cluster, to under FACE.
 fn hash_resolution(h: &mut DefaultHasher, frame: &FrameGlyphBuffer, face: FaceId, char: char, composed: Option<&str>) {
     if let Some(text) = composed {
         let glyphs = frame.shaped_clusters.get(&face).and_then(|clusters| clusters.get(text));
-        for ResolvedGlyph { resolved_font_id, glyph_id, x, y, x_advance, cluster_start, cluster_end } in glyphs.into_iter().flatten() {
-            (resolved_font_id, glyph_id, cluster_start, cluster_end, [x, y, x_advance].map(|v| v.to_bits())).hash(h);
-        }
+        hash_stream(h, glyphs.map_or(&[], Vec::as_slice));
     } else {
         let resolved = frame.char_fonts.get(&face).and_then(|chars| chars.get(&char));
         resolved.map(|ResolvedCharGlyph { resolved_font_id, glyph_id, advance_px }| (resolved_font_id, glyph_id, advance_px.to_bits())).hash(h);

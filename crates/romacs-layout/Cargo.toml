@@ -11,6 +11,10 @@ romacs-layout-input = { path = "../romacs-layout-input" }
 romacs-display-protocol.workspace = true
 romacs-font.workspace = true
 rustc-hash.workspace = true
+unicode-bidi = "0.3.18"
+unicode-linebreak = "0.1.5"
+unicode-script.workspace = true
+unicode-segmentation = "1.13.3"
 
 [dev-dependencies]
 romacs-vm = { path = "../romacs-vm" }
