@@ -374,13 +374,16 @@ mod tests {
         // The first hosted layout and a collection both invalidate snapshot keys.
         vm.display_apply_layout(&[]).unwrap();
         vm.set_collection_floor(usize::MAX);
-        vm.eval_source(r#"(setq peer (frame-selected-window (romacs--create-frame '((height . 10)))))
+        // A new frame inherits the current buffer, still nil in a bare VM.
+        vm.eval_source(r#"(set-buffer (window-buffer))
+            (setq peer (frame-selected-window (romacs--create-frame '((height . 10)))))
             (with-current-buffer (get-buffer-create "peer")
               (setq mode-line-format nil)
               (let ((i 0)) (while (< i 100) (insert "a line\n") (setq i (1+ i))))
               (goto-char 1)
               (set-window-buffer peer (current-buffer)))
             (read-event)"#).unwrap();
+        assert_eq!(vm.eval_source("(eq (window-frame peer) (selected-frame))").unwrap(), romacs_vm::Fixed::NIL);
         let end = |vm: &mut Vm| vm.eval_source("(window-end peer)").unwrap().as_integer().unwrap();
         let painted = end(&mut vm);
         let limit = vm.eval_source("(with-current-buffer (window-buffer peer) (point-max))").unwrap().as_integer().unwrap();
