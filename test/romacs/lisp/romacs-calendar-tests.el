@@ -95,6 +95,21 @@ GNU's in each date style, the weekly event's last day corrected."
       (should (equal (romacs-calendar-record-invitation style)
                      (romacs-calendar-tests--gnu-invitation style))))))
 
+(ert-deftest romacs-calendar-weekly-count-from-partial-week ()
+  (require 'icalendar)
+  (let ((start (make-decoded-time :year 2024 :month 2 :day 28))
+        (calendar-date-style 'iso))
+    (dolist (case '(((0 1 4 4) 2 1 "2024 2 29")
+                    ((0 1 4 4) 2 2 "2024 3 3")
+                    ((0 1 4 4) 2 3 "2024 3 11")
+                    ((1 2) 2 1 "2024 3 11")
+                    (nil 2 2 "2024 3 13")
+                    (nil 1 1.5 "2024 3 6")
+                    (nil 0 0 "2024 2 28")))
+      (pcase-let ((`(,days ,every ,count ,date) case))
+        (should (equal (icalendar--date (icalendar--weekly-end start days every count) " ")
+                       date))))))
+
 (ert-deftest romacs-calendar-invitation-through-notmuch ()
   "The text/calendar part handler of notmuch, as it calls the reader: CRLF
 to LF, import into a new file, read the visited buffer back."
