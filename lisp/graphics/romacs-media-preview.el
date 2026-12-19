@@ -9,7 +9,7 @@
 
 (declare-function romacs-media-client-open "romacs-media-client" (source on-ready on-status on-error))
 (declare-function romacs-media-client-close "romacs-media-client" ())
-(declare-function romacs-media-toggle-pause "romacs-media" ())
+(declare-function romacs-media-client-command "romacs-media-client" (&rest strings))
 
 (defgroup romacs-media nil
   "Audio and video playback."
@@ -32,6 +32,10 @@ Set to nil to play files only with `romacs-media-play'."
 (defvar-local romacs-media-preview--content nil
   "The displayed GIF image or a media placeholder overlay.")
 (defvar-local romacs-media-preview--playing nil)
+
+(defun romacs-media-preview-playable-p (&optional buffer)
+  "Whether BUFFER or the current buffer offers playback."
+  (and (buffer-local-value 'romacs-media-preview--content (or buffer (current-buffer))) t))
 
 (defun romacs-media-preview-clear ()
   "Stop and forget the current buffer's media preview."
@@ -92,7 +96,7 @@ Set to nil to play files only with `romacs-media-play'."
       t)))
 
 (defun romacs-media-preview--start (overlay)
-  (require 'romacs-media)
+  (require 'romacs-surface)
   (require 'romacs-media-client)
   (setq romacs-media-preview--playing 'starting)
   (romacs-media-client-open
@@ -123,7 +127,7 @@ Set to nil to play files only with `romacs-media-play'."
           (unless (image-animate content (plist-get (cdr content) :index) t)
             (user-error "This image has no animation"))))
        ((eq romacs-media-preview--playing 'starting) (message "Starting playback"))
-       (romacs-media-preview--playing (romacs-media-toggle-pause))
+       (romacs-media-preview--playing (romacs-media-client-command "cycle" "pause"))
        (t (romacs-media-preview--start content))))))
 
 (provide 'romacs-media-preview)

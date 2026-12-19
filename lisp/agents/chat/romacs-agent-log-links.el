@@ -241,11 +241,7 @@ where each piece is (CLEAN-BEG CLEAN-END BUF-BEG BUF-END)."
 (defun romacs-agent-log-links-local-file (pos)
   "Resolve a local link at POS against the session directory."
   (when-let* ((file (nth 3 (romacs-agent-log-links-at pos))))
-    (let ((path (cond ((string-prefix-p "file://" file)
-                       (car (romacs-markdown--file-url-parts file)))
-                      ((not (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" file)) file))))
-      (when (and (stringp path) (not (string-empty-p path)) (not (file-remote-p path)))
-        (expand-file-name path (romacs-agent-log-links--base-dir))))))
+    (romacs-markdown-local-file file (romacs-agent-log-links--base-dir))))
 
 (defun romacs-agent-log-links-open-at (pos)
   "Open the Markdown link at POS in another window; return non-nil if opened."
