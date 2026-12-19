@@ -1312,16 +1312,15 @@ Lisp function does not specify a special indentation."
     (setq body-indent (+ lisp-body-indent containing-form-column))
     (forward-char 1)
     (forward-sexp 1)
-    ;; Now find the start of the last form.
+    ;; Once COUNT is negative, later body forms cannot affect indentation.
     (parse-partial-sexp (point) indent-point 1 t)
     (while (and (< (point) indent-point)
+                (>= (setq count (1- count)) 0)
                 (condition-case ()
                     (progn
-                      (setq count (1- count))
                       (forward-sexp 1)
                       (parse-partial-sexp (point) indent-point 1 t))
                   (error nil))))
-    ;; Point is sitting on first character of last (or count) sexp.
     (if (> count 0)
         ;; A distinguished form.  If it is the first or second form use double
         ;; lisp-body-indent, else normal indent.  With lisp-body-indent bound
