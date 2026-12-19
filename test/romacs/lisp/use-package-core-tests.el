@@ -65,35 +65,50 @@
         (should (string-match-p "Unrecognized keyword: :bad-kw"
                                 (nth 1 (car warnings))))))))
 
-(ert-deftest use-package-core-debug-on-error-list-filters-conditions ()
+(ert-deftest use-package-core-debug-on-error-list-and-ignored-errors ()
   (let ((use-package-verbose nil)
         (inhibit-debugger nil)
         (warnings nil)
-        (debugger-calls nil))
+        (debugger-calls nil)
+        (saw-normalizer nil))
     (cl-letf (((symbol-function 'display-warning)
                (lambda (type msg &optional level _buf)
                  (push (list type msg level) warnings))))
-      (let ((debug-on-error '(void-variable)))
-        (should-not (macroexpand-1 '(use-package foo :bad-kw 1)))
-        (should (= (length warnings) 1))
-        (setq warnings nil)
+      (let ((debug-on-error t)
+            (debug-ignored-errors
+             (cons "Unrecognized keyword:" debug-ignored-errors))
+            (debugger (lambda (&rest args) (push args debugger-calls))))
+        (should (eq 'caught
+                    (condition-case-unless-debug nil
+                        (macroexpand-1 '(use-package foo :bad-kw 1))
+                      (error 'caught))))
+        (should-not warnings)
+        (should-not debugger-calls))
+      (let ((debug-on-error '(void-variable))
+            (debugger (lambda (&rest args)
+                        (push args debugger-calls)
+                        (setq saw-normalizer
+                              (cl-some (lambda (f)
+                                         (eq (nth 1 f) 'use-package-normalize/:init))
+                                       (backtrace-frames))))))
+        (should (eq 'caught
+                    (condition-case-unless-debug nil
+                        (macroexpand-1 '(use-package foo :bad-kw 1))
+                      (error 'caught))))
+        (should-not warnings)
+        (should-not debugger-calls)
         (cl-letf (((symbol-function 'use-package-normalize/:init)
                    (lambda (_name _keyword _args)
                      (signal 'void-variable '(missing-var)))))
-          (should-error (macroexpand-1 '(use-package foo :init (1)))
-                        :type 'void-variable)
-          (should-not warnings)
-          (let ((debugger (lambda (&rest args) (push args debugger-calls))))
-            (should-not (ignore-errors
-                          (macroexpand-1 '(use-package foo :init (1)))))
-            (should-not debugger-calls))))
-      (let ((debug-on-error '(error))
-            (debugger (lambda (&rest args) (push args debugger-calls))))
-        (should-error (macroexpand-1 '(use-package foo :bad-kw 1))
-                      :type 'error)
-        (should-not warnings)
-        (should-not (ignore-errors
-                      (macroexpand-1 '(use-package foo :bad-kw 1))))
-        (should-not debugger-calls)))))
+          (should-not (ignore-errors
+                        (macroexpand-1 '(use-package foo :init (1)))))
+          (should-not debugger-calls)
+          (should (eq 'caught
+                      (condition-case-unless-debug nil
+                          (macroexpand-1 '(use-package foo :init (1)))
+                        (error 'caught))))
+          (should (= (length debugger-calls) 1))
+          (should saw-normalizer)
+          (should-not warnings))))))
 
 ;;; use-package-core-tests.el ends here
