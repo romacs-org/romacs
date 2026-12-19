@@ -537,14 +537,21 @@ def python_stage(root, files):
 
 def quick_rust(root, names, threads):
     metadata = impact.metadata_of(root)
-    runs = impact.quick_runs(names, root, metadata)
+    runs, missing = impact.quick_runs(names, root, metadata)
+    skipped = 'no focused target for ' + (', '.join(missing) or 'this change')
+    fix = 'fix: select a test with tools/dev-loop or run make gate-small'
     if not runs:
-        return 'SKIP', 'no focused target for this change', ['fix: select a test with tools/dev-loop or run make gate-small']
+        return 'SKIP', skipped, [fix]
     for package, flags, rule in runs:
         print('quick:', package, *flags, '-E', rule, flush=True)
     failed, log, spent = execute(root, runs, threads, [], metadata['target_directory'], nonincremental=True)
     if failed:
-        return failed_runs(log.read_text(errors='replace'), spent)
+        status, summary, findings = failed_runs(log.read_text(errors='replace'), spent)
+        if missing:
+            findings.append(f'{skipped}; {fix}')
+        return status, summary, findings
+    if missing:
+        return 'SKIP', f'{skipped}, ran {len(runs)} package(s) ({spent})', [fix]
     return 'ok', f'{len(runs)} package(s) ({spent})', []
 
 
