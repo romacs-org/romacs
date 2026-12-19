@@ -19,6 +19,7 @@ mod display_check;
 mod shown_rows;
 mod display_trigger;
 mod bands;
+mod bidi;
 mod faces;
 mod frame;
 mod measure;

@@ -242,19 +242,20 @@ impl Vm {
     /// each of PATTERNS: case-sensitive, current syntax, no match data. BODY
     /// gets a `BidiText` view, point's byte in it, and a matcher from a
     /// pattern's index and a byte of the text to the length of its match there.
-    pub(crate) fn with_buffer_looking_at<T>(&mut self, patterns: &[Value],
-        body: impl FnOnce(&dyn romacs_core::bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> std::result::Result<T, prim::Fault> {
+    pub(crate) fn with_buffer_looking_at<T>(&mut self, patterns: &[OwnedStr],
+        replacement: impl Fn(&Self, usize) -> Option<usize>,
+        body: impl FnOnce(&Self, &dyn romacs_core::bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> std::result::Result<T, prim::Fault> {
         let run = |vm: &mut Self| -> SearchResult<T> {
             if !vm.current_text()?.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
-            let patterns = patterns.iter().map(|&p| vm.regexp_input(p)).collect::<SearchResult<Vec<_>>>()?;
             let source = vm.regexp_syntax(None)?;
-            let ids = vm.regexp_compiled_all(&patterns, &source)?;
+            let ids = vm.regexp_compiled_all(patterns, &source)?;
             let index = vm.buffer_index()?;
             let text = vm.text_at(index)?;
             if !text.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
             let compiled = ids.iter().map(|&id| vm.mutator_rest.regexp_cache.pattern(id)).collect::<SearchResult<Vec<_>>>()?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            Ok(chunked::ChunkSearch::new(text).with_bidi(&compiled, &syntax, &|base| syntax.set_base(base), body))
+            Ok(chunked::ChunkSearch::new(text).with_bidi(&compiled, &syntax, &|base| syntax.set_base(base),
+                &|at| replacement(vm, at), |text, point, looks| body(vm, text, point, looks)))
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
     }

@@ -77,6 +77,7 @@ impl LayoutEngine {
                 slot.insert(Laid { snapshot: Rc::clone(snapshot), cursor, frame, bars, ends })
             }
         };
+        romacs_layout_input::cancel::check()?;
         let mut frame = last.frame.clone();
         stamp(&mut frame, snapshot.id, presentation, self.store.catalog)?;
         frame.background_alpha = snapshot.background_alpha;
@@ -102,6 +103,7 @@ impl LayoutEngine {
             frames.push(frame);
             ends.extend(child_ends);
         }
+        romacs_layout_input::cancel::check()?;
         Ok((frames, ends))
     }
 }
@@ -143,14 +145,15 @@ impl Laid {
     fn move_cursors(&mut self, next: &FrameSnapshot, store: &mut Store) -> Result<(), String> {
         self.frame.window_cursors.clear();
         self.ends.clear();
-        store.cache.begin();
-        for placed in &next.windows {
-            let origin = (px::of(placed.x), px::of(placed.y));
-            let cursor = window_cursor(placed, self.cursor);
-            let paint = window::Paint::Cursor(&mut self.frame);
-            self.ends.push(store.kept(&OneColumn, |kept| window::append_window(&placed.snapshot, paint, kept, origin, ink::Room::default(), cursor))?);
-        }
-        store.cache.finish();
+        store.pass(|store| {
+            for placed in &next.windows {
+                let origin = (px::of(placed.x), px::of(placed.y));
+                let cursor = window_cursor(placed, self.cursor);
+                let paint = window::Paint::Cursor(&mut self.frame);
+                self.ends.push(store.kept(&OneColumn, |kept| window::append_window(&placed.snapshot, paint, kept, origin, ink::Room::default(), cursor))?);
+            }
+            Ok(())
+        })?;
         Ok(())
     }
 }
@@ -174,19 +177,20 @@ fn paint_frame(shape: Shape<'_>, presentation: u64, cursor: Option<(u64, Color)>
     let mut ends = Vec::with_capacity(windows.len());
     let paddings = ink::paddings(windows, shape.size.0, padding);
     let mut next_face = 0u32;
-    store.cache.begin();
-    for (placed, &padding) in placed_windows(windows, shape.size).zip(&paddings) {
-        let placed = placed?;
-        let cursor = window_cursor(placed, cursor);
-        let echo_face = (placed.snapshot.id == shape.minibuffer()).then_some(next_face);
-        ends.push(store.window(&placed.snapshot, Some((&mut frame, &mut next_face)), ((px::of(placed.x), px::of(placed.y)), padding), cursor, &snapshot.no_font, &OneColumn)?);
-        if let (Some(ink), Some(face)) = (busy_caption, echo_face.map(FaceId::new))
-            && frame.faces.contains_key(&face)
-        {
-            frame.busy_caption = Some((color(ink), face));
+    store.pass(|store| {
+        for (placed, &padding) in placed_windows(windows, shape.size).zip(&paddings) {
+            let placed = placed?;
+            let cursor = window_cursor(placed, cursor);
+            let echo_face = (placed.snapshot.id == shape.minibuffer()).then_some(next_face);
+            ends.push(store.window(&placed.snapshot, Some((&mut frame, &mut next_face)), ((px::of(placed.x), px::of(placed.y)), padding), cursor, &snapshot.no_font, &OneColumn)?);
+            if let (Some(ink), Some(face)) = (busy_caption, echo_face.map(FaceId::new))
+                && frame.faces.contains_key(&face)
+            {
+                frame.busy_caption = Some((color(ink), face));
+            }
         }
-    }
-    store.cache.finish();
+        Ok(())
+    })?;
     let bars = Bars::of(&frame, next_face);
     // A child frame has no bars, nor panes.
     if shape.chrome.is_some() { paint_bars(&mut frame, snapshot, store, next_face)?; }

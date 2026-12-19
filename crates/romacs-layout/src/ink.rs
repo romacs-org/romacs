@@ -71,11 +71,16 @@ pub(crate) fn widened(area: Rect, room: Room, (scrolled, truncated): (bool, bool
 /// out in AREA, ink under AREA `widened` as they let it.
 pub(crate) fn clip_row(frame: &mut FrameGlyphBuffer, from: usize, area: Rect, room: Room, scrolled: bool, truncated: bool) {
     let chars = frame.rows.glyphs_from(from).filter_map(|glyph| match glyph {
-        FrameGlyph::Char { x, width, clip_rect: Some(clip), .. } if clip == area => Some((x, width)),
+        FrameGlyph::Char { x, width, clip_rect: Some(clip), .. } | FrameGlyph::Shaped { x, width, clip_rect: Some(clip), .. } if clip == area => Some((x, width)),
         _ => None,
     });
     let Some(widened) = widened(area, room, (scrolled, truncated), chars) else { return };
-    frame.rows.update(from..usize::MAX, |_, glyph| if let FrameGlyph::Char { clip_rect: Some(clip), ink_clip, .. } = glyph && *clip == area { *ink_clip = Some(widened); });
+    frame.rows.update(from..usize::MAX, |_, glyph| {
+        if let FrameGlyph::Char { clip_rect: Some(clip), ink_clip, .. }
+            | FrameGlyph::Shaped { clip_rect: Some(clip), ink_clip, .. } = glyph
+            && *clip == area
+        { *ink_clip = Some(widened); }
+    });
 }
 
 /// The padding beside each of WINDOWS a frame PADDING wide on every side

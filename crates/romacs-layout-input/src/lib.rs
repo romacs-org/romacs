@@ -1,6 +1,11 @@
 //! Seam L: owned layout input. No evaluator, heap reference or glyph matrix.
 use std::ops::Range;
 mod advance;
+pub mod cancel;
+mod geometry;
+pub use geometry::{Goal, PointPlace, Row, RowCoverage, WindowEnd};
+mod bidi;
+pub use bidi::BidiPolicy;
 pub mod bands;
 pub mod cluster;
 pub mod fontset;
@@ -379,6 +384,7 @@ impl TextSlice {
 
 #[derive(Clone, Debug, PartialEq, romacs_snapshot::Snapshot)]
 pub struct WindowSnapshot {
+    pub bidi: BidiPolicy,
     pub id: u64,
     pub width: u32,
     pub height: u32,
@@ -598,7 +604,10 @@ pub struct InlineImage {
 /// A cursor's shape (xdisp.c `text_cursor_kinds`), with a bar's width or an
 /// hbar's height in pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, romacs_snapshot::Snapshot)]
-pub enum CursorKind { #[default] Box, Hollow, Bar(u32), Hbar(u32), None }
+pub enum CursorKind { #[default] Box, Hollow, Bar(u32), Hbar(u32), None,
+    /// The projected cursor owns the preceding glyph's trailing edge.
+    TrailingBar(u32),
+}
 
 impl CursorKind {
     /// The kind a `cursor-type' value names (xdisp.c
@@ -634,6 +643,7 @@ impl CursorKinds {
         let unselected = match selected {
             CursorKind::Box => CursorKind::Hollow,
             CursorKind::Bar(width) if width > 1 => CursorKind::Bar(width - 1),
+            CursorKind::TrailingBar(width) if width > 1 => CursorKind::TrailingBar(width - 1),
             other => other,
         };
         Self { selected, unselected }
@@ -645,64 +655,6 @@ impl CursorKinds {
 /// or `:align-to` TARGET pixels from the text area's left edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub enum StretchWidth { Width { width: i64, zero_ok: bool }, AlignTo(i64) }
-
-/// What laying a window out established about the text it published, in
-/// byte offsets into that text: where its last displayed row ends (GNU's
-/// `window_end_pos`) and how far its fully visible rows reach, which is
-/// where point can be without redisplay choosing another start.
-#[derive(Clone, Debug, PartialEq)]
-pub struct WindowEnd {
-    pub id: u64,
-    /// The byte after the last displayed character.
-    pub end: usize,
-    /// Every position before this byte is on a fully visible row: one past
-    /// the text's length when its end position is on one too.
-    pub visible_end: usize,
-    /// The text area's height: the window's less its mode and header lines'.
-    pub body_height: f32,
-    /// The rows laid out from the window start, top to bottom, through the
-    /// first that reaches the text area's bottom.
-    pub rows: Vec<Row>,
-    /// The text area's top in the frame, which the rows' Y count from.
-    pub origin_y: f32,
-    /// Where point shows, when a laid-out row holds it.
-    pub point: Option<PointPlace>,
-}
-
-/// Where a query's goal x counts from: the text area's left edge
-/// (line numbers included, as a pointer coordinate) or the text's left
-/// edge (after any line-number gutter, as `vertical-motion`'s COLS).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Goal {
-    Window(f32),
-    Text(f32),
-}
-
-/// Point on its row, in pixels from the text area's left edge, as GNU's
-/// `hscroll_window_tree` reads the cursor: X, where the cursor is drawn,
-/// which a truncated row keeps inside the text area (`set_cursor_from_row`
-/// puts it on the glyph past the row's last position); `LINE_X`, where point
-/// is on its line laid out unscrolled and infinitely wide, from the
-/// line's start; GUTTER, the line number's width before the text; whether
-/// the row is TRUNCATED on the LEFT (scrolled) or RIGHT; and whether point
-/// is `AT_EOL`, on its line's newline or the text's end.
-#[derive(Clone, Copy, Debug, Default, PartialEq, romacs_snapshot::Snapshot)]
-pub struct PointPlace {
-    pub x: f32,
-    pub line_x: f32,
-    pub gutter: f32,
-    pub truncated_left: bool,
-    pub truncated_right: bool,
-    pub at_eol: bool,
-}
-
-/// One screen row: the byte it starts at, its top and its height.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Row {
-    pub start: usize,
-    pub y: f32,
-    pub height: f32,
-}
 
 /// GNU's `it->line_wrap': `truncate-lines' (or a partial-width window
 /// under `truncate-partial-width-windows') truncates, `word-wrap'
@@ -749,7 +701,7 @@ impl WindowSnapshot {
 
     fn matches(&self, other: &Self, comparison: WindowComparison) -> bool {
         // Decide both layout and paint reuse here for every new field.
-        let WindowSnapshot { id, width, height, start_byte, point_byte, buffer_version: _,
+        let WindowSnapshot { bidi, id, width, height, start_byte, point_byte, buffer_version: _,
             text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off, cursor, stretches, images, wrap_flips, line_numbers, chrome, underline_rules, band_stretches, header_line_rule } = self;
         (*id, *width, *height, *start_byte, *mode_line_face, *header_line_face, *vscroll_px, *hscroll, *tab_width)
             == (other.id, other.width, other.height, other.start_byte, other.mode_line_face, other.header_line_face, other.vscroll_px, other.hscroll, other.tab_width)
@@ -759,7 +711,7 @@ impl WindowSnapshot {
             }
             && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *line_numbers == other.line_numbers && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome
             && *underline_rules == other.underline_rules && *band_stretches == other.band_stretches && *header_line_rule == other.header_line_rule
-            && *cursor == other.cursor
+            && *cursor == other.cursor && *bidi == other.bidi
     }
 }
 

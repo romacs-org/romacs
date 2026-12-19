@@ -1108,8 +1108,8 @@ language you are using."
 (put 'narrow-to-region 'disabled t)
 
 ;; Moving with arrows in bidi-sensitive direction.
-(defcustom visual-order-cursor-movement nil
-  "If non-nil, moving cursor with arrow keys follows the visual order.
+(defcustom visual-order-cursor-movement t
+  "If non-nil, follow visual order with arrow keys on graphical displays.
 
 When this is non-nil, \\[right-char] will move to the character that is
 to the right of point on display, and \\[left-char] will move to the left,
@@ -1117,8 +1117,8 @@ disregarding the surrounding bidirectional context.  Depending on the
 bidirectional context of the surrounding characters, this can move point
 many buffer positions away.
 
-When the text is entirely left-to-right, logical-order and visual-order
-cursor movements produce identical results."
+Visual motion steps over a base and its combining marks together.
+With nil or without a graphical display, follow paragraph direction."
   :type '(choice (const :tag "Logical-order cursor movement" nil)
 		 (const :tag "Visual-order cursor movement" t))
   :group 'display
@@ -1128,14 +1128,14 @@ cursor movements produce identical results."
   "Move point N characters to the right (to the left if N is negative).
 On reaching beginning or end of buffer, stop and signal error.
 
-If `visual-order-cursor-movement' is non-nil, this always moves
+On graphical displays with `visual-order-cursor-movement' non-nil, move
 to the right on display, wherever that is in the buffer.
 Otherwise, depending on the bidirectional context, this may move
 one position either forward or backward in the buffer.  This is
 in contrast with \\[forward-char] and \\[backward-char], which
 see."
   (interactive "^p")
-  (if visual-order-cursor-movement
+  (if (and visual-order-cursor-movement (display-graphic-p))
       (dotimes (_ (if (numberp n) (abs n) 1))
 	(move-point-visually (if (and (numberp n) (< n 0)) -1 1)))
     (if (eq (current-bidi-paragraph-direction) 'left-to-right)
@@ -1146,14 +1146,14 @@ see."
   "Move point N characters to the left (to the right if N is negative).
 On reaching beginning or end of buffer, stop and signal error.
 
-If `visual-order-cursor-movement' is non-nil, this always moves
+On graphical displays with `visual-order-cursor-movement' non-nil, move
 to the left on display, wherever that is in the buffer.
 Otherwise, depending on the bidirectional context, this may move
 one position either backward or forward in the buffer.  This is
 in contrast with \\[forward-char] and \\[backward-char], which
 see."
   (interactive "^p")
-  (if visual-order-cursor-movement
+  (if (and visual-order-cursor-movement (display-graphic-p))
       (dotimes (_ (if (numberp n) (abs n) 1))
 	(move-point-visually (if (and (numberp n) (< n 0)) 1 -1)))
     (if (eq (current-bidi-paragraph-direction) 'left-to-right)

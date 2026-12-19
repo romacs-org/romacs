@@ -1,4 +1,6 @@
 //! Lisp-facing display primitives, window options, and layout queries.
+mod affinity;
+
 use super::{Graph, Laid, ShownText, TableRef, laid, shown_byte, shown_end};
 use crate::{Primitive, Result, Value, Vm, coordinates::CharOffset, data::Object};
 use romacs_display_protocol::px;
@@ -165,11 +167,14 @@ impl Vm {
     pub(crate) fn display_picture(&self, frame: &romacs_layout_input::FrameSnapshot, id: u64) -> Option<crate::TypingPicture> {
         let snapshot = frame.windows.iter().chain(frame.children.iter().flat_map(|child| &child.windows))
             .map(|placed| &placed.snapshot).find(|snapshot| snapshot.id == id)?;
-        if self.display_state.previous.get(&id)?.buffer_version != snapshot.buffer_version { return None; }
+        let logical = self.display_state.previous.get(&id)?;
+        if logical.buffer_version != snapshot.buffer_version { return None; }
         let shown = self.display_state.shown.get(&id)?;
         let clips = snapshot.wrap == romacs_layout_input::LineWrap::Truncate || snapshot.hscroll != Hscroll::default();
         let mapping = (self.published_base(id), self.display_state.segments(id).unwrap_or_default().to_vec());
-        let point = (snapshot.point_byte, self.published_buffer_byte(id, snapshot.point_byte));
+        // Visibility is relative to the painted block. Typing observes
+        // the logical insertion position, including at a split caret.
+        let point = (snapshot.point_byte, self.published_buffer_byte(id, logical.point_byte));
         Some(crate::TypingPicture::new((id, shown.view_generation, shown.text_revision?), mapping, point, clips))
     }
     /// How many times a mode-line expansion entered the evaluator: its
@@ -216,7 +221,8 @@ impl Vm {
         let slot = self.slot("#:vm2-window-buffer");
         self.set_var(root, window);
         self.set_var(slot, self.window(window)?.buffer);
-        let outcome = self.snapshot_window_inner(root, slot, width, height);
+        let outcome = self.snapshot_window_inner(root, slot, width, height)
+            .and_then(|snapshot| self.project_caret(self.var(root), snapshot));
         self.set_var(root, Value::UNBOUND);
         self.set_var(slot, Value::UNBOUND);
         outcome
@@ -417,6 +423,7 @@ impl Vm {
         let faces = shown.faces.published(self.face_table(&shown.table));
         let empty = TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] };
         let snapshot = WindowSnapshot {
+            bidi: self.shown_bidi(window, buffer, &shown)?,
             underline_rules: UnderlineRules::default(),
             band_stretches: BandStretches { header_line: header_stretches, mode_line: mode_stretches }, header_line_rule,
             id, width, height, start_byte: shown.start_byte, point_byte: shown.point_byte, buffer_version: 0,
@@ -516,6 +523,7 @@ impl Vm {
     pub(crate) fn point_place(&mut self, window: Value, point_byte: usize) -> Result<Option<romacs_layout_input::PointPlace>> {
         if !self.ui.has_layout() { return Ok(None); }
         let buffer = self.window(window)?.buffer;
+        let point_byte = self.caret_byte(window, buffer, point_byte)?;
         let opts = crate::layout_view::QueryOpts { vscroll_px: Some(0), point_byte: Some(point_byte), ..Default::default() };
         let q = romacs_layout_input::Query::XOf { pos: point_byte };
         if let Some(romacs_layout_input::Reply::XOf(place)) = self.query_redisplay(window, buffer, opts, q)? {

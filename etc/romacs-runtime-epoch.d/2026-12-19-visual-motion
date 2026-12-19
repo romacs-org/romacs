@@ -1,0 +1,1 @@
+Graphical left-char and right-char use the move-point-visually primitive by default.

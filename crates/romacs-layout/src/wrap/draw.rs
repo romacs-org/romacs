@@ -183,7 +183,7 @@ pub(super) fn settle(ops: &mut [Op], height: f32, images: &[(usize, f32)], line:
     let ascent_of = |at: usize, op: &Op| match images.binary_search_by_key(&at, |&(i, _)| i) {
         Ok(k) => Some(images[k].1),
         Err(_) => match op {
-            Op::Char { ascent, .. } | Op::Composed { ascent, .. } => Some(*ascent),
+            Op::Char { ascent, .. } | Op::Composed { ascent, .. } | Op::Shaped { ascent, .. } => Some(*ascent),
             Op::Stretch { height: h, ink: Ink::Face(slot), tree: None, .. } if *h < height => Some(line.faces[*slot as usize].metrics.0),
             _ => None,
         },
@@ -198,7 +198,7 @@ pub(super) fn settle(ops: &mut [Op], height: f32, images: &[(usize, f32)], line:
                 *dy += shift;
                 bottom = bottom.max(*y + *dy + *h);
             }
-            Op::Composed { dy, height: h, .. } => {
+            Op::Composed { dy, height: h, .. } | Op::Shaped { dy, height: h, .. } => {
                 *dy += shift;
                 bottom = bottom.max(*dy + *h);
             }

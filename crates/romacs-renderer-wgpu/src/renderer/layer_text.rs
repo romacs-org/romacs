@@ -160,7 +160,7 @@ impl WgpuRenderer {
     /// Add GLYPH's lines, a character's or a stretch's, to its pass's OUT.
     pub(super) fn push_lines(out: &mut PassLines, params: &FrameParams<'_>, glyph: &FrameGlyph) {
         match glyph {
-            FrameGlyph::Char { .. } => Self::push_char_lines(out, params, glyph),
+            FrameGlyph::Char { .. } | FrameGlyph::Shaped { .. } => Self::push_char_lines(out, params, glyph),
             // Stretches (align-to gaps in a mode line) take their face's lines too.
             FrameGlyph::Stretch { .. } => Self::push_stretch_lines(&mut out.stretches, params, glyph),
             _ => {}
@@ -169,7 +169,7 @@ impl WgpuRenderer {
 
     /// Add the lines of GLYPH, a character, to OUT, clipped as it is.
     fn push_char_lines(out: &mut PassLines, params: &FrameParams<'_>, glyph: &FrameGlyph) {
-        let FrameGlyph::Char { window_id, x, y, baseline, width, height, ascent, face_id, clip_rect, .. } = glyph else { return };
+        let (FrameGlyph::Char { window_id, x, y, baseline, width, height, ascent, face_id, clip_rect, .. } | FrameGlyph::Shaped { window_id, x, y, baseline, width, height, ascent, face_id, clip_rect, .. }) = glyph else { return };
         let (frame, (dx, dy)) = (params.frame_glyphs, params.offset);
         let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
         let face_id = paint.face_id();

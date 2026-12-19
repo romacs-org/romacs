@@ -194,8 +194,11 @@ fn layout(engine: &mut romacs_layout::LayoutEngine, snapshot: &std::rc::Rc<Frame
           presentation: u64, selected: Option<u64>) -> Result<Scene, String> {
     let cursor = selected.map(|id| (id, cursor_colour(snapshot)));
     let _phase = romacs_vm::stall_sample::Phase::Layout.enter();
+    romacs_layout_input::cancel::check()?;
     let (root, mut ends) = engine.layout_frame(snapshot, presentation, cursor)?;
+    romacs_layout_input::cancel::check()?;
     let (children, child_ends) = engine.layout_children(snapshot, presentation, cursor)?;
+    romacs_layout_input::cancel::check()?;
     ends.extend(child_ends);
     Ok(Scene { root, children, ends })
 }
@@ -207,8 +210,13 @@ fn scene_glyphs(root: &FrameGlyphBuffer, children: &[FrameGlyphBuffer], faces: b
     Some(std::iter::once(root).chain(children).flat_map(|frame| {
         let (id, origin) = (frame.frame_placement.frame().get(), frame.frame_placement.outer_in_parent());
         frame.glyphs().filter_map(move |glyph| {
-            let romacs_display_protocol::FrameGlyph::Char { char, composed, row_role, face_id, x, y, clip_rect, .. } = &glyph else {
-                return None;
+            use romacs_display_protocol::FrameGlyph;
+            let (char, composed, row_role, face_id, x, y, clip_rect) = match &glyph {
+                FrameGlyph::Char { char, composed, row_role, face_id, x, y, clip_rect, .. } =>
+                    (*char, composed.as_deref(), row_role, face_id, x, y, clip_rect),
+                FrameGlyph::Shaped { span, row_role, face_id, x, y, clip_rect, .. } =>
+                    (span.base, None, row_role, face_id, x, y, clip_rect),
+                _ => return None,
             };
             let (x, y) = (x + origin.x(), y + origin.y());
             let role = format!("{row_role:?}");

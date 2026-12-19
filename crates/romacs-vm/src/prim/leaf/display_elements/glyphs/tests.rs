@@ -1,0 +1,70 @@
+//! Exercise the element iterator through the window text it publishes.
+use crate::Vm;
+
+const CONTROLS: &str = "\u{061c}\u{200c}\u{200d}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+
+fn window(text: &str, method: &str) -> Vm {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    for code in CONTROLS.chars().map(u32::from) {
+        vm.eval_source(&format!("(aset glyphless-char-display {code} '{method})"))
+            .unwrap();
+    }
+    vm.eval_source(&format!("(insert \"{text}\")")).unwrap();
+    vm
+}
+
+#[test]
+fn layout_receives_directional_controls_and_joiners_at_their_source_bytes() {
+    let text = format!("a\u{2067}אב\u{2069} \u{202e}abc\u{202c} ب\u{200c}ب\u{200d}ب{CONTROLS}");
+    for method in ["thin-space", "zero-width", "(zero-width . hex-code)"] {
+        let mut vm = window(&text, method);
+        vm.eval_source("(goto-char 3)").unwrap();
+        let shown = vm.display_snapshot(800, 600).unwrap();
+        assert_eq!(shown.text.utf8, text, "{method}");
+        assert_eq!(shown.point_byte, "a\u{2067}".len());
+        assert!(shown.stretches.is_empty());
+    }
+}
+
+#[test]
+fn a_display_string_keeps_its_isolates_and_joiners() {
+    let mut vm = window("xz", "thin-space");
+    let replacement = "\u{2067}ب\u{200c}ب\u{2069}";
+    vm.eval_source(&format!(
+        "(put-text-property 1 2 'display \"{replacement}\")"
+    ))
+    .unwrap();
+    let shown = vm.display_snapshot(800, 600).unwrap();
+    assert_eq!(shown.text.utf8, format!("{replacement}z"));
+    assert!(shown.stretches.is_empty());
+}
+
+#[test]
+fn disabling_bidi_restores_glyphless_methods() {
+    let mut vm = window("a\u{2067}b\u{2069}c", "thin-space");
+    vm.eval_source("(aset glyphless-char-display #x2069 'zero-width)")
+        .unwrap();
+    vm.eval_source("(setq bidi-display-reordering nil)")
+        .unwrap();
+    let shown = vm.display_snapshot(800, 600).unwrap();
+    assert_eq!(shown.text.utf8, "a bc");
+    assert_eq!(shown.stretches.len(), 1);
+}
+
+#[test]
+fn explicit_display_vectors_boxes_and_unrelated_glyphless_methods_win() {
+    let mut vm = window("a\u{2067}b\u{2069}\u{200b}c", "thin-space");
+    vm.eval_source(
+        "(progn
+        (put 'display-table 'char-table-extra-slots 18)
+        (setq buffer-display-table (make-char-table 'display-table nil))
+        (aset buffer-display-table #x2067 [88])
+        (aset glyphless-char-display #x2069 'hex-code)
+        (aset glyphless-char-display #x200b 'thin-space))",
+    )
+    .unwrap();
+    let shown = vm.display_snapshot(800, 600).unwrap();
+    assert_eq!(shown.text.utf8, "aXb  c");
+    assert_eq!(shown.stretches.len(), 2);
+}

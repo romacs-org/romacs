@@ -11,11 +11,11 @@ mod fallback;
 mod font_identity;
 mod frame_fonts;
 mod geometric;
-mod itemize;
 mod keys;
 mod lookup;
 pub mod pages;
 mod outline;
+#[cfg(test)]
 mod variations;
 mod procedural;
 pub mod types;

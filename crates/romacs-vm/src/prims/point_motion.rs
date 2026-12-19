@@ -22,6 +22,18 @@ fn backward_char(cx; optional n: Value) {
     Ok(Value::NIL)
 }}
 
+// After posn-set-point, use the clicked half at a split bidi boundary.
+defsubr! { name = "romacs--mouse-caret", gnu = "romacs:editing", effect = Global,
+fn romacs_mouse_caret(cx, position: Value) {
+    cx.quittable(|cx| cx.mouse_caret(position))
+}}
+
+defsubr! { name = "move-point-visually", gnu = "xdisp.c:27176", effect = Global,
+fn move_point_visually(cx, direction: Value) {
+    let direction = direction.integer_value().ok_or_else(|| Fault::Wrong("fixnump", direction))?;
+    cx.quittable(|cx| cx.move_point_visually(direction > 0))
+}}
+
 defsubr! { name = "forward-line", gnu = "cmds.c:97", effect = Global,
 fn forward_line(cx; optional n: Value) {
     // CHECK_INTEGER: a bignum moves as far as any buffer could, and the

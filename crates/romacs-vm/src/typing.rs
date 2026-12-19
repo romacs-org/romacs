@@ -398,20 +398,24 @@ impl TypingPicture {
         })
     }
 
-    /// The display bytes END's rows surely painted: those of its fully
-    /// visible rows; where rows clip, only point's row, on each side of
-    /// point that is not truncated.
+    /// Reordered rows publish every visible run. On ordinary clipped rows
+    /// the conservative fallback is the untruncated sides of point's row.
     fn displayed(&self, end: &crate::WindowEnd) -> Vec<Range<usize>> {
         let Some(top) = end.rows.iter().find(|row| row.y >= 0.0) else { return Vec::new() };
         let shown = top.start..end.visible_end.max(top.start);
         if !self.clips {
             return vec![shown];
         }
-        let (Some(place), point) = (end.point, self.point.0) else { return Vec::new() };
-        let Some(at) = end.rows.iter().rposition(|row| row.start <= point) else { return Vec::new() };
+        let mut visible: Vec<_> = end.visual_spans.iter()
+            .map(|r| r.start.max(shown.start)..r.end.min(shown.end))
+            .filter(|r| !r.is_empty()).collect();
+        let Some(place) = end.point.filter(|p| p.coverage == romacs_layout_input::RowCoverage::Sides) else { return visible };
+        let point = self.point.0;
+        let Some(at) = end.rows.iter().rposition(|row| row.start <= point) else { return visible };
         let row_end = end.rows.get(at + 1).map_or(end.end, |row| row.start);
         let sides = [(!place.truncated_left).then_some(end.rows[at].start..point), (!place.truncated_right).then_some(point..row_end)];
-        sides.into_iter().flatten().map(|side| side.start.max(shown.start)..side.end.min(shown.end)).filter(|side| !side.is_empty()).collect()
+        visible.extend(sides.into_iter().flatten().map(|side| side.start.max(shown.start)..side.end.min(shown.end)).filter(|side| !side.is_empty()));
+        visible
     }
 
     /// The buffer bytes display RANGE shows, strings left out.
@@ -420,7 +424,8 @@ impl TypingPicture {
             let shown = self.base + range.start..self.base + range.end;
             return vec![shown];
         }
-        self.segments.iter().filter_map(|s| {
+        let first = self.segments.partition_point(|s| s.display + s.len <= range.start);
+        self.segments[first..].iter().take_while(|s| s.display < range.end).filter_map(|s| {
             let (start, end) = (range.start.max(s.display), range.end.min(s.display + s.len));
             (!s.string && start < end).then(|| s.buffer + start - s.display..s.buffer + end - s.display)
         }).collect()

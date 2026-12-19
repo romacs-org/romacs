@@ -131,7 +131,7 @@ pub struct FontResolver {
     orders: HashMap<(GroupKey, RequestKey), Arc<Vec<romacs_layout_input::Alternative>>>,
     /// Index by file first so glyph lookup can borrow the path.
     opened: HashMap<String, OpenedSizes>,
-    files: HashMap<String, Option<std::sync::Arc<Vec<u8>>>>,
+    shaper: crate::shaping::Shaper,
     /// How often its answers were retired (`retired`).
     retired: u64,
 }
@@ -164,7 +164,7 @@ impl FontResolver {
             realized: HashMap::default(),
             orders: HashMap::default(),
             opened: HashMap::default(),
-            files: HashMap::default(),
+            shaper: crate::shaping::Shaper::default(),
             retired: 0,
         })
     }
@@ -173,7 +173,7 @@ impl FontResolver {
     /// it read and Fontconfig's configuration and font directories, sorted.
     #[must_use]
     pub fn font_inputs(&self) -> Vec<String> {
-        let mut inputs: Vec<String> = self.files.keys().chain(self.opened.keys()).cloned()
+        let mut inputs: Vec<String> = self.shaper.file_paths().chain(self.opened.keys()).cloned()
             .chain(catalog::configuration_inputs()).collect();
         inputs.sort();
         inputs.dedup();
@@ -583,11 +583,9 @@ impl FontResolver {
         })
     }
 
-    fn file_bytes(&mut self, file: &str) -> Option<std::sync::Arc<Vec<u8>>> {
-        self.files
-            .entry(file.to_owned())
-            .or_insert_with(|| std::fs::read(file).ok().map(std::sync::Arc::new))
-            .clone()
+    /// Shape with the same file bytes and catalog lifetime as this resolver.
+    pub fn shaper(&mut self) -> &mut crate::shaping::Shaper {
+        &mut self.shaper
     }
 
     fn opened_face(&mut self, file: &str, selector: u32, pixel_size: f32) -> Option<&OpenedFace> {
@@ -604,7 +602,7 @@ impl FontResolver {
             return Some(OpenedFace::FreeType { face, ascii });
         }
         Some(OpenedFace::Sfnt {
-            data: self.file_bytes(file)?,
+            data: self.shaper.file_bytes(file)?,
             index: selector & 0xffff,
             pixel_size: px::of(px),
         })
@@ -616,7 +614,7 @@ impl FontResolver {
             face.selector,
             px::extent(pixel_size.round().max(1.0)),
             None,
-        ).or_else(|| sfnt_metrics(&self.file_bytes(&face.file)?, face.selector & 0xffff, pixel_size))
+        ).or_else(|| sfnt_metrics(&self.shaper.file_bytes(&face.file)?, face.selector & 0xffff, pixel_size))
     }
 
     /// Publish one listed face at `PIXEL_SIZE` as a canonical record.

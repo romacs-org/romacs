@@ -160,7 +160,7 @@ fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
     let chrome = if rng.chance(40) { WindowChrome { left_fringe: 8, right_fringe: 8, ..WindowChrome::default() } } else { WindowChrome::default() };
     let band = |rng: &mut Rng| rng.chance(30).then(|| TextSlice { utf8: "-:--  band  (Mode)".into(), face_runs: vec![], raw: vec![], extends: vec![] });
     let (mode_line, header_line) = (band(rng), band(rng));
-    WindowSnapshot { id, width: *rng.pick(&[120, 333, 600, 1000]), height: *rng.pick(&[60, 300, 700]), start_byte, point_byte, buffer_version: 1,
+    WindowSnapshot { id, width: *rng.pick(&[120, 333, 600, 1000]), height: *rng.pick(&[60, 300, 700]), start_byte, point_byte, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1,
         text: TextSlice { utf8, face_runs, raw, extends }, mode_line, mode_line_face: FaceHandle(0), header_line, header_line_face: FaceHandle(1),
         vscroll_px: if rng.chance(10) { *rng.pick(&[5, 30]) } else { 0 }, hscroll, faces, tab_width: *rng.pick(&[8, 4]), wrap, cursor_off: false,
         cursor: CursorKinds::default(), stretches, images, wrap_flips, line_numbers, chrome, underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None }
@@ -783,3 +783,6 @@ fn a_line_of_many_faces_inks_each_glyph_its_own() {
     window.hscroll = Hscroll::uniform(small(crate::px::cells(21_830.0 * advance)));
     both(&mut engine, &frame(vec![window]), 2);
 }
+
+mod cancel;
+mod coverage;

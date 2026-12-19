@@ -4,8 +4,8 @@
 //! and, where a paragraph has no strong character, the paragraphs before it
 //! (HL1), else left to right. A pure function of the accessible text, the
 //! starting byte and a regexp matcher; character classes are Unicode's
-//! (`unicode-bidi`). Text a display property covers counts as its own
-//! characters, where GNU counts one neutral (ledger/divergences VM2-BIDI1).
+//! (`unicode-bidi`). A view can expose a replacing display property as
+//! a single neutral object through `BidiText::char_at`.
 use unicode_bidi::{BidiClass, bidi_class};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -79,6 +79,59 @@ impl BidiText for str {
 /// the accessible text): `Fcurrent_bidi_paragraph_direction`'s search from
 /// the previous non-blank line, `bidi_paragraph_init` with `NO_DEFAULT_P`.
 pub fn paragraph_direction<T: BidiText + ?Sized>(text: &T, point: usize, looks: &mut Looking) -> Direction {
+    Paragraphs::default().at(text, point, looks)
+}
+
+/// One pass over a single immutable accessible text and its paragraph
+/// patterns. Keep the range searched back to the last paragraph start.
+/// Moving either way within that range needs no new first-strong search.
+#[derive(Default)]
+pub struct Paragraphs {
+    last: Option<Paragraph>,
+}
+
+struct Paragraph {
+    start: usize,
+    through: usize,
+    depth: usize,
+    direction: Direction,
+}
+
+impl Paragraphs {
+    pub fn at<T: BidiText + ?Sized>(&mut self, text: &T, point: usize, looks: &mut Looking) -> Direction {
+        if text.is_empty() { return Direction::LeftToRight; }
+        let pos = paragraph_position(text, point, looks);
+        let last = self.last.as_ref();
+        if let Some(p) = last && p.depth < MAX_PARAGRAPH_SEARCH && (p.start..=p.through).contains(&pos) {
+            return p.direction;
+        }
+        let (start, depth) = paragraph_start(text, pos, looks, last);
+        let direction = last.filter(|p| p.start == start)
+            .map_or_else(|| self.resolve(text, start, looks), |p| p.direction);
+        self.last = Some(Paragraph { start, through: pos, depth, direction });
+        direction
+    }
+
+    fn resolve<T: BidiText + ?Sized>(&self, text: &T, mut start: usize, looks: &mut Looking) -> Direction {
+        loop {
+            match first_strong(text, start, looks) {
+                BidiClass::R | BidiClass::AL => return Direction::RightToLeft,
+                BidiClass::L => return Direction::LeftToRight,
+                _ if start == 0 => return Direction::LeftToRight,
+                _ => {}
+            }
+            let (mut previous_start, mut at) = (start, start);
+            while at > 0 && previous_start >= start {
+                at = text.previous(at);
+                previous_start = paragraph_start(text, at, looks, self.last.as_ref()).0;
+            }
+            if let Some(p) = &self.last && previous_start == p.start { return p.direction; }
+            start = previous_start;
+        }
+    }
+}
+
+fn paragraph_position<T: BidiText + ?Sized>(text: &T, point: usize, looks: &mut Looking) -> usize {
     let zv = text.len();
     let mut pos = point.min(zv);
     if pos >= zv && pos > 0 { pos = text.previous(pos); }
@@ -89,36 +142,25 @@ pub fn paragraph_direction<T: BidiText + ?Sized>(text: &T, point: usize, looks: 
         }
         pos = text.floor_boundary(pos);
     }
-    if zv == 0 { return Direction::LeftToRight; }
     if pos > 0 && text.byte_at(pos) == Some(b'\n') { pos += 1; }
-    let mut start = paragraph_start(text, pos, looks);
-    loop {
-        match first_strong(text, start, looks) {
-            BidiClass::R | BidiClass::AL => return Direction::RightToLeft,
-            BidiClass::L => return Direction::LeftToRight,
-            _ if start == 0 => return Direction::LeftToRight,
-            _ => {}
-        }
-        let (mut previous_start, mut at) = (start, start);
-        while at > 0 && previous_start >= start {
-            at = text.previous(at);
-            previous_start = paragraph_start(text, at, looks);
-        }
-        start = previous_start;
-    }
+    pos
 }
 
 /// `bidi_find_paragraph_start`: back over lines from POS until
 /// `bidi-paragraph-start-re` matches at one's start, else the beginning.
-fn paragraph_start<T: BidiText + ?Sized>(text: &T, mut pos: usize, looks: &mut Looking) -> usize {
+fn paragraph_start<T: BidiText + ?Sized>(text: &T, mut pos: usize, looks: &mut Looking, last: Option<&Paragraph>) -> (usize, usize) {
     let mut searched = 0;
-    while pos > 0 {
+    while pos > 0 && searched < MAX_PARAGRAPH_SEARCH {
+        if let Some(p) = last && pos == p.through {
+            searched += p.depth;
+            pos = p.start;
+            break;
+        }
         searched += 1;
-        if searched > MAX_PARAGRAPH_SEARCH { return 0; }
         if looks(Re::Start, pos).is_some() { break; }
         pos = text.line_start(text.previous(pos));
     }
-    if searched >= MAX_PARAGRAPH_SEARCH { 0 } else { pos }
+    if searched >= MAX_PARAGRAPH_SEARCH { (0, MAX_PARAGRAPH_SEARCH) } else { (pos, searched) }
 }
 
 /// `find_first_strong_char` from POS: the class of the first strong
@@ -191,6 +233,27 @@ mod tests {
 
     fn direction(text: &str, point: usize) -> Direction {
         paragraph_direction(text, point, &mut looks(text))
+    }
+
+    #[test]
+    fn a_pass_over_hard_lines_agrees_with_independent_lookups() {
+        let text = "שלום\nabc\n123\n\n123\n\nabc\nשלום\n\n\nمرحبا";
+        let lines: Vec<_> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+        let mut paragraphs = Paragraphs::default();
+        for &at in lines.iter().chain(lines.iter().rev()) {
+            assert_eq!(paragraphs.at(text, at, &mut looks(text)), direction(text, at), "at {at}");
+        }
+    }
+
+    #[test]
+    fn a_cached_search_cannot_extend_the_paragraph_search_limit() {
+        let text = format!("abc\n\nשלום\n{}x", "x\n".repeat(MAX_PARAGRAPH_SEARCH));
+        let mut paragraphs = Paragraphs::default();
+        for at in text.match_indices('\n').map(|(i, _)| i + 1) {
+            paragraphs.at(text.as_str(), at, &mut looks(&text));
+        }
+        let last = text.len() - 1;
+        assert_eq!(paragraphs.at(text.as_str(), last, &mut looks(&text)), direction(&text, last));
     }
 
     #[test]

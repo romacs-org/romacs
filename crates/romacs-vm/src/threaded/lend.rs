@@ -359,10 +359,13 @@ pub(crate) fn call_source<'b, B: Plain, R: Plain>(m: &mut Mx<'_, 'b, Vm>, gc: Gc
 /// gets the frame at once, with when the freeze began.
 pub(crate) fn redisplay<'b, B: Plain, R: Plain>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, b: B,
     then: impl FnOnce(&mut Vm, B, (std::time::Instant, Result<romacs_layout_input::FrameSnapshot>)) -> R + Copy + 'static) -> R {
-    m.request(&EngineKey, gc, |vm| {
-        // REENTRY(freeze_host_frame, clean): the requester holds no Value and takes the owned snapshot at once.
-        vm.freeze_host_frame()
-    }, b, then)
+    let probe = m.raw(&EngineKey).redisplay_probe();
+    romacs_layout_input::cancel::with_probe(probe, || {
+        m.request(&EngineKey, gc, |vm| {
+            // REENTRY(freeze_host_frame, clean): the requester holds no Value and takes the owned snapshot at once.
+            vm.freeze_host_frame()
+        }, b, then)
+    })
 }
 /// A frame resize: (FRAME, WIDTH, HEIGHT), as `resize` takes it.
 pub(crate) type Resize = (Option<u64>, u32, u32);

@@ -381,6 +381,7 @@ impl<'a> ChunkSearch<'a> {
 
 /// Zero-copy `romacs_core::bidi::BidiText` adapter over a `romacs_store::Text`.
 struct StoreBidiText<'a> {
+    replacement: &'a dyn Fn(usize) -> Option<usize>,
     text: &'a Text,
     low: usize,
     high: usize,
@@ -392,11 +393,12 @@ impl ChunkSearch<'_> {
     /// Bidi probes use offsets relative to the accessible text. Keep a
     /// separate cursor for the reader while the matcher visits chunks.
     pub(super) fn with_bidi<T>(&mut self, patterns: &[&CompiledPattern], syntax: &dyn SyntaxLookup, rebase: &dyn Fn(usize),
+        replacement: &dyn Fn(usize) -> Option<usize>,
         body: impl FnOnce(&dyn romacs_core::bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> T {
         let (low, high) = (self.low, self.high);
         self.point = self.point.clamp(low, high);
         let point = self.point - low;
-        let text = StoreBidiText { text: self.text, low, high, cursor: RefCell::new(self.text.cursor()) };
+        let text = StoreBidiText { replacement, text: self.text, low, high, cursor: RefCell::new(self.text.cursor()) };
         let mut cursor = self.text.cursor();
         let mut looks = |index: usize, at: usize| {
             self.overflow = false;
@@ -422,7 +424,11 @@ impl romacs_core::bidi::BidiText for StoreBidiText<'_> {
     }
     fn char_at(&self, pos: usize) -> Option<(char, usize)> {
         let abs = self.low + pos;
-        (abs < self.high).then(|| self.cursor.borrow_mut().char_at(abs)).flatten()
+        if abs >= self.high { return None; }
+        if let Some(end) = (self.replacement)(abs) && end > abs {
+            return Some(('\u{fffc}', end.min(self.high) - abs));
+        }
+        self.cursor.borrow_mut().char_at(abs)
             .map(|(code, w)| (char::from_u32(code).unwrap_or('a'), w))
     }
     fn previous(&self, pos: usize) -> usize {

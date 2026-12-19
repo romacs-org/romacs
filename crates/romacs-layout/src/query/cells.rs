@@ -50,7 +50,7 @@ pub(super) fn plain_row(restart: Restart, end: usize, x0: f32, pen: f32, continu
     let height = restart.cluster_rise.1;
     Wrapped {
         restart, end, horizon: usize::MAX, raw_height: height, height, settled: None,
-        continued, truncated: false, mixed: false, pen, x0, ops: None,
+        continued, truncated: false, mixed: false, pen, x0, stops: None, spans: None, ops: None,
     }
 }
 
@@ -119,8 +119,9 @@ impl Pass<'_, '_> {
         let (mut line, mut from) = (head, start);
         let mut remaining = rows.saturating_add(1);
         while from < limit {
-            let end = self.view.newline_after(from, limit).unwrap_or(limit);
-            if !self.view.plain_ascii(line..end)? { return Ok(None); }
+            let bound = self.view.bounds().end;
+            let end = self.view.newline_after(from, bound).unwrap_or(bound);
+            if end > limit || !self.direction(line).ascii_ltr() || !self.view.plain_ascii(line..end)? { return Ok(None); }
             let bytes = end - from;
             let budget = cols.saturating_mul(remaining);
             if budget < bytes { return Ok(Some(left..from + budget)); }
@@ -135,13 +136,13 @@ impl Pass<'_, '_> {
 
     pub(super) fn cells(&mut self, span: ViewSpan<'_>, context: &Context, kept: &mut Kept) -> Result<Option<Cells>, String> {
         let len = span.end - span.start;
-        if len <= 256 || !self.view.plain_ascii(span.start..span.end)? { return Ok(None); }
+        if len <= 256 || !span.direction.ascii_ltr() || !self.view.plain_ascii(span.start..span.end)? { return Ok(None); }
         let Some((columns, cell, pen)) = self.columns(len, context, kept) else { return Ok(None) };
         let count = len.div_ceil(columns);
         let line = if matches!(self.read, super::Read::Glyphs) {
             let sample = ViewSpan { start: span.start + (count - 2) * columns, ..span };
             let text = self.line_view.read_from_view(self.view, sample, &mut self.scratch, &mut self.slices, &mut self.table, kept)?;
-            Some(Rc::new(self.line_view.own(&text)))
+            Some(Rc::new(self.line_view.own(&text)?))
         } else { None };
         Ok(Some(Cells { line, rise: (self.metrics0.0, self.metrics0.1), columns, count, len, pen, cell }))
     }

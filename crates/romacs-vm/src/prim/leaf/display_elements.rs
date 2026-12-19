@@ -132,6 +132,8 @@ pub(super) struct Source<'l, 'a> {
     polls: u32,
     /// Which ASCII characters show as themselves (`plain_run`), once asked.
     plain: Option<[bool; 128]>,
+    /// Only consulted for glyphless directional controls and joiners.
+    bidi_enabled: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -177,7 +179,7 @@ impl<'l, 'a> Source<'l, 'a> {
         let byte = leaf.buffer_byte(view.buffer, start)?;
         let rule = leaf.vm.width_rule().map_err(Fault::Error)?;
         Ok(Source { leaf, view, look, syms, slots: vec![], next: start, byte, run_end: start, stop_due: true,
-            pre: None, ended: false, rule, images: vec![], trees: vec![], polls: 0, plain: None })
+            pre: None, ended: false, rule, images: vec![], trees: vec![], polls: 0, plain: None, bidi_enabled: None })
     }
 
     /// Between steps of generating elements, which can walk far inside one

@@ -9,6 +9,7 @@
 //! loop, so a row's geometry is the same number whoever asks.
 mod draw;
 mod row;
+mod stops;
 
 use crate::faces::{Faces, Fonts};
 use crate::line::LineText;
@@ -167,6 +168,8 @@ pub(crate) enum Op {
     Char { ch: char, x: f32, y: f32, dy: f32, width: f32, height: f32, ascent: f32, ink: Ink, edges: Edges, byte: Option<u32> },
     /// A composed sequence's glyph.
     Composed { text: Box<str>, ch: char, x: f32, dy: f32, width: f32, height: f32, ascent: f32, slot: u16, edges: Edges, byte: Option<u32> },
+    /// A cell from a shaped run, with glyph offsets relative to this cell.
+    Shaped { span: romacs_display_protocol::font::ShapedSpan, x: f32, dy: f32, width: f32, height: f32, ascent: f32, slot: u16, edges: Edges, byte: Option<u32> },
     /// TREE the connector a `(tree ...)' stretch draws in it, RULE the rule a `(space ... :rule STYLE)' draws.
     Stretch { x: f32, y: f32, dy: f32, width: f32, height: f32, fill: Fill, ink: Ink, edges: Edges, tree: Option<Box<TreeConnector>>, rule: Option<RuleStyle> },
     /// An image in its slot; SLOT is the slot's x, y, width and height.
@@ -203,6 +206,10 @@ pub(crate) struct Row {
     /// Where the pen stood when it ended, and its gutter.
     pub(crate) pen: f32,
     pub(crate) x0: f32,
+    /// Physical cursor order and logical lookup shared by row clones.
+    pub(crate) stops: Option<Rc<stops::Stops>>,
+    /// Visible logical runs relative to this row's start.
+    pub(crate) spans: Option<Rc<[std::ops::Range<usize>]>>,
     /// Its glyphs, frozen once something painted it (`crate::frozen`).
     pub(crate) ops: Option<std::sync::Arc<romacs_display_protocol::display_rows::DisplayRow>>,
 }
@@ -210,6 +217,8 @@ pub(crate) struct Row {
 impl Row {
     pub(crate) fn bytes(&self) -> usize {
         std::mem::size_of::<Row>() + self.ops.as_ref().map_or(0, |row| row.bytes())
+            + self.spans.as_deref().map_or(0, |runs| std::mem::size_of_val(runs) + 2 * std::mem::size_of::<usize>())
+            + self.stops.as_ref().map_or(0, |stops| stops.bytes())
     }
 }
 
@@ -227,6 +236,7 @@ pub(crate) struct Clip {
 /// and width of the character it shows on, unclipped, and its place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pointed {
+    pub(crate) rtl: bool,
     pub(crate) rect: (f32, f32, f32, f32),
     pub(crate) cell: Option<CharCell>,
     pub(crate) place: PointPlace,
@@ -235,6 +245,9 @@ pub(crate) struct Pointed {
 /// What a walk is asked for beside the row.
 #[derive(Default)]
 pub(crate) struct Ask<'a> {
+    /// Keep cursor stops on a newly fitted row. Point probes and repaints
+    /// use the original row's index.
+    pub(crate) keep_stops: bool,
     /// The row's place in its window; none when all of it is in view.
     pub(crate) clip: Option<Clip>,
     /// A byte of the line to place: point, when it is in this line.
@@ -389,15 +402,14 @@ impl Walk<'_> {
         }
     }
 
-    /// The box run at CH, at BYTE in SLOT's face: PADS for text, whose
+    /// The box run before NEXT in SLOT's face: PADS for text, whose
     /// run's ends are spacers outside it, not for a TAB or a stretch; OPEN
     /// when the glyph before is in a run. HORIZON takes the character
     /// after, whose face a boxed one reads.
-    fn box_step(&self, slot: u16, byte: usize, ch: char, pads: bool, open: bool, horizon: &mut usize) -> BoxStep {
+    fn box_step(&self, slot: u16, next: usize, pads: bool, open: bool, horizon: &mut usize) -> BoxStep {
         let line = self.line;
         if !line.boxed { return BoxStep::NONE; }
         let Some(boxed) = line.faces[slot as usize].boxed() else { return BoxStep::NONE };
-        let next = byte + ch.len_utf8();
         let ends = match line.text[next..].chars().next() {
             // The line's end: its newline's, or the text's.
             None => { *horizon = usize::MAX; true }
@@ -436,7 +448,7 @@ impl Walk<'_> {
             let shown = self.shown_at(byte, ch, slot, cell, inside);
             if let Shown::Composed { end, .. } = shown { inside = end; }
             // A box run's sides count as painting counts them.
-            let step = self.box_step(slot, byte, ch, crate::shows_glyphs(&shown), ahead.box_open, horizon);
+            let step = self.box_step(slot, byte + ch.len_utf8(), crate::shows_glyphs(&shown), ahead.box_open, horizon);
             ahead.box_open = step.open;
             let advance = self.shown_advance(&shown, slot, space, (x, x + ahead.continued, x0)) + step.lead + step.trail;
             // No row breaks inside a composed sequence.
@@ -465,4 +477,21 @@ pub(crate) const AT_ROW_TOP: f32 = f32::INFINITY;
 pub(crate) fn settled_cursor(rect: (f32, f32, f32, f32), ascent: f32, height: f32) -> (f32, f32) {
     let shift = (ascent - rect.3).max(0.0);
     (shift, rect.2.min(height - shift))
+}
+
+/// Merge adjacent visible cells in either reading direction. A bidi run
+/// can leave a gap in the logical text even between physical neighbours.
+#[derive(Default)]
+pub(crate) struct Coverage(Vec<std::ops::Range<usize>>);
+
+impl Coverage {
+    pub(crate) fn show(&mut self, start: usize, end: usize) {
+        match self.0.last_mut() {
+            Some(last) if last.end == start => last.end = end,
+            Some(last) if last.start == end => last.start = start,
+            _ => self.0.push(start..end),
+        }
+    }
+
+    pub(crate) fn spans(self) -> Vec<std::ops::Range<usize>> { self.0 }
 }

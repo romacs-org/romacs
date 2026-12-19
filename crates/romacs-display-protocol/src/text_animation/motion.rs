@@ -196,7 +196,7 @@ impl TextAnimation {
         let (top, height) = self.rise?;
         let byte = self.row_byte?;
         let (x, y, width, clip) = frame.glyphs().find_map(|glyph| match &glyph {
-            FrameGlyph::Char { slot_id, row_role, x, y, width, clip_rect, byte: Some(b), .. }
+            FrameGlyph::Char { slot_id, row_role, x, y, width, clip_rect, byte: Some(b), .. } | FrameGlyph::Shaped { slot_id, row_role, x, y, width, clip_rect, byte: Some(b), .. }
                 if *b == byte && row_role.is_text_row() && slot_id.window_id.get().cast_unsigned() == self.window
                     && *y > top - 0.5 && *y < top + height.max(1.0) => Some((*x, *y, *width, *clip_rect)),
             _ => None,
@@ -214,7 +214,7 @@ impl TextAnimation {
     /// frame's first window, sizes its columns.
     fn laid_width(&self, frame: &FrameGlyphBuffer, (x, y): (f32, f32), cell: f32) -> f32 {
         let mut row: Vec<(f32, f32, bool)> = frame.glyphs().filter_map(|glyph| match &glyph {
-            FrameGlyph::Char { slot_id, row_role, x: gx, y: gy, width, .. }
+            FrameGlyph::Char { slot_id, row_role, x: gx, y: gy, width, .. } | FrameGlyph::Shaped { slot_id, row_role, x: gx, y: gy, width, .. }
             | FrameGlyph::Stretch { slot_id, row_role, x: gx, y: gy, width, .. }
                 if row_role.is_text_row() && slot_id.window_id.get().cast_unsigned() == self.window
                     && (gy - y).abs() < 0.5 && *gx >= x => Some((*gx, gx + width, matches!(glyph, FrameGlyph::Stretch { .. }))),
@@ -249,7 +249,7 @@ impl TextAnimation {
 /// paints nothing past the frame's background goes, any other is blanked.
 pub fn clear_within(frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
     let inside = |glyph: &FrameGlyph| match glyph {
-        FrameGlyph::Char { slot_id, row_role, x, y, width, height, .. } => {
+        FrameGlyph::Char { slot_id, row_role, x, y, width, height, .. } | FrameGlyph::Shaped { slot_id, row_role, x, y, width, height, .. } => {
             row_role.is_text_row() && slot_id.window_id.get().cast_unsigned() == window
                 && x + width / 2.0 > rect.x && x + width / 2.0 < rect.right()
                 && y + height / 2.0 > rect.y && y + height / 2.0 < rect.bottom()
@@ -258,7 +258,15 @@ pub fn clear_within(frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
     };
     let plain = plain_faces(frame);
     frame.retain_glyphs(|glyph| !(inside(glyph) && char_face(glyph).is_some_and(|id| plain.contains(&id))));
-    frame.edit_glyphs(|glyph| if inside(glyph) && let FrameGlyph::Char { char, .. } = glyph { *char = ' '; });
+    frame.edit_glyphs(|glyph| {
+        if inside(glyph) {
+            match glyph {
+                FrameGlyph::Char { char, .. } => *char = ' ',
+                FrameGlyph::Shaped { span, .. } => span.glyphs = std::sync::Arc::default(),
+                _ => {}
+            }
+        }
+    });
 }
 
 /// The faces of FRAME that paint nothing past its own background.
@@ -273,7 +281,7 @@ pub(super) fn plain_faces(frame: &FrameGlyphBuffer) -> std::collections::HashSet
 
 fn char_face(glyph: &FrameGlyph) -> Option<FaceId> {
     match glyph {
-        FrameGlyph::Char { face_id, .. } => Some(*face_id),
+        FrameGlyph::Char { face_id, .. } | FrameGlyph::Shaped { face_id, .. } => Some(*face_id),
         _ => None,
     }
 }

@@ -159,7 +159,7 @@ impl Screen {
 
     fn frame(self, width: u32, height: u32) -> FrameSnapshot {
         let snapshot = WindowSnapshot {
-            id: 1, width, height, start_byte: 0, point_byte: 0, buffer_version: 0,
+            id: 1, width, height, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 0,
             text: TextSlice { extends: vec![], utf8: self.text, face_runs: self.runs, raw: vec![] },
             mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
             underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(),
