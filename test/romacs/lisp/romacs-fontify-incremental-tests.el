@@ -111,8 +111,33 @@
             (should-not romacs-fontify--refused)
             (should (timerp romacs-fontify--timer))
             (romacs-fontify-inc-tests--run-job buf)
-            (should (romacs-fontify--covering 1 10)))
+            (should (romacs-fontify--covering 1 10))
+            (with-silent-modifications (remove-text-properties 1 (point-max) '(face nil)))
+            (should-not (get-text-property 9 'face))
+            (romacs-fontify--region (lambda (&rest _) (ert-fail "No rearmed worker block"))
+                                    1 (point-max))
+            (should (eq (get-text-property 9 'face) 'font-lock-comment-face)))
         (kill-buffer buf)))))
+
+(ert-deftest romacs-fontify-inc-stale-message-retries-despite-changed-setup ()
+  (with-temp-buffer
+    (insert "x")
+    (emacs-lisp-mode)
+    (font-lock-set-defaults)
+    (let* ((state (romacs-fontify--new-state 43 (buffer-snapshot) nil))
+           (jit-lock-chunk-size (1+ jit-lock-chunk-size)))
+      (unwind-protect
+          (progn
+            (setq romacs-fontify--state state)
+            (puthash 43 (current-buffer) romacs-fontify--jobs)
+            (buffer-snapshot-invalidate)
+            (should-not (romacs-fontify--setup-current-p state))
+            (romacs-fontify--receive nil (list 'romacs-fontify 43 (aref state 3) 1 2 [] [] nil))
+            (should-not romacs-fontify--state)
+            (should-not (gethash 43 romacs-fontify--jobs))
+            (should-not romacs-fontify--refused)
+            (should (timerp romacs-fontify--timer)))
+        (romacs-fontify--drop)))))
 
 (ert-deftest romacs-fontify-inc-tail-edit-retains-prefix-and-matches-reference ()
   (romacs-fontify-inc-tests--with-worker-env
