@@ -12,16 +12,24 @@
 
 ;;; Code:
 
-(defun romacs-display-buffer-beside (buffer)
-  "Show BUFFER beside the selected window without moving focus.
-Return the window used, or nil if BUFFER is already visible or
-`display-buffer' cannot show it."
+(declare-function romacs-layer-workspace-window "romacs-layer" (&optional frame))
+
+(defun romacs-display-buffer-beside (buffer &optional preserve)
+  "Show BUFFER beside the workspace window without moving focus.
+With PRESERVE, only use a new window, leaving other buffers in place.
+Return the new or reused window, or nil if already visible or no room."
   (unless (get-buffer-window buffer 'visible)
-    (save-selected-window
-      (display-buffer
-       buffer
-       '((display-buffer-reuse-window display-buffer-use-some-window display-buffer-pop-up-window)
-         (inhibit-same-window . t))))))
+    (require 'romacs-layer)
+    (let ((anchor (romacs-layer-workspace-window)))
+      (with-selected-window anchor
+        (if preserve
+            (when-let* ((window (or (split-window-no-error anchor nil 'right)
+                                    (split-window-no-error anchor nil 'below))))
+              (window--display-buffer buffer window 'window '((dedicated . preview))))
+          (display-buffer
+           buffer
+           '((display-buffer-reuse-window display-buffer-use-some-window display-buffer-pop-up-window)
+             (inhibit-same-window . t))))))))
 
 (defvar romacs-display-check nil
   "Non-nil makes redisplay build in full the text of each window it reuses,

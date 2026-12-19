@@ -167,7 +167,7 @@ one layer: the one it had over another top-level frame goes."
           (let ((window (frame-root-window frame)))
             (set-window-buffer window buffer)
             (set-window-dedicated-p window t)
-            ;; Ordinary window cycling skips it (window.el `other-window').
+            (set-window-parameter window 'split-window (lambda (&rest _) (user-error "Cannot split a floating layer")))
             (set-window-parameter window 'no-other-window t)
             (set-window-parameter window 'no-delete-other-windows t))
           frame))))
