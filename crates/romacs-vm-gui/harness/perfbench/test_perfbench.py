@@ -887,7 +887,7 @@ class Markdown(unittest.TestCase):
 
     def test_the_readme_links_to_the_three_editor_comparison(self):
         text = (pb.REPO / 'README.md').read_text()
-        self.assertEqual(text.splitlines()[0], '# Romacs')
+        self.assertIn('<h1 align="center">Romacs</h1>', text.splitlines())
         self.assertIn('](doc/benchmarks.md)', text)
         page = (pb.REPO / 'doc/benchmarks.md').read_text()
         self.assertIn('| Whole batch | Romacs | GNU Emacs | Neomacs |', page)
