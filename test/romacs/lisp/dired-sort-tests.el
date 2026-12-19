@@ -6,21 +6,35 @@
 (defun dired-sort-tests--mode-name (switches)
   "Return `mode-name' produced by `dired-sort-set-mode-line' for SWITCHES."
   (with-temp-buffer
-    (setq major-mode 'dired-mode
-          dired-actual-switches switches
-          dired-switches-in-mode-line nil)
-    (dired-sort-set-mode-line)
-    mode-name))
+    (let ((major-mode 'dired-mode)
+          (dired-actual-switches switches)
+          (dired-switches-in-mode-line nil))
+      (dired-sort-set-mode-line)
+      mode-name)))
+
+(defun dired-sort-tests--defvar-init (symbol)
+  "Return the default initializer form for SYMBOL in `dired.el'."
+  (let ((source (or (locate-library "dired.el" t)
+                    (locate-library "dired.el.gz" t))))
+    (unless source
+      (error "Cannot locate dired source library"))
+    (with-temp-buffer
+      (insert-file-contents source)
+      (goto-char (point-min))
+      (unless (re-search-forward
+               (concat "^(defvar " (regexp-quote (symbol-name symbol)) "\\_>")
+               nil t)
+        (error "Cannot find defvar for %s in %s" symbol source))
+      (goto-char (match-beginning 0))
+      (nth 2 (read (current-buffer))))))
 
 (defun dired-sort-tests--with-sorting-switches (sorting-switches fn)
-  "Reload `dired' with `dired-ls-sorting-switches' as SORTING-SWITCHES.
-Call FN in that dynamic binding."
-  (let ((dired-ls-sorting-switches sorting-switches)
-        (dired-sort-by-name-regexp nil)
-        (dired-sort-by-date-regexp nil))
-    (makunbound 'dired-sort-by-name-regexp)
-    (makunbound 'dired-sort-by-date-regexp)
-    (load "dired" nil t)
+  "Bind Dired sort regexps for SORTING-SWITCHES and call FN."
+  (let* ((dired-ls-sorting-switches sorting-switches)
+         (dired-sort-by-name-regexp
+          (eval (dired-sort-tests--defvar-init 'dired-sort-by-name-regexp) t))
+         (dired-sort-by-date-regexp
+          (eval (dired-sort-tests--defvar-init 'dired-sort-by-date-regexp) t)))
     (funcall fn)))
 
 (ert-deftest dired-sort-short-switches-mode-line ()
