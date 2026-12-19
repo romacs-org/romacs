@@ -456,7 +456,8 @@ impl Session {
         scenario: &str,
         start: fn(&Path) -> Option<(DisplaySession, Backend)>,
     ) -> Option<Self> {
-        let dir = tempfile::tempdir().expect("tempdir");
+        // The server socket below XDG_RUNTIME_DIR must fit sun_path even under a deep TMPDIR.
+        let dir = tempfile::tempdir_in("/tmp").expect("short frame runtime");
         let root = dir.path().to_path_buf();
         let (display, backend) = start(&root)?;
         let fixture = romacs_infra::crate_root!().join("tests/fixtures/native-frames.el");
