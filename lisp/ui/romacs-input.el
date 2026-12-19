@@ -340,6 +340,9 @@ BUFFER defaults to the current buffer."
            :header-lines (if (romacs-input-session-header-fn session) 1 0)
            :extra-lines-fn (romacs-input-session-extra-lines-fn session)))))
 
+(defvar-local romacs-input-after-fit-hook nil
+  "Hook run in the input buffer after its floating frame is repositioned.")
+
 (defun romacs-input--apply-fit (session win root edges geom force)
   "Show or update SESSION's frame over WIN on ROOT for EDGES and GEOM."
   (let* ((buf (romacs-input-session-buffer session))
@@ -361,7 +364,8 @@ BUFFER defaults to the current buffer."
                     :parameters (romacs-input--frame-parameters rim))))
         (setf (romacs-input-session-frame session) frame)
         (when (frame-live-p frame)
-          (set-window-margins (frame-root-window frame) 1 1)))
+          (set-window-margins (frame-root-window frame) 1 1)
+          (with-current-buffer buf (run-hooks 'romacs-input-after-fit-hook))))
       (if (> (plist-get geom :header) 0)
           (romacs-input-refresh-header session)
         (with-current-buffer buf (setq-local header-line-format nil))))
