@@ -129,10 +129,10 @@ impl Source<'_, '_> {
     }
 
     /// Layout needs the original `Bidi_Control` and `Join_Control` characters
-    /// to resolve isolates, overrides and shaping across a run. Replacing
+    /// to resolve isolates, overrides and shaping, plus U+200B for wrapping. Replacing
     /// them with a space changes the text the algorithms see.
     fn layout_control(&mut self, c: u32) -> R<bool> {
-        if !matches!(c, 0x061c | 0x200c..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069) {
+        if !matches!(c, 0x061c | 0x200b..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069) {
             return Ok(false);
         }
         if let Some(enabled) = self.bidi_enabled { return Ok(enabled); }
