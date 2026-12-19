@@ -282,9 +282,13 @@ kept) then its directory in `romacs-complete-directory'."
 
 (defvar romacs-complete--layer nil "The child frame hosting the current prompt.")
 
+(defun romacs-complete--candidates-name (depth)
+  "Return the name of the candidate buffer for minibuffer DEPTH."
+  (format " *romacs-complete-%d*" (max 1 depth)))
+
 (defun romacs-complete--candidates-buffer ()
   "The buffer showing the candidates of the current minibuffer depth."
-  (let ((buffer (get-buffer-create (format " *romacs-complete-%d*" (max 1 (minibuffer-depth))))))
+  (let ((buffer (get-buffer-create (romacs-complete--candidates-name (minibuffer-depth)))))
     (with-current-buffer buffer
       (setq-local truncate-lines t mode-line-format nil header-line-format nil
                   cursor-type nil cursor-in-non-selected-windows nil
