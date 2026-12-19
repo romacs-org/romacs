@@ -289,12 +289,23 @@ impl WgpuRenderer {
         let extent = RunExtent::of(handle);
         let width = (extent.width() / scale).max(map.width + extent.left_overhang / scale) + 4.0;
         let anchor = if map.rtl { cursor_x - width } else { cursor_x };
-        let x = anchor.clamp(0.0, (screen - width).max(0.0));
+        let padding = 2.0 + extent.left_overhang / scale;
+        let x = if width > screen {
+            let focus = cursor.map_or(0, |(start, _)| start);
+            (screen * 0.5 - padding - map.caret(focus)).clamp(screen - width, 0.0)
+        } else {
+            anchor.clamp(0.0, screen - width)
+        };
         let bounds = romacs_display_protocol::Rect::new(x, cursor_y, width, cursor_height);
-        let origin = x + 2.0 + extent.left_overhang / scale;
+        let origin = x + padding;
         let preview = Preview { bounds, origin, map };
         self.preedit_background(view, &preview, cursor, &draw);
-        let glyph = OverlayGlyph { entry: handle.entry, x: origin, y: cursor_y, color: [1.0; 4] };
+        // Preview fonts can differ from the buffer's row font. Center the
+        // actual ink above the underline, including marks and descenders.
+        let center = extent.top.midpoint(extent.bottom) / scale;
+        let baseline = cursor_y + (cursor_height - 2.0) * 0.5 - center;
+        let y = baseline.round() - atlas.default_font_ascent();
+        let glyph = OverlayGlyph { entry: handle.entry, x: origin, y, color: [1.0; 4] };
         self.render_overlay_glyphs(view, &[glyph], atlas, &draw);
     }
 
