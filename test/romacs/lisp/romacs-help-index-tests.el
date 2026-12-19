@@ -137,6 +137,59 @@ on an indexed variable whose name is a function too loads its library."
             (should (boundp symbol)))
         (fmakunbound symbol)))))
 
+(defmacro romacs-help-index-tests--with-requests (&rest body)
+  "Run BODY recording the libraries and path sent to workers in `requests'."
+  (declare (indent 0))
+  `(let ((noninteractive nil) (romacs-help-index--asked nil)
+         (romacs-help-index--future nil) (romacs-help-index-last-error nil)
+         (definition-prefixes (make-hash-table :test 'equal))
+         (requests nil))
+     (cl-letf (((symbol-function 'isolate-main-p) (lambda () t))
+               ((symbol-function 'isolate-spawn)
+                (lambda (_function libraries path &rest _args)
+                  (push (list libraries path) requests)))
+               ((symbol-function 'isolate-on-done) #'ignore))
+       ,@body
+       (should-not romacs-help-index-last-error))))
+
+(ert-deftest romacs-help-index-requests-track-library-names ()
+  "A different library needs an index even when the count stays fixed."
+  (romacs-help-index-tests--with-requests
+    (puthash "rhi-" '("rhi-old") definition-prefixes)
+    (romacs-help-index-request)
+    (puthash "rhi-" (list (copy-sequence "rhi-new")) definition-prefixes)
+    (romacs-help-index-request)
+    (aset (car (gethash "rhi-" definition-prefixes)) 4 ?f)
+    (romacs-help-index-request)
+    (romacs-help-index-request)
+    (should (equal (mapcar #'car requests) '(("rhi-few") ("rhi-new") ("rhi-old"))))))
+
+(ert-deftest romacs-help-index-requests-track-path-edits ()
+  "Removing a middle directory changes the search even with the same head."
+  (romacs-help-index-tests--with-requests
+    (let ((load-path (list "/first" "/middle" (copy-sequence "/last"))))
+      (romacs-help-index-request)
+      (setq load-path (delete "/middle" load-path))
+      (romacs-help-index-request)
+      (aset (cadr load-path) 1 ?p)
+      (romacs-help-index-request)
+      (should (equal (mapcar #'cadr requests)
+                     '(("/first" "/past") ("/first" "/last")
+                       ("/first" "/middle" "/last")))))))
+
+(ert-deftest romacs-help-index-requests-resolve-local-directories ()
+  "Only directory-dependent paths need a new job on changing buffers."
+  (romacs-help-index-tests--with-requests
+    (let ((load-path '("/absolute")) (default-directory "/one/"))
+      (romacs-help-index-request)
+      (let ((default-directory "/two/")) (romacs-help-index-request))
+      (setq load-path '(nil "relative"))
+      (romacs-help-index-request)
+      (let ((default-directory "/two/")) (romacs-help-index-request))
+      (should (equal (mapcar #'cadr requests)
+                     '(("/two/" "/two/relative") ("/one/" "/one/relative")
+                       ("/absolute")))))))
+
 (ert-deftest romacs-help-index-is-made-by-a-worker ()
   "The first help listing asks a worker for the index and returns at once;
 the index arrives when the job does."

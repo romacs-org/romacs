@@ -190,7 +190,7 @@ kept there.  Runs in a worker (`romacs-help-index-request')."
 made it, else nil.")
 
 (defvar romacs-help-index--asked nil
-  "What the index, or the job making it, was asked for: (LIBRARIES PATH).")
+  "Snapshot of (LIBRARIES DIRECTORIES) sent to the latest index worker.")
 
 (defvar romacs-help-index--future nil
   "The job making the index, while it runs.")
@@ -212,22 +212,36 @@ made it, else nil.")
   (expand-file-name "romacs/help-index.eld"
                     (or (getenv "XDG_CACHE_HOME") (expand-file-name "~/.cache"))))
 
+(defun romacs-help-index--request-path (path base)
+  "Resolve PATH's nil and relative entries against BASE in search order.
+Leave absolute names to the worker, avoiding their file name handlers here."
+  (mapcar (lambda (dir)
+            (cond ((null dir) base)
+                  ((string-prefix-p "/" dir) dir)
+                  (t (expand-file-name dir base))))
+          path))
+
+(defun romacs-help-index--start (libraries dirs)
+  "Remember and submit the snapshot of LIBRARIES and DIRS."
+  (setq romacs-help-index--asked (list libraries dirs))
+  (let ((future (isolate-spawn 'romacs-help-index-build libraries dirs
+                               (romacs-help-index--cache-file)
+                               :name "help-index" :require '(romacs-help-index))))
+    (setq romacs-help-index--future future)
+    (isolate-on-done future #'romacs-help-index--done)))
+
 (defun romacs-help-index-request ()
   "Have a worker make the index, unless it or a job making it is for the
 libraries and `load-path' of now.  Returns at once.  A batch session
 makes none."
-  (let* ((libraries (romacs-help-index--libraries))
-         (asked (list (length libraries) load-path)))
-    (unless (or noninteractive (equal asked romacs-help-index--asked)
-                (not (fboundp 'isolate-spawn)) (not (isolate-main-p)))
-      (setq romacs-help-index--asked asked)
-      (condition-case err
-          (let ((future (isolate-spawn 'romacs-help-index-build libraries load-path
-                                       (romacs-help-index--cache-file)
-                                       :name "help-index" :require '(romacs-help-index))))
-            (setq romacs-help-index--future future)
-            (isolate-on-done future #'romacs-help-index--done))
-        (error (setq romacs-help-index-last-error err romacs-help-index--asked nil))))))
+  (when (and (not noninteractive) (fboundp 'isolate-spawn) (isolate-main-p))
+    (condition-case err
+        (let ((libraries (romacs-help-index--libraries))
+              (dirs (romacs-help-index--request-path load-path default-directory)))
+          (unless (equal (list libraries dirs) romacs-help-index--asked)
+            (romacs-help-index--start (mapcar #'copy-sequence libraries)
+                                      (mapcar #'copy-sequence dirs))))
+      (error (setq romacs-help-index-last-error err romacs-help-index--asked nil)))))
 
 (defun romacs-help-index--done (future)
   "FUTURE, a job making the index, has resolved: take its index."
