@@ -51,6 +51,7 @@ fn status(player: &Player) -> Value {
         }
     }
     info["pause"] = json!(player.property("pause").as_deref() == Some("yes"));
+    info["eof"] = json!(player.property("eof-reached").as_deref() == Some("yes"));
     info
 }
 

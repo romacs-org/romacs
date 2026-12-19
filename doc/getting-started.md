@@ -83,6 +83,12 @@ helper. Press `C-;` for the player menu, `SPC` to pause or resume, `C-b` or
 keys work too. Press `f` for fullscreen without the header or mode line,
 `f` again to restore the previous layout, and `q` to quit.
 
+In Dired, mark audio or video files with `m` and press `v` to play them
+in listing order. With no marks, `v` plays the file or directory at point
+and keeps ordinary viewing for other files. Use `C-u v` for the current
+directory. Directory playback uses filename order and skips subdirectories.
+Playback advances automatically. Press `n` or `p` to change tracks.
+
 Move the pointer over a video to see elapsed and remaining time. Hover
 over the timeline to preview a timestamp. Click or drag it to seek on
 release. Press `i` to show or dismiss the timeline and `I` to cycle

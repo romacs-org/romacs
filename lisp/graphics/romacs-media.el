@@ -25,6 +25,8 @@
 (defvar-local romacs-media--source nil)
 (defvar-local romacs-media--surface nil)
 (defvar-local romacs-media--playback nil)
+(defvar-local romacs-media--playlist nil)
+(defvar-local romacs-media--index 0)
 
 (defun romacs-media--track (id)
   (unless (equal id "no") id))
@@ -69,6 +71,9 @@
       (setq romacs-media--playback summary)
       (force-mode-line-update)))
   (cond
+   ((and (alist-get 'eof status)
+         (< (1+ romacs-media--index) (length romacs-media--playlist)))
+    (romacs-media-next))
    ((and romacs-media--surface (> (or (alist-get 'width status) 0) 0))
     (romacs-media-bar-status status)
     (unless (get-text-property (point-min) 'display)
@@ -104,6 +109,25 @@
         (romacs-media-client-open romacs-media--source #'romacs-media--ready
                                   #'romacs-media--status #'romacs-media--failed))
     (error (romacs-media--failed (error-message-string err)))))
+
+(defun romacs-media--track-at (index)
+  (unless (and (>= index 0) (< index (length romacs-media--playlist)))
+    (user-error "No such playlist item"))
+  (setq romacs-media--index index
+        romacs-media--source (aref romacs-media--playlist index))
+  (rename-buffer (format "*Media %d/%d · %s*" (1+ index) (length romacs-media--playlist)
+                         (file-name-nondirectory romacs-media--source)) t)
+  (romacs-media--open))
+
+(defun romacs-media-next ()
+  "Play the next item in this playlist."
+  (interactive nil romacs-media-mode)
+  (romacs-media--track-at (1+ romacs-media--index)))
+
+(defun romacs-media-previous ()
+  "Play the previous item in this playlist."
+  (interactive nil romacs-media-mode)
+  (romacs-media--track-at (1- romacs-media--index)))
 
 (defun romacs-media-toggle-pause ()
   "Pause or resume playback."
@@ -197,6 +221,8 @@
   "<drag-mouse-1>" #'romacs-media-bar-seek
   "i" #'romacs-media-toggle-bar
   "I" #'romacs-media-cycle-bar
+  "n" #'romacs-media-next
+  "p" #'romacs-media-previous
   "SPC" #'romacs-media-toggle-pause
   "<right>" #'romacs-media-seek-forward
   "<left>" #'romacs-media-seek-backward
@@ -231,6 +257,8 @@
   romacs-media-cycle-audio "Cycle audio"
   romacs-media-cycle-subtitles "Cycle subtitles"
   :group "Player"
+  romacs-media-next "Next item"
+  romacs-media-previous "Previous item"
   romacs-media-toggle-bar "Toggle timeline"
   romacs-media-cycle-bar "Timeline visibility"
   romacs-surface-view-toggle-fullscreen "Toggle fullscreen"
@@ -301,7 +329,7 @@
              (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))
     (romacs-media--player (expand-file-name file) t)))
 
-(defun romacs-media--player (source visit)
+(defun romacs-media--player (source visit &optional playlist)
   (require 'romacs-media-client)
   (with-current-buffer (if visit (create-file-buffer source) (generate-new-buffer "*Media*"))
     (when visit
@@ -309,10 +337,24 @@
             buffer-file-truename (abbreviate-file-name (file-truename source))
             default-directory (file-name-directory source)))
     (romacs-media-mode)
-    (setq romacs-media--source source)
-    (romacs-media--open)
+    (if playlist
+        (progn
+          (setq romacs-media--playlist (vconcat playlist))
+          (romacs-media--track-at 0))
+      (setq romacs-media--source source)
+      (romacs-media--open))
     (when visit (run-hooks 'find-file-hook))
     (current-buffer)))
+
+(defun romacs-media-play-files (files)
+  "Play readable local media in FILES in order, returning the player buffer.
+Return nil if there are no playable files."
+  (let ((tracks (seq-filter (lambda (file)
+                              (and (romacs-media-preview-file-p file)
+                                   (file-regular-p file) (file-readable-p file)))
+                            files)))
+    (when tracks
+      (pop-to-buffer (romacs-media--player (car tracks) nil tracks)))))
 
 ;;;###autoload
 (defun romacs-media-play (source)

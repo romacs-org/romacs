@@ -75,7 +75,7 @@
            (romacs-media-client--dispatch client #'message "Media control failed: %s" reason)))))))
 
 (defun romacs-media-client--status (params)
-  (cl-loop for key in '(time duration volume speed pause width height audio subtitle)
+  (cl-loop for key in '(time duration volume speed pause eof width height audio subtitle)
            for val = (gethash (symbol-name key) params :null)
            unless (eq val :null) collect (cons key (unless (eq val :false) val))))
 
