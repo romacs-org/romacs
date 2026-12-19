@@ -89,7 +89,9 @@
     ("track-error"
      (let ((reason (gethash "message" params "Playback failed")))
        (if (romacs-media-client--playlist client)
-           (romacs-media-client--dispatch client #'message "Skipping unplayable media: %s" reason)
+           (progn
+             (romacs-media-client--dispatch client on-status (list (cons 'track-error reason)))
+             (romacs-media-client--dispatch client #'message "Skipping unplayable media: %s" reason))
          (romacs-media-client--fail client reason))))
     ("error" (romacs-media-client--fail client (gethash "message" params "Playback failed")))))
 

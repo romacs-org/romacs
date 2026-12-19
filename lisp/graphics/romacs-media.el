@@ -81,10 +81,16 @@
     (romacs-media-bar-status status)
     (unless (get-text-property (point-min) 'display)
       (romacs-media--fit (or (get-buffer-window (current-buffer) t) (selected-window)))))
-   ((and (romacs-media--track (alist-get 'audio status)) (not (get-text-property (point-min) 'display)))
-    (let ((title (file-name-nondirectory romacs-media--source)))
-      (unless (equal (buffer-string) title)
-        (romacs-media--show title))))))
+   (t
+    (romacs-media-bar-close)
+    (let ((text (cond
+                 ((alist-get 'track-error status)
+                  (format "Cannot play track: %s" (alist-get 'track-error status)))
+                 ((romacs-media--track (alist-get 'audio status))
+                  (file-name-nondirectory romacs-media--source))
+                 ((get-text-property (point-min) 'display) "Opening…"))))
+      (when (and text (not (equal text (buffer-string))))
+        (romacs-media--show text))))))
 
 (defun romacs-media--failed (reason)
   (romacs-media-bar-close)
@@ -122,11 +128,14 @@
 (defun romacs-media-next ()
   "Play the next item in this playlist."
   (interactive nil romacs-media-mode)
+  (unless (< (1+ romacs-media--index) (length romacs-media--playlist))
+    (user-error "No next playlist item"))
   (romacs-media-client-command "playlist-next"))
 
 (defun romacs-media-previous ()
   "Play the previous item in this playlist."
   (interactive nil romacs-media-mode)
+  (when (zerop romacs-media--index) (user-error "No previous playlist item"))
   (romacs-media-client-command "playlist-prev"))
 
 (defun romacs-media-toggle-pause ()
@@ -352,7 +361,7 @@ Return nil if there are no playable files."
   (let ((tracks (seq-filter (lambda (file)
                               (and (romacs-media-preview-file-p file)
                                    (file-regular-p file) (file-readable-p file)))
-                            files)))
+                            (mapcar #'expand-file-name files))))
     (when tracks
       (pop-to-buffer (romacs-media--player (car tracks) nil tracks)))))
 
