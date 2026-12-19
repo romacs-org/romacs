@@ -123,13 +123,12 @@ fn a_gui_world_serves_a_session_however_it_was_started() {
 }
 
 /// A `--batch` session's world holds the stock theme the chain enables
-/// (lisp/ui/themes/romacs-theme.el `romacs-theme-start`): the session that prepares
-/// it and one restored from it both start in `default`. The first says why
-/// it booted from source under `ROMACS_DIAGNOSTICS=1`; the second says nothing.
+/// (lisp/ui/themes/romacs-theme.el `romacs-theme-start`). Check the theme
+/// on source boot and restore, then check quiet startup separately.
 #[test]
 fn a_batch_world_starts_in_the_stock_theme() {
     use std::os::unix::fs::PermissionsExt;
-    let home = std::env::temp_dir().join(format!("romacs-world-theme-{}", std::process::id()));
+    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("romacs-world-theme-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     let store = home.join("worlds");
     std::fs::create_dir_all(&store).unwrap();
@@ -139,19 +138,38 @@ fn a_batch_world_starts_in_the_stock_theme() {
             .arg("--world-store").arg(&store)
             .args(["--batch", "--eval", "(princ (format \"THEMES %S\" custom-enabled-themes))"])
             .env("HOME", &home).env("XDG_CACHE_HOME", home.join("cache")).env("ROMACS_DIAGNOSTICS", diagnostics)
-            .env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").output().unwrap();
-        (String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned())
+            .env_remove("ROMACS_WORLD").env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && said.contains("THEMES (default)"), "{}: {said}\n{err}", output.status);
+        err.into_owned()
     };
-    // Booting from source while the world is built says why, when asked.
-    let (said, err) = session("1");
-    assert!(said.contains("THEMES (default)") && err.contains(r#""mode":"source""#) && err.contains(r#""reason""#), "{said}\n{err}");
-    let image = || std::fs::read_dir(&store).unwrap().filter_map(Result::ok).any(|e| e.path().extension().is_some_and(|x| x == "rwi"));
+    let diagnostic = || {
+        let err = session("1");
+        err.lines().filter_map(|line| line.strip_prefix("romacs-world: "))
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|event| event["mode"].is_string()).unwrap_or_else(|| panic!("no boot mode: {err}"))
+    };
+    let source = diagnostic();
+    assert!(source["mode"] == "source" && !source["reason"].is_null(), "{source}");
+    // The builder publishes the manifest after the image.
+    let published = || std::fs::read_dir(&store).unwrap().map(Result::unwrap).any(|entry| {
+        let path = entry.path();
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("failed") => panic!("batch world build failed: {}", std::fs::read_to_string(&path).unwrap()),
+            Some("json") => path.is_file() && path.with_extension("rwi").is_file(),
+            _ => false,
+        }
+    });
     let deadline = std::time::Instant::now() + std::time::Duration::from_mins(5);
-    while !image() && std::time::Instant::now() < deadline { std::thread::sleep(std::time::Duration::from_millis(500)); }
-    assert!(image(), "no batch world was built in {}", store.display());
-    // Restored, and as quiet as GNU's batch by default.
-    let (said, err) = session("");
-    assert!(said.contains("THEMES (default)") && !err.contains("romacs-world"), "{said}\n{err}");
+    while !published() {
+        assert!(std::time::Instant::now() < deadline, "no batch world published in {}", store.display());
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let restored = diagnostic();
+    assert!(restored["mode"] == "restored" && restored["store"] == serde_json::json!(store), "{restored}");
+    let err = session("");
+    assert!(!err.contains("romacs-world"), "{err}");
     let _ = std::fs::remove_dir_all(&home);
 }
 
