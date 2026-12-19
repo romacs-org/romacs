@@ -709,6 +709,16 @@ PNG files in a fresh directory, and `composer' its draft's text."
         (romacs-agent-log-attach-view))
       (should (equal seen a)))))
 
+(ert-deftest romacs-agent-log-attach-view-completion-scope ()
+  (let* ((command 'romacs-agent-log-attach-view)
+         (predicate (get command 'completion-predicate)))
+    (with-temp-buffer
+      (should-not (funcall predicate command (current-buffer)))
+      (let ((romacs-agent-log--end (point-marker)))
+        (should (funcall predicate command (current-buffer))))
+      (let ((romacs-agent-log--input (point-marker)))
+        (should (funcall predicate command (current-buffer)))))))
+
 (ert-deftest romacs-agent-log-attach-preview-finds-hidden-composer ()
   (romacs-agent-log-attach-tests--with
     (let ((chat (current-buffer)) viewed)

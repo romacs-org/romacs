@@ -111,7 +111,7 @@ text carries."
 
 (defun romacs-agent-log-attach-view ()
   "Preview the link at point or browse the draft starting at its last attachment."
-  (interactive nil romacs-agent-log-mode romacs-agent-composer-mode)
+  (interactive)
   (let* ((draft (and (markerp romacs-agent-log--input) (>= (point) romacs-agent-log--input)))
          (file (and (not draft) (romacs-agent-log-links-local-file (point))))
          (buffer (if romacs-agent-log--floating romacs-agent-log--composer (current-buffer))))
@@ -126,6 +126,11 @@ text carries."
           (unless item (user-error "No attachments in the draft"))
           (romacs-attach-view item :siblings romacs-attach-items :context buffer))))
      (t (user-error "Move to a local attachment link")))))
+
+(put 'romacs-agent-log-attach-view 'completion-predicate
+     (lambda (symbol buffer)
+       (or (romacs-agent-log--buffer-p symbol buffer)
+           (markerp (buffer-local-value 'romacs-agent-log--input buffer)))))
 
 ;;;; Reading: the draft's links as chips
 
