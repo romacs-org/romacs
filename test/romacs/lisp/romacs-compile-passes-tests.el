@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'gv)
 (require 'romacs-compile)
 
 (defun romacs-compile-passes-tests--pre (form)
@@ -86,6 +87,23 @@
             (dolist (form (list open frozen))
               (should (equal (eval `(let ((n 0)) ,form) t) '(1 10))))))
       (setplist name properties))))
+
+(ert-deftest romacs-compile-inline-respects-caller-local-defvar ()
+  "A reference getter must see the caller's dynamic binding."
+  (let ((name (make-symbol "pass-deref"))
+        (romacs-compile--functions nil)
+        (romacs-compile--sources nil)
+        (romacs-compile--emitted nil))
+    (romacs-compile--file-form
+     (romacs-compile-passes-tests--pre
+      `(defsubst ,name (pass-ref) (funcall (car pass-ref)))))
+    (let ((passed (romacs-compile-passes-tests--pre
+                   `(progn
+                      (defvar pass-ref)
+                      (let ((pass-ref :outer))
+                        (,name (gv-ref pass-ref)))))))
+      (should (eq (eval passed t) :outer)))
+    (should (eq (car (romacs-compile-passes-tests--pre `(,name reference))) 'let))))
 
 ;;; Constant folding
 

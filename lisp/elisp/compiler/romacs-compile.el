@@ -219,6 +219,10 @@ holds before the form being compiled: they come first here too."
   "The forms being preprocessed, expanded, innermost first: a form an
 `eval-when-compile' preprocesses lies inside the one that holds it.")
 
+(defvar romacs-compile--declarations nil
+  "Special names in `romacs-compile--forms', collected on first use.
+An eq table, or t if the walk exceeded its budget.")
+
 (defun romacs-compile--preprocess (form)
   "`byte-compile-preprocess' for the walk: FORM fully expanded.
 A macro the compiler lowers itself keeps its form, unless the file
@@ -226,7 +230,8 @@ defines it (`romacs-compile--native')."
   (let ((romacs-compile--forms (cons (macroexpand-all
                                       form (append byte-compile-macro-environment
                                                    romacs-compile--native))
-                                     romacs-compile--forms)))
+                                     romacs-compile--forms))
+        (romacs-compile--declarations nil))
     (romacs-compile--inline (car romacs-compile--forms))))
 
 (defun romacs-compile--declare (name)
@@ -364,7 +369,8 @@ dynamically bound (`macroexp--unfold-lambda' then gives the call back)."
   (let ((local (assq name romacs-compile--functions))
         (lambda (cdr (assq name romacs-compile--sources))))
     (when (and lambda local (not (eq (cdr local) t))
-               (romacs-compile--arity-p (cadr lambda) (length args)))
+               (romacs-compile--arity-p (cadr lambda) (length args))
+               (not (seq-some #'romacs-compile--declared-p (cadr lambda))))
       (let ((form (macroexp--unfold-lambda (cons lambda args))))
         (unless (eq (car-safe form) lambda) form)))))
 
@@ -479,36 +485,32 @@ A larger or circular form stops the count there."
           (setq next (cdr next)))))
     count))
 
-(defun romacs-compile--declares-p (form symbol)
-  "Whether FORM is a declaration that makes SYMBOL special.
-`defvar' and `defconst' of it, `custom-declare-variable' of it quoted,
-and `defvaralias' with it quoted as either the alias or the base: an
-alias makes both special."
-  (pcase form
-    (`(,(or 'defvar 'defconst) ,(pred (eq symbol)) . ,_) t)
-    (`(custom-declare-variable (quote ,(pred (eq symbol))) . ,_) t)
-    (`(defvaralias (quote ,(pred (eq symbol))) . ,_) t)
-    (`(defvaralias ,_ (quote ,(pred (eq symbol))) . ,_) t)))
+(defun romacs-compile--collect-declarations (forms)
+  "Collect names declared special anywhere in FORMS, or t if too large.
+A `defvaralias' makes both the alias and its base special."
+  (let ((pending (copy-sequence forms)) (names (make-hash-table :test #'eq)) (budget 100000))
+    (while (and pending (> budget 0))
+      (let ((next (pop pending)))
+        (while (and (consp next) (> budget 0))
+          (setq budget (1- budget))
+          (pcase next
+            (`(,(or 'defvar 'defconst) ,name . ,_) (puthash name t names))
+            (`(custom-declare-variable ',name . ,_) (puthash name t names))
+            (`(defvaralias ,alias ,base . ,_)
+             (pcase alias (`',name (puthash name t names)))
+             (pcase base (`',name (puthash name t names)))))
+          (push (car next) pending)
+          (setq next (cdr next)))))
+    (or (<= budget 0) names)))
 
-(defun romacs-compile--special-p (symbol)
-  "Whether a `let' of SYMBOL here could bind it dynamically.
-Special globally, declared special earlier in the file or by an
-enclosing form being expanded (`macroexp--dynvars'), or declared
-anywhere in the forms being preprocessed (`romacs-compile--declares-p')."
-  (or (special-variable-p symbol)
-      (memq symbol byte-compile-bound-variables)
-      (and (boundp 'macroexp--dynvars) (memq symbol macroexp--dynvars))
-      (let ((pending (copy-sequence romacs-compile--forms)) (found nil) (budget 100000))
-        (while (and pending (not found) (> budget 0))
-          (let ((next (pop pending)))
-            (while (and (consp next) (not found) (> budget 0))
-              (setq budget (1- budget))
-              (if (romacs-compile--declares-p next symbol)
-                  (setq found t))
-              (push (car next) pending)
-              (setq next (cdr next)))))
-        ;; Forms too large to search are taken to declare it.
-        (or found (<= budget 0)))))
+(defun romacs-compile--declared-p (symbol)
+  "Whether a declaration in the caller could make SYMBOL special.
+Macro expansion has already unwound its local `macroexp--dynvars'."
+  (unless romacs-compile--declarations
+    (setq romacs-compile--declarations
+          (romacs-compile--collect-declarations romacs-compile--forms)))
+  (or (eq romacs-compile--declarations t)
+      (gethash symbol romacs-compile--declarations)))
 
 (defun romacs-compile--mapping-p (form)
   "Whether FORM is (mapcar|mapc (function (lambda (ARG) BODY...)) SEQ).
@@ -523,7 +525,8 @@ dynamically, the parameter not), with a body that is not documentation,
           (not (memq arg '(&optional &rest)))
           (not (and (stringp (car body)) (cdr body)))
           (not (memq (car-safe (car body)) '(interactive declare :documentation)))
-          (not (romacs-compile--special-p arg))))))
+          (not (macroexp--dynamic-variable-p arg))
+          (not (romacs-compile--declared-p arg))))))
 
 (defun romacs-compile--mapping (form)
   "FORM, a `romacs-compile--mapping-p' call, as a loop over a list.
