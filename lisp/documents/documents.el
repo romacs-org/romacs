@@ -83,6 +83,7 @@
 (defvar-local documents--id nil "The view's surface id, or nil.")
 (defvar-local documents--password nil "The document's password, or nil.")
 (defvar-local documents--pages nil "How many pages it has, once open.")
+(defvar-local documents--jump-page nil "Page requested since the last viewport report.")
 (defvar-local documents--page 1 "The page the view shows.")
 (defvar-local documents--top 0 "How far down the page the window's top is, in points.")
 (defvar-local documents--title nil "The document's title, once known.")
@@ -211,6 +212,8 @@ The width leaves a column for the line's end, which would truncate it."
     (setq documents--problem "Documents are shown on a graphical display; the agent tools still read them")
     (documents--draw)))
 
+(defvar-local documents--inverted nil "Whether pages are shown inverted.")
+
 (defun documents--show ()
   "Make this buffer's view, the size of its window."
   (let ((size (documents--window-size (or (documents--window) (selected-window)))))
@@ -220,7 +223,8 @@ The width leaves a column for the line's end, which would truncate it."
     (push (cons documents--id (current-buffer)) documents--views)
     (romacs-document--background documents--id (documents--background))
     (romacs-document--fit documents--id documents-fit)
-    (when documents-invert (romacs-document--invert documents--id t))
+    (setq documents--inverted documents-invert)
+    (when documents--inverted (romacs-document--invert documents--id t))
     (documents--draw)))
 
 (defun documents--close ()
@@ -266,7 +270,7 @@ The width leaves a column for the line's end, which would truncate it."
   (documents--identify)
   (pcase (or documents--pending (and documents--identity (cons (documents-store-page documents--identity) 0)))
     (`(,(and page (pred integerp)) . ,top)
-     (romacs-document--goto documents--id page (and (numberp top) (> top 0) top) nil)))
+     (documents--goto page (and (numberp top) (> top 0) top) nil)))
   (setq documents--pending nil)
   (documents--paint-marks)
   (force-mode-line-update))
@@ -281,7 +285,7 @@ The width leaves a column for the line's end, which would truncate it."
 
 (defun documents--moved (plist)
   "The view moved where PLIST says."
-  (setq documents--page (plist-get plist :page) documents--top (plist-get plist :top))
+  (setq documents--jump-page nil documents--page (plist-get plist :page) documents--top (plist-get plist :top))
   (documents--leave-soon)
   (run-hooks 'documents-moved-functions)
   (force-mode-line-update))
@@ -360,16 +364,28 @@ Each is (:id :page :label :quote :note :areas :author)."
   "This buffer's view, which must be open."
   (or (and documents--pages documents--id) (user-error "The document is still opening")))
 
+(defun documents--navigation-page ()
+  "Return the last requested page or the reported viewport page."
+  (or documents--jump-page documents--page))
+
+(defun documents--goto (page y center)
+  "Request PAGE at Y with CENTER and let repeated jumps build on it."
+  (let* ((id (documents--live))
+         (target (max 1 (min page documents--pages))))
+    (romacs-document--goto id target y center)
+    (setq documents--jump-page target)))
+
 (defun documents-goto-page (page &optional y center)
   "Go to PAGE, its number in the file, Y points down it; `documents-back' returns.
 CENTER shows Y a third of the way down the window rather than at its top."
-  (interactive (list (read-number "Page: " documents--page)) documents-mode)
+  (interactive (list (read-number "Page: " (documents--navigation-page))) documents-mode)
   (if (not documents--pages)
       (setq documents--pending (cons page (or y 0)))
-    (unless (= page documents--page)
-      (push documents--page documents--back)
+    (setq page (max 1 (min page documents--pages)))
+    (unless (= page (documents--navigation-page))
+      (push (documents--navigation-page) documents--back)
       (setq documents--forward nil))
-    (romacs-document--goto (documents--live) (max 1 (min page documents--pages)) y center)))
+    (documents--goto page y center)))
 
 (defun documents-goto-label (label)
   "Go to the page the document labels LABEL."
@@ -381,7 +397,7 @@ CENTER shows Y a third of the way down the window rather than at its top."
 (defun documents-next-page (&optional count)
   "Go COUNT pages on."
   (interactive "p" documents-mode)
-  (romacs-document--goto (documents--live) (max 1 (min documents--pages (+ documents--page (or count 1)))) nil nil))
+  (documents--goto (+ (documents--navigation-page) (or count 1)) nil nil))
 
 (defun documents-previous-page (&optional count)
   "Go COUNT pages back."
@@ -399,15 +415,15 @@ CENTER shows Y a third of the way down the window rather than at its top."
   "Go to the page the last jump left."
   (interactive nil documents-mode)
   (let ((page (or (pop documents--back) (user-error "No jump to go back from"))))
-    (push documents--page documents--forward)
-    (romacs-document--goto (documents--live) page nil nil)))
+    (push (documents--navigation-page) documents--forward)
+    (documents--goto page nil nil)))
 
 (defun documents-forward ()
   "Go to the page `documents-back' left."
   (interactive nil documents-mode)
   (let ((page (or (pop documents--forward) (user-error "No jump to go forward to"))))
-    (push documents--page documents--back)
-    (romacs-document--goto (documents--live) page nil nil)))
+    (push (documents--navigation-page) documents--back)
+    (documents--goto page nil nil)))
 
 (defun documents-scroll-down-page (&optional count)
   "Scroll COUNT windowfuls on."
@@ -430,22 +446,20 @@ CENTER shows Y a third of the way down the window rather than at its top."
   (romacs-document--scroll (documents--live) (- (or count 1)) 0))
 
 ;;;; Size and colours
-
 (defun documents-fit-width () "Fit pages to the window's width." (interactive nil documents-mode)
   (romacs-document--fit (documents--live) 'width))
-
 (defun documents-fit-page () "Fit whole pages in the window." (interactive nil documents-mode)
   (romacs-document--fit (documents--live) 'page))
-
+(defun documents-wheel-zoom (event)
+  "Zoom the document under the pointer for EVENT."
+  (interactive "e" documents-mode)
+  (with-selected-window (posn-window (event-start event))
+    (documents-enlarge (if (eq (event-basic-type event) 'wheel-up) 1.25 0.8))))
 (defun documents-enlarge (&optional factor)
   "Show pages larger by FACTOR, 1.25 if nil."
   (interactive nil documents-mode)
   (romacs-document--zoom (documents--live) (or factor 1.25)))
-
 (defun documents-shrink () "Show pages smaller." (interactive nil documents-mode) (documents-enlarge 0.8))
-
-(defvar-local documents--inverted nil "Whether pages are shown inverted.")
-
 (defun documents-toggle-invert ()
   "Show pages dark, their colours' lightness inverted and hues kept, or not."
   (interactive nil documents-mode)
@@ -641,6 +655,7 @@ A document no longer at FILE opens where it was opened since
   "M-g g" #'documents-goto-page "M-g M-g" #'documents-goto-page "M-g l" #'documents-goto-label
   "l" #'documents-back "r" #'documents-forward
   "+" #'documents-enlarge "=" #'documents-enlarge "-" #'documents-shrink
+  "C-<wheel-up>" #'documents-wheel-zoom "C-<wheel-down>" #'documents-wheel-zoom
   "W" #'documents-fit-width "P" #'documents-fit-page "i" #'documents-toggle-invert
   "o" #'imenu "t" #'documents-add-note "T" #'documents-goto-note
   "C-s" #'documents-search "s" #'documents-search-again "C-r" #'documents-search-back
@@ -658,14 +673,19 @@ A document no longer at FILE opens where it was opened since
   documents-next-page "Next page"
   documents-previous-page "Previous page"
   documents-goto-page "Go to page"
+  documents-back "Back"
+  documents-forward "Forward"
   imenu "Outline"
   :group "View"
   documents-enlarge "Zoom in"
   documents-shrink "Zoom out"
   documents-fit-width "Fit width"
   documents-fit-page "Fit page"
+  documents-toggle-invert "Invert colors"
   :group "Search and links"
   documents-search "Find text"
+  documents-search-again "Next match"
+  documents-search-back "Search backward"
   documents-follow-link "Follow link"
   documents-copy "Copy text"
   :group "Notes"
@@ -695,7 +715,7 @@ A document no longer at FILE opens where it was opened since
 (defun documents--revert (&rest _)
   "Show this document as its file is now."
   (set-visited-file-modtime)
-  (setq documents--pages nil documents--outline 'unknown documents--labels 'unknown documents--title nil
+  (setq documents--jump-page nil documents--pages nil documents--outline 'unknown documents--labels 'unknown documents--title nil
         documents--identity nil documents--notes nil documents--selection nil documents--marks nil documents--seeking nil
         documents--pending (cons documents--page documents--top))
   (documents--open))

@@ -17,7 +17,7 @@
 (declare-function documents--live "documents" ())
 (declare-function documents-query "documents" (query))
 (declare-function documents-mark "documents" (hits))
-(defvar documents--page)
+(declare-function documents--navigation-page "documents" ())
 (defvar documents--pages)
 (defvar documents--sought)
 (defvar documents--seeking)
@@ -40,14 +40,16 @@
 (defun documents-search-back ()
   "Go to the previous page with the text last searched for."
   (interactive nil documents-mode)
-  (documents--search (or documents--sought (user-error "Nothing to search for")) -1))
+  (let ((text (or documents--sought (read-string "Search backward: "))))
+    (when (string-empty-p text) (user-error "Nothing to search for"))
+    (documents--search text -1)))
 
 (defun documents--search (text step)
   "Find TEXT from the page after the current one, STEP 1 or -1 pages at a time."
   (documents--live)
   (let ((again (equal text documents--sought)) (seeking (list text)))
     (setq documents--sought text documents--seeking seeking)
-    (documents--seek (current-buffer) seeking text (+ documents--page (if again step 0)) step)))
+    (documents--seek (current-buffer) seeking text (+ (documents--navigation-page) (if again step 0)) step)))
 
 (defun documents--seek (buffer seeking text page step)
   "Look for TEXT from PAGE in BUFFER while SEEKING is its search; then on."

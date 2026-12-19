@@ -71,3 +71,32 @@ fn an_image_past_the_edge_still_truncates_as_gnus() {
     assert!(surfaces.is_empty());
     assert_eq!(chars, "ab$xy");
 }
+
+#[test]
+fn a_zoomed_image_at_line_start_stays_visible_when_scrolled() {
+    for shift in [0, 48] {
+        let mut snapshot = window(" ", vec![slot(0, 200, false)]);
+        snapshot.hscroll = romacs_layout_input::Hscroll::uniform(shift);
+        let frame = crate::test_fonts::engine().layout(&snapshot, 1).unwrap();
+        let image = frame.glyphs().find_map(|g| match g {
+            FrameGlyph::Image { x, width, clip_rect, .. } => Some((x, width, text_area(clip_rect))),
+            _ => None,
+        });
+        assert_eq!(image, Some((-crate::px::of(shift), 200.0, (0.0, 120.0))));
+    }
+}
+
+#[test]
+fn panning_an_image_preserves_the_line_number_gutter() {
+    let mut snapshot = window(" ", vec![slot(0, 200, false)]);
+    snapshot.hscroll = romacs_layout_input::Hscroll::uniform(48);
+    snapshot.line_numbers = Some(romacs_layout_input::LineNumbers {
+        columns: 2, face: FaceHandle(0), current: FaceHandle(0), labels: vec![(0, "1 ".into(), true)],
+    });
+    let frame = crate::test_fonts::engine().layout(&snapshot, 1).unwrap();
+    let image = frame.glyphs().find_map(|g| match g {
+        FrameGlyph::Image { x, width, .. } => Some((x, width)),
+        _ => None,
+    });
+    assert_eq!(image, Some((24.0, 152.0)));
+}

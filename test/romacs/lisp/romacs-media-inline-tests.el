@@ -89,4 +89,24 @@
             (should-not romacs-media-inline--overlay)))
       (delete-file file))))
 
+(ert-deftest romacs-media-inline-local-url ()
+  (let ((file (make-temp-file "media clip" nil ".mp4")))
+    (unwind-protect
+        (let ((encoded (string-replace " " "%20" file)))
+          (dolist (host '("" "localhost"))
+            (should (equal file (romacs-media-inline--source (concat "file://" host encoded)))))
+          (should-error (romacs-media-inline--source (concat "file://elsewhere" encoded))
+                        :type 'user-error))
+      (delete-file file))))
+
+(ert-deftest romacs-media-inline-portrait ()
+  (with-temp-buffer
+    (insert "clip")
+    (let ((overlay (make-overlay 1 5)))
+      (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 800))
+                ((symbol-function 'window-body-height) (lambda (&rest _) 1000)))
+        (romacs-media-inline--show overlay 17 '((width . 900) (height . 1600)))
+        (should (equal (overlay-get overlay 'display)
+                       '(surface :id 17 :fit contain :width 281 :height 500)))))))
+
 ;;; romacs-media-inline-tests.el ends here

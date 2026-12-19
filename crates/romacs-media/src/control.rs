@@ -64,7 +64,7 @@ pub fn args(request: &Value) -> Option<Vec<&str>> {
     match args.as_slice() {
         ["loadfile", _]
         | ["cycle", "pause" | "audio" | "sub"]
-        | ["seek", _, "relative"]
+        | ["seek", _, "relative" | "absolute"]
         | ["add", "volume", _]
         | ["multiply", "speed", _] => Some(args),
         _ => None,
@@ -96,6 +96,8 @@ mod tests {
         let mut req = json!({"jsonrpc":"2.0","id":7,"method":"command",
             "params":{"args":["loadfile","a b\nc"]}});
         assert_eq!(args(&req), Some(vec!["loadfile", "a b\nc"]));
+        req["params"]["args"] = json!(["seek", "32.5", "absolute"]);
+        assert_eq!(args(&req), Some(vec!["seek", "32.5", "absolute"]));
         req["params"]["args"] = json!(["cycle", null]);
         assert!(args(&req).is_none());
     }

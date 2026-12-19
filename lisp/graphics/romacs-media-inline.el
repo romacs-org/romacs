@@ -11,6 +11,7 @@
 (require 'romacs-media)
 (require 'romacs-media-client)
 (require 'thingatpt)
+(require 'dnd)
 
 (defvar romacs-markdown-link-at-point-function)
 (declare-function org-element-context "org-element" (&optional element))
@@ -44,6 +45,11 @@
 
 (defun romacs-media-inline--source (target)
   (if (string-match-p "\\`https?://" target) target
+    (when (string-prefix-p "file://" target)
+      (setq target (dnd-get-local-file-name
+                    (or (and (string-prefix-p "file:///" target) target)
+                        (dnd-get-local-file-uri target)
+                        (user-error "Not a local file URL")))))
     (let ((file (expand-file-name target)))
       (unless (and (member (downcase (or (file-name-extension file) "")) romacs-media-extensions)
                    (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))
@@ -76,14 +82,21 @@
   (when (eq overlay romacs-media-inline--overlay)
     (romacs-media-inline--stop)))
 
+(defun romacs-media-inline--surface (window surface width height)
+  "Fit SURFACE of WIDTH by HEIGHT into half of WINDOW."
+  (let* ((w (max 1 (min 640 (window-body-width window t))))
+         (h (max 1 (/ (window-body-height window t) 2)))
+         (ratio (if (> height 0) (/ (float width) height) (/ 16.0 9))))
+    `(surface :id ,surface :fit contain :width ,(max 1 (min w (round (* h ratio))))
+              :height ,(max 1 (min h (round (/ w ratio)))))))
+
 (defun romacs-media-inline--show (overlay surface status)
   (when-let* ((buffer (overlay-buffer overlay)))
     (let* ((window (or (get-buffer-window buffer t) (selected-window)))
-           (width (min 640 (window-body-width window t)))
-           (display (if (and surface (> (or (alist-get 'width status) 0) 0))
-                        `(surface :id ,surface :fit contain :width ,width
-                                  :height ,(max 1 (min (/ (window-body-height window t) 2)
-                                                       (/ (* width 9) 16))))
+           (width (or (alist-get 'width status) 0))
+           (height (or (alist-get 'height status) 0))
+           (display (if (and surface (> width 0))
+                        (romacs-media-inline--surface window surface width height)
                       (if (alist-get 'pause status) "[Paused]" "[Playing]"))))
       (unless (equal display (overlay-get overlay 'display))
         (overlay-put overlay 'display display)))))

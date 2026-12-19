@@ -709,6 +709,7 @@ live replacements for any curated entry shadowed by a different command."
                 (text-mode . (romacs-menus-editing . romacs-menus-text-map))
                 (sh-mode . (romacs-menus-editing . romacs-menus-sh-map))
                 (bash-ts-mode . (romacs-menus-editing . romacs-menus-sh-map))
+                (image-mode . (romacs-menus-tools . image-mode-map))
                 (dired-mode . (romacs-menus-tools . romacs-menus-dired-map))
                 (ibuffer-mode . (romacs-menus-tools . romacs-menus-ibuffer-map))
                 (diff-mode . (romacs-menus-tools . romacs-menus-diff-map))

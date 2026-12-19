@@ -123,35 +123,41 @@ Set to nil to play files only with `romacs-media-play'."
   (interactive nil romacs-media-mode)
   (romacs-media-client-command "cycle" "pause"))
 
-(defun romacs-media-seek-forward ()
-  "Seek forward five seconds."
-  (interactive nil romacs-media-mode)
-  (romacs-media-client-command "seek" "5" "relative"))
+(defun romacs-media-seek-forward (&optional count)
+  "Seek forward COUNT five-second steps, default one."
+  (interactive "p" romacs-media-mode)
+  (romacs-media-client-command "seek" (number-to-string (* 5 (or count 1))) "relative"))
 
-(defun romacs-media-seek-backward ()
-  "Seek backward five seconds."
-  (interactive nil romacs-media-mode)
-  (romacs-media-client-command "seek" "-5" "relative"))
+(defun romacs-media-seek-backward (&optional count)
+  "Seek backward COUNT five-second steps, default one."
+  (interactive "p" romacs-media-mode)
+  (romacs-media-seek-forward (- (or count 1))))
 
-(defun romacs-media-volume-up ()
-  "Raise playback volume."
-  (interactive nil romacs-media-mode)
-  (romacs-media-client-command "add" "volume" "5"))
+(defun romacs-media-goto-time (seconds)
+  "Jump to SECONDS from the start of playback."
+  (interactive (list (read-number "Go to time (seconds): ")) romacs-media-mode)
+  (when (< seconds 0) (user-error "Time must be nonnegative"))
+  (romacs-media-client-command "seek" (number-to-string seconds) "absolute"))
 
-(defun romacs-media-volume-down ()
-  "Lower playback volume."
-  (interactive nil romacs-media-mode)
-  (romacs-media-client-command "add" "volume" "-5"))
+(defun romacs-media-volume-up (&optional count)
+  "Raise playback volume by COUNT five-point steps, default one."
+  (interactive "p" romacs-media-mode)
+  (romacs-media-client-command "add" "volume" (number-to-string (* 5 (or count 1)))))
 
-(defun romacs-media-faster ()
-  "Increase playback speed by ten percent."
-  (interactive nil romacs-media-mode)
-  (romacs-media-client-command "multiply" "speed" "1.1"))
+(defun romacs-media-volume-down (&optional count)
+  "Lower playback volume by COUNT five-point steps, default one."
+  (interactive "p" romacs-media-mode)
+  (romacs-media-volume-up (- (or count 1))))
 
-(defun romacs-media-slower ()
-  "Undo one increase in playback speed."
-  (interactive nil romacs-media-mode)
-  (romacs-media-client-command "multiply" "speed" "0.9090909091"))
+(defun romacs-media-faster (&optional count)
+  "Increase speed by COUNT ten-percent steps, default one."
+  (interactive "p" romacs-media-mode)
+  (romacs-media-client-command "multiply" "speed" (number-to-string (expt 1.1 (or count 1)))))
+
+(defun romacs-media-slower (&optional count)
+  "Undo COUNT increases in speed, default one."
+  (interactive "p" romacs-media-mode)
+  (romacs-media-faster (- (or count 1))))
 
 (defun romacs-media-cycle-subtitles ()
   "Cycle subtitle tracks."
@@ -166,6 +172,7 @@ Set to nil to play files only with `romacs-media-play'."
 (defun romacs-media-quit ()
   "Stop playback and kill the media buffer."
   (interactive nil romacs-media-mode)
+  (romacs-surface-view--unwind)
   (quit-window t))
 
 (defvar-keymap romacs-media-mode-map
@@ -176,6 +183,7 @@ Set to nil to play files only with `romacs-media-play'."
   "<left>" #'romacs-media-seek-backward
   "<up>" #'romacs-media-volume-up
   "<down>" #'romacs-media-volume-down
+  "M-g g" #'romacs-media-goto-time
   "C-f" #'romacs-media-seek-forward
   "C-b" #'romacs-media-seek-backward
   "C-p" #'romacs-media-volume-up
@@ -194,6 +202,7 @@ Set to nil to play files only with `romacs-media-play'."
   romacs-media-toggle-pause "Pause or resume"
   romacs-media-seek-backward "Back 5 seconds"
   romacs-media-seek-forward "Forward 5 seconds"
+  romacs-media-goto-time "Go to time"
   :group "Volume and speed"
   romacs-media-volume-up "Louder"
   romacs-media-volume-down "Quieter"
@@ -249,7 +258,12 @@ Set to nil to play files only with `romacs-media-play'."
   (buffer-disable-undo)
   (romacs-media--guard)
   (setq-local romacs-pane-header 'replace
-              header-line-format '(:eval (romacs-media--menu-hint))
+              header-line-format
+              '(:eval (romacs-key-hints-after
+                       (concat (romacs-media--menu-hint) " Menu  ")
+                       '((romacs-media-toggle-pause . "Play/pause")
+                         (romacs-surface-view-toggle-fullscreen . "Fullscreen")
+                         (romacs-media-quit . "Quit"))))
               mode-line-format '("" romacs-media--playback "   " mode-line-buffer-identification))
   (add-hook 'change-major-mode-hook #'romacs-media--leave nil t)
   (add-hook 'after-set-visited-file-name-hook #'romacs-media--guard nil t)

@@ -15,7 +15,7 @@
 
 (require 'cl-lib)
 
-(declare-function romacs-document--goto "prims/document.rs" (id page y center))
+(declare-function documents--goto "documents" (page y center))
 (declare-function register-read-with-preview "register" (prompt &optional pred))
 (declare-function bookmark-get-filename "bookmark" (bookmark-name-or-record))
 (declare-function bookmark-prop-get "bookmark" (bookmark-name-or-record prop))
@@ -44,7 +44,7 @@
   (switch-to-buffer (find-file-noselect file))
   (unless (derived-mode-p 'documents-mode) (user-error "%s is not viewed as a document" file))
   (if documents--pages
-      (romacs-document--goto documents--id page (and top (> top 0) top) nil)
+      (documents--goto page (and top (> top 0) top) nil)
     (setq documents--pending (cons page (or top 0)))))
 
 (with-eval-after-load 'register

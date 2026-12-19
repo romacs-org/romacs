@@ -479,11 +479,12 @@ image as text, when opening such images in `image-mode'."
   :doc "Mode keymap for `image-mode'."
   :parent (make-composed-keymap image-map special-mode-map)
 
-  ;; Toggling keys
   "C-c C-c" #'image-toggle-display
   "C-c C-x" #'image-toggle-hex-display
 
-  ;; Transformation keys
+  "+"       #'image-increase-size
+  "="       #'image-increase-size
+  "-"       #'image-decrease-size
   "s f"     #'image-mode-fit-frame
   "s w"     #'image-transform-fit-to-window
   "s h"     #'image-transform-fit-to-height
@@ -496,7 +497,6 @@ image as text, when opening such images in `image-mode'."
   "s o"     #'image-transform-reset-to-original
   "s 0"     #'image-transform-reset-to-initial
 
-  ;; Multi-frame keys
   "RET"     #'image-toggle-animation
   "F"       #'image-goto-frame
   "f"       #'image-next-frame
@@ -518,7 +518,6 @@ image as text, when opening such images in `image-mode'."
   "S-SPC"   #'image-scroll-down
   "DEL"     #'image-scroll-down
 
-  ;; Misc
   "W"       #'image-mode-wallpaper-set
 
   ;; Remapped
@@ -877,14 +876,14 @@ Remove text properties that display the image."
 
 (defun image-mode--window-size (&optional window)
   (pcase-let ((`(,left ,top ,right ,bottom) (window-inside-pixel-edges window)))
-    (cons (- right left) (- bottom top))))
+    (cons (max 1 (- right left)) (max 1 (- bottom top)))))
 
 (defun image-mode--swapped-p ()
   (zerop (mod (+ image-transform-rotation 90) 180)))
 
 (defun image-mode--fit-bounds ()
   (when (memq image-transform-resize '(t fit-window))
-    (let ((size (image-mode--window-size (get-buffer-window))))
+    (let ((size (image-mode--window-size (get-buffer-window nil t))))
       (if (image-mode--swapped-p) (cons (cdr size) (car size)) size))))
 
 (defun image-mode--spec (source type data)
@@ -981,32 +980,32 @@ Otherwise, display the image by calling `image-mode'."
 
 (defun image--window-state-change (window)
   (with-current-buffer (window-buffer window)
-    (when (numberp image-auto-resize-on-window-resize)
-      (when image-auto-resize-timer
-        (cancel-timer image-auto-resize-timer))
+    (when (eq window (get-buffer-window nil t))
+      (when image-auto-resize-timer (cancel-timer image-auto-resize-timer))
       (setq image-auto-resize-timer
-            (run-with-idle-timer image-auto-resize-on-window-resize nil
-                                 #'image-fit-to-window window)))))
+            (if (eq (window-old-buffer window) (current-buffer))
+                (and (numberp image-auto-resize-on-window-resize)
+                     (run-with-idle-timer image-auto-resize-on-window-resize nil
+                                          #'image-fit-to-window window))
+              (image-fit-to-window window)
+              nil)))))
 
 (defvar-local image-fit-to-window-lock nil
   "Lock for `image-fit-to-window' timer function.")
 
 (defun image-fit-to-window (window)
   "Refit the automatically sized image when WINDOW changes size."
-  (when (and (window-live-p window)
-             (not (minibuffer-window-active-p (selected-window)))
-             (not (current-message)))
+  (when (window-live-p window)
     (with-current-buffer (window-buffer window)
-      (when (and (derived-mode-p 'image-mode) (not image-fit-to-window-lock))
-        (let* ((spec (image-get-display-property))
-               (props (and (eq (car-safe spec) 'image) (cdr spec)))
-               (width (plist-get props :max-width))
-               (height (plist-get props :max-height)))
-          (when (and width height (not (plist-get props :rotation))
-                     (not (equal (cons width height) (image-mode--window-size window))))
-            (let ((image-fit-to-window-lock t))
-              (ignore-error remote-file-error
-                (image-toggle-display-image)))))))))
+      (when (and (derived-mode-p 'image-mode) (not image-fit-to-window-lock)
+                 (eq window (get-buffer-window nil t)))
+        (let* ((props (cdr-safe (image-get-display-property)))
+               (bounds (image-mode--fit-bounds))
+               (image-fit-to-window-lock t))
+          (when (and bounds (plist-get props :max-width) (plist-get props :max-height)
+                     (not (equal bounds (cons (plist-get props :max-width)
+                                              (plist-get props :max-height)))))
+            (ignore-error remote-file-error (image-toggle-display-image))))))))
 
 ;;; Animated images
 
@@ -1352,7 +1351,7 @@ The rotation angle is the value of `image-transform-rotation' in degrees."
     (cons nil (max 1 (floor (* resize (cdr (image-size spec t)))))))
    ((memq resize '(fit-width fit-height))
     (let ((size (image-size spec t))
-          (window (image-mode--window-size (get-buffer-window))))
+          (window (image-mode--window-size (get-buffer-window nil t))))
       (if (eq resize 'fit-width)
           (image-transform-fit-width (car size) (cdr size) (car window))
         (let ((fit (image-transform-fit-width (cdr size) (car size) (cdr window))))
