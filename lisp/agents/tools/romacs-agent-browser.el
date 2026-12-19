@@ -32,7 +32,6 @@
 (declare-function romacs-browser-open-page "romacs-browser" (url &optional buffer width height scale))
 (declare-function romacs-browser-own-page "romacs-browser" (page buffer))
 (declare-function romacs-browser-close-page "romacs-browser" (page))
-(declare-function romacs-browser-navigate "romacs-browser" (page url))
 (declare-function romacs-browser-call "romacs-browser" (page method &optional params timeout))
 (declare-function romacs-browser-json "romacs-browser" (value))
 (declare-function romacs-browser-asking-error-p "romacs-browser" (err))
@@ -40,7 +39,6 @@
 (declare-function romacs-browser-page-buffer "romacs-browser" (page))
 (declare-function romacs-browser-pages "romacs-browser" ())
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
-(declare-function romacs-browser--go "prims/browser.rs" (id how))
 (declare-function romacs-browser--call "prims/browser.rs" (id method params &optional timeout))
 (declare-function romacs-browser--hidden "prims/browser.rs" (id flag))
 (declare-function romacs-browser-read "romacs-browser-read" (page options &optional timeout))
@@ -75,6 +73,9 @@ of elements and characters of text one call gives at most.")
 
 (defvar romacs-agent-browser--opened (make-hash-table)
   "The pages agents opened and have not shown: page id to (BUFFER . LAST-USED).")
+
+(defvar romacs-agent-browser--previews (make-hash-table)
+  "Named previews by page id, scoped by the page owner.")
 
 (defvar romacs-agent-browser--owners (make-hash-table)
   "The pages agents opened, shown or not, and the pages those opened:
@@ -245,6 +246,7 @@ buffer's end closes it, and it closes once unused for a while."
 
 (defun romacs-agent-browser--forget (page)
   "Forget the agent's page PAGE, and kill its hidden buffer."
+  (remhash page romacs-agent-browser--previews)
   (remhash page romacs-agent-browser--owners)
   (remhash page romacs-agent-browser--late)
   (remhash page romacs-agent-browser--last)
@@ -360,25 +362,49 @@ and answer their questions."
   "Make PAGE's buffer a browser buffer and show it beside what the user
 is in; the refs it gave stay."
   (require 'romacs-browser-show)
-  (remhash page romacs-agent-browser--opened)
-  (romacs-browser-show-page-in-buffer (romacs-agent-browser--buffer page)))
+  (when (romacs-browser-show-page-in-buffer (romacs-agent-browser--buffer page))
+    (remhash page romacs-agent-browser--opened)))
 
 ;;;; The tools' work
 
+(defun romacs-agent-browser--preview (name owner)
+  "Find OWNER's live preview NAME."
+  (when name
+    (unless (and (stringp name) (string-match-p "[^[:space:]]" name))
+      (user-error "Give preview a nonempty name"))
+    (cl-loop for page being the hash-keys of romacs-agent-browser--previews
+             when (and (equal name (gethash page romacs-agent-browser--previews))
+                       (equal owner (gethash page romacs-agent-browser--owners))
+                       (romacs-agent-browser--buffer page)
+                       (let ((state (romacs-agent-browser--state page)))
+                         (and state (not (plist-get state :dead)))))
+             return page)))
+
 (defun romacs-agent-browser--open (arguments)
-  "Open the page ARGUMENTS name, in a hidden buffer unless shown."
+  "Open or update the page ARGUMENTS name."
   (require 'romacs-browser-read)
+  (let* ((name (romacs-mcp-arg arguments "preview"))
+         (owner (romacs-agent-browser--caller))
+         (show (eq (romacs-mcp-arg arguments "show") t)))
+    (if-let* ((page (romacs-agent-browser--preview name owner))
+              (move (copy-hash-table arguments)))
+        (progn
+          (puthash "page" page move)
+          (romacs-agent-browser--navigate move show))
+      (romacs-agent-browser--create arguments name owner show))))
+
+(defun romacs-agent-browser--create (arguments name owner show)
+  "Open ARGUMENTS for OWNER with preview NAME and visibility SHOW."
   (require 'romacs-browser-url)
   (let* ((url (romacs-browser-url-from-input (romacs-mcp-arg arguments "url")))
          (read (romacs-agent-browser--read-options arguments nil))
          (buffer (generate-new-buffer " *agent web*"))
          (page (condition-case err (romacs-browser-open-page url buffer)
                  (error (kill-buffer buffer) (signal (car err) (cdr err))))))
-    (if (eq (romacs-mcp-arg arguments "show") t)
-        (progn (puthash page (romacs-agent-browser--caller) romacs-agent-browser--owners)
-               (romacs-agent-browser--show page))
-      (romacs-agent-browser--keep page buffer (romacs-agent-browser--caller)))
+    (when name (puthash page name romacs-agent-browser--previews))
+    (romacs-agent-browser--keep page buffer owner)
     (romacs-agent-browser--listen)
+    (when show (romacs-agent-browser--show page))
     (romacs-agent-browser--wait (romacs-agent-browser--watch page 'session nil :read read
                                                              :new-document (romacs-agent-browser--new-document-p url nil)
                                                              :label "browser_open"))))
@@ -395,7 +421,7 @@ is in; the refs it gave stay."
                                (romacs-mcp--object
                                 "page" page "url" (romacs-agent-browser--clip-url (plist-get state :url))
                                 "title" (plist-get state :title)
-                                "shown" (if (memq page seen) t :false)
+                                "shown" (romacs-agent-browser--shown (memq page seen) state)
                                 "hidden" (if (gethash page romacs-agent-browser--opened) t :false)
                                 "mine" (if (equal (gethash page romacs-agent-browser--owners 'nobody) caller) t :false)
                                 "dead" (if (plist-get state :dead) t :false)))))))
@@ -539,8 +565,8 @@ did is in."
                                                                                      left action acted))))))
                                               (and notes (string-join notes ". ")))))))))
 
-(defun romacs-agent-browser--navigate (arguments)
-  "Load the URL ARGUMENTS name, or go back, forward or reload."
+(defun romacs-agent-browser--navigate (arguments &optional show)
+  "Navigate as ARGUMENTS say, optionally SHOW the page first."
   (require 'romacs-browser-url)
   (let* ((page (romacs-agent-browser--page arguments))
          (url (romacs-mcp-arg arguments "url"))
@@ -549,20 +575,11 @@ did is in."
          (state (romacs-browser-page-state page))
          (target (progn (romacs-agent-browser--check-move url go state)
                         (and url (romacs-browser-url-from-input url))))
-         (watch (progn (romacs-agent-browser--listen)
-                       (romacs-agent-browser--watch page 'session nil
-                                                    :before (romacs-agent-browser--head page) :read read
-                                                    :new-document (or (equal go "reload")
-                                                                      (romacs-agent-browser--new-document-p
-                                                                       target (plist-get state :url)))
-                                                    :label (format "browser_navigate %s"
-                                                                   (or (romacs-agent-browser--clip-url url) go))))))
-    (condition-case err
-        (if url
-            (romacs-browser-navigate page target)
-          (romacs-browser--go page (intern go)))
-      ((error quit) (romacs-agent-browser--unwatch watch) (signal (car err) (cdr err))))
-    (romacs-agent-browser--wait watch)))
+         (previous (plist-get state :url))
+         (reload (and (romacs-mcp-arg arguments "preview") (equal target previous))))
+    (when show (romacs-agent-browser--show page))
+    (romacs-agent-browser--listen)
+    (romacs-agent-browser--move page previous (unless reload target) (if reload "reload" go) read)))
 
 (defun romacs-agent-browser--show-tool (arguments)
   "Show the page ARGUMENTS name to the user."
@@ -683,11 +700,19 @@ first; dialog names the dialog open. Anything a page did after an earlier answer
 
 (romacs-agent-browser--tool "browser_open"
   (concat "Open a web page in the user's browser, logged in as the user is, and answer its page id, url and title once \
-it loaded and settled. url: a URL (data: and about: too), a host, or words to search. Hidden unless show is true, \
+it loaded and settled. Give preview a stable name and show true to present work beside the chat. Repeat with the \
+same preview in this session to reload or change its URL in place. Check shown for visibility. url: a URL (data: and about: too), \
+a host, or words to search. New pages are hidden unless show is true, \
 which shows it beside what the user does without taking their focus, for them to watch or take over (a captcha, a \
 login). Pages it opens stay hidden too; a hidden page's dialogs never reach the user (browser_act answers them), \
 and its downloads are saved in the user's download directory. " romacs-agent-browser--inline)
-  (append '(("url" . "string") ("show" . "boolean")) romacs-agent-browser--reading) '("url") romacs-agent-browser--open)
+  (append `(("url" . "string")
+            ("show" . ,(romacs-mcp--object "type" "boolean" "default" :false "description"
+                                           "Show beside current work without taking focus. Check shown in the reply."))
+            ("preview" . ,(romacs-mcp--object "type" "string" "description"
+                                              "Reuse this name in the session to reload or change URL. Set show true to display it.")))
+          romacs-agent-browser--reading)
+  '("url") romacs-agent-browser--open)
 
 (romacs-agent-browser--tool "browser_pages"
   "The web pages there are: the user's browser buffers and agents' pages, each with its id (a page another page \
@@ -740,7 +765,9 @@ rest dismissed); a click's text is what an accepted prompt answers. " romacs-age
 (romacs-agent-browser--tool "browser_navigate"
   (concat "Load url in a page, or go back, forward or reload, and answer its url and title once loaded and settled. "
           romacs-agent-browser--inline romacs-agent-browser--which)
-  (append '(("page" . "integer") ("url" . "string") ("go" . "string")) romacs-agent-browser--reading)
+  (append `(("page" . "integer") ("url" . "string")
+            ("go" . ,(romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-browser--moves))))
+          romacs-agent-browser--reading)
   nil romacs-agent-browser--navigate)
 
 (romacs-agent-browser--tool "browser_show"

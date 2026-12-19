@@ -13,19 +13,23 @@
 (require 'romacs-browser-mode)
 (require 'romacs-display)
 
+(defvar romacs-pane-header)
+
 (defun romacs-browser-show-page-in-buffer (buffer)
-  "Make BUFFER, which owns a page out of sight, a browser buffer named
-for the web, and show it beside the selected window without selecting
-it."
-  (with-current-buffer buffer
-    (unless (derived-mode-p 'romacs-browser-mode)
-      (let ((page romacs-browser-page))
-        (rename-buffer (generate-new-buffer-name "*web*"))
-        (romacs-browser-mode)
-        (romacs-browser-view-attach page)
-        (romacs-browser--on-own-event 'state (romacs-browser-page-state page)))))
-  (romacs-display-buffer-beside buffer)
-  (romacs-browser--sync-views))
+  "Show BUFFER's page beside the workspace without taking focus.
+Return its window.  Leave a hidden page alone when no window fits."
+  (when-let* ((window (or (get-buffer-window buffer 'visible)
+                          (romacs-display-buffer-beside buffer t))))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'romacs-browser-mode)
+        (let ((page romacs-browser-page))
+          (rename-buffer (generate-new-buffer-name "*web*"))
+          (romacs-browser-mode)
+          (when (eq (bound-and-true-p romacs-pane-header) 'auto) (setq-local romacs-pane-header 'embed))
+          (romacs-browser-view-attach page)
+          (romacs-browser--on-own-event 'state (romacs-browser-page-state page)))))
+    (romacs-browser--sync-views)
+    window))
 
 (provide 'romacs-browser-show)
 ;;; romacs-browser-show.el ends here
