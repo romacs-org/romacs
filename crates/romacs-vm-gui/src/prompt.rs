@@ -22,7 +22,7 @@ use std::time::Duration;
 mod blocked;
 
 /// A painted frame: snapshot, selected window, presentation, window ends, text animations.
-pub type Painted = (Rc<romacs_layout_input::FrameSnapshot>, Option<u64>, u64, Vec<romacs_vm::WindowEnd>,
+pub type Painted = (Rc<romacs_layout_input::FrameSnapshot>, Option<u64>, u64, Rc<[romacs_vm::WindowEnd]>,
                     Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>);
 
 #[derive(Default)]
@@ -128,7 +128,7 @@ impl Shared {
                      animations: &[(u64, romacs_display_protocol::text_animation::TextAnimation)]) -> Option<Vec<romacs_vm::WindowEnd>> {
         let (painted, shown, presentation, ends, drawn_over) = self.painted.as_ref()?;
         (*presentation == self.presentation && self.in_flight.is_none_or(|(p, _)| p == *presentation)
-            && *shown == Some(selected) && crate::render::frames_alike(painted, frame) && drawn_over == animations).then(|| ends.clone())
+            && *shown == Some(selected) && crate::render::frames_alike(painted, frame) && drawn_over == animations).then(|| ends.to_vec())
     }
 
     /// The frame either loop last painted, if it is still on screen.
@@ -546,7 +546,7 @@ impl HostInput for GuiHost {
         shared.roots.peer_scene(id)
     }
 
-    fn redisplay_peer(&mut self, snapshot: romacs_layout_input::FrameSnapshot, title: Option<String>, accepted: romacs_vm::DisplayAcceptance) -> Result<Vec<romacs_vm::WindowEnd>, String> {
+    fn redisplay_peer(&mut self, snapshot: romacs_layout_input::FrameSnapshot, title: Option<String>, accepted: romacs_vm::DisplayAcceptance) -> Result<Rc<[romacs_vm::WindowEnd]>, String> {
         let id = snapshot.id;
         self.shared.borrow_mut().roots.ensure(id, snapshot.width, snapshot.height, &self.sender)?;
         if let Some(title) = title && self.shared.borrow_mut().roots.update_title(id, &title) {
@@ -555,8 +555,7 @@ impl HostInput for GuiHost {
         let presentation = crate::next_presentation(&self.shared)?;
         let snapshot = Rc::new(snapshot);
         let crate::render::PromptPaint { ends, tab_bar, .. } = crate::render::paint_prompt(&mut self.engine.borrow_mut(), &self.sender, &self.images, presentation, (None, &snapshot))?;
-        self.shared.borrow_mut().roots.prompt_peer(snapshot, presentation, ends.clone(), tab_bar, accepted);
-        Ok(ends)
+        Ok(self.shared.borrow_mut().roots.prompt_peer(snapshot, presentation, ends, tab_bar, accepted))
     }
 
     fn redisplay(&mut self, frame: HostFrame<'_>) -> Result<Vec<romacs_vm::WindowEnd>, String> {
@@ -591,7 +590,7 @@ impl HostInput for GuiHost {
             let drawn = self.sender.wait_for_render(snapshot.id, presentation, Duration::ZERO).is_ok();
             shared.in_flight = (!drawn).then_some((presentation, since));
             if drawn { shared.settled = Some(presentation); }
-            shared.painted = Some((snapshot, Some(frame.selected), presentation, ends.clone(), frame.text_animations.clone()));
+            shared.painted = Some((snapshot, Some(frame.selected), presentation, Rc::from(ends.as_slice()), frame.text_animations.clone()));
             drawn
         };
         if crate::diagnostics() { crate::diagnostic_line(&serde_json::json!({"diagnostic":"prompt-paint","presentation":presentation,

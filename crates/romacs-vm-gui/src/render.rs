@@ -58,7 +58,7 @@ fn paints_alike(a: &romacs_layout_input::WindowSnapshot, b: &romacs_layout_input
 /// reported, and the presentation that showed it.
 pub(super) struct Shown {
     pub(super) frame: Frame,
-    pub(super) ends: Vec<romacs_vm::WindowEnd>,
+    pub(super) ends: std::rc::Rc<[romacs_vm::WindowEnd]>,
     pub(super) presentation: u64,
     /// The painted tab bar's characters: each one's left edge and width.
     pub(super) tab_bar: Vec<(f32, f32)>,
@@ -298,7 +298,7 @@ pub(super) fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paint
             diagnostic: diagnostics_prepare_ns + diagnostics_write_ns + start.elapsed().as_nanos(),
             submit: submit_ns, layout_apply: layout_apply_ns });
     }
-    let shown = Shown { frame: shown, ends, presentation, tab_bar };
+    let shown = Shown { frame: shown, ends: ends.into(), presentation, tab_bar };
     Ok(if wait == Wait::Peer { shown } else { record_painted(&mut host.borrow_mut(), shown) })
 }
 
@@ -306,7 +306,7 @@ pub(super) fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paint
 /// redisplay finds on screen (`prompt::Shared::unchanged`).
 pub(super) fn record_painted(shared: &mut prompt::Shared, shown: Shown) -> Shown {
     let frame = &shown.frame;
-    shared.painted = Some((std::rc::Rc::clone(&frame.snapshot), frame.selected, shown.presentation, shown.ends.clone(), frame.animations.clone()));
+    shared.painted = Some((std::rc::Rc::clone(&frame.snapshot), frame.selected, shown.presentation, std::rc::Rc::clone(&shown.ends), frame.animations.clone()));
     shown
 }
 

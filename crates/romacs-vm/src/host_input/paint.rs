@@ -1,6 +1,7 @@
 //! A read shows the selected prompt and any stale top-level peer windows.
 use super::hand_typing;
 use crate::{Result, Vm};
+use std::rc::Rc;
 
 /// The last accepted scene for an unselected native frame.
 pub enum PeerScene {
@@ -8,8 +9,8 @@ pub enum PeerScene {
     Hidden,
     /// The frame needs its first scene or a resource was invalidated.
     Missing,
-    /// Compare the last snapshot and its invalidation stamps with live state.
-    Shown(std::rc::Rc<romacs_layout_input::FrameSnapshot>, crate::DisplayAcceptance),
+    /// The last snapshot, its invalidation stamps and the layout it painted.
+    Shown(Rc<romacs_layout_input::FrameSnapshot>, crate::DisplayAcceptance, Rc<[crate::WindowEnd]>),
 }
 
 /// One redisplay request: the frozen frame, the selected window's id, and
@@ -66,7 +67,13 @@ impl Vm {
             let id = root.id;
             if !root.visible || id == self.selected_root_id() { continue; }
             let scene = self.ui.waiting(|w| w.host.peer_scene(id));
-            if !self.peer_stale(scene).unwrap_or(true) || self.root_size(id).is_none() { continue; }
+            let stale = self.peer_stale(&scene).unwrap_or(true);
+            if self.root_size(id).is_none() { continue; }
+            if !stale {
+                // Resetting the same buffer can discard its end without changing the scene.
+                if let PeerScene::Shown(_, _, ends) = scene { self.display_apply_layout(&ends)?; }
+                continue;
+            }
             // REENTRY(frame_title_for, clean): only native ids and dimensions are live
             let title = self.frame_title_for(id).ok().flatten();
             let Some((width, height)) = self.root_size(id) else { continue };
