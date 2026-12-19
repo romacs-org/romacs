@@ -233,7 +233,7 @@ INODE :hash HASH), its text hashed unless it is unchanged
 \(`romacs-checkpoint--unchanged-p')."
   (if (not (romacs-checkpoint--local-p file))
       (list :remote t)
-    (let* ((attributes (file-attributes file))
+    (let* ((attributes (romacs-checkpoint--visited-attributes file))
            (state (and attributes
                        (list :exists t :modtime (file-attribute-modification-time attributes)
                              :size (file-attribute-size attributes)
@@ -242,9 +242,12 @@ INODE :hash HASH), its text hashed unless it is unchanged
           state
         (append state (list :hash (romacs-checkpoint--file-hash file record)))))))
 
+(defun romacs-checkpoint--text-recovery-action (modified file)
+  "Recover text beside a namesake with MODIFIED text or a visited FILE."
+  (if (or modified file) 'beside 'restore-text))
+
 (defun romacs-checkpoint--record-action (record)
-  "How RECORD comes back: `romacs-checkpoint--file-recovery-action' for a
-file; `beside' for text whose buffer here holds edits, else `restore-text'."
+  "Choose how to recover RECORD given its destination here and on disk."
   (let ((file (plist-get record :file)))
     (if (and file (eq (plist-get record :strategy) 'file))
         (romacs-checkpoint--file-recovery-action
@@ -252,7 +255,10 @@ file; `beside' for text whose buffer here holds edits, else `restore-text'."
                                             (find-buffer-visiting file)
                                           (get-file-buffer file)))
          (romacs-checkpoint--disk-state file record) record)
-      (if (romacs-checkpoint--modified-p (get-buffer (plist-get record :name))) 'beside 'restore-text))))
+      (let ((buffer (get-buffer (plist-get record :name))))
+        (romacs-checkpoint--text-recovery-action
+         (romacs-checkpoint--modified-p buffer)
+         (and buffer (buffer-file-name (or (buffer-base-buffer buffer) buffer))))))))
 
 (defun romacs-checkpoint--beside-header (action record)
   "The header line of RECORD's text recovered beside its buffer by ACTION."
@@ -260,7 +266,7 @@ file; `beside' for text whose buffer here holds edits, else `restore-text'."
                   (let ((file (plist-get record :file)))
                     (format "Recovered from crash checkpoint; %s changed on disk since checkpoint, or is remote"
                             (if (romacs-checkpoint--local-p file) (abbreviate-file-name file) file)))
-                (format "Recovered from crash checkpoint; %s was edited here first" (plist-get record :name)))
+                (format "Recovered from crash checkpoint; kept the existing buffer %s" (plist-get record :name)))
               'face 'warning))
 
 (defun romacs-checkpoint--beside (record blobs buffers action)
