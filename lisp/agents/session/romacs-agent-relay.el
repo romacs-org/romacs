@@ -319,14 +319,14 @@ Return non-nil if PID took the signal or is already gone."
 (defun romacs-agent--stop-action (cancelled attached state tries)
   "Choose how to stop a supervisor in STATE, or nil to let the request expire.
 A CANCELLED task stays eligible after detaching.  An ordinary stop
-requires the original connection still ATTACHED, but can wait for a
-first attachment during startup.  TRIES is nil on the initial request."
+requires the original connection still ATTACHED, but can wait for the
+supervisor during startup.  TRIES is nil on the initial request."
   (cond ((or cancelled attached) 'stop)
         ((and (null tries) (eq state 'starting)) 'wait)))
 
 (defvar romacs-agent--pending-stops (make-hash-table :test #'eq :weakness 'key)
   "Map each session to its pending stop request (TARGET . TRIES).
-TARGET is `wait' until first attachment, otherwise the original connection.
+TARGET is `wait' for a starting supervisor, otherwise the original connection.
 A new launch or stop invalidates the timer by removing or replacing its pair.")
 
 (defun romacs-agent--next-stop-retry (tries expected limit)
@@ -337,27 +337,27 @@ keep counting down TRIES even if the attachment disappears."
         ((or tries expected) (1- (or tries limit)))))
 
 (defun romacs-agent--schedule-stop (session target tries expected)
-  "Retry SESSION's stop for TARGET with TRIES left if a host is EXPECTED.
-Only report exhaustion when trying to stop a supervisor, not when
-waiting for a first attachment that never came."
+  "Retry SESSION's stop for TARGET with TRIES left if a host is EXPECTED."
   (pcase (romacs-agent--next-stop-retry tries expected romacs-agent--launch-tries)
     ('exhausted
-     (unless (eq target 'wait)
-       (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session))))
+     (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session)))
     ((and (pred integerp) next)
      (let ((request (cons target next)))
        (puthash session request romacs-agent--pending-stops)
        (run-at-time 0.1 nil #'romacs-agent--stop-when-ready session request)))))
 
 (defun romacs-agent--stop-when-ready (session request)
-  "Continue REQUEST only if it still belongs to SESSION's current launch."
+  "Continue REQUEST only if it still belongs to SESSION's current launch.
+A failed attachment stops retrying after Stop, so check the supervisor
+directly until the first attachment pins the request to its connection."
   (when (eq request (gethash session romacs-agent--pending-stops))
     (remhash session romacs-agent--pending-stops)
     (pcase request
       (`(wait . ,tries)
        (if (process-live-p (romacs-agent-connection session))
            (romacs-agent--stop-harness session)
-         (romacs-agent--schedule-stop session 'wait tries t)))
+         (unless (romacs-agent--stop-detached session)
+           (romacs-agent--schedule-stop session 'wait tries t))))
       (`(,connection . ,tries) (romacs-agent--try-stop session connection tries)))))
 
 (defun romacs-agent--try-stop (session connection tries)
