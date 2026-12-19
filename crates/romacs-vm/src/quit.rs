@@ -528,6 +528,11 @@ impl Vm {
 
     /// Mark idle across a key-sequence read without clearing `INPUT_PENDING`.
     pub(crate) fn pause_busy(&mut self) {
+        // A resumed command also has a mark from its earlier wait.
+        // Reading a key ends that busy span, leaving other turns alone.
+        if let Some(id) = self.turn_claims.running() {
+            self.mutator.quit.end_waiting(id.0);
+        }
         for _ in 0..self.mutator.quit.pause_busy() {
             self.handle_interrupt();
         }

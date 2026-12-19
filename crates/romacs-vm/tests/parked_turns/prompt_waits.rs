@@ -363,3 +363,28 @@ mod peer_prefix {
         prompt_reads_on(s, "nil");
     }
 }
+
+#[test]
+fn a_key_read_after_resuming_a_parked_command_has_no_evaluating_badge() {
+    struct ReadKey(Arc<QuitSignal>);
+    impl romacs_vm::HostInput for ReadKey {
+        fn input_pending(&mut self) -> bool { true }
+        fn redisplay(&mut self, _: romacs_vm::HostFrame<'_>) -> Result<Vec<romacs_vm::WindowEnd>, String> { Ok(Vec::new()) }
+        fn next_event(&mut self, _: Option<Duration>) -> Result<romacs_vm::HostEvent, String> {
+            let now = romacs_display_protocol::frame_time::EventTime::from_observed_instant(Instant::now());
+            assert_eq!(self.0.busy_marks(now), [], "waiting for a project command key");
+            Ok(romacs_vm::HostEvent::Key(CommandEvent::Named("f11".into())))
+        }
+    }
+
+    let (mut vm, _, signal) = waiting_in_a(r#"(sleep-for 0.02) (setq t-choice (read-key-sequence "Command: ")) (sleep-for 1)"#);
+    assert_eq!(signal.busy_owners().len(), 1);
+    vm.set_host_input(Some(Box::new(ReadKey(signal.clone()))));
+    std::thread::sleep(Duration::from_millis(30));
+    let next = vm.resume_command_turn(TurnId(1), Woke::Polled(Vec::new())).unwrap();
+    assert!(matches!(next, CommandStep::Waiting(_)));
+    assert_eq!(text(&mut vm, "t-choice"), "[f11]");
+    assert_eq!(signal.busy_owners().len(), 1, "the next wait is visible again");
+    vm.resume_command_turn(TurnId(1), Woke::Quit).unwrap();
+    assert!(signal.busy_owners().is_empty());
+}
