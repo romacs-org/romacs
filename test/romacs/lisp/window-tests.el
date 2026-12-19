@@ -3,6 +3,21 @@
 (require 'ert)
 (require 'romacs-display)
 
+(ert-deftest romacs-display-buffer-beside-preserves-work ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (let* ((focus (selected-window))
+             (work (split-window focus nil 'below))
+             (original (window-buffer work))
+             (page (romacs-display-buffer-beside (current-buffer) t)))
+        (should (window-live-p page))
+        (should (eq (window-buffer page) (current-buffer)))
+        (should (eq (window-buffer work) original))
+        (should (eq (selected-window) focus))
+        (should-not (romacs-display-buffer-beside (current-buffer) t))
+        (should (= (length (window-list)) 3))))))
+
 (ert-deftest romacs-display-buffer-beside-keeps-focus ()
   (with-temp-buffer
     (let ((buffer (current-buffer)))

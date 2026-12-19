@@ -34,6 +34,10 @@
 (require 'cl-lib)
 (require 'romacs-mcp)
 
+(declare-function romacs-browser-status "prims/browser.rs" ())
+(declare-function romacs-browser-page-buffer "romacs-browser" (page))
+(declare-function romacs-browser-navigate "romacs-browser" (page url))
+(declare-function romacs-browser--go "prims/browser.rs" (id how))
 (declare-function romacs-browser-load-ended "romacs-browser" (page))
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
 (declare-function romacs-browser-read-head "romacs-browser-read" (page &optional timeout focus))
@@ -132,6 +136,12 @@ focused."
   (when (plist-get told :downloads) (puthash "downloads" (string-join (plist-get told :downloads) "\n") answer))
   (when (plist-get told :focus) (puthash "focus" (plist-get told :focus) answer)))
 
+(defun romacs-agent-browser--shown (visible state &optional answer)
+  "Whether a VISIBLE page in STATE can render, as JSON.  Tell ANSWER why."
+  (let ((reason (and visible (plist-get (romacs-browser-status) :headless))))
+    (when (and reason answer) (puthash "headless" reason answer))
+    (if (and visible (not reason) (not (plist-get state :dead))) t :false)))
+
 (defun romacs-agent-browser--answer-object (page state head note told before fields)
   "PAGE's answer: its URL and title as its document's HEAD (as
 `romacs-browser-read-head' gives it) says them, else as its STATE does,
@@ -147,6 +157,9 @@ content, and a fill alone changes fields), and the act's FIELDS, lines."
         (note (if (plist-get state :dead)
                   "The page is dead: its browser could not start, or it crashed (open it again)"
                 note)))
+    (let* ((buffer (romacs-browser-page-buffer page))
+           (window (and buffer (get-buffer-window buffer 'visible))))
+      (puthash "shown" (romacs-agent-browser--shown window state answer) answer))
     (when before
       (puthash "changed" (cond ((null head) "unknown")
                                ((not (equal (plist-get head :url) (plist-get before :url))) "url")
@@ -492,6 +505,20 @@ answers what it has."
                             (quit (list (romacs-agent-browser--reply watch nil "The user quit the wait (C-g)")))))
                         (plist-get (cdr watch) :deadline)
                         (lambda () (romacs-agent-browser--unwatch watch))))))
+
+(defun romacs-agent-browser--move (page previous target go read)
+  "Watch PAGE moving from PREVIOUS to TARGET or via GO, then READ it."
+  (let ((watch (romacs-agent-browser--watch
+                page 'session nil :before (romacs-agent-browser--head page) :read read
+                :new-document (or (equal go "reload")
+                                  (romacs-agent-browser--new-document-p target previous))
+                :label (format "browser_navigate %s" (or (romacs-agent-browser--clip-url target) go)))))
+    (condition-case err
+        (if target
+            (romacs-browser-navigate page target)
+          (romacs-browser--go page (intern go)))
+      ((error quit) (romacs-agent-browser--unwatch watch) (signal (car err) (cdr err))))
+    (romacs-agent-browser--wait watch)))
 
 (provide 'romacs-agent-browser-wait)
 ;;; romacs-agent-browser-wait.el ends here
