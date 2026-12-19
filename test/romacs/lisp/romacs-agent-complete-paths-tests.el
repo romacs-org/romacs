@@ -75,6 +75,8 @@
     (unwind-protect
         (progn
           (make-directory "notes")
+          (write-region "x" nil "todo.org" nil 'silent)
+          (should (member "todo.org" (cdr (romacs-agent-complete-paths--index dir))))
           (write-region "x" nil "notes/todo.org" nil 'silent)
           (should (member "notes/todo.org" (cdr (romacs-agent-complete-paths--index dir "notes/")))))
       (delete-directory dir t))))

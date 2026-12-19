@@ -25,7 +25,7 @@
   (let* ((default-directory dir)
          (project-files-relative-names t)
          (project (project-current nil dir))
-         (folder (expand-file-name (or prefix "") dir))
+         (folder (if prefix (expand-file-name prefix dir) dir))
          (files (cond (project (project-files project (list dir)))
                       ((and (string-prefix-p dir folder) (file-directory-p folder))
                        (directory-files folder t directory-files-no-dot-files-regexp))))
