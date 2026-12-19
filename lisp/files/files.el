@@ -3535,7 +3535,7 @@ case-insensitive."
             (let* ((beg (match-beginning 0))
                    (mode (car newmode))
                    (progress (< beg (length name))))
-              (when (and mode (or progress (null modes)))
+              (when (and mode (or progress (not (memq mode modes))))
                 (push mode modes))
               (setq name (and progress (substring name 0 beg))))
           (when newmode
