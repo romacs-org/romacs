@@ -4,7 +4,7 @@ use romacs_display_protocol::FrameGlyphBuffer;
 use romacs_display_protocol::submission::{SubmissionReceipt, SubmittedWindow};
 use romacs_display_runtime::paint_host::PaintSender;
 use romacs_display_runtime::thread_comm::InputEvent;
-use romacs_layout_input::FrameSnapshot;
+use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, PlacedWindowSnapshot};
 use romacs_vm_gui::fonts::residency;
 use romacs_vm::{Vm, cursor_colour, placed_animations};
 use serde_json::{Value as Json, json};
@@ -26,32 +26,48 @@ pub(super) struct Frame {
 /// point), and layout never reads it.
 impl PartialEq for Frame {
     fn eq(&self, other: &Self) -> bool {
-        self.selected == other.selected && frames_alike(&self.snapshot, &other.snapshot)
-            && self.animations == other.animations
+        let Self { selected, snapshot, animations } = self;
+        *selected == other.selected && frames_alike(snapshot, &other.snapshot)
+            && *animations == other.animations
     }
 }
 
-/// Whether frames A and B paint identically; the prompt host (prompt.rs)
-/// asks it too.
-pub(crate) fn frames_alike(a: &romacs_layout_input::FrameSnapshot, b: &romacs_layout_input::FrameSnapshot) -> bool {
-    let windows_alike = |a: &[romacs_layout_input::PlacedWindowSnapshot], b: &[romacs_layout_input::PlacedWindowSnapshot]| a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| (a.x, a.y, a.buffer_id) == (b.x, b.y, b.buffer_id) && paints_alike(&a.snapshot, &b.snapshot));
-    a.id == b.id && a.font_selection == b.font_selection
-        && a.font_alternatives == b.font_alternatives && a.fontsets == b.fontsets && (a.width, a.height, a.background_alpha) == (b.width, b.height, b.background_alpha)
-        && a.no_font == b.no_font
-        && a.chrome == b.chrome
-        // The frame's own bands: the pane headers and the tab bar.
-        && a.pane_headers == b.pane_headers && a.tab_bar == b.tab_bar
-        && windows_alike(&a.windows, &b.windows)
-        && a.children.len() == b.children.len()
-        && a.children.iter().zip(&b.children).all(|(a, b)| (a.id, a.x, a.y, a.width, a.height, a.border, a.border_color, a.background, a.background_alpha, a.radius)
-            == (b.id, b.x, b.y, b.width, b.height, b.border, b.border_color, b.background, b.background_alpha, b.radius)
-            && a.glow == b.glow && a.shadow == b.shadow && a.outline == b.outline
-            && a.selection == b.selection && a.cursor_color == b.cursor_color && windows_alike(&a.windows, &b.windows))
+/// Both the live loop and the prompt host skip equal paints. Destructure
+/// each snapshot exhaustively so a new field needs a repaint decision.
+pub(crate) fn frames_alike(a: &FrameSnapshot, b: &FrameSnapshot) -> bool {
+    let FrameSnapshot {
+        id, font_selection, font_alternatives, fontsets, width, height, background_alpha,
+        no_font, chrome, pane_headers, tab_bar, windows, children,
+    } = a;
+    *id == b.id && *font_selection == b.font_selection
+        && *font_alternatives == b.font_alternatives && *fontsets == b.fontsets
+        && (*width, *height, *background_alpha) == (b.width, b.height, b.background_alpha)
+        && *no_font == b.no_font && *chrome == b.chrome
+        && *pane_headers == b.pane_headers && *tab_bar == b.tab_bar
+        && windows_alike(windows, &b.windows)
+        && children.len() == b.children.len()
+        && children.iter().zip(&b.children).all(|(a, b)| children_alike(a, b))
 }
 
-fn paints_alike(a: &romacs_layout_input::WindowSnapshot, b: &romacs_layout_input::WindowSnapshot) -> bool {
-    a.lays_out_like(b) && a.cursor_off == b.cursor_off
+fn children_alike(a: &ChildFrameSnapshot, b: &ChildFrameSnapshot) -> bool {
+    let ChildFrameSnapshot {
+        id, x, y, width, height, border, border_color, background, background_alpha,
+        radius, glow, shadow, outline, selection, cursor_color, windows,
+    } = a;
+    (*id, *x, *y, *width, *height) == (b.id, b.x, b.y, b.width, b.height)
+        && *border == b.border && *border_color == b.border_color
+        && *background == b.background && *background_alpha == b.background_alpha
+        && *radius == b.radius && *glow == b.glow && *shadow == b.shadow && *outline == b.outline
+        && *selection == b.selection && *cursor_color == b.cursor_color
+        && windows_alike(windows, &b.windows)
+}
+
+fn windows_alike(a: &[PlacedWindowSnapshot], b: &[PlacedWindowSnapshot]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+        let PlacedWindowSnapshot { x, y, buffer_id, snapshot } = a;
+        (*x, *y, *buffer_id) == (b.x, b.y, b.buffer_id)
+            && snapshot.lays_out_like(&b.snapshot) && snapshot.cursor_off == b.snapshot.cursor_off
+    })
 }
 
 /// What the live loop last painted: the frame, the window ends its layout
