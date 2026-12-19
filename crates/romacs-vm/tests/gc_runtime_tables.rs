@@ -58,11 +58,12 @@ fn translation_keeps_the_delayed_switch_and_the_stream_keeps_the_raw_click() {
 #[test]
 fn only_the_empty_json_array_is_shared_across_collection() {
     let mut vm = Vm::new();
+    // Allocate the dead vector first so compaction moves the cached empty vector.
     eval(
         &mut vm,
         r#"(setq seen (make-hash-table :test 'eq :weakness 'key))
-           (puthash (json-parse-string "[]") 'empty seen)
-           (puthash (json-parse-string "[1]") 'discard seen)"#,
+           (puthash (json-parse-string "[1]") 'discard seen)
+           (puthash (json-parse-string "[]") 'empty seen)"#,
     );
     vm.collect_compacting();
     assert_eq!(eval(&mut vm, "(hash-table-count seen)"), "1");
