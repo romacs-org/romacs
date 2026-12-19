@@ -111,7 +111,7 @@ fn a_prompt_inside_any_entry_leaves_the_frame_to_repaint() {
     crate::startup::initialize(&mut vm).unwrap();
     let host = std::rc::Rc::new(std::cell::RefCell::new(prompt::Shared::default()));
     host.borrow_mut().presentation = 3;
-    let shown = Shown { frame: frame(&mut vm, false, 1200, 800).unwrap(), ends: vec![], presentation: 3, tab_bar: vec![] };
+    let shown = Shown { frame: frame(&mut vm, false, 1200, 800).unwrap(), ends: std::rc::Rc::default(), presentation: 3, tab_bar: vec![] };
     let mut live = presentation::Presentation::default();
     let (mut width, mut height) = (10, 20);
     let lent = Lent { live: &mut live, width: &mut width, height: &mut height };

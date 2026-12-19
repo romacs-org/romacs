@@ -139,7 +139,7 @@ impl<'a> Session<'a> {
             let id = if host.borrow().painted.is_some() { next_presentation(host)? } else { self.last_presentation() };
             paint(&mut self.engine.borrow_mut(), vm, paints, id, initial, if live { Wait::No } else { Wait::Rendered }, &mut paint_timings)?
         } else {
-            Shown { frame: initial, ends: Vec::new(), presentation: self.last_presentation(), tab_bar: Vec::new() }
+            Shown { frame: initial, ends: Rc::default(), presentation: self.last_presentation(), tab_bar: Vec::new() }
         };
         title::consider(vm, self.sender, host);
         let trigger = trigger::Trigger::new(vm, host.borrow().window_shown())?;
