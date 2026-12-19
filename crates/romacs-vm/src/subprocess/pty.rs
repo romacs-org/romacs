@@ -75,12 +75,11 @@ fn child_setup_tty(fd: BorrowedFd<'_>) {
     s.input_modes &= !(platform::IUCLC | InputModes::ISTRIP);
     s.output_modes &= !(platform::OLCUC | OutputModes::TAB3);
     s.control_modes = (s.control_modes & !ControlModes::CSIZE) | ControlModes::CS8;
-    s.special_codes[SpecialCodeIndex::VERASE] = 0xff;
-    s.special_codes[SpecialCodeIndex::VKILL] = 0xff;
+    s.special_codes[SpecialCodeIndex::VERASE] = libc::_POSIX_VDISABLE;
+    s.special_codes[SpecialCodeIndex::VKILL] = libc::_POSIX_VDISABLE;
     // GNU keeps ICANON on and sets VEOF to C-d (sysdep.c:588-606).
     s.local_modes |= LocalModes::ICANON;
     s.special_codes[SpecialCodeIndex::VEOF] = 4;
-    s.special_codes[SpecialCodeIndex::VEOL] = 0xff;
     // HOST(pure): in-process: the modes of a pty this session made, before any child has it
     let _ = rustix::termios::tcsetattr(fd, OptionalActions::Now, &s);
 }

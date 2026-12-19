@@ -70,6 +70,22 @@ the whole text, then whether a piece was unibyte, with
   (should (equal (process-read-tests--decode 'raw-text-dos '("\316\r\n"))
                  (list "\316\n" t))))
 
+(ert-deftest process-read-pty-preserves-byte-255 ()
+  ;; In canonical mode a misconfigured erase character eats the preceding A.
+  (let* ((line (unibyte-string ?A 255 ?B ?\n))
+         (got "")
+         (process (make-process :name "process-read-pty" :command '("cat")
+                                :connection-type 'pty :coding 'binary :noquery t
+                                :filter (lambda (_ bytes) (setq got (concat got bytes)))
+                                :sentinel #'ignore)))
+    (unwind-protect
+        (progn
+          (should (process-tty-name process))
+          (process-send-string process line)
+          (process-read-tests--until process (lambda () (string-suffix-p "\n" got)))
+          (should (equal got line)))
+      (delete-process process))))
+
 (ert-deftest process-read-carries-an-unfinished-character ()
   ;; A character cut at a read's end is whole in the next text; one never
   ;; finished comes as its bytes at end of file.
