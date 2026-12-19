@@ -1,6 +1,37 @@
 use super::{HashTable, Test, Value, Weakness};
 
 #[test]
+fn empty_strong_and_weak_tables_keep_their_user_test_symbols() {
+    let mut vm = crate::Vm::new();
+    vm.set_gc_verify(true);
+    vm.eval_source_raw(
+        r#"(defun test-table (name weakness)
+             (put name 'sentinel (list name))
+             (define-hash-table-test name #'equal-including-properties #'sxhash-equal-including-properties)
+             (make-hash-table :test name :weakness weakness))
+           (setq strong (test-table (make-symbol "strong") nil)
+                 weak (test-table (make-symbol "weak") 'key)
+                 control (test-table 'interned nil))"#
+    ).unwrap();
+    vm.collect_garbage();
+    let names = vm.eval_source_raw(
+        "(defun test-info (table)
+           (let ((name (hash-table-test table)))
+             (list (symbol-name name) (eq name (car (get name 'sentinel))))))
+         (list (test-info strong) (test-info weak) (test-info control))"
+    ).and_then(|v| vm.display(v));
+    assert_eq!(names.as_deref(), Ok(r#"(("strong" t) ("weak" t) ("interned" t))"#));
+
+    vm.eval_source_raw(
+        r#"(defun add-key (table) (puthash (make-symbol "key") t table))
+           (add-key strong) (add-key weak)"#
+    ).unwrap();
+    vm.collect_compacting();
+    let counts = vm.eval_source_raw("(list (hash-table-count strong) (hash-table-count weak))").and_then(|v| vm.display(v));
+    assert_eq!(counts.as_deref(), Ok("(1 0)"));
+}
+
+#[test]
 fn collision_chains_unlink_head_middle_and_tail_then_reuse_slots_in_reverse() {
     let mut table = HashTable::new(Test::Eq, Weakness::None, 0);
     // Give each key the same hash to force collisions across resizes.

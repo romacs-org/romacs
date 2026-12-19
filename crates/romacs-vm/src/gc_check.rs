@@ -19,7 +19,7 @@
 //! `Op::visit_values`), whose own guard is moving stress, which rewrites
 //! through them; and a field that holds Values but is in no root list at all,
 //! this one, the marker's or a compaction's.
-use super::{Function, HashSet, Op, Value, VariableRedirect, Vm, char_table, data::Object, hash, slots::Slots, store_val::StorePool};
+use super::{Function, HashSet, Op, Value, VariableRedirect, Vm, char_table, data::Object, slots::Slots, store_val::StorePool};
 
 /// What the reference walk reached, by table, function, region and the
 /// symbols of obarrays of their own.
@@ -252,7 +252,7 @@ impl Pending {
             Object::String(s) | Object::RawString(s) => {
                 pool.trace_runs_props(s.properties.runs(), s.properties.has_uninterned_key(), &mut || false, |v| values.push(v));
             }
-            Object::HashTable(t) if t.weakness == hash::Weakness::None => t.visit_values(&mut push),
+            Object::HashTable(t) => t.visit_values(&mut push),
             Object::CharTable(t) => t.collector_visit_values(native, 0, &mut push),
             Object::SubCharTable(node) => char_table::collector_visit_node(node, native, 0, &mut push),
             Object::Window(w) => w.visit_values(&mut push),
@@ -272,7 +272,7 @@ impl Pending {
             Object::Marker(m) => m.visit_values(&mut push),
             Object::Overlay(o) => o.visit_values(&mut push),
             Object::Obarray(t) => t.visit_values(&mut push),
-            Object::HashTable(_) | Object::Float(_) | Object::Bignum(_) | Object::BoolVector(_) | Object::Bytes(..)
+            Object::Float(_) | Object::Bignum(_) | Object::BoolVector(_) | Object::Bytes(..)
             | Object::FileChunks(_) | Object::SyntaxTable(_) | Object::Sqlite(_) | Object::Backing(_) | Object::Free => {}
         }
     }
