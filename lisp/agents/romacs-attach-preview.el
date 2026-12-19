@@ -150,6 +150,9 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
           (insert-file-contents path nil 0 romacs-attach-view-text-bytes)
           (goto-char (point-max)))
          (t (romacs-attach--card item) (insert "\n")))
+        (when romacs-attach--view
+          (plist-put romacs-attach--view :image pixels)
+          (plist-put romacs-attach--view :playable (romacs-media-preview-playable-p)))
         (insert (romacs-attach--view-keys pixels (romacs-media-preview-playable-p)))
         (setq-local mode-line-format nil cursor-type nil)
         (setq buffer-read-only t)
@@ -163,14 +166,10 @@ less the title and key rows."
     (cons (max 16 (round (* 0.9 (frame-pixel-width root))))
           (max 16 (- (round (* 0.85 (frame-pixel-height root))) (* 2 (frame-char-height root)))))))
 
-(defvar romacs-attach-view-map)
-
-(defun romacs-attach--view-bindings (image playable)
-  "Keep only the transient controls for IMAGE and PLAYABLE content."
-  (when-let* ((map (plist-get romacs-attach--view :map)))
-    (dolist (key '("+" "=" "-" "0" "SPC"))
-      (keymap-set map key (when (if (equal key "SPC") playable image)
-                            (keymap-lookup romacs-attach-view-map key))))))
+(defun romacs-attach--view-control (command)
+  "Yield COMMAND to the host when it does not apply to this attachment."
+  (when (plist-get romacs-attach--view (if (eq command 'romacs-attach-view-play) :playable :image))
+    command))
 
 (defun romacs-attach--view-show ()
   "Render and show the viewer's current thing."
@@ -182,7 +181,6 @@ less the title and key rows."
          (playable (romacs-media-preview-playable-p buffer))
          (fitted (cond (pixels (romacs-attach--fit pixels (car box) (cdr box) zoom))
                        ((romacs-media-preview-file-p (plist-get item :path)) box))))
-    (romacs-attach--view-bindings pixels playable)
     (romacs-popup-show 'viewer buffer
                        :columns (and fitted (max (1+ (string-width (romacs-attach--view-keys pixels playable)))
                                                  (ceiling (car fitted) (frame-char-width))))
@@ -254,11 +252,13 @@ less the title and key rows."
 
 (defvar-keymap romacs-attach-view-map
   :doc "The viewer's keys, kept while it shows."
-  "SPC" #'romacs-attach-view-play
+  "SPC" '(menu-item "" romacs-attach-view-play :filter romacs-attach--view-control)
   "n" #'romacs-attach-view-next "f" #'romacs-attach-view-next
   "p" #'romacs-attach-view-previous "b" #'romacs-attach-view-previous
-  "+" #'romacs-attach-view-zoom-in "=" #'romacs-attach-view-zoom-in
-  "-" #'romacs-attach-view-zoom-out "0" #'romacs-attach-view-zoom-reset
+  "+" '(menu-item "" romacs-attach-view-zoom-in :filter romacs-attach--view-control)
+  "=" '(menu-item "" romacs-attach-view-zoom-in :filter romacs-attach--view-control)
+  "-" '(menu-item "" romacs-attach-view-zoom-out :filter romacs-attach--view-control)
+  "0" '(menu-item "" romacs-attach-view-zoom-reset :filter romacs-attach--view-control)
   "o" #'romacs-attach-view-open "w" #'romacs-attach-view-copy-path
   "q" #'romacs-attach-view-quit "C-g" #'romacs-attach-view-quit "RET" #'romacs-attach-view-quit)
 

@@ -318,11 +318,10 @@ else call FALLBACK, the host's own DEL command."
 The viewer never takes focus; its keys are a transient map kept while
 they are typed: any other key closes it and runs as usual."
   (when romacs-attach--view (romacs-attach-view-quit))
-  (setq romacs-attach--view (list :thing thing :siblings siblings :context context :zoom 1.0
-                                  :map (copy-keymap romacs-attach-view-map)))
+  (setq romacs-attach--view (list :thing thing :siblings siblings :context context :zoom 1.0))
   (romacs-attach--view-show)
   (plist-put romacs-attach--view :exit
-             (set-transient-map (plist-get romacs-attach--view :map)
+             (set-transient-map romacs-attach-view-map
                                 (romacs-attach--in-maps '(romacs-attach-view-map) #'romacs-attach-view-quit)
                                 (lambda () (when romacs-attach--view (romacs-attach-view-quit))))))
 
