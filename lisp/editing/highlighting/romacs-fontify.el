@@ -644,6 +644,23 @@ crosses block VALID-1 into EDIT-POS; fall back to 0 past two step-backs."
 
 ;;;; Receiving and applying
 
+(defun romacs-fontify--job-decision (snapshot-current setup-matches)
+  "Retry stale snapshots before considering a Font Lock setup mismatch."
+  (cond ((not snapshot-current) 'retry)
+        ((not setup-matches) 'refuse)
+        (t 'accept)))
+
+(defun romacs-fontify--check-job (state &optional message)
+  "Return t if STATE's job and optional MESSAGE still apply."
+  (let* ((current (buffer-snapshot-current-p (aref state 1) (current-buffer)))
+         (matches (and current
+                       (or (null message) (equal (nth 2 message) (aref state 3)))
+                       (romacs-fontify--setup-current-p state))))
+    (pcase (romacs-fontify--job-decision current matches)
+      ('retry (romacs-fontify--drop t) nil)
+      ('refuse (romacs-fontify--refuse) nil)
+      ('accept t))))
+
 (defun romacs-fontify--receive (_sender message)
   "Keep a block of results MESSAGE from a worker, if its buffer still wants it."
   (when (eq (car-safe message) 'romacs-fontify)
@@ -651,12 +668,9 @@ crosses block VALID-1 into EDIT-POS; fall back to 0 past two step-backs."
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (let ((state romacs-fontify--state))
-            (cond ((not (and state (eql (aref state 0) (nth 1 message)))))
-                  ((not (buffer-snapshot-current-p (aref state 1) buffer))
-                   (romacs-fontify--drop t))
-                  ((not (and (equal (nth 2 message) (aref state 3)) (romacs-fontify--setup-current-p state)))
-                   (romacs-fontify--refuse))
-                  (t (romacs-fontify--keep state message)))))))))
+            (when (and state (eql (aref state 0) (nth 1 message))
+                       (romacs-fontify--check-job state message))
+              (romacs-fontify--keep state message))))))))
 
 (defun romacs-fontify--keep (state message)
   "Keep MESSAGE's block in STATE; a block sent again makes redisplay apply
@@ -692,9 +706,7 @@ it again where it already did."
 (defun romacs-fontify--state-current-p (state)
   "Whether STATE can serve cached blocks for the current buffer now."
   (if (aref state 0)
-      (and (buffer-snapshot-current-p (aref state 1) (current-buffer))
-           (or (romacs-fontify--setup-current-p state)
-               (progn (romacs-fontify--refuse) nil)))
+      (romacs-fontify--check-job state)
     (and (> (aref state 7) 0)
          (cond ((not (and (>= (buffer-size) romacs-fontify-isolate-size)
                           (= (buffer-chars-modified-tick) (aref state 8))

@@ -1135,10 +1135,11 @@
 
 (defun gnosis-test-study-view-fixture (label)
   "Insert colliding row identities with distinctive LABEL content."
-  (gnosis-test-study-node "topic" label)
-  (gnosis-test--add-basic-thema label "Answer" '("needs_work") nil 42)
-  (gnosis-test--add-basic-thema "Unrelated" "Other" '("other") nil 43)
-  (gnosis--insert-into 'thema-links '([42 "topic"])))
+  (gnosis-sqlite-with-transaction gnosis-db
+    (gnosis-test-study-node "topic" label)
+    (gnosis-test--add-basic-thema label "Answer" '("needs_work") nil 42)
+    (gnosis-test--add-basic-thema "Unrelated" "Other" '("other") nil 43)
+    (gnosis--insert-into 'thema-links '([42 "topic"]))))
 
 (defun gnosis-test-study-view-snapshot ()
   "Return content and all study evidence for collection command checks."
@@ -1571,7 +1572,6 @@
                   (should (plist-get (gnosis-get 'data 'study-history `(= session-id ,old))
                                      :cancelled-p)))
               (should (equal before (gnosis-test-study-view-snapshot))))))))))
-
 
 (ert-deftest gnosis-study-nodes-marked-membership-and-input-preservation ()
   (dolist (key '("p" "r"))

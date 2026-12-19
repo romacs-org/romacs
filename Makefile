@@ -7,12 +7,6 @@
 PYTHON ?= python3
 BASE ?=
 GATE_ARGS ?= $(if $(ROMACS_GNU_ORACLE),--oracle $(ROMACS_GNU_ORACLE))
-MODULE ?=
-SELECTOR ?=
-TEST_FILES ?=
-EMACS_TEST_TIMEOUT ?=
-JOBS ?=
-export MODULE SELECTOR TEST_FILES EMACS_TEST_TIMEOUT JOBS
 
 .PHONY: quick gate-small gate-full check check-expensive check-all check-list check-runner
 

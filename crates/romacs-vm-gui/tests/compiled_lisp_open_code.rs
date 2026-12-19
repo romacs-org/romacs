@@ -26,13 +26,16 @@ const CASES: &str = r#";;; -*- lexical-binding: t -*-
 (defsubst t-open-doc (x) "Doc." (1+ x))
 (defsubst t-open-redefined (x) (* x 2))
 (defsubst t-open-redefined (x) (* x 3))
+(defsubst t-open-local ()
+  (let ((t-open-later 42)) (list t-open-later (symbol-value 't-open-later))))
+(defvar t-open-later 9)
 (defun t-open-cases ()
   (let ((t-open-undeclared 100) (i 0))
     (list (t-open-plain [7 8]) (t-open-opt 1) (t-open-opt 1 2) (t-open-rest 1) (t-open-rest 1 2 3)
           (let ((t-open-special 1)) (t-open-special 1))
           (t-open-free 1)
           (t-open-order (setq i (1+ i)) (setq i (* i 10)))
-          (t-open-dynamic 5) (funcall (t-open-closure 4)) (t-open-doc 1) (t-open-redefined 2))))
+          (t-open-dynamic 5) (funcall (t-open-closure 4)) (t-open-doc 1) (t-open-redefined 2) (t-open-local))))
 (set 't-open-undeclared 1000)
 (provide 't-open)
 "#;
@@ -78,8 +81,8 @@ fn an_open_coded_defsubst_answers_as_its_source() {
     // read as source and lexically when compiled, as in GNU (its `.elc'
     // answers 10 there): the one place the two answers differ.
     let cases = "(progn (require 't-open) (prin1 (t-open-cases)))";
-    assert_eq!(session(&root, false, cases), "(7 (1 nil) (1 2) (1) (1 2 3) 2 1001 (1 10) 5 4 2 6)");
-    assert_eq!(session(&root, true, cases), "(7 (1 nil) (1 2) (1) (1 2 3) 2 1001 (1 10) 10 4 2 6)");
+    assert_eq!(session(&root, false, cases), "(7 (1 nil) (1 2) (1) (1 2 3) 2 1001 (1 10) 5 4 2 6 (42 9))");
+    assert_eq!(session(&root, true, cases), "(7 (1 nil) (1 2) (1) (1 2 3) 2 1001 (1 10) 10 4 2 6 (42 9))");
     let artifacts = std::fs::read_dir(root.join("store")).unwrap().flatten()
         .filter(|g| g.file_name().len() == 16)
         .flat_map(|g| std::fs::read_dir(g.path()).unwrap().flatten())

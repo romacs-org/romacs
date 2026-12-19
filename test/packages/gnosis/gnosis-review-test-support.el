@@ -26,12 +26,13 @@
                :session-id (gnosis-scheduler-event-id)
                :event-id (gnosis-scheduler-event-id)
                :remaining '(222) :selected '(222) :initial 1 :total 1))
-  (gnosis-review--save-session gnosis-review--state))
+  (gnosis-sqlite-with-transaction gnosis-db
+    (gnosis-review--save-session gnosis-review--state)))
 
 (defun gnosis-test-content--evidence ()
-  "Read all scheduled/practice evidence and session projections."
+  "Snapshot raw evidence and session rows for exact comparisons."
   (mapcar (lambda (table)
-            (gnosis-sqlite-select gnosis-db (concat "SELECT * FROM " table)))
+            (sqlite-select gnosis-db (concat "SELECT * FROM " table)))
           '("review_events" "practice_events" "scheduler_state"
             "study_session" "study_history")))
 

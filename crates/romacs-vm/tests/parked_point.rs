@@ -87,6 +87,22 @@ fn selecting_a_fresh_frame_leaves_the_parked_writers_point_alone() {
 }
 
 #[test]
+fn echo_frame_setup_outside_a_turn_preserves_the_parked_point() {
+    let mut vm = writer("nil");
+    // Echo display runs outside a turn while save waits. The toast's
+    // make-frame briefly selects the child before installing its buffer.
+    let setup = "(let* ((root (selected-frame))
+                        (child (romacs--create-frame
+                                `((parent-frame . ,root) (minibuffer . ,(minibuffer-window root))
+                                  (visibility . nil) (width . 30) (height . 8)))))
+                   (normal-erase-is-backspace-setup-frame child)
+                   (list (eq root (selected-frame)) (point) (romacs-turn-claim-throughs)))";
+    assert_eq!(eval(&mut vm, setup), "(t 3 nil)");
+    assert_eq!(vm.resume_turn(OWNER, Woke::Quit).unwrap(), Step::Done);
+    assert_eq!(eval(&mut vm, VIEW), r#"("ab!cd" 4 1 6)"#);
+}
+
+#[test]
 fn invalid_narrowing_signals_with_original_arguments_before_claiming() {
     let mut vm = writer("(narrow-to-region 2 4)");
     let peer = "(let ((m (point-marker)))

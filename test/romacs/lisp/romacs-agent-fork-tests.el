@@ -44,8 +44,7 @@ start launched, its manifest written."
                   (lambda (session argv &rest _)
                     (push (list session argv) launched)
                     (romacs-agent--manifest session argv)))
-                 ((symbol-function 'romacs-agent--attach) #'ignore)
-                 ((symbol-function 'romacs-agent--when-attached) #'ignore))
+                 ((symbol-function 'romacs-agent--attach) #'ignore))
          ,@body))))
 
 (ert-deftest romacs-agent-fork-claude ()

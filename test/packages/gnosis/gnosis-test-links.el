@@ -10,6 +10,7 @@
 
 ;;; Code:
 
+(require 'seq)
 (require 'gnosis-test-helpers)
 (require 'gnosis-links)
 (require 'gnosis-dashboard)
@@ -232,11 +233,24 @@
       (should (equal dests snapshot))
       (should (zerop quadratic)))))
 
+(defun gnosis-test-links--add-missing (count)
+  "Insert COUNT themata with missing links for a paged audit."
+  (let ((today (gnosis--today-int)))
+    (gnosis-sqlite-with-transaction gnosis-db
+      (dolist (ids (seq-partition (number-sequence 1 count) 100))
+        (gnosis--insert-into
+         'themata (mapcar (lambda (id)
+                            (vector id "basic" "[[id:missing]]" '("") '("Answer") nil))
+                          ids))
+        (gnosis-scheduler-initialize-themata
+         (mapcar (lambda (id) (list id today 0)) ids))
+        (gnosis--insert-into 'extras (mapcar (lambda (id) (vector id "" "")) ids))
+        (gnosis--insert-into 'thema-tag (mapcar (lambda (id) (vector id "test")) ids))))))
+
 (ert-deftest gnosis-test-dashboard-link-audit-yields-before-publishing ()
   "A fresh automatic count yields without publishing a partial result."
   (gnosis-test-with-db
-    (dotimes (i 600)
-      (gnosis-test--add-basic-thema "[[id:missing]]" "Answer" nil nil (1+ i)))
+    (gnosis-test-links--add-missing 600)
     (with-temp-buffer
       (gnosis-dashboard-mode)
       (setq gnosis-dashboard--database gnosis-db)
@@ -270,8 +284,7 @@
 (ert-deftest gnosis-test-dashboard-link-audit-restarts-on-content-mutation ()
   "A content write between slices invalidates the entire partial count."
   (gnosis-test-with-db
-    (dotimes (i 600)
-      (gnosis-test--add-basic-thema "[[id:missing]]" "Answer" nil nil (1+ i)))
+    (gnosis-test-links--add-missing 600)
     (with-temp-buffer
       (gnosis-dashboard-mode)
       (setq gnosis-dashboard--database gnosis-db)
@@ -335,8 +348,7 @@
 (ert-deftest gnosis-test-dashboard-link-audit-restarts-on-external-write ()
   "A second SQLite connection invalidates text already read by an audit."
   (gnosis-test-with-db
-    (dotimes (i 300)
-      (gnosis-test--add-basic-thema "[[id:missing]]" "Answer" nil nil (1+ i)))
+    (gnosis-test-links--add-missing 300)
     (let ((other (gnosis-sqlite-open
                   (caddr (car (sqlite-select gnosis-db "PRAGMA database_list"))))))
       (unwind-protect

@@ -20,6 +20,27 @@
 (defvar gnosis-test--dir nil
   "Path to the temporary directory owned by the current test fixture.")
 
+(let ((version gnosis-db-version)
+      image)
+  (defun gnosis-test--prepare-db (file)
+    "Seed FILE before opening the test's own connection.
+In batch, keep only the bytes of a closed, freshly initialized database.
+Capture them before any test body can change the file."
+    (let ((reuse (and noninteractive (eql version gnosis-db-version))))
+      (if (and reuse image)
+          (let ((coding-system-for-write 'no-conversion)
+                (write-region-inhibit-fsync t))
+            (write-region image nil file nil 'silent))
+        (let ((gnosis-db (gnosis-sqlite-open file)))
+          (unwind-protect (gnosis-db-init)
+            (gnosis-sqlite-close gnosis-db)))
+        (when reuse
+          (setq image
+                (with-temp-buffer
+                  (set-buffer-multibyte nil)
+                  (insert-file-contents-literally file)
+                  (buffer-string))))))))
+
 (defmacro gnosis-test-with-db (&rest body)
   "Run BODY with an isolated temporary Gnosis environment.
 Rebind the database, data directory, and version-control guards."
@@ -27,16 +48,16 @@ Rebind the database, data directory, and version-control guards."
   `(let* ((gnosis-test--dir (make-temp-file "gnosis-test-" t))
           (gnosis-dir (file-name-as-directory gnosis-test--dir))
           (gnosis-test--db-file (expand-file-name "gnosis.db" gnosis-dir))
-          (gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
           (gnosis-testing t)
           (gnosis-vc-auto-push nil)
+          (gnosis-db--failed-integrity (make-hash-table :test 'equal))
           (gnosis--id-cache nil))
      (unwind-protect
-         (unwind-protect
-             (progn
-               (gnosis-db-init)
-               ,@body)
-           (gnosis-sqlite-close gnosis-db))
+         (progn
+           (gnosis-test--prepare-db gnosis-test--db-file)
+           (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
+             (unwind-protect (progn ,@body)
+               (gnosis-sqlite-close gnosis-db))))
        (delete-directory gnosis-test--dir t))))
 
 (defun gnosis-test--add-basic-thema (keimenon answer

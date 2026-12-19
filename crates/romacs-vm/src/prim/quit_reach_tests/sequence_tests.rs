@@ -309,6 +309,21 @@ fn call_kernel(vm: &mut Vm, p: crate::Primitive, args: &[Value], engine: bool) -
 }
 
 #[test]
+fn retired_kernels_report_their_own_image_names() {
+    use crate::Primitive::{BareSymbol, Nconc};
+    let mut vm = Vm::new();
+    for (p, error) in [
+        (BareSymbol, "retired primitive #:vm2-bare-symbol"),
+        (Nconc, "retired primitive #:vm2-nconc"),
+    ] {
+        for engine in [false, true] {
+            let result = call_kernel(&mut vm, p, &[Value::NIL], engine);
+            assert_eq!(result, Err(error.into()), "{p:?} engine={engine}");
+        }
+    }
+}
+
+#[test]
 fn string_as_unibyte_quits_between_byte_chunks() {
     use crate::Primitive::EncodeUtf8;
     use crate::quit::KERNEL_CHUNK;

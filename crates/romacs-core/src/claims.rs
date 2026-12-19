@@ -246,11 +246,52 @@ mod tests {
         assert_eq!(claims.claim(A, TurnId(3)), Err(busy));
         assert_eq!(claims.claim(A, TurnId(2)), Err(busy));
         assert_eq!(claims.claim(A, TurnId(3)), Err(busy));
+        // Parking tries to grant the command's own buffer even when queued for it.
+        assert!(!claims.grant(A, TurnId(3)));
+        assert_invariants(&claims);
         assert_eq!(claims.claim(B, TurnId(2)), Ok(()));
         assert_eq!(claims.release(TurnId(1)), [(A, TurnId(3))]);
+        assert_invariants(&claims);
+        assert!(claims.grant(A, TurnId(3)));
+        assert_eq!(claims.claim(A, TurnId(3)), Ok(()));
+        assert_invariants(&claims);
         assert_eq!(claims.release(TurnId(3)), [(A, TurnId(2))]);
         assert_eq!(claims.release(TurnId(2)), []);
         assert_eq!((claims.holder(A), claims.holder(B)), (None, None));
+    }
+
+    #[test]
+    fn quits_before_and_after_handoff_preserve_fifo() {
+        let mut claims = Claims::default();
+        let owner = TurnId(1);
+        let first = TurnId(2);
+        let middle = TurnId(4);
+        assert!(claims.grant(A, owner));
+        assert!(claims.grant(B, first));
+        for waiter in [first, TurnId(3), middle, TurnId(5), TurnId(6)] {
+            assert_eq!(claims.claim(A, waiter), Err(Busy { holder: owner }));
+        }
+
+        // A caught quit leaves the queue. A retry joins behind the survivors.
+        claims.withdraw(middle);
+        assert_invariants(&claims);
+        assert_eq!(claims.release_key(A, middle), None);
+        assert_eq!(claims.release(owner), [(A, first)]);
+        assert_eq!(claims.claim(A, middle), Err(Busy { holder: first }));
+        assert_invariants(&claims);
+
+        // Quit after handoff passes A on immediately while the turn keeps B.
+        claims.withdraw(first);
+        assert_eq!(claims.release_key(A, first), Some(TurnId(3)));
+        assert_invariants(&claims);
+        assert_eq!(claims.holder(B), Some(first));
+        assert_eq!(claims.release(first), []);
+        assert_eq!(claims.release(TurnId(3)), [(A, TurnId(5))]);
+        assert_eq!(claims.release(TurnId(5)), [(A, TurnId(6))]);
+        assert_eq!(claims.release(TurnId(6)), [(A, middle)]);
+        assert_eq!(claims.release(middle), []);
+        assert!(claims.is_empty());
+        assert_invariants(&claims);
     }
 
     #[test]
@@ -263,6 +304,26 @@ mod tests {
         assert_eq!(claims.release_key(A, TurnId(1)), Some(TurnId(2)));
         assert_eq!(claims.release_key(B, TurnId(1)), None);
         assert_eq!((claims.holder(A), claims.holder(B)), (Some(TurnId(2)), None));
+    }
+
+    #[test]
+    fn releasing_a_file_on_require_retry_preserves_the_feature_wait() {
+        let mut claims = Claims::default();
+        let file = ClaimKey::File(1);
+        let feature = ClaimKey::Feature(2);
+        let retry = TurnId(1);
+        let peer = TurnId(2);
+        let next = TurnId(3);
+        assert!(claims.grant(file, retry));
+        assert!(claims.grant(feature, peer));
+        assert_eq!(claims.claim(file, next), Err(Busy { holder: retry }));
+
+        // resume_load retries require before releasing the file it was handed.
+        assert_eq!(claims.claim(feature, retry), Err(Busy { holder: peer }));
+        assert_eq!(claims.release_key(file, retry), Some(next));
+        assert_invariants(&claims);
+        assert_eq!(claims.release_key(feature, peer), Some(retry));
+        assert_invariants(&claims);
     }
 
     #[test]
@@ -330,6 +391,7 @@ mod tests {
                 (max_out, TurnId(2)),
             ]
         );
+        assert_invariants(&claims);
         for turn in [2, 3, 4] {
             assert_eq!(claims.release(TurnId(turn)), []);
         }
