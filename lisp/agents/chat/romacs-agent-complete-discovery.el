@@ -1,6 +1,10 @@
 ;;; romacs-agent-complete-discovery.el --- Per-client draft discovery -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Keep asynchronous path, skill and issue discovery local to each client.
+;; Cancel obsolete work when the client changes scope or disconnects.
+
 ;;; Code:
 
 (require 'romacs-agent-core)

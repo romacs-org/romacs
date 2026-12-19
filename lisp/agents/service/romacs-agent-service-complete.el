@@ -2,6 +2,10 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;;; Commentary:
+;; Answer completion requests without creating or attaching a session.
+;; Keep live references on the peer and validate them when selected.
+
 ;;; Code:
 
 (require 'romacs-agent-service-peer)

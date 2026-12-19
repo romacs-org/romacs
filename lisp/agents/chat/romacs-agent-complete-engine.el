@@ -1,6 +1,10 @@
 ;;; romacs-agent-complete-engine.el --- Shared agent draft candidates  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Select and rank draft candidates for both the composer and the service.
+;; Callers supply the session and draft facts and handle selection.
+
 ;;; Code:
 
 (require 'romacs-orderless)
