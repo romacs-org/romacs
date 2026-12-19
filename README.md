@@ -10,6 +10,14 @@
 
 [![Mozart (Hardstyle Remix) playing on YouTube in the Romacs browser beside a staged Codex chat about rewriting the Linux kernel as a Romacs extension](https://romacs.org/screenshots/mozart-boot.webp)](https://romacs.org/screenshots/mozart-boot.webp)
 
+- Emacs Lisp VM written in Rust.
+- Smalltalk-inspired world images.
+- Persistent treaps with monoidal summaries and O(1) buffer snapshots.
+- Parallel Lisp execution through isolated worker VMs.
+- GPU rendering on a dedicated thread.
+- Native agent orchestration across Codex, Claude and Antigravity.
+- Programmable at runtime by you and your agents.
+
 ## Install
 
 You'll need Linux (x86_64 or aarch64), glibc 2.39 or newer, a Vulkan driver
