@@ -2,10 +2,11 @@
 //! publication and public position queries retain the logical byte.
 use super::{Result, ShownText, Value, Vm, WindowSnapshot};
 use crate::display::Segment;
+use std::sync::Arc;
 use romacs_layout_input::{CursorKind, Query, Reply, view::Split};
 
 impl Vm {
-    pub(super) fn project_caret(&mut self, window: Value, mut snapshot: WindowSnapshot) -> Result<WindowSnapshot> {
+    pub(super) fn project_caret(&mut self, window: Value, mut snapshot: Arc<WindowSnapshot>) -> Result<Arc<WindowSnapshot>> {
         let Some(byte) = self.upstream_byte(window)? else { return Ok(snapshot) };
         let buffer = self.window(window)?.buffer;
         let pos = snapshot.point_byte;
@@ -17,6 +18,7 @@ impl Vm {
         if let Some(Reply::Split(Some(split))) = self.query_snapshot(&snapshot, buffer, query)?
             && editable(self.display_state.segments(snapshot.id), split)
         {
+            let snapshot = Arc::make_mut(&mut snapshot);
             snapshot.point_byte = split.cell;
             for kind in [&mut snapshot.cursor.selected, &mut snapshot.cursor.unselected] {
                 if let CursorKind::Bar(width) = *kind { *kind = CursorKind::TrailingBar(width); }

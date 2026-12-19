@@ -86,6 +86,7 @@ pub(crate) fn block(frame: &FrameGlyphBuffer, animation: &TextAnimation) -> Opti
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Built {
     geometry: landing::Geometry,
+    scale: f32,
     colours: LogoColours,
     policy: Policy,
     epoch: u64,
@@ -180,7 +181,7 @@ impl PageScene {
     /// and its shader surfaces up to date; the list to draw once they have
     /// rendered is kept for [`Self::draw`].
     pub(crate) fn prepare(&mut self, frame: &FrameGlyphBuffer, animation: &TextAnimation, moved: f64,
-                          pointer: Option<Point>, renderer: &mut WgpuRenderer) {
+                          pointer: Option<Point>, scale: f32, renderer: &mut WgpuRenderer) {
         self.pending = None;
         // Only the logo has a scene: any other kind is drawn as its cells.
         let (colours, offset) = match animation.kind {
@@ -196,11 +197,11 @@ impl PageScene {
         let Some(geometry) = landing::geometry(view, block.cell, colours.ribbon.is_some()) else { self.shown = None; return };
         // With motion off the scene shows its targets: the still frame.
         let policy = if animation.still { Policy::Reduced } else { Policy::On };
-        let built = Built { geometry, colours, policy, epoch: animation.kind.epoch() };
+        let built = Built { geometry, scale, colours, policy, epoch: animation.kind.epoch() };
         self.sync(built, moved, renderer);
         if self.failed { return; }
         self.scene = self.scene.tick(seconds(moved) + offset, true);
-        if !self.ensure_surfaces(&geometry, renderer) {
+        if !self.ensure_surfaces(&geometry, scale, renderer) {
             return;
         }
         let mut uniforms = landing::surface_values(&self.scene);
@@ -229,6 +230,10 @@ impl PageScene {
 
     fn sync(&mut self, built: Built, moved: f64, renderer: &mut WgpuRenderer) {
         let Built { geometry, colours, policy, .. } = built;
+        if self.built.is_some_and(|b| b.scale.to_bits() != built.scale.to_bits()) {
+            // Recreate both inputs in dependency order, preserving motion.
+            renderer.free_surface(self.surfaces.field);
+        }
         match self.built {
             Some(b) if b == built => {}
             // New geometry or colours: the same scene, refitted by a
@@ -270,8 +275,8 @@ impl PageScene {
     /// Draw the list [`Self::prepare`] kept, now that its shader surfaces
     /// have rendered.
     pub(crate) fn draw(&mut self, renderer: &mut WgpuRenderer, atlas: &mut WgpuGlyphAtlas) {
-        let Some(list) = self.pending.take() else { return };
-        match renderer.render_scene_placement(self.surfaces.placement, &list, atlas) {
+        let (Some(list), Some(built)) = (self.pending.take(), self.built) else { return };
+        match renderer.render_scene_placement(self.surfaces.placement, &list, atlas, built.scale) {
             Ok(_) => self.drawn = Some(list),
             Err(error) => {
                 tracing::warn!("landing placement failed: {error}");
@@ -304,7 +309,7 @@ impl PageScene {
     /// whether the mark can draw.  A new field renders at once, so the mark
     /// created after it samples a finished field in this very frame: no
     /// later frame may come to finish it (a still landing asks for none).
-    fn ensure_surfaces(&mut self, geometry: &landing::Geometry, renderer: &mut WgpuRenderer) -> bool {
+    fn ensure_surfaces(&mut self, geometry: &landing::Geometry, scale: f32, renderer: &mut WgpuRenderer) -> bool {
         let Surfaces { field, mark, .. } = self.surfaces;
         if !renderer.has_surface(field) {
             self.mark_size = None;
@@ -312,7 +317,7 @@ impl PageScene {
             renderer.free_surface(mark);
             let (width, height) = landing::field_size();
             let created = renderer.create_shader_surface(field, SurfaceShaderLanguage::Wgsl, landing::field_wgsl(),
-                                                          &[], width, height, false, None, None, false);
+                                                          &[], width, height, false, None, None, false, Some(scale));
             if let Err(error) = created {
                 tracing::warn!("landing field surface: {error}");
                 self.failed = true;
@@ -332,7 +337,7 @@ impl PageScene {
         let uniforms = landing::surface_layout();
         let created = renderer.create_shader_surface(mark, SurfaceShaderLanguage::Wgsl, landing::mark_wgsl(),
                                                       &uniforms, size.0, size.1, false, None,
-                                                      Some(field), false);
+                                                      Some(field), false, Some(scale));
         match created {
             Ok(()) => {
                 self.mark_size = Some(size);
@@ -383,28 +388,24 @@ impl Resolve for Marks {
 }
 
 impl super::RenderApp {
-    /// Before shader surfaces render: free the scenes of animations that
-    /// ended, and bring every GPU-drawn animation's scene of the primary
-    /// window to its motion time.
-    pub(super) fn prepare_page_scenes(&mut self) {
+    /// Bring the drawing window's scenes to their motion time before shaders render.
+    pub(super) fn prepare_page_scenes(&mut self, id: u64) {
         let gpu = self.render_policy.allows_dynamic_effects();
-        let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.frame_windows.primary_window_mut()) else {
+        let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.frame_windows.get_mut(id)) else {
             return;
         };
+        let scale = px::narrow(window.scale_factor());
         let (x, y) = window.render.mouse_pos;
         let pointer = window.render.pointer_inside.then_some(Point::new(x, y));
         let compositor = &mut window.render.compositor;
-        for scene in compositor.text_animations.take_retired() {
-            scene.free(renderer);
-        }
         if let Some(frame) = compositor.current_frame.as_ref() {
-            compositor.text_animations.prepare_scenes(frame, gpu, pointer, renderer);
+            compositor.text_animations.prepare_scenes(frame, gpu, pointer, scale, renderer);
         }
     }
 
     /// After shader surfaces rendered: draw the placements they feed.
-    pub(super) fn render_page_scenes(&mut self) {
-        let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.frame_windows.primary_window_mut()) else {
+    pub(super) fn render_page_scenes(&mut self, id: u64) {
+        let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.frame_windows.get_mut(id)) else {
             return;
         };
         let compositor = &mut window.render.compositor;

@@ -193,6 +193,9 @@ pub(crate) struct Row {
     /// One past the last byte wrapping it read; `usize::MAX` when it read
     /// that the line ends.
     pub(crate) horizon: usize,
+    /// Shortest height tested for vertical clipping, including the
+    /// default face used for continuation marks.
+    pub(crate) min_height: f32,
     /// Its height before and after it is settled on one baseline, and
     /// that baseline below its top when it was settled.
     pub(crate) raw_height: f32,
@@ -229,6 +232,14 @@ impl Row {
 pub(crate) struct Clip {
     pub(crate) y: f32,
     pub(crate) body: f32,
+}
+
+impl Clip {
+    /// Every item survives the top cut before baseline adjustment.
+    /// Extends and tree connectors span at least the raw row height.
+    pub(crate) fn keeps(self, row: &Row) -> bool {
+        self.body > 0.0 && self.y < self.body && self.y + row.min_height > 0.0
+    }
 }
 
 /// Point on a row: its cursor's x on the row, width, height and ascent

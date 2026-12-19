@@ -25,6 +25,7 @@ impl Walk<'_> {
                 std::mem::swap(&mut item.step.lead, &mut item.step.trail);
                 std::mem::swap(&mut item.opening, &mut item.step.ends);
             }
+            row.min_height = row.min_height.min(item.height);
             let visible = visible && below(ask.clip, item.height);
             row.settle |= visible && (matches!(item.shown, Shown::Image(_)) || item.step.top > 0.0);
             let byte = cell.at.checked_sub(row.restart.at).and_then(|b| u32::try_from(b).ok());

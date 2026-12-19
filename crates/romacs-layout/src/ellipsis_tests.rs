@@ -37,7 +37,7 @@ fn frame(utf8: &str, family: &str, fontsets: Arc<FontsetState>) -> FrameSnapshot
     let header = PaneHeaderSnapshot { window: 1, x: 0, y: 100, width: 300, height: 20, text: text(utf8), face: FaceHandle(0),
         marks: BandMarks::default(), shape: romacs_layout_input::HeaderShape::Pill, rule: None, accent: None };
     FrameSnapshot { id: 1, font_selection: FontSelectionState::default(), font_alternatives: FontAlternativeState::default(), fontsets, no_font: NoFont::default(),
-        width: 300, height: 120, windows: vec![PlacedWindowSnapshot { buffer_id: None, x: 0, y: 0, snapshot }],
+        width: 300, height: 120, windows: vec![PlacedWindowSnapshot { buffer_id: None, x: 0, y: 0, snapshot: snapshot.into() }],
         background_alpha: 1.0, children: vec![], tab_bar: None, pane_headers: Some(PaneHeaders { faces: vec![face(family)], headers: vec![header] }), chrome: FrameChrome::default() }
 }
 
@@ -103,7 +103,7 @@ fn iosevka_s_ellipsis_takes_one_column_and_no_taller_row() {
     crate::test_fonts::iosevka();
     let iosevka = |utf8: &str| {
         let mut snapshot = frame(utf8, "Iosevka", Arc::default());
-        snapshot.windows[0].snapshot.faces[0].pixel_size = 22.0;
+        std::sync::Arc::make_mut(&mut snapshot.windows[0].snapshot).faces[0].pixel_size = 22.0;
         snapshot
     };
     let mut engine = LayoutEngine::new().unwrap();

@@ -82,7 +82,7 @@ pub(super) struct GlyphLayers {
     /// The text rows' underlines, overlines and strike-throughs, then the chrome rows'.
     pub(super) lines: [Vec<RectInstance>; 2],
     /// The frame's glyph counts, before any is drawn.
-    stats: GlyphRenderStats,
+    pub(super) stats: GlyphRenderStats,
 }
 
 impl GlyphLayers {
@@ -120,7 +120,7 @@ impl WgpuRenderer {
     ///   4. chrome rows' backgrounds and pills, boxes, text, lines, images
     ///   5. front cursors (bar, hbar, hollow), their light, and borders
     ///
-    /// Its rectangles are drawn from KEPT, uploaded before, when given.
+    /// Its rectangles and text are drawn from KEPT, uploaded before, when given.
     pub(super) fn draw_glyph_layers(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
@@ -128,12 +128,13 @@ impl WgpuRenderer {
         atlas: &mut WgpuGlyphAtlas,
     ) -> GlyphRenderStats {
         let opacity = ctx.params.frame_glyphs.background_alpha;
+        let mut stats = layers.stats.clone();
         let fresh;
         let uploads = if let Some(kept) = kept { kept } else {
-            fresh = LayerUploads::new(layers, opacity, (&self.device, &self.queue, &mut self.arenas.quad));
+            fresh = LayerUploads::new(layers, opacity, (&self.device, &self.queue, &mut self.arenas));
+            stats.glyph_vertex_buffer_creations = fresh.text_count();
             &fresh
         };
-        let mut stats = layers.stats.clone();
         let chrome = self.chrome_layers(ctx.params, layers.borders.clone());
         super::layer_backgrounds::draw_background_quads(ctx, uploads.backgrounds.as_ref(), opacity);
         if let Some(fringes) = &uploads.fringes {
