@@ -51,10 +51,12 @@
       file)))
 
 (defun romacs-media-inline--release (overlay)
-  (when-let* ((buffer (overlay-buffer overlay)))
+  (when-let* ((buffer (overlay-get overlay 'romacs-media-source))
+              ((buffer-live-p buffer)))
     (with-current-buffer buffer
       (when (eq overlay romacs-media-inline--overlay)
         (setq romacs-media-inline--overlay nil)
+        (remove-hook 'before-change-functions #'romacs-media-inline--check t)
         (remove-hook 'kill-buffer-hook #'romacs-media-inline--stop t)
         (remove-hook 'change-major-mode-hook #'romacs-media-inline--stop t)
         (delete-overlay overlay)))))
@@ -64,6 +66,11 @@
               (owner (overlay-get overlay 'romacs-media-owner)))
     (romacs-media-inline--release overlay)
     (when (buffer-live-p owner) (kill-buffer owner))))
+
+(defun romacs-media-inline--check (_beg _end)
+  ;; SHR removes overlays before editing a pending poster.
+  (when (and romacs-media-inline--overlay (not (overlay-buffer romacs-media-inline--overlay)))
+    (romacs-media-inline--stop)))
 
 (defun romacs-media-inline--edited (overlay &rest _)
   (when (eq overlay romacs-media-inline--overlay)
@@ -88,6 +95,8 @@
         surface)
     (setq romacs-media-inline--overlay overlay)
     (overlay-put overlay 'romacs-media-owner owner)
+    (overlay-put overlay 'romacs-media-source (current-buffer))
+    (add-hook 'before-change-functions #'romacs-media-inline--check nil t)
     (overlay-put overlay 'modification-hooks '(romacs-media-inline--edited))
     (overlay-put overlay 'display "[Loading media]")
     (add-hook 'kill-buffer-hook #'romacs-media-inline--stop nil t)

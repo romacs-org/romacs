@@ -61,6 +61,8 @@
           (should-not (buffer-live-p owner))
           (should-not (buffer-modified-p)))
         (romacs-media-inline)
+        ;; SHR discards overlays before replacing an asynchronously fetched poster.
+        (remove-overlays (point-min) (point-max))
         (delete-char 1)
         (should-not (overlays-at (point)))
         (should-not (buffer-live-p owner))
