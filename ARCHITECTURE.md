@@ -99,7 +99,7 @@ Follow a row from left to right. Links to tests open the examples.
 | Mail | [`romacs-mail`](crates/romacs-mail/src/lib.rs) indexes, searches, syncs and sends. [Lisp](lisp/mail/) owns the UI. |
 | Remote files | [`romacs-remote-proto`](crates/romacs-remote-proto/src/lib.rs) for names and framing, [`romacs-remote`](crates/romacs-remote/src/lib.rs) for transport and caching, [Lisp](lisp/files/remote/) for commands |
 | Browser | [`romacs-browser`](crates/romacs-browser/src/bin/romacs-browser/main.rs) alone loads libcef. [`romacs-browser-proto`](crates/romacs-browser-proto/src/lib.rs) owns records and runtime staging. |
-| Media | [romacs-media](crates/romacs-media/src/main.rs) loads libmpv in a supervised child. [Playback commands](lisp/graphics/romacs-media.el) use [the service client](lisp/graphics/romacs-media-client.el) for control and [external surfaces](doc/external-surfaces.org) for video. |
+| Media | [`romacs-media`](crates/romacs-media/src/main.rs) loads libmpv in a supervised child. [Playback commands](lisp/graphics/romacs-media.el) use [the service client](lisp/graphics/romacs-media-client.el) for control and [external surfaces](doc/external-surfaces.org) for video. |
 
 ### Tests and tools
 
