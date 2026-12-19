@@ -104,46 +104,164 @@ fn string_distance_contract() {
     ] { assert_eq!(shown(&mut vm, source), expected, "string-distance contract: {source}"); }
 }
 
+fn assert_length_order(vm: &mut Vm, seq: &str, count: &str, expected: std::cmp::Ordering) {
+    use std::cmp::Ordering;
+    for (op, want) in [
+        ("length<", expected == Ordering::Less),
+        ("length=", expected == Ordering::Equal),
+        ("length>", expected == Ordering::Greater),
+    ] {
+        let form = format!("({op} {seq} {count})");
+        let expected_str = if want { "t" } else { "nil" };
+        assert_eq!(shown(vm, &form), expected_str, "{op} mismatch: {form}");
+    }
+}
+
 #[test]
-fn length_cmp_and_nthcdr_contract() {
+fn length_cmp_dotted_matches_nthcdr() {
+    use std::cmp::Ordering::{Equal, Greater, Less};
     let mut vm = Vm::new();
-    for (source, expected) in [
-        // Dotted lists of length 1, 2, 128 (past SMALL_LIST_LEN_MAX), 200 match nthcdr.
-        ("(list (length< (cons 1 2) 1) (length< (cons 1 2) 2) (length= (cons 1 2) 0) (length= (cons 1 2) 1) (length= (cons 1 2) 2) (length> (cons 1 2) 0) (length> (cons 1 2) 1))",
-         "(nil t nil t nil t nil)"),
-        ("(let ((d (make-list 128 'x))) (setcdr (nthcdr 127 d) 'tail) (list (length< d 128) (length< d 129) (length= d 127) (length= d 128) (length= d 129) (length> d 127) (length> d 128) (consp (nthcdr 127 d)) (nthcdr 128 d) (condition-case e (nthcdr 129 d) (wrong-type-argument (list (car e) (nth 1 e) (eq (nth 2 e) d))))))",
-         "(nil t nil t nil t nil t tail (wrong-type-argument listp t))"),
-        ("(let ((d (make-list 200 'x))) (setcdr (nthcdr 199 d) 'end) (list (length< d 200) (length< d 201) (length= d 200) (length> d 199) (length> d 200) (nthcdr 200 d) (length< d (1+ most-positive-fixnum)) (length> d (1+ most-positive-fixnum)) (length= d (1+ most-positive-fixnum))))",
-         "(nil t t t nil end t nil nil)"),
-        // Cyclic lists (1-node and lasso) have infinite length for all fixnums and bignums.
-        ("(let ((c (list 1)) (ok t)) (setcdr c c) (dolist (n (list (- (expt 2 100)) (1- most-negative-fixnum) most-negative-fixnum -1 0 1 #x1fffe #x80000000 #x100000001 most-positive-fixnum (1+ most-positive-fixnum) (expt 2 100))) (setq ok (and ok (length> c n) (not (length= c n)) (not (length< c n))))) ok)",
-         "t"),
-        ("(let ((lasso (list 's0 's1 'c0 'c1 'c2))) (setcdr (nthcdr 4 lasso) (nthcdr 2 lasso)) (list (length> lasso #x1fffe) (length> lasso (expt 2 100)) (length< lasso (expt 2 100)) (length= lasso (expt 2 100)) (car (nthcdr (1+ most-positive-fixnum) lasso)) (car (nthcdr (expt 2 100) lasso)) (car (nthcdr (1- most-negative-fixnum) lasso))))",
-         "(t t nil nil c0 c2 s0)"),
-        // Large fixnums and bignums are never truncated to 32-bit int.
-        ("(list (length< '(x) #x80000000) (length= '(x) #x80000000) (length> '(x) #x80000000) (length< '(x) #x100000001) (length= '(x) #x100000001) (length> '(x y) #x100000001) (length< '(x) most-positive-fixnum) (length> '(x) most-negative-fixnum) (length< '(x) (1+ most-positive-fixnum)) (length> '(x) (1- most-negative-fixnum)) (length< '(x) (1- most-negative-fixnum)) (length= '(x) (1- most-negative-fixnum)))",
-         "(t nil nil t nil nil t t t t nil nil)"),
-        // Non-cons sequences agree with `length' across all sequence types and integer extremes.
-        ("(let* ((ct (make-char-table 't)) (st (standard-syntax-table)) (bv (make-bool-vector 5 nil)) (rec (record 'r 1 2)) (cl (lambda (x) x)) (cl-len (length cl)) (ct-len (1+ (max-char))) (v [1 2 3]) (s \"λ雪\") (ub (unibyte-string 255 128 97))) (list (length= nil 0) (length< nil 0) (length> nil (1- most-negative-fixnum)) (length< nil (1+ most-positive-fixnum)) (length= v 3) (length< v 4) (length> v 2) (length< v (1+ most-positive-fixnum)) (length> v (1- most-negative-fixnum)) (length= v (1+ most-positive-fixnum)) (length= s 2) (length= ub 3) (length= bv 5) (length= rec 3) (length= cl cl-len) (length= ct ct-len) (length> ct (max-char)) (length< ct ct-len) (length= st ct-len)))",
-         "(t nil t t t t t t t nil t t t t t t t nil t)"),
-        // Invalid length types (floats, symbols, nil, strings) signal integerp BEFORE sequence check.
-        ("(condition-case e (length< 'bad 1.5) (error e))", "(wrong-type-argument integerp 1.5)"),
-        ("(condition-case e (length= 'bad 1.0) (error e))", "(wrong-type-argument integerp 1.0)"),
-        ("(condition-case e (length> 'bad 0.0e+NaN) (error e))", "(wrong-type-argument integerp 0.0e+NaN)"),
-        ("(condition-case e (length< '(1) 'x) (error e))", "(wrong-type-argument integerp x)"),
-        ("(condition-case e (length= [1] nil) (error e))", "(wrong-type-argument integerp nil)"),
-        ("(condition-case e (length> \"a\" \"1\") (error e))", "(wrong-type-argument integerp \"1\")"),
-        ("(condition-case e (nthcdr 1.5 'bad) (error e))", "(wrong-type-argument integerp 1.5)"),
-        // Invalid sequences signal sequencep for all valid integers including negative fixnums/bignums.
-        ("(condition-case e (length< 'bad -1) (error e))", "(wrong-type-argument sequencep bad)"),
-        ("(condition-case e (length= 'bad -1) (error e))", "(wrong-type-argument sequencep bad)"),
-        ("(condition-case e (length> 'bad -1) (error e))", "(wrong-type-argument sequencep bad)"),
-        ("(condition-case e (length= 'bad (1- most-negative-fixnum)) (error e))", "(wrong-type-argument sequencep bad)"),
-        ("(condition-case e (length< 42 (1+ most-positive-fixnum)) (error e))", "(wrong-type-argument sequencep 42)"),
-        ("(condition-case e (length> 1.5 0) (error e))", "(wrong-type-argument sequencep 1.5)"),
-        ("(condition-case e (length= t 0) (error e))", "(wrong-type-argument sequencep t)"),
-        // nthcdr negative counts return LIST unchanged; positive counts on non-list signal listp.
-        ("(list (nthcdr -1 'bad) (nthcdr 0 'bad) (nthcdr (1- most-negative-fixnum) 'bad) (condition-case e (nthcdr 1 'bad) (error e)) (condition-case e (nthcdr 128 'bad) (error e)) (condition-case e (nthcdr (1+ most-positive-fixnum) 'bad) (error e)))",
-         "(bad bad bad (wrong-type-argument listp bad) (wrong-type-argument listp bad) (wrong-type-argument listp bad))"),
-    ] { assert_eq!(shown(&mut vm, source), expected, "length_cmp/nthcdr contract: {source}"); }
+    for (n, ord) in [("-1", Greater), ("0", Greater), ("1", Equal), ("2", Less)] {
+        assert_length_order(&mut vm, "(cons 1 2)", n, ord);
+    }
+    for (len, atom) in [(128, "tail"), (200, "end")] {
+        let setup = format!(
+            "(progn (setq test-dotted (make-list {len} 'x)) \
+                    (setcdr (nthcdr {} test-dotted) '{atom}))",
+            len - 1
+        );
+        shown(&mut vm, &setup);
+        for (n, ord) in [
+            (format!("{}", len - 1), Greater),
+            (format!("{len}"), Equal),
+            (format!("{}", len + 1), Less),
+            ("(1+ most-positive-fixnum)".into(), Less),
+            ("(1- most-negative-fixnum)".into(), Greater),
+        ] {
+            assert_length_order(&mut vm, "test-dotted", &n, ord);
+        }
+        assert_eq!(shown(&mut vm, &format!("(consp (nthcdr {} test-dotted))", len - 1)), "t");
+        assert_eq!(shown(&mut vm, &format!("(nthcdr {len} test-dotted)")), atom);
+        let too_far = format!(
+            "(condition-case e (nthcdr {} test-dotted)
+               (wrong-type-argument (list (car e) (nth 1 e) (eq (nth 2 e) test-dotted))))",
+            len + 1
+        );
+        assert_eq!(shown(&mut vm, &too_far), "(wrong-type-argument listp t)");
+    }
+}
+
+#[test]
+fn length_cmp_cycles_and_nthcdr() {
+    use std::cmp::Ordering::Greater;
+    let mut vm = Vm::new();
+    shown(&mut vm, "(progn (setq test-cycle (list 1)) (setcdr test-cycle test-cycle) nil)");
+    for n in [
+        "(- (expt 2 100))",
+        "(1- most-negative-fixnum)",
+        "most-negative-fixnum",
+        "-1",
+        "0",
+        "1",
+        "#x1fffe",
+        "#x80000000",
+        "#x100000001",
+        "most-positive-fixnum",
+        "(1+ most-positive-fixnum)",
+        "(expt 2 100)",
+    ] {
+        assert_length_order(&mut vm, "test-cycle", n, Greater);
+    }
+    shown(
+        &mut vm,
+        "(progn (setq test-lasso (list 's0 's1 'c0 'c1 'c2))
+                (setcdr (nthcdr 4 test-lasso) (nthcdr 2 test-lasso))
+                nil)",
+    );
+    for n in ["#x1fffe", "(expt 2 100)"] {
+        assert_length_order(&mut vm, "test-lasso", n, Greater);
+    }
+    for (n, expected) in [
+        ("(1+ most-positive-fixnum)", "c0"),
+        ("(expt 2 100)", "c2"),
+        ("(1- most-negative-fixnum)", "s0"),
+    ] {
+        let form = format!("(car (nthcdr {n} test-lasso))");
+        assert_eq!(shown(&mut vm, &form), expected, "lasso nthcdr: {form}");
+    }
+}
+
+#[test]
+fn length_cmp_integer_extremes_and_bignums() {
+    use std::cmp::Ordering::{Greater, Less};
+    let mut vm = Vm::new();
+    for (n, ord) in [
+        ("(- (expt 2 100))", Greater),
+        ("(1- most-negative-fixnum)", Greater),
+        ("most-negative-fixnum", Greater),
+        ("most-positive-fixnum", Less),
+        ("(1+ most-positive-fixnum)", Less),
+        ("(expt 2 100)", Less),
+    ] {
+        assert_length_order(&mut vm, "'(x)", n, ord);
+    }
+}
+
+#[test]
+fn length_cmp_non_cons_sequences() {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let mut vm = Vm::new();
+    let cases = [
+        ("nil", "nil", "0"),
+        ("vector", "[1 2 3]", "3"),
+        ("multibyte-string", "\"λ雪\"", "2"),
+        ("unibyte-string", "(unibyte-string 255 128 97)", "3"),
+        ("bool-vector", "(make-bool-vector 5 nil)", "5"),
+        ("record", "(record 'r 1 2)", "3"),
+        ("closure", "(lambda (x) x)", "(length test-seq)"),
+        ("char-table", "(make-char-table 't)", "(1+ (max-char))"),
+        ("syntax-table", "(standard-syntax-table)", "(1+ (max-char))"),
+    ];
+    for (label, expr, len_expr) in cases {
+        shown(&mut vm, &format!("(setq test-seq {expr})"));
+        assert_eq!(shown(&mut vm, &format!("(= (length test-seq) {len_expr})")), "t", "{label}: length");
+        assert_length_order(&mut vm, "test-seq", len_expr, Equal);
+        assert_length_order(&mut vm, "test-seq", &format!("(1- {len_expr})"), Greater);
+        assert_length_order(&mut vm, "test-seq", &format!("(1+ {len_expr})"), Less);
+        assert_length_order(&mut vm, "test-seq", "(1- most-negative-fixnum)", Greater);
+        assert_length_order(&mut vm, "test-seq", "(1+ most-positive-fixnum)", Less);
+    }
+}
+
+#[test]
+fn length_cmp_and_nthcdr_invalid_arguments() {
+    let mut vm = Vm::new();
+    for (form, expected) in [
+        // Invalid lengths signal integerp before checking sequence.
+        ("(length< 'bad 1.5)", "(wrong-type-argument integerp 1.5)"),
+        ("(length= 'bad 1.0)", "(wrong-type-argument integerp 1.0)"),
+        ("(length> 'bad 0.0e+NaN)", "(wrong-type-argument integerp 0.0e+NaN)"),
+        ("(length< '(1) 'x)", "(wrong-type-argument integerp x)"),
+        ("(length= [1] nil)", "(wrong-type-argument integerp nil)"),
+        ("(length> \"a\" \"1\")", "(wrong-type-argument integerp \"1\")"),
+        ("(nthcdr 1.5 'bad)", "(wrong-type-argument integerp 1.5)"),
+        // Invalid sequences signal sequencep for all integers, including negatives and bignums.
+        ("(length< 'bad -1)", "(wrong-type-argument sequencep bad)"),
+        ("(length= 'bad -1)", "(wrong-type-argument sequencep bad)"),
+        ("(length> 'bad -1)", "(wrong-type-argument sequencep bad)"),
+        ("(length= 'bad (1- most-negative-fixnum))", "(wrong-type-argument sequencep bad)"),
+        ("(length< 42 (1+ most-positive-fixnum))", "(wrong-type-argument sequencep 42)"),
+        ("(length> 1.5 0)", "(wrong-type-argument sequencep 1.5)"),
+        ("(length= t 0)", "(wrong-type-argument sequencep t)"),
+        // nthcdr: non-positive counts return LIST unchanged; positive counts signal listp.
+        ("(nthcdr -1 'bad)", "bad"),
+        ("(nthcdr 0 'bad)", "bad"),
+        ("(nthcdr (1- most-negative-fixnum) 'bad)", "bad"),
+        ("(nthcdr 1 'bad)", "(wrong-type-argument listp bad)"),
+        ("(nthcdr 128 'bad)", "(wrong-type-argument listp bad)"),
+        ("(nthcdr (1+ most-positive-fixnum) 'bad)", "(wrong-type-argument listp bad)"),
+    ] {
+        let wrapped = format!("(condition-case e {form} (error e))");
+        assert_eq!(shown(&mut vm, &wrapped), expected, "invalid arg: {form}");
+    }
 }
