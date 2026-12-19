@@ -160,6 +160,40 @@ fn an_installed_world_replays_initial_but_not_process_environment_reads() {
     let _ = std::fs::remove_dir_all(&store);
 }
 
+#[test]
+fn an_installed_world_checks_the_account_and_the_ids_that_selected_it() {
+    let store = marked_store("installed-account");
+    let world = World::new(store.clone(), vec![]).unwrap();
+    std::fs::write(world.file(".rwi"), b"image").unwrap();
+    let publish = |record: &Json| {
+        let manifest = json!({"image": hex(&tree_digest(b"image")), "records": [
+            {"kind": "host", "fact": "system-name", "value": null},
+            {"kind": "user-db", "key": "users", "result": null},
+            {"kind": "user-db", "key": {"gid": 0}, "result": null},
+            record
+        ]});
+        std::fs::write(world.file(".json"), manifest.to_string()).unwrap();
+    };
+
+    // With NAME unset the full name comes from a passwd lookup by login
+    // or effective uid. Its result binds GECOS even when the login holds.
+    let login = crate::user_db::by_uid(host::uid()).map_or_else(|| "unknown".into(), |a| a.name);
+    for stale in [
+        json!({"kind": "user-db", "key": {"name": login}, "result": "00".repeat(32)}),
+        json!({"kind": "user-db", "key": {"uid": host::euid()}, "result": "00".repeat(32)}),
+        json!({"kind": "host", "fact": "uid", "value": u64::MAX}),
+        json!({"kind": "host", "fact": "euid", "value": u64::MAX}),
+    ] {
+        let current = host::replay(&stale).unwrap();
+        publish(&current);
+        assert!(World::read_only(&store, vec![], false).is_ok(), "{current}");
+        publish(&stale);
+        assert!(World::read_only(&store, vec![], false)
+            .is_err_and(|why| why["stale"] == stale && why["now"] == current), "{stale}");
+    }
+    let _ = std::fs::remove_dir_all(&store);
+}
+
 /// A world built over a tree holds over a copy of it, whose files have
 /// other inodes: a stat record is kept by what the file holds and its
 /// times, not by where it lies. Another mtime is a stale world.
