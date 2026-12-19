@@ -55,4 +55,25 @@
                 'minibuffer-quit))
     (should-not (consp (buffer-local-value 'buffer-undo-list mini)))))
 
+(ert-deftest minibuffer-undo-restores-caller-after-partial-undo ()
+  "A partial undo leaves the caller's undo sequence intact on RET and C-g."
+  (dolist (end '(?\r ?\C-g))
+    (let* ((executing-kbd-macro t)
+           (unread-command-events (list ?\177 ?x ?\C-_ end))
+           (outer (list '(1 . 2)))
+           (pending-undo-list outer)
+           (undo-in-region t)
+           initial tail
+           (minibuffer-setup-hook
+            (list (lambda () (setq initial (list pending-undo-list undo-in-region)))))
+           (minibuffer-exit-hook
+            (list (lambda () (setq tail pending-undo-list)))))
+      (should (equal (condition-case err (read-string "Text: " "א" t)
+                       (quit (car err)))
+                     (if (eq end ?\r) "" 'minibuffer-quit)))
+      (should (assoc "א" tail))
+      (should (eq pending-undo-list outer))
+      (should undo-in-region)
+      (should (equal initial '(nil nil))))))
+
 ;;; minibuffer-undo-tests.el ends here

@@ -46,6 +46,8 @@ prompt's showing is its first (minibuf.c:1068)."
         buffer-display-count 0 buffer-display-time nil))
 ;; simple.el:2008; read_minibuf binds it while the prompt is active.
 (defvar minibuffer-default nil)
+(defvar pending-undo-list)
+(defvar undo-in-region)
 
 ;; BOOTSTRAP STAND-INS (ledger/divergences VM2-MINIBUF1). GNU binds RET, C-j and
 ;; C-g in `minibuffer-local-map' from Lisp (minibuffer.el:3407-3415), and
@@ -259,7 +261,9 @@ INHERIT is INHERIT-INPUT-METHOD.  A batch read takes a line of input
 with no minibuffer and no history (read_minibuf_noninteractive)."
   (if (romacs--minibuf-enter-check)
       (romacs--batch-read-line prompt)
-    (romacs--minibuf-edit prompt keymap initial pos histvar default inherit)))
+    (let ((pending-undo-list nil)
+          (undo-in-region nil))
+      (romacs--minibuf-edit prompt keymap initial pos histvar default inherit))))
 
 (defun romacs--minibuf-edit (prompt keymap initial pos histvar default inherit)
   "The minibuffer's recursive edit for `romacs--read-minibuf'."
