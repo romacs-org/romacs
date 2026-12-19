@@ -290,17 +290,17 @@ file's would): asked without calling one."
       attributes)))
 
 (defun romacs-checkpoint--disk-meta (record)
-  "RECORD with `:disk-meta' (:size SIZE :inode INODE), the current buffer's
-local file as it was read, when its modification time still matches:
-the baseline a recovery checks the file against."
+  "Add `:disk-meta' to RECORD if the visited file still matches.
+An atomic replacement can preserve the modification time, so also
+check the inode and device against `buffer-file-number'."
   (let* ((file (plist-get record :file))
          (attributes (and file (eq (plist-get record :strategy) 'file) (romacs-checkpoint--local-p file)
                           (verify-visited-file-modtime (current-buffer))
                           (romacs-checkpoint--visited-attributes file))))
-    (if (not attributes)
-        record
-      (plist-put record :disk-meta (list :size (file-attribute-size attributes)
-                                         :inode (file-attribute-inode-number attributes))))))
+    (if (and attributes (equal buffer-file-number (file-attribute-file-identifier attributes)))
+        (plist-put record :disk-meta (list :size (file-attribute-size attributes)
+                                           :inode (file-attribute-inode-number attributes)))
+      record)))
 
 (defun romacs-checkpoint--record (entry blobs)
   "Plan ENTRY's image record (`warm-restart--record-or-companion'), its undo

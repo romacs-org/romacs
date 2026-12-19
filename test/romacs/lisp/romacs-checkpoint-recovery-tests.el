@@ -49,14 +49,15 @@
         (rename-buffer name)
         (should (eq (romacs-checkpoint--record-action record) 'restore-text))))))
 
-(defun romacs-checkpoint-recovery-tests--visit-link (link)
-  "Capture a file record through LINK, then close the visitor."
+(defun romacs-checkpoint-recovery-tests--visit-link (link &optional before-capture)
+  "Visit LINK, edit, call BEFORE-CAPTURE if given, then capture and close."
   (let* ((find-file-visit-truename nil)
          (visitor (find-file-noselect link)))
     (unwind-protect
         (with-current-buffer visitor
           (should (equal buffer-file-name link))
           (insert "draft")
+          (when before-capture (funcall before-capture))
           (romacs-checkpoint--disk-meta
            (list :strategy 'file :file buffer-file-name :modtime (visited-file-modtime)
                  :hash (buffer-hash))))
@@ -72,17 +73,30 @@
       (let ((record (romacs-checkpoint-recovery-tests--visit-link link)))
         (should (eq (romacs-checkpoint--record-action record) 'restore-file))))))
 
+(defun romacs-checkpoint-recovery-tests--replace-target (target)
+  "Replace TARGET with another eight-byte file of the same timestamp."
+  (let ((replacement (make-temp-file (concat target "-") nil nil "replaced")))
+    (set-file-times replacement (file-attribute-modification-time (file-attributes target)))
+    (rename-file replacement target t)))
+
+(ert-deftest romacs-checkpoint-recovery-detects-link-target-replaced-before-capture ()
+  (ert-with-temp-directory dir :suffix "-checkpoint"
+    (let ((target (expand-file-name "target" dir)) (link (expand-file-name "link" dir)))
+      (with-temp-file target (insert "original"))
+      (make-symbolic-link target link)
+      (let ((record (romacs-checkpoint-recovery-tests--visit-link
+                     link (lambda () (romacs-checkpoint-recovery-tests--replace-target target)))))
+        (should (eq (romacs-checkpoint--record-action record) 'conflict-beside))
+        (should-not (plist-get record :disk-meta))))))
+
 (ert-deftest romacs-checkpoint-recovery-detects-changed-link-target ()
   (ert-with-temp-directory dir :suffix "-checkpoint"
     (let ((target (expand-file-name "target" dir)) (link (expand-file-name "link" dir)))
       (with-temp-file target (insert "original"))
       (make-symbolic-link target link)
       (set-file-times target (file-attribute-modification-time (file-attributes link)))
-      (let ((record (romacs-checkpoint-recovery-tests--visit-link link))
-            (replacement (expand-file-name "replacement" dir)))
-        (with-temp-file replacement (insert "replaced"))
-        (set-file-times replacement (plist-get record :modtime))
-        (rename-file replacement target t)
+      (let ((record (romacs-checkpoint-recovery-tests--visit-link link)))
+        (romacs-checkpoint-recovery-tests--replace-target target)
         (should (eq (romacs-checkpoint--record-action record) 'conflict-beside))))))
 
 ;;; romacs-checkpoint-recovery-tests.el ends here
