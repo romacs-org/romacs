@@ -247,6 +247,8 @@ pub struct ChildFrameSnapshot {
     pub radius: u32,
     pub glow: Option<[u8; 3]>,
     pub shadow: bool,
+    /// A decorative child leaves pointer input to the frame below.
+    pub pointer_passthrough: bool,
     /// A 1px hairline in the foreground of `romacs-layer-outline-face`.
     pub outline: Option<[u8; 3]>,
     /// The child frame's own `cursor-color` parameter, or None for root's.

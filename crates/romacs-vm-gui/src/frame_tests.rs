@@ -172,6 +172,7 @@ fn a_child_decoration_alone_repaints() {
     };
     assert!(repaints(|c| c.glow = Some([1, 2, 3])));
     assert!(repaints(|c| c.outline = Some([4, 5, 6])));
+    assert!(repaints(|c| c.pointer_passthrough = !c.pointer_passthrough));
     assert!(repaints(|c| c.shadow = !c.shadow));
     assert!(repaints(|c| c.selection = Some(0)));
     assert!(repaints(|c| c.background_alpha = c.background_alpha.next_down()));

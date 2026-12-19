@@ -2573,7 +2573,7 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
   "s"       #'dired-sort-toggle-or-edit
   "t"       #'dired-toggle-marks
   "u"       #'dired-unmark
-  "v"       #'dired-view-file
+  "v"       #'romacs-dired-view-or-play
   "w"       #'dired-copy-filename-as-kill
   "W"       #'browse-url-of-dired-file
   "x"       #'dired-do-flagged-delete
@@ -3284,6 +3284,8 @@ when it decides whether to split the window horizontally or vertically."
   "In Dired, visit the file or directory name you click on in another frame."
   (interactive "e" dired-mode)
   (dired-mouse-find-file event 'find-file-other-frame 'dired-other-frame))
+
+(autoload 'romacs-dired-view-or-play "romacs-dired-media" nil t)
 
 (defun dired-view-file ()
   "In Dired, examine a file in view mode, returning to Dired when done.

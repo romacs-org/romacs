@@ -36,6 +36,7 @@ impl FrameGlyphBuffer {
             char_height: 16.0,
             font_pixel_size: 14.0,
             background: Color::BLACK,
+            pointer_passthrough: false,
             border_width: 0.0,
             border_color: Color::BLACK,
             background_alpha: 1.0,

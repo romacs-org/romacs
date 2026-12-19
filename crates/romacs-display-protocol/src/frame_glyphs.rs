@@ -38,6 +38,8 @@ pub struct FrameGlyphBuffer {
     /// Frame background color
     pub background: Color,
 
+    /// Paint this child without intercepting input to the frames underneath.
+    pub pointer_passthrough: bool,
     /// Child frame border width (pixels)
     pub border_width: f32,
     /// Child frame border color
@@ -154,6 +156,7 @@ impl FrameGlyphBuffer {
             cursor_blinked_off: _,
             presentation_id: _,
             frame_placement: _,
+            pointer_passthrough: _,
             layout_identity: _,
             // Read only by passes that are not a frame's own glyph pass
             // (child-frame placement and decoration, window effects).

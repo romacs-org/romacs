@@ -275,6 +275,7 @@ impl ChildFrameManager {
     pub fn hit_test(&self, x: f32, y: f32) -> Option<(u64, f32, f32)> {
         for &frame_id in self.render_order.iter().rev() {
             if let Some(entry) = self.frames.get(&frame_id) {
+                if entry.frame.pointer_passthrough { continue; }
                 let local_x = x - entry.abs_x;
                 let local_y = y - entry.abs_y;
                 if local_x >= 0.0
