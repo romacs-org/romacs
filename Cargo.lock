@@ -3668,6 +3668,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "romacs-media"
+version = "0.3.0"
+dependencies = [
+ "libloading",
+ "romacs-record",
+ "serde_json",
+]
+
+[[package]]
 name = "romacs-model"
 version = "0.3.0"
 dependencies = [
