@@ -1,10 +1,15 @@
 ;;; romacs-media.el --- Play audio and video in a buffer  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Local file visits start playback when a window first shows the buffer.
+
 ;;; Code:
 
 (require 'romacs-surface)
-(require 'romacs-media-client)
+(declare-function romacs-media-client-open "romacs-media-client" (source on-ready on-status on-error))
+(declare-function romacs-media-client-close "romacs-media-client" ())
+(declare-function romacs-media-client-command "romacs-media-client" (&rest strings))
 
 (defgroup romacs-media nil
   "Audio and video playback."
@@ -33,6 +38,9 @@ Set to nil to play files only with `romacs-media-play'."
         (format "%d:%02d" (/ n 60) (% n 60)))
     "--:--"))
 
+(defun romacs-media--track (id)
+  (unless (equal id "no") id))
+
 (defun romacs-media--summary (status)
   (concat " " (propertize (if (alist-get 'pause status) "Paused" "Playing")
                           'face 'romacs-media-state)
@@ -40,8 +48,8 @@ Set to nil to play files only with `romacs-media-play'."
           " / " (romacs-media--clock (alist-get 'duration status))
           (when-let* ((volume (alist-get 'volume status))) (format "   %.0f%%" volume))
           (when-let* ((speed (alist-get 'speed status))) (format "   %.2fx" speed))
-          (when-let* ((audio (alist-get 'audio status))) (concat "   Audio " audio))
-          (when-let* ((sub (alist-get 'subtitle status))) (concat "   Sub " sub))))
+          (when-let* ((audio (romacs-media--track (alist-get 'audio status)))) (concat "   Audio " audio))
+          (when-let* ((sub (romacs-media--track (alist-get 'subtitle status)))) (concat "   Sub " sub))))
 
 (defun romacs-media--show (text)
   (let ((inhibit-read-only t))
@@ -76,7 +84,7 @@ Set to nil to play files only with `romacs-media-play'."
    ((and romacs-media--surface (> (or (alist-get 'width status) 0) 0))
     (unless (get-text-property (point-min) 'display)
       (romacs-media--fit (or (get-buffer-window (current-buffer) t) (selected-window)))))
-   ((and (alist-get 'audio status) (not (get-text-property (point-min) 'display)))
+   ((and (romacs-media--track (alist-get 'audio status)) (not (get-text-property (point-min) 'display)))
     (let ((title (file-name-nondirectory romacs-media--source)))
       (unless (equal (buffer-string) title)
         (romacs-media--show title))))))
@@ -93,6 +101,12 @@ Set to nil to play files only with `romacs-media-play'."
     (setq romacs-media--source buffer-file-name)
     (set-visited-file-modtime))
   (romacs-media--show "Opening…")
+  (if-let* ((window (get-buffer-window (current-buffer) t)))
+      (romacs-media--start window)
+    (add-hook 'window-buffer-change-functions #'romacs-media--start nil t)))
+
+(defun romacs-media--start (_window)
+  (remove-hook 'window-buffer-change-functions #'romacs-media--start t)
   (condition-case err
       (if (not (display-graphic-p))
           (romacs-media--failed "Playback needs a graphical display")
@@ -166,7 +180,15 @@ Set to nil to play files only with `romacs-media-play'."
   "q" #'romacs-media-quit)
 
 (defun romacs-media--refuse-save ()
-  (user-error "Cannot save playback controls over a media file"))
+  (if find-file-literally
+      (progn
+        (remove-hook 'write-file-functions #'romacs-media--refuse-save t)
+        nil)
+    (user-error "Cannot save playback controls over a media file")))
+
+(defun romacs-media--leave ()
+  (when (eq revert-buffer-function #'romacs-media--open)
+    (kill-local-variable 'revert-buffer-function)))
 
 (defun romacs-media--guard ()
   (setq buffer-read-only t)
@@ -182,7 +204,8 @@ Set to nil to play files only with `romacs-media-play'."
   :interactive nil
   (buffer-disable-undo)
   (romacs-media--guard)
-  (setq-local header-line-format '((:eval romacs-media--header)))
+  (setq-local header-line-format '("" romacs-media--header))
+  (add-hook 'change-major-mode-hook #'romacs-media--leave nil t)
   (add-hook 'after-set-visited-file-name-hook #'romacs-media--guard nil t)
   (add-hook 'window-size-change-functions #'romacs-media--resize nil t)
   (add-hook 'window-buffer-change-functions #'romacs-media--resize nil t))
@@ -197,6 +220,7 @@ Set to nil to play files only with `romacs-media-play'."
     (romacs-media--player (expand-file-name file) t)))
 
 (defun romacs-media--player (source visit)
+  (require 'romacs-media-client)
   (with-current-buffer (if visit (create-file-buffer source) (generate-new-buffer "*Media*"))
     (when visit
       (setq buffer-file-name source
