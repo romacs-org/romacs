@@ -1,0 +1,5 @@
+## Observable by a package
+
+| # | mechanism | GNU | romacs | why |
+|---|---|---|---|---|
+| LISP-BUTTON-PREVIOUS-WIDGET | Backward button search past widgets | In pinned GNU (`45b0f7699df`, `lisp/button.el`), `previous-button` starting outside a button stops at the preceding `button` property boundary and checks only `(button-at pos)` and `(button-at (1- pos))`, so text with a `button` property and no `category` (such as `wid-edit` widgets) returns `nil` even when buttons appear earlier and `backward-button` wraps to the last button. | `previous-button` in `lisp/ui/widgets/button.el` keeps searching backward via `(previous-button (1- pos) t)` when neither character at the boundary is a button, matching `next-button` and GNU upstream `7f7d290d2467` (Bug#82051). **Package-observable:** `previous-button` and `backward-button` find earlier buttons across widgets instead of returning `nil` or wrapping (`test/romacs/lisp/button-tests.el`). | Upstream, newer than the oracle (`45b0f7699df`): fixes backward navigation in buffers mixing widgets and buttons such as `eglot-hierarchy-mode`. | <!-- symbols: previous-button, backward-button, forward-button -->
