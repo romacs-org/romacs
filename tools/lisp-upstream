@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""What GNU Emacs changed in its Lisp since we last looked, for a lane to read and port by hand.
+"""What GNU Emacs changed in its Lisp (and optional src/) since we last looked.
 
-    lisp-upstream digest [--since COMMIT] [--path GLOB] [--ours-only] [--format text|json] [--no-fetch]
+    lisp-upstream digest [--since COMMIT] [--path GLOB] [--ours-only] [--include-src]
+                         [--decisions FILE] [--status STATUS ...] [--format text|json] [--no-fetch]
     lisp-upstream port COMMIT FILE... [--to OURS]
     lisp-upstream mark COMMIT
 
@@ -11,51 +12,78 @@ GNU's file and ours are one library when `load' finds both by one name: the file
 quail/NAME for an input method's table, ede/files for GNU's lisp/cedet/ede/files.el
 (tools/lib/lisp_upstream.py gnu_load_name, lisp_layout.library). Our lisp/ keeps each library where
 its job is (lisp/bundled.json), so GNU's path names the library, not our file.
-`digest` lists GNU's commits after it that touch lisp/, oldest first, each with the files it
-changed and what each is to us: `ours` (we have that library, at the path after `->` when it is
-not GNU's), `absent` (we have none), `new` (GNU added it in that commit), and `also: src test
-etc/NEWS` when the commit changes those too (a Lisp-only port may then be incomplete). Generated
-and build files (ldefs-boot.el, ChangeLogs, Makefiles) are left out. `mark` moves
-`reviewed_through` once a lane has read them.
-`port` takes COMMIT's change to each FILE (GNU's lisp/... path) into our library of its name with
-`git merge-file`: GNU's file before the commit is the base, after it theirs, ours is ours; conflicts
-are left marked, and it exits 1 when any are. A library we lack, or have twice, needs `--to OURS`
-(one FILE): the file under lisp/ it is taken whole into or merged with, which must load by that
-name on the load-path. A ported change a package can observe differs from the older oracle binary: record it as a
-divergence of kind "upstream, newer than the oracle" until the oracle is rebuilt past it.
 
-The tool keeps its own blobless clone of the record's repository in ROMACS_GNU_UPSTREAM (default
-$XDG_CACHE_HOME/romacs-lisp-upstream/emacs.git), made on first use and fetched by `digest` unless
---no-fetch; the oracle's source checkout, which stays at the binary's commit, is not touched.
+`digest` lists GNU's commits after `reviewed_through` (or `--since`) that touch lisp/, oldest first,
+with each file marked `ours` (at `-> LOCAL` when moved), `absent`, or `new`, and `also: src test
+etc/NEWS` when other areas change too. Pass `--include-src` to also include commits touching `src/`
+(including pure `src/` commits, marked `src`). Pass `--decisions FILE` for a read-only join with an
+external JSON file mapping full 40-char GNU commit SHAs to `{"status", "reason"}` (status in
+`applicable`, `already-solved`, `intentionally-divergent`, `deferred`; optional `romacs_commit`,
+`divergence`): unclassified commits remain visible, and `--status` filters the view (`actionable`
+aliases `applicable`; `open` matches `unclassified` + `applicable`). Generated and build files are
+skipped.
+
+Start/resume workflow (see doc/lisp-upstream.md for handoff and seeding):
+    ROMACS_GNU_UPSTREAM=/path/to/emacs tools/lisp-upstream digest --no-fetch --include-src
+    ROMACS_GNU_UPSTREAM=/path/to/emacs tools/lisp-upstream digest --no-fetch --include-src --decisions ~/.local/state/romacs/gnu-upstream/decisions.json --status open
+
+`port` merges COMMIT's change to each lisp/ FILE into our library with `git merge-file` (exit 1 on
+conflicts; `--to OURS` for a library we lack or have twice). `mark` moves `reviewed_through` at
+landing; never edit ledger/lisp-upstream.json on a working branch.
+
+The tool keeps its own blobless clone in ROMACS_GNU_UPSTREAM (default
+$XDG_CACHE_HOME/romacs-lisp-upstream/emacs.git), fetched by `digest` unless `--no-fetch`. With
+`--no-fetch`, a missing path fails without cloning, and a local working tree is never mutated.
 """
 import argparse
 import functools
 import json
 import os
 import subprocess
-import tempfile
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 import lisp_layout  # noqa: E402
-from lisp_upstream import classify, destination, gnu_load_name, parse_log, select  # noqa: E402
+from lisp_upstream import (  # noqa: E402
+    FILTER_STATUSES,
+    classify,
+    decision_counts,
+    destination,
+    filter_decisions,
+    gnu_load_name,
+    join_decisions,
+    parse_log,
+    select,
+    validate_decisions,
+)
+
 RECORD = ROOT / 'ledger/lisp-upstream.json'
+GIT_ENV_STRIP = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')
 
 
-def upstream_clone(repository):
-    """The digest's own clone of GNU's repository, made on first use."""
+def git_env():
+    return {k: v for k, v in os.environ.items() if k not in GIT_ENV_STRIP}
+
+
+def upstream_clone(repository, *, no_fetch=False):
+    """The digest's own clone of GNU's repository, made on first use unless --no-fetch."""
     cache = os.environ.get('XDG_CACHE_HOME') or str(Path.home() / '.cache')
-    clone = Path(os.environ.get('ROMACS_GNU_UPSTREAM') or Path(cache) / 'romacs-lisp-upstream/emacs.git')
+    clone = Path(os.environ.get('ROMACS_GNU_UPSTREAM') or Path(cache) / 'romacs-lisp-upstream/emacs.git').expanduser()
     if not clone.is_dir():
+        if no_fetch:
+            raise SystemExit(f'lisp-upstream: {clone} does not exist (refusing to clone with --no-fetch)')
         clone.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(['git', 'clone', '--quiet', '--bare', '--filter=blob:none', repository, str(clone)], check=True)
+        subprocess.run(['git', 'clone', '--quiet', '--bare', '--filter=blob:none', repository, str(clone)],
+                       check=True, env=git_env())
     return clone
 
 
 def git(repo, *args):
-    return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True,
+                          env=git_env()).stdout
 
 
 def relative(path):
@@ -73,40 +101,104 @@ def library(name):
         return None, str(error)
 
 
-def digest(args):
-    record = json.loads(RECORD.read_text())
-    repo = upstream_clone(record.get('fetch', record['repository']))
+def load_decisions_file(path):
+    try:
+        return validate_decisions(json.loads(Path(path).expanduser().read_text(encoding='utf-8')))
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'lisp-upstream: {path}: {error}') from None
+
+
+def format_decision(decision):
+    if decision is None:
+        return '    [unclassified]'
+    tags = []
+    if decision.get('romacs_commit'):
+        tags.append(f'romacs={decision["romacs_commit"][:12]}')
+    if decision.get('divergence'):
+        tags.append(f'divergence={decision["divergence"]}')
+    suffix = f" ({', '.join(tags)})" if tags else ''
+    return f"    [{decision['status']}: {decision['reason']}]{suffix}"
+
+
+def load_digest(args):
+    if args.decisions is not None and not args.decisions.strip():
+        raise SystemExit('lisp-upstream: --decisions requires a non-empty file path')
+    if args.status and args.decisions is None:
+        raise SystemExit('lisp-upstream: --status requires --decisions FILE')
+    decisions = load_decisions_file(args.decisions) if args.decisions is not None else None
+    record = json.loads(RECORD.read_text(encoding='utf-8'))
+    repo = upstream_clone(record.get('fetch', record['repository']), no_fetch=args.no_fetch)
     since = args.since or record['reviewed_through']
     if not args.no_fetch:
+        if git(repo, 'rev-parse', '--is-bare-repository').strip() != 'true':
+            raise SystemExit(f'lisp-upstream: {repo} is a working tree, not a bare clone; pass --no-fetch')
         branch = record.get('branch', 'master')
         git(repo, 'fetch', '--quiet', 'origin', f'+refs/heads/{branch}:refs/heads/{branch}')
-    head = 'refs/heads/' + record.get('branch', 'master')
-    log = git(repo, 'log', '--reverse', '-z', '--full-diff', '--no-renames', '--name-status',
-              '--format=commit %H\x1f%cs\x1f%s', f'{since}..{head}', '--', 'lisp/')
-    commits = select(classify(parse_log(log), lambda p: library(gnu_load_name(p))[0]), args.path, args.ours_only)
+    head_ref = 'refs/heads/' + record.get('branch', 'master')
+    head_sha = git(repo, 'rev-parse', '--verify', f'{head_ref}^{{commit}}').strip()
+    extended = args.include_src or decisions is not None
+    paths = ('lisp/', 'src/') if args.include_src else ('lisp/',)
+    log_args = ['log', '--reverse', '-z', '--full-diff', '--no-renames', '--name-status',
+                '--format=commit %H\x1f%cs\x1f%s']
+    if extended:
+        log_args.insert(1, '--cc')
+    log = git(repo, *log_args, f'{since}..{head_sha}', '--', *paths)
+    commits = select(classify(parse_log(log, include_src=args.include_src), lambda p: library(gnu_load_name(p))[0]),
+                     args.path, args.ours_only)
+    counts = None
+    if decisions is not None:
+        commits = join_decisions(commits, decisions)
+        counts = decision_counts(commits)
+        try:
+            commits = filter_decisions(commits, args.status)
+        except ValueError as error:
+            raise SystemExit(f'lisp-upstream: {error}') from None
+    return since, head_sha, commits, counts
+
+
+def render_digest(args, since, head_sha, commits, counts):
+    joined = counts is not None
     if args.format == 'json':
-        print(json.dumps(dict(since=since, head=git(repo, 'rev-parse', head).strip(), commits=commits), indent=1))
+        payload = dict(since=since, head=head_sha, commits=commits)
+        if args.include_src:
+            payload['include_src'] = True
+        if joined:
+            payload['counts'] = counts
+        print(json.dumps(payload, indent=1))
         return 0
     for c in commits:
         also = f"   [also: {' '.join(c['also'])}]" if c['also'] else ''
         print(f"{c['commit'][:12]} {c['date']} {c['subject']}{also}")
+        if joined:
+            print(format_decision(c['decision']))
         for f in c['files']:
             moved = f' -> {f["local"]}' if f['local'] and f['local'] != f['path'] else ''
             print(f"    {f['status']} {f['ours']:6} {f['path']}{moved}")
-    print(f'{len(commits)} commits touching lisp/ after {since[:12]}', file=sys.stderr)
+    scope = 'lisp/ and src/' if args.include_src else 'lisp/'
+    shown = f'{len(commits)}/{sum(counts.values())}' if args.status else str(len(commits))
+    summary = f'{shown} commits touching {scope} after {since[:12]}'
+    if joined:
+        nonzero = ', '.join(f'{k}={v}' for k, v in counts.items() if v)
+        if nonzero:
+            summary += f' ({nonzero})'
+    print(summary, file=sys.stderr)
     return 0
+
+
+def digest(args):
+    return render_digest(args, *load_digest(args))
 
 
 def show(repo, rev, path):
     """PATH's bytes at REV in the clone, or b'' where it has none (an added or deleted file)."""
-    done = subprocess.run(['git', '-C', str(repo), 'show', f'{rev}:{path}'], capture_output=True)
+    done = subprocess.run(['git', '-C', str(repo), 'show', f'{rev}:{path}'], capture_output=True, env=git_env())
     return done.stdout if done.returncode == 0 else b''
 
 
 def ours_for(path, to):
     """Our file for GNU's PATH (lisp_upstream.destination), or a refusal."""
-    name = gnu_load_name(path)
-    found, why = library(name)
+    name = gnu_load_name(path) if path.startswith('lisp/') else ''
+    found, why = library(name) if name else (None, '')
     try:
         to = to and relative(to)
         reachable = to and to in {relative(d / f'{name}.el') for d in lisp_layout.load_path(ROOT)}
@@ -118,7 +210,7 @@ def ours_for(path, to):
 def port(args):
     if args.to and len(args.files) != 1:
         raise SystemExit('lisp-upstream: --to names our file for one FILE')
-    record = json.loads(RECORD.read_text())
+    record = json.loads(RECORD.read_text(encoding='utf-8'))
     repo = upstream_clone(record.get('fetch', record['repository']))
     conflicted = False
     for path in args.files:
@@ -135,7 +227,7 @@ def port(args):
             b.write_bytes(base)
             t.write_bytes(theirs)
             done = subprocess.run(['git', 'merge-file', '-L', 'ours', '-L', f'{args.commit[:12]}^', '-L', args.commit[:12],
-                                   str(ours), str(b), str(t)])
+                                   str(ours), str(b), str(t)], env=git_env())
         conflicted |= done.returncode != 0
         print(f'{path}: ' + (f'merged into {local}' if done.returncode == 0
                              else f'{done.returncode} conflict(s) marked in {local}'))
@@ -143,7 +235,7 @@ def port(args):
 
 
 def mark(args):
-    record = json.loads(RECORD.read_text())
+    record = json.loads(RECORD.read_text(encoding='utf-8'))
     repo = upstream_clone(record.get('fetch', record['repository']))
     try:
         commit = git(repo, 'rev-parse', '--verify', args.commit + '^{commit}').strip()
@@ -152,10 +244,11 @@ def mark(args):
     branch = 'refs/heads/' + record.get('branch', 'master')
     for ancestor, descendant, why in ((record['reviewed_through'], commit, 'does not descend from reviewed_through'),
                                       (commit, branch, f'is not on {branch}')):
-        if subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', ancestor, descendant]).returncode:
+        if subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', ancestor, descendant],
+                          env=git_env()).returncode:
             raise SystemExit(f'lisp-upstream: {commit[:12]} {why}')
     record['reviewed_through'] = commit
-    RECORD.write_text(json.dumps(record, indent=2) + '\n')
+    RECORD.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
     print(f'reviewed through {commit}')
     return 0
 
@@ -165,8 +258,12 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     d = sub.add_parser('digest')
     d.add_argument('--since')
-    d.add_argument('--path', help='only files matching this glob, e.g. lisp/progmodes/*')
-    d.add_argument('--ours-only', action='store_true', help='only files we have or GNU added')
+    d.add_argument('--path', help='only files matching this glob, e.g. lisp/progmodes/* or src/*')
+    d.add_argument('--ours-only', action='store_true', help='only files we have, GNU added, or src/ files')
+    d.add_argument('--include-src', action='store_true', help='also include GNU commits touching src/')
+    d.add_argument('--decisions', help='external JSON file mapping full 40-char SHA -> {status, reason}')
+    d.add_argument('--status', action='append', choices=FILTER_STATUSES,
+                   help='filter commits by decision status (repeatable; actionable = applicable, open = unclassified + applicable)')
     d.add_argument('--format', choices=('text', 'json'), default='text')
     d.add_argument('--no-fetch', action='store_true')
     p = sub.add_parser('port')
