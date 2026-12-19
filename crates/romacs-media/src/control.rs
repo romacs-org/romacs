@@ -63,6 +63,8 @@ pub fn args(request: &Value) -> Option<Vec<&str>> {
         .collect::<Option<_>>()?;
     match args.as_slice() {
         ["loadfile", _]
+        | ["loadfile", _, "append"]
+        | ["playlist-next" | "playlist-prev"]
         | ["cycle", "pause" | "audio" | "sub"]
         | ["seek", _, "relative" | "absolute"]
         | ["add", "volume", _]
@@ -98,6 +100,10 @@ mod tests {
         assert_eq!(args(&req), Some(vec!["loadfile", "a b\nc"]));
         req["params"]["args"] = json!(["seek", "32.5", "absolute"]);
         assert_eq!(args(&req), Some(vec!["seek", "32.5", "absolute"]));
+        for command in [vec!["loadfile", "a b", "append"], vec!["playlist-next"], vec!["playlist-prev"]] {
+            req["params"]["args"] = json!(command);
+            assert_eq!(args(&req), Some(command));
+        }
         req["params"]["args"] = json!(["cycle", null]);
         assert!(args(&req).is_none());
     }

@@ -62,11 +62,15 @@
 
 (defun romacs-media-client-command (&rest strings)
   "Send STRINGS as a single mpv command with separate arguments."
+  (romacs-media-client--command strings nil))
+
+(defun romacs-media-client--command (strings success)
   (let ((client romacs-media-client--current))
     (unless client (user-error "No active media player"))
     (romacs-service-request
      (romacs-media-client--name client) "command"
-     (romacs-service-object "args" (vconcat strings)) #'ignore
+     (romacs-service-object "args" (vconcat strings))
+     (if success (lambda (_result) (romacs-media-client--dispatch client success)) #'ignore)
      (lambda (err)
        (let ((reason (if (hash-table-p err) (gethash "message" err "Media command failed")
                        (plist-get err :message))))
@@ -75,7 +79,7 @@
            (romacs-media-client--dispatch client #'message "Media control failed: %s" reason)))))))
 
 (defun romacs-media-client--status (params)
-  (cl-loop for key in '(time duration volume speed pause eof width height audio subtitle)
+  (cl-loop for key in '(time duration volume speed pause index width height audio subtitle)
            for val = (gethash (symbol-name key) params :null)
            unless (eq val :null) collect (cons key (unless (eq val :false) val))))
 
@@ -83,6 +87,18 @@
   (pcase method
     ("status" (romacs-media-client--dispatch client on-status (romacs-media-client--status params)))
     ("error" (romacs-media-client--fail client (gethash "message" params "Playback failed")))))
+
+(defun romacs-media-client--load (source)
+  "Queue SOURCE in order with at most one outstanding load request."
+  (if (not (vectorp source))
+      (romacs-media-client-command "loadfile" source)
+    (cl-labels ((load-track (index)
+                  (romacs-media-client--command
+                   (if (zerop index) (list "loadfile" (aref source index))
+                     (list "loadfile" (aref source index) "append"))
+                   (when (< (1+ index) (length source))
+                     (lambda () (load-track (1+ index)))))))
+      (load-track 0))))
 
 (defun romacs-media-client--start (client service source on-ready)
   (condition-case err
@@ -96,7 +112,7 @@
         (add-hook 'romacs-surface-stream-ended-functions ended)
         (let ((surface (or (romacs-surface-bind stream 1) (error "Playback needs a display"))))
           (setf (romacs-media-client--surface client) surface)
-          (romacs-media-client-command "loadfile" source)
+          (romacs-media-client--load source)
           (romacs-media-client--dispatch client on-ready surface)))
     (error (romacs-media-client--fail client (error-message-string err)))))
 
@@ -120,6 +136,7 @@
 
 (defun romacs-media-client-open (source on-ready on-status on-error)
   "Play SOURCE in this buffer, replacing any previous player.
+SOURCE may also be a nonempty vector of local media files.
 Call ON-READY with a surface id, ON-STATUS with a symbol-keyed alist
 and ON-ERROR with an error string, all in this buffer."
   (romacs-media-client-close)

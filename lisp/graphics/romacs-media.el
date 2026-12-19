@@ -66,14 +66,17 @@
   (setq romacs-media--surface id))
 
 (defun romacs-media--status (status)
+  (when-let* ((index (alist-get 'index status))
+              ((and romacs-media--playlist (/= index romacs-media--index)
+                    (<= 0 index) (< index (length romacs-media--playlist)))))
+    (romacs-media--track-at index)
+    (romacs-media-bar-close)
+    (romacs-media--show "Opening…"))
   (let ((summary (romacs-media--summary status)))
     (unless (equal summary romacs-media--playback)
       (setq romacs-media--playback summary)
       (force-mode-line-update)))
   (cond
-   ((and (alist-get 'eof status)
-         (< (1+ romacs-media--index) (length romacs-media--playlist)))
-    (romacs-media-next))
    ((and romacs-media--surface (> (or (alist-get 'width status) 0) 0))
     (romacs-media-bar-status status)
     (unless (get-text-property (point-min) 'display)
@@ -106,28 +109,25 @@
   (condition-case err
       (if (not (display-graphic-p))
           (romacs-media--failed "Playback needs a graphical display")
-        (romacs-media-client-open romacs-media--source #'romacs-media--ready
+        (romacs-media-client-open (or romacs-media--playlist romacs-media--source) #'romacs-media--ready
                                   #'romacs-media--status #'romacs-media--failed))
     (error (romacs-media--failed (error-message-string err)))))
 
 (defun romacs-media--track-at (index)
-  (unless (and (>= index 0) (< index (length romacs-media--playlist)))
-    (user-error "No such playlist item"))
   (setq romacs-media--index index
         romacs-media--source (aref romacs-media--playlist index))
   (rename-buffer (format "*Media %d/%d · %s*" (1+ index) (length romacs-media--playlist)
-                         (file-name-nondirectory romacs-media--source)) t)
-  (romacs-media--open))
+                         (file-name-nondirectory romacs-media--source)) t))
 
 (defun romacs-media-next ()
   "Play the next item in this playlist."
   (interactive nil romacs-media-mode)
-  (romacs-media--track-at (1+ romacs-media--index)))
+  (romacs-media-client-command "playlist-next"))
 
 (defun romacs-media-previous ()
   "Play the previous item in this playlist."
   (interactive nil romacs-media-mode)
-  (romacs-media--track-at (1- romacs-media--index)))
+  (romacs-media-client-command "playlist-prev"))
 
 (defun romacs-media-toggle-pause ()
   "Pause or resume playback."
@@ -341,8 +341,8 @@
         (progn
           (setq romacs-media--playlist (vconcat playlist))
           (romacs-media--track-at 0))
-      (setq romacs-media--source source)
-      (romacs-media--open))
+      (setq romacs-media--source source))
+    (romacs-media--open)
     (when visit (run-hooks 'find-file-hook))
     (current-buffer)))
 

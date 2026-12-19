@@ -51,7 +51,9 @@ fn status(player: &Player) -> Value {
         }
     }
     info["pause"] = json!(player.property("pause").as_deref() == Some("yes"));
-    info["eof"] = json!(player.property("eof-reached").as_deref() == Some("yes"));
+    if let Some(index) = player.property("playlist-pos").and_then(|n| n.parse::<u32>().ok()) {
+        info["index"] = json!(index);
+    }
     info
 }
 

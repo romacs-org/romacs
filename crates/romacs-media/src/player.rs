@@ -97,6 +97,7 @@ const KEYS: &[&str] = &[
     "volume",
     "speed",
     "eof-reached",
+    "playlist-pos",
     "media-title",
     "dwidth",
     "dheight",
