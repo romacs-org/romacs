@@ -129,24 +129,28 @@
 
 (ert-deftest romacs-compile-frozen-body-before-initialized-defvar ()
   "A later special declaration must not expose a frozen function's local."
-  (let ((name (make-symbol "pass-read"))
-        (var (intern (symbol-name (gensym "pass-later-"))))
-        (romacs-compile--functions nil)
-        (romacs-compile--sources nil)
-        (romacs-compile--emitted nil)
-        (byte-compile-bound-variables nil))
-    (unwind-protect
-        (progn
-          (romacs-compile--file-form
-           (romacs-compile-passes-tests--pre
-            `(defsubst ,name ()
-               (let ((,var (1+ ,var))) (list ,var (symbol-value ',var))))))
-          (should (eq (car (romacs-compile-passes-tests--pre (list name))) 'funcall))
-          (romacs-compile--file-form `(defvar ,var 9))
-          (let ((call (romacs-compile-passes-tests--pre (list name))))
-            (eval (caar romacs-compile--emitted) t)
-            (should (equal (eval call byte-compile-bound-variables) '(10 9)))))
-      (unintern (symbol-name var) obarray))))
+  ;; The ERT driver runs inside a source load, where interpreted closures
+  ;; bind late.  Run the pass at top level as the file compiler does.
+  (let ((probe
+         '(let ((lexical-binding t)
+                (byte-compile-bound-variables nil))
+            (romacs-compile--file-form
+             (romacs-compile--preprocess
+              '(defsubst pass-read ()
+                 (let ((pass-later (1+ pass-later)))
+                   (list pass-later (symbol-value 'pass-later))))))
+            (let ((before (romacs-compile--preprocess '(pass-read))))
+              (romacs-compile--file-form '(defvar pass-later 9))
+              (let ((call (romacs-compile--preprocess '(pass-read))))
+                (eval (caar romacs-compile--emitted) t)
+                (prin1 (list (car before) (car call) (special-variable-p 'pass-later)
+                             (eval call byte-compile-bound-variables))))))))
+    (with-temp-buffer
+      (unless (zerop (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                                   "-Q" "--batch" "-l" "romacs-compile"
+                                   "--eval" (prin1-to-string probe)))
+        (ert-fail (buffer-string)))
+      (should (equal (read (buffer-string)) '(funcall funcall t (10 9)))))))
 
 ;;; Constant folding
 

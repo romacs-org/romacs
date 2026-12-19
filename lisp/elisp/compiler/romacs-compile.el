@@ -310,8 +310,9 @@ is recorded as t, as `byte-compile-file-form-defalias' records it
   "Return (FUNCTION . SOURCE) for an inline-eligible DEFINITION.
 SOURCE is (LAMBDA . LOCALS) for open coding, or nil.  Even when
 free variables prevent open coding, construct FUNCTION directly
-for lexical locals.  An `eval' closure would recheck their
-specialness at run time, after later defvars."
+for lexical locals.  Outside a source load the file compiler
+gets their bindings immediately.  An `eval' closure would recheck
+their specialness at run time, after later defvars."
   (pcase-let* ((`(,args . ,rest) (cdr-safe (cadr definition)))
                (`(,decls . ,body) (macroexp-parse-body rest))
                (symbols (and lexical-binding (listp args)
