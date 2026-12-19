@@ -611,8 +611,8 @@ fn seed_definition_case(vm: &mut Vm, roots: &str) -> (String, String) {
     (refusal, installed)
 }
 
-// A transferred closure that calls one of the VM's own subrs (`maphash`'s
-// `#:vm2-hash-next`, in no obarray) calls the receiver's own (romacs#359):
+// A transferred closure that calls one of the VM's own subrs (`defvar`'s
+// `#:vm2-defvar-boundp`, in no obarray) calls the receiver's own (romacs#359):
 // the code names it as the VM's, not as a fresh uninterned symbol.
 #[test]
 fn a_transferred_closure_calls_the_vm_s_own_subrs() {
@@ -630,7 +630,8 @@ fn a_transferred_closure_calls_the_vm_s_own_subrs() {
        (isolate-spawn
         '(lambda ()
            (let ((built (progn (setq o7m-root (lambda () (let ((h (make-hash-table)) seen)
-                                                        (puthash 1 2 h)
+                                                        (defvar o7m-key 1)
+                                                        (puthash o7m-key 2 h)
                                                         (maphash (lambda (k v) (setq seen (cons (cons k v) seen))) h)
                                                         seen)))
                                ;; Run once, so its code goes compiled, not as source.
