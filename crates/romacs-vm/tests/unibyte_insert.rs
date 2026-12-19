@@ -6,6 +6,38 @@
 use romacs_vm::Vm;
 include!("support/eval.rs");
 
+#[test]
+fn after_change_sees_unibyte_replacement_properties() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let source = r#"
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert "a")
+          (let (seen)
+            (set (make-local-variable 'after-change-functions)
+                 (list (lambda (beg end old)
+                         (setq seen (list beg end old (get-text-property beg 'face))))))
+            (replace-region-contents 1 2 (propertize "b" 'face 'bold) 0)
+            (list seen (get-text-property 1 'face))))"#;
+    assert_eq!(eval_display(&mut vm, source).unwrap(), "((1 2 1 bold) bold)");
+}
+
+#[test]
+fn unibyte_replacement_maps_property_runs_to_the_converted_bytes() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let source = r#"
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert (propertize "aXbYc" 'p 'old))
+          (replace-region-contents 1 6 (concat "aé" (propertize "α" 'p 'one)
+                                               "b" (propertize "z" 'p 'two) "c"))
+          (list (append (buffer-string) nil)
+                (mapcar (lambda (i) (get-text-property i 'p)) '(1 2 3 4 5 6))))"#;
+    assert_eq!(eval_display(&mut vm, source).unwrap(), "((97 233 177 98 122 99) (old nil one old two old))");
+}
+
 /// One expression per line, each in a unibyte buffer.
 const CASES: &str = r#"
 (with-temp-buffer (set-buffer-multibyte nil) (insert "<" "abc" ">") (list (buffer-string) (point) (buffer-size)))
@@ -18,6 +50,7 @@ const CASES: &str = r#"
 (with-temp-buffer (set-buffer-multibyte nil) (insert "<>") (let ((m (copy-marker 2))) (goto-char 2) (insert-before-markers (concat "aé" (string-to-multibyte "\377") "αz") ?α) (list (buffer-string) (point) (marker-position m))))
 (let ((src (get-buffer-create "romacs-src"))) (with-current-buffer src (insert "<aé" (string-to-multibyte "\377") "αz>")) (prog1 (with-temp-buffer (set-buffer-multibyte nil) (insert-buffer-substring src 2 6) (list (buffer-string) (point))) (kill-buffer src)))
 (with-temp-buffer (set-buffer-multibyte nil) (buffer-enable-undo) (insert "abcd") (undo-boundary) (replace-region-contents 2 4 "éα" 0) (list (buffer-string) (point) buffer-undo-list))
+(with-temp-buffer (set-buffer-multibyte nil) (insert "<>") (replace-region-contents 2 2 (propertize (unibyte-string 255 0) 'p 'raw)) (list (append (buffer-string) nil) (mapcar (lambda (i) (get-text-property i 'p)) '(1 2 3 4))))
 (with-temp-buffer (set-buffer-multibyte nil) (insert "abcdefghij") (put-text-property 2 4 'p 1) (put-text-property 4 6 'p 2) (put-text-property 8 9 'q 3) (list (next-property-change 1) (next-property-change 2) (next-property-change 4) (next-property-change 6) (next-property-change 9) (previous-property-change 11) (previous-property-change 9) (previous-property-change 6) (previous-property-change 4) (next-single-property-change 1 'p) (next-single-property-change 2 'p) (next-single-property-change 6 'p) (previous-single-property-change 8 'p) (previous-single-property-change 5 'p) (next-single-char-property-change 1 'q) (next-single-char-property-change 8 'q) (previous-single-char-property-change 11 'q) (previous-single-char-property-change 9 'q) (next-property-change 1 nil 3) (next-single-property-change 1 'p nil 2)))
 (with-temp-buffer (set-buffer-multibyte nil) (insert "abcdefghij") (put-text-property 2 4 'p 1) (narrow-to-region 3 7) (list (next-property-change 3) (next-single-property-change 3 'p) (previous-single-property-change 7 'p) (previous-single-char-property-change 7 'p) (next-single-char-property-change 5 'p) (condition-case e (next-property-change 9) (error e))))
 (with-temp-buffer (set-buffer-multibyte nil) (insert "a") (put-text-property 1 2 'p t) (list (next-property-change (point-max)) (next-single-property-change (point-max) 'p) (previous-property-change 1)))

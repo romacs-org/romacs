@@ -177,16 +177,15 @@ impl Vm {
         }
         let changed = removed_chars(from, to)? + inserted;
         let inserted = text_count(inserted);
-        // A unibyte buffer takes the text as bytes (`unibyte_text'),
-        // converted before undo records anything.
-        let bytes = match self.objects[index] {
-            Object::ByteBuffer(_) => Some(self.unibyte_text(text).map_err(Fault::Error)?),
+        // Convert text and its properties together before recording undo.
+        let unibyte = match self.objects[index] {
+            Object::ByteBuffer(_) => Some(self.unibyte_insertion(&[text]).map_err(Fault::Error)?),
             _ => None,
         };
         // Text a multibyte buffer cannot hold is refused, named at the
         // position it would have from FROM, before undo records anything
         // or point moves.
-        if bytes.is_none() && let Some(view) = self.str_view(text).filter(crate::lstring::StrView::is_multibyte) {
+        if unibyte.is_none() && let Some(view) = self.str_view(text).filter(crate::lstring::StrView::is_multibyte) {
             let at = usize::try_from(from).map_err(|_| Fault::Error("position out of range".into()))?;
             crate::text::check_held(view.bytes(), at).map_err(Fault::Error)?;
         }
@@ -197,7 +196,7 @@ impl Vm {
             self.record_delete(index, from, deletion, false).map_err(Fault::Error)?;
         }
         let modification = *self.buffer_state(buffer).map_err(Fault::Error)?.modification;
-        if let Some(bytes) = bytes {
+        if let Some((bytes, properties)) = unibyte {
             // ByteBuffer::replace moves the saved positions as
             // adjust_markers_for_replace does.
             let (a, z) = (self.change_byte(buffer, from)?, self.change_byte(buffer, to)?);
@@ -206,6 +205,7 @@ impl Vm {
                 .map_err(Fault::Error)?
                 .replace_emptied(a..z, &bytes)
                 .map_err(Fault::Error)?;
+            self.splice_inserted_props(index, a, bytes.len(), properties);
             self.evaporate_overlays(buffer, &emptied).map_err(Fault::Error)?;
             self.display_state.version += 1;
         } else {
