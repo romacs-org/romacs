@@ -85,5 +85,7 @@ fn marker_reaches_plain_and_materialized_visual_queries_in_view_bytes() {
         vm.eval_source(&format!("(set-window-start nil {marker}) (goto-char {})", marker + 1)).unwrap();
         vm.set_layout_host(Some(Box::new(Cells { engine: LayoutEngine::cells(10, 10), start })));
         assert_eq!(vm.eval_source("(move-point-visually -1)").unwrap().as_integer().unwrap(), marker + 2);
+        assert_eq!(vm.eval_source("(romacs--move-to-visual-row-end)").unwrap().as_integer().unwrap(), marker + 2);
+        assert_eq!(vm.eval_source("(romacs--move-to-visual-row-end t)").unwrap().as_integer().unwrap(), marker + 3);
     }
 }

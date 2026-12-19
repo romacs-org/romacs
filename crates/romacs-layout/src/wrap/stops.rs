@@ -41,6 +41,10 @@ impl Stops {
         Ok(Self { physical: physical.into_boxed_slice(), logical: logical.into_boxed_slice() })
     }
 
+    pub(crate) fn last_logical(&self) -> Option<usize> {
+        self.logical.last().map(|&i| self.physical[i])
+    }
+
     pub(super) fn bytes(&self) -> usize {
         // Rc allocation includes the strong and weak reference counts.
         std::mem::size_of::<Self>() + 2 * std::mem::size_of::<usize>()

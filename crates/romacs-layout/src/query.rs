@@ -36,7 +36,7 @@ impl LayoutEngine {
         let store = &mut self.store;
         store.rules(ctx.font_selection, ctx.font_alternatives, ctx.fontsets, ctx.no_font);
         store.pass(|store| store.kept(columns, |kept| {
-            let fast_rows = matches!(q, Query::Rows { .. } | Query::RowsBetween { .. } |
+            let fast_rows = matches!(q, Query::Rows { .. } | Query::RowEnd { .. } | Query::RowsBetween { .. } |
                 Query::StartForRows { .. } | Query::Centre { .. } | Query::JustVisible { .. });
             let mut pass = Pass::new(ctx, view, kept, fast_rows)?;
             let bounds = view.bounds();
@@ -49,6 +49,7 @@ impl LayoutEngine {
                     else { Reply::Projection(pass.project(start, limit, rows, kept)?) }
                 }
                 Query::Rows { from, n, anchor, row_start } => Reply::Rows(pass.rows(kept, clamp(from), n, anchor, row_start)?),
+                Query::RowEnd { from, anchor, exclusive } => Reply::PositionAt(pass.row_end(kept, clamp(from), anchor, exclusive)?),
                 Query::RowsBetween { from, to, y_limit } => {
                     let from = clamp(from);
                     Reply::RowsBetween(pass.rows_between(kept, from, to.clamp(from, bounds.end), y_limit)?)
