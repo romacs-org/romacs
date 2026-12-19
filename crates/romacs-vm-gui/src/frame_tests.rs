@@ -138,6 +138,22 @@ fn a_chrome_value_alone_repaints() {
     assert!(!frames_alike(&before.snapshot, &after.snapshot));
 }
 
+#[test]
+fn a_child_decoration_alone_repaints() {
+    let mut vm = workspace();
+    vm.eval_source("(romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 10) (height . 3) (romacs-layer-radius . 8)))").unwrap();
+    let painted = frame(&mut vm);
+    let repaints = |change: fn(&mut romacs_layout_input::ChildFrameSnapshot)| {
+        let mut other = (*painted.snapshot).clone();
+        change(&mut other.children[0]);
+        !frames_alike(&painted.snapshot, &other)
+    };
+    assert!(repaints(|c| c.glow = Some([1, 2, 3])));
+    assert!(repaints(|c| c.outline = Some([4, 5, 6])));
+    assert!(repaints(|c| c.shadow = !c.shadow));
+    assert!(!repaints(|c| c.windows[0].snapshot.buffer_version += 1));
+}
+
 /// A frame differing only in a pane header or its tab bar paints
 /// differently: a band's text alone repaints.
 #[test]
