@@ -314,15 +314,30 @@ Return non-nil if PID took the signal or is already gone."
       (when child (ignore-errors (signal-process harness 'TERM))))))
 
 (defun romacs-agent--stop-detached (session)
-  "Stop SESSION's detached supervisor, verifying its identity if disconnected."
-  (when-let* ((dir (romacs-agent-dir session))
-              (host (romacs-agent--read-json (expand-file-name "host.json" dir)))
+  "Stop SESSION's detached supervisor once its own host record is available."
+  (when-let* ((socket (romacs-agent-host-socket session))
+              ((file-exists-p socket))
+              (dir (romacs-agent-dir session))
+              (host (ignore-error file-missing (romacs-agent--read-json (expand-file-name "host.json" dir))))
               (pid (and (hash-table-p host) (gethash "pid" host)))
-              ((and (integerp pid) (> pid 0))))
-    (when (or (process-live-p (romacs-agent-connection session))
-              (when-let* ((socket (romacs-agent-host-socket session)))
-                (and (file-exists-p socket) (romacs-agent-tools--host-pid-p pid host socket))))
-      (romacs-agent--term-detached pid (gethash "harness" host)))))
+              ((not (gethash "notesOnly" host)))
+              ((integerp pid))
+              ((romacs-agent-tools--host-pid-p pid host socket)))
+    (romacs-agent--term-detached pid (gethash "harness" host))))
+
+(defun romacs-agent--stop-when-ready (session connection &optional tries)
+  "Stop SESSION once its supervisor publishes its PID, with TRIES retries left.
+Cancellation survives a lost attachment.  An ordinary stop ends with
+CONNECTION so a later run cannot be stopped by this request."
+  (when (or (romacs-agent-cancelled session)
+            (and (eq connection (romacs-agent-connection session)) (process-live-p connection)))
+    (unless (romacs-agent--stop-detached session)
+      (cond ((eql tries 0)
+             (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session)))
+            ((or tries (process-live-p connection) (eq (romacs-agent-state session) 'starting)
+                 (when-let* ((socket (romacs-agent-host-socket session))) (romacs-agent--listening-p socket)))
+             (run-at-time 0.1 nil #'romacs-agent--stop-when-ready session connection
+                          (1- (or tries romacs-agent--launch-tries))))))))
 
 (defun romacs-agent--stop-harness (session)
   "Stop SESSION's current harness without changing its stop or watch
@@ -330,12 +345,10 @@ records: its unit (its cgroup, everything in it), or, run detached, its
 supervisor and what it started (`romacs-agent--term-detached')."
   (cond ((romacs-agent-unit session)
          (call-process "systemctl" nil 0 nil "--user" "stop" (romacs-agent-unit session)))
-        ((process-live-p (romacs-agent-connection session))
-         (romacs-agent--stop-detached session))
+        ((or (process-live-p (romacs-agent-connection session)) (romacs-agent-cancelled session))
+         (romacs-agent--stop-when-ready session (romacs-agent-connection session)))
         ((eq (romacs-agent-state session) 'starting)
-         (romacs-agent--when-attached session (lambda () (romacs-agent--stop-harness session))))
-        ((romacs-agent-cancelled session)
-         (romacs-agent--stop-detached session))))
+         (romacs-agent--when-attached session (lambda () (romacs-agent--stop-harness session))))))
 
 (defun romacs-agent--stop-then (session then)
   "Stop SESSION's harness, then call THEN: once its unit is gone, as the
