@@ -427,14 +427,13 @@ is a marker pointing to POS."
   "Return the next button after position POS in the current buffer.
 If COUNT-CURRENT is non-nil, count any button at POS in the search,
 instead of starting at the next button."
+  (let (result)
     (unless count-current
-      ;; Search for the next button boundary.
       (setq pos (next-single-char-property-change pos 'button)))
-    (and (< pos (point-max))
-	 (or (button-at pos)
-	     ;; We must have originally been on a button, and are now in
-	     ;; the inter-button space.  Recurse to find a button.
-	     (next-button pos))))
+    (while (and (< pos (point-max))
+                (not (setq result (button-at pos))))
+      (setq pos (next-single-char-property-change pos 'button)))
+    result))
 
 (defun previous-button (pos &optional count-current)
   "Return the previous button before position POS in the current buffer.
