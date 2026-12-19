@@ -15,6 +15,38 @@
 (require 'romacs-list)
 (require 'vc-change)
 
+(defgroup vc-review nil
+  "The work in flight in a repository, for review."
+  :group 'vc)
+
+(defface vc-review-group '((t :inherit bold))
+  "A group's title: Worktrees, Branches.")
+(defface vc-review-path '((t :inherit font-lock-function-name-face))
+  "A worktree's directory.")
+(defface vc-review-branch '((t :inherit font-lock-constant-face))
+  "A branch's name.")
+(defface vc-review-detached '((t :inherit font-lock-comment-face))
+  "A detached worktree's commit.")
+(defface vc-review-ahead '((t :inherit success))
+  "The commits a branch has that the trunk lacks.")
+(defface vc-review-behind '((t :inherit warning))
+  "The commits the trunk has that a branch lacks.")
+(defface vc-review-age '((t :inherit shadow))
+  "How old a branch's last commit is.")
+(defface vc-review-dirty '((t :inherit vc-edited-state))
+  "The mark of a worktree with uncommitted changes.")
+(defface vc-review-untracked '((t :inherit vc-locally-added-state))
+  "The mark of a worktree whose only changes are new files.")
+(defface vc-review-chip '((t :inherit (vc-review-branch romacs-layer-glass) :weight bold))
+  "A ref set off as a chip, the trunk in the header: bold in the branch
+colour on the glass background.")
+(defface vc-review-owner '((t :inherit font-lock-keyword-face))
+  "Who works in a worktree.")
+(defface vc-review-merged '((t :inherit shadow))
+  "A row whose branch the trunk holds whole.")
+(defface vc-review-hint '((t :inherit shadow))
+  "The hint line and quiet notes.")
+
 ;;; Rows: pure
 
 (defun vc-review--newest-first (entries)
