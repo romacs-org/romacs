@@ -59,8 +59,14 @@ impl Vm {
         };
         // A labeled widen can be a narrow (prim/leaf/labeled_restrictions.rs).
         if matches!(p, Narrow | Widen) {
-            let (_, args) = self.labeled_bounds_call(index, p, args)?;
-            return self.set_restriction(index, &args);
+            let (bounds, pop) = match args.as_slice() {
+                [start, end] => {
+                    let bounds = self.narrow_bounds(index, start.as_integer()?, end.as_integer()?)?;
+                    (bounds.ok_or("index out of range")?, false)
+                }
+                _ => self.widen_bounds(index)?,
+            };
+            return self.apply_restriction(index, bounds, pop);
         }
         if matches!(p, Insert | DeleteRegion) { self.ensure_buffer_writable()?; }
         if !self.text_at(index)?.multibyte() {
@@ -144,20 +150,6 @@ impl Vm {
             return Err("index out of range".into());
         }
         Ok(r)
-    }
-
-    /// `narrow-to-region` with ARGS, its two positions, or `widen` with
-    /// none, on the buffer at object INDEX.
-    fn set_restriction(&mut self, index: usize, args: &[Value]) -> Result<Value> {
-        let mut text = self.text_at_mut(index)?;
-        if let [start, end] = args {
-            let a = text.read().byte_of_char(position(*start)?)?;
-            let b = text.read().byte_of_char(position(*end)?)?;
-            text.narrow(a.min(b)..a.max(b))?;
-        } else {
-            text.widen();
-        }
-        Ok(Value::NIL)
     }
 
     fn buffer_property(&self, index: usize, pos: Value, property: Value) -> Result<Value> {
@@ -252,38 +244,34 @@ impl Vm {
         }
         Ok(bytes)
     }
-    /// A unibyte insertion of ARGS: their bytes, and each string's text
-    /// properties at its offset in them (`insert_from_string_1` grafts them
-    /// onto the new text).
-    fn unibyte_insertion(&self, args: &[Value]) -> Result<(Vec<u8>, data::StringProperties)> {
+    /// Each character contributes its low byte (insdel.c's `CHAR_TO_BYTE8`).
+    /// Map each string's properties to the same unibyte offsets.
+    pub(crate) fn unibyte_insertion(&self, args: &[Value]) -> Result<(Vec<u8>, data::StringProperties)> {
         let (mut bytes, mut properties) = (Vec::new(), data::StringProperties::default());
         for &v in args {
-            if let Some(Object::String(s) | Object::RawString(s)) = self.object_if(v) {
-                append_properties(&mut properties, bytes.len(), s, false);
+            if let Some(c) = v.integer_value() {
+                if !(0..=i64::from(lstring::MAX_CHAR)).contains(&c) { return Err("invalid octet".into()); }
+                bytes.push(c.to_le_bytes()[0]);
+                continue;
             }
-            bytes.extend(self.unibyte_text(v)?);
+            match self.object(v)? {
+                Object::Bytes(b) => bytes.extend_from_slice(b),
+                Object::String(s) | Object::RawString(s) => {
+                    append_properties(&mut properties, bytes.len(), s, false);
+                    if s.is_multibyte() && !s.bytes().is_ascii() {
+                        bytes.extend(s.view().chars().map(|c| c.to_le_bytes()[0]));
+                    } else {
+                        bytes.extend_from_slice(s.bytes());
+                    }
+                }
+                _ => return Err("string required".into()),
+            }
         }
         Ok((bytes, properties))
     }
-    /// The bytes TEXT, a character or a string, puts in a unibyte buffer:
-    /// a unibyte string's bytes as they are; each character of multibyte
-    /// text, its low byte (insdel.c's `copy_text`, `CHAR_TO_BYTE8`), so a raw
-    /// byte's character is that byte and ASCII is itself.
-    pub(crate) fn unibyte_text(&self, text: Value) -> Result<Vec<u8>> {
-        if let Some(c) = text.integer_value() {
-            if !(0..=i64::from(lstring::MAX_CHAR)).contains(&c) { return Err("invalid octet".into()); }
-            return Ok(vec![c.to_le_bytes()[0]]);
-        }
-        match self.object(text)? {
-            Object::Bytes(b) => Ok(b.clone()),
-            Object::String(s) | Object::RawString(s) if !s.is_multibyte() || s.bytes().is_ascii() => Ok(s.bytes().to_vec()),
-            Object::String(s) | Object::RawString(s) => Ok(s.view().chars().map(|c| c.to_le_bytes()[0]).collect()),
-            _ => Err("string required".into()),
-        }
-    }
 
     /// Splice non-empty string properties onto buffer INDEX after inserting LEN bytes at AT.
-    fn splice_inserted_props(
+    pub(crate) fn splice_inserted_props(
         &mut self,
         index: usize,
         at: ByteOffset,

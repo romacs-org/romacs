@@ -325,7 +325,7 @@ def python_files(paths, quick=False):
 
 
 def rust_needed(paths):
-    return any(path not in PYTHON_ONLY and not QUIET.search(path) for path in paths)
+    return any(path not in PYTHON_ONLY and not QUIET.search(path) for path in quick_paths(paths))
 
 
 def workspace(metadata):
@@ -432,7 +432,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         pattern = re.compile(rf'["/]{re.escape(tree)}/|join\("{re.escape(tree)}"\)')
         return sorted({owner(path)[0] for path, text in sources.items() if pattern.search(text)} - {None})
 
-    paths = sorted(set(paths))
+    paths = set(paths)
+    paths = sorted(paths | quick_paths(paths))
     for path in paths:
         if path in PYTHON_ONLY or QUIET.search(path):
             continue
@@ -557,17 +558,18 @@ def runs(answer, root, leave=(), structural=None):
 
 
 def quick_runs(paths, root, metadata):
-    """Unit targets of directly changed crates and directly reached test files.
+    """Return (focused runs, packages without a focused target).
+    Select unit targets of directly changed crates and directly reached test files.
     Keep folded identities. No automatic structural or downstream expansion."""
     answer = select(paths, root, metadata, direct=True)
     if answer['everything']:
-        return None
+        return [], []
     targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
     files = {}
     for key in answer['files']:
         package, name = key.split('::')
         files.setdefault(package, set()).add(name)
-    result = []
+    runs, missing = [], []
     for package in sorted(answer['packages'].keys() | files.keys()):
         flags = []
         if package in answer['packages']:
@@ -578,6 +580,8 @@ def quick_runs(paths, root, metadata):
                 flags.append('--bins')
         names = sorted(files.get(package, ()))
         folded = test_modules.package(root, package)[0] if names and package in test_modules.PACKAGES else {}
+        live = {t['name'] for t in targets[package] if 'test' in t['kind']}
+        names = [name for name in names if name in folded or name in live]
         terms = ['kind(lib) | kind(bin) | kind(proc-macro)'] if flags else []
         for target in sorted({folded.get(name, name) for name in names}):
             flags.extend(['--test', target])
@@ -586,10 +590,11 @@ def quick_runs(paths, root, metadata):
             if modules:
                 term += f" & test(/^({'|'.join(modules)})::/)"
             terms.append(term)
-        if not flags:
-            return None
-        result.append((package, flags, ' | '.join(terms) if names else 'all()'))
-    return result
+        if flags:
+            runs.append((package, flags, ' | '.join(terms) if names else 'all()'))
+        else:
+            missing.append(package)
+    return runs, missing
 
 
 def metadata_of(root):

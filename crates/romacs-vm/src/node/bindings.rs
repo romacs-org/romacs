@@ -109,7 +109,9 @@ impl Builder {
         for name in parameters {
             name.check_parameter()?;
             let reg = self.reg();
-            let slot = dynamic_slot(&name);
+            // A parameter shadows a captured lexical binding with its own
+            // lexical cell, even for a globally special name (GNU funcall_lambda).
+            let slot = dynamic_slot(&name).filter(|_| !self.env.contains_key(&name));
             let binding = self.prepare_binding(reg, slot.is_none());
             dynamic += usize::from(self.install_binding(name, binding, slot).is_some());
         }
@@ -132,11 +134,20 @@ impl Builder {
 }
 
 impl Vm {
+    fn interprets_let(&self) -> bool {
+        self.mutator.evaluating || self.mutator.interpreting_source
+    }
+
     /// Recheck special declarations at installation, after any intervening
     /// expansion. A late binding always keeps its run-time test and cleanup.
     fn bind_local(&mut self, b: &mut Builder, (name, binding): (Name, Binding)) -> Option<Cleanup> {
         let slot = (binding.late || self.binds_dynamically(&name, Some(&b.local_specials)))
             .then(|| self.name_slot(&name));
+        // GNU bytecode addresses the inner dynamic binding directly. The
+        // interpreter still finds an outer lexical pair before the symbol.
+        if slot.is_some() && !self.interprets_let() {
+            b.env.remove(&name);
+        }
         b.install_binding(name, binding, slot)
     }
 
@@ -148,8 +159,13 @@ impl Vm {
             None
         } else {
             let reg = b.copy_register(payload);
-            let binding = b.prepare_binding(reg, !self.binds_dynamically(variable, None));
-            self.bind_local(b, (variable.clone(), binding))
+            // GNU's internal_lisp_condition_case extends a lexical environment
+            // even for special variables. In dynamic scope keep compiler
+            // temporaries distinct from real uninterned symbols.
+            let slot = (self.mutator.dynamic_scope && self.binds_dynamically(variable, None))
+                .then(|| self.name_slot(variable));
+            let binding = b.prepare_binding(reg, slot.is_none());
+            b.install_binding(variable.clone(), binding, slot)
         };
         let result = b.sequence(body, |b, form| self.expr(b, form))?;
         b.emit(Op::Move(dest, result));
@@ -254,9 +270,7 @@ impl Vm {
         let mut binding = b.prepare_binding(reg, cell);
         // Code compiled for eval tests for specialness at binding time
         // (VM2-LATE-SPECIAL1).
-        binding.late = cell
-            && (self.mutator.evaluating || self.mutator.interpreting_source)
-            && matches!(name, Name::Source(_));
+        binding.late = cell && self.interprets_let() && matches!(name, Name::Source(_));
         Ok((name, binding))
     }
 

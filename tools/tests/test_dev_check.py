@@ -1,6 +1,7 @@
 """tools/dev-check: how a conflict is classed, what the structural run is, and the report."""
 import importlib.machinery
 import importlib.util
+import io
 import os
 from pathlib import Path
 import runpy
@@ -525,7 +526,7 @@ class Quick(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch('builtins.print'), \
              patch.object(check, 'log_path', return_value=Path(tmp) / 'tests.log'), \
              patch.object(check.impact, 'metadata_of', return_value={'target_directory': '/lane/target'}), \
-             patch.object(check.impact, 'quick_runs', return_value=runs), \
+             patch.object(check.impact, 'quick_runs', return_value=(runs, [])), \
              patch.dict(os.environ, CARGO_TARGET_DIR='/lane/target', CARGO_INCREMENTAL='1'), \
              patch.object(check.subprocess, 'run', side_effect=run):
             self.assertEqual(check.quick_rust(ROOT, ['crates/romacs-vm/src/gc.rs'], 8)[0], 'ok')
@@ -536,6 +537,30 @@ class Quick(unittest.TestCase):
         with patch.object(check, 'python_stage', return_value=('ok', 'desktop', [])), \
              patch.object(check.impact, 'metadata_of', return_value={'workspace_root': str(ROOT), 'packages': [], 'workspace_members': []}):
             self.assertEqual(self.quick('tools/install-desktop', 'unknown'), 2)
+
+    def test_deletion_in_one_package_keeps_another_packages_test(self):
+        packages = [{'id': name, 'name': name, 'manifest_path': str(ROOT / 'crates' / name / 'Cargo.toml'),
+                     'dependencies': [], 'targets': [{'name': 'live', 'kind': ['test'], 'test': True}]}
+                    for name in ('first', 'second')]
+        metadata = {'workspace_root': str(ROOT), 'workspace_members': ['first', 'second'],
+                    'packages': packages, 'target_directory': '/lane/target'}
+        paths = ['crates/first/tests/gone.rs', 'crates/second/tests/live.rs']
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(check, 'log_path', return_value=Path(tmp) / 'tests.log'), \
+             patch.object(check, 'toolchain_path', return_value=os.environ['PATH']), \
+             patch.object(check.impact, 'metadata_of', return_value=metadata), \
+             patch.object(check.subprocess, 'run') as run:
+            for result, expected in [(0, 2), (1, 1)]:
+                with self.subTest(result=result), patch('sys.stdout', new_callable=io.StringIO) as output:
+                    run.reset_mock()
+                    run.return_value.returncode = result
+                    self.assertEqual(check.quick(ROOT, paths, 'HEAD', None, 1), expected)
+                    run.assert_called_once()
+                    command = run.call_args.args[0]
+                    start = command.index('-p')
+                    self.assertEqual(command[start:start + 4], ['-p', 'second', '--test', 'live'])
+                    self.assertEqual(command[-2:], ['-E', 'binary_id(=second::live)'])
+                    self.assertIn('no focused target for first', output.getvalue())
 
 
 class Nonincremental(unittest.TestCase):

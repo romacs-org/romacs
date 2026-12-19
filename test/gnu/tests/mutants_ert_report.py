@@ -19,7 +19,7 @@ source = (ROOT / 'test/gnu/ert_report.py').read_text()
 mutants = [
     ('accept-absent', '    names = None', '    if not output:\n        return {}\n    names = None', 'Parser.test_absent_truncated_and_garbled_reports'),
     ('accept-garbled', "raise ReportError('garbled ERT protocol', output, evidence()) from error", "yield {'event': 'done'}, None\n                continue", 'Parser.test_absent_truncated_and_garbled_reports'),
-    ('accept-zero', 'and bool(names)', '', 'Parser.test_zero_registered_is_not_success'),
+    ('accept-zero', '    if not names:', '    if False:', 'Parser.test_zero_registered_is_not_success'),
     ('ignore-death', "    names = None", "    returncode = 0 if returncode < 0 else returncode\n    names = None", 'Parser.test_death_even_with_complete_output'),
     ('ignore-status', "require(returncode == int(unexpected > 0),", 'require(True,', 'Parser.test_exit_status_must_match_unexpected_results'),
     ('missing-done', 'require(done and names is not None and native_summary is not None,', 'require(names is not None and native_summary is not None,', 'Parser.test_absent_truncated_and_garbled_reports'),

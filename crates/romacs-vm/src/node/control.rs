@@ -156,8 +156,7 @@ impl Builder {
 }
 
 impl Vm {
-    /// The datum equivalents of the tree rewrites in expand.rs. An ordinary
-    /// funcall still goes through alias resolution.
+    /// The datum equivalents of the tree rewrites in expand.rs.
     pub(super) fn datum_rewrite(
         &mut self,
         b: &mut Builder,
@@ -184,16 +183,7 @@ impl Vm {
                 self.expr_node(b, *first)?;
                 b.expr_prog1(value, rest, |b, &n| self.expr_node(b, n))
             }
-            ("funcall", [function, _, _]) if self.quoted_maphash(*function) => self.expr_converted(b, whole),
-            ("funcall", _) => self.named_call(b, whole, head, args),
             _ => self.expr_converted(b, whole),
         }
-    }
-
-    fn quoted_maphash(&self, function: Node<'_>) -> bool {
-        self.node_items(function).is_ok_and(|parts| {
-            matches!(parts.as_slice(), [kind, name]
-                if matches!(self.node_spelling(*kind), Some("function" | "quote")) && self.node_spelling(*name) == Some("maphash"))
-        })
     }
 }

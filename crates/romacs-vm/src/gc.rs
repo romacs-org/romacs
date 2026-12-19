@@ -196,6 +196,7 @@ impl Vm {
         self.forwarded.visit_values(visit);
         self.streams_mut().visit_values(visit);
         self.reads.visit_values(visit);
+        self.recent_keys.visit_values(visit);
         visit(&mut self.json_empty_vector);
     }
     /// The slots of the symbols the collector reclaims once unreached.
@@ -270,6 +271,7 @@ impl Vm {
     /// free them.
     fn reclaim_obarray_symbols(&mut self, own: &[usize], live: &HashSet<usize>) {
         for &slot in own.iter().filter(|slot| !live.contains(slot)) {
+            self.trapped.remove(&slot);
             self.slots.collector_reclaim_symbol(slot);
             self.symbol_names[slot].clear();
             self.symbol_names[slot].shrink_to_fit();

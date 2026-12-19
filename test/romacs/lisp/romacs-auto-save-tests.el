@@ -3,7 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;; `do-auto-save', whose loop is lisp/vm/auto-save.el's
-;; `romacs--do-auto-save' over the native auto_save_1
+;; `romacs--do-auto-save' over the native mode lookup
 ;; (crates/romacs-vm/src/prims/autosave.rs): which buffers it saves, what
 ;; it writes, the auto-save list, the shrink rule, its hook and messages.
 
@@ -61,6 +61,90 @@ file named; and `auto-save-list-file-name' nil."
     (with-current-buffer b (do-auto-save t t))
     (should (null (romacs-auto-save-tests--text a)))
     (should (equal (romacs-auto-save-tests--text b) "text"))))
+
+(ert-deftest romacs-auto-save-edit-during-recovery-file-deletion ()
+  (romacs-auto-save-tests--with (a)
+    (with-current-buffer a
+      (let ((delete (symbol-function 'delete-file))
+            (recovery buffer-auto-save-file-name)
+            (require-final-newline nil)
+            (vc-handled-backends nil))
+        (do-auto-save t t)
+        (should (equal (romacs-auto-save-tests--text a) "text"))
+        (cl-letf (((symbol-function 'delete-file)
+                   (lambda (file &optional trash)
+                     (funcall delete file trash)
+                     (when (equal file recovery) (insert "!")))))
+          (save-buffer))
+        (should-not (file-exists-p recovery))
+        (should (equal (buffer-string) "text!"))
+        (do-auto-save t t)
+        (should (equal (romacs-auto-save-tests--text a) "text!"))))))
+
+(ert-deftest romacs-auto-save-visited-file-retries-an-unlock-edit ()
+  (romacs-auto-save-tests--with (a)
+    (with-current-buffer a
+      (let ((auto-save-visited-file-name t)
+            (first-write nil)
+            (unlock (symbol-function 'unlock-file)))
+        (setq buffer-auto-save-file-name buffer-file-name)
+        (cl-letf (((symbol-function 'unlock-file)
+                   (lambda (path)
+                     (funcall unlock path)
+                     (when (and (eq (current-buffer) a) (not first-write))
+                       (setq first-write (romacs-auto-save-tests--text a))
+                       (insert "!")))))
+          (do-auto-save t t))
+        (should (equal (buffer-string) "text!"))
+        (should (equal first-write "text"))
+        (do-auto-save t t)
+        (should (equal (romacs-auto-save-tests--text a) "text!"))))))
+
+(defun romacs-auto-save-tests--write-peer (file)
+  "Write Latin-1 text to FILE from a different buffer."
+  (with-temp-buffer
+    (insert "gé")
+    (let ((coding-system-for-write 'iso-latin-1-unix))
+      (write-region nil nil file))))
+
+(defun romacs-auto-save-tests--bytes (file)
+  "Return the exact bytes saved in FILE."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (buffer-string)))
+
+(ert-deftest romacs-auto-save-shrink-warning-keeps-peer-coding ()
+  (romacs-auto-save-tests--with (a b)
+    (with-current-buffer b (setq buffer-saved-size 6000))
+    (let ((peer (expand-file-name "peer" dir)))
+      (save-window-excursion
+        (switch-to-buffer a)
+        (cl-letf (((symbol-function 'sleep-for)
+                   (lambda (&rest _)
+                     (should (equal (romacs-auto-save-tests--text a) "text"))
+                     (should (= (buffer-local-value 'buffer-saved-size b) -1))
+                     (romacs-auto-save-tests--write-peer peer))))
+          (do-auto-save)))
+      (should (equal (romacs-auto-save-tests--bytes peer) (unibyte-string ?g #xe9))))))
+
+(ert-deftest romacs-auto-save-handler-keeps-peer-coding ()
+  (romacs-auto-save-tests--with (a)
+    (with-current-buffer a
+      (let* ((peer (expand-file-name "peer" dir))
+             (handler (lambda (op &rest args)
+                        (let ((file-name-handler-alist nil))
+                          (when (eq op 'write-region)
+                            (romacs-auto-save-tests--write-peer peer))
+                          (apply op args))))
+             (file-name-handler-alist
+              (list (cons (regexp-quote buffer-auto-save-file-name) handler)))
+             (coding-system-for-write 'iso-latin-1-unix))
+        (insert "é")
+        (do-auto-save t t)
+        (should (equal (romacs-auto-save-tests--bytes peer) (unibyte-string ?g #xe9)))
+        (should (equal (romacs-auto-save-tests--bytes buffer-auto-save-file-name)
+                       (encode-coding-string "texté" 'utf-8-unix)))))))
 
 (ert-deftest romacs-auto-save-skips-a-buffer-auto-saving-is-off-in ()
   (romacs-auto-save-tests--with (a)

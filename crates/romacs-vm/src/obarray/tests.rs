@@ -73,6 +73,31 @@ fn obarray_identity_moves_and_retention_is_flat() {
     eprintln!("obarray retention objects={} bytes={} slots={} cycles=32", baseline.live_objects, baseline.live_bytes, slots);
 }
 #[test]
+fn custom_unintern_preserves_shared_identity_on_readback() {
+    let mut vm = Vm::new();
+    let got = run(&mut vm, r#"(let* ((o (obarray-make)) (x (intern "x" o))
+                                    (print-circle t) (print-gensym t))
+                               (list (unintern x o) (intern-soft "x" o)
+                                     (let* ((new (intern "x" o))
+                                            (text (prin1-to-string (vector x x new new)))
+                                            (v (read text)))
+                                       (list text (eq (aref v 0) (aref v 1))
+                                             (eq (aref v 0) (aref v 2))))))"#);
+    assert_eq!(vm.display(got).unwrap(), r#"(t nil ("[#1=#:x #1# #:x #:x]" t nil))"#);
+}
+
+#[test]
+fn custom_obarray_clear_keeps_the_symbols_interned_status() {
+    let mut vm = Vm::new();
+    let got = run(&mut vm, r#"(let* ((o (obarray-make)) (x (intern "x" o))
+                                    (print-circle t) (print-gensym t))
+                               (obarray-clear o)
+                               (list (intern-soft "x" o) (unintern x o)
+                                     (prin1-to-string (vector x x))))"#);
+    assert_eq!(vm.display(got).unwrap(), r#"(nil nil "[#:x #:x]")"#);
+}
+
+#[test]
 fn obarray_unintern_storage_is_reclaimed() {
     let mut vm = Vm::new();
     run(&mut vm, "(setq ob-root (obarray-make))");

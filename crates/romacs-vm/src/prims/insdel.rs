@@ -217,6 +217,8 @@ fn set_buffer_multibyte(cx, flag: Value) -> Next {
 // Ferase_buffer: widen, then del_range (BEG, Z).
 defsubr! { name = "erase-buffer", gnu = "buffer.c:2484", effect = Global,
 fn erase_buffer(cx) -> Next {
+    // A later refusal in delete_steps would leave the writer widened.
+    claim_text(cx)?;
     cx.widen_current()?;
     let (_, begv, zv) = cx.point_extent()?;
     if begv == zv { return Ok(Step::Done(Value::NIL)); }
@@ -236,6 +238,8 @@ fn combine_after_change_execute(cx) -> Next {
 defsubr! { name = "delete-char", gnu = "cmds.c:221", effect = Global,
 fn delete_char(cx, n: Value; optional killflag: Value) -> Next {
     let count = n.integer_value().ok_or_else(|| Fault::Wrong("fixnump", n))?;
+    // After calling Lisp the deletion resumes in a non-parking continuation.
+    if count.abs() == 1 { claim_text(cx)?; }
     if count.abs() < 2 && !amalgamate(cx)? {
         return Ok(Step::Call { f: cx.known_symbol(Known::UndoAutoAmalgamate), args: vec![], then: delete_chars, saved: vec![n, killflag] });
     }
@@ -264,6 +268,11 @@ fn delete_backward_char(cx, n: Value; optional killflag: Value) -> Next {
     Ok(Step::Call { f: cx.intern("delete-char"), args: vec![n, killflag], then: super::RETURN_NIL, saved: vec![] })
 }}
 
+fn claim_text(cx: &mut Leaf<'_>) -> std::result::Result<(), Fault> {
+    let index = cx.vm_mut().buffer_index().map_err(Fault::Error)?;
+    cx.vm_mut().claim_write(index, "text")
+}
+
 /// `insert_family`'s KIND bit for self-insert-command: once inserted, run
 /// `post-self-insert-hook` when it is non-nil.
 const SELF_INSERT: i64 = 8;
@@ -278,8 +287,7 @@ defsubr! { name = "self-insert-command", gnu = "cmds.c:263", effect = Global,
 fn self_insert_command(cx, n: Value; optional c: Value) -> Next {
     let count = n.integer_value().ok_or_else(|| Fault::Wrong("fixnump", n))?;
     // The claim of the text before the undo amalgamation writes anything.
-    let index = cx.vm_mut().buffer_index().map_err(Fault::Error)?;
-    cx.vm_mut().claim_write(index, "text")?;
+    claim_text(cx)?;
     let event = cx.known_symbol(Known::LastCommandEvent);
     let c = if c == Value::NIL { cx.variable_value(event)?.unwrap_or(Value::NIL) } else { cx.store_variable(event, c)?; c };
     if count < 0 { return Err(Fault::Error(format!("Negative repetition argument {count}"))); }

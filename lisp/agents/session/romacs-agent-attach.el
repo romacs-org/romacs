@@ -289,6 +289,7 @@ resumes it once the selection is in effect, and a resume now would run
 the old one; nor while a relaunch, which resumes it, or an attachment is
 under way."
   (when (and romacs-agent--resume-function
+             (not (romacs-agent-cancelled session))
              (romacs-agent-stopped session) (romacs-agent-queue session)
              (not (romacs-agent-pending-selection session))
              (not (gethash session romacs-agent--relaunching))

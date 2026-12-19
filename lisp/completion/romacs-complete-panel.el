@@ -282,9 +282,13 @@ kept) then its directory in `romacs-complete-directory'."
 
 (defvar romacs-complete--layer nil "The child frame hosting the current prompt.")
 
+(defun romacs-complete--candidates-name (depth)
+  "Return the name of the candidate buffer for minibuffer DEPTH."
+  (format " *romacs-complete-%d*" (max 1 depth)))
+
 (defun romacs-complete--candidates-buffer ()
   "The buffer showing the candidates of the current minibuffer depth."
-  (let ((buffer (get-buffer-create (format " *romacs-complete-%d*" (max 1 (minibuffer-depth))))))
+  (let ((buffer (get-buffer-create (romacs-complete--candidates-name (minibuffer-depth)))))
     (with-current-buffer buffer
       (setq-local truncate-lines t mode-line-format nil header-line-format nil
                   cursor-type nil cursor-in-non-selected-windows nil
@@ -576,7 +580,7 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
                     :max-height (* lines (frame-char-height root))))))
 
 (defun romacs-complete--preview-draw (image placement)
-  "Show IMAGE at PLACEMENT, or clear the card when IMAGE is nil."
+  "Show IMAGE at PLACEMENT, or clear and release the card when IMAGE is nil."
   (when-let* ((buffer (if image (get-buffer-create romacs-complete--preview-buffer)
                        (get-buffer romacs-complete--preview-buffer))))
     (with-current-buffer buffer
@@ -586,6 +590,7 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
     (if image
         (pcase-let ((`(,anchor ,columns ,lines) placement))
           (romacs-popup-show 'card buffer :anchor anchor :columns columns :lines lines))
+      (romacs--release-claim buffer)
       (romacs-popup-hide buffer))))
 
 (defun romacs-complete--preview-clear ()

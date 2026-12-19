@@ -104,6 +104,7 @@ impl TurnWaits {
     pub fn deadline(&self) -> Option<Instant> {
         self.waits.values().filter_map(|wait| match wait {
             Wait::Poll { deadline, .. } => *deadline,
+            Wait::ClaimUntil { deadline, .. } => Some(*deadline),
             Wait::Claim(_) => None,
         }).min()
     }
@@ -114,22 +115,34 @@ impl TurnWaits {
     /// deadline has passed. A handed turn waiting on no such claim is a
     /// stale handoff, and ignored.
     pub fn take_ready(&mut self, now: Instant, quits: &[TurnId], handed: &[(TurnId, ClaimKey)]) -> Vec<(TurnId, Woke)> {
-        let claimed = handed.iter().filter(|(id, buffer)| self.waits.get(id) == Some(&Wait::Claim(*buffer)))
-            .map(|&(id, buffer)| (id, Woke::Claimed(buffer)));
-        let quit = self.waits.keys().filter(|id| quits.contains(id)).map(|&id| (id, Woke::Quit));
-        let mut ready: Vec<(TurnId, Woke)> = quit.collect();
-        ready.extend(claimed.filter(|(id, _)| !quits.contains(id)));
+        let mut ready: Vec<_> = self.waits.extract_if(.., |id, _| quits.contains(id))
+            .map(|(id, _)| (id, Woke::Quit)).collect();
+        for &(id, key) in handed {
+            if matches!(self.waits.get(&id), Some(Wait::Claim(k) | Wait::ClaimUntil { key: k, .. }) if *k == key) {
+                self.waits.remove(&id);
+                ready.push((id, Woke::Claimed(key)));
+            }
+        }
         let sample = self.poll();
-        ready.extend(self.waits.iter().filter_map(|(&id, wait)| {
-            if quits.contains(&id) { return None; }
-            let Wait::Poll { fds, deadline } = wait else { return None };
+        self.waits.retain(|&id, wait| {
+            let Some(woke) = wake_at(wait, now, &sample) else { return true };
+            ready.push((id, woke));
+            false
+        });
+        ready
+    }
+}
+
+fn wake_at(wait: &Wait, now: Instant, sample: &BTreeMap<RawFd, i16>) -> Option<Woke> {
+    match wait {
+        Wait::Claim(_) => None,
+        Wait::ClaimUntil { deadline, .. } => (*deadline <= now).then_some(Woke::ClaimDeadline),
+        Wait::Poll { fds, deadline } => {
             let always = libc::POLLERR | libc::POLLHUP | libc::POLLNVAL;
             let events: Vec<_> = fds.iter().map(|(fd, mask)| sample[fd] & (mask | always)).collect();
             (events.iter().any(|&event| event != 0) || deadline.is_some_and(|deadline| deadline <= now))
-                .then_some((id, Woke::Polled(events)))
-        }));
-        for (id, _) in &ready { self.waits.remove(id); }
-        ready
+                .then_some(Woke::Polled(events))
+        }
     }
 }
 
@@ -178,6 +191,28 @@ mod tests {
         assert_eq!(waits.take_ready(now, &[earlier], &[]), vec![(earlier, Woke::Quit)]);
         assert_eq!(waits.take_ready(now, &[poll], &[]), vec![(poll, Woke::Quit)]);
         assert!(waits.is_empty());
+    }
+
+    #[test]
+    fn a_claim_budget_wakes_without_release_and_only_once() {
+        let mut waits = TurnWaits::default();
+        let (waiting, granted, quit, later) = (waits.next_id(), waits.next_id(), waits.next_id(), waits.next_id());
+        let key = ClaimKey::Feature(7);
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(1);
+        for id in [waiting, granted, quit] {
+            waits.park(id, Wait::ClaimUntil { key, deadline });
+        }
+        let end = deadline + Duration::from_secs(1);
+        waits.park(later, Wait::Poll { fds: vec![], deadline: Some(end) });
+        assert_eq!(waits.deadline(), Some(deadline));
+        assert!(waits.take_ready(now, &[], &[]).is_empty());
+        let handed = [(waiting, ClaimKey::File(7)), (granted, key), (quit, key)];
+        assert_eq!(waits.take_ready(deadline, &[quit], &handed), vec![
+            (quit, Woke::Quit), (granted, Woke::Claimed(key)), (waiting, Woke::ClaimDeadline),
+        ]);
+        assert_eq!(waits.deadline(), Some(end));
+        assert!(waits.take_ready(deadline, &[], &[(waiting, key)]).is_empty());
     }
 
     #[test]

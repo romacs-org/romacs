@@ -438,8 +438,8 @@ once its running turn ends (`romacs-agent-renew-soon')."
       record)))
 
 (defun romacs-agent-tools--subtree (session)
-  "Return SESSION and its descendants that still need cancellation.
-Visit even a finished coordinator, since its children may still run.
+  "Return SESSION and its descendants for cancellation, including retries.
+A cancelled task may still need its marker written or its harness stopped.
 Read the recorded links once, then walk them and the live children
 without waiting again.  Load an absent session only if its supervisor
 still has a socket."
@@ -451,8 +451,7 @@ still has a socket."
           (push id seen)
           (when-let* ((at (if (equal id (romacs-agent-id session)) session
                             (or (romacs-agent-loaded id)
-                                (and (file-exists-p (romacs-agent--host-socket id)) (romacs-agent-load-session id)))))
-                      ((not (romacs-agent-cancelled at))))
+                                (and (file-exists-p (romacs-agent--host-socket id)) (romacs-agent-load-session id))))))
             (push at found))
           (setq todo (append (mapcar #'romacs-agent-id (gethash id romacs-agent--children))
                              (gethash id recorded)
@@ -463,18 +462,25 @@ still has a socket."
   "Cancel the task ARGUMENTS name and every task under it: all marked
 first, so none's end wakes a parent being cancelled, then each stopped."
   (romacs-mcp-check-instance arguments)
-  (let* ((child (romacs-agent-tools--known (gethash "taskId" arguments)))
-         (tree (progn (romacs-agent-tools--own child (romacs-agent-tools--caller) "cancel it")
-                      (romacs-agent-tools--subtree child))))
-    (dolist (task tree)
-      (setf (romacs-agent-cancelled task) t)
-      (romacs-agent--clear-queue task)
-      ;; A restarted server knows it was cancelled.
-      (with-temp-file (expand-file-name "cancelled" (romacs-agent-dir task))))
-    (dolist (task tree)
-      ;; An idle one has no end of a run to tell its views.
-      (romacs-agent--raise task (list :type 'status :text "cancelled"))
-      (romacs-agent-stop task))
+  (let* ((caller (romacs-agent-tools--caller))
+         (child (romacs-agent-tools--own (romacs-agent-tools--known (gethash "taskId" arguments))
+                                         caller "cancel it"))
+         (tree (romacs-agent-tools--subtree child))
+         failure)
+    (unless (eq child (romacs-agent-loaded (romacs-agent-id child)))
+      (user-error "Task %s changed during cancellation. Try again" (romacs-agent-id child)))
+    (romacs-agent-tools--own child caller "cancel it")
+    (dolist (task tree) (setf (romacs-agent-cancelled task) t))
+    (cl-flet ((attempt (function &rest args)
+                (condition-case err (apply function args)
+                  ((error quit) (unless failure (setq failure err))))))
+      (dolist (task tree)
+        (attempt #'romacs-agent--clear-queue task)
+        (attempt (lambda () (with-temp-file (expand-file-name "cancelled" (romacs-agent-dir task))))))
+      (dolist (task tree)
+        (attempt #'romacs-agent--raise task (list :type 'status :text "cancelled"))
+        (attempt #'romacs-agent-stop task)))
+    (when failure (signal (car failure) (cdr failure)))
     (romacs-agent-tools--ack child)))
 
 (defun romacs-agent-tools--adopt-task (arguments)

@@ -8,8 +8,7 @@
 ;; The Lisp half of the `do-auto-save' subr (prims/autosave.rs), evaluated
 ;; once per VM with its prelude (prims/mod.rs `PRELUDES'), or by the subr
 ;; on first use in a VM without one. It transcribes
-;; fileio.c:6315-6516 over the native `romacs--auto-save-1' (auto_save_1,
-;; which sets `auto_saving'), `romacs--auto-save-done' (its unwind),
+;; fileio.c:6315-6516 over the native `romacs--auto-save-modes',
 ;; `romacs--auto-saved-tick' (BUF_AUTOSAVE_MODIFF = BUF_MODIFF),
 ;; `romacs--auto-save-failure-time' and `romacs--write-auto-save-list'
 ;; (the stdio stream of `auto-save-list-file-name').
@@ -17,6 +16,16 @@
 ;;; Code:
 
 (progn
+(defvar romacs--auto-save-write nil
+  "During an auto-save, the source buffer and creation mode as (BUFFER . MODE).
+The native `write-region' uses this binding only in BUFFER.")
+
+(defun romacs--auto-save-1 ()
+  "Write this buffer with auto-save settings local to this write."
+  (let ((romacs--auto-save-write (cons (current-buffer) (romacs--auto-save-modes))))
+    (write-region nil nil buffer-auto-save-file-name nil
+                  (if auto-save-visited-file-name t 'lambda) nil nil)))
+
 (defun romacs--auto-save-list-file ()
   "`auto-save-list-file-name' expanded, its directory made private when it
 is missing (do_auto_save_make_dir, its failure ignored)."
@@ -80,7 +89,8 @@ ANNOUNCE says \"Auto-saving...\" first; OLD is current again after a save."
             (sleep-for 1)
             'shrunk)
         (when announce (message "Auto-saving..."))
-        (let ((outcome (condition-case err
+        (let ((tick (buffer-modified-tick))
+              (outcome (condition-case err
                            (progn (romacs--auto-save-1) 'saved)
                          (t
                           ;; auto_save_error
@@ -89,8 +99,11 @@ ANNOUNCE says \"Auto-saving...\" first; OLD is current again after a save."
                                            (format "Auto-saving %s: %s" (buffer-name) (error-message-string err))
                                            :error)
                           'failed))))
-          (with-current-buffer b (romacs--auto-saved-tick))
-          (setq buffer-saved-size (buffer-size))
+          ;; An unlock or file handler can edit B after writing its bytes.
+          (with-current-buffer b
+            (when (= tick (buffer-modified-tick))
+              (romacs--auto-saved-tick)
+              (setq buffer-saved-size (buffer-size))))
           (set-buffer old)
           ;; More than a minute: an NFS failure that timed out.
           (let ((after (time-convert nil 'integer)))
@@ -133,7 +146,6 @@ once ours had time to be read."
                                                          (not (or auto-saved no-message)))))
                   (when (memq outcome '(saved failed)) (setq auto-saved t))
                   (when (eq outcome 'failed) (setq error-occurred t)))))))
-      (romacs--auto-save-done)
       (when listfile (romacs--write-auto-save-list listfile list-text)))
     (setq quit-flag oquit)
     (when (and auto-saved (not no-message))

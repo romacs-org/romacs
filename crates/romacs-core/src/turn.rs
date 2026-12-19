@@ -41,6 +41,8 @@ pub enum Wait {
     },
     /// Until the claim is handed to this turn.
     Claim(ClaimKey),
+    /// Until handoff or the waiting call's budget runs out.
+    ClaimUntil { key: ClaimKey, deadline: Instant },
 }
 
 /// Why a parked turn resumes.
@@ -50,6 +52,8 @@ pub enum Woke {
     Polled(Vec<i16>),
     /// The resource it waited on is now claimed for it.
     Claimed(ClaimKey),
+    /// Its call deadline is due while the claim is still outstanding.
+    ClaimDeadline,
     /// C-g in its buffer: it quits at this wait.
     Quit,
 }
