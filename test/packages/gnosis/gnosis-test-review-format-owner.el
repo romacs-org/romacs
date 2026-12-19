@@ -11,179 +11,216 @@
 (require 'gnosis-model-test-support)
 (require 'gnosis-image-test-support)
 
-(defun gnosis-test-format--case (mode kind phase mutation &optional native)
-  "Exercise MODE, KIND and formatting PHASE across MUTATION.
-With NATIVE non-nil, use the real typed reader.  Media attachment and pixels
-are substituted explicitly; lifetime hooks remain native.  Each Org format
-of a string (`gnosis-org-format-string') runs the mutation first, as a user
-Org hook may: the hidden Org buffer runs Org's own hooks only once."
-  (gnosis-test-with-db
-    (save-window-excursion
-      (gnosis-test-active-owner--seed mode)
-      (let* ((id (cond ((member kind '("model" "model-name")) (gnosis-test-model--add))
-                       ((member kind '("image-region" "image-occlusion")) (gnosis-test-image--add))
-                       (t 222)))
-             (gnosis-review-buffer-name "*gnosis-format-owner*")
-             (owner (gnosis-review--setup-buffer (list id) mode))
-             (positive (memq mutation '(unchanged rename)))
-             (formats 0) (inputs 0) (preparations 0)
-             (database gnosis-db)
-             before fired answer failure draft map successor)
-        (unwind-protect
-            (progn
-              (switch-to-buffer owner)
-              (gnosis-test-content--state mode)
-              (setf (gnosis-review-state-remaining gnosis-review--state) (list id)
-                    (gnosis-review-state-selected gnosis-review--state) (list id))
-              (gnosis-review--save-session gnosis-review--state)
-              (cond
-               ((equal kind "model-name")
-                (gnosis-update 'themata '(= type "model-name") `(= id ,id))
-                (let ((hypothesis (gnosis-get 'hypothesis 'themata `(= id ,id))))
-                  (gnosis-update 'themata
-                                 `(= hypothesis ,(cons (car hypothesis) (cons "triangle" (cdr hypothesis))))
-                                 `(= id ,id)))
-                (gnosis-update 'themata '(= answer '("old")) `(= id ,id)))
-               ((equal kind "image-occlusion")
-                (gnosis-update 'themata '(= type "image-occlusion") `(= id ,id))
-                (gnosis-update 'themata `(= hypothesis ,(append (gnosis-get 'hypothesis 'themata `(= id ,id)) '("left"))) `(= id ,id))
-                (gnosis-update 'themata '(= answer '("old")) `(= id ,id)))
-               ((= id 222)
-                (gnosis-update 'themata `(= type ,(if (equal kind "self-grade") "basic" kind)) '(= id 222))
-                (when (member kind '("cloze" "mcq" "mc-cloze"))
-                  (gnosis-update 'themata '(= hypothesis '("old" "new")) '(= id 222)))))
-              (setq before (gnosis-test-content--evidence))
-              (should (nth (if (eq mode 'due) 0 1) before))
-              (should (nth 3 before))
-              (let* ((gnosis-review-basic-input (if (equal kind "self-grade") 'self-grade 'typed))
-                     (on-format
-                      (lambda ()
-                              (cl-incf formats)
-                              (when (= formats (pcase phase
-                                                 ('prompt 1)
-                                                 ('reveal 2)
-                                                 (_ (if (member kind '("cloze" "mc-cloze" "image-occlusion")) 3 2))))
-                                (setq fired t)
-                                (with-current-buffer owner
-                                  (pcase mutation
-                                    ('rename (setq draft (gnosis-test-active-owner--rename)))
-                                    ((or 'associated 'detached)
-                                     (gnosis-test-active-owner--repurpose (eq mutation 'detached)))
-                                    ((or 'database 'content 'state 'checkpoint)
-                                     (pcase mutation
-                                       ('database
-                                        (setq gnosis-db (gnosis-sqlite-open
-                                                         (expand-file-name "gnosis.db" gnosis-dir))))
-                                       ('content (gnosis-update 'themata '(= keimenon "Changed question") `(= id ,id)))
-                                       ('state (setf (gnosis-review-state-event-id gnosis-review--state) "replacement-event"))
-                                       ('checkpoint
-                                        (let ((replacement (copy-gnosis-review-state gnosis-review--state)))
-                                          (setf (gnosis-review-state-session-id replacement) "replacement-session")
-                                          (gnosis-review--save-session replacement))
-                                        (let ((after (gnosis-test-content--evidence)))
-                                          (should (equal (seq-take before 3) (seq-take after 3)))
-                                          (setq before after))))
-                                     (erase-buffer) (insert "Successor unsaved text")
-                                     (setq-local header-line-format "Successor header")
-                                     (use-local-map (make-sparse-keymap)))
-                                    ((or 'mode 'setup)
-                                     (let ((state gnosis-review--state))
-                                       (if (eq mutation 'mode)
-                                           (progn (fundamental-mode) (gnosis-mode))
-                                         (gnosis-review--setup-buffer (list id) mode))
-                                       (setq gnosis-review--state state))
-                                     (erase-buffer) (insert "Successor unsaved text")
-                                     (setq-local header-line-format "Successor header")
-                                     (use-local-map (make-sparse-keymap))))
-                                  (setq successor (or draft owner)
-                                        map (with-current-buffer successor (current-local-map)))))))
-                     (format-string (symbol-function 'gnosis-org-format-string))
-                     (reader (symbol-function 'gnosis--read-string-with-input-method))
-                     (choice-reader (symbol-function 'read-char-choice))
-                     (completion-reader (symbol-function 'gnosis-completing-read))
-                     (recursive-input (symbol-function 'recursive-edit)))
-                (cl-letf (((symbol-function 'gnosis-org-format-string)
-                           (lambda (str) (funcall on-format) (funcall format-string str)))
-                          ((symbol-function 'gnosis--read-string-with-input-method)
-                           (lambda (&rest args) (cl-incf inputs)
-                             (if native (apply reader args) "old")))
-                          ((symbol-function 'gnosis-completing-read)
-                           (lambda (&rest args) (cl-incf inputs)
-                             (if native (apply completion-reader args) "old")))
-                          ((symbol-function 'read-char-choice)
-                           (lambda (prompt &rest args) (cl-incf inputs)
-                             (if native (apply choice-reader prompt args)
-                               (if (string-prefix-p "Recall first" prompt) ?\s ?y))))
-                          ((symbol-function 'gnosis-image--decode) (lambda (_) '(image :type png)))
-                          ((symbol-function 'gnosis-image-mask) (lambda (&rest _) "[test mask]"))
-                          ((symbol-function 'gnosis-image-input)
-                           (lambda (&rest _) (cl-incf inputs) '(nil "left")))
-                          ((symbol-function 'gnosis-model-prepare)
-                           (lambda (&rest _) (cl-incf preparations) nil))
-                          ((symbol-function 'recursive-edit)
-                           (lambda ()
-                             (cl-incf inputs)
-                             (cl-labels ((settle ()
-                                           (with-current-buffer owner
-                                             (let* ((context gnosis-review--model-context)
-                                                    (row (car (gnosis-review--answer-thema id))))
-                                               (setf (plist-get context :fields)
-                                                     (gnosis-model-fields (nth 0 row) (nth 2 row) (nth 3 row))
-                                                     (plist-get context :input) "old"
-                                                     (plist-get context :selection) '(:id "triangle" :mesh "triangle" :face 0 :point (0 0 0))
-                                                     (plist-get context :view) '(0 -90 1)
-                                                     (plist-get context :result) (cons t (gnosis-review-algorithm id t)))))))
-                               (if (not native) (settle)
-                                 (let ((timer (run-at-time 0.01 nil
-                                                           (lambda () (settle) (exit-recursive-edit)))))
-                                   (unwind-protect (funcall recursive-input)
-                                     (cancel-timer timer))))))))
-                  (condition-case err
-                      (setq answer (funcall (intern (concat "gnosis-review-" (if (equal kind "self-grade") "basic" kind))) id))
-                    (user-error (setq failure err)))))
+(defun gnosis-test-format--seed (mode kind)
+  "Commit accepted MODE evidence and a checkpoint for KIND.  Return its ID."
+  (gnosis-sqlite-with-transaction gnosis-db
+    (gnosis-test-active-owner--seed mode)
+    (let ((id (cond ((member kind '("model" "model-name")) (gnosis-test-model--add))
+                    ((member kind '("image-region" "image-occlusion")) (gnosis-test-image--add))
+                    (t 222))))
+      (with-temp-buffer
+        (gnosis-test-content--state mode)
+        (setf (gnosis-review-state-remaining gnosis-review--state) (list id)
+              (gnosis-review-state-selected gnosis-review--state) (list id))
+        (gnosis-review--save-session gnosis-review--state))
+      (cond
+       ((equal kind "model-name")
+        (gnosis-update 'themata '(= type "model-name") `(= id ,id))
+        (let ((hypothesis (gnosis-get 'hypothesis 'themata `(= id ,id))))
+          (gnosis-update 'themata
+                         `(= hypothesis ,(cons (car hypothesis) (cons "triangle" (cdr hypothesis))))
+                         `(= id ,id)))
+        (gnosis-update 'themata '(= answer '("old")) `(= id ,id)))
+       ((equal kind "image-occlusion")
+        (gnosis-update 'themata '(= type "image-occlusion") `(= id ,id))
+        (let ((hypothesis (gnosis-get 'hypothesis 'themata `(= id ,id))))
+          (gnosis-update 'themata `(= hypothesis ,(append hypothesis '("left"))) `(= id ,id)))
+        (gnosis-update 'themata '(= answer '("old")) `(= id ,id)))
+       ((= id 222)
+        (gnosis-update 'themata `(= type ,(if (equal kind "self-grade") "basic" kind)) '(= id 222))
+        (when (member kind '("cloze" "mcq" "mc-cloze"))
+          (gnosis-update 'themata '(= hypothesis '("old" "new")) '(= id 222)))))
+      id)))
+
+(defun gnosis-test-format--mutate (mutation id mode)
+  "Apply MUTATION in the owner of ID in MODE.  Return a foreign draft if renamed."
+  (pcase mutation
+    ('rename (gnosis-test-active-owner--rename))
+    ((or 'associated 'detached)
+     (gnosis-test-active-owner--repurpose (eq mutation 'detached))
+     nil)
+    ('unchanged nil)
+    (_
+     (pcase-exhaustive mutation
+       ('database (setq gnosis-db (gnosis-sqlite-open (expand-file-name "gnosis.db" gnosis-dir))))
+       ('content (gnosis-update 'themata '(= keimenon "Changed question") `(= id ,id)))
+       ('state (setf (gnosis-review-state-event-id gnosis-review--state) "replacement-event"))
+       ('checkpoint
+        (let ((replacement (copy-gnosis-review-state gnosis-review--state)))
+          (setf (gnosis-review-state-session-id replacement) "replacement-session")
+          (gnosis-review--save-session replacement)))
+       ((or 'mode 'setup)
+        (let ((state gnosis-review--state))
+          (if (eq mutation 'mode)
+              (progn (fundamental-mode) (gnosis-mode))
+            (gnosis-review--setup-buffer (list id) mode))
+          (setq gnosis-review--state state))))
+     (erase-buffer)
+     (insert "Successor unsaved text")
+     (setq-local header-line-format "Successor header")
+     (use-local-map (make-sparse-keymap))
+     nil)))
+
+(defun gnosis-test-format--model-input (owner id native recursive-input)
+  "Settle ID in OWNER, using RECURSIVE-INPUT when NATIVE."
+  (cl-labels ((settle ()
+                (with-current-buffer owner
+                  (let* ((context gnosis-review--model-context)
+                         (row (car (gnosis-review--answer-thema id))))
+                    (setf (plist-get context :fields)
+                          (gnosis-model-fields (nth 0 row) (nth 2 row) (nth 3 row))
+                          (plist-get context :input) "old"
+                          (plist-get context :selection) '(:id "triangle" :mesh "triangle" :face 0 :point (0 0 0))
+                          (plist-get context :view) '(0 -90 1)
+                          (plist-get context :result) (cons t (gnosis-review-algorithm id t)))))))
+    (if (not native) (settle)
+      (let ((timer (run-at-time 0.01 nil
+                                (lambda () (settle) (exit-recursive-edit)))))
+        (unwind-protect (funcall recursive-input)
+          (cancel-timer timer))))))
+
+(defun gnosis-test-format--review (kind id on-format native)
+  "Run KIND on ID with ON-FORMAT before each Org format.
+Use real readers when NATIVE.  Return answer, failure and interaction counts."
+  (let* ((owner (current-buffer))
+         (inputs 0) (preparations 0) answer failure
+         (type (if (equal kind "self-grade") "basic" kind))
+         (gnosis-review-basic-input (if (equal kind "self-grade") 'self-grade 'typed))
+         (format-string (symbol-function 'gnosis-org-format-string))
+         (reader (symbol-function 'gnosis--read-string-with-input-method))
+         (choice-reader (symbol-function 'read-char-choice))
+         (completion-reader (symbol-function 'gnosis-completing-read))
+         (recursive-input (symbol-function 'recursive-edit)))
+    (cl-letf (((symbol-function 'gnosis-org-format-string)
+               (lambda (str) (funcall on-format) (funcall format-string str)))
+              ((symbol-function 'gnosis--read-string-with-input-method)
+               (lambda (&rest args) (cl-incf inputs)
+                 (if native (apply reader args) "old")))
+              ((symbol-function 'gnosis-completing-read)
+               (lambda (&rest args) (cl-incf inputs)
+                 (if native (apply completion-reader args) "old")))
+              ((symbol-function 'read-char-choice)
+               (lambda (prompt &rest args) (cl-incf inputs)
+                 (if native (apply choice-reader prompt args)
+                   (if (string-prefix-p "Recall first" prompt) ?\s ?y))))
+              ((symbol-function 'gnosis-image--decode) (lambda (_) '(image :type png)))
+              ((symbol-function 'gnosis-image-mask) (lambda (&rest _) "[test mask]"))
+              ((symbol-function 'gnosis-image-input)
+               (lambda (&rest _) (cl-incf inputs) '(nil "left")))
+              ((symbol-function 'gnosis-model-prepare)
+               (lambda (&rest _) (cl-incf preparations) nil))
+              ((symbol-function 'recursive-edit)
+               (lambda ()
+                 (cl-incf inputs)
+                 (gnosis-test-format--model-input owner id native recursive-input))))
+      (condition-case err
+          (setq answer (funcall (intern (concat "gnosis-review-" type)) id))
+        (user-error (setq failure err))))
+    (list answer failure inputs preparations)))
+
+(defun gnosis-test-format--check (result kind phase mutation draft map)
+  "Check RESULT and successor DRAFT and MAP after KIND, PHASE and MUTATION."
+  (pcase-let ((`(,answer ,failure ,inputs ,preparations) result))
+    (if (memq mutation '(unchanged rename))
+        (progn
+          (should-not failure)
+          (should (car answer))
+          (should (> inputs 0))
+          (when draft (gnosis-test-active-owner--draft-unchanged draft map)))
+      (should failure)
+      (should-not answer)
+      (when (eq phase 'prompt) (should (= inputs 0)) (should (= preparations 0)))
+      (when (equal kind "self-grade") (should (= inputs (if (eq phase 'prompt) 0 1))))
+      (should (equal "Successor unsaved text" (buffer-string)))
+      (should (eq map (current-local-map)))
+      (should (equal "Successor header" header-line-format)))))
+
+(defun gnosis-test-format--case (mode kind phase mutation id &optional native)
+  "Exercise MODE, KIND and PHASE across MUTATION for ID with optional NATIVE input."
+  (let* ((gnosis-review-buffer-name "*gnosis-format-owner*")
+         (owner (gnosis-review--setup-buffer (list id) mode))
+         (database gnosis-db)
+         (target (pcase phase
+                   ('prompt 1)
+                   ('reveal 2)
+                   (_ (if (member kind '("cloze" "mc-cloze" "image-occlusion")) 3 2))))
+         (formats 0) before fired draft map)
+    (unwind-protect
+        (progn
+          (switch-to-buffer owner)
+          (setq-local gnosis-review--state (gnosis-review--read-session))
+          (should (gnosis-review-state-persistent-p gnosis-review--state))
+          (should (equal (gnosis-review-state-remaining gnosis-review--state) (list id)))
+          (setq before (gnosis-test-content--evidence))
+          (should (nth (if (eq mode 'due) 0 1) before))
+          (should (nth 3 before))
+          (cl-labels ((on-format ()
+                        (when (= (cl-incf formats) target)
+                          (setq fired t)
+                          (with-current-buffer owner
+                            (setq draft (gnosis-test-format--mutate mutation id mode)
+                                  map (with-current-buffer (or draft owner) (current-local-map)))
+                            (when (eq mutation 'checkpoint)
+                              (let ((after (gnosis-test-content--evidence)))
+                                (should (equal (seq-take before 3) (seq-take after 3)))
+                                (setq before after)))))))
+            (let ((result (gnosis-test-format--review kind id #'on-format native)))
               (should fired)
               (should (equal before (gnosis-test-content--evidence)))
-              (if positive
-                  (progn
-                    (should-not failure)
-                    (should (car answer))
-                    (should (> inputs 0))
-                    (when draft (gnosis-test-active-owner--draft-unchanged draft map)))
-                (should failure)
-                (should-not answer)
-                (when (eq phase 'prompt) (should (= inputs 0)) (should (= preparations 0)))
-                (when (equal kind "self-grade") (should (= inputs (if (eq phase 'prompt) 0 1))))
-                (should (equal "Successor unsaved text" (buffer-string)))
-                (should (eq map (current-local-map)))
-                (should (equal "Successor header" header-line-format))))
-          (unless (eq database gnosis-db)
-            (gnosis-sqlite-close gnosis-db)
-            (setq gnosis-db database))
-          (dolist (buffer (list owner draft))
-            (when (buffer-live-p buffer)
-              (with-current-buffer buffer (set-buffer-modified-p nil))
-              (kill-buffer buffer))))))))
+              (gnosis-test-format--check result kind phase mutation draft map))))
+      (unless (eq database gnosis-db)
+        (gnosis-sqlite-close gnosis-db)
+        (setq gnosis-db database))
+      (dolist (buffer (list owner draft))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (set-buffer-modified-p nil))
+          (kill-buffer buffer))))))
+
+(defun gnosis-test-format--cases (mode kind phases mutations)
+  "Run PHASES and MUTATIONS against one committed MODE and KIND fixture.
+A second database handle must see the same checkpoint.  Roll back only
+after each fresh owner has checked the evidence on its active handle."
+  (gnosis-test-with-db
+    (let ((id (gnosis-test-format--seed mode kind)))
+      (dolist (phase phases)
+        (dolist (mutation mutations)
+          (ert-info ((format "%s %s %s %s" mode kind phase mutation))
+            (sqlite-execute gnosis-db "SAVEPOINT format_case")
+            (unwind-protect
+                (save-window-excursion
+                  (gnosis-test-format--case mode kind phase mutation id))
+              (sqlite-execute gnosis-db "ROLLBACK TO format_case")
+              (sqlite-execute gnosis-db "RELEASE format_case"))))))))
 
 (ert-deftest gnosis-format-owner-model-prompt ()
   "Model formatting cannot replace a retired destination or start preparation."
   (dolist (mode '(due practice))
-    (gnosis-test-format--case mode "model" 'prompt 'detached)))
+    (gnosis-test-format--cases mode "model" '(prompt) '(detached))))
 
 (ert-deftest gnosis-format-owner-basic-explanation ()
   "Explanation formatting cannot append to a successor or return a result."
   (dolist (mode '(due practice))
-    (gnosis-test-format--case mode "basic" 'explanation 'detached)))
+    (gnosis-test-format--cases mode "basic" '(explanation) '(detached))))
 
 (ert-deftest gnosis-format-owner-native-type-matrix ()
   "Every native type guards prompt, reveal and explanation formatting."
   (dolist (mode '(due practice))
     (dolist (kind '("basic" "self-grade" "mcq" "cloze" "mc-cloze"
                     "model" "model-name" "image-region" "image-occlusion"))
-      (dolist (phase (append '(prompt explanation)
-                             (when (member kind '("cloze" "mc-cloze" "image-occlusion")) '(reveal))))
-        (dolist (mutation '(associated detached mode setup unchanged rename))
-          (ert-info ((format "%s %s %s %s" mode kind phase mutation))
-            (gnosis-test-format--case mode kind phase mutation)))))))
+      (gnosis-test-format--cases
+       mode kind (append '(prompt explanation)
+                         (when (member kind '("cloze" "mc-cloze" "image-occlusion")) '(reveal)))
+       '(associated detached mode setup unchanged rename)))))
 
 (ert-deftest gnosis-format-owner-shared-standalone-sinks ()
   "Standalone renderers validate before writing, but allow renamed owners."
@@ -378,10 +415,8 @@ Org hook may: the hidden Org buffer runs Org's own hooks only once."
   (dolist (mode '(due practice))
     (dolist (kind '("basic" "self-grade" "mcq" "cloze" "mc-cloze"
                     "model" "model-name" "image-region" "image-occlusion"))
-      (dolist (phase '(prompt explanation))
-        (dolist (mutation '(database content state checkpoint))
-          (ert-info ((format "%s %s %s %s" mode kind phase mutation))
-            (gnosis-test-format--case mode kind phase mutation)))))))
+      (gnosis-test-format--cases mode kind '(prompt explanation)
+                                 '(database content state checkpoint)))))
 
 (provide 'gnosis-test-review-format-owner)
 ;;; gnosis-test-review-format-owner.el ends here
