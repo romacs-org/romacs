@@ -39,7 +39,7 @@ fn plain(ch: char) -> bool {
     use Script::{Common, Cyrillic, Greek, Han, Hiragana, Katakana, Latin};
 
     ch.is_ascii()
-        || matches!(ch, '\u{ad}' | '\u{200b}')
+        || ch == '\u{ad}'
         // Private-use icon glyphs are strong L and have no script shaping.
         || matches!(ch, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}')
         || (ch != '\u{200e}'

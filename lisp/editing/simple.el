@@ -8441,11 +8441,12 @@ even beep.)"
     (if arg
         (vertical-motion (prefix-numeric-value arg))
       (romacs--move-to-visual-row-end t)
-      (when (= (point) opoint)
+      (when (and (= (point) opoint) (eq (char-after) ?\n))
         (vertical-motion 1)))
-    (kill-region opoint (if (and kill-whole-line (= (following-char) ?\n))
-			    (1+ (point))
-			  (point)))))
+    (unless (= (point) opoint)
+      (kill-region opoint (if (and kill-whole-line (= (following-char) ?\n))
+                              (1+ (point))
+                            (point))))))
 
 (defun next-logical-line (&optional arg try-vscroll)
   "Move cursor vertically down ARG lines.

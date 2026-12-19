@@ -99,12 +99,45 @@
       (vertical-motion 0)
       (should (= (point) 4)))))
 
-(defun romacs-test-wrap-kill (sep caret)
+(ert-deftest romacs-visual-row-direct-kill-at-trailing-click ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((text (concat "aא " (make-string (* 3 (window-width)) ?ב)))
+            (kill-ring '("saved"))
+            (kill-whole-line nil)
+            (last-command nil))
+        (insert text)
+        (visual-line-mode 1)
+        (set-window-start nil 1)
+        (romacs-test-wrap-click)
+        (call-interactively (key-binding "\C-k"))
+        (should (equal (buffer-string) text))
+        (should (equal kill-ring '("saved")))
+        (should (= (point) 4))
+        (vertical-motion 0)
+        (should (= (point) 4))))))
+
+(ert-deftest romacs-visual-row-direct-kill-at-newline ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "א\nب")
+      (visual-line-mode 1)
+      (goto-char 2)
+      (let ((kill-ring nil)
+            (kill-whole-line nil)
+            (last-command nil))
+        (call-interactively (key-binding "\C-k"))
+        (should (equal (buffer-string) "אب"))
+        (should (equal (car kill-ring) "\n"))))))
+
+(defun romacs-test-wrap-kill (head sep tail caret)
   (save-window-excursion
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (when (= sep #x200b) (setq-local glyphless-char-display nil))
-      (let ((text (concat "aא" (string sep) (make-string (* 3 (window-width)) ?ב)))
+      (let ((text (concat head (string sep) (make-string (* 3 (window-width)) tail)))
             (kill-ring nil)
             (kill-whole-line nil)
             (last-command nil))
@@ -128,10 +161,13 @@
         (should (equal (buffer-string) text))))))
 
 (ert-deftest romacs-visual-row-kill-after-trailing-click ()
-  (romacs-test-wrap-kill ?\s 3))
+  (romacs-test-wrap-kill "aא" ?\s ?ב 3))
 
 (ert-deftest romacs-visual-row-kill-after-zero-width-break ()
-  (romacs-test-wrap-kill #x200b 2))
+  (romacs-test-wrap-kill "aא" #x200b ?ב 2))
+
+(ert-deftest romacs-visual-row-ltr-zero-width-break ()
+  (romacs-test-wrap-kill "aa" #x200b ?b 2))
 
 (ert-deftest romacs-visual-row-trailing-directional-mark ()
   (save-window-excursion

@@ -37,6 +37,7 @@ fn row_end_distinguishes_the_last_logical_stop_from_the_edit_limit() {
     let ctx = hold.ctx(50, 100.0, LineWrap::Word, Hscroll::default());
     for (text, caret, limit) in [
         ("aא בבבבב", 3, 4),
+        ("aa\u{200b}bbbbb", 1, 5),
         ("aא\u{200b}בבבבב", 1, 6),
         ("aאב\u{200b}בבבבב", 3, 8),
         ("aب\u{64e}\u{200b}تتتتت", 1, 8),
