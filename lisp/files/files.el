@@ -3311,54 +3311,7 @@ ARC\\|ZIP\\|LZH\\|LHA\\|ZOO\\|[JEW]AR\\|XPI\\|RAR\\|CBR\\|7Z\\|SQUASHFS\\)\\'" .
     ;; The following should come after the ChangeLog pattern
     ;; for the sake of ChangeLog.1, etc.
     ;; and after the .scm.[0-9] and CVS' <file>.<rev> patterns too.
-    ("\\.[1-9]\\'" . nroff-mode)
-    ;; Image file types probably supported by `image-convert'.
-    ("\\.avif\\'" . image-mode)
-    ("\\.art\\'" . image-mode)
-    ("\\.avs\\'" . image-mode)
-    ("\\.bmp\\'" . image-mode)
-    ("\\.cmyk\\'" . image-mode)
-    ("\\.cmyka\\'" . image-mode)
-    ("\\.crw\\'" . image-mode)
-    ("\\.dcm\\'" . image-mode)
-    ("\\.dcr\\'" . image-mode)
-    ("\\.dcx\\'" . image-mode)
-    ("\\.dng\\'" . image-mode)
-    ("\\.dpx\\'" . image-mode)
-    ("\\.fax\\'" . image-mode)
-    ("\\.heic\\'" . image-mode)
-    ("\\.hrz\\'" . image-mode)
-    ("\\.icb\\'" . image-mode)
-    ("\\.icc\\'" . image-mode)
-    ("\\.icm\\'" . image-mode)
-    ("\\.ico\\'" . image-mode)
-    ("\\.icon\\'" . image-mode)
-    ("\\.jbg\\'" . image-mode)
-    ("\\.jbig\\'" . image-mode)
-    ("\\.jng\\'" . image-mode)
-    ("\\.jnx\\'" . image-mode)
-    ("\\.miff\\'" . image-mode)
-    ("\\.mng\\'" . image-mode)
-    ("\\.mvg\\'" . image-mode)
-    ("\\.otb\\'" . image-mode)
-    ("\\.p7\\'" . image-mode)
-    ("\\.pcx\\'" . image-mode)
-    ("\\.pdb\\'" . image-mode)
-    ("\\.pfa\\'" . image-mode)
-    ("\\.pfb\\'" . image-mode)
-    ("\\.picon\\'" . image-mode)
-    ("\\.pict\\'" . image-mode)
-    ("\\.rgb\\'" . image-mode)
-    ("\\.rgba\\'" . image-mode)
-    ("\\.six\\'" . image-mode)
-    ("\\.tga\\'" . image-mode)
-    ("\\.wbmp\\'" . image-mode)
-    ("\\.wmf\\'" . image-mode)
-    ("\\.wpg\\'" . image-mode)
-    ("\\.xcf\\'" . image-mode)
-    ("\\.xmp\\'" . image-mode)
-    ("\\.xwd\\'" . image-mode)
-    ("\\.yuv\\'" . image-mode))
+    ("\\.[1-9]\\'" . nroff-mode))
   "Alist of file name patterns vs corresponding major mode functions.
 Each element looks like (REGEXP . FUNCTION) or (REGEXP FUNCTION NON-NIL).
 \(NON-NIL stands for anything that is not nil; the value does not matter.)
@@ -3513,8 +3466,18 @@ If FUNCTION is nil, then it is not called.  (That is a way of saying
 \"allow `auto-mode-alist' to decide for these files.\")")
 (put 'magic-mode-alist 'risky-local-variable t)
 
+(defvar image-use-external-converter)
+(declare-function image-converter-file-p "image-converter" (file))
+
+(defun files--convertible-image-p ()
+  (and (bound-and-true-p image-use-external-converter)
+       buffer-file-name
+       (require 'image-converter)
+       (image-converter-file-p (file-name-sans-versions buffer-file-name))))
+
 (defvar magic-fallback-mode-alist
   `((image-type-auto-detected-p . image-mode)
+    (files--convertible-image-p . image-mode)
     ("\\(PK00\\)?[P]K\003\004" . archive-mode) ; zip
     ;; The < comes before the groups (but the first) to reduce backtracking.
     ;; TODO: UTF-16 <?xml may be preceded by a BOM 0xff 0xfe or 0xfe 0xff.
