@@ -3,6 +3,8 @@
 only when it is whole and green and passed each test the stage would run."""
 import copy
 import hashlib
+import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -58,6 +60,24 @@ def receipt(passed=PASSED, **changes):
             'suites': copy.deepcopy(SUITES), 'selected': counts, 'passed': sorted(passed),
             'outcomes': {s: {'started': n, 'ok': n, 'failed': 0, 'timeout': 0, 'ignored': 0} for s, n in counts.items()},
             **changes}
+
+
+class MakeEnvironment(unittest.TestCase):
+    def test_make_preserves_timeout_presence_for_gate_receipt_reuse(self):
+        env = os.environ.copy()
+        for key in ('EMACS_TEST_TIMEOUT', 'MAKEFLAGS', 'MAKEOVERRIDES', 'MFLAGS'):
+            env.pop(key, None)
+        probe = """import os; print(repr(os.getenv("EMACS_TEST_TIMEOUT")))"""
+
+        def timeout(target, *args):
+            return subprocess.check_output(
+                ['make', '-s', '--no-print-directory', target, f"PYTHON={sys.executable} -c '{probe}'", *args],
+                cwd=ROOT, env=env, text=True).strip()
+
+        self.assertEqual(timeout('gate-full'), 'None')
+        self.assertEqual(timeout('check', 'EMACS_TEST_TIMEOUT=12'), "'12'")
+        env['EMACS_TEST_TIMEOUT'] = '15'
+        self.assertEqual(timeout('gate-full'), "'15'")
 
 
 class Validate(unittest.TestCase):

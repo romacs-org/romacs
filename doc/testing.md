@@ -148,8 +148,8 @@ python3 tools/dev-check --gate-run DIR
 Keep the same checkout and environment. If the gate used `--group NAME`
 or `--oracle PATH`, pass `--gate-group NAME` or `--oracle PATH` respectively.
 For example, `make gate-full` normally forwards a set `ROMACS_GNU_ORACLE`
-as an explicit override and exports `EMACS_TEST_TIMEOUT` even when empty.
-Preserve those settings. For lint use `--binary HOST` to avoid changing
+as an explicit override. Leave `EMACS_TEST_TIMEOUT` unset for both commands
+or provide the same value to both. For lint use `--binary HOST` to avoid changing
 `ROMACS_TEST_BINARY` between commands.
 
 Reuse covers the Rust stage only. The full workspace build unifies dependency
