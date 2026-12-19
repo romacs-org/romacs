@@ -371,6 +371,13 @@ class Select(unittest.TestCase):
                                 ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all) & test(/^(scaling)::/)')])
         self.assertIsNone(impact.quick_runs(['Cargo.lock'], self.root, self.metadata))
 
+    def test_quick_rename_uses_only_the_live_folded_module(self):
+        gone = 'crates/romacs-vm/tests/previous.rs'
+        self.assertIsNone(impact.quick_runs([gone], self.root, self.metadata))
+        plan = impact.quick_runs([gone, 'crates/romacs-vm/tests/quit_async.rs'], self.root, self.metadata)
+        self.assertEqual(plan, [('romacs-vm', ['--test', 'all'],
+                                 'binary_id(=romacs-vm::all) & test(/^(quit_async)::/)')])
+
     def test_quick_builds_only_the_targets_it_names(self):
         names = ['crates/romacs-vm/' + path for path in
                  ('src/request_code.rs', 'tests/quit_async.rs', 'tests/pane_header.rs', 'tests/plain.rs')]

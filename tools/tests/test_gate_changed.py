@@ -64,6 +64,10 @@ class ChangedFilter(unittest.TestCase):
         self.write('crates/romacs-vm/tests/quit_async.rs')
         self.assertEqual(self.selected(), impact.test_file('romacs-vm::quit_async') + ' | ' + ONLY_STRUCTURAL)
 
+    def test_host_backed_python_suite_selects_its_rust_runner(self):
+        self.write('tools/tests/test_elisp_runner.py')
+        self.assertIn(impact.test_file('romacs-vm::elisp_runner'), self.selected())
+
     def test_docs_and_test_commands_select_no_rust_tests(self):
         self.write('doc/x.org', 'AGENTS.md', 'tools/tests/test_x.py',
                    'crates/romacs-vm-gui/harness/perfbench/readme.py')
