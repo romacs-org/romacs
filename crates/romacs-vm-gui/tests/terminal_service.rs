@@ -128,14 +128,23 @@ fn real_shell_cwd_dimensions_resize_interrupt_and_final_drain() {
     });
     assert!(view.revision > initial_rev);
 
-    service.send(id, b"sleep 30\n").unwrap();
-    std::thread::sleep(Duration::from_millis(100));
-    service.send(id, &[3]).unwrap();
-    service
-        .send(id, b"printf 'INTERRUPTED\\n'; printf 'e\\314\\201X\\n'; printf 'LAST-OUTPUT\\n'; exit\n")
-        .unwrap();
+    // Let the first foreground child finish its read normally. Only the
+    // second should run the INT trap, installed before it announces itself.
+    let children = b"for phase in CONTROL ARMED; do \
+        /bin/sh -c 'trap \"echo INTERRUPTED; exit\" INT; echo; echo \"$0\"; read reply' \"$phase\"; \
+        done\n";
+    service.send(id, children).unwrap();
+    wait(&mut service, id, &mut view, |v| v.text.contains("\nCONTROL\n"));
+    service.send(id, b"\n").unwrap();
+    wait(&mut service, id, &mut view, |v| v.text.contains("\nARMED\n"));
+    assert!(!view.text.contains("\nINTERRUPTED\n"), "{}", view.text);
+    // Terminate both reads even if the shell defers a pending trap.
+    service.send(id, b"\x03\n").unwrap();
+    wait(&mut service, id, &mut view, |v| v.text.contains("\nINTERRUPTED\n"));
+
+    service.send(id, b"printf 'e\\314\\201X\\n'; printf 'LAST-OUTPUT\\n'; exit\n").unwrap();
     wait(&mut service, id, &mut view, |v| !v.state.running);
-    assert!(view.text.contains("INTERRUPTED"), "{}", view.text);
+    assert!(view.text.contains("\nINTERRUPTED\n"), "{}", view.text);
     assert!(view.text.contains("e\u{301}X"), "{}", view.text);
     assert!(view.text.contains("LAST-OUTPUT"), "{}", view.text);
     assert!(view.text.is_char_boundary(view.cursor_byte));
