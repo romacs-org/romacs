@@ -111,7 +111,7 @@ text carries."
 
 (defun romacs-agent-log-attach-view ()
   "Preview the link at point or browse the draft starting at its last attachment."
-  (interactive)
+  (interactive nil romacs-agent-log-mode romacs-agent-composer-mode)
   (let* ((draft (and (markerp romacs-agent-log--input) (>= (point) romacs-agent-log--input)))
          (file (and (not draft) (romacs-agent-log-links-local-file (point))))
          (buffer (if romacs-agent-log--floating romacs-agent-log--composer (current-buffer))))
