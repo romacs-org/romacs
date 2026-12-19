@@ -11,16 +11,26 @@
 //! other glyph keep the text area's clip, and every position stays its.
 use crate::px;
 use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer, Rect};
-use romacs_layout_input::WindowChrome;
+use romacs_layout_input::{InlineImage, WindowChrome};
 
 impl crate::Shown {
     /// Whether this gives way to the truncation glyph past a truncated
-    /// row's last column. A cluster's inside never does, nor a surface
-    /// (Romacs's own; GNU has none): a picture shows at its place, clipped
-    /// to the text area like any glyph, never as a `$`.
-    pub(crate) fn truncates(&self) -> bool {
-        !matches!(self, crate::Shown::Inside) && !matches!(self, crate::Shown::Image(image) if image.surface != 0)
+    /// row's last column. Keep a leading image available for panning.
+    pub(crate) fn truncates(&self, leading: bool) -> bool {
+        !matches!(self, crate::Shown::Inside) && !matches!(self, crate::Shown::Image(image) if leading || image.surface != 0)
     }
+}
+
+/// A numbered row shares its clip with the gutter. Crop the image source
+/// and its background together, leaving the full advance for point motion.
+pub(crate) fn crop_image(mut image: InlineImage, cut: f32) -> InlineImage {
+    let pixels = px::truncate(cut);
+    let body = pixels.saturating_sub(image.body_x).max(0).min(image.source.2);
+    image.width = image.width.saturating_sub(pixels);
+    image.body_x = image.body_x.saturating_sub(pixels).max(0);
+    image.source.0 = image.source.0.saturating_add(body);
+    image.source.2 -= body;
+    image
 }
 
 /// Pixels beside a window's text area, left and right.

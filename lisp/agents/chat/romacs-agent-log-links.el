@@ -238,6 +238,11 @@ where each piece is (CLEAN-BEG CLEAN-END BUF-BEG BUF-END)."
         cwd
       default-directory)))
 
+(defun romacs-agent-log-links-local-file (pos)
+  "Resolve a local link at POS against the session directory."
+  (when-let* ((file (nth 3 (romacs-agent-log-links-at pos))))
+    (romacs-markdown-local-file file (romacs-agent-log-links--base-dir))))
+
 (defun romacs-agent-log-links-open-at (pos)
   "Open the Markdown link at POS in another window; return non-nil if opened."
   (when-let* ((link (romacs-agent-log-links-at pos))

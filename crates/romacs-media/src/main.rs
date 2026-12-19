@@ -41,9 +41,13 @@ fn status(player: &Player) -> Value {
             info[name] = json!(number);
         }
     }
-    for (name, key) in [("audio", "aid"), ("subtitle", "sid")] {
+    for (name, key, language) in [("audio", "aid", "current-tracks/audio/lang"),
+                                  ("subtitle", "sid", "current-tracks/sub/lang")] {
         if let Some(id) = player.property(key) {
-            info[name] = Value::String(id);
+            info[name] = match player.property(language) {
+                Some(lang) if id != "no" && !lang.is_empty() => json!(format!("{id} ({lang})")),
+                _ => Value::String(id),
+            };
         }
     }
     info["pause"] = json!(player.property("pause").as_deref() == Some("yes"));
@@ -56,6 +60,10 @@ fn commands(
     requests: &Receiver<Value>,
 ) -> io::Result<bool> {
     for _ in 0..16 {
+        // Preserve the order of controls across the two commands of a replay.
+        if player.replaying() {
+            return Ok(true);
+        }
         match requests.try_recv() {
             Ok(request) => {
                 let id = request["id"].as_u64();

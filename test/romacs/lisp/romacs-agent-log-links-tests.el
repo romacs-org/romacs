@@ -35,6 +35,22 @@
              (ignore #'reply)
              ,@body))))))
 
+(ert-deftest romacs-agent-log-links-preview-never-stats-remote-target ()
+  (let ((exists (symbol-function 'file-exists-p)))
+    (cl-letf (((symbol-function 'file-exists-p)
+               (lambda (path)
+                 (should-not (string-prefix-p "/ssh:host:" path))
+                 (funcall exists path))))
+      (should-not (romacs-markdown-local-file "file:///ssh:host:/clip.mp4")))))
+
+(ert-deftest romacs-agent-log-links-preview-preserves-encoded-hash ()
+  (romacs-agent-log-links-tests--with 80
+    (reply "Look at [shot](file:///tmp/shot%231.png#L3-L4).")
+    (goto-char (point-min))
+    (search-forward "shot")
+    (backward-char)
+    (should (equal (romacs-agent-log-links-local-file (point)) "/tmp/shot#1.png"))))
+
 (ert-deftest romacs-agent-log-links-open-inline-file-and-conversation ()
   (let* ((dir (make-temp-file "romacs-chat-links-" t))
          (file (expand-file-name "sample.el" dir))
@@ -49,6 +65,7 @@
               (goto-char (point-min))
               (search-forward "sample")
               (backward-char 1)
+              (should (equal (romacs-agent-log-links-local-file (point)) file))
               (save-window-excursion
                 (romacs-agent-log-open)
                 (setq opened-buf (current-buffer))
@@ -58,6 +75,7 @@
               (goto-char (point-min))
               (search-forward "rel")
               (backward-char 1)
+              (should (equal (romacs-agent-log-links-local-file (point)) file))
               (save-window-excursion
                 (romacs-agent-log-open)
                 (should (= (line-number-at-pos) 2)))

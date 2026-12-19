@@ -103,7 +103,15 @@ const KEYS: &[&str] = &[
     "vid",
     "aid",
     "sid",
+    "current-tracks/audio/lang",
+    "current-tracks/sub/lang",
 ];
+
+#[derive(PartialEq)]
+enum Replay {
+    Seeking(u64),
+    Resuming(u64),
+}
 
 pub(crate) struct Player {
     api: Api,
@@ -111,6 +119,7 @@ pub(crate) struct Player {
     renderer: Handle,
     wake: Box<Wake>,
     values: [Option<String>; KEYS.len()],
+    replay: Option<Replay>,
 }
 
 extern "C" fn notify(data: Handle) {
@@ -135,6 +144,7 @@ impl Player {
             renderer: null_mut(),
             wake: Box::new(Box::new(wake)),
             values: Default::default(),
+            replay: None,
         };
         player.initialize()?;
         Ok(player)
@@ -181,7 +191,38 @@ impl Player {
         Ok(())
     }
 
-    pub(crate) fn command(&mut self, id:u64, args: &[&str]) -> Result<(), String> {
+    pub(crate) fn replaying(&self) -> bool {
+        self.replay.is_some()
+    }
+
+    pub(crate) fn command(&mut self, id: u64, args: &[&str]) -> Result<(), String> {
+        if args == ["cycle", "pause"]
+            && self.property("eof-reached").as_deref() == Some("yes")
+            && self.property("pause").as_deref() == Some("yes")
+        {
+            self.submit(id, &["seek", "0", "absolute"])?;
+            self.replay = Some(Replay::Seeking(id));
+            return Ok(());
+        }
+        self.submit(id, args)
+    }
+
+    fn complete(&mut self, id: u64, result: Result<(), String>) -> Option<Result<(), String>> {
+        if self.replay == Some(Replay::Seeking(id)) && result.is_ok() {
+            if let Err(error) = self.submit(id, &["set", "pause", "no"]) {
+                self.replay = None;
+                return Some(Err(error));
+            }
+            self.replay = Some(Replay::Resuming(id));
+            return None;
+        }
+        if matches!(self.replay, Some(Replay::Seeking(n) | Replay::Resuming(n)) if n == id) {
+            self.replay = None;
+        }
+        Some(result)
+    }
+
+    fn submit(&mut self, id: u64, args: &[&str]) -> Result<(), String> {
         if args.is_empty() {
             return Err("missing mpv command".into());
         }
@@ -212,7 +253,12 @@ impl Player {
                 match event.id {
                     0 => break,
                     1 => return Err("libmpv shut down".into()),
-                    5 => reply(event.token, self.api.check(event.error))?,
+                    5 => {
+                        let id = event.token;
+                        if let Some(result) = self.complete(id, self.api.check(event.error)) {
+                            reply(id, result)?;
+                        }
+                    }
                     7 => {
                         let end = &*event.data.cast::<EndFile>();
                         if end.reason == 4 {

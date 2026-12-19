@@ -90,6 +90,7 @@ It inherits from `minibuffer-local-map'."
   "<remap> <forward-paragraph>" #'romacs-complete-next-group
   "<remap> <exit-minibuffer>" #'romacs-complete-directory-enter
   "<remap> <kill-ring-save>" #'romacs-complete-save
+  "C-c C-v" #'romacs-complete-play-preview
   "M-RET" #'romacs-complete-exit-input
   ;; Romacs: fido's M-j too: exit with the input as typed.
   "M-j" #'romacs-complete-exit-input
@@ -655,6 +656,7 @@ frame's top-right corner (`romacs-layer-toast').  Turning it on turns
 (dolist (sym '( romacs-complete-next romacs-complete-next-group romacs-complete-previous
                 romacs-complete-previous-group romacs-complete-scroll-down romacs-complete-scroll-up
                 romacs-complete-exit romacs-complete-insert romacs-complete-exit-input
+                romacs-complete-play-preview
                 romacs-complete-save romacs-complete-first romacs-complete-last
                 romacs-complete-directory-up romacs-complete-directory-enter
                 romacs-complete-directory-delete-char romacs-complete-directory-delete-word))

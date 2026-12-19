@@ -1,7 +1,7 @@
 //! Text selection between two points, as a PDF viewer drags it: pure.
 //!
 //! Each point picks the character nearest it, preferring the nearest line
-//! and then the nearest character on that line. Everything between the two
+//! for ties. Everything between the two
 //! characters, in reading order, is selected.
 
 use crate::geometry::{distance, union};
@@ -26,15 +26,15 @@ pub(crate) fn select(glyphs: &[Glyph], from: (f32, f32), to: (f32, f32)) -> Sele
     }
 }
 
-/// The index of the glyph nearest `point`: the nearest line wins, then the
-/// nearest character on it, then the earlier one.
+/// The index of the glyph nearest `point`: break ties by line distance,
+/// then by reading order.
 fn nearest(glyphs: &[Glyph], point: (f32, f32)) -> Option<usize> {
     glyphs
         .iter()
         .enumerate()
         .map(|(index, glyph)| {
             let (dx, dy) = distance(glyph.rect, point);
-            (dy, dx, index)
+            (dx.mul_add(dx, dy * dy), dy, index)
         })
         .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(_, _, index)| index)
@@ -99,6 +99,16 @@ mod tests {
     fn a_point_beside_a_line_picks_that_lines_nearest_character() {
         let selection = select(&page(), (100.0, 22.0), (100.0, 22.0));
         assert_eq!(selection.text, "d");
+    }
+
+    #[test]
+    fn a_gap_in_the_right_column_does_not_jump_to_the_left_column() {
+        let glyphs = [
+            Glyph { ch: 'a', rect: [50., 100., 60., 112.], line: 0 },
+            Glyph { ch: 'b', rect: [320., 90., 330., 102.], line: 1 },
+            Glyph { ch: 'c', rect: [320., 108., 330., 120.], line: 2 },
+        ];
+        assert_eq!(select(&glyphs, (325., 105.), (325., 114.)).text, "b\nc");
     }
 
     #[test]

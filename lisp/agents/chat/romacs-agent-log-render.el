@@ -420,10 +420,21 @@ on RET."
       (format "renewed: a new conversation%s"
               (if-let* ((why (plist-get event :why))) (format " (%s)" why) "")))))
 
+(defun romacs-agent-log--attachments (event)
+  "Draw each file in EVENT as an openable transcript entry."
+  (dolist (item (plist-get event :attachments))
+    (let* ((file (plist-get item :path))
+           (label (or (plist-get item :alt) (file-name-nondirectory file))))
+      (romacs-agent-log--line event 'attachment
+                              (propertize label 'romacs-markdown-link-target (cons label file)
+                                          'mouse-face 'highlight 'help-echo file)
+                              'romacs-agent-log-image-link))))
+
 (defun romacs-agent-log-draw (session event)
   "Draw SESSION's EVENT in the current chat."
   (pcase (plist-get event :type)
     ('input (romacs-agent-log--prompt event))
+    ('attachments (romacs-agent-log--attachments event))
     ;; A per-turn driver's delivery waiting: its `input' draws it.
     ('incoming nil)
     ('arrival (romacs-agent-log-rounds-incoming event event))

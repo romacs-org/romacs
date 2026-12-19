@@ -11,6 +11,7 @@
 
 (require 'keymap-popup)
 (require 'dired)
+(require 'image-mode)
 (require 'ibuffer)
 (require 'ibuf-ext)
 (require 'diff-mode)
@@ -32,6 +33,24 @@
 (declare-function eshell-previous-prompt "em-prompt" (&optional n))
 (declare-function eshell-interrupt-process "esh-proc" ())
 (declare-function eshell-kill-process "esh-proc" ())
+
+(keymap-popup-annotate image-mode-map
+  :description "Image"
+  :exit-key "C-g"
+  :group "View"
+  image-increase-size "Zoom in"
+  image-decrease-size "Zoom out"
+  image-transform-fit-to-window "Fit window"
+  image-transform-reset-to-original "Actual size"
+  image-transform-set-rotation "Rotate"
+  :group "Files"
+  image-next-file "Next image"
+  image-previous-file "Previous image"
+  image-mode-copy-file-name-as-kill "Copy file name"
+  :group "Animation"
+  image-toggle-animation "Play or pause"
+  image-next-frame "Next frame"
+  image-previous-frame "Previous frame")
 
 ;; Popup annotations resolve keys, so expose Dired's read-only remap here.
 (defvar-keymap romacs-menus-dired-map

@@ -128,13 +128,14 @@ impl Walk<'_> {
             clip.body > 0.0 && clip.y < clip.body && (clip.y + item.height > 0.0 ||
                 matches!(item.shown, Shown::Stretch(_)) && self.line.stretch_at(item.byte).is_some_and(|s| s.tree.is_some()))
         });
-        if context.mode == Mode::Truncate && right > context.last_x + context.shift && item.shown.truncates() {
+        if context.mode == Mode::Truncate && right > context.last_x + context.shift && item.shown.truncates(Px(pen.x) == Px(pen.x0)) {
             if ask.goal.is_some() { return true; }
             if visible { self.mark(pen.x, ask.ops.as_deref_mut()); }
             pen.cut = Some(pen.x);
             if ask.point == Some(item.byte) { row.truncated_point(context.shift, self.line.faces[0].metrics.2, item.ascent); }
         } else {
-            let visible = visible && context.in_from_left(pen.x0, pen.x, width);
+            let panned = matches!(item.shown, Shown::Image(image) if image.image != 0) && right > pen.x0 + context.shift;
+            let visible = visible && (panned || context.in_from_left(pen.x0, pen.x, width));
             self.paint(row, item, width, visible, ask);
             row.pen.has_glyph |= !matches!(item.shown, Shown::Stretch(_)) || width > 0.0;
         }
@@ -148,7 +149,8 @@ impl Walk<'_> {
         let at_point = ask.point == Some(item.byte);
         let ops = ask.ops.as_deref_mut().filter(|_| visible);
         let cursor = if ops.is_some() || at_point || first {
-            self.draw(item, x, width, byte, ops, &mut row.images)
+            let cut = if self.context.numbered { (row.pen.x0 + self.context.shift - x).max(0.0) } else { 0.0 };
+            self.draw(item, (x, cut), width, byte, ops, &mut row.images)
         } else { 0.0 };
         row.settle |= visible && match item.shown {
             Shown::Image(_) => true,

@@ -449,8 +449,9 @@ Return (PATH LINE . COL) when an existing file matches, or nil."
   "Percent-decode URL path RAW into a UTF-8 string, even with mixed Unicode."
   (decode-coding-string (url-unhex-string (encode-coding-string raw 'utf-8)) 'utf-8))
 
-(defun romacs-markdown--file-url-parts (dest)
-  "Decode a local `file://' URL DEST into (PATH LINE . COL) or (:page PATH . PAGE)."
+(defun romacs-markdown--file-url-parts (dest &optional local-only)
+  "Decode a local `file://' URL DEST into (PATH LINE . COL) or (:page PATH . PAGE).
+With LOCAL-ONLY, return nil before probing a decoded remote path."
   (let* ((parsed (url-generic-parse-url dest))
          (host (url-host parsed))
          (raw-path (romacs-markdown--decode-url-path (or (url-filename parsed) "")))
@@ -462,6 +463,7 @@ Return (PATH LINE . COL) when an existing file matches, or nil."
     (when (string-empty-p raw-path)
       (user-error "Invalid file link: %s" dest))
     (cond
+     ((and local-only (file-remote-p raw-path)) nil)
      (page (cons :page (cons raw-path page)))
      (target (cons raw-path target))
      (t (or (romacs-markdown--split-file-line-col raw-path "/")
@@ -475,6 +477,20 @@ Return (PATH LINE . COL) when an existing file matches, or nil."
     (forward-line (1- line))
     (when (and col (> col 0))
       (move-to-column (1- col)))))
+
+(defun romacs-markdown-local-file (dest &optional base-dir)
+  "Return the local file named by DEST relative to BASE-DIR, without its anchor."
+  (let ((dir (or base-dir default-directory)))
+    (cond
+     ((string-prefix-p "file:" dest t)
+      (when-let* ((parts (romacs-markdown--file-url-parts dest t)))
+        (if (eq (car parts) :page) (cadr parts) (car parts))))
+     ((or (string-empty-p dest) (string-prefix-p "#" dest)
+          (file-remote-p dir) (file-remote-p dest)
+          (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*://" dest)) nil)
+     (t (or (car (romacs-markdown--split-file-line-col dest dir))
+            (unless (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" dest)
+              (expand-file-name (car (split-string dest "#")) dir)))))))
 
 (defun romacs-markdown-open-link (dest &optional base-dir other-window)
   "Open Markdown link destination DEST.

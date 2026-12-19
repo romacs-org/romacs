@@ -586,4 +586,81 @@ database is not made, and the selected window and current buffer stay."
               (should (equal (nth 1 seen) "top-secret"))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
+(ert-deftest documents-repeated-jumps-before-redisplay ()
+  (with-temp-buffer
+    (let ((documents--id 23) (documents--pages 7) (documents--page 1) jumps)
+      (cl-letf (((symbol-function 'romacs-document--goto)
+                 (lambda (_id page _y _center) (push page jumps))))
+        (documents-next-page)
+        (documents-next-page)
+        (documents-goto-page 6)
+        (documents-goto-page 9)
+        (documents-back)
+        (documents-back)
+        (documents-forward)
+        (should (equal (reverse jumps) '(2 3 6 7 6 3 6)))))))
+
+(ert-deftest documents-inverted-default-toggles-off ()
+  (with-temp-buffer
+    (let ((documents-invert t) (documents--views nil) (documents--pages 1) changes)
+      (cl-letf (((symbol-function 'romacs-document--create) (lambda (&rest _) 23))
+                ((symbol-function 'romacs-document--background) #'ignore)
+                ((symbol-function 'romacs-document--fit) #'ignore)
+                ((symbol-function 'romacs-document--invert)
+                 (lambda (_id flag) (push flag changes))))
+        (documents--show)
+        (documents-toggle-invert)
+        (should (equal changes '(nil t)))))))
+
+(ert-deftest documents-centered-jump-preserves-the-reported-viewport ()
+  (with-temp-buffer
+    (let ((documents--id 23) (documents--pages 7) (documents--page 4) (documents--top 120))
+      (cl-letf (((symbol-function 'romacs-document--goto) #'ignore))
+        (documents-goto-page 4 300 t)
+        (should (= documents--top 120))
+        (documents-next-page)
+        (should (= (documents--navigation-page) 5))
+        (should (= documents--page 4))))))
+
+(ert-deftest documents-start-search-backward ()
+  (require 'documents-search)
+  (with-temp-buffer
+    (use-local-map documents-mode-map)
+    (let ((documents--id 23) (documents--pages 7) (documents--page 5) query marked)
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "map"))
+                ((symbol-function 'documents-query)
+                 (lambda (request) (setq query request) '((1 a) (4 b) (4 c))))
+                ((symbol-function 'documents-mark) (lambda (hits) (setq marked hits))))
+        (call-interactively (key-binding (kbd "C-r")))
+        (should (equal query '(search 1 5 "map")))
+        (should (equal marked '((4 b) (4 c))))))))
+
+(ert-deftest documents-wheel-zooms-the-event-window ()
+  (save-window-excursion
+    (with-temp-buffer
+      (let ((selected (selected-window)) (other (split-window-below)) zoom)
+        (set-window-buffer other (current-buffer))
+        (cl-letf (((symbol-function 'documents--live) #'selected-window)
+                  ((symbol-function 'romacs-document--zoom)
+                   (lambda (view scale) (setq zoom (cons view scale)))))
+          (dolist (entry '((C-wheel-up . 1.25) (C-wheel-down . 0.8)))
+            (funcall (lookup-key documents-mode-map (vector (car entry)))
+                     (list (car entry) (list other 1 '(0 . 0) 0)))
+            (should (equal zoom (cons other (cdr entry))))
+            (should (eq (selected-window) selected))))))))
+
+(ert-deftest documents-resize-uses-the-displayed-window ()
+  (save-window-excursion
+    (with-temp-buffer
+      (let ((selected (selected-window)) (view (split-window-below)) resized)
+        (set-window-buffer view (current-buffer))
+        (let ((major-mode 'documents-mode) (documents--id 23) (documents--size '(32 . 32)))
+          (cl-letf (((symbol-function 'window-list) (lambda (&rest _) (list selected)))
+                    ((symbol-function 'romacs-document--resize)
+                     (lambda (id w h) (setq resized (list id w h)))))
+            (documents--resized view)
+            (should (equal resized (list 23 (car documents--size) (cdr documents--size))))
+            (should (equal documents--size (documents--window-size view)))
+            (should (eq selected (selected-window)))))))))
+
 ;;; documents-tests.el ends here
