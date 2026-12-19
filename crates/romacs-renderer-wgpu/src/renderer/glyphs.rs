@@ -232,6 +232,7 @@ impl WgpuRenderer {
         drop(ctx);
         stats.buffers_created = usize::try_from(self.arenas.buffers_created_since_snapshot())
             .unwrap_or(usize::MAX)
+            .saturating_add(stats.buffers_created)
             .saturating_add(self.draw_parameters.take_created());
         self.glyph_stats = stats.clone();
         stats.log_if_enabled();

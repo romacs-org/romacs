@@ -1,4 +1,4 @@
-//! A row the atlas could not give every glyph is drawn but never kept.
+//! Row retention across atlas refusals and repeated frame submissions.
 
 use romacs_display_protocol::call_count;
 use romacs_display_protocol::face::BoxVerticalEdges;
@@ -79,4 +79,32 @@ fn a_row_refused_a_glyph_is_tessellated_again_and_its_frame_never_replayed() {
     assert_eq!(draw(&mut renderer, &mut atlas, &mut rows, &alone), (1, 0), "the row is tessellated whole");
     assert_eq!(atlas.refusals(), refusals, "nothing refused");
     assert_eq!(draw(&mut renderer, &mut atlas, &mut rows, &alone), (0, 1), "and its frame replayed");
+}
+
+#[test]
+fn retained_text_capacity_stays_flat_across_submissions() {
+    let Ok(mut renderer) = test_gpu::renderer(SIZE, SIZE) else {
+        println!("skipped: no GPU");
+        return;
+    };
+    let mut atlas = WgpuGlyphAtlas::new(renderer.device());
+    let mut rows = RowCache::default();
+    let glyphs = vec![('M', 0.0); 5000];
+    let mut text = frame(&glyphs, 7);
+    assert_eq!(rows.kept.text_bytes(), 0);
+    draw(&mut renderer, &mut atlas, &mut rows, &text);
+    let capacity = rows.kept.text_bytes();
+    eprintln!("retained text bytes for 5000 glyphs: {capacity}");
+    assert_eq!(capacity, 5000 * size_of::<crate::vertex::CoverageGlyphInstance>() as u64);
+    for identity in [7, 8, 8, 9] {
+        let replay = text.layout_identity == identity;
+        text.layout_identity = identity;
+        let before = call_count::of(cost::BYTES_UPLOADED);
+        let (_, replayed) = draw(&mut renderer, &mut atlas, &mut rows, &text);
+        let uploaded = call_count::of(cost::BYTES_UPLOADED) - before;
+        assert_eq!(replayed, u64::from(replay));
+        assert_eq!(uploaded == 0, replay);
+        assert_eq!(rows.kept.text_bytes(), capacity);
+        assert_eq!(renderer.glyph_stats.buffers_created, 0);
+    }
 }

@@ -57,11 +57,13 @@ impl WgpuRenderer {
         if cache.repeats(params, atlas) {
             cost::add(cost::ROOT_REPLAYS, 1);
             cache.kept.drawn_in(epoch);
+            cache.layers.stats.glyph_vertex_buffer_creations = 0;
+            cache.layers.stats.buffers_created = 0;
         } else {
             cache.frame += 1;
             let refusals = atlas.refusals();
-            let layers = self.assemble(params, atlas, cache);
-            cache.uploads = LayerUploads::kept(&layers, frame.background_alpha, (&self.device, &self.queue), &mut cache.kept, epoch);
+            let mut layers = self.assemble(params, atlas, cache);
+            cache.uploads = LayerUploads::kept(&mut layers, frame.background_alpha, (&self.device, &self.queue), &mut cache.kept, epoch);
             cache.show(params, layers, atlas.refusals() == refusals);
             cache.evict();
         }

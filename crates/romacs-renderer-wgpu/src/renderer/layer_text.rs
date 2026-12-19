@@ -17,10 +17,37 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 
 use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{QUAD_VERTICES, RectInstance};
+use super::dynamic_buffer::VertexUpload;
 use super::frame_pass::{BoxSpan, FrameParams, FramePassCtx};
 use super::glyph_pass::{GlyphLayers, LayerUploads};
 use super::overhang::draw_page_runs;
-use super::{GlyphRenderStats, WgpuRenderer};
+use super::{GlyphRenderStats, VertexArenas, WgpuRenderer};
+
+/// The slices one text pass draws, one per nonempty stream across all pages.
+#[derive(Default)]
+pub(super) struct TextUploads {
+    mask: Option<VertexUpload>,
+    subpixel: Option<VertexUpload>,
+    overhang: Option<VertexUpload>,
+    color: Option<VertexUpload>,
+}
+
+impl TextUploads {
+    pub(super) fn count(&self) -> usize {
+        [&self.mask, &self.subpixel, &self.overhang, &self.color].into_iter().flatten().count()
+    }
+}
+
+impl TextStreams {
+    pub(super) fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, arenas: &mut VertexArenas) -> TextUploads {
+        TextUploads {
+            mask: arenas.coverage.upload(device, queue, self.mask.quads()),
+            subpixel: arenas.coverage.upload(device, queue, self.subpixel.quads()),
+            overhang: arenas.coverage.upload(device, queue, self.overhang.quads()),
+            color: arenas.glyph.upload(device, queue, self.color.quads().as_flattened()),
+        }
+    }
+}
 
 /// One text pass's decoration lines, kept apart by kind so they draw as
 /// they always have: the characters', then the stretches'.
@@ -116,7 +143,7 @@ impl WgpuRenderer {
                 edges.draw_quads(&mut ctx.pass, ctx.pipes.quad());
             }
             self.draw_stretch_vectors(ctx, want_overlay);
-            self.draw_text_glyph_batches(ctx, glyph_atlas, streams, stats);
+            Self::draw_text_glyph_batches(ctx, glyph_atlas, streams, &uploads.text[pass], stats);
             // Underlines, overlines and strike-throughs, over the glyphs.
             if let Some(lines) = &uploads.lines[pass] {
                 lines.draw_quads(&mut ctx.pass, ctx.pipes.quad());
@@ -130,10 +157,10 @@ impl WgpuRenderer {
     /// Draw one pass's glyph streams: mask glyphs, subpixel glyphs, ink
     /// past the text area, then color glyphs, a draw per atlas page run.
     fn draw_text_glyph_batches(
-        &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
         glyph_atlas: &WgpuGlyphAtlas,
         streams: &TextStreams,
+        uploads: &TextUploads,
         stats: &mut GlyphRenderStats,
     ) {
         let pass = &mut ctx.pass;
@@ -141,18 +168,16 @@ impl WgpuRenderer {
         let grayscale =
             if super::is_opaque(ctx.params.frame_glyphs.background_alpha) { ctx.pipes.grayscale_glyph() } else { ctx.pipes.transparent_glyph() };
         let coverage = [
-            (grayscale, &streams.mask),
-            (ctx.pipes.subpixel_glyph(), &streams.subpixel),
+            (grayscale, &streams.mask, &uploads.mask),
+            (ctx.pipes.subpixel_glyph(), &streams.subpixel, &uploads.subpixel),
             // Ink past the text area, over the fringe or padding already there.
-            (ctx.pipes.transparent_glyph(), &streams.overhang),
+            (ctx.pipes.transparent_glyph(), &streams.overhang, &uploads.overhang),
         ];
-        for (pipeline, runs) in coverage {
-            let arena = (&*self.device, &*self.queue, &mut self.arenas.coverage);
-            draw_page_runs(pass, pipeline, runs, arena, (glyph_atlas, &mut *stats), |pass, quads| pass.draw(QUAD_VERTICES, quads));
+        for (pipeline, runs, upload) in coverage {
+            draw_page_runs(pass, pipeline, runs, upload.as_ref(), (glyph_atlas, &mut *stats), |pass, quads| pass.draw(QUAD_VERTICES, quads));
         }
         // Color glyphs (color emoji) draw their RGBA through the image pipeline.
-        let arena = (&*self.device, &*self.queue, &mut self.arenas.glyph);
-        draw_page_runs(pass, ctx.pipes.image(), &streams.color, arena, (glyph_atlas, stats), |pass, quads| {
+        draw_page_runs(pass, ctx.pipes.image(), &streams.color, uploads.color.as_ref(), (glyph_atlas, stats), |pass, quads| {
             pass.draw(quads.start.saturating_mul(6)..quads.end.saturating_mul(6), 0..1);
         });
     }
