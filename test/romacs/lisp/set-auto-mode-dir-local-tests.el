@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+(require 'cl-lib)
 (require 'ert)
 
 (defvar set-auto-mode-dir-local-tests--log nil
@@ -134,39 +135,38 @@ Return a plist of `:mode' and `:log'."
 
 (ert-deftest set-auto-mode-dir-local-tests-optional-suffix-terminates-once ()
   "Optional suffix `(REGEXP MODE t)' terminates without double-applying."
-  (let ((alist '(("\\(?:\\.foo\\)?\\'" set-auto-mode-dir-local-tests-first-mode t)))
-        (nil-alist '(("\\(?:\\.foo\\)?\\'" nil t))))
-    (should (eq (set-auto-mode--find-matching-alist-entry alist "/tmp/sample.foo" nil)
-                'set-auto-mode-dir-local-tests-first-mode))
-    (should (eq (set-auto-mode--find-matching-alist-entry alist "/tmp/sample" nil)
-                'set-auto-mode-dir-local-tests-first-mode))
-    (should (null (set-auto-mode--find-matching-alist-entry nil-alist "/tmp/sample.foo" nil)))
-    (should (null (set-auto-mode--find-matching-alist-entry nil-alist "/tmp/sample" nil)))
-    (let ((auto-mode-alist alist)
-          (set-auto-mode-dir-local-tests--log nil))
-      (with-temp-buffer
-        (setq buffer-file-name "/tmp/sample.foo")
-        (set-auto-mode)
-        (should (eq major-mode 'set-auto-mode-dir-local-tests-first-mode))
-        (should (equal (nreverse set-auto-mode-dir-local-tests--log) '(first)))))
-    (let ((auto-mode-alist alist)
-          (set-auto-mode-dir-local-tests--log nil))
-      (with-temp-buffer
-        (setq buffer-file-name "/tmp/sample")
-        (set-auto-mode)
-        (should (eq major-mode 'set-auto-mode-dir-local-tests-first-mode))
-        (should (equal (nreverse set-auto-mode-dir-local-tests--log) '(first))))))
-  (let ((dir-locals
-         '((auto-mode-alist
-            . (("\\(?:\\.foo\\)?\\'" set-auto-mode-dir-local-tests-first-mode t)))))
-        (nil-dir-locals '((auto-mode-alist . (("\\(?:\\.foo\\)?\\'" nil t))))))
-    (should (equal (set-auto-mode-dir-local-tests--run dir-locals "sample.foo")
-                   '(:mode set-auto-mode-dir-local-tests-first-mode :log (first))))
-    (should (equal (set-auto-mode-dir-local-tests--run dir-locals "sample")
-                   '(:mode set-auto-mode-dir-local-tests-first-mode :log (first))))
-    (should (equal (set-auto-mode-dir-local-tests--run nil-dir-locals "sample.foo")
-                   '(:mode fundamental-mode :log nil)))
-    (should (equal (set-auto-mode-dir-local-tests--run nil-dir-locals "sample")
-                   '(:mode fundamental-mode :log nil)))))
+  (let* ((orig (symbol-function 'assoc-default))
+         (mode-alist '(("\\(?:\\.foo\\)?\\'" set-auto-mode-dir-local-tests-first-mode t)))
+         (nil-alist '(("\\(?:\\.foo\\)?\\'" nil t)))
+         (cases `((,mode-alist "sample.foo" set-auto-mode-dir-local-tests-first-mode (first))
+                  (,mode-alist "sample" set-auto-mode-dir-local-tests-first-mode (first))
+                  (,nil-alist "sample.foo" fundamental-mode nil)
+                  (,nil-alist "sample" fundamental-mode nil))))
+    (dolist (case cases)
+      (pcase-let ((`(,alist ,file ,expected-mode ,expected-log) case)
+                  (calls 0)
+                  (limit 8))
+        (cl-letf (((symbol-function 'assoc-default)
+                   (lambda (&rest args)
+                     (when (> (setq calls (1+ calls)) limit)
+                       (error "Unbounded auto-mode-alist matching"))
+                     (apply orig args))))
+          (should (eq (set-auto-mode--find-matching-alist-entry
+                       alist (concat "/tmp/" file) nil)
+                      (and expected-log expected-mode)))
+          (should (<= calls 4))
+          (setq calls 0 limit 20)
+          (let ((auto-mode-alist alist)
+                (set-auto-mode-dir-local-tests--log nil))
+            (with-temp-buffer
+              (setq buffer-file-name (concat "/tmp/" file))
+              (set-auto-mode)
+              (should (eq major-mode expected-mode))
+              (should (equal (nreverse set-auto-mode-dir-local-tests--log)
+                             expected-log))))
+          (setq calls 0)
+          (should (equal (set-auto-mode-dir-local-tests--run
+                          `((auto-mode-alist . ,alist)) file)
+                         (list :mode expected-mode :log expected-log))))))))
 
 ;;; set-auto-mode-dir-local-tests.el ends here
