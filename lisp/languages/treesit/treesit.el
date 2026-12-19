@@ -4370,24 +4370,22 @@ ENTRY.  MARKER marks the start of each tree-sitter node."
      (t (list (cons name marker))))))
 
 (defun treesit--imenu-merge-entries (entries)
-  "Merge ENTRIES by category.
-
-ENTRIES is a list of (CATEGORY . SUB-ENTRIES...).  Merge them so there's
-no duplicate CATEGORY.  CATEGORY's are strings.  The merge is stable,
-meaning the order of elements are kept.
-
-This function is destructive, meaning ENTRIES will be modified."
-  (let ((return-entries nil))
+  "Merge ENTRIES destructively by category, preserving both orders.
+Keep the first entry for each category and append its submenus once.
+Uncategorized leaves have a marker instead of a submenu."
+  (let ((groups (make-hash-table :test #'equal)) result)
     (dolist (entry entries)
-      (let* ((category (car entry))
-             (sub-entries (cdr entry))
-             (existing-entries
-              (alist-get category return-entries nil nil #'equal)))
-        (if (not existing-entries)
-            (push entry return-entries)
-          (setf (alist-get category return-entries nil nil #'equal)
-                (append existing-entries sub-entries)))))
-    (nreverse return-entries)))
+      (let* ((name (car entry))
+             (chunks (gethash name groups)))
+        (unless chunks (push entry result))
+        (when (or chunks (cdr entry))
+          (puthash name (cons (cdr entry) chunks) groups))))
+    (dolist (entry result)
+      (when-let* (((cdr entry))
+                  (chunks (gethash (car entry) groups))
+                  ((cdr chunks)))
+        (setcdr entry (apply #'append (nreverse chunks)))))
+    (nreverse result)))
 
 (defun treesit--generate-simple-imenu (node settings)
   "Return an Imenu index for NODE with SETTINGS.
