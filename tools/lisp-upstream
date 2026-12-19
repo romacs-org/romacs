@@ -134,10 +134,15 @@ def load_digest(args):
             raise SystemExit(f'lisp-upstream: {repo} is a working tree, not a bare clone; pass --no-fetch')
         branch = record.get('branch', 'master')
         git(repo, 'fetch', '--quiet', 'origin', f'+refs/heads/{branch}:refs/heads/{branch}')
-    head = 'refs/heads/' + record.get('branch', 'master')
+    head_ref = 'refs/heads/' + record.get('branch', 'master')
+    head_sha = git(repo, 'rev-parse', '--verify', f'{head_ref}^{{commit}}').strip()
+    extended = args.include_src or decisions is not None
     paths = ('lisp/', 'src/') if args.include_src else ('lisp/',)
-    log = git(repo, 'log', '--reverse', '-z', '--full-diff', '--no-renames', '--name-status',
-              '--format=commit %H\x1f%cs\x1f%s', f'{since}..{head}', '--', *paths)
+    log_args = ['log', '--reverse', '-z', '--full-diff', '--no-renames', '--name-status',
+                '--format=commit %H\x1f%cs\x1f%s']
+    if extended:
+        log_args.insert(1, '--cc')
+    log = git(repo, *log_args, f'{since}..{head_sha}', '--', *paths)
     commits = select(classify(parse_log(log, include_src=args.include_src), lambda p: library(gnu_load_name(p))[0]),
                      args.path, args.ours_only)
     counts = None
@@ -148,7 +153,7 @@ def load_digest(args):
             commits = filter_decisions(commits, args.status)
         except ValueError as error:
             raise SystemExit(f'lisp-upstream: {error}') from None
-    return since, git(repo, 'rev-parse', head).strip(), commits, counts
+    return since, head_sha, commits, counts
 
 
 def render_digest(args, since, head_sha, commits, counts):
