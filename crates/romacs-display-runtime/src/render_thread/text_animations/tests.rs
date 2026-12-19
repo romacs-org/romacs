@@ -45,10 +45,11 @@ fn a_frame_keeps_motion_unless_it_starts_a_new_epoch_and_drops_what_it_omits() {
 }
 
 #[test]
-fn an_animated_frame_promises_no_layout_identity() {
+fn cell_painting_invalidates_layout_identity() {
     let mut animations = TextAnimations::default();
     let mut frame = FrameGlyphBuffer::new();
     frame.layout_identity = 7;
+    let mut frame = Arc::new(frame);
     animations.paint(&mut frame);
     assert_eq!(frame.layout_identity, 7, "nothing painted over it");
     animations.replace(vec![(1, logo(true, 0))]);
@@ -186,7 +187,7 @@ fn an_overlay_is_painted_over_its_anchor_and_covers_its_block() {
     let mut animations = TextAnimations::default();
     let mark = TextAnimationKind::Mark { style: MarkStyle::Fade, epoch: 1, colour: [255; 3], accent: [0; 3] };
     animations.replace(vec![(1, overlaid(1, mark))]);
-    let mut frame = window_text(1);
+    let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
     assert!(frame.motion_overlays.is_empty(), "no GPU: its text shows");
     assert_eq!(chars(&frame), "ab R cd");
@@ -200,11 +201,57 @@ fn an_overlay_is_painted_over_its_anchor_and_covers_its_block() {
 }
 
 #[test]
+fn children_only_scan_for_overlays() {
+    let scans = || romacs_display_protocol::call_count::of("animation.visible-windows");
+    let mut animations = TextAnimations::default();
+    let child = window_text(1);
+    let before = scans();
+    assert!(animations.painted_child(&child).is_none());
+    animations.replace(vec![(1, logo(true, 0))]);
+    assert!(animations.painted_child(&child).is_none());
+    animations.hide_child(&child);
+    assert_eq!(scans(), before);
+    animations.replace(vec![(1, overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
+    assert!(animations.painted_child(&child).is_none());
+    assert_eq!(scans(), before + 1);
+    assert_eq!(animations.drawn(1), Some(Drawn::Cells), "no GPU");
+}
+
+#[test]
+fn a_flash_preserves_only_the_supplied_glyph_identity() {
+    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
+    let flash = overlaid(1, TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 240 });
+    let mut root = window_text(1);
+    root.layout_identity = 7;
+    animations.replace(vec![(1, flash.clone())]);
+    let mut root = Arc::new(root);
+    animations.paint(&mut root);
+    assert_eq!(root.motion_overlays.len(), 1);
+    assert_eq!(chars(&root), "ab R cd");
+    assert_eq!(root.layout_identity, 7);
+    let mut changed = Arc::new(window_text(1));
+    animations.paint(&mut changed);
+    assert_eq!(changed.layout_identity, 0, "a prior change stays invalidated");
+
+    let beacon = overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
+    for other in [beacon, logo(true, 0)] {
+        let mut mixed = window_text(1);
+        mixed.layout_identity = 7;
+        animations.replace(vec![(1, other), (2, flash.clone())]);
+        let mut mixed = Arc::new(mixed);
+        animations.paint(&mut mixed);
+        assert_eq!(mixed.layout_identity, 0);
+    }
+}
+
+#[test]
 fn a_child_frame_is_painted_on_a_copy_and_the_root_skips_its_window() {
     let mut animations = TextAnimations { dynamic: true, ..Default::default() };
     animations.replace(vec![(1, overlaid(2, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
-    let mut root = window_text(1);
+    let retained = Arc::new(window_text(1));
+    let mut root = Arc::clone(&retained);
     animations.paint(&mut root);
+    assert!(Arc::ptr_eq(&retained, &root));
     assert!(root.motion_overlays.is_empty(), "the root does not show window 2");
     assert_eq!(animations.painted_child(&root), None);
     let child = window_text(2);
@@ -221,11 +268,11 @@ fn a_halted_overlay_shows_its_still_form() {
     let start = Instant::now();
     animations.tick(start);
     animations.tick(start + Duration::from_millis(50));
-    let mut frame = window_text(1);
+    let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
     assert!(!frame.motion_overlays[0].still, "mid-flash, moving");
     animations.focus(false);
-    let mut frame = window_text(1);
+    let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
     assert!(frame.motion_overlays[0].still, "unfocused: its still form, not a frozen wash");
 }
@@ -243,14 +290,17 @@ fn a_clipped_overlay_stops_asking_for_frames_until_it_shows_again() {
     // Its row placed, but its anchor's glyph cut off the window's side.
     let mut clipped = window_text(1);
     clipped.retain_glyphs(|g| !matches!(g, FrameGlyph::Char { byte: Some(3), .. }));
+    let retained = Arc::new(clipped);
+    let mut clipped = Arc::clone(&retained);
     animations.paint(&mut clipped);
+    assert!(Arc::ptr_eq(&retained, &clipped));
     assert_eq!(animations.drawn(1), Some(Drawn::Hidden));
     let later = start + Duration::from_secs(2);
     assert_eq!(animations.deadline(later), None, "hidden: no redraws");
     assert!(!animations.tick(later));
     assert!((animations.running[&1].moved - moved).abs() < 1e-9, "its motion held");
     // Scrolled back: a still first frame, then on.
-    let mut frame = window_text(1);
+    let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
     assert_eq!(animations.deadline(later), Some(later));
     assert!(animations.tick(later));

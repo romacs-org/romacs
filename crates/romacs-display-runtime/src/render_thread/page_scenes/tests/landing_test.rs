@@ -666,7 +666,7 @@ mod gpu {
         };
         let (cols, rows) = (110_u16, 36_u32);
         let (w, h) = (10 + u32::from(cols) * 9, 40 + rows * 22);
-        let frame = super::super::super::tests::frame(1, rows, cols);
+        let frame = std::sync::Arc::new(super::super::super::tests::frame(1, rows, cols));
         let animation = |top: i32| TextAnimation { window: 1, top, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None, fps: 25, moving: top > -rows.cast_signed(),
                                                    still: true, kind: TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: LogoColours::default() } };
         let mut renderer = WgpuRenderer::with_device(std::sync::Arc::new(device.clone()),
@@ -680,7 +680,7 @@ mod gpu {
             animations.prepare_scenes(&frame, true, None, &mut renderer);
             renderer.process_shader_surfaces();
             animations.draw_scenes(&mut renderer, &mut atlas);
-            let mut painted = frame.clone();
+            let mut painted = std::sync::Arc::clone(&frame);
             animations.paint(&mut painted);
             assert!(animations.take_retired().is_empty(), "the scene is never retired (top {top})");
             let placements: Vec<u32> = painted.glyph_list().iter().filter_map(|g| match g {

@@ -21,10 +21,11 @@
 use romacs_display_protocol::display_rows::{FrameRow, RowKind};
 use romacs_display_protocol::face::FaceAttributes;
 use romacs_display_protocol::{FaceId, FrameGlyph, FrameGlyphBuffer, Rect};
-use romacs_display_protocol::text_animation::{TextAnimation, clear, paint};
+use romacs_display_protocol::text_animation::{MotionOverlay, TextAnimation, clear, paint};
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::page_scenes::{self, PageScene};
@@ -135,11 +136,6 @@ impl TextAnimations {
     }
 
     /// Scenes to free.
-    /// Whether any animation runs: whether `paint` changes a frame.
-    pub(crate) fn is_running(&self) -> bool {
-        !self.running.is_empty()
-    }
-
     pub(crate) fn take_retired(&mut self) -> Vec<PageScene> {
         std::mem::take(&mut self.retired)
     }
@@ -208,66 +204,60 @@ impl TextAnimations {
         advanced
     }
 
-    /// Paint every animation over FRAME, the root frame's copy about to be
-    /// drawn: a scene's surface over its block, its cells taken out, its
-    /// cells, or an overlay where FRAME shows its window.  Its glyphs then
-    /// differ from the producer's, so it no longer promises to paint as
-    /// another frame of its layout identity does (a retained root picture
-    /// would show a still animation).
-    pub(crate) fn paint(&mut self, frame: &mut FrameGlyphBuffer) {
-        self.paint_over(frame, true);
+    /// Look up the frame's windows only when an overlay needs them.
+    fn overlay_windows(&self, frame: &FrameGlyphBuffer) -> Option<FxHashSet<u64>> {
+        self.running.values().any(|r| r.animation.kind.overlaid()).then(|| visible_windows(frame))
     }
 
-    /// CHILD, a child frame, with the overlaid animations of the windows it
-    /// shows painted over a copy of it; None when it shows none.  Scenes and
+    /// Keep the root shared until a cell, scene or visible overlay writes it.
+    /// Later animations see earlier ones' edits, in animation key order.
+    pub(crate) fn paint(&mut self, frame: &mut Arc<FrameGlyphBuffer>) {
+        if self.running.is_empty() { return; }
+        let windows = self.overlay_windows(frame).unwrap_or_default();
+        let halted = self.halted();
+        for running in self.running.values_mut() {
+            let window = running.animation.window;
+            if running.animation.kind.overlaid() {
+                if windows.contains(&window)
+                    && let Some(overlay) = running.overlay(frame, self.dynamic, halted)
+                {
+                    apply_overlay(Arc::make_mut(frame), window, overlay);
+                }
+            } else {
+                let frame = Arc::make_mut(frame);
+                running.paint_cells(frame);
+                frame.layout_identity = 0;
+            }
+        }
+    }
+
+    /// CHILD with its overlays, or None to draw it unchanged. Scenes and
     /// cells stay the root frame's.
     pub(crate) fn painted_child(&mut self, child: &FrameGlyphBuffer) -> Option<FrameGlyphBuffer> {
-        let windows = visible_windows(child);
-        if !self.running.values().any(|r| r.animation.kind.overlaid() && windows.contains(&r.animation.window)) {
-            return None;
+        let windows = self.overlay_windows(child)?;
+        let halted = self.halted();
+        let mut painted = None;
+        for running in self.running.values_mut() {
+            let window = running.animation.window;
+            if running.animation.kind.overlaid() && windows.contains(&window)
+                && let Some(overlay) = running.overlay(painted.as_ref().unwrap_or(child), self.dynamic, halted)
+            {
+                apply_overlay(painted.get_or_insert_with(|| child.clone()), window, overlay);
+            }
         }
-        let mut painted = child.clone();
-        self.paint_over_with(&mut painted, false, &windows);
-        Some(painted)
+        painted
     }
 
     /// CHILD, a child frame, is not drawn this frame (clipped away, faded
     /// out or stale): the overlaid animations of the windows it shows are
     /// out of view, and ask for no frames until a frame shows them again.
     pub(crate) fn hide_child(&mut self, child: &FrameGlyphBuffer) {
-        if !self.running.values().any(|r| r.animation.kind.overlaid()) { return; }
-        let windows = visible_windows(child);
+        let Some(windows) = self.overlay_windows(child) else { return };
         for running in self.running.values_mut() {
             if running.animation.kind.overlaid() && windows.contains(&running.animation.window) {
                 running.report(Drawn::Hidden);
             }
         }
-    }
-
-    fn paint_over(&mut self, frame: &mut FrameGlyphBuffer, root: bool) {
-        if self.running.is_empty() { return; }
-        let windows = if self.running.values().any(|r| r.animation.kind.overlaid()) {
-            visible_windows(frame)
-        } else {
-            FxHashSet::default()
-        };
-        self.paint_over_with(frame, root, &windows);
-    }
-
-    fn paint_over_with(&mut self, frame: &mut FrameGlyphBuffer, root: bool, windows: &FxHashSet<u64>) {
-        let (dynamic, halted) = (self.dynamic, self.halted());
-        let mut changed = false;
-        for running in self.running.values_mut() {
-            let overlaid = running.animation.kind.overlaid();
-            if (overlaid && !windows.contains(&running.animation.window)) || (!overlaid && !root) { continue; }
-            changed |= if overlaid {
-                running.paint_overlay(frame, dynamic, halted)
-            } else {
-                running.paint_cells(frame);
-                true
-            };
-        }
-        if changed { frame.layout_identity = 0; }
     }
 
     #[cfg(test)]
@@ -310,27 +300,22 @@ impl Running {
         if let Some((_, cells)) = &self.cells { paint(frame, &placed, cells); }
     }
 
-    /// Put its overlay over FRAME where the GPU draws motion (DYNAMIC), the
-    /// text it covers taken out, in its still form while it does not move
-    /// (HALTED, paused or settled); whether FRAME changed.  A settled flash
-    /// shows nothing.
-    fn paint_overlay(&mut self, frame: &mut FrameGlyphBuffer, dynamic: bool, halted: bool) -> bool {
+    /// Report visibility even when the frame needs no write.
+    fn overlay(&mut self, frame: &FrameGlyphBuffer, dynamic: bool, halted: bool) -> Option<MotionOverlay> {
         let animation = &self.animation;
         let settled = animation.kind.settles_after().is_some_and(|end| self.moved >= end);
         if !dynamic || (settled && !animation.kind.covers()) {
             self.report(Drawn::Cells);
-            return false;
+            return None;
         }
         let still = animation.still || !self.runs(halted);
         let Some(overlay) = animation.overlay(frame, self.moved, still) else {
             self.report(Drawn::Hidden);
-            return false;
+            return None;
         };
-        if animation.kind.covers() { clear_within_pruned(frame, animation.window, overlay.rect); }
         let r = overlay.rect;
         self.report(Drawn::Overlay(kurbo::Rect::new(f64::from(r.x), f64::from(r.y), f64::from(r.right()), f64::from(r.bottom()))));
-        frame.motion_overlays.push(overlay);
-        true
+        Some(overlay)
     }
 
     /// Keep how this frame draws it; say so when that changed.  Once it is
@@ -351,9 +336,21 @@ impl Running {
     }
 }
 
+/// A flash washes over the glyph pass, so its retained picture stays valid.
+/// Covering overlays remove text and must invalidate it.
+fn apply_overlay(frame: &mut FrameGlyphBuffer, window: u64, overlay: MotionOverlay) {
+    if overlay.kind.covers() {
+        clear_within_pruned(frame, window, overlay.rect);
+        frame.layout_identity = 0;
+    }
+    frame.motion_overlays.push(overlay);
+}
+
 /// Windows whose text rows show at least one character in FRAME, without
 /// unpacking `PlacedRow` glyphs.
 fn visible_windows(frame: &FrameGlyphBuffer) -> FxHashSet<u64> {
+    #[cfg(test)]
+    romacs_display_protocol::call_count::count("animation.visible-windows");
     let mut windows = FxHashSet::default();
     for row in frame.rows.rows() {
         match row {
@@ -490,6 +487,7 @@ mod pruning_tests {
             window: 1, top: 10, cols: 2, rows: 1, anchor: Some(3), rise: Some((160.0, 16.0)),
             row_byte: Some(3), fps: 30, moving: true, still: false, kind: mark,
         })]);
+        let mut frame = Arc::new(frame);
         anims.paint(&mut frame);
         assert_eq!(frame.motion_overlays.len(), 1);
         assert_eq!(frame.rows.rows().filter(|r| matches!(r, FrameRow::Placed(_))).count(), 29);
