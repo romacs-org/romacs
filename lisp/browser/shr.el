@@ -1846,28 +1846,28 @@ url if no type is specified.  The value should be a float in the range 0.0 to
   :version "24.4"
   :type '(alist :key-type regexp :value-type float))
 
-(defcustom shr-use-xwidgets-for-media nil
-  "If non-nil, use xwidgets to display video and audio elements.
-This also depends on Emacs being built with xwidgets capability.
-Note that this is experimental, and may lead to instability on
-some platforms."
-  :type 'boolean
-  :version "29.1")
+(defvar shr-use-xwidgets-for-media nil)
+(make-obsolete-variable 'shr-use-xwidgets-for-media "Use M-x shr-play-media." "32.1")
+
+(declare-function romacs-media-play "romacs-media" (source))
+
+(defun shr-play-media ()
+  "Play the HTTP(S) media link at point in a buffer."
+  (interactive)
+  (let ((url (get-text-property (point) 'shr-url)))
+    (unless (and url (string-match-p "\\`https?://" url))
+      (user-error "No HTTP(S) media link here"))
+    (romacs-media-play url)))
+
+(defvar-keymap shr-media-map "M-p" #'shr-play-media)
 
 (defun shr--get-media-pref (elem)
-  "Determine the preference for ELEM.
-The preference is a float determined from `shr-prefer-media-type'."
-  (let ((type (dom-attr elem 'type))
-        (p 0.0))
-    (unless type
-      (setq type (dom-attr elem 'src)))
-    (when type
-      (dolist (pref shr-prefer-media-type-alist)
-        (when (and
-               (> (cdr pref) p)
-               (string-match-p (car pref) type))
-          (setq p (cdr pref)))))
-    p))
+  "Return ELEM’s highest preference in `shr-prefer-media-type-alist'."
+  (let ((type (or (dom-attr elem 'type) (dom-attr elem 'src)))
+        (best 0.0))
+    (dolist (pref shr-prefer-media-type-alist best)
+      (when (and type (> (cdr pref) best) (string-match-p (car pref) type))
+        (setq best (cdr pref))))))
 
 (defun shr--extract-best-source (dom &optional url pref)
   "Extract the best `:src' property from <source> blocks in DOM."
@@ -1890,24 +1890,23 @@ The preference is a float determined from `shr-prefer-media-type'."
                       pref (cdr ret)))))))))
   (cons url pref))
 
-(defun shr-tag-video (dom)
-  (let ((image (dom-attr dom 'poster))
-        (url (dom-attr dom 'src))
+(defun shr--media-link (dom label &optional poster)
+  (let ((url (or (dom-attr dom 'src) (car (shr--extract-best-source dom))))
         (start (point)))
-    (unless url
-      (setq url (car (shr--extract-best-source dom))))
-    (if (> (length image) 0)
-        (shr-indirect-call 'img nil image)
-      (shr-insert " [video] "))
-    (shr-urlify start (shr-expand-url url))))
+    (if (> (length poster) 0)
+        (shr-indirect-call 'img nil poster)
+      (shr-insert label))
+    (when (> (length url) 0)
+      (shr-urlify start (shr-expand-url url))
+      (put-text-property start (point) 'keymap
+                         (make-composed-keymap shr-media-map
+                                               (get-text-property start 'keymap))))))
+
+(defun shr-tag-video (dom)
+  (shr--media-link dom " [video] " (dom-attr dom 'poster)))
 
 (defun shr-tag-audio (dom)
-  (let ((url (dom-attr dom 'src))
-        (start (point)))
-    (unless url
-      (setq url (car (shr--extract-best-source dom))))
-    (shr-insert " [audio] ")
-    (shr-urlify start (shr-expand-url url))))
+  (shr--media-link dom " [audio] "))
 
 (defun shr-tag-img (dom &optional url)
   (when (or url
