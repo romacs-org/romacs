@@ -271,6 +271,7 @@ impl Vm {
     /// free them.
     fn reclaim_obarray_symbols(&mut self, own: &[usize], live: &HashSet<usize>) {
         for &slot in own.iter().filter(|slot| !live.contains(slot)) {
+            self.trapped.remove(&slot);
             self.slots.collector_reclaim_symbol(slot);
             self.symbol_names[slot].clear();
             self.symbol_names[slot].shrink_to_fit();

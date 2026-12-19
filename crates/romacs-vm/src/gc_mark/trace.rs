@@ -128,12 +128,17 @@ impl Marking {
                     for part in parts(values.len()) { self.publish(Work::VectorPart(i, part)); }
                 }
             }
-            Seen::Table(keys, values) => {
-                if keys.len() <= RANGE {
-                    work = keys.len();
-                    w.stack.extend(table_entries(keys, values).filter(|v| traced(*v, in_obarray)));
-                } else {
-                    for part in parts(keys.len()) { self.publish(Work::TablePart(i, part)); }
+            Seen::Table(t) => {
+                if let crate::hash::Test::User(name, _) = t.test { w.stack.push(name); }
+                match t.strong_slots() {
+                    None => w.serial.push(v),
+                    Some((keys, values)) if keys.len() <= RANGE => {
+                        work = keys.len();
+                        w.stack.extend(table_entries(keys, values).filter(|v| traced(*v, in_obarray)));
+                    }
+                    Some((keys, _)) => {
+                        for part in parts(keys.len()) { self.publish(Work::TablePart(i, part)); }
+                    }
                 }
             }
             Seen::Text { bytes, properties } => {
