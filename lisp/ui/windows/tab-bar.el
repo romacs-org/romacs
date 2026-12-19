@@ -1993,25 +1993,6 @@ to the tab argument will be applied after all functions are called."
   :group 'tab-bar
   :version "27.1")
 
-(defun tab-bar--drop-inherited-buffer-history (window buffer)
-  "Drop BUFFER from WINDOW's prev/next buffer lists and quit-restore parameters."
-  (when (and (window-live-p window)
-             (not (eq (window-buffer window) buffer)))
-    (set-window-prev-buffers
-     window (seq-remove (lambda (entry) (eq (car entry) buffer))
-                        (window-prev-buffers window)))
-    (set-window-next-buffers
-     window (remq buffer (window-next-buffers window)))
-    (let ((qr (window-parameter window 'quit-restore))
-          (qr-prev (window-parameter window 'quit-restore-prev)))
-      (when (eq (car-safe (nth 1 qr-prev)) buffer)
-        (setq qr-prev nil)
-        (set-window-parameter window 'quit-restore-prev nil))
-      (when (eq (car-safe (nth 1 qr)) buffer)
-        (set-window-parameter window 'quit-restore qr-prev)
-        (when qr-prev
-          (set-window-parameter window 'quit-restore-prev nil))))))
-
 (defun tab-bar-new-tab-to (&optional tab-number)
   "Add a new tab at the absolute position TAB-NUMBER.
 TAB-NUMBER counts from 1.  If no TAB-NUMBER is specified, then add
@@ -2061,8 +2042,10 @@ After the tab is created, the hooks in
                         (find-file-noselect tab-bar-new-tab-choice))))))
         (when (buffer-live-p buffer)
           (switch-to-buffer buffer))
-        (unless (memq tab-bar-new-tab-choice '(t clone window))
-          (tab-bar--drop-inherited-buffer-history new-window old-buffer))))
+        (when (and (not (memq tab-bar-new-tab-choice '(t clone window)))
+                   (window-live-p new-window)
+                   (not (eq (window-buffer new-window) old-buffer)))
+          (unrecord-window-buffer new-window old-buffer t))))
 
     (when from-index
       (setf (nth from-index tabs) from-tab))
