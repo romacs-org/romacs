@@ -88,6 +88,17 @@ class Digest(unittest.TestCase):
         lisp_only = up.select(up.classify(up.parse_log(SRC_LOG), locate))
         self.assertEqual([c['commit'] for c in lisp_only], ['c' * 40, 'd' * 40])
 
+    def test_combined_merge_statuses_are_preserved_and_classified_accurately(self):
+        merge_log = '\0'.join([
+            'commit ' + 'f' * 40 + '\x1f2026-12-12\x1fMerge from origin/emacs-31',
+            '', 'MM', 'src/process.c', 'AM', 'lisp/files.el', 'AA', 'lisp/net/new.el', '',
+        ])
+        commits = up.classify(up.parse_log(merge_log, include_src=True), locate)
+        self.assertEqual(
+            [(f['status'], f['ours'], f['path']) for f in commits[0]['files']],
+            [('MM', 'src', 'src/process.c'), ('AM', 'ours', 'lisp/files.el'), ('AA', 'new', 'lisp/net/new.el')],
+        )
+
 
 class Names(unittest.TestCase):
     def test_gnu_load_names_keep_only_cedet_and_leim_subdirectories(self):
@@ -302,6 +313,81 @@ class CliIntegration(unittest.TestCase):
         bad_port = self.run_tool('port', self.src1, 'src/fns.c')
         self.assertNotEqual(bad_port.returncode, 0)
         self.assertIn('only lisp/ files can be ported', bad_port.stderr)
+
+    def test_conflicting_merge_resolution_included_in_extended_mode_and_not_default(self):
+        env = clean_git_env({
+            'GIT_AUTHOR_NAME': 'Test', 'GIT_AUTHOR_EMAIL': 'test@example.com',
+            'GIT_COMMITTER_NAME': 'Test', 'GIT_COMMITTER_EMAIL': 'test@example.com',
+        })
+        def git(*args, check=True):
+            return subprocess.run(['git', '-C', str(self.repo), *args], check=check,
+                                  capture_output=True, text=True, env=env)
+        git('checkout', '-q', '-b', 'side', self.base)
+        (self.repo / 'src/process.c').write_text('/* side accept4 */\n', encoding='utf-8')
+        (self.repo / 'lisp/files.el').write_text(';; side\n', encoding='utf-8')
+        git('add', 'src/process.c', 'lisp/files.el')
+        git('commit', '-q', '-m', 'Side branch change')
+        git('checkout', '-q', 'master')
+        (self.repo / 'src/process.c').write_text('/* master accept4 */\n', encoding='utf-8')
+        git('add', 'src/process.c')
+        git('commit', '-q', '-m', 'Master process change')
+        # Conflicting merge resolved differently from both parents.
+        self.assertNotEqual(git('merge', '--no-commit', 'side', check=False).returncode, 0)
+        (self.repo / 'src/process.c').write_text('/* combined resolution */\n', encoding='utf-8')
+        (self.repo / 'lisp/files.el').write_text(';; combined resolution\n', encoding='utf-8')
+        git('add', 'src/process.c', 'lisp/files.el')
+        git('commit', '-q', '-m', 'Merge side with conflict resolution')
+        merge_sha = git('rev-parse', 'HEAD').stdout.strip()
+
+        ext = self.run_tool('digest', '--no-fetch', '--since', self.base, '--include-src', '--format', 'json')
+        self.assertEqual(ext.returncode, 0, ext.stderr)
+        by_sha = {c['commit']: c for c in json.loads(ext.stdout)['commits']}
+        self.assertIn(merge_sha, by_sha)
+        self.assertEqual(
+            {(f['path'], f['status'], f['ours']) for f in by_sha[merge_sha]['files']},
+            {('src/process.c', 'MM', 'src'), ('lisp/files.el', 'MM', 'ours')},
+        )
+
+        # Default mode omits merge commits as before.
+        default = self.run_tool('digest', '--no-fetch', '--since', self.base, '--format', 'json')
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertNotIn(merge_sha, {c['commit'] for c in json.loads(default.stdout)['commits']})
+
+    def test_head_is_resolved_before_log_even_if_branch_advances_concurrently(self):
+        real_git = subprocess.run(['which', 'git'], check=True, capture_output=True, text=True).stdout.strip()
+        wrapper_dir = self.tmp / 'bin'
+        wrapper_dir.mkdir()
+        marker = self.tmp / 'advanced'
+        wrapper = wrapper_dir / 'git'
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            f'REAL_GIT="{real_git}"\n'
+            f'REPO="{self.repo}"\n'
+            f'MARKER="{marker}"\n'
+            'for arg in "$@"; do\n'
+            '  if [ "$arg" = "log" ] && [ ! -f "$MARKER" ]; then\n'
+            '    : > "$MARKER"\n'
+            '    GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@e \\\n'
+            '      "$REAL_GIT" -C "$REPO" commit -q --allow-empty -m "Concurrent fetch commit"\n'
+            '  fi\n'
+            'done\n'
+            'exec "$REAL_GIT" "$@"\n',
+            encoding='utf-8',
+        )
+        wrapper.chmod(0o755)
+        old_head = self.lisp1
+        env = clean_git_env({
+            'ROMACS_GNU_UPSTREAM': str(self.repo),
+            'PATH': f'{wrapper_dir}:{os.environ.get("PATH", "")}',
+        })
+        done = self.run_tool('digest', '--no-fetch', '--since', self.base, '--format', 'json', env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        data = json.loads(done.stdout)
+        self.assertTrue(marker.exists(), 'wrapper should have advanced master during git log')
+        new_head = subprocess.run([real_git, '-C', str(self.repo), 'rev-parse', 'refs/heads/master'],
+                                  check=True, capture_output=True, text=True, env=clean_git_env()).stdout.strip()
+        self.assertNotEqual(old_head, new_head)
+        self.assertEqual(data['head'], old_head)
 
 
 if __name__ == '__main__':

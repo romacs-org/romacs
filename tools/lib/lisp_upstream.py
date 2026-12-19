@@ -38,7 +38,7 @@ def parse_log(text, include_src=False):
             commits.append(current)
             i += 1
         elif field and current is not None and i + 1 < len(fields):
-            status, path = field[0], fields[i + 1]
+            status, path = field, fields[i + 1]
             (current['files'] if path.startswith(prefixes) else current['other']).append(dict(status=status, path=path))
             i += 2
         else:
@@ -87,7 +87,8 @@ def classify(commits, locate):
                 files.append(dict(f, local=None, ours='src'))
             else:
                 local = locate(f['path'])
-                files.append(dict(f, local=local, ours='new' if f['status'] == 'A' else 'ours' if local else 'absent'))
+                is_new = bool(f['status']) and set(f['status']) == {'A'}
+                files.append(dict(f, local=local, ours='new' if is_new else 'ours' if local else 'absent'))
         also = sorted({a.rstrip('/') for f in c['other'] for a in ALSO if f['path'].startswith(a)})
         out.append(dict(commit=c['commit'], date=c['date'], subject=c['subject'], files=files, also=also))
     return out
