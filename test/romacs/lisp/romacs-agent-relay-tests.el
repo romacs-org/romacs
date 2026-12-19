@@ -5,6 +5,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-agent)
+(require 'romacs-agent-board-mode)
 
 (defun romacs-agent-relay-tests--with-runtime (body)
   "Call BODY with the path of a private runtime and session state."
@@ -247,14 +248,36 @@
                  "--dir" (romacs-agent-dir task) "--socket" (romacs-agent-host-socket task)
                  "--" "cat"))
 
-(defun romacs-agent-relay-tests--wait-for-stop (task host)
-  (should (romacs-agent-cancelled task))
+(defun romacs-agent-relay-tests--wait-for-stop (task host &optional ordinary)
+  (if ordinary (should-not (romacs-agent-cancelled task))
+    (should (romacs-agent-cancelled task)))
   (should (romacs-agent-stopped task))
   (romacs-agent-relay-tests--wait (lambda () (not (process-live-p host))))
   (let ((pid (romacs-agent-harness-pid task)))
     (should (integerp pid))
     (romacs-agent-relay-tests--wait
      (lambda () (member (alist-get 'state (process-attributes pid)) '(nil "Z"))))))
+
+(ert-deftest romacs-agent-relay-board-stop-before-socket-opens ()
+  (romacs-agent-relay-tests--with-runtime
+   (lambda (_root)
+     (let ((task (romacs-agent-relay-tests--session "board")) host)
+       (unwind-protect
+           (cl-letf (((symbol-function 'romacs-agent-board--session) (lambda () task))
+                     ((symbol-function 'yes-or-no-p) #'always)
+                     ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+             (setf (romacs-agent-state task) 'starting)
+             (romacs-agent-board-stop)
+             (should-not (romacs-agent--attach task romacs-agent--launch-tries))
+             (should (eq (romacs-agent-state task) 'ended))
+             (let ((first (gethash task romacs-agent--pending-stops)))
+               (romacs-agent-relay-tests--wait
+                (lambda () (not (eq first (gethash task romacs-agent--pending-stops))))))
+             (setq host (romacs-agent-relay-tests--host task))
+             (romacs-agent-relay-tests--wait-for-stop task host t)
+             (should-not (gethash task romacs-agent--pending-stops))
+             (should-not (romacs-agent-connection task)))
+         (when (process-live-p host) (delete-process host)))))))
 
 (ert-deftest romacs-agent-relay-cancel-before-socket-opens ()
   (romacs-agent-relay-tests--with-runtime
