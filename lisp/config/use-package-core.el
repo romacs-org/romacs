@@ -1847,6 +1847,23 @@ node `(use-package) Creating an extension'."
        (and (plist-get args* :demand)
             (list :demand t)))))
 
+(defun use-package--debug-error-p (err)
+  "Return non-nil if ERR should propagate for `debug-on-error'."
+  (and (not inhibit-debugger)
+       debug-on-error
+       (or (not (consp debug-on-error))
+           (let ((conds (or (get (car err) 'error-conditions)
+                            (list (car err)))))
+             (cl-some (lambda (cond) (memq cond debug-on-error)) conds)))))
+
+(defun use-package--propagate-errors-p ()
+  "Return non-nil when `use-package' should not catch expansion errors."
+  (or (eq use-package-verbose 'errors)
+      (and (not inhibit-debugger)
+           debug-on-error
+           (or (not (consp debug-on-error))
+               (memq 'error debug-on-error)))))
+
 ;;;###autoload
 (defmacro use-package (name &rest args)
   "Declare an Emacs package by specifying a group of configuration options.
@@ -1928,16 +1945,19 @@ Try this instead: `(use-package %s ...)'"
      (use-package-concat
       (when use-package-compute-statistics
         `((use-package-statistics-gather :use-package ',name nil)))
-      (if (eq use-package-verbose 'errors)
+      (if (use-package--propagate-errors-p)
           (use-package-core name args)
-        (condition-case-unless-debug err
+        (condition-case err
             (use-package-core name args)
           (error
-           (ignore
-            (display-warning
-             'use-package
-             (format "Failed to parse package %s: %s"
-                     name (error-message-string err)) :error)))))
+           (when (use-package--debug-error-p err)
+             (signal (car err) (cdr err)))
+           (display-warning
+            'use-package
+            (format "Failed to parse package %s: %s"
+                    name (error-message-string err))
+            :error)
+           nil)))
       (when use-package-compute-statistics
         `((use-package-statistics-gather :use-package ',name t)))))))
 
