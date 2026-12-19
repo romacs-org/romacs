@@ -201,6 +201,37 @@ configured only there; views made are killed after."
         (should-not (string-match-p "^\\+three$" shown))
         (should (= (length (romacs-sections-roots)) 2))))))
 
+(ert-deftest vc-change-hunk-line-follows-each-side ()
+  (with-temp-buffer
+    (let* ((header "@@ -7,3 +12,2 @@ fn")
+           (hunk (romacs-sections-insert
+                  header :data (vc-change--hunk-data header)
+                  :body (lambda () (insert " a\n-b\n-c\n\\ No newline at end of file\n+d\n")))))
+      (goto-char (point-min))
+      (dolist (expected '((target . 12) (target . 12) (base . 8)
+                          (base . 9) (target . 13) (target . 13)))
+        (end-of-line)
+        (let ((pos (point)))
+          (should (equal (vc-change--hunk-line hunk pos) expected))
+          (should (= (point) pos)))
+        (forward-line 1)))))
+
+(ert-deftest vc-change-hunk-selection-ends-before-next-line ()
+  (with-temp-buffer
+    (let ((hunk (romacs-sections-insert
+                 "@@ -1 +1 @@"
+                 :body (lambda () (insert "-a\n\\ No newline at end of file\n+b\n")))))
+      (goto-char (romacs-section-body hunk))
+      (set-mark (point))
+      (forward-line 1)
+      (activate-mark)
+      (should (equal (vc-change--region-lines hunk) '(0 . 0)))
+      (forward-line 1)
+      (set-mark (point))
+      (forward-line 1)
+      (should-error (vc-change--patch-of '(:file "f") hunk (vc-change--region-lines hunk))
+                    :type 'user-error))))
+
 (ert-deftest vc-change-visits-the-source ()
   (vc-change-tests--with-repo
     (vc-change-tests--edit root)
