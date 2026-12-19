@@ -17,7 +17,7 @@
           (make-directory "src")
           (write-region "x" nil "src/needle.el" nil 'silent)
           (should (zerop (call-process "git" nil nil nil "add" "src/needle.el")))
-          (let ((paths (romacs-agent-complete-paths--index default-directory)))
+          (let ((paths (cdr (romacs-agent-complete-paths--index default-directory))))
             (should (member "src/needle.el" paths))
             (should (member "src/" paths))))
       (delete-directory dir t))))
@@ -68,3 +68,21 @@
               ((symbol-function 'isolate-on-done) (lambda (&rest _) nil)))
       (should (equal (romacs-agent-complete-paths--files "/tmp/") '("seen.el")))
       (should-not (romacs-agent-complete-paths--files "/elsewhere/")))))
+
+(ert-deftest romacs-agent-complete-paths-subdirectory ()
+  (let* ((dir (file-name-as-directory (make-temp-file "agent-folder" t)))
+         (default-directory dir))
+    (unwind-protect
+        (progn
+          (make-directory "notes")
+          (write-region "x" nil "notes/todo.org" nil 'silent)
+          (should (member "notes/todo.org" (cdr (romacs-agent-complete-paths--index dir "notes/")))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-complete-paths-keep-exact ()
+  (let ((paths (append (mapcar (lambda (n) (format "a%d/pkg/index.ts" n)) (number-sequence 1 80))
+                       '("pkg/index.ts"))))
+    (should (equal "pkg/index.ts" (car (romacs-agent-complete-paths--top "pkg/index.ts" paths)))))
+  (with-temp-buffer
+    (setq romacs-agent-complete-paths--cache (list "/tmp/" (float-time) "region"))
+    (should (assoc "@./region" (romacs-agent-complete-paths (romacs-agent--make :cwd "/tmp/") "region")))))

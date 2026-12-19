@@ -45,8 +45,8 @@
             (romacs-agent-complete-refresh))))
     (when (buffer-live-p output) (kill-buffer output))))
 
-(defun romacs-agent-complete-issues--fetch (session _beg _end)
-  "Request the latest 100 open issues and pull requests in SESSION."
+(defun romacs-agent-complete-issues--fetch (session beg end)
+  "Request the latest 100 open issues and pull requests in SESSION for BEG to END."
   (when romacs-agent-complete-issues--pending
     (user-error "Already fetching GitHub issues"))
   (let* ((directory (romacs-agent-cwd session))
@@ -68,6 +68,7 @@
        (setq romacs-agent-complete-issues--pending nil)
        (kill-buffer output)
        (user-error "Cannot start gh: %s" (error-message-string err))))
+    (delete-region (1+ beg) end)
     (message "Fetching GitHub issues and pull requests...")))
 
 (defun romacs-agent-complete-issues (session _query)

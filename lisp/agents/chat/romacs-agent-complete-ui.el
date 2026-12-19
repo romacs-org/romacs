@@ -4,6 +4,7 @@
 ;;; Code:
 
 (require 'romacs-popup)
+(require 'romacs-input)
 (require 'romacs-agent-composer-slash)
 (require 'seq)
 (require 'subr-x)
@@ -107,7 +108,7 @@ measured GLYPH width and ROW height, then request whole frame cells."
   "Accept the highlighted candidate without submitting the draft."
   (interactive nil romacs-agent-composer-mode)
   (let ((row (nth romacs-agent-complete-ui--index romacs-agent-complete-ui--rows)))
-    (romacs-agent-complete-ui--hide)
+    (unless (eq (nth 2 row) #'ignore) (romacs-agent-complete-ui--hide))
     (when (and row (equal romacs-agent-complete-ui--stamp (romacs-agent-complete-ui--state)))
       (romacs-agent-complete-accept row))))
 
@@ -171,6 +172,13 @@ measured GLYPH width and ROW height, then request whole frame cells."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer (romacs-agent-complete-ui--hide))))
 
+(defun romacs-agent-complete-ui--refit ()
+  "Keep an open card attached to the focused input after a resize."
+  (when (and romacs-agent-complete-ui--rows
+             (not (and (eq (window-buffer) (current-buffer))
+                       (romacs-agent-complete-ui--draw))))
+    (romacs-agent-complete-ui--hide)))
+
 (defun romacs-agent-complete-ui--focus (_window)
   (unless (eq (window-buffer) (current-buffer))
     (romacs-agent-complete-ui--hide)))
@@ -186,6 +194,7 @@ measured GLYPH width and ROW height, then request whole frame cells."
   (setq-local minor-mode-overriding-map-alist
               (cons (cons 'romacs-agent-complete-ui--rows romacs-agent-complete-ui-map)
                     minor-mode-overriding-map-alist))
+  (add-hook 'romacs-input-after-fit-hook #'romacs-agent-complete-ui--refit nil t)
   (add-hook 'post-command-hook #'romacs-agent-complete-ui--after-command nil t)
   (add-hook 'window-selection-change-functions #'romacs-agent-complete-ui--focus nil t)
   (add-hook 'kill-buffer-hook #'romacs-agent-complete-ui--destroy nil t)

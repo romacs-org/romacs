@@ -15,15 +15,15 @@
                  (lambda (&rest args) (push (cons default-directory args) requests)))
                 ((symbol-function 'romacs-agent-complete-refresh)
                  (lambda () (setq refreshed (current-buffer)))))
-        (insert "Review #private")
-        (let ((row (car (romacs-agent-complete-issues session "private"))))
+        (insert "Review #fetch")
+        (let ((row (car (romacs-agent-complete-issues session "fetch"))))
           (should (equal (car row) "#fetch"))
           (should-not requests)
           (funcall (nth 2 row) session 8 (point)))
         (should (equal (mapcar #'car requests) '("/project/")))
         (let* ((args (cdar requests))
                (output (plist-get args :buffer)))
-          (should-not (string-match-p "private" (prin1-to-string (plist-get args :command))))
+          (should-not (string-match-p "#fetch" (prin1-to-string (plist-get args :command))))
           (should-not (romacs-agent-complete-issues session ""))
           (with-current-buffer output
             (insert "[{\"number\":23,\"title\":\"Fix\\nlayout\",\"pull_request\":true},"
@@ -37,7 +37,7 @@
           (should (equal (car (nth 2 rows)) "#refresh")))
         (setf (romacs-agent-cwd session) "/elsewhere/")
         (should (equal (mapcar #'car (romacs-agent-complete-issues session "")) '("#fetch")))
-        (should (equal (buffer-string) "Review #private"))
+        (should (equal (buffer-string) "Review #"))
         (should (= (length requests) 1))))))
 
 (ert-deftest romacs-agent-complete-issues-failure-retains-results ()
