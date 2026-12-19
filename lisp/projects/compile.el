@@ -436,7 +436,8 @@ of[ \t]+\"?\\([a-zA-Z]?:?[^\":\n]+\\)\"?:" 3 2 nil (1))
 
     ;; This must precede the `gnu' rule or the latter would match instead.
     (rust
-     ,(rx bol (or (group-n 1 "error") (group-n 2 "warning") (group-n 3 "note"))
+     ,(rx bol (* " ")
+          (or (group-n 1 "error") (group-n 2 "warning") (group-n 3 "note"))
           (? "[" (+ (in "A-Z" "0-9")) "]") ":" (* nonl)
           "\n" (+ " ") "-->"
           " " (group-n 4 (+ nonl))        ; file
@@ -2839,9 +2840,9 @@ and runs `compilation-filter-hook'."
               (unless comint-inhibit-carriage-motion
                 (comint-carriage-motion (process-mark proc) (point)))
               (set-marker (process-mark proc) (point))
+              (run-hooks 'compilation-filter-hook)
               ;; Update the number of errors in compilation-mode-line-errors
-              (compilation--ensure-parse (point))
-              (run-hooks 'compilation-filter-hook))
+              (compilation--ensure-parse (process-mark proc)))
 	  (goto-char pos)
           (narrow-to-region min max)
 	  (set-marker pos nil)
