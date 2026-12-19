@@ -445,3 +445,15 @@ fn nreverse_is_one_walk_across_its_hand_off() {
         assert_eq!(eval(&mut vm, &form), Value::TRUE, "{form}");
     }
 }
+
+#[test]
+fn leaf_poll_nthcdr_and_length_comparisons() {
+    reaches("nthcdr", "(setq l (make-list 20000 1))", "(list 20000 l)", "(= (length l) 20000)");
+    reaches("nthcdr", "(progn (setq c (make-list 20000 1)) (setcdr (nthcdr 19999 c) c))",
+            "(list (1+ most-positive-fixnum) c)", "(consp c)");
+    reaches("length<", "(setq l (make-list 20000 1))", "(list l 20000)", "(= (length l) 20000)");
+    reaches("length=", "(setq l (make-list 20000 1))", "(list l 20000)", "(= (length l) 20000)");
+    reaches("length>", "(setq l (make-list 20000 1))", "(list l 20000)", "(= (length l) 20000)");
+    reaches("length>", "(progn (setq c (make-list 20000 1)) (setcdr (nthcdr 19999 c) c))",
+            "(list c (1+ most-positive-fixnum))", "(consp c)");
+}

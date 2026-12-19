@@ -1,7 +1,91 @@
 //! List primitives from GNU `fns.c` / `data.c`, declared with `defsubr!`.
 //! Adding a primitive here touches NO shared file: build.rs discovers it.
-use super::{Fault, Leaf, Value};
+use super::{Fault, Leaf, Out, Value};
+use crate::numbers::bignum_ops::IntRef;
 use crate::tails::TailWalk;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NthcdrMode {
+    /// `nthcdr`: signal `listp` on a too-short dotted list and land on the
+    /// exact cons modulo the cycle length.
+    Exact,
+    /// `length<`/`length=`/`length>`: treat a dotted tail as nil and stop as
+    /// soon as a cycle is detected (cyclic lists have infinite length).
+    LengthProbe,
+}
+
+/// Decode an integer into `i64`, mapping negative bignums to `i64::MIN` and
+/// positive bignums to `i64::MAX`. Every fixnum and sequence length lies
+/// strictly inside `(i64::MIN, i64::MAX)`.
+pub(crate) fn integer_i64_clamped(cx: &Leaf<'_>, value: Value) -> std::result::Result<i64, Fault> {
+    if let Some(n) = value.integer_value() {
+        return Ok(n);
+    }
+    match cx.int_ref(value) {
+        Some(IntRef::Big(big)) if big.sign() == num_bigint::Sign::Minus => Ok(i64::MIN),
+        Some(IntRef::Big(_)) => Ok(i64::MAX),
+        _ => Err(Fault::Wrong("integerp", value)),
+    }
+}
+
+fn end_tail(tail: Value, list: Value, mode: NthcdrMode) -> Out {
+    if tail == Value::NIL || mode == NthcdrMode::LengthProbe {
+        Ok(Value::NIL)
+    } else {
+        Err(Fault::Wrong("listp", list))
+    }
+}
+
+fn walk_small_nthcdr(cx: &Leaf<'_>, count: i64, list: Value, mode: NthcdrMode) -> Out {
+    let mut tail = list;
+    for _ in 0..count.max(0) {
+        let Some((_, cdr)) = cx.pair(tail) else {
+            return end_tail(tail, list, mode);
+        };
+        tail = cdr;
+    }
+    Ok(tail)
+}
+
+/// GNU `internal_nthcdr`: take `cdr` COUNT times on LIST (`i64::MAX` stands
+/// for a positive bignum N, `<= 0` returns LIST unchanged). Long walks detect
+/// cycles and poll `native_poll`.
+pub(crate) fn internal_nthcdr(cx: &mut Leaf<'_>, count: i64, n: Value, list: Value, mode: NthcdrMode) -> Out {
+    if count <= 127 {
+        return walk_small_nthcdr(cx, count, list, mode);
+    }
+    let target = (count < i64::MAX).then_some(count.cast_unsigned());
+    let (mut tail, mut tortoise, mut power, mut period, mut steps) = (list, list, 1u64, 0u64, 0u64);
+    let mut poll = crate::quit::Steps::default();
+    loop {
+        let Some((_, cdr)) = cx.pair(tail) else {
+            return end_tail(tail, list, mode);
+        };
+        tail = cdr;
+        steps += 1;
+        if target == Some(steps) { return Ok(tail); }
+        period += 1;
+        if tail == tortoise { break; }
+        if period == power {
+            (tortoise, power, period) = (tail, power.saturating_mul(2), 0);
+        }
+        if poll.tick() { cx.quittable(Leaf::native_poll)?; }
+    }
+    if mode == NthcdrMode::LengthProbe { return Ok(tail); }
+    let rem = if let Some(fix) = n.integer_value() {
+        (fix.cast_unsigned() - steps) % period
+    } else if let Some(big) = cx.bigint_value(n) {
+        big_cycle_remainder(&big, steps, period)
+    } else {
+        return Err(Fault::Wrong("integerp", n));
+    };
+    for _ in 0..rem {
+        let Some((_, cdr)) = cx.pair(tail) else { break; };
+        tail = cdr;
+        if poll.tick() { cx.quittable(Leaf::native_poll)?; }
+    }
+    Ok(tail)
+}
 
 /// GNU `FOR_EACH_TAIL_SAFE` (lisp.h:5845-5905), reproduced exactly, because
 /// Lisp observes its counts (`safe-length` on a cycle): the conses of LIST
@@ -23,46 +107,8 @@ fn walk_tails(cx: &Leaf<'_>, list: Value) -> (i64, Option<Value>) {
 
 defsubr! { name = "nthcdr", gnu = "fns.c:1749", effect = Pure,
 fn nthcdr(cx, n: Value, list: Value) {
-    let n = nth_count(cx, n, list)?;
-    let mut tail = list;
-    if n <= 127 {
-        // GNU's SMALL_LIST_LEN_MAX path: no cycle check.
-        for _ in 0..n.max(0) {
-            match cx.pair(tail) {
-                Some((_, cdr)) => tail = cdr,
-                None if tail == Value::NIL => return Ok(Value::NIL),
-                // CHECK_LIST_END (tail, list): GNU names the WHOLE list.
-                None => return Err(Fault::Wrong("listp", list)),
-            }
-        }
-        return Ok(tail);
-    }
-    // Long counts: walk once, and on a cycle reduce the count modulo its length.
-    let mut remaining = n;
-    let mut seen = 0usize;
-    let mut tortoise = tail;
-    let mut power = 1i64;
-    let mut period = 0i64;
-    while remaining > 0 {
-        let Some((_, cdr)) = cx.pair(tail) else {
-            return if tail == Value::NIL { Ok(Value::NIL) } else { Err(Fault::Wrong("listp", list)) };
-        };
-        tail = cdr;
-        remaining -= 1;
-        seen += 1;
-        period += 1;
-        if tail == tortoise && remaining > 0 {
-            remaining %= period;
-        } else if period == power {
-            tortoise = tail;
-            power *= 2;
-            period = 0;
-        }
-        if seen > cx.list_limit() * 4 {
-            return Err(Fault::Circular(list));
-        }
-    }
-    Ok(tail)
+    let count = integer_i64_clamped(cx, n)?;
+    internal_nthcdr(cx, count, n, list, NthcdrMode::Exact)
 }}
 
 defsubr! { name = "proper-list-p", gnu = "fns.c:244", effect = Pure,
@@ -117,20 +163,14 @@ fn take(cx, n: Value, list: Value) {
     Ok(items.iter().rev().fold(Value::NIL, |acc, &car| cx.cons(car, acc)))
 }}
 
-/// N as a step count: a fixnum as it is; a negative bignum none at all; a
-/// positive bignum, which no list reaches, its equivalent on LIST's cycle, or
-/// the largest count, which walks to the end of a list that has none.
-fn nth_count(cx: &Leaf<'_>, n: Value, list: Value) -> std::result::Result<i64, Fault> {
-    if let Some(n) = n.integer_value() {
-        return Ok(n);
-    }
-    let big = cx.bigint_value(n).ok_or_else(|| Fault::Wrong("integerp", n))?;
-    Ok(big_nth_count(&big, list, |tail| cx.pair(tail).map(|(_, cdr)| cdr)).cast_signed())
+fn big_cycle_remainder(big: &num_bigint::BigInt, steps: u64, period: u64) -> u64 {
+    let reduced = (big - num_bigint::BigInt::from(steps)) % num_bigint::BigInt::from(period);
+    u64::try_from(reduced).expect("a positive bignum exceeds any walked length")
 }
 
 /// The steps from LIST, along NEXT, that land where BIG steps would.
 pub(crate) fn big_nth_count(big: &num_bigint::BigInt, list: Value, next: impl Fn(Value) -> Option<Value>) -> u64 {
-    use num_bigint::{BigInt, Sign};
+    use num_bigint::Sign;
     if big.sign() == Sign::Minus {
         return 0;
     }
@@ -140,8 +180,7 @@ pub(crate) fn big_nth_count(big: &num_bigint::BigInt, list: Value, next: impl Fn
         steps += 1;
         period += 1;
         if tail == anchor {
-            let reduced = (big - BigInt::from(steps)) % BigInt::from(period);
-            return steps + u64::try_from(reduced).expect("a positive bignum exceeds any walked length");
+            return steps + big_cycle_remainder(big, steps, period);
         }
         if period == power {
             (anchor, period, power) = (tail, 0, power * 2);
