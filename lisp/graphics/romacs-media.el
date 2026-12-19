@@ -1,0 +1,227 @@
+;;; romacs-media.el --- Play audio and video in a buffer  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'romacs-surface)
+(require 'romacs-media-client)
+
+(defgroup romacs-media nil
+  "Audio and video playback."
+  :group 'multimedia)
+
+(defcustom romacs-media-extensions
+  '("mp4" "m4v" "mkv" "webm" "mov" "avi" "mpg" "mpeg" "ogv"
+    "mp3" "m4a" "flac" "wav" "ogg" "oga" "opus" "aac")
+  "Lowercase extensions of local files to view in `romacs-media-mode'.
+Set to nil to play files only with `romacs-media-play'."
+  :type '(repeat string)
+  :group 'romacs-media)
+
+(defface romacs-media-state
+  '((t :inherit mode-line-emphasis))
+  "Playback state in a media buffer."
+  :group 'romacs-media)
+
+(defvar-local romacs-media--source nil)
+(defvar-local romacs-media--surface nil)
+(defvar-local romacs-media--header nil)
+
+(defun romacs-media--clock (seconds)
+  (if seconds
+      (let ((n (truncate seconds)))
+        (format "%d:%02d" (/ n 60) (% n 60)))
+    "--:--"))
+
+(defun romacs-media--summary (status)
+  (concat " " (propertize (if (alist-get 'pause status) "Paused" "Playing")
+                          'face 'romacs-media-state)
+          "  " (romacs-media--clock (alist-get 'time status))
+          " / " (romacs-media--clock (alist-get 'duration status))
+          (when-let* ((volume (alist-get 'volume status))) (format "   %.0f%%" volume))
+          (when-let* ((speed (alist-get 'speed status))) (format "   %.2fx" speed))
+          (when-let* ((audio (alist-get 'audio status))) (concat "   Audio " audio))
+          (when-let* ((sub (alist-get 'subtitle status))) (concat "   Sub " sub))))
+
+(defun romacs-media--show (text)
+  (let ((inhibit-read-only t))
+    (with-silent-modifications
+      (erase-buffer)
+      (insert text)
+      (goto-char (point-min)))))
+
+(defun romacs-media--fit (window)
+  (when romacs-media--surface
+    (let ((spec `(surface :id ,romacs-media--surface :fit contain
+                          :width ,(max 1 (window-body-width window t))
+                          :height ,(max 1 (window-body-height window t)))))
+      (unless (equal spec (get-text-property (point-min) 'display))
+        (romacs-media--show (propertize " " 'display spec))))))
+
+(defun romacs-media--resize (window)
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (when (get-text-property (point-min) 'display)
+        (romacs-media--fit window)))))
+
+(defun romacs-media--ready (id)
+  (setq romacs-media--surface id))
+
+(defun romacs-media--status (status)
+  (let ((header (romacs-media--summary status)))
+    (unless (equal header romacs-media--header)
+      (setq romacs-media--header header)
+      (force-mode-line-update)))
+  (cond
+   ((and romacs-media--surface (> (or (alist-get 'width status) 0) 0))
+    (unless (get-text-property (point-min) 'display)
+      (romacs-media--fit (or (get-buffer-window (current-buffer) t) (selected-window)))))
+   ((and (alist-get 'audio status) (not (get-text-property (point-min) 'display)))
+    (let ((title (file-name-nondirectory romacs-media--source)))
+      (unless (equal (buffer-string) title)
+        (romacs-media--show title))))))
+
+(defun romacs-media--failed (reason)
+  (setq romacs-media--surface nil romacs-media--header nil)
+  (force-mode-line-update)
+  (romacs-media--show (propertize reason 'face 'error)))
+
+(defun romacs-media--open (&rest _)
+  (romacs-media-client-close)
+  (setq romacs-media--surface nil romacs-media--header nil)
+  (when buffer-file-name
+    (setq romacs-media--source buffer-file-name)
+    (set-visited-file-modtime))
+  (romacs-media--show "Opening…")
+  (condition-case err
+      (if (not (display-graphic-p))
+          (romacs-media--failed "Playback needs a graphical display")
+        (romacs-media-client-open romacs-media--source #'romacs-media--ready
+                                  #'romacs-media--status #'romacs-media--failed))
+    (error (romacs-media--failed (error-message-string err)))))
+
+(defun romacs-media-toggle-pause ()
+  "Pause or resume playback."
+  (interactive nil romacs-media-mode)
+  (romacs-media-client-command "cycle" "pause"))
+
+(defun romacs-media-seek-forward ()
+  "Seek forward five seconds."
+  (interactive nil romacs-media-mode)
+  (romacs-media-client-command "seek" "5" "relative"))
+
+(defun romacs-media-seek-backward ()
+  "Seek backward five seconds."
+  (interactive nil romacs-media-mode)
+  (romacs-media-client-command "seek" "-5" "relative"))
+
+(defun romacs-media-volume-up ()
+  "Raise playback volume."
+  (interactive nil romacs-media-mode)
+  (romacs-media-client-command "add" "volume" "5"))
+
+(defun romacs-media-volume-down ()
+  "Lower playback volume."
+  (interactive nil romacs-media-mode)
+  (romacs-media-client-command "add" "volume" "-5"))
+
+(defun romacs-media-faster ()
+  "Increase playback speed by ten percent."
+  (interactive nil romacs-media-mode)
+  (romacs-media-client-command "multiply" "speed" "1.1"))
+
+(defun romacs-media-slower ()
+  "Undo one increase in playback speed."
+  (interactive nil romacs-media-mode)
+  (romacs-media-client-command "multiply" "speed" "0.9090909091"))
+
+(defun romacs-media-cycle-subtitles ()
+  "Cycle subtitle tracks."
+  (interactive nil romacs-media-mode)
+  (romacs-media-client-command "cycle" "sub"))
+
+(defun romacs-media-cycle-audio ()
+  "Cycle audio tracks."
+  (interactive nil romacs-media-mode)
+  (romacs-media-client-command "cycle" "audio"))
+
+(defun romacs-media-quit ()
+  "Stop playback and kill the media buffer."
+  (interactive nil romacs-media-mode)
+  (quit-window t))
+
+(defvar-keymap romacs-media-mode-map
+  :doc "Playback controls for `romacs-media-mode'."
+  :parent romacs-surface-view-mode-map
+  "SPC" #'romacs-media-toggle-pause
+  "<right>" #'romacs-media-seek-forward
+  "<left>" #'romacs-media-seek-backward
+  "<up>" #'romacs-media-volume-up
+  "<down>" #'romacs-media-volume-down
+  "[" #'romacs-media-slower
+  "]" #'romacs-media-faster
+  "s" #'romacs-media-cycle-subtitles
+  "a" #'romacs-media-cycle-audio
+  "g" #'revert-buffer
+  "q" #'romacs-media-quit)
+
+(defun romacs-media--refuse-save ()
+  (user-error "Cannot save playback controls over a media file"))
+
+(defun romacs-media--guard ()
+  (setq buffer-read-only t)
+  (auto-save-mode -1)
+  (setq-local revert-buffer-function #'romacs-media--open)
+  (add-hook 'write-file-functions #'romacs-media--refuse-save nil t)
+  (add-hook 'write-contents-functions #'romacs-media--refuse-save nil t))
+
+(define-derived-mode romacs-media-mode romacs-surface-view-mode "Media"
+  "Play audio and video.
+
+\\{romacs-media-mode-map}"
+  :interactive nil
+  (buffer-disable-undo)
+  (romacs-media--guard)
+  (setq-local header-line-format '((:eval romacs-media--header)))
+  (add-hook 'after-set-visited-file-name-hook #'romacs-media--guard nil t)
+  (add-hook 'window-size-change-functions #'romacs-media--resize nil t)
+  (add-hook 'window-buffer-change-functions #'romacs-media--resize nil t))
+
+(put 'romacs-media-mode 'mode-class 'special)
+
+;;;###autoload
+(defun romacs-media-visit (file)
+  "Return a new player buffer for local media FILE, or nil to visit normally."
+  (when (and (member (downcase (or (file-name-extension file) "")) romacs-media-extensions)
+             (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))
+    (romacs-media--player (expand-file-name file) t)))
+
+(defun romacs-media--player (source visit)
+  (with-current-buffer (if visit (create-file-buffer source) (generate-new-buffer "*Media*"))
+    (when visit
+      (setq buffer-file-name source
+            buffer-file-truename (abbreviate-file-name (file-truename source))
+            default-directory (file-name-directory source)))
+    (romacs-media-mode)
+    (setq romacs-media--source source)
+    (romacs-media--open)
+    (when visit (run-hooks 'find-file-hook))
+    (current-buffer)))
+
+;;;###autoload
+(defun romacs-media-play (source)
+  "Play SOURCE, a local file or HTTP(S) URL, in a media buffer.
+With a prefix argument, prompt for a URL instead of a file."
+  (interactive (list (if current-prefix-arg (read-string "Media URL: ")
+                       (read-file-name "Play media: " nil nil t))))
+  (unless (string-match-p "\\`https?://" source)
+    (setq source (expand-file-name source))
+    (unless (and (not (file-remote-p source)) (file-regular-p source) (file-readable-p source))
+      (user-error "Choose a readable local file or HTTP(S) URL")))
+  (pop-to-buffer (romacs-media--player source nil)))
+
+;;;###autoload
+(add-hook 'find-file-viewer-functions #'romacs-media-visit)
+
+(provide 'romacs-media)
+;;; romacs-media.el ends here

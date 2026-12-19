@@ -21,10 +21,10 @@ let
     path = source + "/crates/vendor";
     name = "romacs-vendor-crates";
   };
-  # VM2 has no legacy video feature forwarding or dump pipeline.
+  # Only the player opens libmpv, discovered at run time.
   productionCapabilities = {
     cargoFeatures = [ ];
-    videoBackend = "none";
+    videoBackend = "libmpv-optional";
   };
   dependencies = import ./dependencies.nix {
     inherit lib pkgs;
@@ -39,6 +39,8 @@ let
     "-p"
     "romacs-mail"
     "-p"
+    "romacs-media"
+    "-p"
     "romacs-keeper"
     "-p"
     "romacs-remote"
@@ -48,12 +50,7 @@ let
     "romacs-attach"
   ];
   cargoBuildArgs = lib.concatStringsSep " " ([ "--locked" ] ++ cargoPackages);
-  runtimeLibs = dependencies.productionBuildInputs productionCapabilities;
-  videoEnabled = builtins.elem "video" productionCapabilities.cargoFeatures;
-  gstreamerRuntime = import ./gstreamer-runtime.nix {
-    inherit lib pkgs;
-    pluginInputs = dependencies.videoPluginInputs;
-  };
+  runtimeLibs = dependencies.baseBuildInputs;
   # Crates.io sources live read-only in the store. mupdf-sys's build script
   # copies its C tree into OUT_DIR, keeping that mode, then rewrites a copy.
   cargoVendorDir = craneLib.vendorCargoDeps {
@@ -105,18 +102,10 @@ let
       "--set-default"
       "VK_DRIVER_FILES"
       "$(echo ${pkgs.mesa}/share/vulkan/icd.d/*.json | tr ' ' ':')"
-    ]
-    ++ lib.optionals (pkgs.stdenv.hostPlatform.isLinux && videoEnabled) [
-      "--set-default"
-      "GST_PLUGIN_SYSTEM_PATH_1_0"
-      gstreamerRuntime.pluginSystemPath
-      "--set-default"
-      "GST_PLUGIN_SCANNER_1_0"
-      gstreamerRuntime.pluginScanner
     ];
   # makeWrapper arguments, as shell words interpolated into postInstall.
   # They configure the editor process itself: its private library path,
-  # runtime root, drivers and plugins.
+  # runtime root and drivers.
   wrapArgs = [
     "--prefix"
     "LD_LIBRARY_PATH"
@@ -180,7 +169,7 @@ craneLib.buildPackage (
     postInstall = ''
       # Helpers the editor finds beside its own binary (invocation-directory),
       # as tools/package-release ships them; none goes through the wrapper.
-      for helper in romacs-keeper romacs-mcp romacs-agent-host romacs-mail romacs-remote romacs-relay romacs-attach-tool; do
+      for helper in romacs-keeper romacs-mcp romacs-agent-host romacs-mail romacs-media romacs-remote romacs-relay romacs-attach-tool; do
         install -m 0755 "target/release/$helper" "$out/bin/$helper"
       done
       # Stand-ins for romacs-keeper's integration tests, not programs.
@@ -231,7 +220,7 @@ craneLib.buildPackage (
     '';
 
     passthru = {
-      inherit gstreamerRuntime productionCapabilities cargoArtifacts;
+      inherit productionCapabilities cargoArtifacts;
       cargoSource = cargoSrc;
       fullSource = source;
     };
