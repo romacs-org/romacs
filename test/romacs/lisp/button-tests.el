@@ -81,4 +81,24 @@
       (should (equal (button-label (backward-button 1 t nil t)) "child1"))
       (should (equal (button-label (backward-button 1 t nil t)) "root")))))
 
+(ert-deftest button-previous-skips-many-widgets-iteratively ()
+  (with-temp-buffer
+    (insert-text-button "first")
+    (dotimes (_ 2000)
+      (insert " ")
+      (widget-create 'link "x"))
+    (insert " end")
+    (let ((prev (previous-button (point))))
+      (should prev)
+      (should (equal (button-label prev) "first")))))
+
+(ert-deftest button-previous-adjacent-and-bob-boundaries ()
+  (with-temp-buffer
+    (let ((b1 (insert-text-button "one"))
+          (b2 (insert-text-button "two")))
+      (should (equal (button-label (previous-button (button-start b2))) "one"))
+      (should (equal (button-label (previous-button (button-start b2) t)) "two"))
+      (should-not (previous-button (button-start b1)))
+      (should (equal (button-label (previous-button (button-start b1) t)) "one")))))
+
 ;;; button-tests.el ends here
