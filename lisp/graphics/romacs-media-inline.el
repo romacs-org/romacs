@@ -62,6 +62,8 @@
     (with-current-buffer buffer
       (when (eq overlay romacs-media-inline--overlay)
         (setq romacs-media-inline--overlay nil)
+        (remove-hook 'window-size-change-functions #'romacs-media-inline--resize t)
+        (remove-hook 'window-buffer-change-functions #'romacs-media-inline--resize t)
         (remove-hook 'before-change-functions #'romacs-media-inline--check t)
         (remove-hook 'kill-buffer-hook #'romacs-media-inline--stop t)
         (remove-hook 'change-major-mode-hook #'romacs-media-inline--stop t)
@@ -90,16 +92,30 @@
     `(surface :id ,surface :fit contain :width ,(max 1 (min w (round (* h ratio))))
               :height ,(max 1 (min h (round (/ w ratio)))))))
 
+(defun romacs-media-inline--resize (window)
+  "Refit paused or playing video when its source WINDOW changes."
+  (when-let* ((overlay romacs-media-inline--overlay)
+              (buffer (overlay-buffer overlay))
+              ((eq window (get-buffer-window buffer t)))
+              (video (overlay-get overlay 'romacs-media-video)))
+    (romacs-media-inline--display overlay (apply #'romacs-media-inline--surface window video))))
+
+(defun romacs-media-inline--display (overlay display)
+  (unless (equal display (overlay-get overlay 'display))
+    (overlay-put overlay 'display display)))
+
 (defun romacs-media-inline--show (overlay surface status)
   (when-let* ((buffer (overlay-buffer overlay)))
-    (let* ((window (or (get-buffer-window buffer t) (selected-window)))
-           (width (or (alist-get 'width status) 0))
+    (let* ((width (or (alist-get 'width status) 0))
            (height (or (alist-get 'height status) 0))
-           (display (if (and surface (> width 0))
-                        (romacs-media-inline--surface window surface width height)
-                      (if (alist-get 'pause status) "[Paused]" "[Playing]"))))
-      (unless (equal display (overlay-get overlay 'display))
-        (overlay-put overlay 'display display)))))
+           (video (and surface (> width 0) (list surface width height))))
+      (unless (equal video (overlay-get overlay 'romacs-media-video))
+        (overlay-put overlay 'romacs-media-video video))
+      (romacs-media-inline--display
+       overlay (if video
+                   (apply #'romacs-media-inline--surface
+                          (or (get-buffer-window buffer t) (selected-window)) video)
+                 (if (alist-get 'pause status) "[Paused]" "[Playing]"))))))
 
 (defun romacs-media-inline--start (beg end source)
   (romacs-media-inline--stop)
@@ -109,6 +125,8 @@
     (setq romacs-media-inline--overlay overlay)
     (overlay-put overlay 'romacs-media-owner owner)
     (overlay-put overlay 'romacs-media-source (current-buffer))
+    (add-hook 'window-size-change-functions #'romacs-media-inline--resize nil t)
+    (add-hook 'window-buffer-change-functions #'romacs-media-inline--resize nil t)
     (add-hook 'before-change-functions #'romacs-media-inline--check nil t)
     (overlay-put overlay 'modification-hooks '(romacs-media-inline--edited))
     (overlay-put overlay 'display "[Loading media]")

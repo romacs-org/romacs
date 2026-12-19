@@ -649,4 +649,18 @@ database is not made, and the selected window and current buffer stay."
             (should (equal zoom (cons other (cdr entry))))
             (should (eq (selected-window) selected))))))))
 
+(ert-deftest documents-resize-uses-the-displayed-window ()
+  (save-window-excursion
+    (with-temp-buffer
+      (let ((selected (selected-window)) (view (split-window-below)) resized)
+        (set-window-buffer view (current-buffer))
+        (let ((major-mode 'documents-mode) (documents--id 23) (documents--size '(32 . 32)))
+          (cl-letf (((symbol-function 'window-list) (lambda (&rest _) (list selected)))
+                    ((symbol-function 'romacs-document--resize)
+                     (lambda (id w h) (setq resized (list id w h)))))
+            (documents--resized view)
+            (should (equal resized (list 23 (car documents--size) (cdr documents--size))))
+            (should (equal documents--size (documents--window-size view)))
+            (should (eq selected (selected-window)))))))))
+
 ;;; documents-tests.el ends here

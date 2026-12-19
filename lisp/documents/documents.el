@@ -234,16 +234,15 @@ The width leaves a column for the line's end, which would truncate it."
     (romacs-surface-destroy documents--id)
     (setq documents--id nil)))
 
-(defun documents--resized (&rest _)
-  "Fit each shown document's view to its window."
-  (dolist (window (window-list nil 'no-minibuffer))
-    (with-current-buffer (window-buffer window)
-      (when (and (derived-mode-p 'documents-mode) documents--id)
-        (let ((size (documents--window-size window)))
-          (unless (equal size documents--size)
-            (setq documents--size size)
-            (romacs-document--resize documents--id (car size) (cdr size))
-            (documents--draw)))))))
+(defun documents--resized (window)
+  "Fit the view displayed in WINDOW without changing focus."
+  (with-current-buffer (window-buffer window)
+    (when (and documents--id (eq window (documents--window)))
+      (let ((size (documents--window-size window)))
+        (unless (equal size documents--size)
+          (setq documents--size size)
+          (romacs-document--resize documents--id (car size) (cdr size))
+          (documents--draw))))))
 
 ;;;; Events
 
