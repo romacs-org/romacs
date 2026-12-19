@@ -98,7 +98,7 @@ pub(super) fn render_frame_content_overlays(
         Ok(())
     })();
     // Restore the root font bindings even when a later child fails preparation.
-    if let Some(atlas) = render.compositor.glyph_atlas.as_mut() {
+    if !drawn.is_empty() && let Some(atlas) = render.compositor.glyph_atlas.as_mut() {
         atlas.set_current_frame_fonts(frame.font_bindings());
     }
     result?;
