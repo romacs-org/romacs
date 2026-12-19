@@ -227,6 +227,7 @@ fn layout_child(snapshot: &FrameSnapshot, child: &ChildFrameSnapshot, presentati
         .map(|(id, root)| (id, child.cursor_color.map_or(root, color)));
     let padding = if child.radius > 0 { child.border } else { 0 };
     let (mut frame, _, ends) = paint_frame(Shape::child(snapshot, child), presentation, cursor, padding, store)?;
+    frame.pointer_passthrough = child.pointer_passthrough;
     frame.background = color(child.background);
     frame.background_alpha = child.background_alpha;
     frame.border_width = px::of(child.border);

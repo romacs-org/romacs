@@ -20,7 +20,7 @@ fn placed(id: u64, text: &str) -> PlacedWindowSnapshot {
 
 fn child(id: u64, window: u64) -> ChildFrameSnapshot {
     ChildFrameSnapshot { id, x: 10, y: 5, width: 100, height: 60, border: 0, border_color: [0; 3], background: [20; 3], background_alpha: 1.0,
-        windows: vec![placed(window, "child")], selection: None, radius: 0, glow: None, shadow: false, outline: None, cursor_color: None }
+        windows: vec![placed(window, "child")], selection: None, radius: 0, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None }
 }
 
 /// Top-level frame ID showing window WINDOW, with CHILDREN over it.

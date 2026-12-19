@@ -63,6 +63,7 @@
   :exit-key "C-g"
   :group "Navigate & Open"
   dired-find-file "Open file"
+  romacs-dired-view-or-play "View or play marked media"
   dired-find-file-other-window "Open other window"
   dired-up-directory "Open parent directory"
   dired-goto-file "Jump to file"

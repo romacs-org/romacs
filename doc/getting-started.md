@@ -83,6 +83,23 @@ helper. Press `C-;` for the player menu, `SPC` to pause or resume, `C-b` or
 keys work too. Press `f` for fullscreen without the header or mode line,
 `f` again to restore the previous layout, and `q` to quit.
 
+In Dired, mark audio or video files with `m` and press `v` to play them
+in listing order. With no marks, `v` plays the file or directory at point
+and keeps ordinary viewing for other files. Use `C-u v` for the current
+directory. Directory playback uses filename order and skips subdirectories.
+Playback advances automatically. Press `n` or `p` to change tracks.
+
+The timeline appears for three seconds when a video starts. Move the
+pointer over the video to see elapsed, total and remaining time again. Hover
+over the timeline to preview a timestamp. Click or drag it to seek on
+release. Press `i` to show or dismiss the timeline and `I` to cycle
+between automatic, always visible and hidden for this player.
+
+The automatic timeline disappears after three seconds of inactivity
+and after 1.5 seconds on pause. Customize `romacs-media-bar-delay`,
+`romacs-media-bar-pause-delay` and `romacs-media-bar-visibility` to change
+these defaults. Inline videos use the same timeline and pointer controls.
+
 Use `M-x romacs-media-inline` on a media link to play it in place.
 Repeat to pause or resume. Use a prefix argument to stop.
 

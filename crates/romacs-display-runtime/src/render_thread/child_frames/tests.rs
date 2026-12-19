@@ -575,6 +575,17 @@ fn remove_all_frames_leaves_empty() {
 // ===================================================================
 
 #[test]
+fn decorative_child_leaves_hits_to_the_next_frame_or_root() {
+    let mut mgr = make_manager();
+    mgr.update_frame(make_child_buf(1, 0.0, 0.0, 50.0, 50.0, 0));
+    let mut top = make_child_buf(2, 0.0, 0.0, 100.0, 100.0, 1);
+    top.pointer_passthrough = true;
+    mgr.update_frame(top);
+    assert_eq!(mgr.hit_test(20.0, 10.0), Some((1, 20.0, 10.0)));
+    assert_eq!(mgr.hit_test(60.0, 10.0), None);
+}
+
+#[test]
 fn hit_test_single_frame_inside() {
     let mut mgr = make_manager();
     // Frame at (100, 200) with size 300x150

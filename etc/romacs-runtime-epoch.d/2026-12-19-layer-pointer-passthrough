@@ -1,0 +1,1 @@
+Decorative child frames may set romacs-layer-pointer-passthrough to t to leave input with the underlying window.
