@@ -6,13 +6,6 @@ impl Vm {
         use Primitive as Op;
         match (p, &self.mutator.stack[start..start + n]) {
             (Op::List, _) => Ok(self.list_from_stack(start, n)),
-            (Op::BareSymbol, &[value]) => {
-                if value.tag_is(7) || value == Value::NIL || value == Value::TRUE {
-                    Ok(value)
-                } else {
-                    Err("symbol required".into())
-                }
-            }
             (Op::Fset, &[symbol, value]) => self.set_function_leaf(symbol, value).map_err(|fault| match fault {
                 prim::Fault::CyclicFunctionIndirection(_) => "fset cyclic function indirection".into(),
                 prim::Fault::SettingConstant(_) => "fset setting constant".into(),

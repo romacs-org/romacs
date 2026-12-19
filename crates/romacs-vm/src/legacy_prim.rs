@@ -26,8 +26,10 @@ impl Primitive {
             Op::Cons => cons,
             Op::Length => length,
             Op::Consp | Op::CarSafe | Op::Symbolp | Op::Integerp | Op::Fixnump | Op::Bignump => Vm::surface_primitive,
-            Op::List | Op::Member | Op::Stringp | Op::Nconc | Op::ExpandFileName | Op::FileDirectoryP
-            | Op::Boundp | Op::Defalias | Op::BareSymbol | Op::Fset => Vm::bootstrap_primitive,
+            Op::List | Op::Member | Op::Stringp | Op::ExpandFileName | Op::FileDirectoryP
+            | Op::Boundp | Op::Defalias | Op::Fset => Vm::bootstrap_primitive,
+            // Only the image ordinals remain. Both public names resolve to generated leaves.
+            Op::BareSymbol | Op::Nconc => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
             Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal | Op::CustomVariableP
