@@ -94,9 +94,16 @@ instances) is derived again when it changes.")
                            a `selection-ack' event; nil when its
                            next message carries them; else `restart':
                            resumed with the new option words
-  :skills-probe (INSTANCE CWD) optional: like :models-probe, answers
-                           (:skills ((NAME . DESCRIPTION) ...)) for
-                           enabled skills in CWD, or (:error TEXT)
+  :skills-probe (INSTANCE CWD) optional: (:roots DIRS) in lookup order
+                           for SKILL.md discovery.  Optional :reader
+                           names a worker function and its library to
+                           read the request.  Or give a :models-probe
+                           specification.  Reply (:skills PAIRS) with
+                           (NAME . DESCRIPTION) pairs or (:error TEXT).
+                           Nil declines, a string explains why.
+  :skill-commands          t for skills requiring a fresh turn.  :input
+                           translates `romacs-agent--message-skill-spans'
+                           on the wire.  Otherwise send literal $names.
   :models-probe (INSTANCE) optional: how INSTANCE's program is asked for
                            its models with no session, nil when it is
                            not to be, or a string saying why not now
@@ -143,7 +150,8 @@ instances) is derived again when it changes.")
       A tool
       event with :state started marks its :id as seen.
       `selection-ack' carries :request-id and :ok.  `model-inventory'
-      carries :models, cached only for a live session;
+      carries :models, cached only for a live session.  `skills-changed'
+      expires the discovered skills for this session;
       `approval' carries :approval-wire, the pending request to keep
       before delivery.  `answered' removes it; `approval-withdrawn'
       removes it silently.  Both identify it with :request-id;
@@ -365,6 +373,11 @@ else the first registered driver declaring one."
                                   (cl-some (lambda (entry) (plist-get (cdr entry) :external-reply-line))
                                            romacs-agent--drivers)))))
     (funcall formatter address)))
+
+(defun romacs-agent-skill-context (session)
+  "Identify the skill inventory used by SESSION, including its workspace."
+  (vector (symbol-name (romacs-agent-harness session)) (or (romacs-agent-provider session) "")
+          (or (romacs-agent-config-dir session) "") (or (romacs-agent-cwd session) "")))
 
 (defun romacs-agent--home (harness config-dir)
   "HARNESS's configuration directory CONFIG-DIR (nil: its default), absolute."

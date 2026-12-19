@@ -1,6 +1,9 @@
 ;;; romacs-agent-complete-ui.el --- Completion above a floating draft  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Show a passive menu above the draft.  Only the composer takes input.
+
 ;;; Code:
 
 (require 'romacs-popup)

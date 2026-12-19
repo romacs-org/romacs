@@ -174,25 +174,64 @@ RESUME is non-nil."
              "media_type" (romacs-agent-driver-image-mime file)
              "data" (romacs-agent-driver-image-base64 file))))
 
+(defun romacs-agent--claude-skills-probe (instance cwd)
+  "Return Claude skill roots from CWD up, then INSTANCE's account."
+  (let ((account (romacs-agent--home 'claude (plist-get instance :config-dir)))
+        (default (romacs-agent--home 'claude nil)))
+    (list :reader 'romacs-agent-claude-skills :cwd cwd :account account
+          :roots
+          (append (cl-loop for dir = (and cwd (expand-file-name cwd))
+                           then (file-name-parent-directory dir)
+                           while dir
+                           for config = (expand-file-name ".claude" dir)
+                           unless (member config (list default account))
+                           collect (expand-file-name "skills" config))
+                  (list (expand-file-name "skills" account))))))
+
+(defun romacs-agent--claude-dispatch (text mentions)
+  "Return (LEADING . COMMAND) for known skill MENTIONS in TEXT.
+Claude expands only the last invocation.  Keep the rewritten prompt
+as LEADING when there is text before that invocation."
+  (when mentions
+    (let* ((rewritten (copy-sequence text))
+           (last (car (last mentions)))
+           (start (car last))
+           (end (cdr last))
+           (tail (substring text end)))
+      (dolist (mention mentions)
+        (aset rewritten (car mention) ?/))
+      (cons (unless (string-blank-p (substring text 0 start))
+              (string-trim-right rewritten))
+            (string-trim-right
+             (concat (substring rewritten start end)
+                     (unless (string-match-p (rx string-start (or string-end (any " \t\r\n"))) tail)
+                       " ")
+                     tail))))))
+
+(defun romacs-agent--claude-text-block (text)
+  (romacs-mcp--object "type" "text" "text" text))
+
+(defun romacs-agent--claude-content (text images dispatch)
+  "Compose TEXT and captioned IMAGES with DISPATCH's command last."
+  (if (or images dispatch)
+      (vconcat (when-let* ((leading (if dispatch (car dispatch) text)))
+                 (list (romacs-agent--claude-text-block leading)))
+               (mapcan (lambda (file)
+                         (list (romacs-agent--claude-text-block (romacs-agent--image-caption file))
+                               (romacs-agent--claude-image file)))
+                       images)
+               (when dispatch (list (romacs-agent--claude-text-block (cdr dispatch)))))
+    text))
+
 (defun romacs-agent--claude-user (_session text _id)
-  "The harness's message of TEXT, with the images attached to it as content,
-each after a line naming where it is saved: the model can refer to it.
-When `romacs-agent--message-uuid' is non-nil, attaches it as `uuid' so
-Claude's log preserves the exact turn id."
+  "Compose a message with TEXT, attached images and turn UUID."
   (let* ((images (seq-filter #'romacs-agent-image-file-p romacs-agent--message-images))
+         (mentions romacs-agent--message-skill-spans)
+         (dispatch (romacs-agent--claude-dispatch text mentions))
+         (content (romacs-agent--claude-content text images dispatch))
          (msg (romacs-mcp--object
                "type" "user"
-               "message" (romacs-mcp--object
-                          "role" "user"
-                          "content" (if images
-                                        (vconcat (list (romacs-mcp--object "type" "text" "text" text))
-                                                 (mapcan (lambda (file)
-                                                           (list (romacs-mcp--object
-                                                                  "type" "text"
-                                                                  "text" (romacs-agent--image-caption file))
-                                                                 (romacs-agent--claude-image file)))
-                                                         images))
-                                      text)))))
+               "message" (romacs-mcp--object "role" "user" "content" content))))
     (when (bound-and-true-p romacs-agent--message-uuid)
       (puthash "uuid" romacs-agent--message-uuid msg))
     msg))
@@ -578,6 +617,7 @@ name is longer than Claude Code keeps."
 
 (romacs-agent-define-harness 'claude
   :display "Claude Code" :icon 'claude :t3-driver "claudeAgent"
+  :skills-probe #'romacs-agent--claude-skills-probe :skill-commands t
   :config-variable "CLAUDE_CONFIG_DIR" :config-default "~/.claude"
   :program-option 'romacs-agent-claude-program :arguments-option 'romacs-agent-claude-arguments
   :idle-compact-prompt "/compact"

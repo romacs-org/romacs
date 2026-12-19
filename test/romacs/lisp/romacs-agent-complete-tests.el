@@ -7,11 +7,11 @@
 (require 'romacs-agent-log-source)
 
 (ert-deftest romacs-agent-complete-boundaries ()
-  (dolist (text '("/tmp/a" "a/b" "a@b" "$12" "$(" "C#" "x /clear" "@old "))
+  (dolist (text '("/tmp/a" "a/b" "a@b" "$(" "C#" "x /clear" "@old "))
     (with-temp-buffer
       (insert text)
       (should-not (romacs-agent-complete--token))))
-  (dolist (text '("/" "try\n/settle" "use $pages:write-page" "@a/b:2-4" "fix #2"))
+  (dolist (text '("/" "try\n/settle" "use $pages:write-page" "$3d-art" "@a/b:2-4" "fix #2"))
     (with-temp-buffer
       (insert text)
       (should (romacs-agent-complete--token))
@@ -73,3 +73,19 @@
         (should (equal (car (romacs-agent-complete-candidates)) '("#12" "Exact")))
         (delete-char -1)
         (should (equal (caar (romacs-agent-complete-candidates)) "#1"))))))
+
+(ert-deftest romacs-agent-complete-digit-leading-skill ()
+  (with-temp-buffer
+    (setq-local romacs-agent-log--session (romacs-agent--make))
+    (let ((chat (current-buffer))
+          (romacs-agent-complete-sources
+           '((?$ . (lambda (_session _query) '(("$3d-art" "demo")))))))
+      (with-temp-buffer
+        (setq-local romacs-agent-composer--chat chat)
+        (insert "$1")
+        (should-not (romacs-agent-complete-at-point))
+        (insert " $3")
+        (let ((row (car (romacs-agent-complete-candidates))))
+          (should (equal (car row) "$3d-art"))
+          (romacs-agent-complete-accept row))
+        (should (equal (buffer-string) "$1 $3d-art "))))))

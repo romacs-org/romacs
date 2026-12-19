@@ -293,7 +293,8 @@ one's starts a turn."
       (romacs-agent--sent (lambda () (romacs-agent--turn session (romacs-agent-item-text item) (romacs-agent-item-images item)
                                                       (romacs-agent-item-messages item))))
     (romacs-agent--input session (romacs-agent-item-text item) (romacs-agent-item-images item)
-                         (romacs-agent-item-messages item) (romacs-agent-item-own item) (romacs-agent-item-id item) joined)))
+                         (romacs-agent-item-messages item) (romacs-agent-item-own item) (romacs-agent-item-id item) joined
+                         (romacs-agent--matching-skills session (romacs-agent-item-skills item)))))
 
 (defun romacs-agent--open (session)
   "Start what lets SESSION's waiting messages go: a supervisor still
@@ -330,6 +331,9 @@ SESSION's harness ended: nothing sends it.  KEEP, for a message no sender
 keeps (a tool's delivery): kept for the resume instead, the refusal said
 on SESSION."
   (romacs-agent--check-item-input session item)
+  (when (romacs-agent-item-user item)
+    (setf (romacs-agent-item-skills item)
+          (romacs-agent--draft-skills session (romacs-agent-item-text item))))
   ;; Sent into a turn under way: a steer of that turn alone.
   (when (and (eq (romacs-agent-item-kind item) 'now) (romacs-agent--turn-under-way-p session))
     (setf (romacs-agent-item-turn item) (romacs-agent-turns session)))
@@ -507,9 +511,12 @@ Return nil if ITEM is gone or not editable.  Signal a storage error."
   (when (romacs-agent--queue-mine session item)
     (let ((updated (copy-sequence item)) (inhibit-quit t))
       (romacs-agent--compact-input session text (romacs-agent-item-images item))
-      (setf (romacs-agent-item-text updated) text)
+      (setf (romacs-agent-item-text updated) text
+            (romacs-agent-item-skills updated)
+            (romacs-agent--draft-skills session text (romacs-agent-item-skills item)))
       (romacs-agent-store-queued-update (romacs-agent-id session) updated)
-      (setf (romacs-agent-item-text item) text)
+      (setf (romacs-agent-item-text item) text
+            (romacs-agent-item-skills item) (romacs-agent-item-skills updated))
       (romacs-agent--draft-edited session item)
       (romacs-agent-queue-hold session item nil))))
 

@@ -107,7 +107,13 @@ Escape hides the draft. Reopen it with =i= to continue writing.
 Inline chats keep their existing typing behavior.
 
 In a local floating draft, type =/= at the start of a line to discover
-commands, =$= for Codex skills, or =@= for buffers and project paths.
+commands, =$= for skills, or =@= for buffers and project paths.
+Codex lists enabled skills through its app server. Claude and Agy look
+for =SKILL.md= in project and account skill directories. Choose a skill
+to insert =$name= in the draft. The driver translates recognized mentions
+when sending to a harness that uses slash commands. Claude invokes the
+last recognized skill and Agy the first. These commands wait for a fresh
+turn. Unknown names remain text.
 Use =@region= for an active selection or add a range like =:12-24= to
 a file name. Modified buffers and regions insert an editable reference
 to the live buffer. Choose =#fetch= to load up to 100 open GitHub issues

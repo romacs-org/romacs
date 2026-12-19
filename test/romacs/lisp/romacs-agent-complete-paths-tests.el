@@ -6,6 +6,7 @@
 (require 'ert)
 (require 'romacs-agent-complete)
 (require 'romacs-agent-complete-paths)
+(require 'romacs-agent-log-source)
 (require 'project)
 
 (ert-deftest romacs-agent-complete-paths-project ()
@@ -59,7 +60,24 @@
             (should-error (funcall action session 1 (point)) :type 'user-error)))
       (kill-buffer source))))
 
-;;; romacs-agent-complete-paths-tests.el ends here
+(ert-deftest romacs-agent-complete-paths-continue-directory ()
+  (with-temp-buffer
+    (setq-local romacs-agent-log--session (romacs-agent--make :cwd "/tmp/"))
+    (let ((chat (current-buffer)))
+      (dolist (tail '("" " next"))
+        (with-temp-buffer
+          (setq-local romacs-agent-composer--chat chat
+                      romacs-agent-complete-paths--scope 'project
+                      romacs-agent-complete-paths--cache
+                      (list "/tmp/" (float-time) "notes/" "notes/todo.org"))
+          (insert "@not" tail)
+          (backward-char (length tail))
+          (romacs-agent-complete-accept (car (romacs-agent-complete-candidates)))
+          (should (equal (caar (romacs-agent-complete-candidates)) "@notes/todo.org"))
+          (insert "to")
+          (should (equal (buffer-string) (concat "@notes/to" tail)))
+          (romacs-agent-complete-accept (car (romacs-agent-complete-candidates)))
+          (should (equal (buffer-string) (concat "@notes/todo.org " (string-trim-left tail)))))))))
 
 (ert-deftest romacs-agent-complete-paths-expiry ()
   (with-temp-buffer
@@ -88,3 +106,5 @@
   (with-temp-buffer
     (setq romacs-agent-complete-paths--cache (list "/tmp/" (float-time) "region"))
     (should (assoc "@./region" (romacs-agent-complete-paths (romacs-agent--make :cwd "/tmp/") "region")))))
+
+;;; romacs-agent-complete-paths-tests.el ends here

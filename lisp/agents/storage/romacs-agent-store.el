@@ -175,12 +175,31 @@ from the bytes before alone, or nil."
                       "position" (romacs-agent-item-position item)
                       "text" (romacs-agent-item-text item)
                       "images" (vconcat (romacs-agent-item-images item))
+                      "skills" (vconcat (romacs-agent-item-skills item))
                       "messages" (vconcat (mapcar #'romacs-agent--message-json (romacs-agent-item-messages item)))
                       "own" (or (romacs-agent-item-own item) :null)
                       "user" (if (romacs-agent-item-user item) t :false)
                       "sending" (if (eq (romacs-agent-item-held item) 'sending) t :false)
                       ;; An interrupt's: still first, and alone, after a restart.
                       "front" (if (romacs-agent-item-front item) t :false)))
+
+(defun romacs-agent-store--queued-message (kept)
+  "Restore KEPT with nil text when the queued item supplies it."
+  (let ((message (romacs-agent--message-of kept)))
+    (if (equal (plist-get message :text) "")
+        (plist-put message :text nil)
+      message)))
+
+(defun romacs-agent-store--queued-skills (object)
+  "Read optional [CONTEXT NAME...] from a queued OBJECT."
+  (let ((skills (gethash "skills" object [])))
+    (unless (and (vectorp skills)
+                 (or (zerop (length skills))
+                     (and (vectorp (aref skills 0)) (= 4 (length (aref skills 0)))
+                          (seq-every-p #'stringp (aref skills 0))
+                          (seq-every-p #'stringp (seq-drop skills 1)))))
+      (error "queued.json entry has invalid skills field"))
+    (append skills nil)))
 
 (defun romacs-agent-store--item-from-object (id position object)
   "Decode a queued item from ID, POSITION, and parsed JSON OBJECT strictly."
@@ -211,13 +230,8 @@ from the bytes before alone, or nil."
     (unless (memq front '(nil t :false))
       (error "queued.json entry has invalid front field"))
     (romacs-agent-item text
-                       :images (append images nil)
-                       :messages (mapcar (lambda (kept)
-                                           (let ((message (romacs-agent--message-of kept)))
-                                             (if (equal (plist-get message :text) "")
-                                                 (plist-put message :text nil)
-                                               message)))
-                                         messages)
+                       :images (append images nil) :skills (romacs-agent-store--queued-skills object)
+                       :messages (mapcar #'romacs-agent-store--queued-message messages)
                        :kind 'next :own (romacs-agent--value own)
                        :user (eq user t) :front (eq front t)
                        :held (and (eq sending t) 'sending)

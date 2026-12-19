@@ -297,22 +297,30 @@ it reports (`romacs-agent--keep-models'), then call DONE, when given, with
 \(:models ROWS) or (:error TEXT).  Nothing when its driver cannot be
 asked, or a probe of it runs; the process otherwise.  One its driver
 will not ask now is not asked, DONE told why, and stays due."
-  (let* ((name (plist-get instance :name))
+  (let* ((answered nil)
+         (name (plist-get instance :name))
          (program (romacs-agent--instance-program instance))
          (probe (plist-get (romacs-agent--driver-of (plist-get instance :harness)) :models-probe)))
     (when (and probe (stringp program) (executable-find program)
                (not (process-live-p (gethash name romacs-agent--models-probes))))
       (condition-case err
           (pcase (funcall probe instance)
-            ((and (pred stringp) why) (when done (funcall done (list :error why))) nil)
+            ((and (pred stringp) why)
+             (setq answered t)
+             (when done (funcall done (list :error why)))
+             nil)
             ((and (pred consp) asked)
-             (let ((finish (lambda (outcome)
-                             (puthash name (float-time) romacs-agent--models-probes)
-                             (when (eq (car outcome) :models)
-                               (romacs-agent--keep-models instance (cadr outcome)))
-                             (when done (funcall done outcome)))))
-               (puthash name (romacs-agent--probe-process instance asked finish) romacs-agent--models-probes))))
-        (error (puthash name (float-time) romacs-agent--models-probes)
+             (let* ((finish (lambda (outcome)
+                              (setq answered t)
+                              (puthash name (float-time) romacs-agent--models-probes)
+                              (when (eq (car outcome) :models)
+                                (romacs-agent--keep-models instance (cadr outcome)))
+                              (when done (funcall done outcome))))
+                    (process (romacs-agent--probe-process instance asked finish)))
+               (unless answered (puthash name process romacs-agent--models-probes))
+               process)))
+        (error (when answered (signal (car err) (cdr err)))
+               (puthash name (float-time) romacs-agent--models-probes)
                (when done (funcall done (list :error (error-message-string err))))
                nil)))))
 
@@ -339,17 +347,19 @@ buffer should it not start."
            (signal (car err) (cdr err)))))
 
 (defun romacs-agent--probe-process (instance probe done)
-  "Run INSTANCE's discovery PROBE asynchronously and call DONE with its outcome."
+  "Return INSTANCE's discovery PROBE process and call DONE once.
+A send error can complete the probe before this function returns."
   (let* ((process-environment (romacs-agent--harness-environment))
          (default-directory (expand-file-name "~/"))
          (variable (plist-get (romacs-agent--driver-of (plist-get instance :harness)) :config-variable))
          (errors (make-pipe-process :name "romacs-agent-probe stderr" :noquery t
                                     :buffer (generate-new-buffer " *romacs-agent-probe*" t)))
-         (pending "") (over nil)
+         (pending "") (over nil) (timeout nil)
          (finish (lambda (process outcome)
                    (unless over
                      (setq over t)
-                     (delete-process process)
+                     (when timeout (cancel-timer timeout))
+                     (when (process-live-p process) (delete-process process))
                      (romacs-agent--probe-ended outcome errors done))))
          (process
           (romacs-agent--probe-spawn
@@ -366,9 +376,12 @@ buffer should it not start."
            :sentinel (lambda (process _event)
                        (unless (process-live-p process)
                          (funcall finish process (list :error "ended unanswered")))))))
-    (run-at-time romacs-agent--probe-timeout nil
-                 (lambda () (when (process-live-p process) (funcall finish process (list :error "no answer")))))
-    (process-send-string process (plist-get probe :input))
+    (unless over
+      (condition-case err
+          (progn
+            (setq timeout (run-at-time romacs-agent--probe-timeout nil finish process '(:error "no answer")))
+            (process-send-string process (plist-get probe :input)))
+        (error (funcall finish process (list :error (error-message-string err))))))
     process))
 
 (defun romacs-agent--enabled-instances ()

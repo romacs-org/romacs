@@ -120,11 +120,11 @@ managed app-server binary exists under its home, return that path so
 (defun romacs-agent--codex-skill-description (skill)
   "Return the shortest description offered by Codex for SKILL."
   (let* ((interface (gethash "interface" skill))
-         (text (cl-find-if #'stringp
+         (text (cl-find-if (lambda (s) (and (stringp s) (not (string-blank-p s))))
                            (list (gethash "shortDescription" skill)
                                  (and (hash-table-p interface) (gethash "shortDescription" interface))
-                                 (gethash "description" skill) ""))))
-    (string-clean-whitespace text)))
+                                 (gethash "description" skill)))))
+    (string-clean-whitespace (or text ""))))
 
 (defun romacs-agent--codex-skills-probe (instance cwd)
   "Build the skill discovery request for Codex INSTANCE in CWD."

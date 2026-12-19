@@ -289,7 +289,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
 
 (defconst romacs-agent--codex-ignored-notifications
   '("thread/status/changed" "thread/readState/changed" "item/reasoning/summaryPartAdded"
-    "mcpServer/startupStatus/updated" "remoteControl/status/changed" "skills/changed" "turn/diff/updated"
+    "mcpServer/startupStatus/updated" "remoteControl/status/changed" "turn/diff/updated"
     "item/fileChange/outputDelta" "item/fileChange/patchUpdated" "item/reasoning/textDelta" "item/plan/delta"
     "hook/started" "hook/completed" "turn/moderationMetadata")
   "Notifications on the session's thread that produce no events.")
@@ -313,6 +313,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
        (when-let* ((message (romacs-agent--value (gethash "message" params))))
          (list (list :type 'tool-output :id (gethash "itemId" params) :text (concat message "\n")))))
       ("turn/plan/updated" (list (list :type 'status :text (romacs-agent--codex-plan params (plist-get context :marks)))))
+      ("skills/changed" '((:type skills-changed)))
       ("account/rateLimits/updated" (romacs-agent--codex-rate-limits-events params))
       ("thread/tokenUsage/updated" (romacs-agent--codex-token-usage-events state params))
       ((or "thread/name/updated" "thread/started") (romacs-agent--codex-title-events params))

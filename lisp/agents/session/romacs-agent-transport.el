@@ -88,6 +88,43 @@ it waits.  A file left out is said, as its message goes on without it."
 for its driver.  Only what was attached: nothing is ever read from a
 message's text, which a child's result or a quote can fill.")
 
+(defvar romacs-agent--message-skill-spans nil
+  "Recognized (START . END) ranges in the outgoing user message only.")
+
+(declare-function romacs-agent-session-skills "romacs-agent-skills" (session))
+
+(defun romacs-agent--skill-spans (text start skills)
+  "Find complete, known $names in TEXT from START using SKILLS."
+  (save-match-data
+    (let ((pos start) spans)
+      (while (string-match "\\$\\([^ \t\r\n]+\\)" text pos)
+        (let ((beg (match-beginning 0))
+              (name (match-string 1 text)))
+          (setq pos (match-end 0))
+          (when (or (= beg start) (memq (aref text (1- beg)) '(?\s ?\t ?\r ?\n)))
+            (unless (member name skills)
+              (setq name (string-trim-right name "[]),.!?;:]+")))
+            (when (member name skills)
+              (push (cons beg (+ beg 1 (length name))) spans)))))
+      (nreverse spans))))
+
+(defun romacs-agent--matching-skills (session saved)
+  "Names in SAVED still applicable to SESSION after a switch or restart."
+  (and saved (equal (car saved) (romacs-agent-skill-context session)) (cdr saved)))
+
+(defun romacs-agent--draft-skills (session text &optional previous)
+  "Capture the names in TEXT that SESSION invokes as native commands.
+Keep PREVIOUS names still present in an edited queue item after restart."
+  (when (and (string-search "$" text)
+             (romacs-agent--harness-get session :skill-commands))
+    (let* ((known (and (fboundp 'romacs-agent-session-skills)
+                       (romacs-agent-session-skills session)))
+           (names (append (romacs-agent--matching-skills session previous) (mapcar #'car known)))
+           (spans (romacs-agent--skill-spans text 0 names)))
+      (when spans
+        (cons (romacs-agent-skill-context session)
+              (delete-dups (mapcar (lambda (span) (substring text (1+ (car span)) (cdr span))) spans)))))))
+
 (defun romacs-agent--attribute (value)
   "VALUE fit for an envelope's attribute: no quote or angle bracket."
   (replace-regexp-in-string "[\"<>\n]" "" (format "%s" value)))

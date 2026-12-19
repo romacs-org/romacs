@@ -91,6 +91,7 @@ the turn it was sent into.  The driver decides when it can steer."
                (eql (romacs-agent-item-turn item) (romacs-agent-turns session)))
            (not (romacs-agent--compact-command-p (romacs-agent-item-text item)
                                                   (romacs-agent-item-own item) (romacs-agent-item-messages item)))
+           (not (romacs-agent--matching-skills session (romacs-agent-item-skills item)))
            (romacs-agent--steerable-p session)
            (not (romacs-agent--cwd-gone-p session)))))
 
