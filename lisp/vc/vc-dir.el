@@ -326,7 +326,7 @@ an \\+`up-to-date' or \\+`ignored' file."
       '(menu-item "Show History" vc-print-log
 		  :help "List the change log of the current file set in a window"))
     (define-key map [rlog]
-      '(menu-item "Show Top of the Tree History " vc-print-root-log
+      '(menu-item "Show Repository History" vc-log-graph-repository
 		  :help "List the change log for the current tree in a window"))
     ;; VC commands.
     (define-key map [sepvccmd] '("--"))
@@ -376,7 +376,7 @@ an \\+`up-to-date' or \\+`ignored' file."
     (define-key map "+" #'vc-pull)	   ;; C-x v +
     (define-key map "P" #'vc-push)	   ;; C-x v P
     (define-key map "l" #'vc-print-log)	   ;; C-x v l
-    (define-key map "L" #'vc-print-root-log) ;; C-x v L
+    (define-key map "L" #'vc-log-graph-repository) ;; C-x v L
     (define-key map "I" #'vc-root-log-incoming)   ;; C-x v I
     (define-key map "O" #'vc-root-log-outgoing)   ;; C-x v O
     ;; More confusing than helpful, probably

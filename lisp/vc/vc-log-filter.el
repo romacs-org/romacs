@@ -199,9 +199,15 @@ When VALUE is nil or an empty string, KEY is omitted from the result."
 
 ;;;; Top-level entry points (log search, branches, incoming/outgoing, mergebase)
 
-(defun vc-log-filter--here ()
-  "Return (BACKEND ROOT) when `default-directory''s backend supports `log-graph'."
-  (when-let* ((backend (vc-responsible-backend default-directory t))
+(defun vc-log-graph--read-directory ()
+  "Read an existing directory for repository history."
+  (file-name-as-directory
+   (expand-file-name (read-directory-name "Directory for VC revision log: " nil nil t))))
+
+(defun vc-log-graph--here (&optional backend)
+  "Return (BACKEND ROOT) for `default-directory' if log graphs are supported.
+Use BACKEND when already known."
+  (when-let* ((backend (or backend (vc-responsible-backend default-directory t)))
               ((vc-find-backend-function backend 'log-graph)))
     (list backend (vc-call-backend backend 'root default-directory))))
 
@@ -212,7 +218,7 @@ Falls back to `vc-log-search' for backends without log graphs."
   (interactive
    (list (read-string "Search commit messages: " nil 'vc-log-filter--grep-history)
          current-prefix-arg))
-  (pcase (vc-log-filter--here)
+  (pcase (vc-log-graph--here)
     (`(,_ ,root)
      (let ((scope (append (list :grep (string-trim pattern)) (and all '(:all t)))))
        (vc-log-graph-show root scope "search")))
@@ -222,10 +228,10 @@ Falls back to `vc-log-search' for backends without log graphs."
 (defun vc-log-graph-branch (branch)
   "Show the commit log graph of BRANCH; falls back to `vc-print-root-branch-log'."
   (interactive
-   (list (pcase (vc-log-filter--here)
+   (list (pcase (vc-log-graph--here)
            (`(,_ ,root) (vc-change-read-revision "Log of branch: " root))
            (_ (read-string "Log of branch: ")))))
-  (pcase (vc-log-filter--here)
+  (pcase (vc-log-graph--here)
     (`(,_ ,root) (vc-log-graph-show root (list :revisions (list branch)) branch))
     (_ (vc-print-root-branch-log branch))))
 
@@ -234,10 +240,10 @@ Falls back to `vc-log-search' for backends without log graphs."
   "Show the current file's commit log graph on BRANCH.
 Falls back to `vc-print-fileset-branch-log' without a file or log-graph backend."
   (interactive
-   (list (pcase (vc-log-filter--here)
+   (list (pcase (vc-log-graph--here)
            (`(,_ ,root) (vc-change-read-revision "File log on branch: " root))
            (_ (read-string "File log on branch: ")))))
-  (pcase (and buffer-file-name (vc-log-filter--here))
+  (pcase (and buffer-file-name (vc-log-graph--here))
     (`(,_ ,root)
      (let ((file (file-relative-name (file-truename buffer-file-name) (file-truename root))))
        (vc-log-graph-show root (list :revisions (list branch) :file file)
@@ -246,7 +252,7 @@ Falls back to `vc-print-fileset-branch-log' without a file or log-graph backend.
 
 (defun vc-log-filter--with-upstream (fn fallback)
   "Resolve HEAD's upstream and call FN with (ROOT UPSTREAM), else run FALLBACK."
-  (pcase (vc-log-filter--here)
+  (pcase (vc-log-graph--here)
     (`(,backend ,root)
      (if (vc-find-backend-function backend 'log-upstream)
          (vc-call-backend
@@ -287,12 +293,12 @@ Falls back to `vc-root-log-outgoing' for backends without log graphs."
   "Show commits from the merge-base of REV1 and REV2 up to REV2 in `vc-log-graph'.
 Falls back to `vc-log-mergebase' for backends without log graphs."
   (interactive
-   (pcase (vc-log-filter--here)
+   (pcase (vc-log-graph--here)
      (`(,_ ,root)
       (let ((a (vc-change-read-revision "Merge-base first revision: " root)))
         (list a (vc-change-read-revision (format "Merge-base second revision (with %s): " a) root))))
      (_ (list (read-string "First revision: ") (read-string "Second revision: ")))))
-  (pcase (vc-log-filter--here)
+  (pcase (vc-log-graph--here)
     (`(,backend ,root)
      (vc-call-backend
       backend 'change-merge-base root rev1 rev2

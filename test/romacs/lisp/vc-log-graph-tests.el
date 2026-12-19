@@ -440,6 +440,62 @@ TARGET) once its files are listed, and the files."
         (vc-log-graph-tests--settle (current-buffer))
         (should (string-match-p "third commit" (buffer-string)))))))
 
+(ert-deftest vc-log-graph-repository-from-dired ()
+  (vc-log-graph-tests--with-repo
+    (vc-log-graph-tests--commit root "a.txt" "a\n" "on main")
+    (vc-log-graph-tests--git root "checkout" "-q" "-b" "feat")
+    (vc-log-graph-tests--commit root "b.txt" "b\n" "only on feature")
+    (vc-log-graph-tests--git root "checkout" "-q" "main")
+    (let ((listing (dired-noselect scratch))
+          (subdir (expand-file-name "src/" root)))
+      (make-directory subdir)
+      (unwind-protect
+          (dolist (prefix '(nil (4)))
+            (vc-log-graph-tests--in-log
+                (save-window-excursion
+                  (switch-to-buffer listing)
+                  (let ((current-prefix-arg prefix) (prompts 0))
+                    (cl-letf (((symbol-function 'read-directory-name)
+                               (lambda (&rest _)
+                                 (cl-incf prompts)
+                                 (if prefix subdir "repo/src/"))))
+                      (call-interactively #'vc-log-graph-repository))
+                    (should (= prompts 1)))
+                  (should (eq major-mode 'vc-log-graph-mode))
+                  (current-buffer))
+              (should (file-equal-p vc-log-graph--root root))
+              (vc-log-graph-tests--goto "on main")
+              (should (eq (not (string-search "only on feature" (buffer-string)))
+                          (null prefix)))))
+        (kill-buffer listing)))))
+
+(ert-deftest vc-log-graph-repository-keeps-vc-dir-backend ()
+  (require 'vc-dir)
+  (vc-log-graph-tests--with-repo
+    (vc-log-graph-tests--commit root "a.txt" "a\n" "by explicit backend")
+    (with-temp-buffer
+      (setq default-directory root)
+      (setq-local vc-dir-backend 'Git)
+      (let ((vc-handled-backends nil))
+        (vc-log-graph-tests--in-log
+            (save-window-excursion (call-interactively (keymap-lookup vc-dir-mode-map "L")))
+          (should (eq vc-log-graph--backend 'Git))
+          (vc-log-graph-tests--goto "by explicit backend"))))))
+
+(ert-deftest vc-log-graph-repository-without-graph-support ()
+  (vc-log-graph-tests--with-repo
+    (with-temp-buffer
+      (let ((default-directory (file-name-as-directory scratch))
+            (prompts 0) requested)
+        (cl-letf (((symbol-function 'read-directory-name)
+                   (lambda (&rest _) (cl-incf prompts) root))
+                  ((symbol-function 'vc-git-log-graph) nil)
+                  ((symbol-function 'vc-print-log-internal)
+                   (lambda (backend files &rest _) (setq requested (cons backend files)))))
+          (vc-log-graph-repository))
+        (should (= prompts 1))
+        (should (equal requested (list 'Git root)))))))
+
 (ert-deftest vc-log-graph-merge-opens-from-its-first-parent ()
   (vc-log-graph-tests--with-repo
     (vc-log-graph-tests--commit root "a.txt" "a\n" "trunk one")
@@ -639,6 +695,13 @@ TARGET) once its files are listed, and the files."
       (vc-log-graph-tests--in-log (save-window-excursion (vc-log-graph-show root '(:pickaxe "gamma") "pickaxe"))
         (should (string-match-p "refactor parser" (buffer-string)))
         (should-not (string-match-p "fix crash" (buffer-string)))))))
+
+(ert-deftest vc-repository-history-bindings ()
+  (require 'vc-dir)
+  (should (eq (keymap-lookup vc-prefix-map "L") #'vc-log-graph-repository))
+  (should (eq (keymap-lookup vc-dir-mode-map "L") #'vc-log-graph-repository))
+  (should (eq (lookup-key vc-menu-map [vc-print-root-log]) #'vc-log-graph-repository))
+  (should (eq (lookup-key vc-dir-menu-map [rlog]) #'vc-log-graph-repository)))
 
 (ert-deftest vc-prefix-map-romacs-bindings ()
   (should (eq (keymap-lookup vc-prefix-map "/") #'vc-log-graph-search))
