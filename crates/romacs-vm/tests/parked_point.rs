@@ -66,6 +66,23 @@ fn selection_waits_but_an_unselected_marker_and_unchanged_point_do_not() {
 }
 
 #[test]
+fn invalid_narrowing_signals_with_original_arguments_before_claiming() {
+    let mut vm = writer("(narrow-to-region 2 4)");
+    let peer = r#"(let ((m (point-marker)))
+        (setq result
+              (list (condition-case e (narrow-to-region 0 2) (error e))
+                    (condition-case e (narrow-to-region 6 1) (error e))
+                    (condition-case e (narrow-to-region m 0)
+                      (args-out-of-range (eq m (cadr e))))
+                    (condition-case e (narrow-to-region 1 100000000000000000000) (error e))
+                    (point-min) (point-max) (point))))"#;
+    assert_eq!(vm.run_turn(PEER, peer).unwrap(), Step::Done);
+    assert_eq!(eval(&mut vm, "result"),
+        "((args-out-of-range 0 2) (args-out-of-range 6 1) t (args-out-of-range 1 100000000000000000000) 2 4 3)");
+    assert_eq!(vm.resume_turn(OWNER, Woke::Quit).unwrap(), Step::Done);
+}
+
+#[test]
 fn narrowing_waits_even_when_only_the_bounds_change() {
     for (bounds, expected) in [("2 1", r#"("a" 2 1 2)"#), ("2 4", r#"("b!" 4 2 4)"#)] {
         let mut vm = writer("nil");

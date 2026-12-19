@@ -4,8 +4,7 @@ use super::{Leaf, Next, Step, Value};
 
 defsubr! { name = "narrow-to-region", gnu = "editfns.c:2948", effect = Global,
 fn narrow_to_region(cx, start: Value, end: Value) {
-    let bounds = (cx.fixnum_or_marker(start)?, cx.fixnum_or_marker(end)?);
-    cx.restrict_region(Some(bounds))
+    cx.restrict_region(Some((start, end)))
 }}
 
 defsubr! { name = "widen", gnu = "editfns.c:2901", effect = Global,
