@@ -252,6 +252,15 @@ fn an_installed_batch_world_serves_any_home() {
     let (source, _) = session(false);
     assert!(restored.contains(b.to_str().unwrap()) && restored.contains("\"/bin/bash\""), "{restored}");
     assert_eq!(restored, source);
+    // The dump already holds the builder's login and Custom's standard
+    // full name.  Startup derives the mail address from that login.
+    let identity = r#"(prin1 (list (user-login-name) (user-full-name)
+                                  (get 'user-full-name 'standard-value)
+                                  (string-prefix-p "session@" user-mail-address)))"#;
+    let output = command(&b, "C.UTF-8").env("LOGNAME", "session").env("NAME", "Session Person")
+        .env_remove("EMAIL").args(["-Q", "--batch", "--eval", identity]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), r#"("session" "Session Person" ("Session Person") t)"#);
     assert_eq!(files(&installed), before, "the session wrote in the installation's store");
     let made = b.join("cache/romacs/worlds");
     assert!(!made.exists(), "the session made a store: {:?}", files(&b.join("cache")));
@@ -270,12 +279,12 @@ fn an_installed_batch_world_serves_any_home() {
 /// An installation's GUI world (`--world-build` into `EXECUTABLE.worlds`,
 /// as an installer runs it) serves a launch under any HOME: the launch finds
 /// it beside the executable before any store of the user's, restores it
-/// read only without asking its records again (a recorded fact that now
-/// differs, here an unset variable now set, is not looked at), writes
+/// read only without replaying installation inputs (here a changed
+/// EMACS_TEST_DIRECTORY, read through process-environment), writes
 /// nothing there and makes no store of its own. The build fills the
 /// store's digest cache, which a launch only reads.
 #[test]
-fn an_installed_gui_world_serves_any_home_without_asking_its_records() {
+fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs() {
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("installed-gui-world-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (bin, a, b) = (root.join("bin"), root.join("home-a"), root.join("home-b"));
