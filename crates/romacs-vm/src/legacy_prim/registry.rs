@@ -51,8 +51,8 @@ legacy! {
     DeleteRegion = "#:vm2-delete-region", (2, Some(2));
     Substring = "buffer-substring-no-properties", (2, Some(2));
     SearchForward = "search-forward", (1, Some(4));
-    Narrow = "narrow-to-region", (2, Some(2));
-    Widen = "widen", (0, Some(0));
+    Narrow = "#:vm2-narrow-to-region", (2, Some(2));
+    Widen = "#:vm2-widen", (0, Some(0));
     CharToByte = "position-bytes", (1, Some(1));
     ByteToChar = "byte-to-position", (1, Some(1));
     GetProperty = "get-text-property", (2, Some(3));
@@ -194,7 +194,7 @@ legacy! {
     MinibufferWindow = "minibuffer-window", (0, Some(1));
     SetWindowMargins = "set-window-margins", (2, Some(3));
     SetWindowParameter = "set-window-parameter", (3, Some(3));
-    SetWindowPoint = "set-window-point", (2, Some(2));
+    SetWindowPoint = "#:vm2-set-window-point", (2, Some(2));
     SetWindowStart = "set-window-start", (2, Some(3));
     WindowTotalHeight = "window-total-height", (0, Some(2));
     SplitWindowInternal = "split-window-internal", (4, Some(5));

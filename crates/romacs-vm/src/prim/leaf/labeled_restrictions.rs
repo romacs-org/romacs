@@ -9,9 +9,10 @@
 //! each buffer keeps its own list (`PerBuffer`), so it is traced with the
 //! buffer, goes with it, and an indirect buffer starts without one. A list
 //! is never changed in place: a push conses onto it, a pop takes its tail.
-use super::{Fault, Leaf, Primitive, Result, Value, Vm};
-use crate::{annotations::Marker, data::Object, prim::Out};
+use super::{Fault, Leaf, Result, Value, Vm};
+use crate::{annotations::Marker, coordinates::ByteOffset, data::Object, prim::Out};
 use romacs_store::Bias;
+use std::ops::Range;
 
 impl Vm {
     /// Buffer INDEX's labeled restrictions, nil when it has none.
@@ -51,24 +52,31 @@ impl Vm {
         Ok(())
     }
 
-    /// What `narrow-to-region` (P `Narrow`, ARGS START END) and `widen` do in
-    /// buffer INDEX while it holds a labeled restriction (editfns.c
-    /// `Fnarrow_to_region`, `Fwiden`): a narrowing within the buffer is clipped to the innermost's
-    /// bounds, and a widening narrows to them, dropping the outermost bounds
-    /// once they are reached. The primitive to run and its arguments.
-    pub(crate) fn labeled_bounds_call(&mut self, index: usize, p: Primitive, args: Vec<Value>) -> Result<(Primitive, Vec<Value>)> {
-        let Some((label, begv, zv)) = self.innermost_labeled(index)? else { return Ok((p, args)) };
-        if p == Primitive::Widen {
-            if label.is_none() { self.pop_labeled(index)?; }
-            return Ok((Primitive::Narrow, vec![Value::integer(begv)?, Value::integer(zv)?]));
+    /// Compute the accessible bytes and whether widening consumes the outer
+    /// label. A refused claim must leave even the label stack untouched.
+    pub(crate) fn restriction_bounds(&self, index: usize, requested: Option<(i64, i64)>) -> Result<(Range<ByteOffset>, bool)> {
+        let text = self.text_at(index)?;
+        let labeled = self.innermost_labeled(index)?;
+        let Some((a, b)) = requested else {
+            return match labeled {
+                Some((label, start, end)) => Ok((text.byte_of_position(start)?..text.byte_of_position(end)?, label.is_none())),
+                None => Ok((ByteOffset(0)..ByteOffset(text.len_bytes()), false)),
+            };
+        };
+        // GNU rejects positions outside the buffer before clipping to a label.
+        let (mut start, mut end) = (a.min(b), a.max(b));
+        if start < 1 || end > text.z()? { return Err("index out of range".into()); }
+        if let Some((_, begv, zv)) = labeled {
+            start = start.clamp(begv, zv);
+            end = end.clamp(begv, zv);
         }
-        let (Ok(s), Ok(e)) = (args[0].as_integer(), args[1].as_integer()) else { return Ok((p, args)) };
-        let Ok(text) = self.text_at(index) else { return Ok((p, args)) };
-        let z = text.z()?;
-        // A position outside the buffer is refused unclipped, as GNU refuses it.
-        if s.min(e) < 1 || s.max(e) > z { return Ok((p, args)); }
-        let clip = |n: i64| Value::integer(n.clamp(begv, zv));
-        Ok((p, vec![clip(s)?, clip(e)?]))
+        Ok((text.byte_of_position(start)?..text.byte_of_position(end)?, false))
+    }
+
+    pub(crate) fn apply_restriction(&mut self, index: usize, bounds: Range<ByteOffset>, pop: bool) -> Result<Value> {
+        self.text_at_mut(index)?.narrow(bounds)?;
+        if pop { self.pop_labeled(index)?; }
+        Ok(Value::NIL)
     }
 
     /// (LABEL BEGV ZV) at buffer INDEX's bounds now, its markers of
@@ -86,10 +94,24 @@ impl Vm {
 }
 
 impl Leaf<'_> {
+    pub(crate) fn restrict_region(&mut self, requested: Option<(i64, i64)>) -> Out {
+        let index = self.vm.buffer_index().map_err(Fault::Error)?;
+        let (bounds, pop) = self.vm.restriction_bounds(index, requested).map_err(Fault::Error)?;
+        let text = self.vm.text_at(index).map_err(Fault::Error)?;
+        if !pop && text.accessible() == bounds && (bounds.start..=bounds.end).contains(&text.point()) {
+            return Ok(Value::NIL);
+        }
+        self.vm.claim_write(index, "restriction")?;
+        self.vm.apply_restriction(index, bounds, pop).map_err(Fault::Error)?;
+        self.vm.display_state.version += 1;
+        Ok(Value::NIL)
+    }
+
     /// The outermost bounds a first labeled restriction would keep: buffer
     /// INDEX's now, or nil when it is in one already.
     pub(crate) fn labeled_outermost(&mut self) -> Out {
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
+        self.vm.claim_write(index, "restriction")?;
         if self.vm.labeled_restrictions(index) != Value::NIL { return Ok(Value::NIL); }
         self.vm.labeled_entry(index, Value::NIL).map_err(Fault::Error)
     }
@@ -111,7 +133,10 @@ impl Leaf<'_> {
     pub(crate) fn pop_labeled_if(&mut self, label: Value) -> std::result::Result<(), Fault> {
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
         match self.vm.innermost_labeled(index).map_err(Fault::Error)? {
-            Some((Some(innermost), ..)) if innermost == label => self.vm.pop_labeled(index).map_err(Fault::Error),
+            Some((Some(innermost), ..)) if innermost == label => {
+                self.vm.claim_write(index, "restriction")?;
+                self.vm.pop_labeled(index).map_err(Fault::Error)
+            }
             _ => Ok(()),
         }
     }

@@ -1,6 +1,17 @@
-//! editfns.c's internal halves of `with-restriction` and
+//! editfns.c's narrowing, widening and internal halves of `with-restriction` and
 //! `without-restriction` with a label (`prim/leaf/labeled_restrictions.rs`).
 use super::{Leaf, Next, Step, Value};
+
+defsubr! { name = "narrow-to-region", gnu = "editfns.c:2948", effect = Global,
+fn narrow_to_region(cx, start: Value, end: Value) {
+    let bounds = (cx.fixnum_or_marker(start)?, cx.fixnum_or_marker(end)?);
+    cx.restrict_region(Some(bounds))
+}}
+
+defsubr! { name = "widen", gnu = "editfns.c:2901", effect = Global,
+fn widen(cx) {
+    cx.restrict_region(None)
+}}
 
 // Finternal__labeled_narrow_to_region: narrow to START-END, then push
 // (LABEL BEGV ZV) at the new bounds, above the bounds before when it is the

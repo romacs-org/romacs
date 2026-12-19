@@ -599,6 +599,11 @@ pub(super) fn select(cx: &mut Leaf<'_>, window: Value, norecord: bool, value: Op
     Ok(Step::Call { f: cx.intern("run-hooks"), args: vec![hook], then: super::RETURN_SAVED, saved: vec![value] })
 }
 
+defsubr! { name = "set-window-point", gnu = "window.c:1903", effect = Global,
+fn set_window_point(cx, window: Value, pos: Value) {
+    cx.windows().set_window_point(window, pos)
+}}
+
 defsubr! { name = "window-end", gnu = "window.c:1782", effect = Reads,
 fn window_end(cx; optional window: Value, update: Value) {
     cx.window_end(window, update)

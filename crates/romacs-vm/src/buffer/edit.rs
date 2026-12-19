@@ -59,8 +59,12 @@ impl Vm {
         };
         // A labeled widen can be a narrow (prim/leaf/labeled_restrictions.rs).
         if matches!(p, Narrow | Widen) {
-            let (_, args) = self.labeled_bounds_call(index, p, args)?;
-            return self.set_restriction(index, &args);
+            let requested = match args.as_slice() {
+                [start, end] => Some((start.as_integer()?, end.as_integer()?)),
+                _ => None,
+            };
+            let (bounds, pop) = self.restriction_bounds(index, requested)?;
+            return self.apply_restriction(index, bounds, pop);
         }
         if matches!(p, Insert | DeleteRegion) { self.ensure_buffer_writable()?; }
         if !self.text_at(index)?.multibyte() {
@@ -144,20 +148,6 @@ impl Vm {
             return Err("index out of range".into());
         }
         Ok(r)
-    }
-
-    /// `narrow-to-region` with ARGS, its two positions, or `widen` with
-    /// none, on the buffer at object INDEX.
-    fn set_restriction(&mut self, index: usize, args: &[Value]) -> Result<Value> {
-        let mut text = self.text_at_mut(index)?;
-        if let [start, end] = args {
-            let a = text.read().byte_of_char(position(*start)?)?;
-            let b = text.read().byte_of_char(position(*end)?)?;
-            text.narrow(a.min(b)..a.max(b))?;
-        } else {
-            text.widen();
-        }
-        Ok(Value::NIL)
     }
 
     fn buffer_property(&self, index: usize, pos: Value, property: Value) -> Result<Value> {
