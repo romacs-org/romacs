@@ -13,11 +13,13 @@
         :message message))
 
 (defun eglot-diagnostics-tests--call-with-env (fn)
-  (let* ((dir (make-temp-file "eglot-diag-test-" t))
+  (let* ((dir (file-name-as-directory
+               (file-truename (make-temp-file "eglot-diag-test-" t))))
          (proc (make-pipe-process :name "eglot-diag-test"))
          (server (make-instance 'eglot-lsp-server :name "eglot-diag-test" :process proc))
-         (project (cons 'transient (file-name-as-directory dir)))
+         (project (cons 'transient dir))
          (flymake-list-only-diagnostics nil)
+         (flymake-no-changes-timeout 0.5)
          (buffers nil))
     (unwind-protect
         (funcall fn dir server project
@@ -25,7 +27,7 @@
                    (let ((buf (generate-new-buffer (file-name-nondirectory file))))
                      (push buf buffers)
                      (with-current-buffer buf
-                       (setq default-directory (file-name-as-directory dir)
+                       (setq default-directory dir
                              buffer-file-name file
                              eglot--docver 0))
                      (setf (eglot--managed-buffers server) buffers)
@@ -117,6 +119,39 @@
           :uri foo-uri :diagnostics [] :token "tok" :kind "full"))
        (should-not (assoc foo flymake-list-only-diagnostics))
        (should (null (flymake--project-diagnostics project)))))))
+
+(ert-deftest eglot-publish-diagnostics-handles-symlink-temp-dir ()
+  "Pushed diagnostics round-trip cleanly under a symlinked temp dir and nil timeout."
+  (let* ((base (make-temp-file "eglot-symlink-base-" t))
+         (real (expand-file-name "real" base))
+         (link (expand-file-name "link" base))
+         (reported nil))
+    (unwind-protect
+        (progn
+          (make-directory real)
+          (make-symbolic-link real link)
+          (let ((temporary-file-directory (file-name-as-directory link))
+                (flymake-no-changes-timeout nil))
+            (eglot-diagnostics-tests--call-with-env
+             (lambda (dir server project visit-file)
+               (let* ((foo (expand-file-name "foo.rs" dir))
+                      (foo-uri (eglot-path-to-uri foo)))
+                 (eglot-handle-notification
+                  server 'textDocument/publishDiagnostics
+                  :uri foo-uri
+                  :diagnostics (vector (eglot-diagnostics-tests--make-diag "stale")))
+                 (should (assoc foo flymake-list-only-diagnostics))
+                 (let ((buf (funcall visit-file foo)))
+                   (with-current-buffer buf
+                     (setq eglot--flymake-report-fn
+                           (lambda (&rest _) (setq reported t))))
+                   (eglot-handle-notification
+                    server 'textDocument/publishDiagnostics
+                    :uri foo-uri :diagnostics []))
+                 (should reported)
+                 (should-not (assoc foo flymake-list-only-diagnostics))
+                 (should (null (flymake--project-diagnostics project))))))))
+      (delete-directory base t))))
 
 (provide 'eglot-diagnostics-tests)
 ;;; eglot-diagnostics-tests.el ends here
