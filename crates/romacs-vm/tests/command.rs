@@ -222,7 +222,8 @@ fn recent_keys_retain_uninterned_symbols_across_collection() {
     let mut vm = Vm::new();
     let form = r#"
         (let ((event (make-symbol "menu-probe")) (command (make-symbol "menu-probe")))
-          (put command 'kept t)
+          (put event 'kept 'event)
+          (put command 'kept 'command)
           (romacs--record-input event)
           (romacs--record-input command t)
           (let ((keys (recent-keys t)))
@@ -232,8 +233,9 @@ fn recent_keys_retain_uninterned_symbols_across_collection() {
     assert_eq!(text(&mut vm, r#"
         (garbage-collect)
         (let ((keys (recent-keys t)))
-          (list (get (cdr (aref keys 1)) 'kept) (eq (aref keys 0) (cdr (aref keys 1))) (intern-soft "menu-probe")))
-    "#), "(t nil nil)");
+          (list (get (aref keys 0) 'kept) (get (cdr (aref keys 1)) 'kept)
+                (eq (aref keys 0) (cdr (aref keys 1))) (intern-soft "menu-probe")))
+    "#), "(event command nil nil)");
 }
 
 /// keyboard.c `Flossage_size` against pinned GNU (`emacs -Q --batch`): the
