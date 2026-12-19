@@ -80,18 +80,23 @@ and the size and inode its `:disk-meta' recorded."
          (equal (plist-get disk-state :size) (plist-get meta :size))
          (equal (plist-get disk-state :inode) (plist-get meta :inode)))))
 
+(defun romacs-checkpoint--content-action (disk-state recorded-hash)
+  "Decide whether DISK-STATE proves the text with RECORDED-HASH was saved.
+An absent `:hash' requests a read.  A nil hash means the read failed."
+  (cond ((not (stringp recorded-hash)) 'conflict-beside)
+        ((not (plist-member disk-state :hash)) 'check-hash)
+        ((equal (plist-get disk-state :hash) recorded-hash) 'already-saved)
+        (t 'conflict-beside)))
+
 (defun romacs-checkpoint--file-recovery-action (existing-modified disk-state record)
-  "How to recover file RECORD: `beside' when EXISTING-MODIFIED, its buffer
-here, holds edits; `conflict-beside' when DISK-STATE says it is remote,
-never checked; `restore-file' when the file is gone or unchanged
-\(`romacs-checkpoint--unchanged-p'); `already-saved' when its `:hash' is
-the checkpoint's text's; else `conflict-beside'."
+  "Choose how to recover RECORD given EXISTING-MODIFIED and DISK-STATE.
+Keep local edits, avoid remote reads and restore missing or unchanged
+files directly.  Return `check-hash' if the file's contents must decide."
   (cond (existing-modified 'beside)
         ((plist-get disk-state :remote) 'conflict-beside)
         ((not (plist-get disk-state :exists)) 'restore-file)
         ((romacs-checkpoint--unchanged-p disk-state record) 'restore-file)
-        ((equal (plist-get disk-state :hash) (plist-get record :hash)) 'already-saved)
-        (t 'conflict-beside)))
+        (t (romacs-checkpoint--content-action disk-state (plist-get record :hash)))))
 
 (defun romacs-checkpoint--name-owner (name)
   "The process a checkpoint file NAME names, (:pid PID :proc-start TICKS
@@ -226,21 +231,24 @@ FILE cannot be read."
             (insert-file-contents file)))
         (buffer-hash)))))
 
-(defun romacs-checkpoint--disk-state (file record)
-  "FILE on disk against RECORD: (:remote t) when a file name handler serves
-it, never called; else (:exists FLAG :modtime TIME :size SIZE :inode
-INODE :hash HASH), its text hashed unless it is unchanged
-\(`romacs-checkpoint--unchanged-p')."
-  (if (not (romacs-checkpoint--local-p file))
-      (list :remote t)
-    (let* ((attributes (romacs-checkpoint--visited-attributes file))
-           (state (and attributes
-                       (list :exists t :modtime (file-attribute-modification-time attributes)
-                             :size (file-attribute-size attributes)
-                             :inode (file-attribute-inode-number attributes)))))
-      (if (or (not state) (romacs-checkpoint--unchanged-p state record))
-          state
-        (append state (list :hash (romacs-checkpoint--file-hash file record)))))))
+(defun romacs-checkpoint--disk-state (file)
+  "Read local FILE's visited target metadata, or nil if missing."
+  (when-let* ((attributes (romacs-checkpoint--visited-attributes file)))
+    (list :exists t :modtime (file-attribute-modification-time attributes)
+          :size (file-attribute-size attributes)
+          :inode (file-attribute-inode-number attributes))))
+
+(defun romacs-checkpoint--inspect-file (file record)
+  "Inspect FILE's visitor and disk state for recovery of RECORD."
+  (let* ((local (romacs-checkpoint--local-p file))
+         (visitor (if local (find-buffer-visiting file) (get-file-buffer file)))
+         (modified (romacs-checkpoint--modified-p visitor))
+         (state (if local (romacs-checkpoint--disk-state file) '(:remote t)))
+         (action (romacs-checkpoint--file-recovery-action modified state record)))
+    (if (eq action 'check-hash)
+        (romacs-checkpoint--content-action
+         (list :hash (romacs-checkpoint--file-hash file record)) (plist-get record :hash))
+      action)))
 
 (defun romacs-checkpoint--text-recovery-action (modified file)
   "Recover text beside a namesake with MODIFIED text or a visited FILE."
@@ -250,11 +258,7 @@ INODE :hash HASH), its text hashed unless it is unchanged
   "Choose how to recover RECORD given its destination here and on disk."
   (let ((file (plist-get record :file)))
     (if (and file (eq (plist-get record :strategy) 'file))
-        (romacs-checkpoint--file-recovery-action
-         (romacs-checkpoint--modified-p (if (romacs-checkpoint--local-p file)
-                                            (find-buffer-visiting file)
-                                          (get-file-buffer file)))
-         (romacs-checkpoint--disk-state file record) record)
+        (romacs-checkpoint--inspect-file file record)
       (let ((buffer (get-buffer (plist-get record :name))))
         (romacs-checkpoint--text-recovery-action
          (romacs-checkpoint--modified-p buffer)
