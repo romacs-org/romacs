@@ -142,7 +142,7 @@ keeps it visible until the pointer leaves."
               (window (posn-window start))
               ((window-live-p window)))
     (with-current-buffer (window-buffer window)
-      (when (derived-mode-p 'romacs-media-mode)
+      (when (derived-mode-p 'romacs-surface-view-mode)
         (romacs-surface-view-select-window event))
       (when-let* ((bar romacs-media-bar--current))
         (setf (romacs-media-bar--press bar) (romacs-media-bar--placement bar))))))
