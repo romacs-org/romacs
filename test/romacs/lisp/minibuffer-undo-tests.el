@@ -55,25 +55,37 @@
                 'minibuffer-quit))
     (should-not (consp (buffer-local-value 'buffer-undo-list mini)))))
 
+(defun minibuffer-undo-tests--partial (end)
+  "Undo the insertion after a deletion, then leave the minibuffer with END."
+  (let* ((executing-kbd-macro t)
+         (unread-command-events (list ?\177 ?x ?\C-_ end))
+         initial tail mini
+         (minibuffer-setup-hook
+          (list (lambda () (setq initial (list pending-undo-list undo-in-region)))))
+         (minibuffer-exit-hook
+          (list (lambda () (setq tail pending-undo-list mini (current-buffer))))))
+    (should (equal (condition-case err (read-string "Text: " "א" t)
+                     (quit (car err)))
+                   (if (eq end ?\r) "" 'minibuffer-quit)))
+    (should (assoc "א" tail))
+    (should (equal initial '(nil nil)))
+    (should-not (eq (buffer-local-value 'pending-undo-list mini) tail))))
+
 (ert-deftest minibuffer-undo-restores-caller-after-partial-undo ()
-  "A partial undo leaves the caller's undo sequence intact on RET and C-g."
+  "RET and C-g preserve both shared and buffer-local undo sequences."
   (dolist (end '(?\r ?\C-g))
-    (let* ((executing-kbd-macro t)
-           (unread-command-events (list ?\177 ?x ?\C-_ end))
-           (outer (list '(1 . 2)))
-           (pending-undo-list outer)
-           (undo-in-region t)
-           initial tail
-           (minibuffer-setup-hook
-            (list (lambda () (setq initial (list pending-undo-list undo-in-region)))))
-           (minibuffer-exit-hook
-            (list (lambda () (setq tail pending-undo-list)))))
-      (should (equal (condition-case err (read-string "Text: " "א" t)
-                       (quit (car err)))
-                     (if (eq end ?\r) "" 'minibuffer-quit)))
-      (should (assoc "א" tail))
-      (should (eq pending-undo-list outer))
-      (should undo-in-region)
-      (should (equal initial '(nil nil))))))
+    (let* ((shared (list '(1 . 2)))
+           (pending-undo-list shared)
+           (undo-in-region 'shared))
+      (dolist (local '(nil t))
+        (with-temp-buffer
+          (let ((caller (list '(2 . 3))))
+            (when local
+              (setq-local pending-undo-list caller undo-in-region t))
+            (minibuffer-undo-tests--partial end)
+            (should (eq pending-undo-list (if local caller shared)))
+            (should (eq undo-in-region (if local t 'shared)))
+            (should (eq (default-value 'pending-undo-list) shared))
+            (should (eq (default-value 'undo-in-region) 'shared))))))))
 
 ;;; minibuffer-undo-tests.el ends here
