@@ -9,7 +9,7 @@
 ;;; Code:
 
 (require 'ert)
-(require 'package)
+(require 'romacs-package)
 
 (defconst romacs-package-tests--archive
   (expand-file-name "../../../../test/gnu/test/lisp/emacs-lisp/package-resources/"
@@ -58,9 +58,11 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
     (should-not (package-installed-p 'simple-single))
     (let ((future (romacs-package--spawn 'package-install '(simple-single))))
       (should (isolate-await future 120))
-      (should-not (package-installed-p 'simple-single))
+      (should-not (assq 'simple-single package-alist))
+      (should-not (memq 'simple-single package-activated-list))
       (romacs-package--settled (isolate-await future 120))
       (should (package-installed-p 'simple-single))
+      (should (memq 'simple-single package-activated-list))
       (should (memq 'simple-single package-selected-packages))
       (should (require 'simple-single nil t))
       (should-not (romacs-package-tests--elc-files)))))
@@ -135,12 +137,66 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
                     (insert-file-contents (romacs-package--selected-file))
                     (read (current-buffer)))))))
 
+(defun romacs-package-tests--other-archive ()
+  "Return a second archive with a distinguishable copy of simple-single."
+  (let ((dir (expand-file-name "other/" package-user-dir)))
+    (make-directory dir)
+    (copy-file (expand-file-name "archive-contents" romacs-package-tests--archive)
+               (expand-file-name "archive-contents" dir))
+    (with-temp-file (expand-file-name "simple-single-1.3.el" dir)
+      (insert-file-contents
+       (expand-file-name "simple-single-1.3.el" romacs-package-tests--archive))
+      (goto-char (point-max))
+      (insert "\n;; From the other archive\n"))
+    (cons "other" dir)))
+
+(ert-deftest romacs-package-menu-installs-from-the-selected-archive ()
+  "Two archives offer the same version with different contents."
+  (dolist (first '(nil t))
+    (romacs-package-tests--with-archive
+      (let* ((other (romacs-package-tests--other-archive))
+             (package-archives (if first (cons other package-archives)
+                                 (append package-archives (list other))))
+             (package--initialized nil))
+        (package-refresh-contents)
+        (package-read-all-archive-contents)
+        (with-temp-buffer
+          (package-menu-mode)
+          (let ((package-menu--hide-packages nil))
+            (package-menu--refresh '(simple-single)))
+          (should (= (length tabulated-list-entries) 2))
+          (let ((chosen (cl-find "other" (mapcar #'car tabulated-list-entries)
+                                 :key #'package-desc-archive :test #'equal)))
+            (should chosen)
+            (romacs-package--job 'package-menu--perform-transaction
+                                 (romacs-package--crossing (list (list chosen) nil)))))
+        (with-temp-buffer
+          (insert-file-contents
+           (expand-file-name "simple-single-1.3/simple-single.el" package-user-dir))
+          (should (search-forward "From the other archive" nil t)))))))
+
 (ert-deftest romacs-package-a-descriptor-crosses-by-name-and-version ()
   (romacs-package-tests--with-archive
     (let* ((desc (cadr (assq 'simple-single package-archive-contents)))
            (crossing (romacs-package--crossing (list desc 'other))))
       (should (eq (romacs-package--crossed (car crossing)) desc))
-      (should (eq (cadr crossing) 'other)))))
+      (should (eq (cadr crossing) 'other))
+      (setf (package-desc-version desc) '(2 0))
+      (should-error (romacs-package--crossed crossing) :type 'user-error))))
+
+(ert-deftest romacs-package-installed-selection-keeps-its-directory ()
+  (romacs-package-tests--with-archive
+    (let* ((archive (cadr (assq 'simple-single package-archive-contents)))
+           (one (copy-package-desc archive))
+           (two (copy-package-desc archive))
+           (package-alist (list (list 'simple-single one two))))
+      (setf (package-desc-dir one) "/one/simple-single-1.3"
+            (package-desc-dir two) "/two/simple-single-1.3")
+      (let ((installed (romacs-package--crossing two)))
+        (should (eq (romacs-package--crossed (romacs-package--crossing archive)) archive))
+        (should (eq (romacs-package--crossed installed) two))
+        (let ((package-alist (list (list 'simple-single one))))
+          (should-error (romacs-package--crossed installed) :type 'user-error))))))
 
 (ert-deftest romacs-package-lisp-callers-get-gnus-call ()
   "A Lisp caller, and anything out of a session, expects the package afterwards."
@@ -149,6 +205,8 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (package-install 'simple-single)
       (should (package-installed-p 'simple-single)))))
 
+(defvar romacs-package-tests--autoloads nil)
+
 (defun romacs-package-tests--write (name version result)
   "An installed package NAME at VERSION whose function NAME returns RESULT."
   (let ((dir (expand-file-name (format "%s-%s" name version) package-user-dir)))
@@ -156,6 +214,7 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
     (with-temp-file (expand-file-name (format "%s-pkg.el" name) dir)
       (prin1 `(define-package ,(symbol-name name) ,version "doc" nil) (current-buffer)))
     (with-temp-file (expand-file-name (format "%s-autoloads.el" name) dir)
+      (prin1 `(push ,version romacs-package-tests--autoloads) (current-buffer))
       (prin1 '(add-to-list 'load-path (directory-file-name (file-name-directory load-file-name)))
              (current-buffer)))
     (with-temp-file (expand-file-name (format "%s.el" name) dir)
@@ -165,7 +224,8 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
 (ert-deftest romacs-package-an-upgrade-reloads-what-the-old-one-loaded ()
   "The session runs the new code, with the old directory off `load-path'."
   (romacs-package-tests--with-archive
-    (let ((name (intern (format "rp-up-%d" (random 1000000)))))
+    (let ((name (intern (format "rp-up-%d" (random 1000000))))
+          (romacs-package-tests--autoloads nil))
       (let ((old (romacs-package-tests--write name "1.0" 'one)))
         (romacs-package--settled)
         (require name)
@@ -174,6 +234,7 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (delete-directory old t)
         (romacs-package--settled)
         (should (eq (funcall name) 'two))
+        (should (equal romacs-package-tests--autoloads '("2.0" "1.0")))
         (should-not (member old load-path))
         (should-not (member (directory-file-name old) load-path))))))
 
