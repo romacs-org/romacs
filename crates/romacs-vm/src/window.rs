@@ -393,9 +393,11 @@ impl Vm {
         w.normal_lines = self.allocate_object(Object::Float(1.0));
         w.normal_cols = self.allocate_object(Object::Float(1.0));
         if buffer != Value::NIL {
-            w.point = self.window_marker(buffer, Value::integer(1)?)?;
+            // As in set_window_buffer, selecting a fresh frame must not move buffer point.
+            let point = Value::integer(self.buffer_point_position(buffer)?)?;
+            w.point = self.window_marker(buffer, point)?;
             w.start = self.window_marker(buffer, Value::integer(1)?)?;
-            w.old_point = self.window_marker(buffer, Value::integer(1)?)?;
+            w.old_point = self.window_marker(buffer, point)?;
             let bias = self.window_point_bias(buffer)?;
             self.set_marker_bias(w.old_point, bias)?;
         }
