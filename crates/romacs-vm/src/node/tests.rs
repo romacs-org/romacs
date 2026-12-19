@@ -167,6 +167,43 @@ fn handler_arms_bind_special_names_lexically() -> Result<()> {
 }
 
 #[test]
+fn inner_bindings_shadow_special_handler_variables_as_in_gnu() -> Result<()> {
+    let mut vm = Vm::new();
+    vm.eval_source_raw("(defvar node-special 'outer)")?;
+    let body = "(list
+      (condition-case node-special 42
+        (:success
+         (list (let ((node-special 99))
+                 (list (prog1 node-special (setq node-special 100))
+                       node-special (symbol-value 'node-special)))
+               node-special (symbol-value 'node-special))))
+      (condition-case node-special (signal 'error '(oops))
+        (error
+         (list (funcall (lambda (node-special)
+                          (list (prog1 node-special (setq node-special 101))
+                                node-special (symbol-value 'node-special)))
+                        98)
+               node-special (symbol-value 'node-special))))
+      node-special)";
+    let compiled = vm.eval_source_raw(body)?;
+    assert_eq!(
+        vm.display(compiled)?,
+        "(((99 100 100) 42 outer) ((98 101 outer) (error oops) outer) outer)"
+    );
+    let interpreted = vm.eval_source_raw(&format!("(eval '{body} t)"))?;
+    assert_eq!(
+        vm.display(interpreted)?,
+        "(((42 100 99) 100 outer) ((98 101 outer) (error oops) outer) outer)"
+    );
+    let dynamic = vm.eval_source_raw(&format!("(eval '{body} nil)"))?;
+    assert_eq!(
+        vm.display(dynamic)?,
+        "(((99 100 100) 42 42) ((98 101 101) (error oops) (error oops)) outer)"
+    );
+    Ok(())
+}
+
+#[test]
 fn handler_arms_distinguish_local_specials_from_dynamic_scope() -> Result<()> {
     let mut vm = Vm::new();
     let value = vm.eval_source_raw(
