@@ -38,7 +38,7 @@ impl RenderApp {
         );
         // The frame names the animations drawn over it: the last frame's
         // are gone with it.
-        window.render.compositor.text_animations.replace(text_animations);
+        window.render.compositor.text_animations.install(text_animations, self.renderer.as_mut());
         // A key's effect stays in every newer scene of this window until drawn.
         let carried = matches!(window.scene, super::state::SceneDraw::Arrived { input: true });
         window.scene = super::state::SceneDraw::Arrived { input: input || carried };

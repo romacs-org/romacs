@@ -49,7 +49,7 @@ impl Cells {
 pub(super) fn plain_row(restart: Restart, end: usize, x0: f32, pen: f32, continued: bool) -> Wrapped {
     let height = restart.cluster_rise.1;
     Wrapped {
-        restart, end, horizon: usize::MAX, raw_height: height, height, settled: None,
+        restart, end, horizon: usize::MAX, min_height: height, raw_height: height, height, settled: None,
         continued, truncated: false, mixed: false, pen, x0, stops: None, spans: None, ops: None,
     }
 }

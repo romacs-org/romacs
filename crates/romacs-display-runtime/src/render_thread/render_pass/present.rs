@@ -27,7 +27,7 @@ impl RenderApp {
         if self.lifecycle_flags.is_shutting_down() {
             return SubmissionResult::Skipped;
         }
-        self.prepare_frame_state_for_render();
+        self.prepare_frame_state_for_render(emacs_frame_id);
         self.refresh_frame_opacity();
         let class = plan.work.class();
         let presentation = self
@@ -92,6 +92,7 @@ impl RenderApp {
             Err(failure) => {
                 let result = failure.submission_result();
                 if result == SubmissionResult::Occluded {
+                    window_state.render.compositor.occlude_animations(true);
                     self.note_models_window_gone(emacs_frame_id);
                 }
                 return result;

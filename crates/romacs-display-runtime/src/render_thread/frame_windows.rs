@@ -492,7 +492,9 @@ impl GuiFrameWindowManager {
             window_state.replay_pending_native_state(pixels, native.window.as_ref());
             let winit_id = native.window.id();
             let surface_state = native.surface_state();
-            window_state.render.cursor.set_focused(native.window.has_focus());
+            let focused = native.window.has_focus();
+            window_state.render.cursor.set_focused(focused);
+            window_state.render.compositor.focus_animations(focused);
             window_state.lifecycle = FrameLifecycle::Active { native };
             window_state.render.set_surface_state(surface_state);
             if primary { self.primary_winit_id = Some(winit_id); }
@@ -605,6 +607,15 @@ impl GuiFrameWindowManager {
         } else {
             self.emacs_frame_for_winit(winit_id)
         }
+    }
+
+    /// Scheduling id zero belongs only to the bootstrap key. `get(0)`
+    /// would also find the primary after it has adopted a real frame id.
+    pub(super) fn contains_native_id(&self, id: super::frame_sched::NativeWindowId) -> bool {
+        self.windows.contains_key(&match id.0 {
+            0 => FrameKey::Pending,
+            frame => FrameKey::Adopted(frame),
+        })
     }
 
     /// Get a window state by Emacs `frame_id`.

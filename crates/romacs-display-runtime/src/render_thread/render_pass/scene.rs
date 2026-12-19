@@ -98,11 +98,12 @@ pub(super) fn render_frame_content_overlays(
         Ok(())
     })();
     // Restore the root font bindings even when a later child fails preparation.
-    if let Some(atlas) = render.compositor.glyph_atlas.as_mut() {
+    if !drawn.is_empty() && let Some(atlas) = render.compositor.glyph_atlas.as_mut() {
         atlas.set_current_frame_fonts(frame.font_bindings());
     }
     result?;
     // Only a pass that succeeded drew anything to fade or resume from.
+    render.compositor.text_animations.finish_paint();
     render.compositor.child_frames.note_pass(sample, drawn, &unseen);
     if render.compositor.child_frames.animating() {
         render.mark_dirty();
@@ -127,27 +128,23 @@ fn prepare_child<'a>(
 
 /// The child frames and ghosts drawn over FRAME at SAMPLE, back-most first,
 /// each with its alpha, offset and clip (`shown_child`), and those not
-/// drawn: none with no pixel on the target (`on_target` of its clip).  A
-/// live one not drawn is out of view: its animations stop asking for frames.
+/// drawn: none with no pixel on the target (`on_target` of its clip).
 #[allow(clippy::type_complexity)]
 fn shown_children(
-    render: &mut GuiFrameRenderState,
+    render: &GuiFrameRenderState,
     frame: &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
     sample: romacs_display_protocol::frame_time::FrameSample,
     on_target: impl Fn(romacs_display_protocol::RootSurfaceRect) -> bool,
 ) -> (Vec<(ChildDraw, (f32, f32, romacs_display_protocol::RootSurfaceRect))>, Vec<ChildDraw>) {
-    let compositor = &mut render.compositor;
+    let compositor = &render.compositor;
     let (mut shown, mut unseen) = (Vec::new(), Vec::new());
     for item in compositor.child_frames.drawing_order() {
         let Some((entry, look)) = compositor.child_frames.drawn(item, sample) else { continue };
         if let Some(drawn) = shown_child(entry, look, frame).filter(|&(_, _, clip)| on_target(clip)) {
             shown.push((item, drawn));
-            continue;
+        } else {
+            unseen.push(item);
         }
-        if matches!(item, ChildDraw::Live(_)) {
-            compositor.text_animations.hide_child(&entry.frame);
-        }
-        unseen.push(item);
     }
     (shown, unseen)
 }

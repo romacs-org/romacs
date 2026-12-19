@@ -301,10 +301,13 @@ const TIMEOUT_BACKOFF: Duration = Duration::from_millis(50);
 /// constant time.
 fn next_max_rate_phase(anchor: EventTime, now: EventTime, period: Duration) -> EventTime {
     debug_assert!(anchor <= now);
-    let elapsed = now.saturating_since(anchor).as_nanos();
+    now.plus(phase_delay(now.saturating_since(anchor), period))
+}
+
+/// Time to the next boundary of a nonzero period, a full period on a boundary.
+pub(super) fn phase_delay(elapsed: Duration, period: Duration) -> Duration {
     let nanos = period.as_nanos();
-    // On a phase boundary the next deadline is a full period away.
-    now.plus(Duration::from_nanos_u128(nanos - elapsed % nanos))
+    Duration::from_nanos_u128(nanos - elapsed.as_nanos() % nanos)
 }
 
 #[derive(Debug, Clone, Copy)]
