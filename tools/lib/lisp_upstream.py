@@ -1,23 +1,32 @@
-"""GNU's Lisp commits as the upstream digest reads them (tools/lisp-upstream).
+"""GNU's Lisp (and optional src/) commits as the upstream digest reads them (tools/lisp-upstream).
 
 Pure functions over `git log --full-diff --no-renames --name-status -z` text: the commits that
-touch lisp/, each with all its files, so a commit that also changes src/ or test/ shows it.
-GNU's file and ours are one library when `load' finds both by one name (`gnu_load_name'),
-wherever each tree keeps it: lisp/ is ours, arranged by what each library does.
+touch lisp/ (or lisp/ and src/ with include_src), each with all its files, so a commit that
+also changes src/ or test/ shows it.  Optional read-only join with an external decisions map
+(full 40-hex commit SHA -> {status, reason[, romacs_commit, divergence]}) keeps unclassified
+commits visible and supports filtering by status.
 """
 import fnmatch
+import re
 from pathlib import PurePosixPath
 
-# GNU's files under lisp/ that are not Lisp we would port: generated, or build and history files.
+# GNU's files that are not source we would port: generated, or build and history files.
 SKIP = ('lisp/ldefs-boot.el', 'lisp/ChangeLog.*', 'lisp/*/ChangeLog.*', 'lisp/Makefile.in',
-        'lisp/README', 'lisp/*/README', 'lisp/COPYING')
-# Outside lisp/, the changes that mean a Lisp-only port may be incomplete.
+        'lisp/README', 'lisp/*/README', 'lisp/COPYING',
+        'src/Makefile.in', 'src/ChangeLog.*', 'src/README', 'src/deps.mk')
+# Outside listed files, the changes that mean a Lisp-only port may be incomplete.
 ALSO = ('src/', 'test/', 'etc/NEWS')
+STATUSES = ('applicable', 'already-solved', 'intentionally-divergent', 'deferred')
+STATUS_ALIASES = {'actionable': 'applicable'}
+FILTER_STATUSES = ('unclassified', 'open', 'actionable', *STATUSES)
+DECISION_KEYS = frozenset({'status', 'reason', 'romacs_commit', 'divergence'})
+FULL_SHA = re.compile(r'^[0-9a-f]{40}$')
 
 
-def parse_log(text):
+def parse_log(text, include_src=False):
     """Commits from `git log -z --name-status --format=commit %H%x1f%cs%x1f%s`: a header
     record, then (STATUS, PATH) records; --no-renames leaves no two-path record."""
+    prefixes = ('lisp/', 'src/') if include_src else ('lisp/',)
     commits, current = [], None
     fields = text.split('\0')
     i = 0
@@ -30,7 +39,7 @@ def parse_log(text):
             i += 1
         elif field and current is not None and i + 1 < len(fields):
             status, path = field[0], fields[i + 1]
-            (current['files'] if path.startswith('lisp/') else current['other']).append(dict(status=status, path=path))
+            (current['files'] if path.startswith(prefixes) else current['other']).append(dict(status=status, path=path))
             i += 2
         else:
             i += 1
@@ -50,6 +59,8 @@ def destination(path, found, to, reachable, why=''):
     """Our file for GNU's PATH: FOUND, the one file our `load' finds by its name, else TO, a
     file the caller names because there is none or more than one (WHY), where our `load' would
     find it (REACHABLE).  A ValueError says what to do instead."""
+    if not path.startswith('lisp/'):
+        raise ValueError(f'{path}: only lisp/ files can be ported with merge-file; port src/ changes manually')
     name = gnu_load_name(path)
     if to is None:
         if found is None:
@@ -63,22 +74,28 @@ def destination(path, found, to, reachable, why=''):
 
 
 def classify(commits, locate):
-    """Each Lisp file's meaning to us (`ours`, `absent`, or `new`, GNU added it) and `local`,
+    """Each listed file's meaning to us (`ours`, `absent`, `new`, or `src`) and `local`,
     our file of its name (LOCATE gives it, or None), the skipped files dropped, and each
-    commit's `also`: the ALSO areas it changes outside lisp/."""
+    commit's `also`: the ALSO areas it changes outside the listed files."""
     out = []
     for c in commits:
-        files = [dict(f, local=local, ours='new' if f['status'] == 'A' else 'ours' if local else 'absent')
-                 for f in c['files'] if not any(fnmatch.fnmatch(f['path'], p) for p in SKIP)
-                 for local in [locate(f['path'])]]
+        files = []
+        for f in c['files']:
+            if any(fnmatch.fnmatch(f['path'], p) for p in SKIP):
+                continue
+            if f['path'].startswith('src/'):
+                files.append(dict(f, local=None, ours='src'))
+            else:
+                local = locate(f['path'])
+                files.append(dict(f, local=local, ours='new' if f['status'] == 'A' else 'ours' if local else 'absent'))
         also = sorted({a.rstrip('/') for f in c['other'] for a in ALSO if f['path'].startswith(a)})
         out.append(dict(commit=c['commit'], date=c['date'], subject=c['subject'], files=files, also=also))
     return out
 
 
 def select(commits, path=None, ours_only=False):
-    """The commits with a file left after the PATH glob and, with OURS_ONLY, only files we have
-    or GNU added (dropping commits that change only files we do not keep)."""
+    """The commits with a file left after the PATH glob and, with OURS_ONLY, only files we have,
+    GNU added, or src/ files (dropping commits that change only absent Lisp files)."""
     out = []
     for c in commits:
         files = [f for f in c['files'] if (not path or fnmatch.fnmatch(f['path'], path))
@@ -86,3 +103,66 @@ def select(commits, path=None, ours_only=False):
         if files:
             out.append(dict(c, files=files))
     return out
+
+
+def normalize_status(raw, *, allowed=STATUSES):
+    """Canonicalize a classification status, accepting spaces, underscores, and actionable -> applicable."""
+    if not isinstance(raw, str):
+        raise ValueError(f'status must be a string, one of: {", ".join(allowed)}')
+    value = '-'.join(raw.strip().lower().replace('_', ' ').split())
+    value = STATUS_ALIASES.get(value, value)
+    if value not in allowed:
+        raise ValueError(f'unknown status {raw!r}; expected one of: {", ".join(allowed)}')
+    return value
+
+
+def validate_decisions(data):
+    """Validate an external decisions map: full 40-hex GNU commit SHA -> {status, reason[, ...]}."""
+    if not isinstance(data, dict):
+        raise ValueError('decisions file must be a JSON object mapping full 40-char commit SHA to {status, reason}')
+    out = {}
+    for sha, entry in data.items():
+        if not isinstance(sha, str) or not FULL_SHA.fullmatch(sha):
+            raise ValueError(f'invalid commit key {sha!r}; expected a full lowercase 40-char SHA')
+        if not isinstance(entry, dict):
+            raise ValueError(f'{sha[:12]}: decision must be a JSON object')
+        unknown = set(entry) - DECISION_KEYS
+        if unknown:
+            raise ValueError(f'{sha[:12]}: unknown decision fields: {", ".join(sorted(unknown))}')
+        reason = entry.get('reason')
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError(f'{sha[:12]}: decision requires a non-empty reason')
+        record = {'status': normalize_status(entry.get('status')), 'reason': reason.strip()}
+        for key in ('romacs_commit', 'divergence'):
+            val = entry.get(key)
+            if val is not None:
+                if not isinstance(val, str) or not val.strip():
+                    raise ValueError(f'{sha[:12]}: {key} must be a non-empty string')
+                record[key] = val.strip()
+        out[sha] = record
+    return out
+
+
+def join_decisions(commits, decisions):
+    """Read-only join attaching each commit's decision (or None when unclassified)."""
+    return [dict(c, decision=decisions.get(c['commit'])) for c in commits]
+
+
+def filter_decisions(commits, statuses):
+    """Keep commits matching any of STATUSES (`open` matches unclassified and applicable)."""
+    if not statuses:
+        return commits
+    wanted = set()
+    for raw in statuses:
+        s = normalize_status(raw, allowed=FILTER_STATUSES)
+        wanted.update(('unclassified', 'applicable') if s == 'open' else (s,))
+    return [c for c in commits if (c.get('decision')['status'] if c.get('decision') else 'unclassified') in wanted]
+
+
+def decision_counts(commits):
+    """Count commits by decision status (including unclassified)."""
+    counts = {'unclassified': 0, **{s: 0 for s in STATUSES}}
+    for c in commits:
+        dec = c.get('decision')
+        counts[dec['status'] if dec else 'unclassified'] += 1
+    return counts

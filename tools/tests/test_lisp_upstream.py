@@ -1,8 +1,14 @@
+import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+ROOT = Path(__file__).resolve().parents[2]
+TOOL = ROOT / 'tools/lisp-upstream'
+sys.path.insert(0, str(ROOT / 'tools/lib'))
 import lisp_upstream as up
 
 LOG = '\0'.join([
@@ -12,6 +18,16 @@ LOG = '\0'.join([
     '\ncommit ddd\x1f2026-11-04\x1fInput methods', 'M', 'lisp/leim/quail/greek.el', 'M', 'lisp/language/greek.el',
     '\ncommit eee\x1f2026-11-05\x1fEDE', 'M', 'lisp/cedet/ede/files.el', 'M', 'lisp/term/pgtk-win.el',
     ''])
+SRC_LOG = '\0'.join([
+    'commit ' + 'a' * 40 + '\x1f2026-12-06\x1flength< etc match nthcdr',
+    'M', 'src/fns.c', 'M', 'test/src/fns-tests.el', 'M', 'etc/NEWS', 'M', 'src/Makefile.in',
+    '\ncommit ' + 'b' * 40 + '\x1f2026-12-13\x1fGuard textprop LIMIT',
+    'M', 'src/textprop.c', 'M', 'test/src/textprop-tests.el',
+    '\ncommit ' + 'c' * 40 + '\x1f2026-12-14\x1fLisp fix',
+    'M', 'lisp/files.el',
+    '\ncommit ' + 'd' * 40 + '\x1f2026-12-15\x1fAbsent lisp',
+    'M', 'lisp/play/tetris.el',
+    ''])
 # What our `load' finds by each name: files.el, both greeks and pgtk-win live where their job is,
 # not at GNU's paths.
 OURS = {'files': 'lisp/files/files.el', 'greek': 'lisp/international/locales/greek.el',
@@ -20,6 +36,13 @@ OURS = {'files': 'lisp/files/files.el', 'greek': 'lisp/international/locales/gre
 
 def locate(path):
     return OURS.get(up.gnu_load_name(path))
+
+
+def clean_git_env(extra=None):
+    env = {k: v for k, v in os.environ.items() if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
+    if extra:
+        env.update(extra)
+    return env
 
 
 class Digest(unittest.TestCase):
@@ -53,6 +76,18 @@ class Digest(unittest.TestCase):
         self.assertEqual([c['commit'] for c in up.select(commits, path='lisp/net/*')], ['bbb'])
         self.assertEqual([c['commit'] for c in up.select(commits)], ['aaa', 'bbb', 'ccc', 'ddd', 'eee'])
 
+    def test_include_src_covers_pure_src_commits_and_skips_build_files(self):
+        commits = up.classify(up.parse_log(SRC_LOG, include_src=True), locate)
+        a, b, _, _ = commits
+        self.assertEqual([(f['path'], f['ours'], f['local']) for f in a['files']], [('src/fns.c', 'src', None)])
+        self.assertEqual(a['also'], ['etc/NEWS', 'test'])
+        self.assertEqual([(f['path'], f['ours']) for f in b['files']], [('src/textprop.c', 'src')])
+        self.assertEqual([c['commit'] for c in up.select(commits, ours_only=True)], ['a' * 40, 'b' * 40, 'c' * 40])
+        self.assertEqual([c['commit'] for c in up.select(commits, path='src/*')], ['a' * 40, 'b' * 40])
+        # Default without include_src omits pure src/ commits when selected.
+        lisp_only = up.select(up.classify(up.parse_log(SRC_LOG), locate))
+        self.assertEqual([c['commit'] for c in lisp_only], ['c' * 40, 'd' * 40])
+
 
 class Names(unittest.TestCase):
     def test_gnu_load_names_keep_only_cedet_and_leim_subdirectories(self):
@@ -82,6 +117,162 @@ class Destination(unittest.TestCase):
             up.destination('lisp/net/new.el', None, 'lisp/network/extra/new.el', False)
         self.assertEqual(up.destination('lisp/leim/quail/x.el', None, 'lisp/international/quail/x.el', True),
                          'lisp/international/quail/x.el')
+
+    def test_non_lisp_path_is_refused(self):
+        with self.assertRaisesRegex(ValueError, 'only lisp/ files can be ported'):
+            up.destination('src/fns.c', None, None, False)
+
+
+class Decisions(unittest.TestCase):
+    def test_validate_decisions_normalizes_statuses_and_rejects_bad_entries(self):
+        valid = up.validate_decisions({
+            'a' * 40: {'status': 'applicable', 'reason': 'port to Rust'},
+            'b' * 40: {'status': 'already solved', 'reason': 'fixed in VM', 'romacs_commit': '1234abcd'},
+            'c' * 40: {'status': 'intentionally_divergent', 'reason': 'native UI', 'divergence': 'LISP-SPELL'},
+            'd' * 40: {'status': 'deferred', 'reason': 'needs later follow-up'},
+            'e' * 40: {'status': 'actionable', 'reason': 'alias normalizes to applicable'},
+        })
+        self.assertEqual(valid['a' * 40]['status'], 'applicable')
+        self.assertEqual(valid['b' * 40]['status'], 'already-solved')
+        self.assertEqual(valid['c' * 40]['status'], 'intentionally-divergent')
+        self.assertEqual(valid['e' * 40]['status'], 'applicable')
+        for bad in (
+            [],
+            {'shortsha': {'status': 'applicable', 'reason': 'x'}},
+            {'A' * 40: {'status': 'applicable', 'reason': 'x'}},
+            {'a' * 40: {'status': 'bogus', 'reason': 'x'}},
+            {'a' * 40: {'status': 'applicable', 'reason': '   '}},
+            {'a' * 40: {'status': 'applicable', 'reason': 'x', 'extra': 'nope'}},
+            {'a' * 40: {'status': 'applicable', 'reason': 'x', 'romacs_commit': ''}},
+        ):
+            with self.assertRaises(ValueError):
+                up.validate_decisions(bad)
+
+    def test_join_filter_and_counts_keep_unclassified_visible(self):
+        commits = up.select(up.classify(up.parse_log(SRC_LOG, include_src=True), locate), ours_only=True)
+        decisions = up.validate_decisions({
+            'a' * 40: {'status': 'applicable', 'reason': 'match nthcdr'},
+            'b' * 40: {'status': 'deferred', 'reason': 'review later'},
+        })
+        joined = up.join_decisions(commits, decisions)
+        self.assertEqual([c['decision']['status'] if c['decision'] else None for c in joined],
+                         ['applicable', 'deferred', None])
+        self.assertEqual(up.decision_counts(joined), {
+            'unclassified': 1, 'applicable': 1, 'already-solved': 0,
+            'intentionally-divergent': 0, 'deferred': 1,
+        })
+        self.assertEqual([c['commit'] for c in up.filter_decisions(joined, ['applicable'])], ['a' * 40])
+        self.assertEqual([c['commit'] for c in up.filter_decisions(joined, ['actionable'])], ['a' * 40])
+        self.assertEqual([c['commit'] for c in up.filter_decisions(joined, ['open'])], ['a' * 40, 'c' * 40])
+        self.assertEqual([c['commit'] for c in up.filter_decisions(joined, ['deferred', 'unclassified'])],
+                         ['b' * 40, 'c' * 40])
+
+
+class CliIntegration(unittest.TestCase):
+    def make_repo(self, directory):
+        repo = Path(directory) / 'gnu'
+        repo.mkdir()
+        env = clean_git_env({
+            'GIT_AUTHOR_NAME': 'Test', 'GIT_AUTHOR_EMAIL': 'test@example.com',
+            'GIT_COMMITTER_NAME': 'Test', 'GIT_COMMITTER_EMAIL': 'test@example.com',
+        })
+        def git(*args):
+            return subprocess.run(['git', '-C', str(repo), *args], check=True,
+                                  capture_output=True, text=True, env=env).stdout.strip()
+        git('init', '-b', 'master')
+        def commit(files, subject):
+            for rel, body in files.items():
+                p = repo / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body, encoding='utf-8')
+                git('add', rel)
+            git('commit', '-m', subject)
+            return git('rev-parse', 'HEAD')
+        base = commit({'lisp/files.el': ';; base\n', 'src/fns.c': '/* base */\n'}, 'Base')
+        src1 = commit({'src/fns.c': '/* nthcdr */\n', 'test/src/fns-tests.el': ';; test\n'}, 'length< match nthcdr')
+        src2 = commit({'src/textprop.c': '/* limit */\n'}, 'Guard textprop LIMIT')
+        lisp1 = commit({'lisp/files.el': ';; fix\n'}, 'Fix files.el')
+        return repo, base, src1, src2, lisp1
+
+    def test_digest_include_src_decisions_filters_and_safety_guards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, base, src1, src2, lisp1 = self.make_repo(tmp)
+            decisions_file = Path(tmp) / 'decisions.json'
+            decisions_file.write_text(json.dumps({
+                src1: {'status': 'applicable', 'reason': 'port nthcdr behavior'},
+                src2: {'status': 'deferred', 'reason': 'review textprop limit later'},
+            }), encoding='utf-8')
+            env = clean_git_env({'ROMACS_GNU_UPSTREAM': str(repo)})
+
+            # Default digest output remains compatible (lisp/ only, no decision/counts keys).
+            default = subprocess.run(
+                [sys.executable, str(TOOL), 'digest', '--no-fetch', '--since', base, '--format', 'json'],
+                check=True, capture_output=True, text=True, env=env,
+            )
+            default_data = json.loads(default.stdout)
+            self.assertEqual(set(default_data), {'since', 'head', 'commits'})
+            self.assertEqual([c['commit'] for c in default_data['commits']], [lisp1])
+            self.assertNotIn('decision', default_data['commits'][0])
+
+            # --no-fetch never creates a clone when the local path is missing.
+            missing = Path(tmp) / 'missing-repo'
+            no_clone = subprocess.run(
+                [sys.executable, str(TOOL), 'digest', '--no-fetch', '--since', base],
+                capture_output=True, text=True, env=clean_git_env({'ROMACS_GNU_UPSTREAM': str(missing)}),
+            )
+            self.assertNotEqual(no_clone.returncode, 0)
+            self.assertIn('refusing to clone with --no-fetch', no_clone.stderr)
+            self.assertFalse(missing.exists())
+
+            # Non-bare working tree refuses fetch without --no-fetch.
+            refused = subprocess.run([sys.executable, str(TOOL), 'digest', '--since', base],
+                                     capture_output=True, text=True, env=env)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('--no-fetch', refused.stderr)
+
+            # Read-only join with --include-src keeps unclassified lisp1 visible.
+            joined = subprocess.run(
+                [sys.executable, str(TOOL), 'digest', '--no-fetch', '--since', base,
+                 '--include-src', '--ours-only', '--decisions', str(decisions_file), '--format', 'json'],
+                check=True, capture_output=True, text=True, env=env,
+            )
+            data = json.loads(joined.stdout)
+            self.assertTrue(data['include_src'])
+            self.assertEqual([c['commit'] for c in data['commits']], [src1, src2, lisp1])
+            self.assertEqual([c['decision']['status'] if c['decision'] else None for c in data['commits']],
+                             ['applicable', 'deferred', None])
+            self.assertEqual(data['counts']['unclassified'], 1)
+            self.assertEqual(data['counts']['applicable'], 1)
+            self.assertEqual(data['counts']['deferred'], 1)
+
+            # Actionable filter aliases applicable and prints classification and summary.
+            act = subprocess.run(
+                [sys.executable, str(TOOL), 'digest', '--no-fetch', '--since', base,
+                 '--include-src', '--decisions', str(decisions_file), '--status', 'actionable'],
+                check=True, capture_output=True, text=True, env=env,
+            )
+            self.assertIn(src1[:12], act.stdout)
+            self.assertIn('[applicable: port nthcdr behavior]', act.stdout)
+            self.assertNotIn(src2[:12], act.stdout)
+            self.assertIn('1/3 commits touching lisp/ and src/', act.stderr)
+
+            # Invalid decisions file fails closed.
+            bad = Path(tmp) / 'bad.json'
+            bad.write_text(json.dumps({src1[:12]: {'status': 'applicable', 'reason': 'short key'}}), encoding='utf-8')
+            fail = subprocess.run(
+                [sys.executable, str(TOOL), 'digest', '--no-fetch', '--since', base, '--decisions', str(bad)],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertNotEqual(fail.returncode, 0)
+            self.assertIn('40-char SHA', fail.stderr)
+
+            # port refuses src/ path cleanly.
+            bad_port = subprocess.run(
+                [sys.executable, str(TOOL), 'port', src1, 'src/fns.c'],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertNotEqual(bad_port.returncode, 0)
+            self.assertIn('only lisp/ files can be ported', bad_port.stderr)
 
 
 if __name__ == '__main__':
