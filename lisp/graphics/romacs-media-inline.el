@@ -1,0 +1,123 @@
+;;; romacs-media-inline.el --- Play a media link in place  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; The source buffer owns a display overlay.  A private buffer owns the
+;; media client so playback does not take over the source's major mode.
+
+;;; Code:
+
+(require 'romacs-media)
+(require 'thingatpt)
+
+(defvar romacs-markdown-link-at-point-function)
+(declare-function org-element-context "org-element" (&optional element))
+(declare-function org-element-type "org-element-ast" (node &optional anonymous))
+(declare-function org-element-property "org-element-ast" (property node &optional dflt force-undefer))
+
+(defvar-local romacs-media-inline--overlay nil)
+
+(defun romacs-media-inline--org ()
+  (let ((link (org-element-context)))
+    (when (eq (org-element-type link) 'link)
+      (let ((type (org-element-property :type link))
+            (path (org-element-property :path link)))
+        (unless (member type '("file" "media" "http" "https"))
+          (user-error "Not a media link"))
+        (list (org-element-property :begin link)
+              (- (org-element-property :end link) (org-element-property :post-blank link))
+              (if (member type '("http" "https")) (concat type ":" path) path))))))
+
+(defun romacs-media-inline--link ()
+  (or (when-let* ((url (get-text-property (point) 'shr-url))
+                  (bounds (bounds-of-thing-at-point-for-char-property 'shr-url)))
+        (list (car bounds) (cdr bounds) url))
+      (when (derived-mode-p 'org-mode) (romacs-media-inline--org))
+      (when-let* ((reader (bound-and-true-p romacs-markdown-link-at-point-function))
+                  (link (funcall reader (point))))
+        (list (car link) (cadr link) (nth 3 link)))
+      (when-let* ((bounds (bounds-of-thing-at-point 'filename)))
+        (list (car bounds) (cdr bounds) (buffer-substring-no-properties (car bounds) (cdr bounds))))
+      (user-error "No media link here")))
+
+(defun romacs-media-inline--source (target)
+  (if (string-match-p "\\`https?://" target) target
+    (let ((file (expand-file-name target)))
+      (unless (and (member (downcase (or (file-name-extension file) "")) romacs-media-extensions)
+                   (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))
+        (user-error "Not a readable local media file"))
+      file)))
+
+(defun romacs-media-inline--release (overlay)
+  (when-let* ((buffer (overlay-buffer overlay)))
+    (with-current-buffer buffer
+      (when (eq overlay romacs-media-inline--overlay)
+        (setq romacs-media-inline--overlay nil)
+        (remove-hook 'kill-buffer-hook #'romacs-media-inline--stop t)
+        (remove-hook 'change-major-mode-hook #'romacs-media-inline--stop t)
+        (delete-overlay overlay)))))
+
+(defun romacs-media-inline--stop ()
+  (when-let* ((overlay romacs-media-inline--overlay)
+              (owner (overlay-get overlay 'romacs-media-owner)))
+    (romacs-media-inline--release overlay)
+    (when (buffer-live-p owner) (kill-buffer owner))))
+
+(defun romacs-media-inline--edited (overlay &rest _)
+  (when (eq overlay romacs-media-inline--overlay)
+    (romacs-media-inline--stop)))
+
+(defun romacs-media-inline--show (overlay surface status)
+  (when-let* ((buffer (overlay-buffer overlay)))
+    (let* ((window (or (get-buffer-window buffer t) (selected-window)))
+           (width (min 640 (window-body-width window t)))
+           (display (if (and surface (> (or (alist-get 'width status) 0) 0))
+                        `(surface :id ,surface :fit contain :width ,width
+                                  :height ,(max 1 (min (/ (window-body-height window t) 2)
+                                                       (/ (* width 9) 16))))
+                      (if (alist-get 'pause status) "[Paused]" "[Playing]"))))
+      (unless (equal display (overlay-get overlay 'display))
+        (overlay-put overlay 'display display)))))
+
+(defun romacs-media-inline--start (beg end source)
+  (romacs-media-inline--stop)
+  (let ((overlay (make-overlay beg end nil t))
+        (owner (generate-new-buffer " *inline media*"))
+        surface)
+    (setq romacs-media-inline--overlay overlay)
+    (overlay-put overlay 'romacs-media-owner owner)
+    (overlay-put overlay 'modification-hooks '(romacs-media-inline--edited))
+    (overlay-put overlay 'display "[Loading media]")
+    (add-hook 'kill-buffer-hook #'romacs-media-inline--stop nil t)
+    (add-hook 'change-major-mode-hook #'romacs-media-inline--stop nil t)
+    (with-current-buffer owner
+      (add-hook 'kill-buffer-hook (lambda () (romacs-media-inline--release overlay)) nil t)
+      (romacs-media-client-open
+       source (lambda (id) (setq surface id))
+       (lambda (status) (romacs-media-inline--show overlay surface status))
+       (lambda (reason)
+         (when-let* ((buffer (overlay-buffer overlay)))
+           (with-current-buffer buffer (romacs-media-inline--stop))
+           (message "Playback failed: %s" reason)))))))
+
+;;;###autoload
+(defun romacs-media-inline (&optional stop)
+  "Play a local file or HTTP(S) link at point in place.
+Recognize Markdown chat links, Org links, SHR links and local media
+paths.  Repeat on the same link to pause or resume.  With prefix
+argument STOP, stop this buffer's playback from anywhere."
+  (interactive "P")
+  (cond
+   (stop (romacs-media-inline--stop))
+   ((not (display-graphic-p)) (user-error "Playback needs a graphical display"))
+   ((and romacs-media-inline--overlay
+         (memq romacs-media-inline--overlay (overlays-at (point))))
+    (with-current-buffer (overlay-get romacs-media-inline--overlay 'romacs-media-owner)
+      (romacs-media-toggle-pause)))
+   (t
+    (pcase-let ((`(,beg ,end ,target) (romacs-media-inline--link)))
+      (romacs-media-inline--start beg end (romacs-media-inline--source target))))))
+
+(provide 'romacs-media-inline)
+;;; romacs-media-inline.el ends here
