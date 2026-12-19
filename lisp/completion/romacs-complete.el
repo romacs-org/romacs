@@ -549,15 +549,17 @@ one records no prompt width."
             (window-pixel-height (minibuffer-window (frame-parent frame)))))))
 
 (defun romacs-complete--minibuffer-exit ()
-  "Hide the minibuffer's layer as the outermost minibuffer exits; else
-show the enclosing minibuffer's candidates again."
+  "Release this prompt's candidates before its caller can park.
+Hide the layer or show the enclosing minibuffer's candidates again."
+  (when-let* ((buffer (get-buffer (romacs-complete--candidates-name (minibuffer-depth)))))
+    (romacs--release-claim buffer))
   (romacs-complete--preview-clear)
   (when (frame-live-p romacs-complete--layer)
     (if (<= (minibuffer-depth) 1)
         (progn (romacs-complete--prompt-clear-metrics)
                (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))
       (let* ((depth (1- (minibuffer-depth)))
-             (outer (get-buffer (format " *romacs-complete-%d*" depth)))
+             (outer (get-buffer (romacs-complete--candidates-name depth)))
              (outer-minibuffer (get-buffer (format " *Minibuf-%d*" depth))))
         ;; This hook runs before the outer minibuffer is current again:
         ;; measure the outer one's own buffer, not this one.
