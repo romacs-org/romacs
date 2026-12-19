@@ -5029,14 +5029,16 @@ used by `completion--flex-cost' for Gotoh algorithm matching.")
  "It never did anything very useful anyway."
  "31.0")
 
-(defun completion--flex-cost (pat str)
+(defun completion--flex-cost (pat str &optional dont-error)
   "Compute flex cost of STR matching PAT using Gotoh algorithm.
-Return nil if PAT cannot match STR, else (NORMALIZED-COST . MATCHES)
-where NORMALIZED-COST is a number (lower = better) and MATCHES is a list
-of match positions in STR."
+If DONT-ERROR, return nil if PAT cannot match STR.
+Return (NORMALIZED-COST . MATCHES) where NORMALIZED-COST is a
+number (lower = better) and MATCHES is a list of match positions in STR."
   (let ((res (completion--flex-cost-gotoh pat str)))
-    (when res
-      (cons (* (1+ (car res)) (- (length str) (length pat))) (cdr res)))))
+    (if res
+        (cons (* (1+ (car res)) (- (length str) (length pat))) (cdr res))
+      (unless dont-error
+        (error "Pattern %s does not match %s" pat str)))))
 
 (defun completion--flex-adjust-metadata (metadata)
   "If `flex' is actually doing filtering, adjust sorting."
@@ -5090,7 +5092,7 @@ usual. Returns (ALL PAT PREFIX SUFFIX)."
             (cl-loop
              for c in all
              for c2 = (or (get-text-property 0 'completion--unquoted c) c)
-             for res = (completion--flex-cost pat2 c2)
+             for res = (completion--flex-cost pat2 c2 t)
              when res
              collect (propertize
                       c2 'flex-cost (car res) 'flex-matches (cdr res))))))
