@@ -989,38 +989,38 @@ the match data is set appropriately."
       (forward-char -1)))
 
 (defun outline-next-visible-heading (arg)
-  "Move to the next visible heading line.
-With ARG, repeats or can move backward if negative.
-A heading line is one that starts with a `*' (or that
-`outline-regexp' matches)."
+  "Move ARG visible headings forward, or backward for negative ARG."
   (interactive "p")
   (goto-char (if (< arg 0) (pos-bol) (pos-eol)))
-  (let ((regexp (unless outline-search-function
-                  (concat "^\\(?:" outline-regexp "\\)")))
-        found-heading-p)
+  (let* ((regexp (unless outline-search-function (concat "^\\(?:" outline-regexp "\\)")))
+         ;; Custom searches and multiline matches may cross fold boundaries.
+         (skip (and regexp (equal outline-regexp "[*\^L]+")))
+         found-heading-p)
     (while (and (not (bobp)) (< arg 0))
       (while (and (not (bobp))
-		  (setq found-heading-p
-			(if outline-search-function
-                            (funcall outline-search-function nil t t)
-                          (re-search-backward regexp nil 'move)))
-		  (outline-invisible-p)))
+                  (setq found-heading-p
+                        (if regexp (re-search-backward regexp nil 'move)
+                          (funcall outline-search-function nil t t)))
+                  (outline-invisible-p))
+        (when (and skip (not (bobp)) (outline-invisible-p (1- (point))))
+          (goto-char (previous-single-char-property-change
+                      (point) 'invisible nil (1+ (point-min))))))
       (setq arg (1+ arg)))
     (while (and (not (eobp)) (> arg 0))
       (while (and (not (eobp))
-		  (setq found-heading-p
-			(if outline-search-function
-                            (funcall outline-search-function nil t)
-                          (re-search-forward regexp nil 'move)))
-		  (outline-invisible-p (match-beginning 0))))
+                  (setq found-heading-p
+                        (if regexp (re-search-forward regexp nil 'move)
+                          (funcall outline-search-function nil t)))
+                  (outline-invisible-p (match-beginning 0)))
+        (when (and skip (not (eobp)) (outline-invisible-p))
+          (let ((from (point)))
+            (goto-char (next-single-char-property-change from 'invisible))
+            (when (eobp) (goto-char (max from (pos-bol (if (bolp) 0 1))))))))
       (setq arg (1- arg)))
     (if found-heading-p (forward-line 0))))
 
 (defun outline-previous-visible-heading (arg)
-  "Move to the previous heading line.
-With ARG, repeats or can move forward if negative.
-A heading line is one that starts with a `*' (or that
-`outline-regexp' matches)."
+  "Move ARG visible headings backward, or forward for negative ARG."
   (interactive "p")
   (outline-next-visible-heading (- arg)))
 
