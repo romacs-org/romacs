@@ -119,6 +119,15 @@ impl Roots {
         }
     }
 
+    /// Like the selected frame, a peer can lose its window ends without
+    /// changing the paint. NEXT is absent when the trigger found it current.
+    fn keep_peer(&self, vm: &mut Vm, id: u64, next: Option<&Frame>) -> Result<bool, String> {
+        let Some(shown) = self.windows.get(&id).and_then(|w| w.shown.as_ref()) else { return Ok(false) };
+        if next.is_some_and(|frame| *frame != shown.frame) { return Ok(false); }
+        vm.display_apply_layout(&shown.ends)?;
+        Ok(true)
+    }
+
     pub fn prompt_peer(&mut self, snapshot: Rc<FrameSnapshot>, presentation: u64, ends: Vec<romacs_vm::WindowEnd>,
                        tab_bar: Vec<(f32, f32)>, accepted: romacs_vm::DisplayAcceptance) {
         if let Some(window) = self.windows.get_mut(&snapshot.id) {
@@ -268,8 +277,9 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
             continue;
         }
         let lost = paints.images.borrow().must_repaint(paints.sender, id);
-        if !lost && !stale(vm, host, id) { continue; }
+        let current = !lost && !stale(vm, host, id);
         if vm.root_size(id).is_none() { continue; }
+        if current && host.borrow().roots.keep_peer(vm, id, None)? { continue; }
         // Titles, tab captions and mode lines can delete their own frame.
         crate::title::peer(vm, paints.sender, host, id);
         if vm.root_size(id).is_none() { continue; }
@@ -277,10 +287,9 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
         if vm.root_size(id).is_none() { continue; }
         let snapshot = result?;
         let frame = Frame { snapshot: Rc::new(snapshot), selected: None, animations: vm.text_animations()? };
-        let same = host.borrow().roots.windows.get(&id).and_then(|w| w.shown.as_ref()).is_some_and(|s| s.frame == frame);
         let accepted = vm.display_acceptance()?;
         if let Some(w) = host.borrow_mut().roots.windows.get_mut(&id) { w.accepted = Some(accepted); }
-        if same && !lost { continue; }
+        if !lost && host.borrow().roots.keep_peer(vm, id, Some(&frame))? { continue; }
         let p = next_presentation(host)?;
         let shown = paint(&mut engine.borrow_mut(), vm, paints, p, frame, Wait::Peer, &mut None)?;
         if let Some(w) = host.borrow_mut().roots.windows.get_mut(&id) {
@@ -330,4 +339,43 @@ pub(super) fn window_event(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_lay
         _ => {}
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_peer_restores_its_window_ends() {
+        let mut vm = Vm::new();
+        vm.set_frame_geometry(800, 400, 20, 10).unwrap();
+        vm.eval_source(r#"(set-buffer (get-buffer-create "peer"))
+            (setq mode-line-format nil)
+            (let ((i 0)) (while (< i 100) (insert "a line\n") (setq i (1+ i))))
+            (goto-char 1) (set-window-buffer nil (current-buffer))"#).unwrap();
+        let id = vm.selected_root_id();
+        let snapshot = |vm: &mut Vm| Rc::new(vm.frame_snapshot_of(id, 800, 400).unwrap());
+        let painted = snapshot(&mut vm);
+        let (_, ends) = romacs_layout::LayoutEngine::new().unwrap().layout_frame(&painted, 1, None).unwrap();
+        vm.display_apply_layout(&ends).unwrap();
+        let end = |vm: &mut Vm| vm.eval_source("(window-end)").unwrap().as_integer().unwrap();
+        let painted_end = end(&mut vm);
+        let limit = vm.eval_source("(point-max)").unwrap().as_integer().unwrap();
+        assert!(painted_end < limit);
+        let mut roots = Roots::default();
+        roots.opened(id);
+        roots.prompt_peer(painted, 1, ends, vec![], vm.display_acceptance().unwrap());
+
+        let frame = |vm: &mut Vm| Frame { snapshot: snapshot(vm), selected: None, animations: vec![] };
+        for rebuild in [false, true] {
+            vm.eval_source("(set-window-buffer nil (current-buffer))").unwrap();
+            assert_eq!(end(&mut vm), limit, "the reset must discard the painted end");
+            let next = rebuild.then(|| frame(&mut vm));
+            assert!(roots.keep_peer(&mut vm, id, next.as_ref()).unwrap());
+            assert_eq!(end(&mut vm), painted_end);
+        }
+        vm.eval_source("(erase-buffer)").unwrap();
+        let changed = frame(&mut vm);
+        assert!(!roots.keep_peer(&mut vm, id, Some(&changed)).unwrap());
+    }
 }
