@@ -42,7 +42,8 @@ prompt's showing is its first (minibuf.c:1068)."
     (while overlays
       (delete-overlay (car overlays))
       (setq overlays (cdr overlays))))
-  (setq buffer-display-count 0 buffer-display-time nil))
+  (setq buffer-undo-list nil
+        buffer-display-count 0 buffer-display-time nil))
 ;; simple.el:2008; read_minibuf binds it while the prompt is active.
 (defvar minibuffer-default nil)
 
@@ -214,6 +215,9 @@ File completion uses `lambda' for this read and nil for a nested read."
       (activate-input-method input-method))
     (when (and minibuffer-setup-hook (fboundp 'run-hooks))
       (run-hooks 'minibuffer-setup-hook))
+    (with-current-buffer buffer
+      (unless (eq buffer-undo-list t)
+        (setq buffer-undo-list nil)))
     (romacs--recursive-edit-1)
     (set-buffer buffer)
     (if minibuffer-allow-text-properties
@@ -231,6 +235,7 @@ File completion uses `lambda' for this read and nil for a nested read."
 (defun romacs--minibuf-leave (buffer mini mini-buffer calling-window calling-buffer)
   "Release BUFFER for reuse and return to the caller if it is still live."
   (set-buffer buffer)
+  (setq buffer-undo-list t)
   (let ((inhibit-read-only t)
         (inhibit-modification-hooks t)
         (old-deactivate-mark deactivate-mark))
