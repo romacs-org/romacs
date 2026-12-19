@@ -62,6 +62,35 @@ fn peer_writes_g(vm: &mut Vm, g: &Path) {
 }
 
 #[test]
+fn a_parked_auto_save_keeps_its_coding_across_another_auto_save() {
+    let (mut vm, dir, _, g) = visiting_f();
+    text(&mut vm, r#"(progn
+      (setq auto-save-list-file-name nil buffer-auto-save-file-name (concat t-f ".save"))
+      (fset 't-write (symbol-function 'write-region))
+      (fset 'write-region
+            (lambda (&rest args)
+              (when (eq (current-buffer) t-fb)
+                (setq t-paused t)
+                (sleep-for 0.02))
+              (apply 't-write args))))"#);
+    let id = TurnId(1);
+    let step = vm.run_turn(id, "(let ((coding-system-for-write 'iso-latin-1-unix)) (do-auto-save t t))").unwrap();
+    let step = at_callback(&mut vm, id, step);
+    assert_eq!(text(&mut vm, "t-paused"), "t");
+    peer_writes_g(&mut vm, &g);
+    let peer = TurnId(2);
+    let other = vm.run_turn(peer, r#"(with-temp-buffer
+      (setq buffer-auto-save-file-name (concat t-g ".save"))
+      (insert "peer")
+      (do-auto-save t t)
+      (setq buffer-auto-save-file-name nil))"#).unwrap();
+    finish(&mut vm, peer, other);
+    assert_eq!(std::fs::read(dir.path().join("g.txt.save")).unwrap(), b"peer");
+    finish(&mut vm, id, step);
+    assert_eq!(std::fs::read(dir.path().join("f.txt.save")).unwrap(), F_BYTES);
+}
+
+#[test]
 fn save_buffer_keeps_its_own_coding_when_a_peer_writes_during_its_unlock() {
     let (mut vm, _dir, f, g) = visiting_f();
     let id = TurnId(1);
@@ -311,8 +340,12 @@ fn a_handlers_acknowledgement_does_not_survive_a_failed_rename() { parked_replac
 fn a_handlers_acknowledgement_does_not_survive_a_quit() { parked_replacement("ack-quit", true); }
 
 fn edit_in_unlock(precious: bool) {
-    let (mut vm, _dir, f, _) = visiting_f();
+    let (mut vm, _dir, f, recovery) = visiting_f();
     let setting = if precious { "t" } else { "nil" };
+    text(&mut vm, "(progn
+      (setq auto-save-list-file-name nil buffer-auto-save-file-name t-g)
+      (do-auto-save t t))");
+    assert_eq!(std::fs::read(&recovery).unwrap(), F_BYTES);
     let status = text(&mut vm, &format!(r#"(progn
       (setq-local file-precious-flag {setting})
       (setq t-once t t-edited nil)
@@ -325,7 +358,9 @@ fn edit_in_unlock(precious: bool) {
       (save-buffer)
       (list t-edited (buffer-string) (buffer-modified-p)
             (verify-visited-file-modtime) (file-locked-p t-f)))"#));
+    text(&mut vm, "(do-auto-save t t)");
     assert_eq!(std::fs::read(f).unwrap(), F_BYTES, "{status}");
+    assert_eq!(std::fs::read(recovery).unwrap(), "café!".as_bytes(), "{status}");
     assert_eq!(status, "(t \"café!\" t t t)", "{setting}");
 }
 

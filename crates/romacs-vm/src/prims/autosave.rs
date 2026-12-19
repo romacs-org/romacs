@@ -1,20 +1,15 @@
 //! GNU fileio.c auto-saving and the process-stream DEFUNs. `do-auto-save`
 //! is a subr whose loop is the Lisp half (lisp/vm/auto-save.el), over
-//! the C state it shares with `write-region`: `auto_saving` and
-//! `auto_save_mode_bits` are `AUTO_SAVING`, nil or the mode bits, read by
-//! the write path (prims/fileio.rs), and `auto_save_failure_time` is
-//! per-buffer modification state.
+//! native mode lookup and per-buffer modification state.
 use super::{Fault, Leaf, Next, Step, Value};
 
-/// GNU `auto_saving` and `auto_save_mode_bits`: nil, or the mode an
-/// auto-save file is created with while `do-auto-save` runs.
-pub(super) const AUTO_SAVING: &str = "#:vm2-auto-saving";
-
-/// GNU `auto_saving': the mode bits an auto-save file is created with while
-/// `do-auto-save' writes, else None.
+/// A parked turn takes its dynamic binding with it. A synchronous
+/// callback in a different buffer must use ordinary write settings too.
 pub(super) fn auto_saving(cx: &mut Leaf<'_>) -> std::result::Result<Option<u32>, Fault> {
-    let auto_saving = cx.vm_mut().own_symbol(AUTO_SAVING);
-    Ok(cx.variable_value(auto_saving)?.and_then(Value::integer_value).map(|bits| crate::repr::low_word(bits.cast_unsigned())))
+    let write = cx.variable_or_nil("romacs--auto-save-write")?;
+    let Some((source, modes)) = cx.pair(write) else { return Ok(None) };
+    if source != cx.current_buffer()? { return Ok(None); }
+    Ok(modes.integer_value().and_then(|bits| u32::try_from(bits).ok()))
 }
 
 defsubr! { name = "do-auto-save", gnu = "fileio.c:6315", effect = Global,
@@ -39,46 +34,28 @@ fn keyboard_installed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     })
 }
 
-// Internal: fileio.c auto_save_1 for the current buffer. The auto-save file
-// takes the visited file's mode, writable by its owner, else 0666; the
-// write runs with `auto_saving' set, which stays set until
-// `romacs--auto-save-done', as GNU's does until do_auto_save_unwind.
-defsubr! { name = "romacs--auto-save-1", gnu = "fileio.c:6249", effect = Global,
-fn auto_save_1(cx) -> Next {
+// fileio.c auto_save_1: the visited file's mode, writable by its owner,
+// or 0666 when unavailable.
+defsubr! { name = "romacs--auto-save-modes", gnu = "fileio.c:6249", effect = Global,
+fn auto_save_modes(cx) -> Next {
     let filename = cx.variable_or_nil("buffer-file-name")?;
     if !matches!(cx.kind(filename), crate::prim::leaf::Kind::String | crate::prim::leaf::Kind::Bytes) {
-        return write_auto_save(cx, Value::expect_fixnum(0o666));
+        return Ok(Step::Done(Value::expect_fixnum(0o666)));
     }
     match crate::host::metadata(cx.string_text(filename)?) {
         Ok(meta) => {
             use std::os::unix::fs::MetadataExt;
-            write_auto_save(cx, Value::expect_fixnum((meta.mode() | 0o600) & 0o777))
+            Ok(Step::Done(Value::expect_fixnum((meta.mode() | 0o600) & 0o777)))
         }
         // Remote files don't cooperate with fstatat: ask `file-modes'.
-        Err(_) => Ok(Step::Call { f: cx.intern("file-modes"), args: vec![filename, Value::NIL], then: remote_modes, saved: vec![] }),
+        Err(_) => Ok(Step::Call {
+            f: cx.intern("file-modes"), args: vec![filename, Value::NIL], saved: vec![],
+            then: |_, modes, _| {
+                let bits = modes.integer_value().map_or(0o666, |m| (m | 0o600) & 0o777);
+                Ok(Step::Done(Value::expect_fixnum(bits)))
+            },
+        }),
     }
-}}
-
-fn remote_modes(cx: &mut Leaf<'_>, modes: Value, _: &[Value]) -> Next {
-    let bits = modes.integer_value().map_or(0o666, |m| (m | 0o600) & 0o777);
-    write_auto_save(cx, Value::expect_fixnum(bits))
-}
-
-fn write_auto_save(cx: &mut Leaf<'_>, bits: Value) -> Next {
-    let auto_saving = cx.vm_mut().own_symbol(AUTO_SAVING);
-    cx.store_variable(auto_saving, bits)?;
-    let name = cx.variable_or_nil("buffer-auto-save-file-name")?;
-    let visit = if cx.variable_or_nil("auto-save-visited-file-name")? == Value::NIL { cx.intern("lambda") } else { Value::TRUE };
-    let args = vec![Value::NIL, Value::NIL, name, Value::NIL, visit, Value::NIL, Value::NIL];
-    Ok(Step::Call { f: cx.intern("write-region"), args, then: super::RETURNED, saved: vec![] })
-}
-
-// Internal: do_auto_save_unwind's `auto_saving = 0'.
-defsubr! { name = "romacs--auto-save-done", gnu = "fileio.c:6283", effect = Global,
-fn auto_save_done(cx) {
-    let auto_saving = cx.vm_mut().own_symbol(AUTO_SAVING);
-    cx.store_variable(auto_saving, Value::NIL)?;
-    Ok(Value::NIL)
 }}
 
 // Internal: the current buffer's `auto_save_failure_time', set to TIME when
