@@ -463,11 +463,15 @@ still has a socket."
   "Cancel the task ARGUMENTS name and every task under it: all marked
 first, so none's end wakes a parent being cancelled, then each stopped."
   (romacs-mcp-check-instance arguments)
-  (let* ((child (romacs-agent-tools--known (gethash "taskId" arguments)))
-         (tree (progn (romacs-agent-tools--own child (romacs-agent-tools--caller) "cancel it")
-                      (romacs-agent-tools--subtree child))))
+  (let* ((caller (romacs-agent-tools--caller))
+         (child (romacs-agent-tools--own (romacs-agent-tools--known (gethash "taskId" arguments))
+                                         caller "cancel it"))
+         (tree (romacs-agent-tools--subtree child)))
+    (unless (eq child (romacs-agent-loaded (romacs-agent-id child)))
+      (user-error "Task %s changed during cancellation. Try again" (romacs-agent-id child)))
+    (romacs-agent-tools--own child caller "cancel it")
+    (dolist (task tree) (setf (romacs-agent-cancelled task) t))
     (dolist (task tree)
-      (setf (romacs-agent-cancelled task) t)
       (romacs-agent--clear-queue task)
       ;; A restarted server knows it was cancelled.
       (with-temp-file (expand-file-name "cancelled" (romacs-agent-dir task))))
