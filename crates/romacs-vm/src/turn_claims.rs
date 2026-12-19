@@ -347,10 +347,10 @@ impl Vm {
 
 /// A primitive's refused claim of BUFFER (`Fault::Claim`) as its step: park
 /// on the buffer, then call TARGET with ARGS again, on the buffer WRITTEN.
+/// An indirect buffer retries on itself but waits on its base's claim.
 pub(crate) fn park_for_claim(buffer: u64, written: u64, target: Value, args: &[Value]) -> Step {
-    let mut saved = Vec::with_capacity(args.len() + 2);
-    saved.push(Value::integer(i64::try_from(written).expect("a buffer id")).expect("a buffer id is a fixnum"));
-    saved.push(target);
+    let mut saved = Vec::with_capacity(args.len() + 3);
+    saved.extend([Value::expect_fixnum(buffer), Value::expect_fixnum(written), target]);
     saved.extend_from_slice(args);
     Step::Park { wait: Box::new(crate::quit::WaitRecord::claim(ClaimKey::Buffer(BufferId(buffer)))), then: claimed, saved }
 }
@@ -392,13 +392,18 @@ fn load_ready(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 /// unless the buffer it wrote was killed while it waited. Then it signals,
 /// as writing a killed buffer does: the retry never lands in another.
 fn claimed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    if cx.vm_mut().poll_quit().is_err() {
-        cx.vm_mut().turn_claims.abandon_wait();
+    let [buffer, written, target, args @ ..] = saved else { unreachable!("park_for_claim registers") };
+    let id = |v: Value| v.integer_value().and_then(|n| u64::try_from(n).ok());
+    let vm = cx.vm_mut();
+    if vm.poll_quit().is_err() {
+        vm.turn_claims.abandon_wait();
+        if let Some(base) = id(*buffer) {
+            vm.turn_claims.release(ClaimKey::Buffer(BufferId(base)));
+        }
         return Err(Fault::Escape);
     }
-    let written = saved[0].integer_value().and_then(|id| u64::try_from(id).ok());
-    if !written.is_some_and(|id| cx.vm_mut().buffer_with_id_live(id)) {
+    if !id(*written).is_some_and(|written| vm.buffer_with_id_live(written)) {
         return Err(Fault::Error("Selecting deleted buffer".into()));
     }
-    Ok(Step::Call { f: saved[1], args: saved[2..].to_vec(), then: crate::prim::prims::RETURNED, saved: Vec::new() })
+    Ok(Step::Call { f: *target, args: args.to_vec(), then: crate::prim::prims::RETURNED, saved: Vec::new() })
 }
