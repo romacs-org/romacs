@@ -89,7 +89,8 @@ and keeps ordinary viewing for other files. Use `C-u v` for the current
 directory. Directory playback uses filename order and skips subdirectories.
 Playback advances automatically. Press `n` or `p` to change tracks.
 
-Move the pointer over a video to see elapsed and remaining time. Hover
+The timeline appears for three seconds when a video starts. Move the
+pointer over the video to see elapsed, total and remaining time again. Hover
 over the timeline to preview a timestamp. Click or drag it to seek on
 release. Press `i` to show or dismiss the timeline and `I` to cycle
 between automatic, always visible and hidden for this player.

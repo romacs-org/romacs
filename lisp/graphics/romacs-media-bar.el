@@ -22,7 +22,7 @@
   :group 'romacs-media)
 
 (defcustom romacs-media-bar-delay 3
-  "Seconds to show the automatic timeline after playback activity."
+  "Seconds to show the automatic timeline at video start and after activity."
   :type 'number :group 'romacs-media)
 
 (defcustom romacs-media-bar-pause-delay 1.5
@@ -293,7 +293,10 @@ keeps it visible until the pointer leaves."
     (let* ((bar romacs-media-bar--current)
            (old (romacs-media-bar--status bar)))
       (setf (romacs-media-bar--status bar) status)
-      (when (or (not old) (not (eq (alist-get 'pause status) (alist-get 'pause old))))
+      (when (or (not old)
+                (not (eq (alist-get 'pause status) (alist-get 'pause old)))
+                (and (not (romacs-media-bar--duration old))
+                     (romacs-media-bar--duration status)))
         (setf (romacs-media-bar--hover bar) nil)
         (romacs-media-bar-reveal (alist-get 'pause status))))))
 
