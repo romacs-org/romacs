@@ -31,6 +31,7 @@ fn to_layout_slice(slice: romacs_store::Slice<'_>) -> Slice<'_> {
 /// cursor so row walks scan in O(chunk) without per-line tree seeks.
 pub(crate) struct BufferView<'a> {
     body: &'a TextBody,
+    paragraph: Option<&'a dyn Fn(usize) -> bool>,
     bounds: Range<usize>,
     // CELL(Plain)
     cursor: RefCell<romacs_store::Cursor<'a>>,
@@ -40,11 +41,17 @@ pub(crate) struct BufferView<'a> {
 }
 
 impl<'a> BufferView<'a> {
+    pub(crate) fn with_paragraph(mut self, paragraph: Option<&'a dyn Fn(usize) -> bool>) -> Self {
+        self.paragraph = paragraph;
+        self
+    }
+
     pub(crate) fn new(text: &'a Text) -> Self {
         let (r, body) = (text.accessible(), text.body());
         Self {
             body,
             bounds: r.start.0..r.end.0,
+            paragraph: None,
             cursor: RefCell::new(body.store_text().cursor()),
             faces: None,
             prefixes: None,
@@ -275,6 +282,22 @@ impl BufferView<'_> {
 }
 
 impl TextView for BufferView<'_> {
+    fn paragraph_rtl(&self, at: usize) -> Option<bool> {
+        self.paragraph.map(|rtl| rtl(at))
+    }
+
+    fn simple_ltr(&self, at: usize) -> bool {
+        if self.body.is_ascii() { return true; }
+        let text = self.body.store_text();
+        if !text.is_multibyte() || text.has_raw() { return false; }
+        let at = at.clamp(self.bounds.start, self.bounds.end);
+        let start = self.newline_before(at, self.bounds.start).map_or(self.bounds.start, |nl| nl + 1);
+        let end = self.newline_after(at, self.bounds.end).unwrap_or(self.bounds.end);
+        // Equal byte and character counts certify ASCII across every
+        // chunk, including both omitted ends of a projected line.
+        text.char_of_byte(end) - text.char_of_byte(start) == end - start
+    }
+
     fn plain_ascii(&self, range: Range<usize>) -> Result<bool> {
         if !self.body.store_text().printable_ascii(range.clone()) { return Ok(false); }
         // Include a terminating newline's face even on an empty line.
@@ -445,6 +468,7 @@ impl Vm {
     /// TABLE's faces, lacked for it; SHOWN's own faces when given.
     fn query_window(&mut self, window: Value, buffer: Value, shown: Option<&ShownText>, direct: Option<(&TableRef, bool)>, opts: QueryOpts, q: Query) -> Result<(Option<Reply>, Vec<Vec<Value>>)> {
         if !self.ui.has_layout() { return Ok((None, vec![])); }
+        let start_byte = self.query_start_byte(window, buffer, shown, q)?;
         let inputs = if shown.is_none() { self.query_face_inputs(buffer) } else { None };
         let (columns, (width, height)) = (self.buffer_width_rule(buffer)?, self.window_body_size(window)?);
         let (window_id, vscroll) = { let w = self.window(window)?; (w.id, w.vscroll_px) };
@@ -453,39 +477,40 @@ impl Vm {
         let (tab_width, wrap, hscroll) = (self.buffer_tab_width(buffer)?, self.window_line_wrap(window, buffer)?, self.window_hscroll_px(window, buffer)?);
         if self.font_alternatives_moved() { self.font_alternative_state()?; }
         let (fontsets, no_font) = (self.fontset_state(), self.no_font_display());
-        let borrowed_faces = direct.map(|(t, _)| self.face_table(t).faces_borrow());
-        let owned_faces = shown.map(|s| s.published_faces(self));
-        let faces: &[Face] = match (&owned_faces, &borrowed_faces) {
-            (Some(f), _) => f,
-            (None, Some(f)) => f,
-            _ => unreachable!(),
-        };
-        let ctx = WindowCtx {
-            window_id, width: opts.width.unwrap_or(width), body_height: opts.body_height.unwrap_or(px::of(height)),
-            vscroll_px: opts.vscroll_px.unwrap_or(vscroll), hscroll, wrap, tab_width, left_fringe, right_fringe,
-            line_glyphs, line_numbers: shown.and_then(ShownText::line_numbers), faces, point_byte: opts.point_byte,
-            font_selection: self.display_state.font_selection_order,
-            font_alternatives: &self.display_state.font_alternatives, fontsets: &fontsets, no_font: &no_font,
-        };
-        if let Some(s) = shown {
-            // A query over copied text, and its bytes: copies per query.
-            crate::host_calls::count("layout.shown-query");
-            crate::host_calls::add("layout.shown-bytes", s.text.utf8.len() as u64);
-            return Ok((self.ui.with_layout(|host| host.query(&s.view(), &ctx, &columns, q)).transpose()?, vec![]));
-        }
-        let Ok(text) = self.shown_text(buffer) else { return Ok((None, vec![])) };
-        let mut view = BufferView::new(text);
-        let (table, prefixes) = direct.ok_or("missing query face table")?;
-        if prefixes { view.prefixes = Some(RefCell::default()); }
-        if let Some((keys, spell)) = inputs {
-            view.faces = Some(ViewFaces::new(self, text, self.face_table(table), window, buffer, keys, spell)?);
-        }
-        let reply = self.ui.with_layout(|host| host.query(&view, &ctx, &columns, q)).transpose();
-        let prefixes = view.prefixes.take();
-        let faces = view.face_queries();
-        drop(borrowed_faces);
-        if reply.is_err() { self.native_poll_text()?; }
-        Ok(self.checked_reply(window, reply?, prefixes, faces))
+        let result = self.with_layout_bidi(window, buffer, |vm, policy, base| {
+            let borrowed_faces = direct.map(|(t, _)| vm.face_table(t).faces_borrow());
+            let owned_faces = shown.map(|s| s.published_faces(vm));
+            let faces: &[Face] = match (&owned_faces, &borrowed_faces) {
+                (Some(f), _) => f,
+                (None, Some(f)) => f,
+                _ => unreachable!(),
+            };
+            let ctx = WindowCtx {
+                bidi: match shown { Some(s) => s.bidi(policy, base), None => policy },
+                window_id, width: opts.width.unwrap_or(width), body_height: opts.body_height.unwrap_or(px::of(height)),
+                vscroll_px: opts.vscroll_px.unwrap_or(vscroll), hscroll, wrap, tab_width, left_fringe, right_fringe,
+                line_glyphs, line_numbers: shown.and_then(ShownText::line_numbers), faces, start_byte, point_byte: opts.point_byte,
+                font_selection: vm.display_state.font_selection_order,
+                font_alternatives: &vm.display_state.font_alternatives, fontsets: &fontsets, no_font: &no_font,
+            };
+            if let Some(s) = shown {
+                // A query over copied text, and its bytes: copies per query.
+                crate::host_calls::count("layout.shown-query");
+                crate::host_calls::add("layout.shown-bytes", s.text.utf8.len() as u64);
+                return Ok((vm.layout_call(|host| host.query(&s.view(), &ctx, &columns, q))?, None, None));
+            }
+            let Ok(text) = vm.shown_text(buffer) else { return Ok((None, None, None)) };
+            let mut view = BufferView::new(text).with_paragraph(base);
+            let (table, prefixes) = direct.ok_or("missing query face table")?;
+            if prefixes { view.prefixes = Some(RefCell::default()); }
+            if let Some((keys, spell)) = inputs {
+                view.faces = Some(ViewFaces::new(vm, text, vm.face_table(table), window, buffer, keys, spell)?);
+            }
+            let reply = vm.layout_call(|host| host.query(&view, &ctx, &columns, q));
+            Ok((reply?, view.prefixes.take(), view.face_queries()))
+        });
+        let (reply, prefixes, faces) = self.layout_result(result)?;
+        Ok(self.checked_reply(window, reply, prefixes, faces))
     }
 
     fn checked_reply(&mut self, window: Value, reply: Option<Reply>, prefixes: Option<RefCell<Vec<Range<usize>>>>,
@@ -544,15 +569,17 @@ impl Vm {
         let (fontsets, no_font) = (self.fontset_state(), self.no_font_display());
         let view = SliceView::with_elements(&snapshot.text, &snapshot.stretches, &snapshot.images, &snapshot.wrap_flips);
         let ctx = WindowCtx {
+            bidi: snapshot.bidi.clone(),
             window_id: snapshot.id, width: snapshot.width, body_height: px::of(snapshot.height),
             vscroll_px: snapshot.vscroll_px, hscroll: snapshot.hscroll, wrap: snapshot.wrap,
             tab_width: snapshot.tab_width, left_fringe: snapshot.chrome.left_fringe,
             right_fringe: snapshot.chrome.right_fringe, line_glyphs: snapshot.chrome.line_glyphs,
             line_numbers: snapshot.line_numbers.as_ref(), faces: &snapshot.faces,
-            point_byte: Some(snapshot.point_byte), font_selection: self.display_state.font_selection_order,
+            start_byte: Some(snapshot.start_byte), point_byte: Some(snapshot.point_byte), font_selection: self.display_state.font_selection_order,
             font_alternatives: &self.display_state.font_alternatives, fontsets: &fontsets, no_font: &no_font,
         };
-        self.ui.with_layout(|host| host.query(&view, &ctx, &columns, q)).transpose()
+        let result = self.layout_call(|host| host.query(&view, &ctx, &columns, q));
+        self.layout_result(result)
     }
 }
 

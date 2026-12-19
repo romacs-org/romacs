@@ -22,7 +22,7 @@ impl FontResolver {
     pub fn forget_catalog(&mut self) {
         self.clear_fonts();
         self.interner.invalidate_catalog_records();
-        self.files.clear();
+        self.shaper = crate::shaping::Shaper::default();
         self.lists.clear();
     }
 }

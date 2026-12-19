@@ -3,6 +3,9 @@ use super::{Elem, Fault, Glyphless, Leaf, Look, Method, NoBreak, Object, Origin,
 use crate::coordinates::{ByteOffset, text_count};
 use unicode_general_category::{GeneralCategory as Category, get_general_category};
 
+#[cfg(test)]
+mod tests;
+
 /// printablep (character.c): not a control, surrogate or unassigned
 /// character. Codes beyond Unicode have no category.
 fn printable(category: Option<Category>) -> bool {
@@ -125,6 +128,19 @@ impl Source<'_, '_> {
             || self.next < self.view.zv && char::from_u32(self.char_at(self.byte)).is_some_and(|next| joins(joiner, next))
     }
 
+    /// Layout needs the original `Bidi_Control` and `Join_Control` characters
+    /// to resolve isolates, overrides and shaping across a run. Replacing
+    /// them with a space changes the text the algorithms see.
+    fn layout_control(&mut self, c: u32) -> R<bool> {
+        if !matches!(c, 0x061c | 0x200c..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069) {
+            return Ok(false);
+        }
+        if let Some(enabled) = self.bidi_enabled { return Ok(enabled); }
+        let enabled = self.leaf.vm.bidi_options(self.view.buffer).map_err(Fault::Error)?.enabled();
+        self.bidi_enabled = Some(enabled);
+        Ok(enabled)
+    }
+
     /// `lookup_glyphless_char_display` and term.c `produce_glyphless_glyph`:
     /// the columns a glyphless character takes and how it shows, 0 (and
     /// no look) for `zero-width`, or None when C displays normally.
@@ -136,6 +152,9 @@ impl Source<'_, '_> {
         // (GRAPHICAL . TEXT): a window-system frame's.
         if let Some((graphical, _)) = self.leaf.pair(method) { method = graphical; }
         let s = self.syms;
+        if (method == s.zero_width || method == s.thin_space) && self.layout_control(c)? {
+            return Ok(None);
+        }
         Ok(if method == Value::NIL { None }
             else if method == s.zero_width { Some((0, None)) }
             else if method == s.thin_space { Some((1, Some(Glyphless::ThinSpace))) }

@@ -122,7 +122,7 @@ fn picture(clips: bool) -> TypingPicture {
 
 fn end(visible_end: usize, point: Option<romacs_layout_input::PointPlace>) -> crate::WindowEnd {
     let rows = [(0, -4.0), (10, 16.0), (20, 36.0)].map(|(start, y)| romacs_layout_input::Row { start, y, height: 20.0 }).to_vec();
-    crate::WindowEnd { id: 4, end: 30, visible_end, body_height: 60.0, rows, origin_y: 0.0, point }
+    crate::WindowEnd { id: 4, end: 30, visible_end, body_height: 60.0, rows, visual_spans: vec![], origin_y: 0.0, point }
 }
 
 #[test]
@@ -137,6 +137,13 @@ fn coverage_is_only_what_the_rows_surely_painted() {
     let shown = |left, right| point_row.painted(&end(25, place(left, right)), true).expect("the window").visible_text_bytes;
     assert_eq!(shown(false, false), vec![110..115, 115..120]);
     assert_eq!(shown(true, false), vec![115..120]);
+    let rtl = romacs_layout_input::PointPlace {
+        coverage: romacs_layout_input::RowCoverage::Spans, truncated_left: true, rtl_width: Some(10.0), ..Default::default()
+    };
+    let mut rtl_end = end(25, Some(rtl));
+    rtl_end.visual_spans.push(10..17);
+    let receipt = point_row.painted(&rtl_end, true).expect("the window");
+    assert_eq!(receipt.visible_text_bytes, vec![110..117]);
     assert_eq!(shown(true, true), Vec::<Range<usize>>::new());
 }
 
@@ -209,4 +216,17 @@ fn a_frame_awaits_while_a_key_read_has_shown_nothing() {
     typing.end(step, Some(selected(9, Bounds::CLEAN, 1, 20)));
     typing.unchanged();
     assert!(!typing.awaits_frame(), "a key that changed nothing awaits no frame");
+}
+
+#[test]
+fn truncated_mixed_row_credits_an_edit_in_a_disjoint_visible_run() {
+    let picture = TypingPicture::new((4, 2, 6), (100, Vec::new()), (10, 110), true);
+    let mut rows = end(25, Some(romacs_layout_input::PointPlace {
+        coverage: romacs_layout_input::RowCoverage::Spans, truncated_right: true, ..Default::default()
+    }));
+    // aאבגדהz, with a, he and dalet visible and point on a.
+    rows.visual_spans = vec![10..11, 17..21];
+    let painted = picture.painted(&rows, true).unwrap();
+    assert!(covered(&(117..119), &painted.visible_text_bytes));
+    assert!(!covered(&(111..113), &painted.visible_text_bytes));
 }

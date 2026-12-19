@@ -42,9 +42,21 @@ impl CommandLoop<'_> {
         Ok(None)
     }
 
-    /// False if the selected root disappeared while redisplay ran. The
-    /// next pass must retry immediately, before settling keys or idling.
+    /// A vanished root or a new C-g leaves the last paint in place.
+    /// Retry after the input pass, without settling pending typing.
     fn redisplay(&mut self, vm: &mut Vm) -> Result<bool, String> {
+        let probe = vm.redisplay_probe();
+        match romacs_layout_input::cancel::with_probe(probe, || self.redisplay_cycle(vm)) {
+            Err(error) if error == romacs_layout_input::cancel::STOPPED => {
+                vm.deferred_parse_done();
+                self.view.presentation.changed();
+                Ok(false)
+            }
+            result => result,
+        }
+    }
+
+    fn redisplay_cycle(&mut self, vm: &mut Vm) -> Result<bool, String> {
         let host = self.session.host;
         let sender = self.session.sender;
         let paints = self.session.paints();
@@ -58,6 +70,7 @@ impl CommandLoop<'_> {
                 self.view.presentation.changed();
                 return Ok(false);
             };
+            romacs_layout_input::cancel::check()?;
             let snapshot_ns = snapshot_start.elapsed().as_nanos();
             let lost = self.session.images.borrow().must_repaint(sender, next.snapshot.id);
             let painted_id = host.borrow().painted.as_ref().map_or(0, |p| p.2);
@@ -68,6 +81,9 @@ impl CommandLoop<'_> {
                 Some((snapshot_start, snapshot_ns, presentation))
             } else { None }
         } else { None };
+        // Once a scene was submitted its receipt belongs to this cycle.
+        if result.is_none() { romacs_layout_input::cancel::check()?; }
+        host.borrow_mut().roots.clear_peer(root);
         self.trigger.accept(vm)?;
         // The evaluator's part: the frame's snapshot, layout and
         // submission; the render thread draws it meanwhile.

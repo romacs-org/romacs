@@ -1,0 +1,1 @@
+Interactive deletion in simple.el uses the VM's romacs--grapheme-char-count to count logical extended graphemes.

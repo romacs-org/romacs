@@ -92,13 +92,19 @@ impl romacs_vm::LayoutHost for Counting {
         if !self.indexed && matches!(query, romacs_layout_input::Query::Project { .. }) {
             return Ok(romacs_layout_input::Reply::Projection(None));
         }
-        if let Some(signal) = self.interrupt.take() {
+        let interrupt = self.interrupt.take();
+        if let Some(signal) = &interrupt {
             // Start counting here, after the host measured the default cell.
             self.measured.set(0);
             signal.interrupt();
         }
         let wrapped = CountingView { inner: view, measured: &self.measured, indexed: self.indexed };
-        romacs_vm::LayoutHost::query(&mut self.host, &wrapped, ctx, columns, query)
+        let result = romacs_vm::LayoutHost::query(&mut self.host, &wrapped, ctx, columns, query);
+        if interrupt.is_some() {
+            // Still inside the host call, before the VM can consume the quit.
+            assert_eq!(romacs_layout_input::cancel::check().unwrap_err(), romacs_layout_input::cancel::STOPPED);
+        }
+        result
     }
 }
 
@@ -207,6 +213,23 @@ fn interrupt_motion(form: &str) -> (Hosted, Rc<std::cell::Cell<usize>>) {
     assert_eq!(measured.get(), 0, "a stopped query must not fall through to the walker");
     assert_eq!(h.eval("(point)"), "120000", "{form}");
     (h, measured)
+}
+
+#[test]
+fn mixed_paragraph_layout_quits_without_moving_point_and_can_retry() {
+    let mut h = hosted();
+    h.eval(r#"(progn (erase-buffer) (setq noninteractive nil truncate-lines nil truncate-partial-width-windows nil)
+                 (insert "א 123 " (make-string 32768 ?ب) " abc") (goto-char 12000))"#);
+    let interrupt = Some(h.vm.quit_signal());
+    h.vm.set_layout_host(Some(Box::new(Counting {
+        host: Host { engine: h.engine.clone() }, measured: Rc::default(), indexed: true, interrupt,
+    })));
+    h.vm.enter_busy();
+    let result = h.vm.eval_source("(condition-case e (vertical-motion 1) (quit 'quitted) (error e))").unwrap().display().unwrap();
+    h.vm.leave_busy();
+    assert_eq!(result, "quitted");
+    assert_eq!(h.eval("(point)"), "12000");
+    assert_eq!(h.eval("(vertical-motion 1)"), "1");
 }
 
 #[test]

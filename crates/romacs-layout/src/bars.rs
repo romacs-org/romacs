@@ -67,7 +67,7 @@ fn paint_tab_bar(frame: &mut FrameGlyphBuilder<'_>, tab_bar: &TabBarSnapshot, wi
     validate_runs(text, tab_bar.faces.len())?;
     let face = tab_bar.face.0;
     if face as usize >= tab_bar.faces.len() || text.utf8.chars().any(char::is_control) { return Err("invalid tab bar".into()); }
-    let face_text = whole::face_text(tab_bar.faces.len(), &[(text, face)]);
+    let face_text = whole::face_text(tab_bar.faces.len(), &[(text, face)])?;
     let (metrics, glyphless) = whole::realize_faces(&tab_bar.faces, &face_text, |index| index == face as usize, (frame, face_base), resolver, UnderlineRules::default(), no_font)?;
     let bounds = Rect::new(0.0, 0.0, width, px::of(tab_bar.height));
     frame.add_background(bounds.x, bounds.y, bounds.width, bounds.height, color(tab_bar.faces[face as usize].background));

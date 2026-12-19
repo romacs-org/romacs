@@ -1,14 +1,16 @@
 //! Layout queries read text directly from a view. A pass borrows its
 //! context and reuses the engine's face and row caches. Only complete
 //! lines enter the cache. Truncation reads a bounded prefix when possible.
+mod affinity;
 mod cells;
 mod motion;
 mod viewport;
+mod visual;
 #[cfg(test)]
 mod tests;
 
 use crate::faces::Table;
-use crate::line::{LineText, LineView, ViewScratch, ViewSpan};
+use crate::line::{Direction, LineText, LineView, ViewScratch, ViewSpan};
 use crate::rows::drawn;
 use crate::window::{Kept, WrapGeom};
 use crate::wrap::{Ask, Clip, Context, Pointed, Restart, Row as Wrapped, Walk, Walked};
@@ -33,8 +35,7 @@ impl LayoutEngine {
     ) -> Result<Reply, String> {
         let store = &mut self.store;
         store.rules(ctx.font_selection, ctx.font_alternatives, ctx.fontsets, ctx.no_font);
-        store.cache.begin();
-        let reply = store.kept(columns, |kept| {
+        store.pass(|store| store.kept(columns, |kept| {
             let fast_rows = matches!(q, Query::Rows { .. } | Query::RowsBetween { .. } |
                 Query::StartForRows { .. } | Query::Centre { .. } | Query::JustVisible { .. });
             let mut pass = Pass::new(ctx, view, kept, fast_rows)?;
@@ -55,6 +56,8 @@ impl LayoutEngine {
                 Query::PositionAt { row_start, goal } => Reply::PositionAt(pass.position_at(kept, clamp(row_start), goal)?),
                 Query::PositionAtXy { win_start, x, y } => Reply::PositionAtXy(pass.hit_xy(kept, clamp(win_start), x, y)?),
                 Query::XOf { pos } => Reply::XOf(pass.x_of(kept, clamp(pos))?),
+                Query::Split { win_start, pos, before } => pass.split(kept, clamp(win_start), clamp(pos), before)?,
+                Query::Visual { pos, right, anchor } => pass.visual(kept, clamp(pos), right, anchor)?,
                 Query::Visible { start, pos } => Reply::Visible(pass.visible(kept, clamp(start), pos)?),
                 Query::StartForRows { from, n } => Reply::Start(pass.rows(kept, clamp(from), n, None, false)?.pos),
                 Query::Centre { pos, row, margin } => Reply::Centre(pass.centre(kept, clamp(pos), row, margin)?),
@@ -62,9 +65,7 @@ impl LayoutEngine {
                     Reply::JustVisible(pass.just_visible(kept, clamp(start), clamp(pos), margin, force_start, never_centre)?)
                 }
             })
-        });
-        store.cache.finish();
-        reply
+        }))
     }
 
     /// Window start `n` screen rows below (`n > 0`) or above (`n < 0`) `from`.
@@ -202,10 +203,62 @@ impl<'a, 'v> Pass<'a, 'v> {
         self.geom.context(self.ctx.line_numbers, line_start, shift, None)
     }
 
-    /// Read up to LIMIT. In a truncated window double the budget until
-    /// the row truncates, always reaching the byte requested by `x_of`.
+    fn direction(&self, at: usize) -> Direction {
+        Direction::new(&self.ctx.bidi, self.ctx.bidi.base(self.view, at))
+    }
+
+    /// Only a certified simple line can omit its head or tail. A hidden
+    /// strong character, bracket or isolate can change the visible order.
     fn read_line(&mut self, kept: &mut Kept, start: usize, limit: usize, force_point_shift: bool, must_reach: Option<usize>) -> Result<LineHandle, String> {
+        romacs_layout_input::cancel::check()?;
+        let direction = self.direction(start);
+        let certified = direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start);
+        if !certified {
+            let head = line_start(self.view, start);
+            let bound = self.view.bounds().end;
+            let nl = self.view.newline_after(start, bound);
+            let end = nl.unwrap_or(bound);
+            let partial = head != start || end > limit;
+            let indexed = direction.ascii_ltr() && (partial || self.geom.truncate) && self.view.plain_ascii(head..end)?;
+            if !indexed {
+                let context = self.context(head, force_point_shift);
+                let span = ViewSpan { start: head, end, has_newline: nl.is_some_and(|at| at < limit),
+                    line_numbers: self.ctx.line_numbers, direction, objects: self.ctx.bidi.objects() };
+                if partial { return self.partial(kept, span, context, start, limit); }
+                return self.make_line(kept, span, context);
+            }
+        }
         let context = self.context(start, force_point_shift);
+        self.read_simple(kept, start, limit, context, direction, must_reach)
+    }
+
+    /// A row restart retains the enclosing line's levels and joining
+    /// context. A measured range can also stop short of the hard break.
+    fn partial(&mut self, kept: &mut Kept, span: ViewSpan<'_>, context: Context, start: usize, limit: usize) -> Result<LineHandle, String> {
+        let end = span.end.min(limit);
+        if span.direction.ascii_ltr() {
+            self.slices.clear();
+            self.view.slices(span.start..span.end, &mut self.slices);
+            if crate::bidi::simple(&slices_to_text(&self.slices, &mut self.line_view.raw))? {
+                let context = self.context(start, self.point_line == Some(span.start));
+                return self.make_line(kept, ViewSpan { start, end, ..span }, context);
+            }
+        }
+        let mut handle = if end < span.end {
+            let text = self.line_view.read_from_view(self.view, span, &mut self.scratch, &mut self.slices, &mut self.table, kept)?;
+            let line = Rc::new(self.line_view.measured(&text, end - span.start)?);
+            let context = self.geom.directed(context, line.rtl());
+            LineHandle { start: span.start, end, after: After::Limit, context, kind: LineKind::Direct { line, rows: vec![] } }
+        } else {
+            self.make_line(kept, span, context)?
+        };
+        if start > span.start { handle.restart_at(start - span.start, kept)?; }
+        Ok(handle)
+    }
+
+    /// In a truncated window double the budget until the row truncates,
+    /// always reaching the byte requested by `x_of`.
+    fn read_simple(&mut self, kept: &mut Kept, start: usize, limit: usize, context: Context, direction: Direction, must_reach: Option<usize>) -> Result<LineHandle, String> {
         let mut budget = if self.geom.truncate {
             let cols = px::cells(((self.geom.width + context.shift) / self.metrics0.2.max(1.0)).ceil());
             let reach = must_reach.map_or(0, |at| at.saturating_sub(start).saturating_add(16));
@@ -221,14 +274,14 @@ impl<'a, 'v> Pass<'a, 'v> {
             }
             let nl = self.view.newline_after(start, probe);
             let end = nl.unwrap_or(probe);
-            let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers };
+            let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers, direction, objects: self.ctx.bidi.objects() };
             if nl.is_some() || probe >= limit {
                 return self.make_line(kept, span, context);
             }
             let text = self.line_view.read_from_view(self.view, span, &mut self.scratch, &mut self.slices, &mut self.table, kept)?;
-            let line = Rc::new(self.line_view.own(&text));
+            let line = Rc::new(self.line_view.own(&text)?);
             let rise = (self.metrics0.0, self.metrics0.1);
-            let (row, next, _) = wrap_loose(&line, &context, &Restart::start(rise), None, None, kept);
+            let (row, next, _) = wrap_loose(&line, &context, &Restart::start(rise), None, None, kept)?;
             // Leave lookahead after the overflowing cluster. A selector
             // or trailing ZWJ at the probe boundary can change its glyph.
             if row.truncated && row.horizon.saturating_add(4) < text.len() {
@@ -243,7 +296,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         let len = span.end - span.start;
         let cell = self.metrics0.2;
         let bound = context.last_x.min(self.geom.width);
-        if !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
+        if !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
             return None;
         }
         let range = span.start..span.end;
@@ -274,7 +327,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         Some(cells::plain_row(start, len, context.x0, context.x0 + px::count(len) * cell, false))
     }
 
-    fn make_line(&mut self, kept: &mut Kept, span: ViewSpan<'_>, context: Context) -> Result<LineHandle, String> {
+    fn make_line(&mut self, kept: &mut Kept, span: ViewSpan<'_>, mut context: Context) -> Result<LineHandle, String> {
         let ViewSpan { start, end, has_newline, .. } = span;
         let kind = if let Some(row) = self.try_fast_ascii(span, &context) {
             LineKind::Fast(row)
@@ -283,10 +336,13 @@ impl<'a, 'v> Pass<'a, 'v> {
         } else {
             let text = self.line_view.read_from_view(self.view, span, &mut self.scratch, &mut self.slices, &mut self.table, kept)?;
             if has_newline || end == self.view.bounds().end {
-                let key = kept.cache.key(&self.line_view, &text, self.ctx.window_id);
-                LineKind::Cached { key, layout: kept.cache.layout(key, &context) }
+                let key = kept.cache.key(&self.line_view, &text, self.ctx.window_id)?;
+                context = self.geom.directed(context, kept.cache.line(key).rtl());
+                LineKind::Cached { key, layout: kept.cache.layout(key, &context), first: 0 }
             } else {
-                LineKind::Direct { line: Rc::new(self.line_view.own(&text)), rows: Vec::new() }
+                let line = Rc::new(self.line_view.own(&text)?);
+                context = self.geom.directed(context, line.rtl());
+                LineKind::Direct { line, rows: Vec::new() }
             }
         };
         let after = if has_newline { After::Newline } else { After::Limit };
@@ -303,7 +359,7 @@ enum After {
 }
 
 enum LineKind {
-    Cached { key: u64, layout: usize },
+    Cached { key: u64, layout: usize, first: usize },
     Direct { line: Rc<LineText>, rows: Vec<(Wrapped, Option<Restart>)> },
     Fast(Wrapped),
     Cells(cells::Cells),
@@ -318,6 +374,33 @@ struct LineHandle {
 }
 
 impl LineHandle {
+    /// Start with the actual continuation when possible. A forced start
+    /// still walks the same line, with bytes relative to its hard break.
+    fn restart_at(&mut self, at: usize, kept: &mut Kept) -> Result<(), String> {
+        let index = self.row_holding(at, kept)?;
+        let row = self.row(index, kept)?.ok_or("missing row for line restart")?;
+        if row.restart.at == at && let LineKind::Cached { first, .. } = &mut self.kind {
+            *first = index;
+            return Ok(());
+        }
+        let (line, _) = self.sample(at, kept);
+        let mut walk = Walk { line: &line, context: &self.context, faces: kept.faces, fonts: kept.fonts.reborrow() };
+        let standing = crate::rows::standing_at(&mut walk, &row.restart, at, false)?;
+        let (row, next, _, _) = drawn(&mut walk, &standing, &standing.state, &Ask { starting: true, keep_stops: true, ..Ask::default() }, false)?;
+        self.kind = LineKind::Direct { line, rows: vec![(row, next)] };
+        Ok(())
+    }
+
+    fn shift(&self, kept: &Kept) -> f32 {
+        if self.context.shift == 0.0 { return 0.0; }
+        let rtl = match &self.kind {
+            LineKind::Cached { key, .. } => kept.cache.line(*key).rtl(),
+            LineKind::Direct { line, .. } => line.rtl(),
+            LineKind::Fast(_) | LineKind::Cells(_) => false,
+        };
+        if rtl { -self.context.shift } else { self.context.shift }
+    }
+
     fn next_line_start(&self, view: &dyn TextView, limit: usize) -> Option<usize> {
         match &self.after {
             After::Newline => Some(self.end + 1),
@@ -326,49 +409,53 @@ impl LineHandle {
         }
     }
 
-    fn row(&mut self, index: usize, kept: &mut Kept) -> Option<Wrapped> {
-        match &mut self.kind {
+    fn row(&mut self, index: usize, kept: &mut Kept) -> Result<Option<Wrapped>, String> {
+        Ok(match &mut self.kind {
             LineKind::Cells(rows) => rows.row(index),
-            LineKind::Cached { key, layout } => kept.cache.row(*key, *layout, index, false, kept.faces, kept.fonts),
+            LineKind::Cached { key, layout, first } => kept.cache.row(*key, *layout, first.saturating_add(index), false, kept.faces, kept.fonts)?,
             LineKind::Fast(row) => (index == 0).then(|| row.clone()),
             LineKind::Direct { line, rows } => {
                 // Extend a partial line from its last row, wrapping each once.
                 while rows.len() <= index {
                     let restart = match rows.last() {
                         None => Restart::start((line.faces[0].metrics.0, line.faces[0].metrics.1)),
-                        Some((_, next)) => (*next)?,
+                        Some((_, Some(next))) => *next,
+                        Some((_, None)) => return Ok(None),
                     };
-                    let (row, next, _) = wrap_loose(line, &self.context, &restart, None, None, kept);
+                    let (row, next, _) = wrap_loose(line, &self.context, &restart, None, None, kept)?;
                     rows.push((row, next));
                 }
                 rows.get(index).map(|(row, _)| row.clone())
             }
-        }
+        })
     }
 
     /// The last row starting at or before AT. The cache searches the
     /// rows it has already wrapped, including on a walk back up the window.
-    fn row_holding(&mut self, at: usize, kept: &mut Kept) -> usize {
-        match self.kind {
-            LineKind::Cached { key, layout } => kept.cache.locate(key, layout, at, kept.faces, kept.fonts),
+    fn row_holding(&mut self, at: usize, kept: &mut Kept) -> Result<usize, String> {
+        Ok(match self.kind {
+            LineKind::Cached { key, layout, first } => kept.cache.locate(key, layout, at, kept.faces, kept.fonts)?.saturating_sub(first),
             LineKind::Fast(_) => 0,
             LineKind::Cells(ref rows) => rows.holding(at),
             LineKind::Direct { .. } => {
                 let mut index = 0;
-                while self.row(index + 1, kept).is_some_and(|row| row.restart.at <= at) { index += 1; }
+                while self.row(index + 1, kept)?.is_some_and(|row| row.restart.at <= at) { index += 1; }
                 index
             }
-        }
+        })
     }
 
-    fn geometry(&mut self, index: usize, kept: &mut Kept) -> Option<(usize, f32)> {
-        if let LineKind::Fast(row) = &self.kind { return (index == 0).then_some((self.start, row.height)); }
-        self.row(index, kept).map(|row| (self.start + row.restart.at, row.height))
+    fn geometry(&mut self, index: usize, kept: &mut Kept) -> Result<Option<(usize, f32)>, String> {
+        if let LineKind::Fast(row) = &self.kind { return Ok((index == 0).then_some((self.start, row.height))); }
+        Ok(self.row(index, kept)?.map(|row| (self.start + row.restart.at, row.height)))
     }
 
     fn len_and_last_height(&self, kept: &Kept) -> (usize, Option<f32>) {
         match &self.kind {
-            LineKind::Cached { key, layout } => kept.cache.len_and_last_height(*key, *layout),
+            LineKind::Cached { key, layout, first } => {
+                let (len, height) = kept.cache.len_and_last_height(*key, *layout);
+                (len.saturating_sub(*first), height)
+            }
             LineKind::Direct { rows, .. } => (rows.len(), rows.last().map(|(row, _)| row.height)),
             LineKind::Fast(row) => (1, Some(row.height)),
             LineKind::Cells(rows) => rows.len_and_last_height(),
@@ -388,27 +475,27 @@ impl LineHandle {
         }
     }
 
-    fn probe(&self, restart: &Restart, point: usize, clip: Option<Clip>, kept: &mut Kept) -> (Wrapped, Option<Pointed>) {
+    fn probe(&self, restart: &Restart, point: usize, clip: Option<Clip>, kept: &mut Kept) -> Result<(Wrapped, Option<Pointed>), String> {
         let (line, offset) = self.sample(restart.at, kept);
         let local = Restart { at: restart.at - offset, ..*restart };
-        let (mut row, _, pointed) = wrap_loose(&line, &self.context, &local, point.checked_sub(offset), clip, kept);
+        let (mut row, _, pointed) = wrap_loose(&line, &self.context, &local, point.checked_sub(offset), clip, kept)?;
         row.restart = *restart;
         row.end += offset;
         row.horizon = row.horizon.saturating_add(offset);
-        (row, pointed)
+        Ok((row, pointed))
     }
 
-    fn goal(&self, row: &Wrapped, goal: Goal, kept: &mut Kept) -> usize {
+    fn goal(&self, row: &Wrapped, goal: Goal, kept: &mut Kept) -> Result<usize, String> {
         let (line, offset) = self.sample(row.restart.at, kept);
         let local = Restart { at: row.restart.at - offset, ..row.restart };
         let mut walk = Walk { line: &line, context: &self.context, faces: kept.faces, fonts: kept.fonts.reborrow() };
-        match walk.row(&walk.standing(&local, false), &local, Ask { goal: Some(goal), ..Ask::default() }) {
+        Ok(match walk.row(&walk.standing(&local, false), &local, Ask { goal: Some(goal), ..Ask::default() })? {
             Walked::At(standing) => standing.state.at + offset,
             Walked::Row { .. } if row.continued && row.end > row.restart.at => {
                 walk.line.text[..row.end - offset].char_indices().next_back().map_or(row.restart.at, |(at, _)| at + offset)
             }
             Walked::Row { .. } => row.end,
-        }
+        })
     }
 }
 
@@ -419,14 +506,15 @@ fn wrap_loose(
     point: Option<usize>,
     clip: Option<Clip>,
     kept: &mut Kept,
-) -> (Wrapped, Option<Restart>, Option<Pointed>) {
+) -> Result<(Wrapped, Option<Restart>, Option<Pointed>), String> {
     let mut walk = Walk { line, context, faces: kept.faces, fonts: kept.fonts.reborrow() };
     let standing = walk.standing(restart, false);
+    let ask = || Ask { keep_stops: point.is_none(), clip, point, ..Ask::default() };
     if clip.is_none()
-        && let Walked::Row { row, next, point, unsettled: false, .. } = walk.row(&standing, restart, Ask { point, ..Ask::default() })
+        && let Walked::Row { row, next, point, unsettled: false, .. } = walk.row(&standing, restart, ask())?
     {
-        return (row, next, point);
+        return Ok((row, next, point));
     }
-    let (row, next, point, _) = drawn(&mut walk, &standing, restart, &Ask { clip, point, ..Ask::default() }, false);
-    (row, next, point)
+    let (row, next, point, _) = drawn(&mut walk, &standing, restart, &ask(), false)?;
+    Ok((row, next, point))
 }

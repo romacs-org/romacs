@@ -54,10 +54,30 @@ impl Vm {
         let slot = self.slot("noninteractive");
         self.ui.has_layout() && self.variable_value(slot).is_ok_and(|v| matches!(v, Value::NIL | Value::UNBOUND))
     }
+    /// A layout host can borrow text and faces, so its stop probe owns
+    /// only the signal. Non-quittable calls inherit the redisplay probe.
+    pub(crate) fn layout_call<T>(&self, call: impl FnOnce(&mut dyn LayoutHost) -> crate::Result<T>) -> crate::Result<Option<T>> {
+        let run = || self.ui.with_layout(call).transpose();
+        let stop = self.native_stop();
+        if stop.armed() {
+            romacs_layout_input::cancel::with_probe(move || stop.due(), run)
+        } else {
+            run()
+        }
+    }
+
+    /// Convert a stop to the caller's Lisp escape after the host and the
+    /// borrowed view have been released. A redisplay stop remains a retry.
+    pub(crate) fn layout_result<T>(&mut self, result: crate::Result<T>) -> crate::Result<T> {
+        if result.is_err() { self.native_poll_text()?; }
+        result
+    }
+
     /// INPUT's host geometry; an error when no host is attached.
     pub(crate) fn host_layout(&mut self, input: &MeasureInput) -> crate::Result<Measured> {
         let columns = self.width_rule()?;
-        let measured = self.ui.with_layout(|host| host.measure(input, &columns)).ok_or("no layout host")??;
+        let result = self.layout_call(|host| host.measure(input, &columns));
+        let measured = self.layout_result(result)?.ok_or("no layout host")?;
         if measured.glyphs.len() != input.text.utf8.chars().count() || measured.ascents.len() != measured.glyphs.len() || measured.fallback.len() != measured.glyphs.len() || measured.face_ascents.len() != measured.face_heights.len() || measured.face_heights.len() != input.faces.len() {
             return Err("layout host answered for other input".into());
         }
@@ -66,14 +86,16 @@ impl Vm {
     /// INPUT's advances as the host paints a band of it (`LayoutHost::measure_band`).
     pub(crate) fn host_band_advances(&mut self, input: &MeasureInput) -> crate::Result<Vec<f32>> {
         let columns = self.width_rule()?;
-        let advances = self.ui.with_layout(|host| host.measure_band(input, &columns)).ok_or("no layout host")??;
+        let result = self.layout_call(|host| host.measure_band(input, &columns));
+        let advances = self.layout_result(result)?.ok_or("no layout host")?;
         if advances.len() != input.text.utf8.chars().count() { return Err("layout host answered for other input".into()); }
         Ok(advances)
     }
     /// What painting FRAME, one window showing BUFFER, would report for it.
     pub(crate) fn host_lay_out(&mut self, frame: &FrameSnapshot, buffer: Value) -> crate::Result<WindowEnd> {
         let columns = self.buffer_width_rule(buffer)?;
-        let ends = self.ui.with_layout(|host| host.lay_out(frame, &columns)).ok_or("no layout host")??;
+        let result = self.layout_call(|host| host.lay_out(frame, &columns));
+        let ends = self.layout_result(result)?.ok_or("no layout host")?;
         ends.into_iter().next().ok_or_else(|| "layout host laid out no window".into())
     }
 }

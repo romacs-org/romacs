@@ -4,6 +4,7 @@
 use romacs_display_protocol::px;
 use rustc_hash::FxHashSet;
 
+use romacs_display_protocol::font::{ResolvedFontId, ResolvedGlyphId};
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 use romacs_display_protocol::present_trace::{self, Stage};
 use romacs_display_protocol::types::{FaceId, Rect};
@@ -94,18 +95,20 @@ pub(in crate::renderer) fn moved_bounds([left, top, right, bottom]: [f32; 4], dy
 #[derive(Default)]
 pub(in crate::renderer) struct SeenGlyphKeys {
     single: FxHashSet<GlyphKey>,
+    positioned: FxHashSet<(ResolvedFontId, ResolvedGlyphId, FaceId)>,
     composed: FxHashSet<ComposedGlyphKey>,
 }
 
 impl SeenGlyphKeys {
     /// How many distinct single and composed keys were seen.
     pub(in crate::renderer) fn counts(&self) -> (usize, usize) {
-        (self.single.len(), self.composed.len())
+        (self.single.len() + self.positioned.len(), self.composed.len())
     }
 }
 
 /// What every atlas quad of one character shares: where its cell and
 /// origin land, its clips, and the paint it is drawn in.
+#[derive(Clone, Copy)]
 struct CharPaint<'g> {
     index: usize,
     glyph: &'g FrameGlyph,
@@ -163,30 +166,31 @@ impl TextTessellator<'_, '_> {
     pub(in crate::renderer) fn tessellate<const INK_ONLY: bool>(&mut self, out: &mut TextStreams, want_overlay: bool) {
         let glyphs = self.params.frame_glyphs.glyph_list();
         for (index, glyph) in glyphs.iter().enumerate() {
-            if let FrameGlyph::Char { row_role, .. } = glyph
+            if let FrameGlyph::Char { row_role, .. } | FrameGlyph::Shaped { row_role, .. } = glyph
                 && row_role.is_chrome() == want_overlay
                 && let Some(paint) = self.char_paint(index, glyph)
             {
-                self.tessellate_char::<INK_ONLY>(out, &paint);
+                let neighbors = [index.checked_sub(1).and_then(|i| glyphs.get(i)), glyphs.get(index + 1)];
+                self.tessellate_char::<INK_ONLY>(out, &paint, neighbors);
             }
         }
     }
 
     /// Tessellate GLYPH, glyph INDEX, when a character, into its pass's
     /// streams of OUT: the text rows', then the chrome rows'.
-    pub(in crate::renderer) fn tessellate_glyph(&mut self, out: &mut [TextStreams; 2], index: usize, glyph: &FrameGlyph) {
-        if let FrameGlyph::Char { row_role, .. } = glyph
+    pub(in crate::renderer) fn tessellate_glyph(&mut self, out: &mut [TextStreams; 2], index: usize, glyph: &FrameGlyph, neighbors: [Option<&FrameGlyph>; 2]) {
+        if let FrameGlyph::Char { row_role, .. } | FrameGlyph::Shaped { row_role, .. } = glyph
             && let Some(paint) = self.char_paint(index, glyph)
         {
             let streams = &mut out[usize::from(row_role.is_chrome())];
-            self.tessellate_char::<false>(streams, &paint);
+            self.tessellate_char::<false>(streams, &paint, neighbors);
             streams.own(index);
         }
     }
 
     /// The face-derived paint of GLYPH, character INDEX.
     fn char_paint<'g>(&mut self, index: usize, glyph: &'g FrameGlyph) -> Option<CharPaint<'g>> {
-        let FrameGlyph::Char { x, y, baseline, width, height, face_id, clip_rect, .. } = glyph else {
+        let (FrameGlyph::Char { x, y, baseline, width, height, face_id, clip_rect, .. } | FrameGlyph::Shaped { x, y, baseline, width, height, face_id, clip_rect, .. }) = glyph else {
             return None;
         };
         let face_id = FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect).face_id();
@@ -222,21 +226,87 @@ impl TextTessellator<'_, '_> {
 
     /// Look PAINT's character up in the atlas, rasterizing it on a miss,
     /// and emit a quad for each atlas entry it draws.
-    fn tessellate_char<const INK_ONLY: bool>(&mut self, out: &mut TextStreams, paint: &CharPaint<'_>) {
+    fn tessellate_char<const INK_ONLY: bool>(&mut self, out: &mut TextStreams, paint: &CharPaint<'_>, neighbors: [Option<&FrameGlyph>; 2]) {
         let frame = self.params.frame_glyphs;
         let (frame_id, presentation) = (frame.frame_placement.frame().get(), frame.presentation_id);
         // Only painting records atlas spans, and only on a miss.
         let misses_before = self.atlas.cache_misses_this_frame;
         let atlas_start = (!INK_ONLY).then(|| present_trace::stamp(Stage::AtlasUploadStart, frame_id, presentation)).flatten();
-        let handle = self.atlas_handle(paint);
+        if let Some(handle) = self.atlas_handle(paint) {
+            self.emit_quad::<INK_ONLY>(out, paint, handle.entry);
+        }
+        if matches!(paint.glyph, FrameGlyph::Shaped { .. })
+            || neighbors.iter().any(|g| matches!(g, Some(FrameGlyph::Shaped { .. })))
+        {
+            self.shaped_ink::<INK_ONLY>(out, paint, neighbors);
+        }
         if self.atlas.cache_misses_this_frame != misses_before
             && let Some(start) = atlas_start
         {
             start.emit();
             present_trace::record(Stage::AtlasUploadEnd, frame_id, presentation);
         }
-        if let Some(handle) = handle {
-            self.emit_quad::<INK_ONLY>(out, paint, handle.entry);
+    }
+
+    /// A mark or cursive join may cross a cell boundary. The receiving
+    /// cell owns the paint and cursor, even when it is an ordinary space.
+    fn shaped_ink<const INK_ONLY: bool>(&mut self, out: &mut TextStreams, paint: &CharPaint<'_>, neighbors: [Option<&FrameGlyph>; 2]) {
+        let cell = paint.glyph;
+        let (FrameGlyph::Char { x, width, baseline, .. } | FrameGlyph::Shaped { x, width, baseline, .. }) = cell else { return };
+        if *width <= 0.0 { return; }
+        let (mut prev, mut next) = (None, None);
+        for other in neighbors.into_iter().flatten() {
+            let (FrameGlyph::Char { x: nx, width: nw, baseline: ny, .. }
+                | FrameGlyph::Shaped { x: nx, width: nw, baseline: ny, .. }) = other else { continue };
+            if *nw <= 0.0 || (baseline - ny).abs() >= 0.001 || cell.window_id() != other.window_id()
+                || cell.row_role() != other.row_role() || cell.ink_clip() != other.ink_clip()
+            {
+                continue;
+            }
+            if (nx + nw - x).abs() < 0.001 { prev = Some(other); }
+            if (x + width - nx).abs() < 0.001 { next = Some(other); }
+        }
+        // At an exposed edge the row's ink clip, including any permitted
+        // fringe, bounds the raster. Keep vertical room for accents.
+        let clip = paint.ink_clip.unwrap_or(Rect::new(0.0, -1.0e7, 1.0e7, 2.0e7));
+        let start = x + self.params.offset.0;
+        let left = if prev.is_some() { start.max(clip.x) } else { clip.x };
+        let right = if next.is_some() { (start + width).min(clip.right()) } else { clip.right() };
+        if right <= left { return; }
+        let part = CharPaint { ink_clip: Some(Rect::new(left, clip.y, right - left, clip.height)), ..*paint };
+        self.positioned::<INK_ONLY>(out, &part, cell);
+        for neighbor in [prev, next].into_iter().flatten() {
+            if !same_cluster(cell, neighbor) {
+                self.positioned::<INK_ONLY>(out, &part, neighbor);
+            }
+        }
+    }
+
+    /// Each letter owns its slice of a ligature. Snap only the final
+    /// position so the two slices sample the same physical raster.
+    fn positioned<const INK_ONLY: bool>(&mut self, out: &mut TextStreams, paint: &CharPaint<'_>, source: &FrameGlyph) {
+        let FrameGlyph::Shaped { x, baseline, span, face_id, .. } = source else { return };
+        if span.base.is_whitespace() && span.glyphs.len() == 1 { return; }
+        let (dx, dy) = self.params.offset;
+        let face = self.params.faces.get(face_id);
+        let sf = self.renderer.scale_factor;
+        let request = if self.enable_subpixel { SubpixelRequest::Enabled } else { SubpixelRequest::Disabled };
+        for glyph in &*span.glyphs {
+            if let Some(seen) = self.seen.as_deref_mut() {
+                seen.positioned.insert((glyph.resolved_font_id, glyph.glyph_id, *face_id));
+            }
+            let handle = self.atlas.positioned(&self.renderer.device, &self.renderer.queue, glyph, face, request);
+            let entry = match handle {
+                Ok(handle) => handle.entry,
+                Err(err) => {
+                    tracing::warn!(?err, id = ?glyph.glyph_id, font = ?glyph.resolved_font_id, "positioned glyph atlas lookup failed");
+                    continue;
+                }
+            };
+            let (left, top) = snap_glyph_origin((*x + glyph.x + dx) * sf, (*baseline - glyph.y + dy) * sf);
+            let origin = (px::signed(i64::from(left)), px::signed(i64::from(top)));
+            let part = CharPaint { origin, ..*paint };
+            self.emit_quad::<INK_ONLY>(out, &part, entry);
         }
     }
 
@@ -297,4 +367,13 @@ impl TextTessellator<'_, '_> {
         let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
         push_coverage((entry, quad), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
     }
+}
+
+/// Adjacent letters of a shared ligature already carry the same raster.
+fn same_cluster(cell: &FrameGlyph, other: &FrameGlyph) -> bool {
+    let FrameGlyph::Shaped { x, span, .. } = cell else { return false };
+    let FrameGlyph::Shaped { x: nx, span: next, .. } = other else { return false };
+    let Some((first, second)) = span.glyphs.first().zip(next.glyphs.first()) else { return false };
+    first.resolved_font_id == second.resolved_font_id && first.glyph_id == second.glyph_id
+        && (x + first.x - (nx + second.x)).abs() < 0.001
 }

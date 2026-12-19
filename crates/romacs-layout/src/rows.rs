@@ -5,7 +5,7 @@
 //! held to a byte budget, least recently used first out.
 use crate::faces::Faces;
 use crate::line::{LineText, LineView, Run};
-use crate::wrap::{Ask, Context, Pointed, Restart, Row, Shift, Standing, Started, Walk, Walked};
+use crate::wrap::{Ask, Clip, Context, Pointed, Restart, Row, Shift, Standing, Started, Walk, Walked};
 use romacs_display_protocol::call_count::add;
 use crate::faces::Fonts;
 use rustc_hash::FxHashMap;
@@ -215,7 +215,7 @@ impl Cache {
 
     /// The key of the line VIEW read, its characters TEXT, laid out for
     /// WINDOW: its entry is made if it is new, and read by this pass.
-    pub(crate) fn key(&mut self, view: &LineView, text: &str, window: u64) -> u64 {
+    pub(crate) fn key(&mut self, view: &LineView, text: &str, window: u64) -> Result<u64, String> {
         let pass = self.pass;
         // A line of another content under the same hash keeps its key, which
         // a pass may hold: this one takes the next free one.
@@ -225,7 +225,7 @@ impl Cache {
                 Some(entry) if view.is(text, &entry.line) => { entry.used = pass; break; }
                 Some(_) => key = key.wrapping_add(0x9e37_79b9_7f4a_7c15),
                 None => {
-                    let line = Rc::new(view.own(text));
+                    let line = Rc::new(view.own(text)?);
                     let bytes = line.bytes();
                     self.entries.insert(key, Entry { line, earlier: vec![], layouts: vec![], used: pass, bytes });
                     self.bytes += bytes;
@@ -245,7 +245,7 @@ impl Cache {
             }
             for end in ends { recent.insert(end, key); }
         }
-        key
+        Ok(key)
     }
 
     pub(crate) fn line(&self, key: u64) -> Rc<LineText> { self.entries[&key].line.clone() }
@@ -296,7 +296,7 @@ impl Cache {
         // A version that shares half of the line with it.
         let (from_key, old_line, old, at, common) = entry.earlier.iter().find_map(|known| {
             let entry = self.entries.get(known)?;
-            if !entry.line.simple { return None; }
+            if !entry.line.simple || entry.line.direction != new.direction { return None; }
             // Its rows found so far hold, resumed or not.
             let layout = entry.layouts.iter().find(|layout| layout.context == *context)?;
             let at = first_difference(&entry.line, new);
@@ -321,62 +321,71 @@ impl Cache {
     }
 
     /// Wrap the rows of layout LAYOUT of KEY's line through row INDEX.
-    fn extend(&mut self, key: u64, layout: usize, until: impl Fn(&[Row]) -> bool, faces: &mut Faces, fonts: &mut Fonts<'_>) {
+    fn extend(&mut self, key: u64, layout: usize, until: impl Fn(&[Row]) -> bool, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<(), String> {
         let entry = self.entries.get_mut(&key).expect("its entry");
         let line = entry.line.clone();
         let layout = &mut entry.layouts[layout];
+        let unshaped = line.shaped.get().is_none();
         let mut grown = 0;
-        while !until(&layout.rows) && let Some(restart) = layout.next {
-            let context = layout.context.clone();
-            let mut walk = Walk { line: &line, context: &context, faces, fonts: fonts.reborrow() };
-            let (row, next) = wrap(&mut walk, &restart);
-            grown += row.bytes();
-            layout.push(row);
-            layout.next = next;
-            self.counts.rows_wrapped += 1;
-            grown += meet(layout, &mut self.counts);
-        }
+        let result = (|| {
+            while !until(&layout.rows) && let Some(restart) = layout.next {
+                let context = layout.context.clone();
+                let mut walk = Walk { line: &line, context: &context, faces, fonts: fonts.reborrow() };
+                let (row, next) = wrap(&mut walk, &restart)?;
+                grown += row.bytes();
+                layout.push(row);
+                layout.next = next;
+                self.counts.rows_wrapped += 1;
+                grown += meet(layout, &mut self.counts);
+            }
+            Ok(())
+        })();
+        // Keep only completed rows. A stop in fitting can follow the
+        // successful publication of the line's shape.
+        if unshaped && let Some(shaped) = line.shaped.get() { grown += shaped.bytes(); }
         entry.bytes += grown;
         self.bytes += grown;
+        result
     }
 
     /// Row INDEX of layout LAYOUT of KEY's line, wrapped now if it was not
     /// yet, with the rows before it, and with its glyphs when PAINT; none
     /// past the line's last row.
-    pub(crate) fn row(&mut self, key: u64, layout: usize, index: usize, paint: bool, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Option<Row> {
-        self.extend(key, layout, |rows| rows.len() > index, faces, fonts);
+    pub(crate) fn row(&mut self, key: u64, layout: usize, index: usize, paint: bool, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<Option<Row>, String> {
+        self.extend(key, layout, |rows| rows.len() > index, faces, fonts)?;
         let entry = self.entries.get_mut(&key).expect("its entry");
         let line = entry.line.clone();
         let lay = &mut entry.layouts[layout];
         let context = lay.context.clone();
-        let row = lay.rows.get_mut(index)?;
+        let Some(row) = lay.rows.get_mut(index) else { return Ok(None) };
         if paint && row.ops.is_none() {
             let mut walk = Walk { line: &line, context: &context, faces, fonts: fonts.reborrow() };
             let standing = walk.standing(&row.restart, false);
-            let (drawn, _, _, _) = drawn(&mut walk, &standing, &row.restart, &Ask::default(), true);
+            let (mut drawn, _, _, _) = drawn(&mut walk, &standing, &row.restart, &Ask::default(), true)?;
+            drawn.stops.clone_from(&row.stops);
             let grown = drawn.bytes() - row.bytes();
             *row = drawn;
             entry.bytes += grown;
             self.bytes += grown;
         }
-        Some(row.clone())
+        Ok(Some(row.clone()))
     }
 
     /// The index of the row of layout LAYOUT of KEY's line that starts at
     /// RESTART's byte in its state, when the line has one.
-    pub(crate) fn find(&mut self, key: u64, layout: usize, restart: &Restart, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Option<usize> {
+    pub(crate) fn find(&mut self, key: u64, layout: usize, restart: &Restart, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<Option<usize>, String> {
         let at = restart.at;
-        self.extend(key, layout, |rows| rows.last().is_some_and(|row| row.restart.at >= at), faces, fonts);
+        self.extend(key, layout, |rows| rows.last().is_some_and(|row| row.restart.at >= at), faces, fonts)?;
         let rows = &self.entries[&key].layouts[layout].rows;
-        rows.binary_search_by_key(&at, |row| row.restart.at).ok().filter(|&index| rows[index].restart == *restart)
+        Ok(rows.binary_search_by_key(&at, |row| row.restart.at).ok().filter(|&index| rows[index].restart == *restart))
     }
 
     /// The index of the row of layout LAYOUT of KEY's line that holds AT:
     /// the last whose first byte is at or before it.
-    pub(crate) fn locate(&mut self, key: u64, layout: usize, at: usize, faces: &mut Faces, fonts: &mut Fonts<'_>) -> usize {
-        self.extend(key, layout, |rows| rows.last().is_some_and(|row| row.restart.at > at), faces, fonts);
+    pub(crate) fn locate(&mut self, key: u64, layout: usize, at: usize, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<usize, String> {
+        self.extend(key, layout, |rows| rows.last().is_some_and(|row| row.restart.at > at), faces, fonts)?;
         let rows = &self.entries[&key].layouts[layout].rows;
-        rows.partition_point(|row| row.restart.at <= at).saturating_sub(1)
+        Ok(rows.partition_point(|row| row.restart.at <= at).saturating_sub(1))
     }
 
     /// Whether a row before row INDEX of layout LAYOUT of KEY's line has a
@@ -397,23 +406,35 @@ impl Cache {
 
 /// The row of WALK's line from RESTART and what follows it, measured, or
 /// with its glyphs when its height hangs on them.
-fn wrap(walk: &mut Walk, restart: &Restart) -> (Row, Option<Restart>) {
+fn wrap(walk: &mut Walk, restart: &Restart) -> Result<(Row, Option<Restart>), String> {
     let standing = walk.standing(restart, false);
-    if let Walked::Row { row, next, unsettled: false, .. } = walk.row(&standing, restart, Ask::default()) { return (row, next); }
-    let (row, next, _, _) = drawn(walk, &standing, restart, &Ask::default(), true);
-    (row, next)
+    let fit = || Ask { keep_stops: true, ..Ask::default() };
+    if let Walked::Row { row, next, unsettled: false, .. } = walk.row(&standing, restart, fit())? { return Ok((row, next)); }
+    let (row, next, _, _) = drawn(walk, &standing, restart, &fit(), true)?;
+    Ok((row, next))
+}
+
+/// Recover the pen at a forced window start from its enclosing row. Both
+/// painting and direct queries need the same box, tab and continuation state.
+pub(crate) fn standing_at(walk: &mut Walk, restart: &Restart, at: usize, mixed: bool) -> Result<Standing, String> {
+    let from = walk.standing(restart, mixed);
+    Ok(match walk.row(&from, restart, Ask { clip: Some(Clip { y: 0.0, body: 0.0 }), until: Some(at), ..Ask::default() })? {
+        Walked::At(standing) => standing,
+        Walked::Row { .. } => from,
+    })
 }
 
 /// The row of WALK's line from STANDING with its glyphs, what follows it,
 /// point on it when asked, and how it began; its glyphs under an id of
 /// their own when it is LASTING, a row the cache keeps.
-pub(crate) fn drawn(walk: &mut Walk, standing: &Standing, restart: &Restart, ask: &Ask, lasting: bool) -> (Row, Option<Restart>, Option<Pointed>, Started) {
+pub(crate) fn drawn(walk: &mut Walk, standing: &Standing, restart: &Restart, ask: &Ask, lasting: bool) -> Result<(Row, Option<Restart>, Option<Pointed>, Started), String> {
     let mut ops = vec![];
-    let walked = walk.row(standing, restart, Ask { ops: Some(&mut ops), clip: ask.clip, point: ask.point, until: ask.until, goal: None, starting: ask.starting });
+    let walked = walk.row(standing, restart, Ask { ops: Some(&mut ops), clip: ask.clip, point: ask.point, until: ask.until,
+        goal: None, starting: ask.starting, keep_stops: ask.keep_stops })?;
     let Walked::Row { mut row, next, point, started, .. } = walked else { unreachable!("a walk with no stop answers a row") };
     let frozen = crate::frozen::freeze(&ops, walk.line);
     row.ops = Some(std::sync::Arc::new(if lasting { frozen.lasting() } else { frozen }));
-    (row, next, point, started)
+    Ok((row, next, point, started))
 }
 
 /// Where the last row of LAYOUT ends, take the earlier version's rows
@@ -478,6 +499,68 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn resizing_charges_shaping_once_per_line() {
+        use romacs_layout_input::{NoFont, OneColumn};
+        let mut engine = crate::LayoutEngine::cells(10, 10);
+        let mut snapshot = crate::metrics_snapshot(&crate::test_fonts::face("monospace", 16.0));
+        snapshot.text.utf8 = "שלום עולם".into();
+        snapshot.height = 100;
+        for width in [100, 50, 100, 60, 70, 80, 90, 110, 120, 130, 140] {
+            snapshot.width = width;
+            engine.store.window(&snapshot, None, ((0.0, 0.0), crate::ink::Room::default()), None, &NoFont::default(), &OneColumn).unwrap();
+            let cache = &engine.store.cache;
+            assert_eq!(cache.entries.len(), 1);
+            let entry = cache.entries.values().next().unwrap();
+            let shaped = entry.line.shaped.get().unwrap().bytes();
+            assert!(shaped > 0);
+            assert!(entry.layouts.len() <= super::MAX_CONTEXTS);
+            let first = &entry.layouts.last().unwrap().rows[0];
+            assert!(first.stops.is_some());
+            assert!(first.bytes() > std::mem::size_of_val(first) + first.ops.as_ref().map_or(0, |ops| ops.bytes()));
+            let rows = entry.layouts.iter().flat_map(|layout| &layout.rows).map(crate::wrap::Row::bytes).sum::<usize>();
+            assert_eq!(cache.bytes, entry.line.bytes() + shaped + rows);
+        }
+    }
+
+    #[test]
+    fn cancelled_wrap_charges_complete_rows_and_shapes_once() {
+        use romacs_layout_input::{NoFont, OneColumn, cancel::{STOPPED, with_probe}};
+        use std::cell::Cell;
+
+        let mut snapshot = crate::metrics_snapshot(&crate::test_fonts::face("monospace", 16.0));
+        snapshot.text.utf8 = "שלום سَلام 12 ".repeat(4);
+        snapshot.height = 80;
+        snapshot.width = 40;
+        let fresh = || crate::LayoutEngine::cells(10, 10);
+        let query = |engine: &mut crate::LayoutEngine| engine.store.pass(|store| {
+            store.window(&snapshot, None, ((0.0, 0.0), crate::ink::Room::default()), None, &NoFont::default(), &OneColumn)
+        });
+        let expected = query(&mut fresh()).unwrap();
+        let mut interrupted_fit = false;
+        for stop in 1.. {
+            let mut engine = fresh();
+            let polls = Cell::new(0);
+            let result = with_probe(move || {
+                polls.set(polls.get() + 1);
+                polls.get() == stop
+            }, || query(&mut engine));
+            if result.is_ok() { break; }
+            assert_eq!(result.unwrap_err(), STOPPED);
+            let cache = &engine.store.cache;
+            let mut bytes = 0;
+            for entry in cache.entries.values() {
+                let shaped = entry.line.shaped.get().map_or(0, crate::shaping::ShapedLine::bytes);
+                let rows = entry.layouts.iter().flat_map(|layout| &layout.rows).map(crate::wrap::Row::bytes).sum::<usize>();
+                interrupted_fit |= shaped > 0 && rows == 0;
+                bytes += entry.line.bytes() + shaped + rows;
+            }
+            assert_eq!(cache.bytes, bytes);
+            assert_eq!(query(&mut engine).unwrap(), expected);
+        }
+        assert!(interrupted_fit);
+    }
+
+    #[test]
     fn common_ends_count_bytes() {
         let a: Vec<u8> = (0..300u32).map(|i| (i % 7) as u8).collect();
         for cut in [0, 1, 63, 64, 65, 200, 299] {
@@ -505,7 +588,7 @@ mod tests {
             layout.push(Row {
                 restart: Restart::start((12.0, h)), end: i + 1, horizon: i + 1,
                 raw_height: h, height: h, settled: None, continued: i + 1 < heights.len(),
-                truncated: false, mixed: m, pen: 10.0, x0: 0.0, ops: None,
+                truncated: false, mixed: m, pen: 10.0, x0: 0.0, stops: None, spans: None, ops: None,
             });
         }
         for idx in 0..=heights.len() {

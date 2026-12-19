@@ -1,5 +1,9 @@
 //! Walk one row. The same pen measures, probes point and emits glyphs.
 //! A break carries the state before its character into the next row.
+mod visual;
+#[cfg(test)]
+mod tests;
+
 use super::draw::settle;
 use super::{AT_ROW_TOP, Ask, Character, Clip, Context, Edges, Fill, Ink, Mode, Op, Pointed,
             Restart, Row, Shown, Standing, Started, Walk, Walked};
@@ -21,12 +25,15 @@ struct Progress {
 }
 
 impl Walk<'_> {
-    pub(crate) fn row(&mut self, from: &Standing, restart: &Restart, mut ask: Ask) -> Walked {
+    pub(crate) fn row(&mut self, from: &Standing, restart: &Restart, mut ask: Ask) -> Result<Walked, String> {
         debug_assert!(ask.ops.as_ref().is_none_or(|ops| ops.is_empty()), "a row's glyphs start their own list");
         let mut row = Progress {
             pen: *from, restart: *restart, started: if ask.starting { Started::Never } else { Started::Row },
             horizon: from.state.at, point: None, first_in_view: false, settle: false, images: vec![],
         };
+        if let Some(levels) = &self.line.levels {
+            return self.visual_row(row, levels, ask);
+        }
         let default = self.line.faces[0].metrics;
         let mut next = None;
         let mut pos = from.state.at;
@@ -34,14 +41,14 @@ impl Walk<'_> {
             let byte = pos;
             pos += ch.len_utf8();
             row.pen.state.at = byte;
-            if ask.until == Some(byte) { return Walked::At(row.pen); }
+            if ask.until == Some(byte) { return Ok(Walked::At(row.pen)); }
             if row.started == Started::Never && Px(row.pen.x) == Px(row.pen.x0) {
                 row.begin(Started::InPlace, row.pen.state, self.x0_at(byte), default.1);
             }
             // Past truncation only the distance to point matters.
             if row.pen.cut.is_some() && (row.started == Started::Never || ask.point.is_none_or(|p| p <= byte)) {
                 if ask.point == Some(byte) { row.truncated_point(self.context.shift, default.2, default.0); }
-                if let Some(until) = ask.until { row.pen.state.at = until; return Walked::At(row.pen); }
+                if let Some(until) = ask.until { row.pen.state.at = until; return Ok(Walked::At(row.pen)); }
                 let Some(point) = ask.point.filter(|&p| p > byte && p < self.line.len()) else { break };
                 pos = point;
                 continue;
@@ -58,13 +65,13 @@ impl Walk<'_> {
                 ControlFlow::Continue(width) => width,
             };
             if row.pen.cut.is_none() && self.place(&mut row, &item, width, &mut ask) {
-                return Walked::At(row.pen);
+                return Ok(Walked::At(row.pen));
             }
             row.pen.x += width;
         }
-        if ask.until.is_some() { row.pen.state.at = self.line.len(); return Walked::At(row.pen); }
+        if ask.until.is_some() { row.pen.state.at = self.line.len(); return Ok(Walked::At(row.pen)); }
         if next.is_none() { self.end_line(&mut row, &mut ask, from.state.at); }
-        row.finish(self.line, next, ask)
+        Ok(row.finish(self.line, next, ask))
     }
 
     fn character(&mut self, state: &Restart, ch: char, horizon: &mut usize) -> Character {
@@ -78,7 +85,7 @@ impl Walk<'_> {
         let (ascent, height) = self.rise(byte, ch, slot, &shown, face, state.cluster_rise);
         let mixed = (ascent, height) != face && !matches!(shown, Shown::Image(_));
         let opening = !state.box_open;
-        let step = self.box_step(slot, byte, ch, shows_glyphs(&shown), state.box_open, horizon);
+        let step = self.box_step(slot, byte + ch.len_utf8(), shows_glyphs(&shown), state.box_open, horizon);
         Character { byte, ch, slot, shown, ascent, height, cell, space, step, opening, mixed }
     }
 
@@ -189,7 +196,7 @@ impl Walk<'_> {
             let mut place = pen.place(context.shift, pen.x);
             place.at_eol = true;
             place.truncated_left &= !empty;
-            row.point = Some(Pointed { rect: (place.x, cell, pen.row_height, ascent), cell: None, place });
+            row.point = Some(Pointed { rtl: false, rect: (place.x, cell, pen.row_height, ascent), cell: None, place });
         }
         if let Some(point) = &mut row.point { point.place.truncated_right = pen.cut.is_some(); }
         let shows = below(ask.clip, pen.row_height) && (line.newline.is_none() || ask.clip.is_none_or(|c| c.body > 0.0));
@@ -233,7 +240,7 @@ impl Standing {
     fn place(&self, shift: f32, x: f32) -> PointPlace {
         let at = if let Some(cut) = self.cut { cut - shift }
             else if x < self.x0 + shift { self.x0 } else { x - shift };
-        PointPlace { x: at, line_x: x + self.state.continued, gutter: self.x0,
+        PointPlace { coverage: romacs_layout_input::RowCoverage::Sides, rtl_width: None, x: at, line_x: x + self.state.continued, gutter: self.x0,
                      truncated_left: shift > 0.0, truncated_right: self.cut.is_some(), at_eol: false }
     }
 }
@@ -253,7 +260,7 @@ impl Progress {
     fn truncated_point(&mut self, shift: f32, width: f32, ascent: f32) {
         let place = self.pen.place(shift, self.pen.x);
         let cell = CharCell { x: place.x, width, byte: None };
-        self.point = Some(Pointed { rect: (place.x, cell.width, self.pen.row_height, ascent), cell: Some(cell), place });
+        self.point = Some(Pointed { rtl: false, rect: (place.x, cell.width, self.pen.row_height, ascent), cell: Some(cell), place });
     }
 
     /// Point inside a sequence shows on its composed glyph. Point off
@@ -276,7 +283,7 @@ impl Progress {
             self.first_in_view = !in_view;
             ((place.x, w, pen.row_height, item.ascent), cell)
         };
-        self.point = Some(Pointed { rect, cell, place });
+        self.point = Some(Pointed { rtl: false, rect, cell, place });
     }
 
     fn finish(self, line: &super::LineText, next: Option<Restart>, ask: Ask) -> Walked {
@@ -295,7 +302,7 @@ impl Progress {
         }
         let row = Row { restart: self.restart, end: next.map_or(line.len(), |r| r.at), horizon: self.horizon,
             raw_height: pen.row_height, height, settled, continued: next.is_some(), truncated: pen.cut.is_some(),
-            mixed: pen.mixed, pen: pen.x, x0: pen.x0, ops: None };
+            mixed: pen.mixed, pen: pen.x, x0: pen.x0, stops: None, spans: None, ops: None };
         Walked::Row { row, next, point: self.point, unsettled, started: self.started }
     }
 }

@@ -8,7 +8,7 @@ use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
 
-use super::variations::WGHT;
+use romacs_font::variations::WGHT;
 use super::{GlyphRenderMode, RasterContent, RasterGlyphImage, WgpuGlyphAtlas, synthetic_bold};
 use crate::font_materializer::Tag;
 

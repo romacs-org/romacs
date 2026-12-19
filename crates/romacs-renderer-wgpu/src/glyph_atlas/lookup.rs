@@ -8,9 +8,10 @@ use super::types::{
 };
 use super::{
     CachedGlyph, CachedComposedGlyphKey, CachedGlyphKey, ComposedGlyphKey,
-    GlyphKey, RasterizeResult, SingleCharGlyph, WgpuGlyphAtlas, key_uses_default_font_metrics,
+    GlyphIdentity, GlyphKey, RasterizeResult, SingleCharGlyph, WgpuGlyphAtlas, key_uses_default_font_metrics,
 };
 use romacs_display_protocol::face::Face;
+use romacs_display_protocol::font::ResolvedGlyph;
 use romacs_display_protocol::types::FaceId;
 
 impl WgpuGlyphAtlas {
@@ -192,11 +193,7 @@ impl WgpuGlyphAtlas {
             mode: self.render_mode_from_request(subpixel),
         };
 
-        if let Some(cached) = self.atlas_cache.get_mut(&cache_key) {
-            cached.last_accessed = self.generation;
-            self.cache_hits_this_frame += 1;
-            let handle = cached.handle;
-            self.atlas_pages.pin(handle.entry, self.frame_number)?;
+        if let Some(handle) = self.cached_single(&cache_key)? {
             return Ok(handle);
         }
 
@@ -231,14 +228,56 @@ impl WgpuGlyphAtlas {
         let result = whitespace.or_else(|| {
             self.rasterize_glyph(c, face, matches!(subpixel, SubpixelRequest::Enabled), key.cell_box)
         }).ok_or(GlyphAtlasError::RasterizeFailed)?;
-        self.cache_raster(device, queue, key, cache_key, result)
+        self.cache_raster(device, queue, Some(key), cache_key, result)
+    }
+
+    fn cached_single(&mut self, key: &CachedGlyphKey) -> Result<Option<GlyphAtlasHandle>, GlyphAtlasError> {
+        let Some(cached) = self.atlas_cache.get_mut(key) else { return Ok(None) };
+        cached.last_accessed = self.generation;
+        self.cache_hits_this_frame += 1;
+        let handle = cached.handle;
+        self.atlas_pages.pin(handle.entry, self.frame_number)?;
+        Ok(Some(handle))
+    }
+
+    /// The raster identity of a glyph layout has already selected. Its
+    /// offset, advance and logical cluster affect placement alone.
+    fn positioned_key(&self, glyph: &ResolvedGlyph, face: Option<&Face>, size: f32, subpixel: SubpixelRequest) -> CachedGlyphKey {
+        self.font_identities.count();
+        let mut font_identity = self.font_identities.of(face);
+        if let Some(face) = face && self.color_fonts.contains(glyph.resolved_font_id) {
+            font_identity = super::mix_foreground(font_identity, super::hash_foreground(face.foreground));
+        }
+        CachedGlyphKey {
+            glyph: GlyphIdentity::Positioned {
+                font: glyph.resolved_font_id, glyph: glyph.glyph_id, font_size_bits: size.to_bits(), font_identity,
+            },
+            mode: self.render_mode_from_request(subpixel),
+        }
+    }
+
+    /// Rasterize a positioned glyph once at the origin. Its caller places
+    /// the result, including where two editable cells share that raster.
+    pub(crate) fn positioned(
+        &mut self, device: &wgpu::Device, queue: &wgpu::Queue, glyph: &ResolvedGlyph,
+        face: Option<&Face>, subpixel: SubpixelRequest,
+    ) -> Result<GlyphAtlasHandle, GlyphAtlasError> {
+        let size = self.resolved_font(glyph.resolved_font_id).ok_or(GlyphAtlasError::RasterizeFailed)?.pixel_size;
+        let key = self.positioned_key(glyph, face, size, subpixel);
+        if let Some(handle) = self.cached_single(&key)? {
+            return Ok(handle);
+        }
+        let at_origin = ResolvedGlyph { x: 0.0, y: 0.0, x_advance: 0.0, ..glyph.clone() };
+        let raster = self.rasterize_resolved_cluster(&[at_origin], face, size, subpixel == SubpixelRequest::Enabled)
+            .ok_or(GlyphAtlasError::RasterizeFailed)?;
+        self.cache_raster(device, queue, None, key, raster)
     }
 
     fn cache_raster(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        key: &GlyphKey,
+        key: Option<&GlyphKey>,
         cache_key: CachedGlyphKey,
         result: RasterizeResult,
     ) -> Result<GlyphAtlasHandle, GlyphAtlasError> {
@@ -247,7 +286,7 @@ impl WgpuGlyphAtlas {
         }
 
         if self.cached_char_width.is_none()
-            && key_uses_default_font_metrics(key, self.default_font_size)
+            && key.is_some_and(|key| key_uses_default_font_metrics(key, self.default_font_size))
         {
             self.cached_char_width = Some(result.advance_width / self.scale_factor);
             self.cached_font_ascent = Some(result.bearing_y / self.scale_factor);

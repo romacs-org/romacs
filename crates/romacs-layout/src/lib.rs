@@ -17,6 +17,7 @@ mod selection_order_tests;
 #[cfg(test)]
 mod alternative_state_tests;
 mod bars;
+mod bidi;
 mod catalog;
 mod chrome;
 mod faces;
@@ -30,6 +31,7 @@ mod line;
 mod query;
 mod rows;
 mod shape;
+mod shaping;
 mod tree;
 mod whole;
 mod window;
@@ -65,7 +67,7 @@ pub fn frame_metrics(face: &Face) -> Result<(u32, u32), String> {
 /// An empty window in FACE alone: what the frame's character cell is.
 fn metrics_snapshot(face: &Face) -> WindowSnapshot {
     WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
-        id: 1, width: 1, height: 1, start_byte: 0, point_byte: 0, buffer_version: 0,
+        id: 1, width: 1, height: 1, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 0,
         text: TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] }, mode_line: None,
         mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(), stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face.clone()],
@@ -202,6 +204,17 @@ impl Store {
         Ok(end)
     }
 
+    /// Every pass releases its cache pins, including an interrupted one.
+    fn pass<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        romacs_layout_input::cancel::check()?;
+        self.cache.begin();
+        let result = run(self);
+        self.cache.finish();
+        let value = result?;
+        romacs_layout_input::cancel::check()?;
+        Ok(value)
+    }
+
     fn mismatch(&mut self, what: &str) {
         self.mismatches += 1;
         warn_once(what.chars().take(2000).collect());
@@ -249,10 +262,7 @@ impl LayoutEngine {
         let store = &mut self.store;
         store.frame_rules(snapshot);
         snapshot.windows.first().ok_or("empty frame")?;
-        store.cache.begin();
-        let ends = placed_windows(&snapshot.windows, (snapshot.width, snapshot.height)).map(|placed| placed.and_then(|placed| store.window(&placed.snapshot, None, ((px::of(placed.x), px::of(placed.y)), ink::Room::default()), None, &snapshot.no_font, columns))).collect();
-        store.cache.finish();
-        ends
+        store.pass(|store| placed_windows(&snapshot.windows, (snapshot.width, snapshot.height)).map(|placed| placed.and_then(|placed| store.window(&placed.snapshot, None, ((px::of(placed.x), px::of(placed.y)), ink::Room::default()), None, &snapshot.no_font, columns))).collect())
     }
     /// What the layouts so far did (`Counts`), and how often a layout
     /// checked against the whole one differed from it.
@@ -265,10 +275,13 @@ impl LayoutEngine {
     /// Font-backed measurement rejects invalid face runs, unresolvable
     /// fonts and advances that are fractional or out of range.
     pub fn measure(&mut self, input: &MeasureInput, columns: &dyn Columns) -> Result<Measured, String> {
-        match self.store.backend {
+        romacs_layout_input::cancel::check()?;
+        let measured = match self.store.backend {
             Backend::Fonts(ref mut resolver) => whole::measure_inner(input, resolver),
-            Backend::Cells { line, col, .. } => Ok(measure_cells(input, (line, col), columns)),
-        }
+            Backend::Cells { line, col, .. } => measure_cells(input, (line, col), columns),
+        }?;
+        romacs_layout_input::cancel::check()?;
+        Ok(measured)
     }
     /// `frame_metrics`, from this engine's fonts.
     ///
@@ -295,9 +308,7 @@ impl LayoutEngine {
         self.store.adopt_catalog();
         let mut frame = new_frame(1, snapshot.width, snapshot.height, presentation, self.store.catalog)?;
         frame.background = color(snapshot.faces.first().ok_or("missing face")?.background);
-        self.store.cache.begin();
-        self.store.window(snapshot, Some((&mut frame, &mut 0)), ((0.0, 0.0), ink::Room::default()), None, &NoFont::default(), &romacs_layout_input::OneColumn)?;
-        self.store.cache.finish();
+        self.store.pass(|store| store.window(snapshot, Some((&mut frame, &mut 0)), ((0.0, 0.0), ink::Room::default()), None, &NoFont::default(), &romacs_layout_input::OneColumn))?;
         Ok(frame)
     }
 }
@@ -305,16 +316,20 @@ impl LayoutEngine {
 /// INPUT measured in cells LINE tall and COL wide: each character its
 /// COLUMNS (a newline none, a TAB one, its face's space), each face a line
 /// tall with its baseline at the bottom.
-fn measure_cells(input: &MeasureInput, (line, col): (f32, f32), columns: &dyn Columns) -> Measured {
+fn measure_cells(input: &MeasureInput, (line, col): (f32, f32), columns: &dyn Columns) -> Result<Measured, String> {
     let (line, col) = (px::extent(line.round()), px::extent(col.round()));
-    let glyphs: Vec<(u32, u32)> = input.text.utf8.chars().map(|ch| (match ch {
-        '\n' => 0,
-        '\t' => col,
-        _ if ch.is_ascii() => col * if ch.is_ascii_control() { 2 } else { 1 },
-        _ => col * columns.columns(ch),
-    }, line)).collect();
+    let mut glyphs = Vec::new();
+    for (i, ch) in input.text.utf8.chars().enumerate() {
+        poll(i)?;
+        glyphs.push((match ch {
+            '\n' => 0,
+            '\t' => col,
+            _ if ch.is_ascii() => col * if ch.is_ascii_control() { 2 } else { 1 },
+            _ => col * columns.columns(ch),
+        }, line));
+    }
     let n = glyphs.len();
-    Measured { glyphs, face_heights: vec![line; input.faces.len()], ascents: vec![line; n], face_ascents: vec![line; input.faces.len()], fallback: vec![false; n] }
+    Ok(Measured { glyphs, face_heights: vec![line; input.faces.len()], ascents: vec![line; n], face_ascents: vec![line; input.faces.len()], fallback: vec![false; n] })
 }
 
 /// Stateless convenience for fixtures; interactive hosts retain a `LayoutEngine`.
@@ -447,32 +462,50 @@ fn window_cursor(placed: &PlacedWindowSnapshot, cursor: Option<(u64, Color)>) ->
 }
 
 /// The point's cursor rectangle as the row loop tracks it: x, y, width,
-/// height, ascent, and the character it shows on, its x the window's.
-type CursorRect = (f32, f32, f32, f32, f32, Option<CharCell>);
+/// height, ascent, and the character it shows on, its x the window's, and its direction.
+type CursorRect = (f32, f32, f32, f32, f32, Option<CharCell>, bool);
+
+/// A newline beyond the reading end of a full row uses the adjoining
+/// fringe. Clip from the outside so the edge next to the text stays fixed.
+fn cursor_span(snapshot: &WindowSnapshot, x: f32, width: f32) -> Option<(f32, f32)> {
+    let chrome = &snapshot.chrome;
+    let edge = px::of(snapshot.width);
+    let left = -px::of(chrome.left_fringe);
+    let right = edge + px::of(chrome.right_fringe);
+    if x >= right || x + width <= left && x < left { return None; }
+    let end = (x + width).min(right);
+    let x = x.max(left);
+    let offset = if !chrome.outside_margins { 0.0 }
+        else if end <= 0.0 { -px::of(chrome.left_margin) }
+        else if x >= edge { px::of(chrome.right_margin) }
+        else { 0.0 };
+    Some((x + offset, end - x))
+}
 
 /// The window's cursor at RECT, CURSOR saying whether the window is
 /// selected and its colour, in a text area at OX, OY, BODY tall.
 fn add_cursor(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, (ox, oy, body_height): (f32, f32, f32), cursor: Option<(bool, Color)>, rect: Option<CursorRect>) {
     let window = DisplayWindowId::new(snapshot.id.cast_signed());
-    if let (Some((active, color)), Some((x, y, width, height, _, cell))) = (cursor, rect) {
+    if let (Some((active, color)), Some((x, y, width, height, _, cell, rtl))) = (cursor, rect) {
         // No cursor may bleed into the mode line or another window.
-        // With a right fringe, a cursor after a row that fills the text
-        // area shows in the fringe (`overflow-newline-into-fringe`).
-        let right = px::of(snapshot.width) + px::of(snapshot.chrome.right_fringe);
-        if x >= 0.0 && x < right && y >= 0.0 && y + height <= body_height {
+        if y >= 0.0 && y + height <= body_height && let Some((x, width)) = cursor_span(snapshot, x, width) {
             use romacs_display_protocol::CursorStyle;
             use romacs_layout_input::CursorKind;
-            let width = width.min(right - x);
             // A bar no wider than its glyph, an hbar no taller than its row
             // (GNU's draw_bar_cursor clamps both).
-            let style = match if active { snapshot.cursor.selected } else { snapshot.cursor.unselected } {
+            let kind = if active { snapshot.cursor.selected } else { snapshot.cursor.unselected };
+            let style = match kind {
                 CursorKind::Box => Some(CursorStyle::FilledBox),
                 CursorKind::Hollow => Some(CursorStyle::Hollow),
-                CursorKind::Bar(thick) => Some(CursorStyle::Bar(px::of(thick).min(width))),
+                CursorKind::Bar(thick) | CursorKind::TrailingBar(thick) => Some(CursorStyle::Bar(px::of(thick).min(width))),
                 CursorKind::Hbar(thick) => Some(CursorStyle::Hbar(px::of(thick).min(height))),
                 CursorKind::None => None,
             };
             if let Some(style) = style {
+                let x = match style {
+                    CursorStyle::Bar(size) if rtl != matches!(kind, CursorKind::TrailingBar(_)) => x + width - size,
+                    _ => x,
+                };
                 frame.add_cursor(window, ox + x, oy + y, width, height, style, color);
                 if let Some(published) = frame.window_cursors.last_mut() {
                     published.active = active;
@@ -498,7 +531,7 @@ fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, (top, height): (f32, f3
     let ascent_of = |at: usize, glyph: &FrameGlyph| match images.binary_search_by_key(&at, |&(i, _)| i) {
         Ok(k) => Some(images[k].1),
         Err(_) => match glyph {
-            FrameGlyph::Char { ascent, .. } => Some(*ascent),
+            FrameGlyph::Char { ascent, .. } | FrameGlyph::Shaped { ascent, .. } => Some(*ascent),
             FrameGlyph::Stretch { height: h, face_id, tree: None, .. } if *h < height =>
                 metrics.get((face_id.get() as usize).wrapping_sub(face_base as usize)).map(|m| m.0),
             _ => None,
@@ -510,7 +543,7 @@ fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, (top, height): (f32, f3
         let Some(own) = ascent_of(k, glyph) else { return };
         let shift = row_ascent - own;
         match glyph {
-            FrameGlyph::Char { y, baseline, height: h, .. } => { *y += shift; *baseline += shift; bottom = bottom.max(*y + *h - top); }
+            FrameGlyph::Char { y, baseline, height: h, .. } | FrameGlyph::Shaped { y, baseline, height: h, .. } => { *y += shift; *baseline += shift; bottom = bottom.max(*y + *h - top); }
             FrameGlyph::Stretch { y, height: h, .. } | FrameGlyph::Surface { y, height: h, .. } => {
                 *y += shift;
                 bottom = bottom.max(*y + *h - top);
@@ -569,7 +602,7 @@ fn edges(left: bool, right: bool) -> romacs_display_protocol::BoxVerticalEdges {
 /// Which of its box run's vertical edges the glyph AT owns.
 fn set_glyph_box_edges(frame: &mut FrameGlyphBuffer, at: usize, edges: romacs_display_protocol::BoxVerticalEdges) {
     use romacs_display_protocol::FrameGlyph;
-    frame.rows.update(at..at + 1, |_, glyph| if let FrameGlyph::Char { box_vertical_edges, .. } | FrameGlyph::Stretch { box_vertical_edges, .. } = glyph {
+    frame.rows.update(at..at + 1, |_, glyph| if let FrameGlyph::Char { box_vertical_edges, .. } | FrameGlyph::Shaped { box_vertical_edges, .. } | FrameGlyph::Stretch { box_vertical_edges, .. } = glyph {
         *box_vertical_edges = edges;
     });
 }
@@ -709,4 +742,10 @@ fn advance(frame: &FrameGlyphBuffer, id: FaceId, ch: char, cell: f32) -> f32 {
     // An icon is one column in any family and size (VM2-MODE-LINE).
     if is_icon(ch) { return cell; }
     frame.char_fonts.get(&id).and_then(|chars| chars.get(&ch)).map_or(cell, |glyph| glyph.advance_px)
+}
+
+/// Sample long text walks by item count, independent of UTF-8 width.
+fn poll(index: usize) -> Result<(), String> {
+    if index.is_multiple_of(1024) { romacs_layout_input::cancel::check()?; }
+    Ok(())
 }

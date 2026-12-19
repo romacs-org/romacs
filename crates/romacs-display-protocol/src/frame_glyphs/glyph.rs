@@ -287,6 +287,25 @@ pub enum FrameGlyph {
         color: Color,
     },
 
+    /// An editable text cell with exact positioned glyphs. Geometry,
+    /// paint and source byte have the same meaning as in [`Self::Char`].
+    Shaped {
+        window_id: DisplayWindowId,
+        row_role: GlyphRowRole,
+        clip_rect: Option<Rect>,
+        ink_clip: Option<Rect>,
+        slot_id: DisplaySlotId,
+        span: crate::font::ShapedSpan,
+        x: f32,
+        y: f32,
+        baseline: f32,
+        width: f32,
+        height: f32,
+        ascent: f32,
+        face_id: FaceId,
+        box_vertical_edges: BoxVerticalEdges,
+        byte: Option<u32>,
+    },
 }
 
 // A frame holds thousands of glyphs, each paying for the largest kind:
@@ -298,7 +317,8 @@ impl FrameGlyph {
     #[must_use]
     pub fn slot_id(&self) -> Option<DisplaySlotId> {
         match self {
-            FrameGlyph::Char { slot_id, .. } | FrameGlyph::Stretch { slot_id, .. } => {
+            FrameGlyph::Char { slot_id, .. }
+            | FrameGlyph::Shaped { slot_id, .. } | FrameGlyph::Stretch { slot_id, .. } => {
                 Some(*slot_id)
             }
             FrameGlyph::Image { slot_id, .. }
@@ -314,6 +334,7 @@ impl FrameGlyph {
             FrameGlyph::Char {
                 box_vertical_edges, ..
             }
+            | FrameGlyph::Shaped { box_vertical_edges, .. }
             | FrameGlyph::Stretch {
                 box_vertical_edges, ..
             }
@@ -340,6 +361,7 @@ impl FrameGlyph {
                 height,
                 ..
             }
+            | FrameGlyph::Shaped { x, y, width, height, .. }
             | FrameGlyph::Stretch {
                 x,
                 y,
@@ -386,6 +408,7 @@ impl FrameGlyph {
     pub fn window_id(&self) -> Option<DisplayWindowId> {
         match self {
             FrameGlyph::Char { window_id, .. }
+            | FrameGlyph::Shaped { window_id, .. }
             | FrameGlyph::Stretch { window_id, .. }
             | FrameGlyph::Image { window_id, .. }
             | FrameGlyph::Surface { window_id, .. }
@@ -400,6 +423,7 @@ impl FrameGlyph {
     pub fn row_role(&self) -> Option<GlyphRowRole> {
         match self {
             FrameGlyph::Char { row_role, .. }
+            | FrameGlyph::Shaped { row_role, .. }
             | FrameGlyph::Stretch { row_role, .. }
             | FrameGlyph::Image { row_role, .. }
             | FrameGlyph::Surface { row_role, .. }
@@ -414,6 +438,7 @@ impl FrameGlyph {
     pub fn clip_rect(&self) -> Option<Rect> {
         match self {
             FrameGlyph::Char { clip_rect, .. }
+            | FrameGlyph::Shaped { clip_rect, .. }
             | FrameGlyph::Stretch { clip_rect, .. }
             | FrameGlyph::Image { clip_rect, .. }
             | FrameGlyph::Surface { clip_rect, .. }
@@ -428,7 +453,8 @@ impl FrameGlyph {
     #[must_use]
     pub fn ink_clip(&self) -> Option<Rect> {
         match self {
-            FrameGlyph::Char { ink_clip: Some(ink), .. } => Some(*ink),
+            FrameGlyph::Char { ink_clip: Some(ink), .. }
+            | FrameGlyph::Shaped { ink_clip: Some(ink), .. } => Some(*ink),
             _ => self.clip_rect(),
         }
     }
@@ -441,6 +467,7 @@ impl FrameGlyph {
     pub fn geometry(&self) -> Option<Rect> {
         match self {
             FrameGlyph::Char { x, y, width, height, .. }
+            | FrameGlyph::Shaped { x, y, width, height, .. }
             | FrameGlyph::Stretch { x, y, width, height, .. }
             | FrameGlyph::Image { x, y, width, height, .. }
             | FrameGlyph::Surface { x, y, width, height, .. }
@@ -457,6 +484,7 @@ impl FrameGlyph {
     pub fn face_id(&self) -> Option<FaceId> {
         match self {
             FrameGlyph::Char { face_id, .. }
+            | FrameGlyph::Shaped { face_id, .. }
             | FrameGlyph::Stretch { face_id, .. }
             | FrameGlyph::Image { face_id, .. }
             | FrameGlyph::Surface { face_id, .. } => Some(*face_id),

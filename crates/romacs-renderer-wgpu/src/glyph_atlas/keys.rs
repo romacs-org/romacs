@@ -1,7 +1,7 @@
 //! Stable cache keys for single glyphs and shaped clusters.
 
 use super::geometric;
-use romacs_display_protocol::font::ResolvedGlyph;
+use romacs_display_protocol::font::{ResolvedFontId, ResolvedGlyph, ResolvedGlyphId};
 use romacs_display_protocol::types::FaceId;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -43,11 +43,21 @@ pub(crate) struct GlyphKey {
 /// [`GlyphKey::identity`] to populate it -- there is no hand-written `Hash`/`Eq`
 /// to silently fall out of sync.
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
-pub(crate) struct GlyphIdentity {
-    pub charcode: u32,
-    pub font_size_bits: u32,
-    pub font_identity: u64,
-    pub cell_box: Option<geometric::GeometricCellBox>,
+pub(crate) enum GlyphIdentity {
+    Char {
+        charcode: u32,
+        font_size_bits: u32,
+        font_identity: u64,
+        cell_box: Option<geometric::GeometricCellBox>,
+    },
+    /// A font id pins the file, face index and variation coordinates
+    /// until catalog invalidation. Every raster has zero subpixel phase.
+    Positioned {
+        font: ResolvedFontId,
+        glyph: ResolvedGlyphId,
+        font_size_bits: u32,
+        font_identity: u64,
+    },
 }
 
 impl GlyphKey {
@@ -65,7 +75,7 @@ impl GlyphKey {
             font_size_bits,
             cell_box,
         } = self;
-        GlyphIdentity {
+        GlyphIdentity::Char {
             charcode: *charcode,
             font_size_bits: *font_size_bits,
             font_identity,
@@ -86,7 +96,7 @@ pub(crate) struct ComposedGlyphKey {
     pub face_id: FaceId,
     /// Font size in pixels (using u32 bits of f32 for hashing)
     pub font_size_bits: u32,
-    /// Realized font identity; see [`GlyphIdentity::font_identity`].
+    /// Realized font identity; see [`GlyphIdentity`].
     pub font_identity: u64,
     /// Exact layout-published font/glyph/position stream, when available.
     pub glyph_stream_identity: Option<ResolvedGlyphStreamIdentity>,

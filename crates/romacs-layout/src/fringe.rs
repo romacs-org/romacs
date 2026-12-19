@@ -15,6 +15,11 @@ enum Mark { None, Continued, Truncated }
 pub(crate) struct RowMarks([Mark; 2]);
 
 impl RowMarks {
+    pub(crate) fn directed(mut self, rtl: bool) -> Self {
+        if rtl { self.0.reverse(); }
+        self
+    }
+
     pub(crate) fn wrapped(continuation: bool) -> Self {
         Self([if continuation { Mark::Continued } else { Mark::None }, Mark::Continued])
     }

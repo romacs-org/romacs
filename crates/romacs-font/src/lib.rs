@@ -28,10 +28,13 @@ mod fc;
 mod fontconfig_catalog;
 mod frame;
 pub mod instance;
+pub mod itemize;
 pub mod probe;
 mod resolver;
+pub mod shaping;
 mod style;
 pub mod subpixel;
+pub mod variations;
 
 pub use romacs_layout_input::{Alternatives, FontDef, Fontset, FontsetMode, FontsetState, FontsetTarget, OpenedDefFont, OtfSpec};
 pub use frame::{PublishedFace, publish_face_text};

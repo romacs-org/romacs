@@ -50,15 +50,8 @@ fn plate_extension(
     plate: Rect,
     scale: f32,
 ) -> Option<Rect> {
-    let FrameGlyph::Char {
-        x,
-        y,
-        width,
-        height,
-        clip_rect,
-        row_role: GlyphRowRole::Text,
-        ..
-    } = *glyph
+    let (FrameGlyph::Char { x, y, width, height, clip_rect, row_role: GlyphRowRole::Text, .. }
+        | FrameGlyph::Shaped { x, y, width, height, clip_rect, row_role: GlyphRowRole::Text, .. }) = *glyph
     else {
         return None;
     };

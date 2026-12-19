@@ -84,6 +84,16 @@ impl<'a> FrameGlyphBuilder<'a> {
         self.push_char((base, Some(text.into())), at, metrics, face_id, edges);
     }
 
+    /// [`Self::add_char`] for one editable cell of already positioned glyphs.
+    pub fn add_shaped(&mut self, span: crate::font::ShapedSpan, (x, y, row): GlyphAt, (width, height, ascent): (f32, f32, f32), face_id: FaceId, box_vertical_edges: BoxVerticalEdges) {
+        let glyph = FrameGlyph::Shaped {
+            window_id: self.window_id, row_role: self.row_role, clip_rect: self.clip_rect,
+            ink_clip: None, slot_id: self.slot(x, row), span, x, y, baseline: y + ascent,
+            width, height, ascent, face_id, box_vertical_edges, byte: None,
+        };
+        self.frame.rows.push(glyph);
+    }
+
     fn push_char(&mut self, (ch, composed): (char, Option<Box<str>>), (x, y, row): GlyphAt, (width, height, ascent): (f32, f32, f32), face_id: FaceId, box_vertical_edges: BoxVerticalEdges) {
         let glyph = FrameGlyph::Char {
             window_id: self.window_id,
@@ -110,7 +120,7 @@ impl<'a> FrameGlyphBuilder<'a> {
     /// the characters from glyph FROM on show: the glyphs layout just
     /// made of it.
     pub fn set_char_bytes(&mut self, from: usize, byte: Option<u32>) {
-        self.frame.rows.update(from..usize::MAX, |_, glyph| if let FrameGlyph::Char { byte: at, .. } = glyph {
+        self.frame.rows.update(from..usize::MAX, |_, glyph| if let FrameGlyph::Char { byte: at, .. } | FrameGlyph::Shaped { byte: at, .. } = glyph {
             *at = byte;
         });
     }

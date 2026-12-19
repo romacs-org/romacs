@@ -556,14 +556,19 @@ fn show_before_read<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>) -> Result<Be
     let before = wait_state(m, gc.by_ref())?;
     let echoed = synchronize_echo(m, gc.by_ref())?;
     let paint_needed = echoed || !m.leaf((), |vm, ()| vm.ui.waiting(|wait| wait.host.input_pending()));
-    if paint_needed {
-        threaded::redisplay(m, gc.by_ref(), (), |vm, (), (started, frame)| paint::paint(vm, started, frame))?;
-    }
+    let painted = if paint_needed {
+        threaded::redisplay(m, gc.by_ref(), (), |vm, (), (started, frame)| {
+            match paint::paint(vm, started, frame) {
+                Err(error) if error == romacs_layout_input::cancel::STOPPED => Ok(false),
+                result => result.map(|()| true),
+            }
+        })?
+    } else { false };
     if wait_state(m, gc.by_ref())? != before {
         m.leaf((), |vm, ()| vm.ui.end_wait(HostEvent::Timeout, None));
         return Ok(BeforeRead::Ended);
     }
-    Ok(if paint_needed { BeforeRead::Painted } else { BeforeRead::NotPainted })
+    Ok(if painted { BeforeRead::Painted } else { BeforeRead::NotPainted })
 }
 
 fn synchronize_echo<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>) -> Result<bool> {

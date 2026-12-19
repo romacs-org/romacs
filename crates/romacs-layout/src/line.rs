@@ -4,13 +4,44 @@
 //! named by content. It is the key the line cache compares and the input
 //! rows are wrapped from, so two lines that are equal here lay out alike
 //! in one context, whichever window, snapshot or face table they came in.
+use crate::bidi::Levels;
 use crate::faces::{Faces, Realized, Shows, Table};
 use crate::faces::Fonts;
+use crate::shaping::ShapedLine;
 use romacs_layout_input::cluster::{cluster_end, is_composition_joiner};
 use romacs_layout_input::{FaceRun, InlineImage, LineNumbers, Slice, Stretch, TextView, WindowSnapshot};
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
+
+/// The part of paragraph policy that can affect this hard line. Only
+/// this value and the text enter resolution, even at a row restart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Direction {
+    #[default]
+    Disabled,
+    Resolve { base: Option<bool>, inhibit_bpa: bool },
+}
+
+impl Direction {
+    pub(crate) fn new(policy: &romacs_layout_input::BidiPolicy, base: Option<bool>) -> Self {
+        if policy.enabled() { Self::Resolve { base, inhibit_bpa: policy.inhibit_bpa() } }
+        else { Self::Disabled }
+    }
+
+    pub(crate) fn ascii_ltr(self) -> bool {
+        !matches!(self, Self::Resolve { base: Some(true), .. })
+    }
+
+    fn levels(self, text: &str, objects: &[Range<usize>]) -> Result<Option<Levels>, String> {
+        match self {
+            Self::Disabled => Ok(None),
+            Self::Resolve { base, inhibit_bpa } => Levels::with_objects(text, base, inhibit_bpa, objects),
+        }
+    }
+}
 
 /// The bytes START to END of a line in the face SLOT of the line names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,6 +57,13 @@ pub(crate) struct Run {
 pub(crate) struct LineText {
     /// Its characters, without the newline that ends it.
     pub(crate) text: Box<str>,
+    /// Only an uncached range measurement can stop before the hard
+    /// break. Direction and shaping still see the complete text.
+    extent: usize,
+    pub(crate) direction: Direction,
+    pub(crate) levels: Option<Levels>,
+    objects: Box<[Range<usize>]>,
+    pub(crate) shaped: OnceCell<ShapedLine>,
     /// Ordered and disjoint; neighbours in one slot are one run.
     pub(crate) runs: Box<[Run]>,
     pub(crate) faces: Box<[Rc<Realized>]>,
@@ -95,11 +133,15 @@ impl LineText {
         !self.flips.is_empty() && self.flips.binary_search(&byte).is_ok()
     }
 
-    pub(crate) fn len(&self) -> usize { self.text.len() }
+    pub(crate) fn len(&self) -> usize { self.extent }
 
-    /// The bytes this line holds in the cache, about.
+    pub(crate) fn rtl(&self) -> bool { self.levels.as_ref().is_some_and(Levels::rtl) }
+
+    /// Storage before the first wrap, including one bidi class and level
+    /// per byte when resolved. The cache charges shaping on first use.
     pub(crate) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.text.len() + self.runs.len() * std::mem::size_of::<Run>()
+            + self.levels.as_ref().map_or(0, Levels::bytes) + size_of_val(&*self.objects)
             + self.faces.len() * (std::mem::size_of::<usize>() + std::mem::size_of::<Shows>())
             + self.shows.iter().map(|shows| shows.wide.len() * 4).sum::<usize>()
             + (self.raw.len() + self.flips.len()) * std::mem::size_of::<usize>()
@@ -112,6 +154,8 @@ impl LineText {
 /// the snapshot it was read from.
 #[derive(Default)]
 pub(crate) struct LineView {
+    direction: Direction,
+    objects: Vec<Range<usize>>,
     pub(crate) start: usize,
     pub(crate) end: usize,
     pub(crate) runs: Vec<Run>,
@@ -140,6 +184,8 @@ pub(crate) struct ViewScratch {
 /// Inputs for reading one line range off a `TextView`.
 #[derive(Clone, Copy)]
 pub(crate) struct ViewSpan<'a> {
+    pub(crate) objects: &'a [Range<usize>],
+    pub(crate) direction: Direction,
     pub(crate) start: usize,
     pub(crate) end: usize,
     pub(crate) has_newline: bool,
@@ -182,6 +228,19 @@ impl LineView {
         Ok(())
     }
 
+    /// Each hard line resolves the part of an object that it shows.
+    /// Keep disjoint objects separate even at adjacent display bytes.
+    fn set_objects(&mut self, objects: &[Range<usize>]) {
+        self.objects.clear();
+        let first = objects.partition_point(|r| r.end <= self.start);
+        for range in &objects[first..] {
+            if range.start >= self.end { break; }
+            let start = range.start.max(self.start) - self.start;
+            let end = range.end.min(self.end) - self.start;
+            if start < end { self.objects.push(start..end); }
+        }
+    }
+
     /// Fill this view from `text_view` over `span`. Returns the decoded text.
     pub(crate) fn read_from_view<'a>(
         &mut self,
@@ -192,15 +251,20 @@ impl LineView {
         table: &mut Table,
         kept: &mut crate::window::Kept<'_, '_>,
     ) -> Result<Cow<'a, str>, String> {
-        let ViewSpan { start, end, has_newline, line_numbers } = span;
+        let ViewSpan { start, end, has_newline, line_numbers, direction, objects } = span;
         self.reset(start, end, has_newline, table, kept.faces, kept.fonts)?;
+        self.direction = direction;
+        self.set_objects(objects);
         slices.clear();
         text_view.slices(start..end, slices);
         let text = crate::query::slices_to_text(slices, &mut self.raw);
         let reach = if has_newline { end + 1 } else { end };
         scratch.runs.clear();
         text_view.face_runs(start..reach, &mut scratch.runs);
-        for run in &scratch.runs { self.push_run(run, reach, has_newline, table, kept.faces, kept.fonts)?; }
+        for (i, run) in scratch.runs.iter().enumerate() {
+            crate::poll(i)?;
+            self.push_run(run, reach, has_newline, table, kept.faces, kept.fonts)?;
+        }
         scratch.stretches.clear();
         text_view.stretches(start..end, &mut scratch.stretches);
         self.stretches.extend(scratch.stretches.iter().map(|s| Stretch { byte: s.byte - start, ..*s }));
@@ -237,6 +301,8 @@ impl LineView {
     pub(crate) fn hash(&self, text: &str) -> u64 {
         let mut hasher = rustc_hash::FxHasher::default();
         hasher.write(text.as_bytes());
+        self.direction.hash(&mut hasher);
+        self.objects.hash(&mut hasher);
         self.runs.hash(&mut hasher);
         for face in &self.faces { hasher.write_usize(Rc::as_ptr(face) as usize); }
         (self.extend, self.newline, self.raw.len(), self.stretches.len(), self.images.len(), self.flips.len()).hash(&mut hasher);
@@ -249,22 +315,33 @@ impl LineView {
 
     /// Whether LINE is this line, its characters TEXT.
     pub(crate) fn is(&self, text: &str, line: &LineText) -> bool {
-        *line.text == *text && *line.runs == *self.runs && (line.extend, line.newline) == (self.extend, self.newline)
+        line.direction == self.direction && *line.objects == *self.objects && *line.text == *text && *line.runs == *self.runs && (line.extend, line.newline) == (self.extend, self.newline)
             && line.faces.len() == self.faces.len() && line.faces.iter().zip(&self.faces).all(|(a, b)| Rc::ptr_eq(a, b))
             && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.labels == *self.labels
     }
 
+    /// A contextual line with its final visible byte limited for measurement.
+    pub(crate) fn measured(&self, text: &str, extent: usize) -> Result<LineText, String> {
+        let mut line = self.own(text)?;
+        line.extent = extent;
+        Ok(line)
+    }
+
     /// This line, owned, its characters TEXT.
-    pub(crate) fn own(&self, text: &str) -> LineText {
+    pub(crate) fn own(&self, text: &str) -> Result<LineText, String> {
         let mut line = LineText {
+            extent: text.len(), direction: self.direction, levels: self.direction.levels(text, &self.objects)?,
+            objects: self.objects.as_slice().into(), shaped: OnceCell::new(),
             text: text.into(), runs: self.runs.as_slice().into(), faces: self.faces.as_slice().into(), raw: self.raw.as_slice().into(),
             stretches: self.stretches.as_slice().into(), images: self.images.as_slice().into(), flips: self.flips.as_slice().into(), labels: self.labels.as_slice().into(),
             extend: self.extend, newline: self.newline, shows: Box::default(), simple: true, boxed: self.faces.iter().any(|face| face.boxed().is_some()),
             ghostly: false,
         };
-        (line.shows, line.simple) = shows(&line);
+        (line.shows, line.simple) = shows(&line)?;
+        line.simple &= line.levels.is_none();
         line.ghostly = line.shows.iter().skip(1).any(|shows| !shows.used);
-        line
+        romacs_layout_input::cancel::check()?;
+        Ok(line)
     }
 }
 
@@ -274,7 +351,7 @@ impl LineView {
 /// sequence's characters all in its first one's face), and the newline
 /// that ends the line as the escape it would show as; and whether the
 /// line is simple.
-fn shows(line: &LineText) -> (Box<[Shows]>, bool) {
+fn shows(line: &LineText) -> Result<(Box<[Shows]>, bool), String> {
     let mut shows = vec![Shows::default(); line.faces.len()];
     let mut simple = true;
     // Runs in order, with the default face between them.
@@ -301,7 +378,7 @@ fn shows(line: &LineText) -> (Box<[Shows]>, bool) {
         } else if ascii && inside <= from && !has_raw(&line.raw, from..to) {
             ascii_shows(target, slice);
         } else {
-            simple &= chars_shows(&line.text, &line.raw, from..to, target, &mut inside);
+            simple &= chars_shows(&line.text, &line.raw, from..to, target, &mut inside)?;
         }
     }
     if let Some(slot) = line.newline { escape(&mut shows[slot as usize], '\n', false); }
@@ -309,7 +386,7 @@ fn shows(line: &LineText) -> (Box<[Shows]>, bool) {
         shows.wide.sort_unstable();
         shows.wide.dedup();
     }
-    (shows.into(), simple)
+    Ok((shows.into(), simple))
 }
 
 /// CH as its escape shows it, added to SHOWS: a TAB as the space it
@@ -349,9 +426,10 @@ fn ascii_shows(shows: &mut Shows, bytes: &[u8]) {
 /// sequence's characters whole. INSIDE is the end of the last sequence
 /// added, whose characters past BYTES' start are not added again. Whether
 /// they are all simple.
-fn chars_shows(text: &str, raw: &[usize], bytes: std::ops::Range<usize>, shows: &mut Shows, inside: &mut usize) -> bool {
+fn chars_shows(text: &str, raw: &[usize], bytes: std::ops::Range<usize>, shows: &mut Shows, inside: &mut usize) -> Result<bool, String> {
     let mut simple = true;
-    for (offset, ch) in text[bytes.clone()].char_indices() {
+    for (i, (offset, ch)) in text[bytes.clone()].char_indices().enumerate() {
+        crate::poll(i)?;
         let byte = bytes.start + offset;
         if byte < *inside { continue; }
         let raw = raw.binary_search(&byte).is_ok();
@@ -370,7 +448,7 @@ fn chars_shows(text: &str, raw: &[usize], bytes: std::ops::Range<usize>, shows: 
             shows.add_char(ch);
         }
     }
-    simple
+    Ok(simple)
 }
 
 /// A window's published text cut into lines, each read with what the
@@ -418,6 +496,8 @@ impl<'a> Lines<'a> {
         // The newline is the line's: its face draws its escape.
         let reach = newline.map_or(end, |at| at + 1);
         view.reset(start, end, newline.is_some(), table, faces, fonts)?;
+        view.direction = Direction::new(&snapshot.bidi, snapshot.bidi.at(start));
+        view.set_objects(snapshot.bidi.objects());
         if let Some(numbers) = &snapshot.line_numbers {
             while let Some(label) = numbers.labels.get(self.label).filter(|label| label.0 <= end) {
                 if label.0 > start { view.labels.push((label.0 - start, u16::try_from(label.1.len()).unwrap_or(u16::MAX))); }
@@ -425,6 +505,7 @@ impl<'a> Lines<'a> {
             }
         }
         while let Some(run) = text.face_runs.get(self.run).filter(|run| run.bytes.start < reach) {
+            crate::poll(self.run)?;
             view.push_run(run, reach, newline.is_some(), table, faces, fonts)?;
             if run.bytes.end > reach { break; }
             self.run += 1;
@@ -485,6 +566,20 @@ pub(crate) fn slice_shows(slice: &romacs_layout_input::TextSlice, default: usize
 mod tests {
     use super::*;
 
+    #[test]
+    fn object_boundaries_are_line_relative_and_part_of_the_key() {
+        let mut view = LineView { start: 5, end: 14, ..LineView::default() };
+        let text = "x\u{202e}אabc";
+        let plain = view.hash(text);
+        view.set_objects(&[0..4, 6..11, 16..18]);
+        assert_eq!(view.objects.as_slice(), std::slice::from_ref(&(1..6)));
+        assert_ne!(view.hash(text), plain);
+        view.set_objects(&[0..6, 6..11, 11..18]);
+        assert_eq!(view.objects, [0..1, 1..6, 6..9]);
+        view.set_objects(&[]);
+        assert_eq!(view.hash(text), plain);
+    }
+
     /// The set pass over ASCII shows what the character walk shows, for
     /// every ASCII character, controls, TAB and DEL among them, repeated
     /// and in any order.
@@ -493,7 +588,7 @@ mod tests {
         let every: String = (0u8..128).map(char::from).collect();
         for text in ["plain words, plain words", "tabs\tand\u{1}controls\u{7f}~{}|\u{1b}[0m", every.as_str()] {
             let (mut walked, mut set) = (Shows::default(), Shows::default());
-            assert!(chars_shows(text, &[], 0..text.len(), &mut walked, &mut 0));
+            assert!(chars_shows(text, &[], 0..text.len(), &mut walked, &mut 0).unwrap());
             ascii_shows(&mut set, text.as_bytes());
             assert_eq!(walked, set, "{text:?}");
         }
@@ -506,7 +601,7 @@ mod tests {
         let raw = [3];
         assert!(has_raw(&raw, 0..4) && !has_raw(&raw, 0..3) && !has_raw(&raw, 4..8));
         let (mut walked, mut set) = (Shows::default(), Shows::default());
-        chars_shows("abcd", &raw, 0..4, &mut walked, &mut 0);
+        chars_shows("abcd", &raw, 0..4, &mut walked, &mut 0).unwrap();
         ascii_shows(&mut set, b"abcd");
         assert_ne!(walked, set, "the raw `d' shows as an octal escape");
         assert!(walked.ascii & (1 << u32::from(b'\\')) != 0);

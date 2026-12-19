@@ -37,6 +37,9 @@ use std::time::Duration;
 #[derive(Debug, romacs_snapshot::Snapshot)]
 pub struct QuitSignal {
     word: AtomicU32,
+    /// Every physical press, including those queued as ordinary keys.
+    #[snapshot(fresh)]
+    presses: AtomicU64,
     /// When the evaluator last became busy, in nanoseconds of [`clock`]:
     /// written before the word says busy, so a reader that sees it busy
     /// reads this span's start or a later one's. Only the process that
@@ -230,7 +233,7 @@ impl QuitSignal {
     /// quit; a host with a keyboard marks its waits idle.
     #[must_use]
     pub fn new() -> Self {
-        Self { word: AtomicU32::new(BUSY), since: AtomicU64::new(0), owner: AtomicU64::new(0), command_root: AtomicU64::new(0), waiting_owners: std::sync::Mutex::default() }
+        Self { word: AtomicU32::new(BUSY), presses: AtomicU64::new(0), since: AtomicU64::new(0), owner: AtomicU64::new(0), command_root: AtomicU64::new(0), waiting_owners: std::sync::Mutex::default() }
     }
 
     /// The terminal stops the running turn, including child cleanup.

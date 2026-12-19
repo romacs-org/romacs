@@ -59,7 +59,7 @@ fn invalid_window_placement_is_rejected_not_drawn() {
     let placed = |id, y, height| {
         let snapshot = WindowSnapshot {
             id,
-            buffer_version: 0,
+            bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 0,
             ..support::window(400, height, support::slice(""), vec![face.clone()])
         };
         support::placed(0, y, snapshot)

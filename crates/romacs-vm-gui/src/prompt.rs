@@ -377,7 +377,6 @@ impl GuiHost {
         let roots = frame.roots.as_deref().unwrap_or(std::slice::from_ref(&first));
         shared.roots.reconcile(roots, &self.sender, &self.images)?;
         if !shared.roots.visible(shared.painted_id()) { forget_window(&mut shared); }
-        shared.roots.clear_peer(frame.frame.id);
         Ok(shared.roots.visible(frame.frame.id))
     }
 }
@@ -563,10 +562,12 @@ impl HostInput for GuiHost {
         // either loop last painted it, with nothing presented since,
         // submits no frame and answers that paint's window ends.
         // A server with no window shows nothing; the layout stays as it is.
+        romacs_layout_input::cancel::check()?;
         if !self.show_prompt(&frame)? { return Ok(Vec::new()); }
         self.shared.borrow_mut().end_loading();
         let unchanged = self.shared.borrow().unchanged(&frame.frame, frame.selected, &frame.text_animations);
         if let Some(ends) = unchanged && !self.images.borrow().must_repaint(self.sender.as_ref(), frame.frame.id) {
+            self.shared.borrow_mut().roots.clear_peer(frame.frame.id);
             return Ok(ends);
         }
         let presentation = {
@@ -590,6 +591,7 @@ impl HostInput for GuiHost {
             let drawn = self.sender.wait_for_render(snapshot.id, presentation, Duration::ZERO).is_ok();
             shared.in_flight = (!drawn).then_some((presentation, since));
             if drawn { shared.settled = Some(presentation); }
+            shared.roots.clear_peer(frame.frame.id);
             shared.painted = Some((snapshot, Some(frame.selected), presentation, Rc::from(ends.as_slice()), frame.text_animations.clone()));
             drawn
         };

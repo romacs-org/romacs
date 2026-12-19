@@ -52,7 +52,7 @@ pub fn window(width: u32, height: u32, text: TextSlice, faces: Vec<Face>) -> Win
         faces,
         start_byte: 0,
         point_byte: 0,
-        buffer_version: 1,
+        bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1,
         mode_line: None,
         mode_line_face: FaceHandle(0),
         header_line: None,

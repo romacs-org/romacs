@@ -25,6 +25,8 @@ enum Paint {
     Elsewhere,
     /// Submits nothing: the frame is as last painted.
     Nothing,
+    /// C-g arrives before submission, queued for this read.
+    Interrupted,
 }
 
 /// A scripted event: what the platform delivers, the top-level frame it
@@ -34,6 +36,7 @@ type Scripted = (HostEvent, Option<u64>, bool);
 
 /// The host's keyboard and screen, driven by the test.
 struct Screen {
+    signal: std::sync::Arc<romacs_vm::QuitSignal>,
     events: Rc<RefCell<VecDeque<Scripted>>>,
     paint: Rc<Cell<Paint>>,
     last: Option<u64>,
@@ -58,13 +61,19 @@ fn laid(snapshot: &WindowSnapshot, paint: Paint) -> WindowEnd {
     let len = snapshot.text.utf8.len();
     let visible_end = match paint { Paint::Head(n) => (snapshot.start_byte + n).min(len + 1), _ => len + 1 };
     WindowEnd { id: snapshot.id, end: len, visible_end, body_height: px::of(snapshot.height),
-        rows: vec![Row { start: snapshot.start_byte, y: 0.0, height: 20.0 }], origin_y: 0.0, point: Some(PointPlace::default()) }
+        rows: vec![Row { start: snapshot.start_byte, y: 0.0, height: 20.0 }], visual_spans: vec![], origin_y: 0.0, point: Some(PointPlace::default()) }
 }
 
 impl HostInput for Screen {
     fn input_pending(&mut self) -> bool { self.events.borrow().front().is_some_and(|event| event.2) }
     fn redisplay(&mut self, frame: HostFrame<'_>) -> Result<Vec<WindowEnd>, String> {
         let paint = self.paint.get();
+        if paint == Paint::Interrupted {
+            assert!(!self.signal.interrupt(), "a first press during redisplay is queued");
+            self.events.borrow_mut().push_back((HostEvent::Key(CommandEvent::Character(7)), None, false));
+            romacs_layout_input::cancel::check()?;
+            panic!("a stopped paint reached submission");
+        }
         let ends: Vec<_> = frame.frame.windows.iter().map(|placed| laid(&placed.snapshot, paint)).collect();
         let again = self.shown.as_ref().is_some_and(|(shown, selected, painted)| (*selected, *painted) == (frame.selected, paint) && alike(shown, &frame.frame));
         if paint != Paint::Nothing && !again {
@@ -121,7 +130,7 @@ impl Session {
         vm.eval_source(COMMANDS).unwrap();
         let s = Self { vm, events: Rc::default(), paint: Rc::new(Cell::new(Paint::Whole)), presented: Rc::default(),
                        handed: Rc::default(), handed_at_reads: Rc::default(), keys: Vec::new() };
-        let screen = Screen { events: Rc::clone(&s.events), paint: Rc::clone(&s.paint), last: None, presented: Rc::clone(&s.presented), shown: None,
+        let screen = Screen { signal: s.vm.quit_signal(), events: Rc::clone(&s.events), paint: Rc::clone(&s.paint), last: None, presented: Rc::clone(&s.presented), shown: None,
                               handed: Rc::clone(&s.handed), handed_at_reads: Rc::clone(&s.handed_at_reads) };
         let mut s = s;
         s.vm.set_host_input(Some(Box::new(screen)));
@@ -190,6 +199,21 @@ impl Session {
 
 fn character(c: char) -> CommandEvent { CommandEvent::Character(c as i64) }
 fn named(name: &str) -> CommandEvent { CommandEvent::Named(name.into()) }
+
+#[test]
+fn interrupted_read_paint_keeps_the_key_and_owes_its_receipt() {
+    let mut s = Session::new();
+    s.press(character('a'));
+    s.command();
+    let before = s.presented.get();
+    s.paint.set(Paint::Interrupted);
+    assert_eq!(s.eval("(romacs--read-host-event)"), "7");
+    assert_eq!(s.presented.get(), before);
+    s.expect(&[]);
+    s.paint.set(Paint::Whole);
+    s.redisplay();
+    assert_eq!(s.outcomes(), [(0, "rendered", Some(before + 1))]);
+}
 
 /// A key whose step's state the next submitted frame shows is rendered;
 /// one a later step replaced first is superseded; one followed by no

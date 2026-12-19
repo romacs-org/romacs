@@ -3,6 +3,7 @@
 //! responsibilities are split across submodules under `window/`.
 use crate::{data::Object, prim::Fault, Known, Result, Value, Vm, annotations, coordinates};
 
+mod affinity;
 mod redisplay;
 pub(crate) use redisplay::{line_start, newlines, shown_bytes};
 mod config;
@@ -70,6 +71,8 @@ pub(super) struct Window {
     pub viewport: Viewport,
     /// GNU `w->old_pointm`, tracked for automatic horizontal scrolling.
     pub old_point: Value,
+    /// The logical boundary whose block belongs to the preceding glyph.
+    pub(crate) upstream: Value,
     pub parameters: Vec<(Value, Value)>,
     /// GNU `w->display_table` (`set-window-display-table`).
     pub display_table: Value,
@@ -98,7 +101,7 @@ impl Window {
     /// BUFFER is what the window shows now. Private to the window module:
     /// elsewhere `Vm::show_in_window`, which records the buffer as named.
     fn show(&mut self, buffer: Value) {
-        if self.buffer != buffer { self.shows += 1; }
+        if self.buffer != buffer { self.shows += 1; self.upstream = Value::NIL; }
         // Named by `Vm::show_in_window`, this function's only caller.
         self.buffer = buffer;
     }
@@ -127,6 +130,7 @@ impl Window {
             pending_vscroll: None,
             viewport: Viewport::default(),
             old_point: Value::NIL,
+            upstream: Value::NIL,
             right_margin: 0,
             parameters: vec![],
             display_table: Value::NIL,
@@ -151,6 +155,7 @@ impl Window {
             &mut self.point,
             &mut self.start,
             &mut self.old_point,
+            &mut self.upstream,
             &mut self.parent,
             &mut self.new_total,
             &mut self.new_normal,

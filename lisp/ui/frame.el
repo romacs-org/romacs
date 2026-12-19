@@ -3760,6 +3760,9 @@ Offer NUMBER as default value, if it is a natural number."
         display-fill-column-indicator
         display-fill-column-indicator-column
         display-fill-column-indicator-character
+        bidi-paragraph-start-re
+        bidi-paragraph-separate-re
+        redisplay--inhibit-bidi
         bidi-paragraph-direction
         bidi-display-reordering
         bidi-inhibit-bpa))

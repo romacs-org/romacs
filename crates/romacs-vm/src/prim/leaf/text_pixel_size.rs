@@ -175,8 +175,9 @@ impl Leaf<'_> {
             if vm.is_plain_for_query(window, buffer)? {
                 return measure_plain_span(vm, window, buffer, from, to, opts, y_limit);
             }
-            let shown = vm.window_text_kept(window, 0, Some(from..to), true, None)?;
-            let q = Query::RowsBetween { from: 0, to: shown.text.utf8.len(), y_limit };
+            let shown = vm.shown_query_span(window, buffer, from..to, None)?;
+            let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
+            let q = Query::RowsBetween { from: shown.display_byte(from), to: end, y_limit };
             let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
             vm.native_poll_text()?;
             let rows = span.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
