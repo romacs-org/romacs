@@ -333,7 +333,20 @@ fn agrees(h: &mut Hosted, edit: &str) {
     let (warm, warm_ends) = h.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, Some((id, color))).unwrap();
     let (fresh, fresh_ends) = romacs_layout::LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(snapshot.clone()), 1, Some((id, color))).unwrap();
     assert_eq!(warm_ends, fresh_ends, "{edit}");
-    assert!(warm.rows == fresh.rows, "{edit}: the kept engine's glyphs differ from a fresh one's");
+    assert_eq!(warm.rows.len(), fresh.rows.len(), "{edit}");
+    for (mut a, b) in warm.rows.glyphs().zip(fresh.rows.glyphs()) {
+        // IDs are local to each resolver and depend on prior font lookups.
+        // Compare every font field before translating to the fresh engine's ID.
+        if let (FrameGlyph::Shaped { span: left, .. }, FrameGlyph::Shaped { span: right, .. }) = (&mut a, &b) {
+            for (l, r) in std::sync::Arc::make_mut(&mut left.glyphs).iter_mut().zip(right.glyphs.iter()) {
+                let mut font = warm.fonts[&l.resolved_font_id].clone();
+                font.id = r.resolved_font_id;
+                assert_eq!(font, fresh.fonts[&r.resolved_font_id], "{edit}");
+                l.resolved_font_id = font.id;
+            }
+        }
+        assert_eq!(a, b, "{edit}");
+    }
 }
 
 /// Text appended a few words at a time, with the window shown far into

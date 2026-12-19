@@ -323,6 +323,8 @@ impl LineView {
     /// A contextual line with its final visible byte limited for measurement.
     pub(crate) fn measured(&self, text: &str, extent: usize) -> Result<LineText, String> {
         let mut line = self.own(text)?;
+        // Only the shaped walker needs lookahead beyond the measured range.
+        if line.levels.is_none() { line.text = text[..extent].into(); }
         line.extent = extent;
         Ok(line)
     }

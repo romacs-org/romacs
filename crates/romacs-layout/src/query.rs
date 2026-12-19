@@ -219,7 +219,8 @@ impl<'a, 'v> Pass<'a, 'v> {
             let nl = self.view.newline_after(start, bound);
             let end = nl.unwrap_or(bound);
             let partial = head != start || end > limit;
-            let indexed = direction.ascii_ltr() && (partial || self.geom.truncate) && self.view.plain_ascii(head..end)?;
+            let indexed = direction.ascii_ltr() && (partial || self.geom.truncate)
+                && self.can_clip(head..end)?;
             if !indexed {
                 let context = self.context(head, force_point_shift);
                 let span = ViewSpan { start: head, end, has_newline: nl.is_some_and(|at| at < limit),
@@ -232,18 +233,17 @@ impl<'a, 'v> Pass<'a, 'v> {
         self.read_simple(kept, start, limit, context, direction, must_reach)
     }
 
+    fn can_clip(&mut self, range: std::ops::Range<usize>) -> Result<bool, String> {
+        if self.view.plain_ascii(range.clone())? { return Ok(true); }
+        self.slices.clear();
+        self.view.slices(range, &mut self.slices);
+        crate::bidi::simple(&slices_to_text(&self.slices, &mut self.line_view.raw))
+    }
+
     /// A row restart retains the enclosing line's levels and joining
     /// context. A measured range can also stop short of the hard break.
     fn partial(&mut self, kept: &mut Kept, span: ViewSpan<'_>, context: Context, start: usize, limit: usize) -> Result<LineHandle, String> {
         let end = span.end.min(limit);
-        if span.direction.ascii_ltr() {
-            self.slices.clear();
-            self.view.slices(span.start..span.end, &mut self.slices);
-            if crate::bidi::simple(&slices_to_text(&self.slices, &mut self.line_view.raw))? {
-                let context = self.context(start, self.point_line == Some(span.start));
-                return self.make_line(kept, ViewSpan { start, end, ..span }, context);
-            }
-        }
         let mut handle = if end < span.end {
             let text = self.line_view.read_from_view(self.view, span, &mut self.scratch, &mut self.slices, &mut self.table, kept)?;
             let line = Rc::new(self.line_view.measured(&text, end - span.start)?);

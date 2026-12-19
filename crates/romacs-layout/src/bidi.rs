@@ -12,11 +12,21 @@ use unicode_script::{Script, UnicodeScript};
 /// RTL letters can contain direction controls, numbers of class AN, or
 /// marks and scripts that need cluster shaping.
 pub(crate) fn simple(text: &str) -> Result<bool, String> {
+    ordinary(text, false)
+}
+
+// The scalar walker already owns Latin accents and emoji compositions.
+// They require the complete cluster, so this broader proof only applies
+// to whole lines without replacement boundaries, never clipped prefixes.
+fn ordinary(text: &str, compositions: bool) -> Result<bool, String> {
     if text.is_ascii() {
         return Ok(true);
     }
     for (i, ch) in text.chars().enumerate() {
         crate::poll(i)?;
+        if compositions && matches!(ch, '\u{300}'..='\u{36f}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}') {
+            continue;
+        }
         if !plain(ch) {
             return Ok(false);
         }
@@ -29,6 +39,7 @@ fn plain(ch: char) -> bool {
     use Script::{Common, Cyrillic, Greek, Han, Hiragana, Katakana, Latin};
 
     ch.is_ascii()
+        || matches!(ch, '\u{ad}' | '\u{200b}')
         // Private-use icon glyphs are strong L and have no script shaping.
         || matches!(ch, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}')
         || (ch != '\u{200e}'
@@ -83,7 +94,7 @@ impl Levels {
         base: Option<bool>,
         inhibit_bpa: bool,
     ) -> Result<Option<Self>, String> {
-        if base != Some(true) && simple(text)? {
+        if base != Some(true) && ordinary(text, true)? {
             return Ok(None);
         }
         if text.len() >= worker::LARGE {
