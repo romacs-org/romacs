@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'ert-x)
 (require 'gv)
 (require 'romacs-compile)
 
@@ -131,7 +132,8 @@
   "A later special declaration must not expose a frozen function's local."
   ;; The ERT driver runs inside a source load, where interpreted closures
   ;; bind late.  Run the pass at top level as the file compiler does.
-  (let ((probe
+  (let ((compiler (should (locate-library "romacs-compile.el" t)))
+        (probe
          '(let ((lexical-binding t)
                 (byte-compile-bound-variables nil))
             (romacs-compile--file-form
@@ -145,12 +147,18 @@
                 (eval (caar romacs-compile--emitted) t)
                 (prin1 (list (car before) (car call) (special-variable-p 'pass-later)
                              (eval call byte-compile-bound-variables))))))))
-    (with-temp-buffer
-      (unless (zerop (call-process (expand-file-name invocation-name invocation-directory) nil t nil
-                                   "-Q" "--batch" "-l" "romacs-compile"
-                                   "--eval" (prin1-to-string probe)))
-        (ert-fail (buffer-string)))
-      (should (equal (read (buffer-string)) '(funcall funcall t (10 9)))))))
+    (ert-with-temp-file stderr
+      (with-temp-buffer
+        (let ((status (call-process (expand-file-name invocation-name invocation-directory)
+                                    nil (list t stderr) nil
+                                    "-Q" "--batch" "-l" compiler
+                                    "--eval" (prin1-to-string probe))))
+          (unless (equal status 0)
+            (ert-fail (list :status status :stdout (buffer-string)
+                            :stderr (with-temp-buffer
+                                      (insert-file-contents stderr)
+                                      (buffer-string))))))
+        (should (equal (read (buffer-string)) '(funcall funcall t (10 9))))))))
 
 ;;; Constant folding
 
