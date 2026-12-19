@@ -15,17 +15,7 @@
 (declare-function romacs-media-client-close "romacs-media-client" ())
 (declare-function romacs-media-client-command "romacs-media-client" (&rest strings))
 
-(defgroup romacs-media nil
-  "Audio and video playback."
-  :group 'multimedia)
-
-(defcustom romacs-media-extensions
-  '("mp4" "m4v" "mkv" "webm" "mov" "avi" "mpg" "mpeg" "ogv"
-    "mp3" "m4a" "flac" "wav" "ogg" "oga" "opus" "aac")
-  "Lowercase extensions of local files to view in `romacs-media-mode'.
-Set to nil to play files only with `romacs-media-play'."
-  :type '(repeat string)
-  :group 'romacs-media)
+(require 'romacs-media-preview)
 
 (defface romacs-media-state
   '((t :inherit mode-line-emphasis))

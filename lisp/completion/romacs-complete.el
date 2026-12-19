@@ -90,6 +90,7 @@ It inherits from `minibuffer-local-map'."
   "<remap> <forward-paragraph>" #'romacs-complete-next-group
   "<remap> <exit-minibuffer>" #'romacs-complete-directory-enter
   "<remap> <kill-ring-save>" #'romacs-complete-save
+  "C-c C-v" #'romacs-complete-play-preview
   "M-RET" #'romacs-complete-exit-input
   ;; Romacs: fido's M-j too: exit with the input as typed.
   "M-j" #'romacs-complete-exit-input

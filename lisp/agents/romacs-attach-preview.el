@@ -15,6 +15,8 @@
 (require 'romacs-icons-roles)
 (require 'romacs-key-hint)
 (require 'romacs-attach-core)
+(require 'romacs-media-preview)
+(require 'romacs-chrome)
 
 (defun romacs-attach--item-size (item)
   "Format ITEM's pixel dimensions, when known, and size in bytes."
@@ -106,10 +108,14 @@ out before and after it."
                               (plist-get item :path))
                       'face 'romacs-popup-dim)))
 
-(defun romacs-attach--view-keys ()
-  "The viewer's key row."
-  (romacs-key-hint "\\<romacs-attach-view-map>\\[romacs-attach-view-next]/\\[romacs-attach-view-previous] next · \\[romacs-attach-view-zoom-in]/\\[romacs-attach-view-zoom-out] zoom · \\[romacs-attach-view-open] open · \\[romacs-attach-view-copy-path] copy path · \\[romacs-attach-view-quit] close"
-                   'romacs-popup-dim))
+(defun romacs-attach--view-keys (image playable)
+  "Describe the viewer's keys for IMAGE and PLAYABLE content."
+  (romacs-key-hint
+   (concat "\\<romacs-attach-view-map>\\[romacs-attach-view-next]/\\[romacs-attach-view-previous] next · "
+           (when playable "\\[romacs-attach-view-play] play/pause · ")
+           (when image "\\[romacs-attach-view-zoom-in]/\\[romacs-attach-view-zoom-out] zoom · ")
+           "\\[romacs-attach-view-open] open · \\[romacs-attach-view-copy-path] copy path · \\[romacs-attach-view-quit] close")
+   'romacs-popup-dim))
 
 (defun romacs-attach--fit (pixels width height zoom)
   "PIXELS (W . H) fitted inside WIDTH by HEIGHT, never enlarged, then
@@ -128,18 +134,23 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
       (let ((inhibit-read-only t)
             (pixels (plist-get item :pixels))
             (path (plist-get item :path)))
+        (romacs-media-preview-clear)
         (erase-buffer)
         (insert (propertize (plist-get item :name) 'face 'romacs-popup-title) "  "
                 (propertize (romacs-attach--item-size item) 'face 'romacs-popup-dim) "\n")
         (cond
          (pixels
-          (insert-image (create-image path nil nil :width (car (romacs-attach--fit pixels width height (or zoom 1.0)))))
+          (romacs-media-preview-image
+           (create-image path nil nil :scale 1 :width (car (romacs-attach--fit pixels width height (or zoom 1.0)))))
+          (insert "\n"))
+         ((romacs-media-preview-file-p path)
+          (romacs-media-preview-insert path width height (plist-get item :mime))
           (insert "\n"))
          ((string-prefix-p "text/" (plist-get item :mime))
           (insert-file-contents path nil 0 romacs-attach-view-text-bytes)
           (goto-char (point-max)))
          (t (romacs-attach--card item) (insert "\n")))
-        (insert (romacs-attach--view-keys))
+        (insert (romacs-attach--view-keys pixels romacs-media-preview--content))
         (setq-local mode-line-format nil cursor-type nil)
         (setq buffer-read-only t)
         (goto-char (point-min))))
@@ -148,8 +159,18 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
 (defun romacs-attach--view-box ()
   "The viewer's image box: 90% of the frame's width, 85% of its height
 less the title and key rows."
-  (cons (max 16 (round (* 0.9 (frame-pixel-width))))
-        (max 16 (- (round (* 0.85 (frame-pixel-height))) (* 2 (frame-char-height))))))
+  (let ((root (romacs-chrome-root-frame)))
+    (cons (max 16 (round (* 0.9 (frame-pixel-width root))))
+          (max 16 (- (round (* 0.85 (frame-pixel-height root))) (* 2 (frame-char-height root)))))))
+
+(defvar romacs-attach-view-map)
+
+(defun romacs-attach--view-bindings (image playable)
+  "Keep only the transient controls for IMAGE and PLAYABLE content."
+  (when-let* ((map (plist-get romacs-attach--view :map)))
+    (dolist (key '("+" "=" "-" "0" "SPC"))
+      (keymap-set map key (when (if (equal key "SPC") playable image)
+                            (keymap-lookup romacs-attach-view-map key))))))
 
 (defun romacs-attach--view-show ()
   "Render and show the viewer's current thing."
@@ -158,9 +179,12 @@ less the title and key rows."
          (item (romacs-attach--thing (plist-get romacs-attach--view :thing)))
          (buffer (romacs-attach-render item (car box) (cdr box) zoom))
          (pixels (plist-get item :pixels))
-         (fitted (and pixels (romacs-attach--fit pixels (car box) (cdr box) zoom))))
+         (playable (buffer-local-value 'romacs-media-preview--content buffer))
+         (fitted (cond (pixels (romacs-attach--fit pixels (car box) (cdr box) zoom))
+                       ((romacs-media-preview-file-p (plist-get item :path)) box))))
+    (romacs-attach--view-bindings pixels playable)
     (romacs-popup-show 'viewer buffer
-                       :columns (and fitted (max (1+ (string-width (romacs-attach--view-keys)))
+                       :columns (and fitted (max (1+ (string-width (romacs-attach--view-keys pixels playable)))
                                                  (ceiling (car fitted) (frame-char-width))))
                        :lines (and fitted (+ 2 (ceiling (cdr fitted) (frame-char-height)))))))
 
@@ -170,6 +194,7 @@ less the title and key rows."
   (let* ((siblings (plist-get romacs-attach--view :siblings))
          (index (or (seq-position siblings (plist-get romacs-attach--view :thing)) 0)))
     (when siblings
+      (plist-put romacs-attach--view :zoom 1.0)
       (plist-put romacs-attach--view :thing (nth (mod (+ index n) (length siblings)) siblings))
       (romacs-attach--view-show))))
 
@@ -217,11 +242,19 @@ less the title and key rows."
   (interactive)
   (let ((exit (plist-get romacs-attach--view :exit)))
     (setq romacs-attach--view nil)
+    (when-let* ((buffer (get-buffer romacs-attach--view-buffer)))
+      (with-current-buffer buffer (romacs-media-preview-clear)))
     (romacs-popup-hide romacs-attach--view-buffer)
     (when exit (funcall exit))))
 
+(defun romacs-attach-view-play ()
+  "Toggle playback of the displayed attachment."
+  (interactive)
+  (romacs-media-preview-toggle (get-buffer romacs-attach--view-buffer)))
+
 (defvar-keymap romacs-attach-view-map
   :doc "The viewer's keys, kept while it shows."
+  "SPC" #'romacs-attach-view-play
   "n" #'romacs-attach-view-next "f" #'romacs-attach-view-next
   "p" #'romacs-attach-view-previous "b" #'romacs-attach-view-previous
   "+" #'romacs-attach-view-zoom-in "=" #'romacs-attach-view-zoom-in

@@ -26,6 +26,8 @@
 (declare-function romacs-markdown--fontify "crates/romacs-vm/src/prims/markdown.rs"
                   (beg end faces &optional from hide-links))
 
+(require 'romacs-media-preview)
+
 (defcustom romacs-agent-log-image-lines 8
   "How many lines tall a sent message's image is shown at most in an
 agent chat; never enlarged, and narrower in a narrower window."
@@ -46,9 +48,9 @@ attachment's chip.")
 in it escaped by a backslash, so `a[0 [image](x.png)' links `image' only.")
 
 (defconst romacs-agent-log-images-regexp
-  (let ((type "\\.\\(?:[pP][nN][gG]\\|[jJ][pP][eE]?[gG]\\|[wW][eE][bB][pP]\\|[gG][iI][fF]\\)"))
+  (let ((type "\\.[a-zA-Z0-9]+"))
     (concat "\\[\\(?:\\\\.\\|[^][\\\n]\\)*\\](\\(?:<\\([^<>\n]+" type "\\)>\\|\\([^ \t\n()<>]+" type "\\)\\))"))
-  "A Markdown link to an image file: its target in group 1, written in
+  "A candidate Markdown file link: its target in group 1, written in
 angle brackets, or else in group 2.  Its label is as
 `romacs-agent-log-images-label-regexp' reads it.")
 
@@ -93,7 +95,7 @@ backslashes before it."
     (cl-oddp n)))
 
 (defun romacs-agent-log-images-links (string &optional start end)
-  "The image links in STRING, or in the current buffer from START to END
+  "The local media links in STRING, or in the current buffer from START to END
 when STRING is nil: (BEG END FILE) each, in order, FILE expanded.  A
 link in code (`romacs-agent-log-images--code') or after an escaping
 backslash is text, not a link."
@@ -107,12 +109,15 @@ backslash is text, not a link."
       (let ((beg (match-beginning 0)) (end (match-end 0)))
         ;; An escaped bracket opens no link; a link with any of it in
         ;; code is none.
-        (unless (or (romacs-agent-log-images--escaped-p text beg)
-                    (seq-some (lambda (range) (and (< beg (cdr range)) (> end (car range)))) code))
-          (push (list (+ offset beg) (+ offset end)
-                      (expand-file-name (or (match-string 1 text) (match-string 2 text))))
-                links)))
-      (setq at (match-end 0)))
+        (setq at end)
+        (let ((file (or (match-string 1 text) (match-string 2 text))))
+          (when (and (not (romacs-agent-log-images--escaped-p text beg))
+                     (not (seq-some (lambda (range) (and (< beg (cdr range)) (> end (car range)))) code))
+                     (not (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" file))
+                     (or (member (downcase (or (file-name-extension file) "")) '("png" "jpg" "jpeg" "webp" "gif"))
+                         (romacs-media-preview-file-p file))
+                     (not (file-remote-p (expand-file-name file))))
+            (push (list (+ offset beg) (+ offset end) (expand-file-name file)) links)))))
     (nreverse links)))
 
 (defun romacs-agent-log-images--width ()
@@ -127,6 +132,7 @@ while no window shows it."
 whole lines: (W ROWS FILE), W its width in pixels and ROWS its height in
 lines; nil when images cannot be shown or FILE's header gives no size."
   (when-let* (((display-images-p))
+              ((not (romacs-media-preview-file-p file)))
               (pixels (romacs-image-header-size file)))
     (let* ((line (default-line-height))
            ;; Whole lines, rounded down: a last row shorter than a line
@@ -141,7 +147,8 @@ above its first and below its last."
                (line (default-line-height))
                (spec (create-image file nil nil :width w :height (* rows line) :ascent 'center
                                    :margin (cons 0 margin))))
-    (mapcar (lambda (row) (propertize " " 'display `((slice 0 ,(* row line) ,w ,line) ,spec)))
+    (mapcar (lambda (row) (propertize " " 'romacs-markdown-link-target (cons (file-name-nondirectory file) file)
+                                    'display `((slice 0 ,(* row line) ,w ,line) ,spec)))
             (number-sequence 0 (1- rows)))))
 
 (defun romacs-agent-log-images--label (file)
@@ -206,11 +213,15 @@ the message's still, for a copy or a search."
          (width (and links (romacs-agent-log-images--width)))
          (shown (and links (romacs-agent-log-images--shown links (or width (* 80 (frame-char-width)))
                                                            romacs-agent-log-image-lines))))
-    (if (null shown) (cons text nil)
+    (if (null links) (cons text nil)
       (let ((text (copy-sequence text)))
-        (pcase-dolist (`(,beg ,end ,file ,_) shown)
-          (add-text-properties beg end (list 'display (romacs-agent-log-images--label file) 'help-echo file) text))
-        (cons text (romacs-agent-log-images--stack (mapcar (lambda (link) (nth 3 link)) shown) width))))))
+        (pcase-dolist (`(,beg ,end ,file) links)
+          (add-text-properties beg end
+                               (list 'romacs-markdown-link-target (cons (file-name-nondirectory file) file)
+                                     'help-echo file) text)
+          (when (or (assq beg shown) (romacs-media-preview-file-p file))
+            (put-text-property beg end 'display (romacs-agent-log-images--label file) text)))
+        (cons text (and shown (romacs-agent-log-images--stack (mapcar (lambda (link) (nth 3 link)) shown) width)))))))
 
 ;;; The composer
 
@@ -244,7 +255,7 @@ IMAGE, its file's, is non-nil."
   (let ((overlay (make-overlay (nth 0 link) (nth 1 link) nil t nil)))
     (overlay-put overlay 'evaporate t)
     (overlay-put overlay 'romacs-agent-log-image (nth 2 link))
-    (when image
+    (when (or image (romacs-media-preview-file-p (nth 2 link)))
       (overlay-put overlay 'display (romacs-agent-log-images--label (nth 2 link)))
       (overlay-put overlay 'help-echo (nth 2 link)))
     overlay))

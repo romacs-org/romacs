@@ -20,6 +20,7 @@
 (require 'romacs-attach-core)
 (require 'romacs-attach-storage)
 (require 'romacs-attach-preview)
+(defvar romacs-complete-file-preview)
 
 ;;;###autoload
 (cl-defun romacs-attach-define-consumer (name &key display (style 'tray) rules max-count max-total
@@ -141,7 +142,7 @@ tray's, else mail's or org's by its mode, else nil."
 (defun romacs-attach-file (file)
   "Attach FILE to the current buffer's tray, or insert it in an inline
 consumer's buffer (mail, org) at point."
-  (interactive (list (read-file-name "Attach file: " nil nil t)))
+  (interactive (let ((romacs-complete-file-preview t)) (list (read-file-name "Attach file: " nil nil t))))
   (let* ((consumer (or (romacs-attach--here) (user-error "Nothing here takes attachments")))
          (declaration (romacs-attach-consumer (car consumer))))
     (if (eq (plist-get declaration :style) 'inline)
@@ -316,10 +317,12 @@ else call FALLBACK, the host's own DEL command."
 `n'/`p' over SIBLINGS.  CONTEXT is the tray host it came from, if any.
 The viewer never takes focus; its keys are a transient map kept while
 they are typed: any other key closes it and runs as usual."
-  (setq romacs-attach--view (list :thing thing :siblings siblings :context context :zoom 1.0))
+  (when romacs-attach--view (romacs-attach-view-quit))
+  (setq romacs-attach--view (list :thing thing :siblings siblings :context context :zoom 1.0
+                                  :map (copy-keymap romacs-attach-view-map)))
   (romacs-attach--view-show)
   (plist-put romacs-attach--view :exit
-             (set-transient-map romacs-attach-view-map
+             (set-transient-map (plist-get romacs-attach--view :map)
                                 (romacs-attach--in-maps '(romacs-attach-view-map) #'romacs-attach-view-quit)
                                 (lambda () (when romacs-attach--view (romacs-attach-view-quit))))))
 
@@ -411,7 +414,7 @@ do), attaching by `org-attach-method'.  An owned file becomes the user's
                     romacs-attach-edit-caption romacs-attach-edit-view romacs-attach-edit-open
                     romacs-attach-edit-quit romacs-attach-view-next romacs-attach-view-previous
                     romacs-attach-view-zoom-in romacs-attach-view-zoom-out romacs-attach-view-zoom-reset
-                    romacs-attach-view-open romacs-attach-view-copy-path romacs-attach-view-quit))
+                    romacs-attach-view-play romacs-attach-view-open romacs-attach-view-copy-path romacs-attach-view-quit))
   (put command 'completion-predicate #'ignore))
 
 ;; With the autoloads, so M-x does not offer them before this file loads,

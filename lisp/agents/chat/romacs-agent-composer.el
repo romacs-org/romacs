@@ -508,6 +508,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
   "C-c C-c" #'romacs-agent-composer-interrupt "C-c C-i" #'romacs-agent-composer-interrupt
   "C-c C-k" #'romacs-agent-composer-interrupt-and-send
   "C-c C-q" #'romacs-agent-composer-queue "C-c C-s" #'romacs-agent-composer-send
+  "C-c C-v" #'romacs-agent-log-attach-view
   "C-c C-a" #'romacs-agent-composer-attach "C-c ?" #'romacs-mode-menu
   "C-c C-m" #'romacs-agent-composer-switch
   "<remap> <romacs-agent-chat-switch>" #'romacs-agent-composer-switch

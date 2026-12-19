@@ -39,6 +39,8 @@
 (require 'romacs-popup)
 (require 'romacs-icons)
 (require 'romacs-complete-state)
+(require 'romacs-media-preview)
+(require 'romacs-key-hint)
 
 ;; Romacs: one panel, as Zed's file finder shows one (its proportions:
 ;; about 11% down, 42% wide); the position moves it and nothing else.
@@ -64,10 +66,10 @@ a prompt alone is one line there and the panel grows upward."
   :group 'romacs-complete
   :type 'number)
 
-(defcustom romacs-complete-file-preview nil
-  "Show an image beside file completion when the current candidate is an image.
+(defcustom romacs-complete-file-preview t
+  "Show local media beside file completion when space permits.
 File readers can bind this while they read a name.  The preview needs
-room beside the completion panel and only reads local images."
+room beside the completion panel.  Playback starts only on request."
   :group 'romacs-complete
   :type 'boolean)
 
@@ -572,12 +574,21 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
 (defun romacs-complete--preview-image (file root columns lines)
   "Make a preview of local FILE within COLUMNS and LINES of ROOT."
   (ignore-error file-error
-    (when-let* ((type (image-supported-file-p file))
+    (when-let* (((not (file-remote-p file)))
+                ((not (find-file-name-handler file 'insert-file-contents)))
+                (type (or (and (romacs-media-preview-file-p file) 'media)
+                          (image-supported-file-p file)))
                 ((file-regular-p file))
-                ((file-readable-p file)))
-      (create-image file type nil :scale 1
-                    :max-width (* (1- columns) (frame-char-width root))
-                    :max-height (* lines (frame-char-height root))))))
+                ((file-readable-p file))
+                ((or (eq type 'media) (null large-file-warning-threshold)
+                     (<= (file-attribute-size (file-attributes (file-truename file)))
+                         large-file-warning-threshold))))
+      (let ((width (* (1- columns) (frame-char-width root)))
+            (height (* lines (frame-char-height root))))
+        (if (eq type 'media)
+            (list 'media file width height)
+          (create-image file type nil :scale 1 :max-width width
+                        :max-height (if (eq type 'gif) (- height (frame-char-height root)) height)))))))
 
 (defun romacs-complete--preview-draw (image placement)
   "Show IMAGE at PLACEMENT, or clear and release the card when IMAGE is nil."
@@ -585,13 +596,29 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
                        (get-buffer romacs-complete--preview-buffer))))
     (with-current-buffer buffer
       (setq-local truncate-lines t mode-line-format nil cursor-type nil)
-      (erase-buffer)
-      (when image (insert-image image " ") (goto-char (point-min))))
+      (unless (if (eq (car image) 'media)
+                  (apply #'romacs-media-preview-resize (cdr image))
+                (romacs-media-preview-refit image))
+        (romacs-media-preview-clear)
+        (erase-buffer)
+        (when image
+          (let ((hint (romacs-key-hint "\\<romacs-complete-map>\\[romacs-complete-play-preview] play/pause")))
+            (if (eq (car image) 'media)
+                (romacs-media-preview-insert (nth 1 image) (nth 2 image) (nth 3 image) hint)
+              (romacs-media-preview-image image)
+              (when (eq (plist-get (cdr image) :type) 'gif) (insert "\n" hint))))
+          (goto-char (point-min)))))
     (if image
         (pcase-let ((`(,anchor ,columns ,lines) placement))
           (romacs-popup-show 'card buffer :anchor anchor :columns columns :lines lines))
       (romacs--release-claim buffer)
       (romacs-popup-hide buffer))))
+
+(defun romacs-complete-play-preview ()
+  "Play or pause the selected local recording or GIF beside the prompt."
+  (interactive)
+  (unless romacs-complete--preview-state (user-error "No file preview"))
+  (romacs-media-preview-toggle (get-buffer romacs-complete--preview-buffer)))
 
 (defun romacs-complete--preview-clear ()
   "Clear the preview as its minibuffer is left or suspended."
@@ -609,7 +636,7 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
       (when (and name (not (file-remote-p name))) (expand-file-name name)))))
 
 (defun romacs-complete--preview ()
-  "Show the current file candidate beside the panel, if it is an image."
+  "Show the current file candidate beside the panel, if it is local media."
   (if-let* ((romacs-complete--file-preview)
             (panel romacs-complete--layer)
             (root (frame-parent panel))

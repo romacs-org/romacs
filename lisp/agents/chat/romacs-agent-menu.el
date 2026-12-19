@@ -543,7 +543,7 @@ reads it where it is, and the chat shows it.  Interactively the
 clipboard's image: the file it was copied from (a screenshot), else the
 image saved once in `romacs-attach-save-directory'.  With a prefix
 argument ASK, when the clipboard holds no image, or in a chat whose
-session takes no commands from here, read a file name with image previews."
+session takes no commands from here, read a file name with media previews."
   (interactive "P" romacs-agent-log-mode)
   (if-let* ((type (and (not ask) (romacs-agent-log--commands-p) (romacs-attach-clipboard-image-type))))
       ;; At the composer's end, unless the draft is sent meanwhile.
@@ -576,6 +576,7 @@ the session, the view."
   "i" ("Interrupt" romacs-agent-log-interrupt :inapt-if (lambda () (not (romacs-agent-log--running-p))))
   "k" ("Interrupt, then send" romacs-agent-log-interrupt-and-send)
   "q" ("Send when the turn ends" romacs-agent-log-queue)
+  "V" ("View attachment" romacs-agent-log-attach-view)
   "A" ("Attach clipboard image" romacs-agent-chat-attach :c-u "attach a file")
   "u" ("Roll back this turn" romacs-agent-chat-rollback :c-u "roll back the last turn"
        :inapt-if (lambda () (not (romacs-agent--harness-free-p romacs-agent-log--session))))
@@ -634,6 +635,7 @@ the session, the view."
 (romacs-agent-log--text-key romacs-agent-log-transcript-map "?" #'romacs-agent-menu-map-popup)
 (romacs-agent-log--text-key romacs-agent-log-transcript-map "u" #'romacs-agent-chat-rollback)
 (romacs-agent-log--text-key romacs-agent-log-transcript-map "D" #'romacs-agent-chat-diff)
+(keymap-set romacs-agent-log-mode-map "C-c C-v" #'romacs-agent-log-attach-view)
 (keymap-set romacs-agent-log-mode-map "C-c C-a" #'romacs-agent-chat-attach)
 (keymap-set romacs-agent-log-mode-map "C-c C-n" #'romacs-agent-chat-new)
 (keymap-set romacs-agent-log-mode-map "C-c C-r" #'romacs-agent-chat-rename)
