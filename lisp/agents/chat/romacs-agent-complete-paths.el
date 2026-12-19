@@ -50,7 +50,7 @@
                         :require '(project romacs-agent-complete-paths)))
        (lambda (done)
          (condition-case failure
-             (funcall finish (isolate-await done) nil)
+             (funcall finish (condition-case nil (isolate-await done) (quit nil)) nil)
            (error (funcall finish nil (error-message-string failure))))))
     (error (funcall finish nil (error-message-string err)))))
 
