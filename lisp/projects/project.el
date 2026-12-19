@@ -2457,11 +2457,11 @@ Returns an object that the API methods can be used with."
 (defun project-any-command (&optional overriding-map prompt-format)
   "Run the next command in the current project.
 
-If the command name starts with `project-', or its symbol has
-property `project-aware', it gets passed the project to use
-with the variable `project-current-directory-override'.
-Otherwise, `default-directory' is temporarily set to the current
-project's root.
+Temporarily set `project-current-directory-override' buffer-locally
+to the current project's root for the duration of the command.
+Unless the command name starts with `project-' or its symbol has
+property `project-aware', also bind `default-directory' to the
+current project's root.
 
 If OVERRIDING-MAP is non-nil, it will be used as
 `overriding-terminal-local-map' to provide shorter bindings
@@ -2473,15 +2473,25 @@ from that map which will take priority over the global ones."
                     (key-binding (read-key-sequence
                                   (format prompt-format (project-root pr)))
                                  t)))
-         (root (project-root pr)))
+         (root (project-root pr))
+         (buffer (current-buffer)))
     (when command
-      (if (when (symbolp command)
-            (or (string-prefix-p "project-" (symbol-name command))
-                (get command 'project-aware)))
-          (let ((project-current-directory-override root))
-            (call-interactively command))
-        (let ((default-directory root))
-          (call-interactively command))))))
+      (let* ((had-local (local-variable-p 'project-current-directory-override buffer))
+             (prev-override (and had-local project-current-directory-override)))
+        (unwind-protect
+            (progn
+              (setq-local project-current-directory-override root)
+              (if (when (symbolp command)
+                    (or (string-prefix-p "project-" (symbol-name command))
+                        (get command 'project-aware)))
+                  (call-interactively command)
+                (let ((default-directory root))
+                  (call-interactively command))))
+          (when (buffer-live-p buffer)
+            (with-current-buffer buffer
+              (if had-local
+                  (setq-local project-current-directory-override prev-override)
+                (kill-local-variable 'project-current-directory-override)))))))))
 
 ;;;###autoload
 (defun project-prefix-or-any-command ()
