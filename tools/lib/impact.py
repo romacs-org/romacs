@@ -217,7 +217,7 @@ PYTHON_ONLY = {
 # The fast loop can test the gate itself without recursively running a gate.
 # These paths still reach everything for acceptance.
 QUICK_TOOLS = {
-    'Makefile': ('test_module_ert', 'test_gate_changed'),
+    'Makefile': ('test_module_ert', 'test_gate_changed', 'test_gate_evidence'),
     'tools/test-ert': ('test_module_ert', 'test_impact'),
     'tools/romacs-lint': ('test_romacs_lint',),
     'tools/dev-check': ('test_dev_check', 'test_dev_receipt'),
