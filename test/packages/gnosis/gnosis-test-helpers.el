@@ -22,23 +22,23 @@
 
 (let ((version gnosis-db-version)
       image)
-  (defun gnosis-test--prepare-db ()
-    "Seed the fixture file before opening the test's own connection.
+  (defun gnosis-test--prepare-db (file)
+    "Seed FILE before opening the test's own connection.
 In batch, keep only the bytes of a closed, freshly initialized database.
 Capture them before any test body can change the file."
-    (let ((reuse (and noninteractive (= version gnosis-db-version))))
+    (let ((reuse (and noninteractive (eql version gnosis-db-version))))
       (if (and reuse image)
           (let ((coding-system-for-write 'no-conversion)
                 (write-region-inhibit-fsync t))
-            (write-region image nil gnosis-test--db-file nil 'silent))
-        (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
+            (write-region image nil file nil 'silent))
+        (let ((gnosis-db (gnosis-sqlite-open file)))
           (unwind-protect (gnosis-db-init)
             (gnosis-sqlite-close gnosis-db)))
         (when reuse
           (setq image
                 (with-temp-buffer
                   (set-buffer-multibyte nil)
-                  (insert-file-contents-literally gnosis-test--db-file)
+                  (insert-file-contents-literally file)
                   (buffer-string))))))))
 
 (defmacro gnosis-test-with-db (&rest body)
@@ -54,7 +54,7 @@ Rebind the database, data directory, and version-control guards."
           (gnosis--id-cache nil))
      (unwind-protect
          (progn
-           (gnosis-test--prepare-db)
+           (gnosis-test--prepare-db gnosis-test--db-file)
            (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
              (unwind-protect (progn ,@body)
                (gnosis-sqlite-close gnosis-db))))
