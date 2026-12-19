@@ -280,6 +280,35 @@ If it can't be found, return nil and don't move point."
       (goto-char (prop-match-beginning match))
     (end-of-line)))
 
+(defun vtable--redisplay-line (table old-object line line-number cache)
+  "Redisplay LINE for OLD-OBJECT in TABLE, preserving point on or after it."
+  (when-let* ((start (save-excursion (vtable-goto-object old-object))))
+    (let* ((orig-point (point))
+           (end (save-excursion
+                  (goto-char start)
+                  (pos-bol 2)))
+           (saved-column (and (<= start orig-point)
+                              (< orig-point end)
+                              (current-column)))
+           (at-end (= orig-point end))
+           (keymap (get-text-property start 'keymap))
+           new-end)
+      (save-excursion
+        (goto-char start)
+        (delete-region start end)
+        (vtable--insert-line table line line-number
+                             (vtable--cache-widths cache)
+                             (vtable--spacer table))
+        (setq new-end (point))
+        (add-text-properties start new-end (list 'keymap keymap
+                                                 'vtable table)))
+      (cond
+       (saved-column
+        (goto-char start)
+        (move-to-column saved-column))
+       (at-end
+        (goto-char new-end))))))
+
 (defun vtable-update-object (table object &optional old-object)
   "Update OBJECT's representation in TABLE.
 If OLD-OBJECT is non-nil, replace OLD-OBJECT with OBJECT and display it.
@@ -314,17 +343,7 @@ TABLE must be at point in the current buffer."
                 (inhibit-modification-hooks t))
             (setcar line object)
             (setcdr line (vtable--compute-cached-line table object))
-            ;; ... and redisplay the line in question.
-            (save-excursion
-              (vtable-goto-object old-object)
-              (let ((keymap (get-text-property (point) 'keymap))
-                    (start (point)))
-                (delete-line)
-                (vtable--insert-line table line line-number
-                                     (vtable--cache-widths cache)
-                                     (vtable--spacer table))
-                (add-text-properties start (point) (list 'keymap keymap
-                                                         'vtable table))))
+            (vtable--redisplay-line table old-object line line-number cache)
             ;; We may have inserted a non-numerical value into a previously
             ;; all-numerical table, so recompute.
             (vtable--recompute-numerical table (cdr line))))
