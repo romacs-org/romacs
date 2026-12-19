@@ -67,7 +67,6 @@ fn x11_session_owns_authenticated_tcp_display_below_artifact_root() {
         .expect("session publishes DISPLAY")
         .to_owned();
     let authority = PathBuf::from(env_value(&session, "XAUTHORITY").expect("session publishes XAUTHORITY"));
-    assert!(display.starts_with("127.0.0.1:"), "DISPLAY was {display}");
     assert!(authority.starts_with(&root));
     assert!(authority.is_file());
     for name in ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"] {
@@ -86,6 +85,11 @@ fn x11_session_owns_authenticated_tcp_display_below_artifact_root() {
         .parent()
         .expect("Xauthority is below an owned session root")
         .to_path_buf();
+
+    // Check the lock-free -displayfd announcement without inspecting shared /tmp.
+    let reported = std::fs::read_to_string(owned_session_root.join("xvfb.stdout"))
+        .expect("read Xvfb display number");
+    assert_eq!(display, format!("127.0.0.1:{}", reported.trim()));
 
     let authenticated = display_tool("xdpyinfo")
         .env("DISPLAY", &display)
