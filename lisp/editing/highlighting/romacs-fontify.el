@@ -644,15 +644,22 @@ crosses block VALID-1 into EDIT-POS; fall back to 0 past two step-backs."
 
 ;;;; Receiving and applying
 
+(defun romacs-fontify--job-decision (snapshot-current setup-matches)
+  "Retry stale snapshots before considering a Font Lock setup mismatch."
+  (cond ((not snapshot-current) 'retry)
+        ((not setup-matches) 'refuse)
+        (t 'accept)))
+
 (defun romacs-fontify--check-job (state &optional message)
-  "Return t if STATE's job and optional MESSAGE still apply.
-Retry a stale snapshot, but refuse workers for a different Font Lock setup."
-  (cond ((not (buffer-snapshot-current-p (aref state 1) (current-buffer)))
-         (romacs-fontify--drop t) nil)
-        ((or (and message (not (equal (nth 2 message) (aref state 3))))
-             (not (romacs-fontify--setup-current-p state)))
-         (romacs-fontify--refuse) nil)
-        (t t)))
+  "Return t if STATE's job and optional MESSAGE still apply."
+  (let* ((current (buffer-snapshot-current-p (aref state 1) (current-buffer)))
+         (matches (and current
+                       (or (null message) (equal (nth 2 message) (aref state 3)))
+                       (romacs-fontify--setup-current-p state))))
+    (pcase (romacs-fontify--job-decision current matches)
+      ('retry (romacs-fontify--drop t) nil)
+      ('refuse (romacs-fontify--refuse) nil)
+      ('accept t))))
 
 (defun romacs-fontify--receive (_sender message)
   "Keep a block of results MESSAGE from a worker, if its buffer still wants it."
