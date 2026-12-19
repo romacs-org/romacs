@@ -42,7 +42,7 @@ for notice in COPYING NOTICE; do
     cmp "$repo/$notice" "$prefix/$notice"
 done
 
-for helper in romacs-vm-gui romacs-keeper romacs-mcp romacs-agent-host romacs-browser romacs-mail romacs-remote romacs-relay romacs-attach-tool; do
+for helper in romacs-vm-gui romacs-keeper romacs-mcp romacs-agent-host romacs-browser romacs-mail romacs-media romacs-remote romacs-relay romacs-attach-tool; do
     if [ ! -f "$prefix/bin/$helper" ] || [ ! -x "$prefix/bin/$helper" ]; then
         echo "smoke-release: FAIL missing executable $prefix/bin/$helper" >&2
         exit 1
