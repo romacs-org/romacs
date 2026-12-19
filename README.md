@@ -1,9 +1,18 @@
-# Romacs
+<p align="center">
+  <a href="https://romacs.org/"><img src="https://raw.githubusercontent.com/romacs-org/.github/main/profile/romacs.svg" width="200" alt="Romacs"></a>
+</p>
 
-An agent-native computing environment built on an Emacs Lisp machine written in Rust.
+<h1 align="center">Romacs</h1>
 
-[About Romacs](https://romacs.org/about) shows how agents work together,
-how I use Romacs to study medicine and how you can extend it while it runs.
+<p align="center">An agent-native computing environment built on an Emacs Lisp machine written in Rust.</p>
+
+<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="https://romacs.org/about">About</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/getting-started.md">Getting started</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/benchmarks.md">Benchmarks</a></p>
+
+[![Mozart (Hardstyle Remix) playing on YouTube in the Romacs browser beside a staged Codex chat about rewriting the Linux kernel as a Romacs extension](https://romacs.org/screenshots/mozart-boot.webp)](https://romacs.org/screenshots/mozart-boot.webp)
+
+I use Romacs to write software, study medicine, read mail and browse the web.
+My agents work in the same buffers I do. We can both change how Romacs works
+while it's running.
 
 ## Install
 
