@@ -41,10 +41,15 @@ impl Preedit {
     #[must_use]
     pub fn finish(mut self, text: &str) -> Self {
         let bidi = BidiInfo::new(text, None);
+        let mut levels = bidi.levels.clone();
+        for paragraph in &bidi.paragraphs {
+            let range = paragraph.range.clone();
+            let reset = bidi.reordered_levels(paragraph, range.clone());
+            levels[range.clone()].copy_from_slice(&reset[range]);
+        }
         self.rtl = bidi.paragraphs.first().is_some_and(|p| p.level.is_rtl());
         for mut cell in std::mem::take(&mut self.cells) {
-            cell.rtl = bidi
-                .levels
+            cell.rtl = levels
                 .get(cell.bytes.start)
                 .is_some_and(unicode_bidi::Level::is_rtl);
             self.split_cluster(text, cell);
@@ -122,6 +127,12 @@ mod tests {
             });
         }
         map.finish(text)
+    }
+
+    #[test]
+    fn trailing_isolate_space_uses_line_direction() {
+        let line = map("a\u{2067}אב \u{2069}", &[0..1, 6..8, 4..6, 8..9, 9..12]);
+        assert!(line.caret(8) < line.caret(9));
     }
 
     #[test]

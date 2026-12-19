@@ -1,7 +1,7 @@
 //! Glyph lookup, page allocation and upload. Cached entries pin their page
 //! for the whole queue submission.
 
-type PreeditMap = std::sync::Arc<romacs_font::preedit::Preedit>;
+type PreeditMap = std::sync::Arc<super::PreeditTiles>;
 
 use super::pages::{AtlasPage, PageAllocResult, PageGpu};
 use super::types::{
@@ -70,7 +70,9 @@ impl WgpuGlyphAtlas {
             entry.material_kind() == material && entry.entry().page() == evicted
         };
         self.atlas_cache.retain(|_, v| !on_page(v.handle.entry));
-        self.atlas_composed_cache.retain(|_, v| !on_page(v.handle.entry));
+        self.atlas_composed_cache.retain(|_, v| {
+            !on_page(v.handle.entry) && !v.preedit.as_ref().is_some_and(|p| p.rest.iter().copied().any(on_page))
+        });
     }
 
     fn allocate_page_slot(
@@ -354,7 +356,7 @@ impl WgpuGlyphAtlas {
 
     fn compose_run(
         &mut self, text: &str, face: Option<&Face>, subpixel: bool, preedit: bool,
-    ) -> Option<(RasterizeResult, Option<PreeditMap>)> {
+    ) -> Option<(RasterizeResult, Option<romacs_font::preedit::Preedit>)> {
         if !preedit {
             let pixels = self.rasterize_shaped_cluster_if_published(text, face, subpixel)
                 .or_else(|| self.rasterize_unpublished_text(text, face, subpixel))?;
@@ -369,7 +371,31 @@ impl WgpuGlyphAtlas {
                     pixel_kind: super::GlyphPixelKind::AlphaMask, advance_width: map.width * self.scale_factor,
                 })
             })?;
-        Some((pixels, Some(std::sync::Arc::new(map.finish(text)))))
+        Some((pixels, Some(map.finish(text))))
+    }
+
+    fn upload_run(
+        &mut self, device: &wgpu::Device, queue: &wgpu::Queue,
+        result: RasterizeResult, map: Option<romacs_font::preedit::Preedit>,
+    ) -> Result<(GlyphAtlasHandle, Option<PreeditMap>), GlyphAtlasError> {
+        let limit = self.atlas_config.max_content_size();
+        let mut rest = Vec::new();
+        // Slice pixels after shaping so joining and overhang survive a page seam.
+        let first = if map.is_some() && limit > 0 && result.width > limit {
+            for x in (limit..result.width).step_by(limit as usize) {
+                let tile = result.columns(x, limit);
+                let entry = self.rasterize_result_to_atlas_entry(device, queue, tile)?;
+                self.atlas_pages.pin(entry, self.frame_number)?;
+                rest.push(entry);
+            }
+            result.columns(0, limit)
+        } else {
+            result
+        };
+        let entry = self.rasterize_result_to_atlas_entry(device, queue, first)?;
+        self.atlas_pages.pin(entry, self.frame_number)?;
+        let handle = GlyphAtlasHandle { entry, advance_width: entry.advance_width() };
+        Ok((handle, map.map(|map| std::sync::Arc::new(super::PreeditTiles { map, rest }))))
     }
 
     fn get_or_create_composed_atlas_result(
@@ -392,6 +418,11 @@ impl WgpuGlyphAtlas {
             self.cache_hits_this_frame += 1;
             let handle = cached.handle;
             self.atlas_pages.pin(handle.entry, self.frame_number)?;
+            if let Some(tiles) = &cached.preedit {
+                for &entry in &tiles.rest {
+                    self.atlas_pages.pin(entry, self.frame_number)?;
+                }
+            }
             return Ok((handle, cached.preedit.clone()));
         }
 
@@ -411,13 +442,7 @@ impl WgpuGlyphAtlas {
         if result.width == 0 || result.height == 0 {
             return Err(GlyphAtlasError::ZeroSize);
         }
-        let entry = self.rasterize_result_to_atlas_entry(device, queue, result)?;
-        self.atlas_pages.pin(entry, self.frame_number)?;
-        let handle = GlyphAtlasHandle {
-            entry,
-            advance_width: entry.advance_width(),
-        };
-
+        let (handle, map) = self.upload_run(device, queue, result, map)?;
         self.atlas_composed_cache.insert(
             cache_key,
             super::CachedComposition {

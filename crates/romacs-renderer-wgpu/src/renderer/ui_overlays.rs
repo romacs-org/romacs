@@ -59,13 +59,13 @@ impl RunExtent {
     }
 }
 
-struct Preview {
+struct Preview<'a> {
     bounds: romacs_display_protocol::Rect,
     origin: f32,
-    map: std::sync::Arc<romacs_font::preedit::Preedit>,
+    map: &'a romacs_font::preedit::Preedit,
 }
 
-impl Preview {
+impl Preview<'_> {
     fn marks(&self, vertices: &mut Vec<RectVertex>, cursor: Option<(usize, usize)>) {
         let Some((a, b)) = cursor else { return };
         let row = self.bounds;
@@ -279,13 +279,14 @@ impl WgpuRenderer {
         atlas: &mut WgpuGlyphAtlas,
         surface_width: u32,
         surface_height: u32,
-    ) {
-        if text.is_empty() { return; }
+    ) -> Option<f32> {
+        if text.is_empty() { return None; }
         let scale = self.scale_factor;
         let screen = px::of(surface_width) / scale;
         let draw = self.parameters([screen, px::of(surface_height) / scale]);
         let face = atlas.default_face();
-        let Some((handle, map)) = atlas.preedit_run(&self.device, &self.queue, text, face.as_deref()) else { return };
+        let (handle, tiles) = atlas.preedit_run(&self.device, &self.queue, text, face.as_deref())?;
+        let map = &tiles.map;
         let extent = RunExtent::of(handle);
         let width = (extent.width() / scale).max(map.width + extent.left_overhang / scale) + 4.0;
         let anchor = if map.rtl { cursor_x - width } else { cursor_x };
@@ -305,14 +306,16 @@ impl WgpuRenderer {
         let center = extent.top.midpoint(extent.bottom) / scale;
         let baseline = cursor_y + (cursor_height - 2.0) * 0.5 - center;
         let y = baseline.round() - atlas.default_font_ascent();
-        let glyph = OverlayGlyph { entry: handle.entry, x: origin, y, color: [1.0; 4] };
-        self.render_overlay_glyphs(view, &[glyph], atlas, &draw);
+        let glyphs: Vec<_> = std::iter::once(handle.entry).chain(tiles.rest.iter().copied())
+            .map(|entry| OverlayGlyph { entry, x: origin, y, color: [1.0; 4] }).collect();
+        self.render_overlay_glyphs(view, &glyphs, atlas, &draw);
+        cursor.map(|(at, _)| origin + map.caret(at))
     }
 
     fn preedit_background(
         &mut self,
         view: &wgpu::TextureView,
-        preview: &Preview,
+        preview: &Preview<'_>,
         cursor: Option<(usize, usize)>,
         draw: &super::draw::DrawParameters,
     ) {

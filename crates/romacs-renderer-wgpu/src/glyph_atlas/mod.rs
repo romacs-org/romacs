@@ -124,9 +124,14 @@ impl GlyphPixelKind {
     }
 }
 
+pub(crate) struct PreeditTiles {
+    pub map: romacs_font::preedit::Preedit,
+    pub rest: Vec<AnyAtlasEntry>,
+}
+
 struct CachedComposition {
     handle: GlyphAtlasHandle,
-    preedit: Option<std::sync::Arc<romacs_font::preedit::Preedit>>,
+    preedit: Option<std::sync::Arc<PreeditTiles>>,
     last_accessed: u64,
 }
 
