@@ -426,7 +426,7 @@ impl FaceTransitions {
         self.prune(now);
         self.phase = self.is_active().then(|| {
             let next = now + super::frame_sched::phase_delay(now - due, period);
-            next - period
+            next.checked_sub(period).expect("the preceding boundary is at or after due")
         });
         true
     }

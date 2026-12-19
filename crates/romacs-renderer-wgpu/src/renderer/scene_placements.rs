@@ -38,7 +38,6 @@ impl WgpuRenderer {
         scale: f32,
     ) -> Result<SceneStats, String> {
         let target = list.targets.last().ok_or("scene draw list has no targets")?;
-        let root = target.id;
         let (pass, installed) = self.scene_placements.passes.entry(id).or_insert_with(|| {
             (ScenePass::new(&self.device, &self.queue, atlas.bind_group_layout()), None)
         });
@@ -61,7 +60,7 @@ impl WgpuRenderer {
             .map_err(|e| e.to_string())?;
         self.queue.submit([encoder.finish()]);
         pass.submitted();
-        let texture = pass.texture(root).ok_or("scene placement drew no root")?;
+        let texture = pass.texture(target.id).ok_or("scene placement drew no root")?;
         let size = [texture.width(), texture.height()];
         if *installed != Some(size) {
             let prepared = ShaderSurfaceCache::prepare_rendered(
@@ -69,7 +68,7 @@ impl WgpuRenderer {
                 self.caches.image.bind_group_layout(),
                 self.caches.image.sampler(),
                 texture.clone(),
-                pass.view(root).ok_or("scene placement drew no root")?.clone(),
+                pass.view(target.id).ok_or("scene placement drew no root")?.clone(),
                 (px::extent64(target.size.width.round()), px::extent64(target.size.height.round())),
                 (size[0], size[1]),
             )?
