@@ -406,8 +406,8 @@ file's or a mode change's, its diff, index and file name lines left out."
 (defun vc-change--hunk-heading (header)
   "HEADER, a hunk's @@ line, in its faces: the function it names apart."
   (let ((heading (propertize header 'face 'vc-change-hunk-heading)))
-    (when (string-match "\\`@@ [^@]* @@ ?" heading)
-      (put-text-property (match-end 0) (length heading) 'face 'vc-change-hunk-context heading))
+    (when-let* ((start (vc-change--hunk-context-start header)))
+      (put-text-property start (length heading) 'face 'vc-change-hunk-context heading))
     heading))
 
 (defun vc-change--indent (start end)

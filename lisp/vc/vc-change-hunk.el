@@ -18,6 +18,13 @@
               :new (string-to-number (match-string 2 header)))
       (list :hunk t :old 1 :new 1))))
 
+(defun vc-change--hunk-context-start (header)
+  "Return the index of the context after HEADER's closing @@, or nil."
+  (save-match-data
+    (when (and (string-match "\\`@@ [^@]* @@ ?" header)
+               (< (match-end 0) (length header)))
+      (match-end 0))))
+
 (defun vc-change--hunk-origin (data prefix)
   "Return (SIDE START SKIP) for a line with PREFIX in hunk DATA.
 Count from START on SIDE, ignoring lines whose prefix is in SKIP."

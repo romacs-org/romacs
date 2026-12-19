@@ -229,8 +229,14 @@ configured only there; views made are killed after."
       (forward-line 1)
       (set-mark (point))
       (forward-line 1)
-      (should-error (vc-change--patch-of '(:file "f") hunk (vc-change--region-lines hunk))
-                    :type 'user-error))))
+      (let ((lines (vc-change--region-lines hunk))
+            (before (buffer-list)))
+        (should (equal lines '(2 . 2)))
+        (should (equal (should-error (vc-change--patch-of '(:file "f") hunk lines)
+                                     :type 'user-error)
+                       (list 'user-error
+                             (format-message "Select through the end of the file: its last line's newline changes"))))
+        (should-not (cl-set-difference (buffer-list) before))))))
 
 (ert-deftest vc-change-visits-the-source ()
   (vc-change-tests--with-repo
