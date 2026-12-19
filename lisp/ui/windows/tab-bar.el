@@ -2031,15 +2031,21 @@ After the tab is created, the hooks in
             (split-window nil window-safe-min-width t)
             (delete-window))))
 
-      (let ((buffer
-             (if (and (functionp tab-bar-new-tab-choice)
-                      (not (memq tab-bar-new-tab-choice '(clone window))))
-                 (funcall tab-bar-new-tab-choice)
-               (if (stringp tab-bar-new-tab-choice)
-                   (or (get-buffer tab-bar-new-tab-choice)
-                       (find-file-noselect tab-bar-new-tab-choice))))))
+      (let* ((new-window (selected-window))
+             (old-buffer (window-buffer new-window))
+             (buffer
+              (if (and (functionp tab-bar-new-tab-choice)
+                       (not (memq tab-bar-new-tab-choice '(clone window))))
+                  (funcall tab-bar-new-tab-choice)
+                (if (stringp tab-bar-new-tab-choice)
+                    (or (get-buffer tab-bar-new-tab-choice)
+                        (find-file-noselect tab-bar-new-tab-choice))))))
         (when (buffer-live-p buffer)
-          (switch-to-buffer buffer))))
+          (switch-to-buffer buffer))
+        (when (and (not (memq tab-bar-new-tab-choice '(t clone window)))
+                   (window-live-p new-window)
+                   (not (eq (window-buffer new-window) old-buffer)))
+          (unrecord-window-buffer new-window old-buffer t))))
 
     (when from-index
       (setf (nth from-index tabs) from-tab))

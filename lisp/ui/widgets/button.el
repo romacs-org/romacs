@@ -427,39 +427,39 @@ is a marker pointing to POS."
   "Return the next button after position POS in the current buffer.
 If COUNT-CURRENT is non-nil, count any button at POS in the search,
 instead of starting at the next button."
+  (let (result)
     (unless count-current
-      ;; Search for the next button boundary.
       (setq pos (next-single-char-property-change pos 'button)))
-    (and (< pos (point-max))
-	 (or (button-at pos)
-	     ;; We must have originally been on a button, and are now in
-	     ;; the inter-button space.  Recurse to find a button.
-	     (next-button pos))))
+    (while (and (< pos (point-max))
+                (not (setq result (button-at pos))))
+      (setq pos (next-single-char-property-change pos 'button)))
+    result))
 
 (defun previous-button (pos &optional count-current)
   "Return the previous button before position POS in the current buffer.
 If COUNT-CURRENT is non-nil, count any button at POS in the search,
 instead of starting at the next button."
-  (let ((button (button-at pos)))
-    (if button
-	(if count-current
-	    button
-	  ;; We started out on a button, so move to its start and look
-	  ;; for the previous button boundary.
-	  (setq pos (previous-single-char-property-change
-		     (button-start button) 'button))
-	  (let ((new-button (button-at pos)))
-	    (if new-button
-		;; We are in a button again; this can happen if there
-		;; are adjacent buttons (or at bob).
-		(unless (= pos (button-start button)) new-button)
-	      ;; We are now in the space between buttons.
-	      (previous-button pos))))
-      ;; We started out in the space between buttons.
-      (setq pos (previous-single-char-property-change pos 'button))
-      (or (button-at pos)
-	  (and (> pos (point-min))
-	       (button-at (1- pos)))))))
+  (let ((button (button-at pos))
+        result)
+    (if (and button count-current)
+        button
+      (when button
+        (let ((start (button-start button)))
+          (setq pos (previous-single-char-property-change start 'button)
+                button (button-at pos))
+          (when button
+            (setq result (unless (= pos start) button)
+                  pos nil))))
+      (while (and pos (not result))
+        (setq pos (previous-single-char-property-change pos 'button))
+        (cond
+         ((setq result (button-at pos)))
+         ((> pos (point-min))
+          (setq pos (1- pos)
+                result (button-at pos)))
+         (t
+          (setq pos nil))))
+      result)))
 
 
 ;;; User commands

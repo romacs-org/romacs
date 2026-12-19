@@ -1928,16 +1928,18 @@ Try this instead: `(use-package %s ...)'"
      (use-package-concat
       (when use-package-compute-statistics
         `((use-package-statistics-gather :use-package ',name nil)))
-      (if (eq use-package-verbose 'errors)
+      (if (or (eq use-package-verbose 'errors)
+              (and debug-on-error (not inhibit-debugger)))
           (use-package-core name args)
-        (condition-case-unless-debug err
+        (condition-case err
             (use-package-core name args)
           (error
-           (ignore
-            (display-warning
-             'use-package
-             (format "Failed to parse package %s: %s"
-                     name (error-message-string err)) :error)))))
+           (display-warning
+            'use-package
+            (format "Failed to parse package %s: %s"
+                    name (error-message-string err))
+            :error)
+           nil)))
       (when use-package-compute-statistics
         `((use-package-statistics-gather :use-package ',name t)))))))
 

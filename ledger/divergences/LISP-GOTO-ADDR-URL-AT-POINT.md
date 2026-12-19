@@ -1,0 +1,5 @@
+## Observable by a package
+
+| # | mechanism | GNU | romacs | why |
+|---|---|---|---|---|
+| LISP-GOTO-ADDR-URL-AT-POINT | URL-before-mail dispatch in `goto-address-at-point` | At pinned oracle `45b0f7699df`, `goto-address-at-point` checks for a URL via `previous-single-char-property-change` on `'goto-address` and `goto-address-url-regexp`, so unfontified buffers and the start of a fontified URL overlay (including `goto-address--button-action`) call `compose-mail` when the URL embeds or precedes an e-mail address on the same line. | `goto-address-at-point` checks `(bounds-of-thing-at-point 'url)` before calling `goto-address-find-address-at-point`, opening the URL via `browse-url-button-open-url` (including `mailto:` URIs) regardless of fontification or cursor offset inside the URL. `test/romacs/lisp/goto-addr-tests.el` | **Upstream, newer than the oracle:** ported from GNU Emacs `3c357f0345e` (bug#82388), newer than pinned oracle `45b0f7699df`; withdraw once the oracle is rebuilt past `3c357f0345e`. | <!-- symbols: goto-address-at-point, goto-address--button-action -->

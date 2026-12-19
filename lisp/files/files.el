@@ -3512,44 +3512,43 @@ If FUNCTION is nil, then it is not called.")
   "Upper limit on `magic-mode-alist' regexp matches.
 Also applies to `magic-fallback-mode-alist'.")
 
-(defun set-auto-mode--find-matching-alist-entry (alist name case-insensitive)
-  "Find first matching entry in ALIST for file NAME.
-
-If CASE-INSENSITIVE, the file system of file NAME is case-insensitive."
-  (let (mode)
+(defun set-auto-mode--matching-alist-modes (alist name case-insensitive)
+  "Return matching mode entries in ALIST for file NAME, in order.
+If CASE-INSENSITIVE is non-nil, the file system of NAME is
+case-insensitive."
+  (let (modes)
     (while name
       (let ((newmode
              (if case-insensitive
-                 ;; Filesystem is case-insensitive.
                  (let ((case-fold-search t))
                    (assoc-default name alist 'string-match))
-               ;; Filesystem is case-sensitive.
                (or
-                ;; First match case-sensitively.
                 (let ((case-fold-search nil))
                   (assoc-default name alist 'string-match))
-                ;; Fallback to case-insensitive match.
                 (and auto-mode-case-fold
                      (let ((case-fold-search t))
                        (assoc-default name alist 'string-match)))))))
-        (when newmode
-          (when mode
-            ;; We had already found a mode but in a (REGEXP MODE t)
-            ;; entry, so we still have to run MODE.  Let's do it now.
-            ;; FIXME: It's kind of ugly to run the function here.
-            ;; An alternative could be to return a list of functions and
-            ;; callers.
-            (set-auto-mode-0 mode t))
-          (setq mode newmode))
         (if (and newmode
                  (not (functionp newmode))
                  (consp newmode)
                  (cadr newmode))
-            ;; It's a (REGEXP MODE t): Keep looking but remember the MODE.
-            (setq mode (car newmode)
-                  name (substring name 0 (match-beginning 0)))
+            (let* ((beg (match-beginning 0))
+                   (mode (car newmode))
+                   (progress (< beg (length name))))
+              (when (and mode (or progress (not (memq mode modes))))
+                (push mode modes))
+              (setq name (and progress (substring name 0 beg))))
+          (when newmode
+            (push newmode modes))
           (setq name nil))))
-    mode))
+    (nreverse modes)))
+
+(defun set-auto-mode--find-matching-alist-entry (alist name case-insensitive)
+  "Find final matching mode entry in ALIST for file NAME.
+If CASE-INSENSITIVE is non-nil, the file system of file NAME is
+case-insensitive."
+  (car (last (set-auto-mode--matching-alist-modes
+              alist name case-insensitive))))
 
 (defun set-auto-mode--apply-alist (alist keep-mode-if-same dir-local)
   "Helper function for `set-auto-mode'.
@@ -3561,26 +3560,25 @@ Return non-nil if the mode was set, nil otherwise.
 DIR-LOCAL non-nil means this call is via directory-locals, and
 extra checks should be done."
   (if buffer-file-name
-      (let (mode
-            (name buffer-file-name)
+      (let ((name buffer-file-name)
             (remote-id (file-remote-p buffer-file-name))
             (case-insensitive-p (file-name-case-insensitive-p
-                                 buffer-file-name)))
+                                 buffer-file-name))
+            was-set)
         ;; Remove backup-suffixes from file name.
         (setq name (file-name-sans-versions name))
         ;; Remove remote file name identification.
         (when (and (stringp remote-id)
                    (string-match (regexp-quote remote-id) name))
           (setq name (substring name (match-end 0))))
-        (setq mode (set-auto-mode--find-matching-alist-entry
-                    alist name case-insensitive-p))
-        (when (and dir-local mode
+        (dolist (mode (set-auto-mode--matching-alist-modes
+                       alist name case-insensitive-p))
+          (if (and dir-local
                    (not (set-auto-mode--dir-local-valid-p mode)))
-          (message "Ignoring invalid mode `%S'" mode)
-          (setq mode nil))
-        (when mode
-          (set-auto-mode-0 mode keep-mode-if-same)
-          t))))
+              (message "Ignoring invalid mode `%S'" mode)
+            (set-auto-mode-0 mode keep-mode-if-same)
+            (setq was-set t)))
+        was-set)))
 
 (defun set-auto-mode--dir-local-valid-p (mode)
   "Say whether MODE can be used in a .dir-local.el `auto-mode-alist'."
@@ -6848,21 +6846,23 @@ If FILE1 or FILE2 does not exist, the return value is unspecified."
                      (find-file-name-handler file2 'file-equal-p))))
     (if handler
         (funcall handler 'file-equal-p file1 file2)
-      (let (f1-attr f2-attr)
-        (and (setq f1-attr (file-attributes (file-truename file1)))
-	     (setq f2-attr (file-attributes (file-truename file2)))
-             (progn
-               ;; Haiku systems change the file's last access timestamp
-               ;; every time `stat' is called.  Make sure to not compare
-               ;; the timestamps in that case.
-               (or (equal f1-attr f2-attr)
-                   (when (and (eq system-type 'haiku)
-                              (consp (nthcdr 4 f1-attr))
-                              (consp (nthcdr 4 f2-attr)))
-                     (ignore-errors
-                       (setcar (nthcdr 4 f1-attr) nil)
-                       (setcar (nthcdr 4 f2-attr) nil))
-	             (equal f1-attr f2-attr)))))))))
+      (let ((f1 (file-truename file1))
+            (f2 (file-truename file2)))
+        (if (string-equal (directory-file-name f1)
+                          (directory-file-name f2))
+            (not (null (file-attributes (if (directory-name-p f2) f2 f1))))
+          (let ((f1-attr (file-attributes f1))
+                f2-attr)
+            (and f1-attr
+                 (setq f2-attr (file-attributes f2))
+                 (or (equal f1-attr f2-attr)
+                     (when (and (eq system-type 'haiku)
+                                (consp (nthcdr 4 f1-attr))
+                                (consp (nthcdr 4 f2-attr)))
+                       (ignore-errors
+                         (setcar (nthcdr 4 f1-attr) nil)
+                         (setcar (nthcdr 4 f2-attr) nil))
+                       (equal f1-attr f2-attr))))))))))
 
 (defun file-in-directory-p (file dir)
   "Return non-nil if DIR is a parent directory of FILE.

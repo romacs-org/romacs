@@ -769,16 +769,17 @@ space does not end a sentence, so don't break a line there."
 
 	;; This is the actual filling loop.
 	(goto-char from)
-	(let (linebeg)
-          (while (< (point) to)
-	    (setq linebeg (point))
-	    (move-to-column (current-fill-column))
-	    (if (when (and (< (point) to) (< linebeg to))
+	(while (< (point) to)
+	  (let* ((linebeg (point))
+		 (fill-col (current-fill-column))
+		 (overshot (> (move-to-column fill-col) fill-col)))
+	    (if (when (and (or (< (point) to) (and (= (point) to) overshot))
+			   (< linebeg to))
 		  ;; Find the position where we'll break the line.
 		  ;; Use an immediately following space, if any.
 		  ;; However, note that `move-to-column' may overshoot
-		  ;; if there are wide characters (Bug#3234).
-		  (unless (> (current-column) (current-fill-column))
+		  ;; if there are wide characters (Bug#3234, Bug#82393).
+		  (unless overshot
 		    (forward-char 1))
 		  (fill-move-to-break-point linebeg)
 		  ;; Check again to see if we got to the end of

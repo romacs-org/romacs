@@ -1707,6 +1707,7 @@ recommended to enable `electric-pair-mode' with this mode."
 (defconst c-ts-mode--c-or-c++-regexp
   (eval-when-compile
     (let ((id "[a-zA-Z_][a-zA-Z0-9_]*") (ws "[ \t]+") (ws-maybe "[ \t]*")
+          (ws-nls-maybe "[ \t\n]*")
           (headers '("string" "string_view" "iostream" "map" "unordered_map"
                      "set" "unordered_set" "vector" "tuple")))
       (concat "^" ws-maybe "\\(?:"
@@ -1714,7 +1715,7 @@ recommended to enable `electric-pair-mode' with this mode."
               "\\|" id "::"
               "\\|" id ws-maybe "=\\)"
               "\\|" "\\(?:inline" ws "\\)?namespace"
-              "\\(?:" ws "\\(?:" id "::\\)*" id "\\)?" ws-maybe "{"
+              "\\(?:" ws "\\(?:" id "::\\)*" id "\\)?" ws-nls-maybe "{"
               "\\|" "class"     ws id
               "\\(?:" ws "final" "\\)?" ws-maybe "[:{;\n]"
               "\\|" "struct"     ws id "\\(?:" ws "final" ws-maybe "[:{\n]"
