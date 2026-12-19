@@ -153,4 +153,65 @@
         (should (= calls 1))
         (should seen-inhibit)))))
 
+(ert-deftest romacs-window-sides-check-rejects-side-main-window ()
+  (with-temp-buffer
+    (let ((side-buffer (current-buffer)))
+      (save-window-excursion
+        (delete-other-windows)
+        (let* ((main (selected-window))
+               (side (display-buffer-in-side-window
+                      side-buffer '((side . right)))))
+          (should-not (window--sides-check-failed (selected-frame)))
+          (should (eq (window-parameter side 'window-side) 'right))
+          (let ((err (should-error
+                      (let ((ignore-window-parameters t))
+                        (delete-window main))
+                      :type 'error)))
+            (should (string-match-p
+                     "Main window of frame .* was marked as side window"
+                     (error-message-string err))))
+          (should (eq (window-main-window) side))
+          (should-not (window-parameter side 'window-side))
+          (should (window-live-p (split-window side))))))))
+
+(ert-deftest romacs-window-sides-check-clears-side-after-delete-other-windows ()
+  (with-temp-buffer
+    (let ((side-buffer (current-buffer)))
+      (save-window-excursion
+        (delete-other-windows)
+        (let ((side (display-buffer-in-side-window
+                     side-buffer '((side . bottom)))))
+          (let ((err (should-error
+                      (let ((ignore-window-parameters t))
+                        (delete-other-windows side))
+                      :type 'error)))
+            (should (string-match-p
+                     "Main window of frame .* was marked as side window"
+                     (error-message-string err))))
+          (should (eq (window-main-window) side))
+          (should-not (window-parameter side 'window-side))
+          (should (window-live-p (split-window side))))))))
+
+(ert-deftest romacs-tab-bar-move-window-to-tab-rejects-side-only-tab ()
+  (require 'tab-bar)
+  (with-temp-buffer
+    (let ((side-buffer (current-buffer))
+          (initial-tabs (copy-tree (funcall tab-bar-tabs-function))))
+      (unwind-protect
+          (save-window-excursion
+            (delete-other-windows)
+            (let* ((main (selected-window))
+                   (side (display-buffer-in-side-window
+                          side-buffer '((side . right)))))
+              (select-window main)
+              (let ((err (should-error (tab-bar-move-window-to-tab)
+                                       :type 'error)))
+                (should (string-match-p
+                         "Main window of frame .* was marked as side window"
+                         (error-message-string err))))
+              (should (eq (window-main-window) side))
+              (should-not (window-parameter side 'window-side))
+              (should (window-live-p (split-window side)))))
+        (set-frame-parameter nil 'tabs initial-tabs)))))
+
 ;;; window-tests.el ends here

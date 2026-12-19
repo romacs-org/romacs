@@ -1328,13 +1328,18 @@ START is the first character no earlier match preserved."
     ;; Start is first char not preserved by previous match.
     (if (not (re-search-forward regexp rend 'move))
 	(delete-region start rend)
-      (let ((end (save-excursion (goto-char (match-beginning 0))
-				 (forward-line 0)
-				 (point))))
-	;; Now end is first char preserved by the new match.
-	(if (< start end)
-	    (delete-region start end))))
-    (setq start (replace--keep-lines-step rend))))
+      (when (>= (point) start)
+	(let ((end (save-excursion (goto-char (match-beginning 0))
+				   (forward-line 0)
+				   (point))))
+	  ;; Now end is first char preserved by the new match.
+	  (if (< start end)
+	      (delete-region start end)))
+	(setq start (save-excursion (forward-line 1) (point)))))
+    ;; If the match was empty, avoid matching again at same place.
+    (and (< (point) rend)
+	 (= (match-beginning 0) (match-end 0))
+	 (forward-char 1))))
 
 (defun replace--keep-lines-step (rend)
   "Return the first character a `keep-lines' match did not preserve.
