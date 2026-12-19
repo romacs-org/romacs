@@ -329,13 +329,17 @@ impl RenderApp {
     /// Advance each transition in its own window, waking at the earliest deadline.
     fn service_face_transitions(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
         self.frame_windows.windows.values_mut().filter_map(|window| {
+            if !window.render.compositor.face_transitions.redraw_pending() {
+                return None;
+            }
+            let period = super::frame_sched::frame_interval(Self::window_max_rate(window));
             let compositor = &mut window.render.compositor;
-            if compositor.face_transitions.tick(now) {
+            if compositor.face_transitions.tick(now, period) {
                 compositor.current_scene_generation = super::frame_state::next_scene_generation();
                 window.render.mark_dirty();
                 window.request_redraw();
             }
-            window.render.compositor.face_transitions.deadline()
+            window.render.compositor.face_transitions.deadline(period)
         }).min()
     }
 
