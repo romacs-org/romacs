@@ -140,7 +140,11 @@ fn wait_deadline(wait: &Wait) -> Option<Instant> {
 
 fn wake_at(wait: &Wait, now: Instant, sample: &BTreeMap<RawFd, i16>) -> Option<Woke> {
     let due = wait_deadline(wait).is_some_and(|deadline| deadline <= now);
-    let Wait::Poll { fds, .. } = wait else { return due.then_some(Woke::ClaimDeadline) };
+    let fds = match wait {
+        Wait::Poll { fds, .. } => fds,
+        Wait::Claim(_) => return None,
+        Wait::ClaimUntil { .. } => return due.then_some(Woke::ClaimDeadline),
+    };
     let always = libc::POLLERR | libc::POLLHUP | libc::POLLNVAL;
     let events: Vec<_> = fds.iter().map(|(fd, mask)| sample[fd] & (mask | always)).collect();
     (due || events.iter().any(|&event| event != 0)).then_some(Woke::Polled(events))
