@@ -580,7 +580,7 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
                     :max-height (* lines (frame-char-height root))))))
 
 (defun romacs-complete--preview-draw (image placement)
-  "Show IMAGE at PLACEMENT, or clear the card when IMAGE is nil."
+  "Show IMAGE at PLACEMENT, or clear and release the card when IMAGE is nil."
   (when-let* ((buffer (if image (get-buffer-create romacs-complete--preview-buffer)
                        (get-buffer romacs-complete--preview-buffer))))
     (with-current-buffer buffer
@@ -590,6 +590,7 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
     (if image
         (pcase-let ((`(,anchor ,columns ,lines) placement))
           (romacs-popup-show 'card buffer :anchor anchor :columns columns :lines lines))
+      (romacs--release-claim buffer)
       (romacs-popup-hide buffer))))
 
 (defun romacs-complete--preview-clear ()
