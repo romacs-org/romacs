@@ -439,7 +439,6 @@ affixation it saw pushed on the list in cell ASKED."
                (lambda (&rest fields) (setq made (plist-get fields :options)) (apply #'romacs-agent--make fields)))
               ((symbol-function 'romacs-agent--launch) #'ignore)
               ((symbol-function 'romacs-agent--attach) #'ignore)
-              ((symbol-function 'romacs-agent--when-attached) #'ignore)
               ((symbol-function 'romacs-agent--argv) #'ignore))
       (romacs-agent-start root nil nil "claude" nil)
       (should (equal (plist-get made :model) "a"))

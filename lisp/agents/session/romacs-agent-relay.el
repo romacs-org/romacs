@@ -275,15 +275,6 @@ cheap enough for a redraw (`M-x romacs-services')."
 \(`romacs-agent--resume-now'), and its old run's end resumes none
 \(`romacs-agent--sentinel').")
 
-(defun romacs-agent--when-attached (session function &optional tries)
-  "Call FUNCTION once SESSION is attached, if it is within a launch's
-window (`romacs-agent--launch-tries'), as long as attaching is tried."
-  (if (process-live-p (romacs-agent-connection session))
-      (funcall function)
-    (let ((tries (or tries romacs-agent--launch-tries)))
-      (when (> tries 0)
-        (run-at-time 0.1 nil #'romacs-agent--when-attached session function (1- tries))))))
-
 (defun romacs-agent-tools--start-time (pid)
   "When process PID started, in clock ticks since boot: field 22 of its
 `/proc/PID/stat', as its supervisor keeps its own (`startTime'), or nil."
@@ -333,26 +324,60 @@ first attachment during startup.  TRIES is nil on the initial request."
   (cond ((or cancelled attached) 'stop)
         ((and (null tries) (eq state 'starting)) 'wait)))
 
-(defun romacs-agent--retry-stop (session connection tries)
-  "Retry stopping SESSION on CONNECTION while its supervisor may appear.
-TRIES counts the remaining retries, nil before the first retry."
-  (cond ((eql tries 0)
-         (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session)))
-        ((or tries (process-live-p connection) (eq (romacs-agent-state session) 'starting)
-             (when-let* ((socket (romacs-agent-host-socket session))) (romacs-agent--listening-p socket)))
-         (run-at-time 0.1 nil #'romacs-agent--stop-when-ready session connection
-                      (1- (or tries romacs-agent--launch-tries))))))
+(defvar romacs-agent--pending-stops (make-hash-table :test #'eq :weakness 'key)
+  "Map each session to its pending stop request (TARGET . TRIES).
+TARGET is `wait' until first attachment, otherwise the original connection.
+A new launch or stop invalidates the timer by removing or replacing its pair.")
 
-(defun romacs-agent--stop-when-ready (session connection &optional tries)
-  "Stop SESSION once its supervisor publishes its PID, with TRIES retries left.
-Cancellation survives a lost attachment.  An ordinary stop ends with
-CONNECTION so a later run cannot be stopped by this request."
-  (let ((attached (and (eq connection (romacs-agent-connection session)) (process-live-p connection))))
-    (pcase (romacs-agent--stop-action (romacs-agent-cancelled session) attached
-                                     (romacs-agent-state session) tries)
-      ('wait (romacs-agent--when-attached session (lambda () (romacs-agent--stop-harness session))))
-      ('stop (unless (romacs-agent--stop-detached session)
-               (romacs-agent--retry-stop session connection tries))))))
+(defun romacs-agent--next-stop-retry (tries expected limit)
+  "Return the next retry count, `exhausted', or nil to let the stop expire.
+Start with LIMIT tries only for an EXPECTED supervisor.  Once retrying,
+keep counting down TRIES even if the attachment disappears."
+  (cond ((eql tries 0) 'exhausted)
+        ((or tries expected) (1- (or tries limit)))))
+
+(defun romacs-agent--schedule-stop (session target tries expected)
+  "Retry SESSION's stop for TARGET with TRIES left if a host is EXPECTED.
+Only report exhaustion when trying to stop a supervisor, not when
+waiting for a first attachment that never came."
+  (pcase (romacs-agent--next-stop-retry tries expected romacs-agent--launch-tries)
+    ('exhausted
+     (unless (eq target 'wait)
+       (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session))))
+    ((and (pred integerp) next)
+     (let ((request (cons target next)))
+       (puthash session request romacs-agent--pending-stops)
+       (run-at-time 0.1 nil #'romacs-agent--stop-when-ready session request)))))
+
+(defun romacs-agent--stop-when-ready (session request)
+  "Continue REQUEST only if it still belongs to SESSION's current launch."
+  (when (eq request (gethash session romacs-agent--pending-stops))
+    (remhash session romacs-agent--pending-stops)
+    (pcase request
+      (`(wait . ,tries)
+       (if (process-live-p (romacs-agent-connection session))
+           (romacs-agent--stop-harness session)
+         (romacs-agent--schedule-stop session 'wait tries t)))
+      (`(,connection . ,tries) (romacs-agent--try-stop session connection tries)))))
+
+(defun romacs-agent--try-stop (session connection tries)
+  "Stop SESSION on CONNECTION, with TRIES left or nil for a new request.
+A cancellation takes over a pending startup stop even if attachment
+failed and marked the session ended before its supervisor listened."
+  (let ((attached (and (eq connection (romacs-agent-connection session)) (process-live-p connection)))
+        (state (romacs-agent-state session))
+        (pending (gethash session romacs-agent--pending-stops)))
+    (pcase (romacs-agent--stop-action (romacs-agent-cancelled session) attached state tries)
+      ('wait (romacs-agent--schedule-stop session 'wait nil t))
+      ('stop
+       (remhash session romacs-agent--pending-stops)
+       (unless (romacs-agent--stop-detached session)
+         (romacs-agent--schedule-stop
+          session connection tries
+          (and (null tries)
+               (or pending attached (eq state 'starting)
+                   (when-let* ((socket (romacs-agent-host-socket session)))
+                     (romacs-agent--listening-p socket))))))))))
 
 (defun romacs-agent--stop-harness (session)
   "Stop SESSION's current harness without changing its stop or watch
@@ -360,7 +385,7 @@ records: its unit (its cgroup, everything in it), or, run detached, its
 supervisor and what it started (`romacs-agent--term-detached')."
   (if-let* ((unit (romacs-agent-unit session)))
       (call-process "systemctl" nil 0 nil "--user" "stop" unit)
-    (romacs-agent--stop-when-ready session (romacs-agent-connection session))))
+    (romacs-agent--try-stop session (romacs-agent-connection session) nil)))
 
 (defun romacs-agent--stop-then (session then)
   "Stop SESSION's harness, then call THEN: once its unit is gone, as the

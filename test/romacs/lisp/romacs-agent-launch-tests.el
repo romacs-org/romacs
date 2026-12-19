@@ -132,9 +132,31 @@ whatever TMPDIR is); `delivered' collects wakes."
 
 (ert-deftest romacs-agent-launch-waits-for-attach-as-long-as-it-tries ()
   (let ((scheduled nil) (session (romacs-agent--make :id "x" :harness 'claude)))
-    (cl-letf (((symbol-function 'run-at-time) (lambda (_time _repeat _fn _s _f tries) (push tries scheduled))))
-      (romacs-agent--when-attached session #'ignore))
+    (cl-letf (((symbol-function 'run-at-time)
+               (lambda (_time _repeat _fn _s request) (push (cdr request) scheduled))))
+      (romacs-agent--stop-harness session))
     (should (equal scheduled (list (1- romacs-agent--launch-tries))))))
+
+(ert-deftest romacs-agent-launch-new-turn-expires-waiting-stop ()
+  (romacs-agent-launch-tests--with
+    (let ((new (make-pipe-process :name "next-turn" :noquery t))
+          timer stopped)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-agent--argv) #'ignore)
+                    ((symbol-function 'romacs-agent--launch) #'ignore)
+                    ((symbol-function 'romacs-agent--attach)
+                     (lambda (session _) (setf (romacs-agent-connection session) new)))
+                    ((symbol-function 'romacs-agent--stop-detached)
+                     (lambda (session) (setq stopped session))))
+            (cl-letf (((symbol-function 'run-at-time)
+                       (lambda (_time _repeat fn &rest args) (setq timer (cons fn args)))))
+              (romacs-agent--stop-harness child))
+            (should timer)
+            (romacs-agent--turn child "go")
+            (should (eq (romacs-agent-connection child) new))
+            (apply (car timer) (cdr timer))
+            (should-not stopped))
+        (delete-process new)))))
 
 (ert-deftest romacs-agent-launch-a-restart-knows-it-never-started ()
   (romacs-agent-launch-tests--with
@@ -218,7 +240,6 @@ whatever TMPDIR is); `delivered' collects wakes."
                   ((symbol-function 'romacs-agent--argv) (lambda (&rest _) '("harness")))
                   ((symbol-function 'romacs-agent--launch) (lambda (session &rest _) (push (romacs-agent-id session) launched)))
                   ((symbol-function 'romacs-agent--attach) #'ignore)
-                  ((symbol-function 'romacs-agent--when-attached) #'ignore)
                   ((symbol-function 'romacs-agent--no-supervisor) #'ignore))
           (let ((session (romacs-agent-start root nil nil "claude")))
             (should (equal launched (list (romacs-agent-id session)))))
