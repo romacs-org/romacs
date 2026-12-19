@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'romacs-agent-composer)
+(require 'romacs-agent-complete)
 (require 'romacs-agent-log-source)
 
 (ert-deftest romacs-agent-complete-boundaries ()
@@ -53,3 +54,22 @@
         (romacs-agent-complete-accept (car (romacs-agent-complete-candidates)))
         (should (equal (buffer-string) "try $review now"))
         (should (looking-at "now"))))))
+
+(ert-deftest romacs-agent-complete-hidden-draft ()
+  (with-temp-buffer
+    (insert "/cl\nkeep this")
+    (narrow-to-region 1 4)
+    (should-not (romacs-agent-complete--token))))
+
+(ert-deftest romacs-agent-complete-numeric-reference ()
+  (with-temp-buffer
+    (setq-local romacs-agent-log--session (romacs-agent--make :cwd "/tmp/"))
+    (let ((chat (current-buffer)))
+      (with-temp-buffer
+        (require 'romacs-agent-complete-issues)
+        (setq-local romacs-agent-composer--chat chat
+                    romacs-agent-complete-issues--cache '("/tmp/" ("#123" "Other") ("#12" "Exact")))
+        (insert "fix #12")
+        (should (equal (car (romacs-agent-complete-candidates)) '("#12" "Exact")))
+        (delete-char -1)
+        (should (equal (caar (romacs-agent-complete-candidates)) "#1"))))))

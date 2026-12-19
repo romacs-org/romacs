@@ -5,7 +5,6 @@
 
 (require 'romacs-orderless)
 (require 'romacs-agent-log-core)
-(require 'romacs-agent-complete-ui)
 
 (autoload 'romacs-agent-complete-slash "romacs-agent-complete-slash")
 (autoload 'romacs-agent-complete-skills "romacs-agent-complete-skills")
@@ -25,7 +24,7 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
 
 (defun romacs-agent-complete--token ()
   "Return (START TRIGGER QUERY) for a complete word ending at point."
-  (when (or (eobp) (memq (char-after) '(?\s ?\t ?\n)))
+  (when (and (not (buffer-narrowed-p)) (or (eobp) (memq (char-after) '(?\s ?\t ?\n))))
     (save-excursion
       (let ((end (point)))
         (skip-chars-backward "^ \t\n" (max (point-min) (- end 512)))
@@ -76,7 +75,13 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
               (source (alist-get trigger romacs-agent-complete-sources))
               (session (romacs-agent-complete--session trigger))
               (query (nth 2 token)))
-    (romacs-agent-complete--filter (funcall source session query) trigger query)))
+    (let* ((rows (romacs-agent-complete--filter (funcall source session query) trigger query))
+           (text (concat (char-to-string trigger) query))
+           (exact (assoc text rows)))
+      (cond (exact (cons exact (remq exact rows)))
+            ((and rows (eq trigger ?#) (string-match-p "\\`[0-9]+\\'" query))
+             (cons (list text "Keep this issue number") rows))
+            (t rows)))))
 
 (defun romacs-agent-complete-accept (row)
   "Accept a current ROW without sending the draft."
@@ -101,15 +106,13 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
           :annotation-function (lambda (text) (concat "  " (cadr (assoc text rows))))
           :exclusive 'no)))
 
+(defvar-local romacs-agent-complete-refresh-function nil
+  "Function to refresh active draft completion after discovery.")
+
 (defun romacs-agent-complete-refresh ()
   "Refresh completion in the originating composer after discovery."
-  (when (derived-mode-p 'romacs-agent-composer-mode)
-    (romacs-agent-complete-ui-update)))
-
-(defun romacs-agent-complete-setup ()
-  "Enable completion in this agent composer."
-  (add-hook 'completion-at-point-functions #'romacs-agent-complete-at-point nil t)
-  (romacs-agent-complete-ui-setup))
+  (when romacs-agent-complete-refresh-function
+    (funcall romacs-agent-complete-refresh-function)))
 
 (provide 'romacs-agent-complete)
 ;;; romacs-agent-complete.el ends here

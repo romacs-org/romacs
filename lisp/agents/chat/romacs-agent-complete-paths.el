@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'romacs-agent-core)
+(defvar romacs-agent-composer--chat)
 (require 'seq)
 (require 'subr-x)
 
@@ -47,7 +48,9 @@
   (unless (and (equal dir (car romacs-agent-complete-paths--cache))
                (< (- (float-time) (cadr romacs-agent-complete-paths--cache)) 60))
     (let* ((buffer (current-buffer))
-           (cache (setq romacs-agent-complete-paths--cache (list dir (float-time)))))
+           (prior (and (equal dir (car romacs-agent-complete-paths--cache))
+                       (cddr romacs-agent-complete-paths--cache)))
+           (cache (setq romacs-agent-complete-paths--cache (cons dir (cons (float-time) prior)))))
       (when (fboundp 'isolate-spawn)
         (condition-case err
             (isolate-on-done
@@ -87,9 +90,9 @@
 
 (defun romacs-agent-complete-paths--buffers (dir suffix seen)
   "Build recent buffer rows relative to DIR with SUFFIX, recording SEEN paths."
-  (let (region rows)
+  (let (region modified files others)
     (dolist (buffer (seq-take (buffer-list) 100))
-      (unless (or (eq buffer (current-buffer))
+      (unless (or (eq buffer (current-buffer)) (eq buffer (bound-and-true-p romacs-agent-composer--chat))
                   (string-match-p "\\` \\|[[:cntrl:]]" (buffer-name buffer)))
         (with-current-buffer buffer
           (let* ((file (buffer-file-name))
@@ -103,13 +106,14 @@
                                   buffer nil (romacs-agent-complete-paths--region)))))
             (unless (or (gethash path seen) (string-match-p "[[:cntrl:]]" path))
               (puthash path t seen)
-              (push (if live
-                        (list (concat "@" path suffix) (if file "modified buffer" "live buffer")
-                              (romacs-agent-complete-paths--reference buffer suffix))
-                      (list (concat "@" path suffix) "open file"))
-                    rows))))))
+              (let ((text (concat "@" path suffix)))
+                (if live
+                    (let ((row (list text (if file "modified buffer" "live buffer")
+                                     (romacs-agent-complete-paths--reference buffer suffix))))
+                      (if file (push row modified) (push row others)))
+                  (push (list text "open file") files))))))))
     (when region (puthash "region" t seen))
-    (if region (cons region (nreverse rows)) (nreverse rows))))
+    (nconc (and region (list region)) (nreverse modified) (nreverse files) (nreverse others))))
 
 (defun romacs-agent-complete-paths--matches (query table)
   "Find literal or abbreviated QUERY matches in TABLE."

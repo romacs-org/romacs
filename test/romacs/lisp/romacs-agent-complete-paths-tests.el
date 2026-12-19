@@ -60,3 +60,11 @@
       (kill-buffer source))))
 
 ;;; romacs-agent-complete-paths-tests.el ends here
+
+(ert-deftest romacs-agent-complete-paths-expiry ()
+  (with-temp-buffer
+    (setq romacs-agent-complete-paths--cache '("/tmp/" 0 "seen.el"))
+    (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) 'pending))
+              ((symbol-function 'isolate-on-done) (lambda (&rest _) nil)))
+      (should (equal (romacs-agent-complete-paths--files "/tmp/") '("seen.el")))
+      (should-not (romacs-agent-complete-paths--files "/elsewhere/")))))

@@ -8,10 +8,8 @@
 (require 'seq)
 (require 'subr-x)
 
-(declare-function romacs-agent-complete-candidates "romacs-agent-complete" ())
-(declare-function romacs-agent-complete-accept "romacs-agent-complete" (row))
+(require 'romacs-agent-complete)
 (declare-function romacs-agent-composer-refresh-header "romacs-agent-composer" (chat &optional width))
-(defvar romacs-agent-composer--chat)
 
 (defvar-local romacs-agent-complete-ui--rows nil
   "Current candidates, enabling the completion keys while shown.")
@@ -134,10 +132,10 @@ measured GLYPH width and ROW height, then request whole frame cells."
   "RET" #'romacs-agent-complete-ui-choose
   "C-g" #'romacs-agent-complete-ui-dismiss "<escape>" #'romacs-agent-complete-ui-dismiss)
 
-(defun romacs-agent-complete-ui--show (rows)
+(defun romacs-agent-complete-ui--show (rows &optional reset)
   (let ((old (nth romacs-agent-complete-ui--index romacs-agent-complete-ui--rows)))
     (setq romacs-agent-complete-ui--rows rows
-          romacs-agent-complete-ui--index (or (and old (seq-position rows old #'equal)) 0))
+          romacs-agent-complete-ui--index (or (and old (not reset) (seq-position rows old #'equal)) 0))
     (if (romacs-agent-complete-ui--draw)
         (unless old (romacs-agent-complete-ui--header))
       (romacs-agent-complete-ui--hide))))
@@ -151,8 +149,9 @@ measured GLYPH width and ROW height, then request whole frame cells."
 
 (defun romacs-agent-complete-ui-update ()
   "Refresh completion after typing or when candidates arrive asynchronously."
-  (let ((state (romacs-agent-complete-ui--state)))
-    (unless (equal state romacs-agent-complete-ui--stamp)
+  (let* ((state (romacs-agent-complete-ui--state))
+         (changed (not (equal state romacs-agent-complete-ui--stamp))))
+    (when changed
       (setq romacs-agent-complete-ui--dismissed nil
             romacs-agent-complete-ui--stamp state))
     (if-let* ((rows (and (not romacs-agent-complete-ui--dismissed)
@@ -161,7 +160,7 @@ measured GLYPH width and ROW height, then request whole frame cells."
                          (not (use-region-p))
                          (romacs-agent-complete-candidates)))
               ((not (romacs-agent-complete-ui--submitted-p (car rows)))))
-        (romacs-agent-complete-ui--show rows)
+        (romacs-agent-complete-ui--show rows changed)
       (romacs-agent-complete-ui--hide))))
 
 (defun romacs-agent-complete-ui--after-command ()
@@ -182,6 +181,8 @@ measured GLYPH width and ROW height, then request whole frame cells."
 
 (defun romacs-agent-complete-ui-setup ()
   "Enable completion in this composer while keeping its ordinary keys."
+  (add-hook 'completion-at-point-functions #'romacs-agent-complete-at-point nil t)
+  (setq-local romacs-agent-complete-refresh-function #'romacs-agent-complete-ui-update)
   (setq-local minor-mode-overriding-map-alist
               (cons (cons 'romacs-agent-complete-ui--rows romacs-agent-complete-ui-map)
                     minor-mode-overriding-map-alist))

@@ -26,7 +26,7 @@
 (require 'romacs-attach)
 (require 'romacs-agent-log-attach)
 (require 'romacs-agent-composer-slash)
-(require 'romacs-agent-complete)
+(autoload 'romacs-agent-complete-ui-setup "romacs-agent-complete-ui")
 
 (autoload 'romacs-agent-log--submit "romacs-agent-log-draft")
 (autoload 'romacs-agent-log-interrupt "romacs-agent-log")
@@ -201,13 +201,13 @@ and the keys that fit."
                             (propertize " · " 'face 'romacs-agent-composer-hint)))
          (left (if (string-empty-p meta) mark (concat mark "  " meta)))
          (room (max 0 (- width (string-width left) 5)))
-         (right (if romacs-agent-complete-ui--rows
+         (right (if (bound-and-true-p romacs-agent-complete-ui--rows)
                     (romacs-input-format-hints
                      '((romacs-agent-complete-ui-choose . "choose")
                        (romacs-agent-complete-ui-next . "next")
                        (romacs-agent-complete-ui-dismiss . "dismiss")) room "  ")
                   (romacs-agent-composer--hints room editing (cdddr slash)))))
-    (romacs-input-format-header left (and right (concat right "  ")) width)))
+    (romacs-input-format-header left (and right (concat right "   ")) width)))
 
 (defun romacs-agent-composer--attach-lines (buffer columns)
   "Visual text rows occupied by BUFFER's attachment chip tray at COLUMNS.
@@ -523,7 +523,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
 (define-derived-mode romacs-agent-composer-mode fundamental-mode "Compose"
   "Major mode for a chat's floating glass composer."
   (buffer-enable-undo)
-  (romacs-agent-complete-setup)
+  (romacs-agent-complete-ui-setup)
   (setq-local mode-line-format nil
               truncate-lines nil
               word-wrap t
