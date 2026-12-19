@@ -105,6 +105,28 @@
       (should (eq (eval passed t) :outer)))
     (should (eq (car (romacs-compile-passes-tests--pre `(,name reference))) 'let))))
 
+(ert-deftest romacs-compile-inline-preserves-body-bindings ()
+  "A caller's local or file declaration must not expose a defsubst's locals."
+  (dolist (binding '((let ((pass-local :inner)))
+                     (let* ((value :inner) (pass-local value)))
+                     (let (pass-local))))
+    (let* ((name (make-symbol "pass-read"))
+           (romacs-compile--functions nil)
+           (romacs-compile--sources nil)
+           (romacs-compile--emitted nil)
+           (byte-compile-bound-variables nil)
+           (call `(,name (lambda () pass-local)))
+           (caller `(let ((pass-local :outer)) ,call)))
+      (romacs-compile--file-form
+       (romacs-compile-passes-tests--pre
+        `(defsubst ,name (read-it) (,@binding (funcall read-it)))))
+      (should (eq (car (romacs-compile-passes-tests--pre call)) 'let))
+      (should (eq :outer (eval (romacs-compile-passes-tests--pre
+                                `(progn (defvar pass-local) ,caller)) t)))
+      (romacs-compile--file-form '(defvar pass-local))
+      (should (eq :outer (eval (romacs-compile-passes-tests--pre caller)
+                               byte-compile-bound-variables))))))
+
 ;;; Constant folding
 
 (ert-deftest romacs-compile-folds-pure-calls-on-constants ()
