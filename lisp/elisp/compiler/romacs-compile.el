@@ -44,8 +44,7 @@ compile-time definition, held here and never installed.")
 (defvar romacs-compile--not-inlined nil
   "Inline-eligible functions called without a definition to inline.")
 (defvar romacs-compile--sources nil
-  "This file's inline-eligible lambdas that calls may open-code: (NAME . LAMBDA).
-Preprocessed, as `romacs-compile--defalias' got them.")
+  "This file's open-code candidates: (NAME . RESULT) of `romacs-compile--openable'.")
 (defvar romacs-compile--native nil
   "Entries (NAME) for the macros Romacs's compiler lowers itself.
 In a macro environment they keep a NAME form as is, its arguments
@@ -302,12 +301,25 @@ is recorded as t, as `byte-compile-file-form-defalias' records it
      (when (alist-get name byte-compile-macro-environment)
        (push (list name) byte-compile-macro-environment))
      (when (romacs-compile--eligible-p name)
-       (push (cons name (eval definition (romacs-compile--lexenv))) romacs-compile--functions)
-       (push (cons name (romacs-compile--openable (cadr definition))) romacs-compile--sources)))
+       (let ((source (romacs-compile--openable (cadr definition))))
+         (push (cons name (romacs-compile--freeze definition source)) romacs-compile--functions)
+         (push (cons name source) romacs-compile--sources))))
     (_ (push (cons name t) romacs-compile--functions))))
 
+(defun romacs-compile--freeze (definition source)
+  "Freeze DEFINITION for calls that cannot open-code SOURCE.
+Construct a closure directly for lexical locals.  An `eval' closure
+would recheck their specialness at run time, after later defvars."
+  (let ((env (romacs-compile--lexenv)))
+    (pcase source
+      (`((lambda ,args . ,body) . ,(pred consp))
+       (make-interpreted-closure args body (if (eq env t) '(t) env)))
+      (_ (eval definition env)))))
+
 (defun romacs-compile--openable (lambda)
-  "LAMBDA without its declarations, when its calls may be open-coded, else nil.
+  "Return (LAMBDA . LOCALS) for open coding, or nil.
+LAMBDA loses its declarations.  LOCALS are lexical let bindings that
+must remain lexical in the caller.
 GNU inlines a defsubst's compiled body (`byte-compile-unfold-bcf'),
 whose free variables mean what they meant at its definition.  A `let'
 of its source means the same only when every free variable is special:
@@ -318,29 +330,38 @@ interactive body is not open-coded either."
     (when (and lexical-binding (listp args)
                (not (assq 'interactive decls)))
       (let* ((plain `(lambda ,args ,@body))
+             (symbols (romacs-compile--symbols body))
              (free (condition-case nil
-                       (car (cconv-fv `(function ,plain)
-                                      (romacs-compile--symbols body) nil))
+                       (car (cconv-fv `(function ,plain) (car symbols) nil))
                      (error t))))
         (and (listp free)
              (seq-every-p (lambda (var)
                             (or (special-variable-p var)
                                 (memq var byte-compile-bound-variables)))
                           free)
-             plain)))))
+             (cons plain (cdr symbols)))))))
 
 (defun romacs-compile--symbols (form)
-  "The variable-like symbols FORM mentions anywhere: candidates for `cconv-fv'."
-  (let ((found nil) (todo (list form)))
+  "Return (CANDIDATES . LOCALS) for FORM.
+CANDIDATES are variable-like symbols for `cconv-fv'.  LOCALS are
+potentially lexical `let' and `let*' names."
+  (let ((found nil) (locals nil) (todo (list form)))
     (while todo
       (let ((x (pop todo)))
+        (when (memq (car-safe x) '(let let*))
+          (let ((bindings (car-safe (cdr x))))
+            (while (consp bindings)
+              (let* ((binding (pop bindings))
+                     (var (if (consp binding) (car binding) binding)))
+                (when (and (symbolp var) (not (macroexp--dynamic-variable-p var)))
+                  (cl-pushnew var locals))))))
         (while (consp x)
           (push (car x) todo)
           (setq x (cdr x)))
         (when (and x (symbolp x) (not (eq x t)) (not (keywordp x))
                    (not (memq x found)))
           (push x found))))
-    found))
+    (cons found locals)))
 
 (defun romacs-compile--eligible-p (name)
   "Whether calls to NAME are inlined: `defsubst' marked it."
@@ -364,13 +385,15 @@ loaded."
 (defun romacs-compile--open-code (name args)
   "The call (NAME ARGS...) open-coded as a `let' of NAME's body, or nil.
 Only for NAME's latest definition in this file, when it was openable
-\(`romacs-compile--openable'), ARGS fit its arity and no argument is
-dynamically bound (`macroexp--unfold-lambda' then gives the call back)."
-  (let ((local (assq name romacs-compile--functions))
-        (lambda (cdr (assq name romacs-compile--sources))))
+\(`romacs-compile--openable'), ARGS fit its arity and its lexical
+bindings stay lexical in the caller."
+  (let* ((local (assq name romacs-compile--functions))
+         (source (cdr (assq name romacs-compile--sources)))
+         (lambda (car source)))
     (when (and lambda local (not (eq (cdr local) t))
                (romacs-compile--arity-p (cadr lambda) (length args))
-               (not (seq-some #'romacs-compile--declared-p (cadr lambda))))
+               (not (seq-some #'romacs-compile--declared-p (cadr lambda)))
+               (not (seq-some #'romacs-compile--dynamic-p (cdr source))))
       (let ((form (macroexp--unfold-lambda (cons lambda args))))
         (unless (eq (car-safe form) lambda) form)))))
 
@@ -512,6 +535,10 @@ Macro expansion has already unwound its local `macroexp--dynvars'."
   (or (eq romacs-compile--declarations t)
       (gethash symbol romacs-compile--declarations)))
 
+(defun romacs-compile--dynamic-p (var)
+  "Whether a `let' of VAR could bind dynamically in this caller."
+  (or (macroexp--dynamic-variable-p var) (romacs-compile--declared-p var)))
+
 (defun romacs-compile--mapping-p (form)
   "Whether FORM is (mapcar|mapc (function (lambda (ARG) BODY...)) SEQ).
 Only in a `lexical-binding' file, for a lambda of one required argument
@@ -525,8 +552,7 @@ dynamically, the parameter not), with a body that is not documentation,
           (not (memq arg '(&optional &rest)))
           (not (and (stringp (car body)) (cdr body)))
           (not (memq (car-safe (car body)) '(interactive declare :documentation)))
-          (not (macroexp--dynamic-variable-p arg))
-          (not (romacs-compile--declared-p arg))))))
+          (not (romacs-compile--dynamic-p arg))))))
 
 (defun romacs-compile--mapping (form)
   "FORM, a `romacs-compile--mapping-p' call, as a loop over a list.
