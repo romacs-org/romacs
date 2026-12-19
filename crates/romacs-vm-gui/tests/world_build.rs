@@ -280,7 +280,7 @@ fn an_installed_batch_world_serves_any_home() {
 /// as an installer runs it) serves a launch under any HOME: the launch finds
 /// it beside the executable before any store of the user's, restores it
 /// read only without replaying installation inputs (here a changed
-/// EMACS_TEST_DIRECTORY, read through process-environment), writes
+/// `EMACS_TEST_DIRECTORY`, read through process-environment), writes
 /// nothing there and makes no store of its own. The build fills the
 /// store's digest cache, which a launch only reads.
 #[test]
