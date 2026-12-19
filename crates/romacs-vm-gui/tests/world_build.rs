@@ -190,57 +190,49 @@ fn files(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64, std::time::Syst
     found
 }
 
-/// An installation's batch world (`--world-build --batch` into
-/// `EXECUTABLE.worlds`), built under one HOME, user directory and locale,
-/// serves a session under another as a boot from source there answers:
-/// it holds no record of the builder's HOME, XDG directories, user name or
-/// locale, the session only reads its store, and makes none of its own.
-#[test]
-fn an_installed_batch_world_serves_any_home() {
-    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("installed-world-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let (bin, a, b) = (root.join("bin"), root.join("home-a"), root.join("home-b"));
-    for dir in [&bin, &a, &b] { std::fs::create_dir_all(dir).unwrap(); }
-    // An installation as tools/package-release lays one out: PREFIX/bin/
-    // holds the executable, and PREFIX/share/romacs the runtime tree it
-    // finds there (host::runtime_root), here this checkout's.
+/// Mirror `tools/package-release` so `host::runtime_root` finds this
+/// checkout at `PREFIX/share/romacs` from the executable in `PREFIX/bin`.
+fn install_executable(root: &std::path::Path) -> std::path::PathBuf {
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
     let exe = bin.join("romacs-vm-gui");
     std::fs::hard_link(env!("CARGO_BIN_EXE_romacs-vm-gui"), &exe)
         .or_else(|_| std::fs::copy(env!("CARGO_BIN_EXE_romacs-vm-gui"), &exe).map(drop)).unwrap();
     std::fs::create_dir_all(root.join("share")).unwrap();
     std::os::unix::fs::symlink(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), root.join("share/romacs")).unwrap();
-    let installed = bin.join("romacs-vm-gui.worlds");
-    let command = |home: &std::path::Path, lang: &str| {
-        let mut command = std::process::Command::new(&exe);
-        // A world binds the login name its chain reads (VM2-BATCH2): both
-        // homes give the same, so the test does not pass by inheritance.
-        // SHELL is each process's, as GNU's init_callproc reads it.
-        command.current_dir(home).env("HOME", home).env("LANG", lang).env("XDG_CACHE_HOME", home.join("cache"))
-            .env("USER", "builder").env("LOGNAME", "builder").env("NAME", "A Builder").env("SHELL", "/bin/sh")
-            .env_remove("XDG_CONFIG_HOME").env_remove("LC_ALL").env_remove("LC_CTYPE")
-            .env_remove("LC_MESSAGES").env_remove("LANGUAGE").env_remove("ROMACS_WORLD")
-            // The tree the installation finds, not one the environment names.
-            .env_remove("ROMACS_RUNTIME_ROOT").env_remove("ROMACS_LISP_DIR")
-            .env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
-        command
-    };
-    let output = command(&a, "en_US.UTF-8").env("XDG_CONFIG_HOME", a.join("config"))
-        .arg("--world-store").arg(&installed).args(["--world-build", "--batch"]).output().unwrap();
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success() && said.contains(r#""launch":"batch""#), "{said}");
-    let manifests: Vec<_> = files(&installed).into_iter().map(|(path, ..)| path)
+    exe
+}
+
+fn installed_batch_command(exe: &std::path::Path, home: &std::path::Path, lang: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    // Keep the login fixed for the startup comparison. The identity
+    // check changes it separately. GNU's init_callproc reads each SHELL.
+    command.current_dir(home).env("HOME", home).env("LANG", lang).env("XDG_CACHE_HOME", home.join("cache"))
+        .env("USER", "builder").env("LOGNAME", "builder").env("NAME", "A Builder").env("SHELL", "/bin/sh")
+        .env_remove("XDG_CONFIG_HOME").env_remove("LC_ALL").env_remove("LC_CTYPE")
+        .env_remove("LC_MESSAGES").env_remove("LANGUAGE").env_remove("ROMACS_WORLD")
+        // The tree the installation finds, not one the environment names.
+        .env_remove("ROMACS_RUNTIME_ROOT").env_remove("ROMACS_LISP_DIR")
+        .env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
+    command
+}
+
+fn assert_batch_manifest(installed: &std::path::Path, builder_home: &std::path::Path) {
+    let manifests: Vec<_> = files(installed).into_iter().map(|(path, ..)| path)
         .filter(|path| path.extension().is_some_and(|x| x == "json")).collect();
     assert_eq!(manifests.len(), 1, "{manifests:?}");
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifests[0]).unwrap()).unwrap();
     let personal = |name: &str| ["HOME", "USER", "LANG", "LANGUAGE", "SHELL"].contains(&name) || name.starts_with("LC_") || name.starts_with("XDG_");
     for record in manifest["records"].as_array().unwrap() {
         let text = record.to_string();
-        assert!(!text.contains(a.to_str().unwrap()), "a record names the builder's HOME: {text}");
+        assert!(!text.contains(builder_home.to_str().unwrap()), "a record names the builder's HOME: {text}");
         assert!(record["kind"] != "env" || !record["name"].as_str().is_some_and(personal), "a record binds the builder's environment: {text}");
     }
-    let before = files(&installed);
+}
+
+fn assert_batch_startup(exe: &std::path::Path, home: &std::path::Path) {
     let session = |world: bool| {
-        let mut command = command(&b, "C.UTF-8");
+        let mut command = installed_batch_command(exe, home, "C.UTF-8");
         command.env("ROMACS_DIAGNOSTICS", "1").env("SHELL", "/bin/bash").args(["-Q", "--batch", "--eval", STARTUP_STATE]);
         if !world { command.env("ROMACS_WORLD", "off"); }
         let output = command.output().unwrap();
@@ -250,17 +242,45 @@ fn an_installed_batch_world_serves_any_home() {
     let (restored, said) = session(true);
     assert!(said.contains(r#""installed":true"#), "the installed world was not restored: {said}");
     let (source, _) = session(false);
-    assert!(restored.contains(b.to_str().unwrap()) && restored.contains("\"/bin/bash\""), "{restored}");
+    assert!(restored.contains(home.to_str().unwrap()) && restored.contains("\"/bin/bash\""), "{restored}");
     assert_eq!(restored, source);
+}
+
+fn assert_batch_identity(exe: &std::path::Path, home: &std::path::Path) {
     // The dump already holds the builder's login and Custom's standard
     // full name.  Startup derives the mail address from that login.
     let identity = r#"(prin1 (list (user-login-name) (user-full-name)
                                   (get 'user-full-name 'standard-value)
                                   (string-prefix-p "session@" user-mail-address)))"#;
-    let output = command(&b, "C.UTF-8").env("LOGNAME", "session").env("NAME", "Session Person")
+    let output = installed_batch_command(exe, home, "C.UTF-8")
+        .env("LOGNAME", "session").env("NAME", "Session Person")
         .env_remove("EMAIL").args(["-Q", "--batch", "--eval", identity]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8_lossy(&output.stdout), r#"("session" "Session Person" ("Session Person") t)"#);
+}
+
+/// An installation's batch world (`--world-build --batch` into
+/// `EXECUTABLE.worlds`), built under one HOME, user directory and locale,
+/// serves a session under another as a boot from source there answers:
+/// it holds no record of the builder's HOME, XDG directories, user name or
+/// locale, the session only reads its store, and makes none of its own.
+#[test]
+fn an_installed_batch_world_serves_any_home() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("installed-world-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let exe = install_executable(&root);
+    let installed = exe.with_extension("worlds");
+    let (a, b) = (root.join("home-a"), root.join("home-b"));
+    for dir in [&a, &b] { std::fs::create_dir_all(dir).unwrap(); }
+    let output = installed_batch_command(&exe, &a, "en_US.UTF-8").env("XDG_CONFIG_HOME", a.join("config"))
+        .arg("--world-store").arg(&installed).args(["--world-build", "--batch"]).output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && said.contains(r#""launch":"batch""#), "{said}");
+    assert_batch_manifest(&installed, &a);
+
+    let before = files(&installed);
+    assert_batch_startup(&exe, &b);
+    assert_batch_identity(&exe, &b);
     assert_eq!(files(&installed), before, "the session wrote in the installation's store");
     let made = b.join("cache/romacs/worlds");
     assert!(!made.exists(), "the session made a store: {:?}", files(&b.join("cache")));
@@ -268,7 +288,7 @@ fn an_installed_batch_world_serves_any_home() {
     // the installation's batch world: no second one.
     let c = root.join("home-c");
     std::fs::create_dir_all(&c).unwrap();
-    let output = command(&c, "C.UTF-8").args(["--loadup", "--world-build"]).output().unwrap();
+    let output = installed_batch_command(&exe, &c, "C.UTF-8").args(["--loadup", "--world-build"]).output().unwrap();
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success() && said.contains(r#""skipped""#) && !said.contains(r#""launch":"batch""#), "{said}");
     let built: Vec<_> = files(&c.join("cache/romacs/worlds")).into_iter().filter(|(path, ..)| path.extension().is_some_and(|x| x == "rwi")).collect();
@@ -287,14 +307,10 @@ fn an_installed_batch_world_serves_any_home() {
 fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs() {
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("installed-gui-world-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let (bin, a, b) = (root.join("bin"), root.join("home-a"), root.join("home-b"));
-    for dir in [&bin, &a, &b] { std::fs::create_dir_all(dir).unwrap(); }
-    let exe = bin.join("romacs-vm-gui");
-    std::fs::hard_link(env!("CARGO_BIN_EXE_romacs-vm-gui"), &exe)
-        .or_else(|_| std::fs::copy(env!("CARGO_BIN_EXE_romacs-vm-gui"), &exe).map(drop)).unwrap();
-    std::fs::create_dir_all(root.join("share")).unwrap();
-    std::os::unix::fs::symlink(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), root.join("share/romacs")).unwrap();
-    let installed = bin.join("romacs-vm-gui.worlds");
+    let exe = install_executable(&root);
+    let installed = exe.with_extension("worlds");
+    let (a, b) = (root.join("home-a"), root.join("home-b"));
+    for dir in [&a, &b] { std::fs::create_dir_all(dir).unwrap(); }
     let command = |home: &std::path::Path| {
         let mut command = std::process::Command::new(&exe);
         command.current_dir(home).env("HOME", home).env("XDG_CACHE_HOME", home.join("cache"))
