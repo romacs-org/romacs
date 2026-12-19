@@ -65,6 +65,26 @@
     (should (= gnosis-db-version (gnosis--db-version)))
     (should-not (sqlite-select gnosis-db "SELECT id FROM themata"))))
 
+(ert-deftest gnosis-test-with-db-reuses-image-only-in-batch ()
+  "Warm the image, then check that interactive setup bypasses it."
+  (let ((noninteractive t)
+        (init (symbol-function 'gnosis-db-init))
+        (calls 0))
+    (gnosis-test-with-db
+      (should (= gnosis-db-version (gnosis--db-version))))
+    (cl-letf (((symbol-function 'gnosis-db-init)
+               (lambda ()
+                 (cl-incf calls)
+                 (funcall init))))
+      (cl-flet ((check-fixture (expected-calls)
+                  (gnosis-test-with-db
+                    (should (= gnosis-db-version (gnosis--db-version)))
+                    (should (= calls expected-calls)))))
+        (check-fixture 0)
+        (let ((noninteractive nil))
+          (check-fixture 1))
+        (check-fixture 1)))))
+
 (ert-deftest gnosis-test-with-db-respects-bound-version ()
   (gnosis-test-with-db
     (should (= gnosis-db-version (gnosis--db-version))))
