@@ -189,7 +189,9 @@
                    (lambda (buffer rows &optional selection)
                      (push (list buffer rows selection romacs-complete--prompt-lines) panels)))
                   ((symbol-function 'romacs-floater-hide-frame)
-                   (lambda (&rest _) (setq hidden (list romacs-complete--prompt-lines)))))
+                   (lambda (frame &rest _)
+                     (when (eq frame romacs-complete--layer)
+                       (push (list (minibuffer-depth) romacs-complete--prompt-lines) hidden)))))
           (romacs-complete-tests--nested-read
            (lambda ()
              (when (= (minibuffer-depth) 1) (insert "\nsecond line"))
@@ -197,7 +199,13 @@
           (should (equal (mapcar #'cdr panels) '((0 nil 2) (0 nil 1) (0 nil 2))))
           (should (eq (caar panels) (car (nth 2 panels))))
           (should-not (eq (caar panels) (caadr panels)))
-          (should (equal hidden '(nil))))
+          (should (equal hidden '((1 nil))))
+          (setq hidden nil)
+          (romacs-complete-tests--nested-read
+           (lambda ()
+             (when (= (minibuffer-depth) 2) (kill-buffer (caar panels)))
+             (romacs-complete--minibuffer-setup)))
+          (should (equal hidden '((1 nil) (2 nil)))))
       (mapc #'kill-buffer (delete-dups (mapcar #'car panels))))))
 
 (ert-deftest romacs-complete-quit-releases-buffers-without-a-layer ()
