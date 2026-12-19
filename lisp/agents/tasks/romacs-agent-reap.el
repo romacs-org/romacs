@@ -243,26 +243,6 @@ attached late (loaded when asked for) whose replay raised no turn end."
 ;; asked of its user, nothing kept to send, no shell of its at work.  It
 ;; is never loaded nor attached for that: loading reads its records.
 
-(defun romacs-agent-tools--start-time (pid)
-  "When process PID started, in clock ticks since boot: field 22 of its
-`/proc/PID/stat', as its supervisor keeps its own (`startTime'), or nil."
-  (ignore-errors
-    (with-temp-buffer
-      (insert-file-contents (format "/proc/%d/stat" pid))
-      (goto-char (point-max))
-      (search-backward ")")
-      (string-to-number (nth 19 (split-string (buffer-substring (1+ (point)) (point-max))))))))
-
-(defun romacs-agent-tools--host-pid-p (pid host socket)
-  "Whether PID is still the supervisor its HOST record (`host.json') names,
-listening on SOCKET: alive, started when HOST says (its `startTime', when
-it says), and its command naming SOCKET.  A pid used again by another
-process is none."
-  (and (eql (signal-process pid 0) 0)
-       (let ((kept (gethash "startTime" host)))
-         (or (not (integerp kept)) (eql (romacs-agent-tools--start-time pid) kept)))
-       (string-search socket (or (alist-get 'args (process-attributes pid)) ""))))
-
 (defun romacs-agent-tools--host-of (id host manifest)
   "(UNIT PID HARNESS) of the supervisor of session ID, as its HOST and
 MANIFEST records (tables, or nil) say: UNIT nil when it runs detached,
@@ -308,9 +288,7 @@ its HARNESS when that is still its child.  Non-nil
 when the stop was taken (a PID already gone is stopped)."
   (if unit
       (eql (call-process "systemctl" nil nil nil "--user" "--no-block" "stop" unit) 0)
-    (let ((child (and (integerp harness) (eql (alist-get 'ppid (process-attributes harness)) pid))))
-      (prog1 (or (eql (romacs-agent--term-detached pid) 0) (not (eql (signal-process pid 0) 0)))
-        (when child (ignore-errors (signal-process harness 'TERM)))))))
+    (romacs-agent--term-detached pid harness)))
 
 (defun romacs-agent-tools--stop-host (session found)
   "Stop SESSION, not loaded, to sleep as `romacs-agent-stop' REAPED does,

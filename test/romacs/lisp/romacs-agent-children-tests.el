@@ -228,6 +228,32 @@
         ;; No second wait can admit another child under an already walked parent.
         (should (= scans 1))))))
 
+(ert-deftest romacs-agent-children-cancel-rechecks-ownership-after-scan ()
+  (romacs-agent-children-tests--with
+    (let* ((dir (make-temp-file "cancel-" t))
+           (task (child 'running :dir dir))
+           (id (romacs-agent-id task))
+           (other (romacs-agent-id (child 'idle)))
+           (romacs-agent-tools--pending (make-hash-table :test #'equal))
+           stopped)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
+                    ((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id parent)))
+                    ((symbol-function 'romacs-agent-index-unloaded)
+                     (lambda (&optional _parent)
+                       (romacs-agent-adopt-session id other nil t)
+                       nil))
+                    ((symbol-function 'romacs-agent-stop) (lambda (s) (push s stopped))))
+            (let ((err (should-error (romacs-agent-tools--cancel (romacs-mcp--object "taskId" id))
+                                     :type 'user-error)))
+              (should (string-search other (cadr err))))
+            (should (equal (romacs-agent-tools--parent-id id) other))
+            (should-not (romacs-agent-cancelled task))
+            (should-not (file-exists-p (expand-file-name "cancelled" dir)))
+            (should-not stopped))
+        (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))
+        (delete-directory dir t)))))
+
 (ert-deftest romacs-agent-children-a-cut-turn-ends-its-subagents ()
   (dolist (type '(done exit))
     (romacs-agent-children-tests--with
