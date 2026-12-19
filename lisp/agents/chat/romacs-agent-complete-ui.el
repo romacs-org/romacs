@@ -52,6 +52,15 @@
       (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t)))
   romacs-agent-complete-ui--buffer)
 
+(defun romacs-agent-complete-ui--geometry (columns room total cw ch glyph row)
+  "Fit TOTAL candidates to COLUMNS frame cells and ROOM pixels above input.
+Frame dimensions CW and CH may predate a font change.  Format with the
+measured GLYPH width and ROW height, then request whole frame cells."
+  (let* ((body (- (/ (* columns cw) (max 1 glyph)) 2))
+         (count (min 6 total (/ (* ch (/ room ch)) (max 1 row)))))
+    (when (and (> count 0) (> body 12))
+      (list body count (ceiling (* count row) ch)))))
+
 (defun romacs-agent-complete-ui--draw ()
   "Show a passive card above the input, without taking its focus."
   (let* ((pos (frame-position (selected-frame)))
@@ -60,19 +69,21 @@
          (border (plist-get (alist-get 'card romacs-popup-look) :padding))
          (bottom (- (cdr pos) (* 2 border) 6))
          (columns (min 82 (window-body-width)))
-         (count (min 6 (length romacs-agent-complete-ui--rows)
-                     (/ (- bottom (romacs-chrome-top root)) height))))
-    (when (and (> count 0) (> columns 12))
-      (let ((menu (romacs-agent-complete-ui--menu))
-            (lines (romacs-agent-complete-ui--lines romacs-agent-complete-ui--rows
-                                                     romacs-agent-complete-ui--index
-                                                     (1- columns) count)))
+         (size (romacs-agent-complete-ui--geometry
+                columns (- bottom (romacs-chrome-top root))
+                (length romacs-agent-complete-ui--rows)
+                (frame-char-width root) height (string-pixel-width "0") (line-pixel-height))))
+    (when size
+      (pcase-let* ((`(,body ,count ,cells) size)
+                   (menu (romacs-agent-complete-ui--menu))
+                   (lines (romacs-agent-complete-ui--lines romacs-agent-complete-ui--rows
+                                                            romacs-agent-complete-ui--index body count)))
         (with-current-buffer menu
           (erase-buffer)
           (insert (string-join lines "\n"))
           (goto-char (point-min)))
-        (romacs-popup-show 'card menu :columns columns :lines count
-                           :anchor (cons (car pos) (- bottom (* height count))))))))
+        (romacs-popup-show 'card menu :columns columns :lines cells
+                           :anchor (cons (car pos) (- bottom (* height cells))))))))
 
 (defun romacs-agent-complete-ui--header ()
   (when (and (boundp 'romacs-agent-composer--chat) (buffer-live-p romacs-agent-composer--chat))
