@@ -219,10 +219,41 @@ impl Windows<'_> {
         Ok(Value::NIL)
     }
 
+    /// Only a transfer to the buffer's point needs a claim. Check before
+    /// either window's marker, the use time or the selection changes.
+    fn claim_window_point(&mut self, window: Value, pos: Value) -> std::result::Result<(), Fault> {
+        let buffer = self.get(window)?.buffer;
+        let position = self.vm.scalar_position(pos).map_err(internal)?;
+        let text = self.vm.text(buffer).map_err(internal)?;
+        let offset = crate::coordinates::CharOffset::clipped(position, text.len_chars());
+        if text.byte_of_char(offset).map_err(internal)? != text.point() {
+            self.vm.claim_write(buffer.object_index().map_err(internal)?, "point")?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn claim_selection(&mut self, window: Value) -> std::result::Result<(), Fault> {
+        if window != self.vm.window_root_peek(SELECTED) {
+            self.claim_window_point(window, self.get(window)?.point)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_window_point(&mut self, window: Value, pos: Value) -> Out {
+        let v = self.live(window)?;
+        if v == self.vm.window_root_peek(SELECTED) {
+            self.claim_window_point(v, pos)?;
+        }
+        let value = self.vm.prim_set_window_point(v, pos).map_err(internal)?;
+        self.vm.display_state.version += 1;
+        Ok(value)
+    }
+
     /// window.c `select_window`: WINDOW, live, becomes the selected window and
     /// its buffer current.
     pub(crate) fn select_window(&mut self, window: Value, norecord: bool) -> std::result::Result<(Value, Value), Fault> {
         let v = self.live(window)?;
+        self.claim_selection(v)?;
         let v = self.vm.select_window_value(v, !norecord).map_err(internal)?;
         self.vm.display_state.version += 1;
         Ok((v, self.get(v)?.buffer))
@@ -655,8 +686,6 @@ impl Windows<'_> {
             self.vm.frame_mut(frame).map_err(internal)?.selected = w;
             return Ok(w);
         }
-        self.vm.select_window_value(w, norecord == Value::NIL).map_err(internal)?;
-        self.vm.display_state.version += 1;
-        Ok(w)
+        self.select_window(w, norecord != Value::NIL).map(|(window, _)| window)
     }
 }
