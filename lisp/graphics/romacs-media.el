@@ -6,7 +6,11 @@
 
 ;;; Code:
 
+(require 'keymap-popup)
+(require 'romacs-key-hint)
 (require 'romacs-surface)
+(defvar romacs-pane-header)
+(defvar romacs-mode-menu-key)
 (declare-function romacs-media-client-open "romacs-media-client" (source on-ready on-status on-error))
 (declare-function romacs-media-client-close "romacs-media-client" ())
 (declare-function romacs-media-client-command "romacs-media-client" (&rest strings))
@@ -30,7 +34,7 @@ Set to nil to play files only with `romacs-media-play'."
 
 (defvar-local romacs-media--source nil)
 (defvar-local romacs-media--surface nil)
-(defvar-local romacs-media--header nil)
+(defvar-local romacs-media--playback nil)
 
 (defun romacs-media--clock (seconds)
   (if seconds
@@ -76,9 +80,9 @@ Set to nil to play files only with `romacs-media-play'."
   (setq romacs-media--surface id))
 
 (defun romacs-media--status (status)
-  (let ((header (romacs-media--summary status)))
-    (unless (equal header romacs-media--header)
-      (setq romacs-media--header header)
+  (let ((summary (romacs-media--summary status)))
+    (unless (equal summary romacs-media--playback)
+      (setq romacs-media--playback summary)
       (force-mode-line-update)))
   (cond
    ((and romacs-media--surface (> (or (alist-get 'width status) 0) 0))
@@ -90,13 +94,13 @@ Set to nil to play files only with `romacs-media-play'."
         (romacs-media--show title))))))
 
 (defun romacs-media--failed (reason)
-  (setq romacs-media--surface nil romacs-media--header nil)
+  (setq romacs-media--surface nil romacs-media--playback nil)
   (force-mode-line-update)
   (romacs-media--show (propertize reason 'face 'error)))
 
 (defun romacs-media--open (&rest _)
   (romacs-media-client-close)
-  (setq romacs-media--surface nil romacs-media--header nil)
+  (setq romacs-media--surface nil romacs-media--playback nil)
   (when buffer-file-name
     (setq romacs-media--source buffer-file-name)
     (set-visited-file-modtime))
@@ -172,12 +176,36 @@ Set to nil to play files only with `romacs-media-play'."
   "<left>" #'romacs-media-seek-backward
   "<up>" #'romacs-media-volume-up
   "<down>" #'romacs-media-volume-down
+  "C-f" #'romacs-media-seek-forward
+  "C-b" #'romacs-media-seek-backward
+  "C-p" #'romacs-media-volume-up
+  "C-n" #'romacs-media-volume-down
   "[" #'romacs-media-slower
   "]" #'romacs-media-faster
   "s" #'romacs-media-cycle-subtitles
   "a" #'romacs-media-cycle-audio
   "g" #'revert-buffer
   "q" #'romacs-media-quit)
+
+(keymap-popup-annotate romacs-media-mode-map
+  :description (lambda () (concat "Media " romacs-media--playback))
+  :exit-key "C-g"
+  :group "Playback"
+  romacs-media-toggle-pause "Pause or resume"
+  romacs-media-seek-backward "Back 5 seconds"
+  romacs-media-seek-forward "Forward 5 seconds"
+  :group "Volume and speed"
+  romacs-media-volume-up "Louder"
+  romacs-media-volume-down "Quieter"
+  romacs-media-slower "Slower"
+  romacs-media-faster "Faster"
+  :group "Tracks"
+  romacs-media-cycle-audio "Cycle audio"
+  romacs-media-cycle-subtitles "Cycle subtitles"
+  :group "Player"
+  romacs-surface-view-toggle-fullscreen "Toggle fullscreen"
+  revert-buffer "Reload"
+  romacs-media-quit "Quit")
 
 (defun romacs-media--release-guard ()
   ;; A normal revisit after a literal one reads bytes into the same buffer.
@@ -204,6 +232,15 @@ Set to nil to play files only with `romacs-media-play'."
   (add-hook 'write-file-functions #'romacs-media--refuse-save nil t)
   (add-hook 'write-contents-functions #'romacs-media--refuse-save nil t))
 
+(defun romacs-media--menu-hint ()
+  (let* ((keys (bound-and-true-p romacs-mode-menu-key))
+         (key (seq-find (lambda (k)
+                          (and (key-valid-p k)
+                               (eq (key-binding (key-parse k)) 'romacs-mode-menu)))
+                        (if (stringp keys) (list keys) keys))))
+    (if key (propertize key 'face 'help-key-binding)
+      (romacs-key-hint "\\[romacs-mode-menu]"))))
+
 (define-derived-mode romacs-media-mode romacs-surface-view-mode "Media"
   "Play audio and video.
 
@@ -211,7 +248,9 @@ Set to nil to play files only with `romacs-media-play'."
   :interactive nil
   (buffer-disable-undo)
   (romacs-media--guard)
-  (setq-local header-line-format '("" romacs-media--header))
+  (setq-local romacs-pane-header 'replace
+              header-line-format '(:eval (romacs-media--menu-hint))
+              mode-line-format '("" romacs-media--playback "   " mode-line-buffer-identification))
   (add-hook 'change-major-mode-hook #'romacs-media--leave nil t)
   (add-hook 'after-set-visited-file-name-hook #'romacs-media--guard nil t)
   (add-hook 'window-size-change-functions #'romacs-media--resize nil t)

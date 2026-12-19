@@ -64,9 +64,10 @@ The installer links `romacs`, `romacs-mcp` (editor tools over stdio) and
 
 Open a local video or audio file with `C-x C-f` or run `M-x romacs-media-play`.
 Playback uses the optional libmpv 2 library and the bundled `romacs-media`
-helper. Press `SPC` to pause, left or right to seek, up or down for volume,
-`[` or `]` for speed, `a` or `s` for audio or subtitles, `f` for fullscreen
-and `q` to close the player.
+helper. Press `C-;` for the player menu, `SPC` to pause or resume, `C-b` or
+`C-f` to seek and `C-p` or `C-n` to raise or lower the volume. The arrow
+keys work too. Press `f` for fullscreen without the header or mode line,
+`f` again to restore the previous layout, and `q` to quit.
 
 Use `M-x romacs-media-inline` on a media link to play it in place.
 Repeat to pause or resume. Use a prefix argument to stop.
