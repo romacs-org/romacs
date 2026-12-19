@@ -196,6 +196,7 @@ impl Vm {
         self.forwarded.visit_values(visit);
         self.streams_mut().visit_values(visit);
         self.reads.visit_values(visit);
+        self.recent_keys.visit_values(visit);
         visit(&mut self.json_empty_vector);
     }
     /// The slots of the symbols the collector reclaims once unreached.

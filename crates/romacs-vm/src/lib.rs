@@ -546,7 +546,7 @@ pub struct Vm {
     #[snapshot(at_rest)]
     // GC_CLASS(Free)
     time_zone: prim::prims::time_zone::TimeZone,
-    // GC_CLASS(Free)
+    // GC_CLASS(Root)
     recent_keys: command::RecentKeys,
     // GC_CLASS(Barrier)
     conses: table::Table<(Value, Value)>,
