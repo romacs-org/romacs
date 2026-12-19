@@ -1,4 +1,5 @@
 """Exercise the module ERT command with real GNU ERT and negative hosts."""
+from contextlib import nullcontext
 import errno
 import hashlib
 import json
@@ -522,6 +523,28 @@ signal.pause()
                 self.assertIn('passed=1', result.stdout)
                 self.assertIn('incomplete=1', result.stdout)
 
+    def test_interruption_during_suite_setup_leaves_no_result_or_log(self):
+        run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
+        interrupted = (self.home / 'driver.el').exists
+        with (patch.object(tempfile, 'TemporaryDirectory', return_value=nullcontext(self.home)),
+              patch.object(subprocess, 'Popen') as spawn):
+            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None,
+                               str(self.home), False, interrupted)
+        self.assertTrue(interrupted())
+        spawn.assert_not_called()
+        self.assertIsNone(result, 'queued suite reported after interruption')
+        self.assertFalse((self.home / 'output').exists())
+
+    def test_interrupted_silent_host_is_incomplete(self):
+        run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
+        with patch.object(subprocess, 'Popen') as spawn:
+            spawn.return_value.returncode = None
+            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None,
+                               str(self.home), False, lambda: spawn.called)
+        self.assertEqual(result['status'], 'incomplete')
+        self.assertEqual(result['reason'], 'interrupted')
+        self.assertEqual(result['output'], '')
+
     def test_interrupted_run_keeps_started_files_and_no_success_summary(self):
         first, ready, logs = self.home / 'first.el', self.home / 'ready', self.home / 'logs'
         first.write_text('(ert-deftest first () (should t))')
@@ -535,11 +558,15 @@ signal.pause()
                    '--selector', 't', '--jobs', '1',
                    '--store', str(self.home / 'store'), '--logs', str(logs), '--timeout', '120']
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as runner:
-            deadline = time.monotonic() + 90
-            while not ready.exists() and runner.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
-            runner.terminate()
-            stdout, stderr = runner.communicate(timeout=30)
+            try:
+                deadline = time.monotonic() + 90
+                while not ready.exists() and runner.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                runner.terminate()
+                stdout, stderr = runner.communicate(timeout=30)
+            finally:
+                if runner.poll() is None:
+                    runner.kill()
         self.assertTrue(ready.exists(), stdout + stderr)
         self.assertEqual(runner.returncode, 128 + signal.SIGTERM, 'interruption lost signal status')
         self.assertIn('ERT interrupted by SIGTERM', stderr)

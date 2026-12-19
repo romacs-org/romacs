@@ -48,6 +48,7 @@ SCRUBBED = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'EMACSLOAD
 NOTHING = dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0)
 XDG = ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME')
 REAPER = ROOT / 'tools/lib/reaper.py'
+NOT_STARTED = object()
 
 
 def directories(root):
@@ -214,8 +215,9 @@ def wait_host(process, timeout, interrupted):
 
 
 def run_host(command, env, home, log, timeout, interrupted):
-    """The host's status, or None when it ran out of TIMEOUT; either way nothing it
-    started outlives it.  An interruption ends the wait the same way.
+    """Return NOT_STARTED without opening LOG if interrupted before launch.
+    Once launched, return the host's status or None on timeout or interruption.
+    Nothing the host started outlives it.
     It runs under the reaper (tools/lib/reaper.py), the parent
     every process it starts comes back to, in a session of its own or not: an
     editor's subprocesses each are.  Once the reaper ends, they all have, so none
@@ -223,9 +225,9 @@ def run_host(command, env, home, log, timeout, interrupted):
     so `default-directory' is never the source tree: a test that writes or locks a
     relative file does it there.  Its output goes to a file: a descendant keeping
     it open cannot hold the run."""
+    if interrupted():
+        return NOT_STARTED
     with log.open('wb') as sink:
-        if interrupted():
-            return None
         process = subprocess.Popen([sys.executable, '-I', str(REAPER), *command], stdout=sink,
                                    stderr=subprocess.STDOUT, env=dict(env, REAPER_PARENT=str(os.getpid())),
                                    cwd=home, start_new_session=True)
@@ -266,6 +268,8 @@ def run_suite(path, selector, inventory, binary, timeout, load_paths, store, run
         command += load_switches(load_paths + [path.parent])
         started = time.monotonic()
         status = run_host(command + ['-l', str(script)], env, home, home / 'output', timeout, interrupted)
+        if status is NOT_STARTED:
+            return None
         output = (home / 'output').read_text(encoding='utf-8', errors='replace')
     if status is not None:
         result = verdict(output, status)
