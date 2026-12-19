@@ -134,6 +134,21 @@ Emacs. See [test commands and evidence](doc/testing.md) for selectors and costs.
    are incomplete. Investigate failures, correct them and rerun affected checks.
    Never hide a failure with a skip, stub, exclusion, weaker test or lucky retry.
 
+## Forge-managed sessions
+
+When the launch instructions designate Forge for local development, this
+section replaces the final full gates in Checks and the manual dev-check,
+beta update and cleanup steps below. Keep focused checks and independent
+review. The coordinator reads `forge_guide` and owns one integration lane.
+Workers return focused evidence and signed changes from separate worktrees.
+Only the coordinator submits the reviewed branch via `forge_submit` unless
+asked to hold. Forge checks the merged tree and advances local beta.
+Watch the returned unit and output with `romacs_task_watch`. A queued
+request is pending. Inspect bounces with `forge_why` and report holds or
+unavailable services. Never bypass them with a manual ref update.
+Verify ancestry before closing your own lane. Promotion and release rules
+still apply.
+
 ## Landing
 
 - Sign focused commits with only owned paths staged and the original
