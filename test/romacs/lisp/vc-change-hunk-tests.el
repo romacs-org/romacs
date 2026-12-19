@@ -13,6 +13,15 @@
       (should (equal (vc-change--hunk-origin data prefix) '(target 12 (?- ?\\))))))
   (should (equal (vc-change--hunk-data "@@ unknown") '(:hunk t :old 1 :new 1))))
 
+(ert-deftest vc-change-hunk-context-after-coordinates ()
+  (save-match-data
+    (string-match "x" "xyz")
+    (dolist (header '("@@ -7,2 +12 @@ fn" "@@ -7,2 +12 @@fn"))
+      (should (= (vc-change--hunk-context-start header) (string-search "fn" header))))
+    (dolist (header '("@@ -7,2 +12 @@" "@@ -7,2 +12 @@ " "@@ unknown"))
+      (should-not (vc-change--hunk-context-start header)))
+    (should (equal (match-end 0) 1))))
+
 (ert-deftest vc-change-hunk-region-intersects-body ()
   (should (equal (vc-change--hunk-bounds 10 20 1 30) '(10 . 19)))
   (should (equal (vc-change--hunk-bounds 10 20 11 12) '(11 . 11)))
