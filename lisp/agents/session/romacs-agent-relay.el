@@ -304,8 +304,17 @@ Return non-nil if PID took the signal or is already gone."
     (prog1 (or (eql (signal-process target 'TERM) 0) (not (eql (signal-process pid 0) 0)))
       (when child (ignore-errors (signal-process harness 'TERM))))))
 
-(defun romacs-agent--stop-detached (session)
-  "Stop SESSION's detached supervisor once its own host record is available."
+(defun romacs-agent--stop-current-p (session relaunch)
+  "Whether SESSION still needs stopping after a possible resume elsewhere.
+A RELAUNCH never writes a stop marker.  Cancellation must still work
+when writing it failed.  Sessions without a directory are local."
+  (or relaunch (romacs-agent-cancelled session) (null (romacs-agent-dir session))
+      (romacs-agent-stopped session)))
+
+(defun romacs-agent--stop-detached (session relaunch)
+  "Stop SESSION's verified supervisor for Stop, cancellation or RELAUNCH.
+Recheck the marker after reading the host, since another editor clears
+it before publishing a replacement."
   (when-let* ((socket (romacs-agent-host-socket session))
               ((file-exists-p socket))
               (dir (romacs-agent-dir session))
@@ -314,7 +323,8 @@ Return non-nil if PID took the signal or is already gone."
               ((not (gethash "notesOnly" host)))
               ((integerp pid))
               ((romacs-agent-tools--host-pid-p pid host socket)))
-    (romacs-agent--term-detached pid (gethash "harness" host))))
+    (or (not (romacs-agent--stop-current-p session relaunch))
+        (romacs-agent--term-detached pid (gethash "harness" host)))))
 
 (defun romacs-agent--stop-action (cancelled attached state tries)
   "Choose how to stop a supervisor in STATE, or nil to let the request expire.
@@ -325,7 +335,7 @@ supervisor during startup.  TRIES is nil on the initial request."
         ((and (null tries) (eq state 'starting)) 'wait)))
 
 (defvar romacs-agent--pending-stops (make-hash-table :test #'eq :weakness 'key)
-  "Map each session to its pending stop request (TARGET . TRIES).
+  "Map each session to its pending stop request ((TARGET . RELAUNCH) . TRIES).
 TARGET is `wait' for a starting supervisor, otherwise the original connection.
 A new launch or stop invalidates the timer by removing or replacing its pair.")
 
@@ -336,13 +346,14 @@ keep counting down TRIES even if the attachment disappears."
   (cond ((eql tries 0) 'exhausted)
         ((or tries expected) (1- (or tries limit)))))
 
-(defun romacs-agent--schedule-stop (session target tries expected)
-  "Retry SESSION's stop for TARGET with TRIES left if a host is EXPECTED."
+(defun romacs-agent--schedule-stop (session target tries expected relaunch)
+  "Retry SESSION's stop for TARGET with TRIES left if a host is EXPECTED.
+Keep RELAUNCH distinct from a Stop that requires a shared marker."
   (pcase (romacs-agent--next-stop-retry tries expected romacs-agent--launch-tries)
     ('exhausted
      (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session)))
     ((and (pred integerp) next)
-     (let ((request (cons target next)))
+     (let ((request (cons (cons target relaunch) next)))
        (puthash session request romacs-agent--pending-stops)
        (run-at-time 0.1 nil #'romacs-agent--stop-when-ready session request)))))
 
@@ -352,40 +363,43 @@ A failed attachment stops retrying after Stop, so check the supervisor
 directly until the first attachment pins the request to its connection."
   (when (eq request (gethash session romacs-agent--pending-stops))
     (remhash session romacs-agent--pending-stops)
-    (pcase request
-      (`(wait . ,tries)
-       (if (process-live-p (romacs-agent-connection session))
-           (romacs-agent--stop-harness session)
-         (unless (romacs-agent--stop-detached session)
-           (romacs-agent--schedule-stop session 'wait tries t))))
-      (`(,connection . ,tries) (romacs-agent--try-stop session connection tries)))))
+    (pcase-let ((`((,target . ,relaunch) . ,tries) request))
+      (when (romacs-agent--stop-current-p session relaunch)
+        (cond ((not (eq target 'wait)) (romacs-agent--try-stop session target tries relaunch))
+              ((process-live-p (romacs-agent-connection session))
+               (romacs-agent--stop-harness session relaunch))
+              ((not (romacs-agent--stop-detached session relaunch))
+               (romacs-agent--schedule-stop session 'wait tries t relaunch)))))))
 
-(defun romacs-agent--try-stop (session connection tries)
+(defun romacs-agent--try-stop (session connection tries relaunch)
   "Stop SESSION on CONNECTION, with TRIES left or nil for a new request.
+RELAUNCH is non-nil for an internal restart.
 A cancellation takes over a pending startup stop even if attachment
 failed and marked the session ended before its supervisor listened."
   (let ((attached (and (eq connection (romacs-agent-connection session)) (process-live-p connection)))
         (state (romacs-agent-state session))
         (pending (gethash session romacs-agent--pending-stops)))
     (pcase (romacs-agent--stop-action (romacs-agent-cancelled session) attached state tries)
-      ('wait (romacs-agent--schedule-stop session 'wait nil t))
+      ('wait (romacs-agent--schedule-stop session 'wait nil t relaunch))
       ('stop
        (remhash session romacs-agent--pending-stops)
-       (unless (romacs-agent--stop-detached session)
+       (unless (romacs-agent--stop-detached session relaunch)
          (romacs-agent--schedule-stop
           session connection tries
           (and (null tries)
                (or pending attached (eq state 'starting)
                    (when-let* ((socket (romacs-agent-host-socket session)))
-                     (romacs-agent--listening-p socket))))))))))
+                     (romacs-agent--listening-p socket))))
+          relaunch))))))
 
-(defun romacs-agent--stop-harness (session)
+(defun romacs-agent--stop-harness (session &optional relaunch)
   "Stop SESSION's current harness without changing its stop or watch
 records: its unit (its cgroup, everything in it), or, run detached, its
-supervisor and what it started (`romacs-agent--term-detached')."
+supervisor and what it started (`romacs-agent--term-detached').
+RELAUNCH requests an internal restart without a stop marker."
   (if-let* ((unit (romacs-agent-unit session)))
       (call-process "systemctl" nil 0 nil "--user" "stop" unit)
-    (romacs-agent--try-stop session (romacs-agent-connection session) nil)))
+    (romacs-agent--try-stop session (romacs-agent-connection session) nil relaunch)))
 
 (defun romacs-agent--stop-then (session then)
   "Stop SESSION's harness, then call THEN: once its unit is gone, as the
@@ -394,7 +408,7 @@ next run takes the unit's name; at once when it ran detached."
       (make-process :name "romacs-agent-restart" :noquery t :connection-type 'pipe
                     :command (list "systemctl" "--user" "stop" unit)
                     :sentinel (lambda (process _event) (unless (process-live-p process) (funcall then))))
-    (romacs-agent--stop-harness session)
+    (romacs-agent--stop-harness session t)
     (funcall then)))
 
 ;;; Segments and journal reading
