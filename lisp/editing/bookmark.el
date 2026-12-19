@@ -1738,30 +1738,30 @@ for a file, defaulting to the file defined by variable
 	  (progress-reporter-done reporter))))))
 
 
-(defun bookmark-import-new-list (new-list)
-  "Add NEW-LIST of bookmarks to `bookmark-alist'.
-Rename new bookmarks as needed using suffix \"<N>\" (N=1,2,3...), when
-they conflict with existing bookmark names."
-  (let ((names (bookmark-all-names)))
-    (dolist (full-record new-list)
-      (bookmark-maybe-rename full-record names)
-      (setq bookmark-alist (nconc bookmark-alist (list full-record)))
-      (push (bookmark-name-from-full-record full-record) names))))
+(defun bookmark--name-index (names)
+  "Map each occupied name in NAMES to the next suffix to try."
+  (let ((index (make-hash-table :test #'equal)))
+    (dolist (name names index) (puthash name 2 index))))
 
+(defun bookmark-import-new-list (new-list)
+  "Append NEW-LIST to `bookmark-alist', resolving conflicts with <2>, <3>, etc."
+  (let ((names (bookmark--name-index (bookmark-all-names))))
+    (dolist (record new-list)
+      (bookmark-maybe-rename record names)
+      (puthash (bookmark-name-from-full-record record) 2 names))
+    (setq bookmark-alist (nconc bookmark-alist (copy-sequence new-list)))
+    nil))
 
 (defun bookmark-maybe-rename (full-record names)
-  "Rename bookmark FULL-RECORD if its current name is already used.
-This is a helper for `bookmark-import-new-list'."
-  (let ((found-name (bookmark-name-from-full-record full-record)))
-    (if (member found-name names)
-        ;; We've got a conflict, so generate a new name
-        (let ((count 2)
-              (new-name found-name))
-          (while (member new-name names)
-            (setq new-name (concat found-name (format "<%d>" count)))
-            (setq count (1+ count)))
-          (bookmark-set-name full-record new-name)))))
-
+  "Rename FULL-RECORD if its name occurs in the list or index NAMES."
+  (let* ((index (if (hash-table-p names) names (bookmark--name-index names)))
+         (name (bookmark-name-from-full-record full-record))
+         (next (gethash name index)) candidate)
+    (when next
+      (while (gethash (setq candidate (concat name (format "<%d>" next))) index)
+        (setq next (1+ next)))
+      (puthash name (1+ next) index)
+      (bookmark-set-name full-record candidate))))
 
 (defcustom bookmark-after-load-file-hook nil
   "Hook run after a bookmark file is loaded by `bookmark-load'.
