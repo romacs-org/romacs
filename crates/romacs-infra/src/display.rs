@@ -178,16 +178,18 @@ fn start_xvfb_on(
     let stderr_path = session_dir.join("xvfb.stderr");
     let authority_path = session_dir.join("Xauthority");
     add_cookie(&authority_path, &display)?;
-    pending.child = Some(spawn_xvfb(&session_dir, display_number, width, height, &authority_path, &stderr_path)?);
-    if wait_for_authenticated_x11_display(
-        pending.child.as_mut().expect("pending Xvfb owns its spawned child"),
-        &display,
-        &authority_path,
-        Duration::from_secs(5),
-    )? {
+    let child = pending.child.insert(spawn_xvfb(
+        &session_dir, display_number, width, height, &authority_path, &stderr_path,
+    )?);
+    if wait_for_authenticated_x11_display(child, &display, &authority_path, Duration::from_secs(5))? {
         return Ok(pending.into_session(x11_client_env(display, &authority_path)));
     }
     let diagnostics = read_log_tail(&stderr_path);
+    if let Some(status) = child.try_wait()? {
+        return Err(io::Error::other(format!(
+            "Xvfb exited before readiness on {display} ({endpoint}): {status}; stderr: {diagnostics}"
+        )));
+    }
     Err(io::Error::new(
         io::ErrorKind::TimedOut,
         format!("Xvfb did not come up on loopback display {display} ({endpoint}); stderr: {diagnostics}"),
