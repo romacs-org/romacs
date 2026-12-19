@@ -72,7 +72,7 @@ fn editor_smoke(
 
 #[test]
 fn x11_editor_smoke_inserts_pastes_and_resizes() {
-    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let root = tempfile::tempdir().unwrap();
     let Some(session) = display_test::start_xvfb_or_skip(root.path()) else {
         return;
     };
@@ -96,7 +96,7 @@ fn x11_editor_smoke_inserts_pastes_and_resizes() {
 
 #[test]
 fn wayland_editor_smoke_inserts_pastes_and_resizes() {
-    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let root = tempfile::tempdir().unwrap();
     let config = concat!(
         "<labwc_config><core><xwayland>no</xwayland></core>",
         "<keyboard><keybind key=\"C-F11\"><action name=\"ToggleMaximize\"/></keybind></keyboard>",
