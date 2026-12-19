@@ -127,6 +127,27 @@
       (should (eq :outer (eval (romacs-compile-passes-tests--pre caller)
                                byte-compile-bound-variables))))))
 
+(ert-deftest romacs-compile-frozen-body-before-initialized-defvar ()
+  "A later special declaration must not expose a frozen function's local."
+  (let ((name (make-symbol "pass-read"))
+        (var (intern (symbol-name (gensym "pass-later-"))))
+        (romacs-compile--functions nil)
+        (romacs-compile--sources nil)
+        (romacs-compile--emitted nil)
+        (byte-compile-bound-variables nil))
+    (unwind-protect
+        (progn
+          (romacs-compile--file-form
+           (romacs-compile-passes-tests--pre
+            `(defsubst ,name ()
+               (let ((,var (1+ ,var))) (list ,var (symbol-value ',var))))))
+          (should (eq (car (romacs-compile-passes-tests--pre (list name))) 'funcall))
+          (romacs-compile--file-form `(defvar ,var 9))
+          (let ((call (romacs-compile-passes-tests--pre (list name))))
+            (eval (caar romacs-compile--emitted) t)
+            (should (equal (eval call byte-compile-bound-variables) '(10 9)))))
+      (unintern (symbol-name var) obarray))))
+
 ;;; Constant folding
 
 (ert-deftest romacs-compile-folds-pure-calls-on-constants ()

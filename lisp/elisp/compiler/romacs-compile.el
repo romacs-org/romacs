@@ -44,7 +44,7 @@ compile-time definition, held here and never installed.")
 (defvar romacs-compile--not-inlined nil
   "Inline-eligible functions called without a definition to inline.")
 (defvar romacs-compile--sources nil
-  "This file's open-code candidates: (NAME . RESULT) of `romacs-compile--openable'.")
+  "Open-code candidates (NAME . SOURCE) from `romacs-compile--inline-definition'.")
 (defvar romacs-compile--native nil
   "Entries (NAME) for the macros Romacs's compiler lowers itself.
 In a macro environment they keep a NAME form as is, its arguments
@@ -301,45 +301,46 @@ is recorded as t, as `byte-compile-file-form-defalias' records it
      (when (alist-get name byte-compile-macro-environment)
        (push (list name) byte-compile-macro-environment))
      (when (romacs-compile--eligible-p name)
-       (let ((source (romacs-compile--openable (cadr definition))))
-         (push (cons name (romacs-compile--freeze definition source)) romacs-compile--functions)
+       (pcase-let ((`(,fn . ,source) (romacs-compile--inline-definition definition)))
+         (push (cons name fn) romacs-compile--functions)
          (push (cons name source) romacs-compile--sources))))
     (_ (push (cons name t) romacs-compile--functions))))
 
-(defun romacs-compile--freeze (definition source)
-  "Freeze DEFINITION for calls that cannot open-code SOURCE.
-Construct a closure directly for lexical locals.  An `eval' closure
-would recheck their specialness at run time, after later defvars."
-  (let ((env (romacs-compile--lexenv)))
-    (pcase source
-      (`((lambda ,args . ,body) . ,(pred consp))
-       (make-interpreted-closure args body (if (eq env t) '(t) env)))
-      (_ (eval definition env)))))
+(defun romacs-compile--inline-definition (definition)
+  "Return (FUNCTION . SOURCE) for an inline-eligible DEFINITION.
+SOURCE is (LAMBDA . LOCALS) for open coding, or nil.  Even when
+free variables prevent open coding, construct FUNCTION directly
+for lexical locals.  An `eval' closure would recheck their
+specialness at run time, after later defvars."
+  (pcase-let* ((`(,args . ,rest) (cdr-safe (cadr definition)))
+               (`(,decls . ,body) (macroexp-parse-body rest))
+               (symbols (and lexical-binding (listp args)
+                             (not (assq 'interactive decls))
+                             (romacs-compile--symbols body)))
+               (locals (cdr symbols))
+               (plain (and symbols `(lambda ,args ,@body)))
+               (source (and plain (romacs-compile--openable-p plain (car symbols))
+                            (cons plain locals)))
+               (env (romacs-compile--lexenv)))
+    (cons (if locals
+              (make-interpreted-closure args body (if (eq env t) '(t) env))
+            (eval definition env))
+          source)))
 
-(defun romacs-compile--openable (lambda)
-  "Return (LAMBDA . LOCALS) for open coding, or nil.
-LAMBDA loses its declarations.  LOCALS are lexical let bindings that
-must remain lexical in the caller.
+(defun romacs-compile--openable-p (lambda candidates)
+  "Whether LAMBDA can be open-coded given variable CANDIDATES.
 GNU inlines a defsubst's compiled body (`byte-compile-unfold-bcf'),
 whose free variables mean what they meant at its definition.  A `let'
 of its source means the same only when every free variable is special:
-a lexical variable of the caller's could capture another.  An
-interactive body is not open-coded either."
-  (pcase-let* ((`(,args . ,rest) (cdr-safe lambda))
-               (`(,decls . ,body) (macroexp-parse-body rest)))
-    (when (and lexical-binding (listp args)
-               (not (assq 'interactive decls)))
-      (let* ((plain `(lambda ,args ,@body))
-             (symbols (romacs-compile--symbols body))
-             (free (condition-case nil
-                       (car (cconv-fv `(function ,plain) (car symbols) nil))
-                     (error t))))
-        (and (listp free)
-             (seq-every-p (lambda (var)
-                            (or (special-variable-p var)
-                                (memq var byte-compile-bound-variables)))
-                          free)
-             (cons plain (cdr symbols)))))))
+a lexical variable of the caller's could capture another."
+  (let ((free (condition-case nil
+                  (car (cconv-fv `(function ,lambda) candidates nil))
+                (error t))))
+    (and (listp free)
+         (seq-every-p (lambda (var)
+                        (or (special-variable-p var)
+                            (memq var byte-compile-bound-variables)))
+                      free))))
 
 (defun romacs-compile--symbols (form)
   "Return (CANDIDATES . LOCALS) for FORM.
@@ -353,8 +354,9 @@ potentially lexical `let' and `let*' names."
             (while (consp bindings)
               (let* ((binding (pop bindings))
                      (var (if (consp binding) (car binding) binding)))
-                (when (and (symbolp var) (not (macroexp--dynamic-variable-p var)))
-                  (cl-pushnew var locals))))))
+                (when (and (symbolp var) (not (macroexp--dynamic-variable-p var))
+                           (not (memq var locals)))
+                  (push var locals))))))
         (while (consp x)
           (push (car x) todo)
           (setq x (cdr x)))
