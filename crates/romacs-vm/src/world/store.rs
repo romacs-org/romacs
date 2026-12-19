@@ -177,14 +177,16 @@ impl World {
 
     /// RECIPE's world in STORE, read only, and its image opened, when it was
     /// published for this executable and RECIPE and the image is the one
-    /// bound; with REPLAY, when its records also still hold.
-    fn read_only(store: &Path, recipe: Vec<String>, replay: bool) -> Result<(World, std::fs::File), Json> {
+    /// bound. A launch checks the initial environment reads that supplied
+    /// the dumped user identity. The installer checks every record.
+    fn read_only(store: &Path, recipe: Vec<String>, replay_all: bool) -> Result<(World, std::fs::File), Json> {
         let fail = |e: std::io::Error| json!({"store": e.to_string()});
         let store = store_path(store).map_err(fail)?;
         checked_store(&store, host::getenv("HOME").map(PathBuf::from).as_deref()).map_err(fail)?;
         let world = Self::in_store(store, recipe, false).map_err(fail)?;
-        let manifest = if replay { world.checked_manifest(false, None) } else { world.published_manifest() }
-            .map_err(|reason| world.explained(reason))?;
+        let manifest = world.replay_manifest(false, None, |record| {
+            replay_all || (record["kind"] == "env" && record["form"] == "initial")
+        }).map_err(|reason| world.explained(reason))?;
         let image = world.checked_image(&manifest, false)?;
         Ok((world, image))
     }
@@ -192,9 +194,9 @@ impl World {
     /// RECIPE's world restored from STORE, a store this process only reads:
     /// an installation's (`EXECUTABLE.worlds`), which its installer built
     /// with the executable and the copy of the Lisp tree beside it. Its key
-    /// binds the executable, its libraries and RECIPE; what else its build
-    /// read is the installation's own, so its records are kept in its
-    /// manifest but not asked again. Nothing is
+    /// binds the executable, its libraries and RECIPE. Only reads of
+    /// `initial-environment` are asked again: a changed login or full name
+    /// would leave startup using the builder's identity. Nothing is
     /// made or written there, no lock taken, no use stamped and the digest
     /// cache, which the installer's build filled, is only read. No launch
     /// prunes such a store or builds in it.
@@ -253,13 +255,6 @@ impl World {
         serde_json::from_str(&text).map_err(|e| json!({"manifest": e.to_string()}))
     }
 
-    /// The manifest, when its build captured everything it read.
-    fn published_manifest(&self) -> Result<Json, Json> {
-        let manifest = self.published()?;
-        captured(&manifest)?;
-        Ok(manifest)
-    }
-
     /// The manifest, when its records still hold: every keyed fact the build
     /// read, asked again, gives the same answer. A file read is asked by its
     /// stat first (`held_read`), a path probe directly (`held_probe`), and
@@ -273,11 +268,16 @@ impl World {
     /// installation's), and each environment record asked of ENVIRONMENT
     /// when given (`env_record`), else of this process.
     fn checked_manifest(&self, remember: bool, environment: Option<&[(OsString, OsString)]>) -> Result<Json, Json> {
+        self.replay_manifest(remember, environment, |_| true)
+    }
+
+    fn replay_manifest(&self, remember: bool, environment: Option<&[(OsString, OsString)]>, select: impl Fn(&Json) -> bool) -> Result<Json, Json> {
         let manifest = self.published()?;
         // A build asks many facts more than once: each record, its site
         // aside, is asked again once.
         let mut asked = std::collections::HashSet::new();
         for record in manifest["records"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            if !select(record) { continue; }
             let mut expected = record.clone();
             if let Some(fields) = expected.as_object_mut() { fields.remove("site"); }
             if !asked.insert(expected.to_string())
