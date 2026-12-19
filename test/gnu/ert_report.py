@@ -27,11 +27,15 @@ class ReportError(ValueError):
                                         complete=False)
 
 
+class EmptySelection(ReportError):
+    """A completed zero-test run. Only a multi-file runner can use it."""
+
+
 def _inventory(row, require):
     names = row.get('names')
-    require(isinstance(names, list) and bool(names)
+    require(isinstance(names, list)
             and all(isinstance(name, str) and name for name in names),
-            'empty or invalid selection inventory')
+            'invalid selection inventory')
     require(len(set(names)) == len(names), 'duplicate selected identity')
     return names
 
@@ -123,8 +127,9 @@ def parse_report(output: str, returncode: int) -> dict:
             elif kind == 'result':
                 require(names is not None and native_summary is None, 'result outside run')
                 _record(row, started, results, require)
-            elif kind == 'done':
+            elif kind in ('done', 'empty'):
                 require(names is not None and native_summary is not None, 'premature completion')
+                require(kind == ('done' if names else 'empty'), 'completion differs from inventory')
                 done = True
             else:
                 raise ReportError('unknown ERT protocol event', output, evidence())
@@ -137,6 +142,8 @@ def parse_report(output: str, returncode: int) -> dict:
     require(done and names is not None and native_summary is not None, 'incomplete ERT report')
     require(set(results) == set(started) == set(names), 'selected/started/result identities differ')
     summary = _summary(native_summary, results, returncode, require)
+    if not names:
+        raise EmptySelection('no tests selected', output, evidence())
     return dict(evidence(), summary=summary, registered=len(names), complete=True)
 
 

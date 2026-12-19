@@ -71,6 +71,10 @@ class Parser(unittest.TestCase):
 
     def test_zero_registered_is_not_success(self):
         self.rejects(report([]))
+        self.rejects(report([]).replace(event('done'), event('empty')))
+
+    def test_nonempty_selection_cannot_end_as_empty(self):
+        self.rejects(report().replace(event('done'), event('empty')))
 
     def test_death_even_with_complete_output(self):
         self.rejects(report(), -9)

@@ -38,7 +38,7 @@ class ModuleERT(unittest.TestCase):
 (ert-deftest fixture-skip () (ert-skip "fixture"))
 ''')
 
-    def invoke(self, *args, binary=None, make=False):
+    def invoke(self, *args, binary=None, make=False, cwd=ROOT):
         env = os.environ.copy()
         # The fixture file runs in a moment on a quiet host; the make target
         # boots a real session and runs a real module file, about 8 s of CPU.
@@ -53,7 +53,7 @@ class ModuleERT(unittest.TestCase):
         else:
             command = [sys.executable, str(ROOT / 'tools/test-ert'),
                        '--file', str(self.fixture), *args]
-        return subprocess.run(command, cwd=ROOT, env=env, capture_output=True,
+        return subprocess.run(command, cwd=cwd, env=env, capture_output=True,
                               text=True, timeout=run_timeout)
 
     def test_real_ert_pass_failure_error_and_skips(self):
@@ -486,6 +486,38 @@ signal.pause()
         result = self.invoke('--file', str(other), '--selector', '"^other-pass$"')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('EMPTY', result.stdout)
+        alone = self.invoke('--selector', '"^other-pass$"')
+        self.assertEqual(alone.returncode, 2, alone.stdout + alone.stderr)
+        self.assertIn('EMPTY', alone.stdout)
+        self.assertIn('No tests selected', alone.stderr)
+
+    def test_passing_sibling_cannot_hide_death_after_zero_test_summary(self):
+        other = self.home / 'other.el'
+        other.write_text("""(ert-deftest filtered () (should nil))
+(advice-add 'ert-run-tests-batch :after
+            (lambda (&rest _) (signal-process (emacs-pid) 9)))
+""")
+        result = self.invoke('--file', str(other), '--selector', '"^fixture-pass$"')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('Ran 0 tests', result.stdout)
+        self.assertIn('abnormal ERT process exit', result.stderr)
+        self.assertIn('passed=1', result.stdout)
+        self.assertIn('incomplete=1', result.stdout)
+
+    def test_empty_requires_a_complete_zero_report_and_clean_exit(self):
+        verdict = runpy.run_path(str(ROOT / 'tools/test-ert'))['verdict']
+        selected = 'ERT-SCOREBOARD {"event":"selected","names":[]}\n'
+        summary = 'Ran 0 tests, 0 results as expected, 0 unexpected (date, 0.001 sec)\n'
+        terminal = 'ERT-SCOREBOARD {"event":"empty"}\n'
+        empty = selected + summary + terminal
+        self.assertEqual(verdict(empty, 0)['status'], 'empty')
+        for output, status in [(selected, -9), (selected.replace('[]', 'null'), -9),
+                               (empty.replace('[]', 'null'), 0), (empty, -9), (empty, 1),
+                               (selected + summary, 0), (selected + terminal, 0),
+                               (empty.replace('0 tests', '1 tests'), 0),
+                               (empty.replace('empty', 'done'), 0), (empty + terminal, 0)]:
+            with self.subTest(output=output, status=status):
+                self.assertEqual(verdict(output, status)['status'], 'incomplete')
 
     def test_default_covers_packages_and_loose_and_nested_editor_suites_once(self):
         runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
@@ -534,11 +566,12 @@ if {builds!r} and '--world-build' in sys.argv:
 
     def test_files_restore_the_world_the_run_prepares(self):
         fake, record = self.recording_host(builds=True)
-        result = self.invoke('--compiled', binary=fake)
+        result = self.invoke('--compiled', '--store', 'relative', binary=fake, cwd=self.home)
         self.assertIn('ERT batch world: prepared', result.stdout)
         (prepare, world, _, _), (run, run_world, compiled, run_store) = [
             json.loads(line) for line in record.read_text().splitlines()]
         store = prepare[prepare.index('--world-store') + 1]
+        self.assertEqual(store, str(self.home / 'relative' / 'worlds'))
         self.assertEqual(prepare[-2:], ['--world-build', '--batch'])
         self.assertEqual(run[:4], ['--world-store', store, '-Q', '--batch'])
         self.assertEqual((world, run_world), (None, None))

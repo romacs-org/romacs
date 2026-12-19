@@ -36,7 +36,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'test/gnu'))
 sys.path.insert(0, str(ROOT / 'tools/lib'))
-from ert_report import PREFIX, ReportError, parse_report
+from ert_report import PREFIX, EmptySelection, ReportError, parse_report
 import impact
 import lisp_layout
 
@@ -45,7 +45,6 @@ TIMEOUT_DEFAULT = 600.0
 SUITES = tuple(ROOT / path for path in impact.ERT_ROOTS)
 SCRUBBED = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'EMACSLOADPATH',
             'EMACS_TEST_JUNIT_REPORT', 'MAIL', 'MAILDIR', 'NOTMUCH_CONFIG', 'NOTMUCH_DATABASE')
-EMPTY_SELECTION = 'empty or invalid selection inventory'
 NOTHING = dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0)
 XDG = ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME')
 REAPER = ROOT / 'tools/lib/reaper.py'
@@ -242,10 +241,10 @@ def verdict(output, status):
     """A file's result: its class, why when it did not finish, and its counts."""
     try:
         report = parse_report(output, status)
+    except EmptySelection:
+        return dict(NOTHING, status='empty', reason=None)
     except ReportError as error:
-        # The selector left this file nothing to run: every test expensive, say.
-        empty = str(error) == EMPTY_SELECTION
-        return dict(NOTHING, status='empty' if empty else 'incomplete', reason=None if empty else str(error))
+        return dict(NOTHING, status='incomplete', reason=str(error))
     counts, execution = report['summary'], report['execution']
     local = any(row.get('defined_here') and row['outcome'] != 'skipped' for row in report['results'].values())
     return dict(status='pass' if status == 0 else 'fail', reason=None, local=local,
@@ -337,7 +336,7 @@ def run_files(args, files, binary, load_paths, interrupted):
     with (runtime_directory() as runtime_dir,
           tempfile.TemporaryDirectory(prefix='romacs-ert-world-') as world):
         before = time.monotonic()
-        store, why = prepared_store(binary, args.store.expanduser(), Path(world), runtime_dir,
+        store, why = prepared_store(binary, args.store.expanduser().resolve(), Path(world), runtime_dir,
                                     args.timeout, interrupted)
         if interrupted():
             return []
@@ -445,7 +444,8 @@ def summarize(results, coverage, started):
     for path in sorted(uncovered):
         print(f'ERT incomplete: no related test bodies completed for {shown(path)}', file=sys.stderr)
     if total['selected'] == total['skipped']:
-        print('ERT incomplete: All selected tests skipped; no test bodies completed', file=sys.stderr)
+        reason = 'All selected tests skipped' if total['selected'] else 'No tests selected'
+        print(f'ERT incomplete: {reason}; no test bodies completed', file=sys.stderr)
         return 2
     return 2 if uncovered or not all(coverage.values()) else 0
 
