@@ -175,31 +175,35 @@ impl World {
         World::read_only(store, recipe, true).is_ok()
     }
 
-    /// RECIPE's world in STORE, read only, and its image opened, when it was
-    /// published for this executable and RECIPE and the image is the one
-    /// bound. A launch checks the initial environment reads that supplied
-    /// the dumped user identity. The installer checks every record.
+    /// Inputs to `user_identity::initial_value`, including the passwd
+    /// lookups that supply the full name when NAME is unset.
+    fn identity_read(record: &Json) -> bool {
+        match record["kind"].as_str() {
+            Some("env") => record["form"] == "initial",
+            Some("host") => matches!(record["fact"].as_str(), Some("uid" | "euid")),
+            Some("user-db") => record["key"].get("uid").is_some() || record["key"].get("name").is_some(),
+            _ => false,
+        }
+    }
+
+    /// Open the image bound to this executable and RECIPE. A launch
+    /// checks the dumped identity. The installer checks every record.
     fn read_only(store: &Path, recipe: Vec<String>, replay_all: bool) -> Result<(World, std::fs::File), Json> {
         let fail = |e: std::io::Error| json!({"store": e.to_string()});
         let store = store_path(store).map_err(fail)?;
         checked_store(&store, host::getenv("HOME").map(PathBuf::from).as_deref()).map_err(fail)?;
         let world = Self::in_store(store, recipe, false).map_err(fail)?;
-        let manifest = world.replay_manifest(false, None, |record| {
-            replay_all || (record["kind"] == "env" && record["form"] == "initial")
-        }).map_err(|reason| world.explained(reason))?;
+        let manifest = world.replay_manifest(false, None, |record| replay_all || Self::identity_read(record))
+            .map_err(|reason| world.explained(reason))?;
         let image = world.checked_image(&manifest, false)?;
         Ok((world, image))
     }
 
-    /// RECIPE's world restored from STORE, a store this process only reads:
-    /// an installation's (`EXECUTABLE.worlds`), which its installer built
-    /// with the executable and the copy of the Lisp tree beside it. Its key
-    /// binds the executable, its libraries and RECIPE. Only reads of
-    /// `initial-environment` are asked again: a changed login or full name
-    /// would leave startup using the builder's identity. Nothing is
-    /// made or written there, no lock taken, no use stamped and the digest
-    /// cache, which the installer's build filled, is only read. No launch
-    /// prunes such a store or builds in it.
+    /// Restore RECIPE's world from the installation's STORE (`EXECUTABLE.worlds`).
+    /// Its key binds the executable, its libraries and RECIPE. Recheck the
+    /// initial environment reads, user IDs and passwd lookups so startup
+    /// cannot reuse the builder's stale identity. A launch only reads this
+    /// store and its digest cache. It never locks, stamps, prunes or builds there.
     ///
     /// # Errors
     ///
