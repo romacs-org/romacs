@@ -65,7 +65,7 @@
      (ert-info ((format "Mode: %S" (car spec)))
        (apply #'romacs-menus-tools-tests--check-mode spec)))
    '((dired-mode romacs-menus-dired-map dired-mode-map
-      (("Navigate & Open" . 4) ("Mark & Flag" . 4) ("File Operations" . 4)
+      (("Navigate & Open" . 5) ("Mark & Flag" . 4) ("File Operations" . 4)
        ("View & Sort" . 3) ("Subdirs & WDired" . 3) ("Shell & Diff" . 3)))
      (ibuffer-mode romacs-menus-ibuffer-map ibuffer-mode-map
       (("Mark & Filter" . 4) ("Buffer Actions" . 3) ("Sort & Group" . 3)
