@@ -54,6 +54,8 @@ struct Running {
     scene: Option<PageScene>,
     /// How the last painted frame drew it.
     drawn: Option<Drawn>,
+    /// The root missed this overlay and no live child has reported it yet.
+    awaiting_child: bool,
 }
 
 /// How a frame draws an animation.
@@ -166,7 +168,7 @@ impl TextAnimations {
             let moved = before.as_ref().map_or(0.0, |r| r.moved);
             let last = before.as_ref().and_then(|r| r.last).filter(|_| animation.moving);
             let cells = before.filter(|r| r.animation == animation).and_then(|r| r.cells);
-            self.running.insert(id, Running { animation, moved, last, cells, scene, drawn });
+            self.running.insert(id, Running { animation, moved, last, cells, scene, drawn, awaiting_child: false });
         }
         retired.extend(previous.into_values().filter_map(|r| r.scene));
         retired
@@ -241,9 +243,11 @@ impl TextAnimations {
         for running in self.running.values_mut() {
             let window = running.animation.window;
             if running.animation.kind.overlaid() {
-                if windows.contains(&window)
-                    && let Some(overlay) = running.overlay(frame, self.dynamic, halted)
-                {
+                if !windows.contains(&window) {
+                    running.awaiting_child = true;
+                    continue;
+                }
+                if let Some(overlay) = running.overlay(frame, self.dynamic, halted) {
                     apply_overlay(Arc::make_mut(frame), window, overlay);
                 }
             } else {
@@ -271,15 +275,11 @@ impl TextAnimations {
         painted
     }
 
-    /// CHILD, a child frame, is not drawn this frame (clipped away, faded
-    /// out or stale): the overlaid animations of the windows it shows are
-    /// out of view, and ask for no frames until a frame shows them again.
-    pub(crate) fn hide_child(&mut self, child: &FrameGlyphBuffer) {
-        let Some(windows) = self.overlay_windows(child) else { return };
-        for running in self.running.values_mut() {
-            if running.animation.kind.overlaid() && windows.contains(&running.animation.window) {
-                running.report(Drawn::Hidden);
-            }
+    /// Only after the live children paint do we know which overlays
+    /// had no visible window, including panes clipped down to no text.
+    pub(super) fn finish_paint(&mut self) {
+        for running in self.running.values_mut().filter(|r| r.awaiting_child) {
+            running.report(Drawn::Hidden);
         }
     }
 
@@ -345,6 +345,7 @@ impl Running {
     /// no longer drawn its clock stops: it keeps its motion and starts
     /// again with a still first frame when a frame shows it again.
     fn report(&mut self, drawn: Drawn) {
+        self.awaiting_child = false;
         if self.drawn == Some(drawn) { return; }
         self.drawn = Some(drawn);
         if !self.drawable() { self.last = None; }

@@ -217,10 +217,11 @@ fn children_only_scan_for_overlays() {
     assert!(animations.painted_child(&child).is_none());
     animations.replace(vec![(1, logo(true, 0))]);
     assert!(animations.painted_child(&child).is_none());
-    animations.hide_child(&child);
+    animations.finish_paint();
     assert_eq!(scans(), before);
     animations.replace(vec![(1, overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
     assert!(animations.painted_child(&child).is_none());
+    animations.finish_paint();
     assert_eq!(scans(), before + 1);
     assert_eq!(animations.drawn(1), Some(Drawn::Cells), "no GPU");
 }
@@ -315,6 +316,39 @@ fn a_clipped_overlay_stops_asking_for_frames_until_it_shows_again() {
     assert!((animations.running[&1].moved - moved).abs() < 1e-9, "never caught up");
 }
 
+#[test]
+fn clipping_every_character_stops_a_placed_beacon_even_on_its_first_frame() {
+    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
+    let mut beacon = overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
+    beacon.cols = 1;
+    let placed = beacon.placed(&[(0, 0.0, 16.0)], 4, 100.0).unwrap();
+    let mut clipped = window_text(1);
+    clipped.retain_glyphs(|g| !matches!(g, FrameGlyph::Char { .. }));
+    let clipped = Arc::new(clipped);
+    let mut now = Instant::now();
+    for pass in 0..2 {
+        animations.replace(vec![(1, placed.clone())]);
+        let moved = animations.running[&1].moved;
+        let mut frame = Arc::clone(&clipped);
+        animations.paint(&mut frame);
+        animations.finish_paint();
+        assert!(Arc::ptr_eq(&frame, &clipped));
+        assert_eq!(animations.drawn(1), Some(Drawn::Hidden), "pass {pass}");
+        now += Duration::from_secs(2);
+        assert!(!animations.needs_display_rate());
+        assert_eq!(animations.deadline(now, RATE), None);
+        assert!(!animations.tick(now, RATE));
+
+        animations.paint(&mut Arc::new(window_text(1)));
+        animations.finish_paint();
+        assert!(animations.tick(now, RATE));
+        assert_eq!(animations.running[&1].moved.to_bits(), moved.to_bits(), "still first");
+        now += Duration::from_millis(40);
+        assert!(animations.tick(now, RATE));
+        assert!(animations.running[&1].moved > moved);
+    }
+}
+
 /// A child frame moved wholly off its parent is skipped before painting:
 /// its spinning mark is out of view and asks for no frames until a frame
 /// draws the child again.
@@ -326,17 +360,24 @@ fn a_skipped_child_frame_stops_its_overlays_until_it_is_drawn_again() {
     animations.replace(vec![(1, overlaid(2, mark))]);
     let child = window_text(2);
     let start = Instant::now();
-    animations.painted_child(&child).expect("the child shows window 2");
-    animations.tick(start, RATE);
-    assert!(animations.deadline(start, RATE).is_some(), "drawn: it spins");
-    animations.hide_child(&window_text(1));
-    assert!(animations.deadline(start, RATE).is_some(), "another window's child leaves it be");
-    animations.hide_child(&child);
+    let mut root = Arc::new(window_text(1));
+    for now in [start, start + Duration::from_millis(40)] {
+        animations.paint(&mut root);
+        animations.painted_child(&child).expect("the child shows window 2");
+        assert!(animations.painted_child(&window_text(3)).is_none());
+        animations.finish_paint();
+        assert!(animations.tick(now, RATE));
+    }
+    assert!((animations.running[&1].moved - 0.04).abs() < 1e-9, "a live child keeps spinning");
+    animations.paint(&mut root);
+    animations.finish_paint();
     assert_eq!(animations.drawn(1), Some(Drawn::Hidden));
     let later = start + Duration::from_secs(1);
     assert_eq!(animations.deadline(later, RATE), None, "offscreen: no 60 Hz frames");
     assert!(!animations.tick(later, RATE));
+    animations.paint(&mut root);
     animations.painted_child(&child).expect("drawn again");
+    animations.finish_paint();
     assert_eq!(animations.deadline(later, RATE), Some(later), "back in view: a still first frame, then on");
 }
 
@@ -412,7 +453,9 @@ fn gpu_motion_follows_its_root_through_late_wakes_monitor_and_focus_changes() {
     fast.render.compositor.focus_animations(true);
     assert_eq!(service_window(&mut fast, resume, rate), Some(resume + period));
     assert!((fast.render.compositor.text_animations.running[&1].moved - 0.006).abs() < 1e-9);
-    fast.render.compositor.text_animations.hide_child(&child);
+    let overlays = &mut fast.render.compositor.text_animations;
+    overlays.paint(&mut Arc::new(window_text(2)));
+    overlays.finish_paint();
     assert_eq!(service_window(&mut fast, resume, |_| panic!("hidden")), None);
 }
 

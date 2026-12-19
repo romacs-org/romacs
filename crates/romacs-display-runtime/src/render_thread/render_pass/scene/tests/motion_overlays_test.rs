@@ -111,11 +111,15 @@ fn a_dismissed_childs_ghost_fades_with_its_overlays_then_draws_nothing() {
 /// at once, through the opacity picture where one is needed; its pixels.
 fn drawer(root: FrameGlyphBuffer) -> impl Fn(&mut WgpuRenderer, &mut GuiFrameRenderState, romacs_display_protocol::frame_time::EventTime) -> Vec<u8> {
     use romacs_display_protocol::frame_time::FrameSample;
+    use std::sync::Arc;
+    let root = Arc::new(root);
     let style = ChildFrameStyle { corner_radius: 0.0, shadow_enabled: false, shadow_layers: 0, shadow_offset: 0.0, shadow_opacity: 0.0 };
     let size = romacs_renderer_wgpu::SnapshotSize::new(W, H).unwrap();
     move |renderer: &mut WgpuRenderer, render: &mut GuiFrameRenderState, at| {
         renderer.set_frame_sample(FrameSample::new(at, std::time::Duration::ZERO));
         render.child_opacity_src = super::super::super::composition_targets::prepare_child_targets(renderer, render, size).unwrap();
+        let mut root = Arc::clone(&root);
+        render.compositor.text_animations.paint(&mut root);
         let target = target(renderer);
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         draw_root(renderer, render, &view, &root);
@@ -131,6 +135,7 @@ fn drawer(root: FrameGlyphBuffer) -> impl Fn(&mut WgpuRenderer, &mut GuiFrameRen
 #[test]
 fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     use crate::render_thread::child_frames::ChildDraw;
+    use crate::render_thread::text_animations::Drawn;
     use romacs_display_protocol::FrameGlyph;
     use romacs_display_protocol::face::BoxVerticalEdges;
     use romacs_display_protocol::frame_time::{FrameSample, observe_platform_now};
@@ -162,10 +167,15 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     assert!(render.update_child_frame(card));
     let start = observe_platform_now();
     render.compositor.child_frames.advance_reveals(start);
+    let draw_at = drawer(root);
+    let scans = call_count::of("animation.visible-windows");
+    draw_at(&mut renderer, &mut render, start);
+    assert_eq!(call_count::of("animation.visible-windows"), scans + 1, "only the root is visible");
+    assert_eq!(render.compositor.text_animations.drawn(1), Some(Drawn::Hidden));
     let dismissed = start.plus(Duration::from_millis(200));
     render.compositor.child_frames.advance_reveals(dismissed);
-    let draw_at = drawer(root);
     draw_at(&mut renderer, &mut render, dismissed);
+    assert!(matches!(render.compositor.text_animations.drawn(1), Some(Drawn::Overlay(_))));
     let live = render.compositor.child_frames.frames[&43].last_drawn.as_ref().and_then(|drawn| drawn.frame.clone()).expect("its mark painted over a copy");
     assert_eq!(live.motion_overlays.len(), 1);
     // Hiding the badge stops its animation and dismisses its card.
