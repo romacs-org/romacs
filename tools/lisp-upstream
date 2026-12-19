@@ -24,8 +24,8 @@ aliases `applicable`; `open` matches `unclassified` + `applicable`). Generated a
 skipped.
 
 Start/resume workflow (see doc/lisp-upstream.md for handoff and seeding):
-    ROMACS_GNU_UPSTREAM=/path/to/emacs tools/lisp-upstream digest --no-fetch --include-src --ours-only
-    ROMACS_GNU_UPSTREAM=/path/to/emacs tools/lisp-upstream digest --no-fetch --include-src --ours-only --decisions ~/.local/state/romacs/gnu-upstream/decisions.json --status open
+    ROMACS_GNU_UPSTREAM=/path/to/emacs tools/lisp-upstream digest --no-fetch --include-src
+    ROMACS_GNU_UPSTREAM=/path/to/emacs tools/lisp-upstream digest --no-fetch --include-src --decisions ~/.local/state/romacs/gnu-upstream/decisions.json --status open
 
 `port` merges COMMIT's change to each lisp/ FILE into our library with `git merge-file` (exit 1 on
 conflicts; `--to OURS` for a library we lack or have twice). `mark` moves `reviewed_through` at
@@ -121,6 +121,11 @@ def format_decision(decision):
 
 
 def digest(args):
+    if args.decisions is not None and not args.decisions.strip():
+        raise SystemExit('lisp-upstream: --decisions requires a non-empty file path')
+    if args.status and args.decisions is None:
+        raise SystemExit('lisp-upstream: --status requires --decisions FILE')
+    decisions = load_decisions_file(args.decisions) if args.decisions is not None else None
     record = json.loads(RECORD.read_text(encoding='utf-8'))
     repo = upstream_clone(record.get('fetch', record['repository']), no_fetch=args.no_fetch)
     since = args.since or record['reviewed_through']
@@ -135,10 +140,9 @@ def digest(args):
               '--format=commit %H\x1f%cs\x1f%s', f'{since}..{head}', '--', *paths)
     commits = select(classify(parse_log(log, include_src=args.include_src), lambda p: library(gnu_load_name(p))[0]),
                      args.path, args.ours_only)
-    decisions = load_decisions_file(args.decisions) if args.decisions else None
-    joined = decisions is not None or bool(args.status)
+    joined = decisions is not None
     if joined:
-        commits = join_decisions(commits, decisions or {})
+        commits = join_decisions(commits, decisions)
         counts = decision_counts(commits)
         try:
             commits = filter_decisions(commits, args.status)
@@ -164,7 +168,9 @@ def digest(args):
     shown = f'{len(commits)}/{sum(counts.values())}' if args.status else str(len(commits))
     summary = f'{shown} commits touching {scope} after {since[:12]}'
     if joined:
-        summary += ' (' + ', '.join(f'{k}={v}' for k, v in counts.items() if v) + ')'
+        nonzero = ', '.join(f'{k}={v}' for k, v in counts.items() if v)
+        if nonzero:
+            summary += f' ({nonzero})'
     print(summary, file=sys.stderr)
     return 0
 

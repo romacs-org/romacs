@@ -132,7 +132,11 @@ def validate_decisions(data):
         reason = entry.get('reason')
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError(f'{sha[:12]}: decision requires a non-empty reason')
-        record = {'status': normalize_status(entry.get('status')), 'reason': reason.strip()}
+        try:
+            status = normalize_status(entry.get('status'))
+        except ValueError as error:
+            raise ValueError(f'{sha[:12]}: {error}') from None
+        record = {'status': status, 'reason': reason.strip()}
         for key in ('romacs_commit', 'divergence'):
             val = entry.get(key)
             if val is not None:
