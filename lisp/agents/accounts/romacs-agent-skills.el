@@ -74,23 +74,24 @@ Never start discovery.  Treat the returned list as read-only."
               (setq romacs-agent-skills--pending nil)
               (when success (funcall refresh)))))))))
 
-(defun romacs-agent-skills--files (request finish)
+(defun romacs-agent-skills--files (entry request finish)
   (isolate-on-done
    (if-let* ((reader (plist-get request :reader)))
        (isolate-spawn reader request :require (list reader))
      (isolate-spawn 'romacs-agent-skill-files (plist-get request :roots)
                     :require '(romacs-agent-skill-files)))
    (lambda (future)
-     (funcall finish
-              (condition-case err (isolate-await future)
-                (error (list :error (error-message-string err))))))))
+     (unless (romacs-agent-skills--entry-expiry entry)
+       (funcall finish
+                (condition-case err (isolate-await future)
+                  (error (list :error (error-message-string err)))))))))
 
 (defun romacs-agent-skills--run (entry instance request finish)
   (let ((job (cond
               ((or (null request) (stringp request)) (funcall finish request) nil)
               ((plist-member request :roots)
                (if (fboundp 'isolate-spawn)
-                   (romacs-agent-skills--files request finish)
+                   (romacs-agent-skills--files entry request finish)
                  (funcall finish '(:error "Skill discovery requires workers")) nil))
               ((plist-get request :argv)
                (romacs-agent--probe-process instance request finish))
