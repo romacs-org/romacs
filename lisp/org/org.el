@@ -794,7 +794,7 @@ defined in org-duration.el.")
     (require 'org-element)
     (org-element-cache-reset 'all)))
 
-(defcustom org-modules '(ol-doi ol-bibtex ol-docview ol-info)
+(defcustom org-modules '(ol-doi ol-bibtex ol-docview ol-info ol-media)
   "Modules that should always be loaded together with org.el.
 
 If a description starts with <C>, the file is not part of Emacs and Org mode,
@@ -813,8 +813,7 @@ For export specific modules, see also `org-export-backends'."
   :group 'org
   :set 'org-set-modules
   :package-version '(Org . "9.5")
-  :type
-  '(set :greedy t
+  :type '(set :greedy t
 	(const :tag "   bbdb:              Links to BBDB entries" ol-bbdb)
 	(const :tag "   bibtex:            Links to BibTeX entries" ol-bibtex)
 	(const :tag "   crypt:             Encryption of subtrees" org-crypt)
@@ -826,6 +825,7 @@ For export specific modules, see also `org-export-backends'."
 	(const :tag "   info:              Links to Info nodes" ol-info)
 	(const :tag "   inlinetask:        Tasks independent of outline hierarchy" org-inlinetask)
 	(const :tag "   mouse:             Additional mouse support" org-mouse)
+	(const :tag "   media:             Audio and video links" ol-media)
 	(const :tag "   protocol:          Intercept calls from emacsclient" org-protocol)
 	(const :tag "   tempo:             Fast completion for structures" org-tempo)
 	(const :tag "   w3m:               Special cut/paste from w3m to Org mode." ol-w3m)

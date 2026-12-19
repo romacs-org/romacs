@@ -217,13 +217,6 @@ is consulted."
       (viewer . "gpg --import --interactive --verbose")
       (type   . "application/pgp-keys")
       ("needsterminal")))
-    ("audio"
-     ("x-mpeg"
-      (viewer . "maplay %s")
-      (type   . "audio/x-mpeg"))
-     (".*"
-      (viewer . "showaudio")
-      (type   . "audio/*")))
     ("message"
      ("rfc-*822"
       (viewer . mm-view-message)
@@ -273,12 +266,6 @@ is consulted."
      ("dns"
       (viewer . dns-mode)
       (type   . "text/dns")))
-    ("video"
-     ("mpeg"
-      (viewer . "mpeg_play %s")
-      (type   . "video/mpeg")
-      (test   . (eq window-system 'x))
-      ("needsx11")))
     ("x-world"
      ("x-vrml"
       (viewer  . "webspace -remote %s -URL %u")

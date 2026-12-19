@@ -523,11 +523,14 @@ Point goes to the fold's first line."
       (setq pos (save-excursion (goto-char pos) (pos-eol))))
     (if found (goto-char found) (message "No more buttons"))))
 
-(defun romacs-mail-show-open-or-toggle ()
+(declare-function romacs-media-play "romacs-media" (source))
+
+(defun romacs-mail-show-open-or-toggle (&optional play)
   "Open the HTML view or attachment at point, or fold or toggle.
 Opens HTML in the browser on an HTML row, fetches an attachment via daemon
-`part', folds or unfolds a quote, else toggles the message at point."
-  (interactive nil romacs-mail-show-mode)
+`part', folds or unfolds a quote, else toggles the message at point.
+With a prefix argument PLAY, play the attachment as audio or video."
+  (interactive "P" romacs-mail-show-mode)
   (let ((att (get-text-property (point) 'romacs-mail-attachment)))
     (cond
      ((get-text-property (point) 'romacs-mail-html) (romacs-mail-html-open))
@@ -538,7 +541,7 @@ Opens HTML in the browser on an HTML row, fetches an attachment via daemon
          (if err
              (romacs-mail--notify (format "Attachment failed: %s" (or (gethash "message" err) "error")) 'error)
            (when-let* ((path (and (hash-table-p result) (gethash "path" result))))
-             (find-file path))))))
+             (if play (romacs-media-play path) (find-file path)))))))
      (t (romacs-mail-show-toggle)))))
 
 (defun romacs-mail-show--target ()
