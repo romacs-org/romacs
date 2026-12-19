@@ -120,7 +120,7 @@ def format_decision(decision):
     return f"    [{decision['status']}: {decision['reason']}]{suffix}"
 
 
-def digest(args):
+def load_digest(args):
     if args.decisions is not None and not args.decisions.strip():
         raise SystemExit('lisp-upstream: --decisions requires a non-empty file path')
     if args.status and args.decisions is None:
@@ -140,16 +140,21 @@ def digest(args):
               '--format=commit %H\x1f%cs\x1f%s', f'{since}..{head}', '--', *paths)
     commits = select(classify(parse_log(log, include_src=args.include_src), lambda p: library(gnu_load_name(p))[0]),
                      args.path, args.ours_only)
-    joined = decisions is not None
-    if joined:
+    counts = None
+    if decisions is not None:
         commits = join_decisions(commits, decisions)
         counts = decision_counts(commits)
         try:
             commits = filter_decisions(commits, args.status)
         except ValueError as error:
             raise SystemExit(f'lisp-upstream: {error}') from None
+    return since, git(repo, 'rev-parse', head).strip(), commits, counts
+
+
+def render_digest(args, since, head_sha, commits, counts):
+    joined = counts is not None
     if args.format == 'json':
-        payload = dict(since=since, head=git(repo, 'rev-parse', head).strip(), commits=commits)
+        payload = dict(since=since, head=head_sha, commits=commits)
         if args.include_src:
             payload['include_src'] = True
         if joined:
@@ -173,6 +178,10 @@ def digest(args):
             summary += f' ({nonzero})'
     print(summary, file=sys.stderr)
     return 0
+
+
+def digest(args):
+    return render_digest(args, *load_digest(args))
 
 
 def show(repo, rev, path):

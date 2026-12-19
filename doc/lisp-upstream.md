@@ -42,9 +42,8 @@ working tree).
 
 Include `--include-src` to cover commits touching `src/` alongside `lisp/`.
 Leave `--ours-only` off by default: filtering out `absent` files can hide
-upstream fixes to libraries Romacs replaced (for example, GNU `cc-mode` vs
-`c-ts-mode`). Use `--ours-only` or `--path` (such as `--path 'src/*'`) only
-when intentionally narrowing a pass.
+upstream fixes to libraries Romacs replaced or removed. Use `--ours-only` or
+`--path` (such as `--path 'src/*'`) only when intentionally narrowing a pass.
 
 ## Start and resume
 
