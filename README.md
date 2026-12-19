@@ -62,6 +62,15 @@ The installer links `romacs`, `romacs-mcp` (editor tools over stdio) and
 `romacs-relay` (remote agent sessions) in `~/.local/bin`. The editor finds
 `romacs-attach-tool` beside its binary. Installing starts no services.
 
+Open a local video or audio file with `C-x C-f` or run `M-x romacs-media-play`.
+Playback uses the optional libmpv 2 library and the bundled `romacs-media`
+helper. Press `SPC` to pause, left or right to seek, up or down for volume,
+`[` or `]` for speed, `a` or `s` for audio or subtitles, `f` for fullscreen
+and `q` to close the player.
+
+Use `M-x romacs-media-inline` on a media link to play it in place.
+Repeat to pause or resume. Use a prefix argument to stop.
+
 To remove Romacs while keeping
 your init file and data, run
 

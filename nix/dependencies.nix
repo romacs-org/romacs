@@ -56,53 +56,14 @@ let
         libxinerama
       ]
     );
-
-  # GStreamer discovers these packages dynamically through its plug-in
-  # catalog.  Keep the catalog closure distinct from linked video libraries
-  # so wrappers can declare precisely what the runtime loader may scan.
-  videoPluginInputs = with pkgs; [
-    gst_all_1.gstreamer
-    gst_all_1.gst-plugins-base
-    gst_all_1.gst-plugins-good
-    gst_all_1.gst-plugins-bad
-    gst_all_1.gst-plugins-ugly
-    gst_all_1.gst-libav
-    gst_all_1.gst-plugins-rs
-    # GStreamer 1.28 merged the VA-API elements into gst-plugins-bad, and
-    # nixpkgs removed the separate `gst_all_1.gst-vaapi` attribute rather
-    # than aliasing it ("not an in-place upgrade").  The plugin set above
-    # already carries it -- gst-plugins-bad-1.28 ships libgstva.so and
-    # libgstva-1.0.so -- so listing it separately would only break
-    # evaluation against the newer nixpkgs.
-  ];
-
-  videoBuildInputs =
-    videoPluginInputs
-    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux (
-      with pkgs;
-      [
-        libva
-      ]
-    );
-
 in
 {
-  inherit
-    baseBuildInputs
-    videoBuildInputs
-    videoPluginInputs
-    ;
+  inherit baseBuildInputs;
 
-  # Development exposes every optional native capability. Distribution
-  # packages select capabilities using the typed production policy.
-  # Weston hosts the display tests' headless sessions.
+  # Exercise the optional player in development without linking the editor
+  # against libmpv. Weston hosts the display tests' headless sessions.
   developmentBuildInputs =
     baseBuildInputs
-    ++ videoBuildInputs
-    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.weston ];
-
-  productionBuildInputs =
-    capabilities:
-    baseBuildInputs
-    ++ lib.optionals (builtins.elem "video" capabilities.cargoFeatures) videoBuildInputs;
+    ++ [ pkgs.mpv-unwrapped ]
+    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.weston pkgs.libva ];
 }

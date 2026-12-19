@@ -40,8 +40,8 @@ installed on the system.
 The actual range of image formats that will be converted depends
 on the image formats which the chosen converter is able to
 handle.  `auto-mode-alist' is then used to further filter the
-formats that are to be supported: only the suffixes that map to
-`image-mode' will be handled."
+formats to suffixes associated with `image-mode' or otherwise
+unclaimed image extensions."
   :group 'image
   :type 'symbol
   :version "27.1")
@@ -90,7 +90,7 @@ like \"image/gif\"."
       (setq image-converter-regexp
             (concat "\\." (regexp-opt formats) "\\'"))
       (setq image-converter-file-name-extensions formats)))
-  (and image-converter
+  (and image-converter image-converter-regexp
        (or (and (not data-p)
                 (string-match image-converter-regexp source))
            (and data-p
@@ -225,16 +225,28 @@ converted image data as a string."
               image-converter-file-name-extensions formats)
         (throw 'done image-converter)))))
 
+(defconst image-converter--extensions
+  '("avif" "art" "avs" "bmp" "cmyk" "cmyka" "crw" "dcm" "dcr" "dcx"
+    "dng" "dpx" "fax" "heic" "hrz" "icb" "icc" "icm" "ico" "icon"
+    "jbg" "jbig" "jng" "jnx" "miff" "mng" "mvg" "otb" "p7" "pcx"
+    "pdb" "pfa" "pfb" "picon" "pict" "rgb" "rgba" "six" "tga" "wbmp"
+    "wmf" "wpg" "xcf" "xmp" "xwd" "yuv")
+  "Candidate image suffixes when no mode claims the file.")
+
+(defun image-converter-file-p (file)
+  "Return non-nil if FILE has an optional image suffix and a decoder."
+  (when-let* ((suffix (file-name-extension file))
+              ((member (downcase suffix) image-converter--extensions)))
+    (let ((case-fold-search (or auto-mode-case-fold (file-name-case-insensitive-p file))))
+      (image-convert-p file))))
+
 (defun image-converter--filter-formats (suffixes)
-  "Filter SUFFIXES based on `auto-mode-alist'.
-Only suffixes that map to `image-mode' are returned."
-  (cl-loop with case-fold-search = (if (not auto-mode-case-fold)
-                                       nil
-                                     t)
+  "Keep image SUFFIXES unless another mode claims them."
+  (cl-loop with case-fold-search = auto-mode-case-fold
            for suffix in suffixes
-           when (eq (cdr (assoc (concat "foo." suffix) auto-mode-alist
-                                #'string-match))
-                    'image-mode)
+           for mode = (assoc-default (concat "foo." suffix) auto-mode-alist #'string-match)
+           when (or (eq mode 'image-mode)
+                    (and (not mode) (member suffix image-converter--extensions)))
            collect suffix))
 
 (cl-defmethod image-converter--convert ((type (eql 'graphicsmagick)) source

@@ -14,10 +14,6 @@ let
   runtimeLibraryPath = pkgs.lib.makeLibraryPath (
     lib.remove pkgs.ncurses dependencies.developmentBuildInputs
   );
-  gstreamerRuntime = import ./gstreamer-runtime.nix {
-    inherit lib pkgs;
-    pluginInputs = dependencies.videoPluginInputs;
-  };
 in
 pkgs.mkShell {
   name = "romacs-dev";
@@ -53,8 +49,6 @@ pkgs.mkShell {
       glib.dev
       cairo.dev
       pango.dev
-      gst_all_1.gstreamer.dev
-      gst_all_1.gst-plugins-base.dev
       fontconfig.dev
       freetype.dev
       harfbuzz.dev
@@ -93,7 +87,6 @@ pkgs.mkShell {
     echo ""
     echo "Rust: $(rustc --version)"
     echo "Cargo: $(cargo --version)"
-    echo "GStreamer: $(pkg-config --modversion gstreamer-1.0 2>/dev/null || echo 'not found')"
     echo "D-Bus: $(pkg-config --modversion dbus-1 2>/dev/null || echo 'not found')"
   ''
   + lib.optionalString isLinux ''
@@ -102,11 +95,6 @@ pkgs.mkShell {
 
     # Library path for runtime. The linker supplies ncurses' RPATH.
     export LD_LIBRARY_PATH="${runtimeLibraryPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
-    # A fresh benchmark HOME has no GStreamer registry.  Declare the complete
-    # plugin closure so video startup never depends on a user's cached catalog.
-    export GST_PLUGIN_SYSTEM_PATH_1_0="${gstreamerRuntime.pluginSystemPath}"
-    export GST_PLUGIN_SCANNER_1_0="${gstreamerRuntime.pluginScanner}"
 
     export VK_DRIVER_FILES="$(echo ${pkgs.mesa}/share/vulkan/icd.d/*.json | tr ' ' ':')"
 

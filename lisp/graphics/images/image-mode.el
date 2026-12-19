@@ -119,8 +119,7 @@ Resizing will always preserve the aspect ratio of the image.")
 
 (defvar image-transform-right-angle-fudge 0.0001
   "Snap distance to a multiple of a right angle.
-There's no deep theory behind the default value, it should just
-be somewhat larger than ImageMagick's MagickEpsilon.")
+Only quarter turns change the orientation of a native image.")
 
 (defun image-mode-winprops (&optional window cleanup)
   "Return winprops of WINDOW.
@@ -829,7 +828,7 @@ Remove text properties that display the image."
 	(create-lockfiles nil) ; avoid changing dir mtime by lock_file
 	(modified (buffer-modified-p)))
     (remove-list-of-text-properties (point-min) (point-max)
-				    '(display read-nonsticky ;; intangible
+				    '(display rear-nonsticky
 					      read-only front-sticky))
     (set-buffer-modified-p modified)
     (if (called-interactively-p 'any)
@@ -845,22 +844,12 @@ Remove text properties that display the image."
 
 (defvar archive-superior-buffer)
 (defvar tar-superior-buffer)
-(declare-function image-flush "image.c" (spec &optional frame))
+(defvar jka-compr-really-do-compress)
 
-(defun image--scale-within-limits-p (image)
-  "Return t if `fit-window' will scale image within the customized limits.
-The limits are given by the user option
-`image-auto-resize-max-scale-percent'."
-  (or (not image-auto-resize-max-scale-percent)
-      (let ((scale (/ image-auto-resize-max-scale-percent 100))
-            (mw (plist-get (cdr image) :max-width))
-            (mh (plist-get (cdr image) :max-height))
-            ;; Note: `image-size' looks up and thus caches the
-            ;; untransformed image.  There's no easy way to
-            ;; prevent that.
-            (size (image-size image t)))
-        (or (<= mw (* (car size) scale))
-            (<= mh (* (cdr size) scale))))))
+(defun image-mode--within-limit-p (size width height percent)
+  "Whether fitting SIZE within WIDTH and HEIGHT scales by at most PERCENT."
+  (or (<= (* 100 width) (* percent (car size)))
+      (<= (* 100 height) (* percent (cdr size)))))
 
 (defun image--update-properties (image properties)
   "Update IMAGE with the new PROPERTIES set."
@@ -869,134 +858,88 @@ The limits are given by the user option
       (plist-put (cdr image) prop (pop properties)))
     image))
 
+(defun image-mode--local-file-p (file)
+  "Whether FILE supplies the unmodified bytes in this buffer."
+  (and file (not (buffer-modified-p))
+       (not (file-remote-p file))
+       (not (bound-and-true-p archive-superior-buffer))
+       (not (bound-and-true-p tar-superior-buffer))
+       (not (and (local-variable-p 'jka-compr-really-do-compress)
+                 jka-compr-really-do-compress))
+       (not (local-variable-p 'epa-file-encrypt-to))
+       (file-readable-p file)))
+
+(defun image-mode--bytes ()
+  (let ((data (buffer-substring-no-properties (point-min) (point-max))))
+    (if enable-multibyte-characters
+        (encode-coding-string data buffer-file-coding-system)
+      data)))
+
+(defun image-mode--window-size (&optional window)
+  (pcase-let ((`(,left ,top ,right ,bottom) (window-inside-pixel-edges window)))
+    (cons (- right left) (- bottom top))))
+
+(defun image-mode--swapped-p ()
+  (zerop (mod (+ image-transform-rotation 90) 180)))
+
+(defun image-mode--fit-bounds ()
+  (when (memq image-transform-resize '(t fit-window))
+    (let ((size (image-mode--window-size (get-buffer-window))))
+      (if (image-mode--swapped-p) (cons (cdr size) (car size)) size))))
+
+(defun image-mode--spec (source type data)
+  "Build the display specification for SOURCE with TYPE and DATA hint."
+  (let* ((size (image-mode--fit-bounds))
+         (width (car size))
+         (height (cdr size))
+         (image (apply #'create-image source type data :scale 1
+                       :format (and buffer-file-name data)
+                       (when size (list :max-width width :max-height height)))))
+    ;; Refresh every size on a new visit or revert, retaining them while zooming.
+    (when (and (plist-get (cdr image) :file) (not (image-get-display-property)))
+      (clear-image-cache source))
+    (when (and (eq image-transform-resize 'fit-window)
+               (or (not image-auto-resize-max-scale-percent)
+                   (image-mode--within-limit-p
+                    (image-size image t) width height
+                    image-auto-resize-max-scale-percent)))
+      (plist-put (cdr image) :width width))
+    (image--update-properties image (image-transform-properties image))))
+
+(defun image-mode--present (image type)
+  (let ((inhibit-read-only t)
+        (buffer-undo-list t)
+        (create-lockfiles nil)
+        (modified (buffer-modified-p)))
+    (add-text-properties (point-min) (point-max)
+                         `(display ,image rear-nonsticky (display)
+                                   read-only t front-sticky (read-only)))
+    (restore-buffer-modified-p modified))
+  (setq cursor-type nil truncate-lines t image-type type)
+  (setq-local auto-hscroll-mode nil)
+  (when (coding-system-equal (coding-system-base buffer-file-coding-system)
+                             'no-conversion)
+    (setq-local find-file-literally t))
+  (when (eq major-mode 'image-mode)
+    (setq mode-name (format "Image[%s]" type))))
+
 (defun image-toggle-display-image ()
-  "Show the image of the image file.
-Turn the image data into a real image, but only if the whole file
-was inserted."
+  "Display the image without replacing its underlying buffer contents."
   (unless (derived-mode-p 'image-mode)
     (error "The buffer is not in Image mode"))
-  (let* ((filename (buffer-file-name))
-	 (data-p (not (and filename
-			   (file-readable-p filename)
-			   (not (file-remote-p filename))
-			   (not (buffer-modified-p))
-			   (not (and (boundp 'archive-superior-buffer)
-				     archive-superior-buffer))
-			   (not (and (boundp 'tar-superior-buffer)
-				     tar-superior-buffer))
-                           ;; This means the buffer holds the contents
-                           ;; of a file uncompressed by jka-compr.el.
-                           (not (and (local-variable-p
-                                      'jka-compr-really-do-compress)
-                                     jka-compr-really-do-compress))
-                           ;; This means the buffer holds the
-                           ;; decrypted content (bug#21870).
-                           (not (local-variable-p
-                                 'epa-file-encrypt-to)))))
-	 (file-or-data
-          (if data-p
-	      (let ((str
-		     (buffer-substring-no-properties (point-min) (point-max))))
-                (if enable-multibyte-characters
-                    (encode-coding-string str buffer-file-coding-system)
-                  str))
-	    filename))
-	 ;; If we have a `fit-width' or a `fit-height', don't limit
-	 ;; the size of the image to the window size.
-         (edges (when (or (eq image-transform-resize t)
-                          (eq image-transform-resize 'fit-window))
-		  (window-inside-pixel-edges (get-buffer-window))))
-	 (max-width (when edges
-		      (- (nth 2 edges) (nth 0 edges))))
-	 (max-height (when edges
-		       (- (nth 3 edges) (nth 1 edges))))
-	 (inhibit-read-only t)
-	 (buffer-undo-list t)
-	 (modified (buffer-modified-p))
-	 props image type)
-
-    ;; If the data in the current buffer isn't from an existing file,
-    ;; but we have a file name (this happens when visiting images from
-    ;; a zip file, for instance), provide a type hint based on the
-    ;; suffix.
-    (when (and data-p filename)
-      (setq data-p (intern (format "image/%s"
-                                   (file-name-extension filename)))))
-    (setq type (if (image--imagemagick-wanted-p filename)
-		   'imagemagick
-		 (image-type file-or-data nil data-p)))
-
-    ;; Get the rotation data from the file, if any.
-    (when (zerop image-transform-rotation) ; don't reset modified value
+  (let* ((file (buffer-file-name))
+         (data (unless (image-mode--local-file-p file)
+                 (if file (intern (format "image/%s" (file-name-extension file))) t)))
+         (source (if data (image-mode--bytes) file))
+         (type (image-type source nil data)))
+    (when (zerop image-transform-rotation)
       (setq image-transform-rotation
             (or (exif-orientation
-                 (ignore-error exif-error
-                   ;; exif-parse-buffer can move point, so preserve it.
-                   (save-excursion
-                     (exif-parse-buffer))))
+                 (ignore-error exif-error (save-excursion (exif-parse-buffer))))
                 0.0)))
-    ;; Swap width and height when changing orientation
-    ;; between portrait and landscape.
-    (when (and edges (zerop (mod (+ image-transform-rotation 90) 180)))
-      (setq max-width (prog1 max-height (setq max-height max-width))))
-
-    ;; :scale 1: If we do not set this, create-image will apply
-    ;; default scaling based on font size.
-    (setq image (if (not edges)
-		    (create-image file-or-data type data-p :scale 1
-                                  :format (and filename data-p))
-		  (create-image file-or-data type data-p :scale 1
-				:max-width max-width
-				:max-height max-height
-                                ;; Type hint.
-                                :format (and filename data-p))))
-
-    ;; Handle `fit-window'.
-    (when (and (eq image-transform-resize 'fit-window)
-               (image--scale-within-limits-p image))
-      (setq image
-            (cons (car image)
-                  (plist-put (cdr image) :width
-                             (plist-get (cdr image) :max-width)))))
-
-    ;; Discard any stale image data before looking it up again.
-    (image-flush image)
-    (setq image (image--update-properties image (image-transform-properties image)))
-    (setq props
-	  `(display ,image
-		    ;; intangible ,image
-		    rear-nonsticky (display) ;; intangible
-		    read-only t front-sticky (read-only)))
-
-    (let ((create-lockfiles nil)) ; avoid changing dir mtime by lock_file
-      (add-text-properties (point-min) (point-max) props)
-      (restore-buffer-modified-p modified))
-    ;; Inhibit the cursor when the buffer contains only an image,
-    ;; because cursors look very strange on top of images.
-    (setq cursor-type nil)
-    ;; This just makes the arrow displayed in the right fringe
-    ;; area look correct when the image is wider than the window.
-    (setq truncate-lines t)
-    ;; Disable adding a newline at the end of the image file when it
-    ;; is written with, e.g., C-x C-w.
-    (if (coding-system-equal (coding-system-base buffer-file-coding-system)
-			     'no-conversion)
-	(setq-local find-file-literally t))
-    ;; Allow navigation of large images.
-    (setq-local auto-hscroll-mode nil)
-    (setq image-type type)
-    (if (eq major-mode 'image-mode)
-	(setq mode-name (format "Image[%s]" type)))
-    (image-transform-check-size)
-    (if (called-interactively-p 'any)
-	(message "Repeat this command to go back to displaying the file as text"))))
-
-(defun image--imagemagick-wanted-p (filename)
-  (and (fboundp 'imagemagick-types)
-       (not (eq imagemagick-types-inhibit t))
-       (not (and filename (file-name-extension filename)
-                 (memq (intern (upcase (file-name-extension filename)) obarray)
-                       imagemagick-types-inhibit)))))
+    (image-mode--present (image-mode--spec source type data) type)
+    (when (called-interactively-p 'any)
+      (message "Repeat this command to go back to displaying the file as text"))))
 
 (declare-function hexl-mode-exit "hexl" (&optional arg))
 
@@ -1029,72 +972,42 @@ Otherwise, display the image by calling `image-mode'."
   (kill-buffer (current-buffer)))
 
 (defun image-after-revert-hook ()
-  ;; Fixes bug#21598
-  (when (not (image-get-display-property))
-    (image-toggle-display-image))
   (when (image-get-display-property)
-    (image-toggle-display-text)
-    ;; Update image display.
-    (mapc (lambda (window) (redraw-frame (window-frame window)))
-          (get-buffer-window-list (current-buffer) 'nomini 'visible))
-    (image-toggle-display-image)))
+    (image-toggle-display-text))
+  (image-toggle-display-image))
 
-(defvar image-auto-resize-timer nil
-  "Timer for `image-auto-resize-on-window-resize' option.")
+(defvar-local image-auto-resize-timer nil
+  "Pending resize of this image buffer.")
 
 (defun image--window-state-change (window)
-  ;; Wait for a bit of idle-time before actually performing the change,
-  ;; so as to batch together sequences of closely consecutive size changes.
-  ;; `image-fit-to-window' just changes one value in a plist.  The actual
-  ;; image resizing happens later during redisplay.  So if those
-  ;; consecutive calls happen without any redisplay between them,
-  ;; the costly operation of image resizing should happen only once.
-  (when (numberp image-auto-resize-on-window-resize)
-    (when image-auto-resize-timer
-      (cancel-timer image-auto-resize-timer))
-    (setq image-auto-resize-timer
-          (run-with-idle-timer image-auto-resize-on-window-resize nil
-                               #'image-fit-to-window window))))
+  (with-current-buffer (window-buffer window)
+    (when (numberp image-auto-resize-on-window-resize)
+      (when image-auto-resize-timer
+        (cancel-timer image-auto-resize-timer))
+      (setq image-auto-resize-timer
+            (run-with-idle-timer image-auto-resize-on-window-resize nil
+                                 #'image-fit-to-window window)))))
 
-(defvar image-fit-to-window-lock nil
+(defvar-local image-fit-to-window-lock nil
   "Lock for `image-fit-to-window' timer function.")
 
 (defun image-fit-to-window (window)
-  "Adjust size of image to display it exactly in WINDOW boundaries."
+  "Refit the automatically sized image when WINDOW changes size."
   (when (and (window-live-p window)
-             ;; Don't resize anything if we're in the minibuffer
-             ;; (which may transitively change the window sizes if you
-             ;; hit TAB, for instance).
              (not (minibuffer-window-active-p (selected-window)))
-             ;; Don't resize if there's a message in the echo area.
              (not (current-message)))
     (with-current-buffer (window-buffer window)
-      (when (derived-mode-p 'image-mode)
-        (let ((spec (image-get-display-property)))
-          (when (eq (car-safe spec) 'image)
-            (let* ((image-width  (plist-get (cdr spec) :max-width))
-                   (image-height (plist-get (cdr spec) :max-height))
-                   (edges (window-inside-pixel-edges window))
-                   (window-width  (- (nth 2 edges) (nth 0 edges)))
-                   (window-height (- (nth 3 edges) (nth 1 edges))))
-              ;; If the size has been changed manually (with `+'/`-'),
-              ;; then :max-width/:max-height is nil.  In that case, do
-              ;; no automatic resizing.
-              (when (and image-width image-height
-                         ;; Don't do resizing if we have a manual
-                         ;; rotation (from the `r' command), either.
-                         (not (plist-get (cdr spec) :rotation))
-                         (or (not (= image-width  window-width))
-                             (not (= image-height window-height))))
-                (unless image-fit-to-window-lock
-                  (unwind-protect
-                      (progn
-                        (setq-local image-fit-to-window-lock t)
-                        (ignore-error remote-file-error
-                          (image-toggle-display-image)))
-                    (setq image-fit-to-window-lock nil)))))))))))
+      (when (and (derived-mode-p 'image-mode) (not image-fit-to-window-lock))
+        (let* ((spec (image-get-display-property))
+               (props (and (eq (car-safe spec) 'image) (cdr spec)))
+               (width (plist-get props :max-width))
+               (height (plist-get props :max-height)))
+          (when (and width height (not (plist-get props :rotation))
+                     (not (equal (cons width height) (image-mode--window-size window))))
+            (let ((image-fit-to-window-lock t))
+              (ignore-error remote-file-error
+                (image-toggle-display-image)))))))))
 
-
 ;;; Animated images
 
 (defcustom image-animate-loop nil
@@ -1217,6 +1130,7 @@ replacing the current Image mode buffer."
     (error "The buffer is not in Image mode"))
   (unless buffer-file-name
     (error "The current image is not associated with a file"))
+  (setq n (or n 1))
   (let ((next (image-mode--next-file buffer-file-name n)))
     (unless next
       (user-error "No %s file in this directory"
@@ -1263,50 +1177,38 @@ tar mode buffers."
 (declare-function archive-next-file-displayer "arc-mode")
 (declare-function tar-next-file-displayer "tar-mode")
 
+(defun image-mode--dired-next (file regexp n)
+  "Move N matching entries from FILE in the current Dired listing."
+  (when (dired-goto-file file)
+    (let ((step (if (< n 0) -1 1))
+          (remaining (abs n))
+          (start (point))
+          (candidate file))
+      (while (and (> remaining 0)
+                  (let ((before (point)))
+                    (dired-next-line step)
+                    (/= before (point))))
+        (setq candidate (dired-get-filename nil t))
+        (cond ((and candidate (string-match-p regexp candidate))
+               (setq remaining (1- remaining)))
+              ((= start (point)) (setq candidate nil remaining 0))))
+      (if (zerop remaining) candidate
+        (goto-char start)
+        nil))))
+
 (defun image-mode--next-file (file n)
-  "Go to the next image file in the parent buffer of FILE.
-This is typically a Dired buffer, but may also be a tar/archive buffer.
-Return the next image file from that buffer.
-If N is negative, go to the previous file."
+  "Find the Nth image after FILE, updating each parent listing."
   (let ((regexp (image-file-name-regexp))
-        (buffers (image-mode--directory-buffers file))
         next)
-    (dolist (buffer buffers)
-      ;; We do this traversal for all the Dired buffers open on this
-      ;; directory.  There probably is just one, but we want to move
-      ;; point in all of them.
+    (dolist (parent (image-mode--directory-buffers file))
       (save-window-excursion
-        (switch-to-buffer (cdr buffer) t t)
-        (cl-case (car buffer)
-          (dired
-           (dired-goto-file file)
-           (let ((orig-file (dired-get-filename nil t))
-                 found)
-             (while (and (not found)
-                         orig-file
-                         ;; Stop if we reach the end/start of the buffer
-                         ;; (used only when 'dired-movement-style' is nil).
-                         (if (> n 0)
-                             (not (eobp))
-                           (not (bobp))))
-               (dired-next-line n)
-               (let ((candidate (dired-get-filename nil t)))
-                 (if (and candidate
-                          (string-match-p regexp candidate))
-                     (setq found candidate)
-                   ;; When after wrapping with non-nil 'dired-movement-style'
-                   ;; arrived at the original file, exit the loop.
-                   (if (equal orig-file candidate)
-                       (setq orig-file nil)))))
-             (if found
-                 (setq next found)
-               ;; If we didn't find a next/prev file, then restore
-               ;; point.
-               (dired-goto-file file))))
-          (archive
-           (setq next (archive-next-file-displayer file regexp n)))
-          (tar
-           (setq next (tar-next-file-displayer file regexp n))))))
+        (switch-to-buffer (cdr parent) t t)
+        (setq next
+              (or (pcase (car parent)
+                    ('dired (image-mode--dired-next file regexp n))
+                    ('archive (archive-next-file-displayer file regexp n))
+                    ('tar (tar-next-file-displayer file regexp n)))
+                  next))))
     next))
 
 (defun image-previous-file (&optional n)
@@ -1317,7 +1219,7 @@ current one, in cyclic alphabetical order.
 This command visits the specified file via `find-alternate-file',
 replacing the current Image mode buffer."
   (interactive "p" image-mode)
-  (image-next-file (- n)))
+  (image-next-file (- (or n 1))))
 
 (defun image-mode-copy-file-name-as-kill ()
   "Push the currently visited file name onto the kill ring."
@@ -1425,140 +1327,47 @@ The rotation angle is the value of `image-transform-rotation' in degrees."
     ;; smallest of the four values is the expression below.
     (+ (* width (abs (cos angle))) (* height (abs (sin angle))))))
 
-;; The following comment and code snippet are from
-;; ImageMagick-6.7.4-4/magick/distort.c
-
-;;    /* Set the output image geometry to calculated 'best fit'.
-;;       Yes this tends to 'over do' the file image size, ON PURPOSE!
-;;       Do not do this for DePolar which needs to be exact for virtual tiling.
-;;    */
-;;    if ( fix_bounds ) {
-;;      geometry.x = (ssize_t) floor(min.x-0.5);
-;;      geometry.y = (ssize_t) floor(min.y-0.5);
-;;      geometry.width=(size_t) ceil(max.x-geometry.x+0.5);
-;;      geometry.height=(size_t) ceil(max.y-geometry.y+0.5);
-;;    }
-
-;; Other parts of the same file show that here the origin is in the
-;; left lower corner of the image rectangle, the center of the
-;; rotation is the center of the rectangle and min.x and max.x
-;; (resp. min.y and max.y) are the smallest and the largest of the
-;; projections of the vertices onto the first (resp. second) axis.
-
 (defun image-transform-fit-width (width height length)
-  "Return (w . h) so that a rotated w x h image has exactly width LENGTH.
-The rotation angle is the value of `image-transform-rotation'.
-Write W for WIDTH and H for HEIGHT.  Then the w x h rectangle is
-an \"approximately uniformly\" scaled W x H rectangle, which
-currently means that w is one of floor(s W) + {0, 1, -1} and h is
-floor(s H), where s can be recovered as the value of `image-transform-scale'.
-The value of `image-transform-rotation' may be replaced by
-a slightly different angle.  Currently this is done for values
-close to a multiple of 90, see `image-transform-right-angle-fudge'."
-  (cond ((< (abs (- (mod (+ image-transform-rotation 90) 180) 90))
-	    image-transform-right-angle-fudge)
-	 (cl-assert (not (zerop width)) t)
-	 (setq image-transform-rotation
-	       (float (round image-transform-rotation))
-	       image-transform-scale (/ (float length) width))
-	 (cons length nil))
-	((< (abs (- (mod (+ image-transform-rotation 45) 90) 45))
-	    image-transform-right-angle-fudge)
-	 (cl-assert (not (zerop height)) t)
-	 (setq image-transform-rotation
-	       (float (round image-transform-rotation))
-	       image-transform-scale (/ (float length) height))
-	 (cons nil length))
-	(t
-	 (cl-assert (not (and (zerop width) (zerop height))) t)
-	 (setq image-transform-scale
-	       (/ (float (1- length)) (image-transform-width width height)))
-	 ;; Assume we have a w x h image and an angle A, and let l =
-	 ;; l(w, h) = w |cos A| + h |sin A|, which is the actual width
-	 ;; of the bounding box of the rotated image, as calculated by
-	 ;; `image-transform-width'.  The code snippet quoted above
-	 ;; means that ImageMagick puts the rotated image in
-	 ;; a bounding box of width L = 2 ceil((w+l+1)/2) - w.
-	 ;; Elementary considerations show that this is equivalent to
-	 ;; L - w being even and L-3 < l(w, h) <= L-1.  In our case, L is
-	 ;; the given `length' parameter and our job is to determine
-	 ;; reasonable values for w and h which satisfy these
-	 ;; conditions.
-	 (let ((w (floor (* image-transform-scale width)))
-	       (h (floor (* image-transform-scale height))))
-	   ;; Let w and h as bound above.  Then l(w, h) <= l(s W, s H)
-	   ;; = L-1 < l(w+1, h+1) = l(w, h) + l(1, 1) <= l(w, h) + 2,
-	   ;; hence l(w, h) > (L-1) - 2 = L-3.
-	   (cons
-	    (cond ((= (mod w 2) (mod length 2))
-		   w)
-		  ;; l(w+1, h) >= l(w, h) > L-3, but does l(w+1, h) <=
-		  ;; L-1 hold?
-		  ((<= (image-transform-width (1+ w) h) (1- length))
-		   (1+ w))
-		  ;; No, it doesn't, but this implies that l(w-1, h) =
-		  ;; l(w+1, h) - l(2, 0) >= l(w+1, h) - 2 > (L-1) -
-		  ;; 2 = L-3.  Clearly, l(w-1, h) <= l(w, h) <= L-1.
-		  (t
-		   (1- w)))
-	    h)))))
+  "Size a WIDTH by HEIGHT image to LENGTH after native rotation."
+  (let ((angle (* 90 (round image-transform-rotation 90))))
+    (when (< (abs (- angle image-transform-rotation))
+             image-transform-right-angle-fudge)
+      (setq image-transform-rotation (float angle))))
+  (let ((swap (image-mode--swapped-p)))
+    (setq image-transform-scale (/ (float length) (if swap height width)))
+    (if swap (cons nil length) (cons length nil))))
 
 (defun image-transform-check-size ()
-  "Check that the image exactly fits the width/height of the window.
+  "Check the displayed dimension for an explicit width or height fit."
+  (when (memq image-transform-resize '(fit-width fit-height))
+    (let ((axis (if (eq image-transform-resize 'fit-width) #'car #'cdr)))
+      (cl-assert (= (funcall axis (image-display-size (image-get-display-property) t))
+                    (funcall axis (image-mode--window-size))) t))))
 
-Do this for an image of type `imagemagick' to make sure that the
-elisp code matches the way ImageMagick computes the bounding box
-of a rotated image."
-  (when (and (not (numberp image-transform-resize))
-	     (boundp 'image-type))
-    (let ((size (image-display-size (image-get-display-property) t)))
-      (cond ((eq image-transform-resize 'fit-width)
-	     (cl-assert (= (car size)
-			(- (nth 2 (window-inside-pixel-edges))
-			   (nth 0 (window-inside-pixel-edges))))
-		     t))
-	    ((eq image-transform-resize 'fit-height)
-	     (cl-assert (= (cdr size)
-			(- (nth 3 (window-inside-pixel-edges))
-			   (nth 1 (window-inside-pixel-edges))))
-		     t))))))
+(defun image-mode--resized-dimensions (spec resize)
+  "Return explicit dimensions for SPEC when RESIZE needs its natural size."
+  (cond
+   ((and (numberp resize) (/= resize 1))
+    (setq image-transform-scale resize)
+    (cons nil (max 1 (floor (* resize (cdr (image-size spec t)))))))
+   ((memq resize '(fit-width fit-height))
+    (let ((size (image-size spec t))
+          (window (image-mode--window-size (get-buffer-window))))
+      (if (eq resize 'fit-width)
+          (image-transform-fit-width (car size) (cdr size) (car window))
+        (let ((fit (image-transform-fit-width (cdr size) (car size) (cdr window))))
+          (cons (cdr fit) (car fit))))))))
 
 (defun image-transform-properties (spec)
-  "Return rescaling/rotation properties for image SPEC.
-These properties are determined by the Image mode variables
-`image-transform-resize' and `image-transform-rotation'.  The
-return value is suitable for appending to an image spec."
+  "Return the current Image mode transformations for SPEC."
   (setq image-transform-scale 1.0)
-  (when (or (not (memq image-transform-resize '(nil t)))
-	    (/= image-transform-rotation 0.0))
-    ;; Note: `image-size' looks up and thus caches the untransformed
-    ;; image.  There's no easy way to prevent that.
-    (let* ((size (image-size spec t))
-           (edges (window-inside-pixel-edges (get-buffer-window)))
-	   (resized
-	    (cond
-	     ((numberp image-transform-resize)
-	      (unless (= image-transform-resize 1)
-		(setq image-transform-scale image-transform-resize)
-		(cons nil (floor (* image-transform-resize (cdr size))))))
-	     ((eq image-transform-resize 'fit-width)
-	      (image-transform-fit-width
-	       (car size) (cdr size)
-	       (- (nth 2 edges) (nth 0 edges))))
-	     ((eq image-transform-resize 'fit-height)
-	      (let ((res (image-transform-fit-width
-			  (cdr size) (car size)
-			  (- (nth 3 edges) (nth 1 edges)))))
-		(cons (cdr res) (car res)))))))
-      `(,@(when (car resized)
-	    (list :width (car resized)))
-	,@(when (cdr resized)
-	    (list :height (cdr resized)))
-	,@(unless (= 0.0 image-transform-rotation)
-	    (list :rotation image-transform-rotation))
-        ,@(when image--transform-smoothing
-            (list :transform-smoothing
-                  (string= image--transform-smoothing "smooth")))))))
+  (let ((size (image-mode--resized-dimensions spec image-transform-resize)))
+    (append (when (car size) (list :width (car size)))
+            (when (cdr size) (list :height (cdr size)))
+            (unless (zerop image-transform-rotation)
+              (list :rotation image-transform-rotation))
+            (when image--transform-smoothing
+              (list :transform-smoothing (string= image--transform-smoothing "smooth"))))))
 
 (defun image-transform-set-percent (scale)
   "Prompt for a percentage, and resize the current image to that size.
@@ -1603,6 +1412,11 @@ The percentage is in relation to the original size of the image."
   (setq image-transform-resize 'fit-window)
   (image-toggle-display-image))
 
+(defun image-mode--fill-axis (size window)
+  "Choose the limiting dimension when covering WINDOW with SIZE."
+  (if (> (* (car size) (cdr window)) (* (cdr size) (car window)))
+      'fit-height 'fit-width))
+
 (defun image-transform-fill-window ()
   "Fill the window with the image while keeping image proportions.
 This means filling the window with the image as much as possible
@@ -1610,9 +1424,9 @@ without leaving empty space around image edges.  Then you can use
 either horizontal or vertical scrolling to see the remaining parts
 of the image."
   (interactive nil image-mode)
-  (let ((size (image-display-size (image-get-display-property) t)))
-    (setq image-transform-resize
-          (if (> (car size) (cdr size)) 'fit-height 'fit-width)))
+  (setq image-transform-resize
+        (image-mode--fill-axis (image-display-size (image-get-display-property) t)
+                               (image-mode--window-size)))
   (image-toggle-display-image))
 
 (defun image-transform-set-rotation (rotation)

@@ -39,6 +39,7 @@ members = [
     "crates/romacs-store",
     "crates/romacs-core",
     "crates/romacs-mail",
+    "crates/romacs-media",
     "crates/romacs-remote-proto",
     "crates/romacs-remote",
 ]

@@ -50,7 +50,7 @@ jobs:
         run: |
           cargo clippy --locked --workspace -- -W clippy::pedantic -D warnings
           cargo clippy --locked --workspace --all-targets -- -W clippy::pedantic -D warnings
-      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail
+      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media
         env:
           ROMACS_DISPLAY_TOOLS: /usr/bin
 
@@ -67,7 +67,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check all targets and test the headless crates
         run: |
-          crates=(-p romacs-allocator -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail
+          crates=(-p romacs-allocator -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media
                   -p romacs-keeper -p romacs-remote)
           cargo check --locked --all-targets "${crates[@]}" -p romacs-display-runtime -p romacs-vm -p romacs-mcp
           cargo test --locked "${crates[@]}"

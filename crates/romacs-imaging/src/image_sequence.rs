@@ -12,7 +12,10 @@ const DEFAULT_SEQUENCE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Clone)]
 pub struct DecodedImageSequence {
     frames: Vec<DecodedSequenceFrame>,
-    memory_size: usize,
+    first: usize,
+    count: usize,
+    // The full decoded cost determines eligibility even if only one frame remains.
+    decoded_bytes: usize,
 }
 
 #[derive(Clone)]
@@ -32,7 +35,7 @@ impl DecodedImageSequence {
         delay: ImageFrameDelay,
     ) -> Arc<Self> {
         let mut memory_size = 0_usize;
-        let frames = frames
+        let frames: Vec<_> = frames
             .into_iter()
             .map(|(width, height, rgba)| {
                 memory_size = memory_size.saturating_add(rgba.len());
@@ -45,14 +48,14 @@ impl DecodedImageSequence {
                 }
             })
             .collect();
-        Arc::new(Self { frames, memory_size })
+        Arc::new(Self { count: frames.len(), first: 0, frames, decoded_bytes: memory_size })
     }
 
     fn frame(&self, index: ImageFrameIndex) -> Option<ImageSequenceFrame> {
         let index = usize::try_from(index.get()).ok()?;
-        let frame = self.frames.get(index)?;
-        let embedded = if self.frames.len() > 1 {
-            ImageEmbeddedMetadata::animation(u32::try_from(self.frames.len()).ok()?, frame.delay)
+        let frame = self.frames.get(index.checked_sub(self.first)?)?;
+        let embedded = if self.count > 1 {
+            ImageEmbeddedMetadata::animation(u32::try_from(self.count).ok()?, frame.delay)
         } else {
             ImageEmbeddedMetadata::EMPTY
         };
@@ -121,7 +124,7 @@ impl SequenceCacheEntry {
 
     fn memory_size(&self) -> usize {
         match self {
-            Self::Animated { sequence, .. } => sequence.memory_size,
+            Self::Animated { sequence, .. } => sequence.decoded_bytes,
         }
     }
 
@@ -273,7 +276,7 @@ impl ImageSequenceCache {
         data: &[u8],
         frame: ImageFrameIndex,
     ) -> ImageSequenceResolution {
-        self.resolve_with(sequence, frame, || decode_sequence(data))
+        self.resolve_with(sequence, frame, || decode_for_frame(data, frame, self.max_bytes))
     }
 
     fn resolve_with(
@@ -321,7 +324,7 @@ impl ImageSequenceCache {
             // hit will serve, including its frame count and delay metadata.
             return entry.sequence();
         }
-        let memory_size = decoded.memory_size;
+        let memory_size = decoded.decoded_bytes;
         if memory_size > self.max_bytes {
             return decoded;
         }
@@ -446,7 +449,11 @@ struct ImageSequenceCacheStats {
 
 #[must_use]
 pub fn decode_sequence(data: &[u8]) -> Option<Arc<DecodedImageSequence>> {
-    let frames = match image::guess_format(data).ok()? {
+    decode_for_frame(data, ImageFrameIndex::default(), DEFAULT_SEQUENCE_CACHE_BYTES)
+}
+
+fn animation_frames(data: &[u8]) -> Option<image::Frames<'_>> {
+    Some(match image::guess_format(data).ok()? {
         image::ImageFormat::Gif => {
             let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(data)).ok()?;
             decoder.into_frames()
@@ -466,30 +473,42 @@ pub fn decode_sequence(data: &[u8]) -> Option<Arc<DecodedImageSequence>> {
             decoder.apng().ok()?.into_frames()
         }
         _ => return None,
-    };
-
-    let mut decoded = Vec::new();
-    let mut memory_size = 0_usize;
-    for frame in frames {
-        let frame = frame.ok()?;
-        let (numerator, denominator) = frame.delay().numer_denom_ms();
-        let rgba = frame.into_buffer();
-        let (width, height) = rgba.dimensions();
-        let bytes: Arc<[u8]> = rgba.into_raw().into();
-        memory_size = memory_size.checked_add(bytes.len())?;
-        decoded.push(DecodedSequenceFrame {
-            width,
-            height,
-            rgba: bytes,
-            delay: ImageFrameDelay::milliseconds(numerator, denominator)?,
-        });
-    }
-    (!decoded.is_empty()).then(|| {
-        Arc::new(DecodedImageSequence {
-            frames: decoded,
-            memory_size,
-        })
     })
+}
+
+// Once a sequence cannot be cached, release its other frames immediately.
+// Still walk to the end for the exact frame count and late decoder errors.
+fn decode_for_frame(
+    data: &[u8],
+    frame: ImageFrameIndex,
+    max_bytes: usize,
+) -> Option<Arc<DecodedImageSequence>> {
+    let wanted = usize::try_from(frame.get()).unwrap_or(usize::MAX);
+    let mut frames = Vec::new();
+    let mut count = 0;
+    let mut decoded_bytes = 0_usize;
+    for result in animation_frames(data)? {
+        let next = result.ok()?;
+        let size = decoded_bytes.checked_add(next.buffer().len())?;
+        if decoded_bytes <= max_bytes && size > max_bytes {
+            frames = frames.into_iter().nth(wanted).into_iter().collect();
+        }
+        if size <= max_bytes || count == wanted {
+            let (numerator, denominator) = next.delay().numer_denom_ms();
+            let rgba = next.into_buffer();
+            let (width, height) = rgba.dimensions();
+            frames.push(DecodedSequenceFrame {
+                width,
+                height,
+                rgba: rgba.into_raw().into(),
+                delay: ImageFrameDelay::milliseconds(numerator, denominator)?,
+            });
+        }
+        decoded_bytes = size;
+        count += 1;
+    }
+    let first = if decoded_bytes > max_bytes { wanted } else { 0 };
+    (count > 0).then(|| Arc::new(DecodedImageSequence { frames, first, count, decoded_bytes }))
 }
 
 #[cfg(test)]

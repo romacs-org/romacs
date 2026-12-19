@@ -17639,6 +17639,11 @@ startup file, `~/.emacs-octave'.
 (register-definition-prefixes "ol-man" '("org-man-"))
 
 
+;;; Generated autoloads from ../org/ol-media.el
+
+(register-definition-prefixes "ol-media" '("org-link--open-media"))
+
+
 ;;; Generated autoloads from ../org/ol-w3m.el
 
 (register-definition-prefixes "ol-w3m" '("org-w3m-"))
