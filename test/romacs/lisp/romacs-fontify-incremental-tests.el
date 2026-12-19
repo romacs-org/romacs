@@ -95,6 +95,25 @@
       (font-lock-set-defaults))
     buf))
 
+(ert-deftest romacs-fontify-inc-silent-edit-after-completion-rearms-worker ()
+  (romacs-fontify-inc-tests--with-worker-env
+    (let ((buf (romacs-fontify-inc-tests--setup-elisp-buf "(defun f () 1)\n")))
+      (unwind-protect
+          (with-current-buffer buf
+            (romacs-fontify-inc-tests--run-job buf)
+            (should (romacs-fontify--covering 1 10))
+            (let ((inhibit-modification-hooks t))
+              (goto-char 1)
+              (insert ";"))
+            (font-lock-fontify-region 1 (point-max))
+            (should (eq (get-text-property 9 'face) 'font-lock-comment-face))
+            (should-not romacs-fontify--state)
+            (should-not romacs-fontify--refused)
+            (should (timerp romacs-fontify--timer))
+            (romacs-fontify-inc-tests--run-job buf)
+            (should (romacs-fontify--covering 1 10)))
+        (kill-buffer buf)))))
+
 (ert-deftest romacs-fontify-inc-tail-edit-retains-prefix-and-matches-reference ()
   (romacs-fontify-inc-tests--with-worker-env
     (let* ((buf (romacs-fontify-inc-tests--setup-elisp-buf (romacs-fontify-inc-tests--make-elisp 26000)))
