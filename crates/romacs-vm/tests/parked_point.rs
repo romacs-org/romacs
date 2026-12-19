@@ -67,18 +67,23 @@ fn selection_waits_but_an_unselected_marker_and_unchanged_point_do_not() {
 
 #[test]
 fn selecting_a_fresh_frame_leaves_the_parked_writers_point_alone() {
-    let mut vm = writer("(narrow-to-region 2 4)");
+    let mut vm = writer("(setq original (selected-window)) (narrow-to-region 2 4)");
     let peer = "(progn
         (setq child (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 30) (height . 8)))
               other (frame-selected-window child)
               initial (list (window-point other) (window-old-point other)))
         (select-frame child t))";
     assert_eq!(vm.run_turn(PEER, peer).unwrap(), Step::Done);
-    assert_eq!(eval(&mut vm, "(list initial (eq other (selected-window)) (romacs-turn-claim-throughs))"),
-        "((3 3) t nil)");
+    let windows = "(list (eq child (selected-frame)) (eq other (selected-window))
+                         (eq (window-buffer original) (window-buffer other))
+                         (window-point original) (window-point other))";
+    assert_eq!(eval(&mut vm, "(list initial (romacs-turn-claim-throughs))"), "((3 3) nil)");
+    assert_eq!(eval(&mut vm, windows), "(t t t 3 3)");
     assert_eq!(eval(&mut vm, VIEW), r#"("bc" 3 2 4)"#);
     assert_eq!(vm.resume_turn(OWNER, Woke::Quit).unwrap(), Step::Done);
-    assert_eq!(eval(&mut vm, VIEW), r#"("b!c" 4 2 5)"#);
+    // The writer advances in its own window, then selection returns to the child.
+    assert_eq!(eval(&mut vm, windows), "(t t t 4 3)");
+    assert_eq!(eval(&mut vm, VIEW), r#"("b!c" 3 2 5)"#);
 }
 
 #[test]
