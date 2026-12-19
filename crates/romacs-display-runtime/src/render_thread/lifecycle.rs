@@ -1,8 +1,11 @@
 use super::RenderApp;
+use super::frame_sched::{FrameCoordinator, NativeWindowId, PacingAction};
 use super::frame_windows::{FrameLifecycle, NativeTextInputPolicy};
 use super::gpu_startup::PendingGpu;
 use super::state::RenderGpuContext;
 use romacs_display_protocol::frame_time::EventTime;
+use romacs_renderer_wgpu::shader_surface_cache::ShaderRate;
+use std::num::NonZeroU16;
 use std::sync::Arc;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::Window;
@@ -393,70 +396,33 @@ impl RenderApp {
         }
     }
 
-    /// Reconcile the legacy activity latches into the persistent frame
-    /// coordinator: declare demand for active signals, retract reasons whose
-    /// signals ceased, and execute the coordinator's one-shot redraw
-    /// requests. Continuous demand is paced at the estimated display cadence
-    /// (the plan's bounded synthetic clock); this replaced the legacy 4 ms
-    /// active poll.
     fn declare_frame_demands(&mut self, now: EventTime) {
-        use super::frame_sched::{
-            Cadence, DemandReason, FrameDemand, Invalidation, NativeWindowId, PacingAction,
-        };
-
-        // Shader-surface signals remain process-wide. Video is
-        // presentation-indexed below and never wakes unrelated windows.
-        let surfaces_active = self.has_active_shader_surfaces();
-        // Destroyed windows must not keep waking the loop.
-        let live: std::collections::HashSet<NativeWindowId> = self
-            .frame_windows
-            .windows
-            .keys()
-            .map(|key| key.native_id())
-            .collect();
+        // A dirty model needs one redraw and leaves any animation cap intact.
+        let shader = self
+            .renderer
+            .as_ref()
+            .and_then(romacs_renderer_wgpu::WgpuRenderer::shader_surface_demand)
+            .or_else(|| self.models.has_dirty().then_some(ShaderRate::Display));
         self.frame_coordinator
-            .prune_windows(|id| live.contains(&id));
+            .prune_windows(|id| self.frame_windows.contains_native_id(id));
 
-        for (key, window_state) in &self.frame_windows.windows {
+        for (key, window) in &self.frame_windows.windows {
             let id = key.native_id();
-            if window_state.window().is_none() {
-                // A window with no native surface cannot render; drop any
-                // scheduling state so a stale outstanding-request token or
-                // deadline cannot survive to its activation.
+            if window.window().is_none() {
+                // No outstanding request or deadline may survive to activation.
                 self.frame_coordinator.remove_window(id);
                 continue;
             }
-            let max_rate = Self::window_max_rate(window_state);
-
-            let surface_rate = if surfaces_active {
-                let capped = self.shader_surface_demand_rate(u32::from(max_rate.get()));
-                // A zero or out-of-range surface limit falls back to the display.
-                u16::try_from(capped).ok().and_then(std::num::NonZeroU16::new)
-                    .map_or(max_rate, |rate| rate.min(max_rate))
-            } else {
-                max_rate
-            };
-            let mut action = PacingAction::Sleep;
-            for (active, reason, rate) in [
-                (window_state.has_presentable_dirty_content(), DemandReason::Redisplay, max_rate),
-                (surfaces_active, DemandReason::ShaderSurface, surface_rate),
-            ] {
-                if !active {
-                    self.frame_coordinator.retract(id, reason);
-                    continue;
-                }
-                let demand = FrameDemand {
-                    invalidation: Invalidation::Repaint,
-                    cadence: Cadence::MaxRate(rate),
-                    reason,
-                };
-                if self.frame_coordinator.submit_demand(id, demand, now) == PacingAction::RequestRedraw {
-                    action = PacingAction::RequestRedraw;
-                }
-            }
-
+            let action = reconcile_window_demands(
+                &mut self.frame_coordinator,
+                id,
+                now,
+                window.has_presentable_dirty_content(),
+                shader,
+                || Self::window_max_rate(window),
+            );
             if action == PacingAction::RequestRedraw {
-                window_state.request_redraw();
+                window.request_redraw();
             }
         }
     }
@@ -586,12 +552,133 @@ impl RenderApp {
     }
 }
 
+fn reconcile_window_demands(
+    coordinator: &mut FrameCoordinator,
+    id: NativeWindowId,
+    now: EventTime,
+    dirty: bool,
+    shader: Option<ShaderRate>,
+    monitor: impl FnOnce() -> NonZeroU16,
+) -> PacingAction {
+    use super::frame_sched::{Cadence, DemandReason, FrameDemand, Invalidation};
+
+    let display = (dirty || shader.is_some()).then(monitor);
+    let surface = shader.zip(display).map(|(rate, hz)| match rate {
+        ShaderRate::Display => hz,
+        ShaderRate::Capped(cap) => u16::try_from(cap.max(1))
+            .ok()
+            .and_then(NonZeroU16::new)
+            .map_or(hz, |limit| limit.min(hz)),
+    });
+    let mut action = PacingAction::Sleep;
+    for (reason, rate) in [
+        (DemandReason::Redisplay, display.filter(|_| dirty)),
+        (DemandReason::ShaderSurface, surface),
+    ] {
+        let Some(rate) = rate else {
+            coordinator.retract(id, reason);
+            continue;
+        };
+        let demand = FrameDemand {
+            invalidation: Invalidation::Repaint,
+            cadence: Cadence::MaxRate(rate),
+            reason,
+        };
+        if coordinator.submit_demand(id, demand, now) == PacingAction::RequestRedraw {
+            action = PacingAction::RequestRedraw;
+        }
+    }
+    action
+}
+
 #[cfg(test)]
 mod tests {
     use crate::render_thread::frame_sched::{
         Cadence, DemandReason, FrameDemand, Invalidation, LoopWake, NativeWindowId,
     };
     use std::time::Duration;
+
+    #[test]
+    fn adoption_and_retirement_prune_exact_scheduling_ids() {
+        let mut app = crate::render_thread::tests::make_test_app();
+        let now = romacs_display_protocol::frame_time::observe_platform_now();
+        let demand = FrameDemand {
+            invalidation: Invalidation::Repaint,
+            cadence: Cadence::At(now.plus(Duration::from_secs(1))),
+            reason: DemandReason::Expose,
+        };
+        assert!(app.frame_windows.contains_native_id(NativeWindowId(0)));
+        app.frame_windows.adopt_primary_frame_id(7);
+        assert!(app.frame_windows.get(0).is_some());
+        assert!(!app.frame_windows.contains_native_id(NativeWindowId(0)));
+        assert!(app.frame_windows.contains_native_id(NativeWindowId(7)));
+        app.frame_windows.prepare_window(8, 320, 200, "second".into());
+        assert!(app.frame_windows.retire(8));
+        for id in [0, 7, 8] {
+            app.frame_coordinator.submit_demand(NativeWindowId(id), demand, now);
+        }
+        // The adopted root has no native surface yet. It also owes no wake.
+        app.declare_frame_demands(now);
+        assert_eq!(app.frame_coordinator.service_deadlines(now).wake, LoopWake::Idle);
+    }
+
+    #[test]
+    fn idle_windows_retract_both_deadlines_without_reading_the_monitor() {
+        use super::{ShaderRate, reconcile_window_demands};
+        use crate::render_thread::frame_sched::{FrameCoordinator, PacingAction};
+        let now = romacs_display_protocol::frame_time::observe_platform_now();
+        let mut coordinator = FrameCoordinator::new();
+        let mut reads = 0;
+        let mut monitor = || {
+            reads += 1;
+            super::RenderApp::display_rate_limit(Some(120_000))
+        };
+        for frame in 1..=64 {
+            let id = NativeWindowId(frame);
+            let shader = Some(ShaderRate::Capped(25));
+            for action in [PacingAction::RequestRedraw, PacingAction::Sleep] {
+                assert_eq!(
+                    reconcile_window_demands(&mut coordinator, id, now, true, shader, &mut monitor),
+                    action
+                );
+            }
+            assert!(coordinator.has_deadline(id, DemandReason::Redisplay));
+            assert!(coordinator.has_deadline(id, DemandReason::ShaderSurface));
+            reconcile_window_demands(&mut coordinator, id, now, false, shader, &mut monitor);
+            let LoopWake::At(deadline) = coordinator.service_deadlines(now).wake else {
+                panic!("expected the shader deadline");
+            };
+            assert_eq!(deadline.event_time(), now.plus(Duration::from_millis(40)));
+            reconcile_window_demands(&mut coordinator, id, now, false, None, &mut monitor);
+            assert_eq!(coordinator.service_deadlines(now).wake, LoopWake::Idle);
+        }
+        assert_eq!(reads, 3 * 64);
+    }
+
+    #[test]
+    fn dirty_only_and_shader_rates_respect_the_display_ceiling() {
+        use super::{FrameCoordinator, RenderApp, ShaderRate, reconcile_window_demands};
+        let now = romacs_display_protocol::frame_time::observe_platform_now();
+        let id = NativeWindowId(1);
+        let monitor = || RenderApp::display_rate_limit(Some(100_000));
+        for (shader, millis) in [
+            (None, 10),
+            (Some(ShaderRate::Display), 10),
+            (Some(ShaderRate::Capped(0)), 1_000),
+            (Some(ShaderRate::Capped(50)), 20),
+            (Some(ShaderRate::Capped(200)), 10),
+            (Some(ShaderRate::Capped(u32::MAX)), 10),
+        ] {
+            let mut coordinator = FrameCoordinator::new();
+            for _ in 0..2 {
+                reconcile_window_demands(&mut coordinator, id, now, shader.is_none(), shader, monitor);
+            }
+            let LoopWake::At(deadline) = coordinator.service_deadlines(now).wake else {
+                panic!("expected a standing deadline");
+            };
+            assert_eq!(deadline.event_time(), now.plus(Duration::from_millis(millis)));
+        }
+    }
 
     #[test]
     fn the_loop_wakes_for_the_earlier_of_a_frame_and_a_busy_check() {

@@ -8,7 +8,7 @@ use bytemuck::Zeroable;
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 use romacs_display_protocol::px;
 
-use super::ShaderSurfaceCache;
+use super::{ShaderRate, ShaderSurfaceCache};
 use crate::shader_surface::{
     SURFACE_UNIFORM_BYTES, SURFACE_USER_UNIFORM_SLOTS, SurfaceUniformInit, SurfaceUniforms,
 };
@@ -160,39 +160,35 @@ impl Program {
     }
 }
 
-impl ShaderSurfaceCache {
-    fn clocks(&self) -> impl Iterator<Item = &Clock> {
-        self.surfaces
-            .values()
-            .filter_map(|s| s.program.as_ref().map(|p| &p.clock))
-    }
-
-    /// Whether any animated surface was composited recently — the
-    /// `DemandReason::ShaderSurface` signal.
-    pub(crate) fn has_active_surfaces(&self) -> bool {
-        // LIFETIME, NOT PHASE: called by the scheduler to decide whether to
-        // ask for a frame at all, so there is no frame sample to date it to.
-        let now = Instant::now();
-        self.clocks().any(|c| c.dirty || c.animating(now))
-    }
-
-    /// The frame-rate cap the currently-animating surfaces collectively need.
-    /// `None` means "run at the full display rate" — either an uncapped
-    /// (`:fps`-less) animated surface is active, or none is (the caller gates
-    /// submit/retract on [`Self::has_active_surfaces`]). `Some(n)` means every
-    /// active animated surface is `:fps`-capped and the highest cap is `n`.
-    /// Only sustained animation counts; a one-shot `dirty` surface gets its
-    /// single frame via the redraw request regardless of cadence.
-    pub(crate) fn active_animation_max_fps(&self) -> Option<u32> {
-        // LIFETIME, NOT PHASE: same scheduler query, same reasoning as
-        // `has_active_surfaces`.
-        let now = Instant::now();
-        let mut max_cap: Option<u32> = None;
-        for clock in self.clocks().filter(|c| c.animating(now)) {
-            let cap = clock.fps?;
+/// Dirty passes need a frame but only sustained animation sets the cap.
+fn shader_demand<'a>(
+    clocks: impl Iterator<Item = &'a Clock>,
+    observe: impl FnOnce() -> Instant,
+) -> Option<ShaderRate> {
+    let mut clocks = clocks.peekable();
+    clocks.peek()?;
+    let now = observe();
+    let mut dirty = false;
+    let mut max_cap: Option<u32> = None;
+    for clock in clocks {
+        if clock.animating(now) {
+            let Some(cap) = clock.fps else {
+                return Some(ShaderRate::Display);
+            };
             max_cap = Some(max_cap.map_or(cap, |m| m.max(cap)));
+        } else {
+            dirty |= clock.dirty;
         }
-        max_cap
+    }
+    max_cap.map(ShaderRate::Capped).or(dirty.then_some(ShaderRate::Display))
+}
+
+impl ShaderSurfaceCache {
+    pub(crate) fn shader_demand(&self) -> Option<ShaderRate> {
+        let clocks = self.surfaces.values().filter_map(|s| s.program.as_ref().map(|p| &p.clock));
+        // LIFETIME, NOT PHASE: mark_drawn's grace can expire during a draw
+        // after the loop sampled the wake time.
+        shader_demand(clocks, Instant::now)
     }
 
     /// Render every surface that needs a new frame (dirty, or animated and
@@ -311,6 +307,54 @@ impl ShaderSurfaceCache {
 mod tests {
     use super::*;
     use romacs_display_protocol::frame_time::observe_platform_now;
+
+    #[test]
+    fn shader_lifetime_is_sampled_only_with_programs_and_after_drawing() {
+        let wake = observe_platform_now().into_instant();
+        let expiry = wake + super::super::ACTIVE_GRACE;
+        let after_draw = expiry + Duration::from_millis(1);
+        let clocks = [Clock {
+            animate: true,
+            active_until: Some(expiry),
+            ..Clock::default()
+        }];
+        let mut reads = 0;
+        let mut observe = || {
+            reads += 1;
+            after_draw
+        };
+        assert_eq!(shader_demand(std::iter::empty(), &mut observe), None);
+        assert_eq!(shader_demand(clocks.iter(), || wake), Some(ShaderRate::Display));
+        assert_eq!(shader_demand(clocks.iter(), observe), None);
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn shader_demand_counts_each_clock_once_and_expires_at_the_grace_boundary() {
+        let now = observe_platform_now().into_instant();
+        let expiry = now + Duration::from_secs(1);
+        let live = |fps| Clock {
+            animate: true,
+            active_until: Some(expiry),
+            fps,
+            ..Clock::default()
+        };
+        let dirty = Clock { dirty: true, ..Clock::default() };
+        let clocks = [dirty, live(Some(24)), live(Some(12))];
+        let mut visits = 0;
+        let demand = shader_demand(clocks.iter().inspect(|_| visits += 1), || now);
+        assert_eq!(visits, 3);
+        assert_eq!(demand, Some(ShaderRate::Capped(24)));
+        assert_eq!(shader_demand(clocks.iter().rev(), || now), demand);
+        assert_eq!(shader_demand(clocks.iter(), || expiry), Some(ShaderRate::Display));
+        assert_eq!(shader_demand(clocks[1..].iter(), || expiry), None);
+
+        let uncapped = live(None);
+        let mut visits = 0;
+        let mixed = [&clocks[1], &uncapped, &clocks[2]].into_iter().inspect(|_| visits += 1);
+        assert_eq!(shader_demand(mixed, || now), Some(ShaderRate::Display));
+        assert_eq!(visits, 2);
+    }
 
     #[test]
     fn dirty_frames_bypass_the_rate_cap_and_paused_time_stays_frozen() {

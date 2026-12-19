@@ -251,21 +251,9 @@ impl WgpuRenderer {
             .render_pending(&self.device, &self.queue, sample);
     }
 
-    /// Whether any animated shader surface was composited recently — drives
-    /// `DemandReason::ShaderSurface` pacing.
-    pub fn has_active_shader_surfaces(&self) -> bool {
-        self.caches.surface.has_active_surfaces()
-    }
-
-    /// The cadence the `DemandReason::ShaderSurface` demand should run at,
-    /// given the window's display refresh as the ceiling: the max of the
-    /// active surfaces' `:fps` caps (uncapped active surfaces force full
-    /// rate), clamped to `[1, display_rate]`.
-    pub fn shader_surface_demand_rate(&self, display_rate: u32) -> u32 {
-        let ceiling = display_rate.max(1);
-        match self.caches.surface.active_animation_max_fps() {
-            Some(cap) => cap.clamp(1, ceiling),
-            None => ceiling,
-        }
+    /// One process-wide shader demand, before applying each monitor's ceiling.
+    #[must_use]
+    pub fn shader_surface_demand(&self) -> Option<crate::shader_surface_cache::ShaderRate> {
+        self.caches.surface.shader_demand()
     }
 }

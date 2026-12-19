@@ -9,25 +9,6 @@ impl RenderApp {
         }
     }
 
-    /// Check if any animated shader surface was composited recently (needs
-    /// continuous rendering while visible).
-    pub(super) fn has_active_shader_surfaces(&self) -> bool {
-        self.renderer
-            .as_ref()
-            .is_some_and(romacs_renderer_wgpu::WgpuRenderer::has_active_shader_surfaces)
-            // A dirty model redraws once (no continuous cadence).
-            || self.models.has_dirty()
-    }
-
-    /// The cadence the shader-surface demand should run at (max of active
-    /// `:fps` caps, else the display rate); see
-    /// `WgpuRenderer::shader_surface_demand_rate`.
-    pub(super) fn shader_surface_demand_rate(&self, display_rate: u32) -> u32 {
-        self.renderer
-            .as_ref()
-            .map_or(display_rate, |r| r.shader_surface_demand_rate(display_rate))
-    }
-
     /// Evict image textures over the cache budget (call each frame, after
     /// the presentation fence is published).
     pub(super) fn evict_images(&mut self) {

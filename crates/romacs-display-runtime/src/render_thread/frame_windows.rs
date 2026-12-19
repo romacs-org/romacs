@@ -609,6 +609,15 @@ impl GuiFrameWindowManager {
         }
     }
 
+    /// Scheduling id zero belongs only to the bootstrap key. `get(0)`
+    /// would also find the primary after it has adopted a real frame id.
+    pub(super) fn contains_native_id(&self, id: super::frame_sched::NativeWindowId) -> bool {
+        self.windows.contains_key(&match id.0 {
+            0 => FrameKey::Pending,
+            frame => FrameKey::Adopted(frame),
+        })
+    }
+
     /// Get a window state by Emacs `frame_id`.
     pub fn get(&self, emacs_frame_id: u64) -> Option<&GuiFrameWindowState> {
         if self.is_primary_frame_id(emacs_frame_id) {

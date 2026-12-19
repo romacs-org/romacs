@@ -27,6 +27,13 @@ fn usable_scale(scale: f32) -> f32 {
 /// animation demand.
 const ACTIVE_GRACE: Duration = Duration::from_millis(500);
 
+/// Cadence requested by visible animations, or one dirty shader pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShaderRate {
+    Display,
+    Capped(u32),
+}
+
 pub struct CachedShaderSurface {
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
@@ -637,10 +644,8 @@ impl ShaderSurfaceCache {
         self.composited = true;
         self.drawn.insert(id);
         if let Some(program) = self.surfaces.get_mut(&id).and_then(|s| s.program.as_mut()) {
-            // LIFETIME, NOT PHASE: a real clock read, because the grace window
-            // is compared against real clock reads in `has_active_surfaces`
-            // and `active_animation_max_fps`, which the frame scheduler calls
-            // outside a frame where no sample exists.
+            // LIFETIME, NOT PHASE: shader_demand checks this grace window
+            // outside a frame, when there is no presentation sample.
             program.activate_until(Instant::now() + ACTIVE_GRACE);
         }
     }
