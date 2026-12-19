@@ -367,8 +367,10 @@ class CliIntegration(unittest.TestCase):
             'for arg in "$@"; do\n'
             '  if [ "$arg" = "log" ] && [ ! -f "$MARKER" ]; then\n'
             '    : > "$MARKER"\n'
+            '    printf ";; concurrent\\n" >> "$REPO/lisp/files.el"\n'
+            '    "$REAL_GIT" -C "$REPO" add lisp/files.el\n'
             '    GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@e \\\n'
-            '      "$REAL_GIT" -C "$REPO" commit -q --allow-empty -m "Concurrent fetch commit"\n'
+            '      "$REAL_GIT" -C "$REPO" commit -q -m "Concurrent fetch commit"\n'
             '  fi\n'
             'done\n'
             'exec "$REAL_GIT" "$@"\n',
@@ -388,6 +390,9 @@ class CliIntegration(unittest.TestCase):
                                   check=True, capture_output=True, text=True, env=clean_git_env()).stdout.strip()
         self.assertNotEqual(old_head, new_head)
         self.assertEqual(data['head'], old_head)
+        seen = [c['commit'] for c in data['commits']]
+        self.assertIn(old_head, seen)
+        self.assertNotIn(new_head, seen)
 
 
 if __name__ == '__main__':
