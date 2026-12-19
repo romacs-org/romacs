@@ -3532,10 +3532,12 @@ case-insensitive."
                  (not (functionp newmode))
                  (consp newmode)
                  (cadr newmode))
-            (progn
-              (when (car newmode)
-                (push (car newmode) modes))
-              (setq name (substring name 0 (match-beginning 0))))
+            (let* ((beg (match-beginning 0))
+                   (mode (car newmode))
+                   (progress (< beg (length name))))
+              (when (and mode (or progress (not (memq mode modes))))
+                (push mode modes))
+              (setq name (and progress (substring name 0 beg))))
           (when newmode
             (push newmode modes))
           (setq name nil))))

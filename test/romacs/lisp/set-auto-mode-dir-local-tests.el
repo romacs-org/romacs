@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+(require 'cl-lib)
 (require 'ert)
 
 (defvar set-auto-mode-dir-local-tests--log nil
@@ -131,5 +132,47 @@ Return a plist of `:mode' and `:log'."
     (should (eq (set-auto-mode--find-matching-alist-entry
                  auto-mode-alist "/home/jrhacker/foo.el.orig" nil)
                 'emacs-lisp-mode))))
+
+(ert-deftest set-auto-mode-dir-local-tests-optional-suffix-terminates-once ()
+  "Optional suffix `(REGEXP MODE t)' terminates without double-applying."
+  (let* ((orig (symbol-function 'assoc-default))
+         (mode-alist '(("\\(?:\\.foo\\)?\\'" set-auto-mode-dir-local-tests-first-mode t)))
+         (nil-alist '(("\\(?:\\.foo\\)?\\'" nil t)))
+         (chain-alist '(("\\.s1\\'" set-auto-mode-dir-local-tests-first-mode t)
+                        ("\\(?:\\.foo\\)?\\'" set-auto-mode-dir-local-tests-second-mode t)))
+         (invalid-chain-alist '(("\\.s1\\'" set-auto-mode-dir-local-tests-helper t)
+                                ("\\(?:\\.foo\\)?\\'" set-auto-mode-dir-local-tests-second-mode t)))
+         (cases `((,mode-alist "sample.foo" set-auto-mode-dir-local-tests-first-mode (first) (first))
+                  (,mode-alist "sample" set-auto-mode-dir-local-tests-first-mode (first) (first))
+                  (,nil-alist "sample.foo" fundamental-mode nil nil)
+                  (,nil-alist "sample" fundamental-mode nil nil)
+                  (,chain-alist "sample.s1" set-auto-mode-dir-local-tests-second-mode (first second) (first second))
+                  (,invalid-chain-alist "sample.s1" set-auto-mode-dir-local-tests-second-mode (helper second) (second)))))
+    (dolist (case cases)
+      (pcase-let ((`(,alist ,file ,expected-mode ,expected-log ,dir-local-log) case)
+                  (calls 0)
+                  (limit 8))
+        (cl-letf (((symbol-function 'assoc-default)
+                   (lambda (&rest args)
+                     (when (> (setq calls (1+ calls)) limit)
+                       (error "Unbounded auto-mode-alist matching"))
+                     (apply orig args))))
+          (should (eq (set-auto-mode--find-matching-alist-entry
+                       alist (concat "/tmp/" file) nil)
+                      (and expected-log expected-mode)))
+          (should (<= calls 4))
+          (setq calls 0 limit 20)
+          (let ((auto-mode-alist alist)
+                (set-auto-mode-dir-local-tests--log nil))
+            (with-temp-buffer
+              (setq buffer-file-name (concat "/tmp/" file))
+              (set-auto-mode)
+              (should (eq major-mode expected-mode))
+              (should (equal (nreverse set-auto-mode-dir-local-tests--log)
+                             expected-log))))
+          (setq calls 0)
+          (should (equal (set-auto-mode-dir-local-tests--run
+                          `((auto-mode-alist . ,(reverse alist))) file)
+                         (list :mode expected-mode :log dir-local-log))))))))
 
 ;;; set-auto-mode-dir-local-tests.el ends here
