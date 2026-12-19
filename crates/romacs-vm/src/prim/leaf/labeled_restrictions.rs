@@ -52,25 +52,25 @@ impl Vm {
         Ok(())
     }
 
-    /// Compute the accessible bytes and whether widening consumes the outer
-    /// label. A refused claim must leave even the label stack untouched.
-    pub(crate) fn restriction_bounds(&self, index: usize, requested: Option<(i64, i64)>) -> Result<(Range<ByteOffset>, bool)> {
+    /// Return the widened bounds and whether to pop the outer label after claiming.
+    pub(crate) fn widen_bounds(&self, index: usize) -> Result<(Range<ByteOffset>, bool)> {
         let text = self.text_at(index)?;
-        let labeled = self.innermost_labeled(index)?;
-        let Some((a, b)) = requested else {
-            return match labeled {
-                Some((label, start, end)) => Ok((text.byte_of_position(start)?..text.byte_of_position(end)?, label.is_none())),
-                None => Ok((ByteOffset(0)..ByteOffset(text.len_bytes()), false)),
-            };
-        };
-        // GNU rejects positions outside the buffer before clipping to a label.
+        match self.innermost_labeled(index)? {
+            Some((label, start, end)) => Ok((text.byte_of_position(start)?..text.byte_of_position(end)?, label.is_none())),
+            None => Ok((ByteOffset(0)..ByteOffset(text.len_bytes()), false)),
+        }
+    }
+
+    /// GNU rejects positions outside the buffer before clipping to a label.
+    pub(crate) fn narrow_bounds(&self, index: usize, a: i64, b: i64) -> Result<Option<Range<ByteOffset>>> {
+        let text = self.text_at(index)?;
         let (mut start, mut end) = (a.min(b), a.max(b));
-        if start < 1 || end > text.z()? { return Err("index out of range".into()); }
-        if let Some((_, begv, zv)) = labeled {
+        if start < 1 || end > text.z()? { return Ok(None); }
+        if let Some((_, begv, zv)) = self.innermost_labeled(index)? {
             start = start.clamp(begv, zv);
             end = end.clamp(begv, zv);
         }
-        Ok((text.byte_of_position(start)?..text.byte_of_position(end)?, false))
+        Ok(Some(text.byte_of_position(start)?..text.byte_of_position(end)?))
     }
 
     pub(crate) fn apply_restriction(&mut self, index: usize, bounds: Range<ByteOffset>, pop: bool) -> Result<Value> {
@@ -94,9 +94,16 @@ impl Vm {
 }
 
 impl Leaf<'_> {
-    pub(crate) fn restrict_region(&mut self, requested: Option<(i64, i64)>) -> Out {
+    pub(crate) fn restrict_region(&mut self, requested: Option<(Value, Value)>) -> Out {
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
-        let (bounds, pop) = self.vm.restriction_bounds(index, requested).map_err(Fault::Error)?;
+        let (bounds, pop) = match requested {
+            Some((start, end)) => {
+                let bounds = self.vm.narrow_bounds(index, self.fix_position(start)?, self.fix_position(end)?)
+                    .map_err(Fault::Error)?.ok_or_else(|| Fault::Range(start, end))?;
+                (bounds, false)
+            }
+            None => self.vm.widen_bounds(index).map_err(Fault::Error)?,
+        };
         let text = self.vm.text_at(index).map_err(Fault::Error)?;
         if !pop && text.accessible() == bounds && (bounds.start..=bounds.end).contains(&text.point()) {
             return Ok(Value::NIL);

@@ -59,11 +59,13 @@ impl Vm {
         };
         // A labeled widen can be a narrow (prim/leaf/labeled_restrictions.rs).
         if matches!(p, Narrow | Widen) {
-            let requested = match args.as_slice() {
-                [start, end] => Some((start.as_integer()?, end.as_integer()?)),
-                _ => None,
+            let (bounds, pop) = match args.as_slice() {
+                [start, end] => {
+                    let bounds = self.narrow_bounds(index, start.as_integer()?, end.as_integer()?)?;
+                    (bounds.ok_or("index out of range")?, false)
+                }
+                _ => self.widen_bounds(index)?,
             };
-            let (bounds, pop) = self.restriction_bounds(index, requested)?;
             return self.apply_restriction(index, bounds, pop);
         }
         if matches!(p, Insert | DeleteRegion) { self.ensure_buffer_writable()?; }
