@@ -175,3 +175,26 @@ fn sequence_cache_has_an_exact_decoded_byte_budget_and_does_not_keep_stills() {
     ));
     assert!(!cache.contains(sequence(3)));
 }
+
+#[test]
+fn over_budget_decode_keeps_just_the_requested_frame_and_full_metadata() {
+    let bytes = animated_gif_bytes();
+    for budget in [0, 8, 15] {
+        let cache = ImageSequenceCache::with_max_bytes(budget);
+        for (index, color, delay) in [(0, [255, 0, 0, 255], 20), (1, [0, 255, 0, 255], 40)] {
+            let frame = ImageFrameIndex::new(index);
+            let decoded = decode_for_frame(&bytes, frame, budget).expect("animated GIF");
+            assert_eq!(decoded.frames.len(), 1);
+            let (rgba, metadata) = cache.resolve(sequence(1), &bytes, frame)
+                .expect_frame("selected frame").into_parts();
+            assert_eq!(rgba, color.repeat(2));
+            assert_eq!(metadata.frame_count(), Some(2));
+            assert_eq!(metadata.frame_delay(), ImageFrameDelay::milliseconds(delay, 1));
+            assert!(!cache.contains(sequence(1)));
+        }
+        assert!(matches!(
+            cache.resolve(sequence(1), &bytes, ImageFrameIndex::new(u64::MAX)),
+            ImageSequenceResolution::MissingFrame
+        ));
+    }
+}
