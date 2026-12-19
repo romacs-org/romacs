@@ -46,17 +46,17 @@ pub(crate) fn frames_alike(a: &FrameSnapshot, b: &FrameSnapshot) -> bool {
         && *pane_headers == b.pane_headers && *tab_bar == b.tab_bar
         && windows_alike(windows, &b.windows)
         && children.len() == b.children.len()
-        && children.iter().zip(&b.children).all(|(a, b)| children_alike(a, b))
+        && children.iter().zip(&b.children).all(|(a, b)| child_frames_alike(a, b))
 }
 
-fn children_alike(a: &ChildFrameSnapshot, b: &ChildFrameSnapshot) -> bool {
+fn child_frames_alike(a: &ChildFrameSnapshot, b: &ChildFrameSnapshot) -> bool {
     let ChildFrameSnapshot {
         id, x, y, width, height, border, border_color, background, background_alpha,
         radius, glow, shadow, outline, selection, cursor_color, windows,
     } = a;
     (*id, *x, *y, *width, *height) == (b.id, b.x, b.y, b.width, b.height)
         && *border == b.border && *border_color == b.border_color
-        && *background == b.background && *background_alpha == b.background_alpha
+        && (*background, *background_alpha) == (b.background, b.background_alpha)
         && *radius == b.radius && *glow == b.glow && *shadow == b.shadow && *outline == b.outline
         && *selection == b.selection && *cursor_color == b.cursor_color
         && windows_alike(windows, &b.windows)
@@ -66,7 +66,7 @@ fn windows_alike(a: &[PlacedWindowSnapshot], b: &[PlacedWindowSnapshot]) -> bool
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
         let PlacedWindowSnapshot { x, y, buffer_id, snapshot } = a;
         (*x, *y, *buffer_id) == (b.x, b.y, b.buffer_id)
-            && snapshot.lays_out_like(&b.snapshot) && snapshot.cursor_off == b.snapshot.cursor_off
+            && snapshot.paints_like(&b.snapshot)
     })
 }
 

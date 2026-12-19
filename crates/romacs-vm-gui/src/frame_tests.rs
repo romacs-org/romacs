@@ -174,6 +174,11 @@ fn a_child_decoration_alone_repaints() {
     assert!(repaints(|c| c.outline = Some([4, 5, 6])));
     assert!(repaints(|c| c.shadow = !c.shadow));
     assert!(repaints(|c| c.selection = Some(0)));
+    assert!(repaints(|c| c.background_alpha = c.background_alpha.next_down()));
+    assert!(repaints(|c| {
+        let window = &mut c.windows[0].snapshot;
+        window.cursor_off = !window.cursor_off;
+    }));
     assert!(!repaints(|c| c.windows[0].snapshot.buffer_version += 1));
 }
 
