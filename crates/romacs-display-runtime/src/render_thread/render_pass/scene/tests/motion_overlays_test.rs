@@ -157,7 +157,7 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     let badge = TextAnimation { window: 7, top: 0, cols: 2, rows: 1, anchor: Some(3), rise: Some((16.0, 16.0)), row_byte: Some(3),
                                 fps: 30, moving: true, still: false, kind: mark };
     render.compositor.text_animations.replace(vec![(1, badge)]);
-    render.compositor.text_animations.prepare_scenes(&root, true, None, &mut renderer);
+    render.compositor.text_animations.prepare_scenes(&root, true, None, 1.0, &mut renderer);
     render.compositor.child_frames.set_motion(true);
     assert!(render.update_child_frame(card));
     let start = observe_platform_now();
@@ -259,12 +259,12 @@ fn a_flash_replays_its_text_and_repaints_its_wash() {
         kind: TextAnimationKind::Flash { epoch: 1, colour: [255, 0, 0], duration_ms: 100 },
     };
     render.compositor.text_animations.replace(vec![(1, flash.clone())]);
-    render.compositor.text_animations.prepare_scenes(&root, true, None, &mut renderer);
+    render.compositor.text_animations.prepare_scenes(&root, true, None, 1.0, &mut renderer);
     let start = observe_platform_now();
     let mut previous = None;
     for ms in [0, 25, 50, 75, 100] {
         let animations = &mut render.compositor.text_animations;
-        assert!(animations.tick(start.plus(Duration::from_millis(ms)).into_instant()));
+        assert!(animations.tick(start.plus(Duration::from_millis(ms)).into_instant(), std::num::NonZeroU16::new(60)));
         let mut frame = Arc::clone(&root);
         animations.paint(&mut frame);
         assert_eq!(frame.motion_overlays.len(), usize::from(ms < 100));

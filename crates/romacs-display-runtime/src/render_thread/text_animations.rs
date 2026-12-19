@@ -21,27 +21,33 @@
 use romacs_display_protocol::display_rows::{FrameRow, RowKind};
 use romacs_display_protocol::face::FaceAttributes;
 use romacs_display_protocol::{FaceId, FrameGlyph, FrameGlyphBuffer, Rect};
-use romacs_display_protocol::text_animation::{MotionOverlay, TextAnimation, clear, paint};
+use romacs_display_protocol::text_animation::{MarkStyle, MotionOverlay, TextAnimation, TextAnimationKind, clear, paint};
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
+use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::frame_sched::{frame_interval, phase_delay};
 use super::page_scenes::{self, PageScene};
 
 /// Most motion one frame advances, however late it is.
 const MAX_STEP: Duration = Duration::from_millis(80);
 
-/// Frames a second of an animation drawn as a page scene.
-const SCENE_FPS: u32 = 60;
+/// Actual samples advance motion. Late wakes must not move the display phase.
+#[derive(Clone, Copy)]
+struct MotionFrame {
+    at: Instant,
+    phase: Instant,
+}
 
 struct Running {
     animation: TextAnimation,
     /// Seconds of motion so far.
     moved: f64,
-    /// When the last moving frame was due; None after a stop.
-    last: Option<Instant>,
+    /// None after a stop.
+    last: Option<MotionFrame>,
     /// The cells for `moved`, computed once per frame reached.
     cells: Option<(f64, Vec<romacs_logo::Cell>)>,
     /// The scene drawing it on the GPU.
@@ -68,22 +74,41 @@ impl Running {
         self.scene.as_ref().is_some_and(|s| s.shown.is_some() && !s.failed)
     }
 
-    fn fps(&self) -> u32 {
-        if self.drawn_as_scene() || self.animation.kind.overlaid() { SCENE_FPS } else { self.animation.fps }
+    fn gpu(&self) -> bool {
+        self.drawn_as_scene() || self.animation.kind.overlaid()
     }
 
-    /// How long until its next frame after its last; None once it has
-    /// settled.
-    fn wait(&self) -> Option<Duration> {
-        let fps = self.fps();
-        if fps == 0 { return None; }
-        self.animation.kind.next_frame(self.moved, fps).map(Duration::from_secs_f64)
-    }
-
-    /// Whether it would move now, HALTED or not: Lisp lets it, and it has
-    /// not settled.
     fn runs(&self, halted: bool) -> bool {
-        self.animation.moving && !halted && self.wait().is_some()
+        self.animation.moving && !halted
+            && self.animation.kind.settles_after().is_none_or(|end| self.moved < end)
+    }
+
+    fn deadline(&self, now: Instant, rate: Option<NonZeroU16>) -> Option<Instant> {
+        let display = rate.filter(|_| self.gpu());
+        let fps = display.map_or(self.animation.fps, |hz| u32::from(hz.get()));
+        if fps == 0 { return None; }
+        let Some(last) = self.last else { return Some(now) };
+        // Glitch has its own burst boundaries. Even a wait exactly one
+        // frame long starts at the end of its hold, not the display phase.
+        let delay = match (&self.animation.kind, display) {
+            (TextAnimationKind::Mark { style: MarkStyle::Glitch, .. }, _) | (_, None) =>
+                Duration::from_secs_f64(self.animation.kind.next_frame(self.moved, fps)?),
+            (_, Some(hz)) => phase_delay(last.at - last.phase, frame_interval(hz)),
+        };
+        Some(last.at + delay)
+    }
+
+    fn advance(&mut self, now: Instant, due: Instant) {
+        let phase = if let Some(last) = self.last {
+            // A wait it asked for is motion, not lateness.
+            let step = (now - last.at).min(MAX_STEP.max(due - last.at));
+            self.moved += step.as_secs_f64();
+            last.phase
+        } else {
+            // The first frame after a stop is the one it stopped at.
+            now
+        };
+        self.last = Some(MotionFrame { at: now, phase });
     }
 
     /// Whether the last painted frame drew it so a tick shows: not out of
@@ -92,7 +117,7 @@ impl Running {
     fn drawable(&self) -> bool {
         match self.drawn {
             Some(Drawn::Hidden) => false,
-            Some(Drawn::Cells) => !self.animation.kind.overlaid(),
+            Some(Drawn::Cells) => self.animation.fps != 0 && !self.animation.kind.overlaid(),
             _ => true,
         }
     }
@@ -109,49 +134,56 @@ pub(crate) struct TextAnimations {
     running: BTreeMap<u64, Running>,
     unfocused: bool,
     occluded: bool,
-    /// Scenes of animations that ended, for the renderer to free.
-    retired: Vec<PageScene>,
     /// Whether the renderer draws motion (a GPU), as the last scenes
     /// prepared said: else an overlaid kind is not drawn.
     dynamic: bool,
 }
 
 impl TextAnimations {
+    /// Release retired scenes immediately: a hidden or closing window may
+    /// never prepare another frame. Device loss drops the entire renderer.
+    pub(super) fn install(&mut self, animations: Vec<(u64, TextAnimation)>, renderer: Option<&mut WgpuRenderer>) {
+        let retired = self.replace(animations);
+        if let Some(renderer) = renderer {
+            for scene in retired { scene.free(renderer); }
+        }
+    }
+
     /// The animations a new frame names, by key: these and no others.
     /// One that continues its motion keeps its motion time; one under the
     /// same key keeps its scene, which starts its motion over by itself.
-    pub(crate) fn replace(&mut self, animations: Vec<(u64, TextAnimation)>) {
+    pub(crate) fn replace(&mut self, animations: Vec<(u64, TextAnimation)>) -> Vec<PageScene> {
+        let mut retired = Vec::new();
         let mut previous = std::mem::take(&mut self.running);
         for (id, animation) in animations {
-            let (scene, drawn, before) = match previous.remove(&id) {
+            let (mut scene, drawn, before) = match previous.remove(&id) {
                 Some(mut r) => (r.scene.take(), r.drawn, Some(r).filter(|r| r.animation.continues(&animation))),
                 None => (None, None, None),
             };
+            if !animation.kind.scened() && let Some(scene) = scene.take() {
+                retired.push(scene);
+            }
             let moved = before.as_ref().map_or(0.0, |r| r.moved);
             let last = before.as_ref().and_then(|r| r.last).filter(|_| animation.moving);
             let cells = before.filter(|r| r.animation == animation).and_then(|r| r.cells);
             self.running.insert(id, Running { animation, moved, last, cells, scene, drawn });
         }
-        self.retired.extend(previous.into_values().filter_map(|r| r.scene));
-    }
-
-    /// Scenes to free.
-    pub(crate) fn take_retired(&mut self) -> Vec<PageScene> {
-        std::mem::take(&mut self.retired)
+        retired.extend(previous.into_values().filter_map(|r| r.scene));
+        retired
     }
 
     /// Bring the scene of every animation to its motion time in FRAME, where
     /// GPU allows it; the others are drawn as cells.
     pub(crate) fn prepare_scenes(&mut self, frame: &FrameGlyphBuffer, gpu: bool,
-                                 pointer: Option<romacs_display_protocol::types::Point>, renderer: &mut WgpuRenderer) {
+                                 pointer: Option<romacs_display_protocol::types::Point>, scale: f32, renderer: &mut WgpuRenderer) {
         self.dynamic = gpu;
         for running in self.running.values_mut() {
             if !gpu || !running.animation.kind.scened() {
-                if let Some(scene) = running.scene.take() { self.retired.push(scene); }
+                if let Some(scene) = running.scene.take() { scene.free(renderer); }
                 continue;
             }
             let scene = running.scene.get_or_insert_with(PageScene::new);
-            if !scene.failed { scene.prepare(frame, &running.animation, running.moved, pointer, renderer); }
+            if !scene.failed { scene.prepare(frame, &running.animation, running.moved, pointer, scale, renderer); }
         }
     }
 
@@ -173,32 +205,23 @@ impl TextAnimations {
 
     fn halted(&self) -> bool { self.unfocused || self.occluded }
 
-    /// When the next moving frame is due, if any moves.
-    pub(crate) fn deadline(&self, now: Instant) -> Option<Instant> {
-        let halted = self.halted();
-        self.running.values().filter(|r| r.moves(halted))
-            .map(|r| r.last.map_or(now, |last| last + r.wait().unwrap_or_default()))
-            .min()
+    fn needs_display_rate(&self) -> bool {
+        self.running.values().any(|r| r.gpu() && r.moves(self.halted()))
     }
 
-    /// Advance every animation whose frame is due at NOW; whether one did,
-    /// so the window must be redrawn.
-    pub(crate) fn tick(&mut self, now: Instant) -> bool {
+    fn deadline(&self, now: Instant, rate: Option<NonZeroU16>) -> Option<Instant> {
+        self.running.values().filter(|r| r.moves(self.halted()))
+            .filter_map(|r| r.deadline(now, rate)).min()
+    }
+
+    /// Advance every animation whose frame is due at NOW.
+    pub(crate) fn tick(&mut self, now: Instant, rate: Option<NonZeroU16>) -> bool {
         let mut advanced = false;
         let halted = self.halted();
-        for running in self.running.values_mut() {
-            if !running.moves(halted) { continue; }
-            let period = running.wait().unwrap_or_default();
-            match running.last {
-                Some(last) if now < last + period => {}
-                Some(last) => {
-                    // A wait it asked for is motion, not lateness.
-                    running.moved += now.saturating_duration_since(last).min(MAX_STEP.max(period)).as_secs_f64();
-                    running.last = Some(now);
-                    advanced = true;
-                }
-                // The first frame after a stop is the one it stopped at.
-                None => { running.last = Some(now); advanced = true; }
+        for running in self.running.values_mut().filter(|r| r.moves(halted)) {
+            if let Some(due) = running.deadline(now, rate).filter(|&due| due <= now) {
+                running.advance(now, due);
+                advanced = true;
             }
         }
         advanced
@@ -417,16 +440,26 @@ fn clear_within_pruned(frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
 }
 
 impl super::state::RenderApp {
-    /// Advance the primary window's due animations and redraw it if one
-    /// moved; when the next frame is due.
+    /// Each root owns the motion of its scene and its children's overlays.
     pub(super) fn service_text_animations(&mut self, now: Instant) -> Option<Instant> {
-        let window = self.frame_windows.primary_window_mut()?;
-        let compositor = &mut window.render.compositor;
-        let root = compositor.text_animations.tick(now);
-        let due = compositor.text_animations.deadline(now);
-        if root { redraw(window); }
-        due
+        self.frame_windows.windows.values_mut()
+            .filter(|window| window.window().is_some() && window.render.present_mapping().is_some())
+            .filter_map(|window| service_window(window, now, Self::window_max_rate))
+            .min()
     }
+}
+
+fn service_window(
+    window: &mut super::frame_windows::GuiFrameWindowState,
+    now: Instant,
+    rate: impl FnOnce(&super::frame_windows::GuiFrameWindowState) -> NonZeroU16,
+) -> Option<Instant> {
+    let rate = window.render.compositor.text_animations.needs_display_rate().then(|| rate(window));
+    let animations = &mut window.render.compositor.text_animations;
+    let advanced = animations.tick(now, rate);
+    let due = animations.deadline(now, rate);
+    if advanced { redraw(window); }
+    due
 }
 
 /// Redraw WINDOW whole: its scene changed with no new frame.

@@ -492,7 +492,9 @@ impl GuiFrameWindowManager {
             window_state.replay_pending_native_state(pixels, native.window.as_ref());
             let winit_id = native.window.id();
             let surface_state = native.surface_state();
-            window_state.render.cursor.set_focused(native.window.has_focus());
+            let focused = native.window.has_focus();
+            window_state.render.cursor.set_focused(focused);
+            window_state.render.compositor.focus_animations(focused);
             window_state.lifecycle = FrameLifecycle::Active { native };
             window_state.render.set_surface_state(surface_state);
             if primary { self.primary_winit_id = Some(winit_id); }

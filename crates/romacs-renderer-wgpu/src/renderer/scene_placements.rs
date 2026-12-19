@@ -35,6 +35,7 @@ impl WgpuRenderer {
         id: u32,
         list: &DrawList,
         atlas: &WgpuGlyphAtlas,
+        scale: f32,
     ) -> Result<SceneStats, String> {
         let target = list.targets.last().ok_or("scene draw list has no targets")?;
         let root = target.id;
@@ -54,7 +55,7 @@ impl WgpuRenderer {
                 &self.queue,
                 &mut encoder,
                 list,
-                self.scale_factor,
+                scale,
                 &sources,
             )
             .map_err(|e| e.to_string())?;

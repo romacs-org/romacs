@@ -27,7 +27,7 @@ impl RenderApp {
         if self.lifecycle_flags.is_shutting_down() {
             return SubmissionResult::Skipped;
         }
-        self.prepare_frame_state_for_render();
+        self.prepare_frame_state_for_render(emacs_frame_id);
         self.refresh_frame_opacity();
         let class = plan.work.class();
         let presentation = self
