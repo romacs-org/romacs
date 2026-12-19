@@ -308,6 +308,47 @@
         (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))
         (delete-directory dir t)))))
 
+(defun romacs-agent-children-tests--cancel-pending (per-turn)
+  "Fail cleanup during cancellation, then finish startup or a PER-TURN run."
+  (romacs-agent-children-tests--with
+    (let* ((dir (make-temp-file "cancel-" t))
+           (connection (make-pipe-process :name "cancel-test" :noquery t))
+           (writer (child (if per-turn 'idle 'starting) :dir dir :connection connection
+                          :caught-up t :driver (and per-turn '(:lifetime per-turn))))
+           (pending (romacs-agent-item "pending" :kind 'next))
+           sent)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
+                    ((symbol-function 'romacs-agent-tools--caller) (lambda () "parent"))
+                    ((symbol-function 'romacs-agent-index-unloaded) #'ignore)
+                    ((symbol-function 'romacs-agent--set-stopped) (lambda (&rest _) (error "Marker unavailable")))
+                    ((symbol-function 'romacs-agent--stop-harness) #'ignore)
+                    ((symbol-function 'romacs-agent--input) (lambda (_ text &rest _) (push text sent)))
+                    ((symbol-function 'romacs-agent--turn) (lambda (_ text &rest _) (push text sent))))
+            (romacs-agent--enqueue writer (romacs-agent-item "first" :kind 'next))
+            (romacs-agent--enqueue writer pending)
+            (let* ((romacs-agent-dequeued-functions (list (lambda (_ _item) (error "Dequeue failed"))))
+                   (args (romacs-mcp--object "taskId" (romacs-agent-id writer)))
+                   (err (should-error (romacs-agent-tools--cancel args))))
+              (should (equal (cadr err) "Dequeue failed")))
+            (should (romacs-agent-cancelled writer))
+            (should-not (romacs-agent-stopped writer))
+            (should (eq pending (car (romacs-agent-queue writer))))
+            (if per-turn
+                (progn (delete-process connection) (romacs-agent--connection-closed writer))
+              (romacs-agent--mark-ready writer))
+            (should-not sent)
+            (should (eq pending (car (romacs-agent-queue writer)))))
+        (when (process-live-p connection) (delete-process connection))
+        (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))
+        (delete-directory dir t)))))
+
+(ert-deftest romacs-agent-children-cancel-blocks-dispatch-on-ready ()
+  (romacs-agent-children-tests--cancel-pending nil))
+
+(ert-deftest romacs-agent-children-cancel-blocks-next-turn-on-exit ()
+  (romacs-agent-children-tests--cancel-pending t))
+
 (ert-deftest romacs-agent-children-a-cut-turn-ends-its-subagents ()
   (dolist (type '(done exit))
     (romacs-agent-children-tests--with

@@ -60,10 +60,13 @@ renewal or a relaunch holds it (but the holder's own prompt, of TOKEN).  A
 per-turn harness's starts a turn when none runs.  A persistent harness's
 goes on the current attachment only, once it has replayed its records
 \(caught up), its driver is ready and the line it wrote last is journaled
-back, never to a harness stopped or ended."
+back, never to a harness stopped or ended.
+Cancellation blocks both kinds of harness even if clearing the queue
+or writing the stop marker failed."
   (and (not (plist-get (romacs-agent-limited session) :moving))
        (not (romacs-agent-pending-selection session))
        (if token (eq token (romacs-agent--held-p session)) (not (romacs-agent--held-p session)))
+       (not (romacs-agent-cancelled session))
        (if (romacs-agent--per-turn-p session)
            ;; Its last run retired: its supervisor gone.
            (not (or (process-live-p (romacs-agent-connection session))
