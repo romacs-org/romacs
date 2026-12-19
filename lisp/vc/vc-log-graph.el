@@ -740,12 +740,18 @@ default the head), :all non-nil for every ref's, :exclude, revisions
 whose history it leaves out, and :file, a file, relative to ROOT, whose
 history it follows through renames.  A log of the same scope is shown
 as it is; `vc-log-graph-refresh' lists it anew."
+  (vc-log-graph--show nil root scope title))
+
+(defun vc-log-graph--show (backend root scope title)
+  "Display SCOPE in ROOT under TITLE, detecting BACKEND if nil."
   (let* ((root (file-name-as-directory (expand-file-name root)))
-         (backend (or (vc-responsible-backend root t) (user-error "%s is under no version control" root)))
+         (backend (or backend (vc-responsible-backend root t)
+                      (user-error "%s is under no version control" root)))
          (title (or title "log"))
          (buffer (get-buffer-create (vc-log-graph--buffer-name root title))))
     (with-current-buffer buffer
-      (unless (and (derived-mode-p 'vc-log-graph-mode) (equal vc-log-graph--scope scope))
+      (unless (and (derived-mode-p 'vc-log-graph-mode) (eq vc-log-graph--backend backend)
+                   (equal vc-log-graph--scope scope))
         (vc-log-graph-mode)
         (setq default-directory root vc-log-graph--root root vc-log-graph--backend backend
               vc-log-graph--scope scope vc-log-graph--base-scope scope vc-log-graph--title title)
@@ -753,21 +759,21 @@ as it is; `vc-log-graph-refresh' lists it anew."
     (pop-to-buffer buffer)
     buffer))
 
-(defun vc-log-graph--here ()
-  "The backend and root of `default-directory' when the backend lists log
-graphs, else nil."
-  (when-let* ((backend (vc-responsible-backend default-directory t))
-              ((vc-find-backend-function backend 'log-graph)))
-    (list backend (vc-call-backend backend 'root default-directory))))
-
 ;;;###autoload
 (defun vc-log-graph-repository (&optional all)
   "Show the log of the current repository's head; with ALL, of every ref.
+Outside a repository, prompt for a directory.
 A backend without log graphs shows its root log (`vc-print-root-log')."
   (interactive "P")
-  (pcase (vc-log-graph--here)
-    (`(,_ ,root) (vc-log-graph-show root (and all '(:all t)) (if all "all refs" "head")))
-    (_ (call-interactively #'vc-print-root-log))))
+  (let* ((here (or (bound-and-true-p vc-dir-backend)
+                   (vc-responsible-backend default-directory t)))
+         (default-directory (if here default-directory (vc-log-graph--read-directory)))
+         (backend (or here (vc-responsible-backend default-directory))))
+    (pcase (vc-log-graph--here backend)
+      (`(,_ ,root)
+       (vc-log-graph--show backend root (and all '(:all t)) (if all "all refs" "head")))
+      (_ (let ((vc-buffer-overriding-fileset (list backend (list default-directory))))
+           (call-interactively #'vc-print-root-log))))))
 
 ;;;###autoload
 (defun vc-log-graph-file (&optional ask)
@@ -776,8 +782,9 @@ With ASK, out of a file's buffer, or with a backend without log graphs,
 show the log of the current fileset (`vc-print-log'), with its prompts."
   (interactive "P")
   (pcase (and buffer-file-name (not ask) (vc-log-graph--here))
-    (`(,_ ,root) (let ((file (file-relative-name (file-truename buffer-file-name) (file-truename root))))
-                   (vc-log-graph-show root (list :file file) file)))
+    (`(,backend ,root)
+     (let ((file (file-relative-name (file-truename buffer-file-name) (file-truename root))))
+       (vc-log-graph--show backend root (list :file file) file)))
     (_ (call-interactively #'vc-print-log))))
 
 ;;;###autoload

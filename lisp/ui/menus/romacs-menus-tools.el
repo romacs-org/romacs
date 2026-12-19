@@ -301,7 +301,7 @@
   vc-diff "Show file diff"
   vc-root-diff "Show repository diff"
   vc-print-log "Show file history"
-  vc-print-root-log "Show repository history"
+  vc-log-graph-repository "Show repository history"
   :group "Commit & Sync"
   vc-next-action "Commit or register"
   vc-pull "Pull from remote"

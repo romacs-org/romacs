@@ -28907,7 +28907,7 @@ With a prefix argument or a backend without `change-files', run `vc-root-diff'."
 Falls back to `vc-diff-mergebase' for backends without `change-files'.
 
 (fn REV1 REV2)" t)
-(register-definition-prefixes "vc-log-filter" '("vc-log-filter-"))
+(register-definition-prefixes "vc-log-filter" '("vc-log-"))
 
 
 ;;; Generated autoloads from ../vc/vc-log-graph.el
@@ -28923,6 +28923,7 @@ as it is; `vc-log-graph-refresh' lists it anew.
 (fn ROOT SCOPE &optional TITLE)")
 (autoload 'vc-log-graph-repository "vc-log-graph"
 "Show the log of the current repository's head; with ALL, of every ref.
+Outside a repository, prompt for a directory.
 A backend without log graphs shows its root log (`vc-print-root-log').
 
 (fn &optional ALL)" t)
