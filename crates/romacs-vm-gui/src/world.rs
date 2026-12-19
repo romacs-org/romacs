@@ -261,9 +261,10 @@ pub fn installed_store() -> Option<PathBuf> {
 }
 
 /// Restore the world without writing to [`installed_store`]. To validate
-/// the saved user identity, `World::restore_read_only` replays only the
-/// build's `initial-environment` reads. On a restore error, report why
-/// on stderr and return `None` so the launch tries the user's store.
+/// the saved user identity, `World::restore_read_only` replays the build's
+/// `initial-environment` reads, `uid` and `euid` queries, and passwd lookups
+/// by UID or name. On a restore error, report why on stderr and return
+/// `None` so the launch tries the user's store.
 pub fn installed() -> Option<(World, Box<Vm>, Carry)> {
     let store = installed_store()?;
     match World::restore_read_only::<Carry>(&store, recipe().ok()?) {
@@ -282,8 +283,8 @@ pub fn installed() -> Option<(World, Box<Vm>, Carry)> {
 /// Restore the session's world in a worker isolate. Refuse it if the
 /// worker's executable and Lisp tree no longer give the session's KEY.
 /// For the installation's store, use the same read-only restore and
-/// `initial-environment` checks as [`installed`]. For any other store,
-/// use `World::restore_only`.
+/// identity checks as [`installed`]. For any other store, use
+/// `World::restore_only`, which checks every manifest record.
 pub fn adopt(store: &Path, key: [u8; 32]) -> Result<(Box<Vm>, Carry), String> {
     let installed = installed_store().and_then(|installed| std::fs::canonicalize(installed).ok());
     if installed.is_some() && std::fs::canonicalize(store).ok() == installed {
