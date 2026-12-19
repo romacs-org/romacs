@@ -280,7 +280,7 @@ struct Session {
 
 impl Session {
     fn launch(mode: &str, start: fn(&Path) -> Option<(DisplaySession, Keys)>) -> Option<Self> {
-        let dir = tempfile::tempdir_in("/tmp").expect("tempdir");
+        let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().to_path_buf();
         if mode.starts_with("journey-") {
             let journey = root.join("journey");

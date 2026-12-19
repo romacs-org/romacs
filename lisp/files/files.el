@@ -6069,11 +6069,12 @@ the last real save, but optional arg FORCE non-nil means delete anyway."
   (and buffer-auto-save-file-name delete-auto-save-files
        (not (string= buffer-file-name buffer-auto-save-file-name))
        (or force (recent-auto-save-p))
-       (progn
+       (let ((tick (buffer-modified-tick)))
 	 (condition-case ()
 	     (delete-file buffer-auto-save-file-name)
 	   (file-error nil))
-	 (set-buffer-auto-saved))))
+	 ;; A file handler can edit the buffer during deletion.
+	 (when (= tick (buffer-modified-tick)) (set-buffer-auto-saved)))))
 
 (defvar auto-save-hook nil
   "Normal hook run just before auto-saving.")
@@ -6230,9 +6231,9 @@ Before and after saving the buffer, this function runs
 		    (error nil)))
               ;; Support VC `implicit' locking.
 	      (vc-after-save))
-            ;; If the auto-save file was recent before this command,
-	    ;; delete it now.
-	    (delete-auto-save-file-if-necessary recent-save))
+            ;; An unlock or save callback can leave newer text to recover.
+	    (unless (buffer-modified-p)
+	      (delete-auto-save-file-if-necessary recent-save)))
 	  (run-hooks 'after-save-hook))
       (or noninteractive
           (not called-interactively)

@@ -46,6 +46,7 @@ pub(crate) fn frames_alike(a: &romacs_layout_input::FrameSnapshot, b: &romacs_la
         && a.children.len() == b.children.len()
         && a.children.iter().zip(&b.children).all(|(a, b)| (a.id, a.x, a.y, a.width, a.height, a.border, a.border_color, a.background, a.background_alpha, a.radius)
             == (b.id, b.x, b.y, b.width, b.height, b.border, b.border_color, b.background, b.background_alpha, b.radius)
+            && a.glow == b.glow && a.shadow == b.shadow && a.outline == b.outline
             && a.selection == b.selection && a.cursor_color == b.cursor_color && windows_alike(&a.windows, &b.windows))
 }
 
@@ -57,7 +58,7 @@ fn paints_alike(a: &romacs_layout_input::WindowSnapshot, b: &romacs_layout_input
 /// reported, and the presentation that showed it.
 pub(super) struct Shown {
     pub(super) frame: Frame,
-    pub(super) ends: Vec<romacs_vm::WindowEnd>,
+    pub(super) ends: std::rc::Rc<[romacs_vm::WindowEnd]>,
     pub(super) presentation: u64,
     /// The painted tab bar's characters: each one's left edge and width.
     pub(super) tab_bar: Vec<(f32, f32)>,
@@ -297,7 +298,7 @@ pub(super) fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paint
             diagnostic: diagnostics_prepare_ns + diagnostics_write_ns + start.elapsed().as_nanos(),
             submit: submit_ns, layout_apply: layout_apply_ns });
     }
-    let shown = Shown { frame: shown, ends, presentation, tab_bar };
+    let shown = Shown { frame: shown, ends: ends.into(), presentation, tab_bar };
     Ok(if wait == Wait::Peer { shown } else { record_painted(&mut host.borrow_mut(), shown) })
 }
 
@@ -305,7 +306,7 @@ pub(super) fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paint
 /// redisplay finds on screen (`prompt::Shared::unchanged`).
 pub(super) fn record_painted(shared: &mut prompt::Shared, shown: Shown) -> Shown {
     let frame = &shown.frame;
-    shared.painted = Some((std::rc::Rc::clone(&frame.snapshot), frame.selected, shown.presentation, shown.ends.clone(), frame.animations.clone()));
+    shared.painted = Some((std::rc::Rc::clone(&frame.snapshot), frame.selected, shown.presentation, std::rc::Rc::clone(&shown.ends), frame.animations.clone()));
     shown
 }
 

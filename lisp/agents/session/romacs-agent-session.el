@@ -239,8 +239,13 @@ own: the task's parent merges the task's.  Return the new session."
 It reads ended, not detached: its supervisor, stopped too, journals no end.
 REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
 reads idle, and its next message resumes it."
-  (unless reaped (romacs-agent-watch-stop session))
-  (romacs-agent--set-stopped session (if reaped 'reaped t))
+  (condition-case err
+      (progn
+        (unless reaped (romacs-agent-watch-stop session))
+        (romacs-agent--set-stopped session (if reaped 'reaped t)))
+    ((error quit)
+     (when (romacs-agent-cancelled session) (romacs-agent--stop-harness session))
+     (signal (car err) (cdr err))))
   (prog1 (romacs-agent--stop-harness session)
     (unless (or reaped (process-live-p (romacs-agent-connection session))
                 (eq (romacs-agent-state session) 'starting))

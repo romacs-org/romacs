@@ -80,8 +80,8 @@ pub trait HostInput {
     ///
     /// # Errors
     /// Returns an error if the host cannot lay out or publish the peer.
-    fn redisplay_peer(&mut self, _frame: romacs_layout_input::FrameSnapshot, _title: Option<String>, _accepted: crate::DisplayAcceptance) -> Result<Vec<crate::WindowEnd>> {
-        Ok(Vec::new())
+    fn redisplay_peer(&mut self, _frame: romacs_layout_input::FrameSnapshot, _title: Option<String>, _accepted: crate::DisplayAcceptance) -> Result<std::rc::Rc<[crate::WindowEnd]>> {
+        Ok(std::rc::Rc::default())
     }
     /// Block until the next event, or until TIMEOUT passes (`Timeout`).
     ///

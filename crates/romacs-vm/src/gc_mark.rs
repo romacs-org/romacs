@@ -55,8 +55,8 @@ enum Seen<'a> {
     Float,
     /// A vector or record: its slots, and its spare capacity.
     Values(&'a [Value], usize),
-    /// A strong hash table: its keys and its values (`HashTable::strong_slots`).
-    Table(&'a [Value], &'a [Value]),
+    /// Every table owns its test name. Only strong entries may be read in parts.
+    Table(&'a crate::hash::HashTable),
     /// A string: its bytes, and whether it has properties to hand over.
     Text { bytes: usize, properties: bool },
     /// A bignum, bytes, a bool vector: memory, and no Values, its payload.
@@ -112,7 +112,7 @@ impl<'a> Seen<'a> {
             Object::Vector(values) | Object::Record(values) => Seen::Values(values, values.capacity() - values.len()),
             Object::String(s) | Object::RawString(s) => Seen::Text { bytes: s.bytes().len(), properties: !s.properties.is_empty() },
             Object::Bignum(_) | Object::Bytes(..) | Object::BoolVector(_) => Seen::Memory(data::payload_bytes(object)),
-            Object::HashTable(t) => t.strong_slots().map_or(Seen::Other, |(keys, values)| Seen::Table(keys, values)),
+            Object::HashTable(t) => Seen::Table(t),
             Object::SyntaxTable(_) | Object::Sqlite(_) | Object::Backing(_) | Object::FileChunks(_) => Seen::Inert,
             Object::Finalizer(function) | Object::SymbolWithPos(function, _) => Seen::Finalizer(*function),
             Object::Buffer(_) | Object::ByteBuffer(_) => Seen::Buffer,
@@ -590,7 +590,7 @@ impl Marking {
             }
             Work::TablePart(i, range) => {
                 let units = range.len();
-                if let Seen::Table(keys, values) = self.objects.seen(i) {
+                if let Seen::Table(t) = self.objects.seen(i) && let Some((keys, values)) = t.strong_slots() {
                     w.stack.extend(table_entries(&keys[range.clone()], &values[range]).filter(keep));
                 }
                 units

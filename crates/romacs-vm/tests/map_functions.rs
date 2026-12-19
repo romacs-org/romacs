@@ -1,5 +1,5 @@
-//! The prelude's `mapc', `mapcar', `mapcan' and `mapconcat' (lisp/vm/
-//! prelude.el, ledger/divergences VM2-MAPCAR1) called from compiled code,
+//! The prelude's `mapc`, `mapcar`, `mapcan` and `mapconcat` (lisp/vm/
+//! prelude.el, ledger/divergences VM2-MAPCAR1) and the `maphash` primitive,
 //! against pinned byte-compiled GNU: the frames a callback sees, nonlocal
 //! exits through and around the walk, redefinition and advice of the
 //! mapping function, and every sequence type.
@@ -101,6 +101,29 @@ fn redefinition_and_advice_reach_compiled_calls() {
                           out)))
         (setq out (cons (bt-run '(1 2)) out))
         (nreverse out)))"#,
+    );
+}
+
+#[test]
+fn compiled_maphash_calls_follow_redefinition_and_advice() {
+    compare(
+        "maphash",
+        r"(progn
+      (require 'nadvice)
+      (fset 'bt-run (bt-compile (lambda (h)
+        (list (maphash #'ignore h) (funcall #'maphash #'ignore h)
+              (funcall 'maphash #'ignore h) (apply #'maphash (list #'ignore h))))))
+      (let ((h (make-hash-table)) (old (symbol-function 'maphash))
+            (wrap (lambda (orig f table) (list 'advised (funcall orig f table)))))
+        (puthash 'key 1 h)
+        (list (bt-run h)
+              (unwind-protect
+                  (progn (fset 'maphash (lambda (_f _table) 'replaced)) (bt-run h))
+                (fset 'maphash old))
+              (unwind-protect
+                  (progn (advice-add 'maphash :around wrap) (bt-run h))
+                (advice-remove 'maphash wrap))
+              (bt-run h))))",
     );
 }
 

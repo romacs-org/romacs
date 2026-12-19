@@ -361,8 +361,10 @@ impl HashTable {
     pub(super) fn strong_slots(&self) -> Option<(&[Value], &[Value])> {
         (self.weakness == Weakness::None).then_some((&self.keys, &self.values))
     }
-    /// Strong edges. Weak tables are visited by the collector's fixpoint.
+    /// Strong edges. Weakness applies only to entries, never to the test name.
     pub(super) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
+        if let Test::User(name, _) = &mut self.test { visit(name); }
+        if self.weakness != Weakness::None { return; }
         for i in 0..self.keys.len() {
             if self.keys[i] != UNUSED {
                 visit(&mut self.keys[i]);

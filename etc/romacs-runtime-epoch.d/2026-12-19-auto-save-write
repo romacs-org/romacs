@@ -1,0 +1,1 @@
+Bind the auto-save source buffer and native creation modes around one write-region call.

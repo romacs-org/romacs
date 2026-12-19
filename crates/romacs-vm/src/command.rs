@@ -406,13 +406,10 @@ impl Vm {
     }
 }
 
-/// Events and the commands they ran, stored by name so a collection may
-/// move the underlying symbols between recording and `recent-keys`.
-#[derive(Clone, romacs_snapshot::Snapshot)]
+#[derive(Clone, Copy, romacs_snapshot::Snapshot)]
 enum RecentKey {
-    Char(i64),
-    Event(String),
-    Command(String),
+    Event(Value),
+    Command(Value),
 }
 
 #[derive(romacs_snapshot::Snapshot)]
@@ -428,6 +425,12 @@ impl Default for RecentKeys {
 }
 
 impl RecentKeys {
+    pub(super) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
+        for entry in &mut self.entries {
+            let (RecentKey::Event(value) | RecentKey::Command(value)) = entry;
+            visit(value);
+        }
+    }
     fn push(&mut self, key: RecentKey) {
         self.entries.push_back(key);
         self.trim();
@@ -455,29 +458,23 @@ impl Vm {
     /// `RecentKey` holds are recorded: characters, symbol events and symbol
     /// commands; a mouse event or an anonymous command is left out.
     pub(crate) fn record_recent_value(&mut self, value: Value, command: bool) {
-        let name = |vm: &Self| value.index_if(7).and_then(|i| vm.symbol_names.get(i.checked_sub(1)?)).cloned();
-        let key = if command {
-            if value == Value::NIL { Some(RecentKey::Command("nil".into())) } else { name(self).map(RecentKey::Command) }
-        } else if let Some(c) = value.integer_value() {
-            Some(RecentKey::Char(c))
-        } else {
-            name(self).map(RecentKey::Event)
-        };
-        if let Some(key) = key { self.recent_keys.push(key); }
+        let symbol = value.index_if(7).is_some() && value != Value::UNBOUND;
+        if command {
+            if symbol || value == Value::NIL {
+                self.recent_keys.push(RecentKey::Command(value));
+            }
+        } else if symbol || value.integer_value().is_some() {
+            self.recent_keys.push(RecentKey::Event(value));
+        }
     }
     /// `Frecent_keys`: the recorded input events, oldest first, and with
     /// `INCLUDE_CMDS` the commands as (nil . COMMAND).
     pub(crate) fn recent_keys_value(&mut self, include_commands: bool) -> Value {
-        let keys = self.recent_keys.entries.clone();
-        let mut values = Vec::with_capacity(keys.len());
-        for key in keys {
-            match key {
-                RecentKey::Char(c) => values.push(Value::integer(c).expect("event fixnum")),
-                RecentKey::Event(name) => values.push(self.intern(&name)),
-                RecentKey::Command(name) if include_commands => {
-                    let command = if name == "nil" { Value::NIL } else { self.intern(&name) };
-                    values.push(self.keymap_cons(Value::NIL, command));
-                }
+        let mut values = Vec::with_capacity(self.recent_keys.entries.len());
+        for i in 0..self.recent_keys.entries.len() {
+            match self.recent_keys.entries[i] {
+                RecentKey::Event(event) => values.push(event),
+                RecentKey::Command(command) if include_commands => values.push(self.keymap_cons(Value::NIL, command)),
                 RecentKey::Command(_) => {}
             }
         }

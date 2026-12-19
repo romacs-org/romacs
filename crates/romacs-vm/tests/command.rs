@@ -217,6 +217,27 @@ fn recent_keys_record_events_and_their_commands() {
     assert_eq!(text(&mut vm, "(list (length (recent-keys)) (length (recent-keys t)) (aref (recent-keys t) 0))"), "(150 300 98)");
 }
 
+#[test]
+fn recent_keys_retain_uninterned_symbols_across_collection() {
+    let mut vm = Vm::new();
+    let form = r#"
+        (let ((event (make-symbol "menu-probe")) (command (make-symbol "menu-probe")))
+          (put event 'kept 'event)
+          (put command 'kept 'command)
+          (romacs--record-input event)
+          (romacs--record-input command t)
+          (let ((keys (recent-keys t)))
+            (list (eq event (aref keys 0)) (eq command (cdr (aref keys 1))))))
+    "#;
+    assert_eq!(text(&mut vm, form), "(t t)");
+    assert_eq!(text(&mut vm, r#"
+        (garbage-collect)
+        (let ((keys (recent-keys t)))
+          (list (get (aref keys 0) 'kept) (get (cdr (aref keys 1)) 'kept)
+                (eq (aref keys 0) (cdr (aref keys 1))) (intern-soft "menu-probe")))
+    "#), "(event command nil nil)");
+}
+
 /// keyboard.c `Flossage_size` against pinned GNU (`emacs -Q --batch`): the
 /// limit, its bounds as `user-error`'s, and a smaller limit dropping the
 /// oldest keys. help.el calls it at load, which completing M-x reaches.

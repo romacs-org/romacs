@@ -365,16 +365,30 @@ class Select(unittest.TestCase):
         self.assertFalse(impact.python_files(paths, quick=True))
 
     def test_quick_uses_direct_targets_and_keeps_unmapped_paths_visible(self):
-        plan = impact.quick_runs(['crates/romacs-vm/src/gc.rs', 'crates/romacs-vm-gui/tests/scaling.rs'],
-                                 self.root, self.metadata)
+        paths = ['crates/romacs-vm/src/gc.rs', 'crates/romacs-vm-gui/tests/scaling.rs']
+        plan, missing = impact.quick_runs(paths, self.root, self.metadata)
+        self.assertEqual(missing, [])
         self.assertEqual(plan, [('romacs-vm', ['--lib'], 'all()'),
                                 ('romacs-vm-gui', ['--test', 'all'], 'binary_id(=romacs-vm-gui::all) & test(/^(scaling)::/)')])
-        self.assertIsNone(impact.quick_runs(['Cargo.lock'], self.root, self.metadata))
+        self.assertEqual(impact.quick_runs(['Cargo.lock'], self.root, self.metadata), ([], []))
+
+    def test_quick_rename_uses_only_the_live_folded_module(self):
+        gone = 'crates/romacs-vm/tests/previous.rs'
+        self.assertEqual(impact.quick_runs([gone], self.root, self.metadata), ([], ['romacs-vm']))
+        live = 'crates/romacs-vm/tests/quit_async.rs'
+        plan, missing = impact.quick_runs([gone, live], self.root, self.metadata)
+        self.assertEqual(missing, [])
+        self.assertEqual(plan, [('romacs-vm', ['--test', 'all'],
+                                 'binary_id(=romacs-vm::all) & test(/^(quit_async)::/)')])
+        other = 'crates/romacs-vm-gui/tests/previous.rs'
+        self.assertEqual(impact.quick_runs([live, other], self.root, self.metadata), (plan, ['romacs-vm-gui']))
 
     def test_quick_builds_only_the_targets_it_names(self):
         names = ['crates/romacs-vm/' + path for path in
                  ('src/request_code.rs', 'tests/quit_async.rs', 'tests/pane_header.rs', 'tests/plain.rs')]
-        (package, flags, rule), = impact.quick_runs(names, self.root, self.metadata)
+        plan, missing = impact.quick_runs(names, self.root, self.metadata)
+        self.assertEqual(missing, [])
+        (package, flags, rule), = plan
         self.assertEqual(package, 'romacs-vm')
         self.assertEqual(flags, ['--lib', '--test', 'all', '--test', 'gnu', '--test', 'plain'])
         for term in ('kind(lib)', '::all)', '::gnu)', '::plain)', 'quit_async', 'pane_header'):

@@ -57,13 +57,18 @@ VALUE nil is valid after startup: the last package was deleted."
       (setq package-selected-packages
             (with-temp-buffer (insert-file-contents file) (read (current-buffer)))))))
 
-(defun romacs-package--reload (old new)
-  "Load from directory NEW what this session loaded from directory OLD.
-GNU's own reload looks for the old files, which a worker has deleted by now."
-  (let ((old (file-name-as-directory (expand-file-name old))))
+(defun romacs-package--reload (old desc)
+  "Reload libraries from OLD in the newly activated package DESC.
+Activation already loaded its autoloads.  GNU's own reload looks for
+the old files, which a worker has deleted by now."
+  (let ((old (file-name-as-directory (expand-file-name old)))
+        (new (package-desc-dir desc))
+        (autoloads (package--autoloads-file-name desc)))
     (dolist (entry (reverse load-history))
       (when (and (stringp (car entry)) (string-prefix-p old (car entry)))
-        (load (expand-file-name (file-relative-name (car entry) old) new) t t t)))))
+        (let ((file (expand-file-name (file-relative-name (car entry) old) new)))
+          (unless (equal (package--library-stem file) autoloads)
+            (load file t t t)))))))
 
 (defun romacs-package--settled (&optional changes)
   "The session takes in what a worker left on disk: the descriptors and the
@@ -83,7 +88,7 @@ loaded; a directory gone leaves `load-path'."
       (let ((old (alist-get name before)))
         (unless (equal old (package-desc-dir desc))
           (package-activate-1 desc nil t)
-          (when old (romacs-package--reload old (package-desc-dir desc))))))
+          (when old (romacs-package--reload old desc)))))
     (pcase-dolist (`(,name . ,dir) before)
       (unless (equal dir (let ((new (cadr (assq name package-alist))))
                            (and new (package-desc-dir new))))
@@ -91,20 +96,23 @@ loaded; a directory gone leaves `load-path'."
     (add-hook 'post-command-hook #'package-menu--post-refresh)))
 
 (defun romacs-package--crossing (argument)
-  "ARGUMENT as it crosses to a worker: a descriptor by its name and version,
-in a list too."
+  "Encode descriptors in ARGUMENT by name, version and directory or archive."
   (cond ((package-desc-p argument)
-         (list :package (package-desc-name argument) (package-desc-version argument)))
+         (let ((dir (package-desc-dir argument)))
+           (list :package (package-desc-name argument) (package-desc-version argument)
+                 dir (unless dir (package-desc-archive argument)))))
         ((consp argument) (mapcar #'romacs-package--crossing argument))
         (t argument)))
 
 (defun romacs-package--crossed (argument)
   "ARGUMENT back from `romacs-package--crossing', on the worker's descriptors."
   (cond ((eq (car-safe argument) :package)
-         (pcase-let ((`(,_ ,name ,version) argument))
-           (cl-find version (append (cdr (assq name package-alist))
-                                    (cdr (assq name package-archive-contents)))
-                    :key #'package-desc-version :test #'equal)))
+         (pcase-let* ((`(,_ ,name ,version ,dir ,archive) argument)
+                      (packages (if dir package-alist package-archive-contents)))
+           (or (cl-find argument (alist-get name packages)
+                        :key #'romacs-package--crossing :test #'equal)
+               (user-error "Package %s-%s from %s is no longer available"
+                           name (package-version-join version) (or dir archive)))))
         ((consp argument) (mapcar #'romacs-package--crossed argument))
         (t argument)))
 

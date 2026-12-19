@@ -83,8 +83,9 @@ impl Obarray {
         self.count -= 1;
         true
     }
-    /// GNU `obarray-clear`: empty buckets of the default size; removed
-    /// entries stay only while their symbols live (`reclaim_removed`).
+    /// GNU `obarray-clear` resets the buckets to the default size but,
+    /// unlike `unintern`, leaves each symbol's interned status alone.
+    /// Removed entries stay only while their symbols live (`reclaim_removed`).
     fn clear(&mut self) {
         self.buckets = vec![None; 1 << DEFAULT_BITS];
         for entry in self.entries.values_mut() { entry.present = false; entry.next = None; }
@@ -299,7 +300,10 @@ impl Vm {
         }
         // A frozen obarray holds what it holds: nothing to remove.
         if Self::image_value(table) { return false; }
-        if let Ok(Object::Obarray(t)) = self.object_mut(table) { t.remove(symbol) } else { false }
+        let Ok(Object::Obarray(t)) = self.object_mut(table) else { return false };
+        if !t.remove(symbol) { return false; }
+        self.slots.set_home(symbol.payload() - 1, Home::Uninterned);
+        true
     }
     pub(super) fn obarray_clear(&mut self, table: Value) -> std::result::Result<(), prim::Fault> {
         if Self::image_value(table) { return Err(self.read_only_fault(table)); }

@@ -284,13 +284,60 @@ window (`romacs-agent--launch-tries'), as long as attaching is tried."
       (when (> tries 0)
         (run-at-time 0.1 nil #'romacs-agent--when-attached session function (1- tries))))))
 
-(defun romacs-agent--term-detached (pid)
-  "Send TERM to PID, a supervisor run detached, and to what it started:
-its process group when it leads one, as `setsid' starts it
-\(`romacs-agent--launch'), so its harness's own children (MCP servers)
-end with it and none is left behind; else PID alone.  Return what
-`signal-process' returned."
-  (signal-process (if (eql (alist-get 'pgrp (process-attributes pid)) pid) (- pid) pid) 'TERM))
+(defun romacs-agent-tools--start-time (pid)
+  "When process PID started, in clock ticks since boot: field 22 of its
+`/proc/PID/stat', as its supervisor keeps its own (`startTime'), or nil."
+  (ignore-errors
+    (with-temp-buffer
+      (insert-file-contents (format "/proc/%d/stat" pid))
+      (goto-char (point-max))
+      (search-backward ")")
+      (string-to-number (nth 19 (split-string (buffer-substring (1+ (point)) (point-max))))))))
+
+(defun romacs-agent-tools--host-pid-p (pid host socket)
+  "Whether PID is still the supervisor its HOST record (`host.json') names,
+listening on SOCKET: alive, started when HOST says (its `startTime', when
+it says), and its command naming SOCKET.  A pid used again by another
+process is none."
+  (and (> pid 0) (eql (signal-process pid 0) 0)
+       (let ((kept (gethash "startTime" host)))
+         (or (not (integerp kept)) (eql (romacs-agent-tools--start-time pid) kept)))
+       (string-search socket (or (alist-get 'args (process-attributes pid)) ""))))
+
+(defun romacs-agent--term-detached (pid harness)
+  "Stop supervisor PID and its group when it leads one, as with `setsid'.
+Signal HARNESS separately only if it is still PID's child.
+Return non-nil if PID took the signal or is already gone."
+  (let ((child (and (integerp harness) (> harness 0) (eql (alist-get 'ppid (process-attributes harness)) pid)))
+        (target (if (eql (alist-get 'pgrp (process-attributes pid)) pid) (- pid) pid)))
+    (prog1 (or (eql (signal-process target 'TERM) 0) (not (eql (signal-process pid 0) 0)))
+      (when child (ignore-errors (signal-process harness 'TERM))))))
+
+(defun romacs-agent--stop-detached (session)
+  "Stop SESSION's detached supervisor once its own host record is available."
+  (when-let* ((socket (romacs-agent-host-socket session))
+              ((file-exists-p socket))
+              (dir (romacs-agent-dir session))
+              (host (ignore-error file-missing (romacs-agent--read-json (expand-file-name "host.json" dir))))
+              (pid (and (hash-table-p host) (gethash "pid" host)))
+              ((not (gethash "notesOnly" host)))
+              ((integerp pid))
+              ((romacs-agent-tools--host-pid-p pid host socket)))
+    (romacs-agent--term-detached pid (gethash "harness" host))))
+
+(defun romacs-agent--stop-when-ready (session connection &optional tries)
+  "Stop SESSION once its supervisor publishes its PID, with TRIES retries left.
+Cancellation survives a lost attachment.  An ordinary stop ends with
+CONNECTION so a later run cannot be stopped by this request."
+  (when (or (romacs-agent-cancelled session)
+            (and (eq connection (romacs-agent-connection session)) (process-live-p connection)))
+    (unless (romacs-agent--stop-detached session)
+      (cond ((eql tries 0)
+             (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session)))
+            ((or tries (process-live-p connection) (eq (romacs-agent-state session) 'starting)
+                 (when-let* ((socket (romacs-agent-host-socket session))) (romacs-agent--listening-p socket)))
+             (run-at-time 0.1 nil #'romacs-agent--stop-when-ready session connection
+                          (1- (or tries romacs-agent--launch-tries))))))))
 
 (defun romacs-agent--stop-harness (session)
   "Stop SESSION's current harness without changing its stop or watch
@@ -298,12 +345,8 @@ records: its unit (its cgroup, everything in it), or, run detached, its
 supervisor and what it started (`romacs-agent--term-detached')."
   (cond ((romacs-agent-unit session)
          (call-process "systemctl" nil 0 nil "--user" "stop" (romacs-agent-unit session)))
-        ;; Detached, only while attached: the pids are then the live
-        ;; supervisor's, not ones an ended one left for others to reuse.
-        ((process-live-p (romacs-agent-connection session))
-         (when-let* ((pid (romacs-agent--host-pid session))) (romacs-agent--term-detached pid))
-         (when-let* ((pid (romacs-agent-harness-pid session))) (signal-process pid 'TERM)))
-        ;; Just launched: stopped once attached.
+        ((or (process-live-p (romacs-agent-connection session)) (romacs-agent-cancelled session))
+         (romacs-agent--stop-when-ready session (romacs-agent-connection session)))
         ((eq (romacs-agent-state session) 'starting)
          (romacs-agent--when-attached session (lambda () (romacs-agent--stop-harness session))))))
 

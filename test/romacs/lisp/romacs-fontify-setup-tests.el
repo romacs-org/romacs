@@ -272,5 +272,27 @@
       (kill-buffer buf)
       (romacs-fontify-setup-tests--stop-workers))))
 
+(ert-deftest romacs-fontify-setup-pooled-worker-rejects-edits-before-sending-blocks ()
+  (let* ((isolate-boot 'source)
+         (isolate-zygotes nil)
+         (sent nil)
+         (isolate-message-functions
+          (list (lambda (_sender message)
+                  (when (eq (car-safe message) 'romacs-fontify)
+                    (setq sent t))))))
+    (unwind-protect
+        (with-temp-buffer
+          (emacs-lisp-mode)
+          (insert "(defun f () 1)\n")
+          (let ((future (isolate-spawn romacs-fontify--job (buffer-snapshot)
+                                       1 romacs-fontify--block 1
+                                       :bindings '((emacs-lisp-mode-hook
+                                                    (lambda () (goto-char 1) (insert " ")))))))
+            (should (string-match-p "Snapshot text changed"
+                                    (error-message-string (should-error (isolate-await future 60)))))
+            (romacs--isolate-pump 0.2)
+            (should-not sent)))
+      (romacs-fontify-setup-tests--stop-workers))))
+
 (provide 'romacs-fontify-setup-tests)
 ;;; romacs-fontify-setup-tests.el ends here

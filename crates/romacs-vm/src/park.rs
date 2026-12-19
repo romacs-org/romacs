@@ -182,7 +182,7 @@ impl Vm {
     /// there, at its next poll, unless it inhibits quitting.
     ///
     /// # Errors
-    /// Its uncaught signal; or no turn ID waits, or it waits on no poll.
+    /// Its uncaught signal, no turn ID waits, or WOKE does not match its wait.
     pub fn resume_turn(&mut self, id: TurnId, woke: Woke) -> Result<Step> {
         // REENTRY(resume_parked, clean): the host holds no Value; the turn's are in its parked state
         let (outer, outcome) = self.resume_parked(id, woke)?;
@@ -205,10 +205,12 @@ impl Vm {
     /// busy state it replaced, and what the run came to.
     fn resume_parked(&mut self, id: TurnId, woke: Woke) -> Result<(BusyState, Result<Value>)> {
         self.begin_turn()?;
-        let buffer = self.owner_turns.waiting.get(&id).ok_or("no turn waits with that id")?.wait_claim();
-        match (&woke, buffer) {
+        let waiting = self.owner_turns.waiting.get(&id).ok_or("no turn waits with that id")?;
+        match (&woke, waiting.wait_claim()) {
             (Woke::Claimed(claimed), Some(buffer)) if *claimed == buffer => {}
             (Woke::Claimed(_), _) => return Err("the turn waits on no claim of that resource".into()),
+            (Woke::ClaimDeadline, Some(_)) if waiting.call_deadline.is_some_and(|d| d.at() <= crate::host::monotonic()) => {}
+            (Woke::ClaimDeadline, _) => return Err("the turn has no due claim deadline".into()),
             (Woke::Polled(_), Some(_)) => return Err("the turn waits on a claim, not a poll".into()),
             _ => {}
         }
@@ -249,7 +251,8 @@ impl Vm {
                 for _ in 0..presses.max(1) { self.handle_interrupt(); }
                 vec![0; parked.wait.fds.len()]
             }
-            Woke::Claimed(_) => Vec::new(),
+            // Restoring an expired call above already marked its quit signal.
+            Woke::Claimed(_) | Woke::ClaimDeadline => Vec::new(),
         };
         self.turn_claims.set_running(Some(id));
         // REENTRY(resume_parked, clean): the parked engine's Values are its turn's registers and suspended record
@@ -375,9 +378,10 @@ impl Vm {
         self.turn_claims.park(id, owner);
         self.fresh_turn_context();
         self.owner_turns.waiting.insert(id, turn);
-        Ok(Some(match record.claim {
-            Some(buffer) => Wait::Claim(buffer),
-            None => Wait::Poll { fds: record.fds, deadline },
+        Ok(Some(match (record.claim, deadline) {
+            (Some(key), Some(deadline)) => Wait::ClaimUntil { key, deadline },
+            (Some(key), None) => Wait::Claim(key),
+            (None, deadline) => Wait::Poll { fds: record.fds, deadline },
         }))
     }
 }

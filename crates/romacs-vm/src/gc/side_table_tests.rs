@@ -2,6 +2,23 @@
 use crate::{Value, Vm, data::Object};
 
 #[test]
+fn a_reused_symbol_slot_does_not_inherit_a_watcher_trap() {
+    let mut vm = Vm::new();
+    let dead = vm.eval_source_raw(
+        r#"(setq live (make-symbol "live"))
+           (add-variable-watcher live #'ignore)
+           (let ((s (make-symbol "dead"))) (add-variable-watcher s #'ignore) s)"#
+    ).unwrap().payload() - 1;
+    assert!(vm.variable_trapped(dead));
+    vm.collect_garbage();
+    let fresh = vm.eval_source_raw(r#"(make-symbol "fresh")"#).unwrap().payload() - 1;
+    assert_eq!(fresh, dead);
+    assert!(!vm.variable_trapped(fresh));
+    let live = vm.eval_source_raw("live").unwrap().payload() - 1;
+    assert!(vm.variable_trapped(live));
+}
+
+#[test]
 fn a_minor_synchronizes_an_old_pair_and_prunes_only_dead_new_cells() {
     let mut vm = Vm::new();
     vm.set_gc_verify(true);

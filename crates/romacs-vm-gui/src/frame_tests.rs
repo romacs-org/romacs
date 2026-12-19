@@ -73,7 +73,7 @@ fn a_selected_window_no_paint_shows_is_painted_unselected() {
 #[test]
 fn a_prompt_presented_since_the_last_paint_forces_the_next_one() {
     let mut vm = workspace();
-    let shown = Shown { frame: frame(&mut vm), ends: vec![], presentation: 4, tab_bar: vec![] };
+    let shown = Shown { frame: frame(&mut vm), ends: std::rc::Rc::default(), presentation: 4, tab_bar: vec![] };
     let same = frame(&mut vm);
     assert!(changed_frame(&mut vm, &shown, same, 4, false).unwrap().is_none(), "an unchanged frame still on screen repaints");
     let same = frame(&mut vm);
@@ -90,7 +90,7 @@ fn a_click_over_the_tab_bar_names_its_column() {
     let mut painted = frame(&mut vm);
     std::rc::Rc::make_mut(&mut painted.snapshot).tab_bar = Some(romacs_layout_input::TabBarSnapshot { height: 20, face: FaceHandle::default(), faces: vec![],
         text: romacs_layout_input::TextSlice { extends: vec![], utf8: "ab".into(), face_runs: vec![], raw: vec![] } });
-    let shown = Shown { frame: painted, ends: vec![], presentation: 1, tab_bar: vec![(0.0, 10.0), (10.0, 12.0)] };
+    let shown = Shown { frame: painted, ends: std::rc::Rc::default(), presentation: 1, tab_bar: vec![(0.0, 10.0), (10.0, 12.0)] };
     let click = |x, y, button, pressed| super::tab_bar_click(&shown, &InputEvent::PositionedPointer(PositionedPointerInput {
         position: PointerPosition { x, y, target_frame_id: 1 }, target: PointerTarget::Unpresented,
         action: PointerAction::Button { button, pressed, modifiers: 0 } }));
@@ -138,6 +138,22 @@ fn a_chrome_value_alone_repaints() {
     assert!(!frames_alike(&before.snapshot, &after.snapshot));
 }
 
+#[test]
+fn a_child_decoration_alone_repaints() {
+    let mut vm = workspace();
+    vm.eval_source("(romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 10) (height . 3) (romacs-layer-radius . 8)))").unwrap();
+    let painted = frame(&mut vm);
+    let repaints = |change: fn(&mut romacs_layout_input::ChildFrameSnapshot)| {
+        let mut other = (*painted.snapshot).clone();
+        change(&mut other.children[0]);
+        !frames_alike(&painted.snapshot, &other)
+    };
+    assert!(repaints(|c| c.glow = Some([1, 2, 3])));
+    assert!(repaints(|c| c.outline = Some([4, 5, 6])));
+    assert!(repaints(|c| c.shadow = !c.shadow));
+    assert!(!repaints(|c| c.windows[0].snapshot.buffer_version += 1));
+}
+
 /// A frame differing only in a pane header or its tab bar paints
 /// differently: a band's text alone repaints.
 #[test]
@@ -177,7 +193,7 @@ fn a_kept_paint_keeps_its_window_ends() {
     vm.display_apply_layout(&ends).unwrap();
     let end = vm.eval_source("(window-end)").unwrap().display().unwrap();
     assert_ne!(end, vm.eval_source("(point-max)").unwrap().display().unwrap(), "the window shows part of the buffer");
-    let shown = Shown { frame: painted, ends, presentation: 1, tab_bar: vec![] };
+    let shown = Shown { frame: painted, ends: ends.into(), presentation: 1, tab_bar: vec![] };
     vm.eval_source("(romacs-select-buffer (current-buffer))").unwrap();
     let next = frame(&mut vm);
     assert!(changed_frame(&mut vm, &shown, next, 1, false).unwrap().is_none(), "the frame did not change");

@@ -90,6 +90,11 @@ redisplay fontification makes without moving any position."
                                  (equal (symbol-value (car local)) (cdr local)))
                       (setq same nil)))))))))
 
+(defun romacs--check-snapshot-text (tick)
+  "Signal if the snapshot buffer's text changed since TICK."
+  (unless (= tick (buffer-chars-modified-tick))
+    (signal 'error (list (format "Snapshot text changed in %s" (buffer-name))))))
+
 (defun romacs--with-snapshot-buffer (snapshot no-hooks body)
   "Call BODY in a buffer of this VM's own over SNAPSHOT's text; see
 `with-snapshot-buffer'."
@@ -100,17 +105,17 @@ redisplay fontification makes without moving any position."
           (set-buffer-modified-p nil)
           (goto-char (snapshot-point snapshot))
           (setq default-directory (aref snapshot 8))
-          (if no-hooks
-              (let ((delay-mode-hooks t)) (funcall (snapshot-mode snapshot)))
-            (funcall (snapshot-mode snapshot)))
-          ;; After the mode, as `normal-mode' applies file-local variables.
-          (dolist (local (snapshot-locals snapshot))
-            (set (make-local-variable (car local)) (thaw (cdr local))))
-          (setq buffer-read-only t)
           (let ((tick (buffer-chars-modified-tick)))
+            (if no-hooks
+                (let ((delay-mode-hooks t)) (funcall (snapshot-mode snapshot)))
+              (funcall (snapshot-mode snapshot)))
+            ;; After the mode, as `normal-mode' applies file-local variables.
+            (dolist (local (snapshot-locals snapshot))
+              (set (make-local-variable (car local)) (thaw (cdr local))))
+            (setq buffer-read-only t)
+            (romacs--check-snapshot-text tick)
             (prog1 (funcall body)
-              (unless (= tick (buffer-chars-modified-tick))
-                (signal 'error (list (format "Snapshot text changed in %s" (buffer-name))))))))
+              (romacs--check-snapshot-text tick))))
       (kill-buffer buffer))))
 
 (defmacro with-snapshot-buffer (snapshot &rest body)
@@ -119,9 +124,10 @@ The buffer is in SNAPSHOT's major mode (its hooks run unless BODY starts
 with `:no-hooks t'), has SNAPSHOT's recorded locals, point and directory,
 and is read-only.  Its text properties (under `inhibit-read-only', as Font
 Lock and `with-silent-modifications' bind it), overlays, markers, locals
-and the mode's caches are this VM's to change; its text is not: a change
-even under `inhibit-read-only' signals once BODY returns, since results
-are positions in SNAPSHOT.  It visits no file."
+and the mode's caches are this VM's to change.  A text change during
+setup signals before BODY runs.  A text change in BODY signals when it
+returns, even under `inhibit-read-only', since results are positions in
+SNAPSHOT.  The buffer visits no file."
   (declare (indent 1) (debug t))
   (let ((no-hooks (and (eq (car body) :no-hooks) (prog1 (nth 1 body) (setq body (nthcdr 2 body))))))
     `(romacs--with-snapshot-buffer ,snapshot ,no-hooks (lambda () ,@body))))

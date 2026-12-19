@@ -172,6 +172,24 @@ fn weak_keys_are_ephemerons_through_a_fixpoint() {
 }
 
 #[test]
+fn maphash_keeps_its_frame_while_the_callback_edits_the_current_entry() {
+    let mut vm = Vm::new();
+    vm.set_gc_moving(true);
+    let source = "(let ((h (make-hash-table)) seen frames)
+      (puthash 'a 1 h) (puthash 'b 2 h) (puthash 'c 3 h)
+      (list (maphash (lambda (k v)
+                       (mapbacktrace (lambda (_e f _a _flags)
+                                       (when (eq f 'maphash) (push k frames))))
+                       (push (cons k v) seen)
+                       (if (eq k 'b) (puthash k 42 h) (remhash k h))
+                       (garbage-collect))
+                     h)
+            seen frames (hash-table-count h)
+            (catch 'found (maphash (lambda (_k v) (throw 'found v)) h))))";
+    assert_eq!(eval(&mut vm, source), "(nil ((c . 3) (b . 2) (a . 1)) (c b a) 1 42)");
+}
+
+#[test]
 fn maphash_survives_collections_inside_its_body() {
     let mut vm = Vm::new();
     vm.set_collection_floor(1);
@@ -198,8 +216,8 @@ fn maphash_survives_collections_inside_its_body() {
 #[test]
 fn divergences_are_loud_and_pinned() {
     let mut vm = Vm::new();
-    // GNU calls FUNCTION however maphash was reached: here through `apply'
-    // and a variable, which the inline walk of a written call never sees.
+    // GNU calls FUNCTION however maphash was reached, including through
+    // `apply' and a variable.
     assert_eq!(
         eval(
             &mut vm,

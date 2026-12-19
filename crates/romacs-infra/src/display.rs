@@ -148,7 +148,10 @@ fn spawn_xvfb(
         "Xvfb",
         display_tool("Xvfb")
             .args([format!(":{display_number}"), "-screen".into(), "0".into(), format!("{width}x{height}x24")])
-            .args(["-nolisten", "unix", "-listen", "tcp", "-nolock", "-noreset"])
+            // Non-root Xvfb ignores -nolock and can stall on /tmp/.tXN-lock.
+            // With an explicit number, -displayfd skips locking and reports
+            // that number to our stdout file. Still authenticate with xdpyinfo.
+            .args(["-nolisten", "unix", "-listen", "tcp", "-displayfd", "1", "-noreset"])
             .arg("-auth")
             .arg(authority_path)
             .current_dir(session_dir)

@@ -112,7 +112,7 @@ impl Vm {
         }
     }
 
-    fn prim_set_window_point(&mut self, v: Value, b: Value) -> Result<Value> {
+    pub(super) fn prim_set_window_point(&mut self, v: Value, b: Value) -> Result<Value> {
         if v == self.window_root_peek(SELECTED) {
             // CHECK_FIXNUM_COERCE_MARKER replaces POS when the window's buffer
             // is not current, so that POS is returned.

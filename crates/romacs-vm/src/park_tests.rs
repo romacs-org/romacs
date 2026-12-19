@@ -70,6 +70,83 @@ fn a_parked_turn_resumes_in_its_own_busy_state() {
     assert_eq!(vm.mutator.quit.busy_state(), BusyState::Idle);
 }
 
+fn expired_claim_wait(holder: TurnId, waiter: TurnId, next: TurnId) -> (Vm, romacs_core::ClaimKey) {
+    use crate::host::call_deadline;
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source_raw(r#"(make-indirect-buffer (set-buffer (get-buffer-create "trial")) "view")"#).unwrap();
+    let held = vm.run_turn(holder, r#"(progn (insert "a") (condition-case nil (sleep-for 60) (quit nil)))"#).unwrap();
+    assert!(matches!(held, Step::Waiting(Wait::Poll { .. })), "{held:?}");
+    let waiting = vm.run_turn(waiter, r#"(condition-case nil
+        (unwind-protect
+            (progn
+              (with-current-buffer (get-buffer-create "prior") (insert "p"))
+              (romacs--call-deadline 17 60000)
+              (with-current-buffer "view" (insert "b")))
+          (romacs--call-deadline nil))
+      (quit (setq result 'expired) (condition-case nil (sleep-for 60) (quit nil))))"#).unwrap();
+    let Step::Waiting(Wait::ClaimUntil { key, deadline }) = waiting else {
+        panic!("the claim must publish the call deadline: {waiting:?}");
+    };
+    assert_eq!(deadline, vm.owner_turns.waiting[&waiter].call_deadline.unwrap().at());
+    assert_eq!(vm.run_turn(next, r#"(with-current-buffer "trial" (insert "c"))"#).unwrap(), Step::Waiting(Wait::Claim(key)));
+    assert!(vm.resume_turn(next, Woke::ClaimDeadline).is_err());
+
+    // Make the suspended budget due without racing the evaluator against a timer.
+    let signal = vm.quit_signal();
+    call_deadline::arm(signal.clone(), 17, std::time::Duration::ZERO);
+    vm.owner_turns.waiting.get_mut(&waiter).unwrap().call_deadline = call_deadline::suspend(&signal);
+    (vm, key)
+}
+
+#[test]
+fn a_claim_deadline_quits_the_waiter_and_withdraws_it_before_handoff() {
+    if !crate::alone_tests::in_child() { return; }
+    let (holder, waiter, next) = (TurnId(1), TurnId(2), TurnId(3));
+    let (mut vm, key) = expired_claim_wait(holder, waiter, next);
+    let caught = vm.resume_turn(waiter, Woke::ClaimDeadline).unwrap();
+    assert!(matches!(caught, Step::Waiting(Wait::Poll { .. })), "{caught:?}");
+    assert_eq!(show(&mut vm, "(list result (buffer-string))"), r#"(expired "a")"#);
+    // The waiter is still alive, so end-of-turn cleanup cannot hide a stale entry.
+    assert_eq!(vm.resume_turn(holder, Woke::Quit).unwrap(), Step::Done);
+    assert_eq!(vm.take_handed_turns(), vec![(next, key)]);
+    assert_eq!(vm.resume_turn(next, Woke::Claimed(key)).unwrap(), Step::Done);
+    assert_eq!(show(&mut vm, "(buffer-string)"), r#""ac""#);
+    assert_eq!(vm.resume_turn(waiter, Woke::Quit).unwrap(), Step::Done);
+}
+
+#[test]
+fn a_claim_deadline_after_handoff_passes_only_the_abandoned_claim_on() {
+    enum Wake { SamePass, Claimed, Quit }
+    if !crate::alone_tests::in_child() { return; }
+    for wake in [Wake::SamePass, Wake::Claimed, Wake::Quit] {
+        let (holder, waiter, next) = (TurnId(1), TurnId(2), TurnId(3));
+        let (mut vm, key) = expired_claim_wait(holder, waiter, next);
+        assert_eq!(vm.resume_turn(holder, Woke::Quit).unwrap(), Step::Done);
+        // In the same pass the host took both ready turns before the holder ended.
+        if !matches!(wake, Wake::SamePass) {
+            assert_eq!(vm.take_handed_turns(), [(waiter, key)]);
+        }
+        let woke = match wake {
+            Wake::SamePass => Woke::ClaimDeadline,
+            Wake::Claimed => Woke::Claimed(key),
+            Wake::Quit => Woke::Quit,
+        };
+        let caught = vm.resume_turn(waiter, woke).unwrap();
+        assert!(matches!(caught, Step::Waiting(Wait::Poll { .. })), "{caught:?}");
+        assert_eq!(show(&mut vm, "result"), "expired");
+        let mut handed = vm.take_handed_turns();
+        // The host ignores a stale handoff to a turn now waiting on a poll.
+        if matches!(wake, Wake::SamePass) { handed.retain(|&entry| entry != (waiter, key)); }
+        assert_eq!(handed, [(next, key)]);
+        let prior = vm.named_buffer("prior").unwrap().object_index_if().unwrap();
+        assert_eq!(vm.claim_holder(prior), Some(waiter));
+        assert_eq!(vm.resume_turn(next, Woke::Claimed(key)).unwrap(), Step::Done);
+        assert_eq!(show(&mut vm, r#"(with-current-buffer "trial" (buffer-string))"#), r#""ac""#);
+        assert_eq!(vm.resume_turn(waiter, Woke::Quit).unwrap(), Step::Done);
+    }
+}
+
 #[test]
 fn a_parked_turn_leaves_one_holder_of_the_quit_signal() {
     let mut vm = Vm::new();

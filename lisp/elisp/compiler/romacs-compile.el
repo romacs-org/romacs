@@ -285,8 +285,8 @@ and `make-obsolete' takes effect after emission."
 
 (defun romacs-compile--defalias (name definition)
   "The compile-time effect of defining NAME as DEFINITION.
-A macro becomes callable for the rest of the file
-(`byte-compile-macro-environment'); an inline-eligible function's
+A macro becomes callable in `byte-compile-macro-environment' until
+a later definition shadows it.  An inline-eligible function's
 definition becomes the one later callers inline.  Any other definition
 is recorded as t, as `byte-compile-file-form-defalias' records it
 (bytecomp.el:5162): later calls are not inlined."
@@ -294,6 +294,8 @@ is recorded as t, as `byte-compile-file-form-defalias' records it
     ((or `(cons 'macro ,fun) `'(macro . ,(app macroexp-quote fun)))
      (push (cons name (eval fun (romacs-compile--lexenv))) byte-compile-macro-environment))
     ((or `(function (lambda . ,_)) `(quote (lambda . ,_)))
+     (when (alist-get name byte-compile-macro-environment)
+       (push (list name) byte-compile-macro-environment))
      (when (romacs-compile--eligible-p name)
        (push (cons name (eval definition (romacs-compile--lexenv))) romacs-compile--functions)
        (push (cons name (romacs-compile--openable (cadr definition))) romacs-compile--sources)))
