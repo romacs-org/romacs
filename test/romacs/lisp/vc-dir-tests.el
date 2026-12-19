@@ -29,38 +29,54 @@
       (should-not (vc-dir-busy))
       (should-not mode-line-process))))
 
+(defun vc-dir-tests--scratch-buffer-p (buffer scratch)
+  "Return non-nil if BUFFER belongs to SCRATCH."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (let ((file (buffer-file-name buffer)))
+        (or (and file (file-in-directory-p file scratch))
+            (and default-directory
+                 (file-in-directory-p default-directory scratch)))))))
+
+(defun vc-dir-tests--cleanup (before scratch)
+  "Kill buffers created since BEFORE that belong to SCRATCH."
+  (dolist (buffer (buffer-list))
+    (when (and (not (memq buffer before))
+               (vc-dir-tests--scratch-buffer-p buffer scratch))
+      (with-current-buffer buffer
+        (when (derived-mode-p 'vc-dir-mode)
+          (vc-dir-kill-dir-status-process))
+        (set-buffer-modified-p nil))
+      (when (buffer-live-p buffer)
+        (kill-buffer buffer)))))
+
 (defmacro vc-dir-tests--with-repo (&rest body)
   "Run BODY with `root', an isolated Git repository."
   (declare (indent 0))
   `(let* ((scratch (make-temp-file "vc-dir-tests-" t))
           (root (file-name-as-directory (expand-file-name "repo" scratch)))
-          (process-environment
-           (append (list (concat "HOME=" scratch)
-                         (concat "GIT_CONFIG_GLOBAL="
-                                 (expand-file-name "gitconfig" scratch))
-                         "GIT_CONFIG_NOSYSTEM=1")
-                   process-environment))
           (before (buffer-list)))
-     (unwind-protect
-         (save-window-excursion
-           (make-directory (expand-file-name "sub" root) t)
-           (vc-dir-tests--git root "init" "-q" "-b" "main")
-           (vc-dir-tests--git root "config" "user.name" "t")
-           (vc-dir-tests--git root "config" "user.email" "t@t")
-           (vc-dir-tests--git root "config" "commit.gpgsign" "false")
-           (vc-dir-tests--write root "a.txt" "one\n")
-           (vc-dir-tests--write root "sub/b.txt" "two\n")
-           (vc-dir-tests--git root "add" "a.txt" "sub/b.txt")
-           (vc-dir-tests--git root "commit" "-q" "-m" "init")
-           ,@body)
-       (dolist (buffer (buffer-list))
-         (unless (or (memq buffer before) (not (buffer-live-p buffer)))
-           (with-current-buffer buffer
-             (when (derived-mode-p 'vc-dir-mode)
-               (vc-dir-kill-dir-status-process))
-             (set-buffer-modified-p nil))
-           (kill-buffer buffer)))
-       (delete-directory scratch t))))
+     (with-environment-variables
+         (("HOME" scratch)
+          ("GIT_CONFIG_GLOBAL" (expand-file-name "gitconfig" scratch))
+          ("GIT_CONFIG_NOSYSTEM" "1")
+          ("GIT_DIR" nil)
+          ("GIT_WORK_TREE" nil)
+          ("GIT_INDEX_FILE" nil))
+       (unwind-protect
+           (save-window-excursion
+             (make-directory (expand-file-name "sub" root) t)
+             (vc-dir-tests--git root "init" "-q" "-b" "main")
+             (vc-dir-tests--git root "config" "user.name" "t")
+             (vc-dir-tests--git root "config" "user.email" "t@t")
+             (vc-dir-tests--git root "config" "commit.gpgsign" "false")
+             (vc-dir-tests--write root "a.txt" "one\n")
+             (vc-dir-tests--write root "sub/b.txt" "two\n")
+             (vc-dir-tests--git root "add" "a.txt" "sub/b.txt")
+             (vc-dir-tests--git root "commit" "-q" "-m" "init")
+             ,@body)
+         (vc-dir-tests--cleanup before scratch)
+         (delete-directory scratch t)))))
 
 (ert-deftest vc-dir-refresh-hook-defined ()
   (should (boundp 'vc-dir-refresh-hook))
