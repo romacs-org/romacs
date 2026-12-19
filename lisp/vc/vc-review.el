@@ -43,9 +43,6 @@
 (require 'vc-review-view)
 
 (declare-function vc-status "vc-status" (&optional directory))
-(defgroup vc-review nil
-  "The work in flight in a repository, for review."
-  :group 'vc)
 
 ;;;###autoload
 (put 'vc-review-trunk 'safe-local-variable #'stringp)
@@ -53,44 +50,18 @@
   "The branch work is reviewed against, or nil to find it: the one the
 origin's HEAD names, else main, else master.  A directory may set it in
 its .dir-locals.el."
-  :type '(choice (const :tag "Find it" nil) string))
+  :type '(choice (const :tag "Find it" nil) string)
+  :group 'vc-review)
 
 (defcustom vc-review-probe-limit 8
   "How many worktrees are asked at once whether they have uncommitted changes."
-  :type 'natnum)
+  :type 'natnum
+  :group 'vc-review)
 
 (defvar vc-review-owner-functions nil
   "Functions naming who works in a worktree, for its row's owner column.
 Each is called with the worktree's directory and returns a short string or
 nil; the first string wins.  Called once per worktree per refresh.")
-
-(defface vc-review-group '((t :inherit bold))
-  "A group's title: Worktrees, Branches.")
-(defface vc-review-path '((t :inherit font-lock-function-name-face))
-  "A worktree's directory.")
-(defface vc-review-branch '((t :inherit font-lock-constant-face))
-  "A branch's name.")
-(defface vc-review-detached '((t :inherit font-lock-comment-face))
-  "A detached worktree's commit.")
-(defface vc-review-ahead '((t :inherit success))
-  "The commits a branch has that the trunk lacks.")
-(defface vc-review-behind '((t :inherit warning))
-  "The commits the trunk has that a branch lacks.")
-(defface vc-review-age '((t :inherit shadow))
-  "How old a branch's last commit is.")
-(defface vc-review-dirty '((t :inherit vc-edited-state))
-  "The mark of a worktree with uncommitted changes.")
-(defface vc-review-untracked '((t :inherit vc-locally-added-state))
-  "The mark of a worktree whose only changes are new files.")
-(defface vc-review-chip '((t :inherit (vc-review-branch romacs-layer-glass) :weight bold))
-  "A ref set off as a chip, the trunk in the header: bold in the branch
-colour on the glass background.")
-(defface vc-review-owner '((t :inherit font-lock-keyword-face))
-  "Who works in a worktree.")
-(defface vc-review-merged '((t :inherit shadow))
-  "A row whose branch the trunk holds whole.")
-(defface vc-review-hint '((t :inherit shadow))
-  "The hint line and quiet notes.")
 
 ;;; The buffer's state
 
