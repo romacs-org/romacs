@@ -132,4 +132,41 @@ Return a plist of `:mode' and `:log'."
                  auto-mode-alist "/home/jrhacker/foo.el.orig" nil)
                 'emacs-lisp-mode))))
 
+(ert-deftest set-auto-mode-dir-local-tests-optional-suffix-terminates-once ()
+  "Optional suffix `(REGEXP MODE t)' terminates without double-applying."
+  (let ((alist '(("\\(?:\\.foo\\)?\\'" set-auto-mode-dir-local-tests-first-mode t)))
+        (nil-alist '(("\\(?:\\.foo\\)?\\'" nil t))))
+    (should (eq (set-auto-mode--find-matching-alist-entry alist "/tmp/sample.foo" nil)
+                'set-auto-mode-dir-local-tests-first-mode))
+    (should (eq (set-auto-mode--find-matching-alist-entry alist "/tmp/sample" nil)
+                'set-auto-mode-dir-local-tests-first-mode))
+    (should (null (set-auto-mode--find-matching-alist-entry nil-alist "/tmp/sample.foo" nil)))
+    (should (null (set-auto-mode--find-matching-alist-entry nil-alist "/tmp/sample" nil)))
+    (let ((auto-mode-alist alist)
+          (set-auto-mode-dir-local-tests--log nil))
+      (with-temp-buffer
+        (setq buffer-file-name "/tmp/sample.foo")
+        (set-auto-mode)
+        (should (eq major-mode 'set-auto-mode-dir-local-tests-first-mode))
+        (should (equal (nreverse set-auto-mode-dir-local-tests--log) '(first)))))
+    (let ((auto-mode-alist alist)
+          (set-auto-mode-dir-local-tests--log nil))
+      (with-temp-buffer
+        (setq buffer-file-name "/tmp/sample")
+        (set-auto-mode)
+        (should (eq major-mode 'set-auto-mode-dir-local-tests-first-mode))
+        (should (equal (nreverse set-auto-mode-dir-local-tests--log) '(first))))))
+  (let ((dir-locals
+         '((auto-mode-alist
+            . (("\\(?:\\.foo\\)?\\'" set-auto-mode-dir-local-tests-first-mode t)))))
+        (nil-dir-locals '((auto-mode-alist . (("\\(?:\\.foo\\)?\\'" nil t))))))
+    (should (equal (set-auto-mode-dir-local-tests--run dir-locals "sample.foo")
+                   '(:mode set-auto-mode-dir-local-tests-first-mode :log (first))))
+    (should (equal (set-auto-mode-dir-local-tests--run dir-locals "sample")
+                   '(:mode set-auto-mode-dir-local-tests-first-mode :log (first))))
+    (should (equal (set-auto-mode-dir-local-tests--run nil-dir-locals "sample.foo")
+                   '(:mode fundamental-mode :log nil)))
+    (should (equal (set-auto-mode-dir-local-tests--run nil-dir-locals "sample")
+                   '(:mode fundamental-mode :log nil)))))
+
 ;;; set-auto-mode-dir-local-tests.el ends here
