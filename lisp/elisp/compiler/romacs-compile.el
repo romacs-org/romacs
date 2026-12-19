@@ -387,7 +387,7 @@ loaded."
 (defun romacs-compile--open-code (name args)
   "The call (NAME ARGS...) open-coded as a `let' of NAME's body, or nil.
 Only for NAME's latest definition in this file, when it was openable
-\(`romacs-compile--openable'), ARGS fit its arity and its lexical
+\(`romacs-compile--openable-p'), ARGS fit its arity and its lexical
 bindings stay lexical in the caller."
   (let* ((local (assq name romacs-compile--functions))
          (source (cdr (assq name romacs-compile--sources)))

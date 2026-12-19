@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+(require 'cl-lib)
 (require 'ert)
 (require 'ert-x)
 (require 'romacs-checkpoint)
