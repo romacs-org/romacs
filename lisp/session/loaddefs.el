@@ -20343,11 +20343,11 @@ the project list.
 (autoload 'project-any-command "project"
 "Run the next command in the current project.
 
-If the command name starts with `project-', or its symbol has
-property `project-aware', it gets passed the project to use
-with the variable `project-current-directory-override'.
-Otherwise, `default-directory' is temporarily set to the current
-project's root.
+Temporarily set `project-current-directory-override' buffer-locally
+to the current project's root for the duration of the command.
+Unless the command name starts with `project-' or its symbol has
+property `project-aware', also bind `default-directory' to the
+current project's root.
 
 If OVERRIDING-MAP is non-nil, it will be used as
 `overriding-terminal-local-map' to provide shorter bindings
