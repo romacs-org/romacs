@@ -10,6 +10,7 @@
 
 ;;; Code:
 
+(require 'seq)
 (require 'gnosis-test-helpers)
 (require 'gnosis-links)
 (require 'gnosis-dashboard)
