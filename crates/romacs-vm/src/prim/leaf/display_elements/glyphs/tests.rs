@@ -74,10 +74,18 @@ fn a_word_break_survives_glyphless_display_only_when_needed() {
     let text = "a\u{200b}b";
     let mut vm = window(text, "thin-space");
     vm.eval_source("(aset glyphless-char-display #x200b 'thin-space)").unwrap();
-    for (wrap, expected, spaces) in [("nil", "a b", 1), ("t", text, 0), ("nil", "a b", 1)] {
-        vm.eval_source(&format!("(setq word-wrap {wrap})")).unwrap();
+    for (setup, expected, spaces) in [
+        ("(setq word-wrap nil)", "a b", 1),
+        ("(setq word-wrap t)", text, 0),
+        ("(setq truncate-lines t)", "a b", 1),
+        ("(setq truncate-lines nil)", text, 0),
+        ("(set-window-hscroll nil 1)", "a b", 1),
+        ("(set-window-hscroll nil 0)", text, 0),
+        ("(setq word-wrap nil)", "a b", 1),
+    ] {
+        vm.eval_source(setup).unwrap();
         let shown = vm.display_snapshot(800, 600).unwrap();
-        assert_eq!(shown.text.utf8, expected);
+        assert_eq!(shown.text.utf8, expected, "{setup}");
         assert_eq!(shown.stretches.len(), spaces);
     }
 }

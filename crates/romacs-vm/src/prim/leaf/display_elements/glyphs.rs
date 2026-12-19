@@ -128,11 +128,20 @@ impl Source<'_, '_> {
             || self.next < self.view.zv && char::from_u32(self.char_at(self.byte)).is_some_and(|next| joins(joiner, next))
     }
 
+    fn word_wraps(&mut self) -> R<bool> {
+        if let Some(wraps) = self.word_wrap { return Ok(wraps); }
+        let wraps = self.view.window != Value::NIL
+            && self.leaf.vm.window_line_wrap(self.view.window, self.view.buffer).map_err(Fault::Error)?
+                == romacs_layout_input::LineWrap::Word;
+        self.word_wrap = Some(wraps);
+        Ok(wraps)
+    }
+
     /// Layout needs the original `Bidi_Control` and `Join_Control` characters
     /// to resolve isolates, overrides and shaping. Only word wrapping needs
     /// the original U+200B break opportunity instead of its glyphless display.
     fn layout_control(&mut self, c: u32) -> R<bool> {
-        if c == 0x200b && !self.look.word_wrap { return Ok(false); }
+        if c == 0x200b && !self.word_wraps()? { return Ok(false); }
         if !matches!(c, 0x061c | 0x200b..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069) {
             return Ok(false);
         }

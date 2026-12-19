@@ -38,6 +38,8 @@ use std::collections::HashMap;
 #[derive(Clone, PartialEq, romacs_snapshot::Snapshot)]
 pub(super) struct WalkKey {
     shown: ShownKey,
+    /// Horizontal scrolling can suppress U+200B word breaks without an edit.
+    word_wrap: bool,
     region: Option<(usize, usize)>,
     elements: bool,
     /// The evaluator entries the bands made: no row outlives Lisp that
@@ -255,7 +257,8 @@ impl Vm {
         let width = self.window_body_size(window)?.0;
         let mut shown = self.shown_key(window, width, 0)?;
         (shown.start, shown.geometry, shown.min_hscroll, shown.suspended) = (0, (0, width, 0, 0, 0), 0, false);
-        Ok(WalkKey { shown, region: region.map(|r| (r.start, r.end)), elements, evals: self.display_state.mode_line_evals })
+        let word_wrap = elements && self.window_line_wrap(window, shown.buffer)? == romacs_layout_input::LineWrap::Word;
+        Ok(WalkKey { shown, word_wrap, region: region.map(|r| (r.start, r.end)), elements, evals: self.display_state.mode_line_evals })
     }
 
     /// WINDOW's rows over buffer bytes SHOWN of BUFFER as one walk: kept
