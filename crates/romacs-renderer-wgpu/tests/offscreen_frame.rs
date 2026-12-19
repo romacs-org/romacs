@@ -334,6 +334,22 @@ fn stale_presentation_is_clipped_at_native_scale_after_surface_growth() {
 }
 
 #[test]
+fn ime_preedit_keeps_rtl_ink_inside_the_right_edge() {
+    let Some(mut h) = try_harness() else { return };
+    let mut frame = blank_frame();
+    frame.background = Color::BLACK;
+    for text in ["سلام", "שלום", "123 אב"] {
+        h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
+        let x = W - 3;
+        h.renderer.render_ime_preedit(&h.view, text, px::of(x), 2.0, 24.0, &mut h.atlas, W, H);
+        let rendered = read_back(&h);
+        // Require white text, not just a shifted background or underline.
+        let ink = |col| (2..24).any(|y| px(&rendered, col, y)[..3].iter().all(|&v| v > 150));
+        assert!((0..x).any(ink), "{text}: no preview ink before the cursor");
+    }
+}
+
+#[test]
 fn ime_preedit_cjk_background_covers_the_shaped_run() {
     let Some(mut h) = try_harness() else {
         return;

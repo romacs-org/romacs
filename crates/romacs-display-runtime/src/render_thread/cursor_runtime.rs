@@ -10,7 +10,7 @@ impl RenderApp {
     ) -> ImeCursorArea {
         let render = &window_state.render;
         let (dx, dy) = render.compositor.child_frames.ime_offset(render.emacs_frame_id, target.frame_id);
-        let point = (target.x + dx, target.y + target.height + dy);
+        let point = (target.x + dx, target.y + dy);
         let (x, y) = render.surface_point_from_frame(point.0, point.1).unwrap_or(point);
         let scale = window_state.scale_factor();
         let position = |v| px::position((f64::from(v) * scale).round());

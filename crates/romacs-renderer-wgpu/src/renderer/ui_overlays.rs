@@ -6,7 +6,7 @@ use super::WgpuRenderer;
 use super::geometry::add_rect;
 use super::paint::color_pass;
 use romacs_display_protocol::px;
-use romacs_display_protocol::types::{Color, FaceId};
+use romacs_display_protocol::types::Color;
 
 /// One shaped span in a `BadgeLine`. When `slot` is set, the span reserves at
 /// least `slot`'s width and vertical bounds and right-aligns `text` inside it.
@@ -59,18 +59,27 @@ impl RunExtent {
     }
 }
 
-/// The face text asked for with none draws in, with the face id and size
-/// bits its glyph keys carry.
-fn default_face_key(
-    atlas: &WgpuGlyphAtlas,
-) -> (Option<std::sync::Arc<romacs_display_protocol::Face>>, FaceId, u32) {
-    let face = atlas.default_face();
-    let (face_id, font_size_bits) = face
-        .as_deref()
-        .map_or((FaceId::new(0), 0.0_f32.to_bits()), |face| {
-            (face.id, face.font_size.to_bits())
-        });
-    (face, face_id, font_size_bits)
+struct Preview {
+    bounds: romacs_display_protocol::Rect,
+    origin: f32,
+    map: std::sync::Arc<romacs_font::preedit::Preedit>,
+}
+
+impl Preview {
+    fn marks(&self, vertices: &mut Vec<RectVertex>, cursor: Option<(usize, usize)>) {
+        let Some((a, b)) = cursor else { return };
+        let row = self.bounds;
+        if a == b {
+            let x = self.origin + self.map.caret(a);
+            add_rect(vertices, x, row.y, 1.5, row.height - 2.0, &Color::WHITE.srgb_to_linear());
+        } else {
+            let color = Color::rgb(0.20, 0.41, 0.72).srgb_to_linear();
+            for interval in self.map.selection(a, b) {
+                add_rect(vertices, self.origin + interval.start, row.y,
+                    interval.end - interval.start, row.height - 2.0, &color);
+            }
+        }
+    }
 }
 
 struct OverlayGlyph {
@@ -254,54 +263,49 @@ impl WgpuRenderer {
         surface_width: u32,
         surface_height: u32,
     ) {
-        if preedit_text.is_empty() {
-            return;
-        }
+        self.render_ime_composition(view, preedit_text, None, cursor_x, cursor_y,
+            cursor_height, glyph_atlas, surface_width, surface_height);
+    }
 
-        let logical_w = px::of(surface_width) / self.scale_factor;
-        let logical_h = px::of(surface_height) / self.scale_factor;
-        let draw = self.parameters([logical_w, logical_h]);
-
-        // A preedit update is one replaceable Unicode text run.  Shape it as
-        // a whole, just like ordinary frame text: advancing once per Rust
-        // `char` is incorrect for fallback CJK fonts, combining marks,
-        // ligatures, emoji sequences, and bidirectional scripts.  It draws in
-        // the frame's default face, in the font layout resolved for it.
-        let (face, face_id, font_size_bits) = default_face_key(glyph_atlas);
-        let shaped_preedit = glyph_atlas.get_or_create_composed_atlas(
-            &self.device,
-            &self.queue,
-            preedit_text,
-            face_id,
-            font_size_bits,
-            face.as_deref(),
-            SubpixelRequest::Disabled,
-        );
-        let preedit_width = shaped_preedit.map_or_else(
-            || px::count(preedit_text.chars().count()) * glyph_atlas.default_char_width(),
-            |handle| handle.advance_width / self.scale_factor,
-        );
-
-        let bounds = romacs_display_protocol::Rect::new(cursor_x, cursor_y, preedit_width + 4.0, cursor_height);
-        self.preedit_background(view, bounds, &draw);
-        if let Some(handle) = shaped_preedit {
-            let white = Color::WHITE.srgb_to_linear();
-            let text = OverlayGlyph {
-                entry: handle.entry,
-                x: cursor_x + 2.0,
-                y: cursor_y,
-                color: [white.r, white.g, white.b, white.a],
-            };
-            self.render_overlay_glyphs(view, &[text], glyph_atlas, &draw);
-        }
+    /// The range uses UTF-8 bytes from the IME, independent of buffer point.
+    pub fn render_ime_composition(
+        &mut self,
+        view: &wgpu::TextureView,
+        text: &str,
+        cursor: Option<(usize, usize)>,
+        cursor_x: f32,
+        cursor_y: f32,
+        cursor_height: f32,
+        atlas: &mut WgpuGlyphAtlas,
+        surface_width: u32,
+        surface_height: u32,
+    ) {
+        if text.is_empty() { return; }
+        let scale = self.scale_factor;
+        let screen = px::of(surface_width) / scale;
+        let draw = self.parameters([screen, px::of(surface_height) / scale]);
+        let face = atlas.default_face();
+        let Some((handle, map)) = atlas.preedit_run(&self.device, &self.queue, text, face.as_deref()) else { return };
+        let extent = RunExtent::of(handle);
+        let width = (extent.width() / scale).max(map.width + extent.left_overhang / scale) + 4.0;
+        let anchor = if map.rtl { cursor_x - width } else { cursor_x };
+        let x = anchor.clamp(0.0, (screen - width).max(0.0));
+        let bounds = romacs_display_protocol::Rect::new(x, cursor_y, width, cursor_height);
+        let origin = x + 2.0 + extent.left_overhang / scale;
+        let preview = Preview { bounds, origin, map };
+        self.preedit_background(view, &preview, cursor, &draw);
+        let glyph = OverlayGlyph { entry: handle.entry, x: origin, y: cursor_y, color: [1.0; 4] };
+        self.render_overlay_glyphs(view, &[glyph], atlas, &draw);
     }
 
     fn preedit_background(
         &mut self,
         view: &wgpu::TextureView,
-        bounds: romacs_display_protocol::Rect,
+        preview: &Preview,
+        cursor: Option<(usize, usize)>,
         draw: &super::draw::DrawParameters,
     ) {
+        let bounds = preview.bounds;
         let background = Color::new(0.15, 0.15, 0.2, 0.95).srgb_to_linear();
         let underline = Color::new(0.4, 0.6, 1.0, 1.0).srgb_to_linear();
         let mut vertices: Vec<RectVertex> = Vec::with_capacity(12);
@@ -321,6 +325,7 @@ impl WgpuRenderer {
             2.0,
             &underline,
         );
+        preview.marks(&mut vertices, cursor);
         let Some(buffer) = self.arenas.rect.upload(&self.device, &self.queue, &vertices) else {
             return;
         };
