@@ -10,34 +10,6 @@
 (require 'cl-lib)
 (require 'romacs-lint)
 
-(defun romacs-lint-snippet--read (source)
-  "Read SOURCE with label definitions and named escapes made invalid.
-Let the reader distinguish active syntax from comments and literal text."
-  (unless (and (consp source) (or (null (car source)) (stringp (car source)))
-               (stringp (cdr source)))
-    (user-error "Expected (PATH . CODE) with string CODE and string or nil PATH"))
-  (let* ((code (cdr source))
-         (invalid (and (car source)
-                       (string-match-p (format "[^%c-%c]" 0 #x10ffff) code)))
-         (code (if invalid "" code))
-         (case-fold-search nil)
-         (safe (if (string-match-p "#[0-9]+=" code)
-                   (replace-regexp-in-string "#[0-9]+=" "#<=" code t t)
-                 code))
-         (safe (if (string-search "\\N{" safe) (string-replace "\\N{" "\\u{" safe) safe))
-         (line 1)
-         (parsed (romacs-lint-modules-read safe (lambda (n) (setq line n))))
-         (problem (if invalid "Expected UTF-8 Lisp source. File skipped." (cdr parsed))))
-    (when (and problem
-               (or (and (not (eq safe code))
-                        (or (string-search "unsupported # reader syntax" problem)
-                            (string-search "invalid Unicode escape" problem)))
-                   (string-search "undefined numbered reference" problem)))
-      (if (car source)
-          (setq problem "Reader labels and named character escapes are unsupported. Analysis stopped here.")
-        (user-error "Omit reader labels and named character escapes")))
-    (list (car source) line problem (car parsed))))
-
 (defun romacs-lint-snippet--definition (form)
   "Return (NAME . ARITY) for a plain defun FORM."
   (when (eq (car-safe form) 'defun)
@@ -45,17 +17,6 @@ Let the reader distinguish active syntax from comments and literal text."
                  (proper-list-p (nth 2 form)) (cl-every #'symbolp (nth 2 form)))
       (user-error "Expected (defun NAME (ARGS...) BODY...)"))
     (cons (cadr form) (romacs-lint--arglist-arity (nth 2 form)))))
-
-(defun romacs-lint-snippet--events (form own)
-  "Collect events for FORM, leaving macros in OWN opaque."
-  (let ((romacs-lint--unexpanded own)
-        (special (make-hash-table :test #'eq))
-        events)
-    (romacs-lint--walk (if (eq (car-safe form) 'defun)
-                           (list 'function (cons 'lambda (cddr form)))
-                         form)
-                       nil nil special (lambda (event) (push event events)))
-    (nreverse events)))
 
 (defun romacs-lint-snippet--arity-message (name argc arity local)
   "Explain ARGC against ARITY, showing NAME's loaded parameters unless LOCAL."
@@ -105,52 +66,11 @@ Let the reader distinguish active syntax from comments and literal text."
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
         (when-let* ((text (romacs-lint--call-hint name))) (funcall emit "owner-hint" "hint" name text)))))))
 
-(defun romacs-lint-snippet--process-buffer (form known own emit)
-  "Report unsafe process buffer uses in FORM to EMIT, respecting KNOWN and OWN."
-  (pcase form
-    (`(,(and head (or 'buffer-name 'kill-buffer 'set-buffer 'with-current-buffer))
-       (process-buffer ,proc) . ,_)
-     (unless (or (gethash 'process-buffer own) (member (cons 'process-buffer proc) known))
-       (funcall emit "process-buffer" "warning" head
-                (concat "A process can have no buffer. "
-                        (if (memq head '(kill-buffer buffer-name))
-                            "Here nil selects the current buffer. "
-                          "Switching to nil can fail. ")
-                        "Capture (process-buffer proc) once and check (buffer-live-p buf) "
-                        "before using it. Keep independent cleanup outside the guard."))))))
-
-(defun romacs-lint-snippet--worker-call (form own emit)
-  "Report worker boundary mistakes in external call FORM via EMIT, respecting OWN."
-  (pcase form
-    (`(make-process . ,options)
-     (pcase (plist-get options :command)
-       (`(list ,program . ,args)
-        (when (and (proper-list-p args) (member "--batch" args) (member "--eval" args)
-                   (or (eq program 'invocation-name)
-                       (equal program '(expand-file-name invocation-name invocation-directory))
-                       (and (symbolp program) (member "-Q" args))))
-          (when-let* ((hint (get 'make-thread 'romacs-lint-hint)))
-            (funcall emit "batch-worker" "hint" 'make-process
-                     (concat "If launching Lisp, keep a subprocess for a separate startup or process boundary. "
-                             hint)))))))
-    ((or `(isolate-spawn (lambda . ,_) . ,_)
-         `(isolate-spawn (function (lambda . ,_)) . ,_))
-     (funcall emit "worker-closure" "warning" 'isolate-spawn
-              "A lexical lambda here creates a closure a worker cannot receive. \
-Pass code and data separately, e.g. (isolate-spawn '(lambda (xs) (apply #'+ xs)) xs). \
-Pass free values as arguments or :bindings. Keep live buffers in the main VM."))
-    (`(isolate-await (isolate-spawn . ,_))
-     (unless (gethash 'isolate-spawn own)
-       (funcall emit "immediate-await" "hint" 'isolate-await
-                "This caller waits for the worker. For interactive work return \
-(isolate-on-done future (lambda (done) (funcall callback (thaw (isolate-await done))))). \
-Before applying edits check buffer liveness and modification tick.")))))
-
 (defun romacs-lint-snippet--form (form own targets emit)
   "Check FORM with local definitions OWN and TARGETS, passing findings to EMIT."
   (romacs-lint-modules-check-accessors form emit)
   (let ((events (condition-case nil
-                    (romacs-lint-snippet--events form own)
+                    (romacs-lint-modules-events form own)
                   (wrong-type-argument
                    (funcall emit "malformed" "error" (if (symbolp (car-safe form)) (car-safe form) 'read)
                             "Check binding and assignment syntax. Variable names must be symbols.")
@@ -161,10 +81,10 @@ Before applying edits check buffer liveness and modification tick.")))))
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets emit))
         ('draft-call
-         (romacs-lint-snippet--process-buffer (cadr event) (nth 2 event) own emit)
-         (romacs-lint-snippet--worker-call (cadr event) own emit))
+         (romacs-lint-modules-process-buffer (cadr event) (nth 2 event) own emit)
+         (romacs-lint-modules-worker-call (cadr event) own emit))
         ('unexpanded
-         (romacs-lint-snippet--process-buffer (nth 2 event) (nth 3 event) own emit)
+         (romacs-lint-modules-process-buffer (nth 2 event) (nth 3 event) own emit)
          (setq opaque t)
          (funcall emit "unexpanded" "hint" (cadr event) "Macro body unchecked. Keep the idiom. Use tools/romacs-lint for trusted files."))))
     (when (and name (not opaque))
@@ -173,33 +93,16 @@ Before applying edits check buffer liveness and modification tick.")))))
                   (hint (romacs-lint--worker-hint name (list (cons name calls)))))
         (funcall emit "worker-candidate" "hint" name hint)))))
 
-(defun romacs-lint-snippet--struct (form own)
-  "Index ordinary cl-defstruct FORM in OWN without expanding it."
-  (when-let* ((spec (romacs-lint-modules-struct-spec form))
-              (name (car spec)))
-    (let ((options (cdr spec)))
-      (cl-labels ((record (fn arity)
-                    (when (and fn (symbolp fn) (not (gethash fn own)))
-                      (puthash fn arity own))))
-        (dolist (fn (romacs-lint-modules--accessors name options (cddr form)))
-          (record fn '(1 . 1)))
-        (when (or (not (assq :type options)) (assq :named options))
-          (record (car (or (cdr (assq :predicate options))
-                           (list (intern (format "%s-p" name))))) '(1 . 1)))
-        (record (car (or (cdr (assq :copier options))
-                         (list (intern (format "copy-%s" name))))) '(1 . 1))
-        (let ((default (intern (format "make-%s" name))))
-          (dolist (option options)
-            (when (and (eq (car option) :constructor) (cdr option))
-              (if (cddr option) (record (cadr option) 'unknown)
-                (setq default (cadr option)))))
-          (record default 'unknown))))))
-
 (defun romacs-lint-snippet--extra (form own)
   "Recognize source functions even when the worker lacks their library."
   (when (and (consp form) (proper-list-p form))
     (cond
-     ((eq (car form) 'cl-defstruct) (romacs-lint-snippet--struct form own))
+     ((and (memq (car form) '(define-derived-mode define-minor-mode define-globalized-minor-mode))
+           (cadr form) (symbolp (cadr form)) (not (gethash (cadr form) own)))
+      (puthash (cadr form) 'unknown own))
+     ((eq (car form) 'cl-defstruct)
+      (dolist (entry (romacs-lint-modules-generated form))
+        (unless (gethash (car entry) own) (puthash (car entry) (cdr entry) own))))
      ((and (memq (car form) '(cl-defun defsubst cl-defsubst cl-defgeneric define-inline))
            (cadr form) (symbolp (cadr form)) (cddr form)
            (proper-list-p (nth 2 form)) (not (gethash (cadr form) own)))
@@ -254,15 +157,23 @@ Return a plist with :findings (a vector) and :truncated (:false).  File findings
 include :file.  Line numbers refer to top-level forms."
   (unless (and (proper-list-p sources) (proper-list-p context)) (user-error "Expected a list of sources"))
   (save-match-data
-    (let* ((files (mapcar #'romacs-lint-snippet--read sources))
-           (own (make-hash-table :test #'eq))
-           (targets (romacs-lint-snippet--index files own))
+    (let* ((files (mapcar #'romacs-lint-modules-source sources))
+           (explicit (mapcar #'romacs-lint-modules-source context))
+           (auto (romacs-lint-modules-dependencies (append files explicit)))
+           (romacs-lint-modules--catalog (romacs-lint-modules-catalog (append files explicit auto)))
+           (targets (romacs-lint-snippet--index files (make-hash-table :test #'eq)))
+           (own (if (or explicit auto) (copy-hash-table targets) targets))
            items)
-      (when context (setq own (copy-hash-table own)))
-      (dolist (source context)
-        (let ((dep (romacs-lint-snippet--read source)))
-          (when (nth 2 dep) (user-error "Cannot index %s: %s" (car dep) (nth 2 dep)))
-          (romacs-lint-snippet--index (list dep) own)))
+      (dolist (dep explicit)
+        (when (nth 2 dep) (user-error "Cannot index %s: %s" (car dep) (nth 2 dep)))
+        (romacs-lint-snippet--index (list dep) own))
+      (dolist (dep auto)
+        (condition-case nil (romacs-lint-snippet--index (list dep) own) (user-error nil)))
+      (dolist (file files)
+        (pcase-dolist (`(,_ . ,form) (nth 3 file))
+          (when (and (eq (car-safe form) 'declare-function) (consp (cdr form))
+                     (symbolp (cadr form)) (not (fboundp (cadr form))) (not (gethash (cadr form) own)))
+            (puthash (cadr form) 'unknown own))))
       (pcase-dolist (`(,path ,line ,problem ,forms) files)
         (cl-labels ((emit (rule level name message)
                       (when (and path (equal rule "variable-as-function"))
