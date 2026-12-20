@@ -176,7 +176,7 @@ impl Shared {
             Err(error) => error.to_string(),
             Ok(Err(error)) => error,
         };
-        eprintln!("romacs: server window: {error}");
+        romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: server window: {error}"));
         if *watched { self.window_results.push((self.opening_id, Err(format!("Server window failed: {error}")))); }
         server.state = ServerState::Hidden;
         forget_window(self);
@@ -602,7 +602,7 @@ impl HostInput for GuiHost {
             }
             NativeWindow::Hide => shared.hide_server(&self.sender, &self.images),
         };
-        if let Err(error) = result { eprintln!("romacs: native window: {error}"); }
+        if let Err(error) = result { romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: native window: {error}")); }
         else if shown != shared.window_shown() { forget_window(&mut shared); }
         Some(shared.window_shown())
     }
