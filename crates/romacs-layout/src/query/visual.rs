@@ -5,6 +5,30 @@ use std::ops::Range;
 use unicode_segmentation::GraphemeCursor;
 
 impl Pass<'_, '_> {
+    pub(super) fn row_end(&mut self, kept: &mut Kept, from: usize, anchor: usize, exclusive: bool) -> Result<usize, String> {
+        if self.ctx.width == 0 { return Ok(from); }
+        let head = line_start(self.view, from);
+        let start = if head < anchor && anchor <= from { anchor } else { head };
+        let zv = self.view.bounds().end;
+        let mut line = self.read_line(kept, start, zv, false, None)?;
+        let index = line.row_holding(from - line.start, kept)?;
+        let Some(row) = line.row(index, kept)? else { return Ok(from) };
+        if !row.continued {
+            return Ok(line.next_line_start(self.view, zv).map_or(zv, |next| next - 1));
+        }
+        let at = if exclusive {
+            row.end
+        } else if let Some(stops) = row.stops {
+            stops.last_logical().unwrap_or(row.restart.at)
+        } else if matches!(line.kind, LineKind::Cells(_)) {
+            row.end.saturating_sub(1)
+        } else {
+            let (sample, _) = line.sample(0, kept);
+            grapheme_step(&sample.text, Some(row.end), false, &(0..0))?.unwrap_or(row.restart.at)
+        };
+        Ok(line.start + at)
+    }
+
     pub(super) fn visual(&mut self, kept: &mut Kept, pos: usize, right: bool, anchor: Option<(usize, usize)>) -> Result<Reply, String> {
         let bounds = self.view.bounds();
         let (lo, hi) = anchor.unwrap_or_default();

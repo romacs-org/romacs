@@ -61,8 +61,7 @@ impl Leaf<'_> {
         match result.map_err(|error| self.vm.rows_fault(error))? {
             Reply::Visual(at) => {
                 let position = self.position_of(buffer, at)?;
-                self.goto_char_position(position)?;
-                self.vm.set_upstream(window, None).map_err(Fault::Error)?;
+                self.finish_visual_motion(window, buffer, position)?;
                 Value::integer(position).map_err(Fault::Error)
             }
             Reply::VisualBoundary { end } => {
@@ -71,6 +70,32 @@ impl Leaf<'_> {
             }
             _ => Err(Fault::Error("unexpected visual motion reply".into())),
         }
+    }
+
+    /// Reaching the same logical point can still cross a soft wrap.
+    pub(super) fn finish_visual_motion(&mut self, window: Value, buffer: Value, position: i64) -> Result<(), Fault> {
+        self.goto_char_position(position)?;
+        if self.vm.window(window).map_err(Fault::Error)?.buffer == buffer {
+            self.vm.set_upstream(window, None).map_err(Fault::Error)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn move_to_visual_row_end(&mut self, exclusive: bool) -> super::super::Out {
+        let window = self.vm.selected_window_value().map_err(Fault::Error)?;
+        let buffer = self.current_buffer()?;
+        let end = if self.known_value(crate::known::Known::TruncateLines)?.is_some_and(|v| v != Value::NIL) {
+            None
+        } else {
+            self.vm.mirror_shown(buffer).map_err(Fault::Error)?;
+            self.vm.showing(window, buffer, |vm| vm.visual_row_end(window, exclusive)).map_err(|e| self.vm.rows_fault(e))?
+        };
+        let position = match end {
+            Some(byte) => self.position_of(buffer, byte)?,
+            None => self.line_field_position(Value::NIL, true)?.as_integer().map_err(Fault::Error)?,
+        };
+        self.finish_visual_motion(window, buffer, position)?;
+        Value::integer(position).map_err(Fault::Error)
     }
 
     /// cmds.c `move_point`: point COUNT characters on, stopped at the

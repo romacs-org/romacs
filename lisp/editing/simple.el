@@ -8383,17 +8383,6 @@ a buffer-local setting."
 
 ;;; Editing based on visual lines, as opposed to logical lines.
 
-(defun simple--visual-row-end (&optional exclusive)
-  "Return the current row's last cursor position.
-At a soft wrap, EXCLUSIVE requests the position after the last grapheme
-instead, so a kill includes that grapheme."
-  (save-excursion
-    (cond (truncate-lines (line-end-position))
-          ((zerop (vertical-motion 1)) (point))
-          ((bolp) (1- (point)))
-          (exclusive (point))
-          (t (+ (point) (romacs--grapheme-char-count -1))))))
-
 (defun end-of-visual-line (&optional n)
   "Move point to end of current visual line.
 With argument N not nil or 1, move forward N - 1 visual lines first.
@@ -8406,7 +8395,7 @@ To ignore intangibility, bind `inhibit-point-motion-hooks' to t."
 	(line-move (1- n) t)))
   ;; Unlike `move-beginning-of-line', `move-end-of-line' doesn't
   ;; constrain to field boundaries, so we don't either.
-  (goto-char (simple--visual-row-end)))
+  (romacs--move-to-visual-row-end))
 
 (defun beginning-of-visual-line (&optional n)
   "Move point to beginning of current visual line.
@@ -8451,12 +8440,13 @@ even beep.)"
         (kill-whole-line (and kill-whole-line (bolp))))
     (if arg
         (vertical-motion (prefix-numeric-value arg))
-      (goto-char (simple--visual-row-end t))
-      (when (= (point) opoint)
+      (romacs--move-to-visual-row-end t)
+      (when (and (= (point) opoint) (eq (char-after) ?\n))
         (vertical-motion 1)))
-    (kill-region opoint (if (and kill-whole-line (= (following-char) ?\n))
-			    (1+ (point))
-			  (point)))))
+    (unless (= (point) opoint)
+      (kill-region opoint (if (and kill-whole-line (= (following-char) ?\n))
+                              (1+ (point))
+                            (point))))))
 
 (defun next-logical-line (&optional arg try-vscroll)
   "Move cursor vertically down ARG lines.

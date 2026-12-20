@@ -439,6 +439,7 @@ impl RenderApp {
             Ime::Commit(text) => {
                 tracing::debug!("IME Commit: '{text}'");
                 ws.render.clear_ime_preedit();
+                ws.sync_ime_cursor_area();
                 for ch in text.chars().filter(|ch| *ch != '\0') {
                     let event = self.comms.prepared_input(InputEvent::Key {
                         key: FrontendKey::Character(ch),
@@ -460,9 +461,7 @@ impl RenderApp {
                 ws.render.set_ime_preedit(text, cursor_range);
             }
         }
-        if let Some(target) = ws.render.cursor.target_cloned() {
-            Self::update_frame_window_ime_cursor_area_if_needed(ws, &target);
-        }
+        ws.sync_ime_cursor_area();
     }
 }
 
@@ -483,11 +482,62 @@ pub(super) fn transport_modifiers(state: ModifiersState) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{NativeWindowId, SceneDraw, SubmissionResult, transport_modifiers};
+    use crate::render_thread::cursor::CursorTarget;
     use crate::render_thread::frame_sched::{
         Cadence, DemandReason, FrameDemand, Invalidation, LoopWake, SceneArrival,
     };
+    use crate::render_thread::render_pass::chrome::transient_overlays::ime_preedit_overlay;
+    use crate::render_thread::surface_pointer::tests::{WINDOW, app_with_surface};
     use romacs_display_protocol::TransportModifierBit::{Ctrl, Meta, Shift, Super};
+    use winit::event::Ime;
     use winit::keyboard::ModifiersState;
+
+    #[test]
+    fn ime_popup_follows_the_painted_caret_without_moving_the_preedit() {
+        let (mut app, _emacs) = app_with_surface();
+        let target = CursorTarget::new(1, (14.0, 43.0, 10.0, 25.0), 0x42);
+        app.frame_windows.primary_window_mut().unwrap().render.cursor.set_target(target);
+        app.ime_event(WINDOW, Ime::Enabled);
+        for (byte, previous, painted, expected) in [(0, 14, 35.0, 35), (8, 35, 2.0, 2)] {
+            app.ime_event(WINDOW, Ime::Preedit("سلام".into(), Some((byte, byte))));
+            let window = app.frame_windows.primary_window_mut().unwrap();
+            assert_eq!(window.last_ime_cursor_area().unwrap().x, previous);
+            window.render.input_method.painted_caret_x = Some(painted);
+            window.sync_ime_cursor_area();
+            let area = window.last_ime_cursor_area().unwrap();
+            assert_eq!((area.x, area.y, area.height), (expected, 43, 25));
+            let overlay = ime_preedit_overlay(&window.render).unwrap();
+            assert_eq!((overlay.x, overlay.y), (14.0, 43.0));
+        }
+        app.ime_event(WINDOW, Ime::Preedit(String::new(), None));
+        assert_eq!(app.frame_windows.primary_window().unwrap().last_ime_cursor_area().unwrap().x, 14);
+    }
+
+    #[test]
+    fn ime_popup_returns_to_point_on_missing_caret_commit_and_reenable() {
+        let (mut app, _emacs) = app_with_surface();
+        let target = CursorTarget::new(1, (90.0, 20.0, 8.0, 16.0), 0x42);
+        app.frame_windows.primary_window_mut().unwrap().render.cursor.set_target(target);
+        app.ime_event(WINDOW, Ime::Enabled);
+        let buffer = app.frame_windows.primary_window().unwrap().last_ime_cursor_area();
+        for end in [Ime::Commit("שלום".into()), Ime::Disabled] {
+            app.ime_event(WINDOW, Ime::Preedit("שלום".into(), Some((8, 8))));
+            let window = app.frame_windows.primary_window_mut().unwrap();
+            for x in [Some(49.0), None, Some(49.0)] {
+                window.render.input_method.painted_caret_x = x;
+                window.sync_ime_cursor_area();
+                assert_eq!(window.last_ime_cursor_area() == buffer, x.is_none());
+            }
+            app.ime_event(WINDOW, end);
+            let window = app.frame_windows.primary_window().unwrap();
+            assert!(!window.render.has_ime_preedit());
+            if !window.ime_enabled() {
+                assert_eq!(window.last_ime_cursor_area(), None);
+                app.ime_event(WINDOW, Ime::Enabled);
+            }
+            assert_eq!(app.frame_windows.primary_window().unwrap().last_ime_cursor_area(), buffer);
+        }
+    }
 
     #[test]
     fn a_platform_tick_repaints_unless_occluded_or_already_served() {

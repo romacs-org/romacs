@@ -10,7 +10,8 @@ impl RenderApp {
     ) -> ImeCursorArea {
         let render = &window_state.render;
         let (dx, dy) = render.compositor.child_frames.ime_offset(render.emacs_frame_id, target.frame_id);
-        let point = (target.x + dx, target.y + target.height + dy);
+        let x = render.input_method.painted_caret_x.unwrap_or(target.x + dx);
+        let point = (x, target.y + dy);
         let (x, y) = render.surface_point_from_frame(point.0, point.1).unwrap_or(point);
         let scale = window_state.scale_factor();
         let position = |v| px::position((f64::from(v) * scale).round());
@@ -22,17 +23,15 @@ impl RenderApp {
             height: extent(target.height),
         }
     }
+}
 
-    /// Update a frame window's IME cursor area when composition is active.
-    pub(super) fn update_frame_window_ime_cursor_area_if_needed(
-        window_state: &mut GuiFrameWindowState,
-        target: &CursorTarget,
-    ) {
-        if !window_state.ime_enabled() && !window_state.render.has_ime_preedit() {
-            return;
+impl GuiFrameWindowState {
+    pub(super) fn sync_ime_cursor_area(&mut self) {
+        if (self.ime_enabled() || self.render.has_ime_preedit())
+            && let Some(target) = self.render.cursor.target_cloned()
+        {
+            let area = RenderApp::ime_cursor_area_for_window_target(self, &target);
+            self.update_ime_cursor_area(area);
         }
-
-        let area = Self::ime_cursor_area_for_window_target(window_state, target);
-        window_state.update_ime_cursor_area(area);
     }
 }

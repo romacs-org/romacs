@@ -94,15 +94,22 @@ pub(crate) struct ImePreedit {
 #[derive(Default)]
 pub(in crate::render_thread) struct InputMethodState {
     preedit: Option<ImePreedit>,
+    /// Root-relative logical x of the caret still on screen. Only a new
+    /// draw or the end of composition replaces it, never a cursor poll.
+    pub(in crate::render_thread) painted_caret_x: Option<f32>,
 }
 
 impl InputMethodState {
     pub(in crate::render_thread) fn replace_preedit(&mut self, text: String, cursor_range: Option<(usize, usize)>) {
-        self.preedit = (!text.is_empty()).then_some(ImePreedit { text, cursor_range });
+        if text.is_empty() {
+            self.clear();
+        } else {
+            self.preedit = Some(ImePreedit { text, cursor_range });
+        }
     }
 
     pub(in crate::render_thread) fn clear(&mut self) {
-        self.preedit = None;
+        *self = Self::default();
     }
 
     pub(in crate::render_thread) fn preedit(&self) -> Option<&ImePreedit> {

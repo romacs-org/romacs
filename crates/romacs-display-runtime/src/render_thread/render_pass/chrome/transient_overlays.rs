@@ -14,6 +14,7 @@ use romacs_renderer_wgpu::WgpuRenderer;
 #[derive(Debug, PartialEq)]
 pub(in crate::render_thread) struct GuiFrameImeOverlay<'a> {
     pub text: &'a str,
+    pub cursor: Option<(usize, usize)>,
     pub x: f32,
     pub y: f32,
     pub height: f32,
@@ -32,6 +33,7 @@ fn frame_ime_preedit_overlay<'a>(
 
     Some(GuiFrameImeOverlay {
         text: &preedit.text,
+        cursor: preedit.cursor_range,
         x: target.x + offset_x,
         y: target.y + offset_y,
         height: target.height,
@@ -67,9 +69,10 @@ pub(in crate::render_thread::render_pass) fn draw_panels(
     let glyph_atlas = render.compositor.glyph_atlas.as_mut().unwrap();
 
     if let Some(preedit) = ime_preedit {
-        renderer.render_ime_preedit(
+        render.input_method.painted_caret_x = renderer.render_ime_composition(
             surface_view,
             preedit.text,
+            preedit.cursor,
             preedit.x,
             preedit.y,
             preedit.height,
