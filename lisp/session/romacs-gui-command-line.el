@@ -14,9 +14,25 @@
 
 ;;; Code:
 
-;; The buffers the file arguments visited, which lisp/session/romacs-startup.el
-;; defines and the GUI fills before it calls `romacs-gui-loadup-command-line-1'.
-(defvar romacs-gui-displayable-buffers)
+(declare-function romacs-gui--visit-error "romacs-install-command" (file err))
+
+(defvar romacs-gui-displayable-buffers nil
+  "The buffers --loadup's file arguments visited, the last one first:
+startup.el `command-line-1's `displayable-buffers', which
+`romacs-gui-loadup-command-line-1' displays.")
+(defun romacs-gui-visit-file-noselect (file)
+  "Visit FILE as startup.el's `process-file-arg' does: GNU's
+`find-file-noselect' visits it, it joins `file-name-history', the
+buffer goes onto `romacs-gui-displayable-buffers' and becomes current,
+and no window shows it yet.  A file the visitor refuses gives the
+*romacs visit errors* buffer in its place."
+  (let* ((file (expand-file-name (command-line-normalize-file-name file)))
+         (buffer (condition-case err
+                     (find-file-noselect file)
+                   (error (romacs-gui--visit-error file err)))))
+    (file-name-history--add file)
+    (setq romacs-gui-displayable-buffers (cons buffer romacs-gui-displayable-buffers))
+    (set-buffer buffer)))
 
 (defvar romacs-gui-loadup--old-face-font-rescale-alist face-font-rescale-alist
   "`face-font-rescale-alist' before the user's init, as `normal-top-level'

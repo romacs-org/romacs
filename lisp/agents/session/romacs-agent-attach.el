@@ -456,8 +456,10 @@ What the replay folded is kept, so the next start reads on from there."
       ended)))
 
 (defun romacs-agent--run-ended (session)
-  "A per-turn harness's run ended: a new selection applies, then the next
-waiting message starts a turn."
+  "Finish SESSION's confirmed run, including a replacement that never attached.
+For a per-turn harness a new selection applies before the next turn."
+  (when (romacs-agent--finish-selection-resume session)
+    (romacs-agent--changed session))
   (when (and romacs-agent--settle-function (romacs-agent--per-turn-p session) (eq (romacs-agent-state session) 'idle))
     (funcall romacs-agent--settle-function session)))
 

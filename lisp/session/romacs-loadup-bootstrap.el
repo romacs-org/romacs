@@ -547,6 +547,9 @@ on every process start."
     (kill-emacs t))
   (catch 'top-level (romacs--run-command-loop))
   (kill-emacs t))
+
+(defvar warning-fill-prefix nil)
+
 (defun romacs--after-init ()
   "End initialization as startup.el `command-line' does after the init file.
 `after-init-time' takes the clock, `after-init-hook' and
@@ -555,7 +558,13 @@ on every process start."
 A batch session takes this step before its command-line arguments, the
 GUI once the user's init has loaded (`romacs-gui-loadup-after-init')."
   (setq after-init-time (current-time))
-  (run-hooks 'after-init-hook 'delayed-warnings-hook)
+  (run-hooks 'after-init-hook)
+  ;; Fill delayed warnings before the first GUI layout so the fitted
+  ;; pane accounts for long paths and their diagnostics.
+  (if noninteractive
+      (run-hooks 'delayed-warnings-hook)
+    (let ((warning-fill-prefix (or warning-fill-prefix "")))
+      (run-hooks 'delayed-warnings-hook)))
   (when (get-buffer "*scratch*")
     (with-current-buffer "*scratch*"
       (when (eq major-mode 'fundamental-mode)

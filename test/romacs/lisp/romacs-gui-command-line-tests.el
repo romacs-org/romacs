@@ -12,8 +12,25 @@
 (require 'cl-lib)
 (require 'romacs-gui-command-line)
 
-;; lisp/session/romacs-startup.el's, which a batch session does not load.
-(defvar romacs-gui-displayable-buffers nil)
+(load "romacs-install-command" nil t)
+(defvar romacs-gui-visit-errors)
+
+(ert-deftest romacs-gui-command-line-refused-file-without-workspace ()
+  (let ((romacs-gui-visit-errors nil)
+        (romacs-gui-displayable-buffers nil)
+        (file-name-history nil)
+        (file (expand-file-name "unreadable.txt")))
+    (save-current-buffer
+      (unwind-protect
+          (cl-letf (((symbol-function 'find-file-noselect)
+                     (lambda (_) (signal 'file-error '("Permission denied")))))
+            (romacs-gui-visit-file-noselect file)
+            (should (equal (buffer-name) "*romacs visit errors*"))
+            (should (eq (car romacs-gui-displayable-buffers) (current-buffer)))
+            (should (equal (caar romacs-gui-visit-errors) file))
+            (should (string-match-p "Permission denied" (buffer-string))))
+        (when (get-buffer "*romacs visit errors*")
+          (kill-buffer "*romacs visit errors*"))))))
 
 (defmacro romacs-gui-command-line-tests--with (&rest body)
   "BODY in one window, with the command line's inputs as a session

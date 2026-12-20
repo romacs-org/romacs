@@ -112,6 +112,49 @@
           (should-not (romacs-agent-pending-selection session))
           (should (equal (car (last sent)) "held")))))))
 
+(ert-deftest romacs-agent-select-send-during-restart-commit ()
+  (dolist (driver '(claude codex agy))
+    (let* ((dir (make-temp-file "romacs-select-" t))
+           (session (romacs-agent--make :id "s" :dir dir :state 'ended :harness driver :provider (symbol-name driver)
+                                        :host-socket (expand-file-name "none.sock" dir)
+                                        :pending-selection (list :state 'restarting :stopped t :model "b")))
+           (pipe (make-pipe-process :name "selection" :noquery t))
+           sent)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-agent--manifest-put)
+                     (lambda (&rest _)
+                       (romacs-agent--settle session)
+                       (romacs-agent-send session "during")))
+                    ((symbol-function 'romacs-agent-resume) #'ignore)
+                    ((symbol-function 'romacs-agent--input)
+                     (lambda (_session text &rest _) (push text sent))))
+            (romacs-agent--restarted session)
+            (should-not sent)
+            (should (= (romacs-agent-queue-length session) 1))
+            (setf (romacs-agent-state session) 'starting
+                  (romacs-agent-connection session) pipe
+                  (romacs-agent-caught-up session) t
+                  (romacs-agent-driver-state session) (list :initialized t :ready t))
+            (romacs-agent--settle session)
+            (romacs-agent--settle session)
+            (should (equal sent '("during"))))
+        (delete-process pipe)
+        (delete-directory dir t)))))
+
+(ert-deftest romacs-agent-select-failed-resume-does-not-accept-more-messages ()
+  (let* ((dir (make-temp-file "romacs-select-" t))
+         (session (romacs-agent--make :id "s" :dir dir :state 'ended :harness 'claude :provider "claude"
+                                      :host-socket (expand-file-name "none.sock" dir)
+                                      :pending-selection (list :state 'restarting :stopped t :model "b"))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (_) (user-error "No companion"))))
+          (romacs-agent--manifest session nil)
+          (should-error (romacs-agent--restarted session) :type 'user-error)
+          (should-not (romacs-agent-pending-selection session))
+          (should-error (romacs-agent-send session "after") :type 'user-error)
+          (should-not (romacs-agent-queue session)))
+      (delete-directory dir t))))
+
 (ert-deftest romacs-agent-select-resuming-leaves-nothing-to-restore ()
   ;; Restarted on the selection: the launch's manifest says it took effect,
   ;; so a later server keeps it and applies nothing.

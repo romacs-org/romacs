@@ -151,7 +151,8 @@ said, and the step that reported goes on."
 
 (defun romacs-gui-loadup--init-loaded (file)
   "Tell the launch screen the init loaded FILE (`after-load-functions')."
-  (romacs-startup-progress 'init (concat "Loading your init: " (file-name-base file))))
+  (unless (eq (plist-get (alist-get 'init romacs-progress-state) :status) 'failed)
+    (romacs-startup-progress 'init (concat "Loading your init: " (file-name-base file)))))
 
 (defun romacs-gui-loadup-before-init ()
   "The GUI calls this just before the user's init: load any persisted

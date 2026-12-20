@@ -651,6 +651,19 @@ over a CLIENT, METHOD and PARAMS, that returns its (RESULT ERROR)."
        (romacs-agent-submit-admission-tests--await (lambda () (car answers)))
        (should (eq (plist-get (car (car answers)) :reason) 'invalid))))))
 
+(ert-deftest romacs-agent-submit-admission-selection-restart-queues-draft ()
+  (dolist (phase '(restarting resuming))
+    (romacs-agent-submit-admission-tests--with
+     (lambda (session)
+       (delete-process (romacs-agent-connection session))
+       (setf (romacs-agent-state session) 'ended
+             (romacs-agent-pending-selection session) (list :state phase))
+       (let ((answers (romacs-agent-submit-admission-tests--submit
+                       session (romacs-agent-submit-admission-tests--intent "during"))))
+         (romacs-agent-submit-admission-tests--await (lambda () (car answers)))
+         (should (eq (plist-get (caar answers) :status) 'accepted))
+         (should (= (romacs-agent-queue-length session) 1)))))))
+
 (ert-deftest romacs-agent-submit-admission-ended-harness-is-closed-whatever-its-state ()
   ;; A session whose harness is gone, though its records still say idle,
   ;; refuses a draft as closed: said where the refusal is made.

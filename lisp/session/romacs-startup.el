@@ -235,28 +235,7 @@ this end runs no `kill-emacs-hook'."
   (let ((start (point)))
     (insert text "\n")
     (put-text-property start (point) 'face face)))
-(defvar romacs-gui--before-loadup nil)
-(defun romacs-gui--bind-journey-keys (specs after-loadup)
-  "Bind each (KEY GNU ROMACS) in SPECS in the global map.
-When AFTER-LOADUP is non-nil, bind GNU if loadup redefined it compared to
-`romacs-gui--before-loadup', else ROMACS.  Return a string of \"1\"/\"0\"
-flags recording which entries took GNU's command."
-  (let ((map (current-global-map)) (bits ""))
-    (while specs
-      (let* ((spec (car specs))
-             (key (car spec))
-             (gnu (car (cdr spec)))
-             (romacs (car (cdr (cdr spec))))
-             (defined (and after-loadup
-                           (fboundp gnu)
-                           (not (eq (symbol-function gnu)
-                                    (cdr (assq gnu romacs-gui--before-loadup)))))))
-        (define-key map key (if defined gnu romacs))
-        (when after-loadup
-          (setq bits (concat bits (if defined "1" "0")))))
-      (setq specs (cdr specs)))
-    bits))
-(defvar romacs-gui-visit-errors nil)
+(declare-function romacs-gui--visit-error "romacs-install-command" (file err))
 (defun romacs-gui-visit-file (file name)
   "Report failed native lookup/adoption without aborting the session."
   (condition-case err
@@ -265,30 +244,6 @@ flags recording which entries took GNU's command."
      (romacs-gui--visit-error file err)
      (set-window-buffer (selected-window) (current-buffer))
      (current-buffer))))
-(defun romacs-gui--visit-error (file err)
-  "Record ERR visiting FILE in *romacs visit errors*, made current."
-  (setq romacs-gui-visit-errors (cons (cons file err) romacs-gui-visit-errors))
-  (set-buffer (get-buffer-create "*romacs visit errors*"))
-  (goto-char (point-max))
-  (insert (format "romacs could not visit %s:\n  %S\n" file err))
-  (current-buffer))
-(defvar romacs-gui-displayable-buffers nil
-  "The buffers --loadup's file arguments visited, the last one first:
-startup.el `command-line-1's `displayable-buffers', which
-`romacs-gui-loadup-command-line-1' displays.")
-(defun romacs-gui-visit-file-noselect (file)
-  "Visit FILE as startup.el's `process-file-arg' does: GNU's
-`find-file-noselect' visits it, it joins `file-name-history', the
-buffer goes onto `romacs-gui-displayable-buffers' and becomes current,
-and no window shows it yet.  A file the visitor refuses gives the
-*romacs visit errors* buffer in its place."
-  (let* ((file (expand-file-name (command-line-normalize-file-name file)))
-         (buffer (condition-case err
-                     (find-file-noselect file)
-                   (error (romacs-gui--visit-error file err)))))
-    (file-name-history--add file)
-    (setq romacs-gui-displayable-buffers (cons buffer romacs-gui-displayable-buffers))
-    (set-buffer buffer)))
 (defun romacs-gui--visit-file (file name)
   "Select the shared file visitor's result, preserving native visit identity."
   (let ((buffer (romacs-find-file-noselect file name)))
