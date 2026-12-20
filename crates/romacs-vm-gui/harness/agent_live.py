@@ -93,7 +93,7 @@ TMPDIR, with fake_harness.py speaking Claude Code's stream-json in place of
              looking one up; a chat of 1, 100, 1000 tool calls: one result;
              withdrawing one call among 1, 16, 64 queued.
 
-usage: agent_live.py --romacs BIN --output DIR [--workflow NAME]... [--tools DIR]
+usage: agent_live.py --romacs BIN --output DIR [--workflow NAME]... [--jobs N] [--tools DIR]
 """
 import argparse
 import hashlib
@@ -111,6 +111,7 @@ import sys
 import time
 import zlib
 
+import agent_runner
 import parity_live
 from agent_tour import (OPENED_PAGE, REFUSED_IN_TOUR, RELAY_ONLY, TREE, browser_ready,
                         browser_tour, missing_tools, tour, tour_pdf, tour_web)
@@ -2730,7 +2731,7 @@ def rpc(args, base):
     `session/load' again, request ids still rising; its transcripts listed,
     viewed and imported, the same conversation id in two configuration
     directories two sessions."""
-    a = Agents(args, base, 'rp')
+    a = Agents(args, base, 'rc')
     try:
         homes = [a.home / '.fakerpc-a', a.home / '.fakerpc-b']
         # Compact, as harnesses write their transcripts.
@@ -4923,6 +4924,24 @@ WORKFLOWS = {'gone_cwd': gone_cwd, 'limit_move': limit_move, 'one_answer': one_a
              'instances': instances, 'mcp_tour': mcp_tour}
 
 
+DEFAULT_WORKFLOWS = tuple('host sockets reap session composer providers tools delegate restart gnosis history launcher unicode '
+                          'environment logging board_keys rpc instances mcp_tour survive outcome budget deadline probe select renew'.split())
+
+
+def run_workflow(args, name, base):
+    """Workflow NAME's result, run in BASE: no process it started outlives it."""
+    base.mkdir(exist_ok=True)
+    try:
+        result = WORKFLOWS[name](args, base)
+    except Exception as error:  # a workflow's failure is its result
+        result = {'ok': False, 'error': repr(error)}
+    try:
+        outlived = end_marked(str(base.resolve()))
+    except RuntimeError as error:
+        outlived = repr(error)
+    return {**result, 'ok': False, 'outlived': outlived} if outlived else result
+
+
 def main():
     parser = argparse.ArgumentParser()
     # --binary: the name romacs-check gives every live harness its binary by.
@@ -4941,30 +4960,11 @@ def main():
     parser.add_argument('--codex-home', default=os.environ.get('CODEX_HOME') or os.path.expanduser('~/.codex'))
     parser.add_argument('--claude-program')
     parser.add_argument('--codex-program')
+    parser.add_argument('--jobs', type=int, default=agent_runner.default_jobs(), help='workflows at once (ROMACS_AGENT_JOBS)')
     args = parser.parse_args()
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=False)
-    results = {}
-    for name in args.workflow or ['host', 'sockets', 'reap', 'session', 'composer', 'providers', 'tools', 'delegate', 'restart', 'gnosis', 'history', 'launcher', 'unicode', 'environment', 'logging', 'board_keys', 'rpc', 'instances', 'mcp_tour', 'survive',
-                                  'outcome', 'budget', 'deadline', 'probe', 'select', 'renew']:
-        try:
-            results[name] = WORKFLOWS[name](args, out)
-        except Exception as error:  # a workflow's failure is its result
-            results[name] = {'ok': False, 'error': repr(error)}
-        # No process a workflow started outlives it: one left fails it.
-        try:
-            outlived = end_marked(str(out.resolve()))
-        except RuntimeError as error:
-            outlived = repr(error)
-        if outlived:
-            results[name] = {**results[name], 'ok': False, 'outlived': outlived}
-        print(name, json.dumps(results[name]), flush=True)
-    (out / 'summary.json').write_text(json.dumps(results, indent=2))
-    ok = all(r.get('ok') is not False for r in results.values())
-    # What romacs-check reads of a live harness.
-    (out / 'report.json').write_text(json.dumps({'status': 'PASS' if ok else 'FAIL',
-                                                 'failed': [n for n, r in results.items() if r.get('ok') is False]}))
-    return 0 if ok else 1
+    return agent_runner.run(args.workflow or DEFAULT_WORKFLOWS, run_workflow, args, out)
 
 
 if __name__ == '__main__':
