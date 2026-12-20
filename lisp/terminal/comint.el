@@ -3846,13 +3846,16 @@ INPUT-STRING is the input from the Comint process.
 
 This function runs as a process filter, and does not need to be invoked by the
 end user."
-  (and process
-       (with-current-buffer (process-buffer process)
-	 (comint-redirect-preoutput-filter input-string)
-	 ;; If we have to echo output, give it to the original filter function
-	 (and comint-redirect-echo-input
-	      orig-filter
-	      (funcall orig-filter process input-string)))))
+  (let ((proc-buf (and process (process-buffer process))))
+    (when (buffer-live-p proc-buf)
+      (with-current-buffer proc-buf
+        (save-current-buffer
+          (comint-redirect-preoutput-filter input-string))
+        (and (buffer-live-p proc-buf)
+             (eq (process-buffer process) proc-buf)
+             comint-redirect-echo-input
+             orig-filter
+             (funcall orig-filter process input-string))))))
 
 
 (defun comint-redirect-preoutput-filter (input-string)
