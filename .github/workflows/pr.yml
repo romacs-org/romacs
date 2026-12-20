@@ -29,6 +29,7 @@ jobs:
           git diff --check "$BASE" HEAD
           python3 tools/lib/generated_files.py check
           python3 tools/lib/agents_md.py check
+          python3 tools/tests/test_windows_paths.py
           python3 tools/lib/smells.py check-functions --base "$BASE"
 
   linux:
