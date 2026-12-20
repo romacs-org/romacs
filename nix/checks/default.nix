@@ -87,11 +87,17 @@ let
         mkdir -p "$HOME"
         # Only a live --loadup launch reports the source boot before it
         # finds no display. Batch loads Lisp even without the flag.
-        if ROMACS_WORLD=off ${checkedPackage}/bin/romacs 2>startup.log; then
+        for program in romacs romacs-vm-gui; do
+          if ROMACS_WORLD=off ${checkedPackage}/bin/$program 2>"$program.log"; then
+            exit 1
+          fi
+          grep -Fq 'No display available' "$program.log"
+        done
+        grep -Fq 'ROMACS_WORLD=off' romacs.log
+        if grep -Fq 'ROMACS_WORLD=off' romacs-vm-gui.log; then
+          echo 'romacs-vm-gui must start without --loadup' >&2
           exit 1
         fi
-        grep -Fq 'ROMACS_WORLD=off' startup.log
-        grep -Fq 'No display available' startup.log
         test "$(${checkedPackage}/bin/emacs --batch --eval '(princ (featurep (quote simple)))')" = t
 
         test "$(printf '%s\n' '(+ 20 22)' | ${checkedPackage}/bin/romacs-vm --source)" = 42
