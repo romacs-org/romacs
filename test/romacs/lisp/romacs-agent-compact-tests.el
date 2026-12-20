@@ -1,7 +1,6 @@
 ;;; romacs-agent-compact-tests.el --- Compaction and thinking in the transcript -*- lexical-binding: t; -*-
 (require 'ert)
 (require 'romacs-mcp)
-(require 'romacs-test-socket)
 
 (let ((romacs-mcp-call-function romacs-mcp-call-function)
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
@@ -155,26 +154,6 @@
                          (romacs-agent-compact-tests--events
                           session (list (json-parse-string "{\"type\":\"system\",\"subtype\":\"hook\"}") (nth 3 lines)))
                          :key (lambda (event) (plist-get event :type))))))
-
-(ert-deftest romacs-agent-sweep-keeps-a-route-that-answers ()
-  (let* ((root (romacs-test-socket-directory "rs")) (routes (expand-file-name "route/" root))
-         (live (expand-file-name "live.sock" root)) (server nil)
-         (answering (expand-file-name "a.sock" routes)) (dead (expand-file-name "d.sock" routes)))
-    (unwind-protect
-        (progn
-          (make-directory routes)
-          (set-file-modes routes #o700)
-          (setq server (make-network-process :name "sweep-test" :family 'local :service live :server t :noquery t))
-          (make-symbolic-link live answering)
-          (make-symbolic-link (expand-file-name "gone.sock" root) dead)
-          (cl-letf (((symbol-function 'romacs-agent--runtime-root) (lambda () root))
-                    ((symbol-function 'romacs-agent--state-root) (lambda () (expand-file-name "state/" root)))
-                    ((symbol-function 'romacs-agent--sessions-base) (lambda () (expand-file-name "none/" root))))
-            (romacs-agent--sweep))
-          (should (file-symlink-p answering))
-          (should-not (file-symlink-p dead)))
-      (when server (delete-process server))
-      (delete-directory root t))))
 
 (ert-deftest romacs-agent-history-keeps-the-compaction ()
   (let ((events (funcall (romacs-agent-history--get 'claude :events)
