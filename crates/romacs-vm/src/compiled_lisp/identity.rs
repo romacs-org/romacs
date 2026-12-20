@@ -162,7 +162,7 @@ impl Configured {
     /// only, says nothing).
     fn say_off(&self, mut notice: Json) {
         if !self.config.compiler.is_empty() && self.identity.told.set(()).is_ok() {
-            notice["store"] = json!(self.config.store);
+            notice["store"] = json!(self.config.store.to_string_lossy());
             host::event_line("romacs-compiled-lisp", &notice);
         }
     }

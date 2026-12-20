@@ -55,6 +55,8 @@ jobs:
         env:
           ROMACS_DISPLAY_TOOLS: /usr/bin
 
+      - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world
+
   macos:
     name: macOS base crates and host layer
     runs-on: macos-15

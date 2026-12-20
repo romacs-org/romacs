@@ -83,7 +83,9 @@ fn compile_logs(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn a_store_through_a_symlink_starts_no_compile() {
     let root = fresh("symlink");
-    let (written, stderr) = session(&root, &root.join("link/store"), None);
+    use std::os::unix::ffi::OsStrExt;
+    let store = root.join("link").join(std::ffi::OsStr::from_bytes(b"store-\xff"));
+    let (written, stderr) = session(&root, &store, None);
     let compiles: Vec<&str> = stderr.lines().filter(|line| line.starts_with("romacs-compiled-lisp: {\"compile\"")).collect();
     assert!(compiles.is_empty(), "the session started compile processes: {compiles:?}");
     assert_eq!(compile_logs(&root.join("real")), Vec::<PathBuf>::new(), "a compile process ran: {stderr}");
