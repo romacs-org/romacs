@@ -6,13 +6,9 @@
 
 ;;; Code:
 
-(require 'romacs-agent-skills)
+(require 'romacs-agent-complete-discovery)
 
 (declare-function romacs-agent-complete-refresh "romacs-agent-complete" ())
-
-(defun romacs-agent-complete-skill-rows (skills)
-  "Format SKILLS as completion rows."
-  (mapcar (lambda (skill) (list (concat "$" (car skill)) (cdr skill))) skills))
 
 (defun romacs-agent-complete-skills (session _query)
   "Return enabled skills for SESSION.  The composer filters by QUERY."

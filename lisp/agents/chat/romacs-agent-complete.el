@@ -9,6 +9,7 @@
 (require 'romacs-agent-complete-engine)
 (require 'romacs-agent-log-core)
 
+(autoload 'romacs-agent-complete-skills "romacs-agent-complete-skills")
 (autoload 'romacs-agent-complete-slash "romacs-agent-complete-slash")
 
 (defvar romacs-agent-complete-sources

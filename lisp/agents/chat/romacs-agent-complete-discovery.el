@@ -8,10 +8,10 @@
 ;;; Code:
 
 (require 'romacs-agent-core)
+(require 'romacs-agent-skills)
 
 (autoload 'romacs-agent-complete-paths "romacs-agent-complete-paths")
 (autoload 'romacs-agent-complete-paths-start "romacs-agent-complete-paths")
-(require 'romacs-agent-complete-skills)
 (autoload 'romacs-agent-complete-issues-start "romacs-agent-complete-issues")
 
 (cl-defstruct (romacs-agent-complete-state
@@ -122,6 +122,10 @@
               (romacs-agent-complete--timer cache)
               (run-at-time 30 nil (lambda ()
                                     (when (process-live-p process) (delete-process process)))))))))
+
+(defun romacs-agent-complete-skill-rows (skills)
+  "Format SKILLS as completion rows."
+  (mapcar (lambda (skill) (list (concat "$" (car skill)) (cdr skill))) skills))
 
 (defun romacs-agent-complete-discover (session trigger query state)
   "Return source rows for SESSION's TRIGGER and QUERY using client STATE.
