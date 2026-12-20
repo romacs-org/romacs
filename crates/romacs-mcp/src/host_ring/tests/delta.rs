@@ -603,3 +603,91 @@ fn idle_notes_are_bounded_without_displacing_task_notifications() {
     assert!(replay_vec(&mut store, 0).is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn noted_exchange(store: &mut RingStore, log: &Path) -> u64 {
+    let user = json!({"type":"user","uuid":"u1"});
+    let answer = json!({"type":"assistant","uuid":"a1"});
+    let second = json!({"type":"user","uuid":"u2"});
+    let reply = json!({"type":"assistant","uuid":"a2"});
+    keep_one(store, 1, "in", &user);
+    keep_one(store, 2, "out", &answer);
+    keep_one(store, 3, "out", &json!({"type":"result"}));
+    keep_one(
+        store,
+        4,
+        "note",
+        &json!({"type":"selection","to":{"model":"opus"}}),
+    );
+    keep_one(store, 5, "in", &second);
+    keep_one(store, 6, "out", &reply);
+    keep_one(store, 7, "out", &json!({"type":"result"}));
+    // Both turns flush together. The offset observed at turn start was zero.
+    append_log(log, &user);
+    append_log(log, &answer);
+    let boundary = log_size(Some(log));
+    append_log(log, &second);
+    append_log(log, &reply);
+    boundary
+}
+
+#[test]
+fn cold_refill_keeps_the_divider_before_the_latest_evidenced_turn() {
+    let dir = temp_dir("noted-turn");
+    let log = dir.join("claude.jsonl");
+    let mut store =
+        RingStore::open(&dir, Some(log.clone()), 0, "claude".into(), "run".into()).unwrap();
+    let boundary = noted_exchange(&mut store, &log);
+    let (page, meta) = store.chat_snapshot();
+    assert!(store.turns.is_empty());
+    assert_eq!(meta["logEnd"], boundary);
+    assert_eq!(meta["boundaryUuid"], "u2");
+    assert_eq!(meta["firstSeq"], 4);
+    assert_eq!(seqs_of(&page), [4, 5, 6, 7]);
+    let divider: Json = serde_json::from_str(&page[0]).unwrap();
+    assert_eq!(divider["note"]["type"], "selection");
+    assert_eq!(store.chat_snapshot(), (page, meta));
+    assert_eq!(delta(&mut store, 3, 5), [4, 5]);
+
+    let third = json!({"type":"user","uuid":"u3"});
+    let answer = json!({"type":"assistant","uuid":"a3"});
+    keep_one(&mut store, 8, "in", &third);
+    let (active, meta) = store.chat_snapshot();
+    assert_eq!(meta["logEnd"], boundary);
+    assert_eq!(meta["turnSeq"], 8);
+    assert_eq!(seqs_of(&active), [4, 5, 6, 7, 8]);
+    keep_one(&mut store, 9, "out", &answer);
+    keep_one(&mut store, 10, "out", &json!({"type":"result"}));
+    append_log(&log, &third);
+    append_log(&log, &answer);
+    let (page, meta) = store.chat_snapshot();
+    assert!(page.is_empty());
+    assert_eq!(meta["logEnd"], log_size(Some(&log)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cold_refill_does_not_apply_a_divider_cut_to_another_transcript() {
+    for replace in [false, true] {
+        let dir = temp_dir("reset-noted-turn");
+        let log = dir.join("claude.jsonl");
+        let mut store =
+            RingStore::open(&dir, Some(log.clone()), 0, "claude".into(), "run".into()).unwrap();
+        let boundary = noted_exchange(&mut store, &log);
+        assert_eq!(store.chat_snapshot().1["logEnd"], boundary);
+        let path = if replace {
+            let other = dir.join("other.jsonl");
+            append_log(&other, &json!({"type":"user","uuid":"different"}));
+            store.set_log_path(other.clone());
+            other
+        } else {
+            std::fs::write(&log, "").unwrap();
+            log
+        };
+        let (page, meta) = store.chat_snapshot();
+        assert!(page.is_empty());
+        assert_eq!(meta["logEnd"], log_size(Some(&path)));
+        assert!(meta["boundaryUuid"].is_null());
+        assert_eq!(replay_vec(&mut store, 0).len(), 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

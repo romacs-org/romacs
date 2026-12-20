@@ -55,6 +55,13 @@ impl RingTurn {
 }
 
 impl RingStore {
+    fn reset_log_evidence(&mut self) {
+        self.seen_uuids.clear();
+        if let Some(last) = &mut self.last_finished {
+            last.start_log_offset = None;
+        }
+    }
+
     pub(super) fn set_log_path(&mut self, next: PathBuf) {
         if self.log_path.as_deref() != Some(next.as_path()) {
             self.verified_log_offset = if self.turns.is_empty() {
@@ -62,12 +69,24 @@ impl RingStore {
             } else {
                 0
             };
-            self.seen_uuids.clear();
+            self.reset_log_evidence();
             self.log_path = Some(next);
         }
     }
 
+    fn noted_turn(&self) -> Option<(&RingTurn, u64)> {
+        let turn = self.last_finished.as_ref().filter(|t| t.has_leading_notes)?;
+        Some((turn, turn.start_log_offset?))
+    }
+
+    pub(super) fn snapshot_turns(&self) -> impl Iterator<Item = &RingTurn> {
+        self.noted_turn().map(|(turn, _)| turn).into_iter().chain(&self.turns)
+    }
+
     pub(super) fn snapshot_boundary(&self) -> (u64, Option<String>) {
+        if let Some((turn, offset)) = self.noted_turn() {
+            return (offset, turn.start_uuid.clone());
+        }
         let Some(front) = self.turns.front() else {
             return (self.verified_log_offset, None);
         };
@@ -94,7 +113,13 @@ impl RingStore {
             if self.log_path.is_some() && !front.is_evidenced(next_start, &self.seen_uuids) {
                 break;
             }
+            // The previous turn may have flushed late. Save the exact cut before
+            // clearing UUID evidence, never the estimate from turn creation.
+            let start = front.start_uuid.as_ref().and_then(|id| self.seen_uuids.get(id)).copied();
             self.last_finished = self.turns.pop_front();
+            if let Some(last) = &mut self.last_finished {
+                last.start_log_offset = start;
+            }
         }
         if self.turns.is_empty() {
             self.seen_uuids.clear();
@@ -102,15 +127,15 @@ impl RingStore {
     }
 
     fn sync_log_evidence(&mut self) {
-        let Some(path) = self.log_path.as_deref() else { return };
-        let size = log_size(Some(path));
+        let size = log_size(self.log_path.as_deref());
         if size < self.verified_log_offset {
             self.verified_log_offset = 0;
-            self.seen_uuids.clear();
+            self.reset_log_evidence();
         }
         if size == self.verified_log_offset {
             return;
         }
+        let Some(path) = self.log_path.as_deref() else { return };
         let Ok(mut file) = File::open(path) else { return };
         let mut buf = Vec::new();
         if file.seek(SeekFrom::Start(self.verified_log_offset)).is_err()

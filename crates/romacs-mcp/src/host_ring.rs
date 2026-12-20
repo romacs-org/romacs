@@ -1,9 +1,10 @@
 //! Memory-only whole-turn ring and atomic `status.json` for `romacs-agent-host --ring`,
 //! and a journal host's hot tail: what a cold attach (`from` 0) replays of it.
 //!
-//! Keeps only what the harness log has not proven yet: the run's handshake,
-//! whole turns not yet evidenced in the log (oldest first), and unanswered
-//! asks. A finished turn is pruned only when its start `uuid` is in the log
+//! Keeps the handshake, unevidenced turns, unanswered asks and idle notes.
+//! Cold attach also keeps the last pruned turn. Chat reuses that turn when
+//! it carries leading notes that the native transcript cannot reproduce.
+//! A finished turn is pruned only when its start `uuid` is in the log
 //! and either its final wire record's `uuid` is in the log (at or after its
 //! start) or the next turn's start `uuid` is in the log (after its start).
 //!
@@ -11,7 +12,7 @@
 //! offset in `logPath`, never `null`/EOF — strictly before the oldest held
 //! turn, or the host's last verified complete newline offset when empty),
 //! all held ring records + unanswered asks, and the host's current `seq`.
-//! Nothing of the ring is written to disk, and no cap or background poll runs.
+//! Nothing of the ring is written to disk, and no background poll runs.
 
 mod classify;
 mod log;
@@ -85,6 +86,7 @@ struct RingTurn {
     start_seq: u64,
     start_uuid: Option<String>,
     start_log_offset: Option<u64>,
+    has_leading_notes: bool,
     end_uuid: Option<String>,
     finished: bool,
     records: Vec<RingEntry>,
@@ -97,6 +99,7 @@ impl RingTurn {
             start_seq,
             start_uuid,
             start_log_offset,
+            has_leading_notes: false,
             end_uuid: None,
             finished: false,
             records: Vec::new(),
@@ -697,6 +700,7 @@ impl RingStore {
         self.refresh_log();
         let start_log_offset = self.log_path.is_some().then_some(self.verified_log_offset);
         let mut turn = RingTurn::new(self.status.seq, start_uuid, start_log_offset);
+        turn.has_leading_notes = !self.pending_notes.is_empty();
         turn.records.extend(self.pending_tasks.drain(..));
         turn.records.extend(self.pending_notes.drain(..));
         turn.records.sort_unstable_by_key(|entry| entry.seq);

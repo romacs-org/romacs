@@ -330,7 +330,7 @@ impl RingStore {
         {
             consider(first.seq);
         }
-        for turn in &self.turns {
+        for turn in self.snapshot_turns() {
             if let Some(first) = turn.records.first() {
                 consider(first.seq);
             }
@@ -375,11 +375,13 @@ impl RingStore {
     }
 
     fn collect_full(&self, upto: Option<u64>) -> Vec<String> {
+        let mut turns = self.snapshot_turns();
         if self.status.state != HostState::Unstarted
             && self.status.asks.is_empty()
-            && self.turns.len() == 1
+            && let Some(turn) = turns.next()
+            && turns.next().is_none()
         {
-            return self.turns[0]
+            return turn
                 .records
                 .iter()
                 .chain(&self.pending_notes)
@@ -391,7 +393,7 @@ impl RingStore {
         if self.status.state == HostState::Unstarted {
             insert_slice(&mut merged, &self.handshake, 0, upto);
         }
-        for turn in &self.turns {
+        for turn in self.snapshot_turns() {
             insert_slice(&mut merged, &turn.records, 0, upto);
         }
         for entry in self.status.asks.values().chain(&self.pending_notes) {
@@ -415,7 +417,7 @@ impl RingStore {
         insert_slice(&mut merged, head, from, Some(upto));
         insert_slice(&mut merged, tail, from, Some(upto));
         let mut anchor_seqs = Vec::new();
-        for turn in &self.turns {
+        for turn in self.snapshot_turns() {
             if !turn_overlaps(turn, from, upto) {
                 continue;
             }
