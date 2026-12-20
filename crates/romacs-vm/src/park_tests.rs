@@ -70,6 +70,48 @@ fn a_parked_turn_resumes_in_its_own_busy_state() {
     assert_eq!(vm.mutator.quit.busy_state(), BusyState::Idle);
 }
 
+#[test]
+fn refused_quittable_call_keeps_the_timer_quit_state_in_its_handler() {
+    use crate::quit::BusyState;
+    let mut vm = Vm::new();
+    vm.share_quit_signal(Arc::new(QuitSignal::new()));
+    // Lower the limit at depth so admission fails on the protected call itself.
+    vm.eval_source_raw("(defun descend (n)
+        (if (> n 0) (descend (1- n))
+          (let ((max-lisp-eval-depth 100))
+            (romacs--call-quittable #'identity 42))))").unwrap();
+    vm.enter_non_command_busy();
+    let id = TurnId(6);
+    let step = vm.run_turn(id, "(condition-case nil (descend 110)
+        (excessive-lisp-nesting
+         (condition-case nil (accept-process-output nil 60) (quit nil))))").unwrap();
+    assert!(matches!(step, Step::Waiting(_)), "{step:?}");
+    assert_eq!(vm.owner_turns.waiting[&id].busy, Some(BusyState::NonCommand { defer_first: true }));
+    assert_eq!(vm.resume_turn(id, Woke::Quit).unwrap(), Step::Done);
+}
+
+#[test]
+fn a_quittable_call_in_a_timer_restores_the_timer_on_return_and_quit() {
+    use crate::quit::BusyState;
+    let mut vm = Vm::new();
+    vm.share_quit_signal(Arc::new(QuitSignal::new()));
+    vm.enter_non_command_busy();
+    assert_eq!(show(&mut vm, "(romacs--call-quittable #'list 1 2)"), "(1 2)");
+    assert!(!vm.quit_signal().interrupt(), "the timer still defers its first C-g");
+    let timer = BusyState::NonCommand { defer_first: false };
+    let id = TurnId(5);
+    let step = vm.run_turn(id, "(condition-case nil
+        (romacs--call-quittable #'accept-process-output nil 60)
+      (quit (condition-case nil (accept-process-output nil 60) (quit nil))))").unwrap();
+    assert!(matches!(step, Step::Waiting(_)), "{step:?}");
+    assert_eq!(vm.owner_turns.waiting[&id].busy, Some(BusyState::Command));
+    assert_eq!(vm.mutator.quit.busy_state(), timer);
+    let step = vm.resume_turn(id, Woke::Quit).unwrap();
+    assert!(matches!(step, Step::Waiting(_)), "{step:?}");
+    assert_eq!(vm.owner_turns.waiting[&id].busy, Some(timer), "the handler runs in the original timer scope");
+    assert_eq!(vm.resume_turn(id, Woke::Quit).unwrap(), Step::Done);
+}
+
 fn expired_claim_wait(holder: TurnId, waiter: TurnId, next: TurnId) -> (Vm, romacs_core::ClaimKey) {
     use crate::host::call_deadline;
     let mut vm = Vm::new();

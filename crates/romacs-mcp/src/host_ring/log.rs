@@ -1,8 +1,8 @@
 //! Match retained turns to complete lines in the harness log.
 
-use super::{RingStore, RingTurn};
-use serde_json::Value as Json;
-use std::collections::HashMap;
+use super::{RingStore, RingTurn, parse_field, push_pending};
+use serde_json::{Value as Json, json};
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -34,6 +34,19 @@ fn log_line_uuid(line: &[u8]) -> Option<String> {
 }
 
 impl RingTurn {
+    // Claude pages carry the prompt UUID. Only archive notes once their
+    // turn leaves chat replay and its prompt joins the native prefix.
+    fn archive_selections(&self, selections: &mut VecDeque<Json>) {
+        let Some(uuid) = &self.start_uuid else { return };
+        for entry in self.records.iter().take_while(|entry| entry.seq < self.start_seq) {
+            if let Some(note) = parse_field(&entry.text, "note")
+                && note["type"] == "selection"
+            {
+                push_pending(selections, json!({"uuid": uuid, "note": note}));
+            }
+        }
+    }
+
     fn is_evidenced(&self, next_start: Option<&str>, seen: &HashMap<String, u64>) -> bool {
         let offset = |id: &str| seen.get(id).copied();
         let floor = match self.start_uuid.as_deref() {
@@ -63,6 +76,7 @@ impl RingStore {
                 0
             };
             self.seen_uuids.clear();
+            self.native_selections.clear();
             self.log_path = Some(next);
         }
     }
@@ -91,8 +105,13 @@ impl RingStore {
                 break;
             }
             let next_start = self.turns.get(1).and_then(|t| t.start_uuid.as_deref());
-            if self.log_path.is_some() && !front.is_evidenced(next_start, &self.seen_uuids) {
-                break;
+            if self.log_path.is_some() {
+                if !front.is_evidenced(next_start, &self.seen_uuids) {
+                    break;
+                }
+                if self.status.harness == "claude" {
+                    front.archive_selections(&mut self.native_selections);
+                }
             }
             self.last_finished = self.turns.pop_front();
         }
@@ -107,6 +126,7 @@ impl RingStore {
         if size < self.verified_log_offset {
             self.verified_log_offset = 0;
             self.seen_uuids.clear();
+            self.native_selections.clear();
         }
         if size == self.verified_log_offset {
             return;

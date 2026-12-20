@@ -56,9 +56,8 @@ TMPDIR, with fake_harness.py speaking Claude Code's stream-json in place of
              configuration directories two sessions.
   logging    a server keeps its own session record: errors with their
              functions, slow commands, its end.
-  board_keys  the agent board by real keys: RET on a project opens its
-             first row (a transcript, in the Settled section, where it has
-             no thread), "more" shows
+  board_keys  the agent board by real keys: RET opens a thread or a
+             transcript in Settled, "more" shows
              every transcript, a thread gone since the board was drawn is
              said so and the board drawn again.
   chat_menu  the chat's actions menu by its key, its workers at work,
@@ -113,6 +112,8 @@ import time
 import zlib
 
 import parity_live
+from agent_tour import (OPENED_PAGE, REFUSED_IN_TOUR, RELAY_ONLY, TREE, browser_ready,
+                        browser_tour, missing_tools, tour, tour_pdf, tour_web)
 from romacs_mcp_client import RomacsMcp
 import server_live
 from server_live import Server, lisp
@@ -149,7 +150,6 @@ def until(predicate, seconds, what):
             outlasted(what, time.time() - started, seconds)
 
 HARNESS = Path(__file__).resolve().parent / 'fake_harness.py'
-TREE = Path(__file__).resolve().parents[3]
 CODEX = Path(__file__).resolve().parent / 'fake_codex.py'
 RPC = Path(__file__).resolve().parent / 'fake_rpc.py'
 RPC_DRIVER = Path(__file__).resolve().parent / 'fakerpc.el'
@@ -307,15 +307,15 @@ class Agents(Server):
             return f'(state unreadable: {error!r})'
 
     def journal(self, sid):
-        """SID's records, as the editor reads them wherever they are kept:
-        its journal, or the agents' database once they are moved there.
+        """SID's retained records in order, from its live ring or journal.
         Written to a file, not printed: a session's records outgrow what one
         eval may print."""
         out = self.root / 'journal.json'
-        self.eval(f'(let ((session {self.s(sid)}) (records nil) (coding-system-for-write (quote utf-8))) '
-                  '(when session (romacs-agent--read-journal session (lambda (record) (push record records)))) '
+        self.eval(f'(let* ((session {self.s(sid)}) (coding-system-for-write (quote utf-8)) '
+                  '(records (when session (if (romacs-agent--ring-host-p session) '
+                  '(plist-get (romacs-agent--fetch-ring session) :records) (romacs-agent--journal-records session))))) '
                   f'(with-temp-file {lisp(out)} '
-                  '(insert (decode-coding-string (json-serialize (vconcat (nreverse records))) (quote utf-8)))) t)')
+                  '(insert (decode-coding-string (json-serialize (vconcat records)) (quote utf-8)))) t)')
         try:
             return json.loads(out.read_text(encoding='utf-8'))
         finally:
@@ -374,12 +374,15 @@ def session(args, base):
         # Asked, not allowed: the default allows every tool call unasked.
         a.eval("(setq romacs-agent-approval-policy 'ask)")
         sid = a.start('say hello from the fake harness')
+        until(lambda: a.results(sid), 30, 'hello answered')
         a.idle(sid)
         a.eval('(with-current-buffer (get-buffer-create "notes") (erase-buffer) (insert "alpha beta\\n") t)')
         a.send(sid, 'call romacs_buffer_read {"instance": "?", "name": "notes", "start": 1, "maxChars": 100}')
+        a.called('romacs_buffer_read')
         a.idle(sid)
         a.send(sid, 'call romacs_buffer_edit {"instance": "?", "name": "notes", '
                     '"edits": [{"start": 1, "end": 6, "text": "ALPHA"}]}')
+        a.called('romacs_buffer_edit')
         a.idle(sid)
         edited = a.eval('(with-current-buffer "notes" (buffer-string))')
         answered = len(a.results(sid))
@@ -393,7 +396,7 @@ def session(args, base):
         a.idle(sid)
         approval = next(e['answer'] for e in a.logged() if 'approval' in e)
         a.send(sid, 'slow 200')
-        time.sleep(1)
+        until(lambda: a.state(sid) == 'running', 30, 'slow turn running')
         interrupted_at = time.time()
         a.eval(f'(romacs-agent-interrupt {a.s(sid)})')
         a.idle(sid)
@@ -425,15 +428,16 @@ def survive(args, base):
     try:
         a.up()
         sid = a.start('say ready')
+        until(lambda: a.results(sid), 30, 'ready answered')
         a.idle(sid)
         a.send(sid, 'call romacs_eval {"instance": "?", "code": "(emacs-pid)"}')
+        until(lambda: str(a.pid) in a.results(sid), 30, 'first eval answered')
         a.idle(sid)
         pid_before = a.harness_pid(sid)
         a.send(sid, 'slow 60')
-        time.sleep(1)
+        until(lambda: a.state(sid) == 'running', 30, 'slow turn running')
         a.client('--stop=none')
         until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
-        time.sleep(1)
         a.restart()
         until(lambda: 'slow done' in a.results(sid), 30, 'the turn completed')
         a.idle(sid)
@@ -447,7 +451,7 @@ def survive(args, base):
         chat = a.chat(sid)
         result = {'harness_pid_same': a.harness_pid(sid) == pid_before and harness_alive,
                   'eval_after_restart': new_pid, 'server_pid': a.pid, 'instance_retries': len(retries),
-                  'chat_has_turn_end': 'line 60' in chat and 'slow done' not in chat or 'done' in chat}
+                  'chat_has_turn_end': 'line 60' in chat}
         # The harness ended (stopped), then resumed on its conversation.
         a.eval(f'(romacs-agent-stop {a.s(sid)})')
         until(lambda: a.state(sid) in ('ended', 'detached'), 15, 'session ended')
@@ -459,7 +463,8 @@ def survive(args, base):
         reply = until(lambda: (lambda r: len(r) > answered and r[-1])(a.results(sid)), 30, 'resumed answered')
         resumed = [e for e in a.logged() if 'started' in e][-1]
         result['resumed'] = '--resume' in resumed['argv'] and resumed['started'] == sid and reply == 'resumed'
-        result['ok'] = result['harness_pid_same'] and new_pid == str(a.pid) and len(retries) <= 1 and result['resumed']
+        result['ok'] = (result['harness_pid_same'] and new_pid == str(a.pid) and len(retries) <= 1
+                        and result['chat_has_turn_end'] and result['resumed'])
         return result
     finally:
         a.close()
@@ -474,8 +479,10 @@ def renew(args, base):
     try:
         a.up()
         sid = a.start('say ready')
+        until(lambda: 'ready' in a.results(sid), 30, 'ready answered')
         a.idle(sid)
         a.send(sid, 'say before')
+        until(lambda: 'before' in a.results(sid), 30, 'before answered')
         a.idle(sid)
         # Its only session: a renewed run is logged under its new conversation.
         runs = lambda: [e for e in a.logged() if 'started' in e]
@@ -504,15 +511,10 @@ def renew(args, base):
         argv = runs()[-1]['argv']
         a.idle(sid, 60)
         a.send(sid, 'say after')
+        until(lambda: any(e.get('claude') == native and e['input'].endswith('say after')
+                          for e in a.logged()), 15, 'renewed harness received the message')
         a.idle(sid, 60)
-        # The record of the message the brief went with, once written to
-        # the store (the writer's, a moment after).
-        briefed = lambda: [r for r in a.journal(sid) if isinstance(r.get('in'), dict) and r['in'].get('romacsBrief')]
-        try:
-            until(lambda: briefed(), 15, 'the briefed message recorded')
-        except RuntimeError:
-            pass
-        briefed = briefed()
+        briefed = [r for r in a.journal(sid) if isinstance(r.get('in'), dict) and r['in'].get('romacsBrief')]
         result = {'outcome': outcome, 'native': native, 'new_conversation': native != sid,
                   'session_id': argv[argv.index('--session-id') + 1] if '--session-id' in argv else None,
                   'resumed_old': '--resume' in argv, 'briefed': len(briefed), 'main_reads': main_reads, 'workers': workers}
@@ -668,24 +670,24 @@ def budget(args, base):
         # A call that ends before its 300 ms budget; the budget then passes
         # while the next command, a second long, runs: it must not be quit.
         a.send(sid, 'call romacs_eval {"instance": "?", "code": "1", "budgetMs": 300}')
+        quick = a.called('romacs_eval')
         a.idle(sid)
         after = a.eval('(let ((end (+ (float-time) 1)) (n 0)) (while (< (float-time) end) (setq n (1+ n))) (if (> n 0) 2000000 0))')
         a.keyboard_ready()
-        time.sleep(1.5)  # the readiness probe's C-g presses, all taken
         mark = a.root / 'running.txt'
         busy = f'(progn (write-region "x" nil {lisp(mark)}) (let ((end (+ (float-time) 10))) (while (< (float-time) end))) 1)'
         a.send(sid, 'call romacs_eval {"instance": "?", "code": ' + json.dumps(busy) + ', "budgetMs": 0}')
         until(lambda: mark.exists(), 20, 'agent eval running')
-        time.sleep(.3)
         pressed = time.time()
         a.keys('-M', 'ctrl', '-k', 'g', '-m', 'ctrl')
-        until(lambda: any(e.get('tool') == 'romacs_eval' and e['t'] > pressed for e in a.logged()), 15, 'eval quit')
-        quit = next(e for e in reversed(a.logged()) if e.get('tool') == 'romacs_eval')
-        quit['seconds'] = quit['t'] - pressed
-        result = {'budget_seconds': round(spent['seconds'], 3), 'budget_server_ms': server_ms, 'budget_text': spent['text'][:80], 'next_command': after,
-                  'cg_seconds': round(quit['seconds'], 3), 'cg_text': quit['text'][:80]}
-        result['ok'] = (server_ms is not None and server_ms < 1100 and spent['text'].startswith('Deadline:') and after == '2000000'
-                        and quit['seconds'] < .5 and 'Quit' in quit['text'])
+        reply = a.called('romacs_eval', 15)
+        elapsed = reply['t'] - pressed
+        result = {'budget_seconds': round(spent['seconds'], 3), 'budget_server_ms': server_ms, 'budget_text': spent['text'][:80],
+                  'quick_text': quick['text'][:80], 'next_command': after,
+                  'cg_seconds': round(elapsed, 3), 'cg_text': reply['text'][:80], 'cg_error': reply['error']}
+        result['ok'] = (server_ms is not None and server_ms < 1100 and spent['text'].startswith('Deadline:')
+                        and not quick['error'] and quick['text'] == '1' and after == '2000000'
+                        and 0 < elapsed < .5 and reply['error'] and reply['text'] == 'Quit')
         return result
     finally:
         a.close()
@@ -1037,158 +1039,6 @@ def unit(args, base):
         subprocess.run(['systemctl', '--user', 'stop', a.unit], capture_output=True)
         a.close()
 
-# Every Romacs MCP tool, once, with a check of its result: (tool, arguments,
-# check).  `tools' (fake harness) and `real' (Claude Code) both run it; a
-# tool the endpoint offers that is missing here fails the tour.
-# Tools the tour leaves to their own workflows: a restart ends the tour's
-# server (`restart'); gnosis's tools need its fixture database (`gnosis');
-# romacs_attach journals into a live chat (romacs-agent-attach-tests.el,
-# `mcp_tour'); romacs_dev_check checks a Romacs source tree
-# (romacs-mcp-dev-tests.el, `mcp_tour').
-ELSEWHERE = ['romacs_restart_request', 'romacs_restart', 'romacs_attach', 'romacs_dev_check']
-
-
-def tour_pdf():
-    """A PDF of one page that says `A kidney page'."""
-    content = b'BT /F1 24 Tf 72 700 Td (A kidney page) Tj ET'
-    objects = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-               b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R'
-               b' /Resources << /Font << /F1 5 0 R >> >> >>',
-               b'<< /Length %d >>\nstream\n%s\nendstream' % (len(content), content),
-               b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
-    out, offsets = b'%PDF-1.4\n', []
-    for number, body in enumerate(objects, 1):
-        offsets.append(len(out))
-        out += b'%d 0 obj\n%s\nendobj\n' % (number, body)
-    table = b''.join(b'%010d 00000 n \n' % offset for offset in offsets)
-    return out + (b'xref\n0 %d\n0000000000 65535 f \n%strailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n'
-                  % (len(objects) + 1, table, len(objects) + 1, len(out)))
-
-
-# The page browser_open answers with, which the browser steps after it act on.
-OPENED_PAGE = '<the page browser_open returned>'
-
-
-def browser_ready():
-    """Whether the browser tools can run here: the system's CEF, which the
-    browser helper Romacs ships loads, where `romacs-browser-cef-path' looks
-    by default.  Without it they are left out."""
-    return any(Path(d, 'libcef.so').exists() for d in ('/usr/lib/cef', '/usr/lib64/cef', '/usr/local/lib/cef'))
-
-
-def tour_web(work):
-    """Two local pages that link each other: the first file:// URL."""
-    (work / 'tour-two.html').write_text('<!doctype html><title>Tour two</title><p>the second page</p>'
-                                        '<a href="tour.html">back home</a>')
-    (work / 'tour.html').write_text('<!doctype html><title>Tour</title><p>a toured page</p>'
-                                    '<a href="tour-two.html">to two</a>')
-    return (work / 'tour.html').resolve().as_uri()
-
-
-def browser_tour(work):
-    """The browser tools' steps: open a local page, read it, follow its link
-    (the answer waits for the page the click loads), come back, show it,
-    look at it, script it, and close it."""
-    url = tour_web(work)
-    return [
-        ('browser_open', {'url': url}, lambda t: '"title":"Tour"' in t and '"page"' in t),
-        ('browser_pages', {}, lambda t: 'tour.html' in t),
-        ('browser_snapshot', {'page': OPENED_PAGE}, lambda t: 'a toured page' in t and '"elements":"0 link ' in t),
-        ('browser_act', {'page': OPENED_PAGE, 'ref': 0, 'action': 'click'}, lambda t: '"title":"Tour two"' in t),
-        ('browser_navigate', {'page': OPENED_PAGE, 'go': 'back'}, lambda t: '"title":"Tour"' in t),
-        ('browser_show', {'page': OPENED_PAGE}, lambda t: 'tour.html' in t),
-        ('browser_screenshot', {'page': OPENED_PAGE}, lambda t: '"path"' in t and '.png' in t),
-        ('browser_eval', {'page': OPENED_PAGE, 'expression': 'document.title'}, lambda t: '"value":"Tour"' in t),
-        ('browser_cdp', {'page': OPENED_PAGE, 'method': 'Runtime.evaluate',
-                         'params': {'expression': '6*7', 'returnByValue': True}}, lambda t: '42' in t),
-        ('browser_close', {'page': OPENED_PAGE}, lambda t: '"closed":true' in t),
-    ] if browser_ready() else []
-
-
-def tour(work, delegate_target):
-    page = str(work / 'tour.txt')
-    (work / 'tour.pdf').write_bytes(tour_pdf())
-    return browser_tour(work) + [
-        ('romacs_identity', {}, lambda t: '"instance"' in t),
-        ('romacs_eval', {'code': '(+ 1 2)'}, lambda t: t.strip() == '3'),
-        ('romacs_help', {}, lambda t: t.startswith('core:') and 'romacs_delegate_task' in t),
-        ('romacs_buffer_list', {'offset': 0, 'limit': 32}, lambda t: '"notes"' in t),
-        ('romacs_buffer_read', {'name': 'notes', 'start': 1, 'maxChars': 100}, lambda t: 'alpha beta' in t),
-        ('romacs_buffer_edit', {'name': 'notes', 'edits': [{'start': 1, 'end': 6, 'text': 'ALPHA'}]}, lambda t: '"tick"' in t),
-        ('romacs_visit', {'path': page}, lambda t: '"tour.txt"' in t),
-        ('romacs_file_write', {'path': page, 'text': 'written by the tour\n', 'save': True}, lambda t: '"saved":true' in t),
-        ('document_open', {'file': str(work / 'tour.pdf'), 'page': 1, 'mark': 'kidney'}, lambda t: '"marked":1' in t),
-        ('document_view', {}, lambda t: '"tour.pdf"' in t or 'tour.pdf' in t),
-        ('document_read', {'file': str(work / 'tour.pdf'), 'pages': '1'}, lambda t: 'kidney' in t),
-        ('document_page_image', {'file': str(work / 'tour.pdf'), 'page': 1, 'rect': [0, 50, 400, 150], 'words': True},
-         lambda t: '"path"' in t and '"area"' in t and 'kidney' in t),
-        ('document_search', {'file': str(work / 'tour.pdf'), 'text': 'kidney'}, lambda t: '"snippet"' in t),
-        ('document_outline', {'file': str(work / 'tour.pdf')}, lambda t: '"headings"' in t),
-        ('document_note', {'file': str(work / 'tour.pdf'), 'page': 1, 'quote': 'kidney', 'note': 'toured'}, lambda t: '"found":true' in t),
-        ('document_notes', {'file': str(work / 'tour.pdf')}, lambda t: 'toured' in t),
-        ('document_mark', {'file': str(work / 'tour.pdf')}, lambda t: '"page"' in t),
-        ('romacs_observe', {'maxRows': 5}, lambda t: len(t) > 2),
-        ('romacs_context', {}, lambda t: '"context"' in t and '"domains"' in t),
-        ('romacs_send_keys', {'keys': 'C-f'}, lambda t: True),
-        ('romacs_wait_idle', {'timeout': 5}, lambda t: True),
-        ('romacs_call_outcome', {'id': 1}, lambda t: '"outcome"' in t),
-        ('romacs_restart_status', {}, lambda t: '"state"' in t),
-        ('romacs_orchestrator_capabilities', {}, lambda t: '"codex"' in t and '"providers"' in t),
-        ('romacs_limits', {}, lambda t: '"harnesses"' in t),
-        ('romacs_dev_guide', {'query': 'car'}, lambda t: 'car' in t),
-        ('romacs_lint', {'code': '(car)'}, lambda t: any(f['rule'] == 'arity' for f in json.loads(t)['findings'])),
-        ('romacs_usage_query', {}, lambda t: '"errors"' in t and '"slow"' in t and '"noise"' in t),
-        # A plan of loading one Lisp file: what it would do, nothing loaded.
-        ('romacs_live_update', {'files': [str(work / 'tour-live.el')], 'plan': True},
-         lambda t: '"plan":true' in t and 'tour-live.el' in t),
-        # This tree's runner on a library with no suites: it runs, and says so.
-        ('romacs_live_test', {'worktree': str(TREE), 'modules': ['romacs-live-tour-none']},
-         lambda t: 'No suite ran for romacs-live-tour-none' in t and '"passed":false' in t),
-        ('romacs_option_search', {'query': 'kill-ring'}, lambda t: 'kill-ring-max' in t),
-        ('romacs_option_describe', {'name': 'kill-ring-max'}, lambda t: 'kill-ring-max' in t),
-        ('romacs_option_set', {'name': 'kill-ring-max', 'value': '61'}, lambda t: '61' in t),
-        # Saved in the live image, never in a file.
-        ('romacs_option_save', {'name': 'kill-ring-max', 'value': '62'},
-         lambda t: '62' in t and '"persists":"image"' in t),
-        ('romacs_delegate_task', {'task': delegate_target['task'], 'role': 'review', 'mode': 'wait',
-                                  'target': delegate_target['target'], 'clientRequestId': 'tour-review'},
-         lambda t: '"completed"' in t and 'APPROVE' in t),
-        ('romacs_task_status', {'taskId': '<the taskId romacs_delegate_task returned>'}, lambda t: '"completed"' in t),
-        ('romacs_task_read', {'taskId': '<the same taskId>', 'view': 'activity'}, lambda t: '"items"' in t),
-        ('romacs_task_list', {}, lambda t: '"tasks"' in t),
-        ('romacs_task_watch', {'taskId': '<the same taskId>', 'file': 'tour.txt', 'stop': True}, lambda t: '"watching":[]' in t),
-        ('romacs_task_switch', {'taskId': '<the same taskId>', 'effort': 'low'}, lambda t: '"taskId"' in t),
-        ('romacs_task_send', {'taskId': '<the same taskId>', 'message': 'say again'}, lambda t: '"taskId"' in t),
-        ('romacs_task_renew', {'taskId': '<the same taskId>', 'why': 'the tour'}, lambda t: '"taskId"' in t),
-        # Its own task already: adopting it again sets its wake rule.
-        ('romacs_task_adopt', {'taskId': '<the same taskId>', 'wake': 'end'},
-         lambda t: '"previousParent"' in t and '"wake":"end"' in t),
-        ('romacs_orchestration_issues', {'hours': 1}, issues_summary),
-        # Refused, and says why: the tour's task asked nothing.
-        ('romacs_task_answer', {'taskId': '<the same taskId>', 'requestId': 'r-none'},
-         lambda t: 'No such approval request' in t),
-        ('romacs_task_cancel', {'taskId': '<the same taskId>'}, lambda t: '"cancelled"' in t),
-        # Refused, and says why: the tour's session received no message.
-        ('romacs_task_reply', {'messageId': 'm-none', 'text': 'hello'},
-         lambda t: 'No message m-none' in t and 'no received message ids' in t),
-    ]
-
-
-# Tour steps whose call is refused, its refusal checked.
-REFUSED_IN_TOUR = {'romacs_task_reply', 'romacs_task_answer'}
-
-
-def issues_summary(text):
-    """Whether TEXT is romacs_orchestration_issues's summary: how many, by
-    kind, and where they are logged."""
-    try:
-        summary = json.loads(text)
-    except ValueError:
-        return False
-    return (isinstance(summary, dict) and isinstance(summary.get('total'), int)
-            and isinstance(summary.get('kinds'), list) and isinstance(summary.get('log'), str))
-
-
 DIFF = """--- a/greet.py
 +++ b/greet.py
 @@ -1,2 +1,2 @@
@@ -1246,8 +1096,7 @@ def tools(args, base):
                 page_id = json.loads(call['text'])['page']
         checked = {tool: (name == tool and bool(error) == (tool in REFUSED_IN_TOUR) and check(text))
                    for (tool, _, check), (name, text, error) in zip(steps, results)}
-        missing = sorted(set(offered(a)) - set(checked) - set(ELSEWHERE) - {t for t in offered(a) if t.startswith('gnosis_')}
-                         - ({t for t in offered(a) if t.startswith('browser_')} if not browser_ready() else set()))
+        missing = missing_tools(offered(a), checked)
         result = {'checked': checked, 'not_in_tour': missing,
                   'notes': a.eval('(with-current-buffer "notes" (buffer-string))'),
                   'file': (a.work / 'tour.txt').read_text(),
@@ -1260,7 +1109,7 @@ def tools(args, base):
 
 def reap(args, base):
     """A finished delegated task keeps no processes: reaped after its idle
-    time, it reads idle and completed (on the board too, not ended); a
+    time, it reads idle and completed, settled on the board; a
     task_send, and what a watch tells it, run its harness again on its own
     conversation.  The user's own session, which no session delegated, is
     never reaped."""
@@ -1293,10 +1142,16 @@ def reap(args, base):
                     'status': a.eval(f'(romacs-agent-tools--status (romacs-agent-summary {lisp_text(child)}))').strip('"'),
                     'board': a.eval(f'(romacs-agent-ui--state-key {a.s(child)})')}
 
+        def reply():
+            return parity_live.read_sexp(a.eval(f'(romacs-agent-reply {a.s(child)})'))
+
         until(asleep, 30, 'task reaped')
         first = runs()[-1]
         until(lambda: harness_gone(first), 15, 'reaped harness ended')
         reaped = looks()
+        # A reaped host takes its ring with it. Read each answer before
+        # resuming, and check each harness's own record of the input.
+        replies = [reply()]
         # A message from its parent: its conversation goes on.
         a.send(parent, 'call romacs_task_send ' + json.dumps({'taskId': child, 'message': 'say second'}))
         until(lambda: len(runs()) >= 2, 30, 'resumed by task_send')
@@ -1304,24 +1159,27 @@ def reap(args, base):
         a.idle(child, 60)
         until(asleep, 30, 'reaped again')
         until(lambda: harness_gone(second), 15, 'second harness ended')
+        replies.append(reply())
         # What a watch tells it (romacs-agent-tools--tell) resumes it the same way.
         a.eval(f'(romacs-agent-tools--tell {a.s(child)} "say third")')
         until(lambda: len(runs()) >= 3, 30, 'resumed by a tell')
         third = runs()[-1]
+        until(lambda: reply() == 'third', 60, 'tell answered')
         a.idle(child, 60)
-        replies = a.results(child) if a.journal(child) else None
-        # Each resumed harness took its message: the task_send's (wrapped as
-        # one from another session) and the tell's.
-        inputs = [json.dumps(r['in']) for r in a.journal(child) if 'in' in r]
-        received = [any(word in i for i in inputs) for word in ('say second', 'say third')]
+        replies.append(reply())
+        seen = [e for e in a.logged() if e.get('session') == child and 'seen' in e]
+        received = [word in e['seen'].splitlines() for word, e in zip(('say first', 'say second', 'say third'), seen)]
         parent_alive = a.eval(f'(and (process-live-p (romacs-agent-connection {a.s(parent)})) (not (romacs-agent-stopped {a.s(parent)})))') == 't'
         resumed = [r['argv'][r['argv'].index('--resume') + 1] if '--resume' in r['argv'] else None for r in (second, third)]
         result = {'reaped': reaped, 'first_argv_session': first['argv'][first['argv'].index('--session-id') + 1]
                   if '--session-id' in first['argv'] else None,
                   'resumed_on': resumed, 'parent_alive': parent_alive, 'received': received, 'replies': replies}
-        result['ok'] = (reaped == {'state': 'idle', 'status': 'completed', 'board': 'idle'}
+        result['ok'] = (reaped == {'state': 'idle', 'status': 'completed', 'board': 'settled'}
                         and resumed == [child, child] and first.get('started') == child and parent_alive
-                        and received == [True, True] and replies is not None and len(replies) == 3 and replies[2] == 'third')
+                        and [e['pid'] for e in seen] == [first['pid'], second['pid'], third['pid']]
+                        and received == [True, True, True]
+                        # The first prompt also carries the delegation instructions.
+                        and replies == [seen[0]['seen'].removeprefix('say '), 'second', 'third'])
         return result
     finally:
         a.close()
@@ -1380,14 +1238,27 @@ def delegate(args, base):
                                  'clientRequestId': 't1'})
         until(lambda: any(expired['taskId'] in e.get('wake', '') for e in a.logged()), 30, 'expired wait woken')
         # A child that ends while no server runs: the next server wakes its parent.
-        missed = delegate_call({'task': 'slow 3', 'target': {'provider': 'codex'}, 'clientRequestId': 'm1'})
+        release = a.root / 'release'
+        missed = delegate_call({'task': f'wait {release}', 'target': {'provider': 'codex'}, 'clientRequestId': 'm1'})
+        child = a.home / '.local/state/romacs/agents' / missed['taskId']
+        until(lambda: any(e['prompt'] == f'wait {release}' for e in a.codex_runs()), 20, 'missed child ran')
         a.client('--stop=none')
         until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
-        until(lambda: any(e['prompt'] == 'slow 3' for e in a.codex_runs()), 20, 'missed child ran')
-        time.sleep(4)
+        status = child / 'status.json'
+        if json.loads(status.read_text())['doneSeq']:
+            raise RuntimeError('child finished before release')
+        release.touch()
+        done = until(lambda: json.loads(status.read_text())['doneSeq'], 4, 'child finished offline')
         a.restart()
-        until(lambda: any(missed['taskId'] in e.get('wake', '') for e in a.logged()), 30, 'missed wake delivered')
-        time.sleep(1)
+        until(lambda: any(missed['taskId'] in e.get('wake', '') and '[completed, 8 chars]:\nreleased' in e['wake']
+                          for e in a.logged()), 30, 'missed wake delivered')
+        receipt = child / 'woken'
+        until(lambda: receipt.exists() and receipt.read_text() == str(done), 1, 'missed wake recorded')
+        a.idle(parent)
+        a.client('--stop=none')
+        until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
+        a.restart()
+        unloaded = a.eval(f'(null (romacs-agent-loaded {lisp_text(missed["taskId"])}))')
         cancelled_after = a.eval(f'(romacs-agent-tools--status (romacs-agent-summary {lisp_text(cancelled["taskId"])}))')
         wakes = [e['wake'] for e in a.logged() if 'wake' in e]
         result = {'waited': {k: waited.get(k) for k in ('status', 'result', 'provider', 'model', 'role')},
@@ -1397,7 +1268,7 @@ def delegate(args, base):
                   'follow_up': follow['prompt'] == 'say second turn', 'turn_options': [run['model'], run['effort']],
                   'cancel': cancel.get('status'), 'cancelled_after_restart': cancelled_after,
                   'interrupted': interrupted, 'expired_wait': expired.get('waitTimedOut'), 'wakes': len(wakes),
-                  'cancelled_woke': any(cancelled['taskId'] in w for w in wakes)}
+                  'cancelled_woke': any(cancelled['taskId'] in w for w in wakes), 'unloaded_after_replay': unloaded}
         result['ok'] = (waited['status'] == 'completed' and waited['result'] == 'reviewed'
                         and run['codex_home'] == str(home) and run['model'] == 'm-test' and run['effort'] == 'low'
                         and result['same_request_same_task'] and asynced['status'] == 'running'
@@ -1407,7 +1278,7 @@ def delegate(args, base):
                         # A wake per child turn end no wait answered, each with its own result: the
                         # async child, the waited child's follow-up, the expired wait, the missed one
                         # (a replay repeats none), and the interrupted child's failed run and next turn.
-                        and woken_ids(wakes, [asynced, waited, expired, missed], stopped))
+                        and unloaded == 't' and woken_ids(wakes, [asynced, waited, expired, missed], stopped))
         return result
     finally:
         a.close()
@@ -2145,12 +2016,12 @@ def restart(args, base, bus=None, race=False):
         idle_codex = a.start('say codex ready', 'codex')
         a.idle(idle_codex)
         old_pid, harness = a.pid, a.harness_pid(requester)
-        # The Codex session is told too, as if it had asked.
-        (a.home / '.local/state/romacs/agents' / idle_codex / 'restart-wake').write_text('')
+        # A second requester uses the wake file. Only the supervisor's
+        # requester below gets a file containing 'verdict'.
+        a.eval(f"""(progn (romacs-agent-mark {lisp_text(idle_codex)} 'wake t)
+                    (write-region "" nil (romacs-agent-tools--restart-wake-file {a.s(idle_codex)}) nil 'silent))""")
         a.send(requester, 'call romacs_restart_request ' + json.dumps({'target': str(target), 'delay': 1}))
-        asked = None
-        until(lambda: any(e.get('tool') == 'romacs_restart_request' for e in a.logged()), 30, 'requested')
-        asked = next(e for e in a.logged() if e.get('tool') == 'romacs_restart_request')
+        asked = a.called('romacs_restart_request')
 
         def new_pid():
             # Never starting a server (unless racing): the successor must be the one to.
@@ -2170,15 +2041,16 @@ def restart(args, base, bus=None, race=False):
         # The requester is told the supervisor's verdict, once.
         until(lambda: any(e.get('wake', '').startswith('Romacs restart ') for e in a.logged()), 120, 'requester told')
         told = next(e['wake'] for e in a.logged() if e.get('wake', '').startswith('Romacs restart '))
-        verdicts = [e['wake'] for e in a.logged() if e.get('wake', '').startswith('Romacs restart')]
         records = sorted((a.home / '.local/state/romacs/restarts').glob('*[0-9].json'))
         record = json.loads(records[-1].read_text()) if records else {}
         until(lambda: any(e.get('prompt', '').startswith('Romacs restarted') for e in a.codex_runs()), 30, 'codex told')
-        codex_told = next(e['prompt'] for e in a.codex_runs() if e.get('prompt', '').startswith('Romacs restarted'))
+        codex_told, = [e['prompt'] for e in a.codex_runs() if e.get('prompt', '').startswith('Romacs restarted')]
+        verdicts = [e['wake'] for e in a.logged() if e.get('wake', '').startswith('Romacs restart')]
         carried = a.eval('(and (get-buffer "notes") (with-current-buffer "notes" (buffer-string)))')
         runtime = a.eval('(getenv "ROMACS_RUNTIME_ROOT")')
         served = a.eval('romacs-server-name')
-        wake_files = [p for p in (a.home / '.local/state/romacs/agents').glob('*/restart-wake')]
+        agents = a.home / '.local/state/romacs/agents'
+        wake_files = [*agents.glob('*/restart-wake'), *agents.glob('marks/*.wake')]
         result = {'in_unit': in_unit, 'unit_after': bus and subprocess.run(
                       ['systemctl', '--user', 'is-active', a.unit], capture_output=True, text=True).stdout.strip(),
                   'asked': asked['text'][:200], 'old_pid': old_pid, 'new_pid': a.pid, 'harness_same': a.harness_pid(requester) == harness,
@@ -2508,24 +2380,24 @@ def unicode(args, base):
         a.up()
         a.work.mkdir(parents=True, exist_ok=True)
         sid = a.start(f'say {UNICODE}')
+        results = until(lambda: a.results(sid), 30, 'Unicode reply')
         a.idle(sid)
         chat = a.chat(sid)
         journal = a.journal(sid)
         sent = next((r['in'] for r in journal if isinstance(r.get('in'), dict) and r['in'].get('type') == 'user'), {})
         sent_text = (sent.get('message') or {}).get('content')
-        results = a.results(sid)
         title = a.eval(f'(romacs-agent-title {a.s(sid)})')
         buffer_name = a.eval(f'(buffer-name (romacs-agent-log-chat {a.s(sid)}))')
         # A tool's input and output.
         a.send(sid, 'call romacs_eval ' + json.dumps({'instance': '?', 'code': f'(concat "{UNICODE}")'}))
-        a.idle(sid)
         evaluated = a.called('romacs_eval')
+        a.idle(sid)
         # A raw byte in a buffer a tool reads.
         a.eval('(with-current-buffer (get-buffer-create "raw") (erase-buffer) '
                f'(insert "a" (unibyte-string 255) "b {UNICODE}") t)')
         a.send(sid, 'call romacs_buffer_read ' + json.dumps({'instance': '?', 'name': 'raw', 'start': 1, 'maxChars': 100}))
-        a.idle(sid)
         read = a.called('romacs_buffer_read')
+        a.idle(sid)
         chat_after = a.chat(sid)
         # A session in a non-ASCII directory, the editor's locale Latin-1:
         # the harness starts there all the same.
@@ -2533,11 +2405,13 @@ def unicode(args, base):
         odd.mkdir()
         other = a.eval(f'(let ((locale-coding-system (quote latin-1)) (default-process-coding-system (quote (latin-1 . latin-1)))) '
                        f'(romacs-agent-id (romacs-agent-start {lisp_text(str(odd))} "say ok")))').strip('"')
+        until(lambda: a.results(other), 30, 'non-ASCII directory reply')
         a.idle(other)
-        started_in = next((e.get('cwd') for e in a.logged() if e.get('started') == other), None)
+        started_in = next(e['cwd'] for e in a.logged() if e.get('started') == other)
         # A Codex turn.
         a.codex_instance()
         codex = a.start(f'say {UNICODE}', 'codex')
+        until(lambda: a.eval(f'(romacs-agent-reply {a.s(codex)})') != 'nil', 30, 'Codex reply')
         a.idle(codex)
         codex_reply = a.eval(f'(romacs-agent-reply {a.s(codex)})')
         # The manifest's title after a restart.
@@ -2660,10 +2534,14 @@ def mcp_tour(args, base):
     romacs_eval and romacs_help; observe's buffers are counts by kind, and
     names (a private chat's only with private) when asked.  Gnosis's tools,
     with no session or database here, answer their refusals."""
-    a = Agents(args, base, 'to')
+    a = Agents(args, base, 'to', {'ROMACS_MAIL_ALLOW_RCPT': ''})
     try:
         a.up()
-        a.work.mkdir(parents=True, exist_ok=True)
+        # Empty, read-only Maildir, no accounts, private runtime and index.
+        mail = a.work / 'Mail'
+        mail.mkdir()
+        a.eval(f"(progn (require 'romacs-mail) (setq romacs-mail-root {lisp(mail)} "
+               "romacs-mail-accounts nil romacs-mail-readonly t) t)")
         with RomacsMcp.for_server(a, agent_tools=True) as mcp:
             instructions = mcp.server.get('instructions', '')
             names = mcp.tools()
@@ -2676,6 +2554,11 @@ def mcp_tour(args, base):
             (a.work / 'tour-live.el').write_text(TOUR_LIVE)
             book = a.work / 'tour.pdf'
             book.write_bytes(tour_pdf())
+            relay = {
+                **RELAY_ONLY,
+                'romacs_attach': ({'paths': []}, True, 'reply: you are none'),
+                'romacs_dev_check': ({'worktree': str(a.work)}, True, f'No tools/dev-check under {a.work}/:'),
+            }
             plan = {
                 'romacs_identity': {}, 'romacs_help': {}, 'romacs_observe': {}, 'romacs_context': {},
                 'romacs_eval': {'code': '(+ 1 2)'},
@@ -2697,26 +2580,15 @@ def mcp_tour(args, base):
                 'romacs_option_save': {'name': 'kill-ring-max', 'value': '62'},
                 'romacs_orchestrator_capabilities': {},
                 'romacs_delegate_task': {'task': 'say toured', 'cwd': str(a.work)},
-                'romacs_task_list': {},
+                'romacs_task_list': {}, 'romacs_lint': {'code': '(car)'},
                 'romacs_live_update': {'files': [str(a.work / 'tour-live.el')], 'plan': True},
                 'romacs_live_test': {'worktree': str(TREE), 'modules': ['romacs-live-tour-none']},
-                'romacs_lint': {'code': '(car)'}, 'romacs_usage_query': {},
+                'romacs_usage_query': {}, 'romacs_dev_guide': {}, 'romacs_limits': {}, 'romacs_orchestration_issues': {},
+                'romacs_task_adopt': {'taskId': 'tour'}, 'romacs_task_answer': {'taskId': 'tour', 'requestId': 'tour'},
+                'romacs_task_renew': {}, 'romacs_task_reply': {'messageId': 'tour', 'text': 'tour'}, 'romacs_task_watch': {},
+                **{name: arguments for name, (arguments, _, _) in relay.items()},
             }
             answered, errors, protocol, silent = {}, {}, {}, []
-
-            def given(name):
-                """PLAN's arguments for NAME, else schema-valid ones: each
-                required field a value of its type."""
-                schema = mcp.schemas().get(name, {})
-                arguments = dict(plan.get(name, {}))
-                for field in schema.get('required', []):
-                    if field not in arguments:
-                        kind = schema.get('properties', {}).get(field, {}).get('type')
-                        arguments[field] = {'string': 'tour', 'integer': 1, 'number': 1, 'boolean': False,
-                                            'array': [], 'object': {}}.get(kind, 'tour')
-                if 'instance' in schema.get('properties', {}):
-                    arguments['instance'] = mcp.identity()
-                return arguments
 
             def call(name, arguments):
                 """Its answer: a result, a tool error, a protocol error or none."""
@@ -2733,20 +2605,26 @@ def mcp_tour(args, base):
             on_task = ('romacs_task_status', 'romacs_task_read', 'romacs_task_send', 'romacs_task_switch', 'romacs_task_cancel')
             # A restart would end the tour's server: the `restart' workflows call it.
             elsewhere = ('romacs_restart',)
-            web = tuple(n for n in names if n.startswith('browser_'))
-            for name in [n for n in names if n not in on_task + web + ('romacs_restart_request',) + elsewhere]:
-                call(name, given(name))
+            # Never guess arguments for a new tool.  It must fail as unanswered.
+            for name in names:
+                if name in plan:
+                    arguments = plan[name]
+                    if 'instance' in mcp.schemas()[name].get('properties', {}):
+                        arguments = {**arguments, 'instance': mcp.identity()}
+                    call(name, arguments)
+            url = tour_web(a.work) if browser_ready() else None
+            web = browser_tour(url)
             # The browser's on a page browser_open made, which each acts on; without CEF, none.
-            if browser_ready():
+            if url:
                 page = None
-                for name, arguments, _ in browser_tour(a.work):
+                for name, arguments, _ in web:
                     if name in names:
                         text = call(name, {'instance': mcp.identity(),
                                            **{k: (page if v == OPENED_PAGE else v) for k, v in arguments.items()}})
                         if name == 'browser_open' and text and name not in errors:
                             page = json.loads(text).get('page')
             else:
-                elsewhere += web
+                elsewhere += tuple(name for name, _, _ in web)
             task = (json.loads(answered['romacs_delegate_task']).get('taskId')
                     if 'romacs_delegate_task' in answered and 'romacs_delegate_task' not in errors else None)
             # The task this caller delegated: its status, a message to it, its end.
@@ -2762,30 +2640,31 @@ def mcp_tour(args, base):
             if 'romacs_restart_request' in names:
                 call('romacs_restart_request', {'instance': mcp.identity(), 'delay': 3600})
         friend = '*-jabber-chat-friend@example.org*'
-        result = {'tools': names, 'errors': errors, 'protocol_errors': protocol, 'no_reply': silent,
+        checked = {name: name in answered and (name in errors) == refused and expected in answered[name]
+                   for name, (_, refused, expected) in relay.items()}
+        if url:
+            for name, _, check in web:
+                checked[name] = name in answered and name not in errors and check(answered[name])
+        result = {'tools': names, 'errors': errors, 'checked': checked, 'protocol_errors': protocol, 'no_reply': silent,
+                  'failed': {n: answered.get(n, 'missing')[:200] for n, ok in checked.items() if not ok},
                   'instructions': instructions, 'help': helped[:600],
                   'buffers_default': observed.get('buffers'), 'buffers_listed': listed.get('buffers'),
                   'project': observed.get('buffer', {}).get('project'), 'last_user_error': observed.get('lastUserError'),
                   'unanswered': [n for n in names if n not in answered and n not in protocol and n not in silent
                                  and n not in elsewhere]}
-        result['ok'] = (not result['unanswered'] and not protocol and not silent and len(names) >= 16
+        result['ok'] = (all(checked.values())
+                        and not result['unanswered'] and not protocol and not silent and len(names) >= 16
                         and all(n in instructions for n in ('romacs_identity', 'romacs_observe', 'romacs_eval', 'romacs_help'))
                         and helped.startswith('core:') and 'agents:' in helped
                         and isinstance(observed.get('buffers'), dict) and 'byKind' in observed['buffers']
                         and friend not in json.dumps(observed['buffers'])
                         and '*tour*' in listed['buffers'] and friend not in listed['buffers']
                         and friend in private['buffers']
-                        # Gnosis's refuse without a session or database (none here); romacs_task_watch
-                        # without a running unit or a calling task; romacs_dev_check where no Romacs
-                        # tree is (the tour's project); romacs_attach, romacs_task_reply,
-                        # romacs_task_renew and romacs_task_answer from a caller that is no agent
-                        # session (the tour's client), and romacs_task_adopt for it.
-                        and all(n.startswith('gnosis_') or n in ('romacs_call_outcome', 'romacs_restart_request',
-                                                                  'romacs_task_watch', 'romacs_dev_check',
-                                                                  'romacs_attach', 'romacs_task_reply',
-                                                                  'romacs_task_renew', 'romacs_task_answer',
-                                                                  'romacs_task_adopt')
-                                for n in errors)
+                        # The relay has no calling session, watched unit or source tree.
+                        and all(n in checked or n in ('romacs_call_outcome', 'romacs_restart_request',
+                                                     'romacs_task_watch',
+                                                     'romacs_task_reply', 'romacs_task_renew', 'romacs_task_answer',
+                                                     'romacs_task_adopt') for n in errors)
                         and task is not None)
         return result
     finally:
@@ -3167,9 +3046,14 @@ def submit_draft(a, chat):
     return submit_read(a, f'(with-current-buffer {chat} (romacs-agent-log--draft-raw))')
 
 
-def submit_chat(a, text):
+def submit_ready(a):
     sid = a.start('say submit ready')
-    a.idle(sid)
+    a.until(sid, lambda: 'submit ready' in a.results(sid) and a.state(sid) == 'idle', 30, 'submit fixture answered')
+    return sid
+
+
+def submit_chat(a, text):
+    sid = submit_ready(a)
     chat = f'(romacs-agent-log-chat {a.s(sid)})'
     a.eval(f'(progn (romacs-agent-show {a.s(sid)}) (goto-char (point-max)) t)')
     a.keys(text)
@@ -3212,10 +3096,17 @@ def composer_submit_hold(a):
 
 def composer_submit_retry(a):
     sid, chat = submit_chat(a, f'say {UNICODE}')
-    before = submit_inputs(a, sid)
+    # Killing the harness ends its host and its ring. The harness log
+    # spans both runs, so check delivery there and in each live ring.
+    def received():
+        return [e['input'] for e in a.logged() if e.get('claude') == sid]
+
+    before = received()
+    assert before == submit_inputs(a, sid) == ['say submit ready'], before
     os.kill(a.harness_pid(sid), signal.SIGKILL)
     until(lambda: a.state(sid) == 'ended' and a.eval(f'(process-live-p (romacs-agent-connection {a.s(sid)}))') == 'nil',
           20, 'harness ended')
+    input_seq = a.eval(f'(romacs-agent-input-seq {a.s(sid)})')
     mark = submit_read(a, '(with-current-buffer "*Messages*" (point-max))')
     submit_ret(a)
     first = until(lambda: submit_answers(a), 10, 'closed refusal')
@@ -3224,7 +3115,8 @@ def composer_submit_retry(a):
     assert submit_draft(a, chat) == f'say {UNICODE}', 'refused draft lost'
     shown = submit_read(a, f'(with-current-buffer "*Messages*" (buffer-substring-no-properties {mark} (point-max)))')
     assert answer['message'] and answer['message'] in shown, ('refusal message missing', answer)
-    assert submit_inputs(a, sid) == before, 'refusal wrote a journal input'
+    assert received() == before and a.eval(f'(romacs-agent-input-seq {a.s(sid)})') == input_seq, 'refusal wrote an input'
+    assert a.eval(f'(romacs-agent-queue {a.s(sid)})') == 'nil', 'refusal queued an input'
     a.eval(f'(romacs-agent-resume {a.s(sid)})')
     a.idle(sid)
     submit_ret(a)
@@ -3234,16 +3126,16 @@ def composer_submit_retry(a):
     answers = submit_answers(a)
     assert [parity_live.plist(answer)['status'] for _, answer in answers] == ['refused', 'accepted'], answers
     until(lambda: submit_draft(a, chat) == '', 10, 'retried draft cleared')
-    expected = before + [f'say {UNICODE}']
-    until(lambda: len(submit_inputs(a, sid)) >= len(expected), 10, 'retried input journaled')
+    expected = [f'say {UNICODE}']
+    until(lambda: UNICODE in a.results(sid), 10, 'retried input answered')
     a.idle(sid)
     assert submit_inputs(a, sid) == expected, submit_inputs(a, sid)
-    return {'intents': intents, 'answers': answers, 'inputs': expected[len(before):]}
+    assert received() == before + expected, received()
+    return {'intents': intents, 'answers': answers, 'inputs': expected}
 
 
 def composer_submit_twice(a):
-    sid = a.start('say submit ready')
-    a.idle(sid)
+    sid = submit_ready(a)
     before = submit_inputs(a, sid)
     a.eval('(setq s8-submit-twice-intent (list :draft-id (romacs-agent--uuid) '
            ':kind (quote send) :text "say submit twice" :attachments nil))')
@@ -3268,9 +3160,6 @@ def composer_submit_twice(a):
 def composer_submit_steps(a, steps):
     phases = {'submit_hold': composer_submit_hold, 'submit_refuse_then_retry': composer_submit_retry,
               'submit_twice': composer_submit_twice}
-    if a.eval("(fboundp 'romacs-agent-submit)") == 'nil':
-        steps.update({name: {'skipped': 'romacs-agent-submit unavailable'} for name in phases})
-        return True
     a.eval(f"(eval '{SUBMIT_PROBE} t)")
     for name, phase in phases.items():
         a.eval('(setq s8-submit-calls nil s8-submit-answers nil)')
@@ -3398,12 +3287,9 @@ def composer(args, base, real=False):
         good.append(cleared('composer cleared for keys'))
         a.keys('a'); a.keys(*ctrl('j')); a.keys('b')
         good.append(typed('newline', '', 'a\nb'))
-        a.keys(*ctrl('c'), *ctrl('o'))
-        try:
-            until(popup, 10, 'the actions menu')
-            steps['menu_opened'] = True
-        except RuntimeError:
-            steps['menu_opened'] = False
+        a.keys(*ctrl('c'), '?')
+        until(popup, 10, 'the actions menu')
+        steps['menu_opened'] = True
         a.keys('R')
         until(lambda: a.eval('(and (active-minibuffer-window) t)') == 't', 10, 'the rename prompt')
         a.keys(*ctrl('a'), *ctrl('k'))
@@ -3429,7 +3315,8 @@ def composer(args, base, real=False):
         a.keys('slow 200'); a.keys('-k', 'Return')
         until(lambda: a.state(sid) in ('running', 'starting'), 10, 'the long turn')
         a.keys('say after interrupt'); a.keys(*ctrl('c'), *ctrl('k'))
-        until(lambda: '❯ say after interrupt' in a.chat(sid), 30, 'sent after the interrupt')
+        until(lambda: 'after interrupt' in a.chat(sid).partition('❯ say after interrupt')[2],
+              30, 'answered after the interrupt')
         a.idle(sid)
         steps['interrupted_then_sent'] = 'after interrupt' in a.chat(sid).split('❯ say after interrupt', 1)[-1]
         good.append(steps['interrupted_then_sent'])
@@ -3514,8 +3401,10 @@ def composer(args, base, real=False):
         # A long wrapped transcript: replies far wider than the window.
         words = ' '.join(f'word{i}' for i in range(120))
         for _ in range(1 if real else 4):
+            done = a.eval(f'(romacs-agent-done-seq {a.s(sid)})')
             a.send(sid, f'say {words}' if not real else f'Repeat these words exactly, nothing else: {words}')
-            a.idle(sid, 120)
+            a.until(sid, lambda: a.eval(f'(romacs-agent-done-seq {a.s(sid)})') != done and a.state(sid) == 'idle',
+                    120, 'wrapped reply finished')
         a.keys('-M', 'alt', '>', '-m', 'alt')
         good.append(typed('after_end_of_buffer', 'third'))
         a.keys('-M', 'ctrl', '-k', 'l', '-m', 'ctrl')
@@ -3535,6 +3424,7 @@ def composer(args, base, real=False):
         good.append(cleared('composer killed again'))
         # A session started from the board with c: its chat opens with no
         # prompt (asked only its directory), and its composer takes keys.
+        dismiss()
         a.eval(f'(progn (delete-other-windows) (romacs-agents) (delete-other-windows) (cd {lisp(a.work)}) t)')
         before = set(parity_live.read_sexp(a.eval('(mapcar (function romacs-agent-id) (romacs-agent-sessions))')) or [])
         a.keys('c')
@@ -3611,7 +3501,7 @@ def tree_state(*roots):
 def history(args, base):
     """The harnesses' own sessions, as T3 Code imports them: a Claude Code
     transcript and a Codex rollout in private configuration directories are
-    listed under their project, titled by the first typed prompt (injected
+    listed in Settled with their project, titled by the first typed prompt (injected
     context skipped, Codex's past a long head); opened read-only in the
     chat's look; resumed through the harness's own resume (claude --resume
     <id> in the instance's directory, codex's thread/resume), the
@@ -3628,13 +3518,13 @@ def history(args, base):
         setting = [('claude', claude_dir), ('codex', codex_home, CODEX, [])]
         a.providers(setting)
         text = lambda form: parity_live.read_sexp(a.eval(form))
-        board = lambda settled: text(f'(progn (save-window-excursion (romacs-agents)) (with-current-buffer "*romacs-agents*" '
-                                     f'(setq romacs-agent-board--settled {settled}) (romacs-agent-board--redraw t) '
-                                     '(buffer-substring-no-properties (point-min) (point-max))))')
-        home = board('nil')
-        project = board('t')
-        item = lambda ident: (f'(seq-find (lambda (i) (equal (plist-get i :id) {lisp_text(ident)})) '
-                              '(romacs-agent-history-items))')
+        board = ('(list (substring-no-properties header-line-format) '
+                 '(buffer-substring-no-properties (point-min) (point-max)))')
+        home, settled = text(f'(progn (romacs-agents) (with-current-buffer "*romacs-agents*" '
+                             f'(prog1 (list {board} (progn (romacs-agent-board-toggle-settled) {board})) '
+                             '(romacs-agent-board-close))))')
+        item = lambda ident: (f'(or (seq-find (lambda (i) (equal (plist-get i :id) {lisp_text(ident)})) '
+                              f'(romacs-agent-history-items)) (error "Missing transcript %s" {lisp_text(ident)}))')
         views = {}
         for ident in (cid, tid):
             views[ident] = text(f'(with-current-buffer (save-window-excursion (romacs-agent-history-open {item(ident)})) '
@@ -3647,7 +3537,8 @@ def history(args, base):
             a.idle(sid) if ident == tid else until(
                 lambda: a.eval(f'(and (process-live-p (romacs-agent-connection {a.s(sid)})) t)') == 't', 15, 'resumed')
             a.send(sid, prompt)
-            until(lambda: prompt.removeprefix('say ') in a.chat(sid), 30, f'{prompt} answered')
+            a.until(sid, lambda: text(f'(romacs-agent-reply {a.s(sid)})') == prompt.removeprefix('say '),
+                    30, f'{prompt} answered')
             a.idle(sid)
             resumed[ident] = sid
         claude_run = [e for e in a.logged() if e.get('started') == cid]
@@ -3717,7 +3608,7 @@ def history(args, base):
                 'partial-end': read(0, b1 + 3), 'whole': read(0, b1 + len(rows[2]))}
         order = lambda chat, first, then: first in chat and then in chat and chat.index(first) < chat.index(then)
         result = {
-            'home': home, 'project': project, 'views': {k: v[:400] for k, v in views.items()},
+            'home': home, 'settled': settled, 'views': {k: v[:400] for k, v in views.items()},
             'claude_argv': claude_run[-1]['argv'] if claude_run else None,
             'claude_config_dir': claude_run[-1].get('config_dir') if claude_run else None,
             'codex_resumed': codex_run[-1]['resumed'] if codex_run else None,
@@ -3725,9 +3616,10 @@ def history(args, base):
             'untouched': untouched, 'imported_again': imported_again, 'refused': refused, 'cuts': cuts,
             'twin_sockets': sockets, 'twin_runs': twin_runs, 'twin_failed': twin_failed}
         result['ok'] = bool(
-            a.work.name in home and '◇ 2 transcripts' in home and '◇ list the files here' not in home
-            and '◇ list the files here' in project and '◇ count the lines of a.txt' in project and 'AGENTS.md' not in project
-            and project.index(a.work.name) < project.index('◇ list')
+            home[0].split() == ['Agents', '0'] and 'All settled' in home[1] and '◇' not in home[1]
+            and settled[0].split() == ['Settled', '2'] and 'AGENTS.md' not in settled[1]
+            and re.search(rf'◇ list the files here .*\n +{a.work.name} · claude', settled[1])
+            and re.search(rf'◇ count the lines of a\.txt .*\n +{a.work.name} · codex', settled[1])
             and all(v.split('|')[1] == 't' for v in views.values())
             and views[cid].startswith('*history: list the files here*')
             and order(views[cid], '❯ list the files here', 'Two files') and '\n  $ ls' in views[cid]
@@ -3760,6 +3652,46 @@ def real_program(name):
     return name
 
 
+class TourAgents(Agents):
+    """Keep the live protocol evidence that a chat snapshot can omit."""
+
+    def up(self):
+        super().up()
+        self.eval("""(progn
+          (defvar tour-records (make-hash-table :test 'equal))
+          (advice-add 'romacs-agent--apply-attachment-record :before
+            (lambda (session _process record)
+              (let* ((seq (and (hash-table-p record) (gethash "seq" record)))
+                     (id (romacs-agent-id session))
+                     (seen (gethash id tour-records))
+                     (input (and seq (gethash "in" record)))
+                     (out (and seq (gethash "out" record))))
+                (when (and (integerp seq) (or (null seen) (> seq (gethash "seq" (car seen))))
+                           (or (romacs-agent--note-p record "run")
+                               (and (hash-table-p input)
+                                    (or (equal (gethash "type" input) "control_request")
+                                        (equal (gethash "method" input) "turn/start")))
+                               (and (hash-table-p out)
+                                    (member (gethash "type" out) '("assistant" "user" "result" "control_response")))))
+                  (puthash id (cons record seen) tour-records)))))
+          t)""")
+
+    def records(self, sid):
+        """Read a stable snapshot in chunks within the client's print limit."""
+        size = int(self.eval(f"""(progn
+          (setq tour-json (decode-coding-string
+            (json-serialize (vconcat (reverse (gethash {lisp_text(sid)} tour-records)))) 'utf-8))
+          (length tour-json))"""))
+        try:
+            chunks = []
+            for start in range(0, size, 16384):
+                part = self.eval(f'(substring tour-json {start} {min(start + 16384, size)})')
+                chunks.append(parity_live.read_sexp(part))
+            return json.loads(''.join(chunks))
+        finally:
+            self.eval('(setq tour-json nil)')
+
+
 def real(args, base):
     """A real Claude Code session (--claude-model, default haiku) in an
     isolated Romacs calls every Romacs MCP tool, each result checked, and
@@ -3767,7 +3699,7 @@ def real(args, base):
     tiny diff through romacs_delegate_task.  Costs money: not a default
     workflow.  The instances use the real configuration directories
     (--claude-config, --codex-home) for their logins."""
-    a = Agents(args, base, 'rl')
+    a = TourAgents(args, base, 'rl')
     try:
         a.up()
         a.providers([('claude', args.claude_config, args.claude_program or real_program('claude'), ['--model', args.claude_model]),
@@ -3781,12 +3713,13 @@ def real(args, base):
                       'at an error. Then reply DONE.\n' + plan)
 
         def allow():
-            a.eval(f'(let ((s {a.s(sid)})) (dolist (id (hash-table-keys (romacs-agent-approvals s))) '
-                   '(romacs-agent-respond s id t)) t)')
-            return a.state(sid)
-        until(lambda: allow() == 'idle', 900, 'the tour')
+            return a.eval(f'(let ((s {a.s(sid)})) (dolist (id (hash-table-keys (romacs-agent-approvals s))) '
+                          '(romacs-agent-respond s id t)) '
+                          "(and (eq (romacs-agent-state s) 'idle) (> (romacs-agent-completed-seq s) 0)))") == 't'
+        until(allow, 900, 'the tour')
+        records = a.records(sid)
         uses, outputs = {}, {}
-        for record in a.journal(sid):
+        for record in records:
             out = record.get('out') if isinstance(record.get('out'), dict) else {}
             content = (out.get('message') or {}).get('content')
             if out.get('type') == 'assistant' and isinstance(content, list):
@@ -3801,9 +3734,8 @@ def real(args, base):
                         outputs.setdefault(uses.get(block['tool_use_id']), (text, block.get('is_error')))
         checked = {tool: tool in outputs and bool(outputs[tool][1]) == (tool in REFUSED_IN_TOUR) and check(outputs[tool][0])
                    for tool, _, check in steps}
-        missing = sorted(set(offered(a)) - set(checked) - set(ELSEWHERE) - {t for t in offered(a) if t.startswith('gnosis_')}
-                         - ({t for t in offered(a) if t.startswith('browser_')} if not browser_ready() else set()))
-        cost = [r['out'].get('total_cost_usd') for r in a.journal(sid)
+        missing = missing_tools(offered(a), checked)
+        cost = [r['out'].get('total_cost_usd') for r in records
                 if isinstance(r.get('out'), dict) and r['out'].get('type') == 'result']
         review = outputs.get('romacs_delegate_task', ('', None))[0]
         result = {'checked': checked, 'not_in_tour': missing, 'review': review[:600], 'claude_cost': cost,
@@ -4254,18 +4186,19 @@ def board_keys(args, base):
         open_board()
         section(True)
         ret_on('◇ +[0-9]+ more')
-        steps['more'] = settled(lambda: [shown(), a.eval('(buffer-local-value (quote romacs-agent-board--all-history) (get-buffer "*romacs-agents*"))'),
-                                         a.eval('(with-current-buffer "*romacs-agents*" (and (string-search " more  (" (buffer-string)) t))')],
-                                ['t', 't', 'nil'])
+        steps['more'] = settled(lambda: [shown(), a.eval(
+            '(with-current-buffer "*romacs-agents*" (and romacs-agent-board--all-history '
+            '(not (string-search " more  (" (buffer-string))) '
+            '(string-search "list the files here" (buffer-string)) '
+            '(string-search "count the lines of a.txt" (buffer-string)) t))')], ['t', 't'])
         section(False)
-        hooks = "'(romacs-agent-ui-changed-hook)"
-        a.eval(f'(progn (dolist (hook {hooks}) (remove-hook hook (function romacs-agent-board--refresh))) t)')
+        a.eval("(remove-hook 'romacs-agent-ui-changed-hook #'romacs-agent-board--local-refresh)")
         a.eval(f'(let ((id {lisp_text(sids[1])})) (delete-directory (romacs-agent-dir (romacs-agent-get id)) t) '
                '(remhash id romacs-agent--sessions) t)')
         ret_on('say two')
         steps['gone'] = settled(lambda: [shown(), parity_live.read_sexp(a.eval('(current-message)'))],
                                 ['t', 'That thread is gone: the board is drawn again'])
-        a.eval(f'(progn (dolist (hook {hooks}) (add-hook hook (function romacs-agent-board--refresh))) t)')
+        a.eval("(add-hook 'romacs-agent-ui-changed-hook #'romacs-agent-board--local-refresh)")
         ret_on('say one')
         steps['after_gone'] = settled(showing, sids[0])
         open_board()
@@ -4280,20 +4213,19 @@ def board_keys(args, base):
             return settled(thread_row, want)
 
         steps['hidden_after_settle'] = settle_thread('nil')
-        steps['shows_settled_count'] = a.eval(f'(with-selected-window {board} (goto-char (point-min)) '
-                                             '(and (string-search "0 open" (buffer-substring-no-properties '
-                                             '(line-beginning-position) (line-end-position))) t))')
+        steps['after_settle_header'] = parity_live.read_sexp(a.eval(
+            f'(with-selected-window {board} (substring-no-properties header-line-format))'))
         a.keys('-M', 'alt', '-k', 'Return', '-m', 'alt')
         steps['visible_in_settled'] = settled(thread_row, 't')
         steps['gone_from_settled_after_undo'] = settle_thread('nil')
         result = {'steps': steps, 'sessions': sids, 'codex_file': str(codex_file)}
         result['ok'] = (steps['project_without_session'] == ['t', str(codex_file), 'nil']
                         and steps['project_with_session'] == [sids[1], 'nil'] and steps['nested'] == 1
-                        and steps['more'] == ['t', 't', 'nil']
+                        and steps['more'] == ['t', 't']
                         and steps['gone'][0] == 't' and 'gone' in (steps['gone'][1] or '')
                         and steps['after_gone'] == sids[0]
                         and steps['hidden_after_settle'] == 'nil'
-                        and steps['shows_settled_count'] == 't'
+                        and steps['after_settle_header'].split() == ['Agents', '0']
                         and steps['visible_in_settled'] == 't'
                         and steps['gone_from_settled_after_undo'] == 'nil')
         return result
@@ -4492,15 +4424,29 @@ def select(args, base):
         def settled(sid, seconds=20):
             until(lambda: a.eval(f'(romacs-agent-pending-selection {a.s(sid)})') == 'nil', seconds, 'selection settled')
 
-        def controls(sid):
-            return [r['in'] for r in a.journal(sid) if isinstance(r.get('in'), dict)
-                    and r['in'].get('type') == 'control_request'
-                    and r['in']['request']['subtype'] in ('set_model', 'apply_flag_settings')]
-
         def order(sid):
-            """What was written to SID's harness, in order."""
-            return [(r['in'].get('type'), r['in'].get('request', {}).get('subtype')) for r in a.journal(sid)
-                    if isinstance(r.get('in'), dict) and r['in'].get('request', {}).get('subtype') != 'initialize']
+            """Between-turn controls are absent from chat ring snapshots."""
+            events = a.logged()
+            pids = {e['pid'] for e in events if e.get('started') == sid}
+            written = []
+            for e in events:
+                if e['pid'] in pids:
+                    if 'control' in e and e['control'] != 'initialize':
+                        written.append(('control_request', e['control']))
+                    elif 'input' in e:
+                        written.append(('user', None))
+            return written
+
+        def controls(sid):
+            return [name for _, name in order(sid) if name in ('set_model', 'apply_flag_settings')]
+
+        def restart(sid):
+            a.client('--stop=none')
+            until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
+            a.restart()
+            until(lambda: a.eval(f'(and {a.s(sid)} t)') == 't', 15, 'session restored')
+            a.eval('(progn (setq romacs-agent-select-timeout 1) t)')
+            a.codex_instance()
 
         def starts(sid):
             return [e['argv'] for e in a.logged() if e.get('started') == sid]
@@ -4510,10 +4456,11 @@ def select(args, base):
 
         # Idle: live, confirmed, and the next message on it.
         one = a.start('say one')
+        until(lambda: 'one' in a.results(one), 30, 'first turn answered')
         a.idle(one)
         selected(one, 'claude-sonnet-5-5', 'low')
         settled(one)
-        result['live'] = {'requests': [c['request']['subtype'] for c in controls(one)], 'options': options(one),
+        result['live'] = {'requests': controls(one), 'options': options(one),
                           'busy': [e['busy'] for e in a.logged() if e.get('control') in ('set_model', 'apply_flag_settings')],
                           'starts': len(starts(one))}
 
@@ -4529,6 +4476,7 @@ def select(args, base):
         armed = a.eval(f'(and (romacs-agent-pending-selection {a.s(one)}) t)')
         gate.touch()
         a.until(one, lambda: 'after' in (a.results(one) or [''])[-1], 30, 'queued message answered')
+        a.idle(one)
         written = order(one)
         result['armed'] = {'header': header, 'armed': armed, 'written': written, 'options': options(one),
                            'busy': [e['busy'] for e in a.logged() if e.get('control') in ('set_model', 'apply_flag_settings')]}
@@ -4536,13 +4484,10 @@ def select(args, base):
         # The divider, again after a server restart, between the same turns.
         divider = '· claude-sonnet-5-5 · low → claude-opus-5-5 · high'
         before = a.chat(one)
-        a.restart()
-        until(lambda: a.eval(f'(and (romacs-agent-get {lisp_text(one)}) t)') == 't', 15, 'session restored')
-        a.eval('(progn (setq romacs-agent-select-timeout 1) t)')
-        a.codex_instance()
+        restart(one)
         replayed = a.chat(one)
         result['divider'] = {'before': before.count(divider), 'after': replayed.count(divider),
-                             'in_place': replayed.find(divider) < replayed.find('after')}
+                             'in_place': 0 <= replayed.find(divider) < replayed.find('❯ say after')}
 
         # A restart of the server while armed: applied at the live turn's end,
         # the turn held until the restored selection has been read.
@@ -4550,10 +4495,7 @@ def select(args, base):
         a.send(one, f'wait {gate}')
         until(lambda: a.state(one) == 'running', 10, 'turn running')
         selected(one, 'claude-haiku-5-5', 'high')
-        a.restart()
-        until(lambda: a.eval(f'(and (romacs-agent-get {lisp_text(one)}) t)') == 't', 15, 'session restored')
-        a.eval('(progn (setq romacs-agent-select-timeout 1) t)')
-        a.codex_instance()
+        restart(one)
         found = a.eval(f'(plist-get (romacs-agent-pending-selection {a.s(one)}) :model)')
         gate.touch()
         settled(one, 30)
@@ -4565,6 +4507,7 @@ def select(args, base):
         for how, model in (('error', 'claude-haiku-5-5'), ('silent', 'claude-sonnet-5-5')):
             a.eval(f'(progn (setenv "FAKE_SELECT" {lisp_text(how)}) t)')
             sid = a.start('say first')
+            until(lambda: 'first' in a.results(sid), 30, 'first turn answered')
             a.idle(sid)
             selected(sid, model, None)
             # Waits behind the selection, and goes to the new harness.
@@ -4579,6 +4522,7 @@ def select(args, base):
 
         # Clearing the effort takes a new harness too.
         cleared = a.eval(f'(romacs-agent-id (romacs-agent-start {lisp(a.work)} "say first" nil nil (list :effort "high")))').strip('"')
+        until(lambda: 'first' in a.results(cleared), 30, 'first turn answered')
         a.idle(cleared)
         selected(cleared, None, None)
         settled(cleared, 30)
@@ -4589,6 +4533,7 @@ def select(args, base):
 
         # A harness that dies mid-turn: its resume uses the selection.
         dying = a.start('say first')
+        until(lambda: 'first' in a.results(dying), 30, 'first turn answered')
         a.idle(dying)
         a.send(dying, 'slow 200')
         until(lambda: a.state(dying) == 'running', 10, 'turn running')
@@ -4619,7 +4564,7 @@ def select(args, base):
         live, armed_r, div = result['live'], result['armed'], result['divider']
         result['ok'] = (live['requests'] == ['set_model', 'apply_flag_settings'] and live['starts'] == 1
                         and live['options'] == ['claude-sonnet-5-5', 'low'] and not any(live['busy'])
-                        and armed_r['armed'] == 't' and '→ claude-opus-5-5 · high' in armed_r['header']
+                        and armed_r['armed'] == 't' and '→ opus-5-5 · high' in armed_r['header']
                         and not any(armed_r['busy']) and armed_r['options'] == ['claude-opus-5-5', 'high']
                         and armed_r['written'][-3:] == [('control_request', 'set_model'),
                                                         ('control_request', 'apply_flag_settings'), ('user', None)]
@@ -4641,10 +4586,10 @@ def select(args, base):
 
 def select_real(args, base):
     """`select' on the real harnesses: Claude Code (--claude-model) from
-    effort low to medium between two turns, both control requests confirmed
+    effort low to medium between two turns, the control request confirmed
     and the second turn answered; Codex (--codex-model) over two turns, the
     second's turn/start carrying the new effort.  Costs money: not a default workflow."""
-    a = Agents(args, base, 'sr')
+    a = TourAgents(args, base, 'sr')
     try:
         a.up()
         a.work.mkdir(parents=True, exist_ok=True)
@@ -4669,27 +4614,29 @@ def select_real(args, base):
         a.eval(f'(romacs-agent-select {a.s(sid)} {lisp_text(args.claude_model)} "medium")')
         until(lambda: a.eval(f'(romacs-agent-pending-selection {a.s(sid)})') == 'nil', 30, 'selection confirmed')
         turn(sid, 'Reply with only the word BRAVO.', 'BRAVO')
-        records = a.journal(sid)
+        records = a.records(sid)
+        results = [r['out'] for r in records if r.get('out', {}).get('type') == 'result']
+        if len(results) != 2:
+            raise RuntimeError(f'expected two Claude turn results, captured {len(results)}')
+        requests = [r['in'] for r in records if r.get('in', {}).get('request', {}).get('subtype') == 'apply_flag_settings']
+        answers = [r['out']['response'] for r in records if r.get('out', {}).get('type') == 'control_response'
+                   and str(r['out']['response'].get('request_id', '')).startswith('romacs-select')]
         result['claude'] = {
-            'written': [r['in']['request'] for r in records if isinstance(r.get('in'), dict)
-                        and r['in'].get('request', {}).get('subtype') == 'apply_flag_settings'],
-            'answers': [r['out']['response'].get('subtype') for r in records if isinstance(r.get('out'), dict)
-                        and r['out'].get('type') == 'control_response'
-                        and str(r['out']['response'].get('request_id', '')).startswith('romacs-select')],
-            'runs': sum(1 for r in records if r.get('note', {}).get('type') == 'run') if records else 0,
-            'models': [sorted(r['out'].get('modelUsage', {})) for r in records if isinstance(r.get('out'), dict)
-                       and r['out'].get('type') == 'result'],
-            'cost': [r['out'].get('total_cost_usd') for r in records if isinstance(r.get('out'), dict)
-                     and r['out'].get('type') == 'result'][-1]}
+            'written': [req['request'] for req in requests],
+            'answers': [answer.get('subtype') for answer in answers],
+            'runs': sum(1 for r in records if r.get('note', {}).get('type') == 'run'),
+            'models': [sorted(r.get('modelUsage', {})) for r in results],
+            'cost': results[-1].get('total_cost_usd')}
 
         run = start('codex', args.codex_model, 'low', 'Reply with only the word CHARLIE.', 'CHARLIE')
         a.eval(f'(romacs-agent-select {a.s(run)} {lisp_text(args.codex_model)} "medium")')
         turn(run, 'Reply with only the word DELTA.', 'DELTA')
-        result['codex'] = {'efforts': [r['in']['params'].get('effort') for r in a.journal(run)
+        result['codex'] = {'efforts': [r['in']['params'].get('effort') for r in a.records(run)
                                        if isinstance(r.get('in'), dict) and r['in'].get('method') == 'turn/start']}
         c = result['claude']
         result['ok'] = (c['written'] == [{'subtype': 'apply_flag_settings', 'settings': {'effortLevel': 'medium'}}]
                         and c['answers'] == ['success'] and c['runs'] == 1
+                        and requests[0]['request_id'] == answers[0]['request_id']
                         and result['codex']['efforts'] == ['low', 'medium'])
         return result
     finally:
@@ -4806,7 +4753,7 @@ def history_real(args, base):
     directories, are listed on the home page, resumed through the harness's
     own resume, and asked what they were told before.  Costs money: not a
     default workflow.  Leaves the two conversations in those directories."""
-    a = Agents(args, base, 'hr')
+    a = TourAgents(args, base, 'hr')
     try:
         a.up()
         a.work.mkdir(parents=True, exist_ok=True)
@@ -4842,7 +4789,7 @@ def history_real(args, base):
             a.idle(sid, 60)
             answers[word] = a.eval(f'(romacs-agent-reply {a.s(sid)})')
         chats = {word: a.chat(ids[ident])[:600] for ident, word in ((cid, 'PAPAYA'), (tid, 'MANGO'))}
-        cost = [r['out'].get('total_cost_usd') for r in a.journal(ids[cid])
+        cost = [r['out'].get('total_cost_usd') for r in a.records(ids[cid])
                 if isinstance(r.get('out'), dict) and r['out'].get('type') == 'result']
         result = {'claude_session': cid, 'codex_thread': tid, 'answers': answers, 'chats': chats, 'claude_cost': cost,
                   'listed': [line for line in home.splitlines() if 'Remember the word' in line]}

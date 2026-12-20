@@ -476,6 +476,25 @@ fn truncated_view(h: &mut Hosted, edit: &str) -> (Paint, usize, (String, Option<
 }
 
 #[test]
+fn truncated_utf8_edits_read_only_visible_prefixes() {
+    let (mut h, reads) = counted(true);
+    for n in [32_768, 262_144] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq noninteractive nil truncate-lines t
+            auto-hscroll-mode nil bidi-display-reordering t)
+            (dotimes (_ 8) (insert "λ\t" (make-string 64 ?a) "界\t" (make-string {n} ?λ) "\n"))
+            (goto-char 54) (set-window-start nil 1) (set-window-hscroll nil 40))"#));
+        for edit in ["nil", "(insert ?x)"] {
+            h.eval(edit);
+            reads.set(0);
+            let paint = h.paint();
+            assert!(paint.cursor.is_some());
+            assert!((1..32_768).contains(&reads.get()), "{n} {edit}: read {} bytes", reads.get());
+            assert_eq!(h.eval("(= (window-end) (point-max))"), "t");
+        }
+    }
+}
+
+#[test]
 fn truncated_publication_keeps_overflow_and_maps_real_newlines() {
     let (mut h, _) = counted(true);
     let (mut control, _) = counted(false);

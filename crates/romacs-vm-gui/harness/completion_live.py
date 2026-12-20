@@ -39,6 +39,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import unicodedata
 
 import fileio_live as fio
 import find_file_live as ff
@@ -213,6 +214,16 @@ def file_preview(keys, layer, work, timeout, process, output, env, report, size)
     report['checks'].append({'file_preview': 'escaped name, resize without input, text selection and quit'})
 
 
+def has_candidate(rows: list[str], name: str) -> bool:
+    """Match NAME exactly, allowing a private-use icon or blank before the space."""
+    for row in rows:
+        if row == name or row == '  ' + name:
+            return True
+        if row[1:] == ' ' + name and unicodedata.category(row[0]) == 'Co':
+            return True
+    return False
+
+
 def romacs_complete(report, keys, layer, selected, probe, heights, work, timeout, process, output, env, position, size):
     """M-x, C-x C-f and C-x b through `romacs-complete-mode'."""
     def shown(name, what, test):
@@ -226,7 +237,7 @@ def romacs_complete(report, keys, layer, selected, probe, heights, work, timeout
     fio.wait(lambda: 'M-x' in layer()[0], timeout, 'M-x prompt', process)
     keys('romacs-live-com')
     shown('mx-list', 'M-x candidates in the layer',
-          lambda m, rows: m.endswith('M-x romacs-live-com') and 'romacs-live-completion-probe' in rows)
+          lambda m, rows: m.endswith('M-x romacs-live-com') and has_candidate(rows, 'romacs-live-completion-probe'))
     keys('-k', 'Tab')
     shown('mx-tab', 'M-x candidate inserted', lambda m, rows: m.endswith('M-x romacs-live-completion-probe'))
     keys('-k', 'Return')
@@ -236,9 +247,8 @@ def romacs_complete(report, keys, layer, selected, probe, heights, work, timeout
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', '-M', 'ctrl', 'f', '-m', 'ctrl')
     fio.wait(lambda: 'Find file: ' in layer()[0], timeout, 'find-file prompt', process)
     keys('sub/n')
-    # A file candidate's row is its name, then its directory.
     shown('ff-list', 'completion of sub/n in the layer',
-          lambda m, rows: m.endswith(f'Find file: {work}/sub/n') and 'notes.txt' in rows)
+          lambda m, rows: m.endswith(f'Find file: {work}/sub/n') and has_candidate(rows, 'notes.txt'))
     keys('-k', 'Tab')
     shown('ff-tab', 'find-file candidate inserted', lambda m, rows: m.endswith(f'Find file: {work}/sub/notes.txt'))
     keys('-k', 'Return')
@@ -248,7 +258,8 @@ def romacs_complete(report, keys, layer, selected, probe, heights, work, timeout
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'b')
     fio.wait(lambda: 'Switch to buffer (default ' in layer()[0], timeout, 'switch prompt', process)
     keys('agent')
-    shown('cxb-list', 'buffer candidates in the layer', lambda m, rows: m.endswith('): agent') and all(name in rows for name in AGENT_BUFFERS))
+    shown('cxb-list', 'buffer candidates in the layer',
+          lambda m, rows: m.endswith('): agent') and all(has_candidate(rows, name) for name in AGENT_BUFFERS))
     keys('al')
     keys('-k', 'Tab')
     shown('cxb-tab', 'buffer candidate inserted', lambda m, rows: m.endswith('): *agent: alpha*'))

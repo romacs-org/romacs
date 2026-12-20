@@ -126,7 +126,7 @@
    ;; either (`romacs-agent--editor-variable-p').
    (lambda ()
      (let ((process-environment (romacs-agent--harness-environment)))
-       (romacs-mcp-eval-string (gethash "code" arguments))))))
+       (romacs--call-quittable #'romacs-mcp-eval-string (gethash "code" arguments))))))
 
 (defun romacs-agent-tools--effort-option (instance)
   "The name INSTANCE's harness's effort goes by in a target's options."

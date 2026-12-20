@@ -11,6 +11,9 @@ use crate::Value;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallFrame {
     Ordinary,
+    /// An ordinary call with command quit handling. Save the previous
+    /// busy state in this register once the cleanup is installed.
+    Quittable { register: usize },
     Eval,
     Internal,
     Retry,

@@ -525,3 +525,223 @@ fn stream_agent_message(store: &mut RingStore) {
         &json!({"method": "item/completed", "params": {"item": {"id": "msg-1", "type": "agentMessage", "text": "hi..."}}}),
     );
 }
+
+#[test]
+fn between_turn_notes_follow_the_next_turn_in_order_once() {
+    let dir = temp_dir("between-turn-notes");
+    let log = dir.join("claude.jsonl");
+    let mut store =
+        RingStore::open(&dir, Some(log.clone()), 0, "claude".into(), "run".into()).unwrap();
+    let replay = |store: &mut RingStore, from| {
+        replay_vec(store, from)
+            .iter()
+            .map(|r| r["seq"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    keep_one(&mut store, 1, "in", &json!({"type":"user","uuid":"u1"}));
+    keep_one(&mut store, 2, "out", &json!({"type":"result"}));
+    keep_one(
+        &mut store,
+        3,
+        "note",
+        &json!({"type":"selection","to":{"model":"opus"}}),
+    );
+    keep_one(
+        &mut store,
+        4,
+        "out",
+        &json!({"type":"system","subtype":"task_notification"}),
+    );
+    keep_one(&mut store, 5, "note", &json!({"type":"checkpoint"}));
+    assert_eq!(replay(&mut store, 0), [1, 2, 3, 4, 5]);
+    assert_eq!(replay(&mut store, 4), [4, 5]);
+    assert_eq!(seqs_of(&store.chat_snapshot().0), [1, 2, 3, 5]);
+    assert_eq!(delta(&mut store, 2, 4), [3]);
+    assert_eq!(delta(&mut store, 3, 5), [5]);
+
+    keep_one(&mut store, 6, "in", &json!({"type":"user","uuid":"u2"}));
+    keep_one(&mut store, 7, "note", &json!({"type":"mode"}));
+    assert_eq!(store.chat_snapshot().1["turnSeq"], 6);
+    assert_eq!(delta(&mut store, 5, 7), [6, 7]);
+    keep_one(&mut store, 8, "out", &json!({"type":"result"}));
+    assert_eq!(seqs_of(&store.chat_snapshot().0), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(delta(&mut store, 2, 6), [3, 4, 5, 6]);
+    assert_eq!(replay(&mut store, 0), [3, 4, 5, 6, 7, 8]);
+    assert_eq!(replay(&mut store, 5), [5, 6, 7, 8]);
+
+    keep_one(&mut store, 9, "in", &json!({"type":"user","uuid":"u3"}));
+    keep_one(&mut store, 10, "out", &json!({"type":"result"}));
+    assert_eq!(replay(&mut store, 0), [9, 10]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn idle_notes_are_bounded_without_displacing_task_notifications() {
+    let dir = temp_dir("idle-note-cap");
+    let mut store = RingStore::open(&dir, None, 0, "claude".into(), "run".into()).unwrap();
+    keep_one(
+        &mut store,
+        1,
+        "out",
+        &json!({"type":"system","subtype":"task_notification"}),
+    );
+    for seq in 2..=260 {
+        keep_one(&mut store, seq, "note", &json!({"type":"mode"}));
+    }
+    let idle = replay_vec(&mut store, 0);
+    assert_eq!(idle.len(), 257);
+    assert_eq!(idle[0]["seq"], 1);
+    assert_eq!(idle[1]["seq"], 5);
+    assert_eq!(idle.last().unwrap()["seq"], 260);
+    let (page, meta) = store.chat_snapshot_query(SnapshotQuery::Full { upto: Some(6) });
+    assert_eq!(meta["firstSeq"], 5);
+    assert_eq!(meta["seq"], 260);
+    assert_eq!(seqs_of(&page), [5, 6]);
+    assert_eq!(delta(&mut store, 4, 6), [5, 6]);
+    assert!(delta(&mut store, 3, 6).is_empty());
+    keep_one(&mut store, 261, "exit", &json!(0));
+    assert!(replay_vec(&mut store, 0).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn noted_exchange(store: &mut RingStore, log: &Path) -> u64 {
+    let user = json!({"type":"user","uuid":"u1"});
+    let answer = json!({"type":"assistant","uuid":"a1"});
+    let second = json!({"type":"user","uuid":"u2"});
+    let reply = json!({"type":"assistant","uuid":"a2"});
+    keep_one(store, 1, "in", &user);
+    keep_one(store, 2, "out", &answer);
+    keep_one(store, 3, "out", &json!({"type":"result"}));
+    keep_one(
+        store,
+        4,
+        "note",
+        &json!({"type":"selection","to":{"model":"opus"}}),
+    );
+    keep_one(store, 5, "in", &second);
+    keep_one(store, 6, "out", &reply);
+    keep_one(store, 7, "out", &json!({"type":"result"}));
+    // Both turns flush together. The offset observed at turn start was zero.
+    append_log(log, &user);
+    append_log(log, &answer);
+    append_log(log, &second);
+    append_log(log, &reply);
+    log_size(Some(log))
+}
+
+#[test]
+fn cold_refill_keeps_the_divider_at_its_native_prompt_after_later_turns() {
+    let dir = temp_dir("noted-turn");
+    let log = dir.join("claude.jsonl");
+    let mut store =
+        RingStore::open(&dir, Some(log.clone()), 0, "claude".into(), "run".into()).unwrap();
+    let boundary = noted_exchange(&mut store, &log);
+    let selections = json!([{"uuid":"u2","note":{"type":"selection","to":{"model":"opus"}}}]);
+    let (page, meta) = store.chat_snapshot();
+    assert!(store.turns.is_empty());
+    assert!(page.is_empty());
+    assert_eq!(meta["logEnd"], boundary);
+    assert!(meta["boundaryUuid"].is_null());
+    assert!(meta["firstSeq"].is_null());
+    assert_eq!(meta["selections"], selections);
+    assert_eq!(store.chat_snapshot(), (page, meta));
+    assert_eq!(replay_vec(&mut store, 0)[0]["note"]["type"], "selection");
+
+    let third = json!({"type":"user","uuid":"u3"});
+    let answer = json!({"type":"assistant","uuid":"a3"});
+    keep_one(&mut store, 8, "in", &third);
+    let (active, meta) = store.chat_snapshot();
+    assert_eq!(meta["logEnd"], boundary);
+    assert_eq!(meta["turnSeq"], 8);
+    assert_eq!(seqs_of(&active), [8]);
+    assert_eq!(meta["selections"], selections);
+    assert_eq!(delta(&mut store, 7, 8), [8]);
+    keep_one(&mut store, 9, "out", &answer);
+    keep_one(&mut store, 10, "out", &json!({"type":"result"}));
+    append_log(&log, &third);
+    append_log(&log, &answer);
+    let (page, meta) = store.chat_snapshot();
+    assert!(page.is_empty());
+    assert_eq!(meta["logEnd"], log_size(Some(&log)));
+    assert_eq!(meta["selections"], selections);
+    assert_eq!(store.chat_snapshot().1, meta);
+    for query in [
+        SnapshotQuery::MetaOnly,
+        SnapshotQuery::Delta { after: 9, upto: 10 },
+        SnapshotQuery::Full { upto: Some(3) },
+    ] {
+        let (_, bounded) = store.chat_snapshot_query(query);
+        assert!(bounded.get("selections").is_none());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cold_refill_does_not_apply_a_divider_to_another_transcript() {
+    for replace in [false, true] {
+        let dir = temp_dir("reset-noted-turn");
+        let log = dir.join("claude.jsonl");
+        let mut store =
+            RingStore::open(&dir, Some(log.clone()), 0, "claude".into(), "run".into()).unwrap();
+        let boundary = noted_exchange(&mut store, &log);
+        assert_eq!(store.chat_snapshot().1["logEnd"], boundary);
+        let path = if replace {
+            let other = dir.join("other.jsonl");
+            append_log(&other, &json!({"type":"user","uuid":"different"}));
+            store.set_log_path(other.clone());
+            other
+        } else {
+            std::fs::write(&log, "").unwrap();
+            log
+        };
+        let (page, meta) = store.chat_snapshot();
+        assert!(page.is_empty());
+        assert_eq!(meta["logEnd"], log_size(Some(&path)));
+        assert!(meta["boundaryUuid"].is_null());
+        assert!(meta.get("selections").is_none());
+        assert_eq!(replay_vec(&mut store, 0).len(), 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn native_selections_keep_only_recent_dividers_in_order() {
+    let dir = temp_dir("native-selections");
+    let log = dir.join("claude.jsonl");
+    let mut store =
+        RingStore::open(&dir, Some(log.clone()), 0, "claude".into(), "run".into()).unwrap();
+    for batch in 0..2 {
+        let start = 1 + batch * 204;
+        for i in 0..200 {
+            keep_one(
+                &mut store,
+                start + i,
+                "note",
+                &json!({"type":"selection","to":{"model":format!("{batch}-{i}")}}),
+            );
+        }
+        let user = json!({"type":"user","uuid":format!("u{batch}")});
+        let answer = json!({"type":"assistant","uuid":format!("a{batch}")});
+        keep_one(
+            &mut store,
+            start + 200,
+            "note",
+            &json!({"type":"checkpoint"}),
+        );
+        keep_one(&mut store, start + 201, "in", &user);
+        keep_one(&mut store, start + 202, "out", &answer);
+        append_log(&log, &user);
+        append_log(&log, &answer);
+        keep_one(&mut store, start + 203, "out", &json!({"type":"result"}));
+    }
+    let (_, meta) = store.chat_snapshot();
+    let selections = meta["selections"].as_array().unwrap();
+    assert_eq!(selections.len(), PENDING_CAP);
+    assert_eq!(selections[0]["uuid"], "u0");
+    assert_eq!(selections[0]["note"]["to"]["model"], "0-144");
+    assert_eq!(selections[255]["uuid"], "u1");
+    assert_eq!(selections[255]["note"]["to"]["model"], "1-199");
+    store.set_log_path(dir.join("other.jsonl"));
+    assert!(store.chat_snapshot().1.get("selections").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}

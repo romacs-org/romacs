@@ -294,7 +294,10 @@ line's end; return it."
 ;; stale whether or not it redraws anything, so whether it runs depends on
 ;; what jit-lock fontified before: the cycles are reported, not held.
 (display-stages-scenario fontify-open-org-folded :paints t
-  :setup (display-stages--counting-fontified)
+  :setup (progn
+           (require 'org)
+           (with-temp-buffer (org-mode))
+           (display-stages--counting-fontified))
   :body (switch-to-buffer (display-stages--org (format "stages-%d.org" i) 15)))
 ;; One character typed at the end of a shown heading of a folded Org buffer.
 (display-stages-scenario fontify-typed-org-folded :paints t

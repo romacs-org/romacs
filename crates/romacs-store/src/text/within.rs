@@ -20,7 +20,7 @@ impl Text {
             let probe = at.saturating_sub(1);
             if self.tree.grow_at(
                 probe,
-                |chunk, local| chunk.try_insert(local + (at - probe), bytes, enc, piece.summary),
+                |chunk, local| chunk.try_insert(local + (at - probe), bytes, enc, &piece.summary),
                 |s, retired| s.grow(&piece.summary, retired),
             ) {
                 return;
@@ -30,7 +30,7 @@ impl Text {
         // without sharing the op log's backing.
         let mid = match flat {
             Some((bytes, enc)) if bytes.len() <= BLOCK_BYTES && matches!(piece.data, PieceData::Chunks(_)) => {
-                Tree::from_items([Chunk::fresh(bytes, enc, piece.summary, bytes.len())])
+                Tree::from_items([Chunk::fresh(bytes, enc, &piece.summary, bytes.len())])
             }
             _ if lower => piece.lower(self.multibyte).to_tree(),
             _ => piece.to_tree(),

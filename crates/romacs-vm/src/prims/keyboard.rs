@@ -516,6 +516,14 @@ fn event_convert_list(cx, event_desc: Value) {
 defsubr! { name = "romacs--take-deferred-escape", gnu = "romacs:keyboard", effect = Global,
 fn take_deferred_escape(cx, id: Value) { cx.take_deferred_escape(id) }}
 
+// Call FUNCTION with ARGS as a command for C-g, even inside a timer.
+// The first press requests quit, subject to inhibit-quit. Restore the
+// caller's quit handling on every exit.
+defsubr! { name = "romacs--call-quittable", gnu = "romacs:keyboard", effect = Global,
+fn call_quittable(cx, function: Value; rest args) -> Step {
+    crate::command_loop::call_quittable(cx, function, args)
+}}
+
 // lisp/agents/tools/romacs-agent-budget.el arms one call's deadline.
 // A positive GENERATION starts the clock for MILLISECONDS (nonnegative).
 // Return t when armed. Nil disarms it. Expiry sets quit-flag at the
