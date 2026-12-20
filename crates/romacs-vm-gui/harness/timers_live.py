@@ -179,7 +179,7 @@ def quiet(process, seconds, timeout):
             last, since = now, time.monotonic()
 
 
-def scenes(text):
+def submitted_scenes(text):
     """Every complete submitted scene in TEXT, oldest first."""
     result = []
     for line in text.split('\n'):
@@ -233,7 +233,7 @@ def checked(binary, args, output, report):
         # have changed.
         shown = '(echo "Idle probe 1" "Idle probe 1")'
         def drawn():
-            return any('Idle probe 1' in row for scene in scenes(log_path.read_text(errors='replace'))
+            return any('Idle probe 1' in row for scene in submitted_scenes(log_path.read_text(errors='replace'))
                        for row in scenes.scene_rows(scene))
         try:
             scenes.wait(lambda: shown in records(state) and drawn(), args.timeout, 'idle probe shown', process)
