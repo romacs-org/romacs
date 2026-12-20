@@ -2,8 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Show a passive completion card above the floating composer without
-;; taking focus, activating navigation keys only while candidates are visible.
+;; Show a passive menu above the draft.  Only the composer takes input.
 
 ;;; Code:
 

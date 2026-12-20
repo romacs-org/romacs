@@ -31,6 +31,7 @@
 (require 'romacs-agent-driver)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-record)
+(require 'romacs-agent-transport)
 (require 'romacs-mcp)
 
 (defcustom romacs-agent-agy-arguments nil
@@ -114,6 +115,22 @@
       ("initialize:1" (and err (list :error err)))
       ("session/new:2" (if err (list :error err)
                          (list :models (romacs-agent--agy-models (gethash "result" line))))))))
+
+(defun romacs-agent--agy-skills-probe (instance cwd)
+  "Return automatic skill roots for INSTANCE and CWD in Agy lookup order.
+Only child directories containing SKILL.md are discovered.  This omits
+skills.json entries, plugin manifests and skills at the root itself."
+  (let ((home (romacs-agent--home 'agy (plist-get instance :config-dir))))
+    (list :roots
+          (delq nil
+                (list (expand-file-name "config/skills" home)
+                      (unless (and (plist-get instance :config-dir)
+                                   (equal (directory-file-name (expand-file-name cwd))
+                                          (directory-file-name (expand-file-name "~"))))
+                        (expand-file-name ".gemini/skills" cwd))
+                      (expand-file-name "antigravity-cli/skills" home)
+                      (expand-file-name ".agents/skills" cwd)
+                      (expand-file-name ".agent/skills" cwd))))))
 
 (defun romacs-agent--agy-models-probe (instance)
   "How INSTANCE's Antigravity CLI is asked for its models with no session."
@@ -207,12 +224,26 @@ toggling `--dangerously-skip-permissions' is required."
                            (romacs-agent--agy-image file)))
                    (seq-filter #'romacs-agent-image-file-p romacs-agent--message-images))))
 
+(defun romacs-agent--agy-skill-text (text mentions)
+  "Activate the first known skill in TEXT using ACP's leading /name.
+MENTIONS gives the spans of known skills.  For an inline mention,
+prefix the command and keep the original sentence and preamble intact.
+Further mentions remain ordinary text."
+  (pcase (car mentions)
+    (`(,start . ,end)
+     (if (and (string-blank-p (substring text 0 start))
+              (or (= end (length text)) (memq (aref text end) '(?\s ?\t ?\r ?\n))))
+         (concat "/" (substring text (1+ start)))
+       (concat "/" (substring text (1+ start) end) " " text)))
+    (_ text)))
+
 (defun romacs-agent--agy-input (session text id)
   "ACP `session/prompt' request for TEXT under request ID."
-  (let* ((req (romacs-agent--agy-request
+  (let* ((prompt (romacs-agent--agy-skill-text text romacs-agent--message-skill-spans))
+         (req (romacs-agent--agy-request
                "session/prompt" id
                (romacs-mcp--object "sessionId" (romacs-agent-harness-session session)
-                                   "prompt" (romacs-agent--agy-prompt-blocks text))))
+                                   "prompt" (romacs-agent--agy-prompt-blocks prompt))))
          (req-id (gethash "id" req))
          (state (romacs-agent-driver-state session))
          (baselines (plist-get state :step-baselines)))
@@ -383,6 +414,7 @@ toggling `--dangerously-skip-permissions' is required."
   :select #'romacs-agent--agy-select
   :plan #'romacs-agent--agy-plan
   :models-probe #'romacs-agent--agy-models-probe
+  :skills-probe #'romacs-agent--agy-skills-probe :skill-commands t
   :usage #'romacs-agent--agy-usage
   :credentials-stamp #'romacs-agent--agy-credentials-stamp
   :conversation-files #'romacs-agent--agy-conversation-files

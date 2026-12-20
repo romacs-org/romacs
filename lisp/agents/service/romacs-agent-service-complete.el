@@ -23,6 +23,12 @@ finished batch while a new query is pending."
     (setf (romacs-agent-service--peer-completion peer) nil)
     (romacs-agent-complete-dispose (romacs-agent-service--completion-state context))))
 
+(defun romacs-agent-service--completion-skills (peer id)
+  "Return server-discovered skills for PEER's draft in session ID."
+  (when-let* ((context (romacs-agent-service--peer-completion peer))
+              ((equal id (car (romacs-agent-service--completion-key context)))))
+    (romacs-agent-skills-known (romacs-agent-service--completion-state context))))
+
 (defun romacs-agent-service--completion-context (peer session)
   (let ((key (list (romacs-agent-id session) (romacs-agent-cwd session)
                    (romacs-agent-harness session) (romacs-agent-provider session)

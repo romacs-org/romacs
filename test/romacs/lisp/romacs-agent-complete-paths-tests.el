@@ -4,8 +4,9 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 (require 'ert)
-(require 'romacs-agent-complete-engine)
+(require 'romacs-agent-complete)
 (require 'romacs-agent-complete-paths)
+(require 'romacs-agent-log-source)
 (require 'project)
 
 (ert-deftest romacs-agent-complete-paths-project ()
@@ -66,6 +67,24 @@
             (with-current-buffer source (insert "changed"))
             (should-error (funcall action) :type 'user-error)))
       (kill-buffer source))))
+
+(ert-deftest romacs-agent-complete-paths-continue-directory ()
+  (with-temp-buffer
+    (setq-local romacs-agent-log--session (romacs-agent--make :cwd "/tmp/"))
+    (let ((chat (current-buffer)))
+      (dolist (tail '("" " next"))
+        (with-temp-buffer
+          (setq-local romacs-agent-composer--chat chat
+                      romacs-agent-complete--state
+                      (romacs-agent-complete-paths-tests--state "notes/" "notes/todo.org"))
+          (insert "@not" tail)
+          (backward-char (length tail))
+          (romacs-agent-complete-accept (car (romacs-agent-complete-candidates)))
+          (should (equal (caar (romacs-agent-complete-candidates)) "@notes/todo.org"))
+          (insert "to")
+          (should (equal (buffer-string) (concat "@notes/to" tail)))
+          (romacs-agent-complete-accept (car (romacs-agent-complete-candidates)))
+          (should (equal (buffer-string) (concat "@notes/todo.org " (string-trim-left tail)))))))))
 
 (ert-deftest romacs-agent-complete-paths-expiry ()
   (let ((state (romacs-agent-complete-paths-tests--state "seen.el"))

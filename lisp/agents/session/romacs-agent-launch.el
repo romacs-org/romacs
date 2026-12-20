@@ -132,13 +132,14 @@ prompt as SESSION's harness reads it."
                             (lambda () (romacs-agent--run-hook 'romacs-agent-input-functions
                                                                session (plist-get request :id)))))
 
-(defun romacs-agent--input (session text &optional images messages own queued joined)
+(defun romacs-agent--input (session text &optional images messages own queued joined skills)
   "Write TEXT to SESSION's persistent harness, with the attached IMAGES.
 MESSAGES, when given, are deliveries from other sessions.  OWN names a
 prompt Romacs supplies.  QUEUED names the persisted queue entry, JOINED
 those joined with it (`romacs-agent--write-queue-group').
 The harness reads the delivery envelopes and any renewal brief.  The
 journal keeps the original text, file paths, and metadata for replay.
+SKILLS lists names to invoke only on the wire.
 Both encodings use the same request id and turn uuid."
   (let* ((romacs-agent--message-uuid (romacs-agent--uuid))
          (compact (romacs-agent--compact-input session text images own messages))
@@ -156,8 +157,12 @@ Both encodings use the same request id and turn uuid."
          (turn-uuid nil))
     (romacs-agent--decorate-input-record record request)
     (let ((wire (if (functionp compact) (funcall compact record)
-                  (let ((romacs-agent--message-images images))
-                    (funcall encode session (if brief (concat brief (car prompt)) (car prompt)) id)))))
+                  (let* ((body (if brief (concat brief (car prompt)) (car prompt)))
+                         (romacs-agent--message-images images)
+                         (romacs-agent--message-skill-spans
+                          (when (and skills (not (or own messages)))
+                            (romacs-agent--skill-spans body (length brief) skills))))
+                    (funcall encode session body id)))))
       (setq turn-uuid (romacs-agent--value (gethash "uuid" wire)))
       (romacs-agent-checkpoint-before-input session)
       (romacs-agent--sent (lambda () (romacs-agent--line session wire record))))

@@ -11,13 +11,13 @@
 
 (autoload 'romacs-agent-complete-paths "romacs-agent-complete-paths")
 (autoload 'romacs-agent-complete-paths-start "romacs-agent-complete-paths")
-(autoload 'romacs-agent-complete-skills-start "romacs-agent-complete-skills")
+(require 'romacs-agent-complete-skills)
 (autoload 'romacs-agent-complete-issues-start "romacs-agent-complete-issues")
 
 (cl-defstruct (romacs-agent-complete-state
                (:constructor romacs-agent-complete-state-create (&optional refresh exclude)))
   "Client discovery caches with a zero-argument REFRESH and buffers to EXCLUDE."
-  refresh exclude paths skills issues)
+  refresh exclude paths issues)
 
 (cl-defstruct (romacs-agent-complete--cache (:conc-name romacs-agent-complete--))
   key rows loaded expiry pending error process future timer)
@@ -25,18 +25,19 @@
 (defun romacs-agent-complete--source (state trigger)
   (pcase trigger
     (?@ (romacs-agent-complete-state-paths state))
-    (?$ (romacs-agent-complete-state-skills state))
     (?# (romacs-agent-complete-state-issues state))))
 
 (defun romacs-agent-complete-pending-p (state trigger)
   "Whether STATE has an outstanding request for TRIGGER."
-  (when-let* ((cache (romacs-agent-complete--source state trigger)))
-    (romacs-agent-complete--pending cache)))
+  (if (eq trigger ?$) (romacs-agent-skills-pending-p state)
+    (when-let* ((cache (romacs-agent-complete--source state trigger)))
+      (romacs-agent-complete--pending cache))))
 
 (defun romacs-agent-complete-error (state trigger)
   "Return the latest failure string for TRIGGER in STATE, or nil."
-  (when-let* ((cache (romacs-agent-complete--source state trigger)))
-    (romacs-agent-complete--error cache)))
+  (if (eq trigger ?$) (romacs-agent-skills-error state)
+    (when-let* ((cache (romacs-agent-complete--source state trigger)))
+      (romacs-agent-complete--error cache))))
 
 (defun romacs-agent-complete--cancel (cache)
   (when cache
@@ -53,12 +54,12 @@
 (defun romacs-agent-complete-dispose (state)
   "Invalidate callbacks and release discoveries held by STATE."
   (let ((caches (mapcar (lambda (trigger) (romacs-agent-complete--source state trigger))
-                        '(?@ ?$ ?#))))
+                        '(?@ ?#))))
     (setf (romacs-agent-complete-state-refresh state) nil
           (romacs-agent-complete-state-exclude state) nil
           (romacs-agent-complete-state-paths state) nil
-          (romacs-agent-complete-state-skills state) nil
           (romacs-agent-complete-state-issues state) nil)
+    (romacs-agent-skills-invalidate state)
     (mapc #'romacs-agent-complete--cancel caches)))
 
 (defun romacs-agent-complete--finish (state cache rows &optional failure ttl)
@@ -97,25 +98,6 @@
           (setf (romacs-agent-complete--future cache) future))))
     (romacs-agent-complete--rows cache)))
 
-(defun romacs-agent-complete--skills (session state)
-  (let* ((cwd (romacs-agent-cwd session))
-         (key (list (romacs-agent-harness session) (romacs-agent-provider session)
-                    (romacs-agent-config-dir session) cwd))
-         (cache (romacs-agent-complete-state-skills state))
-         (same (and cache (equal key (romacs-agent-complete--key cache)))))
-    (unless (and same (or (romacs-agent-complete--pending cache)
-                          (< (float-time) (romacs-agent-complete--expiry cache))))
-      (romacs-agent-complete--cancel cache)
-      (setq cache (make-romacs-agent-complete--cache
-                   :key key :pending t :rows (and same (romacs-agent-complete--rows cache))))
-      (setf (romacs-agent-complete-state-skills state) cache)
-      (let ((process (romacs-agent-complete-skills-start
-                      session (lambda (rows failure)
-                                (romacs-agent-complete--finish state cache rows failure (if failure 30 300))))))
-        (when (romacs-agent-complete--pending cache)
-          (setf (romacs-agent-complete--process cache) process))))
-    (romacs-agent-complete--rows cache)))
-
 (defun romacs-agent-complete--github (session state)
   (let* ((dir (romacs-agent-cwd session))
          (cache (romacs-agent-complete-state-issues state)))
@@ -149,7 +131,8 @@ zero-argument function returning validated live reference text."
     (?@ (romacs-agent-complete-paths
          session query (romacs-agent-complete-state-exclude state)
          (lambda (dir prefix) (romacs-agent-complete--files state dir prefix))))
-    (?$ (romacs-agent-complete--skills session state))
+    (?$ (romacs-agent-complete-skill-rows
+         (romacs-agent-skills-request state session (romacs-agent-complete-state-refresh state))))
     (?# (when-let* ((cache (romacs-agent-complete--github session state)))
           (append (romacs-agent-complete--rows cache)
                   (unless (romacs-agent-complete--pending cache)

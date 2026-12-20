@@ -14,6 +14,7 @@
 (require 'romacs-agent-rpc)
 (require 'romacs-agent-renew)
 (require 'romacs-agent-service-peer)
+(require 'romacs-agent-service-complete)
 (require 'romacs-agent-service-subscriptions)
 (require 'romacs-agent-service-list)
 
@@ -367,6 +368,7 @@ sent once while this editor runs."
           scope (gethash "id" params)
           (list :draft-id (gethash "draftId" params (romacs-agent--uuid))
                 :kind (cdr (assoc (gethash "mode" params) romacs-agent-submit-modes))
+                :skills (romacs-agent-service--completion-skills (romacs-agent-rpc-data rpc) (gethash "id" params))
                 :text (gethash "text" params) :attachments (if (vectorp images) (append images nil) images))
           (lambda (answer) (funcall respond (romacs-agent-service--submitted answer)))))))))
 

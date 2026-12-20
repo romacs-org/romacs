@@ -112,7 +112,8 @@
 (defun romacs-agent-complete-paths--top (name files)
   "Keep the exact NAME even beyond the first 80 matching FILES."
   (let* ((query (if (equal name "./region") "region" name))
-         (matches (romacs-agent-complete-paths--matches query files)))
+         (matches (romacs-agent-complete-paths--matches query files))
+         (matches (if (string-suffix-p "/" query) (remove query matches) matches)))
     (seq-take (if (and (not (string-empty-p query)) (member query matches))
                   (cons query (remove query matches))
                 matches)

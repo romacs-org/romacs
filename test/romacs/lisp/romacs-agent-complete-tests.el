@@ -3,16 +3,17 @@
 
 (require 'ert)
 (require 'romacs-agent-claude)
+(require 'romacs-agent-codex)
 (require 'romacs-agent-composer)
 (require 'romacs-agent-complete)
 (require 'romacs-agent-log-source)
 
 (ert-deftest romacs-agent-complete-boundaries ()
-  (dolist (text '("/tmp/a" "a/b" "a@b" "$12" "$(" "C#" "x /clear" "@old "))
+  (dolist (text '("/tmp/a" "a/b" "a@b" "$(" "C#" "x /clear" "@old "))
     (with-temp-buffer
       (insert text)
       (should-not (romacs-agent-complete--token))))
-  (dolist (text '("/" "try\n/settle" "use $pages:write-page" "@a/b:2-4" "fix #2"))
+  (dolist (text '("/" "try\n/settle" "use $pages:write-page" "$3d-art" "@a/b:2-4" "fix #2"))
     (with-temp-buffer
       (insert text)
       (should (romacs-agent-complete--token))
@@ -165,18 +166,34 @@
 
 (ert-deftest romacs-agent-complete-async-error-in-origin ()
   (with-temp-buffer
-    (setq-local romacs-agent-log--session (romacs-agent--make :cwd "/tmp/"))
+    (setq-local romacs-agent-log--session (romacs-agent--make :harness 'codex :provider "codex" :cwd "/tmp/"))
     (let ((chat (current-buffer)) finish notices)
       (with-temp-buffer
         (setq-local romacs-agent-composer--chat chat)
         (insert "$")
-        (cl-letf (((symbol-function 'romacs-agent-complete-skills-start)
-                   (lambda (_session callback) (setq finish callback) nil))
+        (cl-letf (((symbol-function 'romacs-agent--probe-process)
+                   (lambda (_instance _request callback) (setq finish callback) nil))
                   ((symbol-function 'message)
                    (lambda (fmt &rest args)
                      (push (list (current-buffer) (apply #'format fmt args)) notices))))
           (romacs-agent-complete-candidates)
           (insert " other text")
-          (with-current-buffer chat (funcall finish nil "Probe failed"))
+          (with-current-buffer chat (funcall finish '(:error "Probe failed")))
           (romacs-agent-complete-refresh)
-          (should (equal notices (list (list (current-buffer) "Probe failed")))))))))
+          (should (equal notices (list (list (current-buffer) "Agent skill discovery failed: Probe failed")))))))))
+
+(ert-deftest romacs-agent-complete-digit-leading-skill ()
+  (with-temp-buffer
+    (setq-local romacs-agent-log--session (romacs-agent--make))
+    (let ((chat (current-buffer))
+          (romacs-agent-complete-sources
+           '((?$ . (lambda (_session _query) '(("$3d-art" "demo")))))))
+      (with-temp-buffer
+        (setq-local romacs-agent-composer--chat chat)
+        (insert "$1")
+        (should-not (romacs-agent-complete-at-point))
+        (insert " $3")
+        (let ((row (car (romacs-agent-complete-candidates))))
+          (should (equal (car row) "$3d-art"))
+          (romacs-agent-complete-accept row))
+        (should (equal (buffer-string) "$1 $3d-art "))))))

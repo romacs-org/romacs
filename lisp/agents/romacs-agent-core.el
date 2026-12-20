@@ -727,7 +727,7 @@ launch itself."
 
 (cl-defstruct (romacs-agent-item (:type list) (:copier nil)
                                  (:constructor romacs-agent-item
-                                               (text &key images messages delivered valid (kind 'now) own token id position kept user front held)))
+                                               (text &key images messages delivered valid (kind 'now) own token id position kept user front held skills)))
   "A message waiting for its harness.  KIND says when it may go: `now', a
 steer into the turn under way as it was sent (TURN, that turn's number,
 set at admission) while that turn runs and its harness can steer it,
@@ -735,7 +735,8 @@ else as a new turn.  A `next' item waits for a new turn unless a parked
 turn accepts it or a running turn can take delegated results.  OWN, Romacs's own
 prompt (`romacs-agent--input'), goes as a new turn through the hold whose
 TOKEN it carries.  VALID, when given, is asked as it would go: nil drops
-it.  DELIVERED is called once it is written.  IMAGES and MESSAGES as
+it.  SKILLS pairs the discovery context with names in the admitted draft.
+DELIVERED is called once it is written.  IMAGES and MESSAGES as
 `romacs-agent--input' says.  One that is all data (no DELIVERED, no
 VALID, no TOKEN) is kept across a restart (`romacs-agent--keep-item'):
 ID names it, POSITION orders it, KEPT says its record is there.  FRONT:
@@ -746,7 +747,7 @@ the user edits it, so it and what waits behind it wait
 takes it.  A ring keeps `sending' on disk until it can remove the
 row.  Once `written' the message is no longer theirs to change
 \(`romacs-agent--written')."
-  text images messages delivered valid kind own token turn id position kept front user held)
+  text images messages delivered valid kind own token turn id position kept front user held skills)
 
 (defvar romacs-agent-dequeued-functions nil
   "Functions of a session and an item just taken out of its queue

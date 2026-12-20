@@ -27,6 +27,8 @@
 
 (autoload 'romacs-agent-load-session "romacs-agent-fold")
 
+(declare-function romacs-agent-skills-invalidate "romacs-agent-skills" (session))
+
 ;;; Upper-layer dispatch seams
 
 (defvar romacs-agent--record-before-function nil
@@ -584,6 +586,17 @@ the turn began with."
 
 ;;; Journal record folding and replay
 
+(defun romacs-agent--update-inventory (session event)
+  "Apply a discovery notification from SESSION's harness."
+  (pcase (plist-get event :type)
+    ('skills-changed
+     (when (fboundp 'romacs-agent-skills-invalidate) (romacs-agent-skills-invalidate session)))
+    ('model-inventory
+     (when (romacs-agent--live-p session)
+       (romacs-agent--keep-models (romacs-agent--instance (romacs-agent-provider session)
+                                                         (romacs-agent-harness session))
+                                  (plist-get event :models))))))
+
 (defun romacs-agent--apply-record-event (session event &optional next)
   "Apply EVENT's bookkeeping and return its public event, if any.
 SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
@@ -595,11 +608,8 @@ SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
      (when romacs-agent--selection-ack-function
        (funcall romacs-agent--selection-ack-function session (plist-get event :request-id) (plist-get event :ok)))
      nil)
-    ('model-inventory
-     (when (romacs-agent--live-p session)
-       (romacs-agent--keep-models (romacs-agent--instance (romacs-agent-provider session)
-                                                         (romacs-agent-harness session))
-                                  (plist-get event :models)))
+    ((or 'skills-changed 'model-inventory)
+     (romacs-agent--update-inventory session event)
      nil)
     ('approval
      (if-let* ((wire (plist-get event :approval-wire)))

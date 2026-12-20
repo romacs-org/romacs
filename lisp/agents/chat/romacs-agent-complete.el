@@ -2,9 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Dispatch trigger-prefixed draft tokens to completion sources, filter
-;; and accept candidates without sending the draft, and expose textual
-;; references via completion at point.
+;; Find a token at point and recheck the selected row before editing the draft.
 
 ;;; Code:
 
@@ -15,7 +13,7 @@
 
 (defvar romacs-agent-complete-sources
   '((?/ . romacs-agent-complete-slash)
-    (?$ . (lambda (session query) (romacs-agent-complete--discover session ?$ query)))
+    (?$ . romacs-agent-complete-skills)
     (?@ . (lambda (session query) (romacs-agent-complete--discover session ?@ query)))
     (?# . (lambda (session query) (romacs-agent-complete--discover session ?# query))))
   "Alist of trigger characters and draft completion functions.
@@ -35,7 +33,7 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
                 (query (buffer-substring-no-properties (1+ (point)) end)))
             (when (pcase trigger
                     (?/ (and (bolp) (string-match-p "\\`[[:alnum:]-]*\\'" query)))
-                    (?$ (string-match-p "\\`\\(?:[[:alpha:]_][[:alnum:]_.:-]*\\)?\\'" query))
+                    (?$ (string-match-p "\\`\\(?:[[:alnum:]_][[:alnum:]_.:-]*\\)?\\'" query))
                     (?# (string-match-p "\\`[[:alnum:]_-]*\\'" query))
                     (_ (assq trigger romacs-agent-complete-sources)))
               (list (point) trigger query))))))))
@@ -111,20 +109,27 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
               (query (nth 2 token)))
     (romacs-agent-complete--rank (funcall source session query) trigger query)))
 
+(defun romacs-agent-complete--insert (beg text)
+  "Replace the token from BEG to point with TEXT, leaving directories open."
+  (atomic-change-group
+    (delete-region beg (point))
+    (insert text)
+    (unless (and (string-prefix-p "@" text) (string-suffix-p "/" text))
+      (cond ((eobp) (insert " "))
+            ((eq (char-after) ?\s) (forward-char))))))
+
 (defun romacs-agent-complete-accept (row)
-  "Accept a current ROW without sending the draft."
+  "Accept a current ROW or refresh the choices if it changed."
   (when-let* ((token (romacs-agent-complete--token))
-              (session (romacs-agent-complete--session (cadr token)))
-              (current (assoc (car row) (romacs-agent-complete-candidates)))
-              ((equal (cadr row) (cadr current))))
-    (let ((beg (car token)))
-      (if-let* ((action (nth 2 row)))
-          (funcall action session beg (point))
-        (atomic-change-group
-          (delete-region beg (point))
-          (insert (car current))
-          (cond ((eobp) (insert " "))
-                ((eq (char-after) ?\s) (forward-char))))))))
+              (session (romacs-agent-complete--session (cadr token))))
+    (let ((current (assoc (car row) (romacs-agent-complete-candidates)))
+          (beg (car token))
+          (action (nth 2 row)))
+      (cond ((or (null current) (not (equal (cadr row) (cadr current)))
+                 (not (eq (null action) (null (nth 2 current)))))
+             (romacs-agent-complete-refresh))
+            (action (funcall action session beg (point)))
+            (t (romacs-agent-complete--insert beg (car current)))))))
 
 (defun romacs-agent-complete-at-point ()
   "Offer textual draft references through completion at point."
@@ -142,7 +147,7 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
   (when romacs-agent-complete-refresh-function
     (funcall romacs-agent-complete-refresh-function))
   (when romacs-agent-complete--state
-    (dolist (trigger '(?@ ?$ ?#))
+    (dolist (trigger '(?@ ?#))
       (let ((failure (romacs-agent-complete-error romacs-agent-complete--state trigger)))
         (unless (eq failure (alist-get trigger romacs-agent-complete--reported))
           (setf (alist-get trigger romacs-agent-complete--reported) failure)

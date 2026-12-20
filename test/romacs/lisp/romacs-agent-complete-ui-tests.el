@@ -4,6 +4,8 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-agent-complete-ui)
+(require 'romacs-agent-complete-paths)
+(require 'romacs-agent-log-source)
 
 (ert-deftest romacs-agent-complete-ui-font-change ()
   (should (equal (romacs-agent-complete-ui--geometry 82 500 10 10 25 10 25) '(80 6 6)))
@@ -47,6 +49,35 @@
         (insert "lear")
         (should (romacs-agent-complete-ui--submitted-p (car rows)))
         (should-not (romacs-agent-complete-ui--submitted-p (cadr rows)))))))
+
+(ert-deftest romacs-agent-complete-ui-reconfirm-modified-file ()
+  (let ((source (generate-new-buffer "example.txt")))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local romacs-agent-log--session (romacs-agent--make :cwd "/tmp/"))
+          (with-current-buffer source (setq buffer-file-name "/tmp/example.txt"))
+          (let ((chat (current-buffer)))
+            (with-temp-buffer
+              (setq-local romacs-agent-composer--chat chat
+                          romacs-agent-complete--state (romacs-agent-complete-state-create))
+              (setf (romacs-agent-complete-state-paths romacs-agent-complete--state)
+                    (make-romacs-agent-complete--cache :key '("/tmp/" . project) :expiry (+ 60 (float-time))))
+              (romacs-agent-complete-ui-setup)
+              (insert "@exa")
+              (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+                        ((symbol-function 'window-buffer) (lambda (&rest _) (current-buffer)))
+                        ((symbol-function 'romacs-agent-complete-ui--header) #'ignore)
+                        ((symbol-function 'romacs-agent-complete-ui--draw) (lambda () t)))
+                (romacs-agent-complete-ui-update)
+                (should (equal (cadar romacs-agent-complete-ui--rows) "open file"))
+                (with-current-buffer source (insert "unsaved"))
+                (romacs-agent-complete-ui-choose)
+                (should (equal (buffer-string) "@exa"))
+                (should (equal (cadar romacs-agent-complete-ui--rows) "modified buffer"))
+                (romacs-agent-complete-ui-choose)
+                (should (equal (buffer-string) (format "Romacs buffer %S " (buffer-name source))))
+                (should-not romacs-agent-complete-ui--rows)))))
+      (kill-buffer source))))
 
 (provide 'romacs-agent-complete-ui-tests)
 ;;; romacs-agent-complete-ui-tests.el ends here

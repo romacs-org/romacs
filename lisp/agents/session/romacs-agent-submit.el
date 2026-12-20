@@ -99,7 +99,7 @@ back out of the queue unless it was written."
                               t)))
           (setq item (romacs-agent-item (plist-get intent :text) :images (plist-get intent :attachments)
                                         :kind (if (or interrupt (eq (plist-get intent :kind) 'queue)) 'next 'now)
-                                        :user t :id id))
+                                        :user t :id id :skills (plist-get intent :skills)))
           (romacs-agent--admit session item interrupt)
           (when (and interrupt (memq item (romacs-agent-queue session)))
             (romacs-agent-interrupt session))

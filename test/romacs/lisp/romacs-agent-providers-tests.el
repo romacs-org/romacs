@@ -1,0 +1,53 @@
+;;; romacs-agent-providers-tests.el --- Provider probe lifetime -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'ert)
+(require 'romacs-agent-providers)
+
+(defun romacs-agent-providers-tests--probe (input &optional action)
+  "Run a local echo probe with INPUT, then apply ACTION if given."
+  (let* ((romacs-agent--driver-table (make-hash-table))
+         (romacs-agent--models-probes (make-hash-table :test #'equal))
+         (instance '(:name "echo" :harness echo :program "cat"))
+         (probe (list :argv '("cat") :input input :read (lambda (_) '(:models nil))))
+         (root (make-temp-file "romacs-probe-" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" root) process-environment))
+         (timer-list nil)
+         (answers nil)
+         (process nil))
+    (puthash 'echo (list 'echo :config-variable "ECHO_HOME" :models-probe (lambda (_) probe))
+             romacs-agent--driver-table)
+    (unwind-protect
+        (progn
+          (setq process (romacs-agent--probe-models instance (lambda (answer) (push answer answers))))
+          (should (processp process))
+          (let ((timeout (seq-find (lambda (timer) (memq process (timer--args timer))) timer-list)))
+            (when (stringp input) (should timeout))
+            (pcase action
+              ('delete (delete-process process))
+              ('timeout (apply (timer--function timeout) (timer--args timeout))))
+            (with-timeout (5 (ert-fail "Probe did not complete"))
+              (while (null answers) (accept-process-output nil 0.05)))
+            (should-not (process-live-p process))
+            (should (numberp (gethash "echo" romacs-agent--models-probes)))
+            (should-not (seq-some (lambda (timer) (memq process (timer--args timer))) timer-list))
+            (when timeout (apply (timer--function timeout) (timer--args timeout)))
+            (should (= 1 (length answers)))
+            (car answers)))
+      (when (process-live-p process) (delete-process process))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-providers-probe-answer ()
+  (should (equal '(:models nil) (romacs-agent-providers-tests--probe "{}\n{}\n"))))
+
+(ert-deftest romacs-agent-providers-probe-delete ()
+  (should (equal '(:error "ended unanswered") (romacs-agent-providers-tests--probe "" 'delete))))
+
+(ert-deftest romacs-agent-providers-probe-timeout ()
+  (should (equal '(:error "no answer") (romacs-agent-providers-tests--probe "" 'timeout))))
+
+(ert-deftest romacs-agent-providers-probe-send-error ()
+  (should (stringp (plist-get (romacs-agent-providers-tests--probe 42) :error))))
+
+(provide 'romacs-agent-providers-tests)
+;;; romacs-agent-providers-tests.el ends here
