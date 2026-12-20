@@ -67,14 +67,17 @@ If nil, only use the narrowed-to parts of the buffers."
 		       diff-switches
 		     (mapconcat #'identity diff-switches " ")))))
 
+(defun diff--delete-temp-files (old-temp-file new-temp-file)
+  (when old-temp-file (delete-file old-temp-file))
+  (when new-temp-file (delete-file new-temp-file)))
+
 (defun diff-sentinel (code &optional old-temp-file new-temp-file)
   "Code run when the diff process exits.
 CODE is the exit code of the process.  It should be 0 only if no diffs
 were found.
 If optional args OLD-TEMP-FILE and/or NEW-TEMP-FILE are non-nil,
 delete the temporary files so named."
-  (if old-temp-file (delete-file old-temp-file))
-  (if new-temp-file (delete-file new-temp-file))
+  (diff--delete-temp-files old-temp-file new-temp-file)
   (diff-setup-whitespace)
   (goto-char (point-min))
   (save-excursion
@@ -212,15 +215,7 @@ returns the buffer used."
 	(insert command "\n"))
       (with-file-modes #o600
         (if (and (not no-async) (fboundp 'make-process))
-	    (let* ((default-directory temporary-file-directory)
-                   (proc (start-process "Diff" buf shell-file-name
-                                        shell-command-switch command)))
-	      (set-process-filter proc #'diff-process-filter)
-              (set-process-sentinel
-               proc (lambda (proc _msg)
-                      (with-current-buffer (process-buffer proc)
-                        (diff-sentinel (process-exit-status proc)
-                                       old-alt new-alt)))))
+            (diff--start-process command buf old-alt new-alt)
 	  ;; Async processes aren't available.
 	  (let* ((default-directory temporary-file-directory)
                  (inhibit-read-only t))
@@ -230,16 +225,32 @@ returns the buffer used."
              old-alt new-alt)))))
     buf))
 
+(defun diff--start-process (command buf old-alt new-alt)
+  (let* ((default-directory temporary-file-directory)
+         (proc (start-process "Diff" buf shell-file-name
+                              shell-command-switch command)))
+    (set-process-filter proc #'diff-process-filter)
+    (set-process-sentinel
+     proc (lambda (proc _msg)
+            (let ((buffer (process-buffer proc)))
+              (if (buffer-live-p buffer)
+                  (with-current-buffer buffer
+                    (diff-sentinel (process-exit-status proc) old-alt new-alt))
+                (diff--delete-temp-files old-alt new-alt)))))))
+
 (defun diff-process-filter (proc string)
-  (with-current-buffer (process-buffer proc)
-    (let ((moving (= (point) (process-mark proc))))
-      (save-excursion
-	;; Insert the text, advancing the process marker.
-	(goto-char (process-mark proc))
-	(let ((inhibit-read-only t))
-	  (insert string))
-	(set-marker (process-mark proc) (point)))
-      (if moving (goto-char (process-mark proc))))))
+  "Insert STRING at PROC's mark while its output buffer is live."
+  (let ((buffer (process-buffer proc)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (let* ((mark (process-mark proc))
+               (moving (= (point) mark)))
+          (save-excursion
+            (goto-char mark)
+            (let ((inhibit-read-only t))
+              (insert string))
+            (set-marker mark (point)))
+          (when moving (goto-char mark)))))))
 
 ;;;###autoload
 (defun diff-backup (file &optional switches)

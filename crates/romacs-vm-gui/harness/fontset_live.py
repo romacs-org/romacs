@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 import emoji_live
-import fileio_live as fio
+import scene_helpers as scenes
 import timers_live as tl
 
 # Each form prints one line.  Frame font names differ between the two
@@ -172,11 +172,11 @@ def journey(binary, args, output, report):
     with tl.session(binary, args, output, 'journey', report, False) as (env, state, process, _log):
         go = Path(str(state) + '.go')
         for stage in range(7):
-            fio.wait(lambda: state.exists() and len(tl.records(state)) > stage, args.timeout, f'stage {stage}', process)
+            scenes.wait(lambda: state.exists() and len(tl.records(state)) > stage, args.timeout, f'stage {stage}', process)
             tl.quiet(process, 1, args.timeout)
             time.sleep(1)
             shot = output / f'journey-{stage}.png'
-            fio.shot(shot, env, report)
+            scenes.shot(shot, env, report)
             shots.append(shot)
             go.write_text('')
         records = tl.records(state)
@@ -205,7 +205,7 @@ def run_gnu(timeout, forms):
                                   cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         emacs = None
         try:
-            fio.wait(lambda: socket.socket().connect_ex(('127.0.0.1', 6000 + number)) == 0, 10, 'Xvfb', server)
+            scenes.wait(lambda: socket.socket().connect_ex(('127.0.0.1', 6000 + number)) == 0, 10, 'Xvfb', server)
             home = root / 'home'
             home.mkdir()
             state = root / 'state'
@@ -216,7 +216,7 @@ def run_gnu(timeout, forms):
             setup = SETUP.format(forms=json.dumps(forms, ensure_ascii=False), state=json.dumps(str(state)))
             emacs = subprocess.Popen([os.environ['ROMACS_GNU_GUI_BINARY'], '-Q', '--eval', setup], env=env, cwd=root,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            fio.wait(lambda: state.exists() and state.read_text().endswith('ready\n'), timeout, 'GNU ready', emacs)
+            scenes.wait(lambda: state.exists() and state.read_text().endswith('ready\n'), timeout, 'GNU ready', emacs)
             return state.read_text().splitlines()[:-1]
         finally:
             if emacs is not None:
@@ -241,7 +241,7 @@ def main():
     tl.INIT = SETUP.format(forms=json.dumps(forms, ensure_ascii=False), state='{state}') + '\n'
     try:
         with tl.session(binary, args, output, 'fontset', report, False) as (env, state, process, log_path):
-            fio.wait(lambda: state.exists() and tl.records(state)[-1:] == ['ready'], args.timeout, 'Romacs ready', process)
+            scenes.wait(lambda: state.exists() and tl.records(state)[-1:] == ['ready'], args.timeout, 'Romacs ready', process)
             romacs = tl.records(state)[:-1]
         gnu = run_gnu(args.timeout, forms)
         lines = forms.splitlines()

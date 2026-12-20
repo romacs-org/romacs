@@ -19,8 +19,7 @@ import shutil
 import subprocess
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 
 
@@ -76,7 +75,7 @@ def run(args, output: Path, report: dict) -> None:
                     return log_path.read_text(encoding='utf-8', errors='replace')
 
                 def visible(text):
-                    fio.wait(lambda: any(text in row for row in ff.current_rows(trace())),
+                    scenes.wait(lambda: any(text in row for row in scenes.current_rows(trace())),
                              args.timeout, text, process)
 
                 def keys(*parts):
@@ -97,8 +96,8 @@ def run(args, output: Path, report: dict) -> None:
                     keys('(progn ' + expression + ' (message "' + marker + '"))')
                     start = len(trace())
                     keys('-k', 'Return')
-                    fio.wait(lambda: any(row == marker or row == '"' + marker + '"'
-                                         for row in ff.current_rows(trace()[start:])),
+                    scenes.wait(lambda: any(row == marker or row == '"' + marker + '"'
+                                         for row in scenes.current_rows(trace()[start:])),
                              args.timeout, marker, process)
 
                 def require(predicate, marker):
@@ -110,13 +109,13 @@ def run(args, output: Path, report: dict) -> None:
                     control('f')
                     visible('Find file:')
                     keys(name, '-k', 'Return')
-                    fio.wait(lambda: not any('Find file:' in row for row in ff.current_rows(trace())),
+                    scenes.wait(lambda: not any('Find file:' in row for row in scenes.current_rows(trace())),
                              args.timeout, 'file visit completed', process)
 
                 def save(path, expected, label):
                     control('x')
                     control('s')
-                    fio.wait(lambda: path.read_bytes() == expected, args.timeout, label, process)
+                    scenes.wait(lambda: path.read_bytes() == expected, args.timeout, label, process)
                     actual = path.read_bytes()
                     (output / (label + '.txt')).write_bytes(actual)
                     report['saved_bytes'][label] = actual.hex()
@@ -124,10 +123,10 @@ def run(args, output: Path, report: dict) -> None:
 
                 def capture(name):
                     path = output / (name + '.png')
-                    fio.shot(path, env, report)
+                    scenes.shot(path, env, report)
                     if not path.is_file():
                         raise AssertionError('required compositor capture missing: ' + name)
-                    report['captures'].append({'name': name, 'rows': ff.current_rows(trace())})
+                    report['captures'].append({'name': name, 'rows': scenes.current_rows(trace())})
 
                 def clipboard_bytes():
                     result = subprocess.run([tools['wl-paste'], '--no-newline', '--type', 'text/plain'],
@@ -155,7 +154,7 @@ def run(args, output: Path, report: dict) -> None:
                     try:
                         owner.stdin.write(data)
                         owner.stdin.close()
-                        fio.wait(lambda: clipboard_bytes() == data, args.timeout,
+                        scenes.wait(lambda: clipboard_bytes() == data, args.timeout,
                                  'external private clipboard fixture exact bytes', owner)
                     finally:
                         if owner.stdin is not None and not owner.stdin.closed:
@@ -184,7 +183,7 @@ def run(args, output: Path, report: dict) -> None:
                 owner.wait(timeout=args.timeout)
                 if owner.returncode != 0:
                     raise AssertionError('external clipboard owner failed: ' + str(owner.returncode))
-                fio.wait(lambda: clipboard_bytes() == CLIPBOARD, args.timeout,
+                scenes.wait(lambda: clipboard_bytes() == CLIPBOARD, args.timeout,
                          'native M-w exports exact clipboard bytes', process)
                 exported = clipboard_bytes()
                 if exported is None or exported != CLIPBOARD:
@@ -210,7 +209,7 @@ def run(args, output: Path, report: dict) -> None:
                     save(work / name, WORD_PREFIX, modifier + '-backspace-killed-four')
                     require('(and (= (length kill-ring) 1) (equal (car kill-ring) "four"))',
                             'QOL_' + modifier.upper() + '_BACKSPACE_IS_WORD_KILL')
-                    fio.wait(lambda: clipboard_bytes() == b'four', args.timeout,
+                    scenes.wait(lambda: clipboard_bytes() == b'four', args.timeout,
                              'word kill exported four', process)
                     control('y')
                     save(work / name, WORDS, modifier + '-backspace-yank-restores-four')
@@ -234,7 +233,7 @@ def run(args, output: Path, report: dict) -> None:
                 report['status'] = 'PASS'
             except Exception:
                 if process.poll() is None:
-                    fio.shot(output / 'failure.png', env, report)
+                    scenes.shot(output / 'failure.png', env, report)
                 raise
             finally:
                 report['native_exit_before_cleanup'] = process.poll()

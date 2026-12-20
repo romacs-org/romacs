@@ -1043,7 +1043,7 @@ WHY is the reason the process was terminated."
   (url-http-debug "url-http-end-of-document-sentinel in buffer (%s)"
 		  (process-buffer proc))
   (url-http-idle-sentinel proc why)
-  (when (buffer-name (process-buffer proc))
+  (when (buffer-live-p (process-buffer proc))
     (with-current-buffer (process-buffer proc)
       (goto-char (point-min))
       (cond ((not (looking-at "HTTP/"))
@@ -1546,7 +1546,7 @@ The return value of this function is the retrieval buffer."
 (defun url-http-async-sentinel (proc why)
   ;; We are performing an asynchronous connection, and a status change
   ;; has occurred.
-  (when (buffer-name (process-buffer proc))
+  (when (buffer-live-p (process-buffer proc))
     (with-current-buffer (process-buffer proc)
       (cond
        (url-http-connection-opened

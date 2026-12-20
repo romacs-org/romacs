@@ -1,6 +1,6 @@
 //! Lists romacs-vm's test files for `modules!` and `gnu_modules!`
 //! (src/lib.rs), as `list.rs` writes a package's lists. A file that boots
-//! GNU's Lisp (it includes one of `GNU_LISP`'s support files) is a module of
+//! GNU's Lisp (it includes `gnu_lisp.rs` transitively) is a module of
 //! `gnu`, whose executable restores that boot from a world; every other file
 //! is a module of `all`.
 //!
@@ -13,20 +13,27 @@
 //! link.
 use std::path::Path;
 
-#[path = "list.rs"]
+mod gnu;
 mod list;
 
-fn main() {
+fn main() -> std::io::Result<()> {
     let tests = Path::new("../romacs-vm/tests");
-    list::write(tests, &["modules.rs", "gnu_modules.rs"],
-                |source| if boots_gnu_lisp(source) { "gnu_modules.rs" } else { "modules.rs" });
-}
-
-/// The support files whose includers boot GNU's Lisp (`support/gnu_lisp.rs`,
-/// and the two built on it). `tools/lib/test_modules.py` holds the same list.
-const GNU_LISP: [&str; 3] = ["support/gnu_lisp.rs", "support/gnu_ert_vm.rs", "support/gui_probe.rs"];
-
-/// Whether a test file's SOURCE includes one of `GNU_LISP`.
-fn boots_gnu_lisp(source: &str) -> bool {
-    GNU_LISP.iter().any(|support| source.contains(&format!("#[path = \"{support}\"]")))
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(tests.join("support"))? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            files.push((name, std::fs::read_to_string(path)?));
+        }
+    }
+    let support = gnu::support(&files);
+    list::write(tests, &["modules.rs", "gnu_modules.rs"], |source| {
+        if support.iter().any(|file| gnu::includes(source, file)) {
+            "gnu_modules.rs"
+        } else {
+            "modules.rs"
+        }
+    });
+    Ok(())
 }

@@ -18,6 +18,22 @@
   (should-not (member "arity" (romacs-lint-snippet-tests--rules
                                "(defmacro when (&rest xs) nil) (when x (car))"))))
 
+(ert-deftest romacs-lint-snippet-process-buffer ()
+  (dolist (code '("(with-current-buffer (process-buffer proc) (insert text))"
+                  "(when (process-buffer p) (run-at-time 1 nil (lambda () (kill-buffer (process-buffer p)))))"
+                  "(and proc (with-current-buffer (process-buffer proc) t))"
+                  "(when (buffer-name (process-buffer p)) (finish))"
+                  "(unless (buffer-live-p (process-buffer p)) (kill-buffer (process-buffer p)))"
+                  "(when (buffer-live-p (process-buffer q)) (set-buffer (process-buffer p)))"))
+    (should (member "process-buffer" (romacs-lint-snippet-tests--rules code))))
+  (dolist (code '("(let ((b (process-buffer p))) (when (buffer-live-p b) (kill-buffer b)))"
+                  "(when (buffer-live-p (process-buffer p)) (with-current-buffer (process-buffer p) t))"
+                  "(and (process-buffer p) (buffer-name (process-buffer p)))"
+                  "(defun process-buffer (x) x) (kill-buffer (process-buffer p))"
+                  "(defmacro with-current-buffer (x) x) (with-current-buffer (process-buffer p))"
+                  "'(kill-buffer (process-buffer p))"))
+    (should-not (member "process-buffer" (romacs-lint-snippet-tests--rules code)))))
+
 (ert-deftest romacs-lint-snippet-worker-boundary ()
   (dolist (code '("(isolate-spawn (lambda (x) x) 1)"
                   "(defun score (x) (isolate-spawn #'(lambda () x)))"))

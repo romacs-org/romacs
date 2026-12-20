@@ -2,6 +2,10 @@
 //! `modules!()` and `gnu_modules!()`, the module lists of the `all` and `gnu`
 //! targets (build.rs lists them).
 
+#[cfg(test)]
+#[path = "../gnu.rs"]
+mod gnu;
+
 /// Each `tests/FILE.rs` of romacs-vm that is a module of `all` (build.rs:
 /// neither standalone nor booting GNU's Lisp), as the module `FILE`
 /// (`#[path = "../FILE.rs"] mod FILE;`).

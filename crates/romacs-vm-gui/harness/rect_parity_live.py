@@ -35,7 +35,7 @@ from pathlib import Path
 
 from parity_live import (ROOT, C, CONTENTS_ARE, Harness, K, M, T, gnu_engine, inputs, lisp_string, main,
                          private_tree, romacs_engine)
-import fileio_live as fio
+import scene_helpers as scenes
 import parity_live
 
 TEXT = ('alpha beta gamma\n'
@@ -204,7 +204,7 @@ def pixels(png, tools):
 def cell_box(engine):
     """The text area's origin and a cell's size, in pixels: column 0 of
     row 0 from the last scene Romacs submitted, rows by its text rows."""
-    scene = fio.last_scene((engine.root / engine.editor_log).read_text(errors='replace'))
+    scene = scenes.last_scene((engine.root / engine.editor_log).read_text(errors='replace'))
     rows = sorted({g['y'] for g in scene['glyphs'] if g['role'] == 'Text'})
     left = min(g['x'] for g in scene['glyphs'] if g['role'] == 'Text' and g['y'] == rows[0])
     return left, rows, engine.ask('(frame-char-width)')
