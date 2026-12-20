@@ -357,4 +357,29 @@ level, that colour's alone."
     (should (equal (buffer-string) "Empty\n"))
     (should-not (romacs-list-shown-rows))))
 
+(ert-deftest romacs-list-reuse-notices-nested-text-properties ()
+  (with-temp-buffer
+    (romacs-list-mode)
+    (setq-local romacs-list-line-function (lambda (row _) (car (plist-get row :cells))))
+    (dolist (face '(bold italic))
+      (let ((row (list :id 'a :cells (list (propertize "item" 'face face)))))
+        (romacs-list-render (current-buffer) (list row) 20 t)
+        (should (eq (get-text-property (point-min) 'face) face))
+        (should (equal-including-properties (romacs-list-row) row))))))
+
+(ert-deftest romacs-list-reuse-moves-a-leading-row-down ()
+  (with-temp-buffer
+    (romacs-list-mode)
+    (let ((rows (mapcar (lambda (id) (list :id id)) '(a b c d e))) drawn)
+      (setq-local romacs-list-line-function
+                  (lambda (row _)
+                    (push (plist-get row :id) drawn)
+                    (symbol-name (car drawn))))
+      (romacs-list-render (current-buffer) rows 20)
+      (setq drawn nil)
+      (romacs-list-render (current-buffer) (append (cdr rows) (list (car rows))) 20 t)
+      (should (equal (buffer-string) "b\nc\nd\ne\na\n"))
+      (should (eq (romacs-list-tests--at) 'a))
+      (should (equal drawn '(a))))))
+
 ;;; romacs-list-tests.el ends here

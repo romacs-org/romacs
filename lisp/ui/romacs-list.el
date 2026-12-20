@@ -370,7 +370,8 @@ the first start where the first's text does."
 (defun romacs-list--update-rows (rows width)
   "Keep equal rows in order and splice in changed ROWS at WIDTH.
 Each pending ID points to the tail starting there.  A kept row
-consumes that tail's predecessors, including rows moving up."
+consumes that tail's predecessors.  If the next old row is the one
+wanted now, defer the current row instead of rewriting its followers."
   (let ((pending (make-hash-table :test #'equal)))
     (cl-loop for tail on rows do (puthash (plist-get (car tail) :id) tail pending))
     (while (not (eobp))
@@ -378,7 +379,9 @@ consumes that tail's predecessors, including rows moving up."
              (tail (and old (gethash (plist-get old :id) pending)))
              (boundary (next-single-property-change (point) 'romacs-list-row nil (point-max)))
              (end (if old (min (point-max) (1+ boundary)) boundary)))
-        (if (and tail (equal old (car tail)))
+        (if (and tail (equal-including-properties old (car tail))
+                 (or (eq rows tail)
+                     (not (equal-including-properties (car rows) (get-text-property end 'romacs-list-row)))))
             (let ((size (- end (point))))
               (while (not (eq rows tail))
                 (remhash (plist-get (car rows) :id) pending)
@@ -580,8 +583,9 @@ of the other windows showing the list are highlighted too.  Then run
   "Draw ROWS in BUFFER's list, WIDTH columns wide, by default as wide as
 its windows: each window showing it keeps the row at its point and at
 its start, or once drawn first, the row the draw put point on.
-With REUSE, keep equal rows in a flat list with unique IDs, no hints
-and unchanged formatting.  Supply fresh rows instead of mutating them."
+With REUSE, keep rows matching by `equal-including-properties' in a
+flat list with unique IDs, no hints and unchanged formatting.  Supply
+fresh rows instead of mutating them."
   (with-current-buffer buffer
     (let* ((windows (romacs-list-windows buffer))
            (spots (mapcar (lambda (window)
