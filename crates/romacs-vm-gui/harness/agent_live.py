@@ -670,24 +670,24 @@ def budget(args, base):
         # A call that ends before its 300 ms budget; the budget then passes
         # while the next command, a second long, runs: it must not be quit.
         a.send(sid, 'call romacs_eval {"instance": "?", "code": "1", "budgetMs": 300}')
+        quick = a.called('romacs_eval')
         a.idle(sid)
         after = a.eval('(let ((end (+ (float-time) 1)) (n 0)) (while (< (float-time) end) (setq n (1+ n))) (if (> n 0) 2000000 0))')
         a.keyboard_ready()
-        time.sleep(1.5)  # the readiness probe's C-g presses, all taken
         mark = a.root / 'running.txt'
         busy = f'(progn (write-region "x" nil {lisp(mark)}) (let ((end (+ (float-time) 10))) (while (< (float-time) end))) 1)'
         a.send(sid, 'call romacs_eval {"instance": "?", "code": ' + json.dumps(busy) + ', "budgetMs": 0}')
         until(lambda: mark.exists(), 20, 'agent eval running')
-        time.sleep(.3)
         pressed = time.time()
         a.keys('-M', 'ctrl', '-k', 'g', '-m', 'ctrl')
-        until(lambda: any(e.get('tool') == 'romacs_eval' and e['t'] > pressed for e in a.logged()), 15, 'eval quit')
-        quit = next(e for e in reversed(a.logged()) if e.get('tool') == 'romacs_eval')
-        quit['seconds'] = quit['t'] - pressed
-        result = {'budget_seconds': round(spent['seconds'], 3), 'budget_server_ms': server_ms, 'budget_text': spent['text'][:80], 'next_command': after,
-                  'cg_seconds': round(quit['seconds'], 3), 'cg_text': quit['text'][:80]}
-        result['ok'] = (server_ms is not None and server_ms < 1100 and spent['text'].startswith('Deadline:') and after == '2000000'
-                        and quit['seconds'] < .5 and 'Quit' in quit['text'])
+        reply = a.called('romacs_eval', 15)
+        elapsed = reply['t'] - pressed
+        result = {'budget_seconds': round(spent['seconds'], 3), 'budget_server_ms': server_ms, 'budget_text': spent['text'][:80],
+                  'quick_text': quick['text'][:80], 'next_command': after,
+                  'cg_seconds': round(elapsed, 3), 'cg_text': reply['text'][:80], 'cg_error': reply['error']}
+        result['ok'] = (server_ms is not None and server_ms < 1100 and spent['text'].startswith('Deadline:')
+                        and not quick['error'] and quick['text'] == '1' and after == '2000000'
+                        and 0 < elapsed < .5 and reply['error'] and reply['text'] == 'Quit')
         return result
     finally:
         a.close()

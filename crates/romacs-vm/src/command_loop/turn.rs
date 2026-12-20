@@ -187,28 +187,42 @@ const START: Protect = protected(|cx, _, saved| {
 /// Keep the previous state in the activation for both ways out.
 fn open(cx: &mut Leaf<'_>, mut state: Vec<Value>, f: Value, args: &[Value]) -> Step {
     if state[T_BUSY] == Value::TRUE {
-        let vm = cx.vm_mut();
-        let prev = vm.mutator.quit.busy_state();
-        if prev != BusyState::Command { vm.enter_busy(); }
-        state[T_BUSY] = fixnum(u64::from(prev.as_u8()));
+        state[T_BUSY] = enter_busy(cx.vm_mut());
     }
     Step::Protected { f, args: cx.step_vec(args), protect: &BODY, saved: state }
 }
 
 const BODY: Protect = protected(body_returned, body_unwound);
 
+fn enter_busy(vm: &mut Vm) -> Value {
+    let prev = vm.mutator.quit.busy_state();
+    if prev != BusyState::Command { vm.enter_busy(); }
+    fixnum(u64::from(prev.as_u8()))
+}
+
 /// The busy state the body entered left, back to the one around it.
-fn leave_busy(vm: &mut Vm, saved: &[Value]) {
-    let Some(prev) = saved[T_BUSY].integer_value() else { return };
+fn leave_busy(vm: &mut Vm, state: Value) {
+    let Some(prev) = state.integer_value() else { return };
     let prev = BusyState::from_u8(u8::try_from(prev).expect("a saved busy state"));
     if prev == BusyState::Command { return; }
     if prev == BusyState::Idle { vm.leave_busy(); } else { vm.restore_busy_state(prev); }
 }
 
+/// Give a callback command quit handling without starting another turn.
+pub(crate) fn call_quittable(cx: &mut Leaf<'_>, f: Value, args: &[Value]) -> Step {
+    const RESTORE: Then = |cx, value, saved| {
+        leave_busy(cx.vm_mut(), saved[0]);
+        Ok(Step::Done(value))
+    };
+    const CALL: Protect = protected(RESTORE, RESTORE);
+    let prev = enter_busy(cx.vm_mut());
+    Step::Protected { f, args: cx.step_vec(args), protect: &CALL, saved: cx.step_vec(&[prev]) }
+}
+
 /// The body returned VALUE: the turn closes on `(normal VALUE)`.
 fn body_returned(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     let vm = cx.vm_mut();
-    leave_busy(vm, saved);
+    leave_busy(vm, saved[T_BUSY]);
     let head = vm.known_symbol(Known::Normal);
     let outcome = vm.list_value(&[head, value]);
     close(cx, outcome, saved, &CLOSE)
@@ -217,7 +231,7 @@ fn body_returned(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
 /// An escape left the body: the turn closes on its OUTCOME, and the escape
 /// goes on unless the close's own replaces it.
 fn body_unwound(cx: &mut Leaf<'_>, outcome: Value, saved: &[Value]) -> Next {
-    leave_busy(cx.vm_mut(), saved);
+    leave_busy(cx.vm_mut(), saved[T_BUSY]);
     close(cx, outcome, saved, &CLOSE_UNWOUND)
 }
 
