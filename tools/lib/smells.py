@@ -618,7 +618,8 @@ def cache_dir():
 def counting(modules: tuple[str, ...] = COUNTING) -> str:
     """Fingerprint the code that computes the cached source counts."""
     lib = Path(__file__).resolve().parent
-    return hashlib.sha256(b''.join((lib / name).read_bytes() for name in modules)).hexdigest()
+    reader = Path(lisp_functions.style.__file__).read_bytes()
+    return hashlib.sha256(reader + b''.join((lib / name).read_bytes() for name in modules)).hexdigest()
 
 
 def kept(tree, how):

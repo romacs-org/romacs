@@ -52,6 +52,21 @@ Reader labels and named character escapes are unsupported. A file read
 finding marks where analysis stopped. Trusted `tools/romacs-lint` loads
 and expands code for deeper checking.
 
+For quick design feedback, `romacs_lint` checks multiline drafts and files
+with the same [counter](../etc/romacs_lisp_style.py) as `smells.py`.
+`long-function` flags more than 40 code lines, excluding comments, blanks,
+docstrings and literal data. Extract one job into a named helper.
+`long-file` flags more than 800 lines. Split by responsibility. Document
+deliberate exceptions with `;; SMELL(long-function): reason` directly above
+the definition or `;; SMELL(long-file): reason` in a file comment.
+
+These hints apply to snapshots, including extensions and inherited libraries.
+Only Forge's repository check compares owned Lisp with the merge base and
+accounts for moves and existing debt. A `style-incomplete` finding means the
+size check could not finish. For size checks alone, run
+`python3 tools/romacs-lint --style-only FILE.el ...` without loading code or
+starting Romacs. Exit 0 means within limits, 1 over, 2 incomplete.
+
 Read each finding's rule, level, top-level line, symbol, message and
 optional file. For input larger than a request, use paths. For replies
 larger than a frame, pass each `nextCursor` as `cursor` alone until absent.

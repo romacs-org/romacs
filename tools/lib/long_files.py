@@ -14,7 +14,6 @@ merge-base: no new file may cross the limit, and no file already over it may
 grow.
 """
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -24,32 +23,11 @@ import lisp_layout  # noqa: E402
 import rust_functions  # noqa: E402
 import unsafe_census  # noqa: E402
 
-LONG_FILE_LINES = 800
+LONG_FILE_LINES = lisp_functions.style.LONG_FILE_LINES
+lisp_long = lisp_functions.style.lisp_long
 KIND = 'long_files'
-MARK = re.compile(r'\bSMELL\(long-file\):[ \t]*\S')
+MARK = lisp_functions.style.FILE_MARK
 DECLARE = 'declare it with `SMELL(long-file): reason` in a comment of the file'
-
-
-def lisp_comments(src):
-    """The `;` comment text of Elisp SRC, string and character literals skipped."""
-    out, i, n = [], 0, len(src)
-    while i < n:
-        c = src[i]
-        if c == ';':
-            end = src.find('\n', i)
-            end = n if end < 0 else end
-            out.append(src[i:end])
-            i = end
-        elif c == '"':
-            try:
-                i = lisp_functions.skip_string(src, i)
-            except lisp_functions.ReadError:
-                break
-        elif c == '?':
-            i = lisp_functions.skip_char(src, i)
-        else:
-            i += 1
-    return '\n'.join(out)
 
 
 def non_test_lines(src, code):
@@ -83,14 +61,6 @@ def rust_long(src, lexed=None, limit=LONG_FILE_LINES):
         return None
     notes = '\n'.join(text for _, _, text in comments)
     return None if MARK.search(notes) else lines
-
-
-def lisp_long(src, limit=LONG_FILE_LINES):
-    """Line count of Elisp SRC when over LIMIT and undeclared, else None."""
-    lines = len(src.splitlines())
-    if lines <= limit:
-        return None
-    return None if MARK.search(lisp_comments(src)) else lines
 
 
 def census(rust_sources, lisp_sources, limit=LONG_FILE_LINES):

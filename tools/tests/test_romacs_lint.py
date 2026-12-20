@@ -123,5 +123,33 @@ class JudgedTest(unittest.TestCase):
                          '(2 older not shown; --all shows them); 1 more gave no result, so the lint is incomplete')
 
 
+class StyleTest(unittest.TestCase):
+    def check(self, source, status):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'extension.el'
+            path.write_text(source)
+            run = subprocess.run([sys.executable, '-B', lint.__file__, '--style-only', str(path)],
+                                 cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(status, run.returncode, run.stderr + run.stdout)
+            return run.stdout
+
+    def test_snapshot_without_host_or_repository(self):
+        prefix = '(defun review ()\n  "Doc.\nMore."\n  ;; note\n'
+        data = "  '(one\n    two)\n"
+        body = '  (ignore)\n' * 38 + '  nil)\n'
+        self.assertEqual('', self.check(prefix + data + body, 0))
+        long = prefix + data + '  (ignore)\n' + body
+        self.assertIn(':1: hint: long-function review: 41 code lines', self.check(long, 1))
+        self.assertEqual('', self.check(';; SMELL(long-function): table\n' + long, 0))
+        self.assertIn('style-incomplete', self.check('(defun unfinished', 2))
+
+    def test_file_threshold_and_declaration(self):
+        self.assertEqual('', self.check('\n' * 800, 0))
+        self.assertIn('801 lines', self.check('\n' * 801, 1))
+        self.assertEqual('', self.check(';; SMELL(long-file): table\n' + '\n' * 800, 0))
+
+
 if __name__ == '__main__':
     unittest.main()

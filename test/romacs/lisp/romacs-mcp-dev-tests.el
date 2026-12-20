@@ -123,6 +123,30 @@ timeout.  Check that scheduled Lisp runs during a pending request."
     (should (eq :false (gethash "isError" reply)))
     (json-parse-string (gethash "text" (aref (gethash "content" reply) 0)))))
 
+(ert-deftest romacs-mcp-dev-tests-lint-style ()
+  (let ((romacs-mcp-tools nil)
+        (romacs-mcp-full-access t)
+        (file (make-temp-file "lint-style-" nil ".el"))
+        (code (concat ";; λ\n(defun draft-long ()\n"
+                      (apply #'concat (make-list 39 "  (ignore)\n")) "  nil)")))
+    (romacs-mcp-enable-dev-tools)
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert code (make-string 800 ?\n)))
+          (dolist (args (list (list "code" code) (list "file" file)))
+            (let* ((report (apply #'romacs-mcp-dev-tests--report args))
+                   (items (gethash "findings" report))
+                   (find (lambda (rule)
+                           (seq-find (lambda (f) (equal (gethash "rule" f) rule)) items)))
+                   (fn (funcall find "long-function")))
+              (should fn)
+              (should (= 2 (gethash "line" fn)))
+              (should (equal "draft-long" (gethash "symbol" fn)))
+              (should (string-match-p "41 code lines" (gethash "message" fn)))
+              (when (equal (car args) "file")
+                (should (equal file (gethash "file" (funcall find "long-file"))))))))
+      (delete-file file))))
+
 (ert-deftest romacs-mcp-dev-tests-lint-files ()
   (let* ((romacs-mcp-tools nil)
          (romacs-mcp-full-access t)
