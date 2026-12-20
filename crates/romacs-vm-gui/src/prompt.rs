@@ -270,6 +270,7 @@ fn note(shared: &mut Shared, event: &HostEvent) {
         HostEvent::Resize { width, height, .. } => {
             if shared.event_frame.is_none_or(|id| id == shared.painted_id()) { shared.size = Some((width, height)); }
         }
+        HostEvent::DisplayLost => unreachable!("display loss ends the wait before input classification"),
         HostEvent::Key(CommandEvent::Pointer(ref event)) | HostEvent::NativeKey(CommandEvent::Pointer(ref event), _) => match event.action {
             PointerAction::Press(_) => shared.pressed = true,
             PointerAction::Release(_) => shared.pressed = false,
@@ -290,12 +291,13 @@ fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Re
     let deadline = timeout.map(|timeout| std::time::Instant::now() + timeout);
     shared.borrow_mut().event_frame = None;
     loop {
+        if crate::display_loss::lost_during_termination() { return Ok(HostEvent::DisplayLost); }
         let queued = next_queued(&mut shared.borrow_mut());
         let event = match queued {
             Next::Closed => return Ok(HostEvent::Closed),
             Next::Event(event) => event,
             // A termination signal whose wake other work took still ends the prompt.
-            Next::Wait if romacs_vm::host::termination_signal(true).is_some() => {
+            Next::Wait if crate::termination_pending() => {
                 shared.borrow_mut().closed = true;
                 return Ok(HostEvent::Closed);
             }
@@ -309,10 +311,12 @@ fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Re
                     }
                     // A termination signal ends the prompt as a closed frame
                     // does; the loop then runs `kill-emacs' (main.rs terminate).
-                    crate::host_wait::Wake::Native if romacs_vm::host::termination_signal(true).is_some() => {
+                    crate::host_wait::Wake::Native | crate::host_wait::Wake::Closed if crate::termination_pending() => {
                         shared.borrow_mut().closed = true;
                         return Ok(HostEvent::Closed);
                     }
+                    crate::host_wait::Wake::Closed if crate::display_loss::input_closed_during_termination() => return Ok(HostEvent::DisplayLost),
+                    crate::host_wait::Wake::Native if crate::display_loss::lost_during_termination() => return Ok(HostEvent::DisplayLost),
                     crate::host_wait::Wake::Native => return Ok(HostEvent::Background),
                     crate::host_wait::Wake::Process => return Ok(HostEvent::Process),
                     crate::host_wait::Wake::Closed => return Err("input closed while reading".into()),
@@ -519,6 +523,8 @@ impl HostInput for GuiHost {
         let shared = self.shared.borrow();
         self.images.borrow().must_repaint(self.sender.as_ref(), shared.painted_id()) && shared.in_flight.is_none() && shared.window_shown()
     }
+
+    fn display_lost(&self) -> bool { crate::display_loss::lost_during_termination() }
 
     fn input_pending(&mut self) -> bool {
         self.drain();

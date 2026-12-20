@@ -194,7 +194,11 @@ impl StartingApp {
 
 pub(super) fn run(event_loop: EventLoop, mut app: RenderApp) -> Result<RenderLoopExit, RenderLoopError> {
     event_loop.set_control_flow(ControlFlow::Wait);
-    let outcome = Rc::new(RefCell::new(Outcome::Preparing));
+    // A server can already be evaluating client requests with no
+    // primary window. Its first GPU is not the start of its session.
+    let server = app.comms.keep_alive_without_frames;
+    let initial = if server { Outcome::Running } else { Outcome::Preparing };
+    let outcome = Rc::new(RefCell::new(initial));
     let gpu_cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     app.gpu_startup_cancelled = gpu_cancelled.clone();
     let ended = Rc::default();
@@ -204,7 +208,9 @@ pub(super) fn run(event_loop: EventLoop, mut app: RenderApp) -> Result<RenderLoo
         outcome: Rc::clone(&outcome),
         ended: Rc::clone(&ended),
     });
-    let cancelled = gpu_cancelled.load(std::sync::atomic::Ordering::Relaxed);
+    // Closing a pending server window cancels only that acquisition.
+    // It says nothing about why the session eventually ended.
+    let cancelled = !server && gpu_cancelled.load(std::sync::atomic::Ordering::Relaxed);
     let successful_exit = |reason| {
         if cancelled {
             RenderLoopExit::GpuStartupCancelled

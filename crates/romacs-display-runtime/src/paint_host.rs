@@ -171,14 +171,14 @@ pub fn trace_origin() -> Option<std::time::Instant> {
 pub(crate) fn trace_drawn(frame: u64, presentation: u64, drawn: romacs_display_protocol::frame_time::EventTime) {
     if let Some(start) = TRACE_START.get() {
         let since = drawn.saturating_since(romacs_display_protocol::frame_time::EventTime::from_observed_instant(*start));
-        eprintln!("{{\"diagnostic\":\"drawn\",\"frame\":{frame},\"presentation\":{presentation},\"drawn_ns\":{}}}", since.as_nanos());
+        crate::diagnostic_line(&serde_json::json!({"diagnostic":"drawn","frame":frame,"presentation":presentation,"drawn_ns":since.as_nanos()}));
     }
 }
 /// Under the latency trace, one line as a GPU startup PHASE ends:
 /// `romacs-gpu: {"phase": PHASE, "ms": since the trace was enabled}`.
 pub(crate) fn trace_gpu(phase: &str) {
     if let Some(start) = TRACE_START.get() {
-        eprintln!("romacs-gpu: {{\"phase\":\"{phase}\",\"ms\":{:.1}}}", start.elapsed().as_secs_f64() * 1000.0);
+        render_thread::frame_stats::write_message(format_args!("romacs-gpu: {{\"phase\":\"{phase}\",\"ms\":{:.1}}}", start.elapsed().as_secs_f64() * 1000.0));
     }
 }
 
@@ -189,6 +189,10 @@ pub(crate) fn take_busy_completion_watch(watch: &std::sync::atomic::AtomicBool) 
 }
 
 impl PaintSender {
+    /// Whether the renderer has gone, even if its final input is still queued.
+    #[must_use]
+    pub fn disconnected(&self) -> bool { self.commands.disconnected() }
+
     /// The evaluator finished its turn or is waiting for input. Wake the
     /// render loop if its busy mark can otherwise sleep until the next burst.
     pub fn evaluator_idle(&self) {

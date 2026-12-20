@@ -58,6 +58,7 @@ pub mod model {
 }
 
 pub(crate) use render_thread::frame_stats::FrameSchedSnapshot;
+pub use render_thread::frame_stats::{set_frame_diagnostic_writer, write_line as diagnostic_line};
 
 /// Read the current process-global frame-scheduling counters.
 ///

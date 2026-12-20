@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn a_failed_startup_s_end_is_sent_before_its_screen_waits() {
-    let (sent, ends) = std::sync::mpsc::channel();
+    let (sent, ends) = crossbeam_channel::bounded(1);
     let end = Ended { held: true, end: exit::Exit::new("evaluator-error", "x", 1) };
     let found = send_end_then(&sent, end, || ends.try_recv().ok());
     let found = found.expect("the end was there when the wait began");

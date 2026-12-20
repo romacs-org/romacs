@@ -144,7 +144,7 @@ impl CommandLoop<'_> {
         let mut processes = vm.process_wait_fds();
         processes.extend(self.waits.fds());
         // A termination signal whose wake other work took: back to the top.
-        if romacs_vm::host::termination_signal(true).is_some() { return None; }
+        if crate::termination_pending() { return None; }
         // A user signal `debug-on-event' names sets `quit-flag': its
         // quit key runs into the debugger.
         vm.take_debug_event();

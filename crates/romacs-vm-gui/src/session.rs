@@ -63,9 +63,17 @@ pub(super) fn evaluate(
         vm.eval_source(if options.g1 { include_str!("../g1.el") } else { SCENE })?;
         evaluator.size
     };
-    lisp::listen(&mut vm, host, &options.server, size)?;
-    let commands = session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)?;
-    commands.run(&mut vm)
+    let result = lisp::listen(&mut vm, host, &options.server, size)
+        .and_then(|()| session.first_frame(&mut vm, size, &mut evaluator.early_window, writable))
+        .and_then(|commands| commands.run(&mut vm));
+    // A failed paint can beat the end of the input stream and even the
+    // render loop's return. The command receiver is already gone then.
+    let clean = result.as_ref().is_ok_and(|end| end.status == 0);
+    if options.live && (crate::display_loss::pending() || crate::display_loss::lost_during_termination()
+        || (!clean && sender.disconnected())) {
+        crate::display_loss::save(&mut vm)?;
+    }
+    result
 }
 
 impl<'a> Session<'a> {
@@ -86,6 +94,7 @@ impl<'a> Session<'a> {
         let (native_ready, waker) = { let w = host_wait::HostWake::default(); (w.ready(), w.waker()) };
         install_display_host(vm, display, sender, images.clone(), waker.clone())?;
         if live {
+            crate::display_loss::install(vm.quit_signal(), waker.clone());
             sender.on_render(waker.clone()); vm.set_background_wake(waker.clone()); vm.set_echo_area_host(true);
             romacs_vm::host::catch_termination_signals(waker.clone()).map_err(|e| e.to_string())?;
             vm.set_browser_host(Some(Box::new(browser_service::Service::new(waker.clone()).with_frames(sender.clone()))));

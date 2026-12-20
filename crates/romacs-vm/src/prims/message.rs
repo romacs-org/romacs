@@ -28,8 +28,9 @@ fn message(cx, format_string: Value; rest args) -> Next {
         if !inhibited(cx)? {
             show(cx, Value::NIL)?;
             let noninteractive = cx.intern("noninteractive");
-            // HOST(escape): `message` on stderr in batch: a send
-            if cx.variable_value(noninteractive)?.unwrap_or(Value::NIL) != Value::NIL { eprintln!(); }
+            if cx.variable_value(noninteractive)?.unwrap_or(Value::NIL) != Value::NIL {
+                write_line(std::borrow::Cow::Borrowed(b""));
+            }
         }
         // message3 first ends a part line printing left in the log; only
         // the installed Lisp half can have left one.
@@ -106,7 +107,15 @@ fn logged(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 }
 
 pub(crate) fn write_to_stderr(text: crate::lstring::StrView<'_>) {
-    let bytes = text.external_bytes();
+    write_line(text.external_bytes());
+}
+
+fn write_line(bytes: std::borrow::Cow<'_, [u8]>) {
+    if let Some(write) = crate::host::message_writer() {
+        let mut line = bytes.into_owned();
+        line.push(b'\n');
+        return write(&line);
+    }
     // HOST(escape): hold stderr for this whole batch message
     let mut err = std::io::stderr().lock();
     // HOST(escape): write the message and its newline
