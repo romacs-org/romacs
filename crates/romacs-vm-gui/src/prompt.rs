@@ -228,6 +228,12 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
     }
 }
 
+/// A native application quit needs a reply even during startup.
+pub fn application_quit(event: &InputEvent) -> bool {
+    use romacs_display_runtime::host_types::FrontendKey;
+    matches!(event, InputEvent::Key { key: FrontendKey::Event("ns-power-off"), pressed: true, .. })
+}
+
 /// Whether EVENT is a special event a read runs and never returns
 /// (focus, a native model's): GNU's `input-pending-p` leaves them out
 /// (`readable_events` with `READABLE_EVENTS_FILTER_EVENTS`), so they neither
@@ -236,7 +242,7 @@ fn special(event: &InputEvent) -> bool {
     match event {
         InputEvent::Tracked { event, .. } => special(event),
         InputEvent::WindowFocus { .. } => true,
-        event => surface_special(event),
+        event => application_quit(event) || surface_special(event),
     }
 }
 

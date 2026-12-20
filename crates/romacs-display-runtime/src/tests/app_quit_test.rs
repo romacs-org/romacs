@@ -5,6 +5,7 @@ fn a_request_to_quit_goes_to_lisp_as_ns_power_off_and_waits() {
     let (input, events) = crossbeam_channel::bounded(4);
     assert_eq!(ask_lisp_to_quit(&input, false), QuitAnswer::Later);
     let event = events.try_recv().expect("the request is queued");
+    assert_eq!(crate::thread_comm::user_input_root(&event), None);
     assert!(matches!(
         event,
         InputEvent::Key { key: FrontendKey::Event("ns-power-off"), modifiers: 0, pressed: true, emacs_frame_id: 0 }

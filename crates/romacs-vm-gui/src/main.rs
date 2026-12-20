@@ -442,10 +442,11 @@ fn made(ready: &Opening) -> bool {
 /// Keep a failed startup's SCREEN until the user closes the window, a
 /// termination signal comes, or the display goes.  Nothing is retried.
 fn hold_failed_startup(screen: loading::Loading, sender: &PaintSender, host: &std::cell::RefCell<prompt::Shared>) {
-    let mut closed = { let shared = host.borrow(); shared.closed || shared.pending.iter().any(prompt::closes) };
+    let done = |event: &InputEvent| prompt::closes(event) || prompt::application_quit(event);
+    let mut closed = { let shared = host.borrow(); shared.closed || shared.pending.iter().any(done) };
     while !closed && romacs_vm::host::termination_signal(true).is_none() {
         closed = match host_wait::wait(sender.input(), &crossbeam_channel::never(), Some(FAILED_SIGNAL_LOOK), &[]) {
-            host_wait::Wake::Input(event) => prompt::closes(&event),
+            host_wait::Wake::Input(event) => done(&event),
             host_wait::Wake::Closed => true,
             host_wait::Wake::Native | host_wait::Wake::Process | host_wait::Wake::Timeout => false,
         };

@@ -161,15 +161,6 @@ keyboard's, and is ignored."
                    ([s-right] . move-end-of-line) ([s-left] . move-beginning-of-line)))
   (define-key global-map (car binding) (cdr binding)))
 
-(defun romacs-macos-power-off ()
-  "Answer macOS's request to quit: offer to save, and end the session.
-Run `save-buffers-kill-emacs'; when it returns, or a quit or an error
-leaves it, without ending the session, tell the display the request is
-declined (`romacs--decline-quit'), so a logout waiting on Romacs stops."
-  (interactive)
-  (unwind-protect (save-buffers-kill-emacs)
-    (romacs--decline-quit)))
-
 ;; The application's Quit (its menu's, the Dock's, a logout's) arrives as
 ;; this event, as in GNU's NS port (ns-win.el binds it to
 ;; `save-buffers-kill-emacs', which this command runs).

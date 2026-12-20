@@ -251,6 +251,19 @@ fn focus_events_during_a_read_run_their_binding_and_are_not_input() {
     assert_eq!(eval(&mut vm, "(reverse focus-log)"), "((focus-out t) (focus-in t t))");
 }
 
+#[test]
+fn application_quit_answers_during_a_prefix_without_taking_its_suffix() {
+    let quit = HostEvent::Key(CommandEvent::Named("ns-power-off".into()));
+    let (mut vm, _) = vm_with(vec![key('\u{18}'), quit, key('\u{6}'), RET], false);
+    let read = "(progn
+        (define-key (current-global-map) [24 6] 'find-file)
+        (setq answered nil)
+        (defun save-buffers-kill-emacs () nil)
+        (defun romacs--decline-quit () (setq answered t))
+        (let ((keys (read-key-sequence-vector nil))) (list keys (key-binding keys) answered)))";
+    assert_eq!(eval(&mut vm, read), "([24 6] find-file t)");
+}
+
 /// What a special event's binding changes is painted before the read blocks
 /// again: focus-out stops the blink timers and shows the cursor, and that
 /// state must reach the screen while Emacs waits for the next key.

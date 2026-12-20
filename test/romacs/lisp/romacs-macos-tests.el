@@ -63,6 +63,11 @@ whichever name was set."
     (should-not (romacs-macos-send-modifier-policy))
     (should-not (romacs--set-modifier-policy 'M 'S 'no-such 7 '(:mouse s) nil))))
 
+(ert-deftest romacs-macos-circular-modifier-has-no-function-key-entry ()
+  (let ((policy (list :ordinary 'meta)))
+    (setcdr (cdr policy) policy)
+    (should (memq (romacs--set-modifier-policy policy nil nil nil nil nil) '(nil t)))))
+
 (ert-deftest romacs-macos-quit-event-runs-the-power-off-command ()
   (should (eq (lookup-key global-map [ns-power-off]) #'romacs-macos-power-off))
   (should (eq (lookup-key global-map [?\s-q]) #'save-buffers-kill-emacs)))
@@ -73,7 +78,7 @@ request was declined."
   (let ((declined 0))
     (cl-letf (((symbol-function 'romacs--decline-quit) (lambda () (setq declined (1+ declined)) nil)))
       (cl-letf (((symbol-function 'save-buffers-kill-emacs) #'ignore))
-        (romacs-macos-power-off))
+        (should (romacs--run-special-event 'ns-power-off)))
       (should (= declined 1))
       (cl-letf (((symbol-function 'save-buffers-kill-emacs) (lambda (&rest _) (signal 'quit nil))))
         (should (eq (condition-case nil (progn (romacs-macos-power-off) 'returned) (quit 'quit))

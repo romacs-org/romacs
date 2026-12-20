@@ -20,6 +20,8 @@ pub(crate) fn is_lossy_input_event(event: &InputEvent) -> bool {
 pub fn user_input_root(event: &InputEvent) -> Option<u64> {
     match event {
         InputEvent::Tracked { event, .. } => user_input_root(event),
+        // AppKit is waiting for a reply even across discard-input.
+        InputEvent::Key { key: crate::host_types::FrontendKey::Event("ns-power-off"), .. } => None,
         InputEvent::Key { emacs_frame_id, .. } => Some(*emacs_frame_id),
         InputEvent::PositionedPointer(input) => Some(input.position.target_frame_id),
         InputEvent::WindowResize { .. }
