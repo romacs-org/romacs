@@ -11,7 +11,7 @@
 (defgroup romacs-agent-notify nil
   "Notifications for sessions outside the selected windows.
 A toast appears on the frame.  Desktop notifications go through
-notify-send on the session bus only when the frame lacks focus."
+notify-send on the session bus only when all top-level frames lack focus."
   :group 'romacs-agent)
 
 (defcustom romacs-agent-notify-approval '(toast desktop)
@@ -57,19 +57,24 @@ notify-send on the session bus only when the frame lacks focus."
                                          (not (zerop (process-exit-status process))))
                                 (message "Agent desktop notification failed: %s" (string-trim event)))))))
 
-(defun romacs-agent-notify--transition (session key event)
-  "Notify on SESSION's live transition to KEY at EVENT or a worker update.
-Starting a retry can expose the previous turn's unseen failure again."
+(defun romacs-agent-notify--unfocused-p ()
+  "Whether every top-level frame has explicitly lost focus."
+  (seq-every-p (lambda (frame)
+                 (or (frame-parent frame)
+                     (let ((update (assq 'last-focus-update (frame-parameters frame))))
+                       (and update (null (cdr update))))))
+               (frame-list)))
+
+(defun romacs-agent-notify--transition (session key)
+  "Notify on SESSION's live transition to KEY."
   (when-let* (((not noninteractive))
               (channels (romacs-agent-notify--channels key))
-              ((or (not (eq key 'failed)) (not (memq (romacs-agent-state session) '(starting running)))
-                   (memq (plist-get event :type) '(done exit unstarted))))
               ((not (romacs-agent-notify--selected-p session)))
               (text (format "%s — %s" (nth 2 (romacs-agent-ui--state-of key))
                             (or (romacs-agent-title session) (romacs-agent-id session)))))
     (when (memq 'toast channels)
-      (romacs-agent--call-guarded "agent toast" #'romacs-layer-toast text (and (eq key 'failed) 'error)))
-    (when (and (memq 'desktop channels) (null (frame-focus-state (romacs-chrome-root-frame))))
+      (romacs-agent--call-guarded "agent toast" #'romacs-layer-notify text (and (eq key 'failed) 'error)))
+    (when (and (memq 'desktop channels) (romacs-agent-notify--unfocused-p))
       (romacs-agent--call-guarded "desktop notification" #'romacs-agent-notify--desktop text))))
 
 (provide 'romacs-agent-notify)

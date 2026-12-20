@@ -534,15 +534,22 @@ A missed steer retried by the driver has no new queue request."
          (or (romacs-agent-caught-up session)
              (and (eq (plist-get event :type) 'unstarted) (not (romacs-agent--replaying-p session)))))))
 
+(defun romacs-agent--transition-key (session)
+  "Distinguish a retry showing the previous unseen failure from a new failure."
+  (let ((key (romacs-agent-ui--state-key session)))
+    (if (and (eq key 'failed) (memq (romacs-agent-state session) '(starting running)))
+        'retrying
+      key)))
+
 (defun romacs-agent--event-state-key (session event)
-  "Return SESSION's state key at EVENT, or its current one for nil."
+  "Return SESSION's transition key at EVENT, or its current one for nil."
   (if (and event (eq event (car romacs-agent--deferred-state)))
       (cadr romacs-agent--deferred-state)
-    (romacs-agent-ui--state-key session)))
+    (romacs-agent--transition-key session)))
 
 (defun romacs-agent--hold-event (session event)
   "Preserve SESSION's transition through EVENT until admission releases it."
-  (let ((state (list event (romacs-agent-ui--state-key session) (romacs-agent--event-live-p session event))))
+  (let ((state (list event (romacs-agent--transition-key session) (romacs-agent--event-live-p session event))))
     (romacs-agent--observe
      (lambda ()
        (let ((romacs-agent--deferred-state state))

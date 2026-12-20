@@ -23,9 +23,11 @@
           (romacs-agent-caught-up-functions '(romacs-agent-ui--caught-up))
           (session (romacs-agent--make :id "173" :harness 'claude :provider "claude"
                                        :title "Worker" :state 'running :caught-up t))
+          (romacs-layer--toasts nil) (romacs-layer--toast-lasting nil)
           (noninteractive nil) (focus t) (toasts nil) (desktop nil))
      (puthash "173" session romacs-agent--sessions)
-     (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) focus))
+     (cl-letf (((symbol-function 'frame-parameters)
+                (lambda (&optional _) (list (cons 'last-focus-update focus))))
                ((symbol-function 'romacs-layer-toast) (lambda (text &optional _kind) (push text toasts)))
                ((symbol-function 'romacs-agent-notify--desktop) (lambda (text) (push text desktop))))
        ,@body)))
@@ -162,12 +164,16 @@
             (should-not (or toasts desktop)))
         (delete-directory root t)))))
 
+(defun romacs-agent-notify-tests--child (id state)
+  (let ((child (romacs-agent--make :id id :harness 'claude :state state :caught-up t
+                                   :options '(:parent "173"))))
+    (puthash id child romacs-agent--sessions)
+    (romacs-agent--index child)
+    child))
+
 (ert-deftest romacs-agent-notify-after-last-worker ()
   (romacs-agent-notify-tests--with
-    (let ((child (romacs-agent--make :id "child" :harness 'claude :state 'running :caught-up t
-                                     :options '(:parent "173"))))
-      (puthash "child" child romacs-agent--sessions)
-      (romacs-agent--index child)
+    (let ((child (romacs-agent-notify-tests--child "child" 'running)))
       (romacs-agent-ui--summarize-children session)
       (romacs-agent--raise session '(:type done :seq 1))
       (should (eq (romacs-agent-ui--state-key session) 'waiting))
@@ -208,6 +214,168 @@
         (romacs-agent--changed session))
       (should (equal seen '(changed done)))
       (should (equal toasts '("Completed — Worker"))))))
+
+(ert-deftest romacs-agent-notify-survives-echo-clear ()
+  (romacs-agent-notify-tests--with
+    (let ((timer (run-at-time 60 nil #'ignore)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-layer-toast)
+                     (lambda (text &optional _kind)
+                       (push (list (current-buffer) text timer text) romacs-layer--toasts)))
+                    ((symbol-function 'romacs-layer--toast-hooks) #'ignore)
+                    ((symbol-function 'romacs-layer-hide) #'ignore))
+            (romacs-agent--raise session '(:type done :seq 1))
+            (romacs-layer-toast-clear)
+            (should (equal (nth 3 (car romacs-layer--toasts)) "Completed — Worker")))
+        (cancel-timer timer)))))
+
+(defun romacs-agent-notify-tests--retry (limited approval)
+  (romacs-agent-notify-tests--with
+    (setq focus nil)
+    (romacs-agent--raise session (list :type 'done :seq 1 :error t :limit limited))
+    (should (equal toasts (list (if limited "At its usage limit — Worker" "Failed — Worker"))))
+    (setq toasts nil desktop nil)
+    (romacs-agent--raise session '(:type input :seq 2 :text "Retry"))
+    (should-not (or toasts desktop))
+    (when approval
+      (romacs-agent--raise session '(:type approval :request-id "a"))
+      (romacs-agent--raise session '(:type answered :request-id "a"))
+      (should (equal toasts '("Needs approval — Worker")))
+      (should (equal desktop toasts))
+      (setq toasts nil desktop nil))
+    (should-not (romacs-agent-ui--state-moved-p session '(:type changed)))
+    (romacs-agent--raise session '(:type done :seq 3 :error t))
+    (should-not (romacs-agent-ui--state-moved-p session '(:type changed)))
+    (should (equal toasts '("Failed — Worker")))
+    (should (equal desktop toasts))))
+
+(ert-deftest romacs-agent-notify-retry-after-limit ()
+  (romacs-agent-notify-tests--retry t nil))
+
+(ert-deftest romacs-agent-notify-retry-after-failure ()
+  (romacs-agent-notify-tests--retry nil nil))
+
+(ert-deftest romacs-agent-notify-retry-after-answer ()
+  (romacs-agent-notify-tests--retry nil t))
+
+(ert-deftest romacs-agent-notify-held-retry-preserves-view-key ()
+  (romacs-agent-notify-tests--with
+    (romacs-agent--raise session '(:type done :seq 1 :error t))
+    (let ((romacs-agent--held (list nil nil nil nil))
+          (announce (symbol-function 'romacs-agent-ui--announce))
+          moved)
+      (romacs-agent--raise session '(:type input :seq 2 :text "Retry"))
+      (romacs-agent--raise session '(:type done :seq 3 :error t))
+      (cl-letf (((symbol-function 'romacs-agent-ui--announce)
+                 (lambda (&rest args) (push (apply announce args) moved) (car moved))))
+        (romacs-agent--release))
+      (should (equal moved '(nil nil)))
+      (should (equal toasts '("Failed — Worker" "Failed — Worker"))))))
+
+(ert-deftest romacs-agent-notify-live-parent-done-after-catch-up ()
+  (romacs-agent-notify-tests--with
+    (let ((child (romacs-agent-notify-tests--child "child" 'running)))
+      (romacs-agent-ui--summarize-children session)
+      (romacs-agent-ui--caught-up session)
+      (romacs-agent--raise session '(:type done :seq 1))
+      (should (eq (romacs-agent-ui--state-key session) 'waiting))
+      (romacs-agent--raise child '(:type done :seq 2))
+      (romacs-agent-ui--children-flush)
+      (should (equal toasts '("Completed — Worker"))))))
+
+(ert-deftest romacs-agent-notify-live-child-before-sibling-catch-up ()
+  (romacs-agent-notify-tests--with
+    (let ((child (romacs-agent-notify-tests--child "child" 'running))
+          (sibling (romacs-agent-notify-tests--child "sibling" 'idle)))
+      (romacs-agent-ui--summarize-children session)
+      (romacs-agent--raise session '(:type done :seq 1))
+      (should (eq (romacs-agent-ui--state-key session) 'waiting))
+      (romacs-agent--raise child '(:type done :seq 2))
+      (romacs-agent-ui--caught-up sibling)
+      (romacs-agent-ui--children-flush)
+      (should (equal toasts '("Completed — Worker"))))))
+
+(ert-deftest romacs-agent-notify-live-child-during-parent-restore ()
+  (romacs-agent-notify-tests--with
+    (setf (romacs-agent-caught-up session) nil (romacs-agent-state session) 'ended
+          (romacs-agent-done-seq session) 3)
+    (romacs-agent-ui--restore-workers session nil)
+    (romacs-agent--raise (romacs-agent-notify-tests--child "child" 'running) '(:type done :seq 4))
+    (romacs-agent-ui--children-flush)
+    (should (eq (romacs-agent-ui--state-key session) 'completed))
+    (should-not toasts)))
+
+(ert-deftest romacs-agent-notify-parent-starts-replay-before-flush ()
+  (romacs-agent-notify-tests--with
+    (let ((child (romacs-agent-notify-tests--child "child" 'running))
+          (proc (make-process :name "notify-replay" :command '("cat") :noquery t)))
+      (unwind-protect
+          (progn
+            (romacs-agent-ui--summarize-children session)
+            (romacs-agent--raise session '(:type done :seq 1))
+            (romacs-agent--raise child '(:type done :seq 2))
+            (setf (romacs-agent-caught-up session) nil (romacs-agent-connection session) proc)
+            (should (romacs-agent--replaying-p session))
+            (romacs-agent-ui--children-flush)
+            (setf (romacs-agent-caught-up session) t)
+            (romacs-agent-ui--caught-up session)
+            (romacs-agent-ui--children-flush)
+            (should-not toasts))
+        (delete-process proc)))))
+
+(ert-deftest romacs-agent-notify-missing-focus-update ()
+  (romacs-agent-notify-tests--with
+    (setq focus nil)
+    (cl-letf (((symbol-function 'frame-parameters) (lambda (&optional _) nil)))
+      (romacs-agent--raise session '(:type done :seq 1)))
+    (should (equal toasts '("Completed — Worker")))
+    (should-not desktop)))
+
+(ert-deftest romacs-agent-notify-other-root-focused ()
+  (romacs-agent-notify-tests--with
+    (setq focus nil)
+    (cl-letf (((symbol-function 'frame-list) (lambda () (list (selected-frame) 'other)))
+              ((symbol-function 'frame-parent) (lambda (&optional _) nil))
+              ((symbol-function 'frame-parameters)
+               (lambda (&optional frame) (list (cons 'last-focus-update (eq frame 'other))))))
+      (romacs-agent--raise session '(:type done :seq 1)))
+    (should (equal toasts '("Completed — Worker")))
+    (should-not desktop)))
+
+(ert-deftest romacs-agent-notify-launch-failure ()
+  (romacs-agent-notify-tests--with
+    (setf (romacs-agent-caught-up session) nil (romacs-agent-state session) 'starting)
+    (romacs-agent--raise session '(:type unstarted :seq 1 :text "could not launch"))
+    (romacs-agent--changed session)
+    (should (equal toasts '("Failed — Worker")))))
+
+(ert-deftest romacs-agent-notify-mid-turn-exit ()
+  (romacs-agent-notify-tests--with
+    (romacs-agent--raise session '(:type input :seq 1 :text "Go"))
+    (romacs-agent--raise session '(:type exit :seq 2 :status 1))
+    (romacs-agent--changed session)
+    (should (equal toasts '("Failed — Worker")))))
+
+(ert-deftest romacs-agent-notify-plan-offer ()
+  (romacs-agent-notify-tests--with
+    (setf (romacs-agent-options session) '(:plan t))
+    (romacs-agent--raise session '(:type plan :seq 1 :proceed t))
+    (should-not toasts)
+    (romacs-agent--raise session '(:type done :seq 2))
+    (romacs-agent--changed session)
+    (should (equal toasts '("Asks you — Worker")))))
+
+(ert-deftest romacs-agent-notify-desktop-command-and-failure ()
+  (let (request report)
+    (cl-letf (((symbol-function 'make-process) (lambda (&rest args) (setq request args)))
+              ((symbol-function 'process-status) (lambda (_) 'exit))
+              ((symbol-function 'process-exit-status) (lambda (_) 1))
+              ((symbol-function 'message) (lambda (&rest args) (setq report (apply #'format args)))))
+      (romacs-agent-notify--desktop "--title $x")
+      (should (equal (plist-get request :command) '("notify-send" "--app-name=Romacs" "--" "--title $x")))
+      (should (plist-get request :noquery))
+      (funcall (plist-get request :sentinel) 'helper "failed with code 1\n")
+      (should (equal report "Agent desktop notification failed: failed with code 1")))))
 
 (provide 'romacs-agent-notify-tests)
 ;;; romacs-agent-notify-tests.el ends here
