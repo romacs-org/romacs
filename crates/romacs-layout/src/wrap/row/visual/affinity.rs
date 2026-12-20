@@ -10,6 +10,7 @@ impl Walk<'_> {
         let Some(levels) = line.levels.as_ref() else { return Ok(None) };
         self.shaped_line(levels)?;
         let mut pen = self.standing(&row.restart, false);
+        pen.x = self.prefix(row.restart.at, row.restart.continuation, pen.x0, |_, _, _, _, _| {});
         let visual = self.arrange(levels, &mut pen, row.end)?;
         let index = visual.cells.partition_point(|cell| cell.at < at);
         let Some(index) = index.checked_sub(usize::from(before)) else { return Ok(None) };

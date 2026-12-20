@@ -20,7 +20,20 @@ pub(super) struct Scripts<'a> {
     view: LineView,
 }
 
+pub(super) type Prefixes = Vec<[Option<std::rc::Rc<crate::line::PrefixScript>>; 2]>;
+
 impl<'a> Scripts<'a> {
+    pub fn prefixes(&mut self, snapshot: &WindowSnapshot, resolver: &mut FontResolver) -> Result<Prefixes, String> {
+        snapshot.prefixes.iter().map(|run| {
+            let [line, wrap] = [run.line.as_deref(), run.wrap.as_deref()].map(|p| match p {
+                Some(romacs_layout_input::Prefix::Text(chars)) =>
+                    crate::line::PrefixScript::new(chars, snapshot.bidi.enabled(), &mut self.table, &mut self.faces, &mut Fonts::Resolver(resolver)),
+                _ => Ok(None),
+            });
+            Ok([line?, wrap?])
+        }).collect()
+    }
+
     pub fn new(faces: &'a [Face], no_font: &NoFont) -> Self {
         let mut realized = Faces::default();
         realized.set_no_font(no_font);

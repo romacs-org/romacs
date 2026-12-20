@@ -73,8 +73,10 @@ impl Vm {
     }
 
     fn vertical_motion_in(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, from_row: bool) -> Result<Option<(usize, i64, Option<usize>)>> {
-        if self.is_plain_for_query(window, buffer)? {
-            return self.plain_vertical_motion(window, buffer, pt, lines, goal_x, from_row);
+        if self.plain_measurement(window, buffer, pt..pt)?
+            && let Some(reply) = self.plain_vertical_motion(window, buffer, pt, lines, goal_x, from_row)?
+        {
+            return Ok(Some(reply));
         }
         self.shown_vertical_motion(window, buffer, pt, lines, goal_x, from_row)
     }
@@ -94,7 +96,7 @@ impl Vm {
             loop {
                 let step = (lines - moved).clamp(-MOTION_STEP, MOTION_STEP);
                 let q = Query::Rows { from: at, n: step, anchor: (moved == 0).then_some(start), row_start: from_row || moved != 0 };
-                let Some(Reply::Rows(r)) = self.query_plain(window, buffer, ZERO_VSCROLL, q)? else { return Ok(None) };
+                let Some(Reply::Rows(r)) = self.query_motion(window, buffer, ZERO_VSCROLL, q)? else { return Ok(None) };
                 (at, moved, next) = (r.pos, moved + r.moved, r.next);
                 if moved == lines || r.moved != step || r.moved == 0 { break; }
                 self.native_poll_text()?;
@@ -102,7 +104,7 @@ impl Vm {
             (at, moved, next)
         };
         if let Some(gx) = goal_x {
-            let Some(Reply::PositionAt(byte)) = self.query_plain(window, buffer, ZERO_VSCROLL, Query::PositionAt { row_start: at, goal: Goal::Text(gx) })? else { return Ok(None) };
+            let Some(Reply::PositionAt(byte)) = self.query_motion(window, buffer, ZERO_VSCROLL, Query::PositionAt { row_start: at, goal: Goal::Text(gx) })? else { return Ok(None) };
             at = byte;
         }
         Ok(Some((at, moved, next)))
@@ -142,7 +144,15 @@ impl Vm {
         let zv = self.shown_text(buffer)?.accessible().end.0;
         let line = if row_start { pt } else { self.visible_line_start(window, buffer, pt)? };
         let anchor = if !row_start && line < win_start && win_start <= pt { win_start } else { line };
-        let mut span = usize::try_from(lines.unsigned_abs()).unwrap_or(usize::MAX).saturating_add(usize::from(lines >= 0));
+        let request = usize::try_from(lines.unsigned_abs()).unwrap_or(usize::MAX).saturating_add(usize::from(lines >= 0));
+        // A single wrapped line often covers the entire request. Avoid
+        // converting later lines unless the measured result needs them.
+        let mut span = request;
+        if lines > 0 && self.window_line_wrap(window, buffer)? != romacs_layout_input::LineWrap::Truncate {
+            let columns = (self.window(window)?.width / self.window_state.column.max(1)) as usize;
+            let end = self.shown_text(buffer)?.newline_after(pt, zv).unwrap_or(zv);
+            if end - pt > columns.saturating_mul(request - 1) { span = 1; }
+        }
         loop {
             let (from, to) = {
                 let b = self.shown_text(buffer)?;
@@ -170,7 +180,7 @@ impl Vm {
                 return Ok(Some((first, r.moved, next_row, !hit_edge && r.moved == lines)));
             }
             self.native_poll_text()?;
-            span = span.saturating_mul(2);
+            span = request.max(span.saturating_mul(2));
         }
     }
 
@@ -250,14 +260,14 @@ impl Vm {
             let limit = px::of(body);
             let opts = QueryOpts { body_height: Some(limit), ..ZERO_VSCROLL };
             if vm.is_plain_for_query(window, buffer)? {
-                let q = Query::RowsBetween { from: top, to: zv, y_limit: Some(limit) };
+                let q = Query::RowsBetween { row_start: true, from: top, to: zv, y_limit: Some(limit) };
                 return Ok(match vm.query_plain(window, buffer, opts, q)? { Some(Reply::RowsBetween(s)) => Some(s.end), _ => None });
             }
             let mut lines = vm.rows_held(window, body)?.saturating_add(1);
             loop {
                 let to = { let b = vm.shown_text(buffer)?; let f = b.newlines_after(top, zv, lines); f.last.filter(|_| f.count == lines).map_or(zv, |nl| nl + 1) };
                 let shown = vm.shown_query_span(window, buffer, top..to, None)?;
-                let q = Query::RowsBetween { from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
+                let q = Query::RowsBetween { row_start: true, from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
                 let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
                 if to >= zv || span.height >= limit {
                     return Ok(Some(if span.end >= shown.text.utf8.len() && to >= zv { zv } else { shown_row_start(&shown, vm.shown_text(buffer)?, top, span.end) }));

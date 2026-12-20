@@ -115,15 +115,24 @@ impl Vm {
     pub(crate) fn shown_query_span(&mut self, window: Value, buffer: Value,
         span: std::ops::Range<usize>, point: Option<usize>,
     ) -> Result<ShownText> {
+        self.shown_query_width(window, buffer, span, point, None)
+    }
+
+    pub(crate) fn shown_query_width(&mut self, window: Value, buffer: Value,
+        span: std::ops::Range<usize>, point: Option<usize>, width: Option<u32>,
+    ) -> Result<ShownText> {
         let b = self.shown_text(buffer)?;
         // An ASCII source can show RTL text through display properties
         // or overlay strings. Only shortcut text without substitutions.
-        if matches!(self.object_if(buffer), Some(Object::ByteBuffer(_)))
-            || (b.is_ascii() && b.store().props_is_empty() && b.overlay_values.is_empty()
-                && self.textget_variables_in(buffer).1 == Value::NIL)
+        // A continuation needs its hard-line head even for pure ASCII.
+        let simple = matches!(self.object_if(buffer), Some(Object::ByteBuffer(_))) || b.is_ascii();
+        if simple && self.text(buffer)?.prop_store().props_is_empty() && b.overlay_values.is_empty()
+            && self.textget_variables_in(buffer).1 == Value::NIL
+            && self.prefix_defaults(buffer)? == [Value::NIL; 2]
         {
-            return self.window_text_kept(window, 0, Some(span), true, point);
+            return self.window_text_for_query(window, span, point, width);
         }
+        let b = self.shown_text(buffer)?;
         let zv = b.accessible().end.0;
         let end = if span.end > 0 && b.newline_at(span.end - 1) {
             span.end
@@ -132,7 +141,7 @@ impl Vm {
         };
         let from = self.visible_line_start(window, buffer, span.start)?;
         let to = self.visible_line_end(window, buffer, end, zv)?;
-        self.window_text_kept(window, 0, Some(from..to), true, point)
+        self.window_text_for_query(window, from..to, point, width)
     }
 
     pub(crate) fn shown_bidi(&mut self, window: Value, buffer: Value, shown: &ShownText) -> Result<BidiPolicy> {

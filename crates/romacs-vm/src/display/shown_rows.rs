@@ -318,7 +318,7 @@ impl Vm {
         let mut shown = ShownText {
             text: walk.text, start_byte: 0, point_byte: len, faces, base: 0, range: question.shown.clone(),
             at_zv: question.at_zv, table, merged: walk.merged.into_iter().collect(), segments: Some(walk.segments),
-            stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers: None, marks: None,
+            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers: None, marks: None,
         };
         if question.shown.contains(&question.point_byte) { shown.point_byte = shown.display_byte(question.point_byte); }
         Ok(shown)
@@ -422,7 +422,7 @@ impl Vm {
             // Point outside the published bytes is not shown: no glyph is at it.
             let point_byte = question.point_byte.checked_sub(base).filter(|&p| p <= len).unwrap_or(len);
             return Ok(ShownText { text, start_byte, point_byte, faces, base, range: question.shown, at_zv: question.at_zv, table: table.clone(), merged: walk.merged.iter().copied().collect(),
-                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers, marks: None });
+                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers, marks: None });
         }
         let marks = &walk.marks[first..last];
         let start_byte = marks.iter().find(|m| m.charpos >= question.start).map_or(len, |m| m.display - from);
@@ -444,7 +444,7 @@ impl Vm {
             self.relative_stretches(relative, published, &mut stretches)?;
         }
         Ok(ShownText { text, start_byte, point_byte, faces, base: 0, range: question.shown, at_zv: question.at_zv, table, merged: walk.merged.iter().copied().collect(),
-            segments: Some(segments), stretches, images, wrap_flips, line_numbers, marks: walk.key.is_some().then_some(Published { first, last, from }) })
+            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], line_numbers, marks: walk.key.is_some().then_some(Published { first, last, from }) })
     }
 }
 
@@ -467,7 +467,7 @@ fn rows_differ(a: &ShownText, b: &ShownText) -> Option<String> {
         ("text", a.text.utf8 != b.text.utf8), ("face runs", a.text.face_runs != b.text.face_runs), ("raw bytes", a.text.raw != b.text.raw),
         ("line ends", a.text.extends != b.text.extends), ("start", a.start_byte != b.start_byte), ("point", a.point_byte != b.point_byte),
         ("base", a.base != b.base), ("range", a.range != b.range), ("end", a.at_zv != b.at_zv), ("segments", a.segments != b.segments), ("stretches", a.stretches != b.stretches),
-        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("line numbers", a.line_numbers != b.line_numbers),
+        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("prefixes", a.prefixes != b.prefixes), ("line numbers", a.line_numbers != b.line_numbers),
     ];
     fields.iter().find(|(_, differ)| *differ).map(|(name, _)| (*name).to_owned())
 }
