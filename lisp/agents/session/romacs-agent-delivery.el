@@ -133,6 +133,9 @@ to.  A per-turn harness's or a stopped one's never has: a message starts
 or resumes it.  A socket nothing listens on is found only by attaching."
   (and (not (romacs-agent--per-turn-p session))
        (not (romacs-agent-stopped session))
+       (not (and (memq (plist-get (romacs-agent-pending-selection session) :state) '(restarting resuming))
+                 (romacs-agent--goes-on-p session)
+                 (not (eq (romacs-agent-state session) 'unstarted))))
        (let ((attached (process-live-p (romacs-agent-connection session))))
          (or (romacs-agent--records-ended-p session attached)
              (not (or attached (eq (romacs-agent-state session) 'starting)

@@ -52,6 +52,7 @@ usage: exit_live.py --romacs BIN (or --binary BIN) --output DIR [--workflow NAME
                    [--launcher LAUNCHER --launcher-runtime REL --launcher-sessions REL [--sessions SUMMARISER]]
 """
 import argparse
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -304,7 +305,7 @@ def start_world_failed(args, base, name):
     return engine, root / 'engine.log', None
 
 
-def run_first_lisp_error(engine, stderr, usage):
+def run_first_lisp_error(engine, stderr, usage, *, missing_bootstrap=False):
     """The first noted Lisp error is what the user sees first: on a failed
     start's screen, above what failed after it; in a degraded session's
     first frame, at once."""
@@ -330,12 +331,17 @@ def run_first_lisp_error(engine, stderr, usage):
     }
     if engine.env.get('ROMACS_GUI_FONT_SIZE') == BAD_FONT_SIZE:
         checks['it failed, on the launch font'] = failed and 'fontsizemustbe' in compact[max(then, 0):]
+    elif missing_bootstrap:
+        checks['the missing bootstrap stopped startup'] = failed and ''.join(MISSING_BOOTSTRAP.split()) in compact
+    else:
+        checks['the session reached its first frame'] = not failed
     return checks, {'failed': failed, 'screen': screen}
 
 
 WORKFLOWS = {'kill-emacs': run_kill_emacs, 'compositor': run_compositor, 'startup-failed': run_startup_failed,
              'startup-failed-server': run_startup_failed, 'lisp-error-first': run_first_lisp_error,
-             'lisp-error-first-failed': run_first_lisp_error, 'lisp-error-first-world': run_first_lisp_error,
+             'lisp-error-first-failed': partial(run_first_lisp_error, missing_bootstrap=True),
+             'lisp-error-first-world': run_first_lisp_error,
              'lisp-error-first-world-failed': run_first_lisp_error}
 STARTS = {'startup-failed': start_failed,
           'startup-failed-server': lambda args, base, name: start_failed(args, base, name, ('--serve', 'exit-live', '--serve-frame')),

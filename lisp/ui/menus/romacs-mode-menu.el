@@ -676,12 +676,22 @@ live replacements for any curated entry shadowed by a different command."
                 '(menu-item "" org-table-field-info
                             :filter romacs-mode-menu--org-help-filter))))
 
+(defun romacs-mode-menu--prefix-quit ()
+  "Honor the grouped menu's quit hint without overriding a prefix binding."
+  (when (and (null this-command) romacs-mode-menu-prefix-hints
+             (> (length (this-single-command-keys)) 1)
+             (eq (key-binding (vector last-command-event)) 'keyboard-quit))
+    (setq this-command 'keyboard-quit)))
+
 ;;;###autoload
 (define-minor-mode romacs-mode-menu-mode
   "Bind `romacs-mode-menu' globally and replace which-key pasta with grouped menus."
   :global t
   :group 'romacs-mode-menu
   (romacs-mode-menu--install-global-key)
+  (if romacs-mode-menu-mode
+      (add-hook 'pre-command-hook #'romacs-mode-menu--prefix-quit)
+    (remove-hook 'pre-command-hook #'romacs-mode-menu--prefix-quit))
   (romacs-mode-menu--sync-prefix-renderer))
 
 ;;; Built-in lazy registrations (loaded on first use)
