@@ -22,6 +22,7 @@
 (require 'romacs-agent-transport)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-checkpoint)
+(require 'romacs-agent-status)
 (require 'romacs-agent-index)
 (require 'romacs-agent-relay)
 
@@ -519,6 +520,34 @@ A missed steer retried by the driver has no new queue request."
           ((or 'exit 'unstarted 'renewed 'reparented 'rolled-back) t))
     (remhash session romacs-agent--contacts)))
 
+(defvar romacs-agent--journal-replay nil
+  "Session reading missing records off disk, even after an earlier attach.")
+
+(defvar romacs-agent--deferred-state nil
+  "While delivering a held event, its (EVENT KEY LIVE) at the time raised.")
+
+(defun romacs-agent--event-live-p (session event)
+  "Whether SESSION raised EVENT outside journal and supervisor replay."
+  (if (eq event (car romacs-agent--deferred-state))
+      (nth 2 romacs-agent--deferred-state)
+    (and (not (eq session romacs-agent--journal-replay))
+         (or (romacs-agent-caught-up session)
+             (and (eq (plist-get event :type) 'unstarted) (not (romacs-agent--replaying-p session)))))))
+
+(defun romacs-agent--event-state-key (session event)
+  "Return SESSION's state key at EVENT, or its current one for nil."
+  (if (and event (eq event (car romacs-agent--deferred-state)))
+      (cadr romacs-agent--deferred-state)
+    (romacs-agent-ui--state-key session)))
+
+(defun romacs-agent--hold-event (session event)
+  "Preserve SESSION's transition through EVENT until admission releases it."
+  (let ((state (list event (romacs-agent-ui--state-key session) (romacs-agent--event-live-p session event))))
+    (romacs-agent--observe
+     (lambda ()
+       (let ((romacs-agent--deferred-state state))
+         (romacs-agent--run-hook 'romacs-agent-event-functions session event))))))
+
 (defun romacs-agent--raise (session event)
   "Apply EVENT to SESSION's state and give it to the event functions.
 A usage report is no activity of SESSION's: a session asked its
@@ -533,7 +562,9 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
   (if (memq (plist-get event :type) romacs-agent--increments)
       (romacs-agent-summary--retime session)
     (romacs-agent--summary-stale (romacs-agent-id session)))
-  (romacs-agent--run-hook 'romacs-agent-event-functions session event))
+  (if (and romacs-agent--held (not (memq (plist-get event :type) romacs-agent--increments)))
+      (romacs-agent--hold-event session event)
+    (romacs-agent--run-hook 'romacs-agent-event-functions session event)))
 
 (defun romacs-agent--title-from (session text)
   "Name SESSION, whose title was generated, after its first prompt TEXT."
@@ -653,6 +684,11 @@ Return the public events in their original order."
   "Deliver EVENTS in order, annotated with record SEQ and TIME."
   (cl-loop for (event . rest) on events
            do (romacs-agent--raise session (append event (list :seq seq :last (null rest) :time time)))))
+
+(defun romacs-agent--record-from-disk (session record)
+  "Fold RECORD from disk into SESSION without announcing old activity."
+  (let ((romacs-agent--journal-replay session))
+    (romacs-agent--record session record)))
 
 (defun romacs-agent--record (session record)
   "Apply one journal RECORD of SESSION.
