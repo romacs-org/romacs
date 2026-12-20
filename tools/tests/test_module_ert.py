@@ -246,6 +246,37 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
                                 capture_output=True, text=True, check=True)
         self.assertIn('test/romacs/lisp/romacs-agent-log-width-tests.el', result.stdout.splitlines())
 
+    def test_related_distinguishes_groups_states_faces_and_aliases(self):
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        lisp, tests = self.home / 'lisp', self.home / 'test'
+        lisp.mkdir()
+        tests.mkdir()
+        source = lisp / 'library.el'
+        source.write_text("""(defgroup text nil "Group")
+            (evil-define-state insert "State")
+            (defface error nil "Face")
+            (defalias 'version 'emacs-version)
+            (defvar dynamic nil)""")
+        forms = {
+            'state': '(evil-insert-state)',
+            'face': "(facep 'error)",
+            'inherit': "(face-spec-set 'other '((t :inherit error)))",
+            'plist': """(get-text-property 0 'face #("x" 0 1 (face error)))""",
+            'alias': "(funcall #'version)",
+            'call': '(let ((version (version))) version)',
+            'table': """(lookup-key '(("v" . version)) "v")""",
+            'dynamic': '(let ((dynamic t)) dynamic)',
+        }
+        for name, form in forms.items():
+            (tests / f'{name}.el').write_text(f'(ert-deftest {name} () {form})')
+        (tests / 'helper.el').write_text("""(let ((version 1) text)
+            (let* ((other version)) (insert text) (error "bad"))
+            (pcase-let ((`(,error) nil)) (list error)))
+            (provide 'helper)""")
+        (tests / 'unrelated.el').write_text("(require 'helper) (ert-deftest unrelated () (should t))")
+        matches = runner['impact'].ert_suites([source], lisp, [tests])
+        self.assertEqual(matches[source], {tests / f'{name}.el' for name in forms})
+
     def test_changed_uses_the_same_ert_roots_as_quick(self):
         runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         suite = 'test/romacs/lisp/line-move-tests.el'

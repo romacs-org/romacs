@@ -10,7 +10,7 @@ import lisp_functions as el
 
 VERSION = hashlib.sha256(Path(__file__).read_bytes() + Path(el.__file__).read_bytes()).hexdigest()
 STANDARD_DEFINERS = el.DEFINERS | frozenset((
-    'defconst', 'defcustom', 'defface', 'defgroup', 'cl-defstruct',
+    'defconst', 'defcustom', 'defface', 'cl-defstruct',
     'define-generic-mode', 'defsetf',
     'define-setf-expander', 'evil-define-command', 'evil-define-motion',
     'evil-define-operator', 'evil-define-text-object', 'evil-define-state',
@@ -78,21 +78,48 @@ def definition(head, kids):
         return None
     arg = kids[1]
     if head in QUOTED_NAME_DEFINERS:
-        return quoted(arg)
+        name = quoted(arg)
+        return f"#'{name}" if head == 'defalias' and name else name
     if head == 'cl-defstruct' and arg.kids:
         arg = arg.kids[0]
     if arg.kind == 'atom' and not arg.prefix:
+        if head == 'evil-define-state':
+            return f'evil-{arg.text}-state'
+        if head == 'defface':
+            return "'" + arg.text
         return arg.text
 
 
 def symbols_in(nodes):
-    """Quoted data can reference commands too, for example in key binding tables."""
-    todo = list(nodes)
+    """Keep raw variable references, including dynamic bindings. A face
+    needs a literal symbol and a function alias needs a call or literal.
+    Quoted tables can contain both, e.g. key bindings and face specs."""
+    todo = [(node, False) for node in nodes]
     while todo:
-        node = todo.pop()
+        node, literal = todo.pop()
+        if node.prefix.startswith(','):
+            literal = False
+        literal = literal or node.prefix.lstrip(',@') in ("'", '`') or node.text in ('[', '#(')
         if node.kind == 'atom' and not node.text.startswith((':', '?')) and not node.text[0].isdigit():
             yield node.text
-        todo.extend(node.kids)
+            if literal:
+                yield "'" + node.text
+            if literal or node.prefix.endswith("#'"):
+                yield "#'" + node.text
+        if not node.kids:
+            continue
+        head = call_head(node)
+        if head and not literal:
+            yield "#'" + head
+        kids = node.kids
+        if head in ('let', 'let*') and not literal and len(kids) > 1 and kids[1].text == '(':
+            # (NAME INIT) binds NAME, it does not call it. Visit INIT normally.
+            for binding in kids[1].kids:
+                todo.extend((child, False) for child in binding.kids or [binding])
+            kids = [kids[0], *kids[2:]]
+        todo.extend((child, literal or head == 'quote') for child in kids)
+        if head == 'function' and len(kids) == 2 and kids[1].kind == 'atom':
+            yield "#'" + kids[1].text
 
 
 def scan_source(text, *, include_symbols=True):
