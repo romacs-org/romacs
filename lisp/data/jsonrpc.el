@@ -693,10 +693,8 @@ for this connection, and are let go first."
 
 (cl-defmethod jsonrpc-shutdown ((conn jsonrpc-process-connection)
                                 &optional cleanup)
-  "Wait for JSONRPC connection CONN to shutdown.
-With optional CLEANUP, kill any associated buffers.
-If CONN is not shutdown within a reasonable amount of time, warn
-and delete the network process."
+  "Wait for CONN to shut down, warning and deleting the process on timeout.
+With CLEANUP, kill live output and stderr buffers except the current buffer."
   (unwind-protect
       (cl-loop
        with proc = (jsonrpc--process conn)
@@ -710,8 +708,10 @@ and delete the network process."
        ;; Let sentinel have a chance to run
        (accept-process-output nil grace))
     (when cleanup
-      (kill-buffer (process-buffer (jsonrpc--process conn)))
-      (kill-buffer (jsonrpc-stderr-buffer conn)))))
+      (dolist (buffer (list (process-buffer (jsonrpc--process conn))
+                            (jsonrpc-stderr-buffer conn)))
+        (when (and (buffer-live-p buffer) (not (eq buffer (current-buffer))))
+          (kill-buffer buffer))))))
 
 (defun jsonrpc-stderr-buffer (conn)
   "Get CONN's standard error buffer, if any."
