@@ -356,7 +356,8 @@ fn screen_face(family: String, size: f32) -> Face {
 
 /// `romacs-world`'s `loading-frame`: the first frame painted, or ERROR.
 fn frame_event(error: Option<&str>) {
-    romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "loading-frame", "painted": error.is_none(), "error": error}));
+    let event = serde_json::json!({"event": "loading-frame", "painted": error.is_none(), "error": error});
+    crate::stderr::diagnostic_line(&format!("romacs-world: {event}"));
 }
 
 /// Say whether the screen's first frame PAINTED: on stderr (`romacs-world`'s
@@ -463,7 +464,11 @@ pub fn start(sender: Arc<PaintSender>, width: u32, height: u32, (family, size): 
     let thread = std::thread::Builder::new().name("romacs-loading".into()).spawn(move || {
         Painter { sender: &sender, face: &face, engine: None, scales: HashMap::new() }
             .run((width, height), &stopped, &submitted, &first_tx)
-    }).map_err(|e| e.to_string())?;
+    }).map_err(|e| {
+        let error = e.to_string();
+        frame_event(Some(&error));
+        error
+    })?;
     Ok(Loading { stop, thread: Some(thread), profile, first, painted: std::cell::OnceCell::new(), next })
 }
 

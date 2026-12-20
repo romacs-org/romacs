@@ -72,7 +72,7 @@ fn evaluator_end(result: std::thread::Result<Result<exit::Exit, String>>) -> (ex
     match result {
         Ok(Ok(end)) => (end, false),
         Ok(Err(error)) => {
-            eprintln!("romacs: evaluator stopped: {error}");
+            romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: evaluator stopped: {error}"));
             (exit::Exit::new("evaluator-error", error, 1), true)
         }
         Err(payload) => if let Ok(end) = payload.downcast::<SessionEnd>() {
@@ -81,7 +81,7 @@ fn evaluator_end(result: std::thread::Result<Result<exit::Exit, String>>) -> (ex
             // Reported by the panic hook as it happened (exit.rs); said as
             // an error's end is, which a harness watches for.
             let end = exit::panicked("evaluator");
-            eprintln!("romacs: evaluator stopped: {}", end.detail);
+            romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: evaluator stopped: {}", end.detail));
             (end, true)
         },
     }
@@ -380,11 +380,7 @@ impl Evaluator {
     fn launch_screen(&self, sender: &std::sync::Arc<PaintSender>) -> Option<loading::Loading> {
         if !self.session.live || (self.session.server.name.is_some() && !self.session.server.frame) { return None; }
         let (width, height) = self.size;
-        let started = loading::start(sender.clone(), width, height, world::LaunchFont::session().screen(), loading::profile_path());
-        if let Err(error) = &started {
-            romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "loading-frame", "painted": false, "error": error}));
-        }
-        started.ok()
+        loading::start(sender.clone(), width, height, world::LaunchFont::session().screen(), loading::profile_path()).ok()
     }
 }
 

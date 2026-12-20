@@ -2,6 +2,7 @@
 use crate::{cli, diagnostics, echo, leave_evaluator_busy, prompt, startup, user_init, world};
 use romacs_display_runtime::paint_host::PaintSender;
 use romacs_vm::Vm;
+use romacs_vm_gui::stderr::diagnostic_line;
 use std::cell::RefCell;
 
 pub(super) fn initialize(
@@ -22,10 +23,10 @@ pub(super) fn initialize(
     let launch = options.launch;
     let (started, font) = start(vm, launch, carry)?;
     startup::mark_phase("session-lisp");
-    if let Err(error) = echo::install(vm) { eprintln!("romacs: echo area: {error}"); }
+    if let Err(error) = echo::install(vm) { diagnostic_line(&format!("romacs: echo area: {error}")); }
     // This process's command log, from before the init (lisp/session/romacs-usage-log.el).
     if launch == startup::Launch::Loadup && let Err(error) = vm.eval_source("(romacs-usage-log-start)") {
-        eprintln!("romacs: usage log: {error}");
+        diagnostic_line(&format!("romacs: usage log: {error}"));
     }
     startup::before_init(vm, launch, options.init == cli::Init::Quick)?;
     // The user's settings, packages, init and what runs after it are
@@ -72,11 +73,11 @@ fn start(vm: &mut Vm, launch: startup::Launch, carry: Option<world::Carry>)
 fn finish(vm: &mut Vm, sender: &PaintSender, launch: startup::Launch, started: &startup::Started, store_problem: Option<&str>) {
     startup::mark_phase("user-init");
     if let Some(reason) = store_problem && let Err(error) = vm.eval_source(&world::store_warning_form(reason)) {
-        eprintln!("romacs: world store warning: {error}");
+        diagnostic_line(&format!("romacs: world store warning: {error}"));
     }
     // Romacs's own Lisp that failed to load, which the launch went on without.
     if let Err(error) = startup::report_lisp_errors(vm) {
-        eprintln!("romacs: Lisp errors: {error}");
+        diagnostic_line(&format!("romacs: Lisp errors: {error}"));
     }
     let finished = match launch {
         startup::Launch::Loadup => startup::finish_loadup(vm, started),
@@ -91,7 +92,7 @@ fn finish(vm: &mut Vm, sender: &PaintSender, launch: startup::Launch, started: &
     // shows it before the command loop's first timer runs.
     match finished {
         Err(error) => {
-            eprintln!("romacs: startup after init failed: {error}");
+            diagnostic_line(&format!("romacs: startup after init failed: {error}"));
             // Shown with the first Lisp error startup went past, often its cause.
             let shown = startup::first_noted_lisp_error().map_or_else(|| error.clone(),
                 |first| format!("Romacs Lisp failed: {first}; then: {error}"));
@@ -103,7 +104,7 @@ fn finish(vm: &mut Vm, sender: &PaintSender, launch: startup::Launch, started: &
                 let _ = echo::show(vm, &format!("Romacs Lisp failed: {first}"));
             // Not fatal: a quit typed late (`quit-flag') may end it.
             } else if let Err(error) = echo::show_current_message(vm) {
-                eprintln!("romacs: startup message: {error}");
+                diagnostic_line(&format!("romacs: startup message: {error}"));
             }
         }
     }
@@ -111,15 +112,15 @@ fn finish(vm: &mut Vm, sender: &PaintSender, launch: startup::Launch, started: &
 }
 
 fn report(started: &startup::Started) {
-    eprintln!("romacs: {}", started.status());
+    diagnostic_line(&format!("romacs: {}", started.status()));
     if let Some(loadup) = started.loadup.as_ref().filter(|_| diagnostics()) {
-        for line in loadup.table().lines() { romacs_vm_gui::stderr::line(&format!("romacs-loadup: {line}")); }
+        for line in loadup.table().lines() { diagnostic_line(&format!("romacs-loadup: {line}")); }
     }
     // Per journey key: whose command it runs. The journey judge reads these
     // so a reply can never pass a stand-in off as GNU's command.
     for (key, gnu, romacs) in startup::STAND_INS.into_iter().filter(|_| diagnostics()) {
         if let Some(b) = started.bindings.iter().find(|b| b.key == key) {
-            romacs_vm_gui::stderr::line(&format!("romacs-binding: {key}\t{gnu}\t{}", if b.gnu_defined { gnu } else { romacs }));
+            diagnostic_line(&format!("romacs-binding: {key}\t{gnu}\t{}", if b.gnu_defined { gnu } else { romacs }));
         }
     }
 }
@@ -141,9 +142,9 @@ fn geometry(vm: &mut Vm, engine: &RefCell<romacs_layout::LayoutEngine>, font: Op
             size: (u32, u32)) -> Result<(u32, u32), String> {
     let face = vm.display_default_face()?;
     if let Some(font) = font {
-        eprintln!("romacs: font family={} points={} pixels={}", face.family, font.points, face.pixel_size);
+        diagnostic_line(&format!("romacs: font family={} points={} pixels={}", face.family, font.points, face.pixel_size));
     } else {
-        eprintln!("romacs: font family={} pixels={}", face.family, face.pixel_size);
+        diagnostic_line(&format!("romacs: font family={} pixels={}", face.family, face.pixel_size));
     }
     let (lh, cw) = engine.borrow_mut().frame_metrics(&face)?;
     vm.set_frame_geometry(size.0, size.1, lh, cw)?;
@@ -163,7 +164,7 @@ pub(super) fn listen(vm: &mut Vm, host: &RefCell<prompt::Shared>, server: &cli::
     // `daemonp' kept startup from showing the screen, and the window
     // paints before the client that asked for it is served.
     if server.landing && let Err(error) = vm.eval_source("(romacs-server--landing)") {
-        eprintln!("romacs: landing: {error}");
+        diagnostic_line(&format!("romacs: landing: {error}"));
     }
     startup::mark_phase("server");
     Ok(())
