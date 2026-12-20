@@ -350,7 +350,9 @@ kept, not as the line is written.")
   ;; What Romacs asked of it itself, when its last turn began with such a
   ;; prompt (`romacs-agent--input''s OWN, e.g. a renewal's note): that
   ;; turn's end is no one's answer.
-  own-turn)
+  own-turn
+  ;; Tool catalog of a restored supervisor, checked before its next turn.
+  restored-tools)
 
 (defvar romacs-agent--sessions (make-hash-table :test #'equal)
   "Session id to session.")
@@ -489,6 +491,14 @@ under the `allow' policy, in plan mode as out of it (plan mode is the
 harness's own).  A plan presented or a question is the user's to answer."
   (and (eq romacs-agent-approval-policy 'allow)
        (not (plist-get event :user)) (not (plist-get event :plan))))
+
+(defun romacs-agent--harness-quiet-p (session)
+  "Whether nothing waits on SESSION or runs under it: no approval asked,
+no subagent of its harness running."
+  (and (zerop (hash-table-count (romacs-agent-approvals session)))
+       (not (and (romacs-agent-subagents session)
+                 (cl-some (lambda (row) (equal (plist-get row :state) "running"))
+                          (hash-table-values (romacs-agent-subagents session)))))))
 
 (defun romacs-agent--live-p (session)
   "Whether SESSION's records are its live ones: the registered session,

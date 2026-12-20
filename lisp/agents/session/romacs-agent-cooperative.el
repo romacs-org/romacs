@@ -47,7 +47,7 @@ setting `romacs-agent-renew-at' to nil."
 (defun romacs-agent-cooperative--quiet-p (session)
   "Whether SESSION has no outstanding deliveries or native children."
   (let ((state (romacs-agent-driver-state session)))
-    (and (romacs-agent-renew--settled-p session)
+    (and (romacs-agent--harness-quiet-p session)
          (not (romacs-agent-watch-active-p session))
          (not (romacs-agent-ui--workers-live-p session))
          (not (cl-some (lambda (child)

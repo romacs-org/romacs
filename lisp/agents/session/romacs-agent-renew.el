@@ -692,14 +692,6 @@ themselves from: once a conversation.")
          (>= (/ (float used) window) romacs-agent-renew-at)
          (/ (float used) window))))
 
-(defun romacs-agent-renew--settled-p (session)
-  "Whether nothing waits on SESSION or runs under it: no approval asked,
-no subagent of its harness running."
-  (and (zerop (hash-table-count (romacs-agent-approvals session)))
-       (not (and (romacs-agent-subagents session)
-                 (cl-some (lambda (row) (equal (plist-get row :state) "running"))
-                          (hash-table-values (romacs-agent-subagents session)))))))
-
 (defun romacs-agent-renew-threshold (session)
   "The share of its model's context window at which SESSION renews by
 itself at a turn's end (`romacs-agent-renew-at'), for a view to show; nil
@@ -718,7 +710,7 @@ full (`romacs-agent-renew--full'), once a conversation; else nil."
       (when-let* (((romacs-agent--work-turn-p (romacs-agent-own-turn session)))
                   ((romacs-agent-renew-threshold session))
                   (full (romacs-agent-renew--full session))
-                  ((romacs-agent-renew--settled-p session)))
+                  ((romacs-agent--harness-quiet-p session)))
         (format "context %d%%" (round (* 100 full))))))
 
 (defun romacs-agent-renew--at-end (session event)
