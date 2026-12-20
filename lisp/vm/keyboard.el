@@ -288,7 +288,8 @@ line (`romacs--band-string-at')."
 (defun romacs--pointer-event (pointer)
   "The mouse event of host event POINTER, (romacs-pointer PREFIX BASE X Y
 LINES AGE), as GNU's (NAME POSITION [COUNT [LINES]]).
-Outside a window only a matching release counts, ending a drag.
+Outside a window a matching release ends a synchronous mouse read
+without generating a drag command for the command loop.
 A release where its press was is a click.  A wheel counts its turns
 in the same time as clicks."
   (let* ((prefix (nth 1 pointer)) (base (nth 2 pointer))
@@ -300,7 +301,8 @@ in the same time as clicks."
                      ;; A release ends its press, wherever it comes.
                      (when press (setq romacs--pointer-pressed (assoc-delete-all text romacs--pointer-pressed)))
                      (posn-at-x-y (max -1 x) (max -1 y) (romacs--pointer-frame)))))
-    (when (or press (nth 1 position))
+    (when (or (nth 1 position)
+              (and press track-mouse (not romacs--reading-command-keys)))
       (setcar (nthcdr 3 position) time)
       ;; A wheel over a band has no use for its string.
       (when (and (memq (nth 1 position) '(tab-line mode-line header-line)) (not (string-prefix-p "wheel-" text)))
