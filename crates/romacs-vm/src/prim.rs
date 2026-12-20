@@ -134,6 +134,9 @@ pub(crate) enum Step {
     /// Continue a top-level walk under a fresh collection permission.
     ResumeLoad { unwinding: bool },
     RetryLoad,
+    /// Return nil and mark the escape this cleanup resumes as having
+    /// replaced a pending C-g. The escape itself and its handler stay put.
+    MarkQuitReplacement,
     /// Return this value from the primitive.
     Done(Value),
     /// Establish non-unwinding signal handlers for the dynamic extent of BODY.

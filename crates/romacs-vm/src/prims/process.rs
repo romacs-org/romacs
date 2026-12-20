@@ -642,13 +642,13 @@ fn call_process_quit(cx; optional token: Value) {
     Err(cx.call_process_requit(token))
 }}
 
-// call-process's TOKEN retired however the call ends, raised or not, so no
-// token outlives its call (`romacs--call-process-quit').
+// An outstanding TOKEN here means output insertion or advice escaped
+// before `romacs--call-process-quit' could take it. Preserve that escape
+// as C-g's replacement so a failed expansion cannot run the child again.
 defsubr! { name = "romacs--call-process-retire", gnu = "callproc.c:351", effect = Global,
-fn call_process_retire(cx, token: Value) {
+fn call_process_retire(cx, token: Value) -> Next {
     if !matches!(cx.kind(token), Kind::Cons) { return Err(Fault::Wrong("consp", token)); }
-    cx.take_requit(token);
-    Ok(Value::NIL)
+    Ok(if cx.take_requit(token) { Step::MarkQuitReplacement } else { Step::Done(Value::NIL) })
 }}
 
 // The wait status STATUS, an integer from `waitpid', as (exit . CODE) for a process
