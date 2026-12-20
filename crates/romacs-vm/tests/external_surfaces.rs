@@ -60,7 +60,7 @@ fn eval(vm: &mut Vm, source: &str) -> String {
     eval_signal(vm, source, "ERROR")
 }
 
-/// Keep the socket below sun_path even when the test runner has a deep TMPDIR.
+/// Keep the socket below `sun_path` even when the test runner has a deep TMPDIR.
 fn socket_path() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let path = dir.path().join("peer.sock");
