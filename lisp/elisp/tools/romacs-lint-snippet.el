@@ -43,9 +43,9 @@ Let the reader distinguish active syntax from comments and literal text."
       (user-error "Expected (defun NAME (ARGS...) BODY...)"))
     (cons (cadr form) (romacs-lint--arglist-arity (nth 2 form)))))
 
-(defun romacs-lint-snippet--events (form)
-  "Collect the file linter's events for unexpanded FORM."
-  (let ((romacs-lint--unexpanded t)
+(defun romacs-lint-snippet--events (form macros)
+  "Collect events for FORM, leaving draft MACROS opaque."
+  (let ((romacs-lint--unexpanded macros)
         (special (make-hash-table :test #'eq))
         events)
     (romacs-lint--walk (if (eq (car-safe form) 'defun)
@@ -92,7 +92,7 @@ Let the reader distinguish active syntax from comments and literal text."
 (defun romacs-lint-snippet--form (form own macros emit)
   "Check FORM with local definitions OWN and MACROS, passing findings to EMIT."
   (let ((events (condition-case nil
-                    (romacs-lint-snippet--events form)
+                    (romacs-lint-snippet--events form macros)
                   (wrong-type-argument
                    (funcall emit "malformed" "error" (if (symbolp (car-safe form)) (car-safe form) 'read)
                             "Check binding and assignment syntax. Variable names must be symbols.")
@@ -100,8 +100,6 @@ Let the reader distinguish active syntax from comments and literal text."
         (name (and (eq (car-safe form) 'defun) (cadr form)))
         opaque)
     (dolist (event events)
-      (when (and (eq (car event) 'call) (gethash (cadr event) macros))
-        (setq event (list 'unexpanded (cadr event))))
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own emit))
         ('unexpanded
@@ -127,19 +125,6 @@ Let the reader distinguish active syntax from comments and literal text."
                (consp (cdr form)) (cadr form) (symbolp (cadr form)))
           (puthash (cadr form) t macros)))))))
 
-(defun romacs-lint-snippet--hide-arguments (form macros)
-  "Leave calls to source MACROS in freshly read FORM without arguments."
-  (let ((pending (if (eq (car-safe form) 'defun) (cdddr form) (list form))))
-    (while pending
-      (let ((node (pop pending)))
-        (when (consp node)
-          (cond
-           ((eq (car node) 'quote))
-           ((gethash (car node) macros) (setcdr node nil))
-           (t (while (consp node)
-                (when (consp (car node)) (push (car node) pending))
-                (setq node (cdr node))))))))))
-
 (defun romacs-lint-sources (sources)
   "Check direct calls across SOURCES without evaluating or expanding them.
 Each entry is (PATH . CODE), with string CODE and string PATH or nil
@@ -162,8 +147,6 @@ include :file.  Line numbers refer to top-level forms."
           (when problem (emit "read" "error" 'read problem))
           (dolist (entry forms)
             (setq line (car entry))
-            (when (> (hash-table-count macros) 0)
-              (romacs-lint-snippet--hide-arguments (cdr entry) macros))
             (romacs-lint-snippet--form (cdr entry) own macros #'emit))))
       (list :findings (vconcat (nreverse items)) :truncated :false))))
 

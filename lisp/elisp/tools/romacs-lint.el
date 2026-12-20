@@ -169,7 +169,7 @@ A global may be declared SPECIAL or KNOWN from a guard."
        (dolist (term arguments) (romacs-lint--walk term env known special emit))))))
 
 (defvar romacs-lint--unexpanded nil
-  "When non-nil, report macro calls without interpreting their arguments.")
+  "Draft macro table, or nil when walking expanded code.")
 
 (defun romacs-lint--walk (form env known special emit)
   "Report what macroexpanded FORM names to EMIT.
@@ -212,7 +212,8 @@ the body of each function written out."
      (dolist (term arguments) (romacs-lint--walk term env known special emit))
      (romacs-lint--walk-lambda arglist body env known special emit))
     (`(,(and head (pred symbolp)) . ,_)
-     (if (and romacs-lint--unexpanded (macrop head))
+     (if (and romacs-lint--unexpanded
+              (or (gethash head romacs-lint--unexpanded) (macrop head)))
          (funcall emit (list 'unexpanded head))
        (romacs-lint--walk-call form env known special emit)))))
 

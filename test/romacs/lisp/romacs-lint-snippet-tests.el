@@ -107,6 +107,16 @@
     (should (equal name (plist-get (aref items 80) :symbol)))
     (should (= 83 (plist-get (aref items 81) :line)))))
 
+(ert-deftest romacs-lint-snippet-macro-namespace ()
+  (let* ((report (romacs-lint-code "(defmacro draft-m (x) x)
+(let ((draft-m (car))) draft-m)
+(draft-m (car))"))
+         (items (plist-get report :findings)))
+    (should (equal (mapcar (lambda (item) (plist-get item :rule)) items)
+                   '("unexpanded" "arity" "unexpanded")))
+    (should (equal "car" (plist-get (aref items 1) :symbol)))
+    (should (= 2 (plist-get (aref items 1) :line)))))
+
 (ert-deftest romacs-lint-snippet-sources ()
   (let* ((romacs-lint-snippet-tests--ran nil)
          (report (romacs-lint-sources
