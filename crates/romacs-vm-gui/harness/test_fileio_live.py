@@ -76,6 +76,16 @@ class DocumentObserver(unittest.TestCase):
                             ensure_ascii=False) + "\n"
         self.assertEqual(fio.document_rows(record, DOC), [text])
 
+    def test_mode_line_uses_only_its_own_clip(self):
+        band = dict(ECHO, x=6, y=954, width=1588)
+        mode = [dict(g, role="ModeLine") for g in glyphs("**", band)]
+        frame = scene(glyphs("text", DOC), mode, glyphs("Saved", ECHO))
+        self.assertEqual(fio.mode_line_box(frame), (6, 954, 1594, 977))
+        with self.assertRaises(AssertionError):
+            fio.mode_line_box(scene(glyphs("ModeLine", ECHO)))
+        with self.assertRaises(AssertionError):
+            fio.mode_line_box(scene(mode, [dict(mode[0], clip=ECHO)]))
+
     def test_recorded_sequence_preserves_document_and_rejects_mutation(self):
         text = (scene(glyphs("* Heading λ!", DOC))
                 + scene(glyphs("* Heading λ!", DOC), glyphs("Saved", ECHO, 977)))
