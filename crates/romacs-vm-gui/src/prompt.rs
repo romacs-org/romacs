@@ -309,7 +309,7 @@ fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Re
                     }
                     // A termination signal ends the prompt as a closed frame
                     // does; the loop then runs `kill-emacs' (main.rs terminate).
-                    crate::host_wait::Wake::Native if crate::termination_pending() => {
+                    crate::host_wait::Wake::Native | crate::host_wait::Wake::Closed if crate::termination_pending() => {
                         shared.borrow_mut().closed = true;
                         return Ok(HostEvent::Closed);
                     }

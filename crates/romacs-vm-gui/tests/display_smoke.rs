@@ -190,6 +190,19 @@ fn repainted(log: &str) -> bool {
     rest.contains("\"diagnostic\":\"paint\"")
 }
 
+const MODIFY: &str = r#"(progn
+  (setq auto-save-timeout nil auto-save-interval 0)
+  (find-file "original")
+  (setq buffer-auto-save-file-name (expand-file-name "saved"))
+  (goto-char (point-max))
+  (insert "new text\n")
+  (add-hook 'kill-emacs-hook (lambda ()
+    (sleep-for 2.1)
+    (write-region "ran\n" nil "hook" t 'silent)))
+  (add-hook 'kill-emacs-hook (lambda () (error "bad exit hook")))
+  (add-hook 'auto-save-hook (lambda () (write-region "saving\n" nil "hook" t 'silent)))
+  (write-region "armed" nil "armed" nil 'silent))"#;
+
 /// Lose the whole display under a live evaluator, including a server
 /// which would ordinarily survive closing its last window.
 fn lose_display(root: &Path, display: DisplaySession, server: bool) {
@@ -200,24 +213,18 @@ fn lose_display(root: &Path, display: DisplaySession, server: bool) {
     let exercise = if server { "(run-at-time 1 nil #'romacs--debug-lose-device)" }
         else { r#"(run-at-time 1 nil (lambda () (write-region "loop" nil "busy" nil 'silent) (while t)))"# };
     let mut child = launch(root, &display, server)
-        .arg("--eval").arg(r#"(progn
-          (setq auto-save-timeout nil auto-save-interval 0)
-          (find-file "original")
-          (setq buffer-auto-save-file-name (expand-file-name "saved"))
-          (goto-char (point-max))
-          (insert "new text\n")
-          (add-hook 'kill-emacs-hook (lambda ()
-            (sleep-for 2.1)
-            (write-region "ran\n" nil "hook" t 'silent)))
-          (add-hook 'kill-emacs-hook (lambda () (error "bad exit hook")))
-          (add-hook 'auto-save-hook (lambda () (write-region "saving\n" nil "hook" t 'silent)))
-          (write-region "armed" nil "armed" nil 'silent))"#)
+        .arg("--eval").arg(MODIFY)
         .args(["--eval", exercise]).spawn().unwrap();
     let ready = until_ready(&mut child, || if server { repainted(&read("editor.log")) } else { read("busy") == "loop" });
     let armed = ready && read("armed") == "armed"
         && !root.join("saved").exists() && !root.join("hook").exists();
     drop(display);
     let status = child.wait().unwrap();
+    check_loss(root, status, armed);
+}
+
+fn check_loss(root: &Path, status: std::process::ExitStatus, armed: bool) {
+    let read = |name| std::fs::read_to_string(root.join(name)).unwrap_or_default();
     let log = read("editor.log");
     assert!(armed, "{log}");
     assert_eq!(status.code(), Some(1), "{log}");
@@ -244,4 +251,94 @@ fn x11_editor_saves_on_display_loss() {
     if let Some(display) = display_test::start_xvfb_or_skip(root.path()) {
         lose_display(root.path(), display, false);
     }
+}
+
+/// The public client can visit and modify a file before the server
+/// ever realizes a native window.
+#[test]
+fn windowless_wayland_server_saves_client_work() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let config = "<labwc_config><core><xwayland>no</xwayland></core></labwc_config>";
+    let Some((display, _)) = display_test::start_labwc_or_skip(root, config) else { return };
+    std::fs::write(root.join("original"), "old\n").unwrap();
+    let mut child = launch(root, &display, false).args(["--serve", "loss"]).spawn().unwrap();
+    let socket = root.join("romacs/loss/server.sock");
+    let ready = until_ready(&mut child, || socket.exists());
+    let client = display.isolated_command(root, "timeout").unwrap()
+        .arg("15").arg(display_test::editor_binary())
+        .args(["--server", "loss", "--no-start", "-e", MODIFY]).output().unwrap();
+    let armed = ready && root.join("armed").exists() && !root.join("saved").exists()
+        && !root.join("hook").exists();
+    drop(display);
+    let status = child.wait().unwrap();
+    assert!(client.status.success(), "{}", String::from_utf8_lossy(&client.stderr));
+    check_loss(root, status, armed);
+    let log = std::fs::read_to_string(root.join("editor.log")).unwrap();
+    assert!(!log.contains("\"diagnostic\":\"paint\""), "{log}");
+}
+
+/// Fill the pipe through a separate description. Keep the editor's
+/// stderr blocking, as it would be with a launcher that stopped reading.
+#[test]
+fn x11_loss_saves_with_stalled_stderr() {
+    use rustix::fs::{Mode, OFlags, fcntl_getfl, open};
+    use std::os::fd::AsRawFd;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    std::fs::write(root.join("original"), "old\n").unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    let mut child = launch(root, &display, false).env_remove("ROMACS_DIAGNOSTICS")
+        .stderr(writer.try_clone().unwrap()).args(["--eval", MODIFY, "--eval",
+            r#"(run-at-time 1 nil (lambda () (write-region "ready" nil "ready" nil 'silent)))"#])
+        .spawn().unwrap();
+    let ready = until_ready(&mut child, || root.join("ready").exists());
+    let path = format!("/proc/self/fd/{}", writer.as_raw_fd());
+    let fill = open(path, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()).unwrap();
+    for size in [4096, 1] {
+        let bytes = vec![0; size];
+        while rustix::io::write(&fill, &bytes).is_ok() {}
+        assert_eq!(rustix::io::write(&fill, &bytes), Err(rustix::io::Errno::AGAIN));
+    }
+    drop(display);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ended = child.try_wait().unwrap().is_some();
+    drop(reader);
+    let status = child.wait().unwrap();
+    assert!(ready && ended && status.code() == Some(1), "{status}");
+    assert!(!fcntl_getfl(&writer).unwrap().contains(OFlags::NONBLOCK));
+    assert_eq!(std::fs::read_to_string(root.join("hook")).unwrap(), "ran\nsaving\n");
+    assert_eq!(std::fs::read_to_string(root.join("saved")).unwrap(), "old\nnew text\n");
+    assert_eq!(std::fs::read_to_string(root.join("original")).unwrap(), "old\n");
+}
+
+/// A compositor may disappear during logout, with SIGTERM already
+/// running kill-emacs. The hook must finish once, including its wait.
+#[test]
+fn wayland_loss_during_sigterm_finishes_the_same_hook() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let config = "<labwc_config><core><xwayland>no</xwayland></core></labwc_config>";
+    let Some((display, _)) = display_test::start_labwc_or_skip(root, config) else { return };
+    std::fs::write(root.join("original"), "old\n").unwrap();
+    let mut child = launch(root, &display, false).args(["--eval", MODIFY, "--eval", r#"(progn
+      (setq kill-emacs-hook (list (lambda ()
+        (write-region "start\n" nil "hook" t 'silent)
+        (sleep-for 2.1)
+        (dotimes (_ 100000) (ignore 1))
+        (write-region "end\n" nil "hook" t 'silent))))
+      (run-at-time 1 nil (lambda () (signal-process (emacs-pid) 15))))"#]).spawn().unwrap();
+    let started = until_ready(&mut child, || root.join("hook").exists());
+    drop(display);
+    let status = child.wait().unwrap();
+    let log = std::fs::read_to_string(root.join("editor.log")).unwrap();
+    assert!(started && status.code() == Some(1), "{log}");
+    assert!(log.contains("\"reason\":\"display-lost\""), "{log}");
+    assert_eq!(std::fs::read_to_string(root.join("hook")).unwrap(), "start\nend\nsaving\n");
+    assert_eq!(std::fs::read_to_string(root.join("saved")).unwrap(), "old\nnew text\n");
 }

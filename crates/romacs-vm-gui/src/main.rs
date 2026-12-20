@@ -319,6 +319,7 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     if let Some(quit) = &quit { host.set_input_interrupt(std::sync::Arc::new(quit::QuitHook(quit.clone(), sender.input_cutoff().clone()))); }
     if let Some(phases) = &mut phases { phases.mark("window"); }
     let (result_tx, result_rx) = crossbeam_channel::bounded(1);
+    #[cfg(target_os = "linux")]
     if live && display.wayland_socket().is_none() { display_loss::watch_x11(result_rx.clone())?; }
     let start = phases.as_ref().map(startup::Phases::start);
     let early_window = if serving && session.server.frame {
@@ -636,6 +637,7 @@ fn termination_pending() -> bool {
 fn terminate(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>, lent: Lent<'_>) -> Result<(), String> {
     if display_loss::pending() { return Err("display lost".into()); }
     let Some(signal) = romacs_vm::host::termination_signal(false) else { return Ok(()) };
+    display_loss::begin_termination()?;
     lent.run(host, |_| vm.eval_source(&format!("(kill-emacs {signal})"))).0.map(|_| ())
 }
 

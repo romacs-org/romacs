@@ -63,8 +63,8 @@ pub(super) fn evaluate(
         vm.eval_source(if options.g1 { include_str!("../g1.el") } else { SCENE })?;
         evaluator.size
     };
-    lisp::listen(&mut vm, host, &options.server, size)?;
-    let result = session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)
+    let result = lisp::listen(&mut vm, host, &options.server, size)
+        .and_then(|()| session.first_frame(&mut vm, size, &mut evaluator.early_window, writable))
         .and_then(|commands| commands.run(&mut vm));
     // A failed paint can beat the end of the input stream and even the
     // render loop's return. The command receiver is already gone then.

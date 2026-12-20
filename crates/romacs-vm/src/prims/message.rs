@@ -107,6 +107,11 @@ fn logged(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 
 pub(crate) fn write_to_stderr(text: crate::lstring::StrView<'_>) {
     let bytes = text.external_bytes();
+    if let Some(write) = crate::host::emergency_writer() {
+        let mut line = bytes.into_owned();
+        line.push(b'\n');
+        return write(&line);
+    }
     // HOST(escape): hold stderr for this whole batch message
     let mut err = std::io::stderr().lock();
     // HOST(escape): write the message and its newline

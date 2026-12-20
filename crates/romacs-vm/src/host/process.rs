@@ -20,6 +20,20 @@ use super::os;
 
 // Process facts.
 
+type EmergencyWriter = fn(&[u8]);
+static EMERGENCY: std::sync::OnceLock<EmergencyWriter> = std::sync::OnceLock::new();
+
+/// Fatal cleanup cannot wait for a launcher to drain its stderr pipe.
+/// The host installs this writer only when the process is ending.
+// HOST(pure): process-local callback, no host access
+pub fn set_emergency_writer(write: EmergencyWriter) {
+    let _ = EMERGENCY.set(write);
+}
+
+/// The process's last-resort diagnostic sink, if shutdown requires one.
+// HOST(pure): process-local callback, no host access
+pub fn emergency_writer() -> Option<EmergencyWriter> { EMERGENCY.get().copied() }
+
 /// Write TAG and VALUE to stderr as one line in one write: `TAG: {...}`,
 /// the event lines launchers and harnesses parse (`romacs-world`,
 /// `romacs-error`). `eprintln!("{}", value)` hands serde's pieces to
@@ -30,6 +44,7 @@ pub fn event_line(tag: &str, value: &Json) {
     let mut line = format!("{tag}: ").into_bytes();
     let _ = serde_json::to_writer(&mut line, value);
     line.push(b'\n');
+    if let Some(write) = emergency_writer() { return write(&line); }
     let _ = io::Write::write_all(&mut io::stderr().lock(), &line);
 }
 

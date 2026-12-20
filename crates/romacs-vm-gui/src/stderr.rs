@@ -7,10 +7,47 @@
 //! part: a pipe takes up to `PIPE_BUF` bytes whole, an append-only file each
 //! write whole, and `write_all` writes what a short write left.
 use std::io::Write;
+use std::sync::OnceLock;
+
+static PIPE: OnceLock<Option<std::fs::File>> = OnceLock::new();
+
+/// A stalled launcher must not hold up the display's error callbacks
+/// or exit while saving buffers. Reopen a pipe independently so the
+/// original stderr and descriptors shared with other processes keep
+/// their blocking semantics. Never fall back to a known blocking pipe.
+#[cfg(target_os = "linux")]
+pub fn prepare_diagnostics() {
+    use rustix::fs::{FileType, Mode, OFlags, fstat, open};
+    if let Ok(stat) = fstat(std::io::stderr())
+        && FileType::from_raw_mode(stat.st_mode) == FileType::Fifo
+    {
+        let flags = OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
+        let _ = PIPE.set(open("/proc/self/fd/2", flags, Mode::empty()).ok().map(Into::into));
+    }
+}
+
+/// Best effort, including inside the Xlib fatal I/O callback. Never
+/// wait for a thread that may already hold Rust's stderr lock.
+pub fn diagnostic(bytes: &[u8]) {
+    match PIPE.get() {
+        Some(Some(file)) => { let _ = rustix::io::write(file, bytes); }
+        Some(None) => {}
+        None => { let _ = rustix::io::write(std::io::stderr(), bytes); }
+    }
+}
 
 /// Write TEXT and a newline to stderr, handed over as one buffer.
 pub fn line(text: &str) {
-    let _ = write_line(&mut std::io::stderr().lock(), text);
+    if let Some(write) = romacs_vm::host::emergency_writer() {
+        write(format!("{text}\n").as_bytes());
+    } else {
+        let _ = write_line(&mut std::io::stderr().lock(), text);
+    }
+}
+
+/// Display errors can precede the event loop reporting connection loss.
+pub fn diagnostic_line(text: &str) {
+    diagnostic(format!("{text}\n").as_bytes());
 }
 
 /// Write TEXT and a newline to OUT, handed over as one buffer.

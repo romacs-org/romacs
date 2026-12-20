@@ -101,6 +101,8 @@ pub fn install() {
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::Layer;
     if INSTALLED.swap(true, Ordering::Relaxed) { return; }
+    #[cfg(target_os = "linux")]
+    romacs_vm_gui::stderr::prepare_diagnostics();
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default(info);
@@ -172,7 +174,8 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ErrorLines {
         event.record(&mut message);
         let target = event.metadata().target();
         if ERRORS_SAID.fetch_add(1, Ordering::Relaxed) < ERRORS_TO_SAY {
-            romacs_vm::host::event_line("romacs-error", &json!({"target": target, "message": message.0}));
+            let error = json!({"target": target, "message": message.0});
+            romacs_vm_gui::stderr::diagnostic_line(&format!("romacs-error: {error}"));
         }
         *LAST_ERROR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(format!("{target}: {}", truncate(&message.0, 500)));
     }
