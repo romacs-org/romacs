@@ -90,6 +90,7 @@ impl Control {
 /// pending escape. None when a watcher requires a lend.
 #[inline]
 pub(super) fn unbind_now(e: &mut Engine<'_>, n: usize) -> Option<bool> {
+    if n == 1 && e.vm.unbind_direct() { return Some(false); }
     if n > 0 && !e.vm.trapped.is_empty() {
         return None;
     }
@@ -259,6 +260,10 @@ fn land(e: &mut Engine<'_>, original: Option<&str>) -> Option<usize> {
     let control = e.controls.pop().unwrap();
     let matches = match (&control.kind, e.escape.as_ref().expect("a routed escape")) {
         (ControlKind::Protect { .. }, _) => true,
+        (ControlKind::Resume { exit, marks, .. }, _) if !matches!(exit, Escape::Normal(_)) => {
+            e.vm.mutator.cleanup_escaped(*marks);
+            false
+        }
         (ControlKind::Catch(tag), Escape::Throw(wanted, _)) => {
             *tag != Value::NIL && tag == wanted
         }

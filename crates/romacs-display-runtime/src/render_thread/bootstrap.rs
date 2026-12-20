@@ -1,4 +1,5 @@
 use romacs_display_protocol::px;
+use super::frame_stats::write_message;
 use super::gpu_startup::{PreparedGpu, request_device};
 use super::render_quality::RenderBackendProfile;
 use super::startup::{self, InitialWindowSize};
@@ -340,7 +341,7 @@ pub(super) fn composite_alpha_mode(modes: &[wgpu::CompositeAlphaMode], backend: 
         .into_iter()
         .find(|mode| modes.contains(mode) && blends_premultiplied(backend, *mode));
     blending.unwrap_or_else(|| {
-        eprintln!("romacs: surface composites {modes:?}, not pre-multiplied alpha; frame transparency renders opaque");
+        write_message(format_args!("romacs: surface composites {modes:?}, not pre-multiplied alpha; frame transparency renders opaque"));
         modes[0]
     })
 }
@@ -408,15 +409,13 @@ pub(crate) fn run_render_loop_current_thread(
     end: super::SessionEnd,
 ) -> ! {
     tracing::info!("Render thread entering winit event loop");
-    let exit_input = comms.input_tx.clone();
-    let interrupt = comms.input_interrupt.clone();
+    let exit_input = comms.input_interrupt.is_none().then(|| comms.input_tx.clone());
     let end: super::SessionEnd = Box::new(move |result| {
-        // Notify Emacs that the render thread is exiting so it can shut down gracefully.
-        // This handles cases like Wayland connection loss (ExitFailure(1)) where the
-        // window disappears without an explicit close request.
-        tracing::info!("Render thread exiting, sending WindowClose to Emacs");
-        if let Some(hook) = interrupt { hook.window_closed(); }
-        let _ = exit_input.send(InputEvent::WindowClose { emacs_frame_id: 0 });
+        // Live evaluators handle display loss separately. A fake close
+        // would prompt on a dead display or hide a single server window.
+        if let Some(input) = exit_input {
+            let _ = input.try_send(InputEvent::WindowClose { emacs_frame_id: 0 });
+        }
         end(result)
     });
     startup::run(event_loop, RenderApp::new(comms, size.width, size.height, title), end)
@@ -424,10 +423,10 @@ pub(crate) fn run_render_loop_current_thread(
 
 fn report_adapter(adapter: &wgpu::Adapter, device: &wgpu::Device) -> (wgpu::Backend, RenderBackendProfile) {
     let info = adapter.get_info();
-    eprintln!(
+    write_message(format_args!(
         "romacs: gpu {} backend={:?} type={:?} driver={} driver_info={}",
         info.name, info.backend, info.device_type, info.driver, info.driver_info
-    );
+    ));
     tracing::info!(
         "wgpu adapter: {} (vendor={:04x}, device={:04x}, type={:?}, backend={:?})",
         info.name, info.vendor, info.device, info.device_type, info.backend
@@ -437,11 +436,11 @@ fn report_adapter(adapter: &wgpu::Adapter, device: &wgpu::Device) -> (wgpu::Back
         adapter.get_downlevel_capabilities().flags,
     );
     if !off.is_empty() {
-        eprintln!("romacs: gpu lacks what some features need; off: {}", off.join("; "));
+        write_message(format_args!("romacs: gpu lacks what some features need; off: {}", off.join("; ")));
     }
     let profile = RenderBackendProfile::from_device_type(info.device_type);
     if profile.software {
-        eprintln!(
+        write_message(
             "romacs: WARNING: software GPU adapter; rendering uses the CPU, not native GPU acceleration (intentional for headless oracles)"
         );
     }

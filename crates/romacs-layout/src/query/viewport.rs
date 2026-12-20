@@ -177,7 +177,7 @@ impl Pass<'_, '_> {
         } else {
             (self.rows(kept, from, 0, None, false)?.pos, target)
         };
-        let span = self.rows_between(kept, start, to, Some(rem + 0.5))?;
+        let span = self.rows_between(kept, start, to, Some(rem + 0.5), true)?;
         let dist: f32 = span.rows.iter()
             .take_while(|r| if include_target { r.start <= target } else { r.start < target })
             .map(|r| r.height).sum();

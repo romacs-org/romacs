@@ -60,6 +60,22 @@ fn entry_cache_accepts_optional_and_captured_functions_by_function_id() {
 }
 
 #[test]
+fn observed_bitwise_calls_keep_their_activations() -> Result<()> {
+    let mut vm = Vm::new();
+    let code = vm.compile_source("(logand (logior 16 (logxor 1 (ash 5 1))) 15)")?;
+    assert_eq!(vm.execute_raw(code)?, Value::expect_fixnum(11));
+    vm.mutator.backtrace.observe();
+    vm.sync_call_flags();
+    assert_eq!(vm.execute_raw(code)?, Value::expect_fixnum(11));
+    let calls = vm.mutator.backtrace.observed();
+    vm.sync_call_flags();
+    for name in ["ash", "logxor", "logior", "logand"] {
+        assert!(calls.contains(&vm.slot(name)), "lost {name} activation");
+    }
+    Ok(())
+}
+
+#[test]
 fn cached_primitive_redefinition_and_restoration_use_authoritative_cells() {
     let mut vm = Vm::new();
     vm.eval_source_raw("(defun caller () (+ 1 2 3)) (defun replacement (a b c) 42)")

@@ -314,14 +314,11 @@ its text as it is typed and once read.  Quitting shows INITIAL again."
   "The banner's work for ROWS: running while they have something live."
   (if (funcall romacs-list-live-function rows) 'running 'idle))
 
-(defun romacs-list--banner (rows width)
-  "WIDTH columns of the banner at rest, for ROWS: while they have nothing
-live, a crisp rule in the list's rule face, like those between groups;
-else the working thread."
+(defun romacs-list--banner (work width)
+  "Return WIDTH columns of the banner for WORK, a rule when idle."
   (require 'romacs-working)
-  (let ((work (romacs-list--banner-work rows)))
-    (if (eq work 'idle) (romacs-ui-rule :width width :face romacs-list-rule-face)
-      (romacs-working-still width work))))
+  (if (eq work 'idle) (romacs-ui-rule :width width :face romacs-list-rule-face)
+    (romacs-working-still width work)))
 
 ;;; Drawing
 
@@ -354,41 +351,84 @@ the first start where the first's text does."
   (let ((indent (concat "\n" (make-string (current-column) ?\s))))
     (insert (string-replace "\n" indent (funcall romacs-list-empty-function)) "\n")))
 
+(defun romacs-list--insert-row (row width)
+  "Insert ROW at WIDTH including the selection-bar gutter."
+  (let* ((content-w (max 1 (- width (if romacs-list-selection-bar 1 0))))
+         (raw (funcall romacs-list-line-function row content-w))
+         (text (if romacs-list-selection-bar (romacs-list--with-gutter raw) raw)))
+    (insert (propertize text 'romacs-list-row row) "\n")))
+
 (defun romacs-list--insert-rows (rows width)
-  "Insert ROWS as lines WIDTH wide (including any selection-bar gutter),
-a rule before each group but the first."
-  (let ((first t)
-        (content-w (max 1 (- width (if romacs-list-selection-bar 1 0)))))
+  "Insert ROWS as lines WIDTH wide, a rule before each group but the first."
+  (let ((first t))
     (dolist (row rows)
       (when (and romacs-list-group-kind (eq (plist-get row :kind) romacs-list-group-kind) (not first))
         (insert (romacs-ui-rule :width width :face romacs-list-rule-face) "\n"))
       (setq first nil)
-      (let* ((raw (funcall romacs-list-line-function row content-w))
-             (text (if romacs-list-selection-bar (romacs-list--with-gutter raw) raw)))
-        (insert (propertize text 'romacs-list-row row) "\n")))))
+      (romacs-list--insert-row row width))))
+
+(defun romacs-list--update-rows (rows width)
+  "Keep equal rows in order and splice in changed ROWS at WIDTH.
+Each pending ID points to the tail starting there.  A kept row
+consumes that tail's predecessors.  If the next old row is the one
+wanted now, defer the current row instead of rewriting its followers."
+  (let ((pending (make-hash-table :test #'equal)))
+    (cl-loop for tail on rows do (puthash (plist-get (car tail) :id) tail pending))
+    (while (not (eobp))
+      (let* ((old (get-text-property (point) 'romacs-list-row))
+             (tail (and old (gethash (plist-get old :id) pending)))
+             (boundary (next-single-property-change (point) 'romacs-list-row nil (point-max)))
+             (end (if old (min (point-max) (1+ boundary)) boundary)))
+        (if (and tail (equal-including-properties old (car tail))
+                 (or (eq rows tail)
+                     (not (equal-including-properties (car rows) (get-text-property end 'romacs-list-row)))))
+            (let ((size (- end (point))))
+              (while (not (eq rows tail))
+                (remhash (plist-get (car rows) :id) pending)
+                (romacs-list--insert-row (pop rows) width))
+              (remhash (plist-get (pop rows) :id) pending)
+              (forward-char size))
+          (delete-region (point) end))))
+    (romacs-list--insert-rows rows width)))
+
+(defvar-local romacs-list--drawn-work nil "Work shown by the last draw's banner, or nil without one.")
+
+(defun romacs-list--draw-body (rows width reuse)
+  "Draw ROWS at WIDTH, with REUSE keeping equal rows in a flat list."
+  (let* ((work (and romacs-list-banner (romacs-list--banner-work rows)))
+         (start (if (and reuse romacs-list--drawn-work)
+                    (save-excursion (goto-char (point-min)) (line-beginning-position 2))
+                  (point-min)))
+         (update (and reuse rows (eql width romacs-list-drawn-width)
+                      (not (or romacs-list-group-kind romacs-list-hint-function))
+                      (get-text-property start 'romacs-list-row)))
+         (keep-banner (and update (eq work romacs-list--drawn-work))))
+    (setq romacs-list-drawn-width width)
+    (if update (goto-char start) (erase-buffer))
+    (unless keep-banner
+      (when update (delete-region (point-min) start))
+      (when work (insert (romacs-list--banner work width) "\n")))
+    (cond (update (romacs-list--update-rows rows width))
+          (rows (romacs-list--insert-rows rows width))
+          (t (romacs-list--insert-empty)))
+    (when romacs-list-hint-function (insert (funcall romacs-list-hint-function width)))
+    (unless keep-banner
+      (if work (romacs-working-show (romacs-list--banner-id) (current-buffer) (point-min) width work)
+        (romacs-list--stop-banner)))
+    (setq romacs-list--drawn-work work)))
 
 (defun romacs-list--stop-banner ()
   "Show the list's banner no more: there is none unless one was shown."
   (when (featurep 'romacs-working) (romacs-working-stop (romacs-list--banner-id))))
 
-(defun romacs-list-draw (rows width)
+(defun romacs-list-draw (rows width &optional reuse)
   "Draw ROWS, WIDTH columns wide, in the current buffer: the row point was
 on stays under point, else its line.  Shown anew, point is on the first
-row, in a level past its heading."
+row, in a level past its heading.  REUSE is as in `romacs-list-render'."
   (let ((id (plist-get (romacs-list-row) :id))
         (line (line-number-at-pos))
         (inhibit-read-only t))
-    (setq romacs-list-drawn-width width)
-    (erase-buffer)
-    (when romacs-list-banner (insert (romacs-list--banner rows width) "\n"))
-    (if rows
-        (romacs-list--insert-rows rows width)
-      (romacs-list--insert-empty))
-    (when romacs-list-hint-function (insert (funcall romacs-list-hint-function width)))
-    (if romacs-list-banner
-        (romacs-working-show (romacs-list--banner-id) (current-buffer) (point-min) width
-                             (romacs-list--banner-work rows))
-      (romacs-list--stop-banner))
+    (romacs-list--draw-body rows width reuse)
     (goto-char (point-min))
     (cond ((romacs-list-goto id))
           ((null id) (unless (romacs-list-row) (romacs-list-next 1))
@@ -539,10 +579,13 @@ of the other windows showing the list are highlighted too.  Then run
   (romacs-list--focus)
   (run-hooks 'romacs-list-highlight-hook))
 
-(defun romacs-list-render (buffer rows &optional width)
+(defun romacs-list-render (buffer rows &optional width reuse)
   "Draw ROWS in BUFFER's list, WIDTH columns wide, by default as wide as
 its windows: each window showing it keeps the row at its point and at
-its start, or once drawn first, the row the draw put point on."
+its start, or once drawn first, the row the draw put point on.
+With REUSE, keep rows matching by `equal-including-properties' in a
+flat list with unique IDs, no hints and unchanged formatting.  Supply
+fresh rows instead of mutating them."
   (with-current-buffer buffer
     (let* ((windows (romacs-list-windows buffer))
            (spots (mapcar (lambda (window)
@@ -550,7 +593,7 @@ its start, or once drawn first, the row the draw put point on."
                                   (romacs-list--spot (window-start window))))
                           windows))
            (drawn romacs-list-drawn-width))
-      (romacs-list-draw rows (or width (romacs-list-columns buffer)))
+      (romacs-list-draw rows (or width (romacs-list-columns buffer)) reuse)
       (pcase-dolist (`(,window ,at ,start) spots)
         (if (not drawn)
             ;; Drawn first: where the draw put point, starting at the top.

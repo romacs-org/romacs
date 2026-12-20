@@ -463,6 +463,7 @@ impl Text {
         Ok((text, grown))
     }
     #[must_use]
+    #[inline]
     pub fn accessible(&self) -> Range<ByteOffset> {
         self.restriction.clone()
     }

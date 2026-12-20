@@ -64,6 +64,7 @@ impl RenderApp {
     }
 
     pub(super) fn retire_window(&mut self, frame: u64) {
+        self.comms.focus(frame, false);
         let captured = self.surface_pointers.capture.is_some_and(|capture| {
             self.frame_windows.event_frame_for_winit(capture.window_id) == Some(frame)
         });
@@ -112,14 +113,12 @@ impl RenderApp {
         self.frame_windows.adopt_primary_frame_id(emacs_frame_id);
         // The window's monitor now lists its frame.
         self.want_monitors();
-        if self
-            .frame_windows
-            .get(emacs_frame_id)
-            .and_then(|state| state.window())
-            .is_some_and(|window| window.has_focus())
+        // A mapped X11 window may already be focused before the staged
+        // adoption runs. Publish that gain using its Lisp frame id.
+        if let Some(window) = self.frame_windows.get(emacs_frame_id).and_then(|state| state.window())
+            && window.has_focus()
         {
-            self.frame_opacity.focus(emacs_frame_id, true);
-            self.refresh_frame_opacity();
+            self.handle_native_focus(window.id(), true);
         }
         // The window's scheduling identity moves from the pending id
         // (0) to the adopted Emacs frame id; retire the old entry so

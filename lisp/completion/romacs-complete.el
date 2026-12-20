@@ -614,8 +614,50 @@ Restore the outer panel before its minibuffer becomes current again."
   "Functions the host calls with the echo area's new message, a string,
 or nil once the echo area is cleared.")
 
+(defvar romacs--startup-read-prompt nil
+  "During an initial keyboard read, its (ECHO . BUFFER) or nil.")
+
+(defun romacs-complete--fit-read (buffer root columns)
+  "Center BUFFER in ROOT and fit its wrapped rows at up to COLUMNS."
+  ;; Centered layers clamp their width to the root.  Measure the text
+  ;; only after placement so wrapping uses the actual child window.
+  (let* ((frame (romacs-layer-show buffer :root root :position 'center :columns columns
+                                   :parameters (romacs-layer-glass-parameters romacs-layer-glass)))
+         (height (cdr (window-text-pixel-size (frame-root-window frame))))
+         (rows (ceiling height (frame-char-height frame))))
+    (when (> rows (frame-height frame))
+      (romacs-layer-show buffer :root root :position 'center :columns columns :lines rows))))
+
+(defun romacs-complete--show-read (text)
+  "Keep TEXT visible for the read even when notifications replace each other."
+  (unless (buffer-live-p (cdr romacs--startup-read-prompt))
+    (let* ((buffer (generate-new-buffer " *romacs-startup-prompt*"))
+           (root (romacs-chrome-root-frame))
+           (columns (1+ (string-width text)))
+           ;; A configure can arrive before input or during a nested read.
+           (follow (lambda (frame)
+                     (when (eq frame root)
+                       (romacs-complete--fit-read buffer root columns)))))
+      (setcdr romacs--startup-read-prompt buffer)
+      (with-current-buffer buffer
+        (setq-local mode-line-format nil header-line-format nil cursor-type nil)
+        (romacs-layer-wrap-words)
+        (insert text)
+        (goto-char (point-min))
+        (add-hook 'window-size-change-functions follow)
+        (add-hook 'kill-buffer-hook
+                  (lambda () (remove-hook 'window-size-change-functions follow)) nil t))
+      (romacs-complete--fit-read buffer root columns))))
+
+(defun romacs-complete--read-ended (_symbol _value operation _where)
+  "Release this read's buffer and child frame when OPERATION unbinds it."
+  (when (and (eq operation 'unlet) (buffer-live-p (cdr romacs--startup-read-prompt)))
+    (kill-buffer (cdr romacs--startup-read-prompt))))
+
+(add-variable-watcher 'romacs--startup-read-prompt #'romacs-complete--read-ended)
+
 (defun romacs-complete--message (text)
-  "Show TEXT, the echo area's new message, as a toast, unless a function
+  "Show TEXT in a startup read layer or as a toast, unless a function
 of `romacs-layer-echo-claim-functions' shows it otherwise, which hides a
 toast of the same text.  TEXT nil,
 the echo area's clearing, hides the toasts, as GNU's echo area clears;
@@ -626,6 +668,8 @@ message's kind (`romacs-layer-toast-kind')."
     (unless (current-message) (setq romacs-layer--command-error nil))
     (romacs-layer-toast-clear))
    ((equal text ""))
+   ((and romacs--startup-read-prompt (eq (car romacs--startup-read-prompt) (current-message)))
+    (romacs-complete--show-read text))
    ((seq-some (lambda (regexp) (string-match-p regexp text)) romacs-layer-toast-ignore)
     (setq romacs-layer--command-error nil))
    ((run-hook-with-args-until-success 'romacs-layer-echo-claim-functions text)

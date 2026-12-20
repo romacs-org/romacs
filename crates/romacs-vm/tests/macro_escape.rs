@@ -125,6 +125,41 @@ fn a_failing_expansion_runs_again_at_its_reach() {
     assert_eq!(actual, r#"(handled (cleanup body cleanup (caught (error "uw"))))"#);
 }
 
+/// A fresh quit leaving the cleanup is the wait's next key, even though
+/// the saved exit also came from C-g.
+#[test]
+fn a_fresh_quit_in_cleanup_remains_a_quit() {
+    let mut vm = gnu_ert_vm::bootstrapped();
+    vm.enter_busy();
+    vm.eval_source("(defmacro rt-fresh ()
+        (unwind-protect (progn (setq quit-flag t) (while t))
+          (catch 'cleanup (throw 'cleanup nil))
+          (setq quit-flag t) (while t)))").unwrap();
+    assert!(vm.eval_as_wait("(eval '(list (rt-fresh)) t)").unwrap().is_none());
+    assert!(vm.take_quit_key());
+    assert!(!vm.take_quit_key());
+}
+
+/// Catching the replacement ends the interrupted exit. A later error
+/// still retries the expansion at its reach (VM2-EVAL-EXPAND1).
+#[test]
+fn a_caught_cleanup_error_leaves_a_later_failure_retryable() {
+    let mut vm = gnu_ert_vm::bootstrapped();
+    vm.enter_busy();
+    vm.eval_source(r#"(defvar rt-runs 0)
+      (defmacro rt-retry ()
+        (setq rt-runs (1+ rt-runs))
+        (condition-case nil
+            (unwind-protect (progn (setq quit-flag t) (while t))
+              (catch 'cleanup (throw 'cleanup nil))
+              (error "cleanup failed"))
+          (error nil))
+        (error "ordinary"))"#).unwrap();
+    let form = "(list (condition-case e (eval '(list (rt-retry)) t) (error e)) rt-runs)";
+    assert_eq!(eval_display(&mut vm, form).as_deref(), Ok(r#"((error "ordinary") 2)"#));
+    assert!(!vm.take_quit_key());
+}
+
 /// A function `eval` defines compiles at its first call, expanding each
 /// macro call in its body then and keeping the expansion: 1000 calls
 /// expand it once (VM2-EVAL-EXPAND1; GNU's interpreter expands it at every

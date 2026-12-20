@@ -37,7 +37,8 @@ impl Walk<'_> {
         let mut cells = Vec::new();
         let mut cluster_end = 0;
         let mut cluster = 0;
-        let mut x = pen.x;
+        let origin = pen.x;
+        let mut x = origin;
         let line = self.line;
         while pen.state.at < limit {
             crate::poll(cells.len())?;
@@ -58,12 +59,12 @@ impl Walk<'_> {
             pen.x += width;
             pen.state.at = end;
             pen.state.box_open = item.step.open;
-            if self.context.mode != Mode::Truncate && x > pen.x0 && pen.x > self.context.last_x && pen.x > x {
+            if self.context.mode != Mode::Truncate && x > origin && pen.x > self.context.last_x && pen.x > x {
                 let split = break_index(line, self.context, &cells, cluster, end);
                 pen.state.at = cells[split].at;
                 pen.state.box_open = cells[split].open;
                 cells.truncate(split);
-                pen.x = cells.iter().fold(pen.x0, |sum, c| sum + c.width);
+                pen.x = cells.iter().fold(origin, |sum, c| sum + c.width);
                 break;
             }
         }

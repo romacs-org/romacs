@@ -3,9 +3,10 @@ use super::{CHUNK, CodingToken, Pass, coding_emit};
 
 /// Validate and copy CR-free UTF-8 in [`CHUNK`] windows, polling `pass`
 /// between windows so `C-g` interrupts large decodes promptly.
-pub(super) fn decode_utf8_plain_fast(bytes: &[u8], check_lf: bool, pass: &mut Pass) -> Option<(Vec<u8>, bool)> {
+pub(super) fn decode_utf8_plain_fast(bytes: &[u8], check_lf: bool, pass: &mut Pass) -> Option<(Vec<u8>, usize, bool)> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut has_lf = false;
+    let mut chars = 0;
     let mut at = 0;
     while at < bytes.len() {
         let mut end = (at + CHUNK).min(bytes.len());
@@ -15,9 +16,9 @@ pub(super) fn decode_utf8_plain_fast(bytes: &[u8], check_lf: bool, pass: &mut Pa
             back += 1;
         }
         let slice = &bytes[at..end];
-        if memchr::memchr(b'\r', slice).is_some() || std::str::from_utf8(slice).is_err() {
-            return None;
-        }
+        if memchr::memchr(b'\r', slice).is_some() { return None; }
+        // Keep the count so building the result never revalidates the whole string.
+        chars += std::str::from_utf8(slice).ok()?.chars().count();
         if check_lf && !has_lf && memchr::memchr(b'\n', slice).is_some() {
             has_lf = true;
         }
@@ -27,7 +28,7 @@ pub(super) fn decode_utf8_plain_fast(bytes: &[u8], check_lf: bool, pass: &mut Pa
             return None;
         }
     }
-    Some((out, has_lf))
+    Some((out, chars, has_lf))
 }
 
 pub(super) fn coding_utf8_tokens(tokens: &[CodingToken], bom: bool, dos: bool, pass: &mut Pass) -> Vec<CodingToken> {

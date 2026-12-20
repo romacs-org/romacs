@@ -72,7 +72,7 @@ impl Vm {
     }
 
     /// Reuse a walk's overlay mask across its property lookups.
-    pub(super) fn char_property_at_byte_masked(
+    pub(crate) fn char_property_at_byte_masked(
         &self, buffer: Value, byte: usize, property: Value, window: Option<Value>, mask: Option<u64>,
     ) -> Result<(Value, Value)> {
         let mask = mask.unwrap_or_else(|| self.overlay_query_mask_for(buffer, property));

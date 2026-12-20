@@ -37,6 +37,7 @@ struct Script {
 
 impl HostInput for Script {
     fn input_pending(&mut self) -> bool { self.pending }
+    fn display_lost(&self) -> bool { self.events.front() == Some(&HostEvent::DisplayLost) }
     fn redisplay(&mut self, frame: HostFrame) -> Result<Vec<romacs_vm::WindowEnd>, String> {
         let mut seen = self.seen.borrow_mut();
         let mini = frame.frame.windows.last().ok_or("frame without minibuffer")?;
@@ -189,6 +190,16 @@ fn pending_input_resize_and_close() {
         eval(&mut vm, "(condition-case q (read-string \"P: \") (error (list 'error q)) (quit (list 'quit q)))"),
         "(quit (quit))"
     );
+
+    let (mut vm, seen) = vm_with(vec![HostEvent::DisplayLost], false);
+    assert_eq!(
+        eval(&mut vm, r#"(progn
+          (defvar romacs--hook-query-tag nil)
+          (let ((romacs--hook-query-tag (make-symbol "display-lost")))
+            (catch romacs--hook-query-tag (read-string "P: "))))"#),
+        "t"
+    );
+    assert!(seen.borrow().mini.is_empty(), "a later question cannot paint on a lost display");
 }
 
 

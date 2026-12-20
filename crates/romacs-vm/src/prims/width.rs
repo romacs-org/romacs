@@ -5,7 +5,7 @@ use super::Value;
 
 defsubr! { name = "char-width", gnu = "character.c:262", effect = Reads,
 fn char_width(cx, ch: Value) {
-    cx.char_width(super::str::character(ch)?)
+    cx.quittable(|cx| cx.char_width(super::str::character(ch)?))
 }}
 
 defsubr! { name = "string-width", gnu = "character.c:466", effect = Reads,

@@ -74,10 +74,10 @@ const SIDES: &[(&str, Side)] = &[
     ("input.input_pending", Through), ("input.key_pending", Through), ("input.redisplay", Through), ("input.next_event", Through),
     ("input.peek_input", Through), ("input.wait_turn_input", Through), ("input.wait_turn_arrival", Through),
     ("input.clipboard_text", Through), ("input.set_clipboard_text", Through), ("input.display_animates", Through),
-    ("input.native_window", Through), ("input.monitors", Through), ("input.pointer", Through), ("input.take_key_repeats", Through),
+    ("input.window_opening", Own), ("input.native_window", Through), ("input.monitors", Through), ("input.pointer", Through), ("input.take_key_repeats", Through),
     ("input.top_level_frames", Through), ("input.focus_frame", Through), ("input.event_frame", Through),
     ("input.peer_scene", Own), ("input.redisplay_peer", Through), ("input.keep_reading", Own),
-    ("input.discard_input", Through),
+    ("input.discard_input", Through), ("input.display_lost", Cross),
     // prompt.rs: a list kept for the next wait, and the images' own flag;
     // the keys' latency records, a diagnostic written only under
     // --trace-latency.
@@ -242,6 +242,7 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
 }
 
 impl HostInput for Counted<Box<dyn HostInput>> {
+    fn display_lost(&self) -> bool { count("input.display_lost"); self.0.display_lost() }
     counted! { "input";
         fn input_pending(&mut self) -> bool;
         fn key_pending(&mut self) -> bool;
@@ -255,6 +256,7 @@ impl HostInput for Counted<Box<dyn HostInput>> {
         fn clipboard_text(&mut self) -> Result<Option<String>, String>;
         fn set_clipboard_text(&mut self, text: &str) -> Result<(), String>;
         fn display_animates(&mut self) -> Option<bool>;
+        fn window_opening(&mut self) -> Option<u32>;
         fn native_window(&mut self, root: u64, action: NativeWindow) -> Option<bool>;
         fn monitors(&mut self) -> Vec<romacs_display_protocol::Monitor>;
         fn pointer(&mut self) -> Option<(i32, i32)>;

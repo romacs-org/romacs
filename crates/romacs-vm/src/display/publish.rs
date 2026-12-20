@@ -34,7 +34,7 @@ impl super::DisplayState {
 
 /// The buffer-local variables a window's text, faces, start or mode line
 /// read, besides its buffer's text and the window itself.
-pub(super) const DISPLAY_VARIABLES: [&str; 45] = [
+pub(super) const DISPLAY_VARIABLES: [&str; 47] = [
     "mode-line-format", "header-line-format", "truncate-lines", "word-wrap", "tab-width",
     // HOST(delayed-variable): the window record's display variables, read through variable_value,
     // which checks the fence
@@ -54,7 +54,7 @@ pub(super) const DISPLAY_VARIABLES: [&str; 45] = [
     "unibyte-display-via-language-environment", "word-wrap-by-category", "char-property-alias-alist", "default-text-properties",
     "standard-display-table", "glyphless-char-display", "char-width-table",
     "bidi-display-reordering", "bidi-paragraph-direction", "bidi-paragraph-start-re",
-    "bidi-paragraph-separate-re", "redisplay--inhibit-bidi", "bidi-inhibit-bpa",
+    "bidi-paragraph-separate-re", "redisplay--inhibit-bidi", "bidi-inhibit-bpa", "line-prefix", "wrap-prefix",
 ];
 
 /// NAME's index in `DISPLAY_VARIABLES`.
@@ -353,7 +353,7 @@ impl Vm {
             Some(segments) => { self.display_state.segments.insert(id, segments); }
             None => { self.display_state.segments.remove(&id); }
         }
-        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, line_numbers, marks } = shown;
+        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, line_numbers, marks } = shown;
         let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
         let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
         // Before FACES is published: what it asks for is realised as it asks.
@@ -374,7 +374,7 @@ impl Vm {
             wrap: self.window_line_wrap(window, buffer)?,
             cursor_off: self.window(window)?.cursor_off,
             cursor: self.window_cursor_kinds(window, buffer)?,
-            stretches, images, wrap_flips, line_numbers, chrome,
+            stretches, images, wrap_flips, prefixes, line_numbers, chrome,
             underline_rules: self.buffer_underline_rules(buffer),
             band_stretches, header_line_rule,
         };

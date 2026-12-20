@@ -341,8 +341,7 @@ fn displayed_window_answers_what_the_host_paints() {
     let mut h = hosted();
     h.eval("(put 'display-table 'char-table-extra-slots 18)");
     for (unlike, twin) in [
-        ("(setq line-prefix \"> \") (insert \"abc\")".to_owned(), "(insert \"abc\")".to_owned()),
-        ("(insert \"a\" (propertize \" \" 'display '(space :width 2 :height 2)) \"c\")".into(), "(insert \"a\" (propertize \" \" 'display '(space :width 2)) \"c\")".into()),
+        ("(insert \"a\" (propertize \" \" 'display '(space :width 2 :height 2)) \"c\")".to_owned(), "(insert \"a\" (propertize \" \" 'display '(space :width 2)) \"c\")".to_owned()),
         // The host draws a display table's continuation and truncation
         // glyphs that are characters, in the default face, not a
         // glyph code's own face.

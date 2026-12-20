@@ -48,3 +48,38 @@ fn concat_widens_octets_and_carries_properties_across_mixed_widths() {
         .unwrap().display().unwrap();
     assert_eq!(result, "(7 11 4194176 4194303 (nil early early nil late late nil))");
 }
+
+#[test]
+fn concat_crosses_inline_byte_and_argument_limits() {
+    let mut vm = Vm::new();
+    // INLINE_BYTES is 38. Cross it with the last part.
+    for size in [37, 38, 39] {
+        let source = format!(r#"(let ((s (make-string {} ?x))) (concat "a" s "b"))"#, size - 2);
+        let result = vm.eval_source(&source).unwrap().display().unwrap();
+        assert_eq!(result, format!(r#""a{}b""#, "x".repeat(size - 2)));
+    }
+    let result = vm.eval_source(r#"
+      (let ((a (copy-sequence "a")) (p (propertize "b" 'face 'bold)))
+        (set-text-properties 0 1 nil p)
+        (let ((out (concat a p a)))
+          (list (concat) (concat "" a "") (concat "" "")
+                (concat a a a a a a a "b") (concat a a a a a a a "b" a)
+                out (text-properties-at 1 out))))"#).unwrap();
+    assert_eq!(result.display().unwrap(), r#"("" "a" "" "aaaaaaab" "aaaaaaaba" "aba" nil)"#);
+}
+
+#[test]
+fn concat_preserves_multibyte_ascii_and_widens_only_mixed_octets() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let result = vm.eval_source(r#"
+      (let* ((a (copy-sequence "a")) (m (string-to-multibyte a))
+             (raw (unibyte-string 255)) (u (concat a raw a)) (mixed (concat m raw)))
+        (list (multibyte-string-p a) (multibyte-string-p m)
+              (concat m a) (multibyte-string-p (concat a m))
+              (multibyte-string-p (concat m a a a a a a a a))
+              (multibyte-string-p (concat (make-string 38 ?x) m))
+              (multibyte-string-p u) (string-bytes u) (aref u 1)
+              (multibyte-string-p mixed) (aref mixed 1)))"#).unwrap();
+    assert_eq!(result.display().unwrap(), r#"(nil t "aa" t t t nil 3 255 t 4194303)"#);
+}

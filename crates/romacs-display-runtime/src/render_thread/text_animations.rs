@@ -18,6 +18,7 @@
 //! kind that has settled asks for no more frames.
 //! Under `ROMACS_DIAGNOSTICS=1` each change of how an animation is drawn
 //! (scene and where, cells, or out of view) is a line on stderr.
+use super::frame_stats::write_message;
 use romacs_display_protocol::display_rows::{FrameRow, RowKind};
 use romacs_display_protocol::face::FaceAttributes;
 use romacs_display_protocol::{FaceId, FrameGlyph, FrameGlyphBuffer, Rect};
@@ -352,10 +353,11 @@ impl Running {
         if !super::diagnostics() { return; }
         let window = self.animation.window;
         match drawn {
-            Drawn::Scene(r) | Drawn::Overlay(r) => eprintln!("romacs-text-animation: window={window} drawn={} x={} y={} width={} height={}",
-                                         if matches!(drawn, Drawn::Scene(_)) { "scene" } else { "overlay" }, r.x0, r.y0, r.width(), r.height()),
-            Drawn::Cells => eprintln!("romacs-text-animation: window={window} drawn=cells"),
-            Drawn::Hidden => eprintln!("romacs-text-animation: window={window} drawn=hidden"),
+            Drawn::Scene(r) | Drawn::Overlay(r) => write_message(format_args!(
+                "romacs-text-animation: window={window} drawn={} x={} y={} width={} height={}",
+                if matches!(drawn, Drawn::Scene(_)) { "scene" } else { "overlay" }, r.x0, r.y0, r.width(), r.height())),
+            Drawn::Cells => write_message(format_args!("romacs-text-animation: window={window} drawn=cells")),
+            Drawn::Hidden => write_message(format_args!("romacs-text-animation: window={window} drawn=hidden")),
         }
     }
 }

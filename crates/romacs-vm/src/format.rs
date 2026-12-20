@@ -82,7 +82,7 @@ impl Vm {
             's' | 'S' => self.printed_field(spec, value)?,
             _ => self.numeric_field(spec, value)?.into_bytes(),
         };
-        out.append(&field, false);
+        out.append_field(field);
         Ok(())
     }
 

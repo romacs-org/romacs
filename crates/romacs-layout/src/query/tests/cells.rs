@@ -61,7 +61,7 @@ fn questions(pos: usize, start: usize) -> [Query; 12] {
         Query::PositionAt { row_start: start, goal: Goal::Text(358.0) },
         Query::Centre { pos, row: None, margin: 0.0 },
         Query::JustVisible { start, pos, margin: 0.0, force_start: false, never_centre: false },
-        Query::RowsBetween { from: start, to: pos, y_limit: Some(31.0) },
+        Query::RowsBetween { row_start: false, from: start, to: pos, y_limit: Some(31.0) },
     ]
 }
 
@@ -94,7 +94,7 @@ fn visibility_does_not_read_text_to_wrap_a_certified_row() {
                 Query::Rows { from: n, n: -1, anchor: None, row_start: false },
                 Query::Centre { pos: n, row: None, margin: 0.0 },
                 Query::StartForRows { from: n, n: -2 },
-                Query::RowsBetween { from: 0, to: n, y_limit: Some(81.0) },
+                Query::RowsBetween { row_start: false, from: 0, to: n, y_limit: Some(81.0) },
             ] {
                 let actual = indexed.query(&view, &ctx, &OneColumn, q).unwrap();
                 let expected = full.query(&view.inner, &ctx, &OneColumn, q).unwrap();
@@ -251,7 +251,7 @@ fn every_partial_row_of_a_fractional_grid_matches_the_walker() {
             let text = plain_slice(&("iW ".repeat(n / 3) + &"x".repeat(n % 3) + ending));
             let view = Indexed::new(&text);
             let start = n - tail;
-            let q = Query::RowsBetween { from: start, to: n, y_limit: None };
+            let q = Query::RowsBetween { row_start: false, from: start, to: n, y_limit: None };
             let actual = indexed.query(&view, &ctx, &OneColumn, q).unwrap();
             let expected = full.query(&view.inner, &ctx, &OneColumn, q).unwrap();
             assert_eq!(actual, expected, "span of {tail} cells, ending {ending:?}");

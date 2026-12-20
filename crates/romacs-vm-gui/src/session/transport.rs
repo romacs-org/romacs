@@ -42,7 +42,7 @@ impl CommandLoop<'_> {
         vm.land_images()?;
         let next = self.snapshot(vm)?;
         // A borrow in the condition would outlive it into paint's publication.
-        let lost = self.session.images.borrow().must_repaint(self.session.sender, next.snapshot.id);
+        let lost = self.session.images.borrow().must_repaint(self.session.sender.as_ref(), next.snapshot.id);
         if let Some(next) = changed_frame(vm, &self.previous, next, self.session.last_presentation(), lost)? {
             self.paint_rendered(vm, next)?;
         }

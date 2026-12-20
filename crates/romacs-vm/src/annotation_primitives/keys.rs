@@ -50,7 +50,7 @@ impl Vm {
 
     /// Search text runs in the buffer's own bytes. Only the overlay search
     /// needs to translate unibyte positions through the display mirror.
-    pub(super) fn char_boundary(
+    pub(crate) fn char_boundary(
         &self, buffer: Value, dir: Dir, (at, limit): (ByteOffset, ByteOffset), keys: Option<&[Key]>, mask: u64,
     ) -> Result<ByteOffset> {
         let runs = self.text(buffer)?.prop_store().props();

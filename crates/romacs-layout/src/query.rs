@@ -50,9 +50,9 @@ impl LayoutEngine {
                 }
                 Query::Rows { from, n, anchor, row_start } => Reply::Rows(pass.rows(kept, clamp(from), n, anchor, row_start)?),
                 Query::RowEnd { from, anchor, exclusive } => Reply::PositionAt(pass.row_end(kept, clamp(from), anchor, exclusive)?),
-                Query::RowsBetween { from, to, y_limit } => {
+                Query::RowsBetween { from, to, y_limit, row_start } => {
                     let from = clamp(from);
-                    Reply::RowsBetween(pass.rows_between(kept, from, to.clamp(from, bounds.end), y_limit)?)
+                    Reply::RowsBetween(pass.rows_between(kept, from, to.clamp(from, bounds.end), y_limit, row_start)?)
                 }
                 Query::PositionAt { row_start, goal } => Reply::PositionAt(pass.position_at(kept, clamp(row_start), goal)?),
                 Query::PositionAtXy { win_start, x, y } => Reply::PositionAtXy(pass.hit_xy(kept, clamp(win_start), x, y)?),
@@ -213,7 +213,8 @@ impl<'a, 'v> Pass<'a, 'v> {
     fn read_line(&mut self, kept: &mut Kept, start: usize, limit: usize, force_point_shift: bool, must_reach: Option<usize>) -> Result<LineHandle, String> {
         romacs_layout_input::cancel::check()?;
         let direction = self.direction(start);
-        let certified = direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start);
+        let prefixed = !self.view.prefixes().is_empty() && line_start(self.view, start) < start;
+        let certified = !prefixed && (direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start));
         if !certified {
             // A cold proof can be interrupted before the fallback reads the line.
             romacs_layout_input::cancel::check()?;
@@ -222,7 +223,7 @@ impl<'a, 'v> Pass<'a, 'v> {
             let nl = self.view.newline_after(start, bound);
             let end = nl.unwrap_or(bound);
             let partial = head != start || end > limit;
-            let indexed = direction.ascii_ltr() && (partial || self.geom.truncate)
+            let indexed = !prefixed && direction.ascii_ltr() && (partial || self.geom.truncate)
                 && self.can_clip(head..end)?;
             if !indexed {
                 let context = self.context(head, force_point_shift);
@@ -299,7 +300,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         let len = span.end - span.start;
         let cell = self.metrics0.2;
         let bound = context.last_x.min(self.geom.width);
-        if !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
+        if !self.view.prefixes().is_empty() || !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
             return None;
         }
         let range = span.start..span.end;
@@ -392,6 +393,15 @@ impl LineHandle {
         let (row, next, _, _) = drawn(&mut walk, &standing, &standing.state, &Ask { starting: true, keep_stops: true, ..Ask::default() }, false)?;
         self.kind = LineKind::Direct { line, rows: vec![(row, next)] };
         Ok(())
+    }
+
+    /// The unscrolled advance before AT, including the row prefix. A
+    /// visual caret may instead sit at the far edge of a reordered run.
+    fn pen_at(&self, restart: &Restart, at: usize, kept: &mut Kept) -> Result<f32, String> {
+        let (line, offset) = self.sample(restart.at, kept);
+        let local = Restart { at: restart.at - offset, ..*restart };
+        let mut walk = Walk { line: &line, context: &self.context, faces: kept.faces, fonts: kept.fonts.reborrow() };
+        Ok(crate::rows::standing_at(&mut walk, &local, at - offset, false)?.x)
     }
 
     fn shift(&self, kept: &Kept) -> f32 {

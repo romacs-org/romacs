@@ -133,7 +133,7 @@ impl FloatOp {
 /// A pure VM read kernel selector (`through_op`).
 #[derive(Clone, Copy)]
 pub(super) enum ThroughOp {
-    DeepEqual, Member, Get, Nthcdr, SymbolFunction, SymbolValue, MatchBeginning, MatchEnd,
+    Logand, Logior, Logxor, Ash, DeepEqual, Member, Get, Nthcdr, SymbolFunction, SymbolValue, MatchBeginning, MatchEnd,
 }
 /// An in-place point/buffer read or motion selector (`point_reads`).
 #[derive(Clone, Copy)]
@@ -785,7 +785,7 @@ handlers!(
     t_equal_wide: Prim, t_divide_wide: Prim,
     t_deep_equal: Prim, t_member: Prim, t_get: Prim, t_nthcdr: Prim,
     t_symbol_function: Prim, t_symbol_value: Prim, t_match_beginning: Prim, t_match_end: Prim,
-    t_max: Prim, t_min: Prim,
+    t_max: Prim, t_min: Prim, t_logand: Prim, t_logior: Prim, t_logxor: Prim, t_ash: Prim,
     t_aset: Prim, t_length: Prim, t_list: Prim, t_insert_string: Prim,
     t_remainder: Prim, t_sequence_read: Prim, t_nconc2: Prim, t_cons: Prim,
     t_current_buffer: Prim, t_point: Prim, t_point_min: Prim, t_point_max: Prim, t_buffer_size: Prim,

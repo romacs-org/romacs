@@ -1287,52 +1287,50 @@ Remove current sessions from `org-persist-gc-lock-file'."
     ;; Only GC orphan files when there are no active sessions.
     (not alist)))
 
+(defun org-persist--gc-keep-remote-p (file number)
+  "Return non-nil to retain remote FILE at position NUMBER in the scan."
+  (pcase org-persist-remote-files
+    ('t t)
+    ('check-existence (file-exists-p file))
+    ((pred numberp) (< org-persist-remote-files number))))
+
 (defun org-persist-gc ()
   "Remove expired or unregistered containers and orphaned files.
 Also, remove containers associated with non-existing files."
-  ;; Sync cache with disk, dropping conflicting items between multiple
-  ;; Emacsen.
   (org-persist--merge-index-with-disk)
-  (let (new-index
+  (let ((referenced (make-hash-table :test #'equal))
         (remote-files-num 0)
-        (orphan-files
-         (when (org-persist--gc-orphan-p) ; also removes current session from lock file.
-           (delete (org-file-name-concat org-persist-directory org-persist-index-file)
-                   (when (file-exists-p org-persist-directory)
-                     (directory-files-recursively org-persist-directory ".+"))))))
+        (files (when (and (org-persist--gc-orphan-p)
+                          (file-exists-p org-persist-directory))
+                 (directory-files-recursively org-persist-directory ".+")))
+        new-index)
+    (puthash (org-file-name-concat org-persist-directory org-persist-index-file)
+             t referenced)
     (dolist (collection org-persist--index)
       (let* ((file (plist-get (plist-get collection :associated) :file))
              (web-file (and file (string-match-p "\\`https?://" file)))
-             (file-remote (when file (file-remote-p file)))
-             (persist-file (when (plist-get collection :persist-file)
-                             (org-file-name-concat
-                              org-persist-directory
-                              (plist-get collection :persist-file))))
-             (expired? (org-persist--gc-expired-p
-                        (plist-get collection :expiry) collection)))
+             (remote (and file (file-remote-p file)))
+             (name (plist-get collection :persist-file))
+             (persist-file (and name (org-file-name-concat org-persist-directory name)))
+             (expired (org-persist--gc-expired-p
+                       (plist-get collection :expiry) collection)))
         (when persist-file
-          (setq orphan-files (delete persist-file orphan-files))
+          (puthash persist-file t referenced)
           (when (and file (not web-file))
-            (when file-remote (cl-incf remote-files-num))
-            (unless (if (not file-remote)
-                        (file-exists-p file)
-                      (pcase org-persist-remote-files
-                        ('t t)
-                        ('check-existence
-                         (file-exists-p file))
-                        ((pred numberp)
-                         (< org-persist-remote-files remote-files-num))
-                        (_ nil)))
-              (setq expired? t)))
-          (if expired?
+            (unless (if remote
+                        (org-persist--gc-keep-remote-p file (cl-incf remote-files-num))
+                      (file-exists-p file))
+              (setq expired t)))
+          (if expired
               (org-persist--gc-persist-file persist-file)
             (push collection new-index)
             (dolist (container (plist-get collection :container))
               (dolist (associated-file
-                       (org-persist-associated-files:generic
-                        container collection))
-                (setq orphan-files (delete associated-file orphan-files))))))))
-    (mapc #'org-persist--gc-persist-file orphan-files)
+                       (org-persist-associated-files:generic container collection))
+                (puthash associated-file t referenced)))))))
+    (dolist (file files)
+      (unless (gethash file referenced)
+        (org-persist--gc-persist-file file)))
     (setq org-persist--index (nreverse new-index))))
 
 (defun org-persist-clear-storage-maybe ()

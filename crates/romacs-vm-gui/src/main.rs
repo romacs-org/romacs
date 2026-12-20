@@ -1,5 +1,6 @@
 //! Romacs GUI and batch entry point. The --wayland test transport uses JSON lines.
 use render::Shown;
+use romacs_display_runtime::diagnostic_line;
 use romacs_display_runtime::paint_host::{PaintHost, PaintSender};
 use romacs_display_runtime::render_thread::DisplaySelection;
 use romacs_display_runtime::thread_comm::InputEvent;
@@ -17,14 +18,6 @@ static DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// can hold what the user typed). On under `ROMACS_DIAGNOSTICS=1`, the trace
 /// flags, and the --wayland oracle transport.
 fn diagnostics() -> bool { DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) }
-/// Write VALUE to stderr as one line, handed over as one complete buffer
-/// (`stderr::line`).
-/// `eprintln!("{}", value)` hands serde's pieces to unbuffered stderr a
-/// syscall apiece: thousands for a scene dump, which under load held the
-/// evaluator for seconds a paint.
-fn diagnostic_line(value: &serde_json::Value) {
-    romacs_vm_gui::stderr::line(&value.to_string());
-}
 
 use romacs_vm_gui::{bundled_fonts, command, echo, fonts, grammars, host_wait, loading, loadup, measure, native, presentation, quit, startup};
 mod latency;
@@ -43,6 +36,7 @@ mod world;
 mod isolate_worker;
 mod documents;
 mod exit;
+mod display_loss;
 mod client;
 mod cli;
 mod restart;
@@ -78,7 +72,7 @@ fn evaluator_end(result: std::thread::Result<Result<exit::Exit, String>>) -> (ex
     match result {
         Ok(Ok(end)) => (end, false),
         Ok(Err(error)) => {
-            eprintln!("romacs: evaluator stopped: {error}");
+            romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: evaluator stopped: {error}"));
             (exit::Exit::new("evaluator-error", error, 1), true)
         }
         Err(payload) => if let Ok(end) = payload.downcast::<SessionEnd>() {
@@ -87,7 +81,7 @@ fn evaluator_end(result: std::thread::Result<Result<exit::Exit, String>>) -> (ex
             // Reported by the panic hook as it happened (exit.rs); said as
             // an error's end is, which a harness watches for.
             let end = exit::panicked("evaluator");
-            eprintln!("romacs: evaluator stopped: {}", end.detail);
+            romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: evaluator stopped: {}", end.detail));
             (end, true)
         },
     }
@@ -270,7 +264,14 @@ fn configure_trace(live: bool, trace_latency: bool, trace_scene: bool) -> Option
     DIAGNOSTICS.store(!live || trace_scene || trace_latency || verbose,
                       std::sync::atomic::Ordering::Relaxed);
     // Batch and the isolates keep GNU's `noninteractive' messages on stderr.
-    romacs_vm::host::set_messages_to_stderr(diagnostics());
+    if live {
+        // The first startup phase precedes even the display connection.
+        #[cfg(target_os = "linux")]
+        romacs_vm_gui::stderr::prepare_diagnostics();
+        let write = romacs_vm_gui::stderr::diagnostic;
+        romacs_display_runtime::set_frame_diagnostic_writer(write);
+        romacs_vm::host::set_gui_messages(diagnostics().then_some(write));
+    }
     // A frame's cost in instructions, said per frame on the render thread.
     if verbose {
         romacs_display_protocol::meter::install(romacs_vm::host::instruction_count);
@@ -316,7 +317,9 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     let quit = live.then(|| std::sync::Arc::new(romacs_vm::QuitSignal::new()));
     if let Some(quit) = &quit { host.set_input_interrupt(std::sync::Arc::new(quit::QuitHook(quit.clone(), sender.input_cutoff().clone()))); }
     if let Some(phases) = &mut phases { phases.mark("window"); }
-    let (result_tx, result_rx) = std::sync::mpsc::channel();
+    let (result_tx, result_rx) = crossbeam_channel::bounded(1);
+    #[cfg(target_os = "linux")]
+    if live && display.wayland_socket().is_none() { display_loss::watch_x11(result_rx.clone())?; }
     let start = phases.as_ref().map(startup::Phases::start);
     let early_window = if serving && session.server.frame {
         Some(sender.realize(romacs_display_runtime::paint_host::INITIAL_FRAME, width, height, "romacs".into())?)
@@ -331,19 +334,24 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
 /// leaves it running. Native startup failure must not join an evaluator
 /// blocked in stdin; an ended one, WORKER, is joined, as its VM's drop
 /// kills its children.
-fn end_session(host: exit::LoopEnd, result_rx: &std::sync::mpsc::Receiver<Ended>, worker: std::thread::JoinHandle<()>) -> std::convert::Infallible {
+fn end_session(host: exit::LoopEnd, result_rx: &crossbeam_channel::Receiver<Ended>, worker: std::thread::JoinHandle<()>) -> std::convert::Infallible {
+    if exit::display_failed(&host) {
+        let end = exit::session(host, exit::Verdict::Running);
+        display_loss::wait(result_rx);
+        exit::finish(&end);
+    }
     let wait = if exit::evaluator_ended(&host) { std::time::Duration::from_secs(2) } else { std::time::Duration::ZERO };
     let verdict = match result_rx.recv_timeout(wait) {
         Ok(Ended { end, held: true }) => exit::Verdict::Ended(end),
         Ok(Ended { end, held: false }) => worker.join().map_or(exit::Verdict::Panicked, |()| exit::Verdict::Ended(end)),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => exit::Verdict::Panicked,
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => exit::Verdict::Running,
+        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => exit::Verdict::Panicked,
+        Err(crossbeam_channel::RecvTimeoutError::Timeout) => exit::Verdict::Running,
     };
     exit::finish(&exit::session(host, verdict))
 }
 
 impl Evaluator {
-    fn start(mut self, sender: PaintSender, store: cli::Store, result_tx: &std::sync::mpsc::Sender<Ended>,
+    fn start(mut self, sender: PaintSender, store: cli::Store, result_tx: &crossbeam_channel::Sender<Ended>,
              start: Option<Instant>, input_epoch: Instant) {
         if let Some(start) = start { startup::begin_phases(start); }
         // The main VM's one-second rule, watched from its start (watchdog.rs).
@@ -374,11 +382,7 @@ impl Evaluator {
     fn launch_screen(&self, sender: &std::sync::Arc<PaintSender>) -> Option<loading::Loading> {
         if !self.session.live || (self.session.server.name.is_some() && !self.session.server.frame) { return None; }
         let (width, height) = self.size;
-        let started = loading::start(sender.clone(), width, height, world::LaunchFont::session().screen(), loading::profile_path());
-        if let Err(error) = &started {
-            romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "loading-frame", "painted": false, "error": error}));
-        }
-        started.ok()
+        loading::start(sender.clone(), width, height, world::LaunchFont::session().screen(), loading::profile_path()).ok()
     }
 }
 
@@ -394,7 +398,7 @@ struct Ended {
 /// Send END to the main thread, then WAIT (a failed startup's screen
 /// waiting for its window): the end is there whatever ends the display
 /// during the wait.
-fn send_end_then<T>(result_tx: &std::sync::mpsc::Sender<Ended>, end: Ended, wait: impl FnOnce() -> T) -> T {
+fn send_end_then<T>(result_tx: &crossbeam_channel::Sender<Ended>, end: Ended, wait: impl FnOnce() -> T) -> T {
     let _ = result_tx.send(end);
     wait()
 }
@@ -457,9 +461,9 @@ fn hold_failed_startup(screen: loading::Loading, sender: &PaintSender, host: &st
 /// protocol (a daily session's log keeps no record of its commands, signals
 /// or messages).
 fn report_command(outcome: romacs_vm::CommandOutcome, presentation: u64) -> Result<(), String> {
-    if outcome.bell { eprint!("\x07"); }
+    if outcome.bell { romacs_vm_gui::stderr::diagnostic(b"\x07"); }
     if !diagnostics() { return Ok(()); }
-    if let Some(message) = &outcome.message { eprintln!("{message}"); }
+    if let Some(message) = &outcome.message { romacs_vm_gui::stderr::diagnostic_line(message); }
     reply(&json!({"native_command":outcome.command,"signal":outcome.signal.map(|s|json!({"condition":s.condition,"data":s.data})),
         "bell":outcome.bell,"message":outcome.message,"presentation":presentation}))
 }
@@ -555,7 +559,7 @@ fn cycle_ended(submitted: Option<(Instant, u128, u64)>, live: &mut presentation:
 /// (romacs-vm typing.rs, `GuiHost::typing_settled`).
 fn settle_typing(outcomes: Vec<romacs_vm::KeyOutcome>, trace: &mut Option<latency::Trace>) {
     if let Some(trace) = trace {
-        for sample in trace.settled(outcomes) { eprintln!("{sample}"); }
+        for sample in trace.settled(outcomes) { crate::diagnostic_line(&sample); }
     }
 }
 
@@ -618,11 +622,18 @@ fn close_window(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Share
     lent.run(host, |live| live.window_close(vm)).0
 }
 
+/// A display failure or termination signal must unwind a nested read.
+fn termination_pending() -> bool {
+    display_loss::pending() || romacs_vm::host::termination_signal(true).is_some()
+}
+
 /// emacs.c `terminate_due_to_signal`: a SIGTERM or SIGHUP the host noted runs
 /// `(kill-emacs SIGNAL)`, whose hook and auto-save run before the session
 /// host exits with that status; a prompt it interrupted has unwound first.
 fn terminate(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>, lent: Lent<'_>) -> Result<(), String> {
+    if display_loss::pending() { return Err("display lost".into()); }
     let Some(signal) = romacs_vm::host::termination_signal(false) else { return Ok(()) };
+    display_loss::begin_termination()?;
     lent.run(host, |_| vm.eval_source(&format!("(kill-emacs {signal})"))).0.map(|_| ())
 }
 

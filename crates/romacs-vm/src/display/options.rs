@@ -431,7 +431,7 @@ impl Vm {
             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
             cursor_off: false, cursor: CursorKinds::default(),
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
-            wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome,
+            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome,
         };
         if self.font_alternatives_moved() { self.font_alternative_state()?; }
         let frame = romacs_layout_input::FrameSnapshot {
@@ -446,7 +446,7 @@ impl Vm {
         let end = self.host_lay_out(&frame, buffer)?;
         let snap = frame.windows.into_iter().next().ok_or("layout host laid out no window")?.snapshot;
         let snap = std::sync::Arc::unwrap_or_clone(snap);
-        (shown.text, shown.stretches, shown.images, shown.wrap_flips) = (snap.text, snap.stretches, snap.images, snap.wrap_flips);
+        (shown.text, shown.stretches, shown.images, shown.wrap_flips, shown.prefixes) = (snap.text, snap.stretches, snap.images, snap.wrap_flips, snap.prefixes);
         Ok(Some((end, shown)))
     }
     /// Whether `lay_out_window` lays WINDOW out.

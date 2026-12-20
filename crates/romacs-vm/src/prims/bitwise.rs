@@ -19,6 +19,23 @@ fn integer_marker<'a>(cx: &'a Leaf<'_>, value: Value, first: bool) -> Result<Int
     Err(Fault::Wrong(predicate, value))
 }
 
+// Shared by the leaf and the version-checked direct call. Both operands
+// carry the same tag. XOR clears it, AND and OR preserve it.
+#[inline]
+pub(crate) fn fixnum_logand(a: Value, b: Value) -> Option<Value> {
+    (a.tag_is(1) && b.tag_is(1)).then_some(Value(a.0 & b.0))
+}
+
+#[inline]
+pub(crate) fn fixnum_logior(a: Value, b: Value) -> Option<Value> {
+    (a.tag_is(1) && b.tag_is(1)).then_some(Value(a.0 | b.0))
+}
+
+#[inline]
+pub(crate) fn fixnum_logxor(a: Value, b: Value) -> Option<Value> {
+    (a.tag_is(1) && b.tag_is(1)).then_some(Value((a.0 ^ b.0) | 1))
+}
+
 /// ARGS folded by OP from IDENTITY when every one is a fixnum, as GNU's
 /// `arith_driver` folds them in machine words before it reaches for a bignum.
 /// The bitwise operations of two fixnums are fixnums.
@@ -37,9 +54,7 @@ fn fold_fixnums<F: Fn(i64, i64) -> i64>(args: &[Value], identity: i64, op: F) ->
 
 defsubr! { name = "logior", gnu = "data.c:3506", effect = Reads,
     fn logior(cx; rest args) {
-        if let [a, b] = *args && a.tag_is(1) && b.tag_is(1) {
-            return Ok(Value(a.0 | b.0));
-        }
+        if let [a, b] = *args && let Some(v) = fixnum_logior(a, b) { return Ok(v); }
         if let Some(value) = fold_fixnums(args, 0, |a, b| a | b) { return Ok(value); }
         if args.len() == 1 && cx.int_ref(args[0]).is_some() { return Ok(args[0]); }
         let mut result = BigInt::from(0);
@@ -55,9 +70,7 @@ defsubr! { name = "logior", gnu = "data.c:3506", effect = Reads,
 
 defsubr! { name = "logand", gnu = "data.c:3494", effect = Reads,
     fn logand(cx; rest args) {
-        if let [a, b] = *args && a.tag_is(1) && b.tag_is(1) {
-            return Ok(Value(a.0 & b.0));
-        }
+        if let [a, b] = *args && let Some(v) = fixnum_logand(a, b) { return Ok(v); }
         if let Some(value) = fold_fixnums(args, -1, |a, b| a & b) { return Ok(value); }
         if args.len() == 1 && cx.int_ref(args[0]).is_some() { return Ok(args[0]); }
         let mut result = BigInt::from(-1);
@@ -73,9 +86,7 @@ defsubr! { name = "logand", gnu = "data.c:3494", effect = Reads,
 
 defsubr! { name = "logxor", gnu = "data.c:3518", effect = Reads,
     fn logxor(cx; rest args) {
-        if let [a, b] = *args && a.tag_is(1) && b.tag_is(1) {
-            return Ok(Value((a.0 ^ b.0) | 1));
-        }
+        if let [a, b] = *args && let Some(v) = fixnum_logxor(a, b) { return Ok(v); }
         if let Some(value) = fold_fixnums(args, 0, |a, b| a ^ b) { return Ok(value); }
         if args.len() == 1 && cx.int_ref(args[0]).is_some() { return Ok(args[0]); }
         let mut result = BigInt::from(0);
@@ -115,21 +126,33 @@ defsubr! { name = "logcount", gnu = "data.c:3530", effect = Pure,
     }
 }
 
+/// A right shift of a fixnum always fits. Check a left shift in a wide
+/// word before narrowing so a lost sign bit also takes the bignum path.
+#[inline]
+pub(crate) fn fixnum_ash(value: Value, count: Value) -> Option<Value> {
+    let (n, c) = (value.integer_value()?, count.integer_value()?);
+    if c <= 0 {
+        Value::fixnum(n >> c.unsigned_abs().min(63))
+    } else if c < 64 {
+        Value::fixnum(i128::from(n) << c)
+    } else {
+        None
+    }
+}
+
 /// GNU integer-width's default (bignum.c): results wider than this overflow.
 pub(super) const INTEGER_WIDTH: u64 = 65536;
 
 defsubr! { name = "ash", gnu = "data.c:3555", effect = Reads,
     fn ash(cx, value: Value, count: Value) {
-        if let (Some(n), Some(c)) = (value.integer_value(), count.integer_value()) {
-            // A right shift of a fixnum is a fixnum; a left shift is one
-            // when the wide result still fits.
-            let shifted = if c <= 0 { Some(n >> c.unsigned_abs().min(63)) }
-                else if c < 64 { i64::try_from(i128::from(n) << c).ok() } else { None };
-            if let Some(value) = shifted.and_then(Value::fixnum) { return Ok(value); }
-        }
+        if let Some(v) = fixnum_ash(value, count) { return Ok(v); }
         let n = cx.int_ref(value).ok_or_else(|| Fault::Wrong("integerp", value))?;
         let c = cx.int_ref(count).ok_or_else(|| Fault::Wrong("integerp", count))?;
-        if n.is_zero() { return Ok(value); }
+        // GNU Fash returns zero immediately for bignum counts. A fixnum
+        // count still passes emacs_mpz_mul_2exp's limb check (64-bit GMP).
+        if n.is_zero() && !matches!(c, IntRef::Fix(s) if s / 64 >= i64::from(i32::MAX)) {
+            return Ok(value);
+        }
         let (n_neg, n_bits) = match n {
             IntRef::Fix(v) => (v < 0, u64::from(64 - v.unsigned_abs().leading_zeros())),
             IntRef::Big(v) => (v.sign() == Sign::Minus, v.bits()),

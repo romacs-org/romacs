@@ -408,3 +408,42 @@ fn copying_the_whole_buffer_lays_out_the_window_only() {
         assert!(costs[1] < 5_000 && costs[1] <= costs[0] + 100, "elements measured by M-w grow with the buffer: {costs:?}");
     });
 }
+
+#[test]
+fn unused_prefixes_keep_truncated_tail_measurement_bounded() {
+    let mut h = hosted();
+    let measured = count_layout(&mut h.vm, h.engine.clone());
+    for setup in [r#"(set (make-local-variable 'wrap-prefix) "WW")"#,
+                  r#"(progn (setq wrap-prefix nil) (put-text-property (1- (point-max)) (point-max) 'line-prefix "P"))"#] {
+        let costs = [100 << 10, 10 << 20].map(|size| {
+            h.eval(&format!(r#"(progn (erase-buffer) (setq truncate-lines t romacs-display-check nil)
+                (insert (make-string {size} ?x) "\ny") {setup} (goto-char 1) (set-window-start nil 1))"#));
+            let mut answer = String::new();
+            let cost = tail_cost(&measured, || answer = h.eval("(window-text-pixel-size nil 1 (- (point-max) 2))"));
+            (answer, cost)
+        });
+        assert_eq!(costs[0].0, costs[1].0);
+        check_tail_scaling(setup, costs[0].1, costs[1].1);
+        assert!(costs[1].1.0 <= 16_384, "{costs:?}");
+    }
+}
+
+#[test]
+fn remote_and_empty_prefixes_leave_vertical_motion_on_the_index() {
+    let mut h = hosted();
+    h.eval(r#"(progn (erase-buffer) (setq truncate-lines nil truncate-partial-width-windows nil
+        word-wrap nil romacs-display-check nil)
+        (insert (make-string 2097152 ?x) "\ny") (goto-char 1) (set-window-start nil 1))"#);
+    let bytes = |h: &mut Hosted| h.eval("(or (nth 2 (assq 'layout.shown-bytes (romacs--host-calls))) 0)");
+    let mut positions = Vec::new();
+    for setup in ["nil", r#"(progn (set (make-local-variable 'line-prefix) "") (set (make-local-variable 'wrap-prefix) ""))"#,
+                  r#"(progn (setq line-prefix nil wrap-prefix nil) (put-text-property (1- (point-max)) (point-max) 'line-prefix "P"))"#,
+                  r#"(put-text-property 1 (1- (point-max)) 'line-prefix "")"#] {
+        h.eval(&format!("(progn {setup} (goto-char 1))"));
+        let before = bytes(&mut h);
+        positions.push(h.eval("(progn (vertical-motion 1) (point))"));
+        assert_eq!(bytes(&mut h), before, "{setup}");
+    }
+    assert!(positions[0].parse::<i64>().unwrap() > 1);
+    assert!(positions.iter().all(|p| p == &positions[0]));
+}

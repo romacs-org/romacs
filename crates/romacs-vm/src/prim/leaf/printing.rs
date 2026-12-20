@@ -78,7 +78,7 @@ impl Leaf<'_> {
             Err(Fault::Error(stopped)) if stopped == crate::eval_data::PRINT_STOPPED => { cx.native_poll()?; render(cx) }
             text => text,
         })?;
-        Ok(self.vm.printed_value(&text))
+        Ok(self.vm.printed_value(text))
     }
 
     /// The unreadable objects OBJECT's print to STREAM meets, in order.
@@ -95,7 +95,7 @@ impl Leaf<'_> {
             Err(Fault::Error(stopped)) if stopped == crate::eval_data::PRINT_STOPPED => { cx.native_poll()?; render(cx) }
             text => text,
         })?;
-        Ok(self.vm.printed_value(&text))
+        Ok(self.vm.printed_value(text))
     }
 
     /// `print-unreadable-function`, nil when unbound.
@@ -168,7 +168,7 @@ impl Leaf<'_> {
         let nonascii = self.intern("print-escape-nonascii");
         let nonascii = self.variable_value(nonascii)?.is_some_and(|v| v != Value::NIL);
         let text = self.vm.print_plain_string(object, target, nonascii).map_err(Fault::Error)?;
-        Ok(self.vm.printed_value(&text))
+        Ok(self.vm.printed_value(text))
     }
 
     /// Whether printing TEXT to the buffer or marker STREAM runs Lisp.
