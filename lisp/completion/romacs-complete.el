@@ -106,6 +106,9 @@ It inherits from `minibuffer-local-map'."
     (truncate-lines . nil))
   "Minibuffer local variables of `romacs-complete-mode'.")
 
+(defvar-local romacs-complete--reader-map nil
+  "Keymap to restore if the mode is disabled during a read.")
+
 ;;;; Minibuffer updates
 
 (defun romacs-complete--order-candidates (all field file default)
@@ -245,7 +248,8 @@ them: for a table whose candidates change while it is open."
   (unless (bound-and-true-p icomplete-mode)
     (dolist (var romacs-complete--locals)
       (set (make-local-variable (car var)) (cdr var)))
-    (setq-local romacs-complete--input t
+    (setq-local romacs-complete--reader-map (current-local-map)
+                romacs-complete--input t
                 romacs-complete--file-preview romacs-complete-file-preview
                 romacs-complete--count-ov (make-overlay (point-min) (point-min) nil t t))
     ;; Romacs: the prompt's label recedes; the input is what the panel shows.
@@ -518,13 +522,31 @@ Exit with current input if prefix ARG is given."
             (setq romacs-complete--prompt-height
                   (window-pixel-height (minibuffer-window (frame-parent frame))))))))))
 
+(defun romacs-complete--detach ()
+  "Return the current minibuffer to its reader without ending the read."
+  (remove-hook 'after-change-functions #'romacs-complete--prompt-edited t)
+  (when romacs-complete--count-ov
+    (remove-hook 'pre-command-hook #'romacs-complete--prepare t)
+    (remove-hook 'post-command-hook #'romacs-complete--exhibit t)
+    (delete-overlay romacs-complete--count-ov)
+    (kill-local-variable 'romacs-complete--count-ov)
+    (kill-local-variable 'romacs-complete--input)
+    (when (eq (current-local-map) romacs-complete-map)
+      (use-local-map romacs-complete--reader-map))))
+
+(defun romacs-complete--release-candidates (depth)
+  "Release the candidate buffer for minibuffer DEPTH."
+  (when-let* ((buffer (get-buffer (romacs-complete--candidates-name depth))))
+    (romacs--release-claim buffer)))
+
 (defun romacs-complete--prompt-hooks-off ()
-  "Take the prompt width's edit hook out of every minibuffer, as the mode
-turns off."
+  "Detach the mode from every minibuffer, including suspended reads."
   (romacs-complete--prompt-clear-metrics)
+  (dotimes (level (minibuffer-depth))
+    (romacs-complete--release-candidates (1+ level)))
   (dolist (buffer (buffer-list))
     (when (string-prefix-p " *Minibuf-" (buffer-name buffer))
-      (with-current-buffer buffer (remove-hook 'after-change-functions #'romacs-complete--prompt-edited t)))))
+      (with-current-buffer buffer (romacs-complete--detach)))))
 
 (defun romacs-complete--prompt-edited (&rest _)
   "`after-change-functions' of a prompt-only minibuffer: its text changed
@@ -561,8 +583,7 @@ one records no prompt width."
   "Release this prompt's candidates before its caller can park.
 Restore the outer panel before its minibuffer becomes current again."
   (let ((depth (minibuffer-depth)))
-    (when-let* ((buffer (get-buffer (romacs-complete--candidates-name depth))))
-      (romacs--release-claim buffer))
+    (romacs-complete--release-candidates depth)
     (romacs-complete--preview-clear)
     (when (frame-live-p romacs-complete--layer)
       (romacs-complete--prompt-clear-metrics)
@@ -607,10 +628,15 @@ message's kind (`romacs-layer-toast-kind')."
   "Return non-nil if `romacs-complete-mode' is active in BUFFER."
   (buffer-local-value 'romacs-complete--input buffer))
 
+(declare-function vertico--setup "ext:vertico" ())
+
 (defun romacs-complete--yield-to-vertico ()
   "Release the minibuffer when the user enables Vertico."
   (when (bound-and-true-p vertico-mode)
-    (romacs-complete-mode -1)))
+    (let ((handoff (and (minibufferp) romacs-complete--count-ov)))
+      (romacs-complete-mode -1)
+      (when (and handoff (fboundp 'vertico--setup))
+        (vertico--setup)))))
 
 (defun romacs-complete--disable-other-modes ()
   "Turn off competing minibuffer completion modes."

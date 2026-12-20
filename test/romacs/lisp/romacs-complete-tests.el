@@ -7,6 +7,7 @@
 (require 'romacs-fzf)
 
 (declare-function vertico-mode "ext:vertico" (&optional arg))
+(declare-function vertico--advice "ext:vertico" (&rest app))
 (defvar vertico-mode)
 
 (defconst romacs-complete-tests--vertico
@@ -33,10 +34,43 @@
         (romacs-complete-mode 1)
         (should-not vertico-mode)
         (should (romacs--minibuffer-host))
+        (dolist (reader '(completing-read-default completing-read-multiple))
+          (should-not (advice-member-p #'vertico--advice reader))
+          (should (advice-member-p #'romacs-complete--advice reader)))
+        (let ((executing-kbd-macro t)
+              (unread-command-events (list ?\C-n ?\r)))
+          (should (equal (completing-read "Pick: " '("ee" "ff") nil t) "ff")))
         (vertico-mode 1)
         (should-not romacs-complete-mode))
     (when (featurep 'vertico) (vertico-mode -1))
     (romacs-complete-mode -1)))
+
+(ert-deftest romacs-complete-yields-during-file-selection ()
+  (require 'vertico romacs-complete-tests--vertico)
+  (let* ((romacs-complete-map (copy-keymap romacs-complete-map))
+         (default-directory (file-name-directory romacs-complete-tests--vertico))
+         (file-name-history nil)
+         (executing-kbd-macro t)
+         (unread-command-events (append "vertico-" (list 'f7 ?\C-n ?\r)))
+         after-next)
+    (define-key romacs-complete-map [f7]
+      (lambda ()
+        (interactive)
+        (vertico-mode 1)
+        (add-hook 'post-command-hook
+                  (lambda ()
+                    (when (eq (key-binding (kbd "C-n")) this-command)
+                      (setq after-next (list this-command (romacs--minibuffer-host)))))
+                  90 t)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (should (equal (file-name-nondirectory (read-file-name "File: "))
+                         "vertico-directory.el"))
+          (should (equal after-next '(vertico-next nil)))
+          (should-not (romacs--minibuffer-host)))
+      (vertico-mode -1)
+      (romacs-complete-mode -1))))
 
 (ert-deftest romacs-complete-last-page-and-empty-result ()
   (with-temp-buffer
