@@ -472,3 +472,25 @@ fn a_scan_resumed_from_its_continuation_is_one_scan() {
                    String::from_utf8_lossy(&plain.text), options.comment_end_can_be_escaped);
     }
 }
+
+#[test]
+fn backward_line_and_quote_scans_poll_within_one_run() {
+    struct Escapes;
+    impl Text for Escapes {
+        fn char_at(&self, _: Pos) -> u32 { 92 }
+        fn inc(&self, at: Pos) -> Pos { self.pos(at.char + 1) }
+        fn dec(&self, at: Pos) -> Pos { self.pos(at.char - 1) }
+        fn pos(&self, charpos: i64) -> Pos { Pos { char: charpos, byte: usize::try_from(charpos - 1).unwrap() } }
+        fn syntax(&self, _: Pos) -> i32 { SESCAPE }
+        fn table_syntax(&self, _: u32) -> i32 { SESCAPE }
+        fn stop_uncounted(&self) -> bool { true }
+    }
+    let scanner = Scanner {
+        text: &Escapes, begv: Escapes.pos(1), zv: Escapes.pos(5001), options: Options::default(),
+        ppss: &BTreeMap::new(), defun_start: None, modiff: 1,
+    };
+    assert_eq!(scanner.char_quoted(scanner.zv), Err(Halt::Poll));
+    assert_eq!(scanner.line_start(scanner.zv, 1), Err(Halt::Poll));
+    assert_eq!(scanner.char_quoted(Escapes.pos(4)), Ok(true));
+    assert_eq!(scanner.line_start(Escapes.pos(4), 1), Ok(scanner.begv));
+}

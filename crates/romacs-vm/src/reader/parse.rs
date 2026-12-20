@@ -15,6 +15,8 @@ use input::Lookahead;
 mod escape;
 
 const NESTING_LIMIT: usize = 256;
+/// Bytes of host input or characters of a Lisp stream between checks.
+pub(super) const RUN_POLL: usize = 1 << 14;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sequence {
@@ -72,6 +74,8 @@ struct Reader<'a, 'r, 'm, 'b, 'g> {
     /// Roots of the elements read so far in each open sequence, innermost last.
     items: Vec<usize>,
     at: usize,
+    /// Keep the same budget across runs separated by escapes.
+    next_poll: usize,
     lookahead: Lookahead,
     error: Option<String>,
     labels: BTreeMap<i64, usize>,
@@ -89,23 +93,25 @@ struct Reader<'a, 'r, 'm, 'b, 'g> {
 impl Reader<'_, '_, '_, '_, '_> {
     /// Whitespace and comments, each comment through its newline.
     #[inline]
-    fn space(&mut self) {
+    fn space(&mut self) -> Result<()> {
         if self.peek().is_some_and(|c| c == 59 || whitespace(c)) {
-            self.space_run();
+            self.space_run()?;
         }
+        Ok(())
     }
     #[inline(never)]
-    fn space_run(&mut self) {
+    fn space_run(&mut self) -> Result<()> {
         loop {
-            self.run(whitespace, |_| {});
+            self.run(whitespace, |_| {})?;
             if self.peek() != Some(59) {
                 break;
             }
-            self.run(|c| c != 10, |_| {});
+            self.run(|c| c != 10, |_| {})?;
             if self.peek().is_none() || self.next().is_err() {
                 break;
             }
         }
+        Ok(())
     }
     /// lread.c `#:' / `#_': what makes the following name empty.
     fn empty_symbol_follows(c: u32) -> bool {
@@ -121,7 +127,7 @@ impl Reader<'_, '_, '_, '_, '_> {
         let mut escaped = first == 92;
         crate::symkey::push_char_bytes(&mut token, if escaped { self.next()? } else { first });
         loop {
-            self.run(|c| c != 92 && !delimiter(c), |c| crate::symkey::push_char_bytes(&mut token, c));
+            self.run(|c| c != 92 && !delimiter(c), |c| crate::symkey::push_char_bytes(&mut token, c))?;
             if self.peek() != Some(92) {
                 break;
             }
@@ -355,13 +361,13 @@ impl Reader<'_, '_, '_, '_, '_> {
             return Err("reader nesting limit exceeded".into());
         }
         let opening = loop {
-            self.space();
+            self.space()?;
             let c = self.next()?;
             if c != 35 || self.peek() != Some(33) {
                 break c;
             }
             // #! skips a line without nesting another form.
-            self.run(|c| c != 10, |_| {});
+            self.run(|c| c != 10, |_| {})?;
         };
         match opening {
             40 => self.sequence(Sequence::List, depth),
@@ -394,13 +400,13 @@ impl Reader<'_, '_, '_, '_, '_> {
     /// tail signals the closer itself (lread.c `RE_list_dot`).
     fn dotted_tail(&mut self, depth: usize) -> Result<usize> {
         self.next()?;
-        self.space();
+        self.space()?;
         if let Some(closer @ (41 | 93)) = self.peek() {
             self.next()?;
             return Err(self.syntax(if closer == 41 { ")" } else { "]" }));
         }
         let root = self.form(depth + 1)?;
-        self.space();
+        self.space()?;
         if self.next()? != 41 {
             return Err("dotted list requires one tail".into());
         }
@@ -425,7 +431,7 @@ impl Reader<'_, '_, '_, '_, '_> {
         let inline = inline && !self.collect_subforms;
         if inline { self.atoms_held()?; }
         let tail = loop {
-            self.space();
+            self.space()?;
             if self.peek() == Some(end) {
                 self.next()?;
                 break None;
@@ -513,7 +519,7 @@ impl Reader<'_, '_, '_, '_, '_> {
             s.push(c);
         };
         loop {
-            self.run(|c| c != 34 && c != 92, &mut push);
+            self.run(|c| c != 34 && c != 92, &mut push)?;
             match self.next()? {
                 34 => break,
                 92 if matches!(self.peek(), Some(10 | 32)) => {
@@ -529,9 +535,9 @@ impl Reader<'_, '_, '_, '_, '_> {
         }
         // GNU read_string_literal: multibyte only for a character
         // above 127 that is not a raw byte, whatever the source.
-        let string = self.m.leaf((s.as_slice(), unicode), build::string_literal);
+        let string = self.m.leaf((s.as_slice(), unicode, self.gc.is_some()), build::string_literal);
         self.literal = s;
-        Ok(string)
+        self.built(string)
     }
     fn character_literal(&mut self) -> Result<usize> {
         if matches!(self.peek(), Some(9 | 32)) {
@@ -569,6 +575,7 @@ impl<'a, 'r, 'm, 'b, 'g> Reader<'a, 'r, 'm, 'b, 'g> {
             items: Vec::new(),
             literal: Vec::new(),
             at: 0,
+            next_poll: RUN_POLL,
             lookahead: Lookahead::Empty,
             error: None,
             labels: BTreeMap::new(),
@@ -589,13 +596,13 @@ pub(super) fn read_input<'b, B: Plain, R: Plain>(m: &mut Mx<'_, 'b, Vm>, gc: Opt
     then: impl FnOnce(&mut Vm, B, super::Read, usize) -> R + Copy + 'static) -> R {
     let initial_byte = match &input { Input::String { chunk, .. } => chunk.byte, _ => 0 };
     let (mut reader, mark) = Reader::begin(m, gc, input, locate);
-    reader.space();
+    let leading = reader.space();
     let begin = reader.at;
-    let result = if reader.peek().is_none() {
+    let result = leading.and_then(|()| if reader.peek().is_none() {
         Ok(None)
     } else {
         reader.form(0).map(|root| Some((root, begin, reader.at)))
-    };
+    });
     let result = result.and_then(|r| {
         reader.finish()?;
         Ok(r)

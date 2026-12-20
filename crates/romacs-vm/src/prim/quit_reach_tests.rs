@@ -293,7 +293,11 @@ fn coding_conversion_quits_between_chunks() {
                    (setq utf8-bytes (encode-coding-string s 'utf-8)))";
     reaches("encode-coding-string", setup, "(list s 'undecided)", "t");
     reaches("decode-coding-string", setup, "(list crlf 'undecided)", "t");
+    reaches("decode-coding-string", setup, "(list (make-string 50000 ?x) 'utf-8)", "t");
     // call-process's output, decoded before it is inserted.
+    reaches("romacs--decode-output", setup, "(list (make-string 50000 ?x) 'utf-8-unix)", "t");
+    let bom = "(define-coding-system-internal 'needs-bom ?U 'utf-8 nil nil nil nil nil nil 0 nil nil 'unix t)";
+    reaches("romacs--decode-output", bom, "(list (make-string 50000 ?x) 'needs-bom)", "t");
     reaches("romacs--decode-output", setup, "(list crlf 'undecided)", "t");
     reaches("decode-coding-string", setup, "(list utf8-bytes 'utf-8-auto)", "t");
     reaches("romacs--decode-output", setup, "(list utf8-bytes 'utf-8-auto)", "t");
