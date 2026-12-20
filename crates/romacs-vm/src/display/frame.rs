@@ -76,10 +76,10 @@ impl Vm {
         let mut windows = self.frame_window_snapshots(frame, width, height)?;
         // The windows are laid out once more when the pane headers' row
         // took another height than the last.
-        let mut pane_headers = self.pane_headers_snapshot(frame, &windows)?;
+        let mut pane_headers = self.pane_headers_snapshot(frame, &windows, false)?;
         if self.refit_pane_headers(self.frame_of_id(frame)?, pane_headers.as_ref())? {
             windows = self.frame_window_snapshots(frame, width, height)?;
-            pane_headers = self.pane_headers_snapshot(frame, &windows)?;
+            pane_headers = self.pane_headers_snapshot(frame, &windows, true)?;
         }
         let mut echo_plate = None;
         let children = self.child_frame_snapshots(frame, &mut echo_plate);
