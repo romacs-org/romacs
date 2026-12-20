@@ -22,7 +22,7 @@ romacs-vm::all eval_depth::native_stack_probe  # tests the reachable Lisp depth 
 romacs-vm::all eval_depth::t2_native_dispatch_is_bounded_without_lto  # optimized hook callback dispatch on a 512 KiB stack
 romacs-vm::all executor::long_hot_and_cold_handler_chains_have_bounded_native_stack  # long handler chains rely on sibling calls
 romacs-vm::all gc::long_generic_primitive_chains_keep_bounded_native_stack  # long generic primitive chains rely on sibling calls
-romacs-vm::all o7m_frozen_code::review_seed_closure_lookup_after_compaction_scales  # instruction ratio across command table sizes
+romacs-vm::gnu o7m_frozen_code::review_seed_closure_lookup_after_compaction_scales  # instruction ratio across command table sizes
 romacs-vm::all scaling_fixes::featurep_walks_features_without_copying_them  # instructions per feature
 romacs-vm::all scaling_fixes::kill_buffer_does_not_walk_every_buffer  # instruction ratio across buffer counts
 romacs-vm::all scanner::a_scan_costs_a_tenth_of_the_loop_in_gnus_native_code  # instruction budgets per character and position

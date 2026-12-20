@@ -617,12 +617,15 @@ def feature_commands(feature, binaries, expr, flags, nextest, threads, repeat):
     return check, listing, nextest_run_command(nextest, options, selected, threads, repeat, 'fail')
 
 
-# Only these batch tests and the PNG fixture comparison may run outside
-# the graphics limit. New display tests inherit the limit automatically.
+# Only audited headless modules bypass graphics. In particular, browser_service
+# can open a GPU device for DMA-BUF import even with no display in the environment.
 BATCH = (
     "binary_id(/^romacs-gui-oracle::oracle$/) | "
+    "(binary_id(/^romacs-vm-gui$/) & test(/^(browser_(link|log|mirror|prompts|start)|command|echo|eval_last_sexp"
+    "|fonts|host_wait|lisp_layout|loading|loadup|measure|native|presentation|quit|startup|stderr|terminal|turn_waits|watchdog)::/)) | "
     "(binary_id(/^romacs-vm-gui::all$/) & test(/^(scaling::batch_probes_scale_within_their_budgets$"
-    "|compiled_lisp_(copied_inputs|identity|open_code|own_verdict|passes|predicates|stats|store|world_key)::)/))"
+    "|(batch_command_line|gnu_completion|isolates_gnu|lisp_tree_compiles|oob_defaults|world_build"
+    "|compiled_lisp_(copied_inputs|identity|install|open_code|own_verdict|passes|predicates|stats|store|world_key))::)/))"
 )
 
 
@@ -648,29 +651,24 @@ def display_group(limit):
 
 def nextest_options(run_dir, display_limit=None):
     config = run_dir / 'nextest.toml'
-    # One explicit config for build, inventory and execution, apart from
-    # the workspace's; this bounds test hangs.
-    # The batch scaling probes bound each session by its CPU (scaling_live.py), which
-    # load does not stretch: their test ends on those bounds.
-    config.write_text('[profile.default]\n'
-                      'slow-timeout = { period = "600s", terminate-after = 1, grace-period = "0s" }\n'
-                      '[[profile.default.overrides]]\n'
-                      "filter = 'test(/(^|::)the_compiler_enforces_the_boundaries$/)'\n"
-                      'slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "0s" }\n'
-                      '[[profile.default.overrides]]\n'
-                      "filter = 'test(/(^|::)batch_probes_scale_within_their_budgets$/)'\n"
-                      'slow-timeout = { period = "3600s", terminate-after = 1, grace-period = "0s" }\n'
-                      # The Lisp tree's compile and an installer's, four compile
-                      # processes, cold for each new build (.config/nextest.toml
-                      # says more).
-                      '[[profile.default.overrides]]\n'
-                      "filter = 'test(/(^|::)(every_file_of_the_lisp_tree_compiles_but_the_known_failures"
-                      "|an_installers_tree_compile_keys_by_the_world_its_first_compile_built)$/)'\n"
-                      'slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "0s" }\n'
-                      'threads-required = 4\n'
-                      '[[profile.default.overrides]]\n'
-                      "filter = 'test(/(^|::)every_file_of_the_lisp_tree_compiles_but_the_known_failures$/)'\n"
-                      'success-output = "final"\n' + display_group(display_limit))
+    # The frozen gate mirrors .config/nextest.toml without reading the checkout.
+    def timeout(seconds):
+        return f'slow-timeout = {{ period = "{seconds}s", terminate-after = 1, grace-period = "0s" }}\n'
+
+    def override(pattern, seconds):
+        return f"[[profile.default.overrides]]\nfilter = 'test(/(^|::){pattern}$/)'\n" + timeout(seconds)
+
+    tree = 'every_file_of_the_lisp_tree_compiles_but_the_known_failures'
+    install = 'an_installers_tree_compile_keys_by_the_world_its_first_compile_built'
+    config.write_text('[profile.default]\n' + timeout(300)
+                      + override('(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside'
+                                 '|a_stop_ends_a_long_prune_at_once)', 600)
+                      + override('the_compiler_enforces_the_boundaries', 1800)
+                      + override('batch_probes_scale_within_their_budgets', 3600)
+                      + override(f'({tree}|{install})', 1800)
+                      + 'threads-required = 4\n[[profile.default.overrides]]\n'
+                      + f"filter = 'test(/(^|::){tree}$/)'\n"
+                      + 'success-output = "final"\n' + display_group(display_limit))
     return ['cargo', 'nextest', '--config-file', str(config), '--user-config-file', 'none']
 
 

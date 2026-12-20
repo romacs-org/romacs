@@ -105,6 +105,20 @@ Let the reader distinguish active syntax from comments and literal text."
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
         (when-let* ((text (romacs-lint--call-hint name))) (funcall emit "owner-hint" "hint" name text)))))))
 
+(defun romacs-lint-snippet--process-buffer (form known own emit)
+  "Report unsafe process buffer uses in FORM to EMIT, respecting KNOWN and OWN."
+  (pcase form
+    (`(,(and head (or 'buffer-name 'kill-buffer 'set-buffer 'with-current-buffer))
+       (process-buffer ,proc) . ,_)
+     (unless (or (gethash 'process-buffer own) (member (cons 'process-buffer proc) known))
+       (funcall emit "process-buffer" "warning" head
+                (concat "A process can have no buffer. "
+                        (if (memq head '(kill-buffer buffer-name))
+                            "Here nil selects the current buffer. "
+                          "Switching to nil can fail. ")
+                        "Capture (process-buffer proc) once and check (buffer-live-p buf) "
+                        "before using it. Keep independent cleanup outside the guard."))))))
+
 (defun romacs-lint-snippet--worker-call (form own emit)
   "Report worker boundary mistakes in external call FORM via EMIT, respecting OWN."
   (pcase form
@@ -145,8 +159,11 @@ Before applying edits check buffer liveness and modification tick.")))))
     (dolist (event events)
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets emit))
-        ('draft-call (romacs-lint-snippet--worker-call (cadr event) own emit))
+        ('draft-call
+         (romacs-lint-snippet--process-buffer (cadr event) (nth 2 event) own emit)
+         (romacs-lint-snippet--worker-call (cadr event) own emit))
         ('unexpanded
+         (romacs-lint-snippet--process-buffer (nth 2 event) (nth 3 event) own emit)
          (setq opaque t)
          (funcall emit "unexpanded" "hint" (cadr event) "Macro body unchecked. Keep the idiom. Use tools/romacs-lint for trusted files."))))
     (when (and name (not opaque))

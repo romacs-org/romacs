@@ -102,9 +102,10 @@ jobs:
             --skip treesit::query_memo::tests::one_grammar_shares_and_a_second_load_does_not
           cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact
           cargo test --locked -p romacs-vm --test all -- buffer_order:: directory_files_and_attributes:: \
-            external_surfaces:: fileio:: filesave:: gc_payload:: line_events:: o7m_frozen_code:: \
+            external_surfaces:: fileio:: filesave:: gc_payload:: line_events:: \
             process_attributes_darwin:: scaling_fixes:: scanner:: sysname:: world_trace:: \
             --skip line_events::a_quit_stops_between_runs_after_batching_starts
+          cargo test --locked -p romacs-vm --test o7m_frozen_code
       # The GUI layer stays compiled on macOS. Its tests run where they
       # exercise macOS's own code: the NS modifier policy and how a Mac
       # keyboard's modifiers cook by it, the request to quit, the Dock icon,

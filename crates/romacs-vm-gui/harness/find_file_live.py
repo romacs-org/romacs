@@ -11,37 +11,10 @@ from pathlib import Path
 import subprocess
 import time
 
-import fileio_live as fio
 import live_oracle as live
-
-
-def current_rows(text):
-    """Track the latest prompt snapshot or submitted scene, not a stale frame.
-
-    Prompt text is pre-layout state; compositor captures qualify its visibility.
-    """
-    result = []
-    for line in text.split('\n'):
-        if not line.startswith('{'):
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if record.get("diagnostic") == "prompt-paint":
-            # The minibuffer's text (none while the layer hosting it is
-            # hidden), then each layer's lines: candidates, messages.
-            result = [record["minibuffer"]] if record.get("minibuffer") is not None else []
-            result += [line for layer in record.get("layers") or [] for text in layer for line in text.split("\n")]
-        elif record.get("diagnostic") == "submitted-scene":
-            result = fio.scene_rows(record)
-    return result
-
-
-def prompt_shown(rows, prompt):
-    """Whether ROWS show PROMPT on the first or last row: the minibuffer's
-    text, which romacs-complete's candidate count may precede."""
-    return any(row.endswith(prompt) for row in rows[:1] + rows[-1:])
+import scene_helpers as scenes
+# Named here for this script and its tests.
+from scene_helpers import current_rows, prompt_shown  # noqa: F401
 
 
 def check_prompt_close(proc, keys, control, wait_visible, capture, trace, work, timeout, report):
@@ -58,14 +31,14 @@ def check_prompt_close(proc, keys, control, wait_visible, capture, trace, work, 
     keys(" DIRTY")
     expected = "Original sentinel DIRTY"
     wait_visible(expected)
-    clip = fio.document_clip(trace(), [expected, "second line"])
+    clip = scenes.document_clip(trace(), [expected, "second line"])
 
     def switch(name):
         control("x")
         keys("b")
         wait_visible("Switch to buffer")
         keys(name, "-k", "Return")
-        fio.wait(lambda: not any("Switch to buffer" in row for row in current_rows(trace())),
+        scenes.wait(lambda: not any("Switch to buffer" in row for row in current_rows(trace())),
                  timeout, "buffer switch completed", proc)
 
     switch("other")
@@ -80,7 +53,7 @@ def check_prompt_close(proc, keys, control, wait_visible, capture, trace, work, 
     for index, (name, prompt, hidden) in enumerate(cases):
         if hidden:
             switch("other")
-        before = fio.document_rows(trace(), clip)
+        before = scenes.document_rows(trace(), clip)
         if prompt:
             if prompt == "x":
                 keys("-M", "alt", "x", "-m", "alt")
@@ -98,20 +71,20 @@ def check_prompt_close(proc, keys, control, wait_visible, capture, trace, work, 
         else:
             keys("n")
         wait_visible("Cancelled")
-        assert fio.document_rows(trace(), clip) == before, f"CLOSE_CANCEL_DOCUMENT: {name}"
+        assert scenes.document_rows(trace(), clip) == before, f"CLOSE_CANCEL_DOCUMENT: {name}"
         assert original.read_text() == "Original sentinel\nsecond line\n", f"CLOSE_CANCEL_DISK: {name}"
         control("x")
         control("f")
         wait_visible("Find file:")
         control("g")
-        fio.wait(lambda: not any("Find file:" in row for row in current_rows(trace())),
+        scenes.wait(lambda: not any("Find file:" in row for row in current_rows(trace())),
                  timeout, "subsequent prompt cancelled", proc)
         if hidden:
             switch("original.txt")
         keys("!")
         expected += "!"
         wait_visible(expected)
-        assert fio.document_rows(trace(), clip) == [expected, "second line"], f"CLOSE_CANCEL_POINT: {name}"
+        assert scenes.document_rows(trace(), clip) == [expected, "second line"], f"CLOSE_CANCEL_POINT: {name}"
         capture(name + "-continued")
     control("x")
     keys("b")
@@ -204,7 +177,7 @@ def check_dired(proc, keys, control, wait_visible, capture, trace, work, timeout
     assert not (work / "02 removed.txt").exists(), "DIRED_STALE_ENTRY_CREATED_FILE"
     capture("dired-stale-entry-refused")
     keys("g")
-    fio.wait(lambda: not any("02 removed.txt" in row for row in current_rows(trace())),
+    scenes.wait(lambda: not any("02 removed.txt" in row for row in current_rows(trace())),
              timeout, "Dired removed row after refresh", proc)
     keys("q")
     wait_visible("Original sentinel DIRTY")
@@ -215,7 +188,7 @@ def check_dired(proc, keys, control, wait_visible, capture, trace, work, timeout
     assert (work / "01 open λ.txt").read_text() == "Dired opened λ\n"
     control("x")
     control("s")
-    fio.wait(lambda: (work / "original.txt").read_text() == "Original sentinel DIRTY!\nsecond line\n",
+    scenes.wait(lambda: (work / "original.txt").read_text() == "Original sentinel DIRTY!\nsecond line\n",
              timeout, "Dired return saved original", proc)
     control("x")
     control("c")
@@ -409,7 +382,7 @@ def main():
                     return any(text in row for row in current_rows(trace()))
 
                 def wait_visible(text):
-                    fio.wait(lambda: visible(text), args.timeout, f"observed {text!r}", proc)
+                    scenes.wait(lambda: visible(text), args.timeout, f"observed {text!r}", proc)
 
                 def keys(*parts):
                     subprocess.run(["/usr/bin/wtype", "-d", "75", *parts], env=env, check=True, timeout=15)
@@ -446,7 +419,7 @@ def main():
                     subprocess.run(["grim", str(args.output / f"{name}.png")], env=env, check=True, timeout=10)
                     report["steps"].append({"name": name, "rows": current_rows(trace())})
 
-                fio.wait(lambda: '"ready":true' in trace(), args.timeout, "native GUI ready", proc)
+                scenes.wait(lambda: '"ready":true' in trace(), args.timeout, "native GUI ready", proc)
                 if args.dedicated:
                     check_dedicated(keys, control, extended, wait_visible, capture, report)
                     return
@@ -469,7 +442,7 @@ def main():
                 keys("-k", "Tab")
                 keys("-k", "Return")
                 wait_visible("Original sentinel")
-                clip = fio.document_clip(trace(), ["Original sentinel", "second line"])
+                clip = scenes.document_clip(trace(), ["Original sentinel", "second line"])
                 control("e")
                 keys(" dirty")
                 wait_visible("Original sentinel dirty")
@@ -493,20 +466,20 @@ def main():
                 wait_visible("Original sentinel dirty!")
                 assert original.read_text() == "Original sentinel\nsecond line\n", "revisit wrote dirty text"
                 capture("dirty-revisit-point")
-                before = fio.document_rows(trace(), clip)
+                before = scenes.document_rows(trace(), clip)
                 find()
                 keys("aborted.txt")
                 capture("abort-prompt")
                 control("g")
-                fio.wait(lambda: not visible("Find file:"), args.timeout, "cancelled filename prompt", proc)
-                assert fio.document_rows(trace(), clip) == before, "C-g changed document"
+                scenes.wait(lambda: not visible("Find file:"), args.timeout, "cancelled filename prompt", proc)
+                assert scenes.document_rows(trace(), clip) == before, "C-g changed document"
                 keys("?")
                 wait_visible("Original sentinel dirty!?")
                 assert not (work / "aborted.txt").exists(), "C-g created a file"
                 capture("cancelled-point")
                 control("x")
                 control("s")
-                fio.wait(lambda: original.read_text() == "Original sentinel dirty!?\nsecond line\n", args.timeout, "saved original via C-x C-s", proc)
+                scenes.wait(lambda: original.read_text() == "Original sentinel dirty!?\nsecond line\n", args.timeout, "saved original via C-x C-s", proc)
                 capture("original-saved")
                 switch_prompt()
                 keys("comp")
@@ -520,36 +493,36 @@ def main():
                 keys("comp")
                 keys("-k", "Tab")
                 keys("-k", "Return")
-                fio.wait(lambda: not visible("Switch to buffer"), args.timeout, "prompt gone after switching to the shown buffer", proc)
-                assert fio.document_rows(trace(), clip) == ["Completion sentinel λ"], "switch to the shown buffer changed document"
+                scenes.wait(lambda: not visible("Switch to buffer"), args.timeout, "prompt gone after switching to the shown buffer", proc)
+                assert scenes.document_rows(trace(), clip) == ["Completion sentinel λ"], "switch to the shown buffer changed document"
                 capture("switch-same-buffer")
                 switch_prompt()
                 keys("cancelled buffer")
                 control("g")
-                fio.wait(lambda: not visible("Switch to buffer"), args.timeout, "cancelled buffer switch", proc)
-                assert fio.document_rows(trace(), clip) == ["Completion sentinel λ"], "buffer cancel changed document"
+                scenes.wait(lambda: not visible("Switch to buffer"), args.timeout, "cancelled buffer switch", proc)
+                assert scenes.document_rows(trace(), clip) == ["Completion sentinel λ"], "buffer cancel changed document"
                 capture("switch-cancelled")
                 find()
                 keys("empty.txt")
                 keys("-k", "Return")
-                fio.wait(lambda: not visible("Find file:"), args.timeout, "empty new visited buffer", proc)
+                scenes.wait(lambda: not visible("Find file:"), args.timeout, "empty new visited buffer", proc)
                 assert not (work / "empty.txt").exists(), "empty visit wrote before save"
                 control("x")
                 control("s")
-                fio.wait(lambda: (work / "empty.txt").exists(), args.timeout, "explicit empty save", proc)
+                scenes.wait(lambda: (work / "empty.txt").exists(), args.timeout, "explicit empty save", proc)
                 assert (work / "empty.txt").read_bytes() == b"", "empty save was not empty"
                 capture("empty-saved")
                 find()
                 keys("new λ.txt")
                 keys("-k", "Return")
-                fio.wait(lambda: not visible("Find file:"), args.timeout, "new visited buffer", proc)
+                scenes.wait(lambda: not visible("Find file:"), args.timeout, "new visited buffer", proc)
                 assert not (work / "new λ.txt").exists(), "new visit created file before save"
                 keys("New sentinel λ")
                 wait_visible("New sentinel λ")
                 capture("new-unsaved")
                 control("x")
                 control("s")
-                fio.wait(lambda: (work / "new λ.txt").exists(), args.timeout, "C-x C-s created new file", proc)
+                scenes.wait(lambda: (work / "new λ.txt").exists(), args.timeout, "C-x C-s created new file", proc)
                 assert (work / "new λ.txt").read_text() == "New sentinel λ", "new save bytes differ"
                 capture("new-saved")
                 find()
@@ -564,7 +537,7 @@ def main():
                 capture("directory-visited")
                 keys("q")
                 wait_visible("New sentinel λ")
-                assert fio.document_rows(trace(), clip) == ["New sentinel λ"], "Dired return replaced document"
+                assert scenes.document_rows(trace(), clip) == ["New sentinel λ"], "Dired return replaced document"
                 capture("directory-returned")
                 switch_prompt()
                 keys("-M", "alt", "p", "-m", "alt")
@@ -583,7 +556,7 @@ def main():
             except Exception:
                 # The failure's screen, while the session still shows it.
                 if proc.poll() is None:
-                    fio.shot(args.output / "failure.png", env, report)
+                    scenes.shot(args.output / "failure.png", env, report)
                 raise
     except Exception as error:
         report["status"] = "FAIL"

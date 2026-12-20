@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-import fileio_live as fio
+import scene_helpers as scenes
 import live_oracle as live
 
 INIT = r'''(setq inhibit-startup-screen t)
@@ -49,16 +49,16 @@ def run(binary, output, tools, timeout):
         def keys(*parts):
             subprocess.run([fio_tool('wtype', s.env), '-d', '20', *parts], env=s.env, check=True, timeout=30)
             time.sleep(.3)
-        fio.wait(lambda: 'ready' in lines(), timeout, 'startup', s.process)
+        scenes.wait(lambda: 'ready' in lines(), timeout, 'startup', s.process)
         keys('-k', 'w')
         keys('-k', 'F5')
-        fio.wait(lambda: 'on' in lines(), timeout, 'the game buffer', s.process)
+        scenes.wait(lambda: 'on' in lines(), timeout, 'the game buffer', s.process)
         time.sleep(.5)
         keys('-k', 'w')
         keys('-P', 'Control_L', '-p', 'Control_L')
         keys('-M', 'shift', '-k', 'a', '-m', 'shift')
         keys('-M', 'ctrl', '-k', 'g', '-m', 'ctrl')
-        fio.wait(lambda: 'quit' in lines(), timeout, 'C-g', s.process)
+        scenes.wait(lambda: 'quit' in lines(), timeout, 'C-g', s.process)
         found = lines()
     print('\n'.join(found))
     before = found[:found.index('on')]

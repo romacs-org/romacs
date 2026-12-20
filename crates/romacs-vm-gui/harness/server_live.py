@@ -83,9 +83,13 @@ INIT = ''';; -*- lexical-binding: t -*-
 class Server:
     """A private tree with a compositor, in which clients start server NAME."""
 
-    def __init__(self, args, base, name, env_extra=None, init=INIT):
+    def __init__(self, args, base, name, env_extra=None, init=INIT, mark=None):
+        """MARK names a variable every process of the tree inherits, the
+        compositor first, its value the tree."""
         self.args, self.name = args, name
         self.root, self.home, self.env = private_tree('romacs', base, args.tools, prefix=f'server-{name}-')
+        if mark:
+            self.env[mark] = str(self.root.resolve())
         # Sockets need short paths (108 bytes): a runtime directory of their
         # own on the host's, while the tree (worlds, journals) stays on disk.
         host_runtime = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')

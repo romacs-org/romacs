@@ -18,7 +18,7 @@ from pathlib import Path
 import subprocess
 import time
 
-import fileio_live as fio
+import scene_helpers as scenes
 import live_oracle as live
 
 INIT = r'''
@@ -70,12 +70,12 @@ def main():
                                  capture_output=True, text=True)
             return float(out.stderr.split()[0] or 0)
 
-        fio.wait(lambda: (tmp / 'busy').exists(), 60, 'the busy loop', session.process)
+        scenes.wait(lambda: (tmp / 'busy').exists(), 60, 'the busy loop', session.process)
         time.sleep(0.5)
         busy = [shot(f'busy-{i}') for i in range(4) if not time.sleep(0.6)]
         busy_still = not (tmp / 'busy.done').exists()
         moved = max(differ(x, y) for x, y in zip(busy, busy[1:]))
-        fio.wait(lambda: (tmp / 'idle').exists(), 60, 'the idle thread', session.process)
+        scenes.wait(lambda: (tmp / 'idle').exists(), 60, 'the idle thread', session.process)
         time.sleep(1.0)
         idle = [shot(f'idle-{i}') for i in range(3) if not time.sleep(0.6)]
         rested = max(differ(x, y) for x, y in zip(idle, idle[1:]))

@@ -24,7 +24,7 @@ from pathlib import Path
 import subprocess
 import time
 
-import fileio_live as fio
+import scene_helpers as scenes
 import live_oracle as live
 import timers_live as tl
 
@@ -131,7 +131,7 @@ def shown_round(name, env, state, process, text, report, check, keys, before_key
     shown_at, drawn_at_show = time.monotonic(), drawn(text())
     warnings = len(stalls(text()))
     try:
-        fio.wait(lambda: drawn(text()) >= drawn_at_show + 2, 10, 'repaints once shown', process)
+        scenes.wait(lambda: drawn(text()) >= drawn_at_show + 2, 10, 'repaints once shown', process)
         report.setdefault('repaint_seconds', {})[name] = round(time.monotonic() - shown_at, 2)
         check(f'{name} shown: the window repaints and keeps repainting', True, report['repaint_seconds'][name])
     except AssertionError as error:
@@ -139,7 +139,7 @@ def shown_round(name, env, state, process, text, report, check, keys, before_key
     before_keys()
     tl.keys(env, keys)
     try:
-        fio.wait(lambda: typed(state, keys), 10, 'typed keys in the buffer', process)
+        scenes.wait(lambda: typed(state, keys), 10, 'typed keys in the buffer', process)
         check(f'{name} shown: typed keys reach the buffer', True, keys)
     except AssertionError as error:
         check(f'{name} shown: typed keys reach the buffer', False, str(error))
@@ -179,44 +179,44 @@ def run(args, output, report):
             # not drawn until it shows.
             # Mapped once the output differs from the empty desktop
             # (a window maps on the desktop current when it does).
-            fio.wait(lambda: grab(env, output / 'start.png') != empty, args.timeout, 'the window drawn', process)
+            scenes.wait(lambda: grab(env, output / 'start.png') != empty, args.timeout, 'the window drawn', process)
             first_paint = 'paint-submitted' in text()
             chord(env, 'logo', 'F2')
-            fio.wait(lambda: '(init)' in tl.records(state), args.timeout, 'user init', process)
+            scenes.wait(lambda: '(init)' in tl.records(state), args.timeout, 'user init', process)
             # The first render can be withheld indefinitely.  The evaluator
             # must dispatch the timer before the old 30-second render timeout.
             started = time.monotonic()
-            fio.wait(lambda: ticks(state), 15, 'timer before the first render', process)
+            scenes.wait(lambda: ticks(state), 15, 'timer before the first render', process)
             check('hidden from the start: timer ran before the first render', not paints(text()),
                   {'seconds_after_init_observed': time.monotonic() - started})
-            fio.wait(lambda: len(ticks(state)) >= 2 * args.stall + 4, args.timeout, 'ticks while hidden from the start', process)
+            scenes.wait(lambda: len(ticks(state)) >= 2 * args.stall + 4, args.timeout, 'ticks while hidden from the start', process)
             report['hidden_start'] = {'drawn': paints(text()), 'warnings': stalls(text()),
                                       'first_paint_before_hiding': first_paint}
             check('hidden from the start: hidden before the first paint', not first_paint, report['hidden_start'])
             check('hidden from the start: alive, no paint drawn', process.poll() is None and not paints(text()),
                   report['hidden_start'])
             chord(env, 'logo', 'F1')
-        fio.wait(lambda: len(ticks(state)) >= 2 and paints(text()), args.timeout, 'ticks and a drawn paint', process)
-        fio.shot(output / 'before.png', env, report)
+        scenes.wait(lambda: len(ticks(state)) >= 2 and paints(text()), args.timeout, 'ticks and a drawn paint', process)
+        scenes.shot(output / 'before.png', env, report)
 
         told = len(stalls(text()))
         if not hidden_round('plain', args, env, state, process, text, report, check, (told + 1,)):
             return
         shown_round('plain', env, state, process, text, report, check, 'zz', lambda: None,
                     lambda log: len(paints(log)))
-        fio.shot(output / 'after.png', env, report)
+        scenes.shot(output / 'after.png', env, report)
         # Again with a minibuffer prompt open: the timer's redisplays
         # go through the prompt's host (prompt.rs), which must not
         # block on, or fail over, the undrawn paint either.
         prompts = lambda: text().count('"diagnostic":"prompt-paint"')
         chord(env, 'alt', 'x')
-        fio.wait(lambda: prompts() > 0, 10, 'the M-x prompt drawn', process)
+        scenes.wait(lambda: prompts() > 0, 10, 'the M-x prompt drawn', process)
         # The loop that tells a stall waits for the prompt to end.
         if not hidden_round('prompt', args, env, state, process, text, report, check, (told + 1, told + 2)):
             return
         shown_round('prompt', env, state, process, text, report, check, 'yy', lambda: chord(env, 'ctrl', 'g'),
                     drawn_prompts)
-        fio.shot(output / 'after-prompt.png', env, report)
+        scenes.shot(output / 'after-prompt.png', env, report)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

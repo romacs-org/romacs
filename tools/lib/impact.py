@@ -33,9 +33,9 @@ The rule, by path:
       nothing names it, every test of its package.
   a tree outside the crates the tests read (lisp/, test/, etc/, ledger/,
   assets/)
-      every test of each package whose sources name that tree, and of its
-      dependents; runtime Lisp also goes to the Lisp tier (`lisp`).
-  documentation (doc/, *.md, *.org outside ledger/), tools/tests/,
+      every test of packages that name that file or a parent or scan its
+      corpus, and of their dependents. Runtime Lisp goes to the Lisp tier too.
+  documentation (except doc/themes.org, test/gnu/ and ledger/*.org), tools/tests/,
   standalone benchmark suites under crates/romacs-vm-gui/harness/{perfbench,bench,keypath}/
       nothing.
   anything else (the workspace's manifests, the toolchain, the test tools)
@@ -50,8 +50,7 @@ every standard harness (HARNESSES); HARNESS_RULES add others for their paths.
 For a landing (--landing), whole-package checks cover the changed
 packages and tree readers only. Forge runs ERT suites separately, so a
 changed suite reaches only Rust readers naming it or scanning its directory.
-Matching PATH_GATED tests also run when
-their package is outside that selection. Harnesses follow HARNESS_RULES
+Matching PATH_GATED tests run even outside the selected packages. Harnesses follow HARNESS_RULES
 and changes to the harness scripts or their imports. The post-landing suite
 covers dependent packages and the standard harnesses. Unmapped paths still
 return everything for the caller to handle.
@@ -106,13 +105,14 @@ def selected_nonincremental(entries, answer):
     """The listed tests selected through a whole package or an integration test file."""
     def reached(binary, name):
         package, _, target = binary.partition('::')
-        if package in answer['packages']:
-            return True
         if target in test_modules.FOLDED.get(package, ()):
             target = name.partition('::')[0]
-        return bool(target) and f'{package}::{target}' in answer['files']
+        file = f'{package}::{target}'
+        if file in answer.get('leave', ()):
+            return False
+        return answer['everything'] or package in answer['packages'] or (bool(target) and file in answer['files'])
 
-    return tuple(entries) if answer['everything'] else tuple(entry for entry in entries if reached(*entry))
+    return tuple(entry for entry in entries if reached(*entry))
 
 
 # A rule that scans one crate's sources, kept as a unit test of that crate:
@@ -122,37 +122,34 @@ CRATE_TEST_MODULES = {'romacs-display-runtime': 'time_discipline_test'}
 CRATE_RULES = {crate: f'package({crate}) & test(/(^|::){module}::/)'
                for crate, module in CRATE_TEST_MODULES.items()}
 
-# Tests too costly for every change that reaches their package, each with
-# the paths that call for it beside its own file and fixtures: it runs for
-# those, and in the full gate. The Lisp tree's compile (lisp_tree_compiles.rs,
-# 2 to 19 minutes cold, and cold for every new build) for the compiled-Lisp
-# store; the compiler's own modules, whose job is compiling Lisp to the VM's
-# code (request_code, expand, variable_definitions, capture, sealed) or
-# producing what an artifact holds of it (closure_key, a compiled function's
-# key); and the Lisp a file's compile walks it with: romacs-compile.el, and
-# the macro expansion and closure conversion it calls (macroexp, byte-run,
-# bytecomp, cconv). Left to the full gate the nightly runs: a Lisp file that
-# comes to fail to compile; the compiler's functions that live in lib.rs
-# (Vm::compile, build_function and the rest) and the reader (reader/, which
-# the compile walk reads each form through), both shared by every load and
-# read by every other test; and the compile pipeline outside these paths
-# (world/, batch.rs). An installer's tree compile, in a fresh store beside
-# an installation and a user's environment, then a session over it
-# (compiled_lisp_install), runs for the compiled-Lisp store and the compile
-# world's identity: compiled_lisp/, the world store and batch.rs, which
-# configures both, and main.rs, which dispatches --compile-lisp-tree and its
-# --compile-lisp children; the rest of world/ is left to the full gate.
-# A library under lisp/, by its name: libraries are unique on the load-path, so a rule
-# naming one holds wherever the tree keeps it.
+# Expensive tests also run for their own files and in the full gate.
+# A library name is unique on the load-path, wherever the tree keeps it.
 LIBRARY = r'lisp/(?:[\w.+-]+/)*'
+COMPILER = (
+    r'crates/romacs-vm/src/(?:compiled_lisp|compile|request_code|expand|macroexpand|'
+    r'variable_definitions|capture|sealed|closure_key)(?:\.rs$|/)'
+    rf'|{LIBRARY}(?:romacs-compile|macroexp|byte-run|bytecomp|cconv)\.el$')
+INSTALL = (r'crates/romacs-vm/src/(?:compiled_lisp/|world/store(?:\.rs$|/))'
+           r'|crates/romacs-vm-gui/src/(?:batch|main)\.rs$')
+# End-to-end artifact tests also exercise load and input tracking, the
+# compile world, zygote identity and the predicates for a loaded closure.
+# Forge excludes gated Lisp from its light track, so only COMPILER names Lisp.
+COMPILED_LISP = re.compile(
+    rf'^(?:{COMPILER}|{INSTALL}'
+    r'|crates/romacs-vm/src/(?:world|loader|host/(?:env|isolate|record)|host_input|ir|function_codec|'
+    r'frozen/code|vm_display|prim/leaf/(?:compiled_lisp|definitions|kind)|'
+    r'prims/(?:compiled_lisp|symbol|lang))(?:\.rs$|/)'
+    r'|crates/romacs-vm-gui/src/(?:world|cli|isolate_worker|loadup|lisp_layout|startup/runtime)(?:\.rs$|/))')
+SCALING = re.compile(r'^crates/romacs-vm-gui/harness/(?:scaling/|scaling_live\.py$)')
+# The serial batch scaling probes take 7–10 minutes. Landings run them for
+# scaling harness, probe or test edits. The full gate and Forge's post-landing
+# suite still run them to catch regressions in the operations being measured.
 PATH_GATED = {
-    'romacs-vm-gui::lisp_tree_compiles': re.compile(
-        r'^(?:crates/romacs-vm/src/compiled_lisp/'
-        r'|crates/romacs-vm/src/(?:request_code|expand|variable_definitions|capture|sealed|closure_key)\.rs$'
-        rf'|{LIBRARY}(?:romacs-compile|macroexp|byte-run|bytecomp|cconv)\.el$)'),
-    'romacs-vm-gui::compiled_lisp_install': re.compile(
-        r'^(?:crates/romacs-vm/src/(?:compiled_lisp/|world/store(?:\.rs$|/))'
-        r'|crates/romacs-vm-gui/src/(?:batch|main)\.rs$)'),
+    'romacs-vm-gui::scaling': SCALING,
+    'romacs-vm-gui::lisp_tree_compiles': re.compile(rf'^(?:{COMPILER})'),
+    'romacs-vm-gui::compiled_lisp_install': re.compile(rf'^(?:{INSTALL})'),
+    **{f'romacs-vm-gui::compiled_lisp_{name}': COMPILED_LISP for name in (
+        'copied_inputs', 'identity', 'open_code', 'own_verdict', 'passes', 'predicates', 'stats', 'store', 'world_key')},
 }
 
 STAGE_HARNESSES = ('display_stages', 'render_stages')
@@ -169,7 +166,10 @@ HARNESS_RULES = (
                 r'|crates/romacs-vm-gui/harness/(?:agent_live|fake_[a-z]+)\.py|tools/lib/headless\.py$)'), 'agent'),
     # A startup that fails holds its screen until the window is closed: the evaluator's end
     # (main.rs, exit.rs), the screen (loading.rs) and the Lisp errors it shows (startup.rs).
-    (re.compile(r'^crates/romacs-vm-gui/src/(?:main|exit|loading|startup)\.rs$'), 'startup_failed'),
+    (re.compile(r'^crates/romacs-vm-gui/src/(?:(?:main|exit)\.rs$|(?:loading|startup)(?:\.rs$|/))'), 'startup_failed'),
+    (SCALING, 'scaling'),
+    *((re.compile(r'^crates/romacs-vm-gui/harness/(?:display|render)_stages\.el$'), name) for name in STAGE_HARNESSES),
+    (re.compile(r'^crates/romacs-display-runtime/src/render_thread/frame_cost\.rs$'), 'render_stages'),
     # The host's keys as Lisp reads them (VM2-GUI-KEYS): the native translation,
     # the display's key events, the GUI keys' fallbacks and terminal bytes.
     (re.compile(r'^(?:crates/romacs-vm-gui/src/native\.rs'
@@ -197,9 +197,9 @@ RUNTIME = ('lisp', 'etc')
 # The CEF release tools (tools/cef/) are checked by their Python tests alone
 # (tools/tests/test_cef_packaging.py).
 QUIET = re.compile(
-    r'^(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
-    r'|tools/compat$|tools/lib/compat_[a-z_]+\.py$|tools/romacs-headless$|tools/lib/headless_mcp\.py$)'
-    r'|\.md$|^(?!ledger/).*\.org$')
+    r'^(?!doc/themes\.org$|test/gnu/)(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
+    r'|tools/compat$|tools/lib/compat_[a-z_]+\.py$|tools/romacs-headless$|tools/lib/headless_mcp\.py$'
+    r'|.*\.md$|(?!ledger/).*\.org$)')
 
 
 # Standalone commands with a Python test as their consumer. The old
@@ -207,13 +207,18 @@ QUIET = re.compile(
 # crates/ is also read by Rust, and deliberately stays on the Rust path.
 DESKTOP_TEST = 'tools/tests/test_install_desktop.py'
 AGENTBENCH_TEST = 'crates/romacs-vm-gui/harness/agentbench/test_agentbench.py'
+AGENT_RUNNER_TEST = 'crates/romacs-vm-gui/harness/test_agent_runner.py'
+SCENE_HELPERS_TEST = 'crates/romacs-vm-gui/harness/test_scene_helpers.py'
 PYTHON_ONLY = {
     AGENTBENCH_TEST: (AGENTBENCH_TEST,),
+    AGENT_RUNNER_TEST: (AGENT_RUNNER_TEST,),
+    SCENE_HELPERS_TEST: (SCENE_HELPERS_TEST,),
     'tools/install-desktop': (DESKTOP_TEST,),
     'assets/romacs.desktop': (DESKTOP_TEST,),
     'tools/install.sh': ('tools/tests/test_install.py', 'tools/tests/test_cef_packaging.py'),
     'tools/dev-loop': ('tools/tests/dev_loop_test.py',),
     'tools/git-setup': ('tools/tests/test_git_setup.py',),
+    'tools/lib/scaling_probes.py': ('tools/tests/test_scaling_probes.py',),
     'tools/worktree-prune': ('tools/tests/test_worktree_prune.py',),
 }
 # The fast loop can test the gate itself without recursively running a gate.
@@ -389,10 +394,8 @@ def includers(support, sources, tests_dir):
     return {p for p in found if '/support/' not in p and p.count('/') == tests_dir.count('/')}
 
 
-def harness_users(changed, root):
-    """The live harnesses (HARNESSES and the rules' names) whose script is
-    CHANGED (a module of HARNESS_DIR) or imports it, directly or not.
-    The stage harnesses measure shared scenarios, so either selects both."""
+def harness_importers(changed, root):
+    """Module stems under HARNESS_DIR that are CHANGED or transitively import it."""
     harness = root / HARNESS_DIR
     modules = {p.stem: p.read_text(errors='replace') for p in harness.glob('*.py')}
     wanted, found = {pathlib.PurePosixPath(changed).stem}, set()
@@ -401,9 +404,63 @@ def harness_users(changed, root):
         found.add(name)
         pattern = re.compile(rf'^\s*(?:import\s+{re.escape(name)}\b|from\s+{re.escape(name)}\s+import\b)', re.M)
         wanted |= {m for m, text in modules.items() if m not in found and pattern.search(text)}
+    return found
+
+
+def harness_users(changed, root):
+    """The live harnesses (HARNESSES and the rules' names) whose script is
+    CHANGED (a module of HARNESS_DIR) or imports it, directly or not.
+    The stage harnesses measure shared scenarios, so either selects both."""
+    found = harness_importers(changed, root)
     names = set(HARNESSES) | {name for _, name in HARNESS_RULES}
     users = {m[:-len('_live')] for m in found if m.endswith('_live') and m[:-len('_live')] in names}
     return users.union(STAGE_HARNESSES) if users.intersection(STAGE_HARNESSES) else users
+
+
+def harness_rust_tests(changed, root):
+    """Rust test paths (python_tests.ELSEWHERE) owning harness test modules that import CHANGED."""
+    import python_tests
+    return sorted({python_tests.ELSEWHERE[f'{HARNESS_DIR}{m}.py']
+                   for m in harness_importers(changed, root) if f'{HARNESS_DIR}{m}.py' in python_tests.ELSEWHERE})
+
+
+# python_contract.rs exercises the GNU runner over its tree. The SVG extent
+# test walks these directories recursively. Neither lists the individual inputs.
+CORPUS_READERS = {
+    'romacs-gnu-tests': re.compile(r'^test/gnu/'),
+    'romacs-imaging': re.compile(r'^(?:etc|assets|crates/romacs-display-runtime/icons)/.*\.svg$'),
+}
+
+# Also cover include_bytes!("../../..."), concat!(env!(...), "/../../...")
+# and formatted workspace roots. A leading slash alone is a system path.
+DATA_ROOT = r'(?:/?(?:\.\.?/)+|\{root\}/)?(' + '|'.join(DATA) + r')'
+DATA_PATH = re.compile(r'"' + DATA_ROOT + r'/([\w.+/-]*)(["{\\])')
+DATA_JOIN = re.compile(r'join\("' + DATA_ROOT + r'"\)((?:\.join\("[\w.+/-]+"\))*)')
+SUITE_NAME = re.compile(r'(?<![\w.+/-])(?:test/[\w.+/-]+/)?[\w.+-]+-(?:tests|test-[\w.+-]+)\.el\b')
+
+
+def data_paths(text):
+    """Index directories for dynamic filenames, full paths for literals."""
+    for tree, joins in DATA_JOIN.findall(text):
+        yield '/'.join([tree, *re.findall(r'"([^"]+)"', joins)]).rstrip('/')
+    for tree, tail, end in DATA_PATH.findall(text):
+        if end == '{':
+            tail = tail.rpartition('/')[0]
+        yield f'{tree}/{tail}'.rstrip('/')
+    if '-tests.el' in text or '-test-' in text:
+        yield from SUITE_NAME.findall(text)
+
+
+def parents(path):
+    while path:
+        yield path
+        path = path.rpartition('/')[0]
+
+
+def suite_readers(path):
+    """Rust can also name a suite by basename alone."""
+    yield path.rpartition('/')[2]
+    yield from parents(path)
 
 
 def select(paths, root, metadata, landing=False, *, direct=False):
@@ -428,33 +485,25 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         return next(((name, d) for name, d in by_dir if path.startswith(d + '/')), (None, None))
 
     @functools.cache
-    def suite_readers():
-        """Index named ERT files and directories once, including dynamic joins."""
-        index = {}
-        for path, text in sources.items():
-            if '-tests.el' not in text and 'test/' not in text and 'join("test")' not in text:
-                continue
-            for key in re.findall(r'(?<![\w.+-])[\w.+-]+-tests\.el|(?<=["/])test/[\w.+/-]*["{]', text):
-                if key.endswith('{'):
-                    key = key.rpartition('/')[0]
-                index.setdefault(key.rstrip('"/'), set()).add(owner(path)[0])
-            if 'join("test")' in text:
-                index.setdefault('test', set()).add(owner(path)[0])
-        return index
-
-    @functools.cache
-    def readers(tree):
+    def readers():
         nonlocal sources
         sources = sources or rust_sources(root, dirs)
-        if tree.startswith(ERT_ROOTS):
-            suite = pathlib.PurePosixPath(tree)
-            keys = [tree, suite.name, *(str(parent) for parent in suite.parents)]
-            return sorted(set().union(*(suite_readers().get(key, ()) for key in keys)))
-        pattern = re.compile(rf'["/]{re.escape(tree)}/|join\("{re.escape(tree)}"\)')
-        return sorted({owner(path)[0] for path, text in sources.items() if pattern.search(text)} - {None})
+        index = {}
+        for source, text in sources.items():
+            keys = set(data_paths(text))
+            if keys:
+                package = owner(source)[0]
+                for key in keys:
+                    index.setdefault(key, set()).add(package)
+        return index
 
+    # Keep corpus ownership even when a Python test maps to its Rust host.
     paths = set(paths)
-    paths = sorted(paths | quick_paths(paths))
+    for reader, pattern in CORPUS_READERS.items():
+        match = min(filter(pattern.match, paths), default=None)
+        if match and reader in dirs:
+            whole(reader, f'reads {match.partition("/")[0]}/ ({match})')
+    paths = sorted(quick_paths(paths))
     for path in paths:
         if path in PYTHON_ONLY or QUIET.search(path):
             continue
@@ -486,6 +535,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 name = pathlib.PurePosixPath(path).name
                 named = sorted(p for p, text in sources.items() if name in text)
                 used = harness_users(path, root) if path.startswith(HARNESS_DIR) and path.endswith('.py') else set()
+                named = sorted(set(named) | (set(harness_rust_tests(path, root))
+                                             if path.startswith(HARNESS_DIR) and path.endswith('.py') else set()))
                 for harness in sorted(used):
                     harnesses.setdefault(harness, f'{path} changed')
                 for user in named:
@@ -495,16 +546,19 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                         files.setdefault(f'{user_package}::{test[1]}', f'names {name}')
                     else:
                         whole(user_package, f'{user} names {name}')
-                if not named and not used:
+                if not named and not used and not (matched_rule and path.startswith(HARNESS_DIR)):
                     whole(package, f'{rest}: nothing names it')
         elif top in DATA and '/' in path:
             if top == 'lisp' or path.endswith('.el'):
                 lisp.append(path)
-            suite = landing and path.startswith(ERT_ROOTS) and path.endswith('-tests.el')
-            for reader in readers(path if suite else top):
+            suite = path.startswith(ERT_ROOTS) and path.endswith('.el')
+            keys = suite_readers(path) if suite else parents(path)
+            for reader in sorted({pkg for key in keys for pkg in readers().get(key, ())}):
                 whole(reader, f'reads {top}/ ({path})')
             if top in RUNTIME:
                 packages.setdefault(EDITOR, f'its sessions read {top}/ ({path})')
+        elif path == 'doc/themes.org':
+            files.setdefault('romacs-vm-gui::gnu_completion', 'reads doc/themes.org')
         elif matched_rule and path.startswith('tools/'):
             continue
         else:
@@ -518,7 +572,7 @@ def select(paths, root, metadata, landing=False, *, direct=False):
     leave = []
     for test, rx in sorted(PATH_GATED.items()):
         whole_package = test.split('::')[0] in packages
-        if test in files or not (whole_package or landing):
+        if test in files or (direct and not whole_package):
             continue
         matching = next((path for path in paths if rx.match(path)), None)
         if whole_package and matching is None:

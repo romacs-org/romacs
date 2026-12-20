@@ -9,8 +9,7 @@ import shlex
 import subprocess
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 
 
@@ -48,7 +47,7 @@ def exercise_history_buffers(keys, control, extended, shell, visible, check, tra
     visible('HISTORY_2')
     control('2')
     extended('romacs-term')
-    check('TERMINAL_C_2_OPENS_ANOTHER', lambda: not any('HISTORY_' in row for row in ff.current_rows(trace())))
+    check('TERMINAL_C_2_OPENS_ANOTHER', lambda: not any('HISTORY_' in row for row in scenes.current_rows(trace())))
     shell('echo SECOND_TERMINAL')
     visible('SECOND_TERMINAL')
     extended('romacs-term')
@@ -62,7 +61,7 @@ def exercise_history_buffers(keys, control, extended, shell, visible, check, tra
 
 def exited_transcript(trace, panes, width):
     """Check each terminal pane in the same submitted scene."""
-    scene = fio.last_scene(trace)
+    scene = scenes.last_scene(trace)
     if not scene:
         return False
     bands, bodies = {}, {}
@@ -76,7 +75,7 @@ def exited_transcript(trace, panes, width):
             bodies[clip['y'] + clip['height']] = clip
     return (len(bands) == panes
             and all(':exited' in ''.join(row) and y in bodies
-                    and fio.scene_rows(scene, bodies[y]).count('FINAL_EXIT_OUTPUT') == 1
+                    and scenes.scene_rows(scene, bodies[y]).count('FINAL_EXIT_OUTPUT') == 1
                     for y, row in bands.items()))
 
 
@@ -91,13 +90,13 @@ def exercise_exit_resize(process, keys, control, extended, shell, visible, captu
     visible('EXIT_READY')
     shell('printf "FINAL_EXIT_OUTPUT\\n"; exit')
     visible('FINAL_EXIT_OUTPUT')
-    fio.wait(lambda: exited_transcript(trace(), 1, 2532),
+    scenes.wait(lambda: exited_transcript(trace(), 1, 2532),
              args.timeout, 'final output and exited mode line', process)
     capture('exited-transcript')
     subprocess.run([live.RANDR, '--output', 'HEADLESS-1', '--custom-mode', '1800x1000'],
                    env=env, check=True, timeout=15)
     extended('romacs-gui-split-below')
-    fio.wait(lambda: exited_transcript(trace(), 2, 1800),
+    scenes.wait(lambda: exited_transcript(trace(), 2, 1800),
              args.timeout, 'exited transcript in both resized panes', process)
     capture('exited-after-resize-and-split')
     assert process.poll() is None, 'EXITED_TERMINAL_GEOMETRY_MUST_NOT_EXIT_EDITOR'
@@ -110,7 +109,7 @@ def exercise_exit_resize(process, keys, control, extended, shell, visible, captu
     assert original.read_text() == 'Terminal safety sentinel\n', 'EXIT_RESIZE_MUST_PRESERVE_UNSAVED_FILE'
     control('x')
     control('s')
-    fio.wait(lambda: original.read_text() == 'DIRTY!Terminal safety sentinel\n', args.timeout,
+    scenes.wait(lambda: original.read_text() == 'DIRTY!Terminal safety sentinel\n', args.timeout,
              'dirty file remains editable and saves after terminal exit and resize', process)
     capture('dirty-file-saved-after-terminal-exit')
     keys('-M', 'alt', '-k', 'F4', '-m', 'alt')
@@ -139,7 +138,7 @@ def check_editor_prefix(process, keys, control, shell, visible, capture, trace, 
 
     control('x')
     keys('2')
-    fio.wait(lambda: windows() >= 3 or received.exists(), timeout, 'C-x split or leaked child bytes', process)
+    scenes.wait(lambda: windows() >= 3 or received.exists(), timeout, 'C-x split or leaked child bytes', process)
     assert windows() >= 3, 'NATIVE_C_X_PREFIX_MUST_STAY_IN_EDITOR'
     control('x')
     keys('b')
@@ -185,9 +184,9 @@ def check_editor_prefix(process, keys, control, shell, visible, capture, trace, 
 
 def term_windows(trace, marker):
     """(clip, rows) of each window whose text shows MARKER, top first, and the line height."""
-    scene = fio.last_scene(trace) or {'glyphs': []}
+    scene = scenes.last_scene(trace) or {'glyphs': []}
     clips = {json.dumps(g['clip'], sort_keys=True) for g in scene['glyphs'] if g['role'] == 'Text'}
-    found = [(json.loads(c), fio.scene_rows(scene, json.loads(c))) for c in clips]
+    found = [(json.loads(c), scenes.scene_rows(scene, json.loads(c))) for c in clips]
     found = sorted(((c, r) for c, r in found if any(marker in row for row in r)), key=lambda cr: cr[0]['y'])
     lines = [g['clip']['height'] for g in scene['glyphs'] if g['role'] == 'ModeLine']
     return found, (min(lines) if lines else None)
@@ -202,7 +201,7 @@ def check_prompt_grow(process, keys, control, extended, shell, visible, capture,
 
     shell(f"PS1='$ '; trap 'stty size >> {sizes}' WINCH; stty size >> {sizes}; seq 1 200; printf 'SIZE_READY\\n'")
     visible('SIZE_READY')
-    fio.wait(lambda: recorded(), timeout, 'pty size recorded', process)
+    scenes.wait(lambda: recorded(), timeout, 'pty size recorded', process)
     time.sleep(.5)
     (clip, before), line = term_windows(trace(), 'SIZE_READY')[0][0], term_windows(trace(), 'SIZE_READY')[1]
     created = recorded()[0]
@@ -212,7 +211,7 @@ def check_prompt_grow(process, keys, control, extended, shell, visible, capture,
     control('x')
     control('f')
     keys('ls-entry-')
-    fio.wait(lambda: (lambda w: w[0] and w[0][0][0]['height'] < clip['height'])(term_windows(trace(), '$ ')),
+    scenes.wait(lambda: (lambda w: w[0] and w[0][0][0]['height'] < clip['height'])(term_windows(trace(), '$ ')),
              timeout, 'the minibuffer grows over the terminal window', process)
     time.sleep(.5)
     (shrunk, during), _ = term_windows(trace(), '$ ')[0][0], None
@@ -220,7 +219,7 @@ def check_prompt_grow(process, keys, control, extended, shell, visible, capture,
     assert len(during) == int(shrunk['height'] // line) and during == before[-len(during):], \
         ('THE_SHORTER_WINDOW_SHOWS_THE_GRID_TAIL_WITH_THE_CURSOR_ROW', before[-3:], during[-3:])
     control('g')
-    fio.wait(lambda: (lambda w: w[0] and w[0][0][0]['height'] == clip['height'])(term_windows(trace(), '$ ')),
+    scenes.wait(lambda: (lambda w: w[0] and w[0][0][0]['height'] == clip['height'])(term_windows(trace(), '$ ')),
              timeout, 'the terminal window restored', process)
     time.sleep(.5)
     after = term_windows(trace(), '$ ')[0][0][1]
@@ -232,7 +231,7 @@ def check_prompt_grow(process, keys, control, extended, shell, visible, capture,
     assert recorded() == [created, created], ('PTY_SIZE_UNCHANGED_AFTER_PROMPT_AND_EDITOR_COMMAND', recorded())
     capture('prompt-grow-after', cursor=False)
     extended('romacs-gui-split-below')
-    fio.wait(lambda: len(recorded()) == 3, timeout, 'one WINCH for the split', process)
+    scenes.wait(lambda: len(recorded()) == 3, timeout, 'one WINCH for the split', process)
     time.sleep(1)
     windows, _ = term_windows(trace(), 'STTY_DONE')
     split = recorded()
@@ -244,10 +243,10 @@ def check_prompt_grow(process, keys, control, extended, shell, visible, capture,
     control('x')
     control('f')
     keys('ls-entry-')
-    fio.wait(lambda: [w[0]['height'] for w in term_windows(trace(), 'STTY_DONE')[0]] != panes,
+    scenes.wait(lambda: [w[0]['height'] for w in term_windows(trace(), 'STTY_DONE')[0]] != panes,
              timeout, 'the minibuffer grows over the split', process)
     control('g')
-    fio.wait(lambda: [w[0]['height'] for w in term_windows(trace(), 'STTY_DONE')[0]] == panes,
+    scenes.wait(lambda: [w[0]['height'] for w in term_windows(trace(), 'STTY_DONE')[0]] == panes,
              timeout, 'the split panes restored', process)
     time.sleep(.5)
     assert recorded() == split, ('NO_WINCH_FOR_A_PROMPT_OVER_A_SPLIT', recorded())
@@ -297,12 +296,12 @@ def check_leave(keys, control, shell, visible, capture, trace, report):
     visible('TYPED_AWAY')
     control('p')
     keys('-k', 'Return')
-    fio.wait(lambda: sum('TYPED_AWAY' in row for row in ff.current_rows(trace())) >= 2, 30, 'C-p recalls the last command', None)
+    scenes.wait(lambda: sum('TYPED_AWAY' in row for row in scenes.current_rows(trace())) >= 2, 30, 'C-p recalls the last command', None)
     report['checks'].append('C_P_IS_BASH_S_IN_INPUT_MODE')
     # Up stays bash's history: the last command runs again.
     keys('-k', 'Up')
     keys('-k', 'Return')
-    fio.wait(lambda: sum('TYPED_AWAY' in row for row in ff.current_rows(trace())) >= 3, 30, 'Up recalls the last command', None)
+    scenes.wait(lambda: sum('TYPED_AWAY' in row for row in scenes.current_rows(trace())) >= 3, 30, 'Up recalls the last command', None)
     report['checks'].append('UP_RECALLS_BASH_HISTORY')
     # A program the shell runs in the foreground gets C-p: Python's REPL
     # recalls its own history with it.
@@ -312,7 +311,7 @@ def check_leave(keys, control, shell, visible, capture, trace, report):
     visible('PY_RECALLED')
     control('p')
     keys('-k', 'Return')
-    fio.wait(lambda: sum('PY_RECALLED' in row for row in ff.current_rows(trace())) >= 2, 30, 'C-p recalls Python history', None)
+    scenes.wait(lambda: sum('PY_RECALLED' in row for row in scenes.current_rows(trace())) >= 2, 30, 'C-p recalls Python history', None)
     shell('exit()')
     shell('printf "BACK_%s\\n" AT_BASH')
     visible('BACK_AT_BASH')
@@ -366,7 +365,7 @@ def check_colors(shell, visible, capture, trace, output, report):
     shell("printf '\\033[31mANSI_RED\\033[0m \\033[91mBRIGHT_RED\\033[0m \\033[38;5;196mINDEXED\\033[0m \\033[38;2;12;34;56mTRUE\\033[48;2;65;43;21mBG_SAMPLE\\033[0m RESET\\nCOLOR_DONE\\n'")
     visible('COLOR_DONE')
     capture('ansi-colors')
-    scene = fio.last_scene(trace())
+    scene = scenes.last_scene(trace())
     rows = {}
     for glyph in scene['glyphs']:
         if glyph['role'] == 'Text':
@@ -469,14 +468,14 @@ def main():
                     keys('-M', 'ctrl', key, '-m', 'ctrl')
 
                 def visible(text):
-                    fio.wait(lambda: any(text in row for row in ff.current_rows(trace())), args.timeout,
+                    scenes.wait(lambda: any(text in row for row in scenes.current_rows(trace())), args.timeout,
                              text, process)
 
                 def capture(name, cursor=True):
-                    fio.shot(output / (name + '.png'), env, report)
+                    scenes.shot(output / (name + '.png'), env, report)
                     assert (output / (name + '.png')).exists(), 'TERMINAL_CAPTURE_REQUIRED'
                     # A blinking cursor (--loadup) may have no active publication.
-                    report['captures'].append({'name': name, 'rows': ff.current_rows(trace()),
+                    report['captures'].append({'name': name, 'rows': scenes.current_rows(trace()),
                                                'cursor': cursor_state(trace()) if cursor else None})
 
                 def extended(command):
@@ -488,10 +487,10 @@ def main():
                     keys(command, '-k', 'Return')
 
                 def check(name, predicate):
-                    fio.wait(predicate, args.timeout, name, process)
+                    scenes.wait(predicate, args.timeout, name, process)
                     report['checks'].append(name)
 
-                fio.wait(lambda: '"ready":true' in trace(), args.timeout, 'native GUI ready', process)
+                scenes.wait(lambda: '"ready":true' in trace(), args.timeout, 'native GUI ready', process)
                 visible('Terminal safety sentinel')
                 if args.exit_resize:
                     exercise_exit_resize(process, keys, control, extended, shell, visible, capture,
@@ -568,7 +567,7 @@ def main():
                 time.sleep(.5)
                 after = cursor_state(trace())
                 assert after == before, f'TERMINAL_AWAY_POINT_STABLE: {before} -> {after}'
-                assert not any('NAVIGATION_TAIL' in row for row in ff.current_rows(trace())), 'TERMINAL_AWAY_VIEW_STABLE'
+                assert not any('NAVIGATION_TAIL' in row for row in scenes.current_rows(trace())), 'TERMINAL_AWAY_VIEW_STABLE'
                 capture('scrollback-during-output')
                 shell('printf "SNAPPED_%s\\n" BACK')
                 visible('SNAPPED_BACK')
@@ -579,7 +578,7 @@ def main():
                 keys('-M', 'alt', 'x', '-m', 'alt')
                 visible('M-x ')
                 gate2.write_text('go')
-                check('TERMINAL_OUTPUT_WHILE_PROMPT_SUSPENDED', lambda: any('OUTPUT_DURING_MX' in row for row in fio.rows(trace())))
+                check('TERMINAL_OUTPUT_WHILE_PROMPT_SUSPENDED', lambda: any('OUTPUT_DURING_MX' in row for row in scenes.rows(trace())))
                 capture('output-during-mx')
                 control('g')
                 shell('printf "CLOSE_READY\\n"')
@@ -627,7 +626,7 @@ def main():
                 keys('y')
                 process.wait(timeout=args.timeout)
                 assert process.returncode == 0, 'TERMINAL_CONFIRMED_CLOSE_EXIT'
-                fio.wait(lambda: not process_running(background_pid), args.timeout,
+                scenes.wait(lambda: not process_running(background_pid), args.timeout,
                          'confirmed close terminates normal shell background jobs', None)
                 report['checks'].append('CONFIRMED_CLOSE_RETIRES_BACKGROUND_JOB')
                 report.update(status='PASS', exit=process.returncode, original_file_unchanged=True,

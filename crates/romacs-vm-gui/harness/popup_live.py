@@ -30,7 +30,7 @@ import sys
 import time
 import traceback
 
-import fileio_live as fio
+import scene_helpers as scenes
 
 HERE = Path(__file__).resolve().parent
 import live_oracle as live
@@ -362,28 +362,28 @@ def check_repeat(args, output, report, env, process, state, keys, glyphs):
         return read_plist(state.read_text()) if state.exists() else {}
 
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'o')
-    fio.wait(lambda: read().get('repeat') == 'other-window-repeat-map', args.timeout, 'repeat after C-x o', process)
+    scenes.wait(lambda: read().get('repeat') == 'other-window-repeat-map', args.timeout, 'repeat after C-x o', process)
     first = read()
-    fio.wait(lambda: hint_rows(), args.timeout, 'hints after C-x o', process)
+    scenes.wait(lambda: hint_rows(), args.timeout, 'hints after C-x o', process)
     time.sleep(.5)
-    fio.shot(output / 'hints.png', env, report)
+    scenes.shot(output / 'hints.png', env, report)
     shown = read()
     report['captures'].append({'name': 'hints', 'rows': hint_rows(), 'state': shown})
     if shown.get('bar-repeat'):
         raise AssertionError(f"the pane header shows the repeat too: {shown['bar-repeat']!r}")
     state.unlink()
     keys('o')
-    fio.wait(lambda: read().get('command') == 'other-window', args.timeout, 'o repeats other-window', process)
+    scenes.wait(lambda: read().get('command') == 'other-window', args.timeout, 'o repeats other-window', process)
     again = read()
     if again['window'] == first['window'] or again.get('repeat') != 'other-window-repeat-map':
         raise AssertionError(f'o did not repeat: {first} then {again}')
-    fio.wait(lambda: hint_rows(), args.timeout, 'hints after the repeat', process)
+    scenes.wait(lambda: hint_rows(), args.timeout, 'hints after the repeat', process)
     # The hints follow the selection into the window o selected.
-    fio.wait(lambda: read().get('hint-window') == again['window'], args.timeout, 'hints in the selected window', process)
+    scenes.wait(lambda: read().get('hint-window') == again['window'], args.timeout, 'hints in the selected window', process)
     state.unlink()
     keys('-M', 'ctrl', 'f', '-m', 'ctrl')
-    fio.wait(lambda: read().get('command') is not None, args.timeout, 'C-f', process)
-    fio.wait(lambda: not hint_rows(), args.timeout, 'hints gone after C-f', process)
+    scenes.wait(lambda: read().get('command') is not None, args.timeout, 'C-f', process)
+    scenes.wait(lambda: not hint_rows(), args.timeout, 'hints gone after C-f', process)
     done = read()
     if done.get('repeat'):
         raise AssertionError(f'repeat still in progress after C-f: {done}')
@@ -400,10 +400,10 @@ def check_prompts(args, output, report, env, process, state, keys, glyphs):
         if state.exists():
             state.unlink()
         keys('-k', key)
-        fio.wait(state.exists, args.timeout, f'{scene} prompt', process)
+        scenes.wait(state.exists, args.timeout, f'{scene} prompt', process)
         time.sleep(.6)
         probe = read_plist(state.read_text())
-        fio.shot(output / f'prompt-{scene}.png', env, report)
+        scenes.shot(output / f'prompt-{scene}.png', env, report)
         report['captures'].append({'name': scene, 'state': probe})
         x, y, width, height = probe['host']
         fits = probe['longest'] + 2 <= probe['room']
@@ -419,7 +419,7 @@ def check_prompts(args, output, report, env, process, state, keys, glyphs):
         if state.exists():
             state.unlink()
         keys('-k', 'F12')
-        fio.wait(state.exists, args.timeout, what, process)
+        scenes.wait(state.exists, args.timeout, what, process)
         return read_plist(state.read_text())
 
     def wraps_needlessly(probe):
@@ -433,7 +433,7 @@ def check_prompts(args, output, report, env, process, state, keys, glyphs):
     typed = probe_now('typed')
     keys(*(['-k', 'BackSpace'] * 35))
     deleted = probe_now('deleted')
-    fio.shot(output / 'prompt-typed.png', env, report)
+    scenes.shot(output / 'prompt-typed.png', env, report)
     report['captures'].append({'name': 'typed', 'state': typed})
     report['captures'].append({'name': 'deleted', 'state': deleted})
     def fits(probe):
@@ -464,7 +464,7 @@ def check_prompts(args, output, report, env, process, state, keys, glyphs):
     keys('-k', 'F10')
     time.sleep(1)
     tall = probe_now('tall')
-    fio.shot(output / 'prompt-tall.png', env, report)
+    scenes.shot(output / 'prompt-tall.png', env, report)
     report['captures'].append({'name': 'tall', 'state': tall})
     if wraps_needlessly(tall):
         raise AssertionError(f'tall prompt {tall}')
@@ -475,7 +475,7 @@ def check_prompts(args, output, report, env, process, state, keys, glyphs):
     keys('-M', 'ctrl', 'c', '-m', 'ctrl', '9')
     time.sleep(1)
     small = probe_now('small')
-    fio.shot(output / 'prompt-small.png', env, report)
+    scenes.shot(output / 'prompt-small.png', env, report)
     report['captures'].append({'name': 'small', 'state': small})
     if small['layer-text'] + 4 * 10 < small['room'] * 10 and small['rows'] > 1:
         raise AssertionError(f'small-face prompt {small}')
@@ -491,9 +491,9 @@ def check_prompts(args, output, report, env, process, state, keys, glyphs):
     if state.exists():
         state.unlink()
     keys('-k', 'F2')
-    fio.wait(state.exists, args.timeout, 'the prompt with the mode off', process)
+    scenes.wait(state.exists, args.timeout, 'the prompt with the mode off', process)
     off = read_plist(state.read_text())
-    fio.shot(output / 'prompt-mode-off.png', env, report)
+    scenes.shot(output / 'prompt-mode-off.png', env, report)
     report['captures'].append({'name': 'mode off', 'state': off})
     if off['layer'] or off['host'] or not off['root'] or off['text'] != 'abc':
         raise AssertionError(f'mode off in a prompt: {off}')
@@ -520,7 +520,7 @@ def check_toasts(args, output, report, env, process, state, keys, glyphs):
                 report['state_error'] = repr(error)
                 return False
         try:
-            fio.wait(holds, args.timeout, what, process)
+            scenes.wait(holds, args.timeout, what, process)
         except AssertionError:
             report['last_state'] = state.read_text() if state.exists() else None
             raise
@@ -529,7 +529,7 @@ def check_toasts(args, output, report, env, process, state, keys, glyphs):
     keys('-k', 'F5')
     shown = wait_for(lambda s: s.get('command') == 'popup-live-path' and s.get('toasts'), 'path toast')
     time.sleep(.6)
-    fio.shot(output / 'toast-path.png', env, report)
+    scenes.shot(output / 'toast-path.png', env, report)
     report['captures'].append({'name': 'path', 'state': shown})
     [(text, visible, x, y, width, height, glow)] = shown['toasts']
     left, top, right, bottom = shown['pane']
@@ -540,7 +540,7 @@ def check_toasts(args, output, report, env, process, state, keys, glyphs):
     keys('-k', 'F9')
     error = wait_for(lambda s: s.get('toasts') and 'undefined' in s['toasts'][0][0], 'undefined-key toast')
     time.sleep(.6)
-    fio.shot(output / 'toast-error.png', env, report)
+    scenes.shot(output / 'toast-error.png', env, report)
     report['captures'].append({'name': 'error', 'state': error})
     if len(error['toasts']) != 1 or not error['toasts'][0][6]:
         raise AssertionError(f'error toast {error["toasts"]}')
@@ -551,7 +551,7 @@ def check_toasts(args, output, report, env, process, state, keys, glyphs):
     keys('-M', 'alt', 'x', '-m', 'alt')
     panel = wait_for(lambda s: s.get('host') and s.get('toasts') and s['toasts'][0][0].startswith('Saved'), 'toast over the panel')
     time.sleep(.6)
-    fio.shot(output / 'toast-panel.png', env, report)
+    scenes.shot(output / 'toast-panel.png', env, report)
     report['captures'].append({'name': 'panel', 'state': panel})
     hx, hy, hw, hh = panel['host']
     _, _, x, y, width, height, _ = panel['toasts'][0]
@@ -606,15 +606,15 @@ def check_indicators(args, output, report, env, process, state, keys, glyphs):
         right_start = xs[max(gaps)[1]] if gaps else right_edge
         return xs[at], xs[last], xs[-1], left_edge, right_start, right_edge
 
-    fio.wait(state.exists, args.timeout, 'indicators set up', process)
+    scenes.wait(state.exists, args.timeout, 'indicators set up', process)
     setup = read_plist(state.read_text())
     if setup['selected'] != 'w.el':
         raise AssertionError(f'selected {setup}')
     narrow = chr(0xF054E)
     wanted = [setup['time'], '[alpha]', '[Compiling]', narrow]
-    fio.wait(lambda: all(w in bar() for w in wanted), args.timeout, f'bar holds {wanted}', process)
+    scenes.wait(lambda: all(w in bar() for w in wanted), args.timeout, f'bar holds {wanted}', process)
     time.sleep(.5)
-    fio.shot(output / 'indicators.png', env, report)
+    scenes.shot(output / 'indicators.png', env, report)
     source = bar()
     report['captures'].append({'name': 'indicators', 'bar': source})
     for lighter in ('ElDoc', 'WK', 'Narrow', 'Elisp/l'):
@@ -630,18 +630,18 @@ def check_indicators(args, output, report, env, process, state, keys, glyphs):
     report['checks'].append({'name': [first, last, left_edge], 'right_start': right_start})
     # A name too long for the header: cut in its middle, nothing overlapping.
     keys('-k', 'F9')
-    fio.wait(lambda: '...' in bar() and 'middle.el' in bar(), args.timeout, 'long name cut in its middle', process)
+    scenes.wait(lambda: '...' in bar() and 'middle.el' in bar(), args.timeout, 'long name cut in its middle', process)
     time.sleep(.5)
-    fio.shot(output / 'long-name.png', env, report)
+    scenes.shot(output / 'long-name.png', env, report)
     zones('middle.el', setup)
     report['captures'].append({'name': 'long-name', 'bar': bar()})
     # The compilation buffer selected: its process state.
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'o')
     # Its own pane's header, which the source pane's edges do not cover.
     every = lambda: ' '.join(text for _, text, _ in rows(glyphs(), 'TabLine'))
-    fio.wait(lambda: ':run' in every(), args.timeout, 'process state with *compilation* selected', process)
+    scenes.wait(lambda: ':run' in every(), args.timeout, 'process state with *compilation* selected', process)
     time.sleep(.5)
-    fio.shot(output / 'process.png', env, report)
+    scenes.shot(output / 'process.png', env, report)
     report['captures'].append({'name': 'process', 'bar': every()})
     report['checks'].append({'source_bar': source, 'process_bar': report['captures'][-1]['bar']})
 
@@ -660,19 +660,19 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
         return read_plist(state.read_text()) if state.exists() else {}
 
     def card(title):
-        fio.wait(lambda: read().get('shown') and read().get('kind') == 'card' and read().get('title') == title and card_rows(),
+        scenes.wait(lambda: read().get('shown') and read().get('kind') == 'card' and read().get('title') == title and card_rows(),
                  args.timeout, f'card {title}', process)
         time.sleep(.6)
         return read()
 
     def gone(what):
-        fio.wait(lambda: not card_rows(), args.timeout, f'card gone after {what}', process)
+        scenes.wait(lambda: not card_rows(), args.timeout, f'card gone after {what}', process)
 
     def hidden(what, before):
         # Hidden by the key though a card for the longer prefix follows
         # within which-key's secondary delay, too soon for a scene to
         # show none: the count of hides passed BEFORE, its count then.
-        fio.wait(lambda: (read().get('hides') or 0) > before, args.timeout,
+        scenes.wait(lambda: (read().get('hides') or 0) > before, args.timeout,
                  f'card hidden after {what} (hides stayed {before})', process)
 
     def placed(probe, corner='right'):
@@ -689,16 +689,16 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
     time.sleep(.5)
     keys('-M', 'ctrl', 'x', '-m', 'ctrl')
     time.sleep(1.2)
-    fio.shot(output / 'pending-no-card.png', env, report)
+    scenes.shot(output / 'pending-no-card.png', env, report)
     keys('-M', 'ctrl', 'g', '-m', 'ctrl')
     keys('-k', 'F8')
     time.sleep(.5)
     keys('-M', 'ctrl', 'x', '-m', 'ctrl')
-    fio.wait(lambda: read().get('shown') and read().get('kind') == 'panel' and card_rows(),
+    scenes.wait(lambda: read().get('shown') and read().get('kind') == 'panel' and card_rows(),
              args.timeout, 'grouped C-x panel', process)
     panel = card_rows()
     report['captures'].append({'name': 'grouped C-x', 'rows': panel, 'state': read()})
-    fio.shot(output / 'panel-cx.png', env, report)
+    scenes.shot(output / 'panel-cx.png', env, report)
     if (not panel[0].startswith('C-x  Workspace') or not panel[0].endswith('C-g  Dismiss')
             or not all(label in '\n'.join(panel[1:]) for label in ('Files', 'Buffers', 'Switch buffer'))):
         raise AssertionError(f'grouped C-x panel rows {panel}')
@@ -707,19 +707,19 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
     keys('-k', 'F9')
     keys('-M', 'ctrl', 'x', '-m', 'ctrl')
     cx = card('C-x')
-    fio.shot(output / 'card-cx.png', env, report)
+    scenes.shot(output / 'card-cx.png', env, report)
     shown = card_rows()
     report['captures'].append({'name': 'C-x', 'rows': shown, 'state': cx})
     placed(cx)
     if not any('+' in row for row in shown[1:]) or not any('switch-to-buffer' in row for row in shown):
         raise AssertionError(f'C-x card rows {shown}')
     keys('-M', 'ctrl', 'h', '-m', 'ctrl')
-    fio.wait(lambda: read().get('page') == 1 and card_rows(), args.timeout, 'C-h pages the card', process)
+    scenes.wait(lambda: read().get('page') == 1 and card_rows(), args.timeout, 'C-h pages the card', process)
     time.sleep(.6)
-    fio.shot(output / 'card-cx-page.png', env, report)
+    scenes.shot(output / 'card-cx-page.png', env, report)
     report['captures'].append({'name': 'C-x page 2', 'rows': card_rows()})
     keys('h')
-    fio.wait(lambda: read().get('command') == 'mark-whole-buffer', args.timeout, 'C-x C-h h runs C-x h', process)
+    scenes.wait(lambda: read().get('command') == 'mark-whole-buffer', args.timeout, 'C-x C-h h runs C-x h', process)
     gone('C-x C-h h')
     keys('-M', 'ctrl', 'g', '-m', 'ctrl')
     keys('-M', 'ctrl', 'x', '-m', 'ctrl')
@@ -735,7 +735,7 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
             time.sleep(.5)
         keys('-M', 'ctrl', title[-1], '-m', 'ctrl')
         probe = card(title)
-        fio.shot(output / f'{name}.png', env, report)
+        scenes.shot(output / f'{name}.png', env, report)
         report['captures'].append({'name': title, 'rows': card_rows(), 'state': probe})
         placed(probe)
         keys('-M', 'ctrl', 'g', '-m', 'ctrl')
@@ -744,7 +744,7 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
     time.sleep(.5)
     keys('-M', 'ctrl', 'x', '-m', 'ctrl')
     narrow = card('C-x')
-    fio.shot(output / 'card-narrow.png', env, report)
+    scenes.shot(output / 'card-narrow.png', env, report)
     report['captures'].append({'name': 'narrow', 'rows': card_rows(), 'state': narrow})
     (x, _), (width, _) = narrow['position'], narrow['size']
     if x < 0 or width > narrow['pane'][2] - narrow['pane'][0] and x + width > 1280:
@@ -759,7 +759,7 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
     card('C-x')
     keys('4')
     flip = card('C-x 4')
-    fio.shot(output / 'card-flip.png', env, report)
+    scenes.shot(output / 'card-flip.png', env, report)
     report['captures'].append({'name': 'flip', 'state': flip})
     placed(flip, 'left')
     keys('-M', 'ctrl', 'g', '-m', 'ctrl')
@@ -770,7 +770,7 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
     card('C-x')
     keys('4')
     flip_truncated = card('C-x 4')
-    fio.shot(output / 'card-flip-truncated.png', env, report)
+    scenes.shot(output / 'card-flip-truncated.png', env, report)
     report['captures'].append({'name': 'flip truncated', 'state': flip_truncated})
     # Point past the truncated row's edge is drawn at its last column, which
     # the card, inset in the pane, does not cover.
@@ -783,7 +783,7 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
 
 
 def scene_glyphs(text):
-    scene = fio.last_scene(text)
+    scene = scenes.last_scene(text)
     return (scene or {}).get('glyphs', [])
 
 
@@ -880,9 +880,9 @@ def check_layer_faces(args, output, report, env, process, faces_state, keys, gly
     row; and each run is painted in its face's colour."""
     gnu = romacs_menu(json.loads(lisp_string([l for l in (HERE / 'keymap_popup_faces.gnu').read_text().splitlines() if l and not l.startswith(';')][-1])))
     keys('-M', 'ctrl', 'c', '-m', 'ctrl', 'k')
-    fio.wait(faces_state.exists, args.timeout, 'fixture popup', process)
+    scenes.wait(faces_state.exists, args.timeout, 'fixture popup', process)
     time.sleep(1.5)
-    fio.shot(output / 'fixture.png', env, report)
+    scenes.shot(output / 'fixture.png', env, report)
     probe = read_plist(faces_state.read_text())
     runs = [tuple(run) for run in probe['runs']]
     title = [(t, f) for t, f, line, _, _ in runs if line == 0]
@@ -923,20 +923,20 @@ def check_child_frame(args, output, report, env, process, state, keys, glyphs, l
     def root(role):
         return rows([g for g in glyphs() if g.get('frame', 1) == 1], role)
 
-    fio.wait(state.exists, args.timeout, 'first popup', process)
+    scenes.wait(state.exists, args.timeout, 'first popup', process)
     state.unlink()
     keys('q')
     show_popup(keys)
-    fio.wait(state.exists, args.timeout, 'popup shown', process)
+    scenes.wait(state.exists, args.timeout, 'popup shown', process)
     probe = read_plist(state.read_text())
     report['probe'] = probe
 
     def popup_rows():
         return rows([g for g in glyphs() if g.get('frame', 1) != 1], 'Text')
 
-    fio.wait(lambda: any(text.strip() for _, text, _ in popup_rows()), args.timeout, 'popup painted', process)
+    scenes.wait(lambda: any(text.strip() for _, text, _ in popup_rows()), args.timeout, 'popup painted', process)
     time.sleep(1.5)
-    fio.shot(output / 'popup.png', env, report)
+    scenes.shot(output / 'popup.png', env, report)
     # The root frame's bands: its panes' headers (VM2-PANE-HEADER).
     shown = {'root_mode_lines': [(y, t) for y, t, _ in root('TabLine') + root('ModeLine')], 'popup_rows': [(y, t) for y, t, _ in popup_rows()]}
     report['captures'].append({'name': 'popup', **shown})
@@ -991,9 +991,9 @@ def check_child_frame(args, output, report, env, process, state, keys, glyphs, l
         report['checks'].append({'panel_title': lines[0], 'panel_rows': len(lines)})
     # The root frame's windows are as they were with the popup gone.
     keys('q')
-    fio.wait(lambda: not popup_rows(), args.timeout, 'popup gone', process)
+    scenes.wait(lambda: not popup_rows(), args.timeout, 'popup gone', process)
     time.sleep(1)
-    fio.shot(output / 'gone.png', env, report)
+    scenes.shot(output / 'gone.png', env, report)
     gone = [(y, t) for y, t, _ in root('TabLine') + root('ModeLine')]
     report['captures'].append({'name': 'gone', 'root_mode_lines': gone})
     if [y for y, _ in gone] != [y for y, _ in shown['root_mode_lines']]:
@@ -1095,7 +1095,7 @@ def run(args):
                     # (VM2-PANE-HEADER); a GNU band where a window has one.
                     return [text for _, text, _ in rows(glyphs(), 'TabLine') + rows(glyphs(), 'ModeLine')]
 
-                fio.wait(lambda: text_rows(), args.timeout, 'first frame', process)
+                scenes.wait(lambda: text_rows(), args.timeout, 'first frame', process)
                 if args.prompts:
                     time.sleep(1)
                     check_prompts(args, output, report, env, process, state, keys, glyphs)
@@ -1130,16 +1130,16 @@ def run(args):
                     report['status'] = 'PASS'
                     return 0
                 # Shown, dismissed and shown again, refitting.
-                fio.wait(state.exists, args.timeout, 'first popup fit', process)
+                scenes.wait(state.exists, args.timeout, 'first popup fit', process)
                 report['first_fit'] = state.read_text()
                 state.unlink()
                 keys('q')
                 show_popup(keys)
-                fio.wait(state.exists, args.timeout, 'popup fit', process)
-                fio.wait(lambda: mode_lines() and any('Navigate' in row for row in text_rows()),
+                scenes.wait(state.exists, args.timeout, 'popup fit', process)
+                scenes.wait(lambda: mode_lines() and any('Navigate' in row for row in text_rows()),
                          args.timeout, 'popup painted', process)
                 time.sleep(1.5)
-                fio.shot(output / 'popup.png', env, report)
+                scenes.shot(output / 'popup.png', env, report)
                 painted = glyphs()
                 report['captures'].append({'name': 'popup', 'rows': text_rows(), 'mode_lines': mode_lines()})
                 probe = read_plist(state.read_text())
