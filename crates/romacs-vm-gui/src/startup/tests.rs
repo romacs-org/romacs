@@ -91,6 +91,19 @@ fn real_results_and_rum_survive_collection() {
 }
 
 #[test]
+fn bare_workspace_shows_process_status_only_in_its_buffer() {
+    let mut vm = workspace(1);
+    printed(&mut vm, r#"(with-current-buffer "*scratch*"
+        (make-local-variable 'mode-line-process)
+        (setq mode-line-process '(:eval ":exited")))"#);
+    let frame = vm.frame_snapshot(1200, 800).expect("workspace frame");
+    for (window, expected) in frame.windows[..2].iter().zip([true, false]) {
+        let band = window.snapshot.mode_line.as_ref().expect("visible mode line");
+        assert_eq!(band.utf8.contains(":exited"), expected, "{}", band.utf8);
+    }
+}
+
+#[test]
 fn startup_publishes_mode_lines_and_the_stock_theme_s_faces() {
     let mut vm = workspace(1);
     let snapshot = vm.frame_snapshot(1200, 800).unwrap();
@@ -112,7 +125,7 @@ fn startup_publishes_mode_lines_and_the_stock_theme_s_faces() {
             &mut vm,
             "(with-current-buffer \"*VM evaluations*\" mode-line-format)"
         ),
-        "(\"-\" \"%z%*%+%@\" \"  \" \"%12b\" \"   \" \"%p L%l\" \"   \" \"[stand-in: no bindings.el]\" \"   evaluated at startup\")"
+        "(\"-\" \"%z%*%+%@\" \"  \" \"%12b\" \"   \" \"%p L%l\" mode-line-process \"   \" \"[stand-in: no bindings.el]\" \"   evaluated at startup\")"
     );
     // Each workspace buffer has its own format, as before the stand-in.
     for name in ["*scratch*", "*VM evaluations*"] {
@@ -419,7 +432,7 @@ fn loadup_mode_lines(name: &str, loadup: &'static str) -> (Vec<String>, Vec<Stri
 fn workspace_mode_lines_are_labelled_stand_ins_when_bindings_el_did_not_load() {
     let (bands, locals, global, gnu) = loadup_mode_lines("ml-stand-in", "(setq romacs-test-loadup-ran t)\n");
     assert!(!gnu);
-    let stand_in = r#""-" "%z%*%+%@" "  " "%12b" "   " "%p L%l" "   " "[stand-in: no bindings.el]""#;
+    let stand_in = r#""-" "%z%*%+%@" "  " "%12b" "   " "%p L%l" mode-line-process "   " "[stand-in: no bindings.el]""#;
     assert_eq!(locals, ["GLOBAL", "GLOBAL"]);
     assert_eq!(global, format!("({stand_in} \"   Rum / VM\")"));
     for (band, name) in bands.iter().zip([STARTUP_SCREEN]) {

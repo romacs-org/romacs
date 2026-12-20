@@ -87,6 +87,17 @@ def document_clip(stderr_text, expected_rows):
     return matches[0]
 
 
+def mode_line_box(stderr_text):
+    """The single pane's mode line in compositor pixels at 1x scale."""
+    scene = last_scene(stderr_text)
+    assert scene is not None, "no submitted scene for mode line"
+    clips = {tuple(g["clip"][k] for k in ("x", "y", "width", "height"))
+             for g in scene["glyphs"] if g["role"] == "ModeLine"}
+    assert len(clips) == 1, f"expected one mode line, got {clips}"
+    x, y, width, height = clips.pop()
+    return round(x), round(y), round(x + width), round(y + height)
+
+
 def shot(path, env, report):
     """Capture the private compositor for pixel comparison and visual review."""
     try:
@@ -165,6 +176,7 @@ def main():
                     r = rows(trace_text())
                     return "* Heading" in r and "λ body" in r and "- [ ] item" in r
 
+                wait(lambda: '"ready":true' in trace_text(), a.timeout, "native GUI ready", proc)
                 wait(shown, a.timeout, "notes.org text in the submitted frame", proc)
                 clip = document_clip(trace_text(), ORIGINAL.decode().splitlines())
                 report["document_clip"] = clip
@@ -179,6 +191,7 @@ def main():
                 assert notes.read_bytes() == ORIGINAL, "the file changed before C-x C-s"
                 report["modified_rows"] = rows(trace_text())[:6]
                 report["modified_document_rows"] = document_rows(trace_text(), clip)
+                mode_box = mode_line_box(trace_text())
                 shot(a.output / "modified.png", env, report)
                 # C-x C-s
                 # One wtype per chord: a single `wtype -M ctrl x s` delivered
@@ -206,10 +219,7 @@ def main():
                 report["modified_saved_changed_pixels"] = sum(pixel != (0, 0, 0) for pixel in difference.getdata())
                 assert report["modified_saved_changed_pixels"] > 0, "modified and saved screenshots have identical pixels"
                 difference.save(a.output / "modified-v-saved-diff.png")
-                mode_rows = [y for y in range(modified.height)
-                             if modified.getpixel((modified.width - 1, y)) == (80, 38, 154)]
-                assert mode_rows, "purple mode line missing from compositor pixels"
-                mode_box = (0, min(mode_rows), modified.width, max(mode_rows) + 1)
+                assert mode_line_box(trace_text()) == mode_box, "mode line moved on save"
                 mode_difference = difference.crop(mode_box)
                 report["mode_line_changed_pixels"] = sum(pixel != (0, 0, 0) for pixel in mode_difference.getdata())
                 report["mode_line_difference_bbox"] = mode_difference.getbbox()
@@ -231,6 +241,7 @@ def main():
                     proc = subprocess.Popen(cmd, env=env, cwd=work, stdin=subprocess.DEVNULL,
                                             stdout=blog, stderr=blog)
                     expected_rows = expected.decode().splitlines()
+                    wait(lambda: '"ready":true' in trace_text(), a.timeout, "reopened GUI ready", proc)
                     wait(lambda: all(row in rows(trace_text()) for row in expected_rows),
                          a.timeout, f"{label} document reappears after native reopen", proc)
                     reopened_clip = document_clip(trace_text(), expected_rows)

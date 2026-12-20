@@ -11,6 +11,8 @@
 ;;; Code:
 
 (fset 'romacs-gui--window-child (symbol-function 'window-child))
+;; As in bindings.el, allow a buffer's process indicator to use :eval.
+(put 'mode-line-process 'risky-local-variable t)
 ;; The default face's font: Iosevka at 14 points, which Romacs ships and
 ;; registers for itself (assets/fonts, ledger/divergences VM2-FONT-BUNDLED), so
 ;; every way of starting a session gets it without a launcher saying so;
