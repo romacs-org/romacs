@@ -4928,8 +4928,7 @@ DEFAULT_WORKFLOWS = tuple('host sockets reap session composer providers tools de
 
 
 def run_workflow(args, name, base):
-    """Workflow NAME's result, run in BASE."""
-    base.mkdir(exist_ok=True)
+    """Workflow NAME's result, run in BASE (agent_runner's process for it)."""
     try:
         return WORKFLOWS[name](args, base)
     except Exception as error:  # a workflow's failure is its result
@@ -4964,7 +4963,8 @@ def main():
     parser.add_argument('--codex-program')
     parser.add_argument('--jobs', type=int, default=agent_runner.default_jobs(), help='workflows at once (ROMACS_AGENT_JOBS)')
     args = parser.parse_args()
-    return agent_runner.run(args.workflow or DEFAULT_WORKFLOWS, run_workflow, sweep, args, Path(args.output))
+    # A workflow named twice runs once.
+    return agent_runner.run(dict.fromkeys(args.workflow or DEFAULT_WORKFLOWS), run_workflow, sweep, args, Path(args.output))
 
 
 if __name__ == '__main__':

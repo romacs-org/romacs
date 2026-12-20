@@ -1,7 +1,8 @@
 """agent_runner: workflows one at a time or several at once, each in its own
 base, process and session; their results in the order asked for, the files
-Forge reads; a crash fails only its own workflow, and nothing a workflow
-started outlives it."""
+Forge reads; a crash or a failed exit fails only its own workflow, and
+nothing a workflow started outlives it."""
+import atexit
 import contextlib
 import io
 import json
@@ -14,6 +15,7 @@ import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_runner  # noqa: E402
@@ -44,7 +46,6 @@ def sleeper(base, name, **options):
 
 def workflow(args, name, base):
     """A workflow for the tests: NAME says how it ends."""
-    base.mkdir()
     (base / 'ran').write_text(json.dumps({'pid': os.getpid(), 'started': time.time()}))
     if name.startswith('slow'):
         time.sleep(1.0)
@@ -61,6 +62,9 @@ def workflow(args, name, base):
         return {'ok': saw, 'outlived_the_crash': saw}
     if name == 'leaves':
         sleeper(base, 'in-session')
+    if name == 'exits-3':
+        # Its result written, its process then fails (a teardown's crash).
+        atexit.register(os._exit, 3)
     ran = json.loads((base / 'ran').read_text())
     (base / 'ran').write_text(json.dumps({**ran, 'ended': time.time()}))
     return {'ok': not name.startswith('bad'), 'base': str(base)}
@@ -147,6 +151,38 @@ class Run(unittest.TestCase):
         in_session, detached = self.pid(out, 'dies', 'in-session'), self.pid(out, 'dies', 'detached')
         self.assertEqual(sorted(dies['outlived']), sorted([in_session, detached]))
         self.assertFalse(alive(in_session) or alive(detached), 'nothing it started outlives run()')
+
+    def test_a_failed_exit_fails_its_workflow_whatever_it_wrote(self):
+        status, out, summary = self.run_all(['exits-3', 'good'], 2)
+        self.assertEqual(status, 1)
+        self.assertEqual(summary['exits-3'], {'ok': False, 'base': str(out / 'exits-3'), 'exit_code': 3})
+        self.assertEqual(agent_runner.report(summary), {'status': 'FAIL', 'failed': ['exits-3']})
+
+    def test_a_workflow_starting_while_another_is_cleaned_up(self):
+        # The first to end is held in its cleanup, unreaped, while the next
+        # starts in the freed place; both end cleanly, nothing left.
+        real, held = agent_runner.end_group, []
+
+        def end_group(pgid):
+            if not held:
+                held.append(time.time())
+                time.sleep(1.5)
+                held.append(time.time())
+            return real(pgid)
+        with mock.patch.object(agent_runner, 'end_group', end_group):
+            status, out, summary = self.run_all(['good', 'slow-a', 'slow-b'], 2)
+        self.assertEqual(status, 0)
+        self.assertTrue(all(row['ok'] and 'outlived' not in row for row in summary.values()), summary)
+        # good ends first; slow-b starts once slow-a's place frees, within good's cleanup.
+        self.assertLess(held[0], self.ran(out, 'slow-b')['started'])
+        self.assertLess(self.ran(out, 'slow-b')['started'], held[1])
+        self.assertFalse(any(alive(self.ran(out, name)['pid']) for name in summary))
+
+    def test_a_workflow_named_twice_is_refused(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'out'
+        with self.assertRaisesRegex(ValueError, 'good'):
+            agent_runner.run(['good', 'slow', 'good'], workflow, sweep, types.SimpleNamespace(jobs=2), out)
+        self.assertFalse(out.exists())
 
     def test_a_process_left_behind_fails_its_workflow(self):
         status, out, summary = self.run_all(['leaves', 'good'], 2)
