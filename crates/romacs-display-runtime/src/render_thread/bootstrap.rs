@@ -2,7 +2,7 @@ use romacs_display_protocol::px;
 use super::frame_stats::write_message;
 use super::gpu_startup::{PreparedGpu, request_device};
 use super::render_quality::RenderBackendProfile;
-use super::startup::{self, InitialWindowSize, RenderLoopError};
+use super::startup::{self, InitialWindowSize};
 use super::RenderApp;
 use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameNativeWindowState};
 use crate::render_thread::state::RenderGpuContext;
@@ -109,6 +109,9 @@ impl RenderApp {
     /// Install FRAME's native window, tell the evaluator its size, and
     /// give it a glyph atlas on the running device.
     fn activate_window(&mut self, frame: u64, native: GuiFrameNativeWindowState) {
+        // The init file can change Option while Metal acquires the window.
+        #[cfg(target_os = "macos")]
+        self.apply_option_key_policy(native.window.as_ref());
         let Some(gpu) = self.gpu.as_ref() else { return };
         let scale_factor = native.scale_factor;
         // Hints may have changed while the GPU was starting, after the
@@ -307,7 +310,7 @@ fn configure_surface(
         width: size.width,
         height: size.height,
         present_mode: crate::presentation::pacing::present_mode(&caps.present_modes),
-        alpha_mode: composite_alpha_mode(&caps.alpha_modes),
+        alpha_mode: composite_alpha_mode(&caps.alpha_modes, adapter.get_info().backend),
         view_formats: vec![],
         desired_maximum_frame_latency: crate::presentation::pacing::MAXIMUM_FRAME_LATENCY,
     };
@@ -316,14 +319,31 @@ fn configure_surface(
     config
 }
 
-/// The surface's composite mode: pre-multiplied alpha, which `alpha' and
-/// `alpha-background' need, else the surface's first mode, opaque in effect.
-pub(super) fn composite_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {
-    if modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
-        return wgpu::CompositeAlphaMode::PreMultiplied;
+/// Whether the compositor blends a surface of BACKEND composed in MODE as
+/// the pre-multiplied colour the renderer writes. Metal offers no
+/// `PreMultiplied`: its `PostMultiplied` is a `CAMetalLayer` that is not
+/// opaque, whose contents Core Animation always blends as pre-multiplied.
+/// Elsewhere `PostMultiplied` means straight alpha, which the renderer
+/// does not write.
+pub(super) fn blends_premultiplied(backend: wgpu::Backend, mode: wgpu::CompositeAlphaMode) -> bool {
+    match mode {
+        wgpu::CompositeAlphaMode::PreMultiplied => true,
+        wgpu::CompositeAlphaMode::PostMultiplied => backend == wgpu::Backend::Metal,
+        _ => false,
     }
-    write_message(format_args!("romacs: surface composites {modes:?}, not pre-multiplied alpha; frame transparency renders opaque"));
-    modes[0]
+}
+
+/// A surface of BACKEND's composite mode, of its MODES: one that blends
+/// pre-multiplied colour, which `alpha' and `alpha-background' need, else
+/// the first, opaque in effect.
+pub(super) fn composite_alpha_mode(modes: &[wgpu::CompositeAlphaMode], backend: wgpu::Backend) -> wgpu::CompositeAlphaMode {
+    let blending = [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied]
+        .into_iter()
+        .find(|mode| modes.contains(mode) && blends_premultiplied(backend, *mode));
+    blending.unwrap_or_else(|| {
+        write_message(format_args!("romacs: surface composites {modes:?}, not pre-multiplied alpha; frame transparency renders opaque"));
+        modes[0]
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -343,6 +363,17 @@ pub(crate) fn build_render_event_loop(display: &super::DisplaySelection) -> Resu
         )
     })?;
     build_render_event_loop_wayland_stream(stream, socket)
+}
+
+/// macOS's event loop, on AppKit: a regular application, in the Dock and
+/// frontmost, even when started from a terminal and not from a bundle, with
+/// winit's application menu (About, Services, Hide, Quit).
+#[cfg(target_os = "macos")]
+pub(crate) fn build_render_event_loop(_display: &super::DisplaySelection) -> Result<EventLoop, String> {
+    use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+    let mut builder = EventLoop::builder();
+    builder.with_activation_policy(ActivationPolicy::Regular).with_default_menu(true);
+    builder.build().map_err(|error| format!("Cannot open the macOS window server: {error}"))
 }
 
 /// The caller retains an owned socket duplicate for cancellation of the actual
@@ -375,17 +406,19 @@ pub(crate) fn run_render_loop_current_thread(
     comms: RenderComms,
     size: InitialWindowSize,
     title: String,
-) -> Result<super::RenderLoopExit, RenderLoopError> {
+    end: super::SessionEnd,
+) -> ! {
     tracing::info!("Render thread entering winit event loop");
     let exit_input = comms.input_interrupt.is_none().then(|| comms.input_tx.clone());
-    let result = startup::run(event_loop, RenderApp::new(comms, size.width, size.height, title));
-    // A live evaluator sees end-of-input and a separate interrupt. A fake
-    // window close would ask it to confirm quitting on a dead display,
-    // or to hide just one window of a server. Never wait for queue space.
-    if let Some(exit_input) = exit_input {
-        let _ = exit_input.try_send(InputEvent::WindowClose { emacs_frame_id: 0 });
-    }
-    result
+    let end: super::SessionEnd = Box::new(move |result| {
+        // Live evaluators handle display loss separately. A fake close
+        // would prompt on a dead display or hide a single server window.
+        if let Some(input) = exit_input {
+            let _ = input.try_send(InputEvent::WindowClose { emacs_frame_id: 0 });
+        }
+        end(result)
+    });
+    startup::run(event_loop, RenderApp::new(comms, size.width, size.height, title), end)
 }
 
 fn report_adapter(adapter: &wgpu::Adapter, device: &wgpu::Device) -> (wgpu::Backend, RenderBackendProfile) {
@@ -412,4 +445,25 @@ fn report_adapter(adapter: &wgpu::Adapter, device: &wgpu::Device) -> (wgpu::Back
         );
     }
     (info.backend, profile)
+}
+
+#[cfg(test)]
+mod composite_alpha_tests {
+    use super::*;
+    use wgpu::Backend::{Metal, Vulkan};
+    use wgpu::CompositeAlphaMode::{Inherit, Opaque, PostMultiplied, PreMultiplied};
+
+    #[test]
+    fn metal_blends_its_post_multiplied_layer_as_pre_multiplied() {
+        assert_eq!(composite_alpha_mode(&[Opaque, PostMultiplied], Metal), PostMultiplied);
+        assert!(blends_premultiplied(Metal, PostMultiplied));
+    }
+
+    #[test]
+    fn elsewhere_only_pre_multiplied_blends() {
+        assert_eq!(composite_alpha_mode(&[Opaque, PreMultiplied, PostMultiplied], Vulkan), PreMultiplied);
+        assert_eq!(composite_alpha_mode(&[Inherit, PostMultiplied], Vulkan), Inherit);
+        assert!(!blends_premultiplied(Vulkan, PostMultiplied));
+        assert!(!blends_premultiplied(Metal, Opaque));
+    }
 }

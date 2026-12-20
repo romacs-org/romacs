@@ -396,6 +396,19 @@ read nested in another's restores the outer one's.")
 
 ;;;; command_loop_1 (the step, its prologue and its turn are Rust)
 
+(defun romacs-macos-power-off ()
+  "Answer macOS's request to quit: offer to save, and end the session.
+Run `save-buffers-kill-emacs'; when it returns, or a quit or an error
+leaves it, without ending the session, tell the display the request is
+declined (`romacs--decline-quit'), so a logout waiting on Romacs stops."
+  (interactive)
+  (unwind-protect
+      (cond ((fboundp 'save-buffers-kill-emacs) (save-buffers-kill-emacs))
+            ;; The standalone workspace confirms dirty files and terminals.
+            ((fboundp 'romacs-gui-application-quit)
+             (romacs-gui-application-quit)))
+    (romacs--decline-quit)))
+
 (defun romacs--special-event (event)
   "keyboard.c read_char for a special EVENT such as (focus-in FRAME): run
 its `special-event-map' binding at once, outside any key sequence, with

@@ -37,11 +37,22 @@ pub enum PassInput {
     Yield,
 }
 
-/// Whether EVENT is a keyboard event (press or release), unwrapping `Tracked`.
+/// Whether EVENT is a native quit that needs an `AppKit` reply.
+#[must_use]
+pub fn application_quit(event: &InputEvent) -> bool {
+    use romacs_display_runtime::host_types::FrontendKey;
+    match event {
+        InputEvent::Tracked { event, .. } => application_quit(event),
+        InputEvent::Key { key: FrontendKey::Event("ns-power-off"), pressed: true, .. } => true,
+        _ => false,
+    }
+}
+
+/// Whether EVENT is a discardable keyboard event, unwrapping `Tracked`.
 fn is_key_event(event: &InputEvent) -> bool {
     match event {
         InputEvent::Tracked { event, .. } => is_key_event(event),
-        InputEvent::Key { .. } => true,
+        InputEvent::Key { .. } => romacs_display_runtime::thread_comm::is_discardable_user_input(event),
         _ => false,
     }
 }
@@ -95,7 +106,7 @@ pub fn next_pass_input(
     if live && vm.unread_pending() {
         let quit = queue.iter().position(|event| crate::quit::is_quit_char(event)
             && crate::native::event_root(event).is_none_or(|id| vm.root_size(id).is_some()));
-        let terminal = || queue.iter().position(|event| is_window_close(event)
+        let terminal = || queue.iter().position(|event| application_quit(event) || is_window_close(event)
             && crate::native::event_root(event).is_none_or(|id| vm.last_visible_root(id)));
         if let Some(pos) = quit.or_else(terminal) {
             vm.clear_unread_events();
@@ -649,6 +660,9 @@ mod tests {
         assert!(matches!(got, PassInput::Host(ref ev) if crate::quit::is_quit_char(ev)));
         assert!(!vm.unread_pending());
     }
+
+    #[path = "application_quit.rs"]
+    mod application_quit_tests;
 
     #[test]
     fn queued_quit_and_window_close_preempt_unread_spin() {

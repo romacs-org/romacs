@@ -591,6 +591,7 @@ class Select(unittest.TestCase):
         tests.remove('romacs-vm-gui::compiled_lisp_install')
         self.assertTrue(tests <= impact.PATH_GATED.keys())
         for path in ('expand/flow.rs', 'expand/places.rs', 'compile.rs', 'loader/file.rs', 'world/store/keyed.rs',
+                     'world/arena.rs', 'compiled_lisp/identity.rs',
                      'host/env.rs', 'host/isolate.rs',
                      'prim/leaf/compiled_lisp.rs', 'prims/compiled_lisp.rs', 'prim/leaf/kind.rs', 'vm_display.rs'):
             found = self.select('crates/romacs-vm/src/' + path, landing=True)
@@ -696,9 +697,9 @@ class Select(unittest.TestCase):
     def test_default_and_explicit_non_landing_keep_the_same_json_bytes(self):
         # Digests of the selector's JSON, including field order and whitespace.
         cases = {
-            'crates/romacs-vm/src/gc.rs': '298d2cc3c2708e398a6ee7d8a86c14b5ac2a5309dad5c1b225f5a3ccdf80e33b',
-            'lisp/vm/insdel.el': '3a05f30a41510aefb017075d26101177defc1a90e69a186626839ddb009acb39',
-            'crates/romacs-vm-gui/src/loading.rs': '41859e26b93163c7261108efe7417ffabcd6a0943b083c86719e4b55b8af272e',
+            'crates/romacs-vm/src/gc.rs': '06e632d9106ef6fb04024b9d22e1db2a31741bea0a4dbd12c4e1b50d50cd9b93',
+            'lisp/vm/insdel.el': '6e4cbfdacad9f9d0afe1074e2edc4c6cc3da819117cde601206539c445e33cc7',
+            'crates/romacs-vm-gui/src/loading.rs': 'ce0d94919ad39e0707bb8acfdca0b729e60a4ff847ef43ae2bc9919d86ef6e3b',
             'crates/romacs-vm-gui/harness/live_oracle.py': '85add523a815d87a0618cb009358b603d3f6ccf2fe3bd5d3393ecb92ec65af0b',
             'lisp/emacs-lisp/macroexp.el': '81629355fd476b4cc5d5ac7f31ec7e57c4395fe2e3054df12a073f64494db652',
             'crates/romacs-vm/src/compiled_lisp/tree.rs': '0270bb2c39d34e3ef320360d75a120acfea19bc93a0933c2ecade03d8276fe2e',

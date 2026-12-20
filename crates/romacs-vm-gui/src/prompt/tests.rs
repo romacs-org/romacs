@@ -478,6 +478,11 @@ fn a_key_taken_behind_a_click_meets_the_stall() {
 fn special_events_are_not_pending_input() {
     let model = InputEvent::Model { id: 3, event: romacs_display_protocol::model::ModelEvent::Readiness { current: true, rev: 1, req: 0 } };
     let focus = InputEvent::WindowFocus { focused: true, emacs_frame_id: 0 };
+    let quit = InputEvent::Key {
+        key: romacs_display_runtime::host_types::FrontendKey::Event("ns-power-off"),
+        modifiers: 0, pressed: true, emacs_frame_id: 0,
+    };
+    assert!(application_quit(&quit) && special(&quit));
     assert!(special(&model) && special(&focus));
     assert!(!special(&InputEvent::WindowClose { emacs_frame_id: 0 }));
 }

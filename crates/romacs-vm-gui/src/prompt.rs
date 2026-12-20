@@ -320,6 +320,8 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
     }
 }
 
+pub use romacs_vm_gui::presentation::application_quit;
+
 /// Whether EVENT is a special event a read runs and never returns
 /// (focus, a native model's): GNU's `input-pending-p` leaves them out
 /// (`readable_events` with `READABLE_EVENTS_FILTER_EVENTS`), so they neither
@@ -328,7 +330,7 @@ fn special(event: &InputEvent) -> bool {
     match event {
         InputEvent::Tracked { event, .. } => special(event),
         InputEvent::WindowFocus { .. } => true,
-        event => surface_special(event),
+        event => application_quit(event) || surface_special(event),
     }
 }
 
