@@ -390,6 +390,10 @@ impl RingStore {
         Ok(store)
     }
 
+    pub fn session_dir(&self) -> &Path {
+        &self.status.dir
+    }
+
     pub fn publish_status(&self) -> Result<(), String> {
         let status = self.status.json(super::now());
         super::write_atomic(&self.status.dir.join("status.json"), &status.to_string())
