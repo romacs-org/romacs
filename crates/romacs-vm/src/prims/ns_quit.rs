@@ -10,6 +10,6 @@ use super::Value;
 // without a display.
 defsubr! { name = "romacs--decline-quit", gnu = "romacs:display", effect = Global,
 fn decline_quit(cx) {
-    let taken = cx.vm_mut().ui.with_window_system(crate::display_host::DisplayHost::decline_quit).unwrap_or(false);
+    let taken = cx.vm_mut().ui.with_display(|display| display.host.decline_quit()).unwrap_or(false);
     Ok(if taken { Value::TRUE } else { Value::NIL })
 }}

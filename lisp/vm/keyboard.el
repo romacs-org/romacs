@@ -403,10 +403,9 @@ leaves it, without ending the session, tell the display the request is
 declined (`romacs--decline-quit'), so a logout waiting on Romacs stops."
   (interactive)
   (unwind-protect
-      (if (fboundp 'save-buffers-kill-emacs)
-          (save-buffers-kill-emacs)
-        ;; The standalone workspace has no files.el.
-        (kill-emacs))
+      (cond ((fboundp 'save-buffers-kill-emacs) (save-buffers-kill-emacs))
+            ;; The standalone workspace confirms dirty files and terminals.
+            ((fboundp 'romacs-gui-quit) (romacs-gui-quit)))
     (romacs--decline-quit)))
 
 (defun romacs--special-event (event)

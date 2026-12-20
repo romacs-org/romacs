@@ -251,17 +251,31 @@ fn focus_events_during_a_read_run_their_binding_and_are_not_input() {
     assert_eq!(eval(&mut vm, "(reverse focus-log)"), "((focus-out t) (focus-in t t))");
 }
 
+struct QuitDisplay(Rc<std::cell::Cell<usize>>);
+
+impl romacs_vm::DisplayHost for QuitDisplay {
+    fn window_system(&self) -> &'static str { "pgtk" }
+    fn display_name(&self) -> String { String::new() }
+    fn list_fonts(&mut self, _: &romacs_vm::FontQuery) -> Vec<romacs_vm::FontEntity> { vec![] }
+    fn font_families(&mut self) -> Vec<String> { vec![] }
+    fn open_font(&mut self, _: &romacs_vm::FontEntity, _: i64) -> Option<romacs_vm::OpenedFont> { None }
+    fn char_font(&mut self, _: &romacs_vm::FaceFont, _: char) -> Option<(romacs_vm::OpenedFont, u32)> { None }
+    fn decline_quit(&mut self) -> bool { self.0.set(self.0.get() + 1); true }
+}
+
 #[test]
 fn application_quit_answers_during_a_prefix_without_taking_its_suffix() {
     let quit = HostEvent::Key(CommandEvent::Named("ns-power-off".into()));
     let (mut vm, _) = vm_with(vec![key('\u{18}'), quit, key('\u{6}'), RET], false);
+    // --gnu-lisp attaches the host without opening the display.
+    let answers = Rc::new(std::cell::Cell::new(0));
+    vm.set_display_host(Some(Box::new(QuitDisplay(answers.clone()))));
     let read = "(progn
         (define-key (current-global-map) [24 6] 'find-file)
-        (setq answered nil)
         (defun save-buffers-kill-emacs () nil)
-        (defun romacs--decline-quit () (setq answered t))
-        (let ((keys (read-key-sequence-vector nil))) (list keys (key-binding keys) answered)))";
-    assert_eq!(eval(&mut vm, read), "([24 6] find-file t)");
+        (let ((keys (read-key-sequence-vector nil))) (list keys (key-binding keys))))";
+    assert_eq!(eval(&mut vm, read), "([24 6] find-file)");
+    assert_eq!(answers.get(), 1);
 }
 
 /// What a special event's binding changes is painted before the read blocks

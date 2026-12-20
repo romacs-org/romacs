@@ -228,11 +228,7 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
     }
 }
 
-/// A native application quit needs a reply even during startup.
-pub fn application_quit(event: &InputEvent) -> bool {
-    use romacs_display_runtime::host_types::FrontendKey;
-    matches!(event, InputEvent::Key { key: FrontendKey::Event("ns-power-off"), pressed: true, .. })
-}
+pub use romacs_vm_gui::presentation::application_quit;
 
 /// Whether EVENT is a special event a read runs and never returns
 /// (focus, a native model's): GNU's `input-pending-p` leaves them out
