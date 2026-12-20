@@ -1,0 +1,158 @@
+#+title: Moving from GNU Emacs
+
+* Bring your configuration over a piece at a time
+
+Romacs runs Emacs Lisp. Start with a separate init so you can keep
+using GNU Emacs while you test your configuration.
+
+1. Run =romacs -q= to try the built-in settings. For a closer look at
+   which changes come from =romacs-defaults-mode=, compare =romacs -Q=.
+2. Create =init.el= in =~/.config/romacs/= (or =romacs/= under an
+   absolute =XDG_CONFIG_HOME=). Romacs skips GNU's init files under
+   =~/.emacs.d/= and =~/.config/emacs/=, as well as =~/.emacs= and the
+   =early-init.el= step. Move settings that still apply into =init.el=.
+   Packages have already been activated by the time it runs.
+3. Copy a few settings, key bindings or hooks at a time. Start a fresh
+   =romacs= after each change. Check bindings with =C-h k= and options
+   with =C-h v=. If startup fails, see [[file:getting-started.org][Getting started]] for recovery
+   and bug reports.
+4. For your own libraries, copy the Lisp source into a =lisp/= directory
+   beside the new init. Check for hard-coded paths back into GNU's
+   configuration, including paths to generated files.
+
+For example, put this in =lisp/my-editing.el=.
+
+#+begin_src emacs-lisp
+(setq-default fill-column 80)
+(provide 'my-editing)
+#+end_src
+
+Then put these forms in =init.el=.
+
+#+begin_src emacs-lisp
+(add-to-list 'load-path (expand-file-name "lisp" user-emacs-directory))
+(require 'my-editing)
+#+end_src
+
+In a fresh session, =M-: (featurep 'my-editing) RET= should give =t=.
+If you share a library between the two systems, keep its setup in the
+library and load it from each init. This lets each system keep its own
+package directory and history.
+
+* Packages and settings
+
+- Reinstall packages with =M-x package-install= or supply their =.el=
+  sources. Leave GNU's =.elc= files and native compilation cache behind.
+  Romacs [[file:../ledger/divergences/VM2-LOAD-SURFACE.md][compiles Lisp for its own VM]]. Interactive downloads run in the
+  background so you can keep working. Wait for installation to finish
+  before using the package. The default package directory is =elpa/=
+  beside your init.
+- Put persistent preferences in your init. =M-x customize-option= shows
+  help. The [[file:../ledger/divergences/VM2-NO-CUSTOMIZE.md][Customize savers]] leave your files alone so you own the Lisp
+  that recreates your setup. Review any settings from a separate
+  =custom-file= and bring over the ones you want. Use =M-x load-theme=
+  to try a [[file:themes.org][theme]].
+- Packages that require GNU Lisp threads need changes. Romacs keeps
+  live buffers on the main VM and runs [[file:../ledger/divergences/VM2-THREAD1.md][workers]] on snapshots so two
+  Lisp threads can't race over the same buffer.
+
+* What changes in daily use
+
+** Windows and keys
+
+- With no file to visit, you start on =*Romacs*= so you can open a file, pick
+  an editing style or start an agent immediately. =*scratch*= is still
+  available through =C-x b=. The agent board shares the =C-x C-a=
+  prefix with the debugger so its control-key bindings remain available.
+- Romacs renders its own windows on Wayland and X11. There is no =-nw=
+  session or terminal mouse protocol. Use =--batch= for scripts. The
+  window system doesn't deliver [[file:../ledger/divergences/VM2-DND1.md][file drops]] to Lisp, so use =C-x C-f=
+  to open a file.
+- The bundled Iosevka font and =default= theme give a fresh install
+  predictable character widths and contrast. On Omarchy, Romacs can
+  follow desktop theme changes. A [[file:../ledger/divergences/VM2-PANE-HEADER.md][pane header]] combines the buffer name,
+  status and other header text to leave more room for the buffer.
+  Try =(romacs-pane-header-mode -1)= to bring the mode line back.
+- Ctrl+i, Ctrl+m and Ctrl+[ can have [[file:../ledger/divergences/VM2-GUI-KEYS.md][their own bindings]] because the
+  GUI can distinguish them from Tab, Return and Escape. The usual
+  translations still apply when an explicit binding doesn't take over.
+- Key hints, messages, the calendar and completion appear over the
+  frame so a prompt doesn't resize your windows or a running terminal.
+  Completion uses fuzzy matching so the same abbreviation works across
+  prompts. Try =(romacs-complete-mode -1)= for a conventional
+  minibuffer line.
+- Help indexes unloaded libraries in the background so typing a prefix
+  doesn't load every matching file. Built-in definitions point to Rust
+  source, which a binary installation may lack.
+
+** Editing and saving
+
+- [[file:../lisp/session/romacs-defaults.el][Interactive defaults]] pair delimiters, show relative line numbers in
+  programming buffers and wrap at words, even in narrow splits. Motion
+  follows visible rows so you can work through a long paragraph one
+  screen line at a time. List buffers highlight the current row to
+  keep your place across columns.
+- In this source tree, Left and Right follow the [[file:../ledger/divergences/VM2-VISUAL1.md][displayed order]] of
+  mixed-direction text. Backspace and Delete work on [[file:../ledger/divergences/VM2-GRAPHEME-DELETE.md][grapheme clusters]]
+  to keep combining accents with their letters. Both changes came
+  after the 0.3.0 release.
+- =C-s= can show a list of matches so you can pick an occurrence
+  outside the window. Down opens the list, Tab adds a filter and
+  =C-q TAB= searches for a literal tab. =C-g= returns to the starting
+  position even on a failed search. Use =(romacs-search-mode -1)=
+  for GNU [[file:../ledger/divergences/LISP-SEARCH.md][incremental search]].
+- Romacs remembers recent files, prompt history and positions so you
+  can resume work. It refreshes unmodified buffers when files change
+  on disk. A kill preserves the previous clipboard contents and avoids
+  duplicate entries to keep pasted text within reach.
+- To keep working directories clean, backups go under =backups/=
+  beside the init, and idle [[file:../lisp/session/restart/romacs-checkpoint.el][checkpoints]] collect unsaved buffers for
+  crash recovery. By default Romacs creates neither per-file =#name#=
+  auto-saves nor =.#name= locks. Another editor may have no warning
+  that you're editing the same file. Set =(setq create-lockfiles t)=
+  if you rely on those warnings.
+- Spelling checks visible text against Hunspell dictionaries in a
+  worker so it doesn't start an external spelling program or stall
+  typing. The word at point waits until you move on.
+
+** Files, languages and tools
+
+- Romacs bundles [[file:../ledger/divergences/VM2-TREESIT-BUNDLED.md][Tree-sitter grammars]] so syntax-aware modes work on
+  first launch. Expect =c-ts-mode= and =python-ts-mode=, for example.
+  Check =major-mode= before porting hooks. Eglot connects in the
+  background so opening a file needn't wait for a language server.
+- Markdown uses =romacs-markdown-mode= to share one CommonMark and
+  GitHub Flavored Markdown parser. XML uses the SGML editor's XML
+  support to keep one markup editor. It lacks nXML schema completion
+  and validation.
+- Org starts with headings open and the file property drawer folded
+  to show the document while keeping file IDs out of the way. Return
+  follows links and source blocks preserve indentation so examples
+  stay as written.
+- =M-x romacs-term= uses Alacritty in place of GNU's =term.el= so
+  terminal applications can use modern keyboard and mouse protocols.
+  Use =C-c C-j= to switch between terminal input and navigation.
+- Remote files use a [[file:../ledger/divergences/LISP-TRAMP.md][shared connection]] for file operations
+  and processes to avoid repeated shell round trips. Only a subset of
+  TRAMP methods is available.
+- Web links use the Chromium browser for full web pages in place of
+  EWW and xwidgets. PDFs open one page at a time in =documents-mode=
+  so opening a large book doesn't require converting the entire file.
+  A separate process contains failures in the PDF library.
+- The built-in mail reader and composer share Romacs's mail service.
+  Programs using =auth-source= check the password store before
+  authinfo and netrc so they can reuse credentials managed by =pass=.
+
+** What's left out
+
+Romacs omits tools with no bundled callers, including ERC, Speedbar,
+WebJump, Strokes, VCursor, SOAP and [[file:../ledger/divergences/LISP-NET-LEGACY.md][several networking libraries]].
+To reduce the amount of static data shipped, it keeps the English
+tutorial, omits GNU release NEWS and translated tutorials, and trims
+the [[file:../ledger/divergences/LISP-LEIM-CHINESE.md][Chinese input tables]] to Pinyin (=chinese-py=) and tone marks
+(=chinese-sisheng=). To avoid sending Romacs bugs to GNU maintainers,
+=report-emacs-bug= has no default mail address. File reports on
+[[https://github.com/romacs-org/romacs/issues][the Romacs issue tracker]].
+
+For individual decisions, package compatibility and limitations, see
+the [[file:../ledger/divergences/README.md][divergence ledger]] and its [[file:../ledger/divergences/][entries by subject]].
