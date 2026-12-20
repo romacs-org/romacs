@@ -227,6 +227,27 @@ def base_files(root, base, files, into):
     return written
 
 
+def style_only(files):
+    """Review raw sizes, including inherited libraries and standalone extensions."""
+    import lisp_functions
+    incomplete = over = False
+    for path in files:
+        try:
+            text = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeError) as exc:
+            print(f'{name(path)}:1: error: {exc}; fix: supply readable UTF-8 Lisp', file=sys.stderr)
+            incomplete = True
+            continue
+        for item in lisp_functions.style.findings(name(path), text):
+            print(f"{item['file']}:{item['line']}: {item['level']}: {item['rule']} "
+                  f"{item['symbol']}: {item['message']}")
+            if item['rule'] == 'style-incomplete':
+                incomplete = True
+            else:
+                over = True
+    return 2 if incomplete else int(over)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('files', nargs='+', type=Path)
@@ -234,7 +255,13 @@ def main():
     parser.add_argument('--base', help='git revision to compare with; default the merge-base with $ROMACS_BASE (beta)')
     parser.add_argument('--all', action='store_true', help='show every finding, not only what the change adds')
     parser.add_argument('--timeout', type=float, default=300)
+    parser.add_argument('--style-only', action='store_true',
+                        help='check size rules without a host, Git or evaluation (0 clean, 1 over, 2 incomplete)')
     args = parser.parse_args()
+    if args.style_only:
+        if args.base or args.all:
+            parser.error('--style-only checks snapshots without comparing a base')
+        return style_only(dict.fromkeys(path.resolve() for path in args.files))
     binary = host(args.binary)
     if not os.access(binary, os.X_OK):
         parser.error(f'no host at {binary}: pass --binary, or build one with cargo build --profile gate -p romacs-vm-gui')
