@@ -53,8 +53,7 @@ next `romacs' shows the window again."
   "Hook run after the server's window closed and the session goes on.")
 
 (cl-defstruct (romacs-server--client (:constructor romacs-server--client-make))
-  "A native client waiting on files: its held request, its peer, and the
-buffers it still waits on."
+  "A held native request waiting on a window or files."
   handle peer opening (pending (make-hash-table :test #'eq)))
 
 (defvar romacs-server--waiters (make-hash-table :test #'eq)
@@ -64,7 +63,8 @@ buffers it still waits on."
 (defvar romacs-server--openings (make-hash-table :test #'eql)
   "Outstanding Show id to (STATUS . CLIENTS).
 STATUS is pending until the host succeeds (nil) or returns an error
-string, possibly while the request is still visiting its files.")
+string, possibly while the request is still visiting its files.
+CLIENTS maps native waiters to their request kind and GNU processes to t.")
 (defvar romacs-server--order nil
   "The first of the buffers native clients wait on, in the order they
 asked for them: a doubly linked list of [PREVIOUS NEXT BUFFER] nodes.")
@@ -136,13 +136,16 @@ checks so that sockets keep their short /tmp names on macOS."
                  (romacs-server--release buffer))))
            (romacs-server--client-pending client)))
 
-(defun romacs-server--finish (client &optional failure)
-  "Answer CLIENT with FAILURE or, once its window and files are done, success."
+(defun romacs-server--finish (client &optional failure kind)
+  "Answer CLIENT with FAILURE or finish its request of KIND when ready."
   (when (or failure (and (not (romacs-server--client-opening client))
                          (zerop (hash-table-count (romacs-server--client-pending client)))))
     (romacs-server--detach client)
     (romacs-mcp-reply (romacs-server--client-handle client)
-                      (unless failure (romacs-mcp--object "done" t)) failure)))
+                      (unless failure
+                        (if (eq kind 'ask) (romacs-server--ask)
+                          (romacs-agent-rpc-object "done" t)))
+                      failure)))
 
 (defun romacs-server--fail-emacsclient (proc failure)
   "Report FAILURE to PROC without giving up the session's buffers or frame."
@@ -166,12 +169,12 @@ checks so that sockets keep their short /tmp names on macOS."
   (when-let* ((opening (gethash id romacs-server--openings)))
     (remhash id romacs-server--openings)
     (setcar opening failure)
-    (maphash (lambda (client _)
+    (maphash (lambda (client kind)
                (condition-case err
                    (if (processp client)
                        (when failure (romacs-server--fail-emacsclient client failure))
                      (setf (romacs-server--client-opening client) nil)
-                     (romacs-server--finish client failure))
+                     (romacs-server--finish client failure kind))
                  (error (message "Window client reply failed: %s" (error-message-string err)))))
              (cdr opening))
     (clrhash (cdr opening))))
@@ -196,12 +199,13 @@ A waiter whose last buffer this was is answered."
              waiters)
     t))
 
-(defun romacs-server--wait (handle peer buffers &optional opening)
-  "Make HANDLE from PEER wait for OPENING and for BUFFERS to be done."
+(defun romacs-server--wait (handle peer buffers &optional opening kind)
+  "Make HANDLE from PEER wait for OPENING and for BUFFERS to be done.
+KIND defaults to `frame'.  An `ask' waits only for OPENING."
   (let ((client (romacs-server--client-make :handle handle :peer peer)))
     (when (eq (car opening) 'pending)
       (setf (romacs-server--client-opening client) opening)
-      (puthash client t (cdr opening)))
+      (puthash client (or kind 'frame) (cdr opening)))
     (dolist (buffer buffers)
       (puthash buffer t (romacs-server--client-pending client))
       (let ((waiters (or (gethash buffer romacs-server--waiters)
@@ -318,7 +322,12 @@ their buffers' names, or with `wait' once every one is done."
 checkpoint goes with it (`romacs-checkpoint--exit-confirmed')."
   (let ((romacs-checkpoint--exit-confirmed t)) (kill-emacs)))
 
-(defun romacs-server--stop (_peer params)
+(defun romacs-server--ask ()
+  "Schedule the save questions after replying to the stop request."
+  (run-at-time 0 nil #'save-buffers-kill-emacs)
+  (romacs-agent-rpc-object "stopping" "asking in the window"))
+
+(defun romacs-server--stop (peer params)
   "`romacs/stop': end the session after answering.  SAVE `all' saves every
 modified file buffer and refuses to end while one stays unsaved; `none'
 discards; `ask' shows the window and asks there, as `C-x C-c' would."
@@ -340,8 +349,9 @@ discards; `ask' shows the window and asks there, as `C-x C-c' would."
        ;; window to be answered in.
        (unless (romacs--native-window 'show)
          (error "No window to ask in; use --stop=all or --stop=none"))
-       (run-at-time 0 nil #'save-buffers-kill-emacs)
-       (romacs-mcp--object "stopping" "asking in the window"))
+       (if-let* ((opening (romacs-server--opening)))
+           (romacs-server--wait (romacs-mcp-hold) peer nil opening 'ask)
+         (romacs-server--ask)))
       (_ (error "SAVE is ask, all or none")))))
 
 ;;; emacsclient
