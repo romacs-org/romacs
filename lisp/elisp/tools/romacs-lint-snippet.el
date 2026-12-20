@@ -32,7 +32,7 @@ Pass ON-ERROR to the shared reader."
 (defun romacs-lint-snippet--definition (form)
   "Return (NAME . ARITY) for a plain defun FORM."
   (when (eq (car-safe form) 'defun)
-    (unless (and (cadr form) (symbolp (cadr form)) (cddr form)
+    (unless (and (proper-list-p form) (cadr form) (symbolp (cadr form)) (cddr form)
                  (proper-list-p (nth 2 form)) (cl-every #'symbolp (nth 2 form)))
       (user-error "Expected (defun NAME (ARGS...) BODY...)"))
     (cons (cadr form) (romacs-lint--arglist-arity (nth 2 form)))))

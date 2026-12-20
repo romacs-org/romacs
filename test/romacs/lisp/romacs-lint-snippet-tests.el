@@ -77,6 +77,8 @@
                   "(defun draft (x) (declare (indent 1)) (car))") '("arity"))))
 
 (ert-deftest romacs-lint-snippet-malformed ()
+  (dolist (code '("(defun . 1)" "(defun draft . 1)" "(defun draft (x) . 1) (draft)"))
+    (should-error (romacs-lint-code code) :type 'user-error))
   (dolist (code '("(setq 1 2)" "(let ((1 2)) 3)" "(let* ((1 2)) 3)" "#'(lambda (1) 2)"))
     (should (equal (romacs-lint-snippet-tests--rules (concat code " (car)"))
                    '("malformed" "arity")))))
