@@ -171,6 +171,35 @@
     (romacs-agent--index child)
     child))
 
+(ert-deftest romacs-agent-notify-last-child-around-parent-attach ()
+  (dolist (before-ack '(t nil))
+    (romacs-agent-notify-tests--with
+      (setq focus nil)
+      (let ((child (romacs-agent-notify-tests--child "child" 'running))
+            (proc (make-process :name "notify-parent" :command '("cat") :noquery t)))
+        (unwind-protect
+            (cl-letf (((symbol-function 'romacs-agent--kept) #'ignore))
+              (romacs-agent-ui--summarize-children session)
+              (process-put proc 'romacs-agent session)
+              (setf (romacs-agent-caught-up session) nil (romacs-agent-connection session) proc)
+              (romacs-agent--filter proc '("{\"seq\":1,\"out\":{\"type\":\"result\",\"result\":\"old\"}}"))
+              (should (romacs-agent--replaying-p session))
+              (when before-ack (romacs-agent--raise child '(:type done :seq 2)))
+              (romacs-agent--filter proc '("{\"attached\":1}"))
+              (should (romacs-agent-caught-up session))
+              (should (eq (romacs-agent-ui--state-key session) 'waiting))
+              ;; Both orders still show the last batch's live child row.
+              (if before-ack
+                  (romacs-agent--raise child '(:type title :text "Renamed"))
+                (romacs-agent--raise child '(:type done :seq 2)))
+              (should-not (or toasts desktop))
+              (romacs-agent-ui--children-flush)
+              (romacs-agent--changed session)
+              (should (eq (romacs-agent-ui--state-key session) 'completed))
+              (should (equal toasts (unless before-ack '("Completed — Worker"))))
+              (should (equal desktop toasts)))
+          (delete-process proc))))))
+
 (ert-deftest romacs-agent-notify-after-last-worker ()
   (romacs-agent-notify-tests--with
     (let ((child (romacs-agent-notify-tests--child "child" 'running)))
