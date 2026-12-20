@@ -285,13 +285,16 @@ impl Leaf<'_> {
         self.vm.mirror_shown(buffer).map_err(Fault::Error)?;
         let moved = if self.vm.ui.has_layout() && self.vm.shown_text(buffer).is_ok() {
             let byte = self.byte_of(buffer, pt)?;
-            let moved = self.vm.showing(area.window, buffer, |vm| vm.rows_vertical_motion(area.window, byte, lines, goal));
+            let moved = self.vm.showing(area.window, buffer, |vm| {
+                let origin = vm.caret_byte(area.window, buffer, byte)?;
+                vm.rows_vertical_motion(area.window, origin, lines, goal)
+            });
             moved.map_err(|error| self.vm.rows_fault(error))?.map(|(byte, moved)| self.position_of(buffer, byte).map(|at| (at, moved))).transpose()?
         } else {
             None
         };
         let (at, moved) = match moved { Some(moved) => moved, None => self.buffer_line_motion(pt, lines)? };
-        self.goto_char_position(at)?;
+        self.finish_visual_motion(area.window, buffer, at)?;
         Value::integer(moved).map_err(Fault::Error)
     }
 

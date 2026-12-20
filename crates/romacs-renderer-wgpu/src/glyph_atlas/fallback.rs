@@ -89,6 +89,7 @@ impl WgpuGlyphAtlas {
         text: &str,
         face: Option<&Face>,
         enable_subpixel: bool,
+        mut preedit: Option<&mut romacs_font::preedit::Preedit>,
     ) -> Option<RasterizeResult> {
         self.count_fallback(text, face);
         let font_size = effective_font_size(face.map(|f| f.font_size), self.default_font_size);
@@ -102,9 +103,10 @@ impl WgpuGlyphAtlas {
             let Some(exact) = self.exact_face(&font) else {
                 continue;
             };
-            let Some(glyphs) = shape_in_exact_face(&exact, &font, &text[run.range], font_size, Some(direction)) else {
+            let Some(glyphs) = shape_in_exact_face(&exact, &font, &text[run.range.clone()], font_size, Some(direction)) else {
                 continue;
             };
+            if let Some(map) = preedit.as_deref_mut() { map.append(run.range.start, &glyphs); }
             for glyph in &glyphs {
                 let Some(glyph_id) = glyph.glyph_id.as_u16() else {
                     continue;

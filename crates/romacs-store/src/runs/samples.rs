@@ -125,7 +125,7 @@ impl<V: Value> Samples<V> {
         let mut query = Query { cache: self, permit };
         runs.tree.cover(range, |part| match part {
             Cover::Whole(node) => query.visit(&mut set, &node),
-            Cover::Item(node) => set.add(&node),
+            Cover::Item(node, _) => set.add(&node),
         })?;
         Some(set.sets.into_iter().map(|(value, _)| value))
     }

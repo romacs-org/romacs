@@ -209,14 +209,14 @@ impl Vm {
             let (line, column) = self.canonical_cell();
             self.set_frame_geometry(width, height, line, column)?;
         }
-        self.snapshot_window(window, width, height)
+        self.snapshot_window(window, width, height).map(std::sync::Arc::unwrap_or_clone)
     }
     pub(crate) fn snapshot_window(
         &mut self,
         window: Value,
         width: u32,
         height: u32,
-    ) -> Result<WindowSnapshot> {
+    ) -> Result<std::sync::Arc<WindowSnapshot>> {
         let root = self.slot("#:vm2-snapshot-window");
         let slot = self.slot("#:vm2-window-buffer");
         self.set_var(root, window);
@@ -440,11 +440,12 @@ impl Vm {
             fontsets: self.fontset_state(), width, height, background_alpha: 1.0,
             id: { let frame = self.window(window)?.frame; self.frame(frame)?.id },
             children: vec![], tab_bar: None, chrome: FrameChrome::default(), pane_headers: None,
-            windows: vec![romacs_layout_input::PlacedWindowSnapshot { buffer_id: None, x: 0, y: 0, snapshot }],
+            windows: vec![romacs_layout_input::PlacedWindowSnapshot { buffer_id: None, x: 0, y: 0, snapshot: snapshot.into() }],
             no_font: self.no_font_display(),
         };
         let end = self.host_lay_out(&frame, buffer)?;
         let snap = frame.windows.into_iter().next().ok_or("layout host laid out no window")?.snapshot;
+        let snap = std::sync::Arc::unwrap_or_clone(snap);
         (shown.text, shown.stretches, shown.images, shown.wrap_flips) = (snap.text, snap.stretches, snap.images, snap.wrap_flips);
         Ok(Some((end, shown)))
     }

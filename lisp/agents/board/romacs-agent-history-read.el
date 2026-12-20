@@ -401,12 +401,12 @@ decoded `attributed' events."
         (puthash uuid (cons total (romacs-agent-history--decode-answers lines)) answers))
       (cons requests answers))))
 
-(defun romacs-agent-history-enrich-session-page (session events)
+(defun romacs-agent-history-enrich-session-page (session events &optional selections)
   "Enrich harness-log page EVENTS for SESSION from `romacs.jsonl'.
-Looks up only the turn UUIDs present on EVENTS."
+Look up only UUIDs on this page and consume their SELECTIONS, if any."
   (let* ((uuids (romacs-agent-history-page-uuids events))
          (index (and uuids (romacs-agent-history-romacs-index session uuids))))
-    (romacs-agent-history-enrich-page events index)))
+    (romacs-agent-history-enrich-page events index selections)))
 
 (defun romacs-agent-history--flush-answers (pending omitted result)
   "Push PENDING answer events and an optional OMITTED notice onto RESULT."
@@ -417,12 +417,13 @@ Looks up only the turn UUIDs present on EVENTS."
           result))
   result)
 
-(defun romacs-agent-history-enrich-page (events index)
+(defun romacs-agent-history-enrich-page (events index &optional selections)
   "Enrich harness-log page EVENTS using exact `romacs.jsonl' INDEX.
 Attaches `:request' only on exact turn `:uuid' matches and injects at most
 `romacs-agent-history-page-answers-limit' approval answer notes per page,
-noting overflow for the journal view.  Never guesses from text."
-  (if (not index)
+noting overflow for the journal view.  Consume SELECTIONS by UUID before
+the first matching input or arrival, even when one prompt has many arrivals."
+  (if (not (or index selections))
       events
     (let ((requests (car index)) (answers (cdr index))
           (remaining romacs-agent-history-page-answers-limit)
@@ -433,8 +434,11 @@ noting overflow for the journal view.  Never guesses from text."
           (setq result (romacs-agent-history--flush-answers pending omitted result)
                 pending nil omitted 0)
           (let* ((uuid (plist-get event :uuid))
-                 (req (and (stringp uuid) (gethash uuid requests)))
-                 (cell (and (stringp uuid) (gethash uuid answers))))
+                 (req (and requests (stringp uuid) (gethash uuid requests)))
+                 (cell (and answers (stringp uuid) (gethash uuid answers))))
+            (when-let* ((notes (and selections (gethash uuid selections))))
+              (dolist (note notes) (push note result))
+              (remhash uuid selections))
             (push (if req (append event (list :request req)) event) result)
             (when cell
               (let ((take (min remaining (length (cdr cell)))))

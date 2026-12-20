@@ -64,7 +64,7 @@ fn joins(a: &Chunk, b: &Chunk) -> bool {
 /// Grow A by B's bytes, returning the low-run charge retired; None
 /// leaves A as it was.
 fn join(a: &mut Chunk, b: &Chunk) -> Option<u32> {
-    a.try_insert(a.gnu_len(), b.unindexed_bytes()?, b.enc, b.summary())
+    a.try_insert(a.gnu_len(), b.unindexed_bytes()?, b.enc, &b.summary())
 }
 
 #[cfg(test)]

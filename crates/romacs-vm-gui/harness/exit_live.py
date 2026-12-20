@@ -29,7 +29,8 @@ summariser, summarises them.
               failed" over the step that failed, red, and the error under
               it, until the window is closed (Alt+F4): status 1, stderr
               saying `romacs-exit' with the reason evaluator-error and the
-              file.  Always the binary itself, without a world.
+              missing library on the same load path.  Always the binary
+              itself, without a world.
   lisp-error-first  romacs-startup.el's first form signals, which startup
               goes on past: the session's first frame shows that error
               (its file named) at once.
@@ -62,8 +63,9 @@ import time
 import parity_live
 from parity_live import C, K, M, T, Engine, lisp_string, plist, prepare_world, private_tree, wait
 
-# The GNU chain's first file: without it no Lisp starts.
+# The GNU chain's first library: without it no Lisp starts.
 BOOTSTRAP = 'romacs-loadup-bootstrap.el'
+MISSING_BOOTSTRAP = f'no {Path(BOOTSTRAP).stem} on its load path'
 # Romacs's first startup file, and what a broken one signals.
 STARTUP = 'romacs-startup.el'
 BROKEN = 'broken on purpose'
@@ -266,14 +268,15 @@ def run_startup_failed(engine, stderr, usage):
     engine.keys(M('F4'))
     status = ended(engine)
     line = exit_line(stderr)
+    lisp = Path(engine.env['ROMACS_LISP_DIR']).resolve()
     checks = {
         'the window outlives the error': held,
         'the screen says at which step the startup failed': 'Starting Lisp' in screen,
-        # Read without whitespace: the path before it wraps the line anywhere.
-        'and why': 'Nosuchfileordirectory' in ''.join(screen.split()),
+        # The private path can wrap the diagnosis even inside the library name.
+        'and why': ''.join(screen.split()).endswith(':' + ''.join(MISSING_BOOTSTRAP.split())),
         'closed: status 1': status == 1,
-        'romacs-exit evaluator-error naming the file': bool(line) and line['reason'] == 'evaluator-error'
-            and line['status'] == 1 and BOOTSTRAP in line['detail'],
+        'romacs-exit evaluator-error naming the missing library': bool(line) and line['reason'] == 'evaluator-error'
+            and line['status'] == 1 and line['detail'] == f'{lisp}: {MISSING_BOOTSTRAP}',
     }
     return checks, {'status': status, 'exit': line, 'screen': screen}
 

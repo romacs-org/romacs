@@ -80,7 +80,7 @@ pub fn placed(x: u32, y: u32, snapshot: WindowSnapshot) -> PlacedWindowSnapshot 
         buffer_id: None,
         x,
         y,
-        snapshot,
+        snapshot: snapshot.into(),
     }
 }
 

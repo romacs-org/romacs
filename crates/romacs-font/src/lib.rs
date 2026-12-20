@@ -29,6 +29,7 @@ mod fontconfig_catalog;
 mod frame;
 pub mod instance;
 pub mod itemize;
+pub mod preedit;
 pub mod probe;
 mod resolver;
 pub mod shaping;

@@ -15,23 +15,10 @@ around the fit records, in the popup's window, what the fit asked and got
 and `posn-at-point' at the popup's first and last positions, and in the
 main window `posn-at-point' at point.
 
-The judge is the painted scene, not those answers: the popup window's
-painted text rows must be exactly its buffer's lines, each row one line
-high, with its mode line directly below the last, and each recorded posn's
-pixel position must be where the painter drew that glyph.  labwc,
-wlr-randr, wtype and grim come from PATH (the gate's headless tools).
-
-With --child-frame, keymap-popup shows its buffer in a child frame
-(`keymap-popup-backend-child-frame', fitted by `fit-frame-to-buffer'), a
-layer over the frame: the popup's painted rows must be exactly its buffer's
-lines, in the child frame's rect, and the root frame's windows and mode
-lines must not move while it shows or after it goes.
-
-With --which-key, which-key's `custom' popup type shows its keys in a
-layer (romacs-layer.el) after C-x: a strip directly above the minibuffer
-(the frame's bottom edge while romacs-complete's minibuffer layer is
-hidden), with the root frame's windows unmoved while it shows and after it
-goes.
+Compare the fitted body, text rows and glyph positions to the painted
+scene.  With --child-frame or --layer the popup floats over unchanged
+root windows.  With --which-key check the default grouped prefix panel,
+then opt out of grouping and exercise which-key's cards.
 """
 import argparse
 import hashlib
@@ -71,11 +58,9 @@ INIT = SHOW + '''(setq keymap-popup-backend #'keymap-popup-backend-side-window)
         (list :outcome outcome :height-before old
               :lines (count-lines (point-min) (point-max))
               :window-pixel-height (window-pixel-height window)
-              :window-body-pixel-height (window-body-height window t)
-              :mode-line-height (window-mode-line-height window)
-              ;; Its top as painted: past the frame's internal border.
-              :window-pixel-top (nth 1 (window-edges window nil nil t))
-              :text-left (car (window-inside-pixel-edges window))
+              :body (window-body-pixel-edges window)
+              :bands (+ (window-tab-line-height window) (window-header-line-height window)
+                        (window-mode-line-height window))
               :frame-char-height (frame-char-height)
               :text-size (condition-case error (window-text-pixel-size window nil t nil nil t)
                            (error (error-message-string error)))
@@ -88,8 +73,7 @@ INIT = SHOW + '''(setq keymap-popup-backend #'keymap-popup-backend-side-window)
                            (error (error-message-string error)))
               :main-posn (condition-case error (popup-live--posn main (window-point main))
                                 (error (error-message-string error)))
-              :main-top (nth 1 (window-edges main nil nil t))
-              :main-text-left (car (window-inside-pixel-edges main))
+              :main-body (window-body-pixel-edges main)
               :line-starts (condition-case error
                                (save-excursion
                                  (goto-char (point-min))
@@ -191,7 +175,7 @@ LAYER_INIT = SHOW + '''(setq keymap-popup-backend #'keymap-popup-backend-layer)
      (prin1-to-string
       (list :runs (keymap-popup-fixture-placed-runs buffer)
             :position (list (car (frame-position frame)) (cdr (frame-position frame)))
-            :text-left (car (window-inside-pixel-edges window)) :text-top (cadr (window-inside-pixel-edges window))
+            :body (window-body-pixel-edges window)
             :column (frame-char-width frame) :line (frame-char-height frame)))
      {faces})))
 (global-set-key (kbd "C-c k") #'popup-live--fixture))
@@ -359,6 +343,9 @@ WHICH_KEY_INIT = live.WRITE_WHOLE + '''(require 'which-key)
   (erase-buffer) (dotimes (_ 200) (insert (make-string 300 ?x) "\n"))
   (goto-char (point-min)) (forward-line (- (window-body-height) 3)) (move-to-column 200))
 (global-set-key (kbd "<f10>") #'popup-live-flip-truncated)
+(global-set-key (kbd "<f9>")
+  (lambda () (interactive)
+    (funcall (get 'romacs-mode-menu-prefix-hints 'custom-set) 'romacs-mode-menu-prefix-hints nil)))
 (global-set-key (kbd "<f8>") (lambda () (interactive) (which-key-mode (if which-key-mode -1 1))))
 '''
 
@@ -660,7 +647,7 @@ def check_indicators(args, output, report, env, process, state, keys, glyphs):
 
 
 def check_which_key(args, output, report, env, process, state, keys, glyphs):
-    """which-key's automatic hint is the key-hint card: after C-x, at the
+    """Check the default grouped C-x panel, then the opt-out card at the
     selected pane's bottom right 12 px in, titled
     by the prefix, in which-key-sort-order's order; C-h pages it in place and the command
     still runs; a sub-prefix key hides it at once and a card for the longer
@@ -706,6 +693,18 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
     keys('-M', 'ctrl', 'g', '-m', 'ctrl')
     keys('-k', 'F8')
     time.sleep(.5)
+    keys('-M', 'ctrl', 'x', '-m', 'ctrl')
+    fio.wait(lambda: read().get('shown') and read().get('kind') == 'panel' and card_rows(),
+             args.timeout, 'grouped C-x panel', process)
+    panel = card_rows()
+    report['captures'].append({'name': 'grouped C-x', 'rows': panel, 'state': read()})
+    fio.shot(output / 'panel-cx.png', env, report)
+    if (not panel[0].startswith('C-x  Workspace') or not panel[0].endswith('C-g  Dismiss')
+            or not all(label in '\n'.join(panel[1:]) for label in ('Files', 'Buffers', 'Switch buffer'))):
+        raise AssertionError(f'grouped C-x panel rows {panel}')
+    keys('-M', 'ctrl', 'g', '-m', 'ctrl')
+    gone('grouped C-x C-g')
+    keys('-k', 'F9')
     keys('-M', 'ctrl', 'x', '-m', 'ctrl')
     cx = card('C-x')
     fio.shot(output / 'card-cx.png', env, report)
@@ -853,16 +852,24 @@ def romacs_menu(gnu):
     """GNU's runs as Romacs's menu deliberately draws them
     (ledger/divergences/VM2-MENU-LAYERS.md): the title row is the menu's
     description in `keymap-popup-title' and, right-aligned, the exit hint
-    GNU's footer shows (its key and `Dismiss menu'), which leaves the body;
+    from GNU's footer (`Dismiss menu' becomes a dim `Dismiss');
     a submenu's label ends in ` ›' instead of a syntax face's colour."""
     exit_key = next(text for text, faces in gnu['title'] if faces == ['keymap-popup-key'])
-    hint = [[exit_key, ['keymap-popup-key']], ['Dismiss menu', None]]
+    hint = [[exit_key, ['keymap-popup-key']], ['Dismiss', ['romacs-popup-also']]]
     title = [[text, ['keymap-popup-title']] for text, faces in gnu['title'] if faces != ['keymap-popup-key']] + hint
     body = list(gnu['body'])
-    for run in hint:
-        body.remove(run)
+    body.remove([exit_key, ['keymap-popup-key']])
+    body.remove(['Dismiss menu', None])
     body = [[text + ' ›', faces] if faces == ['keymap-popup-submenu'] else [text, faces] for text, faces in body]
     return {'title': title, 'body': body}
+
+
+EXIT_HINT = 'q  Dismiss'
+
+
+def _hint_x(right, column, text):
+    """The title stretch leaves one cell to the right of the exit hint."""
+    return right - (len(EXIT_HINT) + 1 - EXIT_HINT.index(text)) * column
 
 
 def check_layer_faces(args, output, report, env, process, faces_state, keys, glyphs):
@@ -889,10 +896,14 @@ def check_layer_faces(args, output, report, env, process, faces_state, keys, gly
         raise AssertionError(f'panel runs differ from GNU: missing {sorted(missing)}, extra {sorted(extra)}')
     # Painted: the glyph at each run's first cell draws in its face's colour.
     left, top = probe['position']
+    body_left, body_top, body_right, _ = probe['body']
     painted = {(round(g['x']), round(g['y'])): g for g in glyphs() if g.get('frame', 1) != 1 and g['role'] == 'Text'}
     wrong = []
     for text, faces, line, column, color in runs:
-        x, y = left + probe['text-left'] + column * probe['column'], top + probe['text-top'] + line * probe['line']
+        x = body_left + column * probe['column']
+        if line == 0 and text in EXIT_HINT.split():
+            x = _hint_x(body_right, probe['column'], text)
+        x, y = left + x, top + body_top + line * probe['line']
         glyph = painted.get((x, y))
         if glyph is None or glyph.get('char') != text[0] or glyph.get('foreground', '').lower() != color:
             wrong.append((text, faces, color, glyph and (glyph.get('char'), glyph.get('foreground'))))
@@ -972,7 +983,7 @@ def check_child_frame(args, output, report, env, process, state, keys, glyphs, l
         if abs(left + width / 2 - centre) > 1 or top + height != probe['chrome-bottom'] - probe['margin']:
             raise AssertionError(f"panel at {left},{top} {width}x{height}, centre {centre}, chrome bottom {probe['chrome-bottom']}")
         # The title row: the description, the exit hint at its right.
-        if not lines or not lines[0].strip().startswith(probe['description']) or not lines[0].rstrip().endswith('Dismiss menu'):
+        if not lines or not lines[0].strip().startswith(probe['description']) or not lines[0].rstrip().endswith(EXIT_HINT):
             raise AssertionError(f'title row {lines[:1]}, description {probe["description"]!r} then the exit hint')
         bar = ' '.join(t for _, t in shown['root_mode_lines'])
         if 'Dismiss' in bar or probe['description'] in bar:
@@ -1136,17 +1147,9 @@ def run(args):
                 report['probe_source'] = state.read_text()
                 if probe['outcome'] != 'fitted':
                     raise AssertionError(f"fit-window-to-buffer: expected fitted, got {probe['outcome']}")
-                # The popup is the bottom window: its text is the rows between
-                # its top and its body's bottom edge.  A GUI window has no
-                # mode-line row (its pane header owns it), so the
-                # edge comes from the window's geometry, not a painted band.
                 text = rows(painted, 'Text')
                 line = probe['frame-char-height']
-                top = probe['window-pixel-top']
-                # The text-size counts the window's mode line (none under
-                # pane headers); the body excludes it and the divider.
-                band = probe['mode-line-height']
-                edge = top + probe['window-body-pixel-height']
+                left, top, right, edge = probe['body']
                 popup_rows = [r for r in text if top <= r[0] < edge]
                 report['checks'].append({'popup_rows': [t for _, t, _ in popup_rows], 'edge': edge, 'top': top})
                 # Each line's painted row is where posn-at-point puts it,
@@ -1168,19 +1171,15 @@ def run(args):
                     row = glyphs_at.get(top + y)
                     if not row:
                         continue
-                    # Column 0 is the window's text left (a row that starts
-                    # with an empty column starts with a stretch, no glyph).
-                    left = probe['text-left']
-                    # A title row's exit hint is aligned to the window's right
-                    # edge, not to its column in the string: painted right of
-                    # the title, past a gap of two columns at least.
-                    hint = re.search(r'\S+  (Dismiss menu|Back)\s*$', line_text) if [line_text, y] == list(starts[0]) else None
-                    if hint:
-                        title_end = left + len(line_text[:hint.start()].rstrip()) * column
-                        key = line_text[hint.start()]
-                        if not any(gx >= title_end + 2 * column - 1.5 and ch == key for gx, ch in row):
-                            raise AssertionError(f'title row {line_text!r}: exit hint {key!r} not painted right of the title (from x {title_end})')
-                        line_text = line_text[:hint.start()]
+                    if y == 0:
+                        title = line_text.rstrip().removesuffix(EXIT_HINT).rstrip()
+                        if not line_text.rstrip().endswith(EXIT_HINT) or _hint_x(right, column, EXIT_HINT) < left + (len(title) + 2) * column:
+                            raise AssertionError(f'title row {line_text!r}: expected a gap before {EXIT_HINT!r}')
+                        for part in EXIT_HINT.split():
+                            x = _hint_x(right, column, part)
+                            if not any(abs(gx - x) < 1.5 and ch == part[0] for gx, ch in row):
+                                raise AssertionError(f'title row {line_text!r}: expected {part!r} at x {x}')
+                        line_text = title
                     for start in (m.start() for m in re.finditer(r'(?<=  )\S', line_text)):
                         x = left + start * column
                         if not any(abs(gx - x) < 1.5 and ch == line_text[start] for gx, ch in row):
@@ -1188,26 +1187,27 @@ def run(args):
                 if len([t for t, _ in starts if t.strip()]) != len(popup_rows):
                     raise AssertionError(f'{len(popup_rows)} painted rows for lines {starts}')
                 width, height = probe['text-size']
-                text_bottom = top + height - band
+                # window-text-pixel-size with MODE-LINES counts the pane
+                # header too. Only the buffer text occupies the body.
+                body_height = height - probe['bands']
+                if body_height != probe['buffer-text-size'][1]:
+                    raise AssertionError(f"body text {body_height}px, buffer size {probe['buffer-text-size']}")
+                text_bottom = top + body_height
                 if text_bottom > edge:
                     raise AssertionError(f'text ends at {text_bottom}, below the body edge at {edge}')
                 # fit-window-to-buffer rounds to whole lines (pixelwise nil),
                 # fitting the text and what the window has besides its body
                 # (its bottom divider under the pane chrome), as GNU's does.
-                needed = height - band + probe['window-pixel-height'] - probe['window-body-pixel-height']
+                needed = body_height + probe['window-pixel-height'] - (edge - top)
                 if probe['window-pixel-height'] != -(-needed // line) * line:
-                    raise AssertionError(f"window {probe['window-pixel-height']}px for {height}px of text and {needed - height}px besides")
+                    raise AssertionError(f"window {probe['window-pixel-height']}px for {body_height}px of text and {needed - body_height}px besides")
                 if edge - text_bottom >= line:
                     raise AssertionError(f'{edge - text_bottom}px of blank rows above the body edge')
                 widest = max(x for _, _, row in popup_rows for x, _ in row)
                 report['checks'].append({'text_size': [width, height], 'painted_last_glyph_x': widest})
-                # Each posn's X, Y is where the painter drew its glyph: X and
-                # Y count from the window's text area, which starts after
-                # its left margin (keymap-popup's buffer has one) and
-                # includes its header line (posn-at-x-y's doc).
-                for name, window_top, text_left in (('posn-first', top, probe['text-left']),
-                                                    ('posn-last', top, probe['text-left']),
-                                                    ('main-posn', probe['main-top'], probe['main-text-left'])):
+                # posn-at-point counts from the window body's origin.
+                for name in ('posn-first', 'posn-last', 'main-posn'):
+                    text_left, window_top, _, _ = probe['main-body' if name == 'main-posn' else 'body']
                     posn = probe[name]
                     if not isinstance(posn, list):
                         raise AssertionError(f'{name}: {posn}')

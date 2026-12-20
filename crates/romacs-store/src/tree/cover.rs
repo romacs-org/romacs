@@ -7,7 +7,7 @@ use super::{Node, Summarized, Summary, Tree, item_len, total};
 /// One part of a range, represented by a whole subtree where possible.
 pub(crate) enum Cover<'a, T: Summarized> {
     Whole(Branch<'a, T>),
-    Item(Branch<'a, T>),
+    Item(Branch<'a, T>, std::ops::Range<usize>),
 }
 
 /// A borrowed subtree for summaries and queries. A memo may keep its identity, never
@@ -73,7 +73,8 @@ impl<T: Summarized> Tree<T> {
                 walk(n.left.as_ref(), start, end.min(before), visit)?;
             }
             if start < after && before < end {
-                visit(Cover::Item(Branch(n)))?;
+                let local = start.saturating_sub(before)..end.min(after) - before;
+                visit(Cover::Item(Branch(n), local))?;
             }
             if end > after {
                 walk(n.right.as_ref(), start.saturating_sub(after), end - after, visit)?;

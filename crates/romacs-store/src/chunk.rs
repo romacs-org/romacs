@@ -19,6 +19,7 @@ use crate::internal::{self, BYTE8_OFFSET};
 use crate::tree::{CumulativeSummary, Item, MonoidSummary, Summarized, Summary};
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// Target raw-byte size (and allocation ceiling) per chunk: L1D-sized knee
 /// from 4–64 KiB measurements on 150 MiB fixtures.
@@ -106,13 +107,14 @@ impl Encoding {
             chars,
             newlines,
             unproved,
+            ltr: Proof::default(),
             flags: (u8::from(non_printable) * NON_PRINTABLE)
                 | (u8::from(has_raw || chars != raw_len) * NON_ASCII)
                 | (u8::from(has_raw) * HAS_RAW),
         }
     }
 
-    fn high_bytes(self, bytes: &[u8], summary: TextSummary) -> usize {
+    fn high_bytes(self, bytes: &[u8], summary: &TextSummary) -> usize {
         match self {
             Self::Internal { .. } => 0,
             Self::Raw { multibyte: true } => summary.bytes - bytes.len(),
@@ -164,14 +166,52 @@ pub(crate) fn append_expanded(raw: &[u8], mut len: usize, out: &mut Vec<u8>) {
     }
 }
 
+/// A cached predicate on immutable bytes. A missed race repeats the same
+/// pure test. Growth and new sums start uncertified.
+#[derive(Debug, Default)]
+pub(crate) struct Proof(AtomicU8);
+
+impl Proof {
+    // Only a successful proof applies to every substring.
+    fn part(&self) -> Self {
+        Self(AtomicU8::new(u8::from(self.0.load(Relaxed) == 1)))
+    }
+
+    /// A cancelled scan supplies no answer and leaves the cache cold.
+    pub(crate) fn check(&self, scan: impl FnOnce() -> Option<bool>) -> Option<bool> {
+        match self.0.load(Relaxed) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => {
+                let yes = scan()?;
+                self.0.store(if yes { 1 } else { 2 }, Relaxed);
+                Some(yes)
+            }
+        }
+    }
+}
+
+impl Clone for Proof {
+    fn clone(&self) -> Self {
+        Self(AtomicU8::new(self.0.load(Relaxed)))
+    }
+}
+
+// Cache state is not part of the text metrics.
+impl PartialEq for Proof {
+    fn eq(&self, _: &Self) -> bool { true }
+}
+impl Eq for Proof {}
+
 /// Monoidal aggregate cached on each treap node of a [`crate::Text`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextSummary {
     pub(crate) bytes: usize,
     pub(crate) chars: usize,
     pub(crate) newlines: usize,
     flags: u8,
     unproved: u32,
+    pub(crate) ltr: Proof,
 }
 
 // One union operation per level of the text tree. These observations
@@ -183,7 +223,7 @@ const HAS_RAW: u8 = 4;
 impl TextSummary {
     /// A run of bytes at most 0x20 can touch two partial chunks. All whole
     /// chunks inside it contribute at least their character count.
-    pub(crate) fn low_ascii_run_bound(self) -> Option<usize> {
+    pub(crate) fn low_ascii_run_bound(&self) -> Option<usize> {
         (self.unproved != u32::MAX)
             .then(|| self.chars.min((self.unproved as usize).saturating_add(2 * CHUNK_BYTES)))
     }
@@ -197,9 +237,9 @@ impl TextSummary {
         }
     }
 
-    pub(crate) fn non_printable(self) -> bool { self.flags & NON_PRINTABLE != 0 }
-    pub(crate) fn non_ascii(self) -> bool { self.flags & NON_ASCII != 0 }
-    pub(crate) fn has_raw(self) -> bool { self.flags & HAS_RAW != 0 }
+    pub(crate) fn non_printable(&self) -> bool { self.flags & NON_PRINTABLE != 0 }
+    pub(crate) fn non_ascii(&self) -> bool { self.flags & NON_ASCII != 0 }
+    pub(crate) fn has_raw(&self) -> bool { self.flags & HAS_RAW != 0 }
 }
 
 impl Summary for TextSummary {
@@ -212,6 +252,7 @@ impl Summary for TextSummary {
 impl MonoidSummary for TextSummary {
     fn add_len(&mut self, delta: isize) {
         self.bytes = self.bytes.wrapping_add_signed(delta);
+        self.ltr = Proof::default();
     }
 }
 
@@ -221,6 +262,7 @@ impl CumulativeSummary for TextSummary {
             bytes: self.bytes + other.bytes,
             chars: self.chars + other.chars,
             newlines: self.newlines + other.newlines,
+            ltr: Proof::default(),
             flags: self.flags | other.flags,
             unproved: self.unproved.saturating_add(other.unproved),
         }
@@ -240,6 +282,7 @@ pub(crate) struct Chunk {
     newlines: usize,
     pub(crate) non_printable: bool,
     unproved: u32,
+    pub(crate) ltr: Proof,
     high_bytes: usize,
     blocks: Option<Blocks>,
 }
@@ -310,11 +353,11 @@ impl Chunk {
             internal @ Encoding::Internal { .. } => internal,
         };
         let unproved = unproved(bytes);
-        Self { buf, start, end, enc, chars, newlines, non_printable, unproved, high_bytes, blocks }
+        Self { buf, start, end, enc, chars, newlines, non_printable, unproved, high_bytes, blocks, ltr: Proof::default() }
     }
 
     /// Build a fresh chunk of its own holding BYTES, with room for CAPACITY.
-    pub(crate) fn fresh(bytes: &[u8], enc: Encoding, summary: TextSummary, capacity: usize) -> Self {
+    pub(crate) fn fresh(bytes: &[u8], enc: Encoding, summary: &TextSummary, capacity: usize) -> Self {
         let mut buf = Vec::with_capacity(capacity);
         buf.extend_from_slice(bytes);
         Self {
@@ -324,6 +367,7 @@ impl Chunk {
             enc,
             chars: summary.chars,
             newlines: summary.newlines,
+            ltr: Proof::default(),
             non_printable: summary.non_printable(),
             unproved: summary.unproved,
             high_bytes: enc.high_bytes(bytes, summary),
@@ -347,7 +391,7 @@ impl Chunk {
     /// Grow the whole backing in place when unique. Small views and shared
     /// chunks can take the same edit by copying just the visible bytes.
     /// Return the charge retired by combining the two pieces.
-    pub(crate) fn try_insert(&mut self, local: usize, bytes: &[u8], enc: Encoding, summary: TextSummary) -> Option<u32> {
+    pub(crate) fn try_insert(&mut self, local: usize, bytes: &[u8], enc: Encoding, summary: &TextSummary) -> Option<u32> {
         debug_assert!(self.raw_len() > 0 && !bytes.is_empty());
         if !self.can_grow(bytes.len(), enc, !summary.non_ascii()) {
             return None;
@@ -369,6 +413,7 @@ impl Chunk {
             self.start = 0;
         }
         self.end = len;
+        self.ltr = Proof::default();
         self.chars += summary.chars;
         self.newlines += summary.newlines;
         self.non_printable |= summary.non_printable();
@@ -430,6 +475,7 @@ impl Chunk {
                 enc: Encoding::Raw { multibyte: false },
                 chars: self.raw_len(),
                 newlines: self.newlines,
+                ltr: Proof::default(),
                 non_printable: self.non_printable,
                 unproved: self.unproved,
                 high_bytes: count_raw_metrics(self.raw_slice()).0,
@@ -625,6 +671,7 @@ impl Chunk {
         Self {
             buf: self.buf.clone(),
             unproved: unproved(&self.buf[range.clone()]),
+            ltr: self.ltr.part(),
             non_printable: self.non_printable && (newlines != 0 || high_bytes != 0
                 || chars != range.len() || non_printable(&self.buf[range.clone()])),
             start: range.start,

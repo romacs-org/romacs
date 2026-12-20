@@ -20,7 +20,7 @@
 //!
 //! A frame's layers are uploaded once, when they are assembled; a frame
 //! that repeats the last one draws them from where they are, so it uploads
-//! none of its rows' rectangles (`glyph_pass::LayerUploads`).
+//! none of its rows' rectangles or text (`glyph_pass::LayerUploads`).
 
 use romacs_display_protocol::font::FontCatalogGeneration;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
@@ -53,7 +53,7 @@ pub struct RowCache {
     /// The frames assembled so far: a replay draws none, and ages no row.
     frame: u64,
     bytes: usize,
-    /// The layers the last frame drew, their rectangles uploaded to KEPT,
+    /// The layers the last frame drew, their rectangles and text uploaded to KEPT,
     /// and what makes another frame the same.
     layers: GlyphLayers,
     uploads: LayerUploads,

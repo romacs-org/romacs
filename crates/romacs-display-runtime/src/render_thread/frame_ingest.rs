@@ -6,10 +6,6 @@ use super::frame_windows::{
 };
 use crate::render_thread::cursor::CursorTarget;
 
-struct CursorSyncOutcome {
-    target: CursorTarget,
-}
-
 impl RenderApp {
     pub(super) fn ingest_paint(&mut self, scene: crate::thread_comm::PaintScene) {
         let crate::thread_comm::PaintScene { root: mut frame, children, text_animations, input } = scene;
@@ -38,7 +34,7 @@ impl RenderApp {
         );
         // The frame names the animations drawn over it: the last frame's
         // are gone with it.
-        window.render.compositor.text_animations.replace(text_animations);
+        window.render.compositor.text_animations.install(text_animations, self.renderer.as_mut());
         // A key's effect stays in every newer scene of this window until drawn.
         let carried = matches!(window.scene, super::state::SceneDraw::Arrived { input: true });
         window.scene = super::state::SceneDraw::Arrived { input: input || carried };
@@ -121,7 +117,8 @@ impl RenderApp {
         presentation
     }
 
-    fn sync_render_cursor(render: &mut GuiFrameRenderState) -> Option<CursorSyncOutcome> {
+    /// Return whether this frame supplies a visible cursor target.
+    fn sync_render_cursor(render: &mut GuiFrameRenderState) -> bool {
         let mut active_cursor = render.compositor.current_frame.as_ref().and_then(|frame| {
             crate::render_thread::frame_windows::GuiFrameWindowManager::cursor_target_for_frame(
                 render.emacs_frame_id,
@@ -143,17 +140,17 @@ impl RenderApp {
         }
 
         if let Some(new_target) = active_cursor {
-            if render.cursor.set_target(new_target.clone()) {
+            if render.cursor.set_target(new_target) {
                 render.mark_dirty();
             }
-            Some(CursorSyncOutcome { target: new_target })
+            true
         } else if Self::cursor_blinked_off(render) {
             // The cursor's paint is off; its target stays the IME's anchor.
-            None
+            false
         } else {
             render.cursor.clear_target();
             render.clear_ime_preedit();
-            None
+            false
         }
     }
 
@@ -167,11 +164,10 @@ impl RenderApp {
     pub(super) fn refresh_frame_state(&mut self) {
         self.frame_windows.tick_top_level_child_frames();
         for window in self.frame_windows.windows.values_mut() {
-            if let Some(sync) = Self::sync_render_cursor(&mut window.render) {
-                Self::update_frame_window_ime_cursor_area_if_needed(window, &sync.target);
+            if Self::sync_render_cursor(&mut window.render) {
+                window.sync_ime_cursor_area();
             } else if !Self::cursor_blinked_off(&window.render) {
                 window.reset_ime_cursor_area();
-                window.render.clear_ime_preedit();
             }
         }
     }

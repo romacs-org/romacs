@@ -32,6 +32,27 @@ fn wrapped_rows_resume_at_the_reading_edge() {
 }
 
 #[test]
+fn row_end_distinguishes_the_last_logical_stop_from_the_edit_limit() {
+    let (mut engine, hold) = (LayoutEngine::cells(10, 10), CtxHold::new());
+    let ctx = hold.ctx(50, 100.0, LineWrap::Word, Hscroll::default());
+    for (text, caret, limit) in [
+        ("aא בבבבב", 3, 4),
+        ("aa\u{200b}bbbbb", 1, 5),
+        ("aא\u{200b}בבבבב", 1, 6),
+        ("aאב\u{200b}בבבבב", 3, 8),
+        ("aب\u{64e}\u{200b}تتتتت", 1, 8),
+        ("aאב\nnext", 5, 5),
+    ] {
+        let slice = plain_slice(text);
+        let view = SliceView::new(&slice);
+        for (exclusive, goal) in [(false, caret), (true, limit)] {
+            let q = Query::RowEnd { from: 1, anchor: 0, exclusive };
+            assert_eq!(engine.query(&view, &ctx, &OneColumn, q).unwrap(), Reply::PositionAt(goal), "{text:?}");
+        }
+    }
+}
+
+#[test]
 fn stops_omit_combining_marks_and_formatting_controls() {
     itinerary("a\u{301}👩\u{200d}💻b", 200, LineWrap::Window, false, &[0, 3, 14, 15]);
     itinerary("ש\u{5b8}ל", 200, LineWrap::Window, true, &[0, 4, 6]);

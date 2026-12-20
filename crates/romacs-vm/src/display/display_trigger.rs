@@ -245,7 +245,7 @@ impl Vm {
     /// as every redisplay already does reading them for the record key
     /// (`DISPLAY_VARIABLES`), so the check adds no observable effect. A tab
     /// line is a pane header, which `stale_bars` checks.
-    fn window_wants_band(&mut self, window: Value) -> Result<bool> {
+    pub(super) fn window_wants_band(&mut self, window: Value) -> Result<bool> {
         let mode_line = self.window_wants_mode_line(window)?;
         let header = crate::window::Windows::new(self).header_line_format_beside(window, mode_line).map_err(crate::forwarded::fault_text)?;
         Ok(header != Value::NIL || mode_line)

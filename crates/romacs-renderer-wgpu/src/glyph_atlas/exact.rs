@@ -133,13 +133,24 @@ impl WgpuGlyphAtlas {
         face: Option<&Face>,
         enable_subpixel: bool,
     ) -> Option<RasterizeResult> {
+        self.rasterize_run(text, face, enable_subpixel, None)
+    }
+
+    pub(super) fn rasterize_run(
+        &mut self,
+        text: &str,
+        face: Option<&Face>,
+        enable_subpixel: bool,
+        preedit: Option<&mut romacs_font::preedit::Preedit>,
+    ) -> Option<RasterizeResult> {
         if let Some(face) = face
             && let Some(glyphs) = self.shape_exact_text(text, face)
         {
             let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
+            if let Some(map) = preedit { map.append(0, &glyphs); }
             return self.rasterize_resolved_cluster(&glyphs, Some(face), font_size, enable_subpixel);
         }
-        self.rasterize_fallback_text(text, face, enable_subpixel)
+        self.rasterize_fallback_text(text, face, enable_subpixel, preedit)
     }
 }
 

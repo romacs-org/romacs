@@ -47,6 +47,21 @@ impl GlyphPixelKind {
 }
 
 impl RasterizeResult {
+    pub(super) fn columns(&self, x: u32, limit: u32) -> Self {
+        let width = limit.min(self.width - x);
+        let unit = self.pixel_kind.material().bytes_per_pixel() as usize;
+        let start = x as usize * unit;
+        let end = start + width as usize * unit;
+        let pixel_data = self.pixel_data.chunks_exact(self.width as usize * unit)
+            .flat_map(|row| row[start..end].iter().copied()).collect();
+        Self {
+            width, pixel_data, bearing_x: self.bearing_x + px::of(x),
+            height: self.height, bearing_y: self.bearing_y, pixel_kind: self.pixel_kind,
+            advance_width: self.advance_width,
+        }
+    }
+
+
     pub(super) fn composite(mut glyphs: Vec<Self>) -> Option<Self> {
         if glyphs.len() <= 1 {
             return glyphs.pop();

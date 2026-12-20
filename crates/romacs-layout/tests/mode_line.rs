@@ -43,7 +43,7 @@ fn busy_logo_areas_follow_all_windows_showing_the_owner() {
     use romacs_layout_input::PlacedWindowSnapshot;
     let windows = (0_u32..).zip([31, 31, 47]).map(|(index, id)| {
         let snapshot = WindowSnapshot { id: u64::from(index) + 1, ..scene() };
-        PlacedWindowSnapshot { x: 100 * index, y: 0, buffer_id: Some(id), snapshot }
+        PlacedWindowSnapshot { x: 100 * index, y: 0, buffer_id: Some(id), snapshot: snapshot.into() }
     }).collect();
     let mut snapshot = support::frame(300, 65, windows);
     let mut layout = romacs_layout::LayoutEngine::new().unwrap();

@@ -94,10 +94,10 @@ fn bounds_compose_associatively_even_when_saturated() {
         Piece::from_raw(vec![0x7f; CHUNK_BYTES], true),
         Piece::plain(&" ".repeat(CHUNK_BYTES - 2)),
     ].map(|p| p.summary);
-    for a in samples.into_iter().chain([full]) {
-        for b in samples {
-            for c in samples {
-                assert_eq!(a.add(&b).add(&c), a.add(&b.add(&c)));
+    for a in samples.iter().chain([&full]) {
+        for b in &samples {
+            for c in &samples {
+                assert_eq!(a.add(b).add(c), a.add(&b.add(c)));
             }
         }
     }

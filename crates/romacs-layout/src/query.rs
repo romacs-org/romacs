@@ -36,7 +36,7 @@ impl LayoutEngine {
         let store = &mut self.store;
         store.rules(ctx.font_selection, ctx.font_alternatives, ctx.fontsets, ctx.no_font);
         store.pass(|store| store.kept(columns, |kept| {
-            let fast_rows = matches!(q, Query::Rows { .. } | Query::RowsBetween { .. } |
+            let fast_rows = matches!(q, Query::Rows { .. } | Query::RowEnd { .. } | Query::RowsBetween { .. } |
                 Query::StartForRows { .. } | Query::Centre { .. } | Query::JustVisible { .. });
             let mut pass = Pass::new(ctx, view, kept, fast_rows)?;
             let bounds = view.bounds();
@@ -49,6 +49,7 @@ impl LayoutEngine {
                     else { Reply::Projection(pass.project(start, limit, rows, kept)?) }
                 }
                 Query::Rows { from, n, anchor, row_start } => Reply::Rows(pass.rows(kept, clamp(from), n, anchor, row_start)?),
+                Query::RowEnd { from, anchor, exclusive } => Reply::PositionAt(pass.row_end(kept, clamp(from), anchor, exclusive)?),
                 Query::RowsBetween { from, to, y_limit } => {
                     let from = clamp(from);
                     Reply::RowsBetween(pass.rows_between(kept, from, to.clamp(from, bounds.end), y_limit)?)
@@ -214,6 +215,8 @@ impl<'a, 'v> Pass<'a, 'v> {
         let direction = self.direction(start);
         let certified = direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start);
         if !certified {
+            // A cold proof can be interrupted before the fallback reads the line.
+            romacs_layout_input::cancel::check()?;
             let head = line_start(self.view, start);
             let bound = self.view.bounds().end;
             let nl = self.view.newline_after(start, bound);
@@ -412,7 +415,7 @@ impl LineHandle {
     fn row(&mut self, index: usize, kept: &mut Kept) -> Result<Option<Wrapped>, String> {
         Ok(match &mut self.kind {
             LineKind::Cells(rows) => rows.row(index),
-            LineKind::Cached { key, layout, first } => kept.cache.row(*key, *layout, first.saturating_add(index), false, kept.faces, kept.fonts)?,
+            LineKind::Cached { key, layout, first } => kept.cache.row(*key, *layout, first.saturating_add(index), None, kept.faces, kept.fonts)?,
             LineKind::Fast(row) => (index == 0).then(|| row.clone()),
             LineKind::Direct { line, rows } => {
                 // Extend a partial line from its last row, wrapping each once.

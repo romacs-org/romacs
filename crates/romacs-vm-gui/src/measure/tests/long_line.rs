@@ -10,7 +10,7 @@ fn counted(indexed: bool) -> (Hosted, Rc<std::cell::Cell<usize>>) {
     (h, reads)
 }
 
-fn line_view(h: &mut Hosted, edit: &str) -> (WindowSnapshot, Paint) {
+fn line_view(h: &mut Hosted, edit: &str) -> (std::sync::Arc<WindowSnapshot>, Paint) {
     h.eval(edit);
     let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
     let window = frame.windows.into_iter().next().unwrap().snapshot;
@@ -473,6 +473,25 @@ fn truncated_view(h: &mut Hosted, edit: &str) -> (Paint, usize, (String, Option<
         (point) (pos-visible-in-window-p (point) nil t) (cdr (posn-at-point (point)))
         (nth 1 (posn-at-x-y 48 (+ (frame-char-height) 3))))");
     (paint, bytes, (positions, place))
+}
+
+#[test]
+fn truncated_utf8_edits_read_only_visible_prefixes() {
+    let (mut h, reads) = counted(true);
+    for n in [32_768, 262_144] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq noninteractive nil truncate-lines t
+            auto-hscroll-mode nil bidi-display-reordering t)
+            (dotimes (_ 8) (insert "λ\t" (make-string 64 ?a) "界\t" (make-string {n} ?λ) "\n"))
+            (goto-char 54) (set-window-start nil 1) (set-window-hscroll nil 40))"#));
+        for edit in ["nil", "(insert ?x)"] {
+            h.eval(edit);
+            reads.set(0);
+            let paint = h.paint();
+            assert!(paint.cursor.is_some());
+            assert!((1..32_768).contains(&reads.get()), "{n} {edit}: read {} bytes", reads.get());
+            assert_eq!(h.eval("(= (window-end) (point-max))"), "t");
+        }
+    }
 }
 
 #[test]

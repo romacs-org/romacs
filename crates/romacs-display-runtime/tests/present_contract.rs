@@ -248,7 +248,9 @@ impl ContractApp {
 #[test]
 fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
     let backend_label = std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "default".to_owned());
-    let root = tempfile::tempdir_in("/tmp").unwrap();
+    // The display uses TCP. Keep authority, logs and images in the runner’s
+    // scratch directory, leaving system /tmp available for Xvfb’s keymap.
+    let root = tempfile::tempdir().unwrap();
     let artifacts = root.path().join(format!("present-contract-{backend_label}"));
     std::fs::create_dir_all(&artifacts).unwrap();
 

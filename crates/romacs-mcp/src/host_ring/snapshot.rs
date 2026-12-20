@@ -321,7 +321,7 @@ fn turn_overlaps(turn: &RingTurn, from: u64, upto: u64) -> bool {
 impl RingStore {
     /// Earliest retained `seq` visible in a full chat snapshot, in O(turns + asks).
     pub(super) fn snapshot_first_seq(&self) -> Option<u64> {
-        let mut min_seq: Option<u64> = None;
+        let mut min_seq = self.pending_notes.front().map(|note| note.seq);
         let mut consider = |seq: u64| {
             min_seq = Some(min_seq.map_or(seq, |m| m.min(seq)));
         };
@@ -365,7 +365,10 @@ impl RingStore {
         self.refresh_log();
         let (log_end, boundary_uuid) = self.snapshot_boundary();
         let first_seq = self.snapshot_first_seq();
-        let meta = self.snapshot_meta(log_end, boundary_uuid.as_deref(), first_seq);
+        let mut meta = self.snapshot_meta(log_end, boundary_uuid.as_deref(), first_seq);
+        if matches!(query, SnapshotQuery::Full { upto: None }) && !self.native_selections.is_empty() {
+            meta["selections"] = json!(self.native_selections);
+        }
         let lines = match query {
             SnapshotQuery::MetaOnly => Vec::new(),
             SnapshotQuery::Full { upto } => self.collect_full(upto),
@@ -379,11 +382,13 @@ impl RingStore {
             && self.status.asks.is_empty()
             && self.turns.len() == 1
         {
-            let records = &self.turns[0].records;
-            let hi = upto.map_or(records.len(), |max| {
-                records.partition_point(|e| e.seq <= max)
-            });
-            return records[..hi].iter().map(|e| e.text.clone()).collect();
+            return self.turns[0]
+                .records
+                .iter()
+                .chain(&self.pending_notes)
+                .take_while(|entry| upto.is_none_or(|max| entry.seq <= max))
+                .map(|entry| entry.text.clone())
+                .collect();
         }
         let mut merged = BTreeMap::new();
         if self.status.state == HostState::Unstarted {
@@ -392,7 +397,7 @@ impl RingStore {
         for turn in &self.turns {
             insert_slice(&mut merged, &turn.records, 0, upto);
         }
-        for entry in self.status.asks.values() {
+        for entry in self.status.asks.values().chain(&self.pending_notes) {
             if upto.is_none_or(|max| entry.seq <= max) {
                 merged.entry(entry.seq).or_insert(entry.text.as_str());
             }
@@ -409,6 +414,9 @@ impl RingStore {
         if self.status.state == HostState::Unstarted {
             insert_slice(&mut merged, &self.handshake, 0, Some(upto));
         }
+        let (head, tail) = self.pending_notes.as_slices();
+        insert_slice(&mut merged, head, from, Some(upto));
+        insert_slice(&mut merged, tail, from, Some(upto));
         let mut anchor_seqs = Vec::new();
         for turn in &self.turns {
             if !turn_overlaps(turn, from, upto) {

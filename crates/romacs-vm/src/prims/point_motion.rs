@@ -28,6 +28,13 @@ fn romacs_mouse_caret(cx, position: Value) {
     cx.quittable(|cx| cx.mouse_caret(position))
 }}
 
+// Move to the last logical cursor stop on the painted row.
+// With EXCLUSIVE non-nil, move past the row's text at a soft wrap.
+defsubr! { name = "romacs--move-to-visual-row-end", gnu = "romacs:editing", effect = Global,
+fn romacs_move_to_visual_row_end(cx; optional exclusive: Value) {
+    cx.quittable(|cx| cx.move_to_visual_row_end(exclusive != Value::NIL))
+}}
+
 defsubr! { name = "move-point-visually", gnu = "xdisp.c:27176", effect = Global,
 fn move_point_visually(cx, direction: Value) {
     let direction = direction.integer_value().ok_or_else(|| Fault::Wrong("fixnump", direction))?;

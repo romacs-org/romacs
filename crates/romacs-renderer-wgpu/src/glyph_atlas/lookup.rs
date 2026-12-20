@@ -1,6 +1,8 @@
 //! Glyph lookup, page allocation and upload. Cached entries pin their page
 //! for the whole queue submission.
 
+type PreeditMap = std::sync::Arc<super::PreeditTiles>;
+
 use super::pages::{AtlasPage, PageAllocResult, PageGpu};
 use super::types::{
     AnyAtlasEntry, AtlasContentRect, AtlasEntry, GlyphAtlasError, GlyphAtlasHandle, GlyphMaterialKind,
@@ -68,7 +70,9 @@ impl WgpuGlyphAtlas {
             entry.material_kind() == material && entry.entry().page() == evicted
         };
         self.atlas_cache.retain(|_, v| !on_page(v.handle.entry));
-        self.atlas_composed_cache.retain(|_, v| !on_page(v.handle.entry));
+        self.atlas_composed_cache.retain(|_, v| {
+            !on_page(v.handle.entry) && !v.preedit.as_ref().is_some_and(|p| p.rest.iter().copied().any(on_page))
+        });
     }
 
     fn allocate_page_slot(
@@ -329,14 +333,69 @@ impl WgpuGlyphAtlas {
             face_id,
             font_size_bits,
             face.or(default_face.as_deref()),
-            subpixel,
+            subpixel, false,
         ) {
-            Ok(handle) => Some(handle),
+            Ok((handle, _)) => Some(handle),
             Err(err) => {
                 tracing::warn!(?err, text, "composed glyph atlas lookup failed");
                 None
             }
         }
+    }
+
+    pub(crate) fn preedit_run(
+        &mut self, device: &wgpu::Device, queue: &wgpu::Queue, text: &str, face: Option<&Face>,
+    ) -> Option<(GlyphAtlasHandle, PreeditMap)> {
+        let id = face.map_or(FaceId::new(0), |f| f.id);
+        let size = face.map_or(0, |f| f.font_size.to_bits());
+        let (handle, map) = self.get_or_create_composed_atlas_result(
+            device, queue, text, id, size, face, SubpixelRequest::Disabled, true,
+        ).ok()?;
+        Some((handle, map?))
+    }
+
+    fn compose_run(
+        &mut self, text: &str, face: Option<&Face>, subpixel: bool, preedit: bool,
+    ) -> Option<(RasterizeResult, Option<romacs_font::preedit::Preedit>)> {
+        if !preedit {
+            let pixels = self.rasterize_shaped_cluster_if_published(text, face, subpixel)
+                .or_else(|| self.rasterize_unpublished_text(text, face, subpixel))?;
+            return Some((pixels, None));
+        }
+        let mut map = romacs_font::preedit::Preedit::default();
+        let pixels = self.rasterize_run(text, face, subpixel, Some(&mut map))
+            .or_else(|| {
+                // A composition of spaces still has an advance and a caret.
+                (map.width > 0.0 && text.chars().all(char::is_whitespace)).then(|| RasterizeResult {
+                    width: 1, height: 1, pixel_data: vec![0], bearing_x: 0.0, bearing_y: 0.0,
+                    pixel_kind: super::GlyphPixelKind::AlphaMask, advance_width: map.width * self.scale_factor,
+                })
+            })?;
+        Some((pixels, Some(map.finish(text))))
+    }
+
+    fn upload_run(
+        &mut self, device: &wgpu::Device, queue: &wgpu::Queue,
+        result: RasterizeResult, map: Option<romacs_font::preedit::Preedit>,
+    ) -> Result<(GlyphAtlasHandle, Option<PreeditMap>), GlyphAtlasError> {
+        let limit = self.atlas_config.max_content_size();
+        let mut rest = Vec::new();
+        // Slice pixels after shaping so joining and overhang survive a page seam.
+        let first = if map.is_some() && limit > 0 && result.width > limit {
+            for x in (limit..result.width).step_by(limit as usize) {
+                let tile = result.columns(x, limit);
+                let entry = self.rasterize_result_to_atlas_entry(device, queue, tile)?;
+                self.atlas_pages.pin(entry, self.frame_number)?;
+                rest.push(entry);
+            }
+            result.columns(0, limit)
+        } else {
+            result
+        };
+        let entry = self.rasterize_result_to_atlas_entry(device, queue, first)?;
+        self.atlas_pages.pin(entry, self.frame_number)?;
+        let handle = GlyphAtlasHandle { entry, advance_width: entry.advance_width() };
+        Ok((handle, map.map(|map| std::sync::Arc::new(super::PreeditTiles { map, rest }))))
     }
 
     fn get_or_create_composed_atlas_result(
@@ -348,17 +407,23 @@ impl WgpuGlyphAtlas {
         font_size_bits: u32,
         face: Option<&Face>,
         subpixel: SubpixelRequest,
-    ) -> Result<GlyphAtlasHandle, GlyphAtlasError> {
+        preedit: bool,
+    ) -> Result<(GlyphAtlasHandle, Option<PreeditMap>), GlyphAtlasError> {
         let (font_identity, glyph_stream_identity) = self.composed_identity(face, text);
         let key = ComposedGlyphKey { text: text.into(), face_id, font_size_bits, font_identity, glyph_stream_identity };
-        let cache_key = CachedComposedGlyphKey { glyph: key.identity(), mode: self.render_mode_from_request(subpixel) };
+        let cache_key = CachedComposedGlyphKey { preedit, glyph: key.identity(), mode: self.render_mode_from_request(subpixel) };
 
         if let Some(cached) = self.atlas_composed_cache.get_mut(&cache_key) {
             cached.last_accessed = self.generation;
             self.cache_hits_this_frame += 1;
             let handle = cached.handle;
             self.atlas_pages.pin(handle.entry, self.frame_number)?;
-            return Ok(handle);
+            if let Some(tiles) = &cached.preedit {
+                for &entry in &tiles.rest {
+                    self.atlas_pages.pin(entry, self.frame_number)?;
+                }
+            }
+            return Ok((handle, cached.preedit.clone()));
         }
 
         let enable_subpixel = matches!(subpixel, SubpixelRequest::Enabled);
@@ -372,33 +437,23 @@ impl WgpuGlyphAtlas {
             cache_len = self.atlas_composed_cache.len(),
             "composed atlas MISS"
         );
-        // Prefer the layout-shaped exact glyphs; re-shape the cluster text
-        // only when this (face, text) wasn't published (render-side
-        // fallback, e.g. renderer-owned chrome text).
-        let result = self
-            .rasterize_shaped_cluster_if_published(text, face, enable_subpixel)
-            .or_else(|| self.rasterize_unpublished_text(text, face, enable_subpixel))
+        let (result, map) = self.compose_run(text, face, enable_subpixel, preedit)
             .ok_or(GlyphAtlasError::RasterizeFailed)?;
         if result.width == 0 || result.height == 0 {
             return Err(GlyphAtlasError::ZeroSize);
         }
-        let entry = self.rasterize_result_to_atlas_entry(device, queue, result)?;
-        self.atlas_pages.pin(entry, self.frame_number)?;
-        let handle = GlyphAtlasHandle {
-            entry,
-            advance_width: entry.advance_width(),
-        };
-
+        let (handle, map) = self.upload_run(device, queue, result, map)?;
         self.atlas_composed_cache.insert(
             cache_key,
-            CachedGlyph {
+            super::CachedComposition {
+                preedit: map.clone(),
                 handle,
                 last_accessed: self.generation,
             },
         );
         self.cache_misses_this_frame += 1;
 
-        Ok(handle)
+        Ok((handle, map))
     }
 
     pub(crate) fn atlas_bind_group(

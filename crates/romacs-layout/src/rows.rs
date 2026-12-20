@@ -320,17 +320,15 @@ impl Cache {
         Some((from_key, Layout { context: context.clone(), rows, raw_prefix, first_mixed, next, resume }))
     }
 
-    /// Wrap the rows of layout LAYOUT of KEY's line through row INDEX.
-    fn extend(&mut self, key: u64, layout: usize, until: impl Fn(&[Row]) -> bool, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<(), String> {
+    /// KEY's entry with LAYOUT wrapped through the requested row.
+    fn extend(&mut self, key: u64, layout: usize, until: impl Fn(&[Row]) -> bool, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<&mut Entry, String> {
         let entry = self.entries.get_mut(&key).expect("its entry");
-        let line = entry.line.clone();
         let layout = &mut entry.layouts[layout];
-        let unshaped = line.shaped.get().is_none();
+        let unshaped = entry.line.shaped.get().is_none();
         let mut grown = 0;
         let result = (|| {
             while !until(&layout.rows) && let Some(restart) = layout.next {
-                let context = layout.context.clone();
-                let mut walk = Walk { line: &line, context: &context, faces, fonts: fonts.reborrow() };
+                let mut walk = Walk { line: &entry.line, context: &layout.context, faces, fonts: fonts.reborrow() };
                 let (row, next) = wrap(&mut walk, &restart)?;
                 grown += row.bytes();
                 layout.push(row);
@@ -342,49 +340,46 @@ impl Cache {
         })();
         // Keep only completed rows. A stop in fitting can follow the
         // successful publication of the line's shape.
-        if unshaped && let Some(shaped) = line.shaped.get() { grown += shaped.bytes(); }
+        if unshaped && let Some(shaped) = entry.line.shaped.get() { grown += shaped.bytes(); }
         entry.bytes += grown;
         self.bytes += grown;
-        result
+        result.map(|()| entry)
     }
 
     /// Row INDEX of layout LAYOUT of KEY's line, wrapped now if it was not
-    /// yet, with the rows before it, and with its glyphs when PAINT; none
-    /// past the line's last row.
-    pub(crate) fn row(&mut self, key: u64, layout: usize, index: usize, paint: bool, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<Option<Row>, String> {
-        self.extend(key, layout, |rows| rows.len() > index, faces, fonts)?;
-        let entry = self.entries.get_mut(&key).expect("its entry");
-        let line = entry.line.clone();
+    /// yet. Draw missing glyphs only if PAINT can use the whole row.
+    pub(crate) fn row(&mut self, key: u64, layout: usize, index: usize, paint: Option<Clip>, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<Option<Row>, String> {
+        #[cfg(test)]
+        romacs_display_protocol::call_count::count("layout.row-lookups");
+        let entry = self.extend(key, layout, |rows| rows.len() > index, faces, fonts)?;
         let lay = &mut entry.layouts[layout];
-        let context = lay.context.clone();
         let Some(row) = lay.rows.get_mut(index) else { return Ok(None) };
-        if paint && row.ops.is_none() {
-            let mut walk = Walk { line: &line, context: &context, faces, fonts: fonts.reborrow() };
-            let standing = walk.standing(&row.restart, false);
-            let (mut drawn, _, _, _) = drawn(&mut walk, &standing, &row.restart, &Ask::default(), true)?;
-            drawn.stops.clone_from(&row.stops);
-            let grown = drawn.bytes() - row.bytes();
-            *row = drawn;
-            entry.bytes += grown;
-            self.bytes += grown;
-        }
-        Ok(Some(row.clone()))
+        if row.ops.is_some() || paint.is_none_or(|clip| !clip.keeps(row)) { return Ok(Some(row.clone())); }
+        let mut walk = Walk { line: &entry.line, context: &lay.context, faces, fonts: fonts.reborrow() };
+        let standing = walk.standing(&row.restart, false);
+        let (mut drawn, _, _, _) = drawn(&mut walk, &standing, &row.restart, &Ask::default(), true)?;
+        drawn.stops.clone_from(&row.stops);
+        let grown = drawn.bytes() - row.bytes();
+        *row = drawn.clone();
+        entry.bytes += grown;
+        self.bytes += grown;
+        Ok(Some(drawn))
     }
 
     /// The index of the row of layout LAYOUT of KEY's line that starts at
     /// RESTART's byte in its state, when the line has one.
     pub(crate) fn find(&mut self, key: u64, layout: usize, restart: &Restart, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<Option<usize>, String> {
         let at = restart.at;
-        self.extend(key, layout, |rows| rows.last().is_some_and(|row| row.restart.at >= at), faces, fonts)?;
-        let rows = &self.entries[&key].layouts[layout].rows;
+        let entry = self.extend(key, layout, |rows| rows.last().is_some_and(|row| row.restart.at >= at), faces, fonts)?;
+        let rows = &entry.layouts[layout].rows;
         Ok(rows.binary_search_by_key(&at, |row| row.restart.at).ok().filter(|&index| rows[index].restart == *restart))
     }
 
     /// The index of the row of layout LAYOUT of KEY's line that holds AT:
     /// the last whose first byte is at or before it.
     pub(crate) fn locate(&mut self, key: u64, layout: usize, at: usize, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<usize, String> {
-        self.extend(key, layout, |rows| rows.last().is_some_and(|row| row.restart.at > at), faces, fonts)?;
-        let rows = &self.entries[&key].layouts[layout].rows;
+        let entry = self.extend(key, layout, |rows| rows.last().is_some_and(|row| row.restart.at > at), faces, fonts)?;
+        let rows = &entry.layouts[layout].rows;
         Ok(rows.partition_point(|row| row.restart.at <= at).saturating_sub(1))
     }
 
@@ -587,7 +582,7 @@ mod tests {
         for (i, (&h, &m)) in heights.iter().zip(&mixed_flags).enumerate() {
             layout.push(Row {
                 restart: Restart::start((12.0, h)), end: i + 1, horizon: i + 1,
-                raw_height: h, height: h, settled: None, continued: i + 1 < heights.len(),
+                min_height: h, raw_height: h, height: h, settled: None, continued: i + 1 < heights.len(),
                 truncated: false, mixed: m, pen: 10.0, x0: 0.0, stops: None, spans: None, ops: None,
             });
         }

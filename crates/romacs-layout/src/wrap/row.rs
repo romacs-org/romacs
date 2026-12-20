@@ -17,6 +17,7 @@ struct Progress {
     restart: Restart,
     started: Started,
     horizon: usize,
+    min_height: f32,
     point: Option<Pointed>,
     /// Point is left of the window and waits for the first visible glyph.
     first_in_view: bool,
@@ -27,14 +28,14 @@ struct Progress {
 impl Walk<'_> {
     pub(crate) fn row(&mut self, from: &Standing, restart: &Restart, mut ask: Ask) -> Result<Walked, String> {
         debug_assert!(ask.ops.as_ref().is_none_or(|ops| ops.is_empty()), "a row's glyphs start their own list");
+        let default = self.line.faces[0].metrics;
         let mut row = Progress {
             pen: *from, restart: *restart, started: if ask.starting { Started::Never } else { Started::Row },
-            horizon: from.state.at, point: None, first_in_view: false, settle: false, images: vec![],
+            horizon: from.state.at, min_height: default.1, point: None, first_in_view: false, settle: false, images: vec![],
         };
         if let Some(levels) = &self.line.levels {
             return self.visual_row(row, levels, ask);
         }
-        let default = self.line.faces[0].metrics;
         let mut next = None;
         let mut pos = from.state.at;
         while let Some(ch) = self.line.text[pos..].chars().next() {
@@ -129,6 +130,7 @@ impl Walk<'_> {
             Goal::Text(x) => right > pen.x0 + x,
         }) { return true; }
         pen.row_height = pen.row_height.max(item.height);
+        row.min_height = row.min_height.min(item.height);
         pen.mixed |= item.mixed;
         // A tree connector stretches to the settled row height.
         let visible = pen.x - context.shift < context.width && ask.clip.is_none_or(|clip| {
@@ -301,7 +303,7 @@ impl Progress {
             tree::extend_ops(ops, height, ask.clip.is_none_or(|c| c.y + height > 0.0));
         }
         let row = Row { restart: self.restart, end: next.map_or(line.len(), |r| r.at), horizon: self.horizon,
-            raw_height: pen.row_height, height, settled, continued: next.is_some(), truncated: pen.cut.is_some(),
+            min_height: self.min_height, raw_height: pen.row_height, height, settled, continued: next.is_some(), truncated: pen.cut.is_some(),
             mixed: pen.mixed, pen: pen.x, x0: pen.x0, stops: None, spans: None, ops: None };
         Walked::Row { row, next, point: self.point, unsettled, started: self.started }
     }

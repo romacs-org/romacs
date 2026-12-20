@@ -1,0 +1,1 @@
+Agent evaluation uses romacs--call-quittable to accept the first C-g inside the MCP timer.

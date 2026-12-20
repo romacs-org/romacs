@@ -237,7 +237,7 @@ fn nested_child_ime_cursor_area_uses_presented_root_relative_placement() {
         area,
         crate::render_thread::state::ImeCursorArea {
             x: 122,
-            y: 117,
+            y: 101,
             width: 8,
             height: 16,
         }

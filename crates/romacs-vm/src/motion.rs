@@ -11,7 +11,7 @@ use crate::layout_view::QueryOpts;
 use crate::text::Newlines;
 use crate::{Result, Value, Vm};
 use romacs_display_protocol::px;
-use romacs_layout_input::{Goal, LineWrap, MotionRows, Query, Reply, Visibility};
+use romacs_layout_input::{Goal, LineWrap, Query, Reply, Visibility};
 
 /// One shown motion step: (point, its byte), lines left, the goal column
 /// and whether it reached a row start.
@@ -589,30 +589,39 @@ impl Vm {
     /// GNU's line-pixel-height: height of the row holding point in WINDOW.
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row is whole pixels tall")]
     pub(crate) fn rows_line_height(&mut self, window: Value) -> Result<Option<u32>> {
-        Ok(self.row_at_point(window)?.map(|r| r.height.round() as u32))
+        let reply = self.query_point_row(window, |from, start| Query::Rows { from, n: 0, anchor: Some(start), row_start: false })?;
+        Ok(match reply { Some(Reply::Rows(r)) => Some(r.height.round() as u32), _ => None })
     }
 
-    /// The row holding point in WINDOW's buffer as paint lays it out, from
-    /// point's visible line start, or from the window's start where that
-    /// lies in the line before point. None with no layout host.
-    fn row_at_point(&mut self, window: Value) -> Result<Option<MotionRows>> {
+    pub(crate) fn visual_row_end(&mut self, window: Value, exclusive: bool) -> Result<Option<usize>> {
+        let reply = self.query_point_row(window, |from, anchor| Query::RowEnd { from, anchor, exclusive })?;
+        Ok(match reply { Some(Reply::PositionAt(at)) => Some(at), _ => None })
+    }
+
+    /// Ask about the painted caret's row in WINDOW, mapping a returned
+    /// position back through display substitutions before releasing the view.
+    fn query_point_row(&mut self, window: Value, query: impl FnOnce(usize, usize) -> Query) -> Result<Option<Reply>> {
         if !self.ui.has_layout() { return Ok(None); }
         self.with_window_buffer(window, |vm, buffer| {
             let Ok(pt) = vm.shown_text(buffer).map(|b| b.point.0) else { return Ok(None) };
+            let pt = vm.caret_byte(window, buffer, pt)?;
             let start = vm.motion_bounds(window, buffer)?.1;
-            let reply = if vm.is_plain_for_query(window, buffer)? {
-                vm.query_plain(window, buffer, ZERO_VSCROLL, Query::Rows { from: pt, n: 0, anchor: Some(start), row_start: false })?
-            } else {
-                let line = vm.visible_line_start(window, buffer, pt)?;
-                let from = if line < start && start <= pt { start } else { line };
-                let zv = vm.shown_text(buffer)?.accessible().end.0;
-                let to = vm.shown_text(buffer)?.newline_after(pt, zv).map_or(zv, |nl| nl + 1);
-                let to = vm.visible_line_end(window, buffer, to, zv)?;
-                let shown = vm.shown_query_span(window, buffer, from..to, Some(pt))?;
-                let anchor = Some(shown.display_byte(from));
-                vm.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::Rows { from: shown.point_byte, n: 0, anchor, row_start: false })?
-            };
-            Ok(match reply { Some(Reply::Rows(r)) => Some(r), _ => None })
+            if vm.is_plain_for_query(window, buffer)? {
+                return vm.query_plain(window, buffer, ZERO_VSCROLL, query(pt, start));
+            }
+            let line = vm.visible_line_start(window, buffer, pt)?;
+            let from = if line < start && start <= pt { start } else { line };
+            let zv = vm.shown_text(buffer)?.accessible().end.0;
+            let to = vm.shown_text(buffer)?.newline_after(pt, zv).map_or(zv, |nl| nl + 1);
+            let to = vm.visible_line_end(window, buffer, to, zv)?;
+            let shown = vm.shown_query_span(window, buffer, from..to, Some(pt))?;
+            let q = query(shown.point_byte, shown.display_byte(from));
+            let reply = vm.query_shown(window, buffer, &shown, ZERO_VSCROLL, q)?;
+            Ok(match reply {
+                Some(Reply::PositionAt(at)) if at == shown.text.utf8.len() => Some(Reply::PositionAt(shown.range.end)),
+                Some(Reply::PositionAt(at)) => Some(Reply::PositionAt(shown.buffer_byte(at))),
+                other => other,
+            })
         })
     }
 }
@@ -631,6 +640,14 @@ pub(crate) fn shown_row_start(shown: &ShownText, b: &crate::text::Text, from: us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_row_end_without_layout_uses_the_logical_line() {
+        let mut vm = Vm::new();
+        vm.eval_source(r#"(setq truncate-lines nil) (insert "אب\nnext") (goto-char 1)"#).unwrap();
+        assert_eq!(vm.eval_source("(romacs--move-to-visual-row-end)").unwrap().as_integer().unwrap(), 3);
+        assert_eq!(vm.eval_source("(romacs--move-to-visual-row-end t)").unwrap().as_integer().unwrap(), 3);
+    }
 
     #[test]
     fn visible_line_end_skips_hidden_runs_and_respects_specs_and_narrowing() {

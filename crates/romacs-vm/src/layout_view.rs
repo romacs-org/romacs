@@ -289,13 +289,10 @@ impl TextView for BufferView<'_> {
     fn simple_ltr(&self, at: usize) -> bool {
         if self.body.is_ascii() { return true; }
         let text = self.body.store_text();
-        if !text.is_multibyte() || text.has_raw() { return false; }
         let at = at.clamp(self.bounds.start, self.bounds.end);
         let start = self.newline_before(at, self.bounds.start).map_or(self.bounds.start, |nl| nl + 1);
         let end = self.newline_after(at, self.bounds.end).unwrap_or(self.bounds.end);
-        // Equal byte and character counts certify ASCII across every
-        // chunk, including both omitted ends of a projected line.
-        text.char_of_byte(end) - text.char_of_byte(start) == end - start
+        text.basic_ltr(start..end, |_| romacs_layout_input::cancel::check().is_ok())
     }
 
     fn plain_ascii(&self, range: Range<usize>) -> Result<bool> {
@@ -592,6 +589,16 @@ mod spell_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simple_ltr_covers_the_accessible_line_on_both_sides_of_point() {
+        use crate::coordinates::ByteOffset;
+        let mut text = Text::new("אλλक\nλ界".as_bytes()).unwrap();
+        assert!(!BufferView::new(&text).simple_ltr(4));
+        assert!(BufferView::new(&text).simple_ltr(text.len_bytes()));
+        text.narrow(ByteOffset(2)..ByteOffset(6)).unwrap();
+        assert!(BufferView::new(&text).simple_ltr(4));
+    }
 
     #[test]
     fn buffer_view_finds_newlines_across_4096_byte_multibyte_boundary() {

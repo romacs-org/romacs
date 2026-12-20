@@ -2,6 +2,7 @@ pub mod support;
 
 use romacs_display_protocol::{Color, CursorStyle, Px};
 use romacs_vm::Vm;
+use std::sync::Arc;
 
 #[test]
 fn point_uses_text_geometry_and_selection_switches_cursor_kind() {
@@ -20,7 +21,7 @@ fn point_uses_text_geometry_and_selection_switches_cursor_kind() {
     assert_eq!(cursor.color, rum);
     assert_eq!(Px(cursor.x), Px(support::px(col)));
     assert_eq!(frame.window_cursors[1].style, CursorStyle::Hollow);
-    snap.windows[0].snapshot.point_byte = snap.windows[0].snapshot.text.utf8.len();
+    Arc::make_mut(&mut snap.windows[0].snapshot).point_byte = snap.windows[0].snapshot.text.utf8.len();
     let (frame, _) = romacs_layout::layout_frame_with_cursors(&snap, 2, second, rum).unwrap();
     assert_eq!(frame.active_cursor().unwrap().window_id.get(), second.cast_signed());
     let eof = &frame.window_cursors[0];
@@ -54,16 +55,16 @@ fn cursor_type_kinds_are_the_published_cursor_styles() {
         frame.window_cursors.iter().map(|c| (c.window_id.get() == first.cast_signed(), c.style)).collect::<Vec<_>>()
     };
     for window in &mut snap.windows[..2] {
-        window.snapshot.cursor = CursorKinds { selected: CursorKind::Bar(3), unselected: CursorKind::Hbar(2) };
+        Arc::make_mut(&mut window.snapshot).cursor = CursorKinds { selected: CursorKind::Bar(3), unselected: CursorKind::Hbar(2) };
     }
     assert_eq!(styles(&snap), [(true, CursorStyle::Bar(3.0)), (false, CursorStyle::Hbar(2.0))]);
     // Oversized: no wider than the glyph, no taller than the row.
     for window in &mut snap.windows[..2] {
-        window.snapshot.cursor = CursorKinds { selected: CursorKind::Bar(100), unselected: CursorKind::Hbar(100) };
+        Arc::make_mut(&mut window.snapshot).cursor = CursorKinds { selected: CursorKind::Bar(100), unselected: CursorKind::Hbar(100) };
     }
     assert_eq!(styles(&snap), [(true, CursorStyle::Bar(support::px(col))), (false, CursorStyle::Hbar(support::px(line)))]);
     for window in &mut snap.windows[..2] {
-        window.snapshot.cursor = CursorKinds { selected: CursorKind::Box, unselected: CursorKind::None };
+        Arc::make_mut(&mut window.snapshot).cursor = CursorKinds { selected: CursorKind::Box, unselected: CursorKind::None };
     }
     assert_eq!(styles(&snap), [(true, CursorStyle::FilledBox)]);
     // The engine lays a kind change out again rather than showing the
@@ -71,7 +72,7 @@ fn cursor_type_kinds_are_the_published_cursor_styles() {
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
     let (frame, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 1, Some((first, rum))).unwrap();
     assert_eq!(frame.active_cursor().unwrap().style, CursorStyle::FilledBox);
-    snap.windows[0].snapshot.cursor = CursorKinds { selected: CursorKind::Bar(2), unselected: CursorKind::Bar(1) };
+    Arc::make_mut(&mut snap.windows[0].snapshot).cursor = CursorKinds { selected: CursorKind::Bar(2), unselected: CursorKind::Bar(1) };
     let (frame, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 2, Some((first, rum))).unwrap();
     assert_eq!(frame.active_cursor().unwrap().style, CursorStyle::Bar(2.0));
 }
@@ -172,16 +173,16 @@ fn a_cursor_only_change_reuses_the_last_layout() {
     let id = snap.windows[0].snapshot.id;
     let mut engine = romacs_layout::LayoutEngine::new().unwrap();
     let (on, ends) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 1, Some((id, rum))).unwrap();
-    snap.windows[0].snapshot.cursor_off = true;
-    snap.windows[0].snapshot.buffer_version += 1;
+    Arc::make_mut(&mut snap.windows[0].snapshot).cursor_off = true;
+    Arc::make_mut(&mut snap.windows[0].snapshot).buffer_version += 1;
     let (off, off_ends) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 2, Some((id, rum))).unwrap();
     assert_eq!((off.rows == on.rows, off_ends == ends), (true, true));
     assert!(off.window_cursors.iter().all(|c| c.window_id.get() != id.cast_signed()), "the hidden cursor is not published");
     assert_eq!(off.presentation_id.get(), 2);
-    snap.windows[0].snapshot.cursor_off = false;
+    Arc::make_mut(&mut snap.windows[0].snapshot).cursor_off = false;
     let (again, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 3, Some((id, rum))).unwrap();
     assert_eq!(again.window_cursors.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(), on.window_cursors.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>());
-    snap.windows[0].snapshot.point_byte = 5;
+    Arc::make_mut(&mut snap.windows[0].snapshot).point_byte = 5;
     let (moved, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), 4, Some((id, rum))).unwrap();
     assert_ne!(Px(moved.active_cursor().unwrap().y), Px(on.active_cursor().unwrap().y), "a moved point is laid out again");
 }
@@ -230,7 +231,7 @@ fn an_oversized_current_line_number_is_not_what_the_box_inverts() {
     support::set_geometry(&mut vm, 800, 600);
     vm.eval_source("(set-buffer (get-buffer-create \"numbered\")) (insert \"abc\\n\") (set-window-buffer nil (current-buffer)) (goto-char 1)").unwrap();
     let mut snap = vm.frame_snapshot(800, 600).unwrap();
-    let window = &mut snap.windows[0].snapshot;
+    let window = Arc::make_mut(&mut snap.windows[0].snapshot);
     let big = romacs_layout_input::Face { pixel_size: window.faces[0].pixel_size * 2.5, ..window.faces[0].clone() };
     window.faces.push(big);
     let current = FaceHandle(u32::try_from(window.faces.len() - 1).unwrap());
@@ -280,7 +281,7 @@ fn a_zero_width_mark_and_the_character_after_it_invert_alone() {
     });
     assert_eq!(x_of('\u{301}'), x_of('B'), "the mark and B are two glyphs at one place");
     for (revision, (point, want)) in (2..).zip([(2, '\u{301}'), (4, 'B')]) {
-        snap.windows[0].snapshot.point_byte = point;
+        Arc::make_mut(&mut snap.windows[0].snapshot).point_byte = point;
         let (whole, _) = romacs_layout::layout_frame_with_cursors(&snap, revision, id, Color::WHITE).unwrap();
         assert_eq!(covered(&whole), vec![want], "laid out whole, point at {point}");
         let (moved, _) = engine.layout_frame(&std::rc::Rc::new(snap.clone()), revision, Some((id, Color::WHITE))).unwrap();

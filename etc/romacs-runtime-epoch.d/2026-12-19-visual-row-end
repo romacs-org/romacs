@@ -1,0 +1,1 @@
+Visual line motion and killing in simple.el use romacs--move-to-visual-row-end for fitted cursor stops and exclusive limits.

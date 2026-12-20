@@ -39,7 +39,7 @@ fn plain(ch: char) -> bool {
     use Script::{Common, Cyrillic, Greek, Han, Hiragana, Katakana, Latin};
 
     ch.is_ascii()
-        || matches!(ch, '\u{ad}' | '\u{200b}')
+        || ch == '\u{ad}'
         // Private-use icon glyphs are strong L and have no script shaping.
         || matches!(ch, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}')
         || (ch != '\u{200e}'
@@ -401,6 +401,16 @@ mod tests {
                 .indices,
             [1, 0, 2, 3, 4]
         );
+    }
+
+    #[test]
+    fn every_store_certificate_implies_plain() {
+        use romacs_store::{Piece, Text};
+
+        for ch in (char::MIN..=char::MAX).filter(|&ch| !plain(ch)) {
+            let text = Text::new(&Piece::plain(ch.encode_utf8(&mut [0; 4])), true);
+            assert!(!text.basic_ltr(0..text.len_bytes(), |_| true), "{ch:?}");
+        }
     }
 
     #[test]

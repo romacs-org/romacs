@@ -897,6 +897,96 @@ fn a_dynamic_header_line_follows_each_edit() {
     assert_eq!(built(&mut vm), "0", "a literal header line is kept across an edit");
 }
 
+#[test]
+fn an_embedded_eval_follows_a_timer_without_a_mode_line_update() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn (defvar label "first") (setq-local header-line-format '(:eval label)))"#);
+    let shown = snapshot(&mut vm);
+    let accepted = vm.display_acceptance().unwrap();
+    assert_eq!(embedded(&shown.pane_headers.as_ref().unwrap().headers[0]).as_deref(), Some("first"));
+    eval(&mut vm, r#"(setq label "second")"#);
+    let before = vm.mode_line_evals();
+    assert_eq!(vm.display_stale(&shown, &accepted).unwrap(), romacs_vm::Staleness::Outdated("pane headers"));
+    assert_eq!(vm.mode_line_evals(), before, "the trigger runs no header Lisp");
+    assert_eq!(embedded(&headers(&mut vm).headers[0]).as_deref(), Some("second"));
+}
+
+#[test]
+fn an_embedded_remote_indicator_follows_only_a_directory_change() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn
+        (defun header-remote (&rest _) "/header-test:")
+        (put 'header-remote 'operations '(file-remote-p))
+        (setq file-name-handler-alist '(("^/header-test:" . header-remote))))"#);
+    for (format, local, remote) in [("%@", "-", "@"), ("%%%2@", "%-", "%@"), ("%%@", "%@", "%@")] {
+        eval(&mut vm, &format!(r#"(setq-local default-directory "/tmp/" header-line-format "{format}")"#));
+        let shown = snapshot(&mut vm);
+        assert_eq!(embedded(&shown.pane_headers.as_ref().unwrap().headers[0]).as_deref(), Some(local));
+        let accepted = vm.display_acceptance().unwrap();
+        eval(&mut vm, r#"(setq default-directory "/header-test:/tmp/")"#);
+        let before = vm.mode_line_evals();
+        let stale = vm.display_stale(&shown, &accepted).unwrap();
+        assert_eq!(vm.mode_line_evals(), before);
+        assert_eq!(embedded(&headers(&mut vm).headers[0]).as_deref(), Some(remote), "{format}");
+        if format == "%%@" {
+            assert_eq!(vm.mode_line_evals(), before);
+            assert_eq!(stale, romacs_vm::Staleness::Current);
+        } else {
+            assert_eq!(vm.mode_line_evals(), before + 1);
+            assert_eq!(stale, romacs_vm::Staleness::Outdated("pane headers"));
+        }
+    }
+}
+
+#[test]
+fn only_a_shown_lisp_header_line_needs_a_cycle_for_an_untracked_change() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(defvar label "first")"#);
+    for (segments, format) in [("(tab right-align header-line)", r#""100%%""#),
+                               ("(tab right-align header-line)", r#""%b""#),
+                               ("(tab)", "'(:eval label)")] {
+        eval(&mut vm, &format!("(progn (setq romacs-pane-header-segments '{segments}) (setq-local header-line-format {format}))"));
+        let shown = snapshot(&mut vm);
+        let accepted = vm.display_acceptance().unwrap();
+        eval(&mut vm, r#"(progn (romacs--display-stats t) (setq label (concat label "!")))"#);
+        assert_eq!(vm.display_stale(&shown, &accepted).unwrap(), romacs_vm::Staleness::Current, "{format}");
+        headers(&mut vm);
+        assert_eq!(built(&mut vm), "0", "{format}");
+    }
+    eval(&mut vm, "(progn (setq romacs-pane-header-segments '(tab right-align header-line)) (setq-local header-line-format 'label))");
+    assert_eq!(embedded(&headers(&mut vm).headers[0]).as_deref(), Some("first!!!"));
+    eval(&mut vm, r#"(setq label "changed")"#);
+    assert_eq!(embedded(&headers(&mut vm).headers[0]).as_deref(), Some("changed"));
+}
+
+#[test]
+fn an_embedded_pulse_is_consumed_once_even_when_the_row_is_refitted() {
+    let mut vm = session("pill");
+    hosted_by_faces(&mut vm);
+    eval(&mut vm, r#"(progn (defvar pulse nil) (defvar pulse-count 0)
+        (defface pulse-face '((t :height 2.0)) "Tall.")
+        (setq-local header-line-format '("" (:eval (prog1 (or pulse "quiet")
+            (when pulse (garbage-collect) (force-mode-line-update))
+            (setq pulse nil pulse-count (1+ pulse-count)))))))"#);
+    let shown = snapshot(&mut vm);
+    let accepted = vm.display_acceptance().unwrap();
+    eval(&mut vm, r#"(setq pulse (propertize "once" 'face 'pulse-face) pulse-count 0)"#);
+    for _ in 0..2 {
+        assert!(vm.display_stale(&shown, &accepted).unwrap().is_stale());
+        assert_eq!(eval(&mut vm, "pulse-count"), "0");
+    }
+    // The tall face refits the row. The mode-line update invalidates
+    // the whole header on that pass, leaving the band to keep the pulse.
+    let before = vm.heap_stats().collections;
+    let painted = headers(&mut vm).headers.remove(0);
+    assert!(vm.heap_stats().collections > before);
+    assert!(painted.height > shown.pane_headers.unwrap().headers[0].height);
+    assert_eq!(embedded(&painted).as_deref(), Some("once"));
+    assert_eq!(eval(&mut vm, "(list pulse pulse-count)"), "(nil 1)");
+    assert_eq!(embedded(&headers(&mut vm).headers[0]).as_deref(), Some("quiet"));
+    assert_eq!(eval(&mut vm, "pulse-count"), "2");
+}
+
 /// A buffer's `romacs-pane-header' going from `auto' to `below' stacks its
 /// header line under the pane header: its body shrinks, so the next
 /// redisplay runs `window-size-change-functions'.

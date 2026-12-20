@@ -26,9 +26,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How often a transitioning frame is redrawn.
-const FRAME: Duration = Duration::from_micros(16_667);
-
 /// Past this many cells changing face in one frame, the change is instant.
 const MAX_BULK_CELLS: usize = 160;
 
@@ -224,8 +221,8 @@ pub(crate) struct FaceTransitions {
     /// The cells of the frame being observed; its allocation is kept.
     scratch: Vec<(CellKey, Cell)>,
     active: FxHashMap<CellKey, Transition>,
-    /// When the next redraw is due, while one is owed.
-    next_frame: Option<Instant>,
+    /// Last frame boundary while a redraw is owed, starting with the commit.
+    phase: Option<Instant>,
     unfocused: bool,
     occluded: bool,
 }
@@ -267,8 +264,8 @@ impl FaceTransitions {
         if bulk {
             self.active.clear();
         } else if !started.is_empty() {
+            if self.active.is_empty() { self.phase = Some(now); }
             self.active.extend(started);
-            self.next_frame = Some(now + FRAME);
         }
     }
 
@@ -375,7 +372,7 @@ impl FaceTransitions {
     pub(crate) fn paint(&mut self, frame: &mut Arc<FrameGlyphBuffer>, now: Instant) -> bool {
         self.prune(now);
         if self.active.is_empty() {
-            self.next_frame = None;
+            self.phase = None;
             return false;
         }
         let active_ys = index_active_ys(&self.active);
@@ -415,20 +412,23 @@ impl FaceTransitions {
         !self.active.is_empty()
     }
 
-    /// Whether a redraw is due at NOW: one while transitions run, and one
-    /// more once they have settled unless a draw already showed that.
-    pub(crate) fn tick(&mut self, now: Instant) -> bool {
-        if self.next_frame.is_none_or(|due| now < due) {
-            return false;
-        }
-        self.prune(now);
-        self.next_frame = self.is_active().then(|| now + FRAME);
-        true
+    /// Includes the final redraw after settlement.
+    pub(super) fn redraw_pending(&self) -> bool {
+        self.phase.is_some()
     }
 
-    /// When the next redraw is due; None once everything has settled.
-    pub(crate) fn deadline(&self) -> Option<Instant> {
-        self.next_frame
+    pub(super) fn deadline(&self, period: Duration) -> Option<Instant> {
+        self.phase.map(|at| at + period)
+    }
+
+    pub(super) fn tick(&mut self, now: Instant, period: Duration) -> bool {
+        let Some(due) = self.deadline(period).filter(|&due| due <= now) else { return false };
+        self.prune(now);
+        self.phase = self.is_active().then(|| {
+            let next = now + super::frame_sched::phase_delay(now - due, period);
+            next.checked_sub(period).expect("the preceding boundary is at or after due")
+        });
+        true
     }
 
     pub(crate) fn focus(&mut self, focused: bool) {

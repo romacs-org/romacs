@@ -230,9 +230,7 @@ fn rows_kept_through_many_replays_are_drawn_again_after_them() {
 }
 
 #[test]
-fn a_replayed_frame_uploads_none_of_its_rows_rectangles() {
-    // Bands of a stretch each: their backgrounds are uploaded once, when
-    // the frame is assembled, and drawn from there by every repeat.
+fn a_replayed_frame_uploads_neither_text_nor_rectangles() {
     let Some(mut h) = try_harness() else {
         eprintln!("SKIP: no GPU adapter");
         return;
@@ -244,9 +242,69 @@ fn a_replayed_frame_uploads_none_of_its_rows_rectangles() {
     let (again, _) = through_rows(&mut h, &mut rows, &frame, 1.0, false);
     eprintln!("bytes uploaded: assembled {}, replayed {}, {}", first.uploaded, replay.uploaded, again.uploaded);
     assert_eq!((replay.replayed, again.replayed), (1, 1), "the same frame replays");
-    assert!(replay.uploaded < first.uploaded, "a replay uploads less than its assembly: {replay:?} / {first:?}");
+    assert!(first.uploaded > 0);
+    assert_eq!(replay.uploaded, 0);
     assert_eq!(replay.uploaded, again.uploaded, "every replay uploads alike");
     assert!(differing(&whole(&mut h, &frame, 1.0, false), &pixels).is_empty(), "the replay draws the frame");
+}
+
+/// Body text and a mode-line emoji bound to the fixture's exact glyph.
+fn with_emoji(mut frame: FrameGlyphBuffer, x: f32) -> FrameGlyphBuffer {
+    use romacs_display_protocol::font::{
+        FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, FontUnderline,
+        ResolvedCharGlyph, ResolvedFont, ResolvedFontAdvance, ResolvedFontId, ResolvedFontIdentity,
+    };
+    let face = FaceId::new(1);
+    let family = "Noto Color Emoji";
+    let path = romacs_test_fonts::noto_color_emoji_colrv1();
+    let bytes = std::fs::read(path).expect("emoji font");
+    let emoji = '😀';
+    let glyph = ttf_parser::Face::parse(&bytes, 0).expect("emoji face").glyph_index(emoji).expect("emoji glyph");
+    let id = ResolvedFontId(123);
+    let identity = ResolvedFontIdentity::from_file(&path.to_string_lossy(), 0, None);
+    let asset = FontFileAsset::from_identity(&identity).expect("file-backed emoji");
+    frame.fonts.insert(id, ResolvedFont {
+        id, identity, replay: FontReplay::Swash { asset: FontOutlineAsset::File(asset) },
+        family: family.into(), full_name: None, postscript_name: None, weight: 400,
+        slant: FontSlantKind::Normal, width: 5, pixel_size: 16.0, ascent_px: 12.0, descent_px: 4.0,
+        space_advance_px: 8.0, glyph_advance: ResolvedFontAdvance::default(), underline: FontUnderline::default(),
+    });
+    frame.char_fonts.entry(face).or_default().insert(emoji, ResolvedCharGlyph {
+        resolved_font_id: id, glyph_id: glyph.0.into(), advance_px: 20.0,
+    });
+    frame.set_face_with_font(face, Color::WHITE, Some(BG), family, 400, false, 16.0, 0, None, 0, None, 0, None);
+    let mut builder = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
+    builder.add_char(emoji, (x, 32.0, builder.slot_row(32.0)), (20.0, 16.0, 12.0), face, BoxVerticalEdges::Both);
+    frame
+}
+
+#[test]
+fn mixed_text_replays_until_the_atlas_is_cleared() {
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut rows = RowCache::default();
+    let frame = with_emoji(band_frame(1.0, 16.0, 0, 7, false), 24.0);
+    h.atlas.set_current_frame_fonts(frame.font_bindings());
+    let expected = whole(&mut h, &frame, 1.0, false);
+    assert!((24..44).any(|x| (32..48).any(|y| {
+        let [red, green, blue, _] = px(&expected, x, y);
+        red > 180 && green > 120 && blue < 100
+    })), "yellow ink from the color emoji");
+    for _ in 0..2 {
+        let (first, pixels) = through_rows(&mut h, &mut rows, &frame, 1.0, false);
+        assert!(first.replayed == 0 && first.tessellated > 0 && first.uploaded > 0, "{first:?}");
+        assert!(differing(&expected, &pixels).is_empty());
+        assert_eq!(h.renderer.glyph_stats.glyph_vertex_buffer_creations, 2);
+        let (replay, pixels) = through_rows(&mut h, &mut rows, &frame, 1.0, false);
+        assert_eq!((replay.replayed, replay.uploaded), (1, 0));
+        assert_eq!(h.renderer.glyph_stats.glyph_vertex_buffer_creations, 0);
+        assert_eq!(h.renderer.glyph_stats.glyph_draw_calls, 2);
+        assert!(differing(&expected, &pixels).is_empty());
+        h.atlas.clear();
+    }
 }
 
 #[test]
@@ -259,7 +317,8 @@ fn frames_drawn_in_one_submission_each_draw_their_own_rows() {
         return;
     };
     let mut rows = RowCache::default();
-    let (one, two) = (band_frame(1.0, 8.0, 0, 7, false), band_frame(1.0, 6.0, 3, 8, false));
+    let one = with_emoji(band_frame(1.0, 8.0, 0, 7, false), 24.0);
+    let two = with_emoji(band_frame(1.0, 6.0, 3, 8, false), 50.0);
     h.atlas.set_current_frame_fonts(one.font_bindings());
     through_rows(&mut h, &mut rows, &one, 1.0, false);
     let targets = [(&one, "replayed"), (&two, "assembled after a replay"), (&one, "assembled after an assembly")]

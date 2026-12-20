@@ -70,3 +70,83 @@ fn pointer_tilt_tracks_the_mark_and_holds_while_paused() {
     let away = tilt.sample(0.08, Some(Point::new(30.0, 40.0)), mark);
     assert!(away[0] > 0.0 && away[0] < pose[0]);
 }
+
+fn draw_placement(app: &mut crate::render_thread::RenderApp, id: u64, scale: f64) -> (u32, u32) {
+    use crate::render_thread::frame_windows::FrameLifecycle;
+    let window = app.frame_windows.get_mut(id).unwrap();
+    let FrameLifecycle::Pending { scale_factor, .. } = &mut window.lifecycle else { panic!("offscreen") };
+    *scale_factor = scale;
+    app.prepare_frame_state_for_render(id);
+    let compositor = &mut app.frame_windows.get_mut(id).unwrap().render.compositor;
+    let mut frame = compositor.current_frame.clone().unwrap();
+    compositor.text_animations.paint(&mut frame);
+    let placement = frame.glyphs().find_map(|glyph| match glyph {
+        FrameGlyph::Surface { window_id, surface_id, .. } if window_id.get().cast_unsigned() == id => Some(surface_id.get()),
+        _ => None,
+    }).expect("placement on the drawing root");
+    let (_, (width, _)) = app.renderer.as_ref().unwrap().surface_geometry(placement).unwrap();
+    (placement, width)
+}
+
+#[test]
+fn a_secondary_root_draws_and_frees_its_own_placements() {
+    use crate::render_thread::{render_quality::RenderBackendProfile, runtime_tests::make_test_app};
+    use romacs_display_protocol::{Color, DisplayFrameId, PresentationId};
+    let mut app = make_test_app();
+    app.install_backend_profile(RenderBackendProfile::hardware());
+    let renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(1000, 832).unwrap();
+    app.frame_windows.adopt_primary_frame_id(7);
+    app.frame_windows.prepare_window(9, 1000, 832, String::new());
+    for id in [7, 9] {
+        let render = &mut app.frame_windows.get_mut(id).unwrap().render;
+        render.populate_glyph_atlas(renderer.device(), 1.0);
+        render.set_current_frame(Some(frame(id, 36, 110)));
+        let animation = TextAnimation { cols: 110, rows: 36, ..logo(id, 0) };
+        render.compositor.text_animations.install(vec![(id, animation)], None);
+    }
+    app.renderer = Some(renderer);
+    let (second, wide) = draw_placement(&mut app, 9, 2.0);
+    let (first, normal) = draw_placement(&mut app, 7, 1.0);
+    assert_ne!(first, second);
+    assert!(wide.abs_diff(2 * normal) <= 1);
+    assert_eq!(draw_placement(&mut app, 9, 1.0), (second, normal), "same motion after DPI change");
+    app.handle_window_occluded(9, true);
+    let mut empty = FrameGlyphBuffer::with_size(1000.0, 832.0);
+    empty.presentation_id = PresentationId::new(1);
+    crate::render_thread::place_frame(&mut empty, DisplayFrameId::new(9), DisplayFrameId::new(0),
+                                     0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
+    app.ingest_paint(empty.into());
+    assert!(!app.renderer.as_ref().unwrap().has_surface(second), "retired without drawing");
+    assert!(app.renderer.as_ref().unwrap().has_surface(first));
+    app.retire_window(9);
+    app.retire_window(7);
+    assert!(!app.renderer.as_ref().unwrap().has_shader_surfaces(), "running scene and its inputs freed");
+}
+
+#[test]
+fn scene_inputs_survive_peer_rescaling_and_rebuild_after_device_loss() {
+    let renderer = || romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(1000, 832).unwrap();
+    let mut gpu = renderer();
+    let mut scene = PageScene::new();
+    let animation = TextAnimation { cols: 110, rows: 36, ..logo(7, 0) };
+    let frame = frame(7, 36, 110);
+    let Surfaces { field, mark, placement } = scene.surfaces;
+    let draw = |scene: &mut PageScene, gpu: &mut WgpuRenderer| {
+        let mut atlas = WgpuGlyphAtlas::new(gpu.device());
+        scene.prepare(&frame, &animation, 0.1, None, 1.5, gpu);
+        gpu.process_shader_surfaces();
+        scene.draw(gpu, &mut atlas);
+    };
+    let sizes = |gpu: &WgpuRenderer| [field, mark, placement].map(|id| gpu.surface_geometry(id).unwrap().1);
+    draw(&mut scene, &mut gpu);
+    let expected = sizes(&gpu);
+    assert_eq!(expected[0].1, landing::field_size().1 * 3 / 2);
+    gpu.set_scale_factor(2.0);
+    assert_eq!(sizes(&gpu), expected, "another root cannot resize these inputs");
+    drop(gpu);
+    let mut rebuilt = renderer();
+    draw(&mut scene, &mut rebuilt);
+    assert_eq!(sizes(&rebuilt), expected);
+    scene.free(&mut rebuilt);
+    assert!(!rebuilt.has_shader_surfaces());
+}

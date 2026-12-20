@@ -37,6 +37,10 @@ back (`romacs-agent--recovering-ends-p'): what it owes is not known."
   (or (romacs-agent--replaying-p session) (gethash session romacs-agent--ends-partial)
       (romacs-agent--recovering-ends-p session)))
 
+(defun romacs-agent--cancelled-on-disk-p (dir)
+  "Whether session directory DIR holds a cancellation marker."
+  (and dir (file-exists-p (expand-file-name "cancelled" dir))))
+
 (defun romacs-agent--takes-ends-p (parent)
   "Whether the session PARENT, an id or nil, can still be given its
 tasks' ends: recorded, and not cancelled."
@@ -44,7 +48,7 @@ tasks' ends: recorded, and not cancelled."
        (if-let* ((loaded (gethash parent romacs-agent--sessions)))
            (not (romacs-agent-cancelled loaded))
          (let ((dir (expand-file-name parent (romacs-agent--state-root))))
-           (and (file-directory-p dir) (not (file-exists-p (expand-file-name "cancelled" dir))))))))
+           (and (file-directory-p dir) (not (romacs-agent--cancelled-on-disk-p dir)))))))
 
 (defvar romacs-agent-tools--held (make-hash-table :test #'eq :weakness 'key)
   "A coordinator to its end held while the tasks it delegated worked
@@ -82,6 +86,11 @@ read once from its `answered' file.")
 (defun romacs-agent-tools--write-answered (session seq)
   "Keep that SESSION's turn end SEQ is answered, in its `answered' file."
   (write-region (format "%d\n" seq) nil (expand-file-name "answered" (romacs-agent-dir session)) t 'silent))
+
+(defun romacs-agent--unacknowledged-p (session seq)
+  "Whether SESSION's end SEQ has neither a wake nor a wait receipt."
+  (and (> seq (romacs-agent-tools--woken session))
+       (not (gethash seq (romacs-agent-tools--answered-table session)))))
 
 (defconst romacs-agent-tools--wake-rules '("end" "failure" "all" "none")
   "When a delegated task's end wakes its parent: each end; only a failed

@@ -337,7 +337,7 @@ impl Piece {
         match &self.data {
             PieceData::Inline { buf, len, enc } => {
                 // Leave room for successive keystrokes in a new inline insertion.
-                let chunk = Chunk::fresh(&buf[..usize::from(*len)], *enc, self.summary, 256);
+                let chunk = Chunk::fresh(&buf[..usize::from(*len)], *enc, &self.summary, 256);
                 Tree::from_items([chunk])
             }
             PieceData::Chunks(chunks) => Tree::from_items(chunks.iter().cloned()),

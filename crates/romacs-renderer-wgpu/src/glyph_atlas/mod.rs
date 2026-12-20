@@ -79,6 +79,7 @@ struct CachedGlyphKey {
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 struct CachedComposedGlyphKey {
+    preedit: bool,
     glyph: ComposedGlyphIdentity,
     mode: GlyphRenderMode,
 }
@@ -121,6 +122,17 @@ impl GlyphPixelKind {
             Self::SubpixelRgba => GlyphMaterialKind::SubpixelMask,
         }
     }
+}
+
+pub(crate) struct PreeditTiles {
+    pub map: romacs_font::preedit::Preedit,
+    pub rest: Vec<AnyAtlasEntry>,
+}
+
+struct CachedComposition {
+    handle: GlyphAtlasHandle,
+    preedit: Option<std::sync::Arc<PreeditTiles>>,
+    last_accessed: u64,
 }
 
 struct CachedGlyph {
@@ -243,7 +255,7 @@ pub struct WgpuGlyphAtlas {
     // frame (95%+ hit rate) with an internal, non-adversarial key -- the
     // per-glyph hash was ~a fifth of the SipHash cost in a Doom scroll profile.
     atlas_cache: FxHashMap<CachedGlyphKey, CachedGlyph>,
-    atlas_composed_cache: FxHashMap<CachedComposedGlyphKey, CachedGlyph>,
+    atlas_composed_cache: FxHashMap<CachedComposedGlyphKey, CachedComposition>,
     // Keys proven to be ordinary whitespace (no atlas entry by design).
     // Without this memo every space glyph re-ran the missing-primary-ascii
     // probe — two table lookups plus an exact-face charmap query — on

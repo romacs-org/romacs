@@ -82,6 +82,12 @@ impl<T: Pod> FrameVertexArena<T> {
         self.retired.clear();
     }
 
+    /// Include earlier slices still held across growth in this submission.
+    #[cfg(test)]
+    pub(crate) fn allocated_bytes(&self) -> u64 {
+        self.buffer.iter().chain(&self.retired).map(wgpu::Buffer::size).sum()
+    }
+
     /// Total GPU buffer allocations over the arena's lifetime (monotonic;
     /// steady-state frames add zero).
     pub(crate) fn buffers_created(&self) -> u64 {

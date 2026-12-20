@@ -236,8 +236,7 @@ its parent is known."
 is not cancelled, as its SUMMARY says (read when not given), and the end
 is not delivered or answered yet."
   (and (not (romacs-agent-summary-cancelled (or summary (romacs-agent-summary-held session))))
-       (> seq (romacs-agent-tools--woken session))
-       (not (gethash seq (romacs-agent-tools--answered-table session)))))
+       (romacs-agent--unacknowledged-p session seq)))
 
 (defun romacs-agent-summary--task (summary session offer)
   "SUMMARY of SESSION with what a task record says of it
@@ -343,7 +342,10 @@ T3 Code's words: a plan it offers waits on its user as an approval does.
 Stopped at its account's usage limit it is limited; idle with what it
 waits on (`romacs-agent-tools--waits') it is waiting, not completed."
   (let ((state (romacs-agent-summary-state summary)))
-    (cond ((romacs-agent-summary-cancelled summary) "cancelled")
+    ;; An unloaded task's row says only 'ended for a cancellation.
+    (cond ((or (romacs-agent-summary-cancelled summary)
+               (and (eq state 'ended) (romacs-agent--cancelled-on-disk-p (romacs-agent-summary-dir summary))))
+           "cancelled")
           ((romacs-agent-tools--asks-user-p summary) "waiting")
           ;; Never started: failed, whatever waits for it, its state saying
           ;; so (not detached).

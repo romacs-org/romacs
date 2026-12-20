@@ -266,7 +266,7 @@ pub struct PlacedWindowSnapshot {
     pub y: u32,
     /// Opaque buffer identity for the busy badge.
     pub buffer_id: Option<u64>,
-    pub snapshot: WindowSnapshot,
+    pub snapshot: std::sync::Arc<WindowSnapshot>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, romacs_snapshot::Snapshot)]
@@ -700,6 +700,7 @@ impl WindowSnapshot {
     }
 
     fn matches(&self, other: &Self, comparison: WindowComparison) -> bool {
+        if std::ptr::eq(self, other) { return true; }
         // Decide both layout and paint reuse here for every new field.
         let WindowSnapshot { bidi, id, width, height, start_byte, point_byte, buffer_version: _,
             text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off, cursor, stretches, images, wrap_flips, line_numbers, chrome, underline_rules, band_stretches, header_line_rule } = self;

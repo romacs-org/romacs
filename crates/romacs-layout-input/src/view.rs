@@ -232,6 +232,9 @@ pub enum Query {
     /// When `row_start` is true, `from` is already a row start; when `anchor`
     /// is `Some(a)`, `a` is a row start inside `from`'s line (e.g. window start).
     Rows { from: usize, n: i64, anchor: Option<usize>, row_start: bool },
+    /// Last logical cursor stop on FROM's row, or its exclusive editing
+    /// limit at a soft wrap. ANCHOR is the window start, as in Rows.
+    RowEnd { from: usize, anchor: usize, exclusive: bool },
     /// Lay out rows from `from` through `to`, stopping once `y >= y_limit` if set.
     RowsBetween { from: usize, to: usize, y_limit: Option<f32> },
     /// Find the byte offset at `goal` on the single row starting at `row_start`.

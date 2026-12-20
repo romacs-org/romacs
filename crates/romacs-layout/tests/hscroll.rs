@@ -194,7 +194,7 @@ fn vm_window(insert: &str, fringe: u32, scroll: u32, point: usize) -> WindowSnap
     let mut vm = romacs_vm::Vm::new();
     support::set_geometry(&mut vm, 800, 600);
     vm.eval_source(&format!("(set-buffer (get-buffer-create \"scrolled\")) (insert {insert}) (set-window-buffer nil (current-buffer))")).unwrap();
-    let mut snapshot = vm.frame_snapshot(800, 600).unwrap().windows.remove(0).snapshot;
+    let mut snapshot = vm.frame_snapshot(800, 600).unwrap().windows[0].snapshot.as_ref().clone();
     (snapshot.hscroll, snapshot.wrap, snapshot.point_byte) = (Hscroll { rows: scroll, point_row: scroll }, LineWrap::Truncate, point);
     snapshot.chrome = WindowChrome { left_fringe: fringe, right_fringe: fringe, ..snapshot.chrome };
     (snapshot.width, snapshot.height) = (400, 200);
