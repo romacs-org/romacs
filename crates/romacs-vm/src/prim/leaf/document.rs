@@ -166,6 +166,7 @@ impl Leaf<'_> {
             "text" => DocumentQuery::Text { page: parse_natural(n(1)?)? },
             "links" => DocumentQuery::Links { page: parse_natural(n(1)?)? },
             "search" => DocumentQuery::Search { first: parse_natural(n(1)?)?, last: parse_natural(n(2)?)?, text: self.string_text(n(3)?)? },
+            "search-pages" => DocumentQuery::SearchPages { first: parse_natural(n(1)?)?, last: parse_natural(n(2)?)?, text: self.string_text(n(3)?)? },
             "select" => DocumentQuery::Select {
                 page: parse_natural(n(1)?)?,
                 from: (self.doc_number(n(2)?)?, self.doc_number(n(3)?)?),
@@ -175,7 +176,7 @@ impl Leaf<'_> {
                 page: parse_natural(n(1)?)?, width: parse_natural(n(2)?)?, file: self.string_text(n(3)?)?.into(), rect: self.doc_area(items.get(4))?,
             },
             "words" => DocumentQuery::Words { page: parse_natural(n(1)?)?, rect: self.doc_area(items.get(2))? },
-            _ => return Err(error("A document query is (info), (labels), (outline), (text PAGE), (links PAGE), (search FIRST LAST TEXT), (select PAGE X0 Y0 X1 Y1), (picture PAGE WIDTH FILE [RECT]) or (words PAGE [RECT])")),
+            _ => return Err(error("A document query is (info), (labels), (outline), (text PAGE), (links PAGE), (search FIRST LAST TEXT), (search-pages FIRST LAST TEXT), (select PAGE X0 Y0 X1 Y1), (picture PAGE WIDTH FILE [RECT]) or (words PAGE [RECT])")),
         })
     }
 
@@ -230,6 +231,7 @@ impl Leaf<'_> {
                 self.list(&links)
             }
             DocumentAnswer::Hits(hits) => self.doc_hits(&hits),
+            DocumentAnswer::MatchingPages(pages) => self.list(&pages.into_iter().map(natural).collect::<Vec<_>>()),
             DocumentAnswer::Selection { text, rects } => {
                 let text = self.doc_string(&text);
                 let rects: Vec<Value> = rects.iter().map(|r| self.doc_rect(r)).collect();

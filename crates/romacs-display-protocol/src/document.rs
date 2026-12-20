@@ -104,6 +104,8 @@ pub enum DocumentQuery {
     Links { page: u32 },
     /// Where TEXT is on pages FIRST to LAST, whatever its case.
     Search { first: u32, last: u32, text: String },
+    /// Matching pages only, in page order.
+    SearchPages { first: u32, last: u32, text: String },
     /// The text between two points of a page.
     Select { page: u32, from: (f32, f32), to: (f32, f32) },
     /// A PNG of a page, or of RECT of it, WIDTH pixels wide, written to FILE.
@@ -130,6 +132,7 @@ pub enum DocumentAnswer {
     Links(Vec<(PageRect, LinkTarget)>),
     /// Each hit's page and boxes, one per line it covers, in page order.
     Hits(Vec<(u32, Vec<PageRect>)>),
+    MatchingPages(Vec<u32>),
     Selection { text: String, rects: Vec<PageRect> },
     /// The PNG's size and the area of the page it shows, in points.
     Picture { width: u32, height: u32, area: PageRect },

@@ -87,7 +87,12 @@ fn answer(
                 .collect(),
         ),
         DocumentQuery::Search { first, last, text: needle } => {
-            DocumentAnswer::Hits(search(engine, id, first.max(1)..=last.min(pages), &needle, cancelled)?)
+            let geometry = |page, found: Vec<Vec<PageRect>>| found.into_iter().map(move |rects| (page, rects));
+            DocumentAnswer::Hits(search(engine, id, first.max(1)..=last.min(pages), &needle, cancelled, geometry)?)
+        }
+        DocumentQuery::SearchPages { first, last, text: needle } => {
+            let matching = |page, found: Vec<Vec<PageRect>>| found.iter().any(|rects| !rects.is_empty()).then_some(page);
+            DocumentAnswer::MatchingPages(search(engine, id, first.max(1)..=last.min(pages), &needle, cancelled, matching)?)
         }
         DocumentQuery::Select { page, from, to } => {
             let selection = engine.select(id, page, from, to).map_err(text)?;
@@ -120,15 +125,16 @@ pub fn target(target: Target) -> LinkTarget {
 /// Where TEXT is on PAGES, `SEARCH_BATCH` pages at a time read in
 /// parallel by the engine's pool; a cancel withdraws the batch's pages
 /// not yet read.
-fn search(
+fn search<I: IntoIterator>(
     engine: &Engine,
     id: DocId,
     pages: std::ops::RangeInclusive<u32>,
     text: &str,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<(u32, Vec<PageRect>)>, DocumentHostError> {
-    let pages: Vec<u32> = pages.collect();
+    project: impl Fn(u32, Vec<Vec<PageRect>>) -> I,
+) -> Result<Vec<I::Item>, DocumentHostError> {
     let mut hits = Vec::new();
+    let pages: Vec<u32> = pages.collect();
     for batch in pages.chunks(SEARCH_BATCH as usize) {
         if cancelled() {
             return Err(DocumentHostError::Cancelled);
@@ -143,7 +149,7 @@ fn search(
         }
         for (page, found) in found? {
             let found = found.map_err(|e| DocumentHostError::Failed(e.to_string()))?;
-            hits.extend(found.into_iter().map(|rects| (page, rects)));
+            hits.extend(project(page, found));
         }
     }
     Ok(hits)

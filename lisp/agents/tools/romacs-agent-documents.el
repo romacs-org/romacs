@@ -296,7 +296,7 @@ a deferred result."
          hits)
     (while (and (<= page pages) (< (length hits) limit) (< (float-time) until))
       (let ((last (min pages (+ page romacs-agent-documents--search-step -1))))
-        (setq hits (append hits (delete-dups (mapcar #'car (romacs-agent-documents--query source (list 'search page last text)))))
+        (setq hits (append hits (romacs-agent-documents--query source (list 'search-pages page last text)))
               page (1+ last))))
     (romacs-mcp--object
      "hits" (romacs-agent-documents--hits source (take limit hits) text)
