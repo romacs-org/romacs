@@ -171,6 +171,23 @@ A global may be declared SPECIAL or KNOWN from a guard."
 (defvar romacs-lint--unexpanded nil
   "Draft macro table, or nil when walking expanded code.")
 
+(defun romacs-lint--walk-definition (head tail env known special emit)
+  "Check the bodies in TAIL after a draft HEAD and name, without expansion."
+  (when (eq head 'cl-defmethod)
+    (while (not (listp (car tail))) (pop tail)))
+  (let ((args (pop tail)))
+    (when (eq head 'cl-defgeneric)
+      (when (stringp (car tail)) (pop tail))
+      (while (or (keywordp (car-safe (car tail))) (eq (car-safe (car tail)) 'declare))
+        (let ((option (pop tail)))
+          (when (and (eq (car option) :method) (proper-list-p option))
+            (romacs-lint--walk-definition 'cl-defmethod (cdr option) env known special emit)))))
+    (romacs-lint--walk-lambda
+     (cl-loop for arg in (and (proper-list-p args) args)
+              for name = (if (consp arg) (car arg) arg)
+              when (symbolp name) collect name)
+     tail env known special emit)))
+
 (defun romacs-lint--walk (form env known special emit)
   "Report what macroexpanded FORM names to EMIT.
 ENV holds lexical bindings (NAME . CELL).  CELL's car is non-nil for
@@ -212,10 +229,19 @@ the body of each function written out."
      (dolist (term arguments) (romacs-lint--walk term env known special emit))
      (romacs-lint--walk-lambda arglist body env known special emit))
     (`(,(and head (pred symbolp)) . ,_)
-     (if (and romacs-lint--unexpanded
-              (or (gethash head romacs-lint--unexpanded) (macrop head)))
-         (funcall emit (list 'unexpanded head))
-       (romacs-lint--walk-call form env known special emit)))))
+     (romacs-lint--walk-application head form env known special emit))))
+
+(defun romacs-lint--walk-application (head form env known special emit)
+  "Walk FORM as a call or a recognized draft definition with HEAD."
+  (cond
+   ((and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded))
+    (funcall emit (list 'unexpanded head)))
+   ((and romacs-lint--unexpanded (cddr form)
+         (memq head '(cl-defgeneric cl-defmethod cl-defun defsubst)))
+    (romacs-lint--walk-definition head (cddr form) env known special emit))
+   ((and romacs-lint--unexpanded (macrop head))
+    (funcall emit (list 'unexpanded head)))
+   (t (romacs-lint--walk-call form env known special emit))))
 
 (defun romacs-lint--declared-variables (form into)
   "Put each variable expanded FORM declares with `defvar' in table INTO."
