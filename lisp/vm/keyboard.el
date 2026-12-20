@@ -322,18 +322,23 @@ in the same time as clicks."
           (append (list (romacs--pointer-name prefix count text) position)
                   (and (or (> count 1) (> lines 1)) (list count))
                   (and (> lines 1) (list lines)))))
-       (t
-        (let ((count (or (nth 3 press) 1)))
-          (cond
-           ;; A press elsewhere (a bar's): the button came up, as GNU
-           ;; ignores it.
-           ((null press) nil)
-           ((or (null (nth 1 position))
-                (>= (abs (- x (nth 1 press))) double-click-fuzz)
-                (>= (abs (- y (nth 2 press))) double-click-fuzz))
-            (list (romacs--pointer-name prefix count (concat "drag-" text)) (car press) position count))
-           (t (append (list (romacs--pointer-name prefix count text) position)
-                      (and (> count 1) (list count)))))))))))
+       (press (romacs--pointer-release prefix text press position x y))))))
+
+(defun romacs--pointer-release (prefix text press position x y)
+  "Finish PRESS of button TEXT at POSITION (X, Y), with modifiers PREFIX."
+  (let ((count (nth 3 press)))
+    (cond
+     ;; A plain `read-key' tracker can replay a drag as a command.  Cancel
+     ;; outside every window.  Raw readers such as widgets need the posn.
+     ((and (null (nth 1 position)) (eq track-mouse t)
+           (boundp 'read-key-empty-map) (eq overriding-local-map read-key-empty-map))
+      'mouse-cancel)
+     ((or (null (nth 1 position))
+          (>= (abs (- x (nth 1 press))) double-click-fuzz)
+          (>= (abs (- y (nth 2 press))) double-click-fuzz))
+      (list (romacs--pointer-name prefix count (concat "drag-" text)) (car press) position count))
+     (t (append (list (romacs--pointer-name prefix count text) position)
+                (and (> count 1) (list count)))))))
 
 (defvar romacs--queue-transport nil
   "Non-nil while an embedder's transport runs a command from the events it
