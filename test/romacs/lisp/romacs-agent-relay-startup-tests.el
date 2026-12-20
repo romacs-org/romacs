@@ -101,24 +101,53 @@ its route keeps leading to the editor that attached it since."
        (should-not romacs-agent--pending-routes)))))
 
 (ert-deftest romacs-agent-relay-startup-next-start-takes-the-rest ()
-  "Once another start begins while a waiting route is led, the routes still
-waiting are left for it."
+  "A stop and replacement during draining leaves the remaining routes and
+the inspection listener to the replacement, never reclaiming them."
+  (romacs-agent-relay-tests--with-runtime
+   (lambda (root)
+     (let ((first (romacs-agent-relay-tests--session "first"))
+           (_second (romacs-agent-relay-tests--session "second"))
+           (replacement (expand-file-name "named/server.sock" root))
+           (legacy (symbol-function 'romacs-agent--legacy-relays))
+           (replaced nil))
+       (cl-letf (((symbol-function 'romacs-agent--legacy-relays)
+                  (lambda (session)
+                    ;; Leading FIRST parks on I/O; another turn stops A and starts B.
+                    (when (and (eq session first) (not replaced))
+                      (setq replaced t)
+                      (romacs-mcp-stop)
+                      (romacs-mcp-start replacement))
+                    (funcall legacy session))))
+         (romacs-agent-relay-startup-tests--mid-start
+          (lambda () (mapc #'romacs-agent-relay-attached '("first" "second")))))
+       (should (equal romacs-mcp--socket replacement))
+       (should (equal (file-symlink-p (romacs-agent--route (romacs-agent-loaded "second"))) replacement))
+       (should-not romacs-agent--pending-routes)
+       (when (fboundp 'romacs--inspect-listen)
+         (let ((old-inspect (expand-file-name "inspect.sock" (file-name-directory (romacs-agent--own-socket))))
+               (new-inspect (expand-file-name "inspect.sock" (file-name-directory replacement))))
+           (should-not (file-exists-p old-inspect))
+           (should (file-exists-p new-inspect))))))))
+
+(ert-deftest romacs-agent-relay-startup-stop-stops-draining ()
+  "A plain stop while draining stops the loop without restarting MCP."
   (romacs-agent-relay-tests--with-runtime
    (lambda (_root)
      (let ((first (romacs-agent-relay-tests--session "first"))
            (second (romacs-agent-relay-tests--session "second"))
-           (legacy (symbol-function 'romacs-agent--legacy-relays)))
+           (legacy (symbol-function 'romacs-agent--legacy-relays))
+           (stopped nil))
        (cl-letf (((symbol-function 'romacs-agent--legacy-relays)
                   (lambda (session)
-                    ;; Leading FIRST parks on I/O; another start begins.
-                    (when (eq session first) (setq romacs-mcp--starting "/next.sock"))
+                    (when (and (eq session first) (not stopped))
+                      (setq stopped t)
+                      (romacs-mcp-stop))
                     (funcall legacy session))))
          (romacs-agent-relay-startup-tests--mid-start
           (lambda () (mapc #'romacs-agent-relay-attached '("first" "second")))))
-       (should (equal (file-symlink-p (romacs-agent--route first)) (romacs-agent--own-socket)))
+       (should-not romacs-mcp--socket)
        (should-not (file-symlink-p (romacs-agent--route second)))
-       (should (equal romacs-agent--pending-routes '("second")))
-       (setq romacs-mcp--starting nil)))))
+       (should (equal romacs-agent--pending-routes '("second")))))))
 
 (ert-deftest romacs-agent-relay-startup-any-start-leads-waiting-claims ()
   "A session claimed while any start runs (here a named server's, called
