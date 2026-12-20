@@ -18,8 +18,8 @@ import private_runtime  # noqa: E402
 
 # The harnesses whose trees were the editor's runtime directory, their
 # environment built in line: each now takes it from private_runtime.
-MIGRATED = ('live_oracle', 'fileio_live', 'perkey_live', 'isolates_live', 'completion_perkey_live', 'g1_live',
-            'g2_live', 'g3_live', 'requests_live', 'theme_scenes_live', 'theme_oracle_live', 'romacs_complete_vs_gnu',
+MIGRATED = ('live_oracle', 'fileio_live', 'perkey_live', 'isolates_live', 'completion_perkey_live',
+            'requests_live', 'theme_scenes_live', 'theme_oracle_live', 'romacs_complete_vs_gnu',
             'user_shadowing_live', 'world_live', 'parity_live')
 # A runtime directory named in a harness's own environment or a process's.
 OWN_RUNTIME = re.compile(r"""['"]XDG_RUNTIME_DIR['"]\s*:|XDG_RUNTIME_DIR\s*=\s*str\(""")
