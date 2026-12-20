@@ -157,7 +157,7 @@ impl Roots {
                         window.opening = None;
                         if let Err(error) = result {
                             // The render thread also queues a window-failed event.
-                            eprintln!("romacs: {error}");
+                            romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: {error}"));
                             window.pending = None;
                             continue;
                         }
@@ -202,11 +202,16 @@ pub(super) fn retire_selected(paints: Paints<'_>, live: &mut Presentation, previ
             // A window the compositor does not draw (another workspace,
             // minimized) gets no frame callbacks; its paint renders when
             // it shows. Editing goes on, its paints coalesced meanwhile.
-            eprintln!("romacs: render stalled: presentation {undrawn} undrawn for {:.1}s \
-                       (window hidden?); editing continues and repaints when it shows", waited.as_secs_f64());
+            warn_undrawn(undrawn, waited);
         }
     }
     retired
+}
+
+fn warn_undrawn(undrawn: u64, waited: Duration) {
+    romacs_vm_gui::stderr::diagnostic_line(&format!(
+        "romacs: render stalled: presentation {undrawn} undrawn for {:.1}s \
+         (window hidden?); editing continues and repaints when it shows", waited.as_secs_f64()));
 }
 
 /// Run change hooks once, as a parkable turn. They may change the set of
@@ -231,7 +236,7 @@ pub(super) fn synchronize(vm: &mut Vm, paints: Paints<'_>, live: &mut Presentati
     for (id, result) in results {
         let failure = result.err().map_or_else(|| "nil".to_owned(), |message| crate::startup::lisp_string(&message));
         if let Err(error) = vm.eval_source(&format!("(romacs-server--window-result {id} {failure})")) {
-            eprintln!("romacs: answering server window requests: {error}");
+            romacs_vm_gui::stderr::diagnostic_line(&format!("romacs: answering server window requests: {error}"));
         }
     }
     // A hidden server can still have replies to cancelled requests.
@@ -364,6 +369,61 @@ pub(super) fn window_event(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_lay
 mod tests {
     use super::*;
     use romacs_vm::{CommandEvent, DisplayAcceptance, HostEvent, HostFrame, HostInput, PeerScene, WindowEnd};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn window_warnings_do_not_wait_for_stderr() {
+        use rustix::fs::{Mode, OFlags, open};
+        use std::{os::fd::AsRawFd, process::Command};
+
+        // Use the child's own stderr, prepared as in exit::install, without
+        // changing the descriptor or process-wide sink of parallel tests.
+        const CHILD: &str = "ROMACS_WINDOW_WARNING_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            romacs_vm_gui::stderr::prepare_diagnostics();
+            window_warnings();
+            return;
+        }
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "roots::tests::window_warnings_do_not_wait_for_stderr", "--nocapture"]).env(CHILD, "1");
+        let healthy = command.output().unwrap();
+        let log = String::from_utf8_lossy(&healthy.stderr);
+        assert!(healthy.status.success() && log.contains("romacs: server window: rejected\n"), "{log}");
+        assert!(log.contains("romacs: render stalled: presentation 7 undrawn for 2.5s"), "{log}");
+
+        let (reader, writer) = std::io::pipe().unwrap();
+        let path = format!("/proc/self/fd/{}", writer.as_raw_fd());
+        let fill = open(path, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()).unwrap();
+        while rustix::io::write(&fill, &[0; 4096]).is_ok() {}
+        assert_eq!(rustix::io::write(&fill, &[0]), Err(rustix::io::Errno::AGAIN));
+        let mut child = command.stderr(writer).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if child.try_wait().unwrap().is_none() {
+            let _ = child.kill();
+            child.wait().unwrap();
+            panic!("window warning blocked on stderr");
+        }
+        drop(reader);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn window_warnings() {
+        let (tx, ready) = crossbeam_channel::bounded(1);
+        let server = prompt::ServerWindow {
+            state: prompt::ServerState::Opening { root: INITIAL_FRAME, ready, watched: true },
+            size: (640, 480), title: "Romacs".into(),
+        };
+        let mut shared = prompt::Shared { server: Some(server), opening_id: 1, ..prompt::Shared::default() };
+        tx.send(Err("rejected".into())).unwrap();
+        assert!(!shared.poll_server());
+        assert_eq!(shared.window_results, [(1, Err("Server window failed: rejected".into()))]);
+        warn_undrawn(7, Duration::from_millis(2500));
+    }
 
     #[test]
     fn cancelled_initial_window_replies_retire_without_activating_peer_tracking() {
