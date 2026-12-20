@@ -205,10 +205,9 @@ def unit_ended(unit, seconds=10):
 
 class Agents(Server):
     def __init__(self, args, base, name, env_extra=None):
-        super().__init__(args, base, name, env_extra)
+        super().__init__(args, base, name, env_extra, mark=MARK)
         self.calls = self.root / 'harness-calls.jsonl'
         self.env['FAKE_HARNESS_LOG'] = str(self.calls)
-        self.env[MARK] = str(self.root.resolve())
         self.work = self.root / 'work'
         # The default instance's directory, as a user who has run Claude Code has.
         (self.home / '.claude').mkdir()
@@ -4929,17 +4928,20 @@ DEFAULT_WORKFLOWS = tuple('host sockets reap session composer providers tools de
 
 
 def run_workflow(args, name, base):
-    """Workflow NAME's result, run in BASE: no process it started outlives it."""
+    """Workflow NAME's result, run in BASE."""
     base.mkdir(exist_ok=True)
     try:
-        result = WORKFLOWS[name](args, base)
+        return WORKFLOWS[name](args, base)
     except Exception as error:  # a workflow's failure is its result
-        result = {'ok': False, 'error': repr(error)}
+        return {'ok': False, 'error': repr(error)}
+
+
+def sweep(base):
+    """The processes marked under BASE, ended: what outlived its workflow."""
     try:
-        outlived = end_marked(str(base.resolve()))
+        return end_marked(str(base.resolve()))
     except RuntimeError as error:
-        outlived = repr(error)
-    return {**result, 'ok': False, 'outlived': outlived} if outlived else result
+        return [repr(error)]
 
 
 def main():
@@ -4962,9 +4964,7 @@ def main():
     parser.add_argument('--codex-program')
     parser.add_argument('--jobs', type=int, default=agent_runner.default_jobs(), help='workflows at once (ROMACS_AGENT_JOBS)')
     args = parser.parse_args()
-    out = Path(args.output)
-    out.mkdir(parents=True, exist_ok=False)
-    return agent_runner.run(args.workflow or DEFAULT_WORKFLOWS, run_workflow, args, out)
+    return agent_runner.run(args.workflow or DEFAULT_WORKFLOWS, run_workflow, sweep, args, Path(args.output))
 
 
 if __name__ == '__main__':
