@@ -103,11 +103,11 @@
                      ((not (isolate-future-done-p future))))
            (isolate-future-cancel future)))))))
 
-(defun romacs-mcp-lint--paths (paths root)
+(defun romacs-mcp-lint--paths (paths root &optional field)
   "Resolve PATHS against ROOT before dispatch."
   (romacs-mcp-lint--check-access t)
   (unless (and (vectorp paths) (> (length paths) 0))
-    (user-error "Expected nonempty files array"))
+    (user-error "Expected nonempty %s array" (or field "files")))
   (let ((file-name-handler-alist nil))
     (mapcar (lambda (path)
               (unless (and (stringp path) (> (length path) 0))
@@ -135,7 +135,7 @@
      (t (romacs-mcp-lint--subscribe
          (or code
              (list (romacs-mcp-lint--paths (if file (vector file) files) root)
-                   (and context (romacs-mcp-lint--paths context root)))))))))
+                   (and context (romacs-mcp-lint--paths context root "context")))))))))
 
 (provide 'romacs-mcp-lint)
 ;;; romacs-mcp-lint.el ends here

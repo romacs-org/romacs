@@ -180,5 +180,42 @@
     (should (equal [] (plist-get (romacs-lint-sources input '(("api.el" . "(defun buffer-read-only () t)")))
                                  :findings)))))
 
+(ert-deftest romacs-lint-snippet-context-advice ()
+  (let* ((api '(("dep.el" . "(defun lint-deprecated (x) x)")))
+         (caller '(("use.el" . "(lint-deprecated 1)")))
+         (before (symbol-plist 'lint-deprecated)))
+    (unwind-protect
+        (progn
+          (put 'lint-deprecated 'romacs-lint-hint "Prefer lint-new.")
+          (put 'lint-deprecated 'byte-obsolete-info '(lint-new nil "1"))
+          (should (equal '("obsolete" "owner-hint")
+                         (mapcar (lambda (item) (plist-get item :rule))
+                                 (plist-get (romacs-lint-sources caller api) :findings))))
+          (should (equal [] (plist-get (romacs-lint-sources (append caller api)) :findings))))
+      (setplist 'lint-deprecated before))))
+
+(ert-deftest romacs-lint-snippet-context-precedence ()
+  (let ((fn '(("f.el" . "(defun lint-collision (x y) x) (lint-collision 1)")))
+        (macro (list (cons "m.el" nil))))
+    (dolist (head '(defmacro cl-defmacro))
+      (setcdr (car macro) (format "(%s lint-collision (x) x) (lint-collision 1)" head))
+      (let ((items (plist-get (romacs-lint-sources fn macro) :findings)))
+        (should (equal '("arity") (mapcar (lambda (item) (plist-get item :rule)) items))))
+      (should (seq-some (lambda (x) (equal (plist-get x :symbol) "lint-collision"))
+                        (plist-get (romacs-lint-sources macro fn) :findings))))))
+
+(ert-deftest romacs-lint-snippet-typed-struct ()
+  (let ((api '(("dep.el" . "(cl-defstruct (lint-box (:type list) :named (:constructor)) id)
+                              (cl-defstruct (lint-pair (:type list) (:constructor pair (x))) x)")))
+        (calls '(("use.el" . "(lint-box-id x) (make-lint-box) (lint-box-p x)
+                                (lint-pair-x x) (pair 1) (lint-pair-p x)"))))
+    (should (equal '("lint-pair-p")
+                   (mapcar (lambda (x) (plist-get x :symbol))
+                           (plist-get (romacs-lint-sources calls api) :findings))))))
+
+(ert-deftest romacs-lint-snippet-method-options ()
+  (should (equal '("arity") (romacs-lint-snippet-tests--rules
+                             "(cl-defgeneric lint-g (x) (declare (indent 1)) \"Doc\" (:method (x) (car)))"))))
+
 (provide 'romacs-lint-snippet-tests)
 ;;; romacs-lint-snippet-tests.el ends here

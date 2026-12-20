@@ -169,7 +169,7 @@ A global may be declared SPECIAL or KNOWN from a guard."
        (dolist (term arguments) (romacs-lint--walk term env known special emit))))))
 
 (defvar romacs-lint--unexpanded nil
-  "Draft macro table, or nil when walking expanded code.")
+  "Draft definition table, or nil when walking expanded code.")
 
 (defun romacs-lint--walk-definition (head tail env known special emit)
   "Check the bodies in TAIL after a draft HEAD and name, without expansion."
@@ -177,10 +177,9 @@ A global may be declared SPECIAL or KNOWN from a guard."
     (while (not (listp (car tail))) (pop tail)))
   (let ((args (pop tail)))
     (when (eq head 'cl-defgeneric)
-      (when (stringp (car tail)) (pop tail))
-      (while (or (keywordp (car-safe (car tail))) (eq (car-safe (car tail)) 'declare))
+      (while (or (stringp (car tail)) (keywordp (car-safe (car tail))) (eq (car-safe (car tail)) 'declare))
         (let ((option (pop tail)))
-          (when (and (eq (car option) :method) (proper-list-p option))
+          (when (and (eq (car-safe option) :method) (proper-list-p option))
             (romacs-lint--walk-definition 'cl-defmethod (cdr option) env known special emit)))))
     (romacs-lint--walk-lambda
      (cl-loop for arg in (and (proper-list-p args) args)
@@ -235,7 +234,9 @@ the body of each function written out."
   "Walk FORM as a call or a recognized draft definition with HEAD."
   (cond
    ((and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded))
-    (funcall emit (list 'unexpanded head)))
+    (if (eq (gethash head romacs-lint--unexpanded) 'macro)
+        (funcall emit (list 'unexpanded head))
+      (romacs-lint--walk-call form env known special emit)))
    ((and romacs-lint--unexpanded (cddr form)
          (memq head '(cl-defgeneric cl-defmethod cl-defun defsubst)))
     (romacs-lint--walk-definition head (cddr form) env known special emit))

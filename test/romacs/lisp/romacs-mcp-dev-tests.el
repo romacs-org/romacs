@@ -55,6 +55,7 @@ timeout.  Check that scheduled Lisp runs during a pending request."
     (dolist (case (list (list "exactly one")
                         (list "exactly one" "file" "a" "code" "")
                         (list "nonempty" "files" [])
+                        (list "context" "file" "a.el" "context" [])
                         (list "context" "code" "" "context" ["a.el"])
                         (list "context" "cursor" "bad" "context" ["a.el"])
                         (list "Invalid" "cursor" "bad")
