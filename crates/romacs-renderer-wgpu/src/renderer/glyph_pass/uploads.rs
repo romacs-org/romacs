@@ -1,4 +1,4 @@
-//! A glyph pass's rectangle layers in vertex buffers (`LayerUploads`):
+//! A glyph pass's rectangle and text layers in vertex buffers (`LayerUploads`):
 //! uploaded as the pass begins, or, the root pass's, once when its rows are
 //! assembled and drawn from there again by every frame that repeats it,
 //! which so uploads none of them.
@@ -13,6 +13,8 @@
 use super::super::super::vertex::{QUAD_VERTICES, RectInstance};
 use super::super::dynamic_buffer::{FrameVertexArena, VertexUpload};
 use super::super::layer_backgrounds::at_opacity;
+use super::super::layer_text::TextUploads;
+use super::super::VertexArenas;
 use super::GlyphLayers;
 
 /// Vertices or instances in a buffer, and how many.
@@ -39,11 +41,16 @@ pub(in crate::renderer) fn upload<T: bytemuck::Pod>(device: &wgpu::Device, queue
 /// The arena a pass's kept layers are uploaded to, and the frame
 /// submission a pass last drew from it in.
 pub(in crate::renderer) struct KeptArena {
-    quad: FrameVertexArena<RectInstance>,
+    arenas: VertexArenas,
     epoch: Option<u64>,
 }
 
 impl KeptArena {
+    #[cfg(test)]
+    pub(in crate::renderer) fn text_bytes(&self) -> u64 {
+        self.arenas.coverage.allocated_bytes() + self.arenas.glyph.allocated_bytes()
+    }
+
     /// Note that a pass of the frame submission of EPOCH draws from it.
     pub(in crate::renderer) fn drawn_in(&mut self, epoch: u64) {
         self.epoch = Some(epoch);
@@ -52,14 +59,14 @@ impl KeptArena {
 
 impl Default for KeptArena {
     fn default() -> Self {
-        Self { quad: FrameVertexArena::new("Kept Rect Instance Arena"), epoch: None }
+        Self { arenas: VertexArenas::new(), epoch: None }
     }
 }
 
 /// Where a pass's layers are uploaded: the device's queue, into an arena.
-pub(in crate::renderer) type Uploading<'a> = (&'a wgpu::Device, &'a wgpu::Queue, &'a mut FrameVertexArena<RectInstance>);
+pub(in crate::renderer) type Uploading<'a> = (&'a wgpu::Device, &'a wgpu::Queue, &'a mut VertexArenas);
 
-/// A pass's rectangle layers in vertex buffers, as `GlyphLayers` holds
+/// A pass's rectangle and text layers in vertex buffers, as `GlyphLayers` holds
 /// them; the backgrounds coloured at the frame's opacity.
 #[derive(Default)]
 pub(in crate::renderer) struct LayerUploads {
@@ -68,13 +75,18 @@ pub(in crate::renderer) struct LayerUploads {
     pub(in crate::renderer) overlay_backgrounds: Option<Upload>,
     pub(in crate::renderer) box_fills: [Option<Upload>; 2],
     pub(in crate::renderer) box_edges: [Option<Upload>; 2],
+    pub(in crate::renderer) text: [TextUploads; 2],
     pub(in crate::renderer) lines: [Option<Upload>; 2],
 }
 
 impl LayerUploads {
+    pub(super) fn text_count(&self) -> usize {
+        self.text.iter().map(TextUploads::count).sum()
+    }
+
     /// LAYERS uploaded through UPLOADING, their backgrounds at OPACITY.
-    pub(in crate::renderer) fn new(layers: &GlyphLayers, opacity: f32, (device, queue, arena): Uploading<'_>) -> Self {
-        let mut quads = |rects: &[RectInstance]| upload(device, queue, arena, rects);
+    pub(in crate::renderer) fn new(layers: &GlyphLayers, opacity: f32, (device, queue, arenas): Uploading<'_>) -> Self {
+        let mut quads = |rects: &[RectInstance]| upload(device, queue, &mut arenas.quad, rects);
         let [fill_0, fill_1] = &layers.box_fills;
         Self {
             backgrounds: quads(&at_opacity(&layers.backgrounds, opacity)),
@@ -83,17 +95,21 @@ impl LayerUploads {
             box_fills: [quads(&at_opacity(fill_0, opacity)), quads(&at_opacity(fill_1, opacity))],
             box_edges: [quads(&layers.box_edges[0]), quads(&layers.box_edges[1])],
             lines: [quads(&layers.lines[0]), quads(&layers.lines[1])],
+            text: layers.text.each_ref().map(|streams| streams.upload(device, queue, arenas)),
         }
     }
 
     /// LAYERS uploaded to KEPT through DEVICE and QUEUE in the frame
     /// submission of EPOCH, their backgrounds at OPACITY; what KEPT held
     /// gone unless a pass of the same submission draws from it.
-    pub(in crate::renderer) fn kept(layers: &GlyphLayers, opacity: f32, (device, queue): (&wgpu::Device, &wgpu::Queue), kept: &mut KeptArena, epoch: u64) -> Self {
+    pub(in crate::renderer) fn kept(layers: &mut GlyphLayers, opacity: f32, (device, queue): (&wgpu::Device, &wgpu::Queue), kept: &mut KeptArena, epoch: u64) -> Self {
         if kept.epoch != Some(epoch) {
-            kept.quad.begin_frame();
+            kept.arenas.begin_frame();
         }
         kept.drawn_in(epoch);
-        Self::new(layers, opacity, (device, queue, &mut kept.quad))
+        let uploads = Self::new(layers, opacity, (device, queue, &mut kept.arenas));
+        layers.stats.glyph_vertex_buffer_creations = uploads.text_count();
+        layers.stats.buffers_created = usize::try_from(kept.arenas.buffers_created_since_snapshot()).unwrap_or(usize::MAX);
+        uploads
     }
 }

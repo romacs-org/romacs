@@ -413,7 +413,7 @@ impl LineHandle {
     fn row(&mut self, index: usize, kept: &mut Kept) -> Result<Option<Wrapped>, String> {
         Ok(match &mut self.kind {
             LineKind::Cells(rows) => rows.row(index),
-            LineKind::Cached { key, layout, first } => kept.cache.row(*key, *layout, first.saturating_add(index), false, kept.faces, kept.fonts)?,
+            LineKind::Cached { key, layout, first } => kept.cache.row(*key, *layout, first.saturating_add(index), None, kept.faces, kept.fonts)?,
             LineKind::Fast(row) => (index == 0).then(|| row.clone()),
             LineKind::Direct { line, rows } => {
                 // Extend a partial line from its last row, wrapping each once.

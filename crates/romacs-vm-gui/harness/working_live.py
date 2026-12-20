@@ -26,6 +26,7 @@ INIT = r'''
 (require 'romacs-working)
 ;; Once the start is over, the thread alone on the screen: no landing.
 (defun working-live-show ()
+  (romacs-pane-header-mode -1)
   (when (get-buffer "*Romacs*") (kill-buffer "*Romacs*"))
   (let ((buffer (get-buffer-create "*working*")))
     (switch-to-buffer buffer)

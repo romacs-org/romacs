@@ -214,3 +214,13 @@ fn coverage_stops_inside_one_grapheme_and_retries() {
     assert_eq!(with_probe(move || !first.replace(false), &mut lookup).unwrap_err(), STOPPED);
     assert!(lookup().unwrap().is_some());
 }
+
+#[test]
+fn standalone_braille_keeps_its_cells_but_combining_marks_stay_joined() {
+    let mut fonts = Fonts::Cells { line: 12.0, col: 7.0, columns: &romacs_layout_input::OneColumn };
+    let line = backend("⠀⠤⣿⠤\u{301}", &mut fonts, false);
+    for byte in [0, 3, 6] {
+        assert!(line.cell(byte).is_none());
+    }
+    assert_eq!(line.cell(9).unwrap().end, 14);
+}

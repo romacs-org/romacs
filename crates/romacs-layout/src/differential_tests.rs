@@ -5,6 +5,8 @@
 //! (`Store::window`), so these tests only make inputs: snapshots from a
 //! seeded generator, and sequences of edits laid out by one engine, whose
 //! cache then holds what the edits before left.
+mod scroll;
+
 use crate::{LayoutEngine, test_fonts::face};
 use romacs_display_protocol::Color;
 use romacs_layout_input::{BandStretches, BoxLine, CursorKinds, Decor, Extend, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
@@ -170,7 +172,7 @@ fn frame(windows: Vec<WindowSnapshot>) -> FrameSnapshot {
     let width = windows.iter().map(|w| w.width + w.chrome.left_fringe + w.chrome.right_fringe).max().unwrap_or(1);
     let mut y = 0;
     let windows = windows.into_iter().map(|snapshot| {
-        let placed = PlacedWindowSnapshot { buffer_id: None, x: snapshot.chrome.left_fringe, y, snapshot };
+        let placed = PlacedWindowSnapshot { buffer_id: None, x: snapshot.chrome.left_fringe, y, snapshot: snapshot.into() };
         y += placed.snapshot.height;
         placed
     }).collect::<Vec<_>>();
@@ -196,7 +198,7 @@ fn generated_windows_in_a_glass_layer_lay_out_as_whole() {
         let (left, right) = window.chrome.insets();
         let (width, height) = (window.width + left + right + 20, window.height + 20);
         let layer = romacs_layout_input::ChildFrameSnapshot { id: 3, x: 0, y: 0, width, height, border: 10, border_color: [0; 3], background: [20; 3],
-            background_alpha: 1.0, windows: vec![PlacedWindowSnapshot { buffer_id: None, x: 10 + left, y: 10, snapshot: window }],
+            background_alpha: 1.0, windows: vec![PlacedWindowSnapshot { buffer_id: None, x: 10 + left, y: 10, snapshot: window.into() }],
             selection: None, radius: 8, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None };
         let mut root = frame(vec![snapshot(&mut rng, 1)]);
         root.children = vec![layer];
