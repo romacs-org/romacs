@@ -108,6 +108,8 @@
          (romacs-mcp--listener nil)
          (romacs-mcp--socket nil)
          (romacs-mcp--socket-identity nil)
+         (romacs-mcp--starting nil)
+         (romacs-agent--pending-routes nil)
          (romacs-mcp--peers nil))
     (setenv "XDG_RUNTIME_DIR" root)
     (setenv "XDG_STATE_HOME" (expand-file-name "state" root))
@@ -706,8 +708,90 @@ Starting parks on I/O; another turn may run then (simulated here)."
        (should (equal (file-symlink-p (romacs-agent--route session)) romacs-mcp--socket))
        (should (romacs-agent--listening-p (romacs-agent--route session)))))))
 
-(defun romacs-agent-relay-tests--legacy (kind)
-  "Check the old per-editor relay path in state KIND."
+(defun romacs-agent-relay-tests--mid-start (turn &optional start)
+  "Call START (default: start the endpoint), running TURN as another turn
+would while starting parks after binding, before it publishes."
+  (let ((identity (symbol-function 'romacs-mcp--socket-id)) (parked nil))
+    (cl-letf (((symbol-function 'romacs-mcp--socket-id)
+               (lambda (socket)
+                 (unless parked (setq parked t) (funcall turn))
+                 (funcall identity socket))))
+      (funcall (or start #'romacs-agent--endpoint)))))
+
+(defun romacs-agent-relay-tests--endpoint-processes ()
+  "Live processes listening at this editor's own socket."
+  (seq-filter (lambda (process)
+                (and (eq (process-type process) 'network)
+                     (equal (process-contact process :service) (romacs-agent--own-socket))))
+              (process-list)))
+
+(ert-deftest romacs-agent-relay-failed-start-publishes-no-route ()
+  "A start failing after binding leaves the earlier route and nothing behind."
+  (romacs-agent-relay-tests--with-runtime
+   (lambda (root)
+     (let* ((session (romacs-agent-relay-tests--session "failing"))
+            (route (romacs-agent--route session))
+            (previous (expand-file-name "previous.sock" root)))
+       (romacs-agent--private-directory (file-name-directory route))
+       (make-symbolic-link previous route)
+       (should-error (romacs-agent-relay-tests--mid-start
+                      (lambda () (romacs-agent-relay-attached "failing") (error "Start failed"))))
+       (should (equal (file-symlink-p route) previous))
+       (should-not (or romacs-mcp--listener romacs-mcp--socket romacs-mcp--starting
+                       romacs-agent--pending-routes))
+       (should-not (file-exists-p (romacs-agent--own-socket)))
+       (should-not (romacs-agent-relay-tests--endpoint-processes))
+       (romacs-agent-relay-attached "failing")
+       (should (equal (file-symlink-p route) (romacs-agent--own-socket)))
+       (should (romacs-agent--listening-p route))))))
+
+(ert-deftest romacs-agent-relay-start-skips-sessions-gone-while-waiting ()
+  "A session detached or unloaded while the endpoint starts is not routed."
+  (romacs-agent-relay-tests--with-runtime
+   (lambda (_root)
+     (let ((detached (romacs-agent-relay-tests--session "detached"))
+           (unloaded (romacs-agent-relay-tests--session "unloaded"))
+           (kept (romacs-agent-relay-tests--session "kept")))
+       (romacs-agent-relay-tests--mid-start
+        (lambda ()
+          (mapc #'romacs-agent-relay-attached '("detached" "unloaded" "kept"))
+          (romacs-agent-relay-detached "detached")
+          (remhash "unloaded" romacs-agent--sessions)))
+       (should-not (file-symlink-p (romacs-agent--route detached)))
+       (should-not (file-symlink-p (romacs-agent--route unloaded)))
+       (should (equal (file-symlink-p (romacs-agent--route kept)) (romacs-agent--own-socket)))
+       (should-not romacs-agent--pending-routes)))))
+
+(ert-deftest romacs-agent-relay-named-server-start-routes-waiting-claims ()
+  "A session claimed while a named server starts is routed once it listens."
+  (romacs-agent-relay-tests--with-runtime
+   (lambda (root)
+     (let ((route (romacs-agent--route (romacs-agent-relay-tests--session "claimed")))
+           (named (expand-file-name "named/server.sock" root)))
+       (romacs-agent-relay-tests--mid-start
+        (lambda () (romacs-agent-relay-claimed "claimed"))
+        (lambda () (romacs-mcp-start named)))
+       (should-not (file-symlink-p route))
+       (romacs-agent--route-attached)
+       (should (equal (file-symlink-p route) named))
+       (should (romacs-agent--listening-p route))))))
+
+(defun romacs-agent-relay-tests--route-legacy (session mid-start)
+  "Route SESSION here, claimed while the endpoint starts when MID-START.
+Nothing leads here before the endpoint listens."
+  (if (not mid-start)
+      (romacs-agent--route-here session)
+    (let ((nodes (lambda () (directory-files-recursively (getenv "XDG_RUNTIME_DIR") "" t))))
+      (romacs-agent-relay-tests--mid-start
+       (lambda ()
+         (let ((before (funcall nodes)))
+           (romacs-agent-relay-attached (romacs-agent-id session))
+           (should (equal before (funcall nodes))))))
+      (should (equal (file-symlink-p (romacs-agent--route session)) (romacs-agent--own-socket))))))
+
+(defun romacs-agent-relay-tests--legacy (kind &optional mid-start)
+  "Check the old per-editor relay path in state KIND.
+With MID-START, the session is claimed while the endpoint starts."
   (romacs-agent-relay-tests--with-runtime
    (lambda (_root)
      (let* ((session (romacs-agent-relay-tests--session "legacy"))
@@ -726,7 +810,7 @@ Starting parks on I/O; another turn may run then (simulated here)."
                (when (eq kind 'stale) (delete-process listener))
                (should (string-prefix-p "s" (file-attribute-modes (file-attributes socket)))))
              (let ((identity (romacs-mcp--socket-id socket)))
-               (romacs-agent--route-here session)
+               (romacs-agent-relay-tests--route-legacy session mid-start)
                (if (eq kind 'live)
                    (progn
                      (should-not (file-symlink-p socket))
@@ -744,6 +828,12 @@ Starting parks on I/O; another turn may run then (simulated here)."
 
 (ert-deftest romacs-agent-relay-legacy-live-listener-is-preserved ()
   (romacs-agent-relay-tests--legacy 'live))
+
+(ert-deftest romacs-agent-relay-legacy-paths-lead-here-after-racing-start ()
+  "A claim made while another turn starts the endpoint leads every legacy
+path a dead editor left here once it listens, and keeps a live one."
+  (dolist (kind '(absent stale live))
+    (romacs-agent-relay-tests--legacy kind t)))
 
 (provide 'romacs-agent-relay-tests)
 ;;; romacs-agent-relay-tests.el ends here

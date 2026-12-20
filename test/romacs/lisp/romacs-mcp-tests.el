@@ -162,6 +162,23 @@ Like GNU `server-start', which deletes a leftover socket unless
       (romacs-mcp-stop)
       (delete-directory root t))))
 
+(ert-deftest romacs-mcp-start-stopped-before-publishing-leaves-nothing ()
+  "A start quit after binding, before it publishes the listener, leaves no
+listener or socket behind, and the next start at that path succeeds."
+  (let* ((root (romacs-test-socket-directory "romacs-mcp-unwind-"))
+         (socket (expand-file-name "mcp" root)))
+    (unwind-protect
+        (progn
+          (cl-letf (((symbol-function 'romacs-mcp--socket-id) (lambda (_) (signal 'quit nil))))
+            (should (eq 'quit (condition-case nil (romacs-mcp-start socket) (quit 'quit)))))
+          (should-not (or romacs-mcp--listener romacs-mcp--socket romacs-mcp--starting))
+          (should-not (file-exists-p socket))
+          (romacs-mcp-start socket)
+          (should (process-live-p romacs-mcp--listener))
+          (should (equal (romacs-mcp--socket-id socket) romacs-mcp--socket-identity)))
+      (romacs-mcp-stop)
+      (delete-directory root t))))
+
 (ert-deftest romacs-mcp-reclaim-refuses-unconfirmed-stale-socket ()
   "Only a refused connection proves a socket stale.
 A live listener whose socket cannot be connected to (permission denied)

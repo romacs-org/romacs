@@ -453,8 +453,16 @@ Loading the library alone never starts a listener."
                    ;; gives accepted connections, which inherit it, no buffer.
                    :filter #'romacs-mcp--filter :sentinel #'romacs-mcp--sentinel
                    :log #'romacs-mcp--accept)))
-    (setq romacs-mcp--listener listener romacs-mcp--socket socket
-          romacs-mcp--socket-identity (romacs-mcp--socket-id socket))))
+    ;; Reading the node's identity may let other turns run: publish only
+    ;; once it is read, and leave nothing listening if it never is.
+    (unwind-protect
+        (let ((identity (romacs-mcp--socket-id socket)))
+          (setq romacs-mcp--listener listener romacs-mcp--socket socket
+                romacs-mcp--socket-identity identity))
+      (unless (eq romacs-mcp--listener listener)
+        (delete-process listener)
+        (when (romacs-mcp--stale-socket-id socket)
+          (let (delete-by-moving-to-trash) (delete-file socket)))))))
 
 (defun romacs-mcp-start-loopback (token file)
   "Start the endpoint on a loopback TCP port, for hosts without local sockets.
@@ -467,7 +475,7 @@ on the local socket."
   (unless (and (stringp token) (>= (length token) 32) (not (string-search "\n" token))
                (<= (string-bytes token) romacs-mcp--frame-limit))
     (user-error "MCP loopback token must be one line of at least 32 characters, at most a frame"))
-  (when romacs-mcp--listener (user-error "MCP is already started"))
+  (when (or romacs-mcp--listener romacs-mcp--starting) (user-error "MCP is already started"))
   (server-ensure-safe-dir (file-name-directory file))
   (cl-incf romacs-mcp--generation)
   (let ((listener (make-network-process
