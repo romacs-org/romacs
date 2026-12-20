@@ -298,7 +298,7 @@ fn server_init_shows_keyboard_prompts_but_not_incidental_timed_reads() {
     let paints = Rc::new(RefCell::new(Vec::new()));
     let server = Some(ServerWindow { state: ServerState::Hidden, size: (830, 590), title: "romacs".into() });
     vm.set_host_input(Some(Box::new(Reader {
-        shared: Shared { server, ..Shared::default() }, paints: paints.clone(), keys: [97, 98, 99, 100, 13, 101, 102, 103, 104].into(),
+        shared: Shared { server, ..Shared::default() }, paints: paints.clone(), keys: [97, 98, 99, 100, 13, 101, 102, 103, 104, 105, 106].into(),
     })));
     let answers = vm.eval_source(r#"(list (read-event nil t 10) (read-event "Startup key: ")
         (read-event "Timed: " nil 10) (read-from-minibuffer "Name: ") (read-event nil t 10))"#).unwrap();
@@ -308,12 +308,13 @@ fn server_init_shows_keyboard_prompts_but_not_incidental_timed_reads() {
     // The timer's timed wait may still need to paint the outer read.
     paints.borrow_mut().clear();
     let nested = vm.eval_source(r#"(progn
-        (setq noninteractive nil inner nil)
+        (setq noninteractive nil inner nil romacs--startup-read-prompt nil)
         (add-variable-watcher 'romacs--startup-read-prompt
           (lambda (_ _ op _) (when (eq op 'let) (setq inner (read-event nil t 10)))))
-        (list (read-event "Outer: ") inner (read-event nil t 10)))"#).unwrap();
-    assert_eq!(nested.display().unwrap(), "(103 102 104)");
-    assert_eq!(*paints.borrow(), [true, true, false]);
+        (list (read-event "Outer: ") inner (read-key-sequence-vector "Sequence: ") inner
+              (read-event nil t 10) romacs--startup-read-prompt))"#).unwrap();
+    assert_eq!(nested.display().unwrap(), "(103 102 [105] 104 106 nil)");
+    assert_eq!(*paints.borrow(), [true, true, true, true, false]);
 }
 
 #[test]

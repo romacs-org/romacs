@@ -232,7 +232,7 @@ pub(crate) struct Act {
     pub(super) walk: Vec<Value>,
     /// Its key sequence's state, for a `read_key_sequence`.
     pub(super) keyseq: Option<KeyseqFrame>,
-    /// A filtered read with a prompt or no time limit.
+    /// A prompted read (even before key sequence setup) or an untimed filtered read.
     pub(super) asks_for_input: bool,
 }
 

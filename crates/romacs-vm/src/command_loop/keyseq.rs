@@ -70,8 +70,8 @@ pub(crate) fn read_key_sequence_vs(call: ReadCall<'_, '_, '_, '_>, string: bool)
 /// `read_key_sequence_vs`: the prompt shown (interactive reads only) while
 /// the caller's keys stand, then the keys reset unless CONTINUE-ECHO, then
 /// the read with the input method's two variables bound.
-fn vs<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, place: (usize, usize), out: &RootFrame) -> Done<()> {
-    let (continue_echo, cmd_loop, flags, prompt) = m.leaf(place, |vm, place| {
+fn vs<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, at: usize, place: (usize, usize), out: &RootFrame) -> Done<()> {
+    let (continue_echo, cmd_loop, flags, prompt) = m.leaf((place, at), |vm, (place, at)| {
         let prompt = super::arg(vm, place, 0);
         let cx = Leaf::new(vm);
         if prompt != Value::NIL && !matches!(cx.kind(prompt), Kind::String | Kind::Bytes) {
@@ -83,26 +83,22 @@ fn vs<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, place: (usize, usize
         // `read_key_sequence` (keyboard.c:10993): an interactive read shows
         // PROMPT now, unlogged.
         let show = prompt != Value::NIL && var(vm, Known::ExecutingKbdMacro) == Value::NIL && var(vm, Known::Noninteractive) == Value::NIL;
+        // A prompt watcher may itself wait before read installs the key sequence.
+        vm.reads.act(at).asks_for_input = show;
         Ok((continue_echo, cmd_loop, (dont_downcase_last, false, can_return), show.then(|| vm.root_frame(&[prompt]))))
     })?;
-    if let Some(prompt) = prompt {
-        let shown = super::call_bound(m, gc.by_ref(), at, &["message-log-max"], &prompt, |_, _| Ok(vec![Value::NIL]), |vm, prompt| {
-            let format = vm.make_lisp_string(b"%s".to_vec(), false);
-            Ok(vec![vm.known_symbol(Known::Message), format, vm.rooted(prompt, 0)])
+    read_char::with_prompt(m, gc, at, prompt, |m, gc| {
+        if !continue_echo {
+            m.leaf((), |vm, ()| vm.store_stream(Store::Keys(&[], 0)));
+        }
+        // Only the command loop's own reads give the input method the echo area.
+        let values = m.leaf(cmd_loop, |vm, cmd_loop| {
+            let flag = if cmd_loop { Value::NIL } else { Value::TRUE };
+            vm.root_frame(&[flag, flag])
         });
-        m.leaf(prompt, Vm::drop_frame);
-        shown?;
-    }
-    if !continue_echo {
-        m.leaf((), |vm, ()| vm.store_stream(Store::Keys(&[], 0)));
-    }
-    // Only the command loop's own reads give the input method the echo area.
-    let values = m.leaf(cmd_loop, |vm, cmd_loop| {
-        let flag = if cmd_loop { Value::NIL } else { Value::TRUE };
-        vm.root_frame(&[flag, flag])
-    });
-    let names = &["input-method-exit-on-first-char", "input-method-use-echo-area"];
-    super::bound(m, gc, names, values, |m, gc| read(m, gc, at, flags, out))
+        let names = &["input-method-exit-on-first-char", "input-method-use-echo-area"];
+        super::bound(m, gc, names, values, |m, gc| read(m, gc, at, flags, out))
+    })
 }
 
 /// Read into OUT while the evaluator is idle so a `C-g` typed mid-sequence

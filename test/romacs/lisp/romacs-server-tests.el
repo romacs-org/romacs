@@ -97,4 +97,26 @@
             (should (process-live-p old)))
         (dolist (proc clients) (when (process-live-p proc) (delete-process proc)))))))
 
+(ert-deftest romacs-server-window-failure-answers-only-retained-frame-clients ()
+  (let* ((held (make-pipe-process :name "held" :noquery t))
+         (empty (make-pipe-process :name "empty" :noquery t))
+         (nowait (make-pipe-process :name "nowait" :noquery t))
+         (clients (list held empty nowait))
+         (server-clients (copy-sequence clients)) sent)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs--native-window)
+                   (lambda (action) (if (eq action 'show) t 6)))
+                  ((symbol-function 'server-send-string)
+                   (lambda (proc string) (push (list proc string) sent)))
+                  ((symbol-function 'romacs-server--landing) #'ignore))
+          (dolist (proc clients)
+            (romacs-server--create-frame nil (eq proc nowait) proc)
+            (romacs-server--execute #'ignore proc nil (eq proc nowait) nil nil
+                                    (not (eq proc empty)) (selected-frame) nil))
+          (romacs-server--window-result 6 "cancelled")
+          (should (equal sent (list (list held "-error cancelled\n"))))
+          (should-not (process-live-p held))
+          (should-not (gethash 6 romacs-server--openings)))
+      (dolist (proc clients) (when (process-live-p proc) (delete-process proc))))))
+
 ;;; romacs-server-tests.el ends here

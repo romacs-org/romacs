@@ -583,17 +583,32 @@ Restore the outer panel before its minibuffer becomes current again."
 or nil once the echo area is cleared.")
 
 (defvar romacs--startup-read-prompt nil
-  "During an initial keyboard read, its (ECHO . TOAST) or nil.")
+  "During an initial keyboard read, its (ECHO . BUFFER) or nil.")
+
+(defun romacs-complete--show-read (text)
+  "Keep TEXT visible for the read even when notifications replace each other."
+  (let ((buffer (cdr romacs--startup-read-prompt)))
+    (unless (buffer-live-p buffer)
+      (setq buffer (generate-new-buffer " *romacs-startup-prompt*"))
+      (setcdr romacs--startup-read-prompt buffer))
+    (with-current-buffer buffer
+      (setq-local mode-line-format nil header-line-format nil cursor-type nil)
+      (romacs-layer-wrap-words)
+      (erase-buffer)
+      (insert text)
+      (goto-char (point-min)))
+    (romacs-layer-show buffer :position 'center :columns (1+ (string-width text))
+                       :parameters (romacs-layer-glass-parameters romacs-layer-glass))))
 
 (defun romacs-complete--read-ended (_symbol _value operation _where)
-  "Dismiss the prompt of the read ending on OPERATION \='unlet."
-  (when (and (eq operation 'unlet) (cdr romacs--startup-read-prompt))
-    (romacs-layer-toast-dismiss (cdr romacs--startup-read-prompt))))
+  "Release this read's buffer and child frame when OPERATION unbinds it."
+  (when (and (eq operation 'unlet) (buffer-live-p (cdr romacs--startup-read-prompt)))
+    (kill-buffer (cdr romacs--startup-read-prompt))))
 
 (add-variable-watcher 'romacs--startup-read-prompt #'romacs-complete--read-ended)
 
 (defun romacs-complete--message (text)
-  "Show TEXT, the echo area's new message, as a toast, unless a function
+  "Show TEXT in a startup read layer or as a toast, unless a function
 of `romacs-layer-echo-claim-functions' shows it otherwise, which hides a
 toast of the same text.  TEXT nil,
 the echo area's clearing, hides the toasts, as GNU's echo area clears;
@@ -604,14 +619,13 @@ message's kind (`romacs-layer-toast-kind')."
     (unless (current-message) (setq romacs-layer--command-error nil))
     (romacs-layer-toast-clear))
    ((equal text ""))
+   ((and romacs--startup-read-prompt (eq (car romacs--startup-read-prompt) (current-message)))
+    (romacs-complete--show-read text))
    ((seq-some (lambda (regexp) (string-match-p regexp text)) romacs-layer-toast-ignore)
     (setq romacs-layer--command-error nil))
    ((run-hook-with-args-until-success 'romacs-layer-echo-claim-functions text)
     (setq romacs-layer--command-error nil)
     (romacs-layer-toast-hide-text text))
-   ((and romacs--startup-read-prompt (eq (car romacs--startup-read-prompt) (current-message)))
-    (romacs-layer-toast-dismiss (cdr romacs--startup-read-prompt))
-    (setcdr romacs--startup-read-prompt (romacs-layer-toast-hold text)))
    (t (romacs-layer-toast text (romacs-layer-toast-kind)))))
 
 ;;;; The mode

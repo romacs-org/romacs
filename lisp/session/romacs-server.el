@@ -369,7 +369,8 @@ client's end does not delete it."
     (funcall orig proc files nowait commands evalexprs dontkill frame tty)
     ;; File visits run hooks and can themselves service a window result.
     ;; Wait until GNU has attached all buffers to PROC before detaching.
-    (when (and opening (process-get proc 'buffers))
+    ;; GNU also keeps a frame-only client when DONTKILL is set.
+    (when (and opening (not nowait) (or dontkill (process-get proc 'buffers)))
       (cond ((eq (car opening) 'pending) (puthash proc t (cdr opening)))
             ((car opening) (romacs-server--fail-emacsclient proc (car opening)))))
     (when (and frame (not chosen) (not (or files commands evalexprs)))
