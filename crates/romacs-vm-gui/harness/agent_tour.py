@@ -121,6 +121,7 @@ def tour(work, delegate_target):
         ('romacs_orchestrator_capabilities', {}, lambda t: '"codex"' in t and '"providers"' in t),
         ('romacs_limits', {}, lambda t: '"harnesses"' in t),
         ('romacs_dev_guide', {'query': 'car'}, lambda t: 'car' in t),
+        ('romacs_lint', {'code': '(car)'}, lambda t: any(f['rule'] == 'arity' for f in json.loads(t)['findings'])),
         # This session's errors and slow commands, grouped: an answer even with no usage log.
         ('romacs_usage_query', {}, lambda t: '"errors"' in t and '"slow"' in t and '"noise"' in t),
         # A plan of loading one Lisp file: what it would do, nothing loaded.

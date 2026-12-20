@@ -392,12 +392,21 @@ lookup that finds any session."
   (gethash id romacs-agent--sessions))
 
 (put 'romacs-agent-loaded 'romacs-lint-hint
-     "only a session already loaded: for identity checks and labels; `romacs-agent-get' finds any session, loading a row")
+     "Only loaded sessions. For metadata including unloaded sessions use (romacs-agent-info SESSION) \
+or (romacs-agent-list :parent SESSION) for children. Use romacs-agent-get to load the record.")
+
+(dolist (name '(romacs-agent-result romacs-agent-last-result romacs-agent-result-text))
+  (put name 'romacs-lint-hint
+       "For a delegated task's latest result use romacs_task_status with taskId. \
+In Lisp, check (romacs-agent-summary ID) for nil before reading romacs-agent-summary-reply."))
 
 (defun romacs-agent-children (session)
   "The sessions SESSION delegated."
   (cl-remove-if-not (lambda (child) (eq (romacs-agent-loaded (romacs-agent-id child)) child))
                     (gethash (romacs-agent-id session) romacs-agent--children)))
+
+(put 'romacs-agent-children 'romacs-lint-hint
+     "Takes a session object and returns loaded children only. For all child metadata use (romacs-agent-list :parent ID).")
 
 (defun romacs-agent--index (session)
   "Record SESSION in parent-child and client-request lookup tables."

@@ -12,6 +12,49 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-mcp-dev)
+(require 'romacs-agent-budget)
+
+(defun romacs-mcp-dev-tests--lint (&rest fields)
+  "Call romacs_lint through MCP with argument FIELDS."
+  (romacs-mcp--request
+   "tools/call" (romacs-mcp--object "name" "romacs_lint"
+                                   "arguments" (apply #'romacs-mcp--object fields)) t))
+
+(ert-deftest romacs-mcp-dev-tests-lint-contract ()
+  (let ((romacs-mcp-tools nil))
+    (romacs-mcp-enable-dev-tools)
+    (let* ((tool (seq-find (lambda (item) (equal (gethash "name" item) "romacs_lint"))
+                           (romacs-mcp--tool-list)))
+           (schema (gethash "inputSchema" tool)))
+      (should (eq t (gethash "readOnlyHint" (gethash "annotations" tool))))
+      (should (equal ["code"] (gethash "required" schema))))
+    (should-error (romacs-mcp-dev-tests--lint) :type 'romacs-mcp-protocol-error)
+    (should-error (romacs-mcp-dev-tests--lint "code" 1) :type 'romacs-mcp-protocol-error)
+    (dolist (case (list (list "4096" "code" (concat (make-string 2048 ?λ) "x"))
+                        (list "instance mismatch" "instance" "stale" "code" "(car)")))
+      (let ((reply (apply #'romacs-mcp-dev-tests--lint (cdr case))))
+        (should (eq t (gethash "isError" reply)))
+        (should (string-match-p (car case) (gethash "text" (aref (gethash "content" reply) 0))))))))
+
+(ert-deftest romacs-mcp-dev-tests-lint-findings ()
+  (let ((romacs-mcp-tools nil))
+    (romacs-mcp-enable-dev-tools)
+    (let* ((code "(car)\n(sleep-for 1)")
+           (reply (romacs-mcp-dev-tests--lint
+                   "code" (concat code (make-string (- 4096 (string-bytes code)) ?\s)))))
+      (should (eq :false (gethash "isError" reply)))
+      (let* ((text (gethash "text" (aref (gethash "content" reply) 0)))
+             (report (json-parse-string text :false-object :false))
+             (findings (gethash "findings" report)))
+        (should (eq :false (gethash "truncated" report)))
+        (dolist (expected '(("arity" 1 "car") ("owner-hint" 2 "sleep-for")))
+          (should (seq-some
+                   (lambda (item)
+                     (and (stringp (gethash "level" item))
+                          (stringp (gethash "message" item))
+                          (equal expected (list (gethash "rule" item) (gethash "line" item)
+                                                (gethash "symbol" item)))))
+                   findings)))))))
 
 (defun romacs-mcp-dev-tests--tree (status)
   "A new directory whose tools/dev-check prints its call and exits with STATUS."

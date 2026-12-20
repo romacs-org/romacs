@@ -180,7 +180,7 @@ romacs_eval (Emacs Lisp in the editor). Others: buffers and files \
 (romacs_buffer_list/read/edit, romacs_file_write, romacs_visit); input \
 (romacs_send_keys, romacs_wait_idle); options (romacs_option_*); agents \
 (romacs_delegate_task, romacs_task_*, romacs_orchestrator_capabilities); restart \
-(romacs_restart*, romacs_call_outcome); development (romacs_dev_*, romacs_live_*); \
+(romacs_restart*, romacs_call_outcome); development (romacs_lint, romacs_dev_*, romacs_live_*); \
 gnosis (gnosis_*); mail (mail_*); terminals (term_*). romacs_help lists them all, one line each."
   "What an MCP client is told at initialization: the entry points and the
 tools' groups, short, since every session pays for it.")
@@ -195,7 +195,7 @@ tools' groups, short, since every session pays for it.")
      "romacs_task_watch" "romacs_task_schedule" "romacs_task_switch" "romacs_task_cancel" "romacs_task_adopt" "romacs_task_answer"
      "romacs_orchestrator_capabilities")
     ("restart" "romacs_restart" "romacs_restart_status" "romacs_restart_request" "romacs_call_outcome")
-    ("development" "romacs_dev_check" "romacs_dev_guide" "romacs_live_update" "romacs_live_test" "romacs_usage_query")
+    ("development" "romacs_dev_check" "romacs_dev_guide" "romacs_lint" "romacs_live_update" "romacs_live_test" "romacs_usage_query")
     ("documents" . "document_") ("browser" . "browser_") ("terminals" . "term_")
     ("gnosis" . "gnosis_") ("mail" . "mail_"))
   "The tools' groups for `romacs_help': names, or a prefix; the rest are other.")

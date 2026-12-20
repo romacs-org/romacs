@@ -302,7 +302,7 @@ machine's state under it is not."
                     "(defun romacs-lint-tests--pure (x) (cdr x))"
                     "(defun romacs-lint-tests--state (x) (or (cdr x) fill-column))")))
     (should (= (length findings) 1))
-    (should (string-prefix-p "hint: in romacs-lint-tests--one: reaches no machine state" (car findings)))))
+    (should (string-prefix-p "hint: in romacs-lint-tests--one: Worker candidate from observed calls" (car findings)))))
 
 (defun romacs-lint-tests--events (form &rest specials)
   "Return the events of expanded FORM in a file declaring SPECIALS."
