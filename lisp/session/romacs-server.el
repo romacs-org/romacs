@@ -55,12 +55,16 @@ next `romacs' shows the window again."
 (cl-defstruct (romacs-server--client (:constructor romacs-server--client-make))
   "A native client waiting on files: its held request, its peer, and the
 buffers it still waits on."
-  handle peer (pending (make-hash-table :test #'eq)))
+  handle peer opening (pending (make-hash-table :test #'eq)))
 
 (defvar romacs-server--waiters (make-hash-table :test #'eq)
   "Buffer to the hash set of native clients waiting on it.")
 (defvar romacs-server--peers (make-hash-table :test #'eq)
   "Peer process to the hash set of its waiting native clients.")
+(defvar romacs-server--openings (make-hash-table :test #'eql)
+  "Outstanding Show id to (STATUS . CLIENTS).
+STATUS is pending until the host succeeds (nil) or returns an error
+string, possibly while the request is still visiting its files.")
 (defvar romacs-server--order nil
   "The first of the buffers native clients wait on, in the order they
 asked for them: a doubly linked list of [PREVIOUS NEXT BUFFER] nodes.")
@@ -110,15 +114,67 @@ checks so that sockets keep their short /tmp names on macOS."
 
 ;;; Native waiters
 
-(defun romacs-server--finish (client)
-  "Answer CLIENT: every buffer it waited on is done."
+(defun romacs-server--opening ()
+  "Return the current Show's shared status and waiting clients, if any."
+  (when-let* ((id (romacs--native-window 'opening)))
+    (or (gethash id romacs-server--openings)
+        (puthash id (cons 'pending (make-hash-table :test #'eq)) romacs-server--openings))))
+
+(defun romacs-server--detach (client)
+  "Remove CLIENT from the indexes without affecting other requests."
+  (when-let* ((opening (romacs-server--client-opening client)))
+    (remhash client (cdr opening)))
   (let* ((peer (romacs-server--client-peer client))
          (clients (gethash peer romacs-server--peers)))
     (when clients
       (remhash client clients)
       (when (zerop (hash-table-count clients)) (remhash peer romacs-server--peers))))
-  (romacs-mcp-reply (romacs-server--client-handle client)
-                    (romacs-mcp--object "done" t)))
+  (maphash (lambda (buffer _)
+             (when-let* ((waiters (gethash buffer romacs-server--waiters)))
+               (remhash client waiters)
+               (when (zerop (hash-table-count waiters))
+                 (romacs-server--release buffer))))
+           (romacs-server--client-pending client)))
+
+(defun romacs-server--finish (client &optional failure)
+  "Answer CLIENT with FAILURE or, once its window and files are done, success."
+  (when (or failure (and (not (romacs-server--client-opening client))
+                         (zerop (hash-table-count (romacs-server--client-pending client)))))
+    (romacs-server--detach client)
+    (romacs-mcp-reply (romacs-server--client-handle client)
+                      (unless failure (romacs-mcp--object "done" t)) failure)))
+
+(defun romacs-server--fail-emacsclient (proc failure)
+  "Report FAILURE to PROC without giving up the session's buffers or frame."
+  ;; Detach first.  Even with NOFRAME, server-delete-client may kill
+  ;; sole-client buffers and leaves the client on retained buffers.
+  (dolist (buffer (process-get proc 'buffers))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (setq server-buffer-clients (delq proc server-buffer-clients))
+        (unless server-buffer-clients
+          (remove-hook 'kill-buffer-hook #'server-kill-buffer t)))))
+  (process-put proc 'buffers nil)
+  (unwind-protect
+      ;; server-return-error sits for two seconds before this reply.
+      (when (process-live-p proc)
+        (server-send-string proc (concat "-error " (server-quote-arg failure) "\n")))
+    (server-delete-client proc t)))
+
+(defun romacs-server--window-result (id failure)
+  "Settle the clients of Show ID with FAILURE or nil for success."
+  (when-let* ((opening (gethash id romacs-server--openings)))
+    (remhash id romacs-server--openings)
+    (setcar opening failure)
+    (maphash (lambda (client _)
+               (condition-case err
+                   (if (processp client)
+                       (when failure (romacs-server--fail-emacsclient client failure))
+                     (setf (romacs-server--client-opening client) nil)
+                     (romacs-server--finish client failure))
+                 (error (message "Window client reply failed: %s" (error-message-string err)))))
+             (cdr opening))
+    (clrhash (cdr opening))))
 
 (defun romacs-server-native-waiting-p (&optional buffer)
   "Non-nil when a native client waits on BUFFER (default current)."
@@ -136,14 +192,16 @@ A waiter whose last buffer this was is answered."
     (maphash (lambda (client _)
                (let ((pending (romacs-server--client-pending client)))
                  (remhash buffer pending)
-                 (when (zerop (hash-table-count pending))
-                   (romacs-server--finish client))))
+                 (romacs-server--finish client)))
              waiters)
     t))
 
-(defun romacs-server--wait (handle peer buffers)
-  "Make the request HANDLE from PEER wait until BUFFERS are done."
+(defun romacs-server--wait (handle peer buffers &optional opening)
+  "Make HANDLE from PEER wait for OPENING and for BUFFERS to be done."
   (let ((client (romacs-server--client-make :handle handle :peer peer)))
+    (when (eq (car opening) 'pending)
+      (setf (romacs-server--client-opening client) opening)
+      (puthash client t (cdr opening)))
     (dolist (buffer buffers)
       (puthash buffer t (romacs-server--client-pending client))
       (let ((waiters (or (gethash buffer romacs-server--waiters)
@@ -158,19 +216,8 @@ A waiter whose last buffer this was is answered."
 
 (defun romacs-server--peer-closed (peer)
   "Forget PEER's waiting clients: it went away before its files were done."
-  (dolist (client (and (gethash peer romacs-server--peers)
-                       (hash-table-keys (gethash peer romacs-server--peers))))
-    (maphash (lambda (buffer _)
-               (when-let* ((waiters (gethash buffer romacs-server--waiters)))
-                 (remhash client waiters)
-                 (when (zerop (hash-table-count waiters))
-                   (remhash buffer romacs-server--waiters)
-                   (romacs-server--unlink buffer)
-                   (when (buffer-live-p buffer)
-                     (with-current-buffer buffer
-                       (remove-hook 'kill-buffer-hook #'romacs-server--kill-buffer t))))))
-             (romacs-server--client-pending client)))
-  (remhash peer romacs-server--peers))
+  (when-let* ((clients (gethash peer romacs-server--peers)))
+    (mapc #'romacs-server--detach (hash-table-keys clients))))
 
 (defun romacs-server--kill-buffer ()
   "Finish the current buffer's native waiters as it is killed.
@@ -239,7 +286,8 @@ here, with GNU's save question; otherwise GNU's body runs (its
 their buffers' names, or with `wait' once every one is done."
   (unless (romacs--native-window 'show)
     (error "The server could not show its window"))
-  (let* ((cwd (file-name-as-directory (or (gethash "cwd" params) default-directory)))
+  (let* ((opening (and (eq (gethash "wait" params) t) (romacs-server--opening)))
+         (cwd (file-name-as-directory (or (gethash "cwd" params) default-directory)))
          (files (romacs-server--files (gethash "files" params []) cwd))
          (buffers (let ((default-directory cwd))
                     (nreverse (server-visit-files files nil t)))))
@@ -248,7 +296,8 @@ their buffers' names, or with `wait' once every one is done."
       (romacs-server--landing))
     (if (and buffers (eq (gethash "wait" params) t))
         (progn
-          (romacs-server--wait (romacs-mcp-hold) peer buffers)
+          (when (stringp (car opening)) (error "%s" (car opening)))
+          (romacs-server--wait (romacs-mcp-hold) peer buffers opening)
           (message "%s" (substitute-command-keys "When done with a buffer, type \\[server-edit]"))
           nil)
       (romacs-mcp--object "buffers" (vconcat (mapcar #'buffer-name buffers))))))
@@ -297,13 +346,14 @@ discards; `ask' shows the window and asks there, as `C-x C-c' would."
 
 ;;; emacsclient
 
-(defun romacs-server--create-frame (_display _nowait proc &rest _)
+(defun romacs-server--create-frame (_display nowait proc &rest _)
   "Instead of GNU's `server-create-window-system-frame' (emacsclient -c):
 the server's window is the frame.  It is not the client's, so the
 client's end does not delete it."
   (unless (romacs--native-window 'show)
     (error "The server could not show its window"))
   (let ((frame (selected-frame)))
+    (unless nowait (process-put proc 'romacs-opening (romacs-server--opening)))
     (process-put proc 'frame frame)
     ;; The session's terminal outlives every client.
     (process-put proc 'no-delete-terminal t)
@@ -313,8 +363,16 @@ client's end does not delete it."
   "Around `server-execute': a client that opened only a frame (`emacsclient
 -c') and was shown *scratch* lands (`romacs-server--landing').  Not where
 `initial-buffer-choice' chose: its function may clear it."
-  (let ((chosen initial-buffer-choice))
+  (let ((chosen initial-buffer-choice)
+        (opening (process-get proc 'romacs-opening)))
+    (when opening (process-put proc 'romacs-opening nil))
     (funcall orig proc files nowait commands evalexprs dontkill frame tty)
+    ;; File visits run hooks and can themselves service a window result.
+    ;; Wait until GNU has attached all buffers to PROC before detaching.
+    ;; GNU also keeps a frame-only client when DONTKILL is set.
+    (when (and opening (not nowait) (or dontkill (process-get proc 'buffers)))
+      (cond ((eq (car opening) 'pending) (puthash proc t (cdr opening)))
+            ((car opening) (romacs-server--fail-emacsclient proc (car opening)))))
     (when (and frame (not chosen) (not (or files commands evalexprs)))
       (romacs-server--landing))))
 

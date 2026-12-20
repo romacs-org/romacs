@@ -144,6 +144,9 @@ pub trait HostInput {
         None
     }
 
+    /// Identity of a server window still being created, for held file requests.
+    fn window_opening(&mut self) -> Option<u32> { None }
+
     /// The most recent native outputs and the root frames on each.
     fn monitors(&mut self) -> Vec<romacs_display_protocol::Monitor> { Vec::new() }
 
@@ -180,6 +183,8 @@ pub trait HostInput {
 /// What `romacs--native-window` asks of the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeWindow {
+    /// Whether a server's initial frame may still be waiting for its compositor.
+    Starting,
     /// Whether the window shows.
     Query,
     /// Show it, made anew when it was closed, and ask for the focus.

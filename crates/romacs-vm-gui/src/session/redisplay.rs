@@ -16,13 +16,14 @@ impl CommandLoop<'_> {
         // repainting timer has already submitted the next.
         roots::synchronize(vm, paints, &mut self.view.presentation, (&mut self.view.width, &mut self.view.height))?;
         let retired = roots::retire_selected(paints, &mut self.view.presentation, &self.previous);
-        if self.view.presentation.first_settled(self.first) { host.borrow_mut().report_ready()?; }
+        if retired { host.borrow_mut().first_paint(); }
+        host.borrow_mut().report_ready(sender.input())?;
         // Pixels landed, a parse a window waits on did, a spell check
         // changed what a window marks, a publication left images to
         // send, or the renderer lost its images (a device reset woke
         // this wait): paint again.
-        if vm.land_images()? || vm.land_treesit() || vm.land_spell() || self.session.images.borrow().behind(sender) { self.view.presentation.changed(); }
-        let redraw = self.view.presentation.after_batch(host.borrow().roots.independent()) && host.borrow().window_shown();
+        if vm.land_images()? || vm.land_treesit() || vm.land_spell() || self.session.images.borrow().behind(sender.as_ref()) { self.view.presentation.changed(); }
+        let redraw = self.view.presentation.after_batch(host.borrow().roots.independent()) && host.borrow().can_paint();
         if redraw && !self.redisplay(vm)? { return Ok(None); }
         pass_done(vm, &mut host.borrow_mut().trace);
         // A frame left work for the next: built at once when nothing in
@@ -72,7 +73,7 @@ impl CommandLoop<'_> {
             };
             romacs_layout_input::cancel::check()?;
             let snapshot_ns = snapshot_start.elapsed().as_nanos();
-            let lost = self.session.images.borrow().must_repaint(sender, next.snapshot.id);
+            let lost = self.session.images.borrow().must_repaint(sender.as_ref(), next.snapshot.id);
             let painted_id = host.borrow().painted.as_ref().map_or(0, |p| p.2);
             if let Some(next) = changed_frame(vm, &self.previous, next, painted_id, lost)? {
                 self.trigger.changed(vm, &self.view.presentation);

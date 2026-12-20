@@ -21,6 +21,27 @@ pub(super) fn make_test_app() -> RenderApp {
 }
 
 #[test]
+fn keyboard_focus_belongs_to_the_adopted_window_until_retirement() {
+    use crate::thread_comm::InputEvent;
+    use std::sync::atomic::Ordering;
+    let (emacs, render) = ThreadComms::new().split();
+    let mut app = RenderApp::new(render, 800, 600, "test".to_string());
+    let window = winit::window::WindowId::from_raw(2);
+    app.frame_windows.primary_winit_id = Some(window);
+    app.handle_native_focus(window, true);
+    assert!(emacs.input_rx.is_empty(), "no synthetic gain for bootstrap id zero");
+    app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
+    app.handle_native_focus(window, true);
+    assert_eq!(app.comms.keyboard_focus.load(Ordering::Acquire), 1);
+    app.retire_window(1);
+    assert_eq!(app.comms.keyboard_focus.load(Ordering::Acquire), 0);
+    let gain = emacs.input_rx.try_recv().unwrap();
+    let gain = match gain { InputEvent::Tracked { event, .. } => *event, other => other };
+    assert!(matches!(gain, InputEvent::WindowFocus { focused: true, emacs_frame_id: 1 }));
+    assert!(emacs.input_rx.is_empty());
+}
+
+#[test]
 fn deferred_gui_pending_primary_close_rejects_exact_frame_and_recreates() {
     let mut app = make_test_app();
     app.comms.keep_alive_without_frames = true;

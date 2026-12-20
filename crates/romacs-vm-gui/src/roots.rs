@@ -1,5 +1,4 @@
-//! Native windows mirror live top-level Lisp frames. The first window
-//! exists before Lisp starts. Further ones share its GPU and command loop,
+//! Native windows mirror live top-level Lisp frames. They share a GPU and command loop,
 //! but never wait for each other's window creation or presentation.
 use crate::fonts::residency;
 use crate::render::{Frame, Paints, Shown, Wait, frame, paint};
@@ -10,7 +9,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
 #[derive(Default)]
 struct Window {
-    opening: Option<crossbeam_channel::Receiver<Result<(), String>>>,
+    opening: Option<crate::Opening>,
     /// Last scene while another frame is selected.
     shown: Option<Shown>,
     pending: Option<u64>,
@@ -26,7 +25,7 @@ pub(super) struct Roots {
     /// Dropping an unanswered realization asks the bridge to destroy its
     /// window. Keep its receiver until answered if we explicitly hid it,
     /// so a delayed answer cannot tear down a later incarnation.
-    closing: Vec<crossbeam_channel::Receiver<Result<(), String>>>,
+    closing: Vec<crate::Opening>,
     initialized: bool,
 }
 
@@ -74,7 +73,13 @@ impl Roots {
         self.reconcile(&[], sender, images)
     }
 
-    /// The server already waited for this window's native surface.
+    /// As with a closing peer, retain the receiver until the bridge
+    /// answers so a late success cannot destroy a replacement window.
+    pub fn closing(&mut self, ready: crate::Opening) {
+        self.closing.push(ready);
+    }
+
+    /// The server received the surface for this window.
     pub fn opened(&mut self, id: u64) {
         self.initialized = true;
         self.windows.insert(id, Window::default());
@@ -138,10 +143,13 @@ impl Roots {
         ends
     }
 
+    pub fn retire_closing(&mut self) {
+        self.closing.retain(|ready| matches!(ready.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)));
+    }
+
     /// Retire each presentation against its own native window. A hidden
     /// window may receive no callbacks for the rest of the session.
     pub fn retire(&mut self, sender: &PaintSender) -> Result<(), String> {
-        self.closing.retain(|ready| matches!(ready.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)));
         for (&id, window) in &mut self.windows {
             if let Some(ready) = &window.opening {
                 match ready.try_recv() {
@@ -218,7 +226,17 @@ pub(super) fn prepare(vm: &mut Vm, waits: &mut romacs_vm_gui::turn_waits::TurnWa
 pub(super) fn synchronize(vm: &mut Vm, paints: Paints<'_>, live: &mut Presentation,
                           (view_width, view_height): (&mut u32, &mut u32)) -> Result<(), String> {
     let Paints { host, sender, images, .. } = paints;
-    if !host.borrow().window_shown() || (!host.borrow().roots.active() && vm.initial_root_only()) { return Ok(()); }
+    if host.borrow_mut().poll_server() { live.changed(); }
+    let results = std::mem::take(&mut host.borrow_mut().window_results);
+    for (id, result) in results {
+        let failure = result.err().map_or_else(|| "nil".to_owned(), |message| crate::startup::lisp_string(&message));
+        if let Err(error) = vm.eval_source(&format!("(romacs-server--window-result {id} {failure})")) {
+            eprintln!("romacs: answering server window requests: {error}");
+        }
+    }
+    // A hidden server can still have replies to cancelled requests.
+    if !host.borrow().can_paint() { return host.borrow_mut().roots.retire(sender); }
+    if !host.borrow().roots.active() && vm.initial_root_only() { return Ok(()); }
     let frames = vm.native_roots();
     let selected = vm.selected_root_id();
     let mut shared = host.borrow_mut();
@@ -346,6 +364,26 @@ pub(super) fn window_event(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_lay
 mod tests {
     use super::*;
     use romacs_vm::{CommandEvent, DisplayAcceptance, HostEvent, HostFrame, HostInput, PeerScene, WindowEnd};
+
+    #[test]
+    fn cancelled_initial_window_replies_retire_without_activating_peer_tracking() {
+        let mut shared = prompt::Shared {
+            server: Some(prompt::ServerWindow { state: prompt::ServerState::Hidden, size: (830, 590), title: "romacs".into() }),
+            ..prompt::Shared::default()
+        };
+        let (old, cancelled) = crossbeam_channel::bounded(1);
+        let (new, ready) = crossbeam_channel::bounded(1);
+        shared.roots.closing(cancelled);
+        shared.open_server(INITIAL_FRAME, ready);
+        new.send(Ok(())).unwrap();
+        assert!(shared.poll_server());
+        assert_eq!(shared.roots.closing.len(), 1);
+        old.send(Ok(())).unwrap();
+        assert!(!shared.poll_server());
+        assert!(shared.roots.closing.is_empty());
+        assert!(!shared.roots.active());
+        assert!(shared.can_paint());
+    }
 
     struct Reader(Roots);
 

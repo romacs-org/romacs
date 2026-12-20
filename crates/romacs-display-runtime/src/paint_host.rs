@@ -35,6 +35,7 @@ pub struct PaintSender {
     facts: std::sync::Arc<crate::input_bridge::Facts>,
     /// The last request id issued (`InputEvent::Reply`).
     requests: std::sync::atomic::AtomicU64,
+    keyboard_focus: std::sync::Arc<std::sync::atomic::AtomicU64>,
     busy_completion_watch: std::sync::Arc<std::sync::atomic::AtomicBool>,
     input_cutoff: std::sync::Arc<crate::thread_comm::InputCutoff>,
     /// The (stream, producer)→surface bindings, the render thread's.
@@ -102,9 +103,8 @@ impl PaintHost {
                 }))
                 .map_err(|error| error.to_string())?;
         }
-        let (busy_completion_watch, external_bindings) =
-            (render.busy_completion_watch.clone(), render.external_bindings.clone());
-        let browser_stream = external_bindings.new_stream();
+        let external_bindings = render.external_bindings.clone();
+        let (busy_completion_watch, keyboard_focus) = (render.busy_completion_watch.clone(), render.keyboard_focus.clone());
         Ok((
             Self {
                 event_loop,
@@ -118,10 +118,11 @@ impl PaintHost {
                 proxy,
                 facts,
                 requests: std::sync::atomic::AtomicU64::new(0),
+                keyboard_focus,
                 busy_completion_watch,
                 input_cutoff,
+                browser_stream: external_bindings.new_stream(),
                 external_bindings,
-                browser_stream,
             },
         ))
     }
@@ -143,12 +144,7 @@ impl PaintHost {
     /// # Errors
     /// Display startup was interrupted or the native event loop failed.
     pub fn run(self) -> Result<render_thread::RenderLoopExit, render_thread::RenderLoopError> {
-        render_thread::run_render_loop_current_thread(
-            self.event_loop,
-            self.render,
-            self.size,
-            self.title,
-        )
+        render_thread::run_render_loop_current_thread(self.event_loop, self.render, self.size, self.title)
     }
 }
 
@@ -201,12 +197,17 @@ impl PaintSender {
         }
     }
 
+    #[must_use]
+    pub fn focused_frame(&self) -> Option<u64> {
+        std::num::NonZeroU64::new(self.keyboard_focus.load(std::sync::atomic::Ordering::Acquire)).map(std::num::NonZeroU64::get)
+    }
+
     fn next_request(&self) -> u64 {
         self.requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
     }
 
-    /// Call WAKE, from the input bridge, when a presentation of any frame
-    /// newer than any before it has rendered: a paint's completion then ends a wait
+    /// Call WAKE from the input bridge after a window opens or fails,
+    /// the device resets or a new presentation renders, ending a wait
     /// for input itself. One waiter per sender: a second registration
     /// would leave its wait unwoken, and is refused.
     ///
@@ -527,10 +528,8 @@ impl PaintSender {
         self.try_send(RenderCommand::Window(WindowCommand::SetFrameAlpha { frame, alpha, limit }))
     }
 
-    /// A server's window for FRAME, WIDTH by HEIGHT: made when none shows,
-    /// asked for the focus when one does. The receiver answers once the
-    /// window and its surface exist (or failed), within 30 s; paint the
-    /// frame after that.
+    /// Request a window for FRAME, WIDTH by HEIGHT. Keep the receiver until
+    /// the window and surface exist or fail. Completion wakes the live loop.
     ///
     /// # Errors
     /// The request could not be queued. The receiver reports creation failures.
@@ -546,7 +545,7 @@ impl PaintSender {
         let request = self.next_request();
         // A window made after its waiter gave up is destroyed, not left.
         let (commands, proxy) = (self.commands.clone(), self.proxy.clone());
-        self.facts.expect(request, Box::new(move |answer| {
+        self.facts.expect_window(request, Box::new(move |answer| {
             let made = match answer {
                 Reply::Done(made) => made,
                 other @ Reply::Text(_) => Err(format!("window realization answered {other:?}")),

@@ -465,8 +465,8 @@ pub(crate) fn read_filtered_event(call: ReadCall<'_, '_, '_, '_>, ascii: bool, e
     })
 }
 
-fn filtered<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, place: (usize, usize), (ascii, error_nonascii): (bool, bool), timeout: &mut Option<f64>) -> Done<()> {
-    let (prompt, seconds, method) = m.leaf(place, |vm, place| {
+fn filtered<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, at: usize, place: (usize, usize), (ascii, error_nonascii): (bool, bool), timeout: &mut Option<f64>) -> Done<()> {
+    let (prompt, seconds, method) = m.leaf((place, at), |vm, (place, at)| {
         if var(vm, Known::InhibitInteraction) != Value::NIL {
             let condition = vm.known_symbol(Known::InhibitedInteraction);
             signal(vm, crate::prim::Fault::Signal(condition, Value::NIL));
@@ -475,6 +475,7 @@ fn filtered<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, place: (usize,
         let prompt = super::arg(vm, place, 0);
         let seconds = super::arg(vm, place, 2);
         let seconds = seconds.integer_value().map(|n| if n <= 0 { 0.0 } else { i32::try_from(n).map_or(1e9, f64::from) }).or_else(|| Leaf::new(vm).float_value(seconds).ok());
+        vm.reads.act(at).asks_for_input = prompt != Value::NIL || seconds.is_none();
         Ok(((prompt != Value::NIL).then(|| vm.root_frame(&[prompt])), seconds, super::arg(vm, place, 1) != Value::NIL))
     })?;
     // The prompt owns the keyboard. A timed read (including sit-for)
@@ -485,22 +486,42 @@ fn filtered<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, place: (usize,
         *timeout = seconds;
         return Ok(());
     }
-    // `message_with_string`'s echo, which is not logged (keyboard.c:10776).
-    if let Some(prompt) = prompt {
-        let shown = call_bound(m, gc.by_ref(), at, &["message-log-max"], &prompt, |_, _| Ok(vec![Value::NIL]), |vm, prompt| {
-            let format = Leaf::new(vm).string("%s");
-            Ok(vec![vm.known_symbol(Known::Message), format, vm.rooted(prompt, 0)])
-        });
-        m.leaf(prompt, Vm::drop_frame);
-        shown?;
-    }
-    let delayed = m.leaf((), |vm, ()| vm.root_frame(&[Value::NIL]));
-    let outcome = filter_events(m, gc.by_ref(), at, &delayed, (seconds, method, ascii, error_nonascii));
-    m.leaf((delayed, outcome), |vm, (delayed, outcome)| {
-        let [event] = vm.release_frame(delayed);
-        if outcome.is_ok() && event != Value::NIL { vm.set_unread_switch_frame(event); }
-        outcome
+    with_prompt(m, gc, at, prompt, |m, mut gc| {
+        let delayed = m.leaf((), |vm, ()| vm.root_frame(&[Value::NIL]));
+        let outcome = filter_events(m, gc.by_ref(), at, &delayed, (seconds, method, ascii, error_nonascii));
+        m.leaf((delayed, outcome), |vm, (delayed, outcome)| {
+            let [event] = vm.release_frame(delayed);
+            if outcome.is_ok() && event != Value::NIL { vm.set_unread_switch_frame(event); }
+            outcome
+        })
     })
+}
+
+/// Show an explicit read prompt without logging it. During server startup
+/// a compositor can withhold the first frame longer than an echo lasts.
+/// Bind this exact message for the read, including nested waits and quit.
+pub(super) fn with_prompt<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, prompt: Option<RootFrame>,
+    read: impl FnOnce(&mut M<'_, 'b>, Gc<'_, 'b>) -> Done<()>) -> Done<()> {
+    let Some(prompt) = prompt else { return read(m, gc) };
+    let shown = call_bound(m, gc.by_ref(), at, &["message-log-max"], &prompt, |_, _| Ok(vec![Value::NIL]), |vm, prompt| {
+        let format = vm.make_lisp_string(b"%s".to_vec(), false);
+        Ok(vec![vm.known_symbol(Known::Message), format, vm.rooted(prompt, 0)])
+    });
+    m.leaf(prompt, Vm::drop_frame);
+    shown?;
+    let token = m.leaf((), |vm, ()| {
+        let root = vm.selected_root_id();
+        if vm.ui.with_input(|host| host.native_window(root, crate::NativeWindow::Starting)) != Some(Some(true)) {
+            return None;
+        }
+        let echo = vm.current_message().ok().filter(|&value| value != Value::NIL)?;
+        let token = Leaf::new(vm).cons(echo, Value::NIL);
+        Some(vm.root_frame(&[token]))
+    });
+    match token {
+        Some(token) => super::bound(m, gc, &["romacs--startup-read-prompt"], token, read),
+        None => read(m, gc),
+    }
 }
 
 /// Events read until one passes: with ASCII, a `switch-frame` is put off

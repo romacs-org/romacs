@@ -23,6 +23,9 @@ pub struct HostFrame<'a> {
     /// The minibuffer window's id: its snapshot is the frame's last
     /// window, or a child frame's when one hosts it.
     pub minibuffer: u64,
+    /// A keyboard read needs the user's attention, even if a timer bounds
+    /// this particular host wait.
+    pub asks_for_input: bool,
     pub snapshot: std::time::Duration,
     /// The pending command step's window in this frame (`Vm::typing_picture`),
     /// for the host to say what it painted of it.
@@ -49,7 +52,8 @@ pub(super) fn paint(vm: &mut Vm, started: std::time::Instant, frame: Result<roma
     let input = vm.typing_awaits_frame();
     let mut submission = None;
     let roots = (!vm.initial_root_only()).then(|| vm.native_roots());
-    let painted = HostFrame { frame, roots, selected, minibuffer, snapshot, text_animations, typing, input, submission: &mut submission };
+    let asks_for_input = vm.reads.asks_for_input();
+    let painted = HostFrame { frame, roots, selected, minibuffer, asks_for_input, snapshot, text_animations, typing, input, submission: &mut submission };
     let ends = vm.ui.waiting(|wait| wait.host.redisplay(painted))?;
     match &submission { Some(receipt) => vm.typing_submitted(receipt), None => vm.typing_unchanged() }
     hand_typing(vm);
