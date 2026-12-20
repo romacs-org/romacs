@@ -1,6 +1,11 @@
 ;;; romacs-agent-notify.el --- Background session notifications  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+
+;; Notify the user when a background session needs attention or finishes.
+;; Replaying a saved transcript does not send notifications.
+
 ;;; Code:
 
 (require 'subr-x)
