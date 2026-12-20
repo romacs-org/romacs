@@ -1,5 +1,10 @@
 ;;; romacs-mcp-lint-pages-tests.el --- Lint reply paging -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Check page sizes against the encoded MCP reply and reconstruct findings.
+
+;;; Code:
 (require 'ert)
 (require 'romacs-mcp)
 (require 'romacs-mcp-lint-pages)

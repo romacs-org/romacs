@@ -1,5 +1,11 @@
 ;;; romacs-mcp-lint-pages.el --- Pure lint reply paging -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Size each page for the outer MCP envelope as well as the inner JSON.
+;; Split oversized findings at UTF-8 boundaries so clients can reassemble them.
+
+;;; Code:
 (defconst romacs-mcp-lint-pages--overhead (+ 1024 512)
   "Reserve the maximum encoded RPC id plus envelope, page fields and cursor.")
 

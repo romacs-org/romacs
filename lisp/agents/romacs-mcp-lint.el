@@ -1,6 +1,10 @@
 ;;; romacs-mcp-lint.el --- Deferred draft checks on pooled workers -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; The main VM shares pending requests and serves frozen pages by cursor.
+;; Workers read local sources, check calls and encode the resulting pages.
+
 ;;; Code:
 (require 'cl-lib)
 (require 'isolate)
