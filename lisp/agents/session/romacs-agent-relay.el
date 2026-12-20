@@ -72,12 +72,11 @@ named by the session's id (its record's directory name)."
 
 (defun romacs-agent--endpoint ()
   "This process's endpoint, started when first needed: a named server's,
-else this editor's own."
-  (unless romacs-mcp--socket
-    (let ((own (romacs-agent--own-socket)))
-      (romacs-agent--private-directory (file-name-directory own))
-      (romacs-mcp-start own)))
-  romacs-mcp--socket)
+else this editor's own.  While another turn starts it (starting waits on
+I/O), the socket that turn is starting: a second start would find it taken."
+  (or romacs-mcp--socket romacs-mcp--starting
+      (progn (romacs-mcp-start (romacs-agent--own-socket))
+             romacs-mcp--socket)))
 
 (defun romacs-agent--listening-p (socket)
   "Whether something answers at SOCKET, a link followed."
