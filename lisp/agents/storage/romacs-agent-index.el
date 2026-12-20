@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-store)
 
@@ -191,8 +192,24 @@ The scan can wait.  Read the live children after it returns."
   "Id of the newest unloaded session matching PARENT and REQUEST, or nil."
   (romacs--agent-rows-requested (romacs-agent--state-root) parent request romacs-agent--sessions))
 
+(defun romacs-agent--quiet-session (dir)
+  "A session record for DIR, to ask its records about: no state read."
+  (romacs-agent--make :id (file-name-nondirectory dir) :dir dir))
+
+(defun romacs-agent-index--pending-end-p (dir manifest status)
+  "Whether DIR's host STATUS shows a turn its parent in MANIFEST may still need.
+A child can finish while disconnected, before the editor marks its end owed."
+  (let* ((done (gethash "doneSeq" status))
+         (options (and manifest (gethash "options" manifest)))
+         (parent (and (hash-table-p options) (gethash "parent" options))))
+    (and (stringp parent) (integerp done) (> done 0)
+         (romacs-agent-tools--reply-wakes-p (gethash "wake" options))
+         (not (romacs-agent--cancelled-on-disk-p dir))
+         (romacs-agent--takes-ends-p parent)
+         (romacs-agent--unacknowledged-p (romacs-agent--quiet-session dir) done))))
+
 (defun romacs-agent-index-quiet-p (dir)
-  "Whether DIR's session wants nothing now from `status.json' and `manifest.json'."
+  "Whether DIR's session is idle with no outstanding task result."
   (let ((status (romacs-agent--dir-status dir))
         (manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
     (cond
@@ -200,9 +217,10 @@ The scan can wait.  Read the live children after it returns."
                       (romacs-agent--value (gethash "failed" status))))
       nil)
      ((and status (equal (gethash "state" status) "idle"))
-      (if (eql (and manifest (gethash "settledSeq" manifest)) romacs-agent--inactive-settlement)
-          'settled
-        (or (gethash "seq" status) 0)))
+      (cond ((eql (and manifest (gethash "settledSeq" manifest)) romacs-agent--inactive-settlement)
+             'settled)
+            ((romacs-agent-index--pending-end-p dir manifest status) nil)
+            (t (or (gethash "seq" status) 0))))
      (status nil)
      ((eql (and manifest (gethash "settledSeq" manifest)) romacs-agent--inactive-settlement)
       'settled))))

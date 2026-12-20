@@ -1228,14 +1228,27 @@ def delegate(args, base):
                                  'clientRequestId': 't1'})
         until(lambda: any(expired['taskId'] in e.get('wake', '') for e in a.logged()), 30, 'expired wait woken')
         # A child that ends while no server runs: the next server wakes its parent.
-        missed = delegate_call({'task': 'slow 3', 'target': {'provider': 'codex'}, 'clientRequestId': 'm1'})
+        release = a.root / 'release'
+        missed = delegate_call({'task': f'wait {release}', 'target': {'provider': 'codex'}, 'clientRequestId': 'm1'})
+        child = a.home / '.local/state/romacs/agents' / missed['taskId']
+        until(lambda: any(e['prompt'] == f'wait {release}' for e in a.codex_runs()), 20, 'missed child ran')
         a.client('--stop=none')
         until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
-        until(lambda: any(e['prompt'] == 'slow 3' for e in a.codex_runs()), 20, 'missed child ran')
-        time.sleep(4)
+        status = child / 'status.json'
+        if json.loads(status.read_text())['doneSeq']:
+            raise RuntimeError('child finished before release')
+        release.touch()
+        done = until(lambda: json.loads(status.read_text())['doneSeq'], 4, 'child finished offline')
         a.restart()
-        until(lambda: any(missed['taskId'] in e.get('wake', '') for e in a.logged()), 30, 'missed wake delivered')
-        time.sleep(1)
+        until(lambda: any(missed['taskId'] in e.get('wake', '') and '[completed, 8 chars]:\nreleased' in e['wake']
+                          for e in a.logged()), 30, 'missed wake delivered')
+        receipt = child / 'woken'
+        until(lambda: receipt.exists() and receipt.read_text() == str(done), 1, 'missed wake recorded')
+        a.idle(parent)
+        a.client('--stop=none')
+        until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
+        a.restart()
+        unloaded = a.eval(f'(null (romacs-agent-loaded {lisp_text(missed["taskId"])}))')
         cancelled_after = a.eval(f'(romacs-agent-tools--status (romacs-agent-summary {lisp_text(cancelled["taskId"])}))')
         wakes = [e['wake'] for e in a.logged() if 'wake' in e]
         result = {'waited': {k: waited.get(k) for k in ('status', 'result', 'provider', 'model', 'role')},
@@ -1245,7 +1258,7 @@ def delegate(args, base):
                   'follow_up': follow['prompt'] == 'say second turn', 'turn_options': [run['model'], run['effort']],
                   'cancel': cancel.get('status'), 'cancelled_after_restart': cancelled_after,
                   'interrupted': interrupted, 'expired_wait': expired.get('waitTimedOut'), 'wakes': len(wakes),
-                  'cancelled_woke': any(cancelled['taskId'] in w for w in wakes)}
+                  'cancelled_woke': any(cancelled['taskId'] in w for w in wakes), 'unloaded_after_replay': unloaded}
         result['ok'] = (waited['status'] == 'completed' and waited['result'] == 'reviewed'
                         and run['codex_home'] == str(home) and run['model'] == 'm-test' and run['effort'] == 'low'
                         and result['same_request_same_task'] and asynced['status'] == 'running'
@@ -1255,7 +1268,7 @@ def delegate(args, base):
                         # A wake per child turn end no wait answered, each with its own result: the
                         # async child, the waited child's follow-up, the expired wait, the missed one
                         # (a replay repeats none), and the interrupted child's failed run and next turn.
-                        and woken_ids(wakes, [asynced, waited, expired, missed], stopped))
+                        and unloaded == 't' and woken_ids(wakes, [asynced, waited, expired, missed], stopped))
         return result
     finally:
         a.close()
