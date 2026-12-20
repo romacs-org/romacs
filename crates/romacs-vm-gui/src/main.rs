@@ -237,7 +237,6 @@ fn main() {
         Err(_) if exit::installed() => exit::panicked("main thread"),
         Err(payload) => std::panic::resume_unwind(payload),
     };
-    romacs_vm_gui::watchdog::flush();
     exit::finish(&end)
 }
 /// The session's end, when this process ran one.
@@ -324,26 +323,23 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     } else { None };
     let evaluator = Evaluator { session, display, size: (width, height), quit, early_window };
     let worker = spawn_evaluator(move || evaluator.start(sender, store, &result_tx, start, input_epoch))?;
-    Ok(finish_session(host, worker, &result_rx))
+    host.run(Box::new(move |host| end_session(host, &result_rx, worker)))
 }
 
-fn finish_session(host: PaintHost, worker: std::thread::JoinHandle<()>, result_rx: &std::sync::mpsc::Receiver<Ended>) -> exit::Exit {
-    let host = host.run();
-    // An end the evaluator caused was sent before the loop could end; any
-    // other leaves it running. Native startup failure must not join an
-    // evaluator blocked in stdin; an ended one is joined, as its VM's drop
-    // kills its children.
+/// End the session whose event loop ended as HOST. An end the evaluator
+/// caused was sent on `result_rx` before the loop could end; any other
+/// leaves it running. Native startup failure must not join an evaluator
+/// blocked in stdin; an ended one, WORKER, is joined, as its VM's drop
+/// kills its children.
+fn end_session(host: exit::LoopEnd, result_rx: &std::sync::mpsc::Receiver<Ended>, worker: std::thread::JoinHandle<()>) -> std::convert::Infallible {
     let wait = if exit::evaluator_ended(&host) { std::time::Duration::from_secs(2) } else { std::time::Duration::ZERO };
     let verdict = match result_rx.recv_timeout(wait) {
         Ok(Ended { end, held: true }) => exit::Verdict::Ended(end),
-        Ok(Ended { end, held: false }) => match worker.join() {
-            Ok(()) => exit::Verdict::Ended(end),
-            Err(_) => exit::Verdict::Panicked,
-        },
+        Ok(Ended { end, held: false }) => worker.join().map_or(exit::Verdict::Panicked, |()| exit::Verdict::Ended(end)),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => exit::Verdict::Panicked,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => exit::Verdict::Running,
     };
-    exit::session(host, verdict)
+    exit::finish(&exit::session(host, verdict))
 }
 
 impl Evaluator {
@@ -446,10 +442,11 @@ fn made(ready: &Opening) -> bool {
 /// Keep a failed startup's SCREEN until the user closes the window, a
 /// termination signal comes, or the display goes.  Nothing is retried.
 fn hold_failed_startup(screen: loading::Loading, sender: &PaintSender, host: &std::cell::RefCell<prompt::Shared>) {
-    let mut closed = { let shared = host.borrow(); shared.closed || shared.pending.iter().any(prompt::closes) };
+    let done = |event: &InputEvent| prompt::closes(event) || prompt::application_quit(event);
+    let mut closed = { let shared = host.borrow(); shared.closed || shared.pending.iter().any(done) };
     while !closed && romacs_vm::host::termination_signal(true).is_none() {
         closed = match host_wait::wait(sender.input(), &crossbeam_channel::never(), Some(FAILED_SIGNAL_LOOK), &[]) {
-            host_wait::Wake::Input(event) => prompt::closes(&event),
+            host_wait::Wake::Input(event) => done(&event),
             host_wait::Wake::Closed => true,
             host_wait::Wake::Native | host_wait::Wake::Process | host_wait::Wake::Timeout => false,
         };
