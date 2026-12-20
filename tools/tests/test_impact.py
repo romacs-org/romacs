@@ -662,7 +662,7 @@ class Select(unittest.TestCase):
     def test_landing_keeps_rust_readers_of_ert_files_and_directories(self):
         suite = 'test/romacs/lisp/edit-tests.el'
         for source in ('"../test/romacs/lisp/edit-tests.el"', 'root.join("test")',
-                       'root.join("test/romacs/lisp")', '"test/romacs/{name}"'):
+                       'root.join("test/romacs/lisp")', '"test/romacs/lisp/ed{name}-tests.el"', '"test/romacs/{name}"'):
             with self.subTest(source), patch.object(impact, 'rust_sources', return_value={
                     'crates/romacs-vm/src/lib.rs': source}):
                 self.assertEqual(set(self.select(suite, landing=True)['packages']), {'romacs-vm'})

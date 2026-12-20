@@ -289,7 +289,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn('compile_boundaries', runs['romacs-vm'][1])
         self.assertNotIn('primitive_gc_boundary', runs['romacs-vm'][1])
         self.assertIn('no_remote_references', runs['romacs-vm'][1])
-        self.assertEqual(runs['romacs-vm'][0][:4], ['--lib', '--bins', '--test', 'all'])
+        self.assertEqual(runs['romacs-vm'][0], ['--test', 'all'])
 
     def test_a_reached_package_runs_whole_but_for_the_slow_rules(self):
         runs = {package: rule for package, _, rule in check.plan(answer(packages=['romacs-vm']), ROOT)}

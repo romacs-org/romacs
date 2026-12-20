@@ -434,8 +434,10 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         for path, text in sources.items():
             if '-tests.el' not in text and 'test/' not in text and 'join("test")' not in text:
                 continue
-            for key in re.findall(r'(?<![\w.+-])[\w.+-]+-tests\.el|(?<=["/])test/[\w.+/-]*(?=["{])', text):
-                index.setdefault(key.rstrip('/'), set()).add(owner(path)[0])
+            for key in re.findall(r'(?<![\w.+-])[\w.+-]+-tests\.el|(?<=["/])test/[\w.+/-]*["{]', text):
+                if key.endswith('{'):
+                    key = key.rpartition('/')[0]
+                index.setdefault(key.rstrip('"/'), set()).add(owner(path)[0])
             if 'join("test")' in text:
                 index.setdefault('test', set()).add(owner(path)[0])
         return index
