@@ -6,6 +6,38 @@
 (require 'romacs-complete)
 (require 'romacs-fzf)
 
+(declare-function vertico-mode "ext:vertico" (&optional arg))
+(defvar vertico-mode)
+
+(defconst romacs-complete-tests--vertico
+  (expand-file-name "../../../crates/romacs-vm-gui/harness/fixtures/vertico-c60d802/vertico.el"
+                    (file-name-directory (or load-file-name buffer-file-name))))
+
+(ert-deftest romacs-complete-and-vertico-transfer-minibuffer-ownership ()
+  (unwind-protect
+      (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+        (romacs-complete-mode 1)
+        (require 'vertico romacs-complete-tests--vertico)
+        (vertico-mode -1)
+        (should romacs-complete-mode)
+        (should (romacs--minibuffer-host))
+        (vertico-mode 1)
+        (should-not romacs-complete-mode)
+        (should-not (romacs--minibuffer-host))
+        (dolist (reader '(completing-read-default completing-read-multiple))
+          (should-not (advice-member-p #'romacs-complete--advice reader)))
+        (let ((executing-kbd-macro t)
+              (unread-command-events (list ?\C-n ?\r ?\C-n ?\r)))
+          (should (equal (completing-read "Pick: " '("aa" "bb") nil t) "bb"))
+          (should (equal (completing-read-multiple "Pick: " '("cc" "dd") nil t) '("dd"))))
+        (romacs-complete-mode 1)
+        (should-not vertico-mode)
+        (should (romacs--minibuffer-host))
+        (vertico-mode 1)
+        (should-not romacs-complete-mode))
+    (when (featurep 'vertico) (vertico-mode -1))
+    (romacs-complete-mode -1)))
+
 (ert-deftest romacs-complete-last-page-and-empty-result ()
   (with-temp-buffer
     (let ((minibuffer-completion-table '("aa" "ab" "ac" "ad" "ae"))
