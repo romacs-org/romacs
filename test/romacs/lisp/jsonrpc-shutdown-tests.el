@@ -8,7 +8,7 @@
   "Check cleanup with OUTPUT and ERRORS each live, nil or current."
   (with-temp-buffer
     (let* ((name "jsonrpc-shutdown-test")
-           (proc (make-pipe-process :name name :noquery t))
+           (proc (make-pipe-process :name name :buffer nil :noquery t))
            (conn (make-instance 'jsonrpc-process-connection :name name :process proc))
            (stdout (process-buffer proc))
            (stderr (jsonrpc-stderr-buffer conn)))
