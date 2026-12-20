@@ -29,6 +29,7 @@
 
 (require 'cl-lib)
 (require 'backtrace)
+(require 'romacs-debug-header)
 
 (defgroup debugger nil
   "Debuggers and related commands for Emacs."
@@ -364,8 +365,7 @@ That buffer should be current already and in `debugger-mode'."
           nil))
 
   (setq backtrace-view (plist-put backtrace-view :show-flags t)
-        backtrace-insert-header-function (lambda ()
-                                           (debugger--insert-header args))
+        backtrace-insert-header-function (romacs-debug-header args debugger-old-buffer)
         backtrace-print-function debugger-print-function)
   (backtrace-print)
   ;; Place point on "stack frame 0" (bug#15101).
