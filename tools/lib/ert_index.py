@@ -83,8 +83,6 @@ def definition(head, kids):
     if head == 'cl-defstruct' and arg.kids:
         arg = arg.kids[0]
     if arg.kind == 'atom' and not arg.prefix:
-        if head == 'evil-define-state':
-            return f'evil-{arg.text}-state'
         if head == 'defface':
             return "'" + arg.text
         return arg.text
@@ -151,7 +149,10 @@ def scan_source(text, *, include_symbols=True):
         elif head in DEFINERS:
             name = definition(head, kids)
             if name and name not in IGNORED_DEF_NAMES:
-                defs.add(name)
+                if head == 'evil-define-state':
+                    defs.update((f'evil-{name}-state', "'" + name))
+                else:
+                    defs.add(name)
     return FileInfo(is_suite, frozenset(provides), frozenset(requires), frozenset(defs), symbols)
 
 

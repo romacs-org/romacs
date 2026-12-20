@@ -33,9 +33,9 @@ The rule, by path:
       nothing names it, every test of its package.
   a tree outside the crates the tests read (lisp/, test/, etc/, ledger/,
   assets/)
-      every test of each package whose sources name that file or a parent, and of its
-      dependents; runtime Lisp also goes to the Lisp tier (`lisp`).
-  documentation (except doc/themes.org and ledger/*.org), tools/tests/,
+      every test of packages that name that file or a parent or scan its
+      corpus, and of their dependents. Runtime Lisp goes to the Lisp tier too.
+  documentation (except doc/themes.org, test/gnu/ and ledger/*.org), tools/tests/,
   standalone benchmark suites under crates/romacs-vm-gui/harness/{perfbench,bench,keypath}/
       nothing.
   anything else (the workspace's manifests, the toolchain, the test tools)
@@ -133,14 +133,17 @@ INSTALL = (r'crates/romacs-vm/src/(?:compiled_lisp/|world/store(?:\.rs$|/))'
            r'|crates/romacs-vm-gui/src/(?:batch|main)\.rs$')
 # End-to-end artifact tests also exercise load and input tracking, the
 # compile world, zygote identity and the predicates for a loaded closure.
+# Forge excludes gated Lisp from its light track, so only COMPILER names Lisp.
 COMPILED_LISP = re.compile(
     rf'^(?:{COMPILER}|{INSTALL}'
-    r'|crates/romacs-vm/src/(?:world|loader|host/record|host_input|ir|function_codec|frozen/code|vm_display|'
-    r'prim/leaf/(?:compiled_lisp|definitions|kind)|prims/(?:compiled_lisp|symbol|lang))(?:\.rs$|/)'
-    r'|crates/romacs-vm-gui/src/(?:world|cli|isolate_worker|loadup)(?:\.rs$|/)'
-    rf'|{LIBRARY}(?:isolate-worker|prelude|subr|romacs-commands|cus-load|cl-preloaded|cl-generic|'
-    r'cl-print|romacs-cl-print|help-fns|disass)\.el$)')
-SCALING = re.compile(r'^(?:crates/romacs-vm-gui/harness/(?:scaling/|scaling_live\.py$)|tools/lib/scaling_probes\.py$)')
+    r'|crates/romacs-vm/src/(?:world|loader|host/(?:env|isolate|record)|host_input|ir|function_codec|'
+    r'frozen/code|vm_display|prim/leaf/(?:compiled_lisp|definitions|kind)|'
+    r'prims/(?:compiled_lisp|symbol|lang))(?:\.rs$|/)'
+    r'|crates/romacs-vm-gui/src/(?:world|cli|isolate_worker|loadup|lisp_layout|startup/runtime)(?:\.rs$|/))')
+SCALING = re.compile(r'^crates/romacs-vm-gui/harness/(?:scaling/|scaling_live\.py$)')
+# The serial batch scaling probes take 7–10 minutes. Landings run them for
+# scaling harness, probe or test edits. The full gate and Forge's post-landing
+# suite still run them to catch regressions in the operations being measured.
 PATH_GATED = {
     'romacs-vm-gui::scaling': SCALING,
     'romacs-vm-gui::lisp_tree_compiles': re.compile(rf'^(?:{COMPILER})'),
@@ -194,7 +197,7 @@ RUNTIME = ('lisp', 'etc')
 # The CEF release tools (tools/cef/) are checked by their Python tests alone
 # (tools/tests/test_cef_packaging.py).
 QUIET = re.compile(
-    r'^(?!doc/themes\.org$)(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
+    r'^(?!doc/themes\.org$|test/gnu/)(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
     r'|tools/compat$|tools/lib/compat_[a-z_]+\.py$|tools/romacs-headless$|tools/lib/headless_mcp\.py$'
     r'|.*\.md$|(?!ledger/).*\.org$)')
 
@@ -211,6 +214,7 @@ PYTHON_ONLY = {
     'tools/install.sh': ('tools/tests/test_install.py', 'tools/tests/test_cef_packaging.py'),
     'tools/dev-loop': ('tools/tests/dev_loop_test.py',),
     'tools/git-setup': ('tools/tests/test_git_setup.py',),
+    'tools/lib/scaling_probes.py': ('tools/tests/test_scaling_probes.py',),
     'tools/worktree-prune': ('tools/tests/test_worktree_prune.py',),
 }
 # The fast loop can test the gate itself without recursively running a gate.
@@ -403,11 +407,18 @@ def harness_users(changed, root):
     return users.union(STAGE_HARNESSES) if users.intersection(STAGE_HARNESSES) else users
 
 
+# python_contract.rs exercises the GNU runner over its tree. The SVG extent
+# test walks these directories recursively. Neither lists the individual inputs.
+CORPUS_READERS = {
+    'romacs-gnu-tests': re.compile(r'^test/gnu/'),
+    'romacs-imaging': re.compile(r'^(?:etc|assets|crates/romacs-display-runtime/icons)/.*\.svg$'),
+}
+
 # Also cover include_bytes!("../../..."), concat!(env!(...), "/../../...")
 # and formatted workspace roots. A leading slash alone is a system path.
-DATA_PATH = re.compile(
-    r'"(?:/?(?:\.\.?/)+|\{root\}/)?(' + '|'.join(DATA) + r')/([\w.+/-]*)(["{\\])')
-DATA_JOIN = re.compile(r'join\("(' + '|'.join(DATA) + r')"\)((?:\.join\("[\w.+/-]+"\))*)')
+DATA_ROOT = r'(?:/?(?:\.\.?/)+|\{root\}/)?(' + '|'.join(DATA) + r')'
+DATA_PATH = re.compile(r'"' + DATA_ROOT + r'/([\w.+/-]*)(["{\\])')
+DATA_JOIN = re.compile(r'join\("' + DATA_ROOT + r'"\)((?:\.join\("[\w.+/-]+"\))*)')
 SUITE_NAME = re.compile(r'(?<![\w.+/-])(?:test/[\w.+/-]+/)?[\w.+-]+-(?:tests|test-[\w.+-]+)\.el\b')
 
 
@@ -469,6 +480,12 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                     index.setdefault(key, set()).add(package)
         return index
 
+    # Keep corpus ownership even when a Python test maps to its Rust host.
+    paths = set(paths)
+    for reader, pattern in CORPUS_READERS.items():
+        match = min(filter(pattern.match, paths), default=None)
+        if match and reader in dirs:
+            whole(reader, f'reads {match.partition("/")[0]}/ ({match})')
     paths = sorted(quick_paths(paths))
     for path in paths:
         if path in PYTHON_ONLY or QUIET.search(path):
@@ -515,7 +532,7 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         elif top in DATA and '/' in path:
             if top == 'lisp' or path.endswith('.el'):
                 lisp.append(path)
-            suite = landing and path.startswith(ERT_ROOTS) and path.endswith('.el')
+            suite = path.startswith(ERT_ROOTS) and path.endswith('.el')
             keys = suite_readers(path) if suite else parents(path)
             for reader in sorted({pkg for key in keys for pkg in readers().get(key, ())}):
                 whole(reader, f'reads {top}/ ({path})')

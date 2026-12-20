@@ -259,6 +259,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
             (defvar dynamic nil)""")
         forms = {
             'state': '(evil-insert-state)',
+            'states': "(dolist (state '(normal visual insert motion emacs)) (check state))",
             'face': "(facep 'error)",
             'inherit': "(face-spec-set 'other '((t :inherit error)))",
             'plist': """(get-text-property 0 'face #("x" 0 1 (face error)))""",
