@@ -607,6 +607,18 @@ message's kind (`romacs-layer-toast-kind')."
   "Return non-nil if `romacs-complete-mode' is active in BUFFER."
   (buffer-local-value 'romacs-complete--input buffer))
 
+(defun romacs-complete--yield-to-vertico ()
+  "Release the minibuffer when the user enables Vertico."
+  (when (bound-and-true-p vertico-mode)
+    (romacs-complete-mode -1)))
+
+(defun romacs-complete--disable-other-modes ()
+  "Turn off competing minibuffer completion modes."
+  (dolist (mode '(vertico-mode fido-vertical-mode fido-mode icomplete-vertical-mode icomplete-mode))
+    (when (and (fboundp mode) (boundp mode) (symbol-value mode))
+      (funcall mode -1)
+      (message "romacs-complete-mode turned %s off" mode))))
+
 ;;;###autoload
 (define-minor-mode romacs-complete-mode
   "Vertical minibuffer completion, with the minibuffer shown in a layer.
@@ -614,7 +626,7 @@ The frame then reserves no minibuffer line: the prompt, the input and
 the candidates show in a panel, a child frame over the frame's windows,
 placed by `romacs-complete-position', and messages show briefly as toasts in the
 frame's top-right corner (`romacs-layer-toast').  Turning it on turns
-`fido-mode' and `fido-vertical-mode' off."
+Fido, Icomplete and Vertico off.  Enabling Vertico turns this mode off."
   :global t :group 'romacs-complete
   (dolist (fun '(completing-read-default completing-read-multiple))
     (if romacs-complete-mode
@@ -622,10 +634,8 @@ frame's top-right corner (`romacs-layer-toast').  Turning it on turns
       (advice-remove fun #'romacs-complete--advice)))
   (cond
    (romacs-complete-mode
-    (dolist (mode '(fido-vertical-mode fido-mode icomplete-vertical-mode icomplete-mode))
-      (when (and (boundp mode) (symbol-value mode))
-        (funcall mode -1)
-        (message "romacs-complete-mode turned %s off" mode)))
+    (romacs-complete--disable-other-modes)
+    (add-hook 'vertico-mode-hook #'romacs-complete--yield-to-vertico)
     (add-hook 'minibuffer-setup-hook #'romacs-complete--minibuffer-setup)
     (add-hook 'minibuffer-exit-hook #'romacs-complete--minibuffer-exit)
     (add-hook 'window-size-change-functions #'romacs-complete--preview-resize)
@@ -637,6 +647,7 @@ frame's top-right corner (`romacs-layer-toast').  Turning it on turns
     (mapc #'romacs-complete--host (frame-list))
     (romacs-complete--frame))
    (t
+    (remove-hook 'vertico-mode-hook #'romacs-complete--yield-to-vertico)
     (remove-hook 'after-make-frame-functions #'romacs-complete--host)
     (remove-hook 'minibuffer-setup-hook #'romacs-complete--minibuffer-setup)
     (remove-hook 'minibuffer-exit-hook #'romacs-complete--minibuffer-exit)
