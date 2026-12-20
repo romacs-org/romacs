@@ -312,6 +312,23 @@ file:
     (save-place--manage-timer)))
 
 (declare-function dired-get-filename "dired" (&optional localp no-error-if-not-filep))
+(declare-function hexl-current-address "hexl" (&optional validate))
+
+(defvar save-place--updates nil
+  "During a batch save, map each visited name to its latest entry.
+A nil value removes the place.  Absent names keep their old entries.")
+
+(defun save-place--position (directory)
+  "Return the place to save in this buffer, using DIRECTORY for Dired."
+  (cond
+   ((eq major-mode 'hexl-mode) (1+ (hexl-current-address)))
+   (directory
+    (if-let* ((filename (dired-get-filename nil t)))
+        (list (cons 'dired-filename (if save-place-abbreviate-file-names
+                                        (abbreviate-file-name filename)
+                                      filename)))
+      (point)))
+   (t (point))))
 
 (defun save-place-to-alist ()
   "Add current buffer filename and position to `save-place-alist'.
@@ -340,28 +357,14 @@ file names."
                                       item))))
       (when save-place-abbreviate-file-names
         (setq item (abbreviate-file-name item)))
-      (let ((cell (assoc item save-place-alist))
-            (position (cond ((eq major-mode 'hexl-mode)
-			     (with-no-warnings
-			       (1+ (hexl-current-address))))
-			    ((and (derived-mode-p 'dired-mode) directory)
-			     (let ((filename (dired-get-filename nil t)))
-			       (if filename
-                                   (list
-                                    (cons 'dired-filename
-                                          (if save-place-abbreviate-file-names
-                                              (abbreviate-file-name filename)
-                                            filename)))
-				 (point))))
-			    (t (point)))))
-        (if cell
-            (setq save-place-alist (delq cell save-place-alist)))
-        (if (and save-place
-                 (not (and (integerp position)
-			   (= position 1)))) ;; Optimize out the degenerate case.
-            (setq save-place-alist
-                  (cons (cons item position)
-                        save-place-alist)))))))
+      (let* ((position (save-place--position directory))
+             (entry (and save-place (not (equal position 1))
+                         (cons item position))))
+        (if save-place--updates
+            (puthash item entry save-place--updates)
+          (when-let* ((cell (assoc item save-place-alist)))
+            (setq save-place-alist (delq cell save-place-alist))))
+        (when entry (push entry save-place-alist))))))
 
 (defun save-place-forget-unreadable-files ()
   "Remove unreadable files from `save-place-alist'.
@@ -417,27 +420,23 @@ may have changed) back to `save-place-alist'."
 (defun save-places-to-alist ()
   "Save all buffer filenames and positions to `save-place-alist'.
 See `save-place-to-alist'."
-  (let ((buf-list (buffer-list)))
-    (while buf-list
-      ;; put this into a save-excursion in case someone is counting on
-      ;; another function in kill-emacs-hook to act on the last buffer
-      ;; they were in:
-      (with-current-buffer (car buf-list)
-	;; save-place checks buffer-file-name too, but we can avoid
-	;; overhead of function call by checking here too.
-	(when (and (or buffer-file-name
-                       (and (derived-mode-p 'dired-mode)
-                            (boundp 'dired-subdir-alist)
-		            dired-subdir-alist
-		            (dired-current-directory)))
-                   ;; Don't save place in literally-visited file
-                   ;; because this will commonly differ from the place
-                   ;; when visiting literally (and
-                   ;; `find-file-literally' always places point at the
-                   ;; start of the buffer).
-                   (not find-file-literally))
-	  (save-place-to-alist))
-	(setq buf-list (cdr buf-list))))))
+  (let ((save-place--updates (make-hash-table :test #'equal)))
+    (unwind-protect
+        (dolist (buffer (buffer-list))
+          (with-current-buffer buffer
+            (when (and (not find-file-literally)
+                       (or buffer-file-name
+                           (and (derived-mode-p 'dired-mode)
+                                (boundp 'dired-subdir-alist)
+                                dired-subdir-alist
+                                (dired-current-directory))))
+              (save-place-to-alist))))
+      (unless (zerop (hash-table-count save-place--updates))
+        (setq save-place-alist
+              (cl-delete-if
+               (lambda (entry)
+                 (not (eq entry (gethash (car entry) save-place--updates entry))))
+               save-place-alist))))))
 
 (defvar save-place-after-find-file-hook nil
   "Hook run at the end of `save-place-find-file-hook'.")
