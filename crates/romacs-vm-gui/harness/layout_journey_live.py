@@ -153,7 +153,7 @@ def main():
     usage = root / 'usage.jsonl'
     env.update(ROMACS_USAGE_LOG=str(usage), JOURNEY_PROSE=PROSE, JOURNEY_TREE=str(tree), JOURNEY_REPO=str(repo))
     report = {'romacs': str(args.romacs), 'scenes': [], 'errors': [], 'refusals': []}
-    engine = romacs_engine(str(args.romacs.resolve()), root, home, env, init_source(), None, args.timeout, args.tools, check=True)
+    engine = romacs_engine(str(args.romacs.resolve()), root, home, env, init_source(), None, args.timeout, args.tools, check=True, wait_ready=True)
     try:
         for scene in SCENE_NAMES:
             mode = engine.ask(f'(progn (journey-{scene}) (redisplay) (symbol-name major-mode))', timeout=120)

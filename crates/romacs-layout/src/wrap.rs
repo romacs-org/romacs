@@ -8,6 +8,7 @@
 //! glyphs as `Op`s relative to the row's own origin. Both run this one
 //! loop, so a row's geometry is the same number whoever asks.
 mod draw;
+mod prefix;
 mod row;
 mod stops;
 
@@ -140,7 +141,7 @@ impl Shift {
 pub(crate) struct Standing {
     pub(crate) state: Restart,
     x0: f32,
-    x: f32,
+    pub(crate) x: f32,
     has_glyph: bool,
     cut: Option<f32>,
     /// Byte of the composed sequence from this row's start, when seen.
@@ -446,6 +447,7 @@ impl Walk<'_> {
         let (line, context) = (self.line, self.context);
         let (row, x0) = (ahead.row, self.x0_at(ahead.row));
         let (mut x, mut has_glyph, mut may_wrap, mut wrap_at) = (x0, false, false, None::<(usize, f32, bool)>);
+        if !line.prefixes.is_empty() { x = self.prefix(row, row > 0, x0, |_, _, _, _, _| {}); }
         let mut inside = 0;
         for (byte, ch) in line.text[row..].char_indices().map(|(at, ch)| (row + at, ch)) {
             *horizon = (*horizon).max(byte + ch.len_utf8());

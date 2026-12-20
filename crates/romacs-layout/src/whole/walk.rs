@@ -3,8 +3,12 @@
 //! word breaks, tab stops and stretches.
 
 mod visual;
+mod prefix;
+pub(super) fn prefix_width(scripts: &Prefixes, chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, row: usize, wrap: bool, last: f32) -> f32 {
+    prefix::items(scripts, chrome, frame, row, wrap, last, false).iter().map(|(_, width)| width).sum()
+}
 
-use super::script::Scripts;
+use super::script::{Prefixes, Scripts};
 use super::{WordBreaks, shown_advance, shown_at, shown_rise, shows_box};
 use crate::chrome::Chrome;
 use crate::fringe::RowMarks;
@@ -74,6 +78,7 @@ struct Cursor {
 
 struct Walk<'a> {
     chrome: &'a Chrome<'a>,
+    prefixes: Prefixes,
     room: ink::Room,
     mode: LineWrap,
     direction: Option<bool>,
@@ -101,10 +106,12 @@ pub(super) fn layout(chrome: &Chrome<'_>, frame: &mut FrameGlyphBuilder<'_>, res
     let mut start = line_start(text, snapshot.start_byte);
     let mut walk = Walk::new(chrome, frame, padding, start);
     let mut scripts = Scripts::new(&snapshot.faces, no_font);
+    walk.prefixes = scripts.prefixes(snapshot, resolver)?;
     for line in text[start..].split('\n') {
         if walk.pen.drawing && walk.pen.y >= chrome.area.height && start < text.len() { break; }
         let script = scripts.window(snapshot, start, line, resolver)?;
         walk.direct(frame, script.as_ref().map(|s| s.levels.rtl()));
+        walk.prefix(frame, start, false);
         if let Some(script) = script {
             if !walk.visual(frame, resolver, line, &script)? { break; }
         } else if !walk.plain(frame, resolver, start, line) { break; }
@@ -126,7 +133,7 @@ impl Walk<'_> {
         let snapshot = self.chrome.snapshot;
         let mut stretches = snapshot.stretches[snapshot.stretches.partition_point(|s| s.byte < start)..].iter().peekable();
         let mut images = snapshot.images[snapshot.images.partition_point(|i| i.byte < start)..].iter().peekable();
-        self.breaks = WordBreaks { row: start, continued: 0.0, next: None, done: false, boxes: self.breaks.boxes, box_open: false };
+        self.breaks = WordBreaks { row: start, continued: None, next: None, done: false, boxes: self.breaks.boxes, box_open: false };
         for (offset, ch) in line.char_indices() {
             let byte = start + offset;
             let starting = self.starting(byte, ch);
@@ -174,8 +181,8 @@ impl<'a> Walk<'a> {
         let x0 = chrome.gutter(start).0;
         let drawing = start == snapshot.start_byte;
         Self {
-            chrome, room: ink::Room::of(&snapshot.chrome, padding), mode, direction: None, point_line, special, left_glyph, dollar, last_x,
-            breaks: WordBreaks { row: start, continued: 0.0, next: None, done: mode != LineWrap::Word, boxes, box_open: false },
+            prefixes: vec![], chrome, room: ink::Room::of(&snapshot.chrome, padding), mode, direction: None, point_line, special, left_glyph, dollar, last_x,
+            breaks: WordBreaks { row: start, continued: None, next: None, done: mode != LineWrap::Word, boxes, box_open: false },
             pen: Pen { start: snapshot.start_byte, x0, x: x0, y: -px::of(snapshot.vscroll_px), height, hpos: 0,
                        shift: shift(snapshot, point_line, start), continued: 0.0, cut: None, continuation: !drawing, drawing },
             ink: Ink { first: frame.rows.len(), settle: false, images: vec![], box_open: false, inside: 0, cluster_rise: (ascent, height) },
@@ -355,12 +362,13 @@ impl Walk<'_> {
         if self.pen.cut.is_some() { self.pen.x += width; return; }
         let chrome = self.chrome;
         let breaking = match self.mode {
-            LineWrap::Word => self.breaks.at(item.byte, chrome, frame, self.last_x),
+            LineWrap::Word => self.breaks.at(item.byte, chrome, frame, self.last_x, &self.prefixes),
             LineWrap::Window => self.pen.hpos > 0 && self.pen.x + width > self.last_x && !matches!(item.shown, Shown::Inside),
             LineWrap::Truncate => false,
         };
         if breaking || starting {
             self.wrap(frame, item, breaking, starting);
+            self.prefix(frame, item.byte, true);
             width = self.width(frame, item);
         }
         let pen = &mut self.pen;

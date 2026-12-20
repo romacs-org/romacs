@@ -10,11 +10,10 @@ use super::unwind::{cold_exit_control, cold_push_control, unbind_lent, unbind_no
 // and a global object or Boolean built-in its storage
 // (`Forwarded::read_now`) or a stream cell its current stream's: GNU's
 // `SYMBOL_FORWARDED` read, `do_symval_forwarding`, is as direct. An
-// integer built-in (a fallible fixnum conversion), a per-buffer one (the
-// buffer to resolve), a localized or tracked one, an alias and a lazily
-// made initial value go cold, by the one cold call a dispatch keeps a jump
-// with. Inspect the live set-only redirect on every entry: localization need
-// not publish a function-world epoch, and can happen inside a cached callee.
+// integer built-in (a fallible fixnum conversion), an unresolved buffer,
+// a tracked variable, an alias and a lazily made initial value go cold,
+// leaving dispatch a tail jump. Inspect the live redirect on every entry:
+// localization can happen inside a cached callee without a function-world epoch.
 // No Value or slot pointer is retained across a safepoint or allocation.
 #[inline]
 pub(super) fn global_now(vm: &Vm, slot: usize) -> Value {
@@ -26,7 +25,16 @@ pub(super) fn global_now(vm: &Vm, slot: usize) -> Value {
         Some(Some(VariableRedirect::Forwarded(crate::forwarded::Fwd::Stream(cell)))) => {
             vm.streams().cell(vm.stream(), *cell)
         }
+        Some(Some(VariableRedirect::Forwarded(crate::forwarded::Fwd::Buffer(i)))) => {
+            vm.resolved_buffer_index().and_then(|b| vm.own_buffer_value(b, *i)).unwrap_or(Value::UNBOUND)
+        }
         Some(Some(VariableRedirect::Forwarded(fwd))) => vm.forwarded.read_now(*fwd),
+        Some(Some(VariableRedirect::Localized))
+            if slot != vm.known_captured(crate::known::Known::EnableMultibyteCharacters) => {
+            vm.resolved_buffer_index().map_or(Value::UNBOUND, |b| {
+                vm.objects.local_here(b, slot).unwrap_or_else(|| vm.var(slot))
+            })
+        }
         _ => Value::UNBOUND,
     }
 }
@@ -41,8 +49,8 @@ fn global_value(e: &mut Engine<'_>, slot: usize) -> Result<Value> {
     Ok(v)
 }
 
-/// Store directly when SLOT holds a writable plain variable. A plain
-/// `let` saves the old value and leaves the current one in the slot.
+/// Keep plain writes free of calls. Check for an existing unwatched
+/// Lisp local on the cold path before resolving a general assignment.
 #[inline]
 pub(super) fn set_global_now(e: &mut Engine<'_>, slot: usize, value: Value) -> bool {
     e.vm.try_set_plain_var(slot, value)
@@ -51,6 +59,7 @@ pub(super) fn set_global_now(e: &mut Engine<'_>, slot: usize, value: Value) -> b
 /// None leaves a watched write for `set_global_lent`.
 #[cold]
 fn set_global_checked(e: &mut Engine<'_>, slot: usize, reg: usize) -> Option<Result<()>> {
+    if e.vm.try_set_local_var(slot, e.reg(reg)) { return Some(Ok(())); }
     if e.vm.protected_variable_slot(slot) {
         raise(e, "setting-constant", &[Value::reference(slot + 1, 7)]);
         return Some(Err("setting constant".into()));
@@ -59,8 +68,7 @@ fn set_global_checked(e: &mut Engine<'_>, slot: usize, reg: usize) -> Option<Res
         return None;
     }
     let value = e.reg(reg);
-    // REENTRY(set_variable_value, clean): only a variable no watcher hears gets here: it runs no Lisp
-    let outcome = e.vm.set_variable_value(slot, value);
+    let outcome = e.vm.assign_variable(slot, value);
     let value = e.reg(reg);
     Some(write_failed(e, outcome, value))
 }
@@ -102,6 +110,7 @@ fn late_store(e: &mut Engine<'_>, reg: usize, value: Value) {
 /// is made; on failure a forwarded store fault is left pending. None, with
 /// nothing done, when the variable is watched (`bind_special`).
 fn bind_special_now(e: &mut Engine<'_>, slot: usize, value: Value) -> Option<Result<()>> {
+    if e.vm.bind_direct(slot, value) { return Some(Ok(())); }
     if e.vm.protected_variable_slot(slot) {
         raise(e, "setting-constant", &[Value::reference(slot + 1, 7)]);
         return Some(Err("setting constant".into()));

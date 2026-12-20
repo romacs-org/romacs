@@ -35,6 +35,18 @@ impl Output {
         }
     }
 
+    /// Keep a leading printed field in its own storage. Copying an entire
+    /// string again here would follow the printer's last quit check.
+    pub(super) fn append_field(&mut self, bytes: Vec<u8>) {
+        // Precision may have truncated a very large field to a few bytes.
+        if self.bytes.is_empty() && bytes.capacity() / 2 <= bytes.len() {
+            self.unicode = !bytes.is_ascii();
+            self.bytes = bytes;
+        } else {
+            self.append(&bytes, false);
+        }
+    }
+
     pub(super) fn append(&mut self, bytes: &[u8], raw: bool) {
         let start = self.bytes.len();
         self.bytes.extend_from_slice(bytes);

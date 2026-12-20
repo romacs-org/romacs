@@ -218,7 +218,13 @@ impl RenderApp {
                 Ok(super::gpu_startup::GpuPoll::Pending(pending)) => {
                     self.gpu_startup = Some(pending);
                 }
-                Ok(super::gpu_startup::GpuPoll::Ready(prepared)) => self.install_wgpu(prepared),
+                Ok(super::gpu_startup::GpuPoll::Ready(prepared)) => {
+                    // X11 may already have focused the mapped window while the
+                    // pending handler was withholding keyboard input.
+                    let focused = prepared.window.has_focus().then(|| prepared.window.id());
+                    self.install_wgpu(prepared);
+                    if let Some(window) = focused { self.handle_native_focus(window, true); }
+                }
                 Err(error) => {
                     self.startup_error = Some(error);
                     if !self.comms.keep_alive_without_frames {

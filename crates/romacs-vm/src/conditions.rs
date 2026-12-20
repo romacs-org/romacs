@@ -362,6 +362,6 @@ impl Vm {
             message.push_str(&render(self, item, !princ)?);
             tail = rest;
         }
-        Ok(self.printed_value(&message))
+        Ok(self.printed_value(message))
     }
 }

@@ -11,6 +11,7 @@ const CASES: &[&str] = &[
     r#"(mapconcat #'identity '("ab" "cd" "ef"))"#,
     r#"(mapconcat #'identity '("ab") ",")"#,
     r#"(mapconcat #'identity nil ",")"#,
+    r#"(let ((m (string-to-multibyte "-"))) (list (multibyte-string-p (mapconcat #'identity (list "a" m) ",")) (multibyte-string-p (mapconcat #'identity (list "a" "b") m)) (multibyte-string-p (mapconcat #'identity (list "a") m))))"#,
     r#"(mapconcat #'identity ["ab" "cd"] "--")"#,
     r#"(mapconcat #'identity '("ab" "cd") '(?- ?>))"#,
     r#"(mapconcat #'identity '("ab" "cd") [?+])"#,

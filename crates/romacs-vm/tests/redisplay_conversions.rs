@@ -704,8 +704,6 @@ fn display_variables_rows_read_show_where_the_window_is_reused() {
         ("(aset glyphless-char-display ?z 'zero-width)", "(setq glyphless-char-display (copy-sequence glyphless-char-display))"),
         ("(aset r1-parent ?z [?Q])", "(progn (setq r1-parent (make-char-table 'display-table)) (setq-local buffer-display-table (make-display-table)) (set-char-table-parent buffer-display-table r1-parent))"),
         ("(setq-local line-prefix \"> \")", "t"),
-        // A window a host lays out refuses line and wrap prefixes (display_hosted.rs):
-        // these pin only that a reused window agrees with a full conversion.
         ("(setq-local wrap-prefix \"| \")", "(setq-local line-prefix nil)"),
         ("(setq default-text-properties '(face bold))", "t"),
         ("(setq-local char-property-alias-alist '((invisible hidden-too)))", "(let ((inhibit-modification-hooks t)) (save-excursion (goto-char 1) (put-text-property 1 4 'hidden-too t)))"),

@@ -173,6 +173,7 @@ pub(crate) fn preceding_char(vm: &mut Vm, _: Value) -> Option<Value> {
 /// Whether point is at an edge of the accessible region or its line: a
 /// newline is one byte and never part of another character, so no
 /// position is converted.
+#[inline]
 fn at_edge(vm: &Vm, line: bool, end: bool) -> Option<Value> {
     let t = current(vm)?;
     let (point, accessible) = (t.point, t.accessible());
@@ -190,7 +191,7 @@ pub(crate) fn bobp(vm: &mut Vm, _: Value) -> Option<Value> {
     at_edge(vm, false, false)
 }
 
-#[inline(never)]
+#[inline]
 pub(crate) fn eobp(vm: &mut Vm, _: Value) -> Option<Value> {
     at_edge(vm, false, true)
 }

@@ -175,11 +175,13 @@ impl crate::Vm {
     /// Printer output TEXT as a Lisp string: the characters escaped symbol
     /// names carried decoded, otherwise the text as the printer's callers
     /// always made it.
-    pub(crate) fn printed_value(&mut self, text: &str) -> crate::Value {
-        match to_internal(text) {
-            Some(internal) => self.make_lisp_string(internal, true),
-            None => self.allocate_object(crate::data::Object::String(Box::new(crate::data::LispString::new(text)))),
+    pub(crate) fn printed_value(&mut self, text: String) -> crate::Value {
+        if let Some(internal) = to_internal(&text) {
+            return self.make_lisp_string(internal, true);
         }
+        // Transfer the rendered buffer instead of copying it after the last poll.
+        let chars = text.chars().count();
+        self.make_multibyte_lisp_string(text.into_bytes(), chars, true)
     }
 }
 

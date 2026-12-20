@@ -133,6 +133,30 @@ def children(pgid):
 
 
 class StartupFailedTests(unittest.TestCase):
+    def test_graphical_romacs_needs_both_init_and_a_whole_ready_reply(self):
+        with tempfile.TemporaryDirectory() as base:
+            root, home, env = parity_live.private_tree('romacs', Path(base), '/nonexistent')
+            log = root / 'engine.log'
+
+            def spawn(engine, _tools):
+                engine.started, engine.process = 100, mock.Mock()
+                (engine.probe_dir / 'alive').write_text('101.5')
+                log.write_text('{"painted":true}\n{"ready":true}\n{"presentation":3,"ready":true}')
+
+            def check(predicate, timeout, *_):
+                self.assertEqual(timeout, 40)
+                self.assertFalse(predicate(), 'init cannot take keys on its own')
+                with log.open('a') as more:
+                    more.write('\n')
+                value = predicate()
+                self.assertTrue(value)
+                return value
+
+            with mock.patch.object(parity_live, 'prepare_world'), mock.patch.object(parity_live.Engine, 'spawn', spawn), \
+                    mock.patch.object(parity_live, 'wait', check):
+                engine = parity_live.romacs_engine('romacs', root, home, env, None, None, 10, '/nonexistent', wait_ready=True)
+            self.assertEqual(engine.startup_seconds, 1.5)
+
     def test_a_stopped_startup_is_found_in_whole_lines_read_once(self):
         with tempfile.TemporaryDirectory() as root:
             engine = parity_live.Engine('romacs', [], Path(root), None, {}, 1)

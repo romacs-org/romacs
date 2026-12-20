@@ -250,7 +250,7 @@ fn string_equal(cx, first: Value, second: Value) {
 
 defsubr! { name = "string-lessp", gnu = "fns.c:559", effect = Pure,
 fn string_lessp(cx, first: Value, second: Value) {
-    Ok(if cx.string_order(first, second)?.is_lt() { Value::TRUE } else { Value::NIL })
+    Ok(if cx.quittable(|cx| cx.string_order_polled(first, second))?.is_lt() { Value::TRUE } else { Value::NIL })
 }}
 
 defsubr! { name = "string-to-char", gnu = "editfns.c:176", effect = Pure,

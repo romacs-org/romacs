@@ -37,12 +37,20 @@ fn progress_period() -> c_int {
     PROGRESS_STEPS
 }
 
-/// What the progress handler asks: STOP, while STATEMENT runs (null: none
-/// does, as while a batch prepares its next); and whether it said to stop.
+/// A batch prepare has no busy statement yet. The same is true
+/// between operations (e.g. during finalize), where no stop is wanted.
+#[derive(Clone, Copy, Default)]
+enum Operation {
+    #[default]
+    Idle,
+    Prepare,
+    Step(*mut ffi::sqlite3_stmt),
+}
+
 struct Watch<'a> {
     stop: &'a crate::quit::NativeStop,
-    // CELL(Plain): the active sqlite3_step, null between calls.
-    statement: std::cell::Cell<*mut ffi::sqlite3_stmt>,
+    // CELL(Plain): the operation that may be interrupted.
+    operation: std::cell::Cell<Operation>,
     // CELL(Plain): set by the handler when it asks SQLite to stop.
     stopped: std::cell::Cell<bool>,
 }
@@ -52,9 +60,9 @@ impl Watch<'_> {
     /// function can return `SQLITE_INTERRUPT` itself in a later step.
     fn step(&self, statement: &mut Statement) -> Step {
         self.stopped.set(false);
-        self.statement.set(statement.raw());
+        self.operation.set(Operation::Step(statement.raw()));
         let outcome = statement.step_unwatched();
-        self.statement.set(std::ptr::null_mut());
+        self.operation.set(Operation::Idle);
         match outcome {
             Step::Error(code) if self.stopped.get() && interrupted(code) => Step::Stopped,
             step => step,
@@ -127,19 +135,22 @@ fn watching<T>(db: *mut ffi::sqlite3, stop: &crate::quit::NativeStop, body: impl
         // SAFETY: the argument is the watch `watching` borrows for as long as
         // the handler is installed (`Installed` removes it first).
         let watch = unsafe { &*watch.cast::<Watch>() };
-        let statement = watch.statement.get();
-        // UNSAFE(this module is libsqlite3-sys's one boundary: the statement's state is SQLite's)
-        // SAFETY: a watched statement is live: its watch is cleared before it
-        // is finalized; sqlite3_stmt_busy only reads it.
-        let running = !statement.is_null() && unsafe { ffi::sqlite3_stmt_busy(statement) } != 0;
-        let stop = running && watch.stop.due();
+        let stoppable = match watch.operation.get() {
+            Operation::Idle => false,
+            Operation::Prepare => true,
+            // UNSAFE(this module is libsqlite3-sys's one boundary: the statement's state is SQLite's)
+            // SAFETY: a watched statement is live until step returns and clears
+            // the watch. sqlite3_stmt_busy only reads it.
+            Operation::Step(statement) => !statement.is_null() && unsafe { ffi::sqlite3_stmt_busy(statement) } != 0,
+        };
+        let stop = stoppable && watch.stop.due();
         if stop { watch.stopped.set(true); }
         c_int::from(stop)
     }
     // The handler belongs to the connection. Its argument is borrowed on
     // this thread until removal; other threads can enter only afterward.
     let _held = Held::enter(db);
-    let watch = Watch { stop, statement: std::cell::Cell::default(), stopped: std::cell::Cell::default() };
+    let watch = Watch { stop, operation: std::cell::Cell::default(), stopped: std::cell::Cell::default() };
     if !stop.armed() { return body(&watch); }
     // UNSAFE(this module is libsqlite3-sys's one boundary: rusqlite's safe handler needs its own Connection)
     // SAFETY: the database is open; WATCH outlives the installation, which
@@ -318,8 +329,13 @@ impl Connection {
             let mut rest = &batch[..];
             // Up to the NUL, which stays at the end of REST.
             while rest.len() > 1 {
-                let (mut statement, used) = match self.prepare_next(rest, -1) {
+                watch.stopped.set(false);
+                watch.operation.set(Operation::Prepare);
+                let prepared = self.prepare_next(rest, -1);
+                watch.operation.set(Operation::Idle);
+                let (mut statement, used) = match prepared {
                     Ok(prepared) => prepared,
+                    Err(e) if watch.stopped.get() && interrupted(e.code) => return Step::Stopped,
                     Err(e) => return Step::Error(e.code),
                 };
                 let used = used.min(rest.len() - 1);
@@ -396,9 +412,8 @@ impl Connection {
     /// `sqlite3_prepare_v2` of the first statement in SQL, read for LENGTH
     /// bytes (or, with -1, to its NUL), and the bytes of SQL it used. An
     /// EXPLAIN writes nothing, whatever it explains.
-    /// Prepare stays synchronous over the SQL and schema. `SQLite`'s
-    /// connection-wide progress callback cannot attribute a stop to the
-    /// right operation when preparation reenters `SQLite`.
+    /// Only a batch installs a watch while preparing. A callback during
+    /// prepare can stop before the new statement has executed anything.
     fn prepare_next(self: &Arc<Self>, sql: &[u8], length: c_int) -> Result<(Statement, usize), PrepareError> {
         let mut stmt = std::ptr::null_mut();
         let mut tail = std::ptr::null();

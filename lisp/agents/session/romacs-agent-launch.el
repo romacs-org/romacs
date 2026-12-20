@@ -517,7 +517,7 @@ last seen here (`romacs-agent--read-on-from-seen'): a note it wrote and
 exited before this server read it back is let go
 \(`romacs-agent--held-echoed') and applied, not held to go again."
   (romacs-agent--read-on-from-seen session)
-  (romacs-agent--read-journal session (lambda (record) (romacs-agent--record session record))
+  (romacs-agent--read-journal session (lambda (record) (romacs-agent--record-from-disk session record))
                               (romacs-agent-journal-start session)))
 
 (defun romacs-agent--drop-held-forks (session)

@@ -137,10 +137,10 @@ always takes precedence."
      (unless (eq romacs-agent-summary--unloaded-rows :unbound)
        romacs-agent-summary--unloaded-rows))))
 
-(defun romacs-agent-board--age (time)
-  "How long ago TIME was, compactly."
+(defun romacs-agent-board--age (time now)
+  "Return the age of TIME at NOW as a compact label."
   (if (not (numberp time)) ""
-    (let ((seconds (max 0 (- (float-time) time))))
+    (let ((seconds (max 0 (- now time))))
       (cond ((< seconds 60) "now")
             ((< seconds 3600) (format "%dm" (/ seconds 60)))
             ((< seconds 86400) (format "%dh" (/ seconds 3600)))
@@ -229,12 +229,24 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
              when (and (plist-get row :id) (not (eq key 'settled)))
              collect key)))
 
-(defun romacs-agent-board--thread-row (session children keys labels)
-  "Flat board row plist for SESSION using CHILDREN, KEYS, and project LABELS."
-  (let ((cwd (romacs-agent-summary--project-directory (romacs-agent-summary-cwd session))))
+(defun romacs-agent-board--projects (cwds)
+  "Map each raw directory in CWDS to its abbreviated directory and label."
+  (let ((projects (make-hash-table :test #'equal)))
+    (dolist (cwd cwds)
+      (with-memoization (gethash cwd projects)
+        (romacs-agent-summary--project-directory cwd)))
+    (let ((labels (romacs-agent-board--project-labels (hash-table-values projects))))
+      (maphash (lambda (raw cwd) (puthash raw (cons cwd (gethash cwd labels)) projects))
+               projects))
+    projects))
+
+(defun romacs-agent-board--thread-row (session children keys projects now)
+  "Project SESSION at NOW using CHILDREN, KEYS, and PROJECTS."
+  (let ((project (gethash (romacs-agent-summary-cwd session) projects))
+        (key (gethash session keys)))
     (list :kind 'thread :id (romacs-agent-summary-id session) :summary session
-          :key (gethash session keys) :cwd cwd
-          :project (or (gethash cwd labels) (romacs-agent-board--short-project cwd))
+          :key key :cwd (car project) :project (cdr project)
+          :age (unless (eq key 'working) (romacs-agent-board--age (romacs-agent-summary-last-time session) now))
           :children (romacs-agent-board--child-keys session children keys))))
 
 (defun romacs-agent-board--history-text (item cwd)
@@ -243,13 +255,13 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
                                          (when-let* ((h (plist-get item :harness))) (format "%s" h))))
                          " ")))
 
-(defun romacs-agent-board--history-rows (history view labels)
-  "Flat transcript rows from newest-first HISTORY for VIEW using LABELS."
+(defun romacs-agent-board--history-rows (history view projects now)
+  "Project newest-first HISTORY for VIEW using PROJECTS at NOW."
   (let* ((words (plist-get view :words))
          (items (seq-filter (lambda (item)
                               (or (null words)
                                   (romacs-agent-board--text-matches-p
-                                   (romacs-agent-board--history-text item (romacs-agent-summary--project-directory (plist-get item :cwd)))
+                                   (romacs-agent-board--history-text item (car (gethash (plist-get item :cwd) projects)))
                                    words)))
                             history))
          (limit (if (and (boundp 'romacs-agent-history-per-project)
@@ -259,9 +271,10 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
                   romacs-agent-board-history-limit))
          (shown (if (plist-get view :all-history) items (seq-take items limit))))
     (append (mapcar (lambda (item)
-                      (let ((cwd (romacs-agent-summary--project-directory (plist-get item :cwd))))
+                      (let ((project (gethash (plist-get item :cwd) projects)))
                         (list :kind 'history :id (plist-get item :path) :item item
-                              :cwd cwd :project (or (gethash cwd labels) (romacs-agent-board--short-project cwd)))))
+                              :age (romacs-agent-board--age (plist-get item :mtime) now)
+                              :cwd (car project) :project (cdr project))))
                     shown)
             (and (> (length items) (length shown))
                  (list (list :kind 'more :id 'more :count (- (length items) (length shown))))))))
@@ -273,26 +286,27 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
         cwds)
     (dolist (session sessions)
       (puthash session (romacs-agent-summary-state-key session) keys)
-      (push (romacs-agent-summary--project-directory (romacs-agent-summary-cwd session)) cwds))
+      (push (romacs-agent-summary-cwd session) cwds))
     (dolist (item history)
-      (push (romacs-agent-summary--project-directory (plist-get item :cwd)) cwds))
+      (push (plist-get item :cwd) cwds))
     (let* ((sorted (romacs-agent-board--sorted sessions keys))
            (roots (seq-filter (lambda (session) (null (romacs-agent-summary-parent session))) sorted)))
-      (list sorted children keys roots history (romacs-agent-board--project-labels cwds)))))
+      (list sorted children keys roots history (romacs-agent-board--projects cwds)))))
 
 (defun romacs-agent-board--listing-rows (listing view)
   "Project a prepared LISTING into flat rows for VIEW."
-  (pcase-let* ((`(,sessions ,children ,keys ,roots ,history ,labels) listing)
+  (pcase-let* ((`(,sessions ,children ,keys ,roots ,history ,projects) listing)
+               (now (float-time))
                (words (plist-get view :words))
                (settled-view (and (plist-get view :settled) t))
                (pool (if (romacs-agent-board--parent-filter-p words) sessions roots))
                (threads (cl-loop for session in pool
                                  when (and (eq (eq (gethash session keys) 'settled) settled-view)
                                            (romacs-agent-board--matches-p session words))
-                                 collect (romacs-agent-board--thread-row session children keys labels))))
+                                 collect (romacs-agent-board--thread-row session children keys projects now))))
     (append threads
             (when settled-view
-              (or (romacs-agent-board--history-rows history view labels)
+              (or (romacs-agent-board--history-rows history view projects now)
                   (and (plist-get view :reading)
                        (list (list :kind 'reading :id 'reading))))))))
 
@@ -408,7 +422,8 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
   (let* ((summary (plist-get row :summary)) (start (romacs-agent-summary-turn-start summary)))
     (propertize (if (and (eq (plist-get row :key) 'working) (numberp start))
                     (romacs-agent-board--span (max 0 (floor (- (float-time) start))))
-                  (romacs-agent-board--age (romacs-agent-summary-last-time summary)))
+                  (or (plist-get row :age)
+                      (romacs-agent-board--age (romacs-agent-summary-last-time summary) (float-time))))
                 'face 'romacs-popup-also)))
 
 (defun romacs-agent-board--right-cell (text width)
@@ -516,7 +531,7 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
          (title (propertize (romacs-truncate raw-title (max 8 (- width title-col 6)))
                             'face 'romacs-agent-board-settled 'help-echo raw-title))
          (age (romacs-agent-board--right-cell
-               (propertize (romacs-agent-board--age (plist-get item :mtime)) 'face 'romacs-popup-also) 4))
+               (propertize (plist-get row :age) 'face 'romacs-popup-also) 4))
          (line1 (romacs-agent-board--align-right (concat head title) age width 1))
          (sub-lead (if romacs-agent-glyphs
                        (romacs-agent-board--align-pad "" title-col (+ gutter title-col))
@@ -619,19 +634,39 @@ Unfiltered opens read `romacs-agent-board--window-size' (default
               romacs-agent-board--listing (cl-list* source (and (> more 0) target) prepared))))
     (cddr romacs-agent-board--listing)))
 
-(defun romacs-agent-board--render (buffer &optional columns)
-  "Draw BUFFER's board COLUMNS wide, by default as wide as its windows."
+(defvar-local romacs-agent-board--drawn-glyphs nil "Snapshot of the glyph settings at the last draw.")
+
+(defun romacs-agent-board--font-changed ()
+  "Check harness glyph drawability afresh on the next board refresh."
+  (when-let* ((buffer (get-buffer romacs-agent-board--name)))
+    (with-current-buffer buffer (setq romacs-agent-board--drawn-glyphs nil))))
+
+(add-hook 'after-setting-font-hook #'romacs-agent-board--font-changed)
+
+(defun romacs-agent-board--glyph-snapshot ()
+  "Copy the board's glyph choices so in-place edits invalidate row reuse."
+  (cons romacs-agent-glyphs
+        (mapcar (lambda (entry) (cons (car entry) (copy-sequence (cdr entry))))
+                romacs-agent-glyph-alist)))
+
+(defun romacs-agent-board--render (buffer &optional columns refresh)
+  "Draw BUFFER's board COLUMNS wide, by default as wide as its windows.
+On REFRESH keep unchanged rows of the same source and layout."
   (with-current-buffer buffer
     (let* ((source romacs-agent-board-source)
            (rows (romacs-agent-board--listing-rows (romacs-agent-board--listing source)
                                                    (romacs-agent-board--view)))
-           (width (or columns (romacs-list-columns buffer))))
+           (width (or columns (romacs-list-columns buffer)))
+           (glyphs (cons romacs-agent-glyphs romacs-agent-glyph-alist))
+           (reuse (and refresh (eq source romacs-agent-board--drawn-source)
+                       (equal-including-properties glyphs romacs-agent-board--drawn-glyphs))))
       (setq romacs-agent-board--drawn-source 'drawing
             romacs-agent-board--finished-count
             (if romacs-agent-board--settled 0 (cl-count-if #'romacs-agent-board--finished-p rows))
             romacs-list-banner (not romacs-agent-board--settled)
             romacs-agent-board--footer-cache nil)
-      (romacs-list-render buffer rows width)
+      (romacs-list-render buffer rows width reuse)
+      (unless reuse (setq romacs-agent-board--drawn-glyphs (romacs-agent-board--glyph-snapshot)))
       (setq romacs-agent-board--drawn-source source
             header-line-format (romacs-agent-board--header width rows))
       (force-mode-line-update))))
@@ -654,7 +689,7 @@ Unfiltered opens read `romacs-agent-board--window-size' (default
   (let ((shown (romacs-agent-board--shown)))
     (when-let* ((buffer (or shown (get-buffer romacs-agent-board--name))))
       (with-current-buffer buffer (setq romacs-agent-board--listing nil))
-      (when shown (romacs-agent-board--render buffer)))))
+      (when shown (romacs-agent-board--render buffer nil t)))))
 
 (defun romacs-agent-board--redraw (&optional listing-changed)
   "Draw the board, re-reading the listing when LISTING-CHANGED is non-nil."

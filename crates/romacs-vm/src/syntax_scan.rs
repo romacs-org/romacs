@@ -457,7 +457,9 @@ impl<T: Text> Scanner<'_, T> {
     fn char_quoted(&self, at: Pos) -> R<bool> {
         let mut pos = at;
         let mut quoted = false;
+        let mut steps = 0;
         while pos.char > self.begv.char {
+            self.poll_counted(&mut steps)?;
             pos = self.text.dec(pos);
             let code = self.text.syntax(pos) & 0xff;
             if !(code == SCHARQUOTE || code == SESCAPE) { break; }
@@ -592,14 +594,14 @@ impl<T: Text> Scanner<'_, T> {
             // Back to the start of the line, then line by line for an
             // open paren in column 0 in both the buffer's and the
             // property syntax.
-            let mut point = self.line_start(pos, 1);
+            let mut point = self.line_start(pos, 1)?;
             while point.char > self.begv.char {
                 self.poll()?;
                 if self.text.table_syntax(self.text.char_at(point)) & 0xff == SOPEN {
                     self.setup(point.char + 1, -1)?;
                     if self.text.syntax(point) & 0xff == SOPEN { break; }
                 }
-                point = self.line_start(point, 2);
+                point = self.line_start(point, 2)?;
             }
             point.char
         };
@@ -608,18 +610,20 @@ impl<T: Text> Scanner<'_, T> {
     }
     /// `scan_newline` backward by COUNT newlines: after the `COUNT`th newline
     /// before POS, or BEGV.
-    fn line_start(&self, pos: Pos, count: usize) -> Pos {
+    fn line_start(&self, pos: Pos, count: usize) -> R<Pos> {
         let mut at = pos;
         let mut seen = 0;
+        let mut steps = 0;
         while at.char > self.begv.char {
+            self.poll_counted(&mut steps)?;
             let before = self.text.dec(at);
             if self.text.char_at(before) == '\n' as u32 {
                 seen += 1;
-                if seen == count { return at; }
+                if seen == count { return Ok(at); }
             }
             at = before;
         }
-        at
+        Ok(at)
     }
 
     /// `in_2char_comment_start`.

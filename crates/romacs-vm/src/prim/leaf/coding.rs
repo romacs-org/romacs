@@ -147,8 +147,25 @@ impl Leaf<'_> {
         Ok(self.vm.allocate_object(crate::data::string_object(string)))
     }
 
+    /// The converter owns its input across changes to the coding system.
+    /// A large plain ASCII string may never enter the codec itself.
+    fn coding_input(&mut self, string: Value) -> R<crate::lstring::OwnedStr> {
+        let view = self.string_view_from(string, 0)?;
+        if view.bytes.len() <= CHUNK { return Ok(crate::lstring::OwnedStr::copy(view)); }
+        let len = view.bytes.len();
+        let mut source = crate::lstring::OwnedStr {
+            bytes: Vec::with_capacity(len), chars: view.len(), multibyte: view.is_multibyte(),
+        };
+        for start in (0..len).step_by(CHUNK) {
+            if start != 0 { self.native_poll()?; }
+            let bytes = self.string_view_from(string, 0)?.bytes;
+            source.bytes.extend_from_slice(&bytes[start..len.min(start + CHUNK)]);
+        }
+        Ok(source)
+    }
+
     pub(crate) fn coding_convert_string(&mut self, string: Value, coding: Value, nocopy: Value, buffer: Value, encode: bool) -> Out {
-        let source = self.string_view(string)?;
+        let source = self.coding_input(string)?;
         self.check_symbol(coding)?;
         let last = self.intern("last-coding-system-used");
         let mut name = coding;
@@ -162,7 +179,10 @@ impl Leaf<'_> {
         let system = self.string_coding(name, buffer)?;
         if self.coding_ascii_copy(system, source.bytes(), encode)? && (buffer == Value::NIL || buffer == Value::TRUE) {
             self.store_variable(last, name)?;
-            return Ok(if nocopy == Value::NIL { self.make_string(source.bytes, !encode) } else { string });
+            if nocopy != Value::NIL { return Ok(string); }
+            if encode { return Ok(self.make_string(source.bytes, false)); }
+            let chars = source.bytes.len();
+            return Ok(self.make_multibyte_string(source.bytes, chars, true));
         }
         self.coding_converted(system, source.view(), buffer, encode)
     }
@@ -218,8 +238,14 @@ impl Leaf<'_> {
     }
 
     pub(super) fn coding_ascii_copy(&mut self, system: StringCoding, bytes: &[u8], encode: bool) -> R<bool> {
-        Ok(bytes.is_ascii() && self.vector_get(system.attrs, Value::expect_fixnum(5))? != Value::NIL
-            && (system.inhibit_eol || system.eol == self.intern("unix") || !bytes.contains(&if encode { b'\n' } else { b'\r' })))
+        if self.vector_get(system.attrs, Value::expect_fixnum(5))? == Value::NIL { return Ok(false); }
+        let check_eol = !system.inhibit_eol && system.eol != self.intern("unix");
+        let eol = if encode { b'\n' } else { b'\r' };
+        for (i, part) in bytes.chunks(CHUNK).enumerate() {
+            if i != 0 { self.native_poll()?; }
+            if !part.is_ascii() || (check_eol && part.contains(&eol)) { return Ok(false); }
+        }
+        Ok(true)
     }
 
     pub(super) fn coding_codec(&mut self, kind: Value) -> R<Codec> {
@@ -305,11 +331,13 @@ impl Leaf<'_> {
             return Ok(None);
         }
         let check_lf = !system.inhibit_eol && self.kind(system.eol) == Kind::Vector;
-        let Some((bytes, has_lf)) = decode_utf8_plain_fast(bytes, check_lf, pass) else {
+        let Some((bytes, chars, has_lf)) = decode_utf8_plain_fast(bytes, check_lf, pass) else {
             return Ok(pass.stopped.then_some(Conversion::Stopped));
         };
         let precise = if has_lf { self.vector_get(system.eol, Value::expect_fixnum(0))? } else { system.name };
-        Ok(Some(Conversion::plain(precise, bytes, true)))
+        Ok(Some(Conversion::Complete {
+            coding: precise, bytes, multibyte: true, runs: Vec::new(), measured: Some((chars, true)),
+        }))
     }
 
     fn decode_raw_fast(&mut self, system: StringCoding, source: &[u8], pass: &mut Pass) -> ConversionResult {

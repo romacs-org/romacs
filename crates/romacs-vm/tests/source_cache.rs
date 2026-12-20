@@ -29,14 +29,35 @@ fn mutable_literals_are_not_reused_as_source_constants() {
         assert_eq!(vm.eval_source(source).unwrap().as_integer().unwrap(), 2);
     }
 }
+
+/// The closure reads 2 in either scope. Only a dynamic let changes what
+/// symbol-value sees, so reusing the lexical compilation would return 9.
 #[test]
-fn special_status_and_new_macro_invalidate_cached_ir() {
+fn declaring_a_special_invalidates_a_cached_lexical_let() {
     let mut vm = Vm::new();
-    let source = "(let ((x 2)) (funcall (lambda () x)))";
-    assert_eq!(vm.eval_source(source).unwrap().as_integer().unwrap(), 2);
-    vm.declare_special("x", Fixed::integer(9).unwrap());
-    assert_eq!(vm.eval_source(source).unwrap().as_integer().unwrap(), 2);
-    assert!(vm.source_cache_stats().invalidations > 0);
+    vm.eval_source("(setq sc-x 9)").unwrap();
+    let source = "(let ((sc-x 2)) (list (funcall (lambda () sc-x)) (symbol-value 'sc-x)))";
+    let run = |vm: &mut Vm| vm.eval_source(source).unwrap().display().unwrap();
+    assert_eq!(run(&mut vm), "(2 9)");
+    let first = vm.source_cache_stats();
+    assert_eq!(run(&mut vm), "(2 9)");
+    let cached = vm.source_cache_stats();
+    assert_eq!(cached.hits, first.hits + 1);
+    assert_eq!(cached.compilations, first.compilations);
+
+    vm.declare_special("sc-x", Fixed::integer(9).unwrap());
+    assert_eq!(run(&mut vm), "(2 2)");
+    let fresh = vm.source_cache_stats();
+    assert_eq!(fresh.invalidations, cached.invalidations + 1);
+    assert_eq!(fresh.compilations, cached.compilations + 1);
+    assert_eq!(run(&mut vm), "(2 2)");
+    assert_eq!(vm.source_cache_stats().hits, fresh.hits + 1);
+    assert_eq!(vm.source_cache_stats().compilations, fresh.compilations);
+}
+
+#[test]
+fn a_new_macro_invalidates_a_cached_function_call() {
+    let mut vm = Vm::new();
     vm.eval_source("(defun future-m () 3)").unwrap();
     assert_eq!(
         vm.eval_source("(future-m)").unwrap().as_integer().unwrap(),
@@ -153,9 +174,8 @@ fn macro_redefinition_invalidates_only_dependent_source() {
     assert_eq!(vm.source_cache_stats().hits, hits + 1);
 }
 
-/// A request's guard is its own record: the requests a load inside its
-/// compile ran (an autoloaded macro's file) keep guards of their own, and
-/// their macros' redefinition leaves it valid.
+/// A macro expanded while loading the autoload file is independent of
+/// the calling request. Only the requested macro belongs to its guard.
 #[test]
 fn a_request_s_guard_leaves_out_what_a_nested_request_expanded() {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("source-cache-nested");

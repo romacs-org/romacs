@@ -33,7 +33,7 @@ fn frame(utf8: &str, family: &str, fontsets: Arc<FontsetState>) -> FrameSnapshot
         id: 1, width: 300, height: 100, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1, text: text(utf8),
         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(),
-        stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face(family)] };
+        stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face(family)] };
     let header = PaneHeaderSnapshot { window: 1, x: 0, y: 100, width: 300, height: 20, text: text(utf8), face: FaceHandle(0),
         marks: BandMarks::default(), shape: romacs_layout_input::HeaderShape::Pill, rule: None, accent: None };
     FrameSnapshot { id: 1, font_selection: FontSelectionState::default(), font_alternatives: FontAlternativeState::default(), fontsets, no_font: NoFont::default(),

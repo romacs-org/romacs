@@ -375,7 +375,9 @@ fn walk(cx: &mut Leaf<'_>, mut state: State) -> Next {
     let regexps = cx.variable_or_nil("completion-regexp-list")? != Value::NIL;
     let mut matches = regexp_filter(fold, state.walk);
     let commandp = cx.intern("commandp");
+    let mut steps = crate::quit::Steps::default();
     while let Some((candidate, associated)) = state.next(cx)? {
+        if steps.tick() { cx.quittable(Leaf::native_poll)?; }
         let name = candidate_name(cx, keyed, candidate)?;
         // One read checks the type, exact length if required, and the
         // prefix when case matters. Only folded prefixes need a second pass.
@@ -475,7 +477,9 @@ fn finish(cx: &mut Leaf<'_>, state: &State) -> Next {
     }
     if state.mode == Mode::All {
         let (mut tail, mut result) = (state.matches, Value::NIL);
+        let mut steps = crate::quit::Steps::default();
         while let Some((value, rest)) = cx.pair(tail) {
+            if steps.tick() { cx.quittable(Leaf::native_poll)?; }
             result = cx.cons(value, result);
             tail = rest;
         }

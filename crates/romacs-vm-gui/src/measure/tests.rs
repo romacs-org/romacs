@@ -12,6 +12,7 @@ mod elements;
 mod fontification;
 mod line_move;
 mod motion;
+mod prefixes;
 mod rows;
 mod scaling;
 mod long_line;

@@ -48,6 +48,32 @@ impl Vm {
         Ok(())
     }
 
+    /// A single ordinary let can return without lending the engine even if
+    /// unrelated variables have watchers. Recheck the live redirect: the body
+    /// may have added a watcher, localized the symbol or changed buffers.
+    #[inline]
+    pub(crate) fn unbind_direct(&mut self) -> bool {
+        // HOST(dynamic:saved): unbind: restore only an ordinary, unwatched binding
+        let Some(&(slot, old, owner, kind)) = self.mutator.dynamic.last() else { return false };
+        match kind {
+            Let::Plain if slot != self.known_captured(known::Known::CurrentBuffer) => {
+                if !self.try_set_plain_var(slot, old) { return false; }
+            }
+            Let::Local if matches!(self.variable_redirects.get(slot), Some(Some(crate::VariableRedirect::Localized)))
+                && !self.variable_trapped(slot) => {
+                if let Some(local) = self.owner_local(slot, owner) {
+                    self.set_local(local, slot, old);
+                }
+            }
+            _ => return false,
+        }
+        // HOST(dynamic:saved): unbind: the saved value is restored
+        self.mutator.dynamic.pop();
+        // REENTRY(unbind, clean): backtrace bookkeeping, runs no Lisp
+        self.mutator.backtrace.unbind(self.mutator.dynamic.len());
+        true
+    }
+
     /// GNU `unbind_to` for the innermost binding: pop it, then notify its
     /// watchers and restore (`do_one_unbind`). A watcher's signal, left in
     /// `propagated_escape`, aborts the restore. A plain variable reports

@@ -19,7 +19,7 @@ fn concat_fallback(cx: &mut Leaf<'_>, args: &[Value]) -> Out {
             cx.quittable(Leaf::native_poll)?;
         }
         if let Some(part) = cx.concat_part(arg) {
-            multibyte |= part.multibyte && !part.ascii;
+            multibyte |= part.multibyte;
             capacity = capacity.saturating_add(part.bytes.len());
             if !part.multibyte && !part.ascii {
                 extra = extra.saturating_add(part.bytes.len());

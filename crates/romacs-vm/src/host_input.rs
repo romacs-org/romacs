@@ -33,6 +33,8 @@ pub enum HostEvent {
     Resize { width: u32, height: u32, scale: f32 },
     /// The frame is gone: the read signals `quit` so every level unwinds.
     Closed,
+    /// An exit hook is already running and no prompt can be answered.
+    DisplayLost,
     /// The host could not open this frame's native window.
     WindowFailed,
     /// Native background state changed.
@@ -62,6 +64,8 @@ pub trait HostInput {
     /// True when an event is already queued. GNU's `read_char` does not
     /// redisplay while input is pending (keyboard.c, `detect_input_pending`).
     fn input_pending(&mut self) -> bool;
+    /// An exit hook's read cannot redisplay after the connection failed.
+    fn display_lost(&self) -> bool { false }
     /// True when a key press is queued: what ends an idle collection while
     /// it is still marking (`Vm::collect_garbage_until_key`). A host that
     /// cannot tell keys from other events answers whether any is queued.
@@ -140,6 +144,9 @@ pub trait HostInput {
         None
     }
 
+    /// Identity of a server window still being created, for held file requests.
+    fn window_opening(&mut self) -> Option<u32> { None }
+
     /// The most recent native outputs and the root frames on each.
     fn monitors(&mut self) -> Vec<romacs_display_protocol::Monitor> { Vec::new() }
 
@@ -176,6 +183,8 @@ pub trait HostInput {
 /// What `romacs--native-window` asks of the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeWindow {
+    /// Whether a server's initial frame may still be waiting for its compositor.
+    Starting,
     /// Whether the window shows.
     Query,
     /// Show it, made anew when it was closed, and ask for the focus.
@@ -458,7 +467,11 @@ const ECHO_SYNC: &str = "(lambda () (and (fboundp 'romacs--echo-sync) (romacs--e
 #[inline(never)]
 pub(crate) fn wait_for_event<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, args: &RootFrame, out: Out<'_>) -> Result<()> {
     let Some(display) = m.leaf(args, take_host)? else { return Ok(()) };
-    let waited = wait(m, gc.by_ref(), display);
+    let lost = m.leaf((), |vm, ()| vm.ui.waiting(|wait| wait.host.display_lost()));
+    let waited = if lost {
+        m.leaf((), |vm, ()| vm.ui.end_wait(HostEvent::DisplayLost, None));
+        Ok(())
+    } else { wait(m, gc.by_ref(), display) };
     m.leaf((waited, out), finish)
 }
 
@@ -758,7 +771,16 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
             let (head, inner) = (vm.intern("delete-frame"), vm.list_value(&[closing]));
             vm.list_value(&[head, inner])
         }
-        HostEvent::Closed => {
+        HostEvent::Closed | HostEvent::DisplayLost => {
+            // Like with-timeout, unwind past the recursive edit's signal
+            // handler directly to the question. Never abort ordinary reads.
+            if event == HostEvent::DisplayLost {
+                let slot = vm.slot("romacs--hook-query-tag");
+                if let Ok(tag) = vm.variable_value(slot) && tag != Value::UNBOUND && tag != Value::NIL {
+                    vm.mutator.propagated_escape = Some(threaded::Escape::Throw(tag, Value::TRUE));
+                    return Err("display lost during hook confirmation".into());
+                }
+            }
             vm.note_owner_terminal_closed();
             // Its data tells it from a C-g's (`command_loop::idle`'s `event`).
             let (quit, closed) = (vm.intern("quit"), vm.intern("frame-closed"));

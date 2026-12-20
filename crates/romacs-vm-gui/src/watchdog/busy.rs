@@ -200,7 +200,7 @@ pub(super) fn look(watch: &mut Watch, span: Span) -> Option<String> {
     stretch.sample(ran);
     if Duration::from_nanos(ran) < ONGOING { return None; }
     let line = record(stretch, ran, Counts::now().since(stretch.start));
-    if said(&mut stretch.said, ran) { crate::stderr::line(&format!("romacs-stall: {line}")); }
+    if said(&mut stretch.said, ran) { crate::stderr::diagnostic_line(&format!("romacs-stall: {line}")); }
     Some(line)
 }
 

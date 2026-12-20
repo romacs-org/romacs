@@ -94,7 +94,7 @@ fn q_rows(eng: &mut LayoutEngine, view: &dyn TextView, ctx: &WindowCtx<'_>, from
     match eng.query(view, ctx, &OneColumn, Query::Rows { from, n, anchor: None, row_start: false }).unwrap() { Reply::Rows(r) => r, _ => panic!() }
 }
 fn q_span(eng: &mut LayoutEngine, view: &dyn TextView, ctx: &WindowCtx<'_>, from: usize, to: usize) -> SpanRows {
-    match eng.query(view, ctx, &OneColumn, Query::RowsBetween { from, to, y_limit: None }).unwrap() { Reply::RowsBetween(s) => s, _ => panic!() }
+    match eng.query(view, ctx, &OneColumn, Query::RowsBetween { row_start: false, from, to, y_limit: None }).unwrap() { Reply::RowsBetween(s) => s, _ => panic!() }
 }
 fn q_pos(eng: &mut LayoutEngine, view: &dyn TextView, ctx: &WindowCtx<'_>, row_start: usize, goal: Goal) -> usize {
     match eng.query(view, ctx, &OneColumn, Query::PositionAt { row_start, goal }).unwrap() { Reply::PositionAt(b) => b, _ => panic!() }
@@ -156,7 +156,7 @@ fn height_limit_returns_the_first_unread_byte_even_at_a_final_newline() {
     let view = SliceView::new(&text);
     let ctx = hold.ctx(30, 30.0, LineWrap::Window, Hscroll::default());
     for (limit, end, rows) in [(0.0, 0, 0), (5.0, 6, 1), (20.0, 11, 2), (30.0, 13, 3), (31.0, 13, 4)] {
-        let q = Query::RowsBetween { from: 0, to: text.utf8.len(), y_limit: Some(limit) };
+        let q = Query::RowsBetween { row_start: false, from: 0, to: text.utf8.len(), y_limit: Some(limit) };
         let Reply::RowsBetween(span) = engine.query(&view, &ctx, &OneColumn, q).unwrap() else { panic!() };
         assert_eq!((span.end, span.rows.len()), (end, rows), "limit {limit}");
     }

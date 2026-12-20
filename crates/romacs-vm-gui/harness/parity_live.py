@@ -250,6 +250,7 @@ class Engine:
         # it in a directory it makes), how far startup_failed read it, and
         # what it found.
         self.editor_log, self.log_read, self.failed = 'engine.log', 0, None
+        self.awaiting_ready = False
         self.probe_dir = root / 'probe'
         # A runtime directory for the editor other than the tree's.
         self.editor_runtime = None
@@ -286,10 +287,14 @@ class Engine:
 
     def launch(self, tools):
         self.spawn(tools)
-        wait(lambda: alive_at(self.probe_dir) is not None or self.startup_failed(), self.timeout * 4, f'{self.name} init',
-             self.process, .02)
-        if alive_at(self.probe_dir) is None:
-            raise RuntimeError(f'{self.name} init: {self.failed}')
+
+        def initialized():
+            alive = alive_at(self.probe_dir) is not None
+            if (not alive or self.awaiting_ready) and self.startup_failed():
+                raise RuntimeError(f'{self.name} init: {self.failed}')
+            return alive and not self.awaiting_ready
+
+        wait(initialized, self.timeout * 4, f'{self.name} init', self.process, .02)
         self.startup_seconds = alive_at(self.probe_dir) - self.started
         return self
 
@@ -329,14 +334,25 @@ class Engine:
 
     def startup_failed(self):
         """The line the editor's startup stopped with, once its log has it:
-        read on from where the last look left off, whole lines only."""
+        read on from where the last look left off, whole lines only.
+        Notice the keyboard-ready reply in the same pass when requested."""
         path = self.failed is None and next(self.root.glob(self.editor_log), None)
         if path:
             with path.open('rb') as log:
                 log.seek(self.log_read)
                 whole, newline, _ = log.read().rpartition(b'\n')
             self.log_read += len(whole) + len(newline)
-            self.failed = next((line.decode(errors='replace') for line in whole.split(b'\n') if line.startswith(STARTUP_FAILED)), None)
+            for line in whole.split(b'\n'):
+                if line.startswith(STARTUP_FAILED):
+                    self.failed = line.decode(errors='replace')
+                    break
+                if self.awaiting_ready and line.startswith(b'{') and b'"ready"' in line:
+                    try:
+                        reply = json.loads(line)
+                    except ValueError:
+                        continue
+                    if reply.get('ready') is True and type(reply.get('presentation')) is int:
+                        self.awaiting_ready = False
         return self.failed
 
     def randr(self, width, height):
@@ -572,7 +588,7 @@ def prepare_world(romacs, env, cwd):
     return round(time.time() - started, 3) if done.returncode == 0 else None
 
 
-def romacs_engine(romacs, root, home, env, init, lisp, timeout, tools, cls=None, args=(), check=False):
+def romacs_engine(romacs, root, home, env, init, lisp, timeout, tools, cls=None, args=(), check=False, *, wait_ready=False):
     """`romacs-vm-gui --loadup ARGS' on INIT, as ~/.config/romacs/init.el
     unless INIT is None, from a world prepared first (`prepare_world', its
     seconds in `world_seconds'), as a user's HOME holds one; CLS as
@@ -589,7 +605,11 @@ def romacs_engine(romacs, root, home, env, init, lisp, timeout, tools, cls=None,
             env[key] = os.environ[key]
     world_seconds = prepare_world(romacs, env, root / 'work')
     checked = ('--eval', '(setq romacs-display-check t)') if check else ()
-    engine = (cls or Engine)('romacs', [romacs, '--loadup', *checked, *args], root, lisp, env, timeout).start(tools)
+    engine = (cls or Engine)('romacs', [romacs, '--loadup', *checked, *args], root, lisp, env, timeout)
+    # A probe can be alive before the window takes keys. Some harnesses
+    # deliberately interrupt a stuck init, before the launch reply.
+    engine.awaiting_ready = wait_ready
+    engine.start(tools)
     engine.world_seconds = world_seconds
     return engine
 

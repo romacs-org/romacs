@@ -72,7 +72,8 @@ impl Input<'_> {
         match self {
             Self::Host { text, byte } => {
                 let start = *byte;
-                while let Some((c, width)) = text.get(*byte..).and_then(crate::lstring::decode_char) {
+                while *byte - start < super::RUN_POLL
+                    && let Some((c, width)) = text.get(*byte..).and_then(crate::lstring::decode_char) {
                     if !keep(c) { break; }
                     *byte += width;
                     take(c);
@@ -184,14 +185,18 @@ impl Reader<'_, '_, '_, '_, '_> {
     }
     /// Scan runs in place, falling back to `next` at each refill.
     /// Leave the first character KEEP refuses as the lookahead.
-    pub(super) fn run(&mut self, keep: impl Fn(u32) -> bool, mut take: impl FnMut(u32)) {
+    pub(super) fn run(&mut self, keep: impl Fn(u32) -> bool, mut take: impl FnMut(u32)) -> Result<()> {
         loop {
             if matches!(self.lookahead, Lookahead::Empty) && self.error.is_none() {
                 self.at += self.input.run_held(&keep, &mut take);
             }
+            if self.at >= self.next_poll {
+                self.poll()?;
+                self.next_poll = self.at + super::RUN_POLL;
+            }
             match self.peek() {
                 Some(c) if keep(c) && self.next().is_ok() => take(c),
-                _ => return,
+                _ => return Ok(()),
             }
         }
     }
