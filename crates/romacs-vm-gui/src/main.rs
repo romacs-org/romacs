@@ -43,6 +43,7 @@ mod world;
 mod isolate_worker;
 mod documents;
 mod exit;
+mod display_loss;
 mod client;
 mod cli;
 mod restart;
@@ -317,7 +318,8 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     let quit = live.then(|| std::sync::Arc::new(romacs_vm::QuitSignal::new()));
     if let Some(quit) = &quit { host.set_input_interrupt(std::sync::Arc::new(quit::QuitHook(quit.clone(), sender.input_cutoff().clone()))); }
     if let Some(phases) = &mut phases { phases.mark("window"); }
-    let (result_tx, result_rx) = std::sync::mpsc::channel();
+    let (result_tx, result_rx) = crossbeam_channel::bounded(1);
+    if live && display.wayland_socket().is_none() { display_loss::watch_x11(result_rx.clone())?; }
     let start = phases.as_ref().map(startup::Phases::start);
     let early_window = if serving && session.server.frame {
         Some(sender.realize(romacs_display_runtime::paint_host::INITIAL_FRAME, width, height, "romacs".into())?)
@@ -327,12 +329,14 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     Ok(finish_session(host, worker, &result_rx))
 }
 
-fn finish_session(host: PaintHost, worker: std::thread::JoinHandle<()>, result_rx: &std::sync::mpsc::Receiver<Ended>) -> exit::Exit {
+fn finish_session(host: PaintHost, worker: std::thread::JoinHandle<()>, result_rx: &crossbeam_channel::Receiver<Ended>) -> exit::Exit {
     let host = host.run();
-    // An end the evaluator caused was sent before the loop could end; any
-    // other leaves it running. Native startup failure must not join an
-    // evaluator blocked in stdin; an ended one is joined, as its VM's drop
-    // kills its children.
+    if exit::display_failed(&host) {
+        let end = exit::session(host, exit::Verdict::Running);
+        display_loss::wait(result_rx);
+        return end;
+    }
+    // Never join an evaluator blocked in stdin during native startup.
     let wait = if exit::evaluator_ended(&host) { std::time::Duration::from_secs(2) } else { std::time::Duration::ZERO };
     let verdict = match result_rx.recv_timeout(wait) {
         Ok(Ended { end, held: true }) => exit::Verdict::Ended(end),
@@ -340,14 +344,14 @@ fn finish_session(host: PaintHost, worker: std::thread::JoinHandle<()>, result_r
             Ok(()) => exit::Verdict::Ended(end),
             Err(_) => exit::Verdict::Panicked,
         },
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => exit::Verdict::Panicked,
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => exit::Verdict::Running,
+        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => exit::Verdict::Panicked,
+        Err(crossbeam_channel::RecvTimeoutError::Timeout) => exit::Verdict::Running,
     };
     exit::session(host, verdict)
 }
 
 impl Evaluator {
-    fn start(mut self, sender: PaintSender, store: cli::Store, result_tx: &std::sync::mpsc::Sender<Ended>,
+    fn start(mut self, sender: PaintSender, store: cli::Store, result_tx: &crossbeam_channel::Sender<Ended>,
              start: Option<Instant>, input_epoch: Instant) {
         if let Some(start) = start { startup::begin_phases(start); }
         // The main VM's one-second rule, watched from its start (watchdog.rs).
@@ -398,7 +402,7 @@ struct Ended {
 /// Send END to the main thread, then WAIT (a failed startup's screen
 /// waiting for its window): the end is there whatever ends the display
 /// during the wait.
-fn send_end_then<T>(result_tx: &std::sync::mpsc::Sender<Ended>, end: Ended, wait: impl FnOnce() -> T) -> T {
+fn send_end_then<T>(result_tx: &crossbeam_channel::Sender<Ended>, end: Ended, wait: impl FnOnce() -> T) -> T {
     let _ = result_tx.send(end);
     wait()
 }
@@ -621,10 +625,16 @@ fn close_window(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Share
     lent.run(host, |live| live.window_close(vm)).0
 }
 
+/// A display failure or termination signal must unwind a nested read.
+fn termination_pending() -> bool {
+    display_loss::pending() || romacs_vm::host::termination_signal(true).is_some()
+}
+
 /// emacs.c `terminate_due_to_signal`: a SIGTERM or SIGHUP the host noted runs
 /// `(kill-emacs SIGNAL)`, whose hook and auto-save run before the session
 /// host exits with that status; a prompt it interrupted has unwound first.
 fn terminate(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>, lent: Lent<'_>) -> Result<(), String> {
+    if display_loss::pending() { return Err("display lost".into()); }
     let Some(signal) = romacs_vm::host::termination_signal(false) else { return Ok(()) };
     lent.run(host, |_| vm.eval_source(&format!("(kill-emacs {signal})"))).0.map(|_| ())
 }

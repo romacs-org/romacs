@@ -189,6 +189,10 @@ pub(crate) fn take_busy_completion_watch(watch: &std::sync::atomic::AtomicBool) 
 }
 
 impl PaintSender {
+    /// Whether the renderer has gone, even if its final input is still queued.
+    #[must_use]
+    pub fn disconnected(&self) -> bool { self.commands.disconnected() }
+
     /// The evaluator finished its turn or is waiting for input. Wake the
     /// render loop if its busy mark can otherwise sleep until the next burst.
     pub fn evaluator_idle(&self) {

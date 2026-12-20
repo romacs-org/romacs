@@ -449,11 +449,15 @@ impl Vm {
         self.mutator.quit.note_turn_exit();
     }
 
-    /// The GUI has reached the last window's ordinary close handler.
-    pub fn acknowledge_terminal_close(&self) { self.mutator.quit.clear_turn_exit(); }
+    /// The GUI has reached its close handler. A timer interrupted outside
+    /// a host command also leaves the wait-side stop set. Let hooks wait.
+    pub fn acknowledge_terminal_close(&mut self) {
+        self.owner_turns.closed = false;
+        self.mutator.quit.clear_turn_exit();
+    }
 
     pub(super) fn finish_turn_exit(&mut self) {
-        if std::mem::take(&mut self.owner_turns.closed) { self.mutator.quit.clear_turn_exit(); }
+        if self.owner_turns.closed { self.acknowledge_terminal_close(); }
     }
 
     /// The turns parked now, each with the live buffer whose claim it waits

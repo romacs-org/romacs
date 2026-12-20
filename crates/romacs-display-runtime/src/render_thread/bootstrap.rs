@@ -376,15 +376,14 @@ pub(crate) fn run_render_loop_current_thread(
     title: String,
 ) -> Result<super::RenderLoopExit, RenderLoopError> {
     tracing::info!("Render thread entering winit event loop");
-    let exit_input = comms.input_tx.clone();
-    let interrupt = comms.input_interrupt.clone();
+    let exit_input = comms.input_interrupt.is_none().then(|| comms.input_tx.clone());
     let result = startup::run(event_loop, RenderApp::new(comms, size.width, size.height, title));
-    // Notify Emacs that the render thread is exiting so it can shut down gracefully.
-    // This handles cases like Wayland connection loss (ExitFailure(1)) where the
-    // window disappears without an explicit close request.
-    tracing::info!("Render thread exiting, sending WindowClose to Emacs");
-    if let Some(hook) = interrupt { hook.window_closed(); }
-    let _ = exit_input.send(InputEvent::WindowClose { emacs_frame_id: 0 });
+    // A live evaluator sees end-of-input and a separate interrupt. A fake
+    // window close would ask it to confirm quitting on a dead display,
+    // or to hide just one window of a server. Never wait for queue space.
+    if let Some(exit_input) = exit_input {
+        let _ = exit_input.try_send(InputEvent::WindowClose { emacs_frame_id: 0 });
+    }
     result
 }
 

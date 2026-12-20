@@ -3951,6 +3951,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wgpu",
+ "x11-dl",
  "x11rb",
 ]
 

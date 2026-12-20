@@ -51,7 +51,7 @@ pub enum Verdict {
 
 /// The session's end, from how the render loop on the main thread ended
 /// (HOST) and the evaluator's VERDICT. The display's own failure is the
-/// cause whatever the evaluator then did with the close it was sent; an
+/// cause whatever the evaluator did during emergency shutdown. An
 /// end the evaluator asked for is its own.
 pub fn session(host: Result<RenderLoopExit, RenderLoopError>, verdict: Verdict) -> Exit {
     let evaluator = |otherwise: Exit| match verdict {
@@ -73,8 +73,14 @@ pub fn session(host: Result<RenderLoopExit, RenderLoopError>, verdict: Verdict) 
     }
 }
 
-/// Whether HOST's end comes from the evaluator, whose verdict is then worth
-/// waiting for: it sends it before it lets the loop end.
+/// Native startup can fail with the evaluator blocked in stdin. Only
+/// a running display's failure gives the evaluator time to save its work.
+pub fn display_failed(host: &Result<RenderLoopExit, RenderLoopError>) -> bool {
+    matches!(host, Err(RenderLoopError::EventLoop(_))
+        | Ok(RenderLoopExit::Finished(Some(RenderShutdownReason::NativeWindowDestroyed | RenderShutdownReason::GpuLost))))
+}
+
+/// The evaluator sends its verdict before it lets the loop end.
 pub fn evaluator_ended(host: &Result<RenderLoopExit, RenderLoopError>) -> bool {
     matches!(host, Ok(RenderLoopExit::Finished(Some(RenderShutdownReason::EvaluatorShutdown) | None)))
 }
@@ -197,8 +203,20 @@ mod tests {
         assert_eq!(value, json!({"reason": "kill-emacs", "detail": "a \"quoted\"\nline", "status": 3}));
     }
 
-    /// A lost display is the cause, even when the evaluator has since
-    /// handled the close it was sent and ended cleanly.
+    #[test]
+    fn only_fatal_loss_of_a_running_display_requests_saving() {
+        let finished = |reason| Ok(RenderLoopExit::Finished(Some(reason)));
+        assert!(display_failed(&Err(RenderLoopError::EventLoop("broken pipe".into()))));
+        assert!(display_failed(&finished(RenderShutdownReason::GpuLost)));
+        assert!(display_failed(&finished(RenderShutdownReason::NativeWindowDestroyed)));
+        for startup in [Err(RenderLoopError::StartupInterrupted("no display".into())),
+                        Ok(RenderLoopExit::GpuStartupCancelled), finished(RenderShutdownReason::StartupCancelled)] {
+            assert!(!display_failed(&startup) && !evaluator_ended(&startup));
+        }
+        assert!(!display_failed(&finished(RenderShutdownReason::EvaluatorShutdown)));
+    }
+
+    /// The display failure wins even when the evaluator ended cleanly.
     #[test]
     fn a_lost_display_wins_over_the_evaluators_end() {
         let end = session(Err(RenderLoopError::EventLoop("Exit Failure: 71".into())), ended("window-close", 0));
