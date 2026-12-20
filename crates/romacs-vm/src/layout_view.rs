@@ -502,7 +502,7 @@ impl Vm {
             let reply = vm.layout_call(|host| host.query(&view, &ctx, &columns, q))?;
             // Clipped rows still publish each hard-line head and resolve its
             // prefix. The undecorated width is an upper bound on text needed.
-            if !matches!(reply, Some(Reply::Clipped(_))) && view.decorations.take().is_some_and(|reads| reads.intersects(text)) {
+            if !matches!(reply, Some(Reply::Clipped(_))) && view.decorations.take().is_some_and(|reads| reads.intersects(vm, text)) {
                 return Ok((None, None, None));
             }
             Ok((reply, view.prefixes.take(), view.face_queries()))

@@ -268,3 +268,90 @@ fn prefix_aliases_explicit_limits_and_empty_end_overlay() {
     let expected = 701 * column;
     assert_eq!(h.eval(&format!("(car (window-text-pixel-size nil 1 2 {}))", expected + column)), expected.to_string());
 }
+
+#[test]
+fn single_row_ranges_use_logical_advances_even_when_scrolled() {
+    for width in [460, 900] {
+        let mut h = hosted_with(Some((width, 450)));
+        for (dir, body) in [("right-to-left", "אבג"), ("left-to-right", "abc")] {
+            h.eval(&format!(r#"(progn (erase-buffer) (setq auto-hscroll-mode nil)
+                (set (make-local-variable 'line-prefix) ">")
+                (set (make-local-variable 'bidi-paragraph-direction) '{dir})
+                (insert "{body}") (goto-char 1) (set-window-start nil 1) (set-window-hscroll nil 0))"#));
+            let expected = h.eval("(- (car (window-text-pixel-size nil 1 4)) (car (window-text-pixel-size nil 1 2)))");
+            assert!(expected.parse::<i32>().unwrap() > 0);
+            for scroll in [0, 2] {
+                h.eval(&format!("(set-window-hscroll nil {scroll})"));
+                assert_eq!(h.eval("(car (window-text-pixel-size nil 2 2))"), "0", "{dir} {width} {scroll}");
+                assert_eq!(h.eval("(car (window-text-pixel-size nil 2 4))"), expected, "{dir} {width} {scroll}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_head_only_prefix_still_breaks_a_range_starting_later() {
+    let mut h = hosted();
+    h.eval(r#"(progn (erase-buffer) (setq truncate-lines nil truncate-partial-width-windows nil word-wrap nil)
+        (insert (make-string 120 ?x)) (put-text-property 1 2 'line-prefix "        ")
+        (goto-char 1) (set-window-start nil 1))"#);
+    let paint = h.paint();
+    let to = paint.rows[1].start + 4;
+    let size = format!("(window-text-pixel-size nil 2 {to})");
+    let head_only = h.eval(&size);
+    assert_eq!(h.eval(&format!("(cdr {size})")), px::truncate(paint.rows[0].height + paint.rows[1].height).to_string());
+    h.eval(r#"(put-text-property 1 (point-max) 'line-prefix "        ")"#);
+    assert_eq!(h.eval(&size), head_only);
+}
+
+#[test]
+fn forced_window_start_counts_continuations_from_the_requested_byte() {
+    let mut h = hosted();
+    h.eval(r#"(progn (erase-buffer) (setq truncate-lines nil truncate-partial-width-windows nil word-wrap nil)
+        (set (make-local-variable 'line-prefix) " ")
+        (set (make-local-variable 'wrap-prefix) "        ")
+        (insert (make-string 5000 ?x)) (goto-char 5) (set-window-start nil 5))"#);
+    let update = h.eval("(window-end nil t)");
+    let paint = h.paint();
+    assert_eq!(paint.rows[0].start, 4);
+    assert_eq!(update, h.eval("(window-end)"));
+}
+
+#[test]
+fn warm_prefix_observes_mutable_invisibility() {
+    let mut h = hosted();
+    h.eval(r#"(progn (erase-buffer) (insert "x") (goto-char 1) (setq inv (list 'hide))
+        (set (make-local-variable 'buffer-invisibility-spec) (list 'hide))
+        (set (make-local-variable 'line-prefix) (propertize "A" 'invisible inv)))"#);
+    assert_eq!(text_rows(&h.paint())[0], "x");
+    h.eval("(setcar inv 'other)");
+    let warm = text_rows(&h.paint());
+    assert_eq!(warm[0], "Ax");
+    h.eval(r#"(progn (insert "z") (delete-char -1))"#);
+    assert_eq!(text_rows(&h.paint()), warm);
+}
+
+#[test]
+fn neutral_prefix_follows_the_paragraph_unless_reordering_is_disabled() {
+    let mut h = hosted();
+    h.eval(r#"(progn (erase-buffer) (insert "אבג") (goto-char 1)
+        (set (make-local-variable 'bidi-paragraph-direction) 'right-to-left)
+        (set (make-local-variable 'line-prefix) "> "))"#);
+    for (enabled, prefix, expected) in [("t", "> ", " >"), ("t", "ABC", "ABC"), ("nil", "אבג", "אבג")] {
+        h.eval(&format!("(progn (set (make-local-variable 'bidi-display-reordering) {enabled}) (setq line-prefix \"{prefix}\"))"));
+        h.paint();
+        assert_eq!(physical_prefix(&mut h).iter().map(|c| c.1).collect::<String>(), expected);
+    }
+}
+
+#[test]
+fn motion_rechecks_the_destination_line_for_prefixes() {
+    let mut h = hosted();
+    h.eval(r#"(progn (erase-buffer) (setq truncate-lines nil truncate-partial-width-windows nil word-wrap nil)
+        (insert "x\n" (make-string 120 ?y)) (put-text-property 3 4 'line-prefix "        ")
+        (goto-char 1) (set-window-start nil 1))"#);
+    let paint = h.paint();
+    assert!(text_rows(&paint)[1].starts_with("        y"));
+    assert_eq!(h.eval("(progn (vertical-motion '(10 . 1)) (point))"), "5");
+    assert_eq!(h.eval("(progn (goto-char 1) (vertical-motion 2) (point))"), (paint.rows[2].start + 1).to_string());
+}

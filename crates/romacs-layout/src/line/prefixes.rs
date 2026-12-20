@@ -73,7 +73,7 @@ impl LineView {
                         for &(ch, face) in chars {
                             glyphs.push((ch, self.slot(face.0, table, faces, fonts)?));
                         }
-                        let script = Script::new(chars, table, faces, fonts)?;
+                        let script = Script::new(chars, self.direction != super::Direction::Disabled, table, faces, fonts)?;
                         Ok(Decoration::Text(Rc::new(PrefixText { chars: glyphs.into(), script })))
                     }
                 }

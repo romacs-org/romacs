@@ -12,8 +12,8 @@ pub(crate) struct Script {
 }
 
 impl Script {
-    pub(crate) fn new(chars: &[(char, FaceHandle)], table: &mut Table, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<Option<Rc<Self>>, String> {
-        if chars.iter().all(|(ch, _)| ch.is_ascii()) { return Ok(None); }
+    pub(crate) fn new(chars: &[(char, FaceHandle)], enabled: bool, table: &mut Table, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<Option<Rc<Self>>, String> {
+        if !enabled || chars.iter().all(|(ch, _)| ch.is_ascii()) { return Ok(None); }
         let text: String = chars.iter().map(|&(ch, _)| ch).collect();
         if crate::bidi::simple(&text)? { return Ok(None); }
         let mut view = LineView::default();
@@ -43,12 +43,14 @@ impl Script {
         size_of_val(self) + size_of_val(self.order.as_slice()) + self.shaped.bytes()
     }
 
-    /// The walker advances from the right edge on an RTL line. Reverse
-    /// the traversal, keeping the prefix's physical order unchanged.
-    pub(crate) fn cells<'a, T: Copy>(script: Option<&'a Self>, chars: &[T], rtl: bool, mut put: impl FnMut(T, Option<&'a ShapedCell>) -> bool) {
+    /// The RTL walker advances from the right. Neutral punctuation and
+    /// spaces follow that direction. Keep resolved runs in physical order.
+    pub(crate) fn cells<'a, T: Copy>(script: Option<&'a Self>, chars: &[(char, T)], rtl: bool, mut put: impl FnMut((char, T), Option<&'a ShapedCell>) -> bool) {
+        use unicode_bidi::{BidiClass::{AN, EN, L}, bidi_class};
         let n = script.map_or(chars.len(), |s| s.order.len());
+        let reverse = rtl && (script.is_some() || chars.iter().any(|&(ch, _)| matches!(bidi_class(ch), L | EN | AN)));
         for i in 0..n {
-            let i = if rtl { n - 1 - i } else { i };
+            let i = if reverse { n - 1 - i } else { i };
             let (index, shape) = script.map_or((i, None), |s| {
                 let (index, byte) = s.order[i];
                 (index, s.shaped.cell(byte))

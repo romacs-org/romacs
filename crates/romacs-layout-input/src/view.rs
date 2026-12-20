@@ -239,7 +239,9 @@ pub enum Query {
     /// limit at a soft wrap. ANCHOR is the window start, as in Rows.
     RowEnd { from: usize, anchor: usize, exclusive: bool },
     /// Lay out rows from `from` through `to`, stopping once `y >= y_limit` if set.
-    RowsBetween { from: usize, to: usize, y_limit: Option<f32> },
+    /// With `row_start`, restart at FROM as painting a viewport does.
+    /// Otherwise a mid-line measurement keeps the line's prefix and breaks.
+    RowsBetween { from: usize, to: usize, y_limit: Option<f32>, row_start: bool },
     /// Find the byte offset at `goal` on the single row starting at `row_start`.
     PositionAt { row_start: usize, goal: Goal },
     /// Hit-test text-area coordinates `(x, y)` in a window starting at `win_start`.

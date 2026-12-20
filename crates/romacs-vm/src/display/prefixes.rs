@@ -113,6 +113,7 @@ impl Vm {
             let place = text.place_at_byte(&self.store_pool, at)?;
             let face = self.annotation_resolve(&place, Key::FACE.symbol())?;
             let invisible = self.annotation_resolve(&place, Key::INVISIBLE.symbol())?;
+            self.note_read(invisible);
             if invisible == Value::NIL || crate::prim::Leaf::new(self).invisible_kind(invisible).map_err(crate::forwarded::fault_text)? == 0 {
                 self.note_read(face);
                 let handle = self.face_handle(self.face_table(&shown.table), &mut shown.merged, face);

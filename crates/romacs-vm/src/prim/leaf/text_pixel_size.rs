@@ -177,7 +177,7 @@ impl Leaf<'_> {
             }
             let shown = vm.shown_query_width(window, buffer, from..to, None, width)?;
             let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
-            let q = Query::RowsBetween { from: shown.display_byte(from), to: end, y_limit };
+            let q = Query::RowsBetween { row_start: false, from: shown.display_byte(from), to: end, y_limit };
             let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
             vm.native_poll_text()?;
             let rows = span.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
@@ -592,7 +592,7 @@ fn measure_plain_span(
             let line = b.line_of_byte(ByteOffset(cur))?;
             b.byte_of_line(line + CHUNK_LINES).map_or(to, |next| next.0.min(to))
         };
-        let q = Query::RowsBetween { from: cur, to: chunk_end, y_limit: rem_limit };
+        let q = Query::RowsBetween { row_start: false, from: cur, to: chunk_end, y_limit: rem_limit };
         let Some(Reply::RowsBetween(span)) = vm.query_plain(window, buffer, opts, q)? else { return Ok(None) };
         vm.native_poll_text()?;
         widest = widest.max(span.widest);

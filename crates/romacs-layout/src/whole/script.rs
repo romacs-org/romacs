@@ -27,7 +27,7 @@ impl<'a> Scripts<'a> {
         snapshot.prefixes.iter().map(|run| {
             let [line, wrap] = [run.line.as_deref(), run.wrap.as_deref()].map(|p| match p {
                 Some(romacs_layout_input::Prefix::Text(chars)) =>
-                    crate::line::PrefixScript::new(chars, &mut self.table, &mut self.faces, &mut Fonts::Resolver(resolver)),
+                    crate::line::PrefixScript::new(chars, snapshot.bidi.enabled(), &mut self.table, &mut self.faces, &mut Fonts::Resolver(resolver)),
                 _ => Ok(None),
             });
             Ok([line?, wrap?])

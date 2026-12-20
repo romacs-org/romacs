@@ -9,11 +9,11 @@
 One line each; no code handles them (motion design, owner 2026-12-03).
 
 - FROM as (POS . VERTICAL-OFFSET): the offset moves nothing; the three-element answer still names POS.
-- FROM inside a row measures from that row's start; TO inside a word under `word-wrap` measures the row as painted.
+- With prefixes, a single-row range starting inside a line measures the logical advance from FROM. A range spanning multiple rows uses their full widths. TO inside a word under `word-wrap` measures the row as painted.
 - `display` strings, overlay strings, invisibility specs and ellipses inside a measured range measure as painted.
 - `:align-to`, `:relative-width` and wide `(space ...)` stretches measure as painted.
 - Rows draw and measure `line-prefix` and `wrap-prefix` strings with faces and `(space ...)` stretches. Prefix strings stop at a newline. Invisible runs are omitted. Only whole-string display replacements by a string or space are supported. Image prefixes are omitted. A prefix leaves at least one column for text.
-- Batch cells: control characters, TABs and wide characters at a row's edge; the column a `split-window` border takes; horizontal scrolling.
+- Batch cells: control characters, TABs and wide characters at a row's edge; the column a `split-window` border takes, and horizontal scrolling. For example, with `line-prefix` set to `">"`, text `abc` and two columns of horizontal scroll, ranges 2..2 and 2..4 measure zero and two cells. Pinned GNU batch reports one and three at X-LIMIT 40.
 - Y-LIMIT with IGNORE-LINE-AT-END: Y-LIMIT alone limits the height.
 - A truncated line measured to its newline counts its own row only (GNU counts the next row too).
 - A continued line is as wide as its widest painted row (GNU: the last visible x, under `word-wrap` too).

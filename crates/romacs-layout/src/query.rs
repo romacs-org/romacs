@@ -50,9 +50,9 @@ impl LayoutEngine {
                 }
                 Query::Rows { from, n, anchor, row_start } => Reply::Rows(pass.rows(kept, clamp(from), n, anchor, row_start)?),
                 Query::RowEnd { from, anchor, exclusive } => Reply::PositionAt(pass.row_end(kept, clamp(from), anchor, exclusive)?),
-                Query::RowsBetween { from, to, y_limit } => {
+                Query::RowsBetween { from, to, y_limit, row_start } => {
                     let from = clamp(from);
-                    Reply::RowsBetween(pass.rows_between(kept, from, to.clamp(from, bounds.end), y_limit)?)
+                    Reply::RowsBetween(pass.rows_between(kept, from, to.clamp(from, bounds.end), y_limit, row_start)?)
                 }
                 Query::PositionAt { row_start, goal } => Reply::PositionAt(pass.position_at(kept, clamp(row_start), goal)?),
                 Query::PositionAtXy { win_start, x, y } => Reply::PositionAtXy(pass.hit_xy(kept, clamp(win_start), x, y)?),
@@ -393,6 +393,15 @@ impl LineHandle {
         let (row, next, _, _) = drawn(&mut walk, &standing, &standing.state, &Ask { starting: true, keep_stops: true, ..Ask::default() }, false)?;
         self.kind = LineKind::Direct { line, rows: vec![(row, next)] };
         Ok(())
+    }
+
+    /// The unscrolled advance before AT, including the row prefix. A
+    /// visual caret may instead sit at the far edge of a reordered run.
+    fn pen_at(&self, restart: &Restart, at: usize, kept: &mut Kept) -> Result<f32, String> {
+        let (line, offset) = self.sample(restart.at, kept);
+        let local = Restart { at: restart.at - offset, ..*restart };
+        let mut walk = Walk { line: &line, context: &self.context, faces: kept.faces, fonts: kept.fonts.reborrow() };
+        Ok(crate::rows::standing_at(&mut walk, &local, at - offset, false)?.x)
     }
 
     fn shift(&self, kept: &Kept) -> f32 {

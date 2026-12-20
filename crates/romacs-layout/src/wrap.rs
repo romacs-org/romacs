@@ -141,7 +141,7 @@ impl Shift {
 pub(crate) struct Standing {
     pub(crate) state: Restart,
     x0: f32,
-    x: f32,
+    pub(crate) x: f32,
     has_glyph: bool,
     cut: Option<f32>,
     /// Byte of the composed sequence from this row's start, when seen.
