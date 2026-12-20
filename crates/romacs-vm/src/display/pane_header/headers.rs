@@ -16,7 +16,7 @@ pub(super) type Motion = (i64, i64, u64, Option<i64>, u32);
 type Content = (u64, u64);
 
 /// Both the full header and its embedded band track string formats by
-/// their inputs. Lisp forms and symbols can read arbitrary state, so
+/// their inputs. Lisp forms, symbols and `%@` can read arbitrary state, so
 /// their expansion belongs to just one redisplay.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum LineDependency<T> {
@@ -178,9 +178,9 @@ impl Vm {
         let placement = self.window_header_placement(window)?;
         let (format, mut motion) = if placement == HeaderPlacement::EmbedHeaderLine && has_builtin(&state.spec, Builtin::HeaderLine) {
             let format = self.raw_header_line_format(window)?;
-            if self.str_view(format).is_some() {
-                (Some(LineDependency::String(self.content_key(format))), self.header_line_motion(window, format)?)
-            } else { (Some(LineDependency::Lisp(state.slow.line_cycle)), None) }
+            if self.header_line_reads_lisp(format) {
+                (Some(LineDependency::Lisp(state.slow.line_cycle)), None)
+            } else { (Some(LineDependency::String(self.content_key(format))), self.header_line_motion(window, format)?) }
         } else { (None, None) };
         if motion.is_none() && state.spec.iter().any(|i| matches!(i, BarItem::Builtin(Builtin::Position | Builtin::Selection, _))) {
             motion = Some(self.window_motion(window)?);
@@ -191,6 +191,17 @@ impl Vm {
             mode: (self.bar_known(Known::ModeName, buf).map(|v| self.content_key(v))?, self.bar_known(Known::VcMode, buf).map(|v| self.content_key(v))?, self.buffer_process_key(buf)),
             vars, frame_wide, motion, header_line: (placement, format),
         })
+    }
+
+    /// `%@` calls `file-remote-p`. Consume the width and one specifier
+    /// after each percent as `ml_expand_string` does, including `%%`.
+    pub(super) fn header_line_reads_lisp(&self, format: Value) -> bool {
+        let Some(text) = self.str_view(format) else { return true };
+        let mut bytes = text.bytes().iter();
+        while bytes.any(|&b| b == b'%') {
+            if bytes.find(|b| !b.is_ascii_digit()) == Some(&b'@') { return true; }
+        }
+        false
     }
 
     /// Where WINDOW's point, region and text are for a format string

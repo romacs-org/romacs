@@ -912,6 +912,33 @@ fn an_embedded_eval_follows_a_timer_without_a_mode_line_update() {
 }
 
 #[test]
+fn an_embedded_remote_indicator_follows_only_a_directory_change() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn
+        (defun header-remote (&rest _) "/header-test:")
+        (put 'header-remote 'operations '(file-remote-p))
+        (setq file-name-handler-alist '(("^/header-test:" . header-remote))))"#);
+    for (format, local, remote) in [("%@", "-", "@"), ("%%%2@", "%-", "%@"), ("%%@", "%@", "%@")] {
+        eval(&mut vm, &format!(r#"(setq-local default-directory "/tmp/" header-line-format "{format}")"#));
+        let shown = snapshot(&mut vm);
+        assert_eq!(embedded(&shown.pane_headers.as_ref().unwrap().headers[0]).as_deref(), Some(local));
+        let accepted = vm.display_acceptance().unwrap();
+        eval(&mut vm, r#"(setq default-directory "/header-test:/tmp/")"#);
+        let before = vm.mode_line_evals();
+        let stale = vm.display_stale(&shown, &accepted).unwrap();
+        assert_eq!(vm.mode_line_evals(), before);
+        assert_eq!(embedded(&headers(&mut vm).headers[0]).as_deref(), Some(remote), "{format}");
+        if format == "%%@" {
+            assert_eq!(vm.mode_line_evals(), before);
+            assert_eq!(stale, romacs_vm::Staleness::Current);
+        } else {
+            assert_eq!(vm.mode_line_evals(), before + 1);
+            assert_eq!(stale, romacs_vm::Staleness::Outdated("pane headers"));
+        }
+    }
+}
+
+#[test]
 fn only_a_shown_lisp_header_line_needs_a_cycle_for_an_untracked_change() {
     let mut vm = session("pill");
     eval(&mut vm, r#"(defvar label "first")"#);

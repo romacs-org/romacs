@@ -419,12 +419,14 @@ impl Vm {
         let room = bar.columns.saturating_sub(bar.left + embed::ROOM);
         if !bar.embedded || room < 4 { return Ok(()); }
         let format = self.raw_header_line_format(bar.owner)?;
-        let key = if self.str_view(format).is_some() {
+        let key = if self.header_line_reads_lisp(format) {
+            LineDependency::Lisp(bar.slow.line_cycle)
+        } else {
             let motion = self.header_line_motion(bar.owner, format)?;
             let name = if motion.is_some() { super::name_hash(self.buffer_state(bar.buffer)?.name.as_deref()) } else { 0 };
             LineDependency::String((bar.window, bar.buffer.0, self.content_key(format), self.mode_line_stamp(bar.buffer),
-                             self.gc.stats.collections, bar.columns, motion, name))
-        } else { LineDependency::Lisp(bar.slow.line_cycle) };
+                                    self.gc.stats.collections, bar.columns, motion, name))
+        };
         let form = self.mode_line_form(format);
         let band = self.cached_band(&mut bar.slow.header_line, key, &mut bar.owner, &mut bar.buffer, bar.columns, |_, _| Ok(Some(form)))?;
         embed::normalize(band);
