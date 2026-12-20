@@ -84,7 +84,7 @@ pub(super) fn edge_families(policy: ModifierPolicy) -> EdgeFamilies {
     ]
 }
 
-/// AppKit has a single set of menu equivalents for both Command keys.
+/// `AppKit` has a single set of menu equivalents for both Command keys.
 /// When only one side belongs to the system, restore them while it is held.
 fn keep_menu_keys(policies: &ModifierPolicies, mods: Modifiers) -> bool {
     policies.menu_keeps_command_keys() || policies.ordinary.command_is_the_systems(raw_modifiers(mods))
