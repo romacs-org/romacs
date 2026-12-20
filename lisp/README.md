@@ -44,8 +44,22 @@ From Lisp, try the same check directly.
 
 For whole modules pass `file` or a nonempty `files` array. Use absolute
 paths or set `worktree` for relative paths. File access requires full
-access. A pooled worker reads local UTF-8 files from disk, shares plain
-defuns across inputs and checks calls against its own loaded definitions.
+access. Supply dependency paths in an optional nonempty `context` array
+to index those libraries without checking their bodies. For example,
+
+```json
+{"file":"lisp/org/org.el","context":["lisp/org/org-element.el","lisp/org/org-macs.el"]}
+```
+
+A pooled worker reads local UTF-8 files. The first indexed function wins,
+with targets ahead of dependencies. A context read error fails the request.
+The worker recognizes ordinary structure accessors and checks direct calls
+inside defsubst, cl-defun, cl-defmethod and cl-defgeneric bodies. Argument
+defaults, specializers and arbitrary macro bodies can escape inspection.
+Generic methods can accept different arguments, so a generic declaration
+alone imposes no arity. A bound variable can also have a function in a
+separate library. File reviews flag this ambiguity as a warning.
+An undefined warning means the inputs and worker lack a known definition.
 It never loads the targets or expands their macros. For definitions changed
 since the worker image, run the Lisp check above in the defining VM.
 Reader labels and named character escapes are unsupported. A file read
@@ -53,7 +67,9 @@ finding marks where analysis stopped. Trusted `tools/romacs-lint` loads
 and expands code for deeper checking.
 
 Read each finding's rule, level, top-level line, symbol, message and
-optional file. For input larger than a request, use paths. For replies
+optional file. Repeated file warnings and hints share one record with
+`lines` listing every occurrence, including the first. Errors stay separate.
+For input larger than a request, use paths. For replies
 larger than a frame, pass each `nextCursor` as `cursor` alone until absent.
 Pages share the original result, expire after ten idle minutes and never
 truncate a finding. Join successive `fragment` strings through
