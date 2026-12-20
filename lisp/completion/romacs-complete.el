@@ -109,6 +109,9 @@ It inherits from `minibuffer-local-map'."
 (defvar-local romacs-complete--reader-map nil
   "Keymap to restore if the mode is disabled during a read.")
 
+(defvar-local romacs-complete--reader-locals nil
+  "Reader settings to restore as (VARIABLE . VALUE) or an inherited VARIABLE.")
+
 ;;;; Minibuffer updates
 
 (defun romacs-complete--order-candidates (all field file default)
@@ -246,8 +249,10 @@ them: for a table whose candidates change while it is open."
   (remove-hook 'minibuffer-setup-hook #'romacs-complete--setup)
   ;; Romacs: icomplete, when the user enables it, owns its minibuffers.
   (when (and romacs-complete-mode (not (bound-and-true-p icomplete-mode)))
-    (dolist (var romacs-complete--locals)
-      (set (make-local-variable (car var)) (cdr var)))
+    (pcase-dolist (`(,variable . ,value) romacs-complete--locals)
+      (push (if (local-variable-p variable) (cons variable (symbol-value variable)) variable)
+            romacs-complete--reader-locals)
+      (set (make-local-variable variable) value))
     (setq-local romacs-complete--reader-map (current-local-map)
                 romacs-complete--input t
                 romacs-complete--file-preview romacs-complete-file-preview
@@ -531,6 +536,11 @@ Exit with current input if prefix ARG is given."
     (delete-overlay romacs-complete--count-ov)
     (kill-local-variable 'romacs-complete--count-ov)
     (kill-local-variable 'romacs-complete--input)
+    (dolist (entry romacs-complete--reader-locals)
+      (if (consp entry)
+          (set (make-local-variable (car entry)) (cdr entry))
+        (kill-local-variable entry)))
+    (kill-local-variable 'romacs-complete--reader-locals)
     (when (eq (current-local-map) romacs-complete-map)
       (use-local-map romacs-complete--reader-map))))
 
