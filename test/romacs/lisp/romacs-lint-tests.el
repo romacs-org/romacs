@@ -363,6 +363,14 @@ variables does not."
     (should (memq 'romacs-lint--state (callees "(defun f (x) (save-excursion (car x)))")))
     (should (memq 'romacs-lint--state (callees "(defun f (fill-column) (car fill-column))")))))
 
+(ert-deftest romacs-lint-tests-accessor-command ()
+  (cl-letf (((symbol-function 'lint-census-run) (lambda () (interactive))))
+    (let ((findings (romacs-lint-tests--lint
+                     romacs-lint-tests--cookie
+                     "(require 'cl-lib)"
+                     "(cl-defstruct lint-census run)")))
+      (should (romacs-lint-tests--some "warning: .*lint-census-run.*command" findings)))))
+
 (ert-deftest romacs-lint-tests-struct-layout ()
   "A struct laid out other than its base is a hint; the same layout is not."
   (let ((base (car (romacs-lint-modules-read "(cl-defstruct (thing (:copier nil)) \"A thing.\" a (b 1) c)")))

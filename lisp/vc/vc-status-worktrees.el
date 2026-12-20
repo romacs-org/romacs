@@ -152,7 +152,7 @@ Return (:shown :probe :more :total :active :agents :trunk)."
 (defun vc-status-worktrees--recompute ()
   "Recompute `vc-status-worktrees--summary' from raw data, owners and probes."
   (when (and vc-status-worktrees--raw (not (plist-get vc-status-worktrees--raw :error)))
-    (let* ((backend (vc-change-backend vc-change--change))
+    (let* ((backend (vc-change-backend-name vc-change--change))
            (root (vc-change-root vc-change--change))
            (main (or vc-status-worktrees--main-root root))
            (worktrees (plist-get vc-status-worktrees--raw :worktrees))
@@ -223,7 +223,7 @@ Return (:shown :probe :more :total :active :agents :trunk)."
 
 (defun vc-status-worktrees--probe-shown (gen)
   "Probe uncommitted dirty state and detached counts for candidate rows."
-  (let* ((backend (vc-change-backend vc-change--change))
+  (let* ((backend (vc-change-backend-name vc-change--change))
          (main (or vc-status-worktrees--main-root (vc-change-root vc-change--change)))
          (trunk vc-status-worktrees--trunk))
     (dolist (row (or (plist-get vc-status-worktrees--summary :probe)
@@ -273,7 +273,7 @@ Return (:shown :probe :more :total :active :agents :trunk)."
   "Refresh worktree information asynchronously; call ON-CHANGE on updates."
   (vc-status-worktrees-stop)
   (setq vc-status-worktrees--on-change on-change)
-  (let* ((backend (vc-change-backend vc-change--change))
+  (let* ((backend (vc-change-backend-name vc-change--change))
          (root (vc-change-root vc-change--change)))
     (when (and (vc-find-backend-function backend 'review-work)
                (vc-find-backend-function backend 'review-trunk))
@@ -328,7 +328,7 @@ changes when no commits are ahead, or open its status when clean."
          (trunk vc-status-worktrees--trunk)
          (ahead (or (plist-get row :ahead) 0))
          (dirty (memq (plist-get row :dirty) '(modified untracked)))
-         (backend (vc-change-backend vc-change--change))
+         (backend (vc-change-backend-name vc-change--change))
          (buffer (current-buffer))
          (action (cl-incf vc-status-worktrees--action)))
     (cond

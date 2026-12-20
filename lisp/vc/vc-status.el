@@ -76,7 +76,7 @@
                                     ('staged (list head :index))
                                     ('conflict (list head :worktree))
                                     (_ (list :index :worktree)))))
-      (vc-change--make :root (vc-status--root) :backend (vc-change-backend vc-change--change)
+      (vc-change--make :root (vc-status--root) :backend-name (vc-change-backend-name vc-change--change)
                        :base base :target target))))
 
 (defun vc-status--files (kind)
@@ -460,7 +460,7 @@ A write under way is never stopped; the read after one is, ending it."
   (let ((view (current-buffer)) (change vc-change--change))
     (vc-change-write
      verb (lambda ()
-            (apply #'vc-call-backend (vc-change-backend change) fn (vc-change-root change)
+            (apply #'vc-call-backend (vc-change-backend-name change) fn (vc-change-root change)
                    (append args (list (vc-change-write-callback
                                        view (lambda (error) (vc-change-applied view change verb error))))))))))
 
@@ -569,7 +569,7 @@ argument), the Untracked section's too.  Conflicts are left alone."
     (cond ((not (string-suffix-p "/" file))
            (when (y-or-n-p (format "Delete %s? " file)) (vc-status--delete status change (list file))))
           (t (message "Listing the untracked files in %s..." file)
-             (vc-call-backend (vc-change-backend change) 'untracked-files (vc-status--root) file
+             (vc-call-backend (vc-change-backend-name change) 'untracked-files (vc-status--root) file
                               (lambda (files error)
                                 (run-at-time 0 nil #'vc-status--confirm-delete status change file files error)))))))
 
@@ -759,7 +759,7 @@ One buffer per repository root; showing it again reads the status again."
     (with-current-buffer buffer
       (unless (derived-mode-p 'vc-status-mode)
         (vc-status-mode)
-        (setq vc-change--change (vc-change--make :root root :backend backend) default-directory root)
+        (setq vc-change--change (vc-change--make :root root :backend-name backend) default-directory root)
         (hack-dir-local-variables-non-file-buffer)
         (vc-status--render))
       (vc-status-refresh))

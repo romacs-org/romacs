@@ -66,6 +66,17 @@ Reader labels and named character escapes are unsupported. A file read
 finding marks where analysis stopped. Trusted `tools/romacs-lint` loads
 and expands code for deeper checking.
 
+When a review or a failed check finds a recurring Lisp mistake, preserve
+the failing example and a correct counterpart. Put the detection in a shared
+lint rule when source provides enough evidence. Exercise both the agent
+and trusted file paths. Keep a behavioral test at the owner for failures
+that depend on execution, including callback order and buffer lifetime.
+
+For example, `accessor-command` warns when a generated structure accessor
+would replace a command visible to the checker. The trusted batch records
+commands before loading the files. Rename the slot or set `:conc-name`.
+A command defined only later in the batch can escape this check.
+
 For quick design feedback, `romacs_lint` checks multiline drafts and files
 with the same [counter](../etc/romacs_lisp_style.py) as `smells.py`.
 `long-function` flags more than 40 code lines, excluding comments, blanks,

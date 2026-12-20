@@ -5,6 +5,21 @@
 (require 'ert)
 (require 'romacs-lint-snippet)
 
+(ert-deftest romacs-lint-definition-command-collision ()
+  (romacs-lint-code "(cl-defstruct (example (:conc-name . 1)) field) (cl-defstruct . 1) (cl-defstruct (example . 1) field)")
+  (require 'vc)
+  (dolist (code '("(cl-defstruct vc-change root backend)"
+                  "(cl-defstruct (vc-change (:conc-name)) backend)"
+                  "(cl-defstruct (example (:conc-name vc-change-)) backend)"))
+    (let ((items (plist-get (romacs-lint-code code) :findings)))
+      (should (cl-find-if (lambda (item)
+                            (and (equal (plist-get item :rule) "accessor-command")
+                                 (equal (plist-get item :symbol) "vc-change-backend")))
+                          items))))
+  (should-not (cl-find "accessor-command"
+                       (plist-get (romacs-lint-code "(cl-defstruct vc-change backend-name)") :findings)
+                       :key (lambda (item) (plist-get item :rule)) :test #'equal)))
+
 (ert-deftest romacs-lint-definition-bodies ()
   (dolist (code '("(cl-defgeneric seq-length (sequence) \"doc\" (length))"
                   "(cl-defgeneric f (x) (:method :after ((x (eql foo))) (length)))"

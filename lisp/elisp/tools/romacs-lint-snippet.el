@@ -148,6 +148,7 @@ Before applying edits check buffer liveness and modification tick.")))))
 
 (defun romacs-lint-snippet--form (form own targets emit)
   "Check FORM with local definitions OWN and TARGETS, passing findings to EMIT."
+  (romacs-lint-modules-check-accessors form emit)
   (let ((events (condition-case nil
                     (romacs-lint-snippet--events form own)
                   (wrong-type-argument
@@ -174,13 +175,9 @@ Before applying edits check buffer liveness and modification tick.")))))
 
 (defun romacs-lint-snippet--struct (form own)
   "Index ordinary cl-defstruct FORM in OWN without expanding it."
-  (let* ((head (cadr form))
-         (name (or (car-safe head) head))
-         (raw (cdr-safe head))
-         (options (and (proper-list-p raw)
-                       (mapcar (lambda (x) (if (keywordp x) (list x) x)) raw))))
-    (when (and name (symbolp name) (proper-list-p raw)
-               (cl-every (lambda (x) (and (consp x) (proper-list-p x))) options))
+  (when-let* ((spec (romacs-lint-modules-struct-spec form))
+              (name (car spec)))
+    (let ((options (cdr spec)))
       (cl-labels ((record (fn arity)
                     (when (and fn (symbolp fn) (not (gethash fn own)))
                       (puthash fn arity own))))

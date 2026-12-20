@@ -278,7 +278,7 @@
   "Batch patch dispatch uses hash lookup with first-span-wins, error, and fallback semantics."
   (with-temp-buffer
     (romacs-sections-mode)
-    (let* ((change (vc-change--make :root "/tmp" :backend 'Git :base "A" :target "B"))
+    (let* ((change (vc-change--make :root "/tmp" :backend-name 'Git :base "A" :target "B"))
            (s1 (romacs-sections-insert "f1" :data (list :file "a.el" :change change)))
            (s2 (romacs-sections-insert "f2" :data (list :file "b.el" :change change)))
            (s3 (romacs-sections-insert "f3" :data (list :file "c.el" :change change)))

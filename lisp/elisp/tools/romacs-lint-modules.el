@@ -123,11 +123,52 @@ FILE may be a base's copy outside ROOT, at its path under a lisp/."
 (defun romacs-lint-modules--accessors (name options slots)
   "Return slot accessor names for struct NAME with OPTIONS and SLOTS."
   (let* ((conc (assq :conc-name (cl-remove-if-not #'consp options)))
-         (prefix (cond ((null conc) (format "%s-" name)) ((cadr conc) (format "%s" (cadr conc))) (t ""))))
+         (prefix (cond ((null (cdr conc)) (format "%s-" name)) ((cadr conc) (format "%s" (cadr conc))) (t ""))))
     (cl-loop for slot in (if (stringp (car slots)) (cdr slots) slots)
              for slot-name = (if (consp slot) (car slot) slot)
              when (and slot-name (symbolp slot-name) (not (keywordp slot-name)))
              collect (intern (concat prefix (symbol-name slot-name))))))
+
+(defun romacs-lint-modules-struct-spec (form)
+  "Return the name and normalized options of a supported cl-defstruct FORM."
+  (let* ((head (cadr form))
+         (name (or (car-safe head) head))
+         (raw (cdr-safe head))
+         (options (and (proper-list-p raw)
+                       (mapcar (lambda (x) (if (keywordp x) (list x) x)) raw))))
+    (when (and name (symbolp name) (proper-list-p raw)
+               (cl-every (lambda (x) (and (consp x) (proper-list-p x))) options))
+      (cons name options))))
+
+(defvar romacs-lint-modules--commands nil
+  "Commands visible before trusted lint loads files that could replace them.")
+
+(defun romacs-lint-modules-commands ()
+  "Snapshot command names once per trusted lint batch."
+  (let ((names (make-hash-table :test #'eq)))
+    (mapatoms (lambda (name)
+                (when (and (fboundp name) (ignore-errors (commandp name)))
+                  (puthash name t names))))
+    names))
+
+(defun romacs-lint-modules-check-accessors (form emit)
+  "Report generated accessors of FORM that replace commands via EMIT."
+  (when (and (eq (car-safe form) 'cl-defstruct) (proper-list-p form))
+    (when-let* ((spec (romacs-lint-modules-struct-spec form)))
+      (dolist (fn (romacs-lint-modules--accessors (car spec) (cdr spec) (cddr form)))
+        (when (if romacs-lint-modules--commands
+                  (gethash fn romacs-lint-modules--commands)
+                (commandp fn))
+          (funcall emit "accessor-command" "warning" fn
+                   (format "Generated accessor `%s' shadows an editor command. Rename the slot or set :conc-name." fn)))))))
+
+(defun romacs-lint-modules-accessor-findings (forms)
+  "Return trusted file diagnostics for accessor collisions in FORMS."
+  (let (items)
+    (pcase-dolist (`(,line . ,form) forms)
+      (romacs-lint-modules-check-accessors
+       form (lambda (_rule _level _name message) (push (list line 'warning message) items))))
+    (nreverse items)))
 
 (defun romacs-lint-modules--struct-names (head slots)
   "The names (cl-defstruct HEAD . SLOTS) defines: its type, constructors,
