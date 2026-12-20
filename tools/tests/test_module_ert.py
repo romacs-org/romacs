@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -544,6 +545,28 @@ signal.pause()
         self.assertEqual(result['status'], 'incomplete')
         self.assertEqual(result['reason'], 'interrupted')
         self.assertEqual(result['output'], '')
+
+    def test_parallel_suites_start_large_first_and_report_in_input_order(self):
+        run = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_files']
+        args = SimpleNamespace(store=self.home, selector='t', timeout=120, compiled=False, jobs=2, logs=None)
+        files = [self.home / name for name in ('a.el', 'b.el', 'c.el')]
+        for path, size in zip(files, (1, 5, 5)):
+            path.write_text(' ' * size)
+        submitted, reported = [], []
+        executor = run.__globals__['ThreadPoolExecutor']
+        submit = executor.submit
+
+        def record(pool, fn, path, *args):
+            submitted.append(path)
+            return submit(pool, fn, path, *args)
+
+        with patch.object(executor, 'submit', record), patch.dict(
+                run.__globals__, prepared_store=lambda *a: (None, 'fixture'),
+                run_suite=lambda path, *a: path, report=lambda path, logs: reported.append(path)):
+            results = run(args, files, self.binary, [], lambda: False)
+        self.assertEqual(submitted, [files[1], files[2], files[0]])
+        self.assertEqual(reported, files)
+        self.assertEqual(results, files)
 
     def test_interrupted_run_keeps_started_files_and_no_success_summary(self):
         first, ready, logs = self.home / 'first.el', self.home / 'ready', self.home / 'logs'

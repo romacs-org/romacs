@@ -338,6 +338,21 @@ def runtime_directory():
         return tempfile.TemporaryDirectory(prefix='rte-', dir='/tmp')
 
 
+def dispatch_order(files, jobs):
+    """Start larger suites early when there is a queue. Preserve serial execution order."""
+    order = range(len(files))
+    if jobs == 1 or len(files) <= jobs:
+        return order
+
+    def size(index):
+        try:
+            return files[index].stat().st_size
+        except OSError:
+            return 0  # The suite's own load will report a missing file.
+
+    return sorted(order, key=size, reverse=True)
+
+
 def run_files(args, files, binary, load_paths, interrupted):
     with (runtime_directory() as runtime_dir,
           tempfile.TemporaryDirectory(prefix='romacs-ert-world-') as world):
@@ -351,9 +366,10 @@ def run_files(args, files, binary, load_paths, interrupted):
         inventory = write_inventory(files, Path(world))
         selector = suite_selector(args.selector, inventory)
         with ThreadPoolExecutor(args.jobs) as pool:
-            futures = [pool.submit(run_suite, p, selector, inventory, binary,
-                                   args.timeout, load_paths, store, runtime_dir, args.compiled, interrupted)
-                       for p in files]
+            futures = [None] * len(files)
+            for i in dispatch_order(files, args.jobs):
+                futures[i] = pool.submit(run_suite, files[i], selector, inventory, binary,
+                                         args.timeout, load_paths, store, runtime_dir, args.compiled, interrupted)
             results = []
             for future in futures:
                 result = future.result()

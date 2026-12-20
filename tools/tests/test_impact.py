@@ -649,6 +649,37 @@ class Select(unittest.TestCase):
         self.assertEqual(found['lisp'], ['lisp/vm/insdel.el'])
         self.assertEqual(found['harnesses'], {})
 
+    def test_landing_ert_suite_keeps_its_lisp_run_and_only_related_rust(self):
+        for suite in ('test/romacs/lisp/edit-tests.el', 'test/packages/foo/edit-tests.el'):
+            found = self.select(suite, 'crates/romacs-vm/tests/quit_async.rs', landing=True)
+            self.assertEqual(found['lisp'], [suite])
+            self.assertEqual(found['packages'], {})
+            self.assertEqual(set(found['files']), {'romacs-vm::quit_async'})
+            self.assertIn('romacs-display-runtime', self.select(suite)['packages'])
+        fixture = self.select('test/romacs/lisp/data/helper.el', landing=True)
+        self.assertIn('romacs-display-runtime', fixture['packages'])
+
+    def test_landing_keeps_rust_readers_of_ert_files_and_directories(self):
+        suite = 'test/romacs/lisp/edit-tests.el'
+        for source in ('"../test/romacs/lisp/edit-tests.el"', 'root.join("test")',
+                       'root.join("test/romacs/lisp")', '"test/romacs/lisp/ed{name}-tests.el"', '"test/romacs/{name}"'):
+            with self.subTest(source), patch.object(impact, 'rust_sources', return_value={
+                    'crates/romacs-vm/src/lib.rs': source}):
+                self.assertEqual(set(self.select(suite, landing=True)['packages']), {'romacs-vm'})
+
+    def test_partial_runs_build_only_the_targets_holding_selected_tests(self):
+        def flags(*files):
+            paths = [f'crates/romacs-vm/tests/{file}.rs' for file in files]
+            result, = impact.runs(self.select(*paths), self.root, structural=False)
+            return result[1]
+
+        self.assertEqual(flags('quit_async', 'filelock'), ['--test', 'all'])
+        self.assertEqual(flags('pane_header', 'plain'), ['--test', 'gnu', '--test', 'plain'])
+        self.assertEqual(flags('gone'), impact.test_modules.targets(self.root, 'romacs-vm'))
+        with patch.object(impact, 'STRUCTURAL', ('romacs-vm::quit_async',)):
+            runs = impact.runs(self.select('crates/romacs-vm-gui/tests/samples.rs'), self.root)
+            self.assertEqual([flags for _, flags, _ in runs], [['--test', 'all'], ['--test', 'all']])
+
     def test_landing_tree_reader_does_not_select_its_dependents(self):
         found = self.select('test/data', landing=True)
         self.assertEqual(set(found['packages']), {'romacs-display-runtime'})

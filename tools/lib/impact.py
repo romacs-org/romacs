@@ -48,7 +48,9 @@ that reaches romacs-vm-gui's binary or the runtime tree it reads calls for
 every standard harness (HARNESSES); HARNESS_RULES add others for their paths.
 
 For a landing (--landing), whole-package checks cover the changed
-packages and tree readers only. Matching PATH_GATED tests also run when
+packages and tree readers only. Forge runs ERT suites separately, so a
+changed suite reaches only Rust readers naming it or scanning its directory.
+Matching PATH_GATED tests also run when
 their package is outside that selection. Harnesses follow HARNESS_RULES
 and changes to the harness scripts or their imports. The post-landing suite
 covers dependent packages and the standard harnesses. Unmapped paths still
@@ -426,9 +428,28 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         return next(((name, d) for name, d in by_dir if path.startswith(d + '/')), (None, None))
 
     @functools.cache
+    def suite_readers():
+        """Index named ERT files and directories once, including dynamic joins."""
+        index = {}
+        for path, text in sources.items():
+            if '-tests.el' not in text and 'test/' not in text and 'join("test")' not in text:
+                continue
+            for key in re.findall(r'(?<![\w.+-])[\w.+-]+-tests\.el|(?<=["/])test/[\w.+/-]*["{]', text):
+                if key.endswith('{'):
+                    key = key.rpartition('/')[0]
+                index.setdefault(key.rstrip('"/'), set()).add(owner(path)[0])
+            if 'join("test")' in text:
+                index.setdefault('test', set()).add(owner(path)[0])
+        return index
+
+    @functools.cache
     def readers(tree):
         nonlocal sources
         sources = sources or rust_sources(root, dirs)
+        if tree.startswith(ERT_ROOTS):
+            suite = pathlib.PurePosixPath(tree)
+            keys = [tree, suite.name, *(str(parent) for parent in suite.parents)]
+            return sorted(set().union(*(suite_readers().get(key, ()) for key in keys)))
         pattern = re.compile(rf'["/]{re.escape(tree)}/|join\("{re.escape(tree)}"\)')
         return sorted({owner(path)[0] for path, text in sources.items() if pattern.search(text)} - {None})
 
@@ -479,7 +500,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         elif top in DATA and '/' in path:
             if top == 'lisp' or path.endswith('.el'):
                 lisp.append(path)
-            for reader in readers(top):
+            suite = landing and path.startswith(ERT_ROOTS) and path.endswith('-tests.el')
+            for reader in readers(path if suite else top):
                 whole(reader, f'reads {top}/ ({path})')
             if top in RUNTIME:
                 packages.setdefault(EDITOR, f'its sessions read {top}/ ({path})')
@@ -537,7 +559,8 @@ def runs(answer, root, leave=(), structural=None):
     for name in answer['packages']:
         terms.setdefault(name, []).append(f'package({name})')
     extra = set(STRUCTURAL) if structural else set()
-    for name in sorted((set(answer['files']) | extra) - set(leave)):
+    selected = (set(answer['files']) | extra) - leave
+    for name in sorted(selected):
         package = name.split('::')[0]
         if package not in answer['packages']:
             terms.setdefault(package, []).append(test_file(name))
@@ -550,6 +573,9 @@ def runs(answer, root, leave=(), structural=None):
             terms[package] = [f'({" | ".join(terms[package])}) & not ({" | ".join(left)})']
     def flags(package):
         if package in test_modules.PACKAGES:
+            if package not in answer['packages']:
+                names = {key.split('::')[1] for key in selected if key.startswith(package + '::')}
+                return test_modules.targets(root, package, names)
             return test_modules.targets(root, package)
         # Every target that has tests, the library and binaries among them
         # where the package has them: --lib refuses a package with none.
