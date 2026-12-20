@@ -345,6 +345,10 @@ Search siblings and local Lisp directories. Never visit, load or expand."
               "A lexical lambda here creates a closure a worker cannot receive. \
 Pass code and data separately, e.g. (isolate-spawn '(lambda (xs) (apply #'+ xs)) xs). \
 Pass free values as arguments or :bindings. Keep live buffers in the main VM."))
+    (`(isolate-spawn (,(or 'quote 'function) ,(and name (pred symbolp))) . ,args)
+     (when (and (gethash name own) (not (memq :require args)) (not (memq :isolate args)))
+       (funcall emit "worker-definition" "hint" name
+                "The worker resolves this name in its own image. A draft definition is not sent. Use a self-contained quoted lambda or pass :require '(feature) after arguments and test cold startup.")))
     (`(isolate-await (isolate-spawn . ,_))
      (unless (gethash 'isolate-spawn own)
        (funcall emit "immediate-await" "hint" 'isolate-await

@@ -40,12 +40,12 @@
                                "session" (or "-" eos))
                            (symbol-name name))
            (get 'romacs-agent-list 'romacs-lint-discovery))
-      "No function here. Check the name or load its defining library."))
+      "Unknown to the lint worker. Check the name or library. With full access, include the name in image to check the live session."))
 
-(defun romacs-lint-snippet--call (event own targets emit)
-  "Check a call EVENT against OWN definitions and the machine via EMIT."
+(defun romacs-lint-snippet--call (event own targets live emit)
+  "Check a call EVENT against OWN, LIVE and the machine via EMIT."
   (pcase-let* ((`(,kind ,name ,argc ,known) event)
-               (local (gethash name own)))
+               (local (or (gethash name own) (and live (gethash name live)))))
     (when (eq kind 'function) (setq known argc argc nil))
     (cond
      ((and (not local) (not (fboundp name)))
@@ -66,8 +66,8 @@
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
         (when-let* ((text (romacs-lint--call-hint name))) (funcall emit "owner-hint" "hint" name text)))))))
 
-(defun romacs-lint-snippet--form (form own targets emit)
-  "Check FORM with local definitions OWN and TARGETS, passing findings to EMIT."
+(defun romacs-lint-snippet--form (form own targets live emit)
+  "Check FORM with OWN, TARGETS and LIVE signatures, passing findings to EMIT."
   (romacs-lint-modules-check-accessors form emit)
   (let ((events (condition-case nil
                     (romacs-lint-modules-events form own)
@@ -79,7 +79,7 @@
         opaque)
     (dolist (event events)
       (pcase (car event)
-        ((or 'call 'function) (romacs-lint-snippet--call event own targets emit))
+        ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
         ('draft-call
          (romacs-lint-modules-process-buffer (cadr event) (nth 2 event) own emit)
          (romacs-lint-modules-worker-call (cadr event) own emit))
@@ -148,8 +148,44 @@
          (t (romacs-lint-snippet--extra form own))))))
   own)
 
-(defun romacs-lint-sources (sources &optional context)
+(defun romacs-lint-snippet--shape (arity)
+  "Describe ARITY without printing any function or argument values."
+  (cond ((symbolp arity) (symbol-name arity))
+        ((equal (car arity) (cdr arity)) (number-to-string (car arity)))
+        (t (format "%s..%s" (car arity) (cdr arity)))))
+
+(defun romacs-lint-snippet--compare (observations own signatures)
+  "Compare OBSERVATIONS with indexed OWN signatures before checking calls.
+Record live SIGNATURES separately so draft macros retain their walk rules."
+  (cl-loop for (name live worker) in observations
+           for symbol = (intern-soft name)
+           for source = (and symbol (gethash symbol own))
+           for mismatch = (and source (not (memq 'unknown (list source live))) (not (equal source live)))
+           for drift = (or mismatch (and (not (memq 'unknown (list live worker))) (not (equal live worker))))
+           do (when (and symbol (not (equal live worker)) (not source) (not (eq live 'missing)))
+                (if (or (eq live 'macro) (and (consp live) (eq worker 'macro)))
+                    (puthash symbol live own)
+                  (puthash symbol live signatures)))
+           collect
+           (list :rule (if drift "image-drift" "image") :level "hint"
+                 :symbol name :source (if source (romacs-lint-snippet--shape source) "unindexed")
+                 :live (romacs-lint-snippet--shape live)
+                 :worker (romacs-lint-snippet--shape worker)
+                 :message
+                 (cond (mismatch
+                        "Indexed source takes precedence here. Check the live definition before calling and verify worker availability separately.")
+                       ((eq live 'missing)
+                        "Absent from the session. Load the defining library before calling it.")
+                       ((eq worker 'missing)
+                        "Absent from the lint worker. Pass :require '(feature) or self-contained quoted code to isolate-spawn. Test cold startup.")
+                       (drift "Signatures differ. Check the source before reloading and verify the worker separately.")
+                       ((memq 'unknown (list source live worker))
+                        "Signature information is incomplete. Check the defining library.")
+                       (t "Matching signatures do not establish matching implementations.")))))
+
+(defun romacs-lint-sources (sources &optional context observations)
   "Check direct calls across SOURCES without evaluating or expanding them.
+OBSERVATIONS lists (NAME LIVE WORKER) function signatures for comparison.
 Each entry is (PATH . CODE), with string CODE and string PATH or nil
 for inline code.  Index CONTEXT after SOURCES without checking its bodies.
 Repeated file hints and warnings carry all occurrence lines in :lines.
@@ -162,17 +198,20 @@ include :file.  Line numbers refer to top-level forms."
            (auto (romacs-lint-modules-dependencies (append files explicit)))
            (romacs-lint-modules--catalog (romacs-lint-modules-catalog (append files explicit auto)))
            (targets (romacs-lint-snippet--index files (make-hash-table :test #'eq)))
-           (own (if (or explicit auto) (copy-hash-table targets) targets))
-           items)
+           (own (if (or explicit auto observations) (copy-hash-table targets) targets))
+           (live (and observations (make-hash-table :test #'eq)))
+           comparisons items)
       (dolist (dep explicit)
         (when (nth 2 dep) (user-error "Cannot index %s: %s" (car dep) (nth 2 dep)))
         (romacs-lint-snippet--index (list dep) own))
       (dolist (dep auto)
         (condition-case nil (romacs-lint-snippet--index (list dep) own) (user-error nil)))
+      (setq comparisons (romacs-lint-snippet--compare observations own live))
       (dolist (file files)
         (pcase-dolist (`(,_ . ,form) (nth 3 file))
           (when (and (eq (car-safe form) 'declare-function) (consp (cdr form))
-                     (symbolp (cadr form)) (not (fboundp (cadr form))) (not (gethash (cadr form) own)))
+                     (symbolp (cadr form)) (not (fboundp (cadr form))) (not (gethash (cadr form) own))
+                     (not (and live (gethash (cadr form) live))))
             (puthash (cadr form) 'unknown own))))
       (pcase-dolist (`(,path ,line ,problem ,forms) files)
         (cl-labels ((emit (rule level name message)
@@ -186,8 +225,8 @@ include :file.  Line numbers refer to top-level forms."
           (when problem (emit "read" "error" 'read problem))
           (dolist (entry forms)
             (setq line (car entry))
-            (romacs-lint-snippet--form (cdr entry) own targets #'emit))))
-      (list :findings (romacs-lint-snippet--group (nreverse items)) :truncated :false))))
+            (romacs-lint-snippet--form (cdr entry) own targets live #'emit))))
+      (list :findings (vconcat comparisons (romacs-lint-snippet--group (nreverse items))) :truncated :false))))
 
 (defun romacs-lint-code (code)
   "Check direct calls in Lisp CODE without running it.
