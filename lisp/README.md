@@ -31,3 +31,28 @@ the machine reads directly.
 
 [The manifest](bundled.json) defines the search order. [The contributor
 guide](AGENTS.md) explains how to add a library.
+
+## Check a draft against this machine
+
+Before evaluating a snippet, pass its text as `code` to `romacs_lint`.
+From Lisp, try the same check directly.
+
+```elisp
+(require 'romacs-lint-snippet)
+(romacs-lint-code "(buffer-read-only)\n(sleep-for 1)")
+```
+
+Read each finding's rule, level, top-level line, symbol and message.
+The check uses loaded definitions and skips macro expansion. It reads
+and interns Lisp symbols. It accepts up to 4096 UTF-8 bytes and 48 levels
+of proper lists. Numbered reader syntax and named character escapes are
+filtered even in strings and comments. A truncated report stops at 24
+findings. For trusted files, `tools/romacs-lint` loads and expands code.
+
+Keep advice with the library that knows the better operation. Set the
+symbol's `romacs-lint-hint` property there, name the alternative and
+explain when it applies. Exercise a draft and its correction in ERT.
+See [the session lookups](agents/romacs-agent-core.el) and
+[the draft tests](../test/romacs/lisp/romacs-lint-snippet-tests.el).
+Treat worker suggestions as experiments. Measure the whole round trip
+and recheck live state before applying a result.

@@ -17,13 +17,14 @@
       (user-error "Use proper lists nested at most 48 levels deep"))
     (dolist (item form) (romacs-lint-snippet--check-depth item (1- depth)))))
 
-(defun romacs-lint-snippet--read (code)
-  "Read bounded CODE without shared reader objects or named character callbacks."
+(defun romacs-lint-snippet--read (code on-error)
+  "Read bounded CODE without shared reader objects or named character callbacks.
+Pass ON-ERROR to the shared reader."
   (unless (and (stringp code) (<= (string-bytes code) 4096))
     (user-error "code must be a string of at most 4096 UTF-8 bytes"))
   (when (or (string-match-p "#[0-9]" code) (string-search "\\N{" code))
     (user-error "Omit numbered reader syntax and named character escapes"))
-  (let ((parsed (romacs-lint-modules-read code)))
+  (let ((parsed (romacs-lint-modules-read code on-error)))
     (dolist (entry (car parsed)) (romacs-lint-snippet--check-depth (cdr entry) 48))
     parsed))
 
@@ -104,9 +105,10 @@ Return a plist with :findings (a vector) and :truncated (t or :false).
 Line numbers refer to top-level forms.  Check plain defuns together.
 Skip macro bodies.  A worker candidate is a heuristic, not a proof."
   (save-match-data
-    (pcase-let* ((`(,forms . ,problem) (romacs-lint-snippet--read code))
+    (pcase-let* ((line 1)
+                 (`(,forms . ,problem) (romacs-lint-snippet--read code (lambda (n) (setq line n))))
                  (own (delq nil (mapcar (lambda (entry) (romacs-lint-snippet--definition (cdr entry))) forms)))
-                 (line 1) (items nil))
+                 (items nil))
       (cl-labels ((emit (rule level name message)
                     (when (>= (length items) 24) (throw 'full t))
                     (push (list :rule rule :level level :line line

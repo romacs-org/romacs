@@ -405,6 +405,9 @@ In Lisp, check (romacs-agent-summary ID) for nil before reading romacs-agent-sum
   (cl-remove-if-not (lambda (child) (eq (romacs-agent-loaded (romacs-agent-id child)) child))
                     (gethash (romacs-agent-id session) romacs-agent--children)))
 
+(put 'romacs-agent-children 'romacs-lint-hint
+     "Takes a session object and returns loaded children only. For all child metadata use (romacs-agent-list :parent ID).")
+
 (defun romacs-agent--index (session)
   "Record SESSION in parent-child and client-request lookup tables."
   (let ((options (romacs-agent-options session)))

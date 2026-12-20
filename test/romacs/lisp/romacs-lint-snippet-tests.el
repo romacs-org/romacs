@@ -23,6 +23,14 @@
   (should (equal (romacs-lint-snippet-tests--rules
                   "(draft 1) (defun draft (a b) (+ a b))") '("arity"))))
 
+(ert-deftest romacs-lint-snippet-repair ()
+  (let* ((print-level 1) (print-length 1)
+         (report (romacs-lint-code "(romacs-lint-code)\n; comment\n(car"))
+         (items (plist-get report :findings)))
+    (should (equal "read" (plist-get (aref items 0) :rule)))
+    (should (= 3 (plist-get (aref items 0) :line)))
+    (should (string-search "(romacs-lint-code code)" (plist-get (aref items 1) :message)))))
+
 (ert-deftest romacs-lint-snippet-owner ()
   (let* ((name 'romacs-lint-snippet-tests--owner)
          (old (get name 'romacs-lint-hint))

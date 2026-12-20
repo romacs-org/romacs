@@ -34,22 +34,24 @@
 
 ;;;; Reading
 
-(defun romacs-lint-modules-read (text)
+(defun romacs-lint-modules-read (text &optional on-error)
   "TEXT's top-level forms as (FORMS . ERROR): each form (LINE . FORM),
-ERROR what stopped the reader short of the end, or nil."
+ERROR what stopped the reader short of the end, or nil.
+Call ON-ERROR with the starting line of any incomplete form."
   (with-temp-buffer
     (insert text)
     (goto-char (point-min))
-    (let (forms problem)
+    (let (forms problem line)
       (condition-case err
           (while (progn (while (progn (skip-chars-forward " \t\n\f\r") (eq (char-after) ?\;)) (forward-line))
                         (not (eobp)))
-            (let ((line (line-number-at-pos)))
-              (setq problem (format "the form at line %d: " line))
-              (push (cons line (read (current-buffer))) forms)
-              (setq problem nil)))
+            (setq line (line-number-at-pos)
+                  problem (format "the form at line %d: " line))
+            (push (cons line (read (current-buffer))) forms)
+            (setq problem nil))
         (end-of-file (setq problem (concat problem "the file ends inside it")))
         (error (setq problem (concat problem (error-message-string err)))))
+      (when (and problem on-error) (funcall on-error line))
       (cons (nreverse forms) problem))))
 
 (defun romacs-lint-modules--file-forms (file)
