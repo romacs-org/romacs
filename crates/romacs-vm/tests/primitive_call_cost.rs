@@ -128,7 +128,7 @@ fn point_calls_stay_on_the_in_place_path() {
 }
 
 /// Nonconstant operands keep GNU's byte compiler from folding the call.
-/// 847 against GNU's 460 with raised collection thresholds, down from
+/// 872 against GNU's 460 with raised collection thresholds, down from
 /// 1357. GNU takes 2645 at its usual batch threshold. To close the
 /// deferred-collection gap, specialize the allocating call and construct
 /// directly in a reusable VM string slot.
@@ -194,7 +194,7 @@ fn a_cached_pattern_costs_no_copy_and_no_translation_table() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let buffer = "with-temp-buffer (dotimes (_ 200) (insert \"  (defun example (arg) ;; comment here\\n\")) (goto-char 400)";
-    // 1315 for the failed prefix test and 3326 for the string match
+    // 1315–1320 for the failed prefix test and 3326 for the string match
     // against GNU 1146/1702. Both pay for hashing and dynamic variable
     // checks. Reuse a guarded compiled pattern at the call site and
     // keep the backtracking and register storage across string matches.

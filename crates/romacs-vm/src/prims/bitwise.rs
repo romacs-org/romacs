@@ -148,7 +148,11 @@ defsubr! { name = "ash", gnu = "data.c:3555", effect = Reads,
         if let Some(v) = fixnum_ash(value, count) { return Ok(v); }
         let n = cx.int_ref(value).ok_or_else(|| Fault::Wrong("integerp", value))?;
         let c = cx.int_ref(count).ok_or_else(|| Fault::Wrong("integerp", count))?;
-        if n.is_zero() { return Ok(value); }
+        // GNU Fash returns zero immediately for bignum counts. A fixnum
+        // count still passes emacs_mpz_mul_2exp's limb check (64-bit GMP).
+        if n.is_zero() && !matches!(c, IntRef::Fix(s) if s / 64 >= i64::from(i32::MAX)) {
+            return Ok(value);
+        }
         let (n_neg, n_bits) = match n {
             IntRef::Fix(v) => (v < 0, u64::from(64 - v.unsigned_abs().leading_zeros())),
             IntRef::Big(v) => (v.sign() == Sign::Minus, v.bits()),
