@@ -51,8 +51,19 @@ to index those libraries without checking their bodies. For example,
 {"file":"lisp/org/org.el","context":["lisp/org/org-element.el","lisp/org/org-macs.el"]}
 ```
 
-A pooled worker reads local UTF-8 files. The first indexed function wins,
-with targets ahead of dependencies. A context read error fails the request.
+A pooled worker reads local UTF-8 files and looks for literal
+top-level requires such as
+`(require 'foo)`. It reads `foo.el` as data beside the caller or on the
+local Lisp search path. This covers direct dependencies only. For dynamic
+loads, differently named libraries and transitive dependencies, supply
+`context`. An explicit context read error fails the request. Missing or
+unreadable inferred dependencies leave the check partial. Inline `code`
+never triggers this search.
+
+Targets take precedence over explicit context, then inferred libraries.
+The checker follows indexed structure includes and recognizes declarations
+inside top-level `progn`, `eval-and-compile` and `eval-when-compile`.
+It walks executable positions in buffer and conditional-binding forms.
 The worker recognizes ordinary structure accessors and checks direct calls
 inside defsubst, cl-defun, cl-defmethod and cl-defgeneric bodies. Argument
 defaults, specializers and arbitrary macro bodies can escape inspection.
@@ -72,10 +83,13 @@ lint rule when source provides enough evidence. Exercise both the agent
 and trusted file paths. Keep a behavioral test at the owner for failures
 that depend on execution, including callback order and buffer lifetime.
 
-For example, `accessor-command` warns when a generated structure accessor
-would replace a command visible to the checker. The trusted batch records
-commands before loading the files. Rename the slot or set `:conc-name`.
-A command defined only later in the batch can escape this check.
+The `accessor-command` rule checks inherited accessors, constructors,
+predicates and copiers against commands visible before loading and those
+declared in indexed sources, including modes. Rename the slot, change
+`:conc-name` or name the generated function explicitly. Dynamic definitions
+can escape detection. Both tools check direct process buffer uses and
+worker closures before expansion. Test worker code in a cold VM to verify
+library availability and callback delivery.
 
 For quick design feedback, `romacs_lint` checks multiline drafts and files
 with the same [counter](../etc/romacs_lisp_style.py) as `smells.py`.

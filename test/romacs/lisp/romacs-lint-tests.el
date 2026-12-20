@@ -26,6 +26,23 @@
 
 (defconst romacs-lint-tests--cookie ";;; x.el --- x  -*- lexical-binding: t -*-")
 
+(ert-deftest romacs-lint-tests-mode-command ()
+  (let ((items (romacs-lint-tests--lint
+                romacs-lint-tests--cookie
+                "(require 'cl-lib)"
+                "(define-minor-mode trial-mode \"Trial.\")"
+                "(cl-defstruct trial mode)")))
+    (should (romacs-lint-tests--some "accessor-command" items))))
+
+(ert-deftest romacs-lint-tests-shared-rules ()
+  (let ((items (romacs-lint-tests--lint
+                romacs-lint-tests--cookie
+                "(defun trial-shared (p b)
+                   (with-current-buffer b (kill-buffer (process-buffer p)))
+                   (isolate-spawn (lambda (x) x) 1))")))
+    (should (romacs-lint-tests--some "process-buffer" items))
+    (should (romacs-lint-tests--some "worker-closure" items))))
+
 (ert-deftest romacs-lint-tests-unknown-function ()
   "A call nothing defines is an error that names the nearest function."
   (let ((findings (romacs-lint-tests--lint
