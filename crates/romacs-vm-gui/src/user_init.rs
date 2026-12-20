@@ -1,6 +1,7 @@
 //! User configuration loaded after the editor's built-in policy.
 use crate::{echo, startup};
 use romacs_vm::Vm;
+use romacs_vm_gui::stderr::diagnostic_line;
 use std::path::{Path, PathBuf};
 
 fn path_from(config: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
@@ -66,18 +67,18 @@ pub(super) fn configure(vm: &mut Vm) {
     // directory they add may shadow a library loaded already
     // (lisp/session/romacs-user-shadows.el).
     if let Err(error) = vm.eval_source("(setq romacs--load-path-at-start load-path)") {
-        eprintln!("romacs: user shadows: {error}");
+        diagnostic_line(&format!("romacs: user shadows: {error}"));
     }
     if let Err(error) = identify(vm, &path) {
-        eprintln!("romacs: init name: {error}");
+        diagnostic_line(&format!("romacs: init name: {error}"));
     }
     // GNU's step before the init (startup.el:1560): installed
     // packages activate.
     if let Err(error) = vm.eval_source("(romacs--activate-packages)") {
-        eprintln!("romacs: packages: {error}");
+        diagnostic_line(&format!("romacs: packages: {error}"));
     }
     if let Err(error) = load(vm, &path) {
-        eprintln!("romacs: init failed: {error}");
+        diagnostic_line(&format!("romacs: init failed: {error}"));
         // As GNU's startup says it (startup.el `startup--load-user-init-file'):
         // a *Warnings* buffer the first frame shows, with the
         // backtrace a button away, and the launch screen's init
@@ -88,7 +89,7 @@ pub(super) fn configure(vm: &mut Vm) {
     // A user's copy of a library loaded before the init wins, as
     // in a session that first loaded it now.
     if let Err(error) = vm.eval_source("(progn (require 'romacs-user-shadows) (romacs--load-user-shadows romacs--load-path-at-start))") {
-        eprintln!("romacs: user shadows: {error}");
+        diagnostic_line(&format!("romacs: user shadows: {error}"));
     }
 }
 

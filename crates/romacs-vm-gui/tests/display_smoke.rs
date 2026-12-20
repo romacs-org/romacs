@@ -132,14 +132,20 @@ fn wayland_editor_smoke_inserts_pastes_and_resizes() {
     );
 }
 
-fn launch(root: &Path, display: &DisplaySession, server: bool) -> std::process::Command {
+fn live_command(root: &Path, display: &DisplaySession) -> std::process::Command {
     let log = std::fs::File::create(root.join("editor.log")).unwrap();
     let mut command = display.isolated_command(root, "timeout").unwrap();
     command.args(["--kill-after=5", "90"]).arg(display_test::editor_binary())
-        .args(["-Q", "--loadup", "--geometry", "640x480"])
+        .args(["--loadup", "--geometry", "640x480"])
         .env("ROMACS_RUNTIME_ROOT", romacs_infra::workspace_root())
         .env("ROMACS_WORLD", "off").env("ROMACS_DIAGNOSTICS", "1")
         .stdout(log.try_clone().unwrap()).stderr(log);
+    command
+}
+
+fn launch(root: &Path, display: &DisplaySession, server: bool) -> std::process::Command {
+    let mut command = live_command(root, display);
+    command.arg("-Q");
     if server { command.args(["--serve", "loss", "--serve-frame"]); }
     command
 }
@@ -344,13 +350,19 @@ fn fill_stderr(writer: &std::os::fd::OwnedFd) {
 }
 
 fn stalled_stderr(root: &Path, display: DisplaySession, reader: std::os::fd::OwnedFd, writer: &std::os::fd::OwnedFd) {
-    use rustix::fs::{OFlags, fcntl_getfl};
     std::fs::write(root.join("original"), "old\n").unwrap();
     let mut child = launch(root, &display, false).env_remove("ROMACS_DIAGNOSTICS")
         .stderr(writer.try_clone().unwrap()).args(["--eval", MODIFY, "--eval",
             r#"(run-at-time 1 nil (lambda () (write-region "ready" nil "ready" nil 'silent)))"#])
         .spawn().unwrap();
     let ready = until_ready(&mut child, || root.join("ready").exists());
+    assert!(ready);
+    lose_with_stalled_stderr(root, display, reader, writer, child);
+}
+
+fn lose_with_stalled_stderr(root: &Path, display: DisplaySession, reader: std::os::fd::OwnedFd,
+                            writer: &std::os::fd::OwnedFd, mut child: std::process::Child) {
+    use rustix::fs::{OFlags, fcntl_getfl};
     fill_stderr(writer);
     drop(display);
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -360,11 +372,53 @@ fn stalled_stderr(root: &Path, display: DisplaySession, reader: std::os::fd::Own
     let ended = child.try_wait().unwrap().is_some();
     drop(reader);
     let status = child.wait().unwrap();
-    assert!(ready && ended && status.code() == Some(1), "{status}");
+    assert!(ended && status.code() == Some(1), "{status}");
     assert!(!fcntl_getfl(writer).unwrap().contains(OFlags::NONBLOCK));
     assert_eq!(std::fs::read_to_string(root.join("hook")).unwrap(), "ran\nsaving\n");
     assert_eq!(std::fs::read_to_string(root.join("saved")).unwrap(), "old\nnew text\n");
     assert_eq!(std::fs::read_to_string(root.join("original")).unwrap(), "old\n");
+}
+
+fn init_read(root: &Path, display: &DisplaySession, cleanup: &str) -> std::process::Command {
+    let mut command = live_command(root, display);
+    std::fs::write(root.join("original"), "old\n").unwrap();
+    let config = root.join("config/romacs");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("init.el"), format!(r#"{MODIFY}
+      (add-hook 'minibuffer-setup-hook (lambda () (write-region "reading" nil "reading" nil 'silent)))
+      (unwind-protect (read-from-minibuffer "Init answer: ") {cleanup})"#)).unwrap();
+    command.args(["--serve", "loss", "--serve-frame"]);
+    command
+}
+
+/// A font change can fail geometry after the display interrupted init.
+/// The evaluator still owns the file edited before the read.
+#[test]
+fn wayland_loss_saves_edits_even_when_init_geometry_fails() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let config = "<labwc_config><core><xwayland>no</xwayland></core></labwc_config>";
+    let Some((display, _)) = display_test::start_labwc_or_skip(root, config) else { return };
+    let mut child = init_read(root, &display, "(set-face-attribute 'default nil :height 2600)").spawn().unwrap();
+    let log = || std::fs::read_to_string(root.join("editor.log")).unwrap_or_default();
+    let ready = until_ready(&mut child, || log().contains("\"minibuffer\":\"Init answer: \""));
+    let armed = ready && root.join("armed").exists() && !root.join("romacs/loss/server.sock").exists()
+        && !root.join("saved").exists() && !root.join("hook").exists();
+    drop(display);
+    check_loss(root, child.wait().unwrap(), armed);
+}
+
+#[test]
+fn x11_loss_during_init_read_saves_with_stalled_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    let (reader, writer) = std::io::pipe().unwrap();
+    let mut child = init_read(root, &display, "nil").env_remove("ROMACS_DIAGNOSTICS")
+        .stderr(writer.try_clone().unwrap()).spawn().unwrap();
+    assert!(until_ready(&mut child, || root.join("reading").exists()));
+    assert!(root.join("armed").exists() && !root.join("hook").exists() && !root.join("saved").exists());
+    lose_with_stalled_stderr(root, display, reader.into(), &writer.into(), child);
 }
 
 /// A compositor may disappear during logout, with SIGTERM already

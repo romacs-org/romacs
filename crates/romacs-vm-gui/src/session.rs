@@ -57,14 +57,17 @@ pub(super) fn evaluate(
     let (mut vm, carry) = world::initialize_vm(restored, isolate_world, evaluator.quit.take(), options.launch)?;
     let session = Session::install(&mut vm, sender, host, options, &evaluator.display, evaluator.size)?;
     let size = if options.live {
-        lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size)?
+        lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size)
     } else {
         vm.eval_source(if options.g1 { include_str!("../g1.el") } else { SCENE })?;
-        evaluator.size
+        Ok(evaluator.size)
     };
-    let result = lisp::listen(&mut vm, host, &options.server, size)
-        .and_then(|()| session.first_frame(&mut vm, size, &mut evaluator.early_window, writable))
-        .and_then(|commands| commands.run(&mut vm));
+    // User init can edit files and read from the display before the
+    // listener starts. Its errors need the same recovery decision.
+    let result = size.and_then(|size| {
+        lisp::listen(&mut vm, host, &options.server, size)?;
+        session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)
+    }).and_then(|commands| commands.run(&mut vm));
     // A failed paint can beat the end of the input stream and even the
     // render loop's return. The command receiver is already gone then.
     let clean = result.as_ref().is_ok_and(|end| end.status == 0);
