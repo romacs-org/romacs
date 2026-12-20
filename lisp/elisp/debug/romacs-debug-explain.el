@@ -127,10 +127,24 @@ The pair counts non-rest parameters even for an &rest definition."
              (null (nth 4 arguments))))
     (romacs-debug-explain--range start end))))
 
+(defun romacs-debug-explain--summary (definition)
+  "Read a short first line stored on DEFINITION without running Lisp."
+  (when-let* (((closurep definition))
+              (doc (romacs--closure-document definition))
+              ((stringp doc))
+              (line (substring-no-properties doc 0 (min 121 (length doc))))
+              (summary (substring line 0 (string-search "\n" line)))
+              ((< 0 (length summary) 121))
+              ((not (string-match-p "[[:cntrl:]]" summary))))
+    summary))
+
 (defun romacs-debug-explain--nil-call (callee arguments)
   "Identify explicit nil arguments by position in CALLEE's current signature."
-  (let* ((name (romacs-debug-explain--name callee))
-         (params (and name (romacs-call-parameters (symbol-function callee) 16)))
+  (let* ((name (unless (memq callee '(apply funcall))
+                 (romacs-debug-explain--name callee)))
+         (definition (and name (symbol-function callee)))
+         (params (romacs-call-parameters definition 16))
+         (summary (romacs-debug-explain--summary definition))
          names)
     (while (and params (consp arguments) (not (eq (car params) '&rest)))
       (unless (eq (car params) '&optional)
@@ -140,11 +154,12 @@ The pair counts non-rest parameters even for an &rest definition."
       (setq params (cdr params)))
     (list :cause (concat "The function to call was nil."
                          (when (and names (< (apply #'+ (mapcar #'length names)) 160))
-                           (format " Nil arguments by current signature: %s."
+                           (format " Nil arguments to %s by current signature: %s." name
                                    (mapconcat #'identity (nreverse names) ", "))))
-          :next (if name
-                    (format "Check %s's docstring for required callbacks and inspect function lookups." name)
-                  "Check which callback or function lookup returned nil.")
+          :next (cond
+                 (summary (format "Check callback arguments. %s documents: %s" name summary))
+                 (name (format "Check %s's docstring for required callbacks and inspect function lookups." name))
+                 (t "Check which callback or function lookup returned nil."))
           :guide name)))
 
 (defun romacs-debug-explain (err &optional callee arguments)

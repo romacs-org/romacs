@@ -327,11 +327,13 @@ error and its diagnosis as they were, within their size."
 
 (ert-deftest romacs-agent-diagnose-nil-callback ()
   "A missing callback identifies its caller and marks abbreviated arguments."
-  (let* ((code "(defun romacs-test-dispatch (callback &rest xs) (funcall callback xs))
+  (let* ((code "(defun romacs-test-dispatch (callback &rest xs)
+                 \"Dispatch XS through the supplied function.\" (funcall callback xs))
                 (romacs-test-dispatch nil 1 2 3 4 5 6)")
          (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
     (should (equal (plist-get data :error) "void-function"))
     (should (string-match-p "romacs-test-dispatch.*\\.\\.\\." (plist-get data :failingForm)))
+    (should (string-search "Dispatch XS" (plist-get data :nextStep)))
     (should (string-search "current signature: callback." (plist-get data :likelyCause)))
     (should (string-search "callback" (plist-get data :nextStep)))))
 
