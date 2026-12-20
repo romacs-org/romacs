@@ -1040,12 +1040,34 @@ def unit(args, base):
 # Every Romacs MCP tool, once, with a check of its result: (tool, arguments,
 # check).  `tools' (fake harness) and `real' (Claude Code) both run it; a
 # tool the endpoint offers that is missing here fails the tour.
-# Tools the tour leaves to their own workflows: a restart ends the tour's
-# server (`restart'); gnosis's tools need its fixture database (`gnosis');
-# romacs_attach journals into a live chat (romacs-agent-attach-tests.el,
-# `mcp_tour'); romacs_dev_check checks a Romacs source tree
-# (romacs-mcp-dev-tests.el, `mcp_tour').
-ELSEWHERE = ['romacs_restart_request', 'romacs_restart', 'romacs_attach', 'romacs_dev_check']
+# The relay tour below calls these without a parent session.  The gnosis
+# workflow uses its own database.  romacs-agent-{mail,term,settle,watch}-tests.el
+# cover indexed mail, terminal I/O, authorized settlement and scheduled prompts.
+# Each entry gives arguments, expected error flag and required answer text.
+GNOSIS_TOOLS = ('gnosis_cards', 'gnosis_content', 'gnosis_library', 'gnosis_model', 'gnosis_study', 'gnosis_tutor')
+RELAY_ONLY = {
+    **{name: ({'action': 'tour'}, True, f'Unknown {name} action: tour') for name in GNOSIS_TOOLS},
+    'mail_attachment': ({}, True, 'Specify message (integer id) or an indexed message_id'),
+    'mail_contacts': ({}, False, '"contacts":[]'),
+    'mail_draft': ({}, False, '"draft":'),
+    'mail_read': ({}, True, 'Specify thread, message, or message_id'),
+    'mail_search': ({}, False, '"total":0'),
+    'mail_send': ({'dry_run': True}, True, 'Message has no recipients'),
+    'mail_status': ({}, False, '"accounts":[]'),
+    'mail_sync': ({'dry_run': True}, False, '"dry_run":true'),
+    'mail_tag': ({'dry_run': True}, True, 'Specify action, add, or remove tags'),
+    'term_list': ({}, False, '[]'),
+    'term_open': ({'shell': '/bin/sh', 'cwd': '~/'}, False, '"running":true'),
+    'term_run': ({'command': ':'}, True, 'Give buffer or session'),
+    **{name: ({}, True, 'Give buffer or session') for name in ('term_read', 'term_send', 'term_wait')},
+    'romacs_settle': ({}, True, 'Only a running root session can settle itself'),
+    'romacs_task_schedule': ({'action': 'list'}, True, 'An agent session is required'),
+}
+
+# A restart ends the server (restart workflow).  Attaching needs a chat
+# and dev-check needs a source tree (romacs-agent-attach-tests.el and
+# romacs-mcp-dev-tests.el).  The relay also exercises their refusals.
+ELSEWHERE = {'romacs_restart_request', 'romacs_restart', 'romacs_attach', 'romacs_dev_check', *RELAY_ONLY}
 
 
 def tour_pdf():
@@ -1085,11 +1107,10 @@ def tour_web(work):
     return (work / 'tour.html').resolve().as_uri()
 
 
-def browser_tour(work):
+def browser_tour(url):
     """The browser tools' steps: open a local page, read it, follow its link
     (the answer waits for the page the click loads), come back, show it,
     look at it, script it, and close it."""
-    url = tour_web(work)
     return [
         ('browser_open', {'url': url}, lambda t: '"title":"Tour"' in t and '"page"' in t),
         ('browser_pages', {}, lambda t: 'tour.html' in t),
@@ -1102,13 +1123,13 @@ def browser_tour(work):
         ('browser_cdp', {'page': OPENED_PAGE, 'method': 'Runtime.evaluate',
                          'params': {'expression': '6*7', 'returnByValue': True}}, lambda t: '42' in t),
         ('browser_close', {'page': OPENED_PAGE}, lambda t: '"closed":true' in t),
-    ] if browser_ready() else []
+    ]
 
 
 def tour(work, delegate_target):
     page = str(work / 'tour.txt')
     (work / 'tour.pdf').write_bytes(tour_pdf())
-    return browser_tour(work) + [
+    return (browser_tour(tour_web(work)) if browser_ready() else []) + [
         ('romacs_identity', {}, lambda t: '"instance"' in t),
         ('romacs_eval', {'code': '(+ 1 2)'}, lambda t: t.strip() == '3'),
         ('romacs_help', {}, lambda t: t.startswith('core:') and 'romacs_delegate_task' in t),
@@ -1246,8 +1267,8 @@ def tools(args, base):
                 page_id = json.loads(call['text'])['page']
         checked = {tool: (name == tool and bool(error) == (tool in REFUSED_IN_TOUR) and check(text))
                    for (tool, _, check), (name, text, error) in zip(steps, results)}
-        missing = sorted(set(offered(a)) - set(checked) - set(ELSEWHERE) - {t for t in offered(a) if t.startswith('gnosis_')}
-                         - ({t for t in offered(a) if t.startswith('browser_')} if not browser_ready() else set()))
+        unavailable = set() if browser_ready() else {name for name, _, _ in browser_tour(None)}
+        missing = sorted(set(offered(a)) - checked.keys() - ELSEWHERE - unavailable)
         result = {'checked': checked, 'not_in_tour': missing,
                   'notes': a.eval('(with-current-buffer "notes" (buffer-string))'),
                   'file': (a.work / 'tour.txt').read_text(),
@@ -2660,10 +2681,14 @@ def mcp_tour(args, base):
     romacs_eval and romacs_help; observe's buffers are counts by kind, and
     names (a private chat's only with private) when asked.  Gnosis's tools,
     with no session or database here, answer their refusals."""
-    a = Agents(args, base, 'to')
+    a = Agents(args, base, 'to', {'ROMACS_MAIL_ALLOW_RCPT': ''})
     try:
         a.up()
-        a.work.mkdir(parents=True, exist_ok=True)
+        # Empty, read-only Maildir, no accounts, private runtime and index.
+        mail = a.work / 'Mail'
+        mail.mkdir()
+        a.eval(f"(progn (require 'romacs-mail) (setq romacs-mail-root {lisp(mail)} "
+               "romacs-mail-accounts nil romacs-mail-readonly t) t)")
         with RomacsMcp.for_server(a, agent_tools=True) as mcp:
             instructions = mcp.server.get('instructions', '')
             names = mcp.tools()
@@ -2700,23 +2725,13 @@ def mcp_tour(args, base):
                 'romacs_task_list': {},
                 'romacs_live_update': {'files': [str(a.work / 'tour-live.el')], 'plan': True},
                 'romacs_live_test': {'worktree': str(TREE), 'modules': ['romacs-live-tour-none']},
-                'romacs_usage_query': {},
+                'romacs_usage_query': {}, 'romacs_dev_guide': {}, 'romacs_limits': {}, 'romacs_orchestration_issues': {},
+                'romacs_attach': {'paths': []}, 'romacs_dev_check': {'worktree': str(a.work)},
+                'romacs_task_adopt': {'taskId': 'tour'}, 'romacs_task_answer': {'taskId': 'tour', 'requestId': 'tour'},
+                'romacs_task_renew': {}, 'romacs_task_reply': {'messageId': 'tour', 'text': 'tour'}, 'romacs_task_watch': {},
+                **{name: arguments for name, (arguments, _, _) in RELAY_ONLY.items()},
             }
             answered, errors, protocol, silent = {}, {}, {}, []
-
-            def given(name):
-                """PLAN's arguments for NAME, else schema-valid ones: each
-                required field a value of its type."""
-                schema = mcp.schemas().get(name, {})
-                arguments = dict(plan.get(name, {}))
-                for field in schema.get('required', []):
-                    if field not in arguments:
-                        kind = schema.get('properties', {}).get(field, {}).get('type')
-                        arguments[field] = {'string': 'tour', 'integer': 1, 'number': 1, 'boolean': False,
-                                            'array': [], 'object': {}}.get(kind, 'tour')
-                if 'instance' in schema.get('properties', {}):
-                    arguments['instance'] = mcp.identity()
-                return arguments
 
             def call(name, arguments):
                 """Its answer: a result, a tool error, a protocol error or none."""
@@ -2733,20 +2748,26 @@ def mcp_tour(args, base):
             on_task = ('romacs_task_status', 'romacs_task_read', 'romacs_task_send', 'romacs_task_switch', 'romacs_task_cancel')
             # A restart would end the tour's server: the `restart' workflows call it.
             elsewhere = ('romacs_restart',)
-            web = tuple(n for n in names if n.startswith('browser_'))
-            for name in [n for n in names if n not in on_task + web + ('romacs_restart_request',) + elsewhere]:
-                call(name, given(name))
+            # Never guess arguments for a new tool.  It must fail as unanswered.
+            for name in names:
+                if name in plan:
+                    arguments = plan[name]
+                    if 'instance' in mcp.schemas()[name].get('properties', {}):
+                        arguments = {**arguments, 'instance': mcp.identity()}
+                    call(name, arguments)
+            url = tour_web(a.work) if browser_ready() else None
+            web = browser_tour(url)
             # The browser's on a page browser_open made, which each acts on; without CEF, none.
-            if browser_ready():
+            if url:
                 page = None
-                for name, arguments, _ in browser_tour(a.work):
+                for name, arguments, _ in web:
                     if name in names:
                         text = call(name, {'instance': mcp.identity(),
                                            **{k: (page if v == OPENED_PAGE else v) for k, v in arguments.items()}})
                         if name == 'browser_open' and text and name not in errors:
                             page = json.loads(text).get('page')
             else:
-                elsewhere += web
+                elsewhere += tuple(name for name, _, _ in web)
             task = (json.loads(answered['romacs_delegate_task']).get('taskId')
                     if 'romacs_delegate_task' in answered and 'romacs_delegate_task' not in errors else None)
             # The task this caller delegated: its status, a message to it, its end.
@@ -2762,30 +2783,31 @@ def mcp_tour(args, base):
             if 'romacs_restart_request' in names:
                 call('romacs_restart_request', {'instance': mcp.identity(), 'delay': 3600})
         friend = '*-jabber-chat-friend@example.org*'
-        result = {'tools': names, 'errors': errors, 'protocol_errors': protocol, 'no_reply': silent,
+        checked = {name: name in answered and (name in errors) == refused and expected in answered[name]
+                   for name, (_, refused, expected) in RELAY_ONLY.items()}
+        if url:
+            for name, _, check in web:
+                checked[name] = name in answered and name not in errors and check(answered[name])
+        result = {'tools': names, 'errors': errors, 'checked': checked, 'protocol_errors': protocol, 'no_reply': silent,
+                  'failed': {n: answered.get(n, 'missing')[:200] for n, ok in checked.items() if not ok},
                   'instructions': instructions, 'help': helped[:600],
                   'buffers_default': observed.get('buffers'), 'buffers_listed': listed.get('buffers'),
                   'project': observed.get('buffer', {}).get('project'), 'last_user_error': observed.get('lastUserError'),
                   'unanswered': [n for n in names if n not in answered and n not in protocol and n not in silent
                                  and n not in elsewhere]}
-        result['ok'] = (not result['unanswered'] and not protocol and not silent and len(names) >= 16
+        result['ok'] = (all(checked.values())
+                        and not result['unanswered'] and not protocol and not silent and len(names) >= 16
                         and all(n in instructions for n in ('romacs_identity', 'romacs_observe', 'romacs_eval', 'romacs_help'))
                         and helped.startswith('core:') and 'agents:' in helped
                         and isinstance(observed.get('buffers'), dict) and 'byKind' in observed['buffers']
                         and friend not in json.dumps(observed['buffers'])
                         and '*tour*' in listed['buffers'] and friend not in listed['buffers']
                         and friend in private['buffers']
-                        # Gnosis's refuse without a session or database (none here); romacs_task_watch
-                        # without a running unit or a calling task; romacs_dev_check where no Romacs
-                        # tree is (the tour's project); romacs_attach, romacs_task_reply,
-                        # romacs_task_renew and romacs_task_answer from a caller that is no agent
-                        # session (the tour's client), and romacs_task_adopt for it.
-                        and all(n.startswith('gnosis_') or n in ('romacs_call_outcome', 'romacs_restart_request',
-                                                                  'romacs_task_watch', 'romacs_dev_check',
-                                                                  'romacs_attach', 'romacs_task_reply',
-                                                                  'romacs_task_renew', 'romacs_task_answer',
-                                                                  'romacs_task_adopt')
-                                for n in errors)
+                        # The relay has no calling session, watched unit or source tree.
+                        and all(n in checked or n in ('romacs_call_outcome', 'romacs_restart_request',
+                                                     'romacs_task_watch', 'romacs_dev_check', 'romacs_attach',
+                                                     'romacs_task_reply', 'romacs_task_renew', 'romacs_task_answer',
+                                                     'romacs_task_adopt') for n in errors)
                         and task is not None)
         return result
     finally:
