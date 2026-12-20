@@ -18,8 +18,8 @@ import private_runtime  # noqa: E402
 
 # The harnesses whose trees were the editor's runtime directory, their
 # environment built in line: each now takes it from private_runtime.
-MIGRATED = ('live_oracle', 'fileio_live', 'perkey_live', 'isolates_live', 'completion_perkey_live', 'g1_live',
-            'g2_live', 'g3_live', 'requests_live', 'theme_scenes_live', 'theme_oracle_live', 'romacs_complete_vs_gnu',
+MIGRATED = ('live_oracle', 'fileio_live', 'perkey_live', 'isolates_live', 'completion_perkey_live',
+            'requests_live', 'theme_scenes_live', 'theme_oracle_live', 'romacs_complete_vs_gnu',
             'user_shadowing_live', 'world_live', 'parity_live')
 # A runtime directory named in a harness's own environment or a process's.
 OWN_RUNTIME = re.compile(r"""['"]XDG_RUNTIME_DIR['"]\s*:|XDG_RUNTIME_DIR\s*=\s*str\(""")
@@ -73,7 +73,7 @@ class Harnesses(unittest.TestCase):
             self.assertIs(getattr(module, 'private_runtime', None), private_runtime, name)
             aliases = [key for key, value in vars(module).items() if value is private_runtime]
             self.assertEqual(aliases, ['private_runtime'], name)
-        self.assertIs(importlib.import_module('user_shadowing_live').ff, importlib.import_module('find_file_live'))
+        self.assertIs(importlib.import_module('user_shadowing_live').scenes, importlib.import_module('scene_helpers'))
 
     def test_no_migrated_harness_names_a_runtime_of_its_own(self):
         for name in MIGRATED:

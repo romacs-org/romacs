@@ -27,8 +27,7 @@ from pathlib import Path
 import subprocess
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 
 INIT = '''(setq inhibit-startup-screen t initial-major-mode 'fundamental-mode)
@@ -107,7 +106,7 @@ def main():
             """Press PARTS (wtype's arguments); wait for COMMANDS more commands."""
             before = len(posts())
             subprocess.run(['wtype', '-d', '40', *parts], env=env, check=True, timeout=20)
-            fio.wait(lambda: len(posts()) >= before + commands, args.timeout, f'{parts} ran', process)
+            scenes.wait(lambda: len(posts()) >= before + commands, args.timeout, f'{parts} ran', process)
             return posts()[before:]
 
         def chord(modifiers, key):
@@ -115,7 +114,7 @@ def main():
             ups = [p for m in reversed(modifiers) for p in ('-m', m)]
             return [*downs, *key, *ups]
 
-        fio.wait(lambda: '(ready)' in records(), args.timeout, 'the init', process)
+        scenes.wait(lambda: '(ready)' in records(), args.timeout, 'the init', process)
         steps = [
             ('Return', ['-k', 'Return'], 1), ('Ctrl+m', chord(['ctrl'], ['m']), 1),
             ('Tab', ['-k', 'Tab'], 1), ('Ctrl+i', chord(['ctrl'], ['i']), 1),
@@ -130,7 +129,7 @@ def main():
         report['buffer'] = ran
         facts = next((r for r in records() if r.startswith('(facts')), '')
         report['facts'] = facts
-        fio.shot(output / 'buffer.png', env, report)
+        scenes.shot(output / 'buffer.png', env, report)
 
         def command(name):
             return ran[name][-1].split(' ')[1]
@@ -155,33 +154,33 @@ def main():
         # binding, which would come before the minibuffer's RET as a global
         # [return] does in GNU).
         subprocess.run(['wtype', *chord(['alt'], ['x'])], env=env, check=True, timeout=20)
-        fio.wait(lambda: any('M-x ' in row for row in ff.current_rows(log_path.read_text(errors='replace'))), args.timeout, 'M-x', process)
+        scenes.wait(lambda: any('M-x ' in row for row in scenes.current_rows(log_path.read_text(errors='replace'))), args.timeout, 'M-x', process)
         subprocess.run(['wtype', '-d', '40', 'gkl-mb'], env=env, check=True, timeout=20)
         time.sleep(.5)
         subprocess.run(['wtype', *chord(['ctrl'], ['m'])], env=env, check=True, timeout=20)
         try:
-            fio.wait(lambda: '(mb-ran)' in records(), args.timeout, 'gkl-mb', process)
+            scenes.wait(lambda: '(mb-ran)' in records(), args.timeout, 'gkl-mb', process)
         except AssertionError:
             pass
         check('in the minibuffer Ctrl+m ends the read as RET', '(mb-ran)' in records(), records()[-6:])
 
         # The terminal: the program reads the bytes a terminal sends.
         subprocess.run(['wtype', *chord(['alt'], ['x'])], env=env, check=True, timeout=20)
-        fio.wait(lambda: any('M-x ' in row for row in ff.current_rows(log_path.read_text(errors='replace'))), args.timeout, 'M-x', process)
+        scenes.wait(lambda: any('M-x ' in row for row in scenes.current_rows(log_path.read_text(errors='replace'))), args.timeout, 'M-x', process)
         subprocess.run(['wtype', '-d', '40', 'romacs-term', '-k', 'Return'], env=env, check=True, timeout=20)
         time.sleep(2)
         subprocess.run(['wtype', '-d', '40', 'python3 record-keys.py', '-k', 'Return'], env=env, check=True, timeout=20)
         recorded = work / 'terminal-keys'
         try:
-            fio.wait(lambda: (work / 'recorder-ready').exists(), args.timeout, 'the recorder', process)
+            scenes.wait(lambda: (work / 'recorder-ready').exists(), args.timeout, 'the recorder', process)
             for keys in [chord(['ctrl'], ['m']), chord(['ctrl'], ['i']), chord(['ctrl'], ['[']), chord(['ctrl'], ['-k', 'space']),
                          ['-k', 'Tab'], ['-k', 'Return'], chord(['ctrl', 'alt'], ['m']), ['Q']]:
                 subprocess.run(['wtype', *keys], env=env, check=True, timeout=20)
                 time.sleep(.3)
-            fio.wait(lambda: recorded.exists() and recorded.read_bytes().endswith(b'Q'), args.timeout, 'the bytes', process)
+            scenes.wait(lambda: recorded.exists() and recorded.read_bytes().endswith(b'Q'), args.timeout, 'the bytes', process)
         except AssertionError as error:
             report['terminal_error'] = str(error)
-        fio.shot(output / 'terminal.png', env, report)
+        scenes.shot(output / 'terminal.png', env, report)
         got = recorded.read_bytes() if recorded.exists() else b''
         report['terminal_bytes'] = list(got)
         check('in romacs-term the keys send CR TAB ESC NUL TAB CR, ESC CR', got == b'\r\t\x1b\x00\t\r\x1b\rQ', list(got))

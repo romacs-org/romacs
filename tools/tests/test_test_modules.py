@@ -40,11 +40,21 @@ class TestModulesTest(unittest.TestCase):
         self.assertEqual(test_modules.targets(self.root, 'romacs-vm'),
                          ['--lib', '--bins', '--test', 'all', '--test', 'gnu', '--test', 'alone'])
 
+    def test_support_cycles_reach_gnu_only_when_a_branch_boots_it(self):
+        (self.tests / 'a.rs').write_text('#[path = "support/helper.rs"]')
+        (self.tests / 'b.rs').write_text('include!("support/next.rs");')
+        helper = self.tests / 'support/helper.rs'
+        helper.write_text('#[path = "next.rs"]')
+        (self.tests / 'support/next.rs').write_text('#[path = "helper.rs"]')
+        self.assertEqual(test_modules.targets(self.root, 'romacs-vm', ['a', 'b']), ['--test', 'all'])
+        helper.write_text('#[path = "next.rs"]\n#[path = "gnu_lisp.rs"]')
+        self.assertEqual(test_modules.targets(self.root, 'romacs-vm', ['a', 'b']), ['--test', 'gnu'])
+
     def test_a_package_without_gnu_folds_every_module_into_all(self):
         tests = self.root / 'crates/romacs-vm-gui/tests'
         (tests / 'all').mkdir(parents=True)
         (tests / 'a.rs').write_text('')
-        # GNU_LISP names romacs-vm's support files: here they are no reason to leave `all`.
+        # Only romacs-vm folds GNU support files into a separate target.
         (tests / 'g.rs').write_text('#[path = "support/gnu_lisp.rs"]\nmod gnu_lisp;\n')
         (tests / 'alone.rs').write_text('')
         (tests / 'all/standalone.txt').write_text('alone: why\n')

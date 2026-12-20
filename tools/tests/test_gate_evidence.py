@@ -30,6 +30,7 @@ FILES = {
     'crates/romacs-vm/tests/rules.rs': '',
     'crates/romacs-vm/tests/slow.rs': '',
     'crates/romacs-vm-gui/tests/all/standalone.txt': '',
+    'crates/romacs-vm-gui/tests/scaling.rs': '',
     'crates/romacs-vm-gui/tests/lisp_tree_compiles.rs': '',
     'crates/romacs-vm-gui/tests/compiled_lisp_install.rs': '',
 }
