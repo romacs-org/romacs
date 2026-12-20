@@ -4,7 +4,7 @@
 //! never expands another's header again; their palettes merged into the
 //! frame's one (`PaneHeaders::faces`).
 use super::render::{BarState, HeaderBand};
-use super::spec::{BarItem, Builtin, HeaderLook};
+use super::spec::{BarItem, Builtin, HeaderLook, has_builtin};
 use crate::{Known, Result, Value, Vm, frame::PaneHeaderStyle, window::HeaderPlacement};
 use romacs_layout_input::{Face, FaceHandle, HeaderShape, PaneHeaderSnapshot, PaneHeaders, PlacedWindowSnapshot};
 
@@ -14,6 +14,15 @@ pub(super) type Motion = (i64, i64, u64, Option<i64>, u32);
 
 /// A value's content as `Vm::content_key` gives it.
 type Content = (u64, u64);
+
+/// Both the full header and its embedded band track string formats by
+/// their inputs. Lisp forms, symbols and `%@` can read arbitrary state, so
+/// their expansion belongs to just one redisplay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum LineDependency<T> {
+    String(T),
+    Lisp(u64),
+}
 
 /// What a pane header's expansion depends on (`Vm::header_key`): its look,
 /// segments, icons and faces, its columns, what asked its buffer's mode
@@ -33,9 +42,9 @@ pub(super) struct HeaderKey {
     mode: (Content, Content, (u64, u64, Content)),
     vars: Vec<Content>,
     frame_wide: (usize, bool, bool),
-    /// Shared by position, selection and a dynamic embedded header line.
+    /// Shared by position, selection and embedded percent constructs.
     motion: Option<Motion>,
-    header_line: (HeaderPlacement, Content),
+    header_line: (HeaderPlacement, Option<LineDependency<Content>>),
 }
 
 /// A window's pane header as last expanded: its renderer's state, the key
@@ -62,8 +71,9 @@ pub(super) struct HeaderPlace {
 impl Vm {
     /// The pane headers of top-level frame FRAME over its WINDOWS, as
     /// placed: none while it shows none. Each window's is expanded again
-    /// only when its key moved.
-    pub(crate) fn pane_headers_snapshot(&mut self, frame: u64, windows: &[PlacedWindowSnapshot]) -> Result<Option<PaneHeaders>> {
+    /// only when its key moved. A refit places the first pass's embedded
+    /// line again, even if its `:eval` consumed the value it displayed.
+    pub(crate) fn pane_headers_snapshot(&mut self, frame: u64, windows: &[PlacedWindowSnapshot], refit: bool) -> Result<Option<PaneHeaders>> {
         let top = self.frame_of_id(frame)?;
         let style = self.frame(top)?.pane_header.style;
         if style == PaneHeaderStyle::None || !self.ui.window_system_open() {
@@ -82,6 +92,7 @@ impl Vm {
         let mut out = PaneHeaders { faces: vec![], headers: Vec::with_capacity(plan.len()) };
         for place in plan {
             let mut record = self.pane_headers.0.remove(&place.id).unwrap_or_default();
+            if !refit { record.state.slow.line_cycle = record.state.slow.line_cycle.wrapping_add(1); }
             let header = self.refresh_header(place, &mut record).map(|band| band.snapshot(&mut out.faces, place, accent));
             self.pane_headers.0.insert(place.id, record);
             out.headers.push(header?);
@@ -145,7 +156,8 @@ impl Vm {
             let (Some(window), Some(mut record)) = (self.live_window(place.id), self.pane_headers.0.remove(&place.id)) else { return Ok(false) };
             record.state.look = Some(place.look);
             let key = self.header_key(window, &mut record.state, place.columns);
-            let same = key.map(|key| record.painted.as_ref().is_some_and(|(old, _)| *old == key));
+            let same = key.map(|key| !matches!(key.header_line.1, Some(LineDependency::Lisp(_)))
+                && record.painted.as_ref().is_some_and(|(old, _)| *old == key));
             self.pane_headers.0.insert(place.id, record);
             if !same? { return Ok(false); }
         }
@@ -164,10 +176,12 @@ impl Vm {
             .map(|slot| self.bar_var(slot, buf).map(|v| self.content_key(v))).collect::<Result<Vec<_>>>()?;
         let frame_wide = if look.host { self.frame_wide_facts(buf)? } else { (0, false, false) };
         let placement = self.window_header_placement(window)?;
-        let (format, mut motion) = if placement == HeaderPlacement::EmbedHeaderLine {
+        let (format, mut motion) = if placement == HeaderPlacement::EmbedHeaderLine && has_builtin(&state.spec, Builtin::HeaderLine) {
             let format = self.raw_header_line_format(window)?;
-            (self.content_key(format), self.header_line_motion(window, format)?)
-        } else { ((0, 0), None) };
+            if self.header_line_reads_lisp(format) {
+                (Some(LineDependency::Lisp(state.slow.line_cycle)), None)
+            } else { (Some(LineDependency::String(self.content_key(format))), self.header_line_motion(window, format)?) }
+        } else { (None, None) };
         if motion.is_none() && state.spec.iter().any(|i| matches!(i, BarItem::Builtin(Builtin::Position | Builtin::Selection, _))) {
             motion = Some(self.window_motion(window)?);
         }
@@ -179,10 +193,19 @@ impl Vm {
         })
     }
 
-    /// Where WINDOW's point, region and text are, for a header line FORMAT
-    /// that reads more than itself (an `:eval', a `%' construct, a
-    /// variable), as a band expanded at each redisplay would follow them;
-    /// none for a string of its own text alone (`literal_format`).
+    /// `%@` calls `file-remote-p`. Consume the width and one specifier
+    /// after each percent as `ml_expand_string` does, including `%%`.
+    pub(super) fn header_line_reads_lisp(&self, format: Value) -> bool {
+        let Some(text) = self.str_view(format) else { return true };
+        let mut bytes = text.bytes().iter();
+        while bytes.any(|&b| b == b'%') {
+            if bytes.find(|b| !b.is_ascii_digit()) == Some(&b'@') { return true; }
+        }
+        false
+    }
+
+    /// Where WINDOW's point, region and text are for a format string
+    /// containing percent constructs, none for a literal string.
     pub(super) fn header_line_motion(&mut self, window: Value, format: Value) -> Result<Option<Motion>> {
         if self.str_view(format).is_some_and(|s| super::embed::literal_format(s.bytes())) { return Ok(None); }
         self.window_motion(window).map(Some)

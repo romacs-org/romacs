@@ -320,10 +320,6 @@ their records went then (`romacs-agent--journal-end').")
 
 (defconst romacs-agent--quiet-every 2 "Seconds between looks at the quiet sessions' records.")
 
-(defun romacs-agent--quiet-session (dir)
-  "A session record for DIR, to ask its records about: no state read."
-  (romacs-agent--make :id (file-name-nondirectory dir) :dir dir))
-
 (defun romacs-agent--quiet-watch (dir mark)
   "Look at the records of the session recorded in DIR, left unloaded with
 its supervisor running, until it is loaded or its supervisor ends: from

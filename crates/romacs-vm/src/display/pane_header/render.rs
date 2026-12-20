@@ -8,6 +8,7 @@ use super::super::{TableRef, faces::append_face};
 use super::indicators::{BufferStatus, Indicators};
 use super::click::ClickPiece;
 use super::embed::{self, HEADER_LINE_BAND};
+use super::headers::LineDependency;
 use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, middle_cut, segment_cut, text_columns};
 use super::spec::{BarItem, Builtin, BUILTINS, HeaderLook, has_builtin};
 use super::mode_line::{Band, Target};
@@ -100,7 +101,8 @@ pub(super) struct SlowCache {
     global_mode: Option<(SlowKey, Band)>, minor_modes: Option<(SlowKey, Band)>,
     major_mode: Option<(MajorKey, Band)>,
     process: Option<(ProcessKey, Band)>,
-    header_line: Option<(embed::LineKey, Band)>,
+    pub(super) line_cycle: u64,
+    header_line: Option<(LineDependency<embed::LineKey>, Band)>,
 }
 impl SlowCache {
     /// Its bands by the index a click piece names (`ClickPiece::Band`): 0
@@ -417,10 +419,14 @@ impl Vm {
         let room = bar.columns.saturating_sub(bar.left + embed::ROOM);
         if !bar.embedded || room < 4 { return Ok(()); }
         let format = self.raw_header_line_format(bar.owner)?;
-        let motion = self.header_line_motion(bar.owner, format)?;
-        let name = if motion.is_some() { super::name_hash(self.buffer_state(bar.buffer)?.name.as_deref()) } else { 0 };
-        let key = (bar.window, bar.buffer.0, self.content_key(format), self.mode_line_stamp(bar.buffer),
-                   self.gc.stats.collections, bar.columns, motion, name);
+        let key = if self.header_line_reads_lisp(format) {
+            LineDependency::Lisp(bar.slow.line_cycle)
+        } else {
+            let motion = self.header_line_motion(bar.owner, format)?;
+            let name = if motion.is_some() { super::name_hash(self.buffer_state(bar.buffer)?.name.as_deref()) } else { 0 };
+            LineDependency::String((bar.window, bar.buffer.0, self.content_key(format), self.mode_line_stamp(bar.buffer),
+                                    self.gc.stats.collections, bar.columns, motion, name))
+        };
         let form = self.mode_line_form(format);
         let band = self.cached_band(&mut bar.slow.header_line, key, &mut bar.owner, &mut bar.buffer, bar.columns, |_, _| Ok(Some(form)))?;
         embed::normalize(band);

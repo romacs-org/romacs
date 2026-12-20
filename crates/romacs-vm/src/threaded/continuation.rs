@@ -13,6 +13,7 @@ use super::primitives::{enter_generated, leaf_call, measured_primitive_value};
 use super::slow_call::{autoload_call, lambda_call, lambda_list_raise, lend_target, raise_uncallable};
 use super::symbols::{SymbolTarget, remembered_slot, resolve_function, t2_remember_leaf};
 use super::trace::{enter_native, leave_native};
+use crate::step_call::CallFrame;
 
 // T2 call requests (PRIMITIVE-DOCTRINE section 3). A T2 primitive returns
 // `Step::Call` instead of calling Lisp. The engine then pushes a CONTINUATION
@@ -186,6 +187,10 @@ impl Caller<'_> {
         let index = protect_index(e, protect, &saved);
         write_activation(e, offset, self.target, index, f, saved, args);
         protect_call(e, protect);
+        if let CallFrame::Quittable { register } = protect.frame {
+            let previous = crate::command_loop::enter_quittable_call(e.vm);
+            e.set_reg(K_SAVED + register, previous);
+        }
         true
     }
 
@@ -255,7 +260,7 @@ fn write_activation(e: &mut Engine<'_>, offset: usize, target: Value, index: usi
 
 /// Record an internal frame before the request's saved values move into registers.
 fn protect_index(e: &mut Engine<'_>, protect: &'static prim::Protect, saved: &[Value]) -> usize {
-    let internal = protect.frame != crate::step_call::CallFrame::Ordinary;
+    let internal = !matches!(protect.frame, CallFrame::Ordinary | CallFrame::Quittable { .. });
     if internal {
         count_level(e, false);
         lend::internal_call(e, protect.frame, saved);

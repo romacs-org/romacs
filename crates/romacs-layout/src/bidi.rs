@@ -404,6 +404,16 @@ mod tests {
     }
 
     #[test]
+    fn every_store_certificate_implies_plain() {
+        use romacs_store::{Piece, Text};
+
+        for ch in (char::MIN..=char::MAX).filter(|&ch| !plain(ch)) {
+            let text = Text::new(&Piece::plain(ch.encode_utf8(&mut [0; 4])), true);
+            assert!(!text.basic_ltr(0..text.len_bytes(), |_| true), "{ch:?}");
+        }
+    }
+
+    #[test]
     fn fast_path_requires_plain_text_and_a_non_rtl_base() {
         for text in [
             "",

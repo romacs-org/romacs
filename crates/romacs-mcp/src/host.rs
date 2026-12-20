@@ -48,6 +48,7 @@
 //! journaled after the exit.
 #![forbid(unsafe_code)]
 
+mod host_append;
 mod host_ring;
 
 use serde_json::{Value as Json, json};
@@ -122,9 +123,7 @@ struct Shared {
     /// The harness's stdin, its own lock: a slow harness never holds up
     /// journaling or the exit.
     stdin: Arc<Mutex<Option<ChildStdin>>>,
-    /// The harness's exit is journaled: nothing more is, so a late writer
-    /// never numbers a record after it, where the session's next host may
-    /// be numbering its own.
+    /// Exit recorded or session removed. No later writer may use this store.
     closed: bool,
 }
 
@@ -180,11 +179,6 @@ fn record_lines(records: &[Record]) -> String {
     }
     lines
 }
-
-/// How long a record waits before it is tried again while it cannot be
-/// kept, and how long before the attached server is told storage fails.
-const STORE_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
-const STORE_FAILING: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Whether harness output LINE is a thinking-token counter: a count the next
 /// one supersedes, which no reader folds, sent but not kept.
@@ -323,53 +317,6 @@ impl Store {
 }
 
 impl Shared {
-    /// Keep RECORD and send it to the attached server: kept first (on disk
-    /// when SYNC), so whatever is
-    /// sent can be replayed.
-    fn append(&mut self, record: Record, sync: bool) {
-        self.append_all(&[record], sync);
-    }
-
-    /// Keep RECORDS with their metadata, then send them to the attached server
-    /// in one write: kept first, as `append` keeps one.
-    fn append_all(&mut self, records: &[Record], sync: bool) {
-        if records.is_empty() || self.closed { return; }
-        {
-            // Timed from the first try: each waits its busy timeout too.
-            let since = std::time::Instant::now();
-            let mut said = false;
-            let mut told = false;
-            // Kept before it is sent, whatever fails: a busy database, a full
-            // disk or an I/O error holds up the harness's output (its pipe
-            // fills) until the record is kept, never sends one it could not
-            // replay.
-            while let Err(error) = self.store.keep(records, sync) {
-                if !said { said = true; eprintln!("romacs-agent-host: store: {error}"); }
-                std::thread::sleep(STORE_RETRY);
-                if since.elapsed() >= STORE_FAILING && !told {
-                    told = true;
-                    self.send(&json!({"storage": "failing"}).to_string());
-                }
-            }
-        }
-        if self.attached.is_some() { self.send_lines(&record_lines(records)); }
-    }
-
-    /// Send TEXT, a line, to the attached server.
-    fn send(&mut self, text: &str) {
-        self.send_lines(&format!("{text}\n"));
-    }
-
-    /// Send LINE, whole lines, to the attached server.
-    fn send_lines(&mut self, line: &str) {
-        if let Some((_, stream)) = &mut self.attached
-            && stream.write_all(line.as_bytes()).is_err() {
-            // Closed, so the server sees its attachment end and attaches again.
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-            self.attached = None;
-        }
-    }
-
     /// Journal the attached server ID's NOTE; a server whose attachment
     /// was stolen journals nothing more.
     fn note(&mut self, id: u64, note: &Json) -> bool {
@@ -378,7 +325,7 @@ impl Shared {
         let entry = Record::json(self.seq, "note", now(), note);
         // Romacs's own record: as durable as a turn's end.
         self.append(entry, true);
-        true
+        !self.closed
     }
 
     /// Journal and send the harness's output LINES, as they came: in one
@@ -405,6 +352,7 @@ fn attach(shared: &Mutex<Shared>, mut stream: UnixStream, request: &Json, harnes
     let from = request.pointer("/attach/from").and_then(Json::as_u64).unwrap_or(0);
     let steal = request.pointer("/attach/steal").and_then(Json::as_bool).unwrap_or(false);
     let mut shared = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if shared.closed { return None; }
     if shared.attached.is_some() && !steal {
         let _ = writeln!(stream, "{}", json!({"refused": "attached", "pid": std::process::id()}));
         return None;
@@ -469,7 +417,11 @@ impl Shared {
 /// snapshot or sequence delta without disturbing the active server attachment.
 fn serve_ring(shared: &Mutex<Shared>, mut stream: UnixStream, request: &Json) {
     if stream.set_write_timeout(Some(ATTACHED_WRITE)).is_err() { return; }
-    let snapshot = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).store.chat_snapshot(host_ring::SnapshotQuery::from_json(request));
+    let snapshot = {
+        let mut shared = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if shared.closed { return; }
+        shared.store.chat_snapshot(host_ring::SnapshotQuery::from_json(request))
+    };
     match snapshot {
         Some((lines, meta)) => {
             for line in &lines {
@@ -515,6 +467,7 @@ fn serve(shared: &Mutex<Shared>, stream: UnixStream, harness: bool) {
             shared.seq += 1;
             let entry = record(shared.seq, "in", &journaled);
             shared.append(entry, false);
+            if shared.closed { return; }
             shared.seq
         };
         let written = stdin.as_mut().map(|stdin| writeln!(stdin, "{text}").and_then(|()| stdin.flush()));
@@ -684,15 +637,17 @@ fn start_input(config: &Config, store: Store, seq: u64, mut stdin: Option<ChildS
         shared.append(entry, true);
     }
     let input = match &config.input {
-        Some(file) => {
+        Some(file) if !shared.closed => {
             let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
             shared.seq += 1;
             let entry = input_record(shared.seq, &text, config.input_images.as_ref(), config.input_tag.as_ref());
             shared.append(entry, true);
-            let _ = std::fs::remove_file(file);
-            Some((shared.seq, text, stdin.take()))
+            (!shared.closed).then(|| {
+                let _ = std::fs::remove_file(file);
+                (shared.seq, text, stdin.take())
+            })
         }
-        None => None,
+        _ => None,
     };
     let shared = Arc::new(Mutex::new(shared));
     if let Some((seq, text, mut writer)) = input {
@@ -756,7 +711,7 @@ fn run_notes(config: &Config, listener: UnixListener, store: Store, seq: u64) ->
         std::thread::sleep(std::time::Duration::from_millis(50));
         let shared = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let had = shared.next_attachment > 0;
-        if shared.attached.is_none() && (had || start.elapsed() > NOTES_WAIT) { break; }
+        if shared.closed || (shared.attached.is_none() && (had || start.elapsed() > NOTES_WAIT)) { break; }
     }
     // Gone first, so no server attaches to a host about to end.
     let _ = std::fs::remove_file(&config.socket);
@@ -765,6 +720,11 @@ fn run_notes(config: &Config, listener: UnixListener, store: Store, seq: u64) ->
 
 /// How often the host looks at its harness and its session's directory.
 const WATCH: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// A missing temporary file or trouble reading metadata does not end a session.
+fn session_removed(dir: &Path) -> bool {
+    std::fs::metadata(dir).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
 
 /// The harness's exit status. A session whose directory was removed is
 /// gone (a test's tree deleted while its harness waits, a session the
@@ -776,9 +736,7 @@ fn wait_while_kept(child: &mut std::process::Child, dir: &Path) -> Result<std::p
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             return Ok(status);
         }
-        // Gone only when it is confirmed gone: an error reading it (a
-        // moment's I/O trouble) is no end of the session.
-        if std::fs::metadata(dir).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+        if session_removed(dir) {
             let _ = child.kill();
         }
         std::thread::sleep(WATCH);

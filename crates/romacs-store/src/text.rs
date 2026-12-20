@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod low_ascii_tests;
+mod ltr;
 mod piece;
 mod remove;
 mod seam;
@@ -18,7 +19,7 @@ use stream::clip_chunk;
 pub use stream::{Chars, ChunksFrom, Cursor};
 
 use crate::buffer::Error;
-use crate::chunk::{Chunk, Slice};
+use crate::chunk::{Chunk, Slice, TextSummary};
 use crate::tree::{Item, SubtreeDecision, Tree};
 use std::borrow::Cow;
 use std::ops::Range;
@@ -97,7 +98,7 @@ impl Text {
     #[must_use]
     #[inline]
     pub fn is_ascii(&self) -> bool {
-        !self.tree.summary_ref().is_some_and(|s| s.non_ascii())
+        !self.tree.summary_ref().is_some_and(TextSummary::non_ascii)
     }
 
     /// An O(1) upper bound in characters on runs of codes
@@ -291,7 +292,7 @@ impl Text {
         self.check_range(&range)?;
         let mut iter = self.tree.iter_from(range.start);
         Ok(std::iter::from_fn(move || loop {
-            let (chunk, at) = iter.next_descending(|s| s.non_printable())?;
+            let (chunk, at) = iter.next_descending(TextSummary::non_printable)?;
             let (part, pos) = clip_chunk(chunk, at, range.start, range.end)?;
             if chunk.non_printable { return Some((chunk.slice_gnu(part), pos)); }
         }))

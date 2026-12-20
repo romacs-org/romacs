@@ -15,8 +15,9 @@
 (require 'romacs-agent-index)
 (require 'romacs-agent-fold)
 (require 'romacs-agent-events)
-(require 'romacs-agent-test-stored)
-(require 'romacs-test-socket)
+(let ((load-path (cons (file-name-directory load-file-name) load-path)))
+  (require 'romacs-agent-test-stored)
+  (require 'romacs-test-socket))
 
 (defmacro romacs-agent-store-tests--with (&rest body)
   "Run BODY in an isolated state/runtime root with fresh store state."
@@ -76,6 +77,47 @@
       (should (romacs-agent-settled-p (romacs-agent-index-session id)))
       (should (romacs-agent-settle-recorded id t))
       (should-not (romacs-agent-settled-p (romacs-agent-index-session id))))))
+
+(ert-deftest romacs-agent-store-unloaded-task-keeps-cancellation ()
+  (romacs-agent-store-tests--with
+    (let* ((id (romacs-agent--uuid))
+           (child (romacs-agent--make :id id :harness 'codex :options (list :parent (romacs-agent--uuid))))
+           (dir (romacs-agent-test-write-row child 'running)))
+      (with-temp-file (expand-file-name "cancelled" dir))
+      (should (equal (romacs-agent-tools--status (romacs-agent-summary id)) "cancelled"))
+      (should-not (gethash id romacs-agent--sessions)))))
+
+(ert-deftest romacs-agent-store-restore-loads-only-unacknowledged-child-ends ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-store-tests--with
+      (let* ((romacs-agent-tools--answered (make-hash-table :test #'equal))
+             (romacs-agent--quiet (make-hash-table :test #'equal))
+             (romacs-agent--quiet-timer nil)
+             (parent (romacs-agent--uuid))
+             (pending nil) (dirs nil))
+        (romacs-agent-test-write-row (romacs-agent--make :id parent :harness harness) 'idle)
+        (unwind-protect
+            (progn
+              (dolist (kind '(pending delivered answered cancelled "none" "failure"))
+                (let* ((id (romacs-agent--uuid))
+                       (child (romacs-agent--make :id id :harness harness :done-seq 18
+                                                  :options (list :parent parent)))
+                       (dir (romacs-agent-test-write-row child 'idle))
+                       (socket (romacs-agent--host-socket id)))
+                  (make-directory (file-name-directory socket) t)
+                  (with-temp-file socket)
+                  (push dir dirs)
+                  (pcase kind
+                    ('pending (setq pending dir)
+                              (with-temp-file (romacs-agent-tools--woken-file child) (insert "7")))
+                    ('delivered (with-temp-file (romacs-agent-tools--woken-file child) (insert "18")))
+                    ('answered (romacs-agent-tools--write-answered child 18))
+                    ('cancelled (with-temp-file (expand-file-name "cancelled" dir)))
+                    ((pred stringp) (romacs-agent--set-options child (list :parent parent :wake kind))))))
+              (should (equal (romacs-agent--to-load dirs) (list pending)))
+              (should (= (hash-table-count romacs-agent--quiet) 5))
+              (should-not (gethash (file-name-nondirectory pending) romacs-agent--quiet)))
+          (romacs-agent--quiet-stop))))))
 
 (ert-deftest romacs-agent-store-start-asks-of-marked-and-live-alone ()
   (romacs-agent-store-tests--with

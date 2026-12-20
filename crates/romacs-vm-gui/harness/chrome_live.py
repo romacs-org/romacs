@@ -76,6 +76,8 @@ import live_oracle as live
 DEFAULT_THEMES = 'catppuccin-latte,tokyonight-night,omarchy-gruvbox'
 
 INIT = live.WRITE_WHOLE + r'''
+;; Split *scratch* because the landing buffer suppresses pane headers.
+(setq inhibit-startup-screen t)
 (defvar chrome-live-dir (getenv "CHROME_LIVE_DIR"))
 (defun chrome-live--hex (color)
   (and color (apply #'format "#%02x%02x%02x" (mapcar (lambda (v) (ash v -8)) (color-values color)))))
