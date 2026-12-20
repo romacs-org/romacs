@@ -31,6 +31,10 @@ Replies echo the ID, so bounding it keeps every error reply bounded.")
 (defvar romacs-mcp--socket-identity nil)
 (defvar romacs-mcp--starting nil
   "The socket `romacs-mcp-start' is starting a listener at, until it returns.")
+(defvar romacs-mcp-start-functions nil
+  "Functions called with the socket once `romacs-mcp-start' ends its start.
+The argument is the socket listened at, or nil when the start failed or
+was quit before its listener was published.")
 (defvar romacs-mcp--token nil
   "The line a loopback peer must send first, or nil for a local socket.")
 (defvar romacs-mcp--timer nil)
@@ -401,14 +405,19 @@ Report OCCUPIED for an existing node or CHANGED if it moved during probing."
     (let ((stale (romacs-mcp--stale-socket-id socket)))
       (unless stale
         (user-error "%s" occupied))
-      ;; Another editor may have replaced the stale node with its own live
-      ;; socket while this one probed; never delete a node other than the
-      ;; one probed.  A replacement between this check and the deletion
-      ;; is not excluded: no system call unlinks only a given node.
-      (unless (equal stale (romacs-mcp--owned-socket-snapshot socket))
-        (user-error "%s" changed))
-      (let (delete-by-moving-to-trash)
-        (delete-file socket)))))
+      (unless (romacs-mcp--delete-probed-socket socket stale)
+        (user-error "%s" changed)))))
+
+(defun romacs-mcp--delete-probed-socket (socket stale)
+  "Delete SOCKET if it is still the node whose snapshot STALE was probed.
+Return non-nil when it was deleted.  Another editor may have replaced the
+stale node with its own live socket while this one probed; never delete a
+node other than the one probed.  A replacement between this check and the
+deletion is not excluded: no system call unlinks only a given node."
+  (when (and stale (equal stale (romacs-mcp--owned-socket-snapshot socket)))
+    (let (delete-by-moving-to-trash)
+      (delete-file socket))
+    t))
 
 (defun romacs-mcp--inspect-start (socket)
   "Serve inspect requests beside SOCKET, off the evaluator's thread.
@@ -429,6 +438,7 @@ Refuse any existing node except an owned socket that no listener accepts on,
 which a dead editor left behind; like GNU `server-start', delete that one.
 Starting waits on I/O, so other turns may run before it returns; from its
 first step `romacs-mcp--starting' names SOCKET and another start is refused.
+As starting ends, `romacs-mcp-start-functions' run, whether it listens or not.
 Loading the library alone never starts a listener."
   (interactive "FPrivate MCP socket: ")
   (unless (and (stringp socket) (file-name-absolute-p socket)
@@ -436,9 +446,11 @@ Loading the library alone never starts a listener."
     (user-error "MCP requires an absolute local socket"))
   (when (or romacs-mcp--listener romacs-mcp--starting) (user-error "MCP is already started"))
   (setq romacs-mcp--starting socket)
-  (unwind-protect (romacs-mcp--start-listener socket)
-    (setq romacs-mcp--starting nil))
-  (add-hook 'kill-emacs-hook #'romacs-mcp-stop)
+  (unwind-protect
+      (progn (romacs-mcp--start-listener socket)
+             (add-hook 'kill-emacs-hook #'romacs-mcp-stop))
+    (setq romacs-mcp--starting nil)
+    (run-hook-with-args 'romacs-mcp-start-functions romacs-mcp--socket))
   (romacs-mcp--inspect-start socket)
   (romacs-mcp-identity))
 
@@ -461,8 +473,7 @@ Loading the library alone never starts a listener."
                 romacs-mcp--socket-identity identity))
       (unless (eq romacs-mcp--listener listener)
         (delete-process listener)
-        (when (romacs-mcp--stale-socket-id socket)
-          (let (delete-by-moving-to-trash) (delete-file socket)))))))
+        (romacs-mcp--delete-probed-socket socket (romacs-mcp--stale-socket-id socket))))))
 
 (defun romacs-mcp-start-loopback (token file)
   "Start the endpoint on a loopback TCP port, for hosts without local sockets.
