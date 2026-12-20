@@ -80,11 +80,15 @@ The agent workflow was inspired by [[https://github.com/pingdotgg/t3code][T3Code
 * Configure Romacs
 
 A normal graphical session adds site Lisp to the search path, loads
-the built-in defaults, applies your saved editing style, activates
-installed packages and reads your =init.el= if it exists. Then it runs
-=after-init-hook= and visits files named on the command line. The startup
-image leaves your init out, so changes take effect on the next launch
-without rebuilding anything.
+the built-in defaults and reads your saved editing style into
+=romacs-editing-style=. It then activates installed packages and loads
+your =init.el= if it exists.
+
+Your init can override the saved choice, for example with
+=(setq romacs-editing-style 'emacs)=. After the init, Romacs applies
+the chosen style, runs =after-init-hook= and visits files named on the
+command line. The startup image leaves your init out, so changes take
+effect on the next launch without rebuilding anything.
 
 In a normal session press =M-:= (Alt+colon), type =user-init-file=
 and press Return to see the path.
@@ -139,9 +143,11 @@ romacs -q
 romacs -Q
 #+end_src
 
-=-q= skips your init and startup activation of your packages. =-Q= also
-skips site Lisp and turns off =romacs-defaults-mode=. You still have the
-Romacs display, stock theme and completion interface. If the problem
+=-q= skips your init and startup activation of your packages. It keeps
+your saved editing style, even if your init normally overrides it.
+=-Q= also ignores the saved style, skips site Lisp and leaves
+=romacs-defaults-mode= off. You start with Emacs keys and still have
+the Romacs display, stock theme and completion interface. If the problem
 only happens with your init, reduce it to the smallest example you can.
 
 Search the [[https://github.com/romacs-org/romacs/issues][Romacs issues]] first. If you don't find a match, open a

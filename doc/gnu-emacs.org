@@ -5,8 +5,8 @@
 Romacs runs Emacs Lisp. Start with a separate init so you can keep
 using GNU Emacs while you test your configuration.
 
-1. Run =romacs -q= to try the built-in settings. For a closer look at
-   which changes come from =romacs-defaults-mode=, compare =romacs -Q=.
+1. Run =romacs -q= to skip your init. Try =romacs -Q= to skip site
+   Lisp, the saved editing style and =romacs-defaults-mode= too.
 2. Create =init.el= in =~/.config/romacs/= (or =romacs/= under an
    absolute =XDG_CONFIG_HOME=). Romacs skips GNU's init files under
    =~/.emacs.d/= and =~/.config/emacs/=, as well as =~/.emacs= and the
@@ -50,8 +50,16 @@ package directory and history.
 - Put persistent preferences in your init. =M-x customize-option= shows
   help. The [[file:../ledger/divergences/VM2-NO-CUSTOMIZE.md][Customize savers]] leave your files alone so you own the Lisp
   that recreates your setup. Review any settings from a separate
-  =custom-file= and bring over the ones you want. Use =M-x load-theme=
-  to try a [[file:themes.org][theme]].
+  =custom-file= and bring over the ones you want.
+- Romacs ships its own [[file:themes.org][colour themes]] so the same palette covers
+  editor and agent views. GNU themes such as =wombat=, =tango= and
+  =modus-vivendi= aren't bundled. Check =M-x load-theme= for available
+  names before copying a theme setting. Try =rum=, for example.
+- Put =(romacs-defaults-mode -1)= in your init to restore GNU defaults
+  for the [[file:../lisp/session/romacs-defaults.el][options the mode controls]], such as electric pairing and file
+  locks. Only options still set to the mode's values are restored.
+  You keep your editing style, the stock theme on a fresh install,
+  fuzzy completion and Tree-sitter mode selection.
 - Packages that require GNU Lisp threads need changes. Romacs keeps
   live buffers on the main VM and runs [[file:../ledger/divergences/VM2-THREAD1.md][workers]] on snapshots so two
   Lisp threads can't race over the same buffer.
@@ -87,7 +95,7 @@ package directory and history.
 
 ** Editing and saving
 
-- [[file:../lisp/session/romacs-defaults.el][Interactive defaults]] pair delimiters, show relative line numbers in
+- Interactive defaults pair delimiters, show relative line numbers in
   programming buffers and wrap at words, even in narrow splits. Motion
   follows visible rows so you can work through a long paragraph one
   screen line at a time. List buffers highlight the current row to
@@ -129,6 +137,11 @@ package directory and history.
   to show the document while keeping file IDs out of the way. Return
   follows links and source blocks preserve indentation so examples
   stay as written.
+- =M-x calendar= shows [[file:../ledger/divergences/CAL-FLOATER.md][one month]] so it fits under Org's date prompt.
+  Romacs keeps diary expressions such as =diary-anniversary= for Org.
+  The GNU diary file and buffer, appointment reminders and alternate
+  calendars are absent. For the agenda's =i= command, set
+  =org-agenda-diary-file= to an Org file.
 - =M-x romacs-term= uses Alacritty in place of GNU's =term.el= so
   terminal applications can use modern keyboard and mouse protocols.
   Use =C-c C-j= to switch between terminal input and navigation.
@@ -136,9 +149,10 @@ package directory and history.
   and processes to avoid repeated shell round trips. Only a subset of
   TRAMP methods is available.
 - Web links use the Chromium browser for full web pages in place of
-  EWW and xwidgets. PDFs open one page at a time in =documents-mode=
-  so opening a large book doesn't require converting the entire file.
-  A separate process contains failures in the PDF library.
+  EWW and xwidgets.
+- PDFs open in =documents-mode=. Native worker threads inside Romacs
+  use [[file:../crates/romacs-documents/src/lib.rs][MuPDF]] to render pages on demand so you can start reading a large
+  book without waiting for the whole file to be converted.
 - The built-in mail reader and composer share Romacs's mail service.
   Programs using =auth-source= check the password store before
   authinfo and netrc so they can reuse credentials managed by =pass=.
