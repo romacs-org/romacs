@@ -249,7 +249,6 @@ HOLES NAMES TOP-INFO); BEFORE-MODIFF is `buffer-modified-tick' before edit.")
       (romacs-fontify--schedule-retry)
       t)))
 
-
 (defun romacs-fontify--wanted-p ()
   "Whether the current buffer should be fontified in a worker now: a
 window shows it, and it is large, in a mode of
@@ -279,10 +278,13 @@ window shows it, and it is large, in a mode of
 state, or nil.  Nothing for a buffer killed meanwhile."
   (when (buffer-live-p (or buffer (current-buffer)))
     (with-current-buffer (or buffer (current-buffer))
-      (remove-hook 'after-change-functions #'romacs-fontify--schedule-retry t)
       (setq romacs-fontify--timer nil)
-      (when (romacs-fontify--wanted-p)
-        (romacs-fontify--dispatch)))))
+      (unwind-protect
+          (when (romacs-fontify--wanted-p) (romacs-fontify--dispatch))
+        ;; A busy pool rearms the timer.  Retained state tracks its own edits.
+        (if (and romacs-fontify--timer (not romacs-fontify--state))
+            (add-hook 'after-change-functions #'romacs-fontify--schedule-retry 90 t)
+          (remove-hook 'after-change-functions #'romacs-fontify--schedule-retry t))))))
 
 (defun romacs-fontify--later ()
   "Wait a full delay from now, then check whether the session is idle."

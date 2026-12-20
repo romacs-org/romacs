@@ -11,12 +11,20 @@
       (romacs--isolate-pump 0.1))
     (should-not (isolate-list))))
 
+(defun romacs-fontify-tests--run-timer ()
+  "Consume the current buffer's pending timer and run its callback."
+  (let ((timer romacs-fontify--timer))
+    (should (timerp timer))
+    (cancel-timer timer)
+    (apply (timer--function timer) (timer--args timer))))
+
 (ert-deftest romacs-fontify-retries-only-when-a-worker-will-free-room ()
-  (let ((isolate-boot 'bare)
+  (let ((romacs-fontify-isolate t)
+        (isolate-boot 'bare)
         (isolate-zygotes nil)
         (isolate-pool-size 1))
     (with-temp-buffer
-      (cl-letf (((symbol-function 'romacs-fontify--wanted-p) (lambda () t)))
+      (cl-letf (((symbol-function 'romacs-fontify--wanted-p) (lambda () romacs-fontify-isolate)))
         (unwind-protect
             (progn
               (let ((isolate-queue-limit 0))
@@ -31,7 +39,13 @@
                 (should (timerp romacs-fontify--timer))
                 (should (eq (timer--function romacs-fontify--timer) #'romacs-fontify--retry))
                 (should-not romacs-fontify--state)
-                (should-not (isolate-await job 10))))
+                (should (memq #'romacs-fontify--schedule-retry after-change-functions))
+                (should-not (isolate-await job 10))
+                (let ((romacs-fontify-isolate nil))
+                  (romacs-fontify-tests--run-timer)
+                  (romacs-fontify-tests--run-timer)
+                  (should-not romacs-fontify--timer)
+                  (should-not (memq #'romacs-fontify--schedule-retry after-change-functions)))))
           (romacs-fontify--drop)
           (romacs-fontify-tests--stop-workers))))))
 
@@ -226,12 +240,9 @@ no worker: `isolate-spawn' answers a future that never resolves."
 
 (defun romacs-fontify-tests--fire ()
   "Run the current buffer's due start as its idle timer would; its job token."
-  (let ((timer romacs-fontify--timer))
-    (should (timerp timer))
-    (cancel-timer timer)
-    (apply (timer--function timer) (timer--args timer))
-    (should romacs-fontify--state)
-    (aref romacs-fontify--state 0)))
+  (romacs-fontify-tests--run-timer)
+  (should romacs-fontify--state)
+  (aref romacs-fontify--state 0))
 
 (defun romacs-fontify-tests--rearmed-p (token)
   "Whether the current buffer forgot job TOKEN and armed a new start."
@@ -260,10 +271,8 @@ no worker: `isolate-spawn' answers a future that never resolves."
                   (insert " three")
                   (should-not (memq first timer-list))
                   (should-not romacs-fontify--state)
-                  (let ((retry romacs-fontify--timer))
-                    (should (memq retry timer-list))
-                    (cancel-timer retry)
-                    (apply (timer--function retry) (timer--args retry))))
+                  (should (memq romacs-fontify--timer timer-list))
+                  (romacs-fontify-tests--run-timer))
                 (should (romacs-fontify-tests--rearmed-p token))
                 (should-not (eql token (romacs-fontify-tests--fire)))
                 (should (equal "one two three" (snapshot-string (aref romacs-fontify--state 1))))
@@ -274,6 +283,39 @@ no worker: `isolate-spawn' answers a future that never resolves."
                   (should-not (memq pending timer-list))
                   (insert " five")
                   (should-not romacs-fontify--timer))))
+          (romacs-fontify--drop))))))
+
+(ert-deftest romacs-fontify-busy-retry-waits-after-a-late-idle-edit ()
+  "An edit just before the pool retry must get its own full delay."
+  (romacs-fontify-tests--with-jobs
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert "one")
+        (rename-buffer "busy.org" t)
+        (romacs-fontify-tests--as-session #'org-mode)
+        (unwind-protect
+            (cl-letf (((symbol-function 'current-idle-time) (lambda () (seconds-to-time 60))))
+              (romacs-fontify--arm)
+              (romacs-fontify-tests--fire)
+              (insert " two")
+              (romacs-fontify-tests--run-timer)
+              (cl-letf (((symbol-function 'isolate-pooled-worker) (lambda (_ if-busy) if-busy)))
+                (romacs-fontify-tests--run-timer))
+              (should-not romacs-fontify--state)
+              (let ((busy romacs-fontify--timer) (now (current-time)))
+                (should (memq busy timer-list))
+                (cancel-timer busy)
+                (timer-set-time busy (time-add now 0.01))
+                (timer-activate busy)
+                (insert " three")
+                (should-not (memq busy timer-list))
+                (should-not (time-less-p (timer--time romacs-fontify--timer)
+                                         (time-add now romacs-fontify-isolate-delay))))
+              (romacs-fontify-tests--run-timer)
+              (romacs-fontify-tests--fire)
+              (should (equal "one two three" (snapshot-string (aref romacs-fontify--state 1))))
+              (should-not (memq #'romacs-fontify--schedule-retry after-change-functions)))
           (romacs-fontify--drop))))))
 
 (ert-deftest romacs-fontify-revert-of-a-shown-buffer-arms-again ()
