@@ -150,7 +150,9 @@ fn arity_result(
         Body::Reader(_) => unreachable!("the arity fixtures declare no reading primitive"),
         Body::Call(f) => match f(&mut cx, args)? {
             Step::Done(v) => Ok(v),
-            Step::Call { .. } | Step::Protected { .. } | Step::Again { .. } | Step::Handle { .. } | Step::Park { .. } | Step::Collect | Step::CollectIdle | Step::Safepoint | Step::ResumeLoad { .. } | Step::RetryLoad => panic!("expected immediate test result"),
+            Step::Call { .. } | Step::Protected { .. } | Step::Again { .. } | Step::Handle { .. } | Step::Park { .. }
+            | Step::Collect | Step::CollectIdle | Step::Safepoint | Step::ResumeLoad { .. } | Step::RetryLoad
+            | Step::MarkQuitReplacement => panic!("expected immediate test result"),
         },
     }
 }

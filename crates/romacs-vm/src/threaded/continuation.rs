@@ -124,6 +124,15 @@ pub(super) fn take_step<'x>(
         }
         prim::Step::ResumeLoad { unwinding } => return if unwinding { Continue::UnwindLoad } else { Continue::ResumeLoad },
         prim::Step::RetryLoad => return Continue::RetryLoad,
+        prim::Step::MarkQuitReplacement => {
+            if e.controls.len() > e.controls_base
+                && let Some(Control { kind: ControlKind::Resume { exit, marks, .. }, .. }) = e.controls.last_mut()
+                && !matches!(exit, Escape::Normal(_))
+            {
+                marks.mark_replacement();
+            }
+            return finish_step(e, pc, Value::NIL);
+        }
         prim::Step::Safepoint => {
             leave_native(e);
             e.set_reg(pc.a(), Value::NIL);

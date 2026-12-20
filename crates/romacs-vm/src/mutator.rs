@@ -427,3 +427,14 @@ pub(crate) struct QuitMarks {
     unwinding: bool,
     replaced: bool,
 }
+
+impl QuitMarks {
+    /// A pending C-g gave way to this exit. A fresh quit that interrupted
+    /// the work itself already carries its own marks.
+    pub(crate) fn mark_replacement(&mut self) {
+        if !self.unwinding {
+            self.unwinding = true;
+            self.replaced = true;
+        }
+    }
+}

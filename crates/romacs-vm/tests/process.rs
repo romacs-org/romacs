@@ -317,30 +317,52 @@ fn a_quit_in_call_process_keeps_the_output_read() {
 /// the insertion runs may catch what it likes meanwhile, here a change hook
 /// that throws to its own catch, or run a call-process of its own, or try
 /// to raise a quit of its own with a forged token (a number), each of which
-/// leaves the outer quit's token alone. The child counts its runs in a
-/// file; only the first writes and waits.
+/// leaves the outer quit's token alone. A catch in the macro's cleanup
+/// preserves the quit. An error escaping insertion replaces it, including
+/// when the host is waiting for input. Only the first child writes and waits.
 #[test]
 fn a_quit_in_an_expansions_call_process_runs_its_child_once() {
     let (mut vm, signal, base) = busy_gnu_vm("expansion");
-    let hooks = ["nil", "(lambda (&rest _) (catch 'a (throw 'a nil)))", "(lambda (&rest _) (call-process \"true\" nil nil nil))",
-                 "(lambda (&rest _) (dotimes (i 100) (condition-case nil (romacs--call-process-quit (1+ i)) (quit nil))))"];
-    for (case, hook) in hooks.into_iter().enumerate() {
+    let failure = r#"(lambda (&rest _) (error "insertion failed"))"#;
+    let cases = [
+        ("nil", "", Ok("quit")),
+        ("(lambda (&rest _) (catch 'a (throw 'a nil)))", "", Ok("quit")),
+        ("(lambda (&rest _) (call-process \"true\" nil nil nil))", "", Ok("quit")),
+        ("(lambda (&rest _) (dotimes (i 100) (condition-case nil (romacs--call-process-quit (1+ i)) (quit nil))))", "", Ok("quit")),
+        ("nil", "(catch 'cleanup (throw 'cleanup nil))", Ok("quit")),
+        (failure, "", Ok(r#"(error "insertion failed")"#)),
+        (failure, "(catch 'cleanup (throw 'cleanup nil))", Err("insertion failed")),
+    ];
+    for (case, (hook, cleanup, expected)) in cases.into_iter().enumerate() {
         let dir = base.join(case.to_string());
         std::fs::create_dir_all(&dir).unwrap();
         let (marker, count) = (dir.join("drained"), dir.join("count"));
         let [marker_name, count_name] = [&marker, &count].map(|path| path.display().to_string());
+        let call = format!(r#"(call-process "python3" nil t nil "-c" {QUIT_OUTPUT_CHILD:?} {marker_name:?} "4096" {count_name:?})"#);
+        let body = if cleanup.is_empty() { call } else { format!("(unwind-protect {call} {cleanup})") };
         vm.eval_source(&format!(r#"(progn (setq default-directory "/")
             (defmacro quit-expansion-child ()
               (with-temp-buffer
                 (when {hook} (add-hook 'after-change-functions {hook} nil t))
                 (let ((coding-system-for-read 'no-conversion))
-                  (call-process "python3" nil t nil "-c" {QUIT_OUTPUT_CHILD:?} {marker_name:?} "4096" {count_name:?})))
+                  {body}))
               ''expanded))"#)).unwrap();
         let presser = press_once_drained(&signal, &marker);
-        let value = eval_display(&mut vm, "(condition-case nil (eval '(list (quit-expansion-child)) t) (quit 'quit))");
+        let form = "(eval '(list (quit-expansion-child)) t)";
+        match expected {
+            Ok(value) => {
+                let result = eval_display(&mut vm, &format!("(condition-case err {form} (quit 'quit) (error err))"));
+                assert_eq!(result.as_deref(), Ok(value), "hook {hook}, cleanup {cleanup}");
+            }
+            Err(message) => {
+                assert!(vm.eval_as_wait(form).is_err_and(|e| e.contains(message)));
+                assert!(!vm.take_quit_key());
+            }
+        }
         presser.join().unwrap();
         let runs = std::fs::read_to_string(&count).unwrap();
-        assert_eq!((value.as_deref(), runs.trim()), (Ok("quit"), "1"), "hook {hook}: one C-g quits the call, its child run once");
+        assert_eq!(runs.trim(), "1", "hook {hook}, cleanup {cleanup}");
+        assert_eq!(outstanding_quits(&mut vm).as_deref(), Ok("0"));
     }
     std::fs::remove_dir_all(&base).unwrap();
 }
