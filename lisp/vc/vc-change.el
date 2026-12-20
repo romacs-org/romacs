@@ -108,8 +108,8 @@
   "The function or section a hunk's @@ line names.")
 
 (cl-defstruct (vc-change (:constructor vc-change--make) (:copier nil))
-  "What a change view compares: BASE with TARGET in ROOT, through BACKEND."
-  root backend base target title)
+  "What a change view compares: BASE with TARGET in ROOT, through BACKEND-NAME."
+  root backend-name base target title)
 
 (defvar-local vc-change--change nil "This view's change.")
 (defvar-local vc-change--files nil "This view's files: the backend's plists.")
@@ -161,7 +161,7 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
         (generation vc-change--generation))
     (cl-incf vc-change--pending)
     (push (condition-case failure
-              (apply #'vc-call-backend (vc-change-backend change) fn
+              (apply #'vc-call-backend (vc-change-backend-name change) fn
                      (vc-change-root change)
                      (append args
                              (list (lambda (&rest result)
@@ -201,7 +201,7 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
   "This view's change, its endpoints as this refresh resolved them."
   (pcase-let ((`(,base ,target) (vc-change--ends))
               (change vc-change--change))
-    (vc-change--make :root (vc-change-root change) :backend (vc-change-backend change)
+    (vc-change--make :root (vc-change-root change) :backend-name (vc-change-backend-name change)
                      :base base :target target :title (vc-change-title change))))
 
 (defun vc-change--entry-change (entry)
@@ -676,7 +676,7 @@ refresh comes (`vc-change-end-write')."
   "Apply PATCH, a buffer, in ENTRY's repository, KEYS the keys of the
 backend's `apply-patch' (:reverse, :cached); then `vc-change-applied'."
   (let ((target (vc-change--entry-change entry)))
-    (apply #'vc-call-backend (vc-change-backend target) 'apply-patch (vc-change-root target) patch
+    (apply #'vc-call-backend (vc-change-backend-name target) 'apply-patch (vc-change-root target) patch
            (vc-change-write-callback view (lambda (error) (vc-change-applied view change verb error)))
            keys)))
 
@@ -690,7 +690,7 @@ dropped if the view was made again for another change meanwhile."
     (vc-change-write
      verb
      (lambda ()
-       (apply #'vc-call-backend (vc-change-backend target) 'change-patch (vc-change-root target)
+       (apply #'vc-call-backend (vc-change-backend-name target) 'change-patch (vc-change-root target)
               (append (vc-change--change-ends target)
                       (list entry
                             (vc-change-write-callback
@@ -802,7 +802,7 @@ reviewed; on a file marked reviewed, take the mark away."
 (defun vc-change--marks-file ()
   "The file this view's repository keeps its reviewed marks in, or nil
 when its backend names none."
-  (vc-change-marks-file (vc-change-backend vc-change--change) (vc-change-root vc-change--change)))
+  (vc-change-marks-file (vc-change-backend-name vc-change--change) (vc-change-root vc-change--change)))
 
 (defun vc-change--mark (key reviewed)
   "Mark KEY reviewed, or with REVIEWED nil take its mark away: in the
@@ -884,7 +884,7 @@ what a revert checks, and a working-tree file's reviewed mark is kept by."
   "Fetch commit metadata and message when viewing a single commit."
   (let* ((change vc-change--change)
          (target (vc-change-target change))
-         (backend (vc-change-backend change)))
+         (backend (vc-change-backend-name change)))
     (when (and (stringp target) (vc-find-backend-function backend 'commit-info))
       (pcase-let ((`(,resolved-base ,resolved-target) (vc-change--ends)))
         (vc-change-call
@@ -1016,7 +1016,7 @@ is the empty tree.  TITLE names the view.  A view of the same change is
 shown as it is; `vc-change-refresh' lists its files again."
   (let* ((root (file-name-as-directory (expand-file-name root)))
          (change (vc-change--make :root root :base base :target target :title title
-                                  :backend (or (vc-responsible-backend root t)
+                                  :backend-name (or (vc-responsible-backend root t)
                                                (user-error "%s is under no version control" root))))
          (buffer (get-buffer-create (vc-change--buffer-name change))))
     (with-current-buffer buffer

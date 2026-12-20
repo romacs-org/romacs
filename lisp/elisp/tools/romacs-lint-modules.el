@@ -123,7 +123,7 @@ FILE may be a base's copy outside ROOT, at its path under a lisp/."
 (defun romacs-lint-modules--accessors (name options slots)
   "Return slot accessor names for struct NAME with OPTIONS and SLOTS."
   (let* ((conc (assq :conc-name (cl-remove-if-not #'consp options)))
-         (prefix (cond ((null conc) (format "%s-" name)) ((cadr conc) (format "%s" (cadr conc))) (t ""))))
+         (prefix (cond ((null (cdr conc)) (format "%s-" name)) ((cadr conc) (format "%s" (cadr conc))) (t ""))))
     (cl-loop for slot in (if (stringp (car slots)) (cdr slots) slots)
              for slot-name = (if (consp slot) (car slot) slot)
              when (and slot-name (symbolp slot-name) (not (keywordp slot-name)))

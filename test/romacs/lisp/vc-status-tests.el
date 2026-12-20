@@ -963,7 +963,7 @@ that holds the git whose command line has the word `hold' names, until
 (ert-deftest vc-status-header-line-caches-tree-summary-and-keeps-live-state ()
   (with-temp-buffer
     (vc-status-mode)
-    (setq vc-change--change (vc-change--make :root "/tmp/vc-status-cache/" :backend 'Git))
+    (setq vc-change--change (vc-change--make :root "/tmp/vc-status-cache/" :backend-name 'Git))
     (let* ((orig (symbol-function 'vc-status-render-tree-summary-data))
            (calls 0)
            (data (list :branch "main" :oid "abc1234"
@@ -991,7 +991,7 @@ that holds the git whose command line has the word `hold' names, until
 (ert-deftest vc-status-header-line-tracks-snapshot-icons-and-mutations ()
   (with-temp-buffer
     (vc-status-mode)
-    (setq vc-change--change (vc-change--make :root "/tmp/vc-status-cache/" :backend 'Git))
+    (setq vc-change--change (vc-change--make :root "/tmp/vc-status-cache/" :backend-name 'Git))
     (let* ((orig (symbol-function 'vc-status-render-tree-summary-data))
            (calls 0)
            (dirty (list :branch "main" :oid "abc1234"

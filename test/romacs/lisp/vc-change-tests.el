@@ -9,6 +9,10 @@
 
 ;;;; Pure layout
 
+(ert-deftest vc-change-preserves-backend-command ()
+  (should (commandp 'vc-change-backend))
+  (should (equal (func-arity #'vc-change-backend) '(2 . 2))))
+
 (ert-deftest vc-change-endpoint-labels ()
   (should (equal (vc-change--endpoint-label nil nil) "empty tree"))
   (should (equal (vc-change--endpoint-label :worktree nil) "working tree"))

@@ -69,7 +69,7 @@
      "committed"
      (lambda ()
        (message "Committing...")
-       (apply #'vc-call-backend (vc-change-backend vc-change--change) 'commit (vc-status--root) message
+       (apply #'vc-call-backend (vc-change-backend-name vc-change--change) 'commit (vc-status--root) message
               (vc-change-write-callback
                status (lambda (error) (vc-status--committed status message-buffer message error)))
               keys)))))
@@ -85,7 +85,7 @@
 
 (defun vc-status--prefill (buffer revision)
   "Fill message BUFFER with REVISION's message when empty."
-  (vc-call-backend (vc-change-backend vc-change--change) 'commit-message (vc-status--root) revision
+  (vc-call-backend (vc-change-backend-name vc-change--change) 'commit-message (vc-status--root) revision
                    (lambda (text _error)
                      (when (and text (buffer-live-p buffer))
                        (with-current-buffer buffer
@@ -171,7 +171,7 @@
     (vc-change-write
      "committed"
      (lambda ()
-       (vc-call-backend (vc-change-backend vc-change--change) 'change-resolve (vc-status--root) (list revision)
+       (vc-call-backend (vc-change-backend-name vc-change--change) 'change-resolve (vc-status--root) (list revision)
                         (vc-change-write-callback
                          status
                          (lambda (ids error)
