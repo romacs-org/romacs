@@ -56,6 +56,7 @@ impl Source<'_, '_> {
         let origin = Origin { charpos: self.view.begv, string: Value::NIL, strpos: None, from_display: true, text_area: true, whitespace_under: false };
         Some(match self.stretch_shape(spec, origin) {
             Ok(Shape::Stretch { width, zero_ok, .. }) => StretchWidth::Width { width, zero_ok },
+            Ok(Shape::RelativeStretch { factor, .. }) => StretchWidth::Width { width: px::truncate64(factor * px::signed64(column)), zero_ok: true },
             Ok(Shape::Align { target, .. }) => StretchWidth::AlignTo(target),
             // What the text's stretches refuse (a height of its own, physical
             // units) shows as one column, as GNU's default width is.
@@ -75,6 +76,14 @@ impl Source<'_, '_> {
         }
         let rule = self.stretch_rule(plist);
         let width = self.leaf.plist_value(plist, s.width);
+        // shr-indent expresses indentation in the displayed face's
+        // width. The font host measures its space in that face.
+        if let Some((count, unit)) = self.leaf.pair(width)
+            && self.leaf.symbol_name_ref(unit).ok() == Some("width")
+            && let Some(factor) = self.leaf.number_value(count).filter(|&n| n > 0.0)
+        {
+            return Ok(Shape::RelativeStretch { factor, c: 0x20 });
+        }
         if width != Value::NIL && let Some(tem) = self.pixels(width, &mut Alignment::Width)? {
             return Ok(Shape::Stretch { width: px::truncate64(tem), zero_ok: true, rule });
         }
@@ -209,7 +218,7 @@ impl Source<'_, '_> {
             // visual-wrap combines a pixel offset and (N . width) columns.
             if name == "width" { return Ok(Some(px::signed64(self.view.column))); }
             if ["in", "mm", "cm"].contains(&name.as_str()) { return Err(unsupported("of a display width in physical units")); }
-            if prop == s.height || prop == s.width { return Err(unsupported("of a font-relative display width in a displayed window")); }
+            if prop == s.height { return Err(unsupported("of a font-relative display width in a displayed window")); }
             if let Some(width) = self.window_element(prop, alignment) { return Ok(Some(width)); }
             self.leaf.vm.note_unknown();
             prop = self.leaf.variable_value(prop)?.unwrap_or(Value::NIL);

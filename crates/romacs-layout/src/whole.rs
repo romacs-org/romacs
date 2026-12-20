@@ -51,10 +51,20 @@ fn window_faces(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuilder<'_>, re
     slices.extend(bands.iter().filter_map(|(band, face)| Some(((*band).as_ref()?, face.0))));
     let mut face_text = face_text(snapshot.faces.len(), &slices)?;
     for run in &snapshot.prefixes {
+        // A nonempty line never starts a row on its newline or on the
+        // end sentinel. Match the bytes the line walker actually reads.
+        let at = run.bytes.start;
+        let text = snapshot.text.utf8.as_bytes();
+        if run.bytes.len() == 1 && at > 0 && text[at - 1] != b'\n'
+            && (at == text.len() || text[at] == b'\n') { continue; }
         for prefix in [run.line.as_deref(), run.wrap.as_deref()].into_iter().flatten() {
             match prefix {
                 romacs_layout_input::Prefix::Text(chars) => for &(c, face) in chars {
-                    face_text[face.0 as usize].push(if c == '\t' { ' ' } else { c });
+                    let face = &mut face_text[face.0 as usize];
+                    match shown(c, false) {
+                        Shown::Glyphs(glyphs) => face.extend(glyphs.chars()),
+                        _ => face.push(' '),
+                    }
                 },
                 romacs_layout_input::Prefix::Space(_) => face_text[0].push(' '),
             }
@@ -132,27 +142,27 @@ fn shown_advance(frame: &FrameGlyphBuffer, shown: &Shown, id: FaceId, (_, _, cel
 /// its TABs stopping as from the line's start (a TAB that does not fit,
 /// from the text area's edge). Rows are found only as the layout reaches
 /// them, so a long line costs what the window shows.
-struct WordBreaks { row: usize, continued: f32, next: Option<usize>, done: bool, boxes: bool, box_open: bool }
+struct WordBreaks { row: usize, continued: Option<f32>, next: Option<usize>, done: bool, boxes: bool, box_open: bool }
 
 impl WordBreaks {
     /// Whether a row breaks at BYTE; BYTEs ascend.
-    fn at(&mut self, byte: usize, chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, last_x: f32) -> bool {
+    fn at(&mut self, byte: usize, chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, last_x: f32, prefixes: &script::Prefixes) -> bool {
         while !self.done && self.next.is_none_or(|next| next < byte) {
-            self.next = self.row_break(chrome, frame, last_x);
+            self.next = self.row_break(chrome, frame, last_x, prefixes);
             self.done = self.next.is_none();
         }
         self.next == Some(byte)
     }
 
     /// The next break after the rows already found, or None at the line's end.
-    fn row_break(&mut self, chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, last_x: f32) -> Option<usize> {
+    fn row_break(&mut self, chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, last_x: f32, prefixes: &script::Prefixes) -> Option<usize> {
         let snapshot = chrome.snapshot;
         let text = &snapshot.text.utf8;
         let stretch_at = |byte: usize| snapshot.stretches.binary_search_by_key(&byte, |s| s.byte).ok().map(|i| snapshot.stretches[i].width);
         let image_at = |byte: usize| snapshot.images.binary_search_by_key(&byte, |i| i.byte).ok().map(|i| snapshot.images[i]);
         let (row, x0) = (self.row, chrome.gutter(self.row).0);
         let (mut x, mut hpos, mut may_wrap, mut wrap_at) = (x0, 0usize, false, None::<(usize, f32, bool)>);
-        if !snapshot.prefixes.is_empty() { x += walk::prefix_width(chrome, frame, row, self.continued > 0.0, last_x); }
+        if !snapshot.prefixes.is_empty() { x += walk::prefix_width(prefixes, chrome, frame, row, self.continued.is_some(), last_x); }
         let mut inside = 0;
         for (byte, ch) in text[row..].char_indices().map(|(at, ch)| (row + at, ch)) {
             if ch == '\n' { return None; }
@@ -172,14 +182,14 @@ impl WordBreaks {
             // A box run's sides count as painting counts them.
             let step = if self.boxes { box_step(&snapshot.faces, &snapshot.text, (0, index), (byte, ch), shows_glyphs(&shown), self.box_open, false) } else { BoxStep::NONE };
             self.box_open = step.open;
-            let advance = shown_advance(frame, &shown, id, metrics, snapshot.tab_width, (x, x + self.continued, x0), Some(last_x))
+            let advance = shown_advance(frame, &shown, id, metrics, snapshot.tab_width, (x, x + self.continued.unwrap_or_default(), x0), Some(last_x))
                 + step.lead + step.trail;
             // No row breaks inside a composed sequence.
             if hpos > 0 && x + advance > last_x && !matches!(shown, Shown::Inside) {
                 let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { last_x } else { x }, before));
                 self.box_open = open;
                 self.row = at;
-                self.continued += x;
+                self.continued = Some(self.continued.unwrap_or_default() + x);
                 return Some(at);
             }
             if !matches!(shown, Shown::Stretch(_)) || advance > 0.0 { hpos += 1; }

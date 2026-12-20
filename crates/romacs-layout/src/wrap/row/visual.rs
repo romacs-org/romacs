@@ -2,7 +2,7 @@
 //! are measured before horizontal scrolling, including on right-aligned rows.
 mod affinity;
 mod fit;
-mod paint;
+pub(super) mod paint;
 
 use super::{Ask, Character, Context, Goal, Mode, Progress, Restart, Shown, Standing, Started, Walk, Walked};
 use crate::{bidi::Levels, shaping::ShapedLine, wrap::stops::Stops};

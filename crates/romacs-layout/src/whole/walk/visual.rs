@@ -161,11 +161,11 @@ impl Walk<'_> {
 
 impl Walk<'_> {
     /// Translate the unscrolled physical coordinate to the window.
-    fn screen(&self, x: f32) -> f32 {
+    pub(super) fn screen(&self, x: f32) -> f32 {
         if self.direction == Some(true) { x + self.pen.shift } else { x - self.pen.shift }
     }
 
-    fn in_view(&self, screen: f32, width: f32) -> bool {
+    pub(super) fn in_view(&self, screen: f32, width: f32) -> bool {
         let area = self.chrome.area.width;
         let cut = if self.pen.cut.is_some() { area - self.last_x } else { 0.0 };
         let (left, right) = if self.direction == Some(true) { (cut, self.left_mark()) } else { (self.left_mark(), cut) };

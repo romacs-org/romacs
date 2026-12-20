@@ -408,3 +408,22 @@ fn copying_the_whole_buffer_lays_out_the_window_only() {
         assert!(costs[1] < 5_000 && costs[1] <= costs[0] + 100, "elements measured by M-w grow with the buffer: {costs:?}");
     });
 }
+
+#[test]
+fn unused_prefixes_keep_truncated_tail_measurement_bounded() {
+    let mut h = hosted();
+    let measured = count_layout(&mut h.vm, h.engine.clone());
+    for setup in [r#"(set (make-local-variable 'wrap-prefix) "WW")"#,
+                  r#"(progn (setq wrap-prefix nil) (put-text-property (1- (point-max)) (point-max) 'line-prefix "P"))"#] {
+        let costs = [100 << 10, 10 << 20].map(|size| {
+            h.eval(&format!(r#"(progn (erase-buffer) (setq truncate-lines t romacs-display-check nil)
+                (insert (make-string {size} ?x) "\ny") {setup} (goto-char 1) (set-window-start nil 1))"#));
+            let mut answer = String::new();
+            let cost = tail_cost(&measured, || answer = h.eval("(window-text-pixel-size nil 1 (- (point-max) 2))"));
+            (answer, cost)
+        });
+        assert_eq!(costs[0].0, costs[1].0);
+        check_tail_scaling(setup, costs[0].1, costs[1].1);
+        assert!(costs[1].1.0 <= 16_384, "{costs:?}");
+    }
+}

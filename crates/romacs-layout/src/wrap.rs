@@ -447,7 +447,7 @@ impl Walk<'_> {
         let (line, context) = (self.line, self.context);
         let (row, x0) = (ahead.row, self.x0_at(ahead.row));
         let (mut x, mut has_glyph, mut may_wrap, mut wrap_at) = (x0, false, false, None::<(usize, f32, bool)>);
-        if !line.prefixes.is_empty() { x = self.prefix(row, row > 0, x0, |_, _, _, _| {}); }
+        if !line.prefixes.is_empty() { x = self.prefix(row, row > 0, x0, |_, _, _, _, _| {}); }
         let mut inside = 0;
         for (byte, ch) in line.text[row..].char_indices().map(|(at, ch)| (row + at, ch)) {
             *horizon = (*horizon).max(byte + ch.len_utf8());

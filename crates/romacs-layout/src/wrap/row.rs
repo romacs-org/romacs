@@ -80,14 +80,19 @@ impl Walk<'_> {
     fn start_prefix(&mut self, row: &mut Progress, ask: &mut Ask) {
         if self.line.prefixes.is_empty() { return; }
         let pen = &mut row.pen;
-        pen.x = self.prefix(pen.state.at, pen.state.continuation, pen.x0, |walk, item, x, width| {
+        pen.x = self.prefix(pen.state.at, pen.state.continuation, pen.x0, |walk, item, x, width, shaped| {
             pen.row_height = pen.row_height.max(item.height);
             pen.mixed |= item.mixed;
             row.min_height = row.min_height.min(item.height);
             if let Some(ops) = ask.ops.as_deref_mut() && below(ask.clip, item.height)
-                && walk.context.in_from_left(pen.x0, x, width)
+                && (if walk.line.rtl() {
+                    let screen = x + walk.context.shift;
+                    screen < walk.context.width && screen + width > pen.x0
+                        && (walk.context.left_mark() == 0.0 || screen + width <= walk.context.width - walk.context.left_mark())
+                } else { walk.context.in_from_left(pen.x0, x, width) })
             {
-                walk.draw(item, (x, 0.0), width, None, Some(ops), &mut row.images);
+                if let Some(cell) = shaped { visual::paint::draw_shaped(ops, cell, item, x, None); }
+                else { walk.draw(item, (x, 0.0), width, None, Some(ops), &mut row.images); }
             }
         });
     }

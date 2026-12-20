@@ -33,6 +33,7 @@ pub(crate) struct BufferView<'a> {
     body: &'a TextBody,
     paragraph: Option<&'a dyn Fn(usize) -> bool>,
     bounds: Range<usize>,
+    decorations: Option<prefixes::Reads>,
     // CELL(Plain)
     cursor: RefCell<romacs_store::Cursor<'a>>,
     faces: Option<ViewFaces<'a>>,
@@ -52,6 +53,7 @@ impl<'a> BufferView<'a> {
             body,
             bounds: r.start.0..r.end.0,
             paragraph: None,
+            decorations: None,
             cursor: RefCell::new(body.store_text().cursor()),
             faces: None,
             prefixes: None,
@@ -104,6 +106,7 @@ fn layers_hash(layers: &[Value]) -> u64 {
 }
 
 mod inputs;
+mod prefixes;
 
 type PropSet = romacs_store::PropSet<crate::store_val::StoreVal>;
 /// The property runs after a `PropCursor`'s run, in order.
@@ -296,6 +299,7 @@ impl TextView for BufferView<'_> {
     }
 
     fn plain_ascii(&self, range: Range<usize>) -> Result<bool> {
+        if let Some(reads) = &self.decorations { reads.include(&range); }
         if !self.body.store_text().printable_ascii(range.clone()) { return Ok(false); }
         // Include a terminating newline's face even on an empty line.
         let end = range.end.saturating_add(1).min(self.bounds.end);
@@ -305,6 +309,7 @@ impl TextView for BufferView<'_> {
     fn bounds(&self) -> Range<usize> { self.bounds.clone() }
 
     fn slices<'a>(&'a self, range: Range<usize>, out: &mut Vec<Slice<'a>>) {
+        if let Some(reads) = &self.decorations { reads.include(&range); }
         let end = range.end.min(self.bounds.end);
         let start = range.start.max(self.bounds.start).min(end);
         if start < end {
@@ -324,6 +329,7 @@ impl TextView for BufferView<'_> {
     }
 
     fn face_runs(&self, range: Range<usize>, out: &mut Vec<FaceRun>) {
+        if let Some(reads) = &self.decorations { reads.include(&range); }
         let Some(faces) = &self.faces else { return };
         let (start, end) = (range.start.max(self.bounds.start), range.end.min(self.bounds.end));
         if start < end { faces.runs(start..end, out); }
@@ -368,20 +374,7 @@ impl Vm {
             })
     }
 
-    /// Whether a query can read BUFFER directly as shown by WINDOW.
-    pub(crate) fn is_plain_for_query(&mut self, window: Value, buffer: Value) -> Result<bool> {
-        self.plain_view(window, buffer, false)
-    }
-
-    /// Truncated redisplay can validate substitutions in just the bytes
-    /// the row walker read. All other queries need a whole-buffer proof.
-    pub(crate) fn query_redisplay(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query) -> Result<Option<Reply>> {
-        let prefixes = self.window_line_wrap(window, buffer)? == romacs_layout_input::LineWrap::Truncate;
-        if !self.plain_view(window, buffer, prefixes)? { return Ok(None); }
-        self.query_buffer(window, buffer, opts, q, prefixes)
-    }
-
-    fn plain_view(&mut self, window: Value, buffer: Value, prefixes: bool) -> Result<bool> {
+    fn plain_view(&mut self, window: Value, buffer: Value, prefixes: bool, scope: &prefixes::Scope) -> Result<bool> {
         let w = self.window(window)?;
         if w.mini || w.display_table != Value::NIL { return Ok(false); }
         let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
@@ -396,10 +389,10 @@ impl Vm {
         if (spelling || !props_empty) && matches!(self.object_if(buffer), Some(Object::ByteBuffer(_))) { return Ok(false); }
         if !props_empty {
             // The first property symbols have collision-free store bits.
-            let shows = [Key::DISPLAY, Key::INVISIBLE, Key::CATEGORY, Key::LINE_PREFIX, Key::WRAP_PREFIX].map(store_key);
+            let shows = [Key::DISPLAY, Key::INVISIBLE, Key::CATEGORY].map(store_key);
             if b.store().props().summary_mask() & romacs_store::props::keys_mask(&shows) != 0 { return Ok(false); }
         }
-        if !self.overlays_only_face(buffer) || self.prefix_defaults(buffer)? != [Value::NIL; 2] { return Ok(false); }
+        if !self.overlays_only_face(buffer) || !self.prefixes_clear(window, buffer, scope)? { return Ok(false); }
         if let Some(tb) = self.terminal_binding_for_buffer(buffer)
             && (tb.styles.has_layout_change() || (!tb.styles.is_empty() && (annotated || spelling)))
         {
@@ -463,7 +456,7 @@ impl Vm {
 
     /// QUERY's reply over WINDOW, and the faces a plain view, reading
     /// TABLE's faces, lacked for it; SHOWN's own faces when given.
-    fn query_window(&mut self, window: Value, buffer: Value, shown: Option<&ShownText>, direct: Option<(&TableRef, bool)>, opts: QueryOpts, q: Query) -> Result<(Option<Reply>, Vec<Vec<Value>>)> {
+    fn query_window(&mut self, window: Value, buffer: Value, shown: Option<&ShownText>, direct: Option<(&TableRef, Option<bool>)>, opts: QueryOpts, q: Query) -> Result<(Option<Reply>, Vec<Vec<Value>>)> {
         if !self.ui.has_layout() { return Ok((None, vec![])); }
         let start_byte = self.query_start_byte(window, buffer, shown, q)?;
         let inputs = if shown.is_none() { self.query_face_inputs(buffer) } else { None };
@@ -499,12 +492,20 @@ impl Vm {
             let Ok(text) = vm.shown_text(buffer) else { return Ok((None, None, None)) };
             let mut view = BufferView::new(text).with_paragraph(base);
             let (table, prefixes) = direct.ok_or("missing query face table")?;
-            if prefixes { view.prefixes = Some(RefCell::default()); }
+            if let Some(truncated) = prefixes {
+                if truncated { view.prefixes = Some(RefCell::default()); }
+                view.decorations = prefixes::Reads::new(text, wrap);
+            }
             if let Some((keys, spell)) = inputs {
                 view.faces = Some(ViewFaces::new(vm, text, vm.face_table(table), window, buffer, keys, spell)?);
             }
-            let reply = vm.layout_call(|host| host.query(&view, &ctx, &columns, q));
-            Ok((reply?, view.prefixes.take(), view.face_queries()))
+            let reply = vm.layout_call(|host| host.query(&view, &ctx, &columns, q))?;
+            // Clipped rows still publish each hard-line head and resolve its
+            // prefix. The undecorated width is an upper bound on text needed.
+            if !matches!(reply, Some(Reply::Clipped(_))) && view.decorations.take().is_some_and(|reads| reads.intersects(text)) {
+                return Ok((None, None, None));
+            }
+            Ok((reply, view.prefixes.take(), view.face_queries()))
         });
         let (reply, prefixes, faces) = self.layout_result(result)?;
         Ok(self.checked_reply(window, reply, prefixes, faces))
@@ -533,10 +534,10 @@ impl Vm {
     /// Run QUERY over a plain buffer's `TextBody` with zero text/face copies,
     /// again after making the faces it met that WINDOW's table lacked.
     pub(crate) fn query_plain(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query) -> Result<Option<Reply>> {
-        self.query_buffer(window, buffer, opts, q, false)
+        self.query_buffer(window, buffer, opts, q, None)
     }
 
-    fn query_buffer(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query, prefixes: bool) -> Result<Option<Reply>> {
+    fn query_buffer(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query, prefixes: Option<bool>) -> Result<Option<Reply>> {
         // One table for every round, as `convert_rows' holds one: taken
         // again, a table past its limit would start empty. Each round makes
         // the faces the last lacked, which the table then knows, so a round

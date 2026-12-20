@@ -142,7 +142,15 @@ impl Vm {
         let zv = self.shown_text(buffer)?.accessible().end.0;
         let line = if row_start { pt } else { self.visible_line_start(window, buffer, pt)? };
         let anchor = if !row_start && line < win_start && win_start <= pt { win_start } else { line };
-        let mut span = usize::try_from(lines.unsigned_abs()).unwrap_or(usize::MAX).saturating_add(usize::from(lines >= 0));
+        let request = usize::try_from(lines.unsigned_abs()).unwrap_or(usize::MAX).saturating_add(usize::from(lines >= 0));
+        // A single wrapped line often covers the entire request. Avoid
+        // converting later lines unless the measured result needs them.
+        let mut span = request;
+        if lines > 0 && self.window_line_wrap(window, buffer)? != romacs_layout_input::LineWrap::Truncate {
+            let columns = (self.window(window)?.width / self.window_state.column.max(1)) as usize;
+            let end = self.shown_text(buffer)?.newline_after(pt, zv).unwrap_or(zv);
+            if end - pt > columns.saturating_mul(request - 1) { span = 1; }
+        }
         loop {
             let (from, to) = {
                 let b = self.shown_text(buffer)?;
@@ -170,7 +178,7 @@ impl Vm {
                 return Ok(Some((first, r.moved, next_row, !hit_edge && r.moved == lines)));
             }
             self.native_poll_text()?;
-            span = span.saturating_mul(2);
+            span = request.max(span.saturating_mul(2));
         }
     }
 

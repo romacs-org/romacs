@@ -362,10 +362,14 @@ impl Vm {
     pub(crate) fn window_text_kept(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, kept: bool, at: Option<usize>) -> Result<ShownText> {
         // Conversion consults buffer-local variables, including aliases in
         // text properties. Use the same buffer as motion and the walk key.
-        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, height, span, kept, at))
+        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, height, span, kept, at, None))
     }
 
-    fn window_text_in(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, kept: bool, at: Option<usize>) -> Result<ShownText> {
+    pub(super) fn window_text_for_query(&mut self, window: Value, span: std::ops::Range<usize>, at: Option<usize>, width: Option<u32>) -> Result<ShownText> {
+        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, 0, Some(span), true, at, width))
+    }
+
+    fn window_text_in(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, kept: bool, at: Option<usize>, width: Option<u32>) -> Result<ShownText> {
         let asked = span.clone();
         let (mut question, rows, region, mini) = self.question(window, height, span, at)?;
         let buffer = self.window(window)?.buffer;
@@ -394,8 +398,9 @@ impl Vm {
             let key = keyed.then(|| self.walk_key(window, region.as_ref(), false)).transpose()?;
             self.walk_over(window, question.shown.clone(), false, region.as_ref(), key)?.ok_or("window text unconverted")?
         };
+        let labels = question.labels;
         let mut shown = self.shown_from(window, &walk, question)?;
-        self.row_prefixes(window, buffer, &mut shown)?;
+        self.row_prefixes(window, buffer, labels, width, &mut shown)?;
         if asked.is_none() { self.display_state.faces.note_shown(self.window(window)?.id, &shown); }
         self.keep_walk(window, walk)?;
         if keyed && self.display_check() { self.check_rows(window, height, asked.as_ref(), &shown)?; }
@@ -420,7 +425,11 @@ impl Vm {
                 question.at_zv &= span.end == question.shown.end;
                 question.shown = span;
             }
-            Some(Reply::Clipped(ranges)) => return self.clipped_rows(window, question, ranges).map(Some),
+            Some(Reply::Clipped(ranges)) => {
+                let mut shown = self.clipped_rows(window, question, ranges)?;
+                self.row_prefixes(window, buffer, None, None, &mut shown)?;
+                return Ok(Some(shown));
+            }
             _ => {}
         }
         Ok(None)

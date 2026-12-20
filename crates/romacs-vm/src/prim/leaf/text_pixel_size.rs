@@ -143,11 +143,11 @@ impl Leaf<'_> {
         let glyph = if area.right_fringe == 0 { area.column } else { 0 };
         let width = max_x.map(|x| u32::try_from(x + glyph).unwrap_or(u32::MAX).max(1));
         let y_limit = (max_y < 1 << 24).then_some(px::of(u32::try_from(max_y.max(0)).unwrap_or(0)));
-        let Some((rows, widest)) = self.measure_span_rows(area.window, buffer, from, to, width, y_limit)? else {
+        let Some((rows, widest, end_prefix)) = self.measure_span_rows(area.window, buffer, from, to, width, y_limit)? else {
             return self.line_text_size(area, buffer, args);
         };
         let mid_line = from > begv_byte && !self.vm.shown_text(buffer).map_err(Fault::Error)?.newline_at(from - 1);
-        let counts = |row: &(usize, f32, f32)| row.0 < to || mid_line && row.1.to_bits() == rows[0].1.to_bits();
+        let counts = |row: &(usize, f32, f32)| row.0 < to || end_prefix || mid_line && row.1.to_bits() == rows[0].1.to_bits();
         let last = rows.last().filter(|row| args.ignore_line_at_end == Value::NIL && counts(row)).map_or(0.0, |row| row.2);
         let height = rows.first().zip(rows.last()).map_or(0.0, |(first, row)| row.1 - first.1 + last);
         let x = if max_y == 0 { 0 } else { px::truncate(widest.ceil()).min(max_x.unwrap_or((area.body_width - glyph).max(0))) };
@@ -172,16 +172,16 @@ impl Leaf<'_> {
         self.vm.showing(window, buffer, |vm| {
             if !vm.ui.has_layout() { return Ok(None); }
             let opts = QueryOpts { width, body_height: Some(y_limit.unwrap_or(16_777_216.0)), vscroll_px: Some(0), point_byte: None };
-            if vm.is_plain_for_query(window, buffer)? {
+            if vm.plain_measurement(window, buffer, from..to)? {
                 return measure_plain_span(vm, window, buffer, from, to, opts, y_limit);
             }
-            let shown = vm.shown_query_span(window, buffer, from..to, None)?;
+            let shown = vm.shown_query_width(window, buffer, from..to, None, width)?;
             let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
             let q = Query::RowsBetween { from: shown.display_byte(from), to: end, y_limit };
             let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
             vm.native_poll_text()?;
             let rows = span.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
-            Ok(Some((rows, span.widest)))
+            Ok(Some((rows, span.widest, shown.has_line_prefix(end))))
         }).map_err(|e| self.vm.rows_fault(e))
     }
 
@@ -212,13 +212,17 @@ impl Leaf<'_> {
     /// an `:align-to' target from its left edge (VM2-MODE-LINE-STRETCH);
     /// None for another display. The window's geometry is read once.
     pub(crate) fn band_stretches(&mut self, window: Value, specs: Value) -> std::result::Result<Vec<Option<romacs_layout_input::StretchWidth>>, Fault> {
+        self.row_stretches(window, specs, None)
+    }
+
+    pub(crate) fn row_stretches(&mut self, window: Value, specs: Value, labels: Option<LineLabels>) -> std::result::Result<Vec<Option<romacs_layout_input::StretchWidth>>, Fault> {
         let mut area = self.windows().text_area(window, "redisplay")?;
         area.hosted = true;
         let buffer = area.buffer;
         self.with_buffer(buffer, |leaf| {
             let (begv, zv) = leaf.accessible_positions(buffer)?;
             let specs = leaf.vm.list_values(specs).map_err(Fault::Error)?;
-            let mut source = Source::new(leaf, Self::view(&area, buffer, begv, zv, None), begv)?;
+            let mut source = Source::new(leaf, Self::view(&area, buffer, begv, zv, labels), begv)?;
             Ok(specs.into_iter().map(|spec| source.band_stretch(spec)).collect())
         })
     }
@@ -565,7 +569,7 @@ impl Leaf<'_> {
     }
 }
 
-type SpanMeasure = (Vec<(usize, f32, f32)>, f32);
+type SpanMeasure = (Vec<(usize, f32, f32)>, f32, bool);
 
 /// Measure plain-buffer bytes FROM..TO in bounded chunks, polling quit
 /// between chunks so C-g interrupts large spans.
@@ -601,7 +605,7 @@ fn measure_plain_span(
         if final_chunk || y_limit.is_some_and(|lim| y >= lim) { break; }
         cur = chunk_end;
     }
-    Ok(Some((rows, widest)))
+    Ok(Some((rows, widest, false)))
 }
 
 /// `window_text_pixel_size`'s X-LIMIT and Y-LIMIT: the widest x (nil none,

@@ -12,7 +12,7 @@ use romacs_layout_input::cluster::{cluster_end, is_composition_joiner};
 use romacs_layout_input::{FaceRun, InlineImage, LineNumbers, Slice, Stretch, TextView, WindowSnapshot};
 use std::borrow::Cow;
 mod prefixes;
-pub(crate) use prefixes::{Decoration, PrefixRun};
+pub(crate) use prefixes::{Decoration, PrefixRun, Script as PrefixScript};
 use std::cell::OnceCell;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;

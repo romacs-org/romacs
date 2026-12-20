@@ -12,7 +12,7 @@ One line each; no code handles them (motion design, owner 2026-12-03).
 - FROM inside a row measures from that row's start; TO inside a word under `word-wrap` measures the row as painted.
 - `display` strings, overlay strings, invisibility specs and ellipses inside a measured range measure as painted.
 - `:align-to`, `:relative-width` and wide `(space ...)` stretches measure as painted.
-- `line-prefix` and `wrap-prefix` are not drawn, so they are not measured.
+- Rows draw and measure `line-prefix` and `wrap-prefix` strings with faces and `(space ...)` stretches. Prefix strings stop at a newline. Invisible runs are omitted. Only whole-string display replacements by a string or space are supported. Image prefixes are omitted. A prefix leaves at least one column for text.
 - Batch cells: control characters, TABs and wide characters at a row's edge; the column a `split-window` border takes; horizontal scrolling.
 - Y-LIMIT with IGNORE-LINE-AT-END: Y-LIMIT alone limits the height.
 - A truncated line measured to its newline counts its own row only (GNU counts the next row too).
