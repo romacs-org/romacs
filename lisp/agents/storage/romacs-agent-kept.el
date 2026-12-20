@@ -31,6 +31,8 @@ folded yet."
   (let ((session
          (romacs-agent--make
           :id (gethash "id" manifest)
+          :restored-tools (or (gethash "toolCatalog" manifest)
+                              (and (length> (gethash "argv" manifest) 0) 'unknown))
           ;; Its records from the first are read under the harness they began
           ;; in; each switch they hold moves it on (`romacs-agent-switch-harness').
           :harness (intern (or (gethash "startHarness" manifest) (gethash "harness" manifest)))

@@ -82,9 +82,13 @@ replaces the old entry."
 (defvar romacs-mcp--subscriptions nil
   "The held subscriptions/listen requests that asked for toolsListChanged.")
 
+(defvar romacs-mcp--catalog-cache nil
+  "Registry, access mode and digest of advertised names and input schemas.")
+
 (defun romacs-mcp--tools-changed (&rest _)
   "Tell clients that the tools changed, once the running command ends: a
 file's load registers many.  None connected: one that connects lists them."
+  (setq romacs-mcp--catalog-cache nil)
   (when (and romacs-mcp--peers (not romacs-mcp--tools-telling))
     (setq romacs-mcp--tools-telling t)
     (run-at-time 0 nil #'romacs-mcp--tell-tools-changed)))
@@ -254,6 +258,21 @@ without `items'."
       (when (and (equal (gethash "type" copy) "array") (not (gethash "items" copy)))
         (puthash "items" (romacs-mcp--object) copy))
       copy)))
+
+(defun romacs-mcp-tool-catalog ()
+  "Identify the tools and inputs a harness can call across editor restarts.
+Ignore handlers and descriptions, which can depend on live state."
+  (unless (and romacs-mcp--catalog-cache
+               (eq romacs-mcp-tools (car romacs-mcp--catalog-cache))
+               (eq romacs-mcp-full-access (cadr romacs-mcp--catalog-cache)))
+    (let ((entries (mapcar (lambda (entry)
+                             (vector (car entry) (romacs-mcp--normalize-schema (plist-get (cdr entry) :schema))))
+                           (romacs-mcp--available-tools))))
+      (setq entries (sort entries (lambda (a b) (string< (aref a 0) (aref b 0)))))
+      (setq romacs-mcp--catalog-cache
+            (list romacs-mcp-tools romacs-mcp-full-access
+                  (secure-hash 'sha256 (json-serialize (vconcat entries)))))))
+  (nth 2 romacs-mcp--catalog-cache))
 
 (defun romacs-mcp--tool-list ()
   "Return deterministic descriptors for the registered tools."
