@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'romacs-agent)
 (require 'romacs-agent-rpc)
+(require 'romacs-agent-index)
 
 (defconst romacs-agent-service-version '(1 1)
   "The protocol version served: major, minor.")
@@ -34,12 +35,18 @@ or nil: told every client in hello's server info (`init_failure').")
   "Connection state after the transport and hello exchanges.
 TOKENS holds continuations as (TOKEN TIME . STATE).  OPEN maps session
 ids to `romacs-agent-service--subscription' records."
-  hello identity instance watching tokens (open (make-hash-table :test #'equal)))
+  hello identity instance complete-p completion watching tokens (open (make-hash-table :test #'equal)))
 
 (define-error 'romacs-agent-service-error "Agent protocol error")
 
 (defun romacs-agent-service--fail (code kind message &optional data)
   (signal 'romacs-agent-service-error (list code kind message data)))
+
+(defun romacs-agent-service--read-session (id)
+  "Read session ID without loading it into the editor."
+  (or (and (stringp id)
+           (or (romacs-agent-loaded id) (romacs-agent-index-session id)))
+      (romacs-agent-service--fail -32010 "unknown-session" "No such session")))
 
 (defun romacs-agent-service--connect-peer (process identity)
   (let* ((peer (romacs-agent-service--peer-make :identity identity))
@@ -78,8 +85,12 @@ other first message closes it."
     (unless (= major (car romacs-agent-service-version))
       (romacs-agent-service--fail -32013 "unsupported" "Another major version"
                                   (romacs-agent-rpc-object "served" (vconcat romacs-agent-service-version))))
-    (let ((peer (romacs-agent-rpc-data rpc)) (client (gethash "client" params)))
+    (let* ((peer (romacs-agent-rpc-data rpc))
+           (client (gethash "client" params))
+           (caps (gethash "capabilities" params))
+           (complete (and (vectorp caps) (seq-contains-p caps "complete"))))
       (setf (romacs-agent-service--peer-hello peer) t
+            (romacs-agent-service--peer-complete-p peer) complete
             (romacs-agent-service--peer-instance peer)
             (let ((instance (and (hash-table-p client) (gethash "instance" client)))) (and (stringp instance) instance)))
       (romacs-agent-rpc-object
@@ -88,7 +99,7 @@ other first message closes it."
                                          "generation" romacs-agent-service--generation
                                          "init_failure" (or romacs-agent-service-init-failure :null))
        "identity" (romacs-agent-service--peer-identity peer)
-       "capabilities" []))))
+       "capabilities" (if complete ["complete"] [])))))
 
 (defun romacs-agent-service--peer-key (peer)
   "Who PEER is, as its commands and drafts are kept: its login and its

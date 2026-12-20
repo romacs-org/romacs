@@ -94,7 +94,9 @@ user's alone, replacing only a stale socket of this user's."
   (dolist (timer (list romacs-agent-service--refresh-timer romacs-agent-service--poll-timer
                        romacs-agent-service--idle-timer))
     (when (timerp timer) (cancel-timer timer)))
-  (mapc #'romacs-agent-rpc-close romacs-agent-service--peers)
+  (dolist (rpc romacs-agent-service--peers)
+    (romacs-agent-service--drop-completion (romacs-agent-rpc-data rpc))
+    (romacs-agent-rpc-close rpc))
   (pcase-dolist (`(,process ,socket . ,node) romacs-agent-service--listeners)
     (when (process-live-p process) (delete-process process))
     (when (and node (equal (romacs-mcp--socket-id socket) node))
@@ -173,6 +175,7 @@ session's fold."
       (setq romacs-agent-service--peers (delq rpc romacs-agent-service--peers))
       ;; A session no connection has open any more keeps nothing.
       (when rpc
+        (romacs-agent-service--drop-completion (romacs-agent-rpc-data rpc))
         (maphash (lambda (id _) (unless (romacs-agent-service--subscriptions id) (remhash id romacs-agent-service--units)))
                  (romacs-agent-service--peer-open (romacs-agent-rpc-data rpc)))))))
 
@@ -188,6 +191,7 @@ session's fold."
 (defconst romacs-agent-service--methods
   '(("agents/hello" . romacs-agent-service--hello)
     ("agents/sessions.watch" . romacs-agent-service--watch)
+    ("agents/complete" . romacs-agent-service--complete)
     ("agents/page" . romacs-agent-service--page)
     ("agents/session.open" . romacs-agent-service--open)
     ("agents/session.close" . romacs-agent-service--close)
@@ -273,12 +277,6 @@ from a client, of which none is defined, is ignored."
 (defun romacs-agent-service--providers-list (_rpc _params)
   "`agents/providers.list': enabled instances and the models they offer."
   (romacs-agent-service-catalog-providers))
-
-(defun romacs-agent-service--read-session (id)
-  "Read session ID without loading it into the editor."
-  (or (and (stringp id)
-           (or (romacs-agent-loaded id) (romacs-agent-index-session id)))
-      (romacs-agent-service--fail -32010 "unknown-session" "No such session")))
 
 (defun romacs-agent-service--open (rpc params)
   "Reply to `agents/session.open' with a row, cursor and pending requests."

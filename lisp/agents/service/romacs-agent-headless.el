@@ -43,6 +43,13 @@ service (`romacs-agent-service-init-failure', cut to
     (setq romacs-agent-service-init-failure
           (substring all 0 (min (length all) romacs-agent-headless--failure-most)))))
 
+(declare-function isolate-poll "isolate-delivery" ())
+
+(defun romacs-agent-headless--step ()
+  "Deliver socket input and worker replies without a GUI command loop."
+  (accept-process-output nil romacs-agent-headless--wait)
+  (isolate-poll))
+
 ;;;###autoload
 (defun romacs-agent-headless-run ()
   "Serve this machine's agent sessions with no frame, until killed.
@@ -59,7 +66,7 @@ is replaced as stale at the next start."
   (message "romacs-agent-headless: serving %s" (romacs-agent-service-socket))
   ;; A restore that fails is reported; the service goes on serving.
   (with-demoted-errors "romacs-agent-headless: restoring the sessions: %S" (romacs-agent-restore-soon))
-  (while t (accept-process-output nil romacs-agent-headless--wait)))
+  (while t (romacs-agent-headless--step)))
 
 (provide 'romacs-agent-headless)
 ;;; romacs-agent-headless.el ends here

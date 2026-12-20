@@ -145,11 +145,11 @@ from the bytes before alone, or nil."
 (defun romacs-agent-store--row-of (row)
   "The `romacs-agent' record constructed from session ROW alone."
   (pcase-let* ((`(,id ,dir ,harness ,provider ,model ,title ,cwd ,parent ,state ,last ,cost ,input ,done ,seen ,settled
-                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,_config-dir ,native . ,_)
+                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,config-dir ,native . ,_)
                 row)
                (harness (intern (if (and (stringp harness) (not (string-empty-p harness))) harness "unknown"))))
     (romacs-agent--make :id id :dir dir :harness harness :provider provider :model model
-                        :title title :cwd cwd
+                        :title title :cwd cwd :config-dir config-dir
                         :options (append (and parent (list :parent parent)) (and effort (list :effort effort))
                                          (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
                         :state (intern (or state "detached")) :last-time last :cost cost

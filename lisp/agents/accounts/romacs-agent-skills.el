@@ -10,7 +10,8 @@
 (require 'romacs-agent-providers)
 (require 'romacs-agent-drivers)
 
-(cl-defstruct romacs-agent-skills--entry key skills expiry job)
+(defvar isolate-boot)
+(cl-defstruct romacs-agent-skills--entry key skills expiry job error)
 
 (defvar romacs-agent-skills--sessions (make-hash-table :test #'eq :weakness 'key))
 
@@ -55,24 +56,37 @@ Never start discovery.  Treat the returned list as read-only."
     (romacs-agent-skills--stop entry))
   (setq romacs-agent-skills--pending nil))
 
-(defun romacs-agent-skills--finish (session entry buffer refresh outcome)
-  (when (and (eq entry (gethash session romacs-agent-skills--sessions))
+(defun romacs-agent-skills-pending-p (owner)
+  "Whether OWNER has an outstanding skill probe."
+  (when-let* ((entry (gethash owner romacs-agent-skills--sessions)))
+    (null (romacs-agent-skills--entry-expiry entry))))
+
+(defun romacs-agent-skills-error (owner)
+  "Return the last discovery failure for OWNER, if any."
+  (when-let* ((entry (gethash owner romacs-agent-skills--sessions)))
+    (romacs-agent-skills--entry-error entry)))
+
+(defun romacs-agent-skills-known (owner)
+  "Return OWNER's discovery context and skill names for draft admission."
+  (when-let* ((entry (gethash owner romacs-agent-skills--sessions))
+              (skills (romacs-agent-skills--entry-skills entry)))
+    (cons (romacs-agent-skills--entry-key entry) (mapcar #'car skills))))
+
+(defun romacs-agent-skills--finish (owner session entry refresh outcome)
+  (when (and (eq entry (gethash owner romacs-agent-skills--sessions))
              (null (romacs-agent-skills--entry-expiry entry)))
     (setf (romacs-agent-skills--entry-job entry) nil)
-    (if (not (eq entry (romacs-agent-skills--current session)))
-        (romacs-agent-skills-invalidate session)
+    (if (not (equal (romacs-agent-skills--entry-key entry) (romacs-agent-skill-context session)))
+        (romacs-agent-skills-invalidate owner)
       (let ((success (eq (car-safe outcome) :skills)))
         (setf (romacs-agent-skills--entry-expiry entry)
               (+ (float-time) (if success 300 30)))
         (when success
           (setf (romacs-agent-skills--entry-skills entry) (cadr outcome)))
-        (when (eq (car-safe outcome) :error)
-          (message "Agent skill discovery failed: %s" (cadr outcome)))
-        (when (buffer-live-p buffer)
-          (with-current-buffer buffer
-            (when (eq entry (cdr romacs-agent-skills--pending))
-              (setq romacs-agent-skills--pending nil)
-              (when success (funcall refresh)))))))))
+        (when (or (stringp outcome) (eq (car-safe outcome) :error))
+          (setf (romacs-agent-skills--entry-error entry)
+                (format "Agent skill discovery failed: %s" (if (stringp outcome) outcome (cadr outcome)))))
+        (when refresh (funcall refresh))))))
 
 (defun romacs-agent-skills--files (entry request finish)
   (isolate-on-done
@@ -100,12 +114,10 @@ Never start discovery.  Treat the returned list as read-only."
         (romacs-agent-skills--cancel-job job)
       (setf (romacs-agent-skills--entry-job entry) job))))
 
-(defun romacs-agent-skills--start (session probe entry refresh)
-  (let* ((buffer (current-buffer))
-         (finish (lambda (result)
-                   (romacs-agent-skills--finish session entry buffer refresh result))))
-    (setq romacs-agent-skills--pending (cons session entry))
-    (add-hook 'kill-buffer-hook #'romacs-agent-skills--cancel nil t)
+(defun romacs-agent-skills--start (owner session probe entry refresh)
+  (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
+        (finish (lambda (result)
+                  (romacs-agent-skills--finish owner session entry refresh result))))
     (condition-case err
         (let ((instance (copy-sequence (romacs-agent--instance (romacs-agent-provider session)
                                                               (romacs-agent-harness session)))))
@@ -116,26 +128,45 @@ Never start discovery.  Treat the returned list as read-only."
               (romacs-agent-skills--run entry instance request finish))))
       (error (funcall finish (list :error (error-message-string err)))))))
 
-(defun romacs-agent-skills-discover (session refresh)
-  "Return SESSION's known skills, requesting discovery when due.
-Call REFRESH in this buffer when a new result arrives."
-  (when (and romacs-agent-skills--pending
-             (not (eq session (car romacs-agent-skills--pending))))
-    (romacs-agent-skills--cancel))
-  (let ((entry (romacs-agent-skills--current session)))
-    (unless entry (romacs-agent-skills-invalidate session))
+(defun romacs-agent-skills-request (owner session refresh)
+  "Return skills for SESSION cached by OWNER, starting discovery when due.
+REFRESH is an optional zero-argument callback.  A service client owns
+its own cache even when SESSION is a temporary index row."
+  (let ((entry (gethash owner romacs-agent-skills--sessions))
+        (key (romacs-agent-skill-context session)))
+    (unless (and entry (equal key (romacs-agent-skills--entry-key entry)))
+      (romacs-agent-skills-invalidate owner)
+      (setq entry nil))
     (when-let* ((cwd (romacs-agent-cwd session))
                 ((not (file-remote-p cwd)))
                 ((or (null entry)
                      (and (romacs-agent-skills--entry-expiry entry)
                           (>= (float-time) (romacs-agent-skills--entry-expiry entry)))))
-                (probe (romacs-agent--harness-get session :skills-probe))
-                (next (make-romacs-agent-skills--entry
-                       :key (romacs-agent-skill-context session)
-                       :skills (romacs-agent-session-skills session))))
-      (puthash session next romacs-agent-skills--sessions)
-      (romacs-agent-skills--start session probe next refresh))
-    (romacs-agent-session-skills session)))
+                (probe (romacs-agent--harness-get session :skills-probe)))
+      (setq entry (make-romacs-agent-skills--entry
+                   :key key :skills (and entry (romacs-agent-skills--entry-skills entry))))
+      (puthash owner entry romacs-agent-skills--sessions)
+      (romacs-agent-skills--start owner session probe entry refresh))
+    (when entry (romacs-agent-skills--entry-skills entry))))
+
+(defun romacs-agent-skills-discover (session refresh)
+  "Return SESSION's known skills and call REFRESH in this composer on success."
+  (when (and romacs-agent-skills--pending
+             (not (eq session (car romacs-agent-skills--pending))))
+    (romacs-agent-skills--cancel))
+  (let ((buffer (current-buffer)))
+    (prog1 (romacs-agent-skills-request
+            session session
+            (lambda ()
+              (when (buffer-live-p buffer)
+                (with-current-buffer buffer
+                  (setq romacs-agent-skills--pending nil)
+                  (if-let* ((failure (romacs-agent-skills-error session)))
+                      (message "%s" failure)
+                    (funcall refresh))))))
+      (when (romacs-agent-skills-pending-p session)
+        (setq romacs-agent-skills--pending (cons session (romacs-agent-skills--current session)))
+        (add-hook 'kill-buffer-hook #'romacs-agent-skills--cancel nil t)))))
 
 (provide 'romacs-agent-skills)
 ;;; romacs-agent-skills.el ends here

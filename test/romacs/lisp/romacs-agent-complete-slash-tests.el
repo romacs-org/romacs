@@ -46,5 +46,19 @@
       (should-not (assoc "/contact" (romacs-agent-complete-slash session "")))
       (should-not (assoc "/settle" (romacs-agent-complete-slash session ""))))))
 
+(ert-deftest romacs-agent-complete-slash-client-facts ()
+  (let ((session (romacs-agent--make :harness 'claude))
+        (facts '(:pickers ("model" "unknown") :at-start t :at-end t :line-start t)))
+    (cl-flet ((rows (&rest extra)
+                (romacs-agent-complete-query session ?/ "" nil (append extra facts))))
+      (should (equal (rows :draft t) '(("/model" "Choose model" "model"))))
+      (should (equal (rows :appends-text t) (rows :draft t)))
+      (should-not (rows :at-end nil))
+      (should (assoc "/clear" (rows)))
+      (should-not (assoc "/clear" (rows :has-native-images t)))
+      (should (assoc "/settle" (rows :has-native-images t)))
+      (should-not (assoc "/contact" (rows)))
+      (should-not (assoc "/settle" (rows :has-directive t))))))
+
 (provide 'romacs-agent-complete-slash-tests)
 ;;; romacs-agent-complete-slash-tests.el ends here

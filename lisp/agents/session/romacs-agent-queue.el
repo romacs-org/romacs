@@ -333,7 +333,7 @@ on SESSION."
   (romacs-agent--check-item-input session item)
   (when (romacs-agent-item-user item)
     (setf (romacs-agent-item-skills item)
-          (romacs-agent--draft-skills session (romacs-agent-item-text item))))
+          (romacs-agent--draft-skills session (romacs-agent-item-text item) (romacs-agent-item-skills item))))
   ;; Sent into a turn under way: a steer of that turn alone.
   (when (and (eq (romacs-agent-item-kind item) 'now) (romacs-agent--turn-under-way-p session))
     (setf (romacs-agent-item-turn item) (romacs-agent-turns session)))

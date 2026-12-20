@@ -8,6 +8,8 @@
 
 ;;; Code:
 
+(require 'romacs-agent-complete-engine)
+
 (defface romacs-agent-composer-slash-compact '((t :inherit (romacs-agent-mode-plan bold)))
   "Highlight face for the /compact slash command."
   :group 'romacs-agent)
@@ -16,27 +18,15 @@
   "Highlight face for the /clear slash command."
   :group 'romacs-agent)
 
-(defvar romacs-agent-composer-slash-commands nil
-  "UI metadata for slash commands recognized by the floating composer.
-Alist of NAME (string without leading `/') to a plist:
-  :verb            action word shown in the RET key hint
-  :summary         short description shown in the composer header
-  :face            face for the /NAME token and header badge
-  :rim             face for the floating card rim and outer glow
-  :queueable       non-nil when the C-c C-q queue hint applies
-  :status          label while the command runs in-flight
-  :deferred-status label when queued to run after the current turn
-  :done            label on completion settle
-  :fail            label on failure settle")
+(defun romacs-agent-composer--style-slash (name &rest properties)
+  "Add composer PROPERTIES to the shared command summary for NAME."
+  (apply #'romacs-agent-composer-define-slash name
+         :summary (plist-get (romacs-agent-composer-slash-spec name) :summary)
+         properties))
 
-(defun romacs-agent-composer-define-slash (name &rest spec)
-  "Register UI recognition SPEC for slash command /NAME."
-  (setf (alist-get name romacs-agent-composer-slash-commands nil nil #'equal) spec))
-
-(romacs-agent-composer-define-slash
+(romacs-agent-composer--style-slash
  "compact"
  :verb "compact"
- :summary "compress context"
  :face 'romacs-agent-composer-slash-compact
  :rim 'romacs-agent-mode-plan
  :queueable t
@@ -44,10 +34,9 @@ Alist of NAME (string without leading `/') to a plist:
  :done "context compacted"
  :fail "compaction failed")
 
-(romacs-agent-composer-define-slash
+(romacs-agent-composer--style-slash
  "clear"
  :verb "clear"
- :summary "new conversation"
  :face 'romacs-agent-composer-slash-clear
  :rim 'romacs-working-waiting
  :queueable nil
@@ -55,11 +44,6 @@ Alist of NAME (string without leading `/') to a plist:
  :deferred-status "clears after this turn"
  :done "fresh conversation"
  :fail "clear failed")
-
-(defun romacs-agent-composer-slash-spec (name)
-  "UI plist registered for slash command NAME, or nil."
-  (and (stringp name)
-       (alist-get name romacs-agent-composer-slash-commands nil nil #'equal)))
 
 (defun romacs-agent-composer-slash-match (text-or-buffer)
   "Match a registered slash command at the start of TEXT-OR-BUFFER.

@@ -13,12 +13,11 @@
 (require 'seq)
 (require 'subr-x)
 
-(declare-function romacs-agent-complete-flex "romacs-agent-complete" (query table))
-(declare-function romacs-agent-complete-refresh "romacs-agent-complete" ())
+(declare-function romacs-agent-complete-flex "romacs-agent-complete-engine" (query table))
 (declare-function project-current "project" (&optional maybe-prompt directory))
 (declare-function project-files "project" (project &optional dirs))
 (defvar project-files-relative-names)
-(defvar romacs-agent-composer--chat)
+(defvar isolate-boot)
 
 (defun romacs-agent-complete-paths--index (dir &optional prefix)
   "Collect paths under DIR in a worker, using PREFIX outside projects."
@@ -42,45 +41,18 @@
             (setq name (file-name-directory (directory-file-name name)))))))
     (cons (if project 'project prefix) (nreverse paths))))
 
-(defvar-local romacs-agent-complete-paths--cache nil
-  "Current composer index as (DIRECTORY STARTED . PATHS).")
-
-(defvar-local romacs-agent-complete-paths--pending nil)
-
-(defvar-local romacs-agent-complete-paths--scope nil
-  "Current index scope, either project or the requested subdirectory.")
-
-(defun romacs-agent-complete-paths--files (dir &optional prefix)
-  "Request an index for DIR and PREFIX when needed and return available paths."
-  (unless (and (equal dir (car romacs-agent-complete-paths--cache))
-               (or (eq romacs-agent-complete-paths--scope 'project)
-                   (equal prefix romacs-agent-complete-paths--scope))
-               (< (- (float-time) (cadr romacs-agent-complete-paths--cache)) 60))
-    (let* ((buffer (current-buffer))
-           (prior (and (equal dir (car romacs-agent-complete-paths--cache))
-                       (cddr romacs-agent-complete-paths--cache)))
-           (cache (setq romacs-agent-complete-paths--cache (cons dir (cons (float-time) prior)))))
-      (setq romacs-agent-complete-paths--scope prefix)
-      (when (fboundp 'isolate-spawn)
-        (setq romacs-agent-complete-paths--pending t)
-        (condition-case err
-            (isolate-on-done
-             (isolate-spawn 'romacs-agent-complete-paths--index dir prefix
-                            :require '(project romacs-agent-complete-paths))
-             (lambda (done)
-               (when (buffer-live-p buffer)
-                 (with-current-buffer buffer
-                   (when (eq cache romacs-agent-complete-paths--cache)
-                     (setq romacs-agent-complete-paths--pending nil)
-                     (condition-case failure
-                         (let ((result (isolate-await done)))
-                           (setq romacs-agent-complete-paths--scope (car result))
-                           (setcdr (cdr cache) (cdr result)))
-                       (error (message "Project paths: %s" (error-message-string failure))))
-                     (romacs-agent-complete-refresh))))))
-          (error (setq romacs-agent-complete-paths--pending nil)
-                 (message "Project paths: %s" (error-message-string err)))))))
-  (cddr romacs-agent-complete-paths--cache))
+(defun romacs-agent-complete-paths-start (dir prefix finish)
+  "Index DIR for PREFIX and call FINISH with the result and any failure."
+  (condition-case err
+      (isolate-on-done
+       (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
+         (isolate-spawn 'romacs-agent-complete-paths--index dir prefix
+                        :require '(project romacs-agent-complete-paths)))
+       (lambda (done)
+         (condition-case failure
+             (funcall finish (condition-case nil (isolate-await done) (quit nil)) nil)
+           (error (funcall finish nil (error-message-string failure))))))
+    (error (funcall finish nil (error-message-string err)))))
 
 (defun romacs-agent-complete-paths--region ()
   "Return the active region's character range and buffer tick."
@@ -88,30 +60,26 @@
     (list (region-beginning) (region-end) (buffer-modified-tick))))
 
 (defun romacs-agent-complete-paths--reference (buffer suffix &optional region)
-  "Return an action inserting a live BUFFER reference with SUFFIX or REGION."
+  "Return a resolver for a live BUFFER reference with SUFFIX or REGION."
   (let ((name (buffer-name buffer)))
-    (lambda (_session beg end)
+    (lambda ()
       (unless (and (buffer-live-p buffer) (equal name (buffer-name buffer)))
         (user-error "Buffer no longer available"))
       (when (and region (not (equal region (with-current-buffer buffer (romacs-agent-complete-paths--region)))))
         (user-error "Selected region changed"))
-      (atomic-change-group
-        (delete-region beg end)
-        (goto-char beg)
-        (insert (format "Romacs buffer %S" name)
-                (if region (apply #'format " (characters %d to %d exclusive, tick %d)" region)
-                  suffix))
-        (when (eobp) (insert " "))))))
+      (concat (format "Romacs buffer %S" name)
+              (if region (apply #'format " (characters %d to %d exclusive, tick %d)" region)
+                suffix)))))
 
 (defun romacs-agent-complete-paths--label (path)
   "Distinguish a file named PATH from the active region shortcut."
   (if (equal path "region") "./region" path))
 
-(defun romacs-agent-complete-paths--buffers (dir suffix seen)
+(defun romacs-agent-complete-paths--buffers (dir suffix seen exclude)
   "Build recent buffer rows relative to DIR with SUFFIX, recording SEEN paths."
   (let (region modified files others)
     (dolist (buffer (seq-take (buffer-list) 100))
-      (unless (or (eq buffer (current-buffer)) (eq buffer (bound-and-true-p romacs-agent-composer--chat))
+      (unless (or (memq buffer exclude)
                   (string-match-p "\\` \\|[[:cntrl:]]" (buffer-name buffer)))
         (with-current-buffer buffer
           (let* ((file (buffer-file-name))
@@ -151,8 +119,8 @@
                 matches)
               80)))
 
-(defun romacs-agent-complete-paths (session query)
-  "Complete @QUERY against live buffers and SESSION's working directory."
+(defun romacs-agent-complete-paths (session query exclude files-for)
+  "Complete @QUERY in SESSION using FILES-FOR, omitting buffers in EXCLUDE."
   (when-let* ((cwd (romacs-agent-cwd session))
               ((not (file-remote-p cwd))))
     (let* ((dir (file-name-as-directory (expand-file-name cwd)))
@@ -160,20 +128,17 @@
                             (match-string 0 query)) ""))
            (name (string-remove-suffix suffix query))
            (seen (make-hash-table :test #'equal))
-           (buffers (romacs-agent-complete-paths--buffers dir suffix seen))
-           (files (romacs-agent-complete-paths--files
-                   dir (unless (file-name-absolute-p name) (file-name-directory name))))
+           (buffers (romacs-agent-complete-paths--buffers dir suffix seen exclude))
+           (files (funcall files-for dir (unless (file-name-absolute-p name) (file-name-directory name))))
            rows)
       (dolist (path (romacs-agent-complete-paths--top name files))
         (let ((directory (string-suffix-p "/" path))
               (file (romacs-agent-complete-paths--label path)))
           (unless (or (gethash file seen) (and directory (not (string-empty-p suffix))))
             (push (list (concat "@" file suffix) (if directory "directory" "file")) rows))))
-      (or (append (mapcar (lambda (key) (assoc key buffers))
-                          (romacs-agent-complete-paths--matches name (mapcar #'car buffers)))
-                  (nreverse rows))
-          (when romacs-agent-complete-paths--pending
-            (list (list (concat "@" query) "Indexing files…" #'ignore)))))))
+      (append (mapcar (lambda (key) (assoc key buffers))
+                      (romacs-agent-complete-paths--matches name (mapcar #'car buffers)))
+              (nreverse rows)))))
 
 (provide 'romacs-agent-complete-paths)
 ;;; romacs-agent-complete-paths.el ends here

@@ -29,6 +29,10 @@ dispatch the jobs waiting for room, which no worker may be left to wake."
   (when (or romacs--isolates romacs--isolate-waiting)
     (romacs--isolate-pump 0)))
 
+(defun isolate-poll ()
+  "Deliver ready worker replies without waiting in a batch event loop."
+  (romacs--isolate-idle))
+
 (defun romacs--isolate-take-settled (isolate state value)
   "Take ISOLATE's pending futures and resolve them as STATE with VALUE,
 running no callback: what `romacs--isolate-notify' is to run, a list."

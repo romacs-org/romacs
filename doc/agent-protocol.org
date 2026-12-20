@@ -332,7 +332,7 @@ JSON-RPC errors with numeric codes and =data.kind=:
 | -32014 | forbidden        | the identity may not |
 | -32015 | cid-conflict     | a client id reused with a different command |
 | -32016 | busy             | the session is changing hands (handoff); retry |
-| -32017 | stale            | a continuation token expired; start the call again |
+| -32017 | stale            | a page token or completion reference is no longer valid |
 | -32018 | not-kept         | a command ran, but how it ended was not kept: it may have taken effect |
 | -32019 | draft-conflict   | a =draftId= already sent with other text or attachments: nothing sent |
 | -32603 | internal         | with a message |
@@ -593,6 +593,36 @@ paging ever holds live delivery back.
 - *Policy.*  It runs only in the service.  Every answer it gives is
   resolved with actor =policy= and drawn by every client.  Nothing is
   denied on the user's behalf.
+
+** Draft completion
+Include ="complete"= in hello's capabilities and use =agents/complete=
+only if the reply includes it.  Completion never opens, starts or sends
+to a session.  The client owns the draft, token boundaries and caret.
+
+- Send =id= for an existing session, or =cwd= (an existing absolute
+  local directory) and optional =provider= for a new draft.  Include
+  =trigger= (one of =/=, =$=, =@=, =#=) and =query= without the trigger.
+- For slash queries send =pickers=, an array of supported picker names
+  such as =model=, =effort=, =help= and =attach=.  Include booleans
+  =atStart= and =atEnd= (only whitespace before and after the token,
+  respectively), =lineStart=, =hasDirective= (a prior directive),
+  =hasNativeImages= and =appendsText=.  Set both attachment flags while
+  uploads are unresolved.  In new drafts slash offers only local pickers.
+- The result has ranked =items= (at most 64), optional =pending:true=
+  and optional =error= text.  Poll a pending query with bounded backoff
+  while the token and context remain current.  Discard late replies.
+  Each item has =text= including the trigger and a =description=.
+  Descriptions may be shortened.  Oversize items are omitted whole.
+- By default replace the token with =text=.  A =picker= names a local
+  action instead.  On explicit selection of a =fetch:true= item repeat
+  the hash query with =fetch:true= once to fetch GitHub issues.  Keep
+  the hash trigger and omit =fetch= on polls.
+- For a =ref= on an at-sign item repeat the request with =resolve= set
+  to that handle.  Insert the returned =insert= string verbatim.  Only
+  the serving instance can validate its buffers and selections.  Handles
+  expire after 60 seconds and may be evicted earlier.  A context change,
+  session close or disconnect releases them.  On stale (=-32017=), query
+  again.
 
 ** Commands
 - *State-root owner lock.*  One writer owns an agents state root at a time,

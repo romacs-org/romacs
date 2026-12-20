@@ -59,7 +59,9 @@
           (let ((chat (current-buffer)))
             (with-temp-buffer
               (setq-local romacs-agent-composer--chat chat
-                          romacs-agent-complete-paths--cache (list "/tmp/" (float-time)))
+                          romacs-agent-complete--state (romacs-agent-complete-state-create))
+              (setf (romacs-agent-complete-state-paths romacs-agent-complete--state)
+                    (make-romacs-agent-complete--cache :key '("/tmp/" . project) :expiry (+ 60 (float-time))))
               (romacs-agent-complete-ui-setup)
               (insert "@exa")
               (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
