@@ -53,7 +53,7 @@ impl LocalVars {
     fn index_insert(&mut self, at: usize, symbol: Value) {
         let n = self.entries.len();
         if n < 8 { return; }
-        if n > self.positions.len() && n <= usize::from(u16::MAX) {
+        if n > self.positions.len() && u16::try_from(n).is_ok() {
             self.positions.resize(n.next_power_of_two() * 2, 0);
             for (position, &(key, _)) in (0..u16::MAX).zip(&self.entries) {
                 let bucket = self.bucket(key);

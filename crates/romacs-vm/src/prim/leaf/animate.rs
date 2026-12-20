@@ -85,12 +85,12 @@ impl Leaf<'_> {
         self.cons(Value::expect_fixnum(x), Value::expect_fixnum(y))
     }
 
-    /// `romacs--native-window': query, show and hide report whether the
+    /// `romacs--native-window`: query, show and hide report whether the
     /// host has accepted a window. Opening identifies an outstanding Show.
     pub(crate) fn native_window(&mut self, action: Value) -> Out {
         let action = match self.symbol_name(action).ok().as_deref() {
             Some("opening") => {
-                let opening = self.vm.ui.with_input(|host| host.window_opening()).flatten();
+                let opening = self.vm.ui.with_input(crate::host_input::HostInput::window_opening).flatten();
                 return Ok(opening.map_or(Value::NIL, |id| Value::expect_fixnum(i64::from(id))));
             }
             Some("query") => crate::NativeWindow::Query,

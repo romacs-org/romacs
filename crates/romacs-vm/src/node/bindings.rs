@@ -134,7 +134,7 @@ impl Builder {
 }
 
 impl Vm {
-    /// GNU funcall_lambda and internal_lisp_condition_case extend the lexical
+    /// GNU `funcall_lambda` and `internal_lisp_condition_case` extend the lexical
     /// environment even for a declared special. Only dynamic scope needs a
     /// slot, and then only for a real Lisp symbol, never a compiler temporary.
     pub(crate) fn argument_slot(&mut self, name: &Name) -> Option<usize> {
