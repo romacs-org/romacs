@@ -230,4 +230,81 @@ too long to leave it room goes alone."
     (should (equal (plist-get data :failingForm) "(error \"Γεια\")"))
     (should-not (string-search "\ufffd" text))))
 
+(defmacro romacs-agent-diagnose-tests--explaining (explain &rest body)
+  "Run BODY with EXPLAIN as `romacs-debug-explain', whatever is loaded."
+  (declare (indent 1))
+  `(cl-letf (((symbol-function 'romacs-debug-explain) ,explain)) ,@body))
+
+(ert-deftest romacs-agent-diagnose-explains-at-the-signal ()
+  "The image's explanation is asked as the signal is made, before it
+unwinds, with the error and its callee, and answers the diagnosis."
+  (let (seen)
+    (romacs-agent-diagnose-tests--explaining
+        (lambda (err &optional callee)
+          (setq seen (list err callee
+                           (and (cl-find-if (lambda (frame) (eq (cadr frame) 'romacs-agent-diagnose-tests--two))
+                                            (backtrace-frames))
+                                t)))
+          (list :cause "`romacs-agent-diagnose-tests--two' takes 2 arguments (name count)"
+                :next "call it with 2 arguments" :guide "defun"))
+      (pcase-let ((`(,text ,failed ,data)
+                   (romacs-agent-diagnose-tests--eval
+                    "(defun romacs-agent-diagnose-tests--two (name count) (ignore count) name)
+                     (romacs-agent-diagnose-tests--two 1)")))
+        (should failed)
+        (should (string-prefix-p "Wrong number of arguments" text))
+        (should (eq (car (car seen)) 'wrong-number-of-arguments))
+        (should (eq (cadr seen) 'romacs-agent-diagnose-tests--two))
+        (should (nth 2 seen))
+        (should (equal (plist-get data :likelyCause)
+                       "`romacs-agent-diagnose-tests--two' takes 2 arguments (name count)"))
+        (should (equal (plist-get data :nextStep) "call it with 2 arguments"))
+        (should (equal (plist-get data :devGuideQuery) "(romacs-dev-guide \"defun\")"))))))
+
+(ert-deftest romacs-agent-diagnose-explanation-keeps-specialized-hints ()
+  "A specialized hint answers before the explanation; the explanation
+answers before a guess from a name; one-argument explainers still work."
+  (romacs-agent-diagnose-tests--explaining
+      (lambda (_err) (list :cause "IMAGE-FACT" :next "IMAGE-STEP"))
+    (pcase-let ((`(,_ ,_ ,data) (romacs-agent-diagnose-tests--eval "(romacs-agent-title \"Fix the build\")")))
+      (should (string-match-p "id or title was given" (plist-get data :likelyCause))))
+    (pcase-let ((`(,_ ,_ ,data) (romacs-agent-diagnose-tests--eval "(sleep-for 0.5)" 100)))
+      (should (string-match-p "synchronous wait" (plist-get data :likelyCause))))
+    (pcase-let ((`(,_ ,_ ,data) (romacs-agent-diagnose-tests--eval "(funcall 'when t 1)")))
+      (should (equal (plist-get data :likelyCause) "IMAGE-FACT"))
+      (should (equal (plist-get data :nextStep) "IMAGE-STEP"))
+      (should-not (plist-get data :devGuideQuery)))))
+
+(ert-deftest romacs-agent-diagnose-explanation-never-hides-the-error ()
+  "An explainer that fails, answers out of shape or at length leaves the
+error and its diagnosis as they were, within their size."
+  (dolist (explain (list (lambda (&rest _) (error "Explainer broke"))
+                         (lambda (&rest _) '(:cause 3 :next "x"))
+                         (lambda (&rest _) "not a plist")))
+    (romacs-agent-diagnose-tests--explaining explain
+      (pcase-let ((`(,text ,failed ,data) (romacs-agent-diagnose-tests--eval "(car 1)")))
+        (should failed)
+        (should (string-prefix-p "Wrong type argument: listp, 1\n{" text))
+        (should (equal (plist-get data :failingForm) "(car 1)"))
+        (should-not (plist-get data :likelyCause)))))
+  (romacs-agent-diagnose-tests--explaining
+      (lambda (&rest _) (list :cause (make-string 50000 ?c) :next (make-string 50000 ?n)))
+    (pcase-let ((`(,text ,_ ,data) (romacs-agent-diagnose-tests--eval "(car 1)")))
+      (should (<= (length (plist-get data :likelyCause)) romacs-agent-diagnose--explanation-chars))
+      (should (<= (string-bytes (cadr (split-string text "\n"))) romacs-agent-diagnose--bytes))
+      (should (plist-get data :frames)))))
+
+(ert-deftest romacs-agent-diagnose-direct-calls-explain-nothing ()
+  "A direct diagnosis, outside a signal, asks no explainer."
+  (romacs-agent-diagnose-tests--explaining (lambda (&rest _) (error "Asked"))
+    (should-not (plist-get (romacs-agent-diagnose '(arith-error)) :cause))
+    (should (string-prefix-p "Arithmetic error\n{" (romacs-agent-diagnose-text '(arith-error) nil)))))
+
+(ert-deftest romacs-agent-diagnose-a-public-reader-not-loaded ()
+  "A missing public session reader asks for its library, never itself."
+  (let ((found (romacs-agent-diagnose '(void-function romacs-agent-info))))
+    (should (string-match-p "library is not loaded" (plist-get found :cause)))
+    (should (equal (plist-get found :next) "(require 'romacs-agent-api) first"))
+    (should-not (string-search "(romacs-agent-info" (plist-get found :next)))))
+
 ;;; romacs-agent-diagnose-tests.el ends here
