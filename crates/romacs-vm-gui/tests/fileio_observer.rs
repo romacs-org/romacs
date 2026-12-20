@@ -10,7 +10,7 @@ fn fileio_document_observer_controls() {
         .expect("python3 is required for maintained file-I/O observer controls");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        output.status.success() && stderr.contains("Ran 10 tests") && !stderr.contains("skipped"),
+        output.status.success() && stderr.contains("Ran 11 tests") && !stderr.contains("skipped"),
         "file-I/O observer controls failed:\n{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
