@@ -143,6 +143,9 @@
       (unwind-protect
           (cl-letf (((symbol-function 'current-idle-time) (lambda () nil)))
             (romacs-fontify--drop t)
+            (let ((timer romacs-fontify--timer))
+              (insert "a")
+              (should (eq timer romacs-fontify--timer)))
             (should (timer--idle-delay romacs-fontify--timer))
             (should (= (float-time (timer--time romacs-fontify--timer)) 2.0))
             (should (eq (timer--function romacs-fontify--timer) #'romacs-fontify--start)))
@@ -236,6 +239,42 @@ no worker: `isolate-spawn' answers a future that never resolves."
        (not (gethash token romacs-fontify--jobs))
        (timerp romacs-fontify--timer)
        (eq (timer--function romacs-fontify--timer) #'romacs-fontify--start)))
+
+(ert-deftest romacs-fontify-retries-after-the-last-idle-edit ()
+  "Invalidate once, then snapshot only after the last edit in an idle spell."
+  (romacs-fontify-tests--with-jobs
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert "one")
+        (rename-buffer "org-typing-test.org" t)
+        (romacs-fontify-tests--as-session #'org-mode)
+        (unwind-protect
+            (cl-letf (((symbol-function 'current-idle-time) (lambda () (seconds-to-time 60))))
+              (romacs-fontify--arm)
+              (let ((token (romacs-fontify-tests--fire)))
+                (insert " two")
+                (should-not (gethash token romacs-fontify--jobs))
+                (let ((first romacs-fontify--timer))
+                  (should (memq first timer-list))
+                  (insert " three")
+                  (should-not (memq first timer-list))
+                  (should-not romacs-fontify--state)
+                  (let ((retry romacs-fontify--timer))
+                    (should (memq retry timer-list))
+                    (cancel-timer retry)
+                    (apply (timer--function retry) (timer--args retry))))
+                (should (romacs-fontify-tests--rearmed-p token))
+                (should-not (eql token (romacs-fontify-tests--fire)))
+                (should (equal "one two three" (snapshot-string (aref romacs-fontify--state 1))))
+                (insert " four")
+                (should-not romacs-fontify--state)
+                (let ((pending romacs-fontify--timer))
+                  (romacs-fontify--drop)
+                  (should-not (memq pending timer-list))
+                  (insert " five")
+                  (should-not romacs-fontify--timer))))
+          (romacs-fontify--drop))))))
 
 (ert-deftest romacs-fontify-revert-of-a-shown-buffer-arms-again ()
   (let ((dir (make-temp-file "romacs-fontify" t)) (buffers nil))

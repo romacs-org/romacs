@@ -279,6 +279,7 @@ window shows it, and it is large, in a mode of
 state, or nil.  Nothing for a buffer killed meanwhile."
   (when (buffer-live-p (or buffer (current-buffer)))
     (with-current-buffer (or buffer (current-buffer))
+      (remove-hook 'after-change-functions #'romacs-fontify--schedule-retry t)
       (setq romacs-fontify--timer nil)
       (when (romacs-fontify--wanted-p)
         (romacs-fontify--dispatch)))))
@@ -368,15 +369,15 @@ has, never in a pause between keys."
     (when (and future (not (isolate-future-done-p future)))
       (run-at-time 0 nil #'romacs-fontify--cancel future))))
 
-(defun romacs-fontify--schedule-retry ()
-  "Cancel any pending timer and schedule a fresh idle refill."
-  (when (timerp romacs-fontify--timer) (cancel-timer romacs-fontify--timer))
-  (setq romacs-fontify--timer nil)
-  ;; A filter or timer can edit while already idle.  Never count time
-  ;; before the edit or add it to the delay for the next idle spell.
-  (if (current-idle-time)
-      (romacs-fontify--later)
-    (romacs-fontify--retry (current-buffer))))
+(defun romacs-fontify--schedule-retry (&rest change)
+  "Schedule a refill after the last edit.
+With CHANGE from `after-change-functions', restart the delay only for
+edits during idle time.  Keyboard input resets idle time itself."
+  (let ((idle (current-idle-time)))
+    (when (or idle (null change))
+      (when (timerp romacs-fontify--timer) (cancel-timer romacs-fontify--timer))
+      (if idle (romacs-fontify--later)
+        (romacs-fontify--retry (current-buffer))))))
 
 (defun romacs-fontify--drop (&optional again)
   "Forget the current buffer's worker results and stop its job; with
@@ -389,9 +390,13 @@ AGAIN, snapshot it again once the session has idled
   (romacs-fontify--release)
   (remove-hook 'before-change-functions #'romacs-fontify--before-change t)
   (remove-hook 'after-change-functions #'romacs-fontify--changed t)
-  (when (timerp romacs-fontify--timer) (cancel-timer romacs-fontify--timer))
-  (setq romacs-fontify--timer nil)
-  (when again (romacs-fontify--schedule-retry)))
+  (if again
+      (progn
+        (add-hook 'after-change-functions #'romacs-fontify--schedule-retry 90 t)
+        (romacs-fontify--schedule-retry))
+    (remove-hook 'after-change-functions #'romacs-fontify--schedule-retry t)
+    (when (timerp romacs-fontify--timer) (cancel-timer romacs-fontify--timer))
+    (setq romacs-fontify--timer nil)))
 
 (defun romacs-fontify--cancel (future)
   "Stop FUTURE's job, unless it has finished."
