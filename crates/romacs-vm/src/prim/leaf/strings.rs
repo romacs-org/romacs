@@ -152,34 +152,58 @@ impl Leaf<'_> {
     }
 
     pub fn concat_ascii(&mut self, args: &[Value]) -> Option<Value> {
+        if args.len() <= crate::prim::LEAF_ARGUMENTS && let Some(string) = self.inline_ascii(args) {
+            return Some(self.concat_result(string));
+        }
         self.concat_ascii_joined::<false>(args, None).unwrap_or_else(|_| unreachable!())
     }
+
+    /// Plain strings that fit in the result's inline storage need neither a
+    /// sizing pass nor property assembly. Decline before spilling to the heap.
+    fn inline_ascii(&self, args: &[Value]) -> Option<data::LispString> {
+        let mut bytes = data::StrBytes::new();
+        let mut multibyte = false;
+        for &arg in args {
+            let (data::Object::String(s) | data::Object::RawString(s)) = self.vm.objects.private_slot(arg)? else {
+                return None;
+            };
+            if !s.is_ascii() || !s.properties.is_absent() || s.bytes().len() > data::INLINE_BYTES - bytes.len() {
+                return None;
+            }
+            multibyte |= s.is_multibyte();
+            bytes.extend_from_slice(s.bytes());
+        }
+        Some(data::LispString::from_ascii(bytes, multibyte))
+    }
+
     /// Join ASCII parts, or return None to use concat's general path.
     /// The result-list caller can stop while assembling its long output.
     pub fn concat_ascii_joined<const POLL: bool>(&mut self, args: &[Value], separator: Option<Value>)
         -> std::result::Result<Option<Value>, Fault> {
         use crate::quit::{KERNEL_CHUNK, POLL_STEPS};
         let part = |value| self.concat_part(value).filter(|part| part.ascii)
-            .map(|part| (part.bytes, part.properties));
+            .map(|part| (part.bytes, part.properties, part.multibyte));
         let separator = match separator {
             Some(value) => {
                 let Some(separator) = part(value) else { return Ok(None); };
                 separator
             }
-            None => (&[][..], None),
+            None => (&[][..], None, false),
         };
+        let mut multibyte = args.len() > 1 && separator.2;
         let mut size = separator.0.len().saturating_mul(args.len().saturating_sub(1));
         for (index, &arg) in args.iter().enumerate() {
             if POLL && index != 0 && index.is_multiple_of(POLL_STEPS as usize) && self.vm.own_stop_due() {
                 self.quittable(Self::native_poll)?;
                 return Ok(None);
             }
-            let Some((text, _)) = part(arg) else { return Ok(None); };
+            let Some((text, _, multi)) = part(arg) else { return Ok(None); };
+            multibyte |= multi;
             size = size.saturating_add(text.len());
         }
         let mut bytes = data::StrBytes::with_capacity(size);
         let mut properties = data::StringProperties::default();
-        let mut append = |(text, props): (&[u8], Option<&data::StringProperties>)| {
+        let mut append = |(text, props, _): (&[u8], Option<&data::StringProperties>, bool)| {
             if let Some(props) = props.filter(|props| !props.is_empty()) { properties.append_at(bytes.len(), props); }
             if POLL && text.len() > KERNEL_CHUNK {
                 for (index, chunk) in text.chunks(KERNEL_CHUNK).enumerate() {
@@ -200,7 +224,7 @@ impl Leaf<'_> {
                 return Ok(None);
             }
         }
-        let mut string = data::LispString::from_ascii(bytes, false);
+        let mut string = data::LispString::from_ascii(bytes, multibyte);
         let len = string.bytes().len();
         string.properties = properties.into_for_len(len);
         Ok(Some(self.concat_result(string)))

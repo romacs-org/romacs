@@ -468,6 +468,10 @@ macro_rules! through_handlers {
     )*};
 }
 through_handlers!(binary
+    t_logand => Logand,
+    t_logior => Logior,
+    t_logxor => Logxor,
+    t_ash => Ash,
     t_deep_equal => DeepEqual,
     t_member => Member,
     t_get => Get,

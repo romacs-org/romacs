@@ -482,10 +482,11 @@ pub(crate) const LEAF_ARGUMENTS: usize = 8;
 /// Leaves that write and still run with no activation, audited: they run no
 /// Lisp, read no frame and do not collect. `intern` may make a symbol;
 /// `romacs--timer-stop-idle` ends idleness, once or twice a key; the point
-/// motions (`prims/point_motion.rs`) and `goto-char` write only point, and `set-buffer` only
+/// motions, including syntax skips, write only point, and `set-buffer` only
 /// the current buffer's cell (or makes `*scratch*`).
 pub(crate) const SITE_WRITERS: &[&str] = &["intern", "intern-soft", "romacs--timer-stop-idle",
-    "forward-char", "backward-char", "forward-line", "beginning-of-line", "end-of-line", "set-buffer", "goto-char"];
+    "forward-char", "backward-char", "skip-syntax-forward", "skip-syntax-backward",
+    "forward-line", "beginning-of-line", "end-of-line", "set-buffer", "goto-char"];
 
 /// Whether a call site may run D with ARGC arguments and no activation:
 /// nothing can see the missing frame. Stack readers are `Body::Call` primitives

@@ -20,11 +20,16 @@ pub(super) fn float_op(vm: &mut Vm, op: audited::FloatOp, x: Value, y: Value) ->
 /// Pure VM read kernel for `threaded/hot.rs`: UNBOUND falls back to `sealed_call`.
 #[inline(always)]
 pub(super) fn through_op(e: &Engine<'_>, op: audited::ThroughOp, x: Value, y: Value) -> Value {
-    use audited::ThroughOp::{DeepEqual, Get, MatchBeginning, MatchEnd, Member, Nthcdr, SymbolFunction, SymbolValue};
+    use crate::prim::prims::bitwise;
+    use audited::ThroughOp::{Ash, Logand, Logior, Logxor, DeepEqual, Get, MatchBeginning, MatchEnd, Member, Nthcdr, SymbolFunction, SymbolValue};
     match op {
         DeepEqual => e.vm.equal_site_kernel(x, y),
         Member => e.vm.member_kernel(x, y),
-        Get | SymbolValue if watched(e) => Value::UNBOUND,
+        Get | SymbolValue | Logand | Logior | Logxor | Ash if watched(e) => Value::UNBOUND,
+        Logand => bitwise::fixnum_logand(x, y).unwrap_or(Value::UNBOUND),
+        Logior => bitwise::fixnum_logior(x, y).unwrap_or(Value::UNBOUND),
+        Logxor => bitwise::fixnum_logxor(x, y).unwrap_or(Value::UNBOUND),
+        Ash => bitwise::fixnum_ash(x, y).unwrap_or(Value::UNBOUND),
         Get => e.vm.get_kernel(x, y),
         Nthcdr => e.vm.nthcdr_kernel(x, y),
         SymbolFunction => function_cell(e.vm, x).unwrap_or(Value::UNBOUND),
