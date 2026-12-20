@@ -144,14 +144,35 @@ checks so that sockets keep their short /tmp names on macOS."
     (romacs-mcp-reply (romacs-server--client-handle client)
                       (unless failure (romacs-mcp--object "done" t)) failure)))
 
+(defun romacs-server--fail-emacsclient (proc failure)
+  "Report FAILURE to PROC without giving up the session's buffers or frame."
+  ;; Detach first.  Even with NOFRAME, server-delete-client may kill
+  ;; sole-client buffers and leaves the client on retained buffers.
+  (dolist (buffer (process-get proc 'buffers))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (setq server-buffer-clients (delq proc server-buffer-clients))
+        (unless server-buffer-clients
+          (remove-hook 'kill-buffer-hook #'server-kill-buffer t)))))
+  (process-put proc 'buffers nil)
+  (unwind-protect
+      ;; server-return-error sits for two seconds before this reply.
+      (when (process-live-p proc)
+        (server-send-string proc (concat "-error " (server-quote-arg failure) "\n")))
+    (server-delete-client proc t)))
+
 (defun romacs-server--window-result (id failure)
   "Settle the clients of Show ID with FAILURE or nil for success."
   (when-let* ((opening (gethash id romacs-server--openings)))
     (remhash id romacs-server--openings)
     (setcar opening failure)
     (maphash (lambda (client _)
-               (setf (romacs-server--client-opening client) nil)
-               (romacs-server--finish client failure))
+               (condition-case err
+                   (if (processp client)
+                       (when failure (romacs-server--fail-emacsclient client failure))
+                     (setf (romacs-server--client-opening client) nil)
+                     (romacs-server--finish client failure))
+                 (error (message "Window client reply failed: %s" (error-message-string err)))))
              (cdr opening))
     (clrhash (cdr opening))))
 
@@ -325,13 +346,14 @@ discards; `ask' shows the window and asks there, as `C-x C-c' would."
 
 ;;; emacsclient
 
-(defun romacs-server--create-frame (_display _nowait proc &rest _)
+(defun romacs-server--create-frame (_display nowait proc &rest _)
   "Instead of GNU's `server-create-window-system-frame' (emacsclient -c):
 the server's window is the frame.  It is not the client's, so the
 client's end does not delete it."
   (unless (romacs--native-window 'show)
     (error "The server could not show its window"))
   (let ((frame (selected-frame)))
+    (unless nowait (process-put proc 'romacs-opening (romacs-server--opening)))
     (process-put proc 'frame frame)
     ;; The session's terminal outlives every client.
     (process-put proc 'no-delete-terminal t)
@@ -341,8 +363,15 @@ client's end does not delete it."
   "Around `server-execute': a client that opened only a frame (`emacsclient
 -c') and was shown *scratch* lands (`romacs-server--landing').  Not where
 `initial-buffer-choice' chose: its function may clear it."
-  (let ((chosen initial-buffer-choice))
+  (let ((chosen initial-buffer-choice)
+        (opening (process-get proc 'romacs-opening)))
+    (when opening (process-put proc 'romacs-opening nil))
     (funcall orig proc files nowait commands evalexprs dontkill frame tty)
+    ;; File visits run hooks and can themselves service a window result.
+    ;; Wait until GNU has attached all buffers to PROC before detaching.
+    (when (and opening (process-get proc 'buffers))
+      (cond ((eq (car opening) 'pending) (puthash proc t (cdr opening)))
+            ((car opening) (romacs-server--fail-emacsclient proc (car opening)))))
     (when (and frame (not chosen) (not (or files commands evalexprs)))
       (romacs-server--landing))))
 

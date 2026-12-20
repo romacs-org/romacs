@@ -582,6 +582,16 @@ Restore the outer panel before its minibuffer becomes current again."
   "Functions the host calls with the echo area's new message, a string,
 or nil once the echo area is cleared.")
 
+(defvar romacs--startup-read-prompt nil
+  "During an initial keyboard read, its (ECHO . TOAST) or nil.")
+
+(defun romacs-complete--read-ended (_symbol _value operation _where)
+  "Dismiss the prompt of the read ending on OPERATION \='unlet."
+  (when (and (eq operation 'unlet) (cdr romacs--startup-read-prompt))
+    (romacs-layer-toast-dismiss (cdr romacs--startup-read-prompt))))
+
+(add-variable-watcher 'romacs--startup-read-prompt #'romacs-complete--read-ended)
+
 (defun romacs-complete--message (text)
   "Show TEXT, the echo area's new message, as a toast, unless a function
 of `romacs-layer-echo-claim-functions' shows it otherwise, which hides a
@@ -599,6 +609,9 @@ message's kind (`romacs-layer-toast-kind')."
    ((run-hook-with-args-until-success 'romacs-layer-echo-claim-functions text)
     (setq romacs-layer--command-error nil)
     (romacs-layer-toast-hide-text text))
+   ((and romacs--startup-read-prompt (eq (car romacs--startup-read-prompt) (current-message)))
+    (romacs-layer-toast-dismiss (cdr romacs--startup-read-prompt))
+    (setcdr romacs--startup-read-prompt (romacs-layer-toast-hold text)))
    (t (romacs-layer-toast text (romacs-layer-toast-kind)))))
 
 ;;;; The mode

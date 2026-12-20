@@ -235,5 +235,28 @@
       (kill-buffer candidates)
       (kill-buffer preview))))
 
+(ert-deftest romacs-complete-startup-prompt-owns-only-its-toast ()
+  (let* ((echo (copy-sequence "Startup key"))
+         (held (list (current-buffer)))
+         (replacement (list (current-buffer)))
+         (romacs-layer--toasts nil)
+         dismissed)
+    (cl-letf (((symbol-function 'current-message) (lambda () echo))
+              ((symbol-function 'romacs-layer-toast-hold)
+               (lambda (_) (setq romacs-layer--toasts (list held)) held))
+              ((symbol-function 'romacs-layer--toast-expire)
+               (lambda (buffer) (push buffer dismissed) (setq romacs-layer--toasts nil))))
+      (catch 'quit
+        (let ((romacs--startup-read-prompt (cons echo nil)))
+          (romacs-complete--message echo)
+          (should (eq (cdr romacs--startup-read-prompt) held))
+          (throw 'quit nil)))
+      (should (equal dismissed (list (current-buffer))))
+      (let ((romacs--startup-read-prompt (cons echo nil)))
+        (romacs-complete--message echo)
+        (setq romacs-layer--toasts (list replacement)))
+      (should (eq (car romacs-layer--toasts) replacement))
+      (should (equal dismissed (list (current-buffer)))))))
+
 (provide 'romacs-complete-tests)
 ;;; romacs-complete-tests.el ends here

@@ -124,6 +124,9 @@ impl<'a> Session<'a> {
         startup::mark_phase("initial-frame");
         let mut paint_timings = None;
         host.borrow_mut().trace = tracing().then(latency::Trace::default);
+        // A startup prompt used this presentation. Reserve the next one
+        // before opening the server invalidates the prompt's snapshot.
+        if host.borrow().painted.is_some() { next_presentation(host)?; }
         if let Some(ready) = early_window.take() {
             host.borrow_mut().open_server(romacs_display_runtime::paint_host::INITIAL_FRAME, ready);
         }
@@ -133,8 +136,7 @@ impl<'a> Session<'a> {
         if live { roots::synchronize(vm, paints, &mut live_presentation, (&mut width, &mut height))?; }
         let shown = host.borrow().can_paint() && host.borrow().roots.visible(initial.snapshot.id);
         let previous = if shown {
-            let id = if host.borrow().painted.is_some() { next_presentation(host)? } else { self.last_presentation() };
-            paint(&mut self.engine.borrow_mut(), vm, paints, id, initial, if live { Wait::No } else { Wait::Rendered }, &mut paint_timings)?
+            paint(&mut self.engine.borrow_mut(), vm, paints, self.last_presentation(), initial, if live { Wait::No } else { Wait::Rendered }, &mut paint_timings)?
         } else {
             Shown { frame: initial, ends: Rc::default(), presentation: self.last_presentation(), tab_bar: Vec::new() }
         };

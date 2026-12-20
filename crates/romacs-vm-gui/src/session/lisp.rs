@@ -12,11 +12,11 @@ pub(super) fn initialize(
     size: (u32, u32),
 ) -> Result<(u32, u32), String> {
     let options = session.options;
-    // A read during init (including sit-for) must not submit a scratch
-    // scene before the server chooses its landing or first file.
+    // Only an interactive prompt can take the early window from the
+    // loading screen before the server chooses its landing or first file.
     if options.server.name.is_some() {
         session.host.borrow_mut().server = Some(prompt::ServerWindow {
-            state: prompt::ServerState::Starting, size, title: "romacs".into(),
+            state: prompt::ServerState::Starting { frame: options.server.frame }, size, title: "romacs".into(),
         });
     }
     let launch = options.launch;

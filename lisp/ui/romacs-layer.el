@@ -681,6 +681,18 @@ downward, newest on top; a toast that would pass its bottom waits hidden."
   (romacs-layer-hide buffer)
   (romacs-layer--toast-stack))
 
+(defun romacs-layer-toast-hold (text)
+  "Show TEXT until dismissed, returning a handle unique to this display."
+  (romacs-layer-toast text (make-symbol "held"))
+  (let ((toast (car romacs-layer--toasts)))
+    (cancel-timer (nth 2 toast))
+    toast))
+
+(defun romacs-layer-toast-dismiss (toast)
+  "Dismiss a held TOAST if still shown.  Its buffer may have been reused."
+  (when (memq toast romacs-layer--toasts)
+    (romacs-layer--toast-expire (car toast))))
+
 (defun romacs-layer-toast-clear ()
   "Hide every toast but the lasting ones (`romacs-layer-notify') as the
 echo area clears.  Nothing to do when none shows: the echo area clears

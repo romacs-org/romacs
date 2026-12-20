@@ -267,12 +267,62 @@ fn queued_gain_from_a_retired_window_cannot_release_its_replacement() {
 }
 
 #[test]
+fn server_init_shows_keyboard_prompts_but_not_incidental_timed_reads() {
+    struct Reader {
+        shared: Shared,
+        paints: Rc<RefCell<Vec<bool>>>,
+        keys: VecDeque<i64>,
+    }
+    impl HostInput for Reader {
+        fn native_window(&mut self, _: u64, action: romacs_vm::NativeWindow) -> Option<bool> {
+            Some(action == romacs_vm::NativeWindow::Starting)
+        }
+        fn input_pending(&mut self) -> bool { false }
+        fn redisplay(&mut self, frame: HostFrame<'_>) -> Result<Vec<romacs_vm::WindowEnd>, String> {
+            let server = self.shared.server.as_mut().unwrap();
+            server.state = ServerState::Starting { frame: false };
+            assert!(!self.shared.window_shown());
+            assert!(!self.shared.can_show_prompt(&frame), "windowless daemon");
+            self.shared.server.as_mut().unwrap().state = ServerState::Starting { frame: true };
+            assert!(self.shared.window_shown());
+            self.paints.borrow_mut().push(self.shared.can_show_prompt(&frame));
+            Ok(Vec::new())
+        }
+        fn next_event(&mut self, _: Option<Duration>) -> Result<HostEvent, String> {
+            Ok(HostEvent::Key(CommandEvent::Character(self.keys.pop_front().ok_or("unexpected read")?)))
+        }
+    }
+    let mut vm = romacs_vm::Vm::new();
+    vm.set_frame_geometry(830, 590, 20, 10).unwrap();
+    vm.eval_source(r#"(condition-case nil (read-string "") (end-of-file nil))"#).unwrap();
+    let paints = Rc::new(RefCell::new(Vec::new()));
+    let server = Some(ServerWindow { state: ServerState::Hidden, size: (830, 590), title: "romacs".into() });
+    vm.set_host_input(Some(Box::new(Reader {
+        shared: Shared { server, ..Shared::default() }, paints: paints.clone(), keys: [97, 98, 99, 100, 13, 101, 102, 103, 104].into(),
+    })));
+    let answers = vm.eval_source(r#"(list (read-event nil t 10) (read-event "Startup key: ")
+        (read-event "Timed: " nil 10) (read-from-minibuffer "Name: ") (read-event nil t 10))"#).unwrap();
+    assert_eq!(answers.display().unwrap(), r#"(97 98 99 "d" 101)"#);
+    assert_eq!(*paints.borrow(), [false, true, true, true, true, false]);
+
+    // The timer's timed wait may still need to paint the outer read.
+    paints.borrow_mut().clear();
+    let nested = vm.eval_source(r#"(progn
+        (setq noninteractive nil inner nil)
+        (add-variable-watcher 'romacs--startup-read-prompt
+          (lambda (_ _ op _) (when (eq op 'let) (setq inner (read-event nil t 10)))))
+        (list (read-event "Outer: ") inner (read-event nil t 10)))"#).unwrap();
+    assert_eq!(nested.display().unwrap(), "(103 102 104)");
+    assert_eq!(*paints.borrow(), [true, true, false]);
+}
+
+#[test]
 fn same_size_server_landing_cannot_reuse_a_startup_read_paint() {
     let mut vm = romacs_vm::Vm::new();
     vm.set_frame_geometry(830, 590, 20, 10).unwrap();
     crate::startup::initialize(&mut vm).unwrap();
     let mut shared = Shared {
-        server: Some(ServerWindow { state: ServerState::Starting, size: (830, 590), title: "romacs".into() }),
+        server: Some(ServerWindow { state: ServerState::Starting { frame: true }, size: (830, 590), title: "romacs".into() }),
         presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default()
     };
     assert!(!shared.can_paint());

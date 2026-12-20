@@ -179,6 +179,8 @@ pub trait HostInput {
 /// What `romacs--native-window` asks of the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeWindow {
+    /// Whether a server's initial frame may still be waiting for its compositor.
+    Starting,
     /// Whether the window shows.
     Query,
     /// Show it, made anew when it was closed, and ask for the focus.

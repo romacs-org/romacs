@@ -232,6 +232,8 @@ pub(crate) struct Act {
     pub(super) walk: Vec<Value>,
     /// Its key sequence's state, for a `read_key_sequence`.
     pub(super) keyseq: Option<KeyseqFrame>,
+    /// A filtered read with a prompt or no time limit.
+    pub(super) asks_for_input: bool,
 }
 
 /// Only the outermost command read can hand its next key to the host.
@@ -250,7 +252,7 @@ pub(super) enum Prompt {
 impl Act {
     /// An activation with nothing done yet, reading a key sequence with KEYSEQ.
     pub(super) fn new(keyseq: Option<KeyseqFrame>) -> Self {
-        Self { result: Value::NIL, write: None, walk: Vec::new(), keyseq }
+        Self { result: Value::NIL, write: None, walk: Vec::new(), keyseq, asks_for_input: false }
     }
 }
 
@@ -269,6 +271,11 @@ pub(crate) struct Reads {
 }
 
 impl Reads {
+    /// A timed wait in a timer or hook may still be displaying an outer prompt.
+    pub(crate) fn asks_for_input(&self) -> bool {
+        self.acts.iter().rev().any(|act| act.asks_for_input || act.keyseq.is_some())
+    }
+
     /// A new activation: its index.
     pub(super) fn push(&mut self, act: Act) -> usize {
         self.acts.push(act);

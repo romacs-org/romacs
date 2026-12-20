@@ -46,4 +46,55 @@
             (should-not (gethash buffer romacs-server--nodes))
             (should-not (memq #'romacs-server--kill-buffer (buffer-local-value 'kill-buffer-hook buffer)))))))))
 
+(ert-deftest romacs-server-window-failure-during-emacsclient-visit ()
+  (with-temp-buffer
+    (let* ((client (make-pipe-process :name "visiting" :noquery t))
+           (server-clients (list client))
+           reply)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs--native-window)
+                     (lambda (action) (if (eq action 'show) t 4)))
+                    ((symbol-function 'server-send-string)
+                     (lambda (proc string) (setq reply (list proc string)))))
+            (romacs-server--create-frame nil nil client)
+            (romacs-server--execute
+             (lambda (proc &rest _)
+               ;; A file hook services the cancellation before server.el
+               ;; links the buffers to the client.
+               (romacs-server--window-result 4 "no surface")
+               (push proc server-buffer-clients)
+               (process-put proc 'buffers (list (current-buffer))))
+             client '(file) nil nil nil nil (selected-frame) nil)
+            (should (equal reply (list client "-error no&_surface\n")))
+            (should-not server-clients)
+            (should-not server-buffer-clients)
+            (should-not (process-live-p client)))
+        (when (process-live-p client) (delete-process client))))))
+
+(ert-deftest romacs-server-emacsclient-broken-send-leaves-unrelated-waiters ()
+  (with-temp-buffer
+    (let* ((old (make-pipe-process :name "old" :noquery t))
+           (broken (make-pipe-process :name "broken" :noquery t))
+           (other (make-pipe-process :name "other" :noquery t))
+           (clients (list old broken other))
+           (server-clients (copy-sequence clients)) sent)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs--native-window)
+                     (lambda (action) (if (eq action 'show) t 5)))
+                    ((symbol-function 'server-send-string)
+                     (lambda (proc _) (if (eq proc broken) (error "disconnected") (push proc sent)))))
+            (insert "edited")
+            (setq server-buffer-clients (copy-sequence clients))
+            (dolist (proc clients)
+              (process-put proc 'buffers (list (current-buffer)))
+              (romacs-server--create-frame nil (eq proc old) proc)
+              (romacs-server--execute #'ignore proc '(file) nil nil nil nil (selected-frame) nil))
+            (romacs-server--window-result 5 "cancelled")
+            (should (equal sent (list other)))
+            (should (equal server-clients (list old)))
+            (should (equal server-buffer-clients (list old)))
+            (should (equal (buffer-string) "edited"))
+            (should (process-live-p old)))
+        (dolist (proc clients) (when (process-live-p proc) (delete-process proc)))))))
+
 ;;; romacs-server-tests.el ends here

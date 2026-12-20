@@ -466,7 +466,7 @@ pub(crate) fn read_filtered_event(call: ReadCall<'_, '_, '_, '_>, ascii: bool, e
 }
 
 fn filtered<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, place: (usize, usize), (ascii, error_nonascii): (bool, bool), timeout: &mut Option<f64>) -> Done<()> {
-    let (prompt, seconds, method) = m.leaf(place, |vm, place| {
+    let (prompt, seconds, method) = m.leaf((place, at), |vm, (place, at)| {
         if var(vm, Known::InhibitInteraction) != Value::NIL {
             let condition = vm.known_symbol(Known::InhibitedInteraction);
             signal(vm, crate::prim::Fault::Signal(condition, Value::NIL));
@@ -475,6 +475,7 @@ fn filtered<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, place: (usize,
         let prompt = super::arg(vm, place, 0);
         let seconds = super::arg(vm, place, 2);
         let seconds = seconds.integer_value().map(|n| if n <= 0 { 0.0 } else { i32::try_from(n).map_or(1e9, f64::from) }).or_else(|| Leaf::new(vm).float_value(seconds).ok());
+        vm.reads.act(at).asks_for_input = prompt != Value::NIL || seconds.is_none();
         Ok(((prompt != Value::NIL).then(|| vm.root_frame(&[prompt])), seconds, super::arg(vm, place, 1) != Value::NIL))
     })?;
     // The prompt owns the keyboard. A timed read (including sit-for)
@@ -493,9 +494,29 @@ fn filtered<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, place: (usize,
         });
         m.leaf(prompt, Vm::drop_frame);
         shown?;
+        // A compositor can withhold the first frame longer than an echo
+        // normally lasts. Tie this exact message to the read, including
+        // quit and nested timer waits, so Lisp can keep its prompt visible.
+        let token = m.leaf((), |vm, ()| {
+            let root = vm.selected_root_id();
+            if vm.ui.with_input(|host| host.native_window(root, crate::NativeWindow::Starting)) != Some(Some(true)) {
+                return None;
+            }
+            let echo = vm.current_message().ok().filter(|&value| value != Value::NIL)?;
+            let token = Leaf::new(vm).cons(echo, Value::NIL);
+            Some(vm.root_frame(&[token]))
+        });
+        if let Some(token) = token {
+            return super::bound(m, gc, &["romacs--startup-read-prompt"], token,
+                |m, gc| wait_filtered(m, gc, at, (seconds, method, ascii, error_nonascii)));
+        }
     }
+    wait_filtered(m, gc, at, (seconds, method, ascii, error_nonascii))
+}
+
+fn wait_filtered<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, args: (Option<f64>, bool, bool, bool)) -> Done<()> {
     let delayed = m.leaf((), |vm, ()| vm.root_frame(&[Value::NIL]));
-    let outcome = filter_events(m, gc.by_ref(), at, &delayed, (seconds, method, ascii, error_nonascii));
+    let outcome = filter_events(m, gc.by_ref(), at, &delayed, args);
     m.leaf((delayed, outcome), |vm, (delayed, outcome)| {
         let [event] = vm.release_frame(delayed);
         if outcome.is_ok() && event != Value::NIL { vm.set_unread_switch_frame(event); }

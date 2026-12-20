@@ -90,7 +90,7 @@ pub struct ServerWindow {
 }
 
 pub enum ServerState {
-    Starting,
+    Starting { frame: bool },
     Hidden,
     Opening { root: u64, ready: crate::Opening, watched: bool },
     Shown,
@@ -201,6 +201,11 @@ impl Shared {
         self.server.as_ref().is_none_or(|server| matches!(server.state, ServerState::Shown))
     }
 
+    fn can_show_prompt(&self, frame: &HostFrame<'_>) -> bool {
+        self.can_paint() || (frame.asks_for_input && self.server.as_ref()
+            .is_some_and(|s| matches!(s.state, ServerState::Starting { frame: true })))
+    }
+
     /// End the launch screen, if it shows: the next paint follows every
     /// frame it submitted.
     pub fn end_loading(&mut self) {
@@ -225,7 +230,7 @@ impl Shared {
 
     /// Whether a window has been requested, including one still opening.
     pub fn window_shown(&self) -> bool {
-        self.server.as_ref().is_none_or(|server| !matches!(server.state, ServerState::Hidden))
+        self.server.as_ref().is_none_or(|server| !matches!(server.state, ServerState::Hidden | ServerState::Starting { frame: false }))
     }
 }
 
@@ -456,7 +461,7 @@ impl GuiHost {
     /// here too, before returning to the input wait.
     fn show_prompt(&self, frame: &HostFrame<'_>) -> Result<bool, String> {
         let mut shared = self.shared.borrow_mut();
-        if !shared.can_paint() { return Ok(false); }
+        if !shared.can_show_prompt(frame) { return Ok(false); }
         if frame.roots.is_none() && !shared.roots.active() { return Ok(true); }
         let first = romacs_vm::NativeRoot {
             id: romacs_display_runtime::paint_host::INITIAL_FRAME, width: frame.frame.width, height: frame.frame.height,
@@ -578,8 +583,10 @@ impl HostInput for GuiHost {
         use romacs_vm::NativeWindow;
         let mut shared = self.shared.borrow_mut();
         let shown = shared.window_shown();
-        if shared.server.as_ref().is_some_and(|s| matches!(s.state, ServerState::Starting)) { return Some(shown); }
+        let starting = shared.server.as_ref().is_some_and(|s| matches!(s.state, ServerState::Starting { .. }));
         let result = match action {
+            NativeWindow::Starting => return Some(starting && shown),
+            _ if starting => return Some(shown),
             NativeWindow::Show if shown => self.sender.raise(root),
             NativeWindow::Hide if !shown || shared.server.is_none() => return Some(shown),
             NativeWindow::Query => return Some(shown),
