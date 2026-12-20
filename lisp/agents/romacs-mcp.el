@@ -448,10 +448,10 @@ Loading the library alone never starts a listener."
   (setq romacs-mcp--starting socket)
   (unwind-protect
       (progn (romacs-mcp--start-listener socket)
-             (add-hook 'kill-emacs-hook #'romacs-mcp-stop))
+             (add-hook 'kill-emacs-hook #'romacs-mcp-stop)
+             (romacs-mcp--inspect-start socket))
     (setq romacs-mcp--starting nil)
     (run-hook-with-args 'romacs-mcp-start-functions romacs-mcp--socket))
-  (romacs-mcp--inspect-start socket)
   (romacs-mcp-identity))
 
 (defun romacs-mcp--start-listener (socket)

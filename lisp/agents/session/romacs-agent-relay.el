@@ -86,14 +86,18 @@ on I/O): the routes claimed meanwhile wait for that start to end."
 (defun romacs-agent--route-pending (socket)
   "As the endpoint's start ends, listening at SOCKET or failed (nil), lead
 or drop the relays of sessions claimed meanwhile.  Each is taken in turn,
-so one detached while an earlier one is led is never led here; once
-another start begins, the rest wait for it."
+so one detached while an earlier one is led is never led here; once this
+endpoint is stopped or replaced, draining stops."
   (if (not socket)
       (setq romacs-agent--pending-routes nil)
-    (while (and romacs-agent--pending-routes (not romacs-mcp--starting))
-      ;; No caller waits on this route: one failing spares the others.
-      (with-demoted-errors "romacs-agent: leading a relay route: %S"
-        (romacs-agent-relay-claimed (pop romacs-agent--pending-routes))))))
+    (let ((generation romacs-mcp--generation))
+      (while (and romacs-agent--pending-routes
+                  (not romacs-mcp--starting)
+                  (equal romacs-mcp--socket socket)
+                  (eql romacs-mcp--generation generation))
+        ;; No caller waits on this route: one failing spares the others.
+        (with-demoted-errors "romacs-agent: leading a relay route: %S"
+          (romacs-agent-relay-claimed (pop romacs-agent--pending-routes)))))))
 
 (add-hook 'romacs-mcp-start-functions #'romacs-agent--route-pending)
 

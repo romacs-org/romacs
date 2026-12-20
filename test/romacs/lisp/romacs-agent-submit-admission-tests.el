@@ -1399,7 +1399,7 @@ newest first."
     ;; user's customization).
     romacs-agent-client-follow-functions
     romacs-agent-client-rows-functions romacs-agent-client-session-functions romacs-agent-client-ended-functions
-    romacs-mcp-peer-close-functions
+    romacs-mcp-peer-close-functions romacs-mcp-start-functions
     romacs-agent-ask-sent-functions romacs-agent-glyph-alist-changed-hook
     ;; Asked for its values as a harness launches.
     romacs-agent-directory-functions
