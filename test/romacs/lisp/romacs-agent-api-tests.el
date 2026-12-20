@@ -154,6 +154,20 @@ the first few."
       (should (= (length (romacs-agent-list :limit 1)) 1))
       (should-error (romacs-agent-list :parent "No such title") :type 'user-error))))
 
+(ert-deftest romacs-agent-api-ids-only ()
+  (romacs-agent-api-tests--with-sessions
+    (let ((expected (mapcar (lambda (item) (plist-get item :id)) (romacs-agent-list))))
+      (cl-letf (((symbol-function 'romacs-agent-api--info-of)
+                 (lambda (_) (error "Unnecessary metadata"))))
+        (should (equal expected (romacs-agent-list :ids-only t)))
+        (should (equal (romacs-agent-list :parent "Alpha task" :ids-only t)
+                       (list romacs-agent-api-tests--beta)))
+        (should-not (romacs-agent-list :parent "Alpha task" :loaded t :ids-only t))
+        (should (equal (romacs-agent-list :state 'running :limit 1 :ids-only t)
+                       (list romacs-agent-api-tests--alpha)))
+        (should-error (romacs-agent-list :parent "Unknown" :ids-only t) :type 'user-error)))
+    (should-not (romacs-agent-loaded romacs-agent-api-tests--beta))))
+
 (ert-deftest romacs-agent-api-the-dev-guide-finds-it ()
   "Each public function is described by name, and words an agent asks
 with find them."

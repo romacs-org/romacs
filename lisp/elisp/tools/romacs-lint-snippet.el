@@ -69,11 +69,16 @@ Let the reader distinguish active syntax from comments and literal text."
                 (format " for %S" (cons name args)) ""))))
 
 (defun romacs-lint-snippet--missing (name)
-  "Suggest the worker API for unresolved worker names after exact guidance."
+  "Suggest a public API for unresolved NAME after exact guidance."
   (or (romacs-lint--call-hint name)
       (and (string-match-p "\\`\\(?:romacs-\\)?\\(?:async\\|worker\\|isolate\\)\\(?:-\\|\\'\\)"
                            (symbol-name name))
            (get 'make-thread 'romacs-lint-hint))
+      (and (string-match-p (rx bos "romacs-" (optional "agent-" (optional "-")
+                                                     (zero-or-more (+ alpha) "-"))
+                               "session" (or "-" eos))
+                           (symbol-name name))
+           (get 'romacs-agent-list 'romacs-lint-discovery))
       "No function here. Check the name or load its defining library."))
 
 (defun romacs-lint-snippet--call (event own targets emit)
@@ -103,6 +108,17 @@ Let the reader distinguish active syntax from comments and literal text."
 (defun romacs-lint-snippet--worker-call (form own emit)
   "Report worker boundary mistakes in external call FORM via EMIT, respecting OWN."
   (pcase form
+    (`(make-process . ,options)
+     (pcase (plist-get options :command)
+       (`(list ,program . ,args)
+        (when (and (proper-list-p args) (member "--batch" args) (member "--eval" args)
+                   (or (eq program 'invocation-name)
+                       (equal program '(expand-file-name invocation-name invocation-directory))
+                       (and (symbolp program) (member "-Q" args))))
+          (when-let* ((hint (get 'make-thread 'romacs-lint-hint)))
+            (funcall emit "batch-worker" "hint" 'make-process
+                     (concat "If launching Lisp, keep a subprocess for a separate startup or process boundary. "
+                             hint)))))))
     ((or `(isolate-spawn (lambda . ,_) . ,_)
          `(isolate-spawn (function (lambda . ,_)) . ,_))
      (funcall emit "worker-closure" "warning" 'isolate-spawn
