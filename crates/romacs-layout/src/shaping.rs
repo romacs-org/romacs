@@ -56,6 +56,8 @@ impl Unit {
 
     fn special(self, line: &LineText) -> bool {
         self.base.is_control()
+            // Animated braille needs individual cells. Keep combining sequences shaped.
+            || (matches!(self.base, '\u{2800}'..='\u{28ff}') && self.end - self.start == self.base.len_utf8())
             || bound_apart(self.base)
             || line.is_raw(self.start)
             || line.image_at(self.start).is_some()
