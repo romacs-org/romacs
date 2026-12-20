@@ -9,6 +9,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'romacs-lint)
+(require 'romacs-call)
 
 (defun romacs-lint-snippet--definition (form)
   "Return (NAME . ARITY) for a plain defun FORM."
@@ -20,14 +21,10 @@
 
 (defun romacs-lint-snippet--arity-message (name argc arity local)
   "Explain ARGC against ARITY, showing NAME's loaded parameters unless LOCAL."
-  (let* ((definition (unless local (indirect-function name)))
-         (args (and (closurep definition) (help-function-arglist definition t)))
-         (print-length nil) (print-level nil))
-    (format "Got %d arguments, expected %s%s." argc
-            (if (equal (car arity) (cdr arity)) (car arity)
-              (format "%s to %s" (car arity) (cdr arity)))
-            (if (and (consp args) (proper-list-p args) (cl-every #'symbolp args))
-                (format " for %S" (cons name args)) ""))))
+  (let ((args (unless local (romacs-call-parameters (indirect-function name))))
+        (print-length nil) (print-level nil))
+    (format "Got %d arguments, expected %s%s." argc (romacs-call-range arity)
+            (if args (format " for %S" (cons name args)) ""))))
 
 (defun romacs-lint-snippet--missing (name)
   "Suggest a public API for unresolved NAME after exact guidance."
@@ -57,9 +54,9 @@
                    (romacs-lint-snippet--missing name)))))
      (t
       (when-let* ((argc)
-                  (arity (or local (romacs-lint--arity name)))
+                  (arity (or local (romacs-call-arity name)))
                   ((consp arity))
-                  ((not (romacs-lint--takes-p arity argc))))
+                  ((not (romacs-call-takes-p arity argc))))
         (funcall emit "arity" "error" name
                  (romacs-lint-snippet--arity-message name argc arity local)))
       (unless (gethash name targets)

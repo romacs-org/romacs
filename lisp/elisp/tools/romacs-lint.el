@@ -46,6 +46,8 @@
 ;; unable to load a library after it, as the loadup bootstrap does.
 (require 'byte-opt nil t)
 ;; Beside this file, not on `load-path': an installed host's is its own.
+(let ((sibling (and load-file-name (expand-file-name "romacs-call.el" (file-name-directory load-file-name)))))
+  (require 'romacs-call (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-modules (and sibling (file-exists-p sibling) sibling)))
 
@@ -262,13 +264,6 @@ events also carry original calls and unexpanded macro sites."
 
 ;;;; What the machine says of a function
 
-(defun romacs-lint--arity (function)
-  "FUNCTION's (MIN . MAX), MAX `many' when unbounded; nil when unknown.
-An autoload is not loaded to learn it."
-  (let ((definition (indirect-function function)))
-    (and definition (not (autoloadp definition)) (not (macrop definition))
-         (ignore-errors (func-arity definition)))))
-
 (defun romacs-lint--arglist-arity (arglist)
   "The (MIN . MAX) ARGLIST declares."
   (let ((min 0) (max 0) (state 'required))
@@ -280,10 +275,6 @@ An autoload is not loaded to learn it."
              ('required (setq min (1+ min) max (1+ max)))
              ('optional (setq max (1+ max)))))))
     (cons min max)))
-
-(defun romacs-lint--takes-p (arity argc)
-  "Non-nil when a function of ARITY takes ARGC arguments."
-  (and (>= argc (car arity)) (or (not (integerp (cdr arity))) (<= argc (cdr arity)))))
 
 (defun romacs-lint--similar (name)
   "The defined function whose name is nearest unknown NAME's, or nil."
@@ -370,7 +361,7 @@ ROOT is the source tree a Rust FILE is relative to."
           (format "declare-function `%s' names \"%s\", which is not on the load path; fix: name the library that defines it" function file))
          ((progn (ignore-errors (load file nil t)) (fboundp function)) nil)
          (t (format "declare-function `%s': loading \"%s\" does not define it; fix: name the library that does, or correct the name" function file)))
-        (let ((real (and (listp arglist) (romacs-lint--arity function))))
+        (let ((real (and (listp arglist) (romacs-call-arity function))))
           ;; (0 . many) is what a generic function or an advised one answers.
           (when (and real (not (equal real '(0 . many)))
                      (not (equal (romacs-lint--arglist-arity arglist)
@@ -380,9 +371,9 @@ ROOT is the source tree a Rust FILE is relative to."
 ;;;; Hints the machine holds
 
 (defun romacs-lint--call-hint (function)
-  "A hint for a call to FUNCTION, from what the machine holds, or nil."
-  (let ((declared (get function 'romacs-lint-hint)))
-    (and (stringp declared) (format "`%s': %s" function declared))))
+  "Format the caller guidance declared on FUNCTION, if any."
+  (when-let* ((hint (romacs-call-hint function)))
+    (format "`%s': %s" function hint)))
 
 (defun romacs-lint--obsolete (function)
   "What to say of a call to obsolete FUNCTION, or nil."
@@ -612,8 +603,8 @@ DECLARED are the functions the file declares, OWN the ones it defines."
                                                 "require its library, or correct the name")))
                     findings))))
          (t
-          (let ((arity (and argc (romacs-lint--arity name))))
-            (when (and arity (not (romacs-lint--takes-p arity argc)))
+          (let ((arity (and argc (romacs-call-arity name))))
+            (when (and arity (not (romacs-call-takes-p arity argc)))
               (push (list 'error (format "`%s' called with %d argument%s, takes %S; fix: match its argument list%s"
                                          name argc (if (= argc 1) "" "s") arity
                                          (let ((doc (ignore-errors (documentation name t))))
