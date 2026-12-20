@@ -445,7 +445,11 @@ class BuildAndRun(unittest.TestCase):
             self.assertEqual(len(set(configs)), 1)
             config = pathlib.Path(configs[0]).read_text()
             self.assertNotIn('romacs-core', config)
-            self.assertIn('slow-timeout', config)
+            default = gate.tomllib.loads(config)['profile']['default']
+            workspace = pathlib.Path(__file__).resolve().parents[2] / '.config/nextest.toml'
+            expected = gate.tomllib.loads(workspace.read_text())['profile']['default']
+            self.assertEqual(default['slow-timeout']['period'], '300s')
+            self.assertEqual(default['overrides'], expected['overrides'])
             self.assertIn('the_compiler_enforces_the_boundaries', config)
             self.assertIn('1800s', config)
             self.assertNotIn('--features', calls[0])
