@@ -134,6 +134,13 @@ impl Builder {
 }
 
 impl Vm {
+    /// GNU funcall_lambda and internal_lisp_condition_case extend the lexical
+    /// environment even for a declared special. Only dynamic scope needs a
+    /// slot, and then only for a real Lisp symbol, never a compiler temporary.
+    pub(crate) fn argument_slot(&mut self, name: &Name) -> Option<usize> {
+        (self.mutator.dynamic_scope && self.binds_dynamically(name, None)).then(|| self.name_slot(name))
+    }
+
     fn interprets_let(&self) -> bool {
         self.mutator.evaluating || self.mutator.interpreting_source
     }
@@ -159,11 +166,7 @@ impl Vm {
             None
         } else {
             let reg = b.copy_register(payload);
-            // GNU's internal_lisp_condition_case extends a lexical environment
-            // even for special variables. In dynamic scope keep compiler
-            // temporaries distinct from real uninterned symbols.
-            let slot = (self.mutator.dynamic_scope && self.binds_dynamically(variable, None))
-                .then(|| self.name_slot(variable));
+            let slot = self.argument_slot(variable);
             let binding = b.prepare_binding(reg, slot.is_none());
             b.install_binding(variable.clone(), binding, slot)
         };

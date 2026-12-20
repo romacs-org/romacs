@@ -447,14 +447,16 @@ impl Vm {
     /// killed buffer signals. Resolved once per value of the slot.
     #[inline]
     pub(super) fn buffer_index(&mut self) -> Result<usize> {
-        if let Some((value, index)) = self.mutator.resolved_buffer
-            && value == self.buffer_cell()
-        {
-            #[cfg(any(test, debug_assertions))]
-            self.verify_resolved_buffer(value, index);
-            return Ok(index);
-        }
-        self.resolve_buffer()
+        self.resolved_buffer_index().map_or_else(|| self.resolve_buffer(), Ok)
+    }
+    /// The current buffer when it already passed the liveness check.
+    #[inline]
+    pub(crate) fn resolved_buffer_index(&self) -> Option<usize> {
+        let (value, index) = self.mutator.resolved_buffer?;
+        if value != self.buffer_cell() { return None; }
+        #[cfg(any(test, debug_assertions))]
+        self.verify_resolved_buffer(value, index);
+        Some(index)
     }
     #[inline(never)]
     fn resolve_buffer(&mut self) -> Result<usize> {

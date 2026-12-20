@@ -117,6 +117,9 @@ fn the_memory_cache_tells_a_file_local_special_from_a_global_one() {
     eval(&mut fresh, "(defun flp-get () (if (boundp (quote flp-x)) flp-x (quote unbound)))");
     let alone = eval(&mut fresh, "(progn (load \"flq\") (list flp-1 flp-2))");
     assert_eq!(first, "(unbound 43)");
+    // VM2-VD2: the lexical argument shadows the special, but a separate
+    // reader sees the special's value. Only the let rebinds that value.
+    assert_eq!(alone, "(0 43)");
     assert_eq!(after, alone, "flq.el reused flp.el's file-local compilation");
 }
 

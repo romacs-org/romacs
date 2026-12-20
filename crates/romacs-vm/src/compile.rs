@@ -174,11 +174,7 @@ impl Vm {
             parameters.push(name);
             Ok(())
         })?;
-        // GNU funcall_lambda ignores local-special declarations. A one-argument
-        // defvar reaches a later let, never a lambda parameter (VM2-VD1).
-        let dynamic = b.bind_parameters(parameters, |name| {
-            self.binds_dynamically(name, None).then(|| self.name_slot(name))
-        })?;
+        let dynamic = b.bind_parameters(parameters, |name| self.argument_slot(name))?;
         // BODY holds the executable forms, its metadata already parsed
         // (`closure'). Leading `declare' forms run nothing: do not invoke a
         // user-defined `declare' macro for them.

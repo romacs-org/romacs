@@ -90,6 +90,7 @@ impl Control {
 /// pending escape. None when a watcher requires a lend.
 #[inline]
 pub(super) fn unbind_now(e: &mut Engine<'_>, n: usize) -> Option<bool> {
+    if n == 1 && e.vm.unbind_direct() { return Some(false); }
     if n > 0 && !e.vm.trapped.is_empty() {
         return None;
     }

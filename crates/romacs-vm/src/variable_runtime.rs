@@ -496,6 +496,15 @@ impl Vm {
     /// which a tracked variable makes through the tracking.
     pub(super) fn assign_variable(&mut self, slot: usize, value: Value) -> Result<()> {
         let base = self.indirect_variable(slot);
+        // A non-localized native redirect already knows how to store its
+        // value, including any per-buffer shadow check. Tracking must first
+        // consult the redirect it keeps.
+        if let Some(Some(VariableRedirect::Forwarded(fwd))) = self.variable_redirects.get(base).copied()
+            && !matches!(fwd, forwarded::Fwd::Tracked(_))
+            && !self.lazy_automatic_slot(base)
+        {
+            return self.set_forwarded(base, fwd, value, forwarded::SetFlag::Set).map_err(forwarded::fault_text);
+        }
         if let Some(fwd) = self.native_forwarding(base) {
             if value == Value::UNBOUND {
                 return self.set_forwarded(base, fwd, value, forwarded::SetFlag::Set).map_err(forwarded::fault_text);
@@ -562,6 +571,52 @@ impl Vm {
         }
         Ok(())
     }
+    #[inline]
+    fn push_binding(&mut self, binding: (usize, Value, Value, Let)) {
+        let base = binding.0;
+        if base != self.known_captured(crate::known::Known::CurrentBuffer) {
+            self.mutator.backtrace.bind(self.mutator.dynamic.len(), Value::reference(base + 1, 7));
+        }
+        // HOST(dynamic:saved): specbind: pushes a new binding, saving the value it shadows
+        self.mutator.dynamic.push(binding);
+    }
+
+    /// Only existing Lisp locals can be written without deciding about
+    /// automatic localization or a let of the default in this buffer.
+    #[inline]
+    fn writable_local(&self, slot: usize) -> Option<LocalEntry> {
+        if !matches!(self.variable_redirects.get(slot), Some(Some(VariableRedirect::Localized)))
+            || self.native_constant_slot(slot) || self.variable_trapped(slot)
+        {
+            return None;
+        }
+        self.objects.local_entry(self.resolved_buffer_index()?, slot)
+    }
+
+    #[inline(never)]
+    pub(crate) fn try_set_local_var(&mut self, slot: usize, value: Value) -> bool {
+        let Some(local) = self.writable_local(slot) else { return false };
+        self.set_local(local, slot, value);
+        true
+    }
+
+    /// A resolved slot or an existing Lisp local needs no alias walk,
+    /// native conversion or watcher call. Save exactly the same entry as
+    /// specbind so the general unwinder can take over at any point.
+    #[inline]
+    pub(crate) fn bind_direct(&mut self, slot: usize, value: Value) -> bool {
+        if matches!(self.variable_redirects.get(slot), Some(Some(VariableRedirect::PlainWritable))) {
+            self.push_binding((slot, self.var(slot), self.buffer_cell(), Let::Plain));
+            self.set_var(slot, value);
+        } else if let Some(local) = self.writable_local(slot) {
+            self.push_binding((slot, self.objects.local_value(local), self.buffer_cell(), Let::Local));
+            self.set_local(local, slot, value);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// GNU `specbind`: record the binding, then `do_specbind` notifies the
     /// watchers and stores, so unbinding restores the value saved before
     /// any watcher ran, and a watcher's signal leaves the binding to undo.
@@ -583,11 +638,7 @@ impl Vm {
             (None, Binding::Local(at)) => (base, self.objects.local_value(at), self.buffer_cell(), Let::Local),
             (None, Binding::Default) => self.default_binding(base),
         };
-        if base != self.known_captured(crate::known::Known::CurrentBuffer) {
-            self.mutator.backtrace.bind(self.mutator.dynamic.len(), Value::reference(base + 1, 7));
-        }
-        // HOST(dynamic:saved): specbind: pushes a new binding, saving the value it shadows
-        self.mutator.dynamic.push(binding);
+        self.push_binding(binding);
         let mut value = value;
         if self.variable_trapped(base) {
             // The value is rooted across its watchers and read back.

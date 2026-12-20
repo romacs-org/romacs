@@ -77,6 +77,7 @@ pub(crate) fn always_local_names() -> &'static [&'static str] {
 }
 
 impl Table<Object> {
+    #[inline]
     pub(crate) fn per_buffer(&self, buffer: usize) -> Option<&PerBuffer> {
         match self.get(buffer)? {
             Object::Buffer(b) => Some(&b.per_buffer),
@@ -221,6 +222,7 @@ impl PerBuffer {
         }
         std::mem::swap(&mut self.editor_mark, &mut other.editor_mark);
     }
+    #[inline]
     pub(crate) fn get(&self, i: u16) -> Option<Value> {
         self.bindings.get(i as usize).copied().flatten()
     }
