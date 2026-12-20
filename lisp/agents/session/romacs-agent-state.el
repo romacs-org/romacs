@@ -409,8 +409,15 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
     (romacs-agent--set-questions session (remove id (romacs-agent-questions session)))
     (setf (romacs-agent-state session) (if remaining 'waiting-approval 'running))))
 
+(defun romacs-agent--finish-selection-resume (session)
+  "Clear SESSION's wait for the replacement host, leaving later selections alone."
+  (when (eq (plist-get (romacs-agent-pending-selection session) :state) 'resuming)
+    (setf (romacs-agent-pending-selection session) nil)
+    t))
+
 (defun romacs-agent--apply-unstarted-event (session event)
   "Record the failure to launch SESSION from EVENT."
+  (romacs-agent--finish-selection-resume session)
   (setf (romacs-agent-state session) 'unstarted (romacs-agent-failed session) t
         (romacs-agent-reply session) (plist-get event :text)
         (romacs-agent-done-seq session) (plist-get event :seq))

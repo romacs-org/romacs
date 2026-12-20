@@ -160,9 +160,11 @@ next message goes."
       ('restarting (romacs-agent--restarted session))
       ;; Attached to the new harness: what waited goes, after a cut turn
       ;; it takes up, if any.
-      ('resuming (setf (romacs-agent-pending-selection session) nil)
-                 (romacs-agent--changed session)
-                 (romacs-agent--dispatch session)))))
+      ('resuming
+       (when (and (process-live-p (romacs-agent-connection session)) (romacs-agent-caught-up session))
+         (romacs-agent--finish-selection-resume session)
+         (romacs-agent--changed session)
+         (romacs-agent--dispatch session))))))
 
 (defun romacs-agent--selection-attachment (session)
   "Read SESSION's supervisor state for deciding how to apply a selection."
@@ -245,7 +247,9 @@ Asked to another account while at its limit, it goes on there first
                            when (plist-get to key) append (list key (plist-get to key)))
                   (cl-loop for (key value) on options by #'cddr
                            unless (memq key '(:model :effort)) append (list key value)))
-          (romacs-agent-pending-selection session) nil)
+          (romacs-agent-pending-selection session)
+          (when (eq (plist-get switch :state) 'restarting)
+            (list :state 'resuming)))
     (when (and (plist-get switch :provider) (not (equal (plist-get switch :provider) (plist-get from :provider))))
       (romacs-agent--moved session (plist-get from :provider) (plist-get to :provider) limited))
     ;; One write: a stop before it leaves the selection to apply again.
@@ -291,11 +295,15 @@ not one cancelled or settled meanwhile."
     ;; Its unit stopped, confirmed: ended, whatever socket it left, so its
     ;; journal is this server's to note the switch in.
     (when (eq (romacs-agent-state session) 'detached) (setf (romacs-agent-state session) 'ended))
-    (romacs-agent--commit-switch session)
-    ;; Messages go on waiting until the new supervisor is there to take them.
-    (setf (romacs-agent-pending-selection session) (list :state 'resuming))
-    (romacs-agent--changed session)
-    (when romacs-agent--resume-function (funcall romacs-agent--resume-function session))))
+    (let (launched)
+      (unwind-protect
+          (progn
+            (romacs-agent--commit-switch session)
+            (when romacs-agent--resume-function
+              (funcall romacs-agent--resume-function session)
+              (setq launched t)))
+        (when (and (not launched) (romacs-agent--finish-selection-resume session))
+          (romacs-agent--changed session))))))
 
 ;;; Another instance of its harness
 

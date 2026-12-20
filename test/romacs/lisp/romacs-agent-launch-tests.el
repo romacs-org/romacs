@@ -357,6 +357,24 @@ next resume, and its session says so."
        (should-not (gethash session romacs-agent-renew--finishing))
        (should (cl-some (lambda (text) (string-match-p "Renewal not finished" text)) said))))))
 
+(ert-deftest romacs-agent-launch-selection-replacement-exits-before-attach ()
+  (romacs-agent-launch-tests--resuming
+   (lambda (session _fire _due)
+     (let ((romacs-agent--launched (make-hash-table :test #'equal)))
+       (setf (romacs-agent-state session) 'starting
+             (romacs-agent-journal-start session) 0
+             (romacs-agent-pending-selection session) (list :state 'resuming))
+       (puthash (romacs-agent-id session) 0 romacs-agent--launched)
+       (with-temp-file (expand-file-name "journal.jsonl" (romacs-agent-dir session))
+         (insert "{\"seq\":1,\"t\":1,\"note\":{\"type\":\"run\"}}\n"
+                 "{\"seq\":2,\"t\":2,\"exit\":1}\n"))
+       (romacs-agent--connect-failed session 1 nil)
+       (should (eq (romacs-agent-state session) 'ended))
+       (should-not (romacs-agent-pending-selection session))
+       (should (romacs-agent--ended-p session))
+       (should-error (romacs-agent-send session "after") :type 'user-error)
+       (should-not (romacs-agent-queue session))))))
+
 (ert-deftest romacs-agent-launch-an-earlier-runs-exit-is-no-end-of-a-launch ()
   "A launched supervisor not yet listening is waited for, though the
 records read on hold the exit of the run before it: only an exit after
