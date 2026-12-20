@@ -37,6 +37,25 @@ more. budgetMs")
 budgetMs quits it: start a timer (run-at-time), a process sentinel or a worker VM \
 \(isolate-spawn) and return")
 
+(put 'make-thread 'romacs-lint-hint
+     "For CPU work bind future to (isolate-spawn '(lambda (xs) (apply #'+ xs)) xs). \
+Pass a quoted lambda and snapshot arguments, never a closure or live buffer. \
+Use :require '(feature) for library definitions. With lexical binding this returns the future and calls back on the submitting VM: \
+(isolate-on-done future (lambda (done) (funcall callback (thaw (isolate-await done)))))")
+
+(put 'thread-join 'romacs-lint-hint
+     "For a worker future use isolate-on-done to return immediately. \
+Call isolate-await inside the callback and thaw a result before modifying it.")
+
+(put 'accept-process-output 'romacs-lint-hint
+     "If polling for completion in an interactive command, return the process \
+and handle exit or signal in a sentinel. A waiting turn can retain buffer write claims.")
+
+(put 'shell-command-to-string 'romacs-lint-hint
+     "For a slow interactive request, return a make-process with :command (list program arg), \
+a private output buffer and a :sentinel. On exit or signal check process-exit-status, \
+deliver output and clean up. Pass arguments directly without shell quoting.")
+
 (defun romacs-agent-budget--milliseconds (arguments)
   "The budget ARGUMENTS give in budgetMs, else `romacs-agent-eval-budget'."
   (let ((given (gethash "budgetMs" arguments)))

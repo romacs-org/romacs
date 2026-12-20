@@ -11,6 +11,39 @@
   (mapcar (lambda (item) (plist-get item :rule))
           (plist-get (romacs-lint-code code) :findings)))
 
+(ert-deftest romacs-lint-snippet-conditionals ()
+  (should (equal (romacs-lint-snippet-tests--rules "(when x (unless y (car)))") '("arity")))
+  (should-not (romacs-lint-snippet-tests--rules
+               "(unless (not (fboundp 'draft-extension)) (draft-extension))"))
+  (should-not (member "arity" (romacs-lint-snippet-tests--rules
+                               "(defmacro when (&rest xs) nil) (when x (car))"))))
+
+(ert-deftest romacs-lint-snippet-worker-boundary ()
+  (dolist (code '("(isolate-spawn (lambda (x) x) 1)"
+                  "(defun score (x) (isolate-spawn #'(lambda () x)))"))
+    (should (member "worker-closure" (romacs-lint-snippet-tests--rules code))))
+  (should (member "immediate-await" (romacs-lint-snippet-tests--rules
+                                     "(isolate-await (isolate-spawn 'car xs))")))
+  (dolist (code '("(isolate-spawn '(lambda (x) x) 1)"
+                  "(isolate-spawn #'car xs)"
+                  "(mapcar (lambda (x) x) xs)"
+                  "'(isolate-spawn (lambda () 1))"
+                  "(defun isolate-spawn (f) (funcall f)) (isolate-spawn (lambda () 1))"
+                  "(isolate-on-done job (lambda (done) (isolate-await done)))"))
+    (should-not (cl-intersection '("worker-closure" "immediate-await")
+                                 (romacs-lint-snippet-tests--rules code) :test #'equal))))
+
+(ert-deftest romacs-lint-snippet-agent-advice ()
+  (require 'romacs-agent-budget)
+  (dolist (pair '(("(make-thread (lambda () 1))" . "isolate-spawn")
+                  ("(romacs-worker-submit task)" . "isolate-spawn")
+                  ("(romacs-async thunk)" . "isolate-on-done")
+                  ("(thread-join job)" . "isolate-on-done")
+                  ("(shell-command-to-string cmd)" . "make-process")
+                  ("(accept-process-output p)" . "sentinel")))
+    (should (seq-some (lambda (item) (string-search (cdr pair) (plist-get item :message)))
+                      (plist-get (romacs-lint-code (car pair)) :findings)))))
+
 (ert-deftest romacs-lint-snippet-calls ()
   (let ((items (plist-get (romacs-lint-code "; draft\n(car)\n(buffer-read-only)") :findings)))
     (should (equal (plist-get (aref items 0) :rule) "arity"))
