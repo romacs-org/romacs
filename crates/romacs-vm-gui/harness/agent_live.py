@@ -308,15 +308,15 @@ class Agents(Server):
             return f'(state unreadable: {error!r})'
 
     def journal(self, sid):
-        """SID's records, as the editor reads them wherever they are kept:
-        its journal, or the agents' database once they are moved there.
+        """SID's retained records in order, from its live ring or journal.
         Written to a file, not printed: a session's records outgrow what one
         eval may print."""
         out = self.root / 'journal.json'
-        self.eval(f'(let ((session {self.s(sid)}) (records nil) (coding-system-for-write (quote utf-8))) '
-                  '(when session (romacs-agent--read-journal session (lambda (record) (push record records)))) '
+        self.eval(f'(let* ((session {self.s(sid)}) (coding-system-for-write (quote utf-8)) '
+                  '(records (when session (if (romacs-agent--ring-host-p session) '
+                  '(plist-get (romacs-agent--fetch-ring session) :records) (romacs-agent--journal-records session))))) '
                   f'(with-temp-file {lisp(out)} '
-                  '(insert (decode-coding-string (json-serialize (vconcat (nreverse records))) (quote utf-8)))) t)')
+                  '(insert (decode-coding-string (json-serialize (vconcat records)) (quote utf-8)))) t)')
         try:
             return json.loads(out.read_text(encoding='utf-8'))
         finally:
@@ -375,12 +375,15 @@ def session(args, base):
         # Asked, not allowed: the default allows every tool call unasked.
         a.eval("(setq romacs-agent-approval-policy 'ask)")
         sid = a.start('say hello from the fake harness')
+        until(lambda: a.results(sid), 30, 'hello answered')
         a.idle(sid)
         a.eval('(with-current-buffer (get-buffer-create "notes") (erase-buffer) (insert "alpha beta\\n") t)')
         a.send(sid, 'call romacs_buffer_read {"instance": "?", "name": "notes", "start": 1, "maxChars": 100}')
+        a.called('romacs_buffer_read')
         a.idle(sid)
         a.send(sid, 'call romacs_buffer_edit {"instance": "?", "name": "notes", '
                     '"edits": [{"start": 1, "end": 6, "text": "ALPHA"}]}')
+        a.called('romacs_buffer_edit')
         a.idle(sid)
         edited = a.eval('(with-current-buffer "notes" (buffer-string))')
         answered = len(a.results(sid))
@@ -394,7 +397,7 @@ def session(args, base):
         a.idle(sid)
         approval = next(e['answer'] for e in a.logged() if 'approval' in e)
         a.send(sid, 'slow 200')
-        time.sleep(1)
+        until(lambda: a.state(sid) == 'running', 30, 'slow turn running')
         interrupted_at = time.time()
         a.eval(f'(romacs-agent-interrupt {a.s(sid)})')
         a.idle(sid)
@@ -426,15 +429,16 @@ def survive(args, base):
     try:
         a.up()
         sid = a.start('say ready')
+        until(lambda: a.results(sid), 30, 'ready answered')
         a.idle(sid)
         a.send(sid, 'call romacs_eval {"instance": "?", "code": "(emacs-pid)"}')
+        until(lambda: str(a.pid) in a.results(sid), 30, 'first eval answered')
         a.idle(sid)
         pid_before = a.harness_pid(sid)
         a.send(sid, 'slow 60')
-        time.sleep(1)
+        until(lambda: a.state(sid) == 'running', 30, 'slow turn running')
         a.client('--stop=none')
         until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
-        time.sleep(1)
         a.restart()
         until(lambda: 'slow done' in a.results(sid), 30, 'the turn completed')
         a.idle(sid)
@@ -448,7 +452,7 @@ def survive(args, base):
         chat = a.chat(sid)
         result = {'harness_pid_same': a.harness_pid(sid) == pid_before and harness_alive,
                   'eval_after_restart': new_pid, 'server_pid': a.pid, 'instance_retries': len(retries),
-                  'chat_has_turn_end': 'line 60' in chat and 'slow done' not in chat or 'done' in chat}
+                  'chat_has_turn_end': 'line 60' in chat}
         # The harness ended (stopped), then resumed on its conversation.
         a.eval(f'(romacs-agent-stop {a.s(sid)})')
         until(lambda: a.state(sid) in ('ended', 'detached'), 15, 'session ended')
@@ -460,7 +464,8 @@ def survive(args, base):
         reply = until(lambda: (lambda r: len(r) > answered and r[-1])(a.results(sid)), 30, 'resumed answered')
         resumed = [e for e in a.logged() if 'started' in e][-1]
         result['resumed'] = '--resume' in resumed['argv'] and resumed['started'] == sid and reply == 'resumed'
-        result['ok'] = result['harness_pid_same'] and new_pid == str(a.pid) and len(retries) <= 1 and result['resumed']
+        result['ok'] = (result['harness_pid_same'] and new_pid == str(a.pid) and len(retries) <= 1
+                        and result['chat_has_turn_end'] and result['resumed'])
         return result
     finally:
         a.close()
@@ -475,8 +480,10 @@ def renew(args, base):
     try:
         a.up()
         sid = a.start('say ready')
+        until(lambda: 'ready' in a.results(sid), 30, 'ready answered')
         a.idle(sid)
         a.send(sid, 'say before')
+        until(lambda: 'before' in a.results(sid), 30, 'before answered')
         a.idle(sid)
         # Its only session: a renewed run is logged under its new conversation.
         runs = lambda: [e for e in a.logged() if 'started' in e]
@@ -505,15 +512,10 @@ def renew(args, base):
         argv = runs()[-1]['argv']
         a.idle(sid, 60)
         a.send(sid, 'say after')
+        until(lambda: any(e.get('claude') == native and e['input'].endswith('say after')
+                          for e in a.logged()), 15, 'renewed harness received the message')
         a.idle(sid, 60)
-        # The record of the message the brief went with, once written to
-        # the store (the writer's, a moment after).
-        briefed = lambda: [r for r in a.journal(sid) if isinstance(r.get('in'), dict) and r['in'].get('romacsBrief')]
-        try:
-            until(lambda: briefed(), 15, 'the briefed message recorded')
-        except RuntimeError:
-            pass
-        briefed = briefed()
+        briefed = [r for r in a.journal(sid) if isinstance(r.get('in'), dict) and r['in'].get('romacsBrief')]
         result = {'outcome': outcome, 'native': native, 'new_conversation': native != sid,
                   'session_id': argv[argv.index('--session-id') + 1] if '--session-id' in argv else None,
                   'resumed_old': '--resume' in argv, 'briefed': len(briefed), 'main_reads': main_reads, 'workers': workers}
@@ -1108,7 +1110,7 @@ def tools(args, base):
 
 def reap(args, base):
     """A finished delegated task keeps no processes: reaped after its idle
-    time, it reads idle and completed (on the board too, not ended); a
+    time, it reads idle and completed, settled on the board; a
     task_send, and what a watch tells it, run its harness again on its own
     conversation.  The user's own session, which no session delegated, is
     never reaped."""
@@ -1141,10 +1143,16 @@ def reap(args, base):
                     'status': a.eval(f'(romacs-agent-tools--status (romacs-agent-summary {lisp_text(child)}))').strip('"'),
                     'board': a.eval(f'(romacs-agent-ui--state-key {a.s(child)})')}
 
+        def reply():
+            return parity_live.read_sexp(a.eval(f'(romacs-agent-reply {a.s(child)})'))
+
         until(asleep, 30, 'task reaped')
         first = runs()[-1]
         until(lambda: harness_gone(first), 15, 'reaped harness ended')
         reaped = looks()
+        # A reaped host takes its ring with it. Read each answer before
+        # resuming, and check each harness's own record of the input.
+        replies = [reply()]
         # A message from its parent: its conversation goes on.
         a.send(parent, 'call romacs_task_send ' + json.dumps({'taskId': child, 'message': 'say second'}))
         until(lambda: len(runs()) >= 2, 30, 'resumed by task_send')
@@ -1152,24 +1160,27 @@ def reap(args, base):
         a.idle(child, 60)
         until(asleep, 30, 'reaped again')
         until(lambda: harness_gone(second), 15, 'second harness ended')
+        replies.append(reply())
         # What a watch tells it (romacs-agent-tools--tell) resumes it the same way.
         a.eval(f'(romacs-agent-tools--tell {a.s(child)} "say third")')
         until(lambda: len(runs()) >= 3, 30, 'resumed by a tell')
         third = runs()[-1]
+        until(lambda: reply() == 'third', 60, 'tell answered')
         a.idle(child, 60)
-        replies = a.results(child) if a.journal(child) else None
-        # Each resumed harness took its message: the task_send's (wrapped as
-        # one from another session) and the tell's.
-        inputs = [json.dumps(r['in']) for r in a.journal(child) if 'in' in r]
-        received = [any(word in i for i in inputs) for word in ('say second', 'say third')]
+        replies.append(reply())
+        seen = [e for e in a.logged() if e.get('session') == child and 'seen' in e]
+        received = [word in e['seen'].splitlines() for word, e in zip(('say first', 'say second', 'say third'), seen)]
         parent_alive = a.eval(f'(and (process-live-p (romacs-agent-connection {a.s(parent)})) (not (romacs-agent-stopped {a.s(parent)})))') == 't'
         resumed = [r['argv'][r['argv'].index('--resume') + 1] if '--resume' in r['argv'] else None for r in (second, third)]
         result = {'reaped': reaped, 'first_argv_session': first['argv'][first['argv'].index('--session-id') + 1]
                   if '--session-id' in first['argv'] else None,
                   'resumed_on': resumed, 'parent_alive': parent_alive, 'received': received, 'replies': replies}
-        result['ok'] = (reaped == {'state': 'idle', 'status': 'completed', 'board': 'idle'}
+        result['ok'] = (reaped == {'state': 'idle', 'status': 'completed', 'board': 'settled'}
                         and resumed == [child, child] and first.get('started') == child and parent_alive
-                        and received == [True, True] and replies is not None and len(replies) == 3 and replies[2] == 'third')
+                        and [e['pid'] for e in seen] == [first['pid'], second['pid'], third['pid']]
+                        and received == [True, True, True]
+                        # The first prompt also carries the delegation instructions.
+                        and replies == [seen[0]['seen'].removeprefix('say '), 'second', 'third'])
         return result
     finally:
         a.close()
@@ -2370,24 +2381,24 @@ def unicode(args, base):
         a.up()
         a.work.mkdir(parents=True, exist_ok=True)
         sid = a.start(f'say {UNICODE}')
+        results = until(lambda: a.results(sid), 30, 'Unicode reply')
         a.idle(sid)
         chat = a.chat(sid)
         journal = a.journal(sid)
         sent = next((r['in'] for r in journal if isinstance(r.get('in'), dict) and r['in'].get('type') == 'user'), {})
         sent_text = (sent.get('message') or {}).get('content')
-        results = a.results(sid)
         title = a.eval(f'(romacs-agent-title {a.s(sid)})')
         buffer_name = a.eval(f'(buffer-name (romacs-agent-log-chat {a.s(sid)}))')
         # A tool's input and output.
         a.send(sid, 'call romacs_eval ' + json.dumps({'instance': '?', 'code': f'(concat "{UNICODE}")'}))
-        a.idle(sid)
         evaluated = a.called('romacs_eval')
+        a.idle(sid)
         # A raw byte in a buffer a tool reads.
         a.eval('(with-current-buffer (get-buffer-create "raw") (erase-buffer) '
                f'(insert "a" (unibyte-string 255) "b {UNICODE}") t)')
         a.send(sid, 'call romacs_buffer_read ' + json.dumps({'instance': '?', 'name': 'raw', 'start': 1, 'maxChars': 100}))
-        a.idle(sid)
         read = a.called('romacs_buffer_read')
+        a.idle(sid)
         chat_after = a.chat(sid)
         # A session in a non-ASCII directory, the editor's locale Latin-1:
         # the harness starts there all the same.
@@ -2395,11 +2406,13 @@ def unicode(args, base):
         odd.mkdir()
         other = a.eval(f'(let ((locale-coding-system (quote latin-1)) (default-process-coding-system (quote (latin-1 . latin-1)))) '
                        f'(romacs-agent-id (romacs-agent-start {lisp_text(str(odd))} "say ok")))').strip('"')
+        until(lambda: a.results(other), 30, 'non-ASCII directory reply')
         a.idle(other)
-        started_in = next((e.get('cwd') for e in a.logged() if e.get('started') == other), None)
+        started_in = next(e['cwd'] for e in a.logged() if e.get('started') == other)
         # A Codex turn.
         a.codex_instance()
         codex = a.start(f'say {UNICODE}', 'codex')
+        until(lambda: a.eval(f'(romacs-agent-reply {a.s(codex)})') != 'nil', 30, 'Codex reply')
         a.idle(codex)
         codex_reply = a.eval(f'(romacs-agent-reply {a.s(codex)})')
         # The manifest's title after a restart.
@@ -4354,15 +4367,29 @@ def select(args, base):
         def settled(sid, seconds=20):
             until(lambda: a.eval(f'(romacs-agent-pending-selection {a.s(sid)})') == 'nil', seconds, 'selection settled')
 
-        def controls(sid):
-            return [r['in'] for r in a.journal(sid) if isinstance(r.get('in'), dict)
-                    and r['in'].get('type') == 'control_request'
-                    and r['in']['request']['subtype'] in ('set_model', 'apply_flag_settings')]
-
         def order(sid):
-            """What was written to SID's harness, in order."""
-            return [(r['in'].get('type'), r['in'].get('request', {}).get('subtype')) for r in a.journal(sid)
-                    if isinstance(r.get('in'), dict) and r['in'].get('request', {}).get('subtype') != 'initialize']
+            """Between-turn controls are absent from chat ring snapshots."""
+            events = a.logged()
+            pids = {e['pid'] for e in events if e.get('started') == sid}
+            written = []
+            for e in events:
+                if e['pid'] in pids:
+                    if 'control' in e and e['control'] != 'initialize':
+                        written.append(('control_request', e['control']))
+                    elif 'input' in e:
+                        written.append(('user', None))
+            return written
+
+        def controls(sid):
+            return [name for _, name in order(sid) if name in ('set_model', 'apply_flag_settings')]
+
+        def restart(sid):
+            a.client('--stop=none')
+            until(lambda: not Path(f'/proc/{a.pid}').exists(), 15, 'server gone')
+            a.restart()
+            until(lambda: a.eval(f'(and {a.s(sid)} t)') == 't', 15, 'session restored')
+            a.eval('(progn (setq romacs-agent-select-timeout 1) t)')
+            a.codex_instance()
 
         def starts(sid):
             return [e['argv'] for e in a.logged() if e.get('started') == sid]
@@ -4372,10 +4399,11 @@ def select(args, base):
 
         # Idle: live, confirmed, and the next message on it.
         one = a.start('say one')
+        until(lambda: 'one' in a.results(one), 30, 'first turn answered')
         a.idle(one)
         selected(one, 'claude-sonnet-5-5', 'low')
         settled(one)
-        result['live'] = {'requests': [c['request']['subtype'] for c in controls(one)], 'options': options(one),
+        result['live'] = {'requests': controls(one), 'options': options(one),
                           'busy': [e['busy'] for e in a.logged() if e.get('control') in ('set_model', 'apply_flag_settings')],
                           'starts': len(starts(one))}
 
@@ -4391,6 +4419,7 @@ def select(args, base):
         armed = a.eval(f'(and (romacs-agent-pending-selection {a.s(one)}) t)')
         gate.touch()
         a.until(one, lambda: 'after' in (a.results(one) or [''])[-1], 30, 'queued message answered')
+        a.idle(one)
         written = order(one)
         result['armed'] = {'header': header, 'armed': armed, 'written': written, 'options': options(one),
                            'busy': [e['busy'] for e in a.logged() if e.get('control') in ('set_model', 'apply_flag_settings')]}
@@ -4398,13 +4427,10 @@ def select(args, base):
         # The divider, again after a server restart, between the same turns.
         divider = '· claude-sonnet-5-5 · low → claude-opus-5-5 · high'
         before = a.chat(one)
-        a.restart()
-        until(lambda: a.eval(f'(and (romacs-agent-get {lisp_text(one)}) t)') == 't', 15, 'session restored')
-        a.eval('(progn (setq romacs-agent-select-timeout 1) t)')
-        a.codex_instance()
+        restart(one)
         replayed = a.chat(one)
         result['divider'] = {'before': before.count(divider), 'after': replayed.count(divider),
-                             'in_place': replayed.find(divider) < replayed.find('after')}
+                             'in_place': 0 <= replayed.find(divider) < replayed.find('❯ say after')}
 
         # A restart of the server while armed: applied at the live turn's end,
         # the turn held until the restored selection has been read.
@@ -4412,10 +4438,7 @@ def select(args, base):
         a.send(one, f'wait {gate}')
         until(lambda: a.state(one) == 'running', 10, 'turn running')
         selected(one, 'claude-haiku-5-5', 'high')
-        a.restart()
-        until(lambda: a.eval(f'(and (romacs-agent-get {lisp_text(one)}) t)') == 't', 15, 'session restored')
-        a.eval('(progn (setq romacs-agent-select-timeout 1) t)')
-        a.codex_instance()
+        restart(one)
         found = a.eval(f'(plist-get (romacs-agent-pending-selection {a.s(one)}) :model)')
         gate.touch()
         settled(one, 30)
@@ -4427,6 +4450,7 @@ def select(args, base):
         for how, model in (('error', 'claude-haiku-5-5'), ('silent', 'claude-sonnet-5-5')):
             a.eval(f'(progn (setenv "FAKE_SELECT" {lisp_text(how)}) t)')
             sid = a.start('say first')
+            until(lambda: 'first' in a.results(sid), 30, 'first turn answered')
             a.idle(sid)
             selected(sid, model, None)
             # Waits behind the selection, and goes to the new harness.
@@ -4441,6 +4465,7 @@ def select(args, base):
 
         # Clearing the effort takes a new harness too.
         cleared = a.eval(f'(romacs-agent-id (romacs-agent-start {lisp(a.work)} "say first" nil nil (list :effort "high")))').strip('"')
+        until(lambda: 'first' in a.results(cleared), 30, 'first turn answered')
         a.idle(cleared)
         selected(cleared, None, None)
         settled(cleared, 30)
@@ -4451,6 +4476,7 @@ def select(args, base):
 
         # A harness that dies mid-turn: its resume uses the selection.
         dying = a.start('say first')
+        until(lambda: 'first' in a.results(dying), 30, 'first turn answered')
         a.idle(dying)
         a.send(dying, 'slow 200')
         until(lambda: a.state(dying) == 'running', 10, 'turn running')
@@ -4481,7 +4507,7 @@ def select(args, base):
         live, armed_r, div = result['live'], result['armed'], result['divider']
         result['ok'] = (live['requests'] == ['set_model', 'apply_flag_settings'] and live['starts'] == 1
                         and live['options'] == ['claude-sonnet-5-5', 'low'] and not any(live['busy'])
-                        and armed_r['armed'] == 't' and '→ claude-opus-5-5 · high' in armed_r['header']
+                        and armed_r['armed'] == 't' and '→ opus-5-5 · high' in armed_r['header']
                         and not any(armed_r['busy']) and armed_r['options'] == ['claude-opus-5-5', 'high']
                         and armed_r['written'][-3:] == [('control_request', 'set_model'),
                                                         ('control_request', 'apply_flag_settings'), ('user', None)]
