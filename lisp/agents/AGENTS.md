@@ -3,7 +3,6 @@
 Agent sessions, chat, the board and the MCP bridge.
 
 ## Boundary
-
 - `romacs-agent.el` starts the package. Keep imports acyclic. Other packages
   read sessions through `romacs-agent-api.el`. Keep private helpers here.
 - `lisp/agents/session/` starts and stops sessions. Follow a prompt through
@@ -26,7 +25,10 @@ Agent sessions, chat, the board and the MCP bridge.
   tools. `romacs-agent-calls.el` records outcomes for retries after a restart.
 
 ## Contracts
-
+- Agent tools must keep Romacs responsive under concurrent use. Run costly
+  snapshot work in pooled worker VMs. Defer waits, support cancellation
+  and page complete results instead of capping work. Keep live state on
+  the main VM. Test responsiveness on large inputs and concurrent calls.
 - Register each driver with `romacs-agent-define-harness`. Keep `:decode` pure.
   Read session state in `:decode-context`. Add its glyph in `romacs-agent-glyphs.el`
   and require it in `romacs-agent-session.el`. Workers use `romacs-agent--driver-features`.
@@ -41,7 +43,6 @@ Agent sessions, chat, the board and the MCP bridge.
   Romacs owns the answers, messages, queue and titles.
 
 ## Tests
-
 - For every new or changed agent feature, test every supported harness
   (Codex, Claude and Agy today). Exercise the user action through each
   driver and check the outgoing request or visible result. Cover the

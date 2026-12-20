@@ -12,11 +12,11 @@
 
 ;;;; A PDF of our own
 
-(defun documents-tests--objects ()
+(defun documents-tests--objects (&optional dense)
   "The objects of a PDF of three pages, each saying which, with an outline.
-The second page's text goes on to a second line."
-  (let ((page (lambda (text &optional more)
-                (let ((content (format "BT /F1 24 Tf 72 700 Td (%s) Tj %sET" text
+With DENSE, repeat the word page 100 times on the first page."
+  (let ((page (lambda (text &optional more size)
+                (let ((content (format "BT /F1 %d Tf 72 700 Td (%s) Tj %sET" (or size 24) text
                                        (if more (format "0 -30 Td (%s) Tj " more) ""))))
                   (format "<< /Length %d >>\nstream\n%s\nendstream" (length content) content)))))
     (list "<< /Type /Catalog /Pages 2 0 R /Outlines 9 0 R /PageLabels << /Nums [0 << /S /r >> 1 << /S /D /St 1 >>] >> >>"
@@ -24,18 +24,21 @@ The second page's text goes on to a second line."
           "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 6 0 R /Resources << /Font << /F1 11 0 R >> >> /Annots [<< /Type /Annot /Subtype /Link /Rect [72 690 300 730] /Dest [5 0 R /Fit] >>] >>"
           "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 7 0 R /Resources << /Font << /F1 11 0 R >> >> >>"
           "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 8 0 R /Resources << /Font << /F1 11 0 R >> >> >>"
-          (funcall page "First page") (funcall page "Second kidney page" "renal artery here") (funcall page "Third page")
+          (if dense
+              (funcall page (apply #'concat (make-list 100 "page ")) nil 1)
+            (funcall page "First page"))
+          (funcall page "Second kidney page" "renal artery here") (funcall page "Third page")
           "<< /Type /Outlines /First 10 0 R /Last 10 0 R /Count 1 >>"
           "<< /Title (Renal) /Parent 9 0 R /Dest [4 0 R /Fit] >>"
           "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")))
 
-(defun documents-tests--pdf (file)
-  "Write FILE, a PDF of three pages."
+(defun documents-tests--pdf (file &optional dense)
+  "Write FILE with the three pages from `documents-tests--objects' for DENSE."
   (let ((offsets nil) (coding-system-for-write 'binary))
     (with-temp-file file
       (set-buffer-multibyte nil)
       (insert "%PDF-1.4\n")
-      (cl-loop for object in (documents-tests--objects) for n from 1
+      (cl-loop for object in (documents-tests--objects dense) for n from 1
                do (push (1- (point)) offsets)
                (insert (format "%d 0 obj\n%s\nendobj\n" n object)))
       (let ((xref (1- (point))))
@@ -112,6 +115,7 @@ The second page's text goes on to a second line."
 (ert-deftest documents-engine-tells-a-bad-file ()
   (documents-tests--with-pdf file
     (write-region "not a pdf" nil file nil 'silent)
+    (should-error (documents-tests--query file '(search-pages 1 3 "page")) :type 'document-error)
     (should-error (documents-tests--query file '(info)) :type 'document-error)))
 
 (ert-deftest documents-engine-crops-a-picture-to-an-area ()
@@ -378,6 +382,30 @@ database is not made, and the selected window and current buffer stay."
                           (quit 'quit))))
       (should (stringp path))
       (should-not (file-exists-p path)))))
+
+(ert-deftest documents-agent-search-paginates-distinct-pages ()
+  (documents-tests--with-pdf file
+    (documents-tests--pdf file t)
+    (let ((boxes (documents-tests--query file '(search 1 3 "PAGE"))))
+      (should (= 102 (length boxes)))
+      (should (equal (number-sequence 0 101) (mapcar #'caddr boxes)))
+      (should (equal '(1 2 3) (documents-tests--query file '(search-pages 1 3 "PAGE")))))
+    (let* ((args (documents-tests--arguments "file" file "text" "page" "limit" 2))
+           (query (symbol-function 'romacs-agent-documents--query))
+           (first (cl-letf (((symbol-function 'romacs-agent-documents--query)
+                             (lambda (source request)
+                               (should-not (eq (car request) 'search))
+                               (funcall query source request))))
+                    (romacs-agent-documents--search args)))
+           (hits (gethash "hits" first)))
+      (should (equal '(1 2) (mapcar (lambda (hit) (gethash "page" hit)) hits)))
+      (should (equal "i" (gethash "label" (aref hits 0))))
+      (should (string-search "kidney" (gethash "snippet" (aref hits 1))))
+      (should (= 3 (gethash "next" first)))
+      (puthash "from" (gethash "next" first) args)
+      (let ((last (romacs-agent-documents--search args)))
+        (should (= 3 (gethash "page" (aref (gethash "hits" last) 0))))
+        (should (eq :null (gethash "next" last)))))))
 
 (ert-deftest documents-agent-tools-read-a-file-without-visiting-it ()
   (documents-tests--with-pdf file

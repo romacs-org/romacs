@@ -55,8 +55,10 @@ fn romacs_document_unselect(cx, id: Value) { cx.document_update(id, DocumentChan
 // headings, each (:level N :title TITLE :page PAGE); (text PAGE) its text;
 // (links PAGE) each ((X0 Y0 X1 Y1) :page N :y Y) or (RECT :uri URI);
 // (search FIRST LAST TEXT) each (PAGE RECT HIT) where TEXT is, any case,
-// one per line a hit covers, HIT counting hits from 0; (select PAGE X0 Y0
-// X1 Y1) (:text TEXT :rects RECTS); (picture PAGE WIDTH FILE [RECT])
+// one per line a hit covers, HIT counting hits from 0;
+// (search-pages FIRST LAST TEXT) matching page numbers once each, in order;
+// (select PAGE X0 Y0 X1 Y1) (:text TEXT :rects RECTS);
+// (picture PAGE WIDTH FILE [RECT])
 // writes a PNG of the page or of RECT of it, (:width W :height H :area
 // RECT); (words PAGE [RECT]) (:words WORDS :lines LINES), each (TEXT RECT),
 // the words centred in RECT and the same joined into lines.  A RECT is

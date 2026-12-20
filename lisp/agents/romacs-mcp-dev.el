@@ -195,13 +195,21 @@ name and the empty query are answered at once."
            (and (romacs-dev-guide-search-done-p search)
                 (list (romacs-dev-guide-search-result search limit))))))))))
 
-(declare-function romacs-lint-code "romacs-lint-snippet" (code))
+(autoload 'romacs-mcp-lint "romacs-mcp-lint")
+
+(defun romacs-mcp-dev--lint-schema ()
+  "Describe draft sources and continuations for all clients."
+  (let ((schema (romacs-mcp--schema
+                 '(("instance" . "string") ("code" . "string") ("file" . "string")
+                   ("files" . "array") ("worktree" . "string") ("cursor" . "string")) nil)))
+    (puthash "items" (romacs-mcp--object "type" "string")
+             (gethash "files" (gethash "properties" schema)))
+    schema))
 
 (defun romacs-mcp-dev--lint (arguments)
   "Check the Lisp snippet in ARGUMENTS without evaluating it."
   (romacs-mcp-check-instance arguments)
-  (require 'romacs-lint-snippet)
-  (romacs-lint-code (gethash "code" arguments)))
+  (romacs-mcp-lint arguments))
 
 (defun romacs-mcp-dev--usage (arguments)
   "This session's errors and slow commands since the time ARGUMENTS give
@@ -229,8 +237,8 @@ name and the empty query are answered at once."
    #'romacs-mcp-dev--guide (romacs-mcp--object "readOnlyHint" t))
   (romacs-mcp-register-tool
    "romacs_lint"
-   "Check Lisp code (up to 4096 UTF-8 bytes) without execution or macroexpansion. Checks direct calls and defuns, returns library guidance and tentative worker candidates, and reports skipped macros. Returns findings (rule, level, line of the top-level form, symbol, message) and truncated."
-   (romacs-mcp--schema '(("instance" . "string") ("code" . "string")) '("code"))
+   "Check code, file or files (local path strings relative to optional worktree, full access for files). A pooled worker checks direct calls against shared draft defuns and worker definitions without evaluation or macroexpansion. Returns findings with library hints and tentative worker candidates. Pass nextCursor alone as cursor until absent (10 minutes idle). Join fragment strings through moreFragment=false and parse as one finding."
+   (romacs-mcp-dev--lint-schema)
    #'romacs-mcp-dev--lint (romacs-mcp--object "readOnlyHint" t))
   (romacs-mcp-register-tool
    "romacs_usage_query"

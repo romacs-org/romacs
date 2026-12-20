@@ -42,12 +42,22 @@ From Lisp, try the same check directly.
 (romacs-lint-code "(buffer-read-only)\n(sleep-for 1)")
 ```
 
-Read each finding's rule, level, top-level line, symbol and message.
-The check uses loaded definitions and skips macro expansion. It reads
-and interns Lisp symbols. It accepts up to 4096 UTF-8 bytes and 48 levels
-of lists. Reader labels and named character escapes are
-filtered even in strings and comments. A truncated report stops at 24
-findings. For trusted files, `tools/romacs-lint` loads and expands code.
+For whole modules pass `file` or a nonempty `files` array. Use absolute
+paths or set `worktree` for relative paths. File access requires full
+access. A pooled worker reads local UTF-8 files from disk, shares plain
+defuns across inputs and checks calls against its own loaded definitions.
+It never loads the targets or expands their macros. For definitions changed
+since the worker image, run the Lisp check above in the defining VM.
+Reader labels and named character escapes are unsupported. A file read
+finding marks where analysis stopped. Trusted `tools/romacs-lint` loads
+and expands code for deeper checking.
+
+Read each finding's rule, level, top-level line, symbol, message and
+optional file. For input larger than a request, use paths. For replies
+larger than a frame, pass each `nextCursor` as `cursor` alone until absent.
+Pages share the original result, expire after ten idle minutes and never
+truncate a finding. Join successive `fragment` strings through
+`moreFragment=false` and parse that JSON as one finding.
 
 Keep advice with the library that knows the better operation. Set the
 symbol's `romacs-lint-hint` property there, name the alternative and
