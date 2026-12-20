@@ -2006,12 +2006,12 @@ def restart(args, base, bus=None, race=False):
         idle_codex = a.start('say codex ready', 'codex')
         a.idle(idle_codex)
         old_pid, harness = a.pid, a.harness_pid(requester)
-        # The Codex session is told too, as if it had asked.
-        (a.home / '.local/state/romacs/agents' / idle_codex / 'restart-wake').write_text('')
+        # A second requester uses the wake file. Only the supervisor's
+        # requester below gets a file containing 'verdict'.
+        a.eval(f"""(progn (romacs-agent-mark {lisp_text(idle_codex)} 'wake t)
+                    (write-region "" nil (romacs-agent-tools--restart-wake-file {a.s(idle_codex)}) nil 'silent))""")
         a.send(requester, 'call romacs_restart_request ' + json.dumps({'target': str(target), 'delay': 1}))
-        asked = None
-        until(lambda: any(e.get('tool') == 'romacs_restart_request' for e in a.logged()), 30, 'requested')
-        asked = next(e for e in a.logged() if e.get('tool') == 'romacs_restart_request')
+        asked = a.called('romacs_restart_request')
 
         def new_pid():
             # Never starting a server (unless racing): the successor must be the one to.
@@ -2031,15 +2031,16 @@ def restart(args, base, bus=None, race=False):
         # The requester is told the supervisor's verdict, once.
         until(lambda: any(e.get('wake', '').startswith('Romacs restart ') for e in a.logged()), 120, 'requester told')
         told = next(e['wake'] for e in a.logged() if e.get('wake', '').startswith('Romacs restart '))
-        verdicts = [e['wake'] for e in a.logged() if e.get('wake', '').startswith('Romacs restart')]
         records = sorted((a.home / '.local/state/romacs/restarts').glob('*[0-9].json'))
         record = json.loads(records[-1].read_text()) if records else {}
         until(lambda: any(e.get('prompt', '').startswith('Romacs restarted') for e in a.codex_runs()), 30, 'codex told')
-        codex_told = next(e['prompt'] for e in a.codex_runs() if e.get('prompt', '').startswith('Romacs restarted'))
+        codex_told, = [e['prompt'] for e in a.codex_runs() if e.get('prompt', '').startswith('Romacs restarted')]
+        verdicts = [e['wake'] for e in a.logged() if e.get('wake', '').startswith('Romacs restart')]
         carried = a.eval('(and (get-buffer "notes") (with-current-buffer "notes" (buffer-string)))')
         runtime = a.eval('(getenv "ROMACS_RUNTIME_ROOT")')
         served = a.eval('romacs-server-name')
-        wake_files = [p for p in (a.home / '.local/state/romacs/agents').glob('*/restart-wake')]
+        agents = a.home / '.local/state/romacs/agents'
+        wake_files = [*agents.glob('*/restart-wake'), *agents.glob('marks/*.wake')]
         result = {'in_unit': in_unit, 'unit_after': bus and subprocess.run(
                       ['systemctl', '--user', 'is-active', a.unit], capture_output=True, text=True).stdout.strip(),
                   'asked': asked['text'][:200], 'old_pid': old_pid, 'new_pid': a.pid, 'harness_same': a.harness_pid(requester) == harness,
