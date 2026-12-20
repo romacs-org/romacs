@@ -25,6 +25,8 @@ mod blocked;
 pub type Painted = (Rc<romacs_layout_input::FrameSnapshot>, Option<u64>, u64, Rc<[romacs_vm::WindowEnd]>,
                     Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>);
 
+type LaunchReply = Box<dyn FnOnce(u64) -> Result<(), String>>;
+
 #[derive(Default)]
 pub struct Shared {
     pub roots: crate::roots::Roots,
@@ -38,8 +40,13 @@ pub struct Shared {
     /// The launch screen while it shows (loading.rs): whichever loop
     /// paints first ends it (`end_loading`).
     pub loading: Option<crate::loading::Loading>,
-    /// Launchers type on ready. Either loop can retire the first paint.
-    pub launch_reply: Option<Box<dyn FnOnce() -> Result<(), String>>>,
+    /// Native keyboard focus may arrive during a startup read, before
+    /// the launcher reply is installed.
+    pub(super) focused: Option<u64>,
+    /// Launchers type on ready. Either loop can observe native focus.
+    pub(super) launch_reply: Option<LaunchReply>,
+    /// Paint timings and world cleanup do not depend on keyboard focus.
+    pub(super) after_paint: Option<Box<dyn FnOnce()>>,
     /// The paint in flight and when its oldest undrawn paint was submitted
     /// (presentation.rs): the outer loop's, until a prompt's own replaces it.
     pub in_flight: Option<(u64, std::time::Instant)>,
@@ -74,9 +81,15 @@ pub struct Shared {
 
 /// A server's window: whether one shows, and the size the next is made at.
 pub struct ServerWindow {
-    pub shown: bool,
+    pub state: ServerState,
     pub size: (u32, u32),
     pub title: String,
+}
+
+pub enum ServerState {
+    Hidden,
+    Opening { root: u64, ready: crate::Opening },
+    Shown,
 }
 
 impl Shared {
@@ -88,30 +101,88 @@ impl Shared {
         self.on_screen().filter(|s| s.id == id).or_else(|| self.roots.snapshot(id))
     }
 
-    pub fn on_launch(&mut self, first: u64, after: Option<impl FnOnce() + 'static>) {
-        self.launch_reply = Some(Box::new(move || {
+    pub fn on_launch(&mut self, keyboard: bool, after: Option<impl FnOnce() + 'static>) -> Result<(), String> {
+        self.after_paint = Some(Box::new(move || {
             crate::startup::mark_phase("first-paint");
-            crate::reply(&serde_json::json!({"ready":true,"presentation":first}))?;
             if let Some(after) = after { after(); }
-            Ok(())
         }));
+        self.launch_reply = Some(Box::new(|presentation| {
+            crate::reply(&serde_json::json!({"ready":true,"presentation":presentation}))
+        }));
+        if keyboard { return self.report_ready(); }
+        self.first_paint();
+        self.reply()
+    }
+
+    pub fn first_paint(&mut self) {
+        if let Some(after) = self.after_paint.take() { after(); }
+    }
+
+    pub fn focus(&mut self, root: u64, focused: bool) {
+        if focused { self.focused = Some(root); }
+        else if self.focused == Some(root) { self.focused = None; }
     }
 
     pub fn report_ready(&mut self) -> Result<(), String> {
-        if let Some(reply) = self.launch_reply.take() { reply()?; }
+        if self.launch_reply.is_some() && self.can_paint()
+            && self.focused.is_some_and(|id| self.roots.visible(id)) {
+            self.reply()?;
+        }
         Ok(())
     }
 
-    /// A startup command can read before the outer loop sees a render.
-    /// Release the launcher before blocking for the key it will send.
-    fn launch_wait(&mut self) -> Result<Option<Duration>, String> {
-        if self.launch_reply.is_none() { return Ok(None); }
-        if self.settled.is_none() && let Some((_, since)) = self.in_flight
-            && let Some(left) = crate::presentation::render_stall().checked_sub(since.elapsed()) {
-            return Ok(Some(left));
+    fn reply(&mut self) -> Result<(), String> {
+        if let Some(reply) = self.launch_reply.take() { reply(self.presentation)?; }
+        Ok(())
+    }
+
+    pub fn open_server(&mut self, root: u64, ready: crate::Opening) {
+        if let Some(server) = self.server.as_mut() {
+            server.state = ServerState::Opening { root, ready };
+            self.closed = false;
         }
-        self.report_ready()?;
-        Ok(None)
+    }
+
+    /// Show accepts a provisional frame immediately. Only the matching
+    /// surface reply enables its first paint or makes Show retryable.
+    pub fn poll_server(&mut self) -> bool {
+        let Some(server) = &mut self.server else { return false };
+        let ServerState::Opening { root, ready } = &server.state else { return false };
+        let error = match ready.try_recv() {
+            Ok(Ok(())) => {
+                // Until a second frame appears, Roots already represents
+                // the initial window without a per-pass reconciliation.
+                if self.roots.active() || *root != romacs_display_runtime::paint_host::INITIAL_FRAME {
+                    self.roots.opened(*root);
+                }
+                server.state = ServerState::Shown;
+                return true;
+            }
+            Err(crossbeam_channel::TryRecvError::Empty) => return false,
+            Err(error) => error.to_string(),
+            Ok(Err(error)) => error,
+        };
+        eprintln!("romacs: server window: {error}");
+        server.state = ServerState::Hidden;
+        forget_window(self);
+        false
+    }
+
+    fn hide_server(&mut self, sender: &PaintSender, images: &crate::fonts::residency::Shared) -> Result<(), String> {
+        let Some(server) = &mut self.server else { return Ok(()) };
+        if let ServerState::Opening { root, .. } = server.state {
+            sender.hide(root)?;
+        } else {
+            self.roots.hide_all(sender, images)?;
+        }
+        if let ServerState::Opening { ready, .. } = std::mem::replace(&mut server.state, ServerState::Hidden) {
+            self.roots.closing(ready);
+        }
+        Ok(())
+    }
+
+    pub fn can_paint(&self) -> bool {
+        self.server.as_ref().is_none_or(|server| matches!(server.state, ServerState::Shown))
     }
 
     /// End the launch screen, if it shows: the next paint follows every
@@ -136,9 +207,9 @@ impl Shared {
         self.painted.as_ref().map(|(frame, ..)| &**frame)
     }
 
-    /// Whether painting has a window to go to.
+    /// Whether a window has been requested, including one still opening.
     pub fn window_shown(&self) -> bool {
-        self.server.as_ref().is_none_or(|server| server.shown)
+        self.server.as_ref().is_none_or(|server| !matches!(server.state, ServerState::Hidden))
     }
 }
 
@@ -267,6 +338,7 @@ pub fn run_special(vm: &mut romacs_vm::Vm, event: &InputEvent) -> Result<(), Str
 fn note(shared: &mut Shared, event: &HostEvent) {
     match *event {
         HostEvent::Closed => shared.closed = true,
+        HostEvent::Focus(focused) => shared.focus(shared.event_frame.unwrap_or(romacs_display_runtime::paint_host::INITIAL_FRAME), focused),
         HostEvent::Resize { width, height, .. } => {
             if shared.event_frame.is_none_or(|id| id == shared.painted_id()) { shared.size = Some((width, height)); }
         }
@@ -276,7 +348,7 @@ fn note(shared: &mut Shared, event: &HostEvent) {
             PointerAction::Move | PointerAction::Wheel { .. } => {}
         },
         HostEvent::WindowFailed | HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background
-        | HostEvent::Process | HostEvent::Timeout | HostEvent::Focus(_)
+        | HostEvent::Process | HostEvent::Timeout
         | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) | HostEvent::SurfacePointer(_) | HostEvent::SurfaceStreamEnded { .. } => {}
     }
 }
@@ -358,6 +430,7 @@ fn next_queued(shared: &mut Shared) -> Next {
 /// and nothing it had in flight will be drawn.
 fn forget_window(shared: &mut Shared) {
     shared.window_changed = true;
+    shared.focused = None;
     shared.in_flight = None;
     shared.painted = None;
     shared.pressed = false;
@@ -368,7 +441,7 @@ impl GuiHost {
     /// here too, before returning to the input wait.
     fn show_prompt(&self, frame: &HostFrame<'_>) -> Result<bool, String> {
         let mut shared = self.shared.borrow_mut();
-        if !shared.window_shown() { return Ok(false); }
+        if !shared.can_paint() { return Ok(false); }
         if frame.roots.is_none() && !shared.roots.active() { return Ok(true); }
         let first = romacs_vm::NativeRoot {
             id: romacs_display_runtime::paint_host::INITIAL_FRAME, width: frame.frame.width, height: frame.frame.height,
@@ -433,6 +506,7 @@ impl GuiHost {
         if self.sender.wait_for_render(shared.painted_id(), presentation, Duration::ZERO).is_err() { return true; }
         shared.in_flight = None;
         shared.settled = Some(presentation);
+        shared.first_paint();
         if crate::diagnostics() {
             crate::diagnostic_line(&serde_json::json!({"diagnostic":"prompt-drawn","frame":shared.painted_id(),"presentation":presentation}));
         }
@@ -493,19 +567,12 @@ impl HostInput for GuiHost {
                 let server = shared.server.as_ref()?;
                 let (width, height) = server.size;
                 self.sender.realize(root, width, height, server.title.clone())
-                    .and_then(|ready| ready.recv_timeout(Duration::from_secs(30)).map_err(|e| e.to_string())?)
-                    .map(|()| {
-                        shared.roots.opened(root);
-                        shared.closed = false;
-                    })
+                    .map(|ready| shared.open_server(root, ready))
             }
-            NativeWindow::Hide => shared.roots.hide_all(&self.sender, &self.images),
+            NativeWindow::Hide => shared.hide_server(&self.sender, &self.images),
         };
         if let Err(error) = result { eprintln!("romacs: native window: {error}"); }
-        else if let Some(server) = shared.server.as_mut() && server.shown != (action == NativeWindow::Show) {
-            server.shown = action == NativeWindow::Show;
-            forget_window(&mut shared);
-        }
+        else if shown != shared.window_shown() { forget_window(&mut shared); }
         Some(shared.window_shown())
     }
 
@@ -516,8 +583,9 @@ impl HostInput for GuiHost {
         // paint. A paint drawn since (its render woke this read) is
         // settled first, so the next batch of images goes on.
         self.settle_drawn();
+        if self.shared.borrow_mut().poll_server() { return true; }
         let shared = self.shared.borrow();
-        self.images.borrow().must_repaint(self.sender.as_ref(), shared.painted_id()) && shared.in_flight.is_none() && shared.window_shown()
+        self.images.borrow().must_repaint(self.sender.as_ref(), shared.painted_id()) && shared.in_flight.is_none() && shared.can_paint()
     }
 
     fn input_pending(&mut self) -> bool {
@@ -540,7 +608,7 @@ impl HostInput for GuiHost {
 
     fn peer_scene(&mut self, id: u64) -> romacs_vm::PeerScene {
         let shared = self.shared.borrow();
-        if !shared.window_shown() { return romacs_vm::PeerScene::Hidden; }
+        if !shared.can_paint() { return romacs_vm::PeerScene::Hidden; }
         if self.images.borrow().must_repaint(self.sender.as_ref(), id) { return romacs_vm::PeerScene::Missing; }
         shared.roots.peer_scene(id)
     }
@@ -590,7 +658,7 @@ impl HostInput for GuiHost {
             let since = shared.in_flight.map_or(submitted, |(_, since)| since);
             let drawn = self.sender.wait_for_render(snapshot.id, presentation, Duration::ZERO).is_ok();
             shared.in_flight = (!drawn).then_some((presentation, since));
-            if drawn { shared.settled = Some(presentation); }
+            if drawn { shared.settled = Some(presentation); shared.first_paint(); }
             shared.roots.clear_peer(frame.frame.id);
             shared.painted = Some((snapshot, Some(frame.selected), presentation, Rc::from(ends.as_slice()), frame.text_animations.clone()));
             drawn
@@ -620,12 +688,8 @@ impl HostInput for GuiHost {
         // polls for it.
         self.settle_drawn();
         self.shared.borrow_mut().roots.retire(&self.sender)?;
-        let launch = self.shared.borrow_mut().launch_wait()?;
-        let wait = crate::timers::sooner(timeout, launch);
-        let event = next_event(&self.shared, self.sender.input(), Some(self.sender.input_cutoff()), &self.native_ready, wait, &processes)?;
-        // A stall deadline wakes this read without expiring its Lisp timeout.
-        if matches!(event, HostEvent::Timeout) && wait != timeout { return Ok(HostEvent::Background); }
-        Ok(event)
+        self.shared.borrow_mut().report_ready()?;
+        next_event(&self.shared, self.sender.input(), Some(self.sender.input_cutoff()), &self.native_ready, timeout, &processes)
     }
 
     /// A prompt's keys are recorded as they settle, not when it ends.

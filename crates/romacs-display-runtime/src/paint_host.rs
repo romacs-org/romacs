@@ -201,8 +201,8 @@ impl PaintSender {
         self.requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
     }
 
-    /// Call WAKE, from the input bridge, when a presentation of any frame
-    /// newer than any before it has rendered: a paint's completion then ends a wait
+    /// Call WAKE from the input bridge after a window opens or fails,
+    /// the device resets or a new presentation renders, ending a wait
     /// for input itself. One waiter per sender: a second registration
     /// would leave its wait unwoken, and is refused.
     ///
@@ -523,10 +523,8 @@ impl PaintSender {
         self.try_send(RenderCommand::Window(WindowCommand::SetFrameAlpha { frame, alpha, limit }))
     }
 
-    /// A server's window for FRAME, WIDTH by HEIGHT: made when none shows,
-    /// asked for the focus when one does. The receiver answers once the
-    /// window and its surface exist (or failed), within 30 s; paint the
-    /// frame after that.
+    /// Request a window for FRAME, WIDTH by HEIGHT. Keep the receiver until
+    /// the window and surface exist or fail. Completion wakes the live loop.
     ///
     /// # Errors
     /// The request could not be queued. The receiver reports creation failures.
@@ -542,7 +540,7 @@ impl PaintSender {
         let request = self.next_request();
         // A window made after its waiter gave up is destroyed, not left.
         let (commands, proxy) = (self.commands.clone(), self.proxy.clone());
-        self.facts.expect(request, Box::new(move |answer| {
+        self.facts.expect_window(request, Box::new(move |answer| {
             let made = match answer {
                 Reply::Done(made) => made,
                 other @ Reply::Text(_) => Err(format!("window realization answered {other:?}")),

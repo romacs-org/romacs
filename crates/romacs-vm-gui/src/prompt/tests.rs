@@ -163,21 +163,75 @@ fn only_the_prompt_roots_quits_wake_it_once_per_press() {
     assert_eq!(keys, [i64::from(b'a'), i64::from(b'b'), romacs_vm::QUIT_CHAR].map(CommandEvent::Character));
 }
 
-#[test]
-fn a_startup_prompt_releases_the_launcher_before_reading_its_answer() {
+fn waiting_launcher() -> (Shared, Rc<std::cell::Cell<u32>>) {
     let replies = Rc::new(std::cell::Cell::new(0));
     let sent = replies.clone();
-    let mut shared = Shared {
-        launch_reply: Some(Box::new(move || { sent.set(sent.get() + 1); Ok(()) })),
-        in_flight: Some((7, std::time::Instant::now())),
+    let shared = Shared {
+        launch_reply: Some(Box::new(move |_| { sent.set(sent.get() + 1); Ok(()) })),
         ..Shared::default()
     };
+    (shared, replies)
+}
+
+#[test]
+fn a_startup_prompt_releases_the_launcher_on_keyboard_focus_only() {
+    let (mut shared, replies) = waiting_launcher();
     shared.settled = Some(7);
+    shared.first_paint();
+    shared.report_ready().unwrap();
+    assert_eq!(replies.get(), 0, "a drawn frame cannot take keys without focus");
+    shared.event_frame = Some(1);
+    note(&mut shared, &HostEvent::Focus(true));
+    note(&mut shared, &HostEvent::Focus(false));
+    shared.report_ready().unwrap();
+    assert_eq!(replies.get(), 0);
     shared.in_flight = Some((8, std::time::Instant::now()));
-    assert_eq!(shared.launch_wait().unwrap(), None);
-    assert_eq!(replies.get(), 1);
+    note(&mut shared, &HostEvent::Focus(true));
+    shared.report_ready().unwrap();
+    assert_eq!(replies.get(), 1, "the prompt is waiting for the launcher's key");
     shared.report_ready().unwrap();
     assert_eq!(replies.get(), 1, "the outer loop cannot announce twice");
+}
+
+#[test]
+fn a_server_can_lose_then_retry_a_delayed_window_without_claiming_ready() {
+    let (mut shared, replies) = waiting_launcher();
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (830, 590), title: "romacs".into() });
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    shared.open_server(1, rx);
+    assert!(shared.window_shown(), "Show is accepted before the compositor answers");
+    assert!(!shared.poll_server());
+    assert!(!shared.can_paint());
+    tx.send(Err("surface creation failed".into())).unwrap();
+    assert!(!shared.poll_server());
+    assert!(!shared.window_shown());
+    shared.report_ready().unwrap();
+    assert_eq!(replies.get(), 0);
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    shared.open_server(1, rx);
+    tx.send(Ok(())).unwrap();
+    assert!(shared.poll_server());
+    assert!(shared.can_paint());
+    shared.report_ready().unwrap();
+    assert_eq!(replies.get(), 0, "a surface alone is not focused");
+    shared.focus(1, true);
+    shared.report_ready().unwrap();
+    assert_eq!(replies.get(), 1);
+}
+
+#[test]
+fn an_abandoned_opening_does_not_leave_a_server_shown() {
+    let (mut shared, replies) = waiting_launcher();
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (800, 600), title: "romacs".into() });
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    shared.open_server(1, rx);
+    shared.focus(1, true);
+    shared.report_ready().unwrap();
+    drop(tx);
+    assert!(!shared.poll_server());
+    assert!(!shared.window_shown());
+    assert_eq!(shared.focused, None);
+    assert_eq!(replies.get(), 0);
 }
 
 #[test]
@@ -510,7 +564,7 @@ fn pointer_follows_the_painted_root_including_on_a_server() {
     assert_eq!(pointer_at(&shared, Some((1, (30, 40)))), None);
     assert_eq!(pointer_at(&shared, Some((0, (30, 40)))), None);
     assert_eq!(pointer_at(&shared, None), None);
-    shared.server = Some(ServerWindow { shown: true, size: (800, 600), title: "romacs".into() });
+    shared.server = Some(ServerWindow { state: ServerState::Shown, size: (800, 600), title: "romacs".into() });
     assert!(shared.window_shown());
     assert_eq!(shared.painted_id(), 2);
 }

@@ -136,7 +136,7 @@ fn geometry(vm: &mut Vm, engine: &RefCell<romacs_layout::LayoutEngine>, font: Op
 /// (lisp/session/romacs-server.el); one that cannot listen ends here.
 pub(super) fn listen(vm: &mut Vm, host: &RefCell<prompt::Shared>, server: &cli::Server, size: (u32, u32)) -> Result<(), String> {
     let Some(name) = &server.name else { return Ok(()) };
-    host.borrow_mut().server = Some(prompt::ServerWindow { shown: false, size, title: "romacs".into() });
+    host.borrow_mut().server = Some(prompt::ServerWindow { state: prompt::ServerState::Hidden, size, title: "romacs".into() });
     vm.eval_source(&format!("(progn (require 'romacs-server) (romacs-server-start {}))", startup::lisp_string(name)))
         .map_err(|error| format!("server {name}: {error}"))?;
     // `daemonp' kept startup from showing the screen, and the window

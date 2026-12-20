@@ -69,7 +69,7 @@ pub(crate) struct Facts {
     /// The requests waiting for their replies, by id.
     awaiting: Mutex<HashMap<u64, Answer>>,
     rendered: Condvar,
-    /// Called when a newer presentation of any frame has drawn, or
+    /// Called when window creation finishes, a presentation draws or
     /// the renderer lost its images: the evaluator's wait for input wakes.
     wake: OnceLock<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -135,6 +135,16 @@ impl Facts {
     /// Answer REQUEST's reply with ANSWER when it comes.
     pub(crate) fn expect(&self, request: u64, answer: Answer) {
         self.awaiting().insert(request, answer);
+    }
+
+    /// The resize and the surface reply travel on different channels.
+    /// Wake after answering even if the evaluator already took the resize.
+    pub(crate) fn expect_window(self: &Arc<Self>, request: u64, answer: Answer) {
+        let facts = Arc::downgrade(self);
+        self.expect(request, Box::new(move |reply| {
+            answer(reply);
+            if let Some(facts) = facts.upgrade() && let Some(wake) = facts.wake.get() { wake(); }
+        }));
     }
 
     /// REQUEST was never sent: no reply will come.
@@ -347,6 +357,22 @@ mod tests {
         assert_eq!(kept.take_lost_images(), (vec![7], true));
         assert_eq!(kept.take_lost_images(), (vec![], false), "taken once");
         assert_eq!(kept.take_key_repeats().repeats, 1);
+    }
+
+    #[test]
+    fn window_completion_wakes_after_delivering_the_answer_even_without_a_paint() {
+        let kept = Arc::new(Facts::default());
+        let (send, receive) = crossbeam_channel::unbounded();
+        let (woke, answers) = crossbeam_channel::unbounded();
+        assert!(kept.on_render(Arc::new(move || woke.send(receive.try_recv()).unwrap())));
+        for (request, result) in [(1, Ok(())), (2, Err("surface".to_owned()))] {
+            let tx = send.clone();
+            kept.expect_window(request, Box::new(move |answer| tx.send(answer).unwrap()));
+            let reply = Reply::Done(result);
+            kept.take(Fact::Reply { request, reply: reply.clone() });
+            assert_eq!(answers.try_recv(), Ok(Ok(reply)));
+        }
+        assert!(answers.is_empty());
     }
 
     /// A wait for a render is answered per frame, by the frame's latest

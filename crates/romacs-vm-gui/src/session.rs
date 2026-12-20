@@ -40,7 +40,6 @@ impl View {
 struct CommandLoop<'a> {
     session: Session<'a>,
     view: View,
-    first: u64,
     previous: Shown,
     trigger: trigger::Trigger,
     waits: TurnWaits,
@@ -125,16 +124,14 @@ impl<'a> Session<'a> {
         startup::mark_phase("initial-frame");
         let mut paint_timings = None;
         host.borrow_mut().trace = tracing().then(latency::Trace::default);
-        // A window asked for at the server's start is the session's first: it
-        // gets the first paint, as a session's window does.
-        let early = early_window.take().map(|ready| ready.recv_timeout(std::time::Duration::from_secs(30)).map_err(|e| e.to_string()).and_then(|r| r));
-        if let Some(Err(error)) = &early { eprintln!("romacs: server window: {error}"); }
-        if let (Some(Ok(())), Some(server)) = (&early, host.borrow_mut().server.as_mut()) { server.shown = true; }
+        if let Some(ready) = early_window.take() {
+            host.borrow_mut().open_server(romacs_display_runtime::paint_host::INITIAL_FRAME, ready);
+        }
         // The session's first paint takes the window from the launch screen.
         host.borrow_mut().end_loading();
         let paints = self.paints();
         if live { roots::synchronize(vm, paints, &mut live_presentation, (&mut width, &mut height))?; }
-        let shown = host.borrow().window_shown() && host.borrow().roots.visible(initial.snapshot.id);
+        let shown = host.borrow().can_paint() && host.borrow().roots.visible(initial.snapshot.id);
         let previous = if shown {
             let id = if host.borrow().painted.is_some() { next_presentation(host)? } else { self.last_presentation() };
             paint(&mut self.engine.borrow_mut(), vm, paints, id, initial, if live { Wait::No } else { Wait::Rendered }, &mut paint_timings)?
@@ -142,17 +139,18 @@ impl<'a> Session<'a> {
             Shown { frame: initial, ends: Rc::default(), presentation: self.last_presentation(), tab_bar: Vec::new() }
         };
         title::consider(vm, self.sender, host);
-        let trigger = trigger::Trigger::new(vm, host.borrow().window_shown())?;
+        let trigger = trigger::Trigger::new(vm, host.borrow().can_paint())?;
         if live && shown { live_presentation.submitted(previous.presentation, Instant::now()); }
         if live && host.borrow().roots.active() { live_presentation.changed(); }
-        let first = previous.presentation;
-        host.borrow_mut().on_launch(first, writable.map(|current| move || world::prune(current)));
-        if live_presentation.first_settled(first) { host.borrow_mut().report_ready()?; }
+        // A windowless daemon listens immediately. The oracle transport
+        // has already waited for presentation activation.
+        let keyboard = live && (self.options.server.name.is_none() || self.options.server.frame);
+        host.borrow_mut().on_launch(keyboard, writable.map(|current| move || world::prune(current)))?;
         let view = View { presentation: live_presentation, width, height };
         // A live command's wait parks its turn. The loop resumes it when
         // the wait ends, while other buffers stay live.
         if live { vm.set_host_parking(true); }
-        Ok(CommandLoop { session: self, view, first, previous, trigger, waits: TurnWaits::default(), paint_timings })
+        Ok(CommandLoop { session: self, view, previous, trigger, waits: TurnWaits::default(), paint_timings })
     }
 }
 
