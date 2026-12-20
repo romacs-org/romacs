@@ -1,4 +1,5 @@
 use romacs_display_protocol::px;
+use super::frame_stats::write_message;
 use super::gpu_startup::{PreparedGpu, request_device};
 use super::render_quality::RenderBackendProfile;
 use super::startup::{self, InitialWindowSize, RenderLoopError};
@@ -321,7 +322,7 @@ pub(super) fn composite_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::
     if modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
         return wgpu::CompositeAlphaMode::PreMultiplied;
     }
-    eprintln!("romacs: surface composites {modes:?}, not pre-multiplied alpha; frame transparency renders opaque");
+    write_message(format_args!("romacs: surface composites {modes:?}, not pre-multiplied alpha; frame transparency renders opaque"));
     modes[0]
 }
 
@@ -389,10 +390,10 @@ pub(crate) fn run_render_loop_current_thread(
 
 fn report_adapter(adapter: &wgpu::Adapter, device: &wgpu::Device) -> (wgpu::Backend, RenderBackendProfile) {
     let info = adapter.get_info();
-    eprintln!(
+    write_message(format_args!(
         "romacs: gpu {} backend={:?} type={:?} driver={} driver_info={}",
         info.name, info.backend, info.device_type, info.driver, info.driver_info
-    );
+    ));
     tracing::info!(
         "wgpu adapter: {} (vendor={:04x}, device={:04x}, type={:?}, backend={:?})",
         info.name, info.vendor, info.device, info.device_type, info.backend
@@ -402,11 +403,11 @@ fn report_adapter(adapter: &wgpu::Adapter, device: &wgpu::Device) -> (wgpu::Back
         adapter.get_downlevel_capabilities().flags,
     );
     if !off.is_empty() {
-        eprintln!("romacs: gpu lacks what some features need; off: {}", off.join("; "));
+        write_message(format_args!("romacs: gpu lacks what some features need; off: {}", off.join("; ")));
     }
     let profile = RenderBackendProfile::from_device_type(info.device_type);
     if profile.software {
-        eprintln!(
+        write_message(
             "romacs: WARNING: software GPU adapter; rendering uses the CPU, not native GPU acceleration (intentional for headless oracles)"
         );
     }

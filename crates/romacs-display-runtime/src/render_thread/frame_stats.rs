@@ -369,13 +369,22 @@ pub fn set_frame_diagnostic_writer(write: fn(&[u8])) {
 
 /// VALUE on stderr as one line, in one write.
 pub fn write_line(value: &serde_json::Value) {
-    use std::io::Write;
     let mut line = serde_json::to_vec(value).unwrap_or_default();
     line.push(b'\n');
+    write_record(&line);
+}
+
+/// Text diagnostics share the frame writer, including before the first draw.
+pub(crate) fn write_message(message: impl std::fmt::Display) {
+    write_record(format!("{message}\n").as_bytes());
+}
+
+fn write_record(line: &[u8]) {
+    use std::io::Write;
     if let Some(write) = WRITER.get() {
-        write(&line);
+        write(line);
     } else {
-        let _ = std::io::stderr().lock().write_all(&line);
+        let _ = std::io::stderr().lock().write_all(line);
     }
 }
 

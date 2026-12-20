@@ -560,7 +560,7 @@ fn cycle_ended(submitted: Option<(Instant, u128, u64)>, live: &mut presentation:
 /// (romacs-vm typing.rs, `GuiHost::typing_settled`).
 fn settle_typing(outcomes: Vec<romacs_vm::KeyOutcome>, trace: &mut Option<latency::Trace>) {
     if let Some(trace) = trace {
-        for sample in trace.settled(outcomes) { eprintln!("{sample}"); }
+        for sample in trace.settled(outcomes) { crate::diagnostic_line(&sample); }
     }
 }
 
