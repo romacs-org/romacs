@@ -29,6 +29,7 @@ jobs:
           git diff --check "$BASE" HEAD
           python3 tools/lib/generated_files.py check
           python3 tools/lib/agents_md.py check
+          python3 tools/tests/test_windows_paths.py
           python3 tools/lib/smells.py check-functions --base "$BASE"
 
   linux:
@@ -94,6 +95,7 @@ jobs:
             --skip prim::quit_reach_tests::tree_sitter_visible_retry_keeps_the_callers_stop \
             --skip treesit::query_memo::tests::a_text_is_joined_from_parts_of_its_own_grammar_and_kept \
             --skip treesit::query_memo::tests::one_grammar_shares_and_a_second_load_does_not
+          cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact
           cargo test --locked -p romacs-vm --test all -- buffer_order:: directory_files_and_attributes:: \
             external_surfaces:: fileio:: filesave:: gc_payload:: line_events:: o7m_frozen_code:: \
             process_attributes_darwin:: scaling_fixes:: scanner:: sysname:: world_trace:: \

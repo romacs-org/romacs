@@ -97,12 +97,11 @@ let
       '';
     }
   );
-  linuxWrapArgs =
-    lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-      "--set-default"
-      "VK_DRIVER_FILES"
-      "$(echo ${pkgs.mesa}/share/vulkan/icd.d/*.json | tr ' ' ':')"
-    ];
+  linuxWrapArgs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+    "--set-default"
+    "VK_DRIVER_FILES"
+    "$(echo ${pkgs.mesa}/share/vulkan/icd.d/*.json | tr ' ' ':')"
+  ];
   # makeWrapper arguments, as shell words interpolated into postInstall.
   # They configure the editor process itself: its private library path,
   # runtime root and drivers.
@@ -205,13 +204,13 @@ craneLib.buildPackage (
         bash tools/install-linux-desktop-assets.sh "$out"
       ''}
 
-      # Keep VM2's native CLI name; the desktop command launches the GUI.
-      ln -s romacs-vm-gui "$out/bin/romacs"
-      ln -s romacs "$out/bin/emacs"
-
       wrapProgram "$out/bin/romacs-vm-gui" \
         --run ${lib.escapeShellArg recordOriginalEnvironment} \
         ${lib.concatStringsSep " \\\n        " wrapArgs}
+
+      # Match tools/package-release while keeping the bare VM available.
+      makeWrapper "$out/bin/romacs-vm-gui" "$out/bin/romacs" --add-flag --loadup
+      ln -s romacs "$out/bin/emacs"
 
       # Refuse to produce a package whose runtime Lisp is not the source's:
       # every lisp/ and etc/ file byte-identical, and the
