@@ -17,14 +17,10 @@
   "Bind VAR to a pipe process attached to BUFFER and run BODY.
 BUFFER nil detaches the process.  Delete the process afterwards."
   (declare (indent 2))
-  (let ((own (make-symbol "own")))
-    `(let* ((,var (make-pipe-process :name "url-http-sentinel-test"
-                                     :noquery t))
-            (,own (process-buffer ,var)))
-       (unwind-protect
-           (progn (set-process-buffer ,var ,buffer) ,@body)
-         (delete-process ,var)
-         (kill-buffer ,own)))))
+  `(let ((,var (make-pipe-process :name "url-http-sentinel-test"
+                                  :buffer ,buffer :noquery t)))
+     (unwind-protect (progn ,@body)
+       (delete-process ,var))))
 
 (defmacro url-http-sentinel-tests--recording-callback (calls &rest body)
   "Run BODY, pushing the current buffer onto CALLS on each callback."
