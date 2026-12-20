@@ -138,13 +138,17 @@ none.  `romacs-agent-list' with :parent lists a session's children."
   (romacs-agent-info session :parent))
 
 ;;;###autoload
-(cl-defun romacs-agent-list (&key state parent loaded limit)
-  "Every agent session, loaded or recorded, as a plist (`romacs-agent-info'):
-the loaded first, then the recorded, newest first.  STATE, a state or a
+(cl-defun romacs-agent-list (&key state parent loaded limit ids-only)
+  "List sessions or direct children, including unloaded ones, as plists or IDs.
+Return `romacs-agent-info' plists by default, loaded sessions first,
+then recorded sessions, newest first.  STATE, a state or a
 list of them, keeps those in one (`running', `idle', ...); PARENT, a
 session designator (`romacs-agent-find'), keeps the sessions delegated
 from it; LOADED non-nil keeps those this editor has loaded; LIMIT keeps
-that many.  A PARENT that names no session is a `user-error'."
+that many.  With IDS-ONLY return just the IDs in the same order, e.g.
+(romacs-agent-list :parent id :ids-only t) for direct children including
+unloaded sessions, without attaching them.
+A PARENT that names no session is a `user-error'."
   (let* ((parent-id (and parent (or (romacs-agent-api--id parent)
                                     (user-error "No session %s" parent))))
          (summaries (cond (parent-id (romacs-agent-summaries-under parent-id))
@@ -152,12 +156,17 @@ that many.  A PARENT that names no session is a `user-error'."
                                                     (romacs-agent-sessions))))
                           (t (romacs-agent-summary nil))))
          (states (ensure-list state))
-         (infos (cl-loop for summary in summaries
-                         for info = (romacs-agent-api--info-of summary)
-                         when (and (or (null states) (memq (plist-get info :state) states))
-                                   (or (not loaded) (plist-get info :loaded)))
-                         collect info)))
-    (if limit (seq-take infos limit) infos)))
+         (items (cl-loop for summary in summaries
+                         for id = (romacs-agent-summary-id summary)
+                         when (and (or (null states) (memq (romacs-agent-summary-state summary) states))
+                                   (or (not loaded) (romacs-agent-loaded id)))
+                         collect (if ids-only id (romacs-agent-api--info-of summary)))))
+    (if limit (seq-take items limit) items)))
+
+(put 'romacs-agent-list 'romacs-lint-discovery
+     "For session metadata use (romacs-agent-info ID). For direct child IDs use \
+(romacs-agent-list :parent ID :ids-only t). Includes unloaded sessions without attaching. \
+An unknown parent signals user-error.")
 
 (provide 'romacs-agent-api)
 ;;; romacs-agent-api.el ends here
