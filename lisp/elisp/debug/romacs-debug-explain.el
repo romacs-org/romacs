@@ -1,6 +1,10 @@
 ;;; romacs-debug-explain.el --- Explain errors from the signaling image -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Read the signaling image without loading the library under inspection.
+;; Keep only the explanation after the stack and buffers unwind.
+
 ;;; Code:
 
 (require 'romacs-call)
@@ -106,8 +110,20 @@ The pair counts non-rest parameters even for an &rest definition."
                              (format " (narrowed from 1 to %d)" (1+ (buffer-size))) ""))
           :next "Check both endpoints against (point-min) and (point-max) in the source buffer.")))
 
-(defun romacs-debug-explain (err &optional callee)
-  "Explain ERR in its signaling buffer, using optional frame symbol CALLEE.
+(defun romacs-debug-explain--bounds (callee arguments start end)
+  "Check CALLEE and its ARGUMENTS before treating START and END as positions."
+  (cond
+   ((and (eq callee 'narrow-to-region) (integer-or-marker-p start) (integer-or-marker-p end))
+    (list :cause (format "%s has full bounds 1 to %d."
+                         (romacs-debug-explain--buffer) (1+ (buffer-size)))
+          :next "Check the requested restriction against the full buffer bounds."))
+   ((or (memq callee '(buffer-substring buffer-substring-no-properties insert-buffer-substring))
+        (and (eq callee 'put-text-property) (consp (nthcdr 3 arguments))
+             (null (nth 4 arguments))))
+    (romacs-debug-explain--range start end))))
+
+(defun romacs-debug-explain (err &optional callee arguments)
+  "Explain ERR in its signaling buffer, given CALLEE and evaluated ARGUMENTS.
 Return :cause, :next and optional :guide strings in a plist, or nil."
   (ignore-errors
     (pcase err
@@ -116,13 +132,13 @@ Return :cause, :next and optional :guide strings in a plist, or nil."
          (list :cause (format "%s had buffer-read-only enabled." (romacs-debug-explain--buffer))
                :next "Check (current-buffer) at the write and select the intended writable buffer.")))
       ('(text-read-only)
-       (list :cause (format "Protected text in %s blocked the edit." (romacs-debug-explain--buffer))
+       (list :cause (format "text-read-only was signaled in %s with point at %d."
+                            (romacs-debug-explain--buffer) (point))
              :next "Inspect the read-only property at the edit position and choose a writable region."))
       (`(args-out-of-range ,buffer ,start ,end)
        (when (eq buffer (current-buffer)) (romacs-debug-explain--range start end)))
       (`(args-out-of-range ,start ,end)
-       (when (memq callee '(buffer-substring buffer-substring-no-properties insert-buffer-substring))
-         (romacs-debug-explain--range start end)))
+       (romacs-debug-explain--bounds callee arguments start end))
       (`(wrong-number-of-arguments ,target ,count)
        (romacs-debug-explain--arity target count callee))
       ('(void-function nil)

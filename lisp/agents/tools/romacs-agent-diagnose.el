@@ -103,25 +103,22 @@ A function whose name reads as a secret has its arguments redacted."
            finally return (seq-take (if (eq (car (car (last kept))) 'eval) (butlast kept) kept)
                                     romacs-agent-diagnose--frame-limit)))
 
-(defun romacs-agent-diagnose--callee (frames)
-  "The function FRAMES (`backtrace-frames', the recorder's first) were
-signalled in: the first but `signal', when it is a symbol, else nil."
-  (let ((function (cadr (cl-find-if-not (lambda (frame) (eq (cadr frame) 'signal)) (cdr frames)))))
-    (and (symbolp function) function)))
-
 (defun romacs-agent-diagnose--clip (text limit)
-  "TEXT when a string, cut to LIMIT characters, else nil."
-  (and (stringp text) (truncate-string-to-width text limit nil nil "...")))
+  "Bound TEXT for transport, rejecting sensitive content before clipping."
+  (when (and (stringp text) (not (romacs-agent-diagnose--secret-p text)))
+    (truncate-string-to-width text limit nil nil "...")))
 
-(defun romacs-agent-diagnose--explain (err callee)
-  "Bound the explanation of ERR in CALLEE for the agent response."
+(defun romacs-agent-diagnose--explain (err frames)
+  "Explain ERR in its first named frame, stopping at the evaluator."
   (when-let* (((memq 'error (get (car err) 'error-conditions)))
-              (said (romacs-debug-explain err callee))
+              (frame (cl-find-if-not (lambda (f) (eq (cadr f) 'signal)) (cdr frames)))
+              (said (if (or (not (symbolp (cadr frame)))
+                            (memq (cadr frame) '(eval romacs-mcp-eval-string romacs-agent-diagnose--run)))
+                        (romacs-debug-explain err)
+                      (romacs-debug-explain err (cadr frame) (and (car frame) (nth 2 frame)))))
               (limit romacs-agent-diagnose--explanation-chars)
               (cause (romacs-agent-diagnose--clip (plist-get said :cause) limit))
-              (next (romacs-agent-diagnose--clip (plist-get said :next) limit))
-              (guide-text (or (plist-get said :guide) ""))
-              ((not (romacs-agent-diagnose--secret-p (concat cause next guide-text)))))
+              (next (romacs-agent-diagnose--clip (plist-get said :next) limit)))
     (list :cause cause :next next
           :guide (romacs-agent-diagnose--clip (plist-get said :guide) 96))))
 
@@ -132,7 +129,7 @@ none when they cannot be read, as the signal must go on as it was."
   (let ((frames (ignore-errors (backtrace-frames #'romacs-agent-diagnose--record))))
     (setq romacs-agent-diagnose--frames (ignore-errors (romacs-agent-diagnose--frames-of frames))
           romacs-agent-diagnose--explanation
-          (ignore-errors (romacs-agent-diagnose--explain err (romacs-agent-diagnose--callee frames))))))
+          (ignore-errors (romacs-agent-diagnose--explain err frames)))))
 
 (defun romacs-agent-diagnose--run (run)
   "Call RUN, keeping the frames of a signal that leaves it."

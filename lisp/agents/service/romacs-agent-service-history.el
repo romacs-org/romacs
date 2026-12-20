@@ -449,6 +449,9 @@ Stops at UPTO or `romacs-agent-service--history-bytes'."
 
 (defun romacs-agent-service-history-read (rpc ops session upto after turns records)
   "Serve SESSION's history for RPC through OPS.
+OPS is the service callback plist.  Its :epoch function is called
+with SESSION before reading any history.  See `romacs-agent-service'
+for the callbacks and budgets supplied by the service.
 Returns either a JSON-RPC reply hash-table or an async responder function."
   (let* ((epoch (funcall (plist-get ops :epoch) session))
          (dir (romacs-agent-dir session))

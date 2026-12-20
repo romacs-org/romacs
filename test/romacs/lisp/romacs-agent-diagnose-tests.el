@@ -240,7 +240,7 @@ too long to leave it room goes alone."
 unwinds, with the error and its callee, and answers the diagnosis."
   (let (seen)
     (romacs-agent-diagnose-tests--explaining
-        (lambda (err &optional callee)
+        (lambda (err &optional callee _args)
           (setq seen (list err callee
                            (and (cl-find-if (lambda (frame) (eq (cadr frame) 'romacs-agent-diagnose-tests--two))
                                             (backtrace-frames))
@@ -265,7 +265,7 @@ unwinds, with the error and its callee, and answers the diagnosis."
   "A specialized hint answers before the explanation; the explanation
 answers before a guess from a name."
   (romacs-agent-diagnose-tests--explaining
-      (lambda (_err _callee) (list :cause "IMAGE-FACT" :next "IMAGE-STEP"))
+      (lambda (_err &optional _callee _args) (list :cause "IMAGE-FACT" :next "IMAGE-STEP"))
     (pcase-let ((`(,_ ,_ ,data) (romacs-agent-diagnose-tests--eval "(romacs-agent-title \"Fix the build\")")))
       (should (string-match-p "id or title was given" (plist-get data :likelyCause))))
     (pcase-let ((`(,_ ,_ ,data) (romacs-agent-diagnose-tests--eval "(sleep-for 0.5)" 100)))
@@ -340,5 +340,35 @@ error and its diagnosis as they were, within their size."
     (pcase-let ((`(,text ,_ ,data) (romacs-agent-diagnose-tests--eval "(car 1)")))
       (should-not (plist-get data :likelyCause))
       (should-not (string-search "T27-CANARY" text)))))
+
+(ert-deftest romacs-agent-diagnose-property-target ()
+  "The same bad range can name positions in a buffer or indices in a string."
+  (dolist (target '("" " \"abc\""))
+    (let* ((code (format "(with-temp-buffer (put-text-property 1 15 'foo t%s))" target))
+           (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+      (should (equal (plist-get data :error) "args-out-of-range"))
+      (if (equal target "")
+          (should (string-search "positions 1 to 1" (plist-get data :likelyCause)))
+        (should-not (plist-get data :likelyCause))))))
+
+(ert-deftest romacs-agent-diagnose-manual-text-error ()
+  "Point at signal time need not be the position of a failed edit."
+  (let* ((code "(with-temp-buffer (insert \"abc\") (signal 'text-read-only nil))")
+         (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+    (should (string-search "point at 4" (plist-get data :likelyCause)))
+    (should-not (string-search "blocked" (plist-get data :likelyCause)))))
+
+(ert-deftest romacs-agent-diagnose-before-clipping ()
+  (let ((hint (concat (make-string 355 ?a) " CANARY is my password")))
+    (cl-letf (((symbol-plist 'romacs-test-private) (list 'romacs-lint-hint hint)))
+      (let ((answer (romacs-agent-diagnose-tests--eval "(romacs-test-private)")))
+        (should (equal (plist-get (nth 2 answer) :error) "void-function"))
+        (should-not (string-search "CANARY" (car answer)))))))
+
+(ert-deftest romacs-agent-diagnose-no-evaluator-blame ()
+  (let ((data (nth 2 (romacs-agent-diagnose-tests--eval "(funcall nil 1)"))))
+    (should (string-search "nil" (plist-get data :likelyCause)))
+    (should-not (string-search "eval" (plist-get data :nextStep)))
+    (should-not (plist-get data :devGuideQuery))))
 
 ;;; romacs-agent-diagnose-tests.el ends here

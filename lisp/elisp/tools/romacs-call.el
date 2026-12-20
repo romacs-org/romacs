@@ -1,6 +1,9 @@
 ;;; romacs-call.el --- Inspect loaded function signatures and caller guidance -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Shared queries for the linter and debugger. Autoloads stay dormant.
+
 ;;; Code:
 
 (defun romacs-call-arity (function)

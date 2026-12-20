@@ -24,7 +24,7 @@
         calls)
     (with-temp-buffer
       (cl-letf (((symbol-function 'romacs-debug-explain)
-                 (lambda (error-data &optional callee)
+                 (lambda (error-data &optional callee _args)
                    (push (list (current-buffer) error-data callee) calls)
                    '(:cause "Two arguments required." :next "Supply both."
                      :guide "hidden"))))
@@ -48,14 +48,14 @@
   (let ((signal-frame (backtrace-make-frame :fun 'signal))
         (named (backtrace-make-frame :fun 'example))
         (anonymous (backtrace-make-frame :fun '(lambda () nil))))
-    (should (eq (romacs-debug-header--callee (list signal-frame named)) 'example))
-    (should-not (romacs-debug-header--callee (list signal-frame anonymous named)))
-    (should-not (romacs-debug-header--callee nil))))
+    (should (eq (romacs-debug-header--frame (list signal-frame named)) named))
+    (should-not (romacs-debug-header--frame (list signal-frame anonymous named)))
+    (should-not (romacs-debug-header--frame nil))))
 
 (ert-deftest romacs-debug-header-fallback ()
   (let (calls)
     (cl-letf (((symbol-function 'romacs-debug-explain)
-               (lambda (err &optional _callee)
+               (lambda (err &optional _callee _args)
                  (push err calls)
                  (when (eq (car err) 'error) (error "Unavailable")))))
       (dolist (reason '((error (void-variable x)) (error (error "oops")) (debug)))

@@ -2,26 +2,31 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;;; Commentary:
+;; Keep the explanation with the header so redisplay never recomputes it.
+
 ;;; Code:
 
 (require 'backtrace)
 
 (declare-function debugger--insert-header "debug" (args))
-(declare-function romacs-debug-explain "romacs-debug-explain" (err &optional callee))
+(declare-function romacs-debug-explain "romacs-debug-explain" (err &optional callee arguments))
 
-(defun romacs-debug-header--callee (frames)
-  "Return the first non-signal function in FRAMES if named."
+(defun romacs-debug-header--frame (frames)
+  "Return the first non-signal frame in FRAMES if named."
   (while (and frames (eq (backtrace-frame-fun (car frames)) 'signal))
     (setq frames (cdr frames)))
   (let ((fun (and frames (backtrace-frame-fun (car frames)))))
-    (and (symbolp fun) fun)))
+    (and (symbolp fun) (not (eq fun 'eval)) (car frames))))
 
-(defun romacs-debug-header--hint (err buffer callee)
-  "Explain ERR in BUFFER with possible CALLEE, or return nil on failure."
+(defun romacs-debug-header--hint (err buffer frame)
+  "Explain ERR in BUFFER with possible FRAME, or return nil on failure."
   (ignore-errors
     (with-current-buffer buffer
       (require 'romacs-debug-explain)
-      (when-let* ((hint (romacs-debug-explain err callee))
+      (when-let* ((hint (romacs-debug-explain
+                         err (and frame (backtrace-frame-fun frame))
+                         (and frame (backtrace-frame-evald frame) (backtrace-frame-args frame))))
                   (cause (plist-get hint :cause))
                   (next (plist-get hint :next)))
         (concat "  " (substring-no-properties cause)
@@ -32,7 +37,7 @@
 Capture the explanation once so redrawing the backtrace keeps it."
   (let ((hint (when (eq (car args) 'error)
                 (romacs-debug-header--hint
-                 (cadr args) buffer (romacs-debug-header--callee backtrace-frames)))))
+                 (cadr args) buffer (romacs-debug-header--frame backtrace-frames)))))
     (lambda ()
       (debugger--insert-header args)
       (when hint (insert hint)))))
