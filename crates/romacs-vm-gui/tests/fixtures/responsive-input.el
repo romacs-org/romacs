@@ -569,6 +569,13 @@ Nothing else is scheduled, so the editor is idle until the output arrives."
   (interactive)
   (kill-emacs 0))
 
+(defun resp-ready ()
+  ;; Source boot belongs to setup.  The journey must exercise editing
+  ;; during the computation, even when starting a worker takes longer.
+  (if (and (resp-eval-mode-p) (not (isolate-idle-worker nil)))
+      (run-at-time 0.02 nil #'resp-ready)
+    (resp-write-whole "ready" (format "%d\n" (frame-pixel-width)))))
+
 (defun resp-setup ()
   (delete-other-windows)
   (setq resp-buf-a (get-buffer-create "*resp-A*"))
@@ -607,6 +614,7 @@ Nothing else is scheduled, so the editor is idle until the output arrives."
   (setq command-error-function #'resp-command-error)
   (add-hook 'pre-command-hook #'resp-pre-command)
   (add-hook 'post-command-hook #'resp-post-command)
-  (resp-write-whole "ready" (format "%d\n" (frame-pixel-width))))
+  (when (resp-eval-mode-p) (isolate-warm nil))
+  (resp-ready))
 
 (run-at-time 0 nil #'resp-setup)
