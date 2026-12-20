@@ -3652,6 +3652,46 @@ def real_program(name):
     return name
 
 
+class TourAgents(Agents):
+    """Keep the live protocol evidence that a chat snapshot can omit."""
+
+    def up(self):
+        super().up()
+        self.eval("""(progn
+          (defvar tour-records (make-hash-table :test 'equal))
+          (advice-add 'romacs-agent--apply-attachment-record :before
+            (lambda (session _process record)
+              (let* ((seq (and (hash-table-p record) (gethash "seq" record)))
+                     (id (romacs-agent-id session))
+                     (seen (gethash id tour-records))
+                     (input (and seq (gethash "in" record)))
+                     (out (and seq (gethash "out" record))))
+                (when (and (integerp seq) (or (null seen) (> seq (gethash "seq" (car seen))))
+                           (or (romacs-agent--note-p record "run")
+                               (and (hash-table-p input)
+                                    (or (equal (gethash "type" input) "control_request")
+                                        (equal (gethash "method" input) "turn/start")))
+                               (and (hash-table-p out)
+                                    (member (gethash "type" out) '("assistant" "user" "result" "control_response")))))
+                  (puthash id (cons record seen) tour-records)))))
+          t)""")
+
+    def records(self, sid):
+        """Read a stable snapshot in chunks within the client's print limit."""
+        size = int(self.eval(f"""(progn
+          (setq tour-json (decode-coding-string
+            (json-serialize (vconcat (reverse (gethash {lisp_text(sid)} tour-records)))) 'utf-8))
+          (length tour-json))"""))
+        try:
+            chunks = []
+            for start in range(0, size, 16384):
+                part = self.eval(f'(substring tour-json {start} {min(start + 16384, size)})')
+                chunks.append(parity_live.read_sexp(part))
+            return json.loads(''.join(chunks))
+        finally:
+            self.eval('(setq tour-json nil)')
+
+
 def real(args, base):
     """A real Claude Code session (--claude-model, default haiku) in an
     isolated Romacs calls every Romacs MCP tool, each result checked, and
@@ -3659,7 +3699,7 @@ def real(args, base):
     tiny diff through romacs_delegate_task.  Costs money: not a default
     workflow.  The instances use the real configuration directories
     (--claude-config, --codex-home) for their logins."""
-    a = Agents(args, base, 'rl')
+    a = TourAgents(args, base, 'rl')
     try:
         a.up()
         a.providers([('claude', args.claude_config, args.claude_program or real_program('claude'), ['--model', args.claude_model]),
@@ -3673,12 +3713,13 @@ def real(args, base):
                       'at an error. Then reply DONE.\n' + plan)
 
         def allow():
-            a.eval(f'(let ((s {a.s(sid)})) (dolist (id (hash-table-keys (romacs-agent-approvals s))) '
-                   '(romacs-agent-respond s id t)) t)')
-            return a.state(sid)
-        until(lambda: allow() == 'idle', 900, 'the tour')
+            return a.eval(f'(let ((s {a.s(sid)})) (dolist (id (hash-table-keys (romacs-agent-approvals s))) '
+                          '(romacs-agent-respond s id t)) '
+                          "(and (eq (romacs-agent-state s) 'idle) (> (romacs-agent-completed-seq s) 0)))") == 't'
+        until(allow, 900, 'the tour')
+        records = a.records(sid)
         uses, outputs = {}, {}
-        for record in a.journal(sid):
+        for record in records:
             out = record.get('out') if isinstance(record.get('out'), dict) else {}
             content = (out.get('message') or {}).get('content')
             if out.get('type') == 'assistant' and isinstance(content, list):
@@ -3694,7 +3735,7 @@ def real(args, base):
         checked = {tool: tool in outputs and bool(outputs[tool][1]) == (tool in REFUSED_IN_TOUR) and check(outputs[tool][0])
                    for tool, _, check in steps}
         missing = missing_tools(offered(a), checked)
-        cost = [r['out'].get('total_cost_usd') for r in a.journal(sid)
+        cost = [r['out'].get('total_cost_usd') for r in records
                 if isinstance(r.get('out'), dict) and r['out'].get('type') == 'result']
         review = outputs.get('romacs_delegate_task', ('', None))[0]
         result = {'checked': checked, 'not_in_tour': missing, 'review': review[:600], 'claude_cost': cost,
@@ -4545,10 +4586,10 @@ def select(args, base):
 
 def select_real(args, base):
     """`select' on the real harnesses: Claude Code (--claude-model) from
-    effort low to medium between two turns, both control requests confirmed
+    effort low to medium between two turns, the control request confirmed
     and the second turn answered; Codex (--codex-model) over two turns, the
     second's turn/start carrying the new effort.  Costs money: not a default workflow."""
-    a = Agents(args, base, 'sr')
+    a = TourAgents(args, base, 'sr')
     try:
         a.up()
         a.work.mkdir(parents=True, exist_ok=True)
@@ -4573,27 +4614,29 @@ def select_real(args, base):
         a.eval(f'(romacs-agent-select {a.s(sid)} {lisp_text(args.claude_model)} "medium")')
         until(lambda: a.eval(f'(romacs-agent-pending-selection {a.s(sid)})') == 'nil', 30, 'selection confirmed')
         turn(sid, 'Reply with only the word BRAVO.', 'BRAVO')
-        records = a.journal(sid)
+        records = a.records(sid)
+        results = [r['out'] for r in records if r.get('out', {}).get('type') == 'result']
+        if len(results) != 2:
+            raise RuntimeError(f'expected two Claude turn results, captured {len(results)}')
+        requests = [r['in'] for r in records if r.get('in', {}).get('request', {}).get('subtype') == 'apply_flag_settings']
+        answers = [r['out']['response'] for r in records if r.get('out', {}).get('type') == 'control_response'
+                   and str(r['out']['response'].get('request_id', '')).startswith('romacs-select')]
         result['claude'] = {
-            'written': [r['in']['request'] for r in records if isinstance(r.get('in'), dict)
-                        and r['in'].get('request', {}).get('subtype') == 'apply_flag_settings'],
-            'answers': [r['out']['response'].get('subtype') for r in records if isinstance(r.get('out'), dict)
-                        and r['out'].get('type') == 'control_response'
-                        and str(r['out']['response'].get('request_id', '')).startswith('romacs-select')],
-            'runs': sum(1 for r in records if r.get('note', {}).get('type') == 'run') if records else 0,
-            'models': [sorted(r['out'].get('modelUsage', {})) for r in records if isinstance(r.get('out'), dict)
-                       and r['out'].get('type') == 'result'],
-            'cost': [r['out'].get('total_cost_usd') for r in records if isinstance(r.get('out'), dict)
-                     and r['out'].get('type') == 'result'][-1]}
+            'written': [req['request'] for req in requests],
+            'answers': [answer.get('subtype') for answer in answers],
+            'runs': sum(1 for r in records if r.get('note', {}).get('type') == 'run'),
+            'models': [sorted(r.get('modelUsage', {})) for r in results],
+            'cost': results[-1].get('total_cost_usd')}
 
         run = start('codex', args.codex_model, 'low', 'Reply with only the word CHARLIE.', 'CHARLIE')
         a.eval(f'(romacs-agent-select {a.s(run)} {lisp_text(args.codex_model)} "medium")')
         turn(run, 'Reply with only the word DELTA.', 'DELTA')
-        result['codex'] = {'efforts': [r['in']['params'].get('effort') for r in a.journal(run)
+        result['codex'] = {'efforts': [r['in']['params'].get('effort') for r in a.records(run)
                                        if isinstance(r.get('in'), dict) and r['in'].get('method') == 'turn/start']}
         c = result['claude']
         result['ok'] = (c['written'] == [{'subtype': 'apply_flag_settings', 'settings': {'effortLevel': 'medium'}}]
                         and c['answers'] == ['success'] and c['runs'] == 1
+                        and requests[0]['request_id'] == answers[0]['request_id']
                         and result['codex']['efforts'] == ['low', 'medium'])
         return result
     finally:
@@ -4710,7 +4753,7 @@ def history_real(args, base):
     directories, are listed on the home page, resumed through the harness's
     own resume, and asked what they were told before.  Costs money: not a
     default workflow.  Leaves the two conversations in those directories."""
-    a = Agents(args, base, 'hr')
+    a = TourAgents(args, base, 'hr')
     try:
         a.up()
         a.work.mkdir(parents=True, exist_ok=True)
@@ -4746,7 +4789,7 @@ def history_real(args, base):
             a.idle(sid, 60)
             answers[word] = a.eval(f'(romacs-agent-reply {a.s(sid)})')
         chats = {word: a.chat(ids[ident])[:600] for ident, word in ((cid, 'PAPAYA'), (tid, 'MANGO'))}
-        cost = [r['out'].get('total_cost_usd') for r in a.journal(ids[cid])
+        cost = [r['out'].get('total_cost_usd') for r in a.records(ids[cid])
                 if isinstance(r.get('out'), dict) and r['out'].get('type') == 'result']
         result = {'claude_session': cid, 'codex_thread': tid, 'answers': answers, 'chats': chats, 'claude_cost': cost,
                   'listed': [line for line in home.splitlines() if 'Remember the word' in line]}
