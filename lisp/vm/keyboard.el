@@ -217,6 +217,11 @@ command's binds it.")
 ;; (romacs-pointer PREFIX BASE X Y LINES AGE) from the pointer
 ;; (command.rs `PointerEvent'), and these make it GNU's event.
 
+(defun internal--track-mouse (bodyfun)
+  "Call BODYFUN with mouse movement events enabled."
+  (let ((track-mouse t))
+    (funcall bodyfun)))
+
 (defvar romacs--pointer-last nil
   "The last button press or wheel turn, for counting clicks: (BASE FRAME X
 Y TIME COUNT), keyboard.c's button_down_time and double_click_count.")
@@ -282,9 +287,11 @@ line (`romacs--band-string-at')."
 
 (defun romacs--pointer-event (pointer)
   "The mouse event of host event POINTER, (romacs-pointer PREFIX BASE X Y
-LINES AGE), or nil where no window shows: GNU's (NAME POSITION [COUNT
-[LINES]]).  A release where its press was is a click, a drag elsewhere; a
-wheel counts its turns in the same time as clicks."
+LINES AGE), as GNU's (NAME POSITION [COUNT [LINES]]).
+Outside a window a matching release ends a synchronous mouse read
+without generating a drag command for the command loop.
+A release where its press was is a click.  A wheel counts its turns
+in the same time as clicks."
   (let* ((prefix (nth 1 pointer)) (base (nth 2 pointer))
          (x (nth 3 pointer)) (y (nth 4 pointer)) (lines (nth 5 pointer))
          (time (- (truncate (* 1000 (float-time))) (or (nth 6 pointer) 0)))
@@ -294,7 +301,8 @@ wheel counts its turns in the same time as clicks."
                      ;; A release ends its press, wherever it comes.
                      (when press (setq romacs--pointer-pressed (assoc-delete-all text romacs--pointer-pressed)))
                      (posn-at-x-y (max -1 x) (max -1 y) (romacs--pointer-frame)))))
-    (when (nth 1 position)
+    (when (or (nth 1 position)
+              (and press track-mouse (not romacs--reading-command-keys)))
       (setcar (nthcdr 3 position) time)
       ;; A wheel over a band has no use for its string.
       (when (and (memq (nth 1 position) '(tab-line mode-line header-line)) (not (string-prefix-p "wheel-" text)))
@@ -314,17 +322,23 @@ wheel counts its turns in the same time as clicks."
           (append (list (romacs--pointer-name prefix count text) position)
                   (and (or (> count 1) (> lines 1)) (list count))
                   (and (> lines 1) (list lines)))))
-       (t
-        (let ((count (or (nth 3 press) 1)))
-          (cond
-           ;; A press elsewhere (a bar's): the button came up, as GNU
-           ;; ignores it.
-           ((null press) nil)
-           ((or (>= (abs (- x (nth 1 press))) double-click-fuzz)
-                (>= (abs (- y (nth 2 press))) double-click-fuzz))
-            (list (romacs--pointer-name prefix count (concat "drag-" text)) (car press) position count))
-           (t (append (list (romacs--pointer-name prefix count text) position)
-                      (and (> count 1) (list count)))))))))))
+       (press (romacs--pointer-release prefix text press position x y))))))
+
+(defun romacs--pointer-release (prefix text press position x y)
+  "Finish PRESS of button TEXT at POSITION (X, Y), with modifiers PREFIX."
+  (let ((count (nth 3 press)))
+    (cond
+     ;; A plain `read-key' tracker can replay a drag as a command.  Cancel
+     ;; outside every window.  Raw readers such as widgets need the posn.
+     ((and (null (nth 1 position)) (eq track-mouse t)
+           (boundp 'read-key-empty-map) (eq overriding-local-map read-key-empty-map))
+      'mouse-cancel)
+     ((or (null (nth 1 position))
+          (>= (abs (- x (nth 1 press))) double-click-fuzz)
+          (>= (abs (- y (nth 2 press))) double-click-fuzz))
+      (list (romacs--pointer-name prefix count (concat "drag-" text)) (car press) position count))
+     (t (append (list (romacs--pointer-name prefix count text) position)
+                (and (> count 1) (list count)))))))
 
 (defvar romacs--queue-transport nil
   "Non-nil while an embedder's transport runs a command from the events it

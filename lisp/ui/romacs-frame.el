@@ -165,6 +165,23 @@ else the record's KEY, on a graphic display only."
   "Return the visual class of DISPLAY."
   (romacs-display-get :visual-class))
 
+(defun romacs-frame--scroll-bar-size (frame)
+  "Return zero for either dimension since Romacs draws no scroll bars.
+Like GNU's frame size queries, accept nil and deleted frames."
+  (unless (or (null frame) (framep frame))
+    (signal 'wrong-type-argument (list 'framep frame)))
+  0)
+
+(defun frame-scroll-bar-width (&optional frame)
+  "Return the width in pixels of FRAME's vertical scroll bar.
+FRAME defaults to the selected frame."
+  (romacs-frame--scroll-bar-size frame))
+
+(defun frame-scroll-bar-height (&optional frame)
+  "Return the height in pixels of FRAME's horizontal scroll bar.
+FRAME defaults to the selected frame."
+  (romacs-frame--scroll-bar-size frame))
+
 (defun romacs-frame--window-failed (event)
   "Restore another frame when EVENT reports a failed native window.
 Keep a visible peer if possible.  Never treat a failed window as a

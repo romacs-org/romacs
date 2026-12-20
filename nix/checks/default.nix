@@ -53,11 +53,7 @@ let
         test -x ${checkedPackage}/bin/romacs-vm-gui
         test -x ${checkedPackage}/bin/.romacs-vm-gui-wrapped
         test ! -L ${checkedPackage}/bin/romacs-vm
-        for launcher in romacs emacs; do
-          test -L ${checkedPackage}/bin/$launcher
-          test "$(readlink -e ${checkedPackage}/bin/$launcher)" \
-            = "${checkedPackage}/bin/romacs-vm-gui"
-        done
+        test "$(readlink -e ${checkedPackage}/bin/emacs)" = "${checkedPackage}/bin/romacs"
         # Inspect launch paths without starting a GUI in the build sandbox.
         grep -Fq '${checkedPackage}/bin/.romacs-vm-gui-wrapped' \
           ${checkedPackage}/bin/romacs-vm-gui
@@ -89,6 +85,21 @@ let
 
         export HOME="$TMPDIR/clean-home"
         mkdir -p "$HOME"
+        # Only a live --loadup launch reports the source boot before it
+        # finds no display. Batch loads Lisp even without the flag.
+        for program in romacs romacs-vm-gui; do
+          if ROMACS_WORLD=off ${checkedPackage}/bin/$program 2>"$program.log"; then
+            exit 1
+          fi
+          grep -Fq 'No display available' "$program.log"
+        done
+        grep -Fq 'ROMACS_WORLD=off' romacs.log
+        if grep -Fq 'ROMACS_WORLD=off' romacs-vm-gui.log; then
+          echo 'romacs-vm-gui must start without --loadup' >&2
+          exit 1
+        fi
+        test "$(${checkedPackage}/bin/emacs --batch --eval '(princ (featurep (quote simple)))')" = t
+
         test "$(printf '%s\n' '(+ 20 22)' | ${checkedPackage}/bin/romacs-vm --source)" = 42
         test "$(printf '%s\n' '["+",20,22]' | ${checkedPackage}/bin/romacs-vm)" = 42
 

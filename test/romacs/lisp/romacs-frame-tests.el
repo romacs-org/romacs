@@ -1,9 +1,40 @@
-;;; romacs-frame-tests.el --- Monitor membership  -*- lexical-binding: t; -*-
+;;; romacs-frame-tests.el --- Frame geometry and monitors  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-frame)
+(require 'which-key)
+
+(ert-deftest romacs-frame-scroll-bar-dimensions ()
+  (let ((child (romacs--create-frame `((parent-frame . ,(selected-frame))))))
+    (unwind-protect
+        (progn
+          (should (= (frame-scroll-bar-width) (window-scroll-bar-width) 0))
+          (should (= (frame-scroll-bar-height) (window-scroll-bar-height) 0))
+          (dolist (query '(frame-scroll-bar-width frame-scroll-bar-height))
+            (should (zerop (funcall query nil)))
+            (should (zerop (funcall query child)))
+            (should (equal (should-error (funcall query 1))
+                           '(wrong-type-argument framep 1)))))
+      (delete-frame child t))
+    (should (zerop (frame-scroll-bar-width child)))
+    (should (zerop (frame-scroll-bar-height child)))))
+
+(ert-deftest romacs-frame-which-key-prefix-side-window ()
+  (let ((which-key-popup-type 'side-window)
+        (which-key-side-window-location 'bottom)
+        (which-key-allow-imprecise-window-fit t)
+        (which-key-this-command-keys-function (lambda () (kbd "C-x")))
+        (this-command nil))
+    (unwind-protect
+        (progn
+          (which-key--update)
+          (let ((window (get-buffer-window which-key--buffer)))
+            (should (window-live-p window))
+            (should (eq (window-parameter window 'window-side) 'bottom))
+            (should (> (buffer-size which-key--buffer) 0))))
+      (which-key--hide-popup))))
 
 (ert-deftest romacs-frame-monitor-membership-before-and-after-surface-enter ()
   "A root and its child stay together, even before the first surface enter."
