@@ -62,6 +62,37 @@ impl Leaf<'_> {
     pub(crate) fn string_order(&self, a: Value, b: Value) -> std::result::Result<std::cmp::Ordering, Fault> {
         self.with_text(a, |a| self.with_text(b, |b| a.chars().cmp(b.chars())))?
     }
+    /// Compare long prefixes by character, including when one side is
+    /// unibyte. Release the two views before raising the quit.
+    pub(crate) fn string_order_polled(&mut self, a: Value, b: Value) -> std::result::Result<std::cmp::Ordering, Fault> {
+        use std::cmp::Ordering;
+        const PART: usize = 1 << 14;
+        let order = self.with_text(a, |x| self.with_text(b, |y| {
+            let common = x.len().min(y.len());
+            if common <= PART { return Some(x.chars().cmp(y.chars())); }
+            // For two strings with one byte per character, byte order
+            // is character order, even across ASCII and unibyte text.
+            if x.len() == x.bytes.len() && y.len() == y.bytes.len() {
+                for start in (0..common).step_by(PART) {
+                    if start != 0 && self.vm.native_stop_due() { return None; }
+                    let end = common.min(start + PART);
+                    let order = x.bytes[start..end].cmp(&y.bytes[start..end]);
+                    if order != Ordering::Equal { return Some(order); }
+                }
+                return Some(x.len().cmp(&y.len()));
+            }
+            let (mut left, mut right) = (x.chars(), y.chars());
+            for start in (0..common).step_by(PART) {
+                if start != 0 && self.vm.native_stop_due() { return None; }
+                let order = left.by_ref().take(PART).cmp(right.by_ref().take(PART));
+                if order != Ordering::Equal { return Some(order); }
+            }
+            Some(x.len().cmp(&y.len()))
+        }))??;
+        if let Some(order) = order { return Ok(order); }
+        self.native_poll()?;
+        self.string_order(a, b)
+    }
     /// GNU string-equal's test (fns.c:339) on V and W as text, a symbol by
     /// its name: the same character count, byte count and bytes, read in
     /// place, with nothing copied but an escaped symbol name's decoding.

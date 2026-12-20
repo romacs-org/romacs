@@ -457,3 +457,58 @@ fn leaf_poll_nthcdr_and_length_comparisons() {
     reaches("length>", "(progn (setq c (make-list 20000 1)) (setcdr (nthcdr 19999 c) c))",
             "(list c (1+ most-positive-fixnum))", "(consp c)");
 }
+
+#[test]
+fn long_string_comparisons_quit_inside_a_prefix() {
+    let bytes = r#"(setq a (make-string 300000 ?x) b (concat a "b"))"#;
+    reaches("string-lessp", bytes, "(list a b)", "(and (string-lessp a b) (not (string-lessp b a)))");
+    let setup = r#"(progn (setq a (make-string 300000 ?λ) b (concat a "b") v (vector b a)))"#;
+    reaches("string-lessp", setup, "(list a b)", "(string-lessp a b)");
+    reaches("sort", setup, "(list v #'string-lessp)", "(and (eq (aref v 0) b) (eq (aref v 1) a))");
+    reaches("sort", setup, "(list v #'value<)", "(equal (sort v #'value<) (vector a b))");
+}
+
+#[test]
+fn width_quits_inside_a_single_character() {
+    let setup = "(progn (put 'display-table 'char-table-extra-slots 18)
+        (setq buffer-display-table (make-char-table 'display-table nil))
+        (aset buffer-display-table ?X (make-vector 5000 65)))";
+    reaches("char-width", setup, "(list ?X)", "(= (char-width ?X) 5000)");
+    reaches("string-width", setup, "(list \"X\")", "(= (string-width \"X\") 5000)");
+    let rules = "(progn (setq composition-function-table (make-char-table nil))
+        (aset composition-function-table ?é (make-list 5000 [nil 1 ignore])))";
+    reaches("string-width", rules, "(list \"é\")", "(= (string-width \"é\") 1)");
+}
+
+/// Enter the continuation after the one predicate call. With the identifier
+/// last, all numbers have passed and only the result list remains to build.
+#[test]
+fn a_resumed_capture_quits_during_predicates_and_result_assembly() {
+    use crate::prim::leaf::treesit::Next;
+    for source in ["int x; int a[] = {NUMBERS};", "int a[] = {NUMBERS}; int x;"] {
+        let (mut vm, signal) = busy_vm();
+        let text = source.replace("NUMBERS", &vec!["1"; 3000].join(","));
+        let root = eval(&mut vm, &format!("(progn (insert {text:?}) (treesit-parser-root-node (treesit-parser-create 'c)))"));
+        let mut cx = Leaf::new(&mut vm);
+        let query = cx.string(r#"((identifier) @i (#eq? @i "x") (#pred? identity @i)) (number_literal) @n"#);
+        let Ok(Next::Call { task, .. }) = cx.ts_capture(root, query, Value::NIL, Value::NIL, Value::NIL, Value::TRUE) else {
+            panic!("the query calls the predicate once");
+        };
+        assert!(signal.interrupt());
+        let outcome = cx.ts_capture_resume(task, Value::TRUE).map(|_| Value::NIL);
+        assert!(quit_signalled(&mut vm, &outcome), "{source}");
+        assert!(!signal.due());
+    }
+}
+
+#[test]
+fn completion_quits_even_when_no_prefix_matches() {
+    reaches("all-completions", r#"(setq names (make-list 20000 "a"))"#,
+            r#"(list "b" names)"#, "(= (length names) 20000)");
+}
+
+#[test]
+fn skip_quits_while_parsing_the_set_before_any_motion() {
+    reaches("skip-chars-forward", r#"(setq chars (apply #'concat (make-list 20000 "[:")))"#,
+            "(list chars)", "(= (point) (point-max))");
+}

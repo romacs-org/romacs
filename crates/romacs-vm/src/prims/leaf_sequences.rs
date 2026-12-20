@@ -320,7 +320,7 @@ fn sort_native(cx: &mut Leaf<'_>, state: &[Value]) -> std::result::Result<Option
     // as GNU's stable sort keeps them for any predicate.
     match native {
         // Validated above, so the comparison cannot fail.
-        Native::Strings => { let run = string_run(cx, &keys); sort_polled(cx, &mut order, run, |cx, a, b| cx.string_order(keys[*a], keys[*b]).unwrap_or(std::cmp::Ordering::Equal))?; }
+        Native::Strings => sort_strings(cx, &mut order, &keys)?,
         Native::Ascending => { let ints = ints(); sort_polled(cx, &mut order, SORT_RUN, |_, a, b| ints[*a].cmp(&ints[*b]))?; }
         Native::Descending => { let ints = ints(); sort_polled(cx, &mut order, SORT_RUN, |_, a, b| ints[*b].cmp(&ints[*a]))?; }
     }
@@ -333,13 +333,27 @@ fn sort_native(cx: &mut Leaf<'_>, state: &[Value]) -> std::result::Result<Option
     }
     Ok(Some(sorted))
 }
-/// The strings a sort's run holds between two polls: [`STRING_RUN`] for
-/// short keys, fewer as the longest key grows, since a comparison reads up
-/// to the shorter key and a run may gather the longest ones, down to one
-/// for keys of megabytes (romacs#345). A single comparison is not polled.
-fn string_run(cx: &Leaf<'_>, keys: &[Value]) -> usize {
+/// Keep short keys on the bounded run sort. For keys larger than a
+/// whole run, timsort asks for each comparison separately, so a quit
+/// inside one can escape without returning a false ordering to `sort_by`.
+fn sort_strings(cx: &mut Leaf<'_>, order: &mut Vec<usize>, keys: &[Value]) -> std::result::Result<(), Fault> {
     let longest = keys.iter().map(|&k| cx.with_text(k, |text| text.bytes.len()).unwrap_or(0)).max().unwrap_or(0);
-    (STRING_BYTES / longest.max(1)).clamp(1, STRING_RUN)
+    if longest <= STRING_BYTES {
+        let run = (STRING_BYTES / longest.max(1)).min(STRING_RUN);
+        return sort_polled(cx, order, run, |cx, a, b| cx.string_order(keys[*a], keys[*b]).unwrap_or(Ordering::Equal));
+    }
+    let n = order.len();
+    let mut stack = vec![Value::expect_fixnum(0); TimSort::stack(n)];
+    order.resize(n + TimSort::scratch(n), 0);
+    let (mut machine, mut need) = TimSort::start(n);
+    let mut steps = crate::quit::Steps::default();
+    while let Need::Compare(x, y) = need {
+        if steps.tick() { cx.native_poll()?; }
+        let less = cx.string_order_polled(keys[order[x]], keys[order[y]])?.is_lt();
+        need = machine.resume(&mut Slices { v: order, stack: &mut stack }, less);
+    }
+    order.truncate(n);
+    Ok(())
 }
 /// The input sorted as VALUES, its items in order: written in place, or
 /// a new list or vector.

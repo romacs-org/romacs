@@ -293,6 +293,7 @@ fn coding_conversion_quits_between_chunks() {
                    (setq utf8-bytes (encode-coding-string s 'utf-8)))";
     reaches("encode-coding-string", setup, "(list s 'undecided)", "t");
     reaches("decode-coding-string", setup, "(list crlf 'undecided)", "t");
+    reaches("decode-coding-string", setup, "(list (make-string 50000 ?x) 'utf-8)", "t");
     // call-process's output, decoded before it is inserted.
     reaches("romacs--decode-output", setup, "(list crlf 'undecided)", "t");
     reaches("decode-coding-string", setup, "(list utf8-bytes 'utf-8-auto)", "t");

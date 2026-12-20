@@ -130,8 +130,8 @@ fn a_long_record_read_quits_between_fields() {
     check_interrupt(&format!("#s(tag{})", " nil".repeat(2048)));
 }
 
-/// Call the reader past the engine's entry poll. Only a poll between
-/// elements can quit this read. Under inhibit-quit the press stays pending.
+/// Call the reader past the engine's entry poll. Only the reader can
+/// take this press. Under inhibit-quit the press stays pending.
 fn check_interrupt(text: &str) {
     let mut vm = Vm::new();
     vm.install_lisp_prelude_raw().unwrap();
@@ -155,7 +155,7 @@ fn check_interrupt(text: &str) {
         outcome
     };
     assert!(signal.interrupt(), "a busy evaluator takes the press");
-    assert_eq!(read(&mut vm), 1, "the read did not quit between elements");
+    assert_eq!(read(&mut vm), 1, "the read did not quit");
     vm.mutator.quit_unwinding = false;
     vm.mutator.propagated_escape = None;
     vm.eval_source_raw("(setq inhibit-quit t)").unwrap();
@@ -289,4 +289,10 @@ fn named_escape_resumes_at_the_position_lisp_left() {
             (list buffer-read (read current-marker) seen-before
                   (marker-position current-marker) (point)))))"#;
     assert_eq!(evaluated(&mut vm, source), "(((α 65 ok) 10 19) (α 65 ok) 10 19 24)");
+}
+
+#[test]
+fn a_string_read_quits_inside_one_literal() {
+    check_interrupt(&format!("\"{}\"", "a".repeat(50000)));
+    check_interrupt(&format!("\"{}\"", "\\n".repeat(25000)));
 }

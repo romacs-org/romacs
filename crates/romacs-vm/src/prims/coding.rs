@@ -212,7 +212,9 @@ mod tests {
 }
 
 fn convert_string(cx: &mut Leaf<'_>, encode: bool, string: Value, coding: Value, nocopy: Value, buffer: Value) -> Next {
-    cx.string_view(string)?;
+    // Validate before lazy realization without copying the input outside
+    // the conversion's quit scope.
+    cx.string_shape(string)?;
     let saved = vec![Value::from_bool(encode), string, coding, nocopy, buffer];
     if coding != Value::NIL && cx.kind(coding) == Kind::Symbol && cx.coding_spec(coding)? == Value::NIL {
         return realize(cx, coding, saved, converted_string);
