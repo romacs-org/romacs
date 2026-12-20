@@ -39,7 +39,7 @@ pub(crate) use dispatch::native as native_command;
 pub use idle::IdleRound;
 pub(crate) use read_char::read_filtered_event;
 pub(crate) use step::{command_loop_read, command_loop_step, command_turn, finish, reset};
-pub(crate) use turn::{call_quittable, command_loop_prologue, command_loop_recover};
+pub(crate) use turn::{call_quittable, command_loop_prologue, command_loop_recover, enter_quittable_call};
 pub(crate) use stream::{MAIN, Reads, Store, StreamId, Streams};
 use stream::Act;
 

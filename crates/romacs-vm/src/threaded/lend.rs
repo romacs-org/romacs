@@ -587,7 +587,7 @@ pub(super) fn internal_call(e: &mut Engine<'_>, kind: crate::step_call::CallFram
             NO_MARK
         }
         CallFrame::Internal => NO_MARK,
-        CallFrame::Ordinary => unreachable!("ordinary calls have their own trace entry"),
+        CallFrame::Ordinary | CallFrame::Quittable { .. } => unreachable!("ordinary calls have their own trace entry"),
     };
     e.native_mark = Some(mark);
     e.call_flags |= CF_NATIVE;

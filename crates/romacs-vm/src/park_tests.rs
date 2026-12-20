@@ -71,6 +71,26 @@ fn a_parked_turn_resumes_in_its_own_busy_state() {
 }
 
 #[test]
+fn refused_quittable_call_keeps_the_timer_quit_state_in_its_handler() {
+    use crate::quit::BusyState;
+    let mut vm = Vm::new();
+    vm.share_quit_signal(Arc::new(QuitSignal::new()));
+    // Lower the limit at depth so admission fails on the protected call itself.
+    vm.eval_source_raw("(defun descend (n)
+        (if (> n 0) (descend (1- n))
+          (let ((max-lisp-eval-depth 100))
+            (romacs--call-quittable #'identity 42))))").unwrap();
+    vm.enter_non_command_busy();
+    let id = TurnId(6);
+    let step = vm.run_turn(id, "(condition-case nil (descend 110)
+        (excessive-lisp-nesting
+         (condition-case nil (accept-process-output nil 60) (quit nil))))").unwrap();
+    assert!(matches!(step, Step::Waiting(_)), "{step:?}");
+    assert_eq!(vm.owner_turns.waiting[&id].busy, Some(BusyState::NonCommand { defer_first: true }));
+    assert_eq!(vm.resume_turn(id, Woke::Quit).unwrap(), Step::Done);
+}
+
+#[test]
 fn a_quittable_call_in_a_timer_restores_the_timer_on_return_and_quit() {
     use crate::quit::BusyState;
     let mut vm = Vm::new();

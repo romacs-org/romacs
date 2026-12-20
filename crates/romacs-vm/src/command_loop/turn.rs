@@ -13,6 +13,7 @@
 use super::{Known, get, put_raw};
 use crate::prim::{Fault, Guard, Leaf, Next, Protect, Step, Then};
 use crate::quit::BusyState;
+use crate::step_call::CallFrame;
 use crate::typing::StepId;
 use crate::{Value, Vm};
 
@@ -150,7 +151,7 @@ const T_BODY: usize = 6;
 pub(super) const fn protected(then: Then, unwound: Then) -> Protect {
     Protect {
         guard: Guard::NONE, then, caught: then, thrown: then, unwound: Some(unwound),
-        frame: crate::step_call::CallFrame::Ordinary,
+        frame: CallFrame::Ordinary,
     }
 }
 
@@ -185,16 +186,14 @@ const START: Protect = protected(|cx, _, saved| {
 
 /// A command is busy (quittable on one `C-g`) only while its body runs.
 /// Keep the previous state in the activation for both ways out.
-fn open(cx: &mut Leaf<'_>, mut state: Vec<Value>, f: Value, args: &[Value]) -> Step {
-    if state[T_BUSY] == Value::TRUE {
-        state[T_BUSY] = enter_busy(cx.vm_mut());
-    }
-    Step::Protected { f, args: cx.step_vec(args), protect: &BODY, saved: state }
+fn open(cx: &mut Leaf<'_>, state: Vec<Value>, f: Value, args: &[Value]) -> Step {
+    const BODY: Protect = protected(body_returned, body_unwound);
+    const COMMAND: Protect = Protect { frame: CallFrame::Quittable { register: T_BUSY }, ..BODY };
+    let protect = if state[T_BUSY] == Value::TRUE { &COMMAND } else { &BODY };
+    Step::Protected { f, args: cx.step_vec(args), protect, saved: state }
 }
 
-const BODY: Protect = protected(body_returned, body_unwound);
-
-fn enter_busy(vm: &mut Vm) -> Value {
+pub(crate) fn enter_quittable_call(vm: &mut Vm) -> Value {
     let prev = vm.mutator.quit.busy_state();
     if prev != BusyState::Command { vm.enter_busy(); }
     fixnum(u64::from(prev.as_u8()))
@@ -214,9 +213,8 @@ pub(crate) fn call_quittable(cx: &mut Leaf<'_>, f: Value, args: &[Value]) -> Ste
         leave_busy(cx.vm_mut(), saved[0]);
         Ok(Step::Done(value))
     };
-    const CALL: Protect = protected(RESTORE, RESTORE);
-    let prev = enter_busy(cx.vm_mut());
-    Step::Protected { f, args: cx.step_vec(args), protect: &CALL, saved: cx.step_vec(&[prev]) }
+    const CALL: Protect = Protect { frame: CallFrame::Quittable { register: 0 }, ..protected(RESTORE, RESTORE) };
+    Step::Protected { f, args: cx.step_vec(args), protect: &CALL, saved: cx.step_vec(&[Value::NIL]) }
 }
 
 /// The body returned VALUE: the turn closes on `(normal VALUE)`.
