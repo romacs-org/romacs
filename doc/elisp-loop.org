@@ -21,6 +21,24 @@ This file is that loop, step by step, and what each step does underneath.
 Agents run the same loop with the MCP tools =romacs_live_update= and
 =romacs_live_test=, and a reset with =romacs_restart_request= and =fresh=.
 
+* Debugging the running image
+
+Enable =M-x toggle-debug-on-error= and evaluate =(buffer-read-only)=.
+The debugger can tell you why the call failed. In this buffer the name
+has a variable binding and no function definition. Evaluate
+=buffer-read-only= without parentheses to read it. Leave the debugger
+with =q= and restore your previous debug setting.
+
+For an argument count error, look for the loaded parameter list in
+=*Backtrace*=. A file you just edited may differ from the definition
+in the image. When the debugger cannot identify the callee it can still
+report what the argument count tells it.
+
+A failed =romacs_eval= can carry the same explanation in =likelyCause=
+and =nextStep=. The agent captures these facts before unwinding, while
+a temporary buffer and its restrictions can still be inspected. Check
+the current state again before acting on an old diagnosis.
+
 * What a live update loads
 
 The session is its build plus the live files of its ledger,

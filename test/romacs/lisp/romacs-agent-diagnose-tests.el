@@ -263,9 +263,9 @@ unwinds, with the error and its callee, and answers the diagnosis."
 
 (ert-deftest romacs-agent-diagnose-explanation-keeps-specialized-hints ()
   "A specialized hint answers before the explanation; the explanation
-answers before a guess from a name; one-argument explainers still work."
+answers before a guess from a name."
   (romacs-agent-diagnose-tests--explaining
-      (lambda (_err) (list :cause "IMAGE-FACT" :next "IMAGE-STEP"))
+      (lambda (_err _callee) (list :cause "IMAGE-FACT" :next "IMAGE-STEP"))
     (pcase-let ((`(,_ ,_ ,data) (romacs-agent-diagnose-tests--eval "(romacs-agent-title \"Fix the build\")")))
       (should (string-match-p "id or title was given" (plist-get data :likelyCause))))
     (pcase-let ((`(,_ ,_ ,data) (romacs-agent-diagnose-tests--eval "(sleep-for 0.5)" 100)))
@@ -306,5 +306,23 @@ error and its diagnosis as they were, within their size."
     (should (string-match-p "library is not loaded" (plist-get found :cause)))
     (should (equal (plist-get found :next) "(require 'romacs-agent-api) first"))
     (should-not (string-search "(romacs-agent-info" (plist-get found :next)))))
+
+(ert-deftest romacs-agent-diagnose-buffer-at-signal ()
+  "A temporary buffer can die before the answer is printed."
+  (let* ((code "(with-temp-buffer (setq buffer-read-only t) (insert \"x\"))")
+         (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+    (should (equal (plist-get data :error) "buffer-read-only"))
+    (should (string-match-p "buffer-read-only" (plist-get data :likelyCause)))
+    (should (string-match-p "current-buffer" (plist-get data :nextStep)))))
+
+(ert-deftest romacs-agent-diagnose-restriction-at-signal ()
+  "Report accessible positions only for a buffer operation."
+  (let ((form "(with-temp-buffer (insert \"abcdef\") (narrow-to-region 3 5) %s)"))
+    (dolist (call '("(buffer-substring 1 4)" "(substring \"abc\" 1 4)"))
+      (let ((data (nth 2 (romacs-agent-diagnose-tests--eval (format form call)))))
+        (should (equal (plist-get data :error) "args-out-of-range"))
+        (if (string-prefix-p "(buffer-" call)
+            (should (string-match-p "3.*5" (plist-get data :likelyCause)))
+          (should-not (plist-get data :likelyCause)))))))
 
 ;;; romacs-agent-diagnose-tests.el ends here

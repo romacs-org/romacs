@@ -91,6 +91,18 @@ The pair counts non-rest parameters even for an &rest definition."
 Return a plist with :cause and :next strings, or nil without evidence."
   (ignore-errors
     (pcase err
+      (`(buffer-read-only ,buffer)
+       (when (and (eq buffer (current-buffer)) buffer-read-only)
+         (list :cause "The signaling buffer had buffer-read-only enabled."
+               :next "Check (current-buffer) at the write and select the intended writable buffer.")))
+      (`(args-out-of-range ,start ,end)
+       (when (and (memq callee '(buffer-substring buffer-substring-no-properties))
+                  (integerp start) (integerp end)
+                  (not (and (<= (point-min) start (point-max))
+                            (<= (point-min) end (point-max)))))
+         (list :cause (format "Accessible buffer positions were %d to %d%s."
+                              (point-min) (point-max) (if (buffer-narrowed-p) " (narrowed)" ""))
+               :next "Check both endpoints against (point-min) and (point-max) in the source buffer.")))
       (`(wrong-number-of-arguments ,target ,count)
        (romacs-debug-explain--arity target count callee))
       (`(void-function ,symbol) (romacs-debug-explain--function symbol))

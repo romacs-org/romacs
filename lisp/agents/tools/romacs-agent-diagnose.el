@@ -26,7 +26,7 @@
 (require 'subr-x)
 (require 'romacs-absent)
 (require 'romacs-agent-budget)
-(require 'romacs-debug-explain nil t)
+(require 'romacs-debug-explain)
 
 (defconst romacs-agent-diagnose--frame-limit 12
   "The frames an error's data shows, innermost first.")
@@ -113,19 +113,13 @@ signalled in: the first but `signal', when it is a symbol, else nil."
   (and (stringp text) (truncate-string-to-width text limit nil nil "...")))
 
 (defun romacs-agent-diagnose--explain (err callee)
-  "What `romacs-debug-explain' says of ERR signalled in CALLEE: a plist
-of :cause and :next strings, cut short, and a :guide string or nil; nil
-when it is not loaded, knows nothing, answers out of shape or fails."
-  (when (fboundp 'romacs-debug-explain)
-    (let* ((max (cdr (func-arity 'romacs-debug-explain)))
-           (said (if (or (eq max 'many) (and (integerp max) (>= max 2)))
-                     (funcall 'romacs-debug-explain err callee)
-                   (funcall 'romacs-debug-explain err)))
-           (limit romacs-agent-diagnose--explanation-chars)
-           (cause (romacs-agent-diagnose--clip (plist-get said :cause) limit))
-           (next (romacs-agent-diagnose--clip (plist-get said :next) limit))
-           (guide (romacs-agent-diagnose--clip (plist-get said :guide) 80)))
-      (and cause next (list :cause cause :next next :guide guide)))))
+  "Bound the explanation of ERR in CALLEE for the agent response."
+  (when-let* ((said (romacs-debug-explain err callee))
+              (limit romacs-agent-diagnose--explanation-chars)
+              (cause (romacs-agent-diagnose--clip (plist-get said :cause) limit))
+              (next (romacs-agent-diagnose--clip (plist-get said :next) limit)))
+    (list :cause cause :next next
+          :guide (romacs-agent-diagnose--clip (plist-get said :guide) 80))))
 
 (defun romacs-agent-diagnose--record (err)
   "Keep the frames of the signal ERR being made (`romacs-agent-diagnose--frames')
@@ -181,19 +175,18 @@ a placeholder, so a step never echoes more than it shows."
                           name name))
           :guide "romacs-agent-find")))
 
-(defconst romacs-agent-diagnose--public-readers
-  '("romacs-agent-list" "romacs-agent-find" "romacs-agent-info")
-  "The names of the session readers an agent internal's step names.")
-
 (defun romacs-agent-diagnose--agent-internal (err _frames)
-  "A session reader that is internal, renamed or never existed; one of
-the public readers missing means their library is not loaded."
+  "Point a missing session reader at the public API."
   (when (and (eq (car err) 'void-function) (symbolp (cadr err))
              (string-prefix-p "romacs-agent-" (symbol-name (cadr err))))
-    (if (member (symbol-name (cadr err)) romacs-agent-diagnose--public-readers)
-        (list :cause (format "`%s' is a public session reader whose library is not loaded" (cadr err))
-              :next "(require 'romacs-agent-api) first"
-              :guide (symbol-name (cadr err)))
+    (if (memq (cadr err) '(romacs-agent-list romacs-agent-find romacs-agent-info))
+        (if (featurep 'romacs-agent-api)
+            (list :cause "The public session API is loaded but the reader was unavailable."
+                  :next "Check the reader's current definition with symbol-function."
+                  :guide (symbol-name (cadr err)))
+          (list :cause "The public session API library is not loaded."
+                :next "(require 'romacs-agent-api) first"
+                :guide (symbol-name (cadr err))))
       (list :cause (format "`%s' is no function here: an agent internal renamed, or one that never existed"
                          (cadr err))
           :next "read sessions through the public API: (romacs-agent-list), (romacs-agent-find SESSION), \
@@ -238,7 +231,7 @@ or a list or number first in a call"
 
 (defvar romacs-agent-diagnose-patterns
   '(romacs-agent-diagnose--deadline romacs-agent-diagnose--absent romacs-agent-diagnose--session-type
-    romacs-agent-diagnose--agent-internal romacs-agent-diagnose--explained
+    romacs-agent-diagnose--explained romacs-agent-diagnose--agent-internal
     romacs-agent-diagnose--unloaded romacs-agent-diagnose--not-a-function)
   "Functions that say what an agent's failed Lisp likely means, the first
 to answer wins: each called with the error (SYMBOL . DATA) and its frames
