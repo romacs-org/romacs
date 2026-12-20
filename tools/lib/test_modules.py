@@ -94,9 +94,13 @@ def package(root, name):
     return {file: folded_into((tests / f'{file}.rs').read_text(), name) for file in modules(test_files(tests), alone)}, alone
 
 
-def targets(root, name):
-    """Cargo's target selection for a check of the package NAME."""
-    return ['--lib', '--bins'] + [arg for target in (*FOLDED[name], *sorted(package(root, name)[1]))
+def targets(root, name, files=None):
+    """Build just the targets holding FILES, or the full set for an unknown file."""
+    folded, alone = package(root, name)
+    if files is not None and set(files) <= folded.keys() | alone.keys():
+        targets = sorted({folded.get(file, file) for file in files})
+        return [arg for target in targets for arg in ('--test', target)]
+    return ['--lib', '--bins'] + [arg for target in (*FOLDED[name], *sorted(alone))
                                   for arg in ('--test', target)]
 
 
