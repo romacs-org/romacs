@@ -2,8 +2,7 @@
 //! keyboard is to Emacs. Lisp resolves the variables (lisp/ui/romacs-macos.el)
 //! and the display cooks each key's modifiers by them
 //! (romacs-display-protocol `modifier_policy`).
-#![expect(clippy::unnecessary_wraps, reason = "a leaf primitive's body returns Out; telling the display its policy cannot fail")]
-use super::{Leaf, Value};
+use super::{Fault, Leaf, Value};
 use romacs_display_protocol::TransportModifierBit;
 use romacs_display_protocol::modifier_policy::{EventKind, ModifierFamily, ModifierPolicies, ModifierPolicy};
 
@@ -22,7 +21,7 @@ fn set_modifier_policy(cx, command: Value, right_command: Value, option: Value, 
     for (policy, kind) in kinds.iter_mut().zip([EventKind::Ordinary, EventKind::Function, EventKind::Mouse]) {
         let mut bits = [None; 6];
         for (bit, value) in bits.iter_mut().zip(values) {
-            let value = value_of_kind(cx, value, kind);
+            let value = cx.quittable(|cx| value_of_kind(cx, value, kind))?;
             *bit = modifier(cx, value);
         }
         *policy = ModifierPolicy {
@@ -40,9 +39,9 @@ fn set_modifier_policy(cx, command: Value, right_command: Value, option: Value, 
 /// VALUE for events of KIND, as GNU's `mod_of_kind` (src/nsterm.m) reads
 /// it: a symbol stands for every kind, a plist names one for each, and a
 /// kind it leaves out is nil.
-fn value_of_kind(cx: &mut Leaf<'_>, value: Value, kind: EventKind) -> Value {
+fn value_of_kind(cx: &mut Leaf<'_>, value: Value, kind: EventKind) -> Result<Value, Fault> {
     if cx.pair(value).is_none() {
-        return value;
+        return Ok(value);
     }
     let key = cx.intern(match kind {
         EventKind::Ordinary => ":ordinary",
@@ -50,14 +49,17 @@ fn value_of_kind(cx: &mut Leaf<'_>, value: Value, kind: EventKind) -> Value {
         EventKind::Mouse => ":mouse",
     });
     let mut plist = value;
+    let mut walk = crate::tails::TailWalk::new(value);
     while let Some((property, rest)) = cx.pair(plist) {
         let Some((found, rest)) = cx.pair(rest) else { break };
         if property == key {
-            return found;
+            return Ok(found);
         }
+        if walk.cycle(rest) { break; }
+        cx.native_poll()?;
         plist = rest;
     }
-    Value::NIL
+    Ok(Value::NIL)
 }
 
 /// The modifier VALUE names, as `parse_solitary_modifier` (src/keyboard.c)

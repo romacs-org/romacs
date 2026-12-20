@@ -108,6 +108,9 @@ impl RenderApp {
     /// Install FRAME's native window, tell the evaluator its size, and
     /// give it a glyph atlas on the running device.
     fn activate_window(&mut self, frame: u64, native: GuiFrameNativeWindowState) {
+        // The init file can change Option while Metal acquires the window.
+        #[cfg(target_os = "macos")]
+        self.apply_option_key_policy(native.window.as_ref());
         let Some(gpu) = self.gpu.as_ref() else { return };
         let scale_factor = native.scale_factor;
         // Hints may have changed while the GPU was starting, after the
@@ -176,8 +179,6 @@ impl RenderApp {
         .and_then(|window| native_window_on(gpu, self.comms.pixel_policy, window));
         match made {
             Ok(native) => {
-                #[cfg(target_os = "macos")]
-                self.apply_option_key_policy(native.window.as_ref());
                 self.window_icon.apply(native.window.as_ref(), &event_loop.owned_display_handle());
                 tracing::info!("Created window for frame 0x{frame:x} on the running GPU");
                 self.activate_window(frame, native);

@@ -84,6 +84,12 @@ pub(super) fn edge_families(policy: ModifierPolicy) -> EdgeFamilies {
     ]
 }
 
+/// AppKit has a single set of menu equivalents for both Command keys.
+/// When only one side belongs to the system, restore them while it is held.
+fn keep_menu_keys(policies: &ModifierPolicies, mods: Modifiers) -> bool {
+    policies.menu_keeps_command_keys() || policies.ordinary.command_is_the_systems(raw_modifiers(mods))
+}
+
 #[cfg(target_os = "macos")]
 mod appkit {
     use super::super::RenderApp;
@@ -107,6 +113,7 @@ mod appkit {
         /// here on.
         pub(in crate::render_thread) fn note_held_modifiers(&mut self, mods: winit::event::Modifiers) {
             self.held_modifiers = mods;
+            self.sync_menu_keys();
             (self.modifiers, self.kind_masks) = super::cook(&self.modifier_policies, super::raw_modifiers(mods));
         }
 
@@ -136,7 +143,6 @@ mod appkit {
         pub(in crate::render_thread) fn set_modifier_policy(&mut self, policies: ModifierPolicies) {
             self.modifier_policies = policies;
             self.note_held_modifiers(self.held_modifiers);
-            self.sync_menu_keys();
             let shape = policies.ordinary.option_as_alt_shape();
             self.frame_windows.for_each_top_level_window(|window_state| {
                 if let Some(window) = window_state.lifecycle.window() {
@@ -154,7 +160,7 @@ mod appkit {
                 self.menu_keys = Some(crate::macos_app::MenuKeys::take());
             }
             if let Some(keys) = self.menu_keys.as_mut() {
-                keys.release(!self.modifier_policies.menu_keeps_command_keys());
+                keys.release(!super::keep_menu_keys(&self.modifier_policies, self.held_modifiers));
             }
         }
 

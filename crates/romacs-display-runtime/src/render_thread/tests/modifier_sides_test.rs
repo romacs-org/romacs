@@ -118,3 +118,14 @@ fn function_keys_and_clicks_cook_by_their_own_policy_only_where_it_differs() {
     assert_eq!(kinds.of(EventKind::Mouse), Some(Meta.mask()), "and for a click");
     assert_eq!(kinds.of(EventKind::Ordinary), None);
 }
+
+#[test]
+fn the_system_command_side_keeps_menu_shortcuts_when_the_other_is_meta() {
+    let policy = ModifierPolicies::uniform(ModifierPolicy {
+        command: ModifierFamily { left: None, right: Some(Meta) },
+        ..ModifierPolicy::default()
+    });
+    assert!(keep_menu_keys(&policy, held(ModifiersKeys::LMETA)));
+    assert!(!keep_menu_keys(&policy, held(ModifiersKeys::RMETA)));
+    assert!(!keep_menu_keys(&policy, held(ModifiersKeys::LMETA | ModifiersKeys::RMETA)));
+}
