@@ -56,6 +56,9 @@ with targets ahead of dependencies. A context read error fails the request.
 The worker recognizes ordinary structure accessors and checks direct calls
 inside defsubst, cl-defun, cl-defmethod and cl-defgeneric bodies. Argument
 defaults, specializers and arbitrary macro bodies can escape inspection.
+Generic methods can accept different arguments, so a generic declaration
+alone imposes no arity. A bound variable can also have a function in a
+separate library. File reviews flag this ambiguity as a warning.
 An undefined warning means the inputs and worker lack a known definition.
 It never loads the targets or expands their macros. For definitions changed
 since the worker image, run the Lisp check above in the defining VM.

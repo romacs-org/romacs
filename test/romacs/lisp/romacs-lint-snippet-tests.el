@@ -166,5 +166,19 @@
     (should (equal "two" (plist-get (aref items 3) :file)))
     (should (= 5 (length (plist-get (romacs-lint-code code) :findings))))))
 
+(ert-deftest romacs-lint-snippet-dispatch-arity ()
+  (let ((context '(("api.el" . "(cl-defgeneric lint-close (conn))
+                       (cl-defmethod lint-close ((conn t) &optional cleanup) cleanup)"))))
+    (should (equal [] (plist-get (romacs-lint-sources '(("caller.el" . "(lint-close c t)"))
+                                                     context)
+                                 :findings)))))
+
+(ert-deftest romacs-lint-snippet-separate-namespaces ()
+  (let* ((input '(("caller.el" . "(buffer-read-only)")))
+         (items (plist-get (romacs-lint-sources input) :findings)))
+    (should (equal "warning" (plist-get (aref items 0) :level)))
+    (should (equal [] (plist-get (romacs-lint-sources input '(("api.el" . "(defun buffer-read-only () t)")))
+                                 :findings)))))
+
 (provide 'romacs-lint-snippet-tests)
 ;;; romacs-lint-snippet-tests.el ends here

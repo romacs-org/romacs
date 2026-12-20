@@ -146,7 +146,8 @@ Let the reader distinguish active syntax from comments and literal text."
            (proper-list-p (nth 2 form)) (not (gethash (cadr form) own)))
       (let ((args (nth 2 form)))
         (puthash (cadr form)
-                 (if (and (cl-every #'symbolp args)
+                 (if (and (not (eq (car form) 'cl-defgeneric))
+                          (cl-every #'symbolp args)
                           (not (cl-intersection args '(&key &allow-other-keys &aux))))
                      (romacs-lint--arglist-arity args)
                    'unknown)
@@ -204,6 +205,9 @@ include :file.  Line numbers refer to top-level forms."
           (romacs-lint-snippet--index (list dep) own macros)))
       (pcase-dolist (`(,path ,line ,problem ,forms) files)
         (cl-labels ((emit (rule level name message)
+                      (when (and path (equal rule "variable-as-function"))
+                        (setq level "warning"
+                              message "Variable bound in worker. Check for a separate function in dependencies."))
                       (push (append (list :rule rule :level level :line line
                                           :symbol (symbol-name name) :message message)
                                     (and path (list :file path)))
