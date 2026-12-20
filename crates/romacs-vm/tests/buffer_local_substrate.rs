@@ -107,3 +107,26 @@ fn kill_all_resets_what_the_buffer_holds_as_gnu_does() {
     // KILL-PERMANENT `reset' clears permanent locals and the visit's built-ins too.
     check("(with-temp-buffer (setq fill-column 33 buffer-read-only t) (set (make-local-variable 'kl-y) 2) (put 'kl-y 'permanent-local t) (kill-all-local-variables 'reset) (list fill-column buffer-read-only (local-variable-p 'kl-y)))", "(70 nil nil)");
 }
+
+#[test]
+fn unbinding_rechecks_the_owner_and_watchers_after_the_body() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_gc_moving(true);
+    let source = r#"
+        (defvar bl-indexed 10)
+        (let ((owner (current-buffer)) (other (get-buffer-create "other")) (events nil))
+          (set (make-local-variable 'bl-indexed) 11)
+          (let ((bl-indexed 12))
+            (kill-local-variable 'bl-indexed)
+            (set (make-local-variable 'bl-indexed) 13)
+            (set-buffer other)
+            (set (make-local-variable 'bl-indexed) 14)
+            (garbage-collect))
+          (let ((bl-indexed 20))
+            (add-variable-watcher 'bl-indexed
+              (lambda (_ v op _where) (push (list op v) events))))
+          (list (buffer-local-value 'bl-indexed owner) bl-indexed
+                (default-value 'bl-indexed) events))"#;
+    assert_eq!(eval_display(&mut vm, source).as_deref(), Ok("(11 14 10 ((unlet 14)))"));
+}

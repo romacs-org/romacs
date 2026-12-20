@@ -62,3 +62,28 @@ fn buffer_reads_find_their_place_by_redirect() {
         assert!(extra <= 250 * i128::from(N), "{name} costs {extra}/{N} instructions over a slot load");
     }
 }
+
+/// A compiled loop reads a Lisp local and a per-buffer built-in directly.
+/// The slow reader still handles a void local and the default after a kill.
+#[test]
+fn compiled_reads_use_the_live_buffer_entries() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source_raw("(defvar rd-hot 3)
+        (defun rd-run (n)
+          (let ((i 0) (sum 0))
+            (while (< i n)
+              (setq sum (+ sum rd-hot tab-width) i (1+ i)))
+            sum))
+        (set (make-local-variable 'rd-hot) 11)
+        (setq tab-width 5)
+        (rd-run 1)").unwrap();
+    let before = super::variable_reads();
+    let result = vm.eval_source_raw("(rd-run 1000)").unwrap();
+    let reads = super::variable_reads() - before;
+    assert_eq!(result, Value::integer(16_000).unwrap());
+    assert!(reads < 100, "the loop fell back to the general reader {reads} times");
+    assert_eq!(vm.eval_source_raw("(kill-local-variable 'rd-hot) (rd-run 1)").unwrap(), Value::integer(8).unwrap());
+    vm.eval_source_raw("(make-local-variable 'rd-hot) (makunbound 'rd-hot)").unwrap();
+    assert!(vm.eval_source_raw("(rd-run 1)").unwrap_err().contains("void-variable"));
+}

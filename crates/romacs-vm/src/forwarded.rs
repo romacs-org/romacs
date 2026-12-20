@@ -250,14 +250,15 @@ impl Vm {
     /// GNU's one load; else `forwarded_buffer_value_placed`.
     #[inline]
     pub(super) fn forwarded_buffer_value(&mut self, buffer: usize, i: u16) -> Value {
-        let own = match self.objects.get(buffer) {
+        self.own_buffer_value(buffer, i).unwrap_or_else(|| self.forwarded_buffer_value_placed(buffer, i))
+    }
+    /// The already initialized binding held by this buffer itself.
+    #[inline]
+    pub(crate) fn own_buffer_value(&self, buffer: usize, i: u16) -> Option<Value> {
+        match self.objects.get(buffer) {
             Some(data::Object::Buffer(b)) if i != UNDO_LIST_PLACE || b.base == Value::NIL => b.per_buffer.get(i),
             Some(data::Object::ByteBuffer(b)) => b.per_buffer.get(i),
             _ => None,
-        };
-        match own {
-            Some(value) => value,
-            None => self.forwarded_buffer_value_placed(buffer, i),
         }
     }
     /// The read of slot I that BUFFER does not hold itself: an indirect
