@@ -688,6 +688,24 @@
              (should (process-get peer 'romacs-mcp-owned)))
          (delete-process peer))))))
 
+(ert-deftest romacs-agent-relay-endpoint-started-once-across-turns ()
+  "A turn leading a route while another starts the endpoint leads it there.
+Starting parks on I/O; another turn may run then (simulated here)."
+  (romacs-agent-relay-tests--with-runtime
+   (lambda (_root)
+     (let ((session (romacs-agent-relay-tests--session "racing"))
+           (park (symbol-function 'server-ensure-safe-dir))
+           (other-turn t))
+       (cl-letf (((symbol-function 'server-ensure-safe-dir)
+                  (lambda (directory)
+                    (when other-turn
+                      (setq other-turn nil)
+                      (romacs-agent-relay-attached "racing"))
+                    (funcall park directory))))
+         (should (equal (romacs-agent--endpoint) (romacs-agent--own-socket))))
+       (should (equal (file-symlink-p (romacs-agent--route session)) romacs-mcp--socket))
+       (should (romacs-agent--listening-p (romacs-agent--route session)))))))
+
 (defun romacs-agent-relay-tests--legacy (kind)
   "Check the old per-editor relay path in state KIND."
   (romacs-agent-relay-tests--with-runtime

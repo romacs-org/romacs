@@ -29,6 +29,8 @@ Replies echo the ID, so bounding it keeps every error reply bounded.")
 (defvar romacs-mcp--listener nil)
 (defvar romacs-mcp--socket nil)
 (defvar romacs-mcp--socket-identity nil)
+(defvar romacs-mcp--starting nil
+  "The socket `romacs-mcp-start' is starting a listener at, until it returns.")
 (defvar romacs-mcp--token nil
   "The line a loopback peer must send first, or nil for a local socket.")
 (defvar romacs-mcp--timer nil)
@@ -425,12 +427,23 @@ This endpoint is what answers while the evaluator is too busy for MCP
 Require a private owner directory and do not change GNU server parsing.
 Refuse any existing node except an owned socket that no listener accepts on,
 which a dead editor left behind; like GNU `server-start', delete that one.
+Starting waits on I/O, so other turns may run before it returns; from its
+first step `romacs-mcp--starting' names SOCKET and another start is refused.
 Loading the library alone never starts a listener."
   (interactive "FPrivate MCP socket: ")
   (unless (and (stringp socket) (file-name-absolute-p socket)
                (not (file-remote-p socket)))
     (user-error "MCP requires an absolute local socket"))
-  (when romacs-mcp--listener (user-error "MCP is already started"))
+  (when (or romacs-mcp--listener romacs-mcp--starting) (user-error "MCP is already started"))
+  (setq romacs-mcp--starting socket)
+  (unwind-protect (romacs-mcp--start-listener socket)
+    (setq romacs-mcp--starting nil))
+  (add-hook 'kill-emacs-hook #'romacs-mcp-stop)
+  (romacs-mcp--inspect-start socket)
+  (romacs-mcp-identity))
+
+(defun romacs-mcp--start-listener (socket)
+  "Listen at SOCKET, in a private directory, once its node is free."
   (romacs-mcp--prepare-socket socket "MCP socket already exists" "MCP socket changed while starting")
   (cl-incf romacs-mcp--generation)
   (let ((listener (make-network-process
@@ -441,10 +454,7 @@ Loading the library alone never starts a listener."
                    :filter #'romacs-mcp--filter :sentinel #'romacs-mcp--sentinel
                    :log #'romacs-mcp--accept)))
     (setq romacs-mcp--listener listener romacs-mcp--socket socket
-          romacs-mcp--socket-identity (romacs-mcp--socket-id socket))
-    (add-hook 'kill-emacs-hook #'romacs-mcp-stop)
-    (romacs-mcp--inspect-start socket)
-    (romacs-mcp-identity)))
+          romacs-mcp--socket-identity (romacs-mcp--socket-id socket))))
 
 (defun romacs-mcp-start-loopback (token file)
   "Start the endpoint on a loopback TCP port, for hosts without local sockets.
