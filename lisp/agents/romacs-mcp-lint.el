@@ -25,15 +25,37 @@
       (insert-file-contents file)
       (cons file (buffer-string)))))
 
+(defun romacs-mcp-lint--style (sources)
+  "Measure SOURCES with the runtime's checker, never the target tree's."
+  (let ((batch (cl-loop for (path . text) in sources
+                        when (and (string-search "\n" text)
+                                  (not (string-match-p (format "[^%c-%c]" 0 #x10ffff) text)))
+                        collect (vector (or path :null) text))))
+    (when batch
+      (condition-case nil
+          (with-temp-buffer
+            (insert (decode-coding-string (json-serialize (vconcat batch)) 'utf-8))
+            (let ((coding-system-for-write 'utf-8)
+                  (coding-system-for-read 'utf-8)
+                  (tool (expand-file-name "romacs_lisp_style.py" data-directory)))
+              (unless (zerop (call-process-region (point-min) (point-max)
+                                                  "python3" t t nil "-I" "-S" tool))
+                (error "Style checker failed"))
+              (goto-char (point-min))
+              (json-parse-buffer :object-type 'plist)))
+        (error
+         [(:rule "style-incomplete" :level "hint" :line 1 :symbol "style"
+           :message "Size checks unavailable. Check Python 3 and the Romacs runtime.")])))))
+
 (defun romacs-mcp-lint--run (input token wire-limit)
   "Analyze INPUT and encode pages for TOKEN within WIRE-LIMIT."
-  (romacs-mcp-lint-pages
-   (if (stringp input)
-       (romacs-lint-sources (list (cons nil input)))
-     (pcase-let ((`(,files ,context) input))
-       (romacs-lint-sources (mapcar #'romacs-mcp-lint--source files)
-                            (mapcar #'romacs-mcp-lint--source context))))
-   token wire-limit))
+  (let* ((sources (if (stringp input) (list (cons nil input))
+                    (mapcar #'romacs-mcp-lint--source (car input))))
+         (context (and (listp input) (mapcar #'romacs-mcp-lint--source (cadr input))))
+         (report (romacs-lint-sources sources context)))
+    (setf (plist-get report :findings)
+          (vconcat (plist-get report :findings) (romacs-mcp-lint--style sources)))
+    (romacs-mcp-lint-pages report token wire-limit)))
 
 (cl-defstruct romacs-mcp-lint--job
   (token (secure-hash 'sha256 (romacs-agent--uuid))) (users 0) future pages)

@@ -8,7 +8,7 @@ import tempfile
 
 import lisp_functions as el
 
-VERSION = hashlib.sha256(Path(__file__).read_bytes() + Path(el.__file__).read_bytes()).hexdigest()
+VERSION = hashlib.sha256(Path(__file__).read_bytes() + Path(el.style.__file__).read_bytes()).hexdigest()
 STANDARD_DEFINERS = el.DEFINERS | frozenset((
     'defconst', 'defcustom', 'defface', 'defgroup', 'cl-defstruct',
     'define-generic-mode', 'defsetf',
