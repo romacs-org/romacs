@@ -80,6 +80,9 @@ default `romacs-lint--binders'."
 
 ;;;; Walking expanded code
 
+(defvar romacs-lint--unexpanded nil
+  "Draft definition table, or nil when walking expanded code.")
+
 (defun romacs-lint--guards (condition &optional negated)
   "What CONDITION being true establishes: (function . F) for (fboundp \\='F),
 (variable . V) for (boundp \\='V).  With NEGATED, what its being false does."
@@ -89,6 +92,8 @@ default `romacs-lint--binders'."
      (unless negated (list (cons 'function name))))
     (`(boundp (quote ,(and name (pred symbolp))))
      (unless negated (list (cons 'variable name))))
+    ((or `(process-buffer ,proc) `(buffer-live-p (process-buffer ,proc)))
+     (and romacs-lint--unexpanded (not negated) (symbolp proc) (list (cons 'process-buffer proc))))
     ;; All of an `and' hold when it is true, none of an `or' when it is false.
     (`(,(and head (or 'and 'or)) . ,conditions)
      (and (eq (eq head 'or) (and negated t)) (proper-list-p conditions)
@@ -116,6 +121,8 @@ A global may be declared SPECIAL or KNOWN from a guard."
 
 (defun romacs-lint--walk-lambda (arglist body env known special emit)
   "Walk BODY with the parameters of ARGLIST bound in ENV."
+  (when romacs-lint--unexpanded
+    (setq known (cl-remove 'process-buffer known :key #'car)))
   (dolist (name (and (proper-list-p arglist) arglist))
     (unless (memq name '(&optional &rest))
       (setq env (romacs-lint--bind name t env special emit))))
@@ -166,9 +173,6 @@ A global may be declared SPECIAL or KNOWN from a guard."
              ((memq head '(save-excursion save-restriction save-current-buffer)) (funcall emit '(state))))
        (dolist (term arguments) (romacs-lint--walk term env known special emit))))))
 
-(defvar romacs-lint--unexpanded nil
-  "Draft definition table, or nil when walking expanded code.")
-
 (defun romacs-lint--walk-definition (head tail env known special emit)
   "Check the bodies in TAIL after a draft HEAD and name, without expansion."
   (when (eq head 'cl-defmethod)
@@ -186,14 +190,11 @@ A global may be declared SPECIAL or KNOWN from a guard."
      tail env known special emit)))
 
 (defun romacs-lint--walk (form env known special emit)
-  "Report what macroexpanded FORM names to EMIT.
-ENV holds lexical bindings (NAME . CELL).  CELL's car is non-nil for
-parameters and names read or assigned.  KNOWN is what the guards around FORM
-establish (`romacs-lint--guards').  SPECIAL holds the variables the file
-declares.  EMIT takes (call F ARGC KNOWN), (function F KNOWN), (free V),
-(unused V), (state) where FORM reads, writes or binds a variable that is
-not lexical or saves the buffer's state, and (enter) and (leave) around
-the body of each function written out."
+  "Walk expanded or draft FORM, reporting events to EMIT.
+ENV maps lexical names to usage cells.  KNOWN holds guard facts and
+SPECIAL the file's special variables.  Report calls, references, free
+and unused names, state access and function entry and exit.  Draft
+events also carry original calls and unexpanded macro sites."
   (pcase form
     ((or (pred keywordp) 'nil 't) nil)
     ((pred symbolp) (romacs-lint--variable form env known special emit))
@@ -239,8 +240,8 @@ the body of each function written out."
         (romacs-lint--walk-call (list 'cond (cons test (cddr form))) env known special emit)))
      ((and (cddr form) (memq head '(cl-defgeneric cl-defmethod cl-defun defsubst)))
       (romacs-lint--walk-definition head (cddr form) env known special emit))
-     ((macrop head) (funcall emit (list 'unexpanded head)))
-     (t (funcall emit (list 'draft-call form))
+     ((macrop head) (funcall emit (list 'unexpanded head form known)))
+     (t (funcall emit (list 'draft-call form known))
         (romacs-lint--walk-call form env known special emit)))))
 
 (defun romacs-lint--declared-variables (form into)
