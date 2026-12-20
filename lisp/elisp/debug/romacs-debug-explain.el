@@ -16,7 +16,7 @@
               ((not (fboundp symbol))))
     (let* ((variable (boundp symbol))
            (hint (romacs-call-hint symbol))
-           (advice (and hint (< 0 (length hint) 401) (substring-no-properties hint))))
+           (advice (and hint (< 0 (length hint) 401) (concat "Owner hint (unverified): " (substring-no-properties hint)))))
       (when (or variable advice)
         (list :cause (format (if variable
                                  "`%s' is bound as a variable here but has no function definition."
@@ -46,14 +46,14 @@
           (name (format "`%s'" name))
           (t "the closure"))))
 
-(defun romacs-debug-explain--count (arity count &optional subject)
+(defun romacs-debug-explain--count (arity count &optional subject guide)
   (when (and arity (not (eq (cdr arity) 'unevalled))
              (not (romacs-call-takes-p arity count)))
-    (list :cause (format "Got %d argument%s, expected %s%s." count (if (= count 1) "" "s")
+    (list :guide guide :cause (format "Got %d argument%s, expected %s%s." count (if (= count 1) "" "s")
                          (romacs-call-range arity)
                          (if subject (concat " for " subject) ""))
           :next (if (< count (car arity))
-                    "Check the call for missing required arguments."
+                    "Check the required parameters in the loaded definition before supplying missing arguments."
                   "Check the call for extra arguments."))))
 
 (defun romacs-debug-explain--matches-p (definition pair arity args count)
@@ -81,30 +81,64 @@ The pair counts non-rest parameters even for an &rest definition."
                                  (romacs-debug-explain--matches-p definition pair arity args count))))
              (romacs-debug-explain--count
               arity count (concat (if (symbolp function) "the current definition of " "")
-                                  (romacs-debug-explain--signature name args))))
+                                  (romacs-debug-explain--signature name args)) name))
             (pair
              (romacs-debug-explain--count
               (if (< count (car pair)) (cons (car pair) 'many) pair) count))))))
 
+(defun romacs-debug-explain--buffer ()
+  "Describe the signaling buffer before it can be killed."
+  (let ((name (buffer-name)))
+    (format "%s (%s)" (if (and (<= (length name) 96)
+                               (not (string-match-p "[[:cntrl:]]" name)))
+                          (substring-no-properties name)
+                        "The buffer")
+            (or (romacs-debug-explain--name major-mode) "unknown mode"))))
+
+(defun romacs-debug-explain--range (start end)
+  "Report a position outside the accessible part of the current buffer."
+  (when (and (integer-or-marker-p start) (integer-or-marker-p end)
+             (not (and (<= (point-min) start (point-max))
+                       (<= (point-min) end (point-max)))))
+    (list :cause (format "%s allowed positions %d to %d%s."
+                         (romacs-debug-explain--buffer) (point-min) (point-max)
+                         (if (buffer-narrowed-p)
+                             (format " (narrowed from 1 to %d)" (1+ (buffer-size))) ""))
+          :next "Check both endpoints against (point-min) and (point-max) in the source buffer.")))
+
 (defun romacs-debug-explain (err &optional callee)
-  "Explain ERR in its signaling buffer, using optional first frame symbol CALLEE.
-Return a plist with :cause and :next strings, or nil without evidence."
+  "Explain ERR in its signaling buffer, using optional frame symbol CALLEE.
+Return :cause, :next and optional :guide strings in a plist, or nil."
   (ignore-errors
     (pcase err
       (`(buffer-read-only ,buffer)
        (when (and (eq buffer (current-buffer)) buffer-read-only)
-         (list :cause "The signaling buffer had buffer-read-only enabled."
+         (list :cause (format "%s had buffer-read-only enabled." (romacs-debug-explain--buffer))
                :next "Check (current-buffer) at the write and select the intended writable buffer.")))
+      ('(text-read-only)
+       (list :cause (format "Protected text in %s blocked the edit." (romacs-debug-explain--buffer))
+             :next "Inspect the read-only property at the edit position and choose a writable region."))
+      (`(args-out-of-range ,buffer ,start ,end)
+       (when (eq buffer (current-buffer)) (romacs-debug-explain--range start end)))
       (`(args-out-of-range ,start ,end)
-       (when (and (memq callee '(buffer-substring buffer-substring-no-properties))
-                  (integerp start) (integerp end)
-                  (not (and (<= (point-min) start (point-max))
-                            (<= (point-min) end (point-max)))))
-         (list :cause (format "Accessible buffer positions were %d to %d%s."
-                              (point-min) (point-max) (if (buffer-narrowed-p) " (narrowed)" ""))
-               :next "Check both endpoints against (point-min) and (point-max) in the source buffer.")))
+       (when (memq callee '(buffer-substring buffer-substring-no-properties insert-buffer-substring))
+         (romacs-debug-explain--range start end)))
       (`(wrong-number-of-arguments ,target ,count)
        (romacs-debug-explain--arity target count callee))
+      ('(void-function nil)
+       (let ((name (romacs-debug-explain--name callee)))
+         (list :cause "The function to call was nil."
+               :next (if name
+                         (format "Inspect callback arguments and function lookups in %s." name)
+                       "Check which callback or function lookup returned nil.")
+               :guide name)))
+      (`(wrong-type-argument ,predicate ,value)
+       (when-let* ((test (romacs-debug-explain--name predicate))
+                   (name (romacs-debug-explain--name callee)))
+         (list :cause (format "In %s, the %s check failed for a value of type %s."
+                              name test (type-of value))
+               :next (format "Inspect the arguments to %s and check which value should satisfy %s." name test)
+               :guide name)))
       (`(void-function ,symbol) (romacs-debug-explain--function symbol))
       (`(void-variable ,symbol) (romacs-debug-explain--variable symbol)))))
 

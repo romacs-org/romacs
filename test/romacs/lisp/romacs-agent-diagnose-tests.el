@@ -43,7 +43,7 @@ would: (TEXT FAILED DIAGNOSIS), DIAGNOSIS its second line parsed."
 
 (ert-deftest romacs-agent-diagnose-an-error-as-data ()
   "The error's symbol, data, form and frames, innermost first, without
-the evaluation's own; an ordinary error has no cause, step or query."
+the evaluation's own; type errors use the failed check and the actual value's type."
   (pcase-let ((`(,text ,failed ,data)
                (romacs-agent-diagnose-tests--eval
                 "(defun romacs-agent-diagnose-tests--inner (x) (let ((y (* x 2))) (car y)))
@@ -59,9 +59,9 @@ the evaluation's own; an ordinary error has no cause, step or query."
       (should-not (cl-find-if (lambda (frame) (member (plist-get frame :fn) '("eval" "romacs-mcp-eval-string")))
                               frames)))
     (should (string-prefix-p "unavailable" (plist-get data :locals)))
-    (should-not (plist-get data :likelyCause))
-    (should-not (plist-get data :nextStep))
-    (should-not (plist-get data :devGuideQuery))))
+    (should (string-match-p "listp.*integer" (plist-get data :likelyCause)))
+    (should (string-match-p "car" (plist-get data :nextStep)))
+    (should (equal (plist-get data :devGuideQuery) "(romacs-dev-guide \"car\")"))))
 
 (ert-deftest romacs-agent-diagnose-plain-errors-get-no-cause ()
   "A plain `error' gives its form and no cause; an error the agent's own
@@ -304,25 +304,41 @@ error and its diagnosis as they were, within their size."
   "A missing public session reader asks for its library, never itself."
   (let ((found (romacs-agent-diagnose '(void-function romacs-agent-info))))
     (should (string-match-p "library is not loaded" (plist-get found :cause)))
-    (should (equal (plist-get found :next) "(require 'romacs-agent-api) first"))
-    (should-not (string-search "(romacs-agent-info" (plist-get found :next)))))
+    (should (string-search "(require 'romacs-agent-api) first" (plist-get found :next)))))
 
 (ert-deftest romacs-agent-diagnose-buffer-at-signal ()
   "A temporary buffer can die before the answer is printed."
-  (let* ((code "(with-temp-buffer (setq buffer-read-only t) (insert \"x\"))")
+  (let* ((code "(with-temp-buffer (rename-buffer \"*ro-test*\") (setq buffer-read-only t) (insert \"x\"))")
          (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
     (should (equal (plist-get data :error) "buffer-read-only"))
-    (should (string-match-p "buffer-read-only" (plist-get data :likelyCause)))
+    (should (string-match-p "ro-test.*buffer-read-only" (plist-get data :likelyCause)))
     (should (string-match-p "current-buffer" (plist-get data :nextStep)))))
 
 (ert-deftest romacs-agent-diagnose-restriction-at-signal ()
   "Report accessible positions only for a buffer operation."
   (let ((form "(with-temp-buffer (insert \"abcdef\") (narrow-to-region 3 5) %s)"))
-    (dolist (call '("(buffer-substring 1 4)" "(substring \"abc\" 1 4)"))
+    (dolist (call '("(buffer-substring 1 4)" "(buffer-substring (copy-marker 1) 4)"
+                    "(delete-region 1 4)" "(substring \"abc\" 1 4)"))
       (let ((data (nth 2 (romacs-agent-diagnose-tests--eval (format form call)))))
         (should (equal (plist-get data :error) "args-out-of-range"))
-        (if (string-prefix-p "(buffer-" call)
-            (should (string-match-p "3.*5" (plist-get data :likelyCause)))
-          (should-not (plist-get data :likelyCause)))))))
+        (if (string-prefix-p "(substring" call)
+            (should-not (plist-get data :likelyCause))
+          (should (string-match-p "3 to 5.*narrowed from 1 to 7" (plist-get data :likelyCause))))))))
+
+(ert-deftest romacs-agent-diagnose-nil-callback ()
+  "A missing callback identifies its caller and marks abbreviated arguments."
+  (let* ((code "(defun romacs-test-dispatch (callback &rest xs) (funcall callback xs))
+                (romacs-test-dispatch nil 1 2 3 4 5 6)")
+         (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+    (should (equal (plist-get data :error) "void-function"))
+    (should (string-match-p "romacs-test-dispatch.*\\.\\.\\." (plist-get data :failingForm)))
+    (should (string-search "callback" (plist-get data :nextStep)))))
+
+(ert-deftest romacs-agent-diagnose-private-owner-hint ()
+  (romacs-agent-diagnose-tests--explaining
+      (lambda (&rest _) (list :cause "the token is T27-CANARY" :next "use it"))
+    (pcase-let ((`(,text ,_ ,data) (romacs-agent-diagnose-tests--eval "(car 1)")))
+      (should-not (plist-get data :likelyCause))
+      (should-not (string-search "T27-CANARY" text)))))
 
 ;;; romacs-agent-diagnose-tests.el ends here

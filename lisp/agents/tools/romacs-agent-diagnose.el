@@ -97,7 +97,8 @@ A function whose name reads as a secret has its arguments redacted."
            for name = (if (symbolp function) function (romacs-agent-diagnose--print function))
            until (memq name '(romacs-mcp-eval-string romacs-agent-diagnose--run))
            collect (cons name (if (romacs-agent-diagnose--secret-p (format "%s" name)) (list "<redacted>")
-                                (romacs-agent-diagnose--print-all (seq-take arguments 6))))
+                                (append (romacs-agent-diagnose--print-all (seq-take arguments 6))
+                                        (when (nthcdr 6 arguments) (list "...")))))
            into kept
            finally return (seq-take (if (eq (car (car (last kept))) 'eval) (butlast kept) kept)
                                     romacs-agent-diagnose--frame-limit)))
@@ -114,12 +115,15 @@ signalled in: the first but `signal', when it is a symbol, else nil."
 
 (defun romacs-agent-diagnose--explain (err callee)
   "Bound the explanation of ERR in CALLEE for the agent response."
-  (when-let* ((said (romacs-debug-explain err callee))
+  (when-let* (((memq 'error (get (car err) 'error-conditions)))
+              (said (romacs-debug-explain err callee))
               (limit romacs-agent-diagnose--explanation-chars)
               (cause (romacs-agent-diagnose--clip (plist-get said :cause) limit))
-              (next (romacs-agent-diagnose--clip (plist-get said :next) limit)))
+              (next (romacs-agent-diagnose--clip (plist-get said :next) limit))
+              (guide-text (or (plist-get said :guide) ""))
+              ((not (romacs-agent-diagnose--secret-p (concat cause next guide-text)))))
     (list :cause cause :next next
-          :guide (romacs-agent-diagnose--clip (plist-get said :guide) 80))))
+          :guide (romacs-agent-diagnose--clip (plist-get said :guide) 96))))
 
 (defun romacs-agent-diagnose--record (err)
   "Keep the frames of the signal ERR being made (`romacs-agent-diagnose--frames')
@@ -179,19 +183,12 @@ a placeholder, so a step never echoes more than it shows."
   "Point a missing session reader at the public API."
   (when (and (eq (car err) 'void-function) (symbolp (cadr err))
              (string-prefix-p "romacs-agent-" (symbol-name (cadr err))))
-    (if (memq (cadr err) '(romacs-agent-list romacs-agent-find romacs-agent-info))
-        (if (featurep 'romacs-agent-api)
-            (list :cause "The public session API is loaded but the reader was unavailable."
-                  :next "Check the reader's current definition with symbol-function."
-                  :guide (symbol-name (cadr err)))
-          (list :cause "The public session API library is not loaded."
-                :next "(require 'romacs-agent-api) first"
-                :guide (symbol-name (cadr err))))
-      (list :cause (format "`%s' is no function here: an agent internal renamed, or one that never existed"
-                         (cadr err))
-          :next "read sessions through the public API: (romacs-agent-list), (romacs-agent-find SESSION), \
-\(romacs-agent-info SESSION) with :id :title :state :provider :model :cwd :parent :conversation"
-          :guide "romacs-agent-info"))))
+    (let ((loaded (featurep 'romacs-agent-api)))
+      (list :cause (format "`%s' is no function here.%s" (cadr err)
+                           (if loaded "" " The public session API library is not loaded."))
+            :next (concat (unless loaded "For session queries, (require 'romacs-agent-api) first. ")
+                          "For session metadata check whether (romacs-agent-info SESSION) is available.")
+            :guide "romacs-agent-info"))))
 
 (defun romacs-agent-diagnose--explained (_err _frames)
   "What the image knew of the signal as it was made
@@ -244,11 +241,14 @@ query).")
 (defun romacs-agent-diagnose--form (err frames)
   "The failing form of ERR, printed: the call of a missing function,
 else the innermost call on FRAMES but `signal'."
-  (if (and (memq (car err) '(void-function romacs-absent-by-design)) (symbolp (cadr err)))
-      (format "(%s ...)" (cadr err))
-    (when-let* ((frame (cl-find-if-not (lambda (frame) (eq (car frame) 'signal))
-                                       frames)))
-      (format "(%s)" (string-join (cons (format "%s" (car frame)) (cdr frame)) " ")))))
+  (cond
+   ((and (eq (car err) 'void-variable) (symbolp (cadr err)))
+    (romacs-agent-diagnose--print (cadr err)))
+   ((and (memq (car err) '(void-function romacs-absent-by-design)) (cadr err) (symbolp (cadr err)))
+    (format "(%s ...)" (cadr err)))
+   (t
+    (when-let* ((frame (cl-find-if-not (lambda (frame) (eq (car frame) 'signal)) frames)))
+      (format "(%s)" (string-join (cons (format "%s" (car frame)) (cdr frame)) " "))))))
 
 (defun romacs-agent-diagnose (err &optional frames)
   "What ERR, an error (SYMBOL . DATA) an agent's Lisp failed with, likely

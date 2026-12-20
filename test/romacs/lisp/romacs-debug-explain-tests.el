@@ -59,7 +59,7 @@
     (should-not (string-search "PRIVATE" (prin1-to-string (romacs-debug-explain err))))
     (makunbound symbol)
     (put symbol 'romacs-lint-hint "Use the public accessor.")
-    (should (equal (plist-get (romacs-debug-explain err) :next) "Use the public accessor."))))
+    (should (equal (plist-get (romacs-debug-explain err) :next) "Owner hint (unverified): Use the public accessor."))))
 
 (ert-deftest romacs-debug-explain-void-bindings ()
   (with-temp-buffer
