@@ -179,7 +179,10 @@ impl Leaf<'_> {
         let system = self.string_coding(name, buffer)?;
         if self.coding_ascii_copy(system, source.bytes(), encode)? && (buffer == Value::NIL || buffer == Value::TRUE) {
             self.store_variable(last, name)?;
-            return Ok(if nocopy == Value::NIL { self.make_string(source.bytes, !encode) } else { string });
+            if nocopy != Value::NIL { return Ok(string); }
+            if encode { return Ok(self.make_string(source.bytes, false)); }
+            let chars = source.bytes.len();
+            return Ok(self.make_multibyte_string(source.bytes, chars, true));
         }
         self.coding_converted(system, source.view(), buffer, encode)
     }
@@ -235,15 +238,14 @@ impl Leaf<'_> {
     }
 
     pub(super) fn coding_ascii_copy(&mut self, system: StringCoding, bytes: &[u8], encode: bool) -> R<bool> {
+        if self.vector_get(system.attrs, Value::expect_fixnum(5))? == Value::NIL { return Ok(false); }
+        let check_eol = !system.inhibit_eol && system.eol != self.intern("unix");
         let eol = if encode { b'\n' } else { b'\r' };
-        let mut found = false;
         for (i, part) in bytes.chunks(CHUNK).enumerate() {
             if i != 0 { self.native_poll()?; }
-            if !part.is_ascii() { return Ok(false); }
-            if !found { found = part.contains(&eol); }
+            if !part.is_ascii() || (check_eol && part.contains(&eol)) { return Ok(false); }
         }
-        Ok(self.vector_get(system.attrs, Value::expect_fixnum(5))? != Value::NIL
-            && (system.inhibit_eol || system.eol == self.intern("unix") || !found))
+        Ok(true)
     }
 
     pub(super) fn coding_codec(&mut self, kind: Value) -> R<Codec> {

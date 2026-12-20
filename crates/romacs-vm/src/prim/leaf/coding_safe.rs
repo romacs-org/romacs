@@ -348,7 +348,7 @@ impl Leaf<'_> {
         if self.coding_ascii_copy(system, bytes, false)? {
             let last_var = self.intern("last-coding-system-used");
             self.store_variable(last_var, coding)?;
-            return Ok((self.make_string(bytes.to_vec(), true), sp));
+            return Ok((self.make_multibyte_string(bytes.to_vec(), bytes.len(), true), sp));
         }
         let source = crate::lstring::StrView { bytes, chars: bytes.len(), multibyte: false };
         self.coding_converted_stream(system, source, sp)

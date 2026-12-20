@@ -159,11 +159,10 @@ fn sort_turn(work: &mut [Value], n: usize, answer: Option<bool>) -> std::result:
 /// outside ORDER is written.
 pub(crate) fn sort_polled<T: Copy>(cx: &mut Leaf<'_>, order: &mut Vec<T>, run: usize,
                         mut compare: impl FnMut(&mut Leaf<'_>, &T, &T) -> Ordering) -> std::result::Result<(), Fault> {
-    if order.is_empty() {
-        return Ok(());
-    }
     if order.len() <= run {
-        return sort_run(cx, order, &mut compare);
+        // A single run ends at the gather and its final poll in sort_native.
+        order.sort_by(|a, b| compare(cx, a, b));
+        return Ok(());
     }
     if sort_monotone_run(cx, order, run, &mut compare)? {
         return Ok(());
@@ -331,12 +330,20 @@ fn sort_native(cx: &mut Leaf<'_>, state: &[Value]) -> std::result::Result<Option
         if steps.tick() { cx.native_poll()?; }
         sorted.push(items[from]);
     }
+    // A final partial chunk can still have a quit pending. Take it before
+    // sort_finish writes any part of the original sequence.
+    cx.native_poll()?;
     Ok(Some(sorted))
 }
 /// Keep short keys on the bounded run sort. For keys larger than a
 /// whole run, timsort asks for each comparison separately, so a quit
 /// inside one can escape without returning a false ordering to `sort_by`.
 fn sort_strings(cx: &mut Leaf<'_>, order: &mut Vec<usize>, keys: &[Value]) -> std::result::Result<(), Fault> {
+    // A pair needs just one interruptible comparison and no merge storage.
+    if let [a, b] = keys {
+        if cx.string_order_polled(*b, *a)?.is_lt() { order.swap(0, 1); }
+        return Ok(());
+    }
     let longest = keys.iter().map(|&k| cx.with_text(k, |text| text.bytes.len()).unwrap_or(0)).max().unwrap_or(0);
     if longest <= STRING_BYTES {
         let run = (STRING_BYTES / longest.max(1)).min(STRING_RUN);
@@ -346,11 +353,12 @@ fn sort_strings(cx: &mut Leaf<'_>, order: &mut Vec<usize>, keys: &[Value]) -> st
     let mut stack = vec![Value::expect_fixnum(0); TimSort::stack(n)];
     order.resize(n + TimSort::scratch(n), 0);
     let (mut machine, mut need) = TimSort::start(n);
-    let mut steps = crate::quit::Steps::default();
     while let Need::Compare(x, y) = need {
-        if steps.tick() { cx.native_poll()?; }
         let less = cx.string_order_polled(keys[order[x]], keys[order[y]])?.is_lt();
         need = machine.resume(&mut Slices { v: order, stack: &mut stack }, less);
+        // Even a comparison that ends inside the first prefix chunk can
+        // consume the whole chunk. Poll before starting another.
+        if need != Need::Done { cx.native_poll()?; }
     }
     order.truncate(n);
     Ok(())

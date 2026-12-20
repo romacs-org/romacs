@@ -130,14 +130,19 @@ fn a_long_record_read_quits_between_fields() {
     check_interrupt(&format!("#s(tag{})", " nil".repeat(2048)));
 }
 
-/// Call the reader past the engine's entry poll. Only the reader can
-/// take this press. Under inhibit-quit the press stays pending.
-fn check_interrupt(text: &str) {
+fn busy_reader() -> (Vm, std::sync::Arc<crate::quit::QuitSignal>) {
     let mut vm = Vm::new();
     vm.install_lisp_prelude_raw().unwrap();
     let signal = std::sync::Arc::new(crate::quit::QuitSignal::new());
     vm.share_quit_signal(signal.clone());
     vm.enter_busy();
+    (vm, signal)
+}
+
+/// Call the reader past the engine's entry poll. Only the reader can
+/// take this press. Under inhibit-quit the press stays pending.
+fn check_interrupt(text: &str) {
+    let (mut vm, signal) = busy_reader();
     // 0: read whole; 1: quit; 2: another failure.
     let read = |vm: &mut Vm| -> u8 {
         let string = vm.make_lisp_string(text.as_bytes().to_vec(), false);
@@ -295,4 +300,31 @@ fn named_escape_resumes_at_the_position_lisp_left() {
 fn a_string_read_quits_inside_one_literal() {
     check_interrupt(&format!("\"{}\"", "a".repeat(50000)));
     check_interrupt(&format!("\"{}\"", "\\n".repeat(25000)));
+}
+
+#[test]
+fn loader_quits_inside_a_host_comment() {
+    let (mut vm, signal) = busy_reader();
+    assert!(signal.interrupt());
+    let quit = crate::threaded::toplevel(&mut vm, (), |mut m, gc, ()| {
+        let source = format!(";{}\nt", "λ".repeat(RUN_POLL));
+        crate::reader::read_next(&mut m, gc, source.as_bytes(), (), |_, (), result| {
+            matches!(result, Err((message, at)) if message.starts_with("Quit") && (RUN_POLL..2 * RUN_POLL).contains(&at))
+        })
+    });
+    assert!(quit && !signal.due());
+}
+
+/// Deliver the press after the closing quote, so a scan poll cannot
+/// mask missing checks while converting the literal to bytes.
+#[test]
+fn literal_encoding_quits_after_the_closing_quote() {
+    for c in ['a', 'λ'] {
+        let (mut vm, signal) = busy_reader();
+        let chars = vec![u32::from(c); RUN_POLL + 1];
+        assert!(signal.interrupt());
+        let result = build::string_literal(&mut vm, (&chars, !c.is_ascii(), true));
+        assert!(matches!(result, Err((message, Some(_))) if message == "Quit"));
+        assert!(!signal.due());
+    }
 }

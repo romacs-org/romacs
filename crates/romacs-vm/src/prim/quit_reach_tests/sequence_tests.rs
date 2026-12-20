@@ -468,6 +468,21 @@ fn long_string_comparisons_quit_inside_a_prefix() {
     reaches("sort", setup, "(list v #'value<)", "(equal (sort v #'value<) (vector a b))");
 }
 
+/// A long key selects native timsort even when no individual comparison
+/// reaches a second prefix chunk. A pending quit must precede writeback.
+#[test]
+fn long_key_sort_quits_even_when_each_comparison_is_short() {
+    for setup in [
+        "(progn (setq a (make-string 16384 ?λ) b (make-string 300000 ?λ) v (make-vector 800 a)) (aset v 0 b))",
+        "(setq a (make-string 300000 ?a) b (make-string 300000 ?b) v (vector b a))",
+    ] {
+        for args in ["(list v #'string-lessp)", "(list v #'value<)"] {
+            reaches("sort", &format!("(progn {setup} (setq original (copy-sequence v)))"), args,
+                    "(and (eq (aref v 0) b) (equal v original))");
+        }
+    }
+}
+
 #[test]
 fn width_quits_inside_a_single_character() {
     let setup = "(progn (put 'display-table 'char-table-extra-slots 18)
