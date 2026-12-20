@@ -3,13 +3,40 @@ from argparse import Namespace
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
 GATE = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'gate'), run_name='gate')
+
+
+class GraphicsGroup(unittest.TestCase):
+    def test_only_audited_gui_modules_bypass_graphics(self):
+        config = tomllib.loads(GATE['display_group'](1))
+        group, = [rule for rule in config['profile']['default']['overrides']
+                  if rule.get('test-group') == 'graphics']
+        self.assertIn(f"& not ({GATE['BATCH']})", group['filter'])
+        rules = re.findall(r'binary_id\(/([^/]+)/\) & test\(/([^/]+)/\)', GATE['BATCH'])
+
+        def batch(binary, module):
+            return any(re.search(target, binary) and re.search(pattern, module + '::probe')
+                       for target, pattern in rules)
+
+        for module in ('measure', 'startup', 'command', 'fonts', 'native', 'terminal'):
+            self.assertTrue(batch('romacs-vm-gui', module), module)
+            self.assertFalse(batch('romacs-vm-gui::all', module), module)
+        for module in ('lisp_tree_compiles', 'compiled_lisp_install', 'compiled_lisp_store',
+                       'world_build', 'batch_command_line', 'oob_defaults', 'isolates_gnu', 'gnu_completion'):
+            self.assertTrue(batch('romacs-vm-gui::all', module), module)
+            self.assertFalse(batch('romacs-vm-gui', module), module)
+        for binary in ('romacs-vm-gui', 'romacs-vm-gui::all'):
+            for module in ('browser_service', 'responsive_input', 'native_frames', 'menus',
+                           'display_smoke', 'world_build_display', 'scaling'):
+                self.assertFalse(batch(binary, module), module)
 
 
 class FeatureTests(unittest.TestCase):
