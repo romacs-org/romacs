@@ -16,8 +16,8 @@ edits no list. This tool reads the same files for the checks.
 Each package of PACKAGES folds so, its folded targets in FOLDED, its modules
 declared by its own proc-macro crate (romacs-vm-test-build,
 romacs-vm-gui-test-build), so an edit of one package's tests rebuilds no other
-package's. In romacs-vm, a file that boots GNU's Lisp (it includes one of
-GNU_LISP's support files) is a module of `tests/gnu` instead, whose executable
+package's. In romacs-vm, a file that boots GNU's Lisp (it includes
+support/gnu_lisp.rs transitively) is a module of `tests/gnu` instead, whose executable
 restores that boot from a world (support/gnu_lisp.rs);
 crates/romacs-vm-test-build holds the same rule.
 
@@ -48,8 +48,6 @@ ALL = 'all'
 GNU = 'gnu'
 # package name -> its folded targets
 FOLDED = {'romacs-vm': (ALL, GNU), 'romacs-vm-gui': (ALL,)}
-# The support files whose includers boot GNU's Lisp: modules of GNU.
-GNU_LISP = ('support/gnu_lisp.rs', 'support/gnu_ert_vm.rs', 'support/gui_probe.rs')
 
 
 def test_files(tests):
@@ -79,19 +77,33 @@ def modules(files, alone):
     return [name for name in files if name not in alone]
 
 
-def folded_into(source, name):
-    """The target of the package NAME a module whose SOURCE this is belongs
-    to: GNU when the package has it and SOURCE includes one of GNU_LISP, else
-    ALL."""
-    gnu = GNU in FOLDED[name] and any(f'#[path = "{support}"]' in source for support in GNU_LISP)
-    return GNU if gnu else ALL
+def includes(source, path):
+    return f'#[path = "{path}"]' in source or f'include!("{path}")' in source
+
+
+def gnu_support(directory):
+    """Follow sibling includes backwards as in romacs-vm-test-build/gnu.rs."""
+    files = {path.name: path.read_text() for path in directory.glob('*.rs')}
+    found = ['gnu_lisp.rs']
+    index = 0
+    while index < len(found):
+        for name, source in files.items():
+            if name not in found and includes(source, found[index]):
+                found.append(name)
+        index += 1
+    return [f'support/{name}' for name in found]
 
 
 def package(root, name):
     """({module: its target}, standalone) of the package NAME under ROOT."""
     tests = Path(root) / PACKAGES[name] / 'tests'
     alone = standalone((tests / ALL / 'standalone.txt').read_text())
-    return {file: folded_into((tests / f'{file}.rs').read_text(), name) for file in modules(test_files(tests), alone)}, alone
+    support = gnu_support(tests / 'support') if GNU in FOLDED[name] else []
+    folded = {}
+    for file in modules(test_files(tests), alone):
+        source = (tests / f'{file}.rs').read_text()
+        folded[file] = GNU if any(includes(source, path) for path in support) else ALL
+    return folded, alone
 
 
 def targets(root, name, files=None):
