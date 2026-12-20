@@ -256,3 +256,17 @@ fn a_sqlite_batch_s_stop_is_each_step_s_own() {
         vm.mutator.quit_unwinding = false;
     }
 }
+
+/// Naming duplicate columns makes `SQLite` call its progress handler in
+/// prepare. WHERE 0 leaves too few VM instructions for a step callback.
+#[test]
+fn sqlite_quits_during_batch_prepare() {
+    let columns = vec!["1 AS a"; 1500].join(",");
+    let select = format!("SELECT * FROM (SELECT {columns}) WHERE 0");
+    for (name, prefix) in [("sqlite-execute-batch", ""), ("sqlite-pragma", "user_version; ")] {
+        let query = format!("{prefix}INSERT INTO t VALUES (1); {select}; INSERT INTO t VALUES (2)");
+        reaches(name, "(progn (setq db (sqlite-open)) (sqlite-execute db \"CREATE TABLE t(x)\"))",
+                &format!("(list db {query:?})"),
+                "(equal (sqlite-select db \"SELECT * FROM t\") '((1)))");
+    }
+}
