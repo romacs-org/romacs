@@ -56,9 +56,8 @@ TMPDIR, with fake_harness.py speaking Claude Code's stream-json in place of
              configuration directories two sessions.
   logging    a server keeps its own session record: errors with their
              functions, slow commands, its end.
-  board_keys  the agent board by real keys: RET on a project opens its
-             first row (a transcript, in the Settled section, where it has
-             no thread), "more" shows
+  board_keys  the agent board by real keys: RET opens a thread or a
+             transcript in Settled, "more" shows
              every transcript, a thread gone since the board was drawn is
              said so and the board drawn again.
   chat_menu  the chat's actions menu by its key, its workers at work,
@@ -3043,9 +3042,14 @@ def submit_draft(a, chat):
     return submit_read(a, f'(with-current-buffer {chat} (romacs-agent-log--draft-raw))')
 
 
-def submit_chat(a, text):
+def submit_ready(a):
     sid = a.start('say submit ready')
-    a.idle(sid)
+    a.until(sid, lambda: 'submit ready' in a.results(sid) and a.state(sid) == 'idle', 30, 'submit fixture answered')
+    return sid
+
+
+def submit_chat(a, text):
+    sid = submit_ready(a)
     chat = f'(romacs-agent-log-chat {a.s(sid)})'
     a.eval(f'(progn (romacs-agent-show {a.s(sid)}) (goto-char (point-max)) t)')
     a.keys(text)
@@ -3088,10 +3092,17 @@ def composer_submit_hold(a):
 
 def composer_submit_retry(a):
     sid, chat = submit_chat(a, f'say {UNICODE}')
-    before = submit_inputs(a, sid)
+    # Killing the harness ends its host and its ring. The harness log
+    # spans both runs, so check delivery there and in each live ring.
+    def received():
+        return [e['input'] for e in a.logged() if e.get('claude') == sid]
+
+    before = received()
+    assert before == submit_inputs(a, sid) == ['say submit ready'], before
     os.kill(a.harness_pid(sid), signal.SIGKILL)
     until(lambda: a.state(sid) == 'ended' and a.eval(f'(process-live-p (romacs-agent-connection {a.s(sid)}))') == 'nil',
           20, 'harness ended')
+    input_seq = a.eval(f'(romacs-agent-input-seq {a.s(sid)})')
     mark = submit_read(a, '(with-current-buffer "*Messages*" (point-max))')
     submit_ret(a)
     first = until(lambda: submit_answers(a), 10, 'closed refusal')
@@ -3100,7 +3111,8 @@ def composer_submit_retry(a):
     assert submit_draft(a, chat) == f'say {UNICODE}', 'refused draft lost'
     shown = submit_read(a, f'(with-current-buffer "*Messages*" (buffer-substring-no-properties {mark} (point-max)))')
     assert answer['message'] and answer['message'] in shown, ('refusal message missing', answer)
-    assert submit_inputs(a, sid) == before, 'refusal wrote a journal input'
+    assert received() == before and a.eval(f'(romacs-agent-input-seq {a.s(sid)})') == input_seq, 'refusal wrote an input'
+    assert a.eval(f'(romacs-agent-queue {a.s(sid)})') == 'nil', 'refusal queued an input'
     a.eval(f'(romacs-agent-resume {a.s(sid)})')
     a.idle(sid)
     submit_ret(a)
@@ -3110,16 +3122,16 @@ def composer_submit_retry(a):
     answers = submit_answers(a)
     assert [parity_live.plist(answer)['status'] for _, answer in answers] == ['refused', 'accepted'], answers
     until(lambda: submit_draft(a, chat) == '', 10, 'retried draft cleared')
-    expected = before + [f'say {UNICODE}']
-    until(lambda: len(submit_inputs(a, sid)) >= len(expected), 10, 'retried input journaled')
+    expected = [f'say {UNICODE}']
+    until(lambda: UNICODE in a.results(sid), 10, 'retried input answered')
     a.idle(sid)
     assert submit_inputs(a, sid) == expected, submit_inputs(a, sid)
-    return {'intents': intents, 'answers': answers, 'inputs': expected[len(before):]}
+    assert received() == before + expected, received()
+    return {'intents': intents, 'answers': answers, 'inputs': expected}
 
 
 def composer_submit_twice(a):
-    sid = a.start('say submit ready')
-    a.idle(sid)
+    sid = submit_ready(a)
     before = submit_inputs(a, sid)
     a.eval('(setq s8-submit-twice-intent (list :draft-id (romacs-agent--uuid) '
            ':kind (quote send) :text "say submit twice" :attachments nil))')
@@ -3144,9 +3156,6 @@ def composer_submit_twice(a):
 def composer_submit_steps(a, steps):
     phases = {'submit_hold': composer_submit_hold, 'submit_refuse_then_retry': composer_submit_retry,
               'submit_twice': composer_submit_twice}
-    if a.eval("(fboundp 'romacs-agent-submit)") == 'nil':
-        steps.update({name: {'skipped': 'romacs-agent-submit unavailable'} for name in phases})
-        return True
     a.eval(f"(eval '{SUBMIT_PROBE} t)")
     for name, phase in phases.items():
         a.eval('(setq s8-submit-calls nil s8-submit-answers nil)')
@@ -3274,12 +3283,9 @@ def composer(args, base, real=False):
         good.append(cleared('composer cleared for keys'))
         a.keys('a'); a.keys(*ctrl('j')); a.keys('b')
         good.append(typed('newline', '', 'a\nb'))
-        a.keys(*ctrl('c'), *ctrl('o'))
-        try:
-            until(popup, 10, 'the actions menu')
-            steps['menu_opened'] = True
-        except RuntimeError:
-            steps['menu_opened'] = False
+        a.keys(*ctrl('c'), '?')
+        until(popup, 10, 'the actions menu')
+        steps['menu_opened'] = True
         a.keys('R')
         until(lambda: a.eval('(and (active-minibuffer-window) t)') == 't', 10, 'the rename prompt')
         a.keys(*ctrl('a'), *ctrl('k'))
@@ -3305,7 +3311,8 @@ def composer(args, base, real=False):
         a.keys('slow 200'); a.keys('-k', 'Return')
         until(lambda: a.state(sid) in ('running', 'starting'), 10, 'the long turn')
         a.keys('say after interrupt'); a.keys(*ctrl('c'), *ctrl('k'))
-        until(lambda: '❯ say after interrupt' in a.chat(sid), 30, 'sent after the interrupt')
+        until(lambda: 'after interrupt' in a.chat(sid).partition('❯ say after interrupt')[2],
+              30, 'answered after the interrupt')
         a.idle(sid)
         steps['interrupted_then_sent'] = 'after interrupt' in a.chat(sid).split('❯ say after interrupt', 1)[-1]
         good.append(steps['interrupted_then_sent'])
@@ -3390,8 +3397,10 @@ def composer(args, base, real=False):
         # A long wrapped transcript: replies far wider than the window.
         words = ' '.join(f'word{i}' for i in range(120))
         for _ in range(1 if real else 4):
+            done = a.eval(f'(romacs-agent-done-seq {a.s(sid)})')
             a.send(sid, f'say {words}' if not real else f'Repeat these words exactly, nothing else: {words}')
-            a.idle(sid, 120)
+            a.until(sid, lambda: a.eval(f'(romacs-agent-done-seq {a.s(sid)})') != done and a.state(sid) == 'idle',
+                    120, 'wrapped reply finished')
         a.keys('-M', 'alt', '>', '-m', 'alt')
         good.append(typed('after_end_of_buffer', 'third'))
         a.keys('-M', 'ctrl', '-k', 'l', '-m', 'ctrl')
@@ -3411,6 +3420,7 @@ def composer(args, base, real=False):
         good.append(cleared('composer killed again'))
         # A session started from the board with c: its chat opens with no
         # prompt (asked only its directory), and its composer takes keys.
+        dismiss()
         a.eval(f'(progn (delete-other-windows) (romacs-agents) (delete-other-windows) (cd {lisp(a.work)}) t)')
         before = set(parity_live.read_sexp(a.eval('(mapcar (function romacs-agent-id) (romacs-agent-sessions))')) or [])
         a.keys('c')
@@ -3487,7 +3497,7 @@ def tree_state(*roots):
 def history(args, base):
     """The harnesses' own sessions, as T3 Code imports them: a Claude Code
     transcript and a Codex rollout in private configuration directories are
-    listed under their project, titled by the first typed prompt (injected
+    listed in Settled with their project, titled by the first typed prompt (injected
     context skipped, Codex's past a long head); opened read-only in the
     chat's look; resumed through the harness's own resume (claude --resume
     <id> in the instance's directory, codex's thread/resume), the
@@ -3504,13 +3514,13 @@ def history(args, base):
         setting = [('claude', claude_dir), ('codex', codex_home, CODEX, [])]
         a.providers(setting)
         text = lambda form: parity_live.read_sexp(a.eval(form))
-        board = lambda settled: text(f'(progn (save-window-excursion (romacs-agents)) (with-current-buffer "*romacs-agents*" '
-                                     f'(setq romacs-agent-board--settled {settled}) (romacs-agent-board--redraw t) '
-                                     '(buffer-substring-no-properties (point-min) (point-max))))')
-        home = board('nil')
-        project = board('t')
-        item = lambda ident: (f'(seq-find (lambda (i) (equal (plist-get i :id) {lisp_text(ident)})) '
-                              '(romacs-agent-history-items))')
+        board = ('(list (substring-no-properties header-line-format) '
+                 '(buffer-substring-no-properties (point-min) (point-max)))')
+        home, settled = text(f'(progn (romacs-agents) (with-current-buffer "*romacs-agents*" '
+                             f'(prog1 (list {board} (progn (romacs-agent-board-toggle-settled) {board})) '
+                             '(romacs-agent-board-close))))')
+        item = lambda ident: (f'(or (seq-find (lambda (i) (equal (plist-get i :id) {lisp_text(ident)})) '
+                              f'(romacs-agent-history-items)) (error "Missing transcript %s" {lisp_text(ident)}))')
         views = {}
         for ident in (cid, tid):
             views[ident] = text(f'(with-current-buffer (save-window-excursion (romacs-agent-history-open {item(ident)})) '
@@ -3523,7 +3533,8 @@ def history(args, base):
             a.idle(sid) if ident == tid else until(
                 lambda: a.eval(f'(and (process-live-p (romacs-agent-connection {a.s(sid)})) t)') == 't', 15, 'resumed')
             a.send(sid, prompt)
-            until(lambda: prompt.removeprefix('say ') in a.chat(sid), 30, f'{prompt} answered')
+            a.until(sid, lambda: text(f'(romacs-agent-reply {a.s(sid)})') == prompt.removeprefix('say '),
+                    30, f'{prompt} answered')
             a.idle(sid)
             resumed[ident] = sid
         claude_run = [e for e in a.logged() if e.get('started') == cid]
@@ -3593,7 +3604,7 @@ def history(args, base):
                 'partial-end': read(0, b1 + 3), 'whole': read(0, b1 + len(rows[2]))}
         order = lambda chat, first, then: first in chat and then in chat and chat.index(first) < chat.index(then)
         result = {
-            'home': home, 'project': project, 'views': {k: v[:400] for k, v in views.items()},
+            'home': home, 'settled': settled, 'views': {k: v[:400] for k, v in views.items()},
             'claude_argv': claude_run[-1]['argv'] if claude_run else None,
             'claude_config_dir': claude_run[-1].get('config_dir') if claude_run else None,
             'codex_resumed': codex_run[-1]['resumed'] if codex_run else None,
@@ -3601,9 +3612,10 @@ def history(args, base):
             'untouched': untouched, 'imported_again': imported_again, 'refused': refused, 'cuts': cuts,
             'twin_sockets': sockets, 'twin_runs': twin_runs, 'twin_failed': twin_failed}
         result['ok'] = bool(
-            a.work.name in home and '◇ 2 transcripts' in home and '◇ list the files here' not in home
-            and '◇ list the files here' in project and '◇ count the lines of a.txt' in project and 'AGENTS.md' not in project
-            and project.index(a.work.name) < project.index('◇ list')
+            home[0].split() == ['Agents', '0'] and 'All settled' in home[1] and '◇' not in home[1]
+            and settled[0].split() == ['Settled', '2'] and 'AGENTS.md' not in settled[1]
+            and re.search(rf'◇ list the files here .*\n +{a.work.name} · claude', settled[1])
+            and re.search(rf'◇ count the lines of a\.txt .*\n +{a.work.name} · codex', settled[1])
             and all(v.split('|')[1] == 't' for v in views.values())
             and views[cid].startswith('*history: list the files here*')
             and order(views[cid], '❯ list the files here', 'Two files') and '\n  $ ls' in views[cid]
@@ -4129,18 +4141,19 @@ def board_keys(args, base):
         open_board()
         section(True)
         ret_on('◇ +[0-9]+ more')
-        steps['more'] = settled(lambda: [shown(), a.eval('(buffer-local-value (quote romacs-agent-board--all-history) (get-buffer "*romacs-agents*"))'),
-                                         a.eval('(with-current-buffer "*romacs-agents*" (and (string-search " more  (" (buffer-string)) t))')],
-                                ['t', 't', 'nil'])
+        steps['more'] = settled(lambda: [shown(), a.eval(
+            '(with-current-buffer "*romacs-agents*" (and romacs-agent-board--all-history '
+            '(not (string-search " more  (" (buffer-string))) '
+            '(string-search "list the files here" (buffer-string)) '
+            '(string-search "count the lines of a.txt" (buffer-string)) t))')], ['t', 't'])
         section(False)
-        hooks = "'(romacs-agent-ui-changed-hook)"
-        a.eval(f'(progn (dolist (hook {hooks}) (remove-hook hook (function romacs-agent-board--refresh))) t)')
+        a.eval("(remove-hook 'romacs-agent-ui-changed-hook #'romacs-agent-board--local-refresh)")
         a.eval(f'(let ((id {lisp_text(sids[1])})) (delete-directory (romacs-agent-dir (romacs-agent-get id)) t) '
                '(remhash id romacs-agent--sessions) t)')
         ret_on('say two')
         steps['gone'] = settled(lambda: [shown(), parity_live.read_sexp(a.eval('(current-message)'))],
                                 ['t', 'That thread is gone: the board is drawn again'])
-        a.eval(f'(progn (dolist (hook {hooks}) (add-hook hook (function romacs-agent-board--refresh))) t)')
+        a.eval("(add-hook 'romacs-agent-ui-changed-hook #'romacs-agent-board--local-refresh)")
         ret_on('say one')
         steps['after_gone'] = settled(showing, sids[0])
         open_board()
@@ -4155,20 +4168,19 @@ def board_keys(args, base):
             return settled(thread_row, want)
 
         steps['hidden_after_settle'] = settle_thread('nil')
-        steps['shows_settled_count'] = a.eval(f'(with-selected-window {board} (goto-char (point-min)) '
-                                             '(and (string-search "0 open" (buffer-substring-no-properties '
-                                             '(line-beginning-position) (line-end-position))) t))')
+        steps['after_settle_header'] = parity_live.read_sexp(a.eval(
+            f'(with-selected-window {board} (substring-no-properties header-line-format))'))
         a.keys('-M', 'alt', '-k', 'Return', '-m', 'alt')
         steps['visible_in_settled'] = settled(thread_row, 't')
         steps['gone_from_settled_after_undo'] = settle_thread('nil')
         result = {'steps': steps, 'sessions': sids, 'codex_file': str(codex_file)}
         result['ok'] = (steps['project_without_session'] == ['t', str(codex_file), 'nil']
                         and steps['project_with_session'] == [sids[1], 'nil'] and steps['nested'] == 1
-                        and steps['more'] == ['t', 't', 'nil']
+                        and steps['more'] == ['t', 't']
                         and steps['gone'][0] == 't' and 'gone' in (steps['gone'][1] or '')
                         and steps['after_gone'] == sids[0]
                         and steps['hidden_after_settle'] == 'nil'
-                        and steps['shows_settled_count'] == 't'
+                        and steps['after_settle_header'].split() == ['Agents', '0']
                         and steps['visible_in_settled'] == 't'
                         and steps['gone_from_settled_after_undo'] == 'nil')
         return result
