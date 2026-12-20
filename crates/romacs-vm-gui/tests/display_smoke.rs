@@ -197,6 +197,7 @@ const MODIFY: &str = r#"(progn
   (goto-char (point-max))
   (insert "new text\n")
   (add-hook 'kill-emacs-hook (lambda ()
+    (message nil)
     (sleep-for 2.1)
     (write-region "ran\n" nil "hook" t 'silent)))
   (add-hook 'kill-emacs-hook (lambda () (error "bad exit hook")))
@@ -278,30 +279,55 @@ fn windowless_wayland_server_saves_client_work() {
     assert!(!log.contains("\"diagnostic\":\"paint\""), "{log}");
 }
 
-/// Fill the pipe through a separate description. Keep the editor's
-/// stderr blocking, as it would be with a launcher that stopped reading.
 #[test]
 fn x11_loss_saves_with_stalled_stderr() {
-    use rustix::fs::{Mode, OFlags, fcntl_getfl, open};
-    use std::os::fd::AsRawFd;
-
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
-    std::fs::write(root.join("original"), "old\n").unwrap();
     let (reader, writer) = std::io::pipe().unwrap();
+    stalled_stderr(root, display, reader.into(), &writer.into());
+}
+
+#[test]
+fn wayland_loss_saves_with_stalled_journal_socket() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let config = "<labwc_config><core><xwayland>no</xwayland></core></labwc_config>";
+    let Some((display, _)) = display_test::start_labwc_or_skip(root, config) else { return };
+    let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    stalled_stderr(root, display, reader.into(), &writer.into());
+}
+
+/// Leave the editor's stderr blocking, as it would be with a launcher
+/// that stopped reading. Only the test's own writes can return EAGAIN.
+fn fill_stderr(writer: &std::os::fd::OwnedFd) {
+    use rustix::fs::{FileType, Mode, OFlags, fstat, open};
+    use rustix::net::{SendFlags, send};
+    use std::os::fd::AsRawFd;
+    let pipe = (FileType::from_raw_mode(fstat(writer).unwrap().st_mode) == FileType::Fifo).then(|| {
+        let path = format!("/proc/self/fd/{}", writer.as_raw_fd());
+        open(path, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()).unwrap()
+    });
+    for size in [4096, 1] {
+        let bytes = vec![0; size];
+        let fill = || match &pipe {
+            Some(pipe) => rustix::io::write(pipe, &bytes),
+            None => send(writer, &bytes, SendFlags::DONTWAIT | SendFlags::NOSIGNAL),
+        };
+        while fill().is_ok() {}
+        assert_eq!(fill(), Err(rustix::io::Errno::AGAIN));
+    }
+}
+
+fn stalled_stderr(root: &Path, display: DisplaySession, reader: std::os::fd::OwnedFd, writer: &std::os::fd::OwnedFd) {
+    use rustix::fs::{OFlags, fcntl_getfl};
+    std::fs::write(root.join("original"), "old\n").unwrap();
     let mut child = launch(root, &display, false).env_remove("ROMACS_DIAGNOSTICS")
         .stderr(writer.try_clone().unwrap()).args(["--eval", MODIFY, "--eval",
             r#"(run-at-time 1 nil (lambda () (write-region "ready" nil "ready" nil 'silent)))"#])
         .spawn().unwrap();
     let ready = until_ready(&mut child, || root.join("ready").exists());
-    let path = format!("/proc/self/fd/{}", writer.as_raw_fd());
-    let fill = open(path, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()).unwrap();
-    for size in [4096, 1] {
-        let bytes = vec![0; size];
-        while rustix::io::write(&fill, &bytes).is_ok() {}
-        assert_eq!(rustix::io::write(&fill, &bytes), Err(rustix::io::Errno::AGAIN));
-    }
+    fill_stderr(writer);
     drop(display);
     let deadline = Instant::now() + Duration::from_secs(15);
     while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
@@ -311,7 +337,7 @@ fn x11_loss_saves_with_stalled_stderr() {
     drop(reader);
     let status = child.wait().unwrap();
     assert!(ready && ended && status.code() == Some(1), "{status}");
-    assert!(!fcntl_getfl(&writer).unwrap().contains(OFlags::NONBLOCK));
+    assert!(!fcntl_getfl(writer).unwrap().contains(OFlags::NONBLOCK));
     assert_eq!(std::fs::read_to_string(root.join("hook")).unwrap(), "ran\nsaving\n");
     assert_eq!(std::fs::read_to_string(root.join("saved")).unwrap(), "old\nnew text\n");
     assert_eq!(std::fs::read_to_string(root.join("original")).unwrap(), "old\n");
@@ -341,4 +367,43 @@ fn wayland_loss_during_sigterm_finishes_the_same_hook() {
     assert!(log.contains("\"reason\":\"display-lost\""), "{log}");
     assert_eq!(std::fs::read_to_string(root.join("hook")).unwrap(), "start\nend\nsaving\n");
     assert_eq!(std::fs::read_to_string(root.join("saved")).unwrap(), "old\nnew text\n");
+}
+
+#[test]
+fn wayland_loss_ends_sigterm_confirmation() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let config = "<labwc_config><core><xwayland>no</xwayland></core></labwc_config>";
+    let Some((display, _)) = display_test::start_labwc_or_skip(root, config) else { return };
+    lose_during_confirmation(root, display);
+}
+
+#[test]
+fn x11_loss_ends_sigterm_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    lose_during_confirmation(root, display);
+}
+
+/// Each failed hook would ask for five seconds. Lose the display at
+/// the first question and ensure all three run once before auto-save.
+fn lose_during_confirmation(root: &Path, display: DisplaySession) {
+    std::fs::write(root.join("original"), "old\n").unwrap();
+    let mut child = launch(root, &display, false).args(["--eval", MODIFY, "--eval", r#"(progn
+      (setq use-dialog-box nil kill-emacs-hook
+            (list (lambda () (write-region "1" nil "hook" t 'silent) (error "first"))
+                  (lambda () (write-region "2" nil "hook" t 'silent) (error "second"))
+                  (lambda () (write-region "3" nil "hook" t 'silent) (error "third"))))
+      (run-at-time 1 nil (lambda () (signal-process (emacs-pid) 15))))"#]).spawn().unwrap();
+    let log = || std::fs::read_to_string(root.join("editor.log")).unwrap_or_default();
+    let asking = until_ready(&mut child, || log().contains("\"minibuffer\":\"Error first; continue?"));
+    drop(display);
+    let status = child.wait().unwrap();
+    assert!(asking && status.code() == Some(1), "{}", log());
+    assert!(log().contains("\"reason\":\"display-lost\""), "{}", log());
+    assert!(!log().contains("timed out waiting for display loss cleanup"), "{}", log());
+    assert_eq!(std::fs::read_to_string(root.join("hook")).unwrap(), "123saving\n");
+    assert_eq!(std::fs::read_to_string(root.join("saved")).unwrap(), "old\nnew text\n");
+    assert_eq!(std::fs::read_to_string(root.join("original")).unwrap(), "old\n");
 }

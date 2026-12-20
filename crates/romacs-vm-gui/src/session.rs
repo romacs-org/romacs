@@ -69,7 +69,8 @@ pub(super) fn evaluate(
     // A failed paint can beat the end of the input stream and even the
     // render loop's return. The command receiver is already gone then.
     let clean = result.as_ref().is_ok_and(|end| end.status == 0);
-    if options.live && (crate::display_loss::pending() || (!clean && sender.disconnected())) {
+    if options.live && (crate::display_loss::pending() || crate::display_loss::lost_during_termination()
+        || (!clean && sender.disconnected())) {
         crate::display_loss::save(&mut vm)?;
     }
     result

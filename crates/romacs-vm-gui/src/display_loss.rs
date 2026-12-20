@@ -2,6 +2,7 @@
 //! buffers. The native thread gives it a bounded chance even when Xlib
 //! would otherwise terminate the process inside event dispatch.
 use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 struct Evaluator {
@@ -12,7 +13,7 @@ struct Evaluator {
 
 type End = crossbeam_channel::Receiver<crate::Ended>;
 static EVALUATOR: OnceLock<Evaluator> = OnceLock::new();
-enum Shutdown { Display, Signal }
+enum Shutdown { Display, Signal { display_lost: AtomicBool } }
 static SHUTDOWN: OnceLock<Shutdown> = OnceLock::new();
 
 pub fn install(quit: Arc<romacs_vm::QuitSignal>, wake: Arc<dyn Fn() + Send + Sync>) {
@@ -21,10 +22,22 @@ pub fn install(quit: Arc<romacs_vm::QuitSignal>, wake: Arc<dyn Fn() + Send + Syn
 
 pub fn pending() -> bool { matches!(SHUTDOWN.get(), Some(Shutdown::Display)) }
 
+pub fn lost_during_termination() -> bool {
+    matches!(SHUTDOWN.get(), Some(Shutdown::Signal { display_lost }) if display_lost.load(Ordering::Acquire))
+}
+
+/// The input channel can disconnect before the native event loop
+/// returns. A signal's confirmation already has no display then.
+pub fn input_closed_during_termination() -> bool {
+    let Some(Shutdown::Signal { display_lost }) = SHUTDOWN.get() else { return false };
+    display_lost.store(true, Ordering::Release);
+    true
+}
+
 /// Once SIGTERM or SIGHUP starts kill-emacs, losing the display must
 /// neither quit its hook halfway through nor start another one.
 pub fn begin_termination() -> Result<(), String> {
-    SHUTDOWN.set(Shutdown::Signal).map_err(|_| "display lost".into())
+    SHUTDOWN.set(Shutdown::Signal { display_lost: AtomicBool::new(false) }).map_err(|_| "display lost".into())
 }
 
 /// Wake a prompt, an idle loop or a busy turn. Never interrupt the save
@@ -38,10 +51,12 @@ pub fn wait(end: &End) {
         romacs_vm_gui::stderr::diagnostic(b"romacs: cannot save from inside evaluator X11 call\n");
         return;
     }
-    SHUTDOWN.get_or_init(|| {
+    if let Shutdown::Signal { display_lost } = SHUTDOWN.get_or_init(|| {
         evaluator.quit.close_terminal();
         Shutdown::Display
-    });
+    }) {
+        display_lost.store(true, Ordering::Release);
+    }
     (evaluator.wake)();
     if let Err(crossbeam_channel::RecvTimeoutError::Timeout) = end.recv_timeout(Duration::from_secs(10)) {
         romacs_vm_gui::stderr::diagnostic(b"romacs: timed out waiting for display loss cleanup\n");
@@ -52,13 +67,18 @@ pub fn wait(end: &End) {
 /// hook runner so even an error in a hook leaves auto-save and unlocking
 /// to the ordinary shutdown path. Success unwinds to the session host.
 pub fn save(vm: &mut romacs_vm::Vm) -> Result<(), String> {
-    if matches!(SHUTDOWN.get_or_init(|| Shutdown::Display), Shutdown::Signal) { return Ok(()); }
+    let shutdown = SHUTDOWN.get_or_init(|| Shutdown::Display);
     romacs_vm::host::set_emergency_writer(romacs_vm_gui::stderr::diagnostic);
     vm.acknowledge_terminal_close();
     vm.set_host_input(None);
     vm.set_display_host(None);
     vm.set_host_parking(false);
-    vm.eval_source("(let ((noninteractive t)) (kill-emacs 1))").map(|_| ())
+    // A successful kill-emacs never returns. If the signal's interactive
+    // shutdown unwound, finish saving without replaying its exit hooks.
+    vm.eval_source(match shutdown {
+        Shutdown::Display => "(let ((noninteractive t)) (kill-emacs 1))",
+        Shutdown::Signal { .. } => "(let ((noninteractive t) (kill-emacs-hook nil)) (kill-emacs 1))",
+    }).map(|_| ())
 }
 
 #[cfg(target_os = "linux")]

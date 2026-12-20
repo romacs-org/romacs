@@ -98,11 +98,12 @@ pub use isolate::{
 
 pub use quit_wake::{QuitWake, forget_quit_wake, made_quit_wake, quit_wake};
 
+pub(crate) use process::message_writer;
 pub use process::{
     Priority, Processors, account_names, allocate_pty, catch_termination_signals, child, close_standard_stream, command,
     command_line_max, current_dir, current_exe, daemon, die_with_parent, egid, emergency_writer, error_text, euid, event_line, eventfd, foreign, gid,
     group_by_gid, group_by_name, kill, lower_priority, messages_to_stderr, open_tty, os_release, pid, pidfd_open, pipe, processors,
-    set_daemon, set_emergency_writer, set_messages_to_stderr, set_process_name, set_thread_name, set_umask, signal_text, spawn_child, sqlite_open, system_name,
+    set_daemon, set_emergency_writer, set_gui_messages, set_process_name, set_thread_name, set_umask, signal_text, spawn_child, sqlite_open, system_name,
     termination_signal, uid, umask, user_by_name, user_by_uid, with_signals_blocked,
 };
 pub(crate) use socket::LOCAL_SOCKET_PATH_MAX;

@@ -359,12 +359,24 @@ fn line(snap: &FrameSchedSnapshot, at_us: u64) -> serde_json::Value {
     })
 }
 
+static WRITER: std::sync::OnceLock<fn(&[u8])> = std::sync::OnceLock::new();
+
+/// Install the live host's stderr sink before the first frame. Neither
+/// thread can handle a lost display while blocked on a diagnostic.
+pub fn set_frame_diagnostic_writer(write: fn(&[u8])) {
+    let _ = WRITER.set(write);
+}
+
 /// VALUE on stderr as one line, in one write.
-pub(super) fn write_line(value: &serde_json::Value) {
+pub fn write_line(value: &serde_json::Value) {
     use std::io::Write;
     let mut line = serde_json::to_vec(value).unwrap_or_default();
     line.push(b'\n');
-    let _ = std::io::stderr().lock().write_all(&line);
+    if let Some(write) = WRITER.get() {
+        write(&line);
+    } else {
+        let _ = std::io::stderr().lock().write_all(&line);
+    }
 }
 
 #[cfg(test)]

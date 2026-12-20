@@ -20,19 +20,19 @@ use super::os;
 
 // Process facts.
 
-type EmergencyWriter = fn(&[u8]);
-static EMERGENCY: std::sync::OnceLock<EmergencyWriter> = std::sync::OnceLock::new();
+type DiagnosticWriter = fn(&[u8]);
+static EMERGENCY: std::sync::OnceLock<DiagnosticWriter> = std::sync::OnceLock::new();
 
 /// Fatal cleanup cannot wait for a launcher to drain its stderr pipe.
 /// The host installs this writer only when the process is ending.
 // HOST(pure): process-local callback, no host access
-pub fn set_emergency_writer(write: EmergencyWriter) {
+pub fn set_emergency_writer(write: DiagnosticWriter) {
     let _ = EMERGENCY.set(write);
 }
 
 /// The process's last-resort diagnostic sink, if shutdown requires one.
 // HOST(pure): process-local callback, no host access
-pub fn emergency_writer() -> Option<EmergencyWriter> { EMERGENCY.get().copied() }
+pub fn emergency_writer() -> Option<DiagnosticWriter> { EMERGENCY.get().copied() }
 
 /// Write TAG and VALUE to stderr as one line in one write: `TAG: {...}`,
 /// the event lines launchers and harnesses parse (`romacs-world`,
@@ -545,20 +545,23 @@ pub fn termination_signal(pending: bool) -> Option<i32> {
     (signal != 0).then_some(signal)
 }
 
-static MESSAGES_TO_STDERR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static GUI_MESSAGES: std::sync::OnceLock<Option<DiagnosticWriter>> = std::sync::OnceLock::new();
 
-/// Whether `message` also writes to stderr while `noninteractive` is nil.
-/// GNU's xdisp.c `message_to_stderr` writes only in batch; a bare VM's tools
-/// and test runners report through stderr, so that is the default, and an
-/// interactive embedder (the GUI) turns it off: its echo area is no log.
-// HOST(pure): a process-wide flag of this process: no host access
-pub fn set_messages_to_stderr(on: bool) {
-    MESSAGES_TO_STDERR.store(on, std::sync::atomic::Ordering::Relaxed);
+/// An interactive session logs echo-area messages only under diagnostics.
+/// Bare VMs and batch keep writing directly to stderr.
+// HOST(pure): process-local callback, no host access
+pub fn set_gui_messages(writer: Option<DiagnosticWriter>) {
+    let _ = GUI_MESSAGES.set(writer);
 }
 
 // HOST(pure): a process, user or system query
 pub fn messages_to_stderr() -> bool {
-    MESSAGES_TO_STDERR.load(std::sync::atomic::Ordering::Relaxed)
+    !matches!(GUI_MESSAGES.get(), Some(None))
+}
+
+// HOST(pure): process-local callback, no host access
+pub(crate) fn message_writer() -> Option<DiagnosticWriter> {
+    emergency_writer().or_else(|| GUI_MESSAGES.get().copied().flatten())
 }
 
 /// uname's release (editfns.c `init_editfns`).

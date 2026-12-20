@@ -1,5 +1,6 @@
 //! Romacs GUI and batch entry point. The --wayland test transport uses JSON lines.
 use render::Shown;
+use romacs_display_runtime::diagnostic_line;
 use romacs_display_runtime::paint_host::{PaintHost, PaintSender};
 use romacs_display_runtime::render_thread::DisplaySelection;
 use romacs_display_runtime::thread_comm::InputEvent;
@@ -17,14 +18,6 @@ static DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// can hold what the user typed). On under `ROMACS_DIAGNOSTICS=1`, the trace
 /// flags, and the --wayland oracle transport.
 fn diagnostics() -> bool { DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) }
-/// Write VALUE to stderr as one line, handed over as one complete buffer
-/// (`stderr::line`).
-/// `eprintln!("{}", value)` hands serde's pieces to unbuffered stderr a
-/// syscall apiece: thousands for a scene dump, which under load held the
-/// evaluator for seconds a paint.
-fn diagnostic_line(value: &serde_json::Value) {
-    romacs_vm_gui::stderr::line(&value.to_string());
-}
 
 use romacs_vm_gui::{bundled_fonts, command, echo, fonts, grammars, host_wait, loading, loadup, measure, native, presentation, quit, startup};
 mod latency;
@@ -272,7 +265,11 @@ fn configure_trace(live: bool, trace_latency: bool, trace_scene: bool) -> Option
     DIAGNOSTICS.store(!live || trace_scene || trace_latency || verbose,
                       std::sync::atomic::Ordering::Relaxed);
     // Batch and the isolates keep GNU's `noninteractive' messages on stderr.
-    romacs_vm::host::set_messages_to_stderr(diagnostics());
+    if live {
+        let write = romacs_vm_gui::stderr::diagnostic;
+        romacs_display_runtime::set_frame_diagnostic_writer(write);
+        romacs_vm::host::set_gui_messages(diagnostics().then_some(write));
+    }
     // A frame's cost in instructions, said per frame on the render thread.
     if verbose {
         romacs_display_protocol::meter::install(romacs_vm::host::instruction_count);
@@ -465,9 +462,9 @@ fn hold_failed_startup(screen: loading::Loading, sender: &PaintSender, host: &st
 /// protocol (a daily session's log keeps no record of its commands, signals
 /// or messages).
 fn report_command(outcome: romacs_vm::CommandOutcome, presentation: u64) -> Result<(), String> {
-    if outcome.bell { eprint!("\x07"); }
+    if outcome.bell { romacs_vm_gui::stderr::diagnostic(b"\x07"); }
     if !diagnostics() { return Ok(()); }
-    if let Some(message) = &outcome.message { eprintln!("{message}"); }
+    if let Some(message) = &outcome.message { romacs_vm_gui::stderr::diagnostic_line(message); }
     reply(&json!({"native_command":outcome.command,"signal":outcome.signal.map(|s|json!({"condition":s.condition,"data":s.data})),
         "bell":outcome.bell,"message":outcome.message,"presentation":presentation}))
 }
