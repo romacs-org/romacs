@@ -4,6 +4,7 @@
 
 (require 'ert)
 (require 'evil)
+(require 'gnosis-image)
 
 (ert-deftest mouse-tracking-restores-outer-mode-on-error ()
   (let ((track-mouse 'dragging))
@@ -31,15 +32,39 @@
     (let* ((down (romacs--pointer-event '(romacs-pointer nil down-mouse-1 1 1 1)))
            (up '(romacs-pointer nil mouse-1 -1 -1 1))
            (drag (track-mouse (romacs--pointer-event up)))
-           (unread-command-events (list drag ?x)))
+           (unread-command-events (list drag drag drag ?x)))
       (should (eq (car down) 'down-mouse-1))
       (should (eq (car drag) 'drag-mouse-1))
       (should (equal (event-start drag) (event-start down)))
       (should-not (posn-point (event-end drag)))
+      (should (equal (track-mouse (read-event)) drag))
+      (should (equal (track-mouse (read-key nil t)) drag))
       (should (equal (track-mouse (read-key)) drag))
       (should (equal unread-command-events '(?x)))
       (should-not romacs--pointer-pressed)
       (should-not (track-mouse (romacs--pointer-event up))))))
+
+(ert-deftest mouse-tracking-evil-does-not-replay-a-drag-outside-the-image ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "image")
+      (gnosis-image-mode)
+      (evil-local-mode 1)
+      (evil-normal-state)
+      (let* ((romacs--pointer-pressed nil)
+             (romacs--pointer-last nil)
+             (down (romacs--pointer-event '(romacs-pointer nil down-mouse-1 1 1 1)))
+             ;; Decode in the same context as the tracking loop's `read-key'.
+             (up (let ((overriding-local-map read-key-empty-map))
+                   (track-mouse (romacs--pointer-event '(romacs-pointer nil mouse-1 -1 -1 1)))))
+             (unread-command-events (list up ?x)))
+        (should (eq (key-binding [down-mouse-1]) 'evil-mouse-drag-region))
+        (should (eq (key-binding [drag-mouse-1]) 'gnosis-image-draw))
+        (should (eq up 'mouse-cancel))
+        (funcall (key-binding [down-mouse-1]) down)
+        (should-not romacs--pointer-pressed)
+        (should (equal unread-command-events '(?x)))))))
 
 (ert-deftest mouse-tracking-evil-click-and-drag ()
   (save-window-excursion
