@@ -49,6 +49,8 @@ struct CountingView<'a> {
     indexed: bool,
 }
 impl romacs_layout_input::TextView for CountingView<'_> {
+    fn simple_ltr(&self, at: usize) -> bool { self.indexed && self.inner.simple_ltr(at) }
+    fn paragraph_rtl(&self, at: usize) -> Option<bool> { self.inner.paragraph_rtl(at) }
     fn bounds(&self) -> std::ops::Range<usize> { self.inner.bounds() }
     fn plain_ascii(&self, range: std::ops::Range<usize>) -> std::result::Result<bool, String> {
         if self.indexed { self.inner.plain_ascii(range) } else { Ok(false) }

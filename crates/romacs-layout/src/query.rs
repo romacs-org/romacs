@@ -215,6 +215,8 @@ impl<'a, 'v> Pass<'a, 'v> {
         let direction = self.direction(start);
         let certified = direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start);
         if !certified {
+            // A cold proof can be interrupted before the fallback reads the line.
+            romacs_layout_input::cancel::check()?;
             let head = line_start(self.view, start);
             let bound = self.view.bounds().end;
             let nl = self.view.newline_after(start, bound);
