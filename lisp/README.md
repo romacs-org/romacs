@@ -92,6 +92,12 @@ truncate a finding. Join successive `fragment` strings through
 
 Keep ordinary Elisp idioms. An `unexpanded` hint marks a gap in coverage.
 The draft checker follows `when` and `unless` guards without executing macros.
+The `process-buffer` warning catches direct uses of a possibly detached
+process buffer in `with-current-buffer`, `set-buffer`, `buffer-name` and
+`kill-buffer`. The latter two default to the current buffer on nil.
+Capture the buffer in the callback, then check it with `buffer-live-p`.
+Keep independent cleanup outside that guard. This check recognizes simple
+guards in the same function. It cannot track aliases or waits.
 For slow interactive commands, lint the draft before trying it. A
 `worker-closure` warning means the worker needs code and explicit inputs.
 An `immediate-await` hint means the caller still waits. For example, with
