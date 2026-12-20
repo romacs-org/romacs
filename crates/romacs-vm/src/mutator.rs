@@ -412,6 +412,15 @@ impl Mutator {
         marks
     }
 
+    /// An escape crossed the cleanup instead of resuming its saved exit.
+    /// A catch inside the cleanup may have cleared the interrupted quit.
+    /// A fresh quit escaping the cleanup keeps its own marks.
+    pub(crate) fn cleanup_escaped(&mut self, saved: QuitMarks) {
+        if saved.unwinding && !self.quit_unwinding {
+            self.cleanup_ends(QuitMarks::REPLACEMENT);
+        }
+    }
+
     /// A protect region's cleanup ends and its exit goes on with the marks
     /// it landed with: a quit the cleanup caught a signal under still
     /// unwinds, as the one it was.
@@ -429,12 +438,13 @@ pub(crate) struct QuitMarks {
 }
 
 impl QuitMarks {
+    const REPLACEMENT: Self = Self { unwinding: true, replaced: true };
+
     /// A pending C-g gave way to this exit. A fresh quit that interrupted
     /// the work itself already carries its own marks.
     pub(crate) fn mark_replacement(&mut self) {
         if !self.unwinding {
-            self.unwinding = true;
-            self.replaced = true;
+            *self = Self::REPLACEMENT;
         }
     }
 }

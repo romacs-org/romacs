@@ -125,12 +125,7 @@ pub(super) fn take_step<'x>(
         prim::Step::ResumeLoad { unwinding } => return if unwinding { Continue::UnwindLoad } else { Continue::ResumeLoad },
         prim::Step::RetryLoad => return Continue::RetryLoad,
         prim::Step::MarkQuitReplacement => {
-            if e.controls.len() > e.controls_base
-                && let Some(Control { kind: ControlKind::Resume { exit, marks, .. }, .. }) = e.controls.last_mut()
-                && !matches!(exit, Escape::Normal(_))
-            {
-                marks.mark_replacement();
-            }
+            mark_quit_replacement(e);
             return finish_step(e, pc, Value::NIL);
         }
         prim::Step::Safepoint => {
@@ -158,6 +153,16 @@ pub(super) fn take_step<'x>(
     // Every Value of the request now lives in registers or traced handler storage.
     e.budget -= 1;
     if e.budget < 0 { Continue::Poll(Pc::k_call()) } else { step_at(e, Pc::k_call()) }
+}
+
+/// Only the cleanup in the current activation can retire its pending quit.
+fn mark_quit_replacement(e: &mut Engine<'_>) {
+    if e.controls.len() > e.controls_base
+        && let Some(Control { kind: ControlKind::Resume { exit, marks, .. }, .. }) = e.controls.last_mut()
+        && !matches!(exit, Escape::Normal(_))
+    {
+        marks.mark_replacement();
+    }
 }
 
 fn step_escape(e: &mut Engine<'_>, signal: Option<(Value, Value)>) -> Continue<'static> {

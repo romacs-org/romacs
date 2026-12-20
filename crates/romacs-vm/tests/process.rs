@@ -324,6 +324,7 @@ fn a_quit_in_call_process_keeps_the_output_read() {
 fn a_quit_in_an_expansions_call_process_runs_its_child_once() {
     let (mut vm, signal, base) = busy_gnu_vm("expansion");
     let failure = r#"(lambda (&rest _) (error "insertion failed"))"#;
+    let replaced = r#"(catch 'cleanup (throw 'cleanup nil)) (error "cleanup failed")"#;
     let cases = [
         ("nil", "", Ok("quit")),
         ("(lambda (&rest _) (catch 'a (throw 'a nil)))", "", Ok("quit")),
@@ -332,6 +333,10 @@ fn a_quit_in_an_expansions_call_process_runs_its_child_once() {
         ("nil", "(catch 'cleanup (throw 'cleanup nil))", Ok("quit")),
         (failure, "", Ok(r#"(error "insertion failed")"#)),
         (failure, "(catch 'cleanup (throw 'cleanup nil))", Err("insertion failed")),
+        (failure, replaced, Ok(r#"(error "cleanup failed")"#)),
+        (failure, replaced, Err("cleanup failed")),
+        ("(lambda (&rest _) (romacs--call-process-retire (cons nil nil)))", "", Ok("quit")),
+        ("(lambda (&rest _) (setq quit-flag t) (while t))", "", Ok("quit")),
     ];
     for (case, (hook, cleanup, expected)) in cases.into_iter().enumerate() {
         let dir = base.join(case.to_string());
@@ -356,14 +361,64 @@ fn a_quit_in_an_expansions_call_process_runs_its_child_once() {
             }
             Err(message) => {
                 assert!(vm.eval_as_wait(form).is_err_and(|e| e.contains(message)));
-                assert!(!vm.take_quit_key());
             }
         }
         presser.join().unwrap();
         let runs = std::fs::read_to_string(&count).unwrap();
-        assert_eq!(runs.trim(), "1", "hook {hook}, cleanup {cleanup}");
+        assert!(!vm.take_quit_key(), "hook {hook}, cleanup {cleanup}");
         assert_eq!(outstanding_quits(&mut vm).as_deref(), Ok("0"));
+        assert_eq!(runs.trim(), "1", "hook {hook}, cleanup {cleanup}");
     }
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// Without a quit, a failure inserting the child's output is an ordinary
+/// expansion failure. Even retiring a look-alike token cannot change that.
+#[test]
+fn an_ordinary_insertion_error_retries_the_expansion() {
+    let mut vm = gnu_lisp(&[]);
+    vm.enter_busy();
+    vm.eval_source(r#"(setq default-directory "/")
+        (defvar rt-runs 0)
+        (defmacro rt-insert ()
+          (setq rt-runs (1+ rt-runs))
+          (with-temp-buffer
+            (add-hook 'after-change-functions (lambda (&rest _) (error "insertion failed")) nil t)
+            (unwind-protect (call-process "printf" nil t nil "data")
+              (romacs--call-process-retire (cons nil nil)))))"#).unwrap();
+    let form = "(list (condition-case e (eval '(list (rt-insert)) t) (error e)) rt-runs)";
+    assert_eq!(eval_display(&mut vm, form).as_deref(), Ok(r#"((error "insertion failed") 2)"#));
+    // No wait issued a token, so the list was never initialized.
+    let quits = vm.private_symbol("#:vm2-call-process-quits").unwrap().root();
+    vm.declare_special_rooted("process-test-quits", &quits).unwrap();
+    assert_eq!(eval_display(&mut vm, "(boundp process-test-quits)").as_deref(), Ok("nil"));
+    assert!(!vm.take_quit_key());
+}
+
+/// Advice can return normally instead of raising the interrupted wait's
+/// quit. Retiring its token must leave a subsequent ordinary error retryable.
+#[test]
+fn retiring_a_quit_on_normal_return_does_not_mark_a_later_error() {
+    let (mut vm, signal, base) = busy_gnu_vm("normal-return");
+    let (marker, count) = (base.join("drained"), base.join("count"));
+    vm.eval_source(&format!(r#"(setq default-directory "/")
+        (defvar rt-interrupted nil)
+        (defun rt-status (result _token)
+          (when (eq (car-safe (car-safe result)) 'quit) (setq rt-interrupted t))
+          0)
+        (advice-add 'romacs--call-process-status :override #'rt-status)
+        (defmacro rt-normal ()
+          (with-temp-buffer
+            (call-process "python3" nil t nil "-c" {QUIT_OUTPUT_CHILD:?} {:?} "4096" {:?}))
+          (error "ordinary"))"#, marker.display().to_string(), count.display().to_string())).unwrap();
+    let presser = press_once_drained(&signal, &marker);
+    let form = "(list (condition-case e (eval '(list (rt-normal)) t) (error e)) rt-interrupted)";
+    let result = eval_display(&mut vm, form);
+    presser.join().unwrap();
+    assert_eq!(result.as_deref(), Ok(r#"((error "ordinary") t)"#));
+    assert_eq!(std::fs::read_to_string(count).unwrap(), "2");
+    assert_eq!(outstanding_quits(&mut vm).as_deref(), Ok("0"));
+    assert!(!vm.take_quit_key());
     std::fs::remove_dir_all(&base).unwrap();
 }
 
