@@ -139,8 +139,9 @@ none.  `romacs-agent-list' with :parent lists a session's children."
 
 ;;;###autoload
 (cl-defun romacs-agent-list (&key state parent loaded limit ids-only)
-  "Every agent session, loaded or recorded, as a plist (`romacs-agent-info'):
-the loaded first, then the recorded, newest first.  STATE, a state or a
+  "List sessions or direct children, including unloaded ones, as plists or IDs.
+Return `romacs-agent-info' plists by default, loaded sessions first,
+then recorded sessions, newest first.  STATE, a state or a
 list of them, keeps those in one (`running', `idle', ...); PARENT, a
 session designator (`romacs-agent-find'), keeps the sessions delegated
 from it; LOADED non-nil keeps those this editor has loaded; LIMIT keeps
