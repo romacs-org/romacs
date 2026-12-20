@@ -90,6 +90,23 @@ Pages share the original result, expire after ten idle minutes and never
 truncate a finding. Join successive `fragment` strings through
 `moreFragment=false` and parse that JSON as one finding.
 
+Keep ordinary Elisp idioms. An `unexpanded` hint marks a gap in coverage.
+The draft checker follows `when` and `unless` guards without executing macros.
+For slow interactive commands, lint the draft before trying it. A
+`worker-closure` warning means the worker needs code and explicit inputs.
+An `immediate-await` hint means the caller still waits. For example, with
+lexical binding and a callback on the submitting VM:
+
+```elisp
+(let ((job (isolate-spawn '(lambda (xs) (apply #'+ xs)) xs)))
+  (isolate-on-done job
+    (lambda (done) (funcall callback (thaw (isolate-await done))))))
+```
+
+Test completion and error handling. Quoted worker code is data to the
+draft checker. Recheck the live buffer and its modification tick before
+applying results. For an external program use a process sentinel.
+
 Keep advice with the library that knows the better operation. Set the
 symbol's `romacs-lint-hint` property there, name the alternative and
 explain when it applies. Exercise a draft and its correction in ERT.

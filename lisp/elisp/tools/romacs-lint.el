@@ -25,9 +25,7 @@
 ;;            that reaches no state and so can run in a worker, a
 ;;            `cl-defstruct' whose layout left its base's.
 ;;
-;; A hint's text comes from the machine: a primitive's effect class
-;; (`romacs--subr-effect'), a symbol's properties, a docstring.  The
-;; owner of a faster path declares it beside its definition:
+;; The owner of a faster path declares it beside its definition:
 ;;
 ;;   (put 'syntax-ppss 'romacs-lint-hint "...")
 ;;
@@ -232,17 +230,18 @@ the body of each function written out."
 
 (defun romacs-lint--walk-application (head form env known special emit)
   "Walk FORM as a call or a recognized draft definition with HEAD."
-  (cond
-   ((and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded))
-    (if (eq (gethash head romacs-lint--unexpanded) 'macro)
-        (funcall emit (list 'unexpanded head))
-      (romacs-lint--walk-call form env known special emit)))
-   ((and romacs-lint--unexpanded (cddr form)
-         (memq head '(cl-defgeneric cl-defmethod cl-defun defsubst)))
-    (romacs-lint--walk-definition head (cddr form) env known special emit))
-   ((and romacs-lint--unexpanded (macrop head))
-    (funcall emit (list 'unexpanded head)))
-   (t (romacs-lint--walk-call form env known special emit))))
+  (let ((local (and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded))))
+    (cond
+     ((eq local 'macro) (funcall emit (list 'unexpanded head)))
+     ((or local (not romacs-lint--unexpanded)) (romacs-lint--walk-call form env known special emit))
+     ((and (cdr form) (memq head '(when unless)))
+      (let ((test (if (eq head 'when) (cadr form) (list 'not (cadr form)))))
+        (romacs-lint--walk-call (list 'cond (cons test (cddr form))) env known special emit)))
+     ((and (cddr form) (memq head '(cl-defgeneric cl-defmethod cl-defun defsubst)))
+      (romacs-lint--walk-definition head (cddr form) env known special emit))
+     ((macrop head) (funcall emit (list 'unexpanded head)))
+     (t (funcall emit (list 'draft-call form))
+        (romacs-lint--walk-call form env known special emit)))))
 
 (defun romacs-lint--declared-variables (form into)
   "Put each variable expanded FORM declares with `defvar' in table INTO."
