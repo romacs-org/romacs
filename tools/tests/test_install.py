@@ -17,6 +17,7 @@ import termios
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'install.sh'
+SCRIPT_BYTES = SCRIPT.read_bytes()
 NAME = f'romacs-{platform.machine()}-linux'
 # Stands in for the binary: records its arguments and succeeds.
 STUB = '#!/bin/sh\nprintf "%s\\n" "$*" >>"$HOME/romacs-calls"\n'
@@ -46,7 +47,7 @@ def release(root, damaged=False, name=NAME, extra_checksums=()):
     out = root / 'latest/download'
     out.mkdir(parents=True, exist_ok=True)
     archive = out / f'{name}.tar.gz'
-    with tarfile.open(archive, 'w:gz') as tar:
+    with tarfile.open(archive, 'w:gz', compresslevel=1) as tar:
         tar.add(tree, arcname=name)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     lines = [f'{digest}  {name}.tar.gz'] + list(extra_checksums)
@@ -75,7 +76,8 @@ def cef_archive(root, layout='split', name='cef_mock.tar.gz', payload=b'fake-lib
         (top / 'icudtl.dat').write_bytes(b'fake-icu')
         add_target, arcname = top, top.name
     archive = root / name
-    with tarfile.open(archive, mode) as tar:
+    open_kwargs = {'compresslevel': 1} if mode == 'w:gz' else {}
+    with tarfile.open(archive, mode, **open_kwargs) as tar:
         tar.add(add_target, arcname=arcname)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     return archive, digest
@@ -134,25 +136,51 @@ def stub(directory, name, body):
 def path_without(root, path, *names):
     """PATH with the commands NAMES gone: each directory that holds one is
     mirrored under ROOT by symlinks to everything else."""
+    excluded = set(names)
     parts = []
     for index, entry in enumerate(path.split(os.pathsep)):
-        directory = Path(entry)
-        if not any((directory / name).exists() for name in names):
+        if not any(os.path.exists(os.path.join(entry, name)) for name in excluded):
             parts.append(entry)
             continue
         mirror = root / f'path-{"-".join(names)}-{index}'
         mirror.mkdir()
-        for item in directory.iterdir():
-            if item.name not in names:
-                try:
-                    (mirror / item.name).symlink_to(item)
-                except OSError:
-                    pass
-        parts.append(str(mirror))
+        mirror_str = str(mirror)
+        with os.scandir(entry) as entries:
+            for item in entries:
+                if item.name not in excluded:
+                    try:
+                        os.symlink(item.path, os.path.join(mirror_str, item.name))
+                    except OSError:
+                        pass
+        parts.append(mirror_str)
     return os.pathsep.join(parts)
 
 
 class InstallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        shared_tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(shared_tmp.cleanup)
+        shared = Path(shared_tmp.name)
+        cls._good_release = release(shared / 'good')
+        cls._cef_split = cef_archive(shared, layout='split', name='cef-split.tar.gz')
+        cls._cef_flat = cef_archive(shared, layout='flat', name='cef-flat.tar.gz')
+        cls._ldconfig_full = make_ldconfig_stub(shared / 'ldconfig-full', CORE_LIBS + CEF_LIBS)
+        cls._ldconfig_empty = make_ldconfig_stub(shared / 'ldconfig-empty', ())
+        cls._os_deb = make_os_release(shared / 'os-deb', 'ID=debian\nPRETTY_NAME="Debian 13"\n')
+        # A non-root user whose sudo refuses, whatever the host: a test
+        # that wants root or a working sudo puts its own stub first.
+        # Stubbing sleep avoids the 1s whole-second icon-theme wait in tests
+        # that do not assert mtime advancement; those tests use _real_sleep_path.
+        real_defaults = shared / 'defaults-real-sleep'
+        fast_defaults = shared / 'defaults-fast'
+        for directory in (real_defaults, fast_defaults):
+            stub(directory, 'id', 'echo 1000\n')
+            stub(directory, 'sudo', 'echo "$*" >>"$TMPDIR/unexpected-sudo"\nexit 1\n')
+        stub(fast_defaults, 'sleep', 'exit 0\n')
+        cls._real_sleep_path = f'{real_defaults}{os.pathsep}{os.environ["PATH"]}'
+        cls._fast_path = f'{fast_defaults}{os.pathsep}{os.environ["PATH"]}'
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -160,12 +188,7 @@ class InstallTests(unittest.TestCase):
         self.home = self.root / 'my home'
         self.home.mkdir()
         self.prefix = self.home / '.local/opt' / NAME
-        # A non-root user whose sudo refuses, whatever the host: a test
-        # that wants root or a working sudo puts its own stub first.
-        defaults = self.root / 'defaults'
-        stub(defaults, 'id', 'echo 1000\n')
-        stub(defaults, 'sudo', f'echo "$*" >>"{self.root}/unexpected-sudo"\nexit 1\n')
-        self.base_path = f'{defaults}{os.pathsep}{os.environ["PATH"]}'
+        self.base_path = self._fast_path
 
     def run_script(self, *args, releases=None, path=None, env_extra=None):
         environment = {
@@ -180,7 +203,7 @@ class InstallTests(unittest.TestCase):
         # reach the runner's /dev/tty.
         return subprocess.run(
             ['bash', '-s', '--', *args],
-            input=SCRIPT.read_bytes(),
+            input=SCRIPT_BYTES,
             env=environment,
             capture_output=True,
             cwd=self.root,
@@ -231,8 +254,7 @@ class InstallTests(unittest.TestCase):
 
     @property
     def good(self):
-        path = self.root / 'good'
-        return path if path.exists() else release(path)
+        return self._good_release
 
     def test_installs_links_and_runs_nothing(self):
         # Downloading, checking and unpacking is all: the first start
@@ -271,7 +293,7 @@ class InstallTests(unittest.TestCase):
         os.utime(theme, (1, 1))
         for action in ('--no-cef', '--no-cef', '--uninstall'):
             previous = int(theme.stat().st_mtime)
-            run = self.run_script(action, env_extra={'XDG_DATA_HOME': str(data)})
+            run = self.run_script(action, path=self._real_sleep_path, env_extra={'XDG_DATA_HOME': str(data)})
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertGreater(int(theme.stat().st_mtime), previous, action)
 
@@ -286,7 +308,7 @@ class InstallTests(unittest.TestCase):
         stub(stubs, 'update-desktop-database',
              'stat -c %Y "$HOME/.local/share/icons/hicolor" "$XDG_DATA_HOME/icons/hicolor" >before\n'
              'kill -INT $PPID\n')
-        run = self.run_script('--no-cef', path=f'{stubs}{os.pathsep}{self.base_path}', env_extra=env)
+        run = self.run_script('--no-cef', path=f'{stubs}{os.pathsep}{self._real_sleep_path}', env_extra=env)
         self.assertEqual(run.returncode, 130, run.stderr)
         before = (self.root / 'before').read_text().splitlines()
         for data_home, stamp in zip((old, xdg), before, strict=True):
@@ -420,8 +442,8 @@ class InstallTests(unittest.TestCase):
             ('void', 'ID=void\nPRETTY_NAME="Void Linux"\n',
              'sudo xbps-install -Sy fontconfig freetype', 'mesa-vulkan-radeon'),
         ]
-        empty_ldconfig = make_ldconfig_stub(self.root / 'ldconfig-empty', ())
-        full_ldconfig = make_ldconfig_stub(self.root / 'ldconfig-full', CORE_LIBS + CEF_LIBS)
+        empty_ldconfig = self._ldconfig_empty
+        full_ldconfig = self._ldconfig_full
         icd_dir = self.root / 'empty-icd'
         icd_dir.mkdir()
         (icd_dir / 'lvp_icd.x86_64.json').write_text('{}')
@@ -455,9 +477,8 @@ class InstallTests(unittest.TestCase):
                 self.assertIn(expected_gpu_hint.encode(), ok.stderr)
 
     def test_no_color_and_non_tty_formatting(self):
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
         extra = {
-            'ROMACS_LDCONFIG': str(ldconfig),
+            'ROMACS_LDCONFIG': str(self._ldconfig_full),
             'ROMACS_CEF_SEARCH_PATH': str(self.root / 'no-cef'),
         }
         # Non-TTY stdout/stderr: zero ANSI escape codes, has banner & cheatsheet.
@@ -479,7 +500,6 @@ class InstallTests(unittest.TestCase):
         self.assertNotIn(b'\x1b', out_plain)
 
     def test_existing_cef_detection_flat_and_split(self):
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
         bad_dir = self.root / 'cef-incomplete'
         bad_dir.mkdir()
         (bad_dir / 'libcef.so').write_bytes(b'only-lib')
@@ -499,7 +519,7 @@ class InstallTests(unittest.TestCase):
             with self.subTest(layout=label):
                 run = self.run_script(
                     env_extra={
-                        'ROMACS_LDCONFIG': str(ldconfig),
+                        'ROMACS_LDCONFIG': str(self._ldconfig_full),
                         'ROMACS_CEF_SEARCH_PATH': f'{bad_dir}:{cef_dir}',
                     },
                 )
@@ -507,12 +527,11 @@ class InstallTests(unittest.TestCase):
                 self.assertIn(f'CEF runtime found at {cef_dir}'.encode(), run.stdout)
 
     def test_no_cef_flag_and_noninteractive_skip(self):
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
         xdg_data = self.root / 'xdg-data'
         cef_target = xdg_data / 'romacs/cef'
         base_env = {
             'XDG_DATA_HOME': str(xdg_data),
-            'ROMACS_LDCONFIG': str(ldconfig),
+            'ROMACS_LDCONFIG': str(self._ldconfig_full),
             'ROMACS_CEF_SEARCH_PATH': str(cef_target),
             'ROMACS_CEF_URL': 'file:///nonexistent/should-not-download.tar.gz',
         }
@@ -529,24 +548,11 @@ class InstallTests(unittest.TestCase):
         self.assertIn(b'Skipping CEF browser runtime', run_auto.stdout)
 
     def test_with_cef_installs_split_and_flat_tarballs_with_sha256(self):
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
-        os_rel = make_os_release(self.root / 'os-deb', 'ID=debian\nPRETTY_NAME="Debian 13"\n')
-
         # Split layout tarball
-        split_tar, split_sha = cef_archive(self.root, layout='split', name='cef-split.tar.gz')
+        split_tar, split_sha = self._cef_split
         xdg_split = self.root / 'xdg-split'
         cef_split = xdg_split / 'romacs/cef'
-        run = self.run_script(
-            '--with-cef',
-            env_extra={
-                'XDG_DATA_HOME': str(xdg_split),
-                'ROMACS_OS_RELEASE': str(os_rel),
-                'ROMACS_LDCONFIG': str(ldconfig),
-                'ROMACS_CEF_SEARCH_PATH': str(cef_split),
-                'ROMACS_CEF_URL': f'file://{split_tar}',
-                'ROMACS_CEF_SHA256': split_sha,
-            },
-        )
+        run = self.run_script('--with-cef', env_extra=self.cef_env(xdg_split, split_tar, split_sha))
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertTrue((cef_split / 'Release/libcef.so').is_file())
         self.assertTrue((cef_split / 'Resources/icudtl.dat').is_file())
@@ -555,40 +561,22 @@ class InstallTests(unittest.TestCase):
         self.assertIn(f'CEF runtime installed at {cef_split}'.encode(), run.stdout)
 
         # Flat layout tarball
-        flat_tar, flat_sha = cef_archive(self.root, layout='flat', name='cef-flat.tar.gz')
+        flat_tar, flat_sha = self._cef_flat
         xdg_flat = self.root / 'xdg-flat'
         cef_flat = xdg_flat / 'romacs/cef'
-        run_flat = self.run_script(
-            '--with-cef',
-            env_extra={
-                'XDG_DATA_HOME': str(xdg_flat),
-                'ROMACS_OS_RELEASE': str(os_rel),
-                'ROMACS_LDCONFIG': str(ldconfig),
-                'ROMACS_CEF_SEARCH_PATH': str(cef_flat),
-                'ROMACS_CEF_URL': f'file://{flat_tar}',
-                'ROMACS_CEF_SHA256': flat_sha,
-            },
-        )
+        run_flat = self.run_script('--with-cef', env_extra=self.cef_env(xdg_flat, flat_tar, flat_sha))
         self.assertEqual(run_flat.returncode, 0, run_flat.stderr)
         self.assertTrue((cef_flat / 'libcef.so').is_file())
         self.assertTrue((cef_flat / 'icudtl.dat').is_file())
 
     def test_with_cef_rejects_sha256_mismatch(self):
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
         os_rel = make_os_release(self.root / 'os-fed', 'ID=fedora\nPRETTY_NAME="Fedora 42"\n')
-        archive, _ = cef_archive(self.root, layout='split', name='cef-bad.tar.gz')
+        archive, _ = self._cef_split
         xdg_data = self.root / 'xdg-bad'
         cef_target = xdg_data / 'romacs/cef'
         run = self.run_script(
             '--with-cef',
-            env_extra={
-                'XDG_DATA_HOME': str(xdg_data),
-                'ROMACS_OS_RELEASE': str(os_rel),
-                'ROMACS_LDCONFIG': str(ldconfig),
-                'ROMACS_CEF_SEARCH_PATH': str(cef_target),
-                'ROMACS_CEF_URL': f'file://{archive}',
-                'ROMACS_CEF_SHA256': '0' * 64,
-            },
+            env_extra=self.cef_env(xdg_data, archive, '0' * 64, ROMACS_OS_RELEASE=str(os_rel)),
         )
         # CEF is optional: Romacs stays installed, nothing is published.
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -598,26 +586,14 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(cef_target.exists())
 
     def test_interactive_cef_prompt_defaults_yes_and_respects_no(self):
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
-        os_rel = make_os_release(self.root / 'os-deb', 'ID=debian\nPRETTY_NAME="Debian 13"\n')
-        archive, sha = cef_archive(self.root, layout='split', name='cef-prompt.tar.gz')
+        archive, sha = self._cef_split
 
         # Answering 'n' declines CEF install.
         tty_no = self.root / 'tty-no'
         tty_no.write_text('n\n')
         xdg_no = self.root / 'xdg-no'
         cef_no = xdg_no / 'romacs/cef'
-        run_no = self.run_script(
-            env_extra={
-                'XDG_DATA_HOME': str(xdg_no),
-                'ROMACS_OS_RELEASE': str(os_rel),
-                'ROMACS_LDCONFIG': str(ldconfig),
-                'ROMACS_CEF_SEARCH_PATH': str(cef_no),
-                'ROMACS_CEF_URL': f'file://{archive}',
-                'ROMACS_CEF_SHA256': sha,
-                'ROMACS_TTY': str(tty_no),
-            },
-        )
+        run_no = self.run_script(env_extra=self.cef_env(xdg_no, archive, sha, ROMACS_TTY=str(tty_no)))
         self.assertEqual(run_no.returncode, 0, run_no.stderr)
         self.assertIn(b'Install CEF runtime for the built-in browser (C-x w)? [Y/n]', run_no.stderr)
         self.assertFalse(cef_no.exists())
@@ -627,17 +603,7 @@ class InstallTests(unittest.TestCase):
         tty_enter.write_text('\n')
         xdg_yes = self.root / 'xdg-yes'
         cef_yes = xdg_yes / 'romacs/cef'
-        run_yes = self.run_script(
-            env_extra={
-                'XDG_DATA_HOME': str(xdg_yes),
-                'ROMACS_OS_RELEASE': str(os_rel),
-                'ROMACS_LDCONFIG': str(ldconfig),
-                'ROMACS_CEF_SEARCH_PATH': str(cef_yes),
-                'ROMACS_CEF_URL': f'file://{archive}',
-                'ROMACS_CEF_SHA256': sha,
-                'ROMACS_TTY': str(tty_enter),
-            },
-        )
+        run_yes = self.run_script(env_extra=self.cef_env(xdg_yes, archive, sha, ROMACS_TTY=str(tty_enter)))
         self.assertEqual(run_yes.returncode, 0, run_yes.stderr)
         self.assertTrue((cef_yes / 'Release/libcef.so').is_file())
 
@@ -646,7 +612,7 @@ class InstallTests(unittest.TestCase):
         partial_libs = CORE_LIBS + tuple(lib for lib in CEF_LIBS if lib not in ('libnss3.so', 'libatspi.so.0'))
         ldconfig = make_ldconfig_stub(self.root / 'ldconfig-partial', partial_libs)
         os_rel = make_os_release(self.root / 'os-ubuntu', 'ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME="Ubuntu 24.04"\n')
-        archive, sha = cef_archive(self.root, layout='split', name='cef-libs.tar.gz')
+        archive, sha = self._cef_split
 
         # Declining sudo prompt warns but NEVER aborts Romacs install.
         tty_decline = self.root / 'tty-decline'
@@ -700,7 +666,6 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(calls[1].startswith('env DEBIAN_FRONTEND=noninteractive apt-get install -y libnss3 libnspr4 '))
 
     def test_arch_cef_offers_pacman_when_in_sync_db(self):
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
         os_rel = make_os_release(self.root / 'os-arch', 'ID=arch\nPRETTY_NAME="Arch Linux"\n')
         stubs = self.root / 'arch-stubs'
         stubs.mkdir()
@@ -715,7 +680,7 @@ class InstallTests(unittest.TestCase):
             path=f'{stubs}:{self.base_path}',
             env_extra={
                 'ROMACS_OS_RELEASE': str(os_rel),
-                'ROMACS_LDCONFIG': str(ldconfig),
+                'ROMACS_LDCONFIG': str(self._ldconfig_full),
                 'ROMACS_CEF_SEARCH_PATH': str(self.root / 'no-cef'),
                 'ROMACS_TTY': str(tty_in),
             },
@@ -726,12 +691,10 @@ class InstallTests(unittest.TestCase):
 
     def cef_env(self, xdg, archive, sha, **extra):
         """Environment for a user-local CEF install under XDG."""
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
-        os_rel = make_os_release(self.root / 'os-deb', 'ID=debian\nPRETTY_NAME="Debian 13"\n')
         return {
             'XDG_DATA_HOME': str(xdg),
-            'ROMACS_OS_RELEASE': str(os_rel),
-            'ROMACS_LDCONFIG': str(ldconfig),
+            'ROMACS_OS_RELEASE': str(self._os_deb),
+            'ROMACS_LDCONFIG': str(self._ldconfig_full),
             'ROMACS_CEF_SEARCH_PATH': str(xdg / 'romacs/cef'),
             'ROMACS_CEF_URL': f'file://{archive}',
             'ROMACS_CEF_SHA256': sha,
@@ -751,7 +714,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.cef_leftovers(xdg / 'romacs'), [])
 
     def test_replacing_a_cef_dir_never_nests_and_restores_on_failure(self):
-        archive, sha = cef_archive(self.root, layout='split', name='cef-replace.tar.gz')
+        archive, sha = self._cef_split
         xdg = self.root / 'xdg-replace'
         cef = xdg / 'romacs/cef'
 
@@ -801,7 +764,6 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.cef_leftovers(xdg / 'romacs'), [])
 
     def test_arch_yes_passes_noconfirm_to_pacman(self):
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-none', ())
         os_rel = make_os_release(self.root / 'os-arch', 'ID=arch\nPRETTY_NAME="Arch Linux"\n')
         stubs = self.root / 'arch-yes-stubs'
         stubs.mkdir()
@@ -815,7 +777,7 @@ class InstallTests(unittest.TestCase):
             path=f'{stubs}:{self.base_path}',
             env_extra={
                 'ROMACS_OS_RELEASE': str(os_rel),
-                'ROMACS_LDCONFIG': str(ldconfig),
+                'ROMACS_LDCONFIG': str(self._ldconfig_empty),
                 'ROMACS_CEF_SEARCH_PATH': str(self.root / 'no-cef'),
             },
         )
@@ -826,7 +788,6 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(all('--noconfirm' in call for call in calls if call.startswith('pacman -S')), calls)
 
     def test_prompts_reach_the_terminal_when_stdout_is_piped(self):
-        ldconfig = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
         xdg = self.root / 'xdg-tee'
         master, slave = pty.openpty()
 
@@ -839,7 +800,7 @@ class InstallTests(unittest.TestCase):
             'TMPDIR': str(self.root),
             'ROMACS_RELEASES': f'file://{self.good}',
             'XDG_DATA_HOME': str(xdg),
-            'ROMACS_LDCONFIG': str(ldconfig),
+            'ROMACS_LDCONFIG': str(self._ldconfig_full),
             'ROMACS_CEF_SEARCH_PATH': str(xdg / 'romacs/cef'),
             'ROMACS_CEF_URL': 'file:///nonexistent/should-not-download.tar.gz',
         }
@@ -852,7 +813,7 @@ class InstallTests(unittest.TestCase):
             pass_fds=(slave,), preexec_fn=controlling_tty,
         )
         os.close(slave)
-        out, err = proc.communicate(SCRIPT.read_bytes(), timeout=30)
+        out, err = proc.communicate(SCRIPT_BYTES, timeout=30)
         terminal = b''
         while select.select([master], [], [], 0.2)[0]:
             try:
@@ -872,7 +833,7 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((xdg / 'romacs/cef').exists())
 
     def test_a_relative_xdg_data_home_is_ignored(self):
-        archive, sha = cef_archive(self.root, layout='split', name='cef-xdg.tar.gz')
+        archive, sha = self._cef_split
         default_cef = self.home / '.local/share/romacs/cef'
         env = self.cef_env(Path('relative-data'), archive, sha,
                            ROMACS_CEF_SEARCH_PATH=str(default_cef))
@@ -882,7 +843,7 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.root / 'relative-data').exists())
 
     def test_uninstall_removes_only_installer_managed_cef(self):
-        archive, sha = cef_archive(self.root, layout='split', name='cef-uninstall.tar.gz')
+        archive, sha = self._cef_split
         xdg = self.root / 'xdg-managed'
         cef = xdg / 'romacs/cef'
         env = self.cef_env(xdg, archive, sha)
@@ -1040,7 +1001,7 @@ class InstallTests(unittest.TestCase):
         """Run with no system library present under OS_RELEASE_TEXT."""
         env = {
             'ROMACS_OS_RELEASE': str(make_os_release(self.root / 'os-release', os_release_text)),
-            'ROMACS_LDCONFIG': str(make_ldconfig_stub(self.root / 'ldconfig-empty', ())),
+            'ROMACS_LDCONFIG': str(self._ldconfig_empty),
             'ROMACS_CEF_SEARCH_PATH': str(self.root / 'no-cef'),
             **extra,
         }
@@ -1120,9 +1081,8 @@ class InstallTests(unittest.TestCase):
         for version, code in (('2.35', 1), ('2.36', 1), ('2.39', 0)):
             with self.subTest(glibc=version):
                 stub(stubs, 'getconf', f'echo "glibc {version}"\n')
-                ok = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
                 run = self.run_script('--no-cef', path=f'{stubs}{os.pathsep}{self.base_path}',
-                                      env_extra={'ROMACS_LDCONFIG': str(ok)})
+                                      env_extra={'ROMACS_LDCONFIG': str(self._ldconfig_full)})
                 self.assertEqual(run.returncode, code, run.stderr)
                 if code:
                     self.assertIn(f'this system has {version} (Ubuntu 24.04, Debian 13'.encode(), run.stderr)
@@ -1144,9 +1104,8 @@ class InstallTests(unittest.TestCase):
             name='romacs-aarch64-linux',
             extra_checksums=('0' * 64 + '  romacs-x86_64-linux.tar.gz',),
         )
-        ok = make_ldconfig_stub(self.root / 'ldconfig-arm', CORE_LIBS + CEF_LIBS)
         path = f'{stubs}{os.pathsep}{self.base_path}'
-        env = {'ROMACS_RELEASES': arm_rel.as_uri(), 'ROMACS_LDCONFIG': str(ok)}
+        env = {'ROMACS_RELEASES': arm_rel.as_uri(), 'ROMACS_LDCONFIG': str(self._ldconfig_full)}
         run = self.run_script('--no-cef', path=path, env_extra=env)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn(b'Platform: aarch64 Linux', run.stdout)
@@ -1163,19 +1122,18 @@ class InstallTests(unittest.TestCase):
         stub(stubs, 'uname', 'case $1 in -m) echo aarch64 ;; *) echo Linux ;; esac\n')
         arm_rel = release(self.root / 'arm-rel-missing', name='romacs-aarch64-linux')
         (arm_rel / 'latest/download/SHA256SUMS').write_text('0' * 64 + '  romacs-x86_64-linux.tar.gz\n')
-        ok = make_ldconfig_stub(self.root / 'ldconfig-arm-missing', CORE_LIBS + CEF_LIBS)
         run = self.run_script(
             '--no-cef',
             path=f'{stubs}{os.pathsep}{self.base_path}',
-            env_extra={'ROMACS_RELEASES': arm_rel.as_uri(), 'ROMACS_LDCONFIG': str(ok)},
+            env_extra={'ROMACS_RELEASES': arm_rel.as_uri(), 'ROMACS_LDCONFIG': str(self._ldconfig_full)},
         )
         self.assertEqual(run.returncode, 1)
         self.assertIn(b"doesn't match its SHA256SUMS", run.stderr)
         self.assertFalse((self.home / '.local/opt/romacs-aarch64-linux').exists())
 
     def test_uninstall_on_aarch64_leaves_x86_64_install_and_shared_assets_intact(self):
-        cef, digest = cef_archive(self.root, layout='split', name='cef-shared.tar.gz')
-        ok = make_ldconfig_stub(self.root / 'ldconfig-shared', CORE_LIBS + CEF_LIBS)
+        cef, digest = self._cef_split
+        ok = self._ldconfig_full
         env = {
             'ROMACS_LDCONFIG': str(ok),
             'ROMACS_CEF_URL': cef.as_uri(),
@@ -1284,8 +1242,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.home / '.local/bin/romacs').resolve(), self.prefix / 'bin/romacs')
 
     def test_the_launch_line_and_path_advice_follow_path(self):
-        ok = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
-        env = {'ROMACS_LDCONFIG': str(ok), 'SHELL': '/usr/bin/zsh'}
+        env = {'ROMACS_LDCONFIG': str(self._ldconfig_full), 'SHELL': '/usr/bin/zsh'}
         off_path = self.run_script('--no-cef', env_extra=env)
         self.assertEqual(off_path.returncode, 0, off_path.stderr)
         self.assertIn(b"~/.local/bin isn't on your PATH", off_path.stderr)
@@ -1449,7 +1406,6 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in local.rglob('.romacs-install.*')), [])
 
     def test_a_pacman_interrupted_installing_cef_ends_the_install(self):
-        ok = make_ldconfig_stub(self.root / 'ldconfig-ok', CORE_LIBS + CEF_LIBS)
         stubs = self.root / 'pacman-130'
         log = self.root / 'cef-downloads'
         stub(stubs, 'pacman', '[ "$1" = -Si ] && exit 0\nexit 1\n')
@@ -1459,7 +1415,7 @@ class InstallTests(unittest.TestCase):
         (self.root / 'tty').write_text('y\ny\n')
         run = self.run_script(path=f'{stubs}{os.pathsep}{self.base_path}', env_extra={
             'ROMACS_OS_RELEASE': str(make_os_release(self.root / 'os-arch', 'ID=arch\n')),
-            'ROMACS_LDCONFIG': str(ok),
+            'ROMACS_LDCONFIG': str(self._ldconfig_full),
             'ROMACS_CEF_SEARCH_PATH': str(self.root / 'no-cef'),
             'ROMACS_TTY': str(self.root / 'tty'),
         })
@@ -1520,7 +1476,7 @@ class InstallTests(unittest.TestCase):
         (empty / 'tree' / NAME).mkdir(parents=True)
         out = empty / 'latest/download'
         out.mkdir(parents=True)
-        with tarfile.open(out / f'{NAME}.tar.gz', 'w:gz') as tar:
+        with tarfile.open(out / f'{NAME}.tar.gz', 'w:gz', compresslevel=1) as tar:
             tar.add(empty / 'tree' / NAME, arcname=NAME)
         digest = hashlib.sha256((out / f'{NAME}.tar.gz').read_bytes()).hexdigest()
         (out / 'SHA256SUMS').write_text(f'{digest}  {NAME}.tar.gz\n')
