@@ -71,6 +71,16 @@ pub fn diagnostic_line(text: &str) {
     diagnostic(format!("{text}\n").as_bytes());
 }
 
+/// Keep the host's whole-line delivery unless a live GUI has prepared
+/// a pipe or socket that must not stall startup or display recovery.
+pub(crate) fn diagnostic_event(tag: &str, event: &serde_json::Value) {
+    #[cfg(target_os = "linux")]
+    if SINK.get().is_some() {
+        return diagnostic_line(&format!("{tag}: {event}"));
+    }
+    romacs_vm::host::event_line(tag, event);
+}
+
 /// Write TEXT and a newline to OUT, handed over as one buffer.
 fn write_line(out: &mut impl Write, text: &str) -> std::io::Result<()> {
     let mut whole = Vec::with_capacity(text.len() + 1);

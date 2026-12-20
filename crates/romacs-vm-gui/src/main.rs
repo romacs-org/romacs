@@ -266,6 +266,9 @@ fn configure_trace(live: bool, trace_latency: bool, trace_scene: bool) -> Option
                       std::sync::atomic::Ordering::Relaxed);
     // Batch and the isolates keep GNU's `noninteractive' messages on stderr.
     if live {
+        // The first startup phase precedes even the display connection.
+        #[cfg(target_os = "linux")]
+        romacs_vm_gui::stderr::prepare_diagnostics();
         let write = romacs_vm_gui::stderr::diagnostic;
         romacs_display_runtime::set_frame_diagnostic_writer(write);
         romacs_vm::host::set_gui_messages(diagnostics().then_some(write));

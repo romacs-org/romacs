@@ -150,7 +150,7 @@ fn launch(root: &Path, display: &DisplaySession, server: bool) -> std::process::
     command
 }
 
-fn until_ready(child: &mut std::process::Child, ready: impl Fn() -> bool) -> bool {
+fn until_ready(child: &mut std::process::Child, mut ready: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(70);
     while Instant::now() < deadline {
         if child.try_wait().unwrap().is_some() { return false; }
@@ -357,13 +357,13 @@ fn stalled_stderr(root: &Path, display: DisplaySession, reader: std::os::fd::Own
         .spawn().unwrap();
     let ready = until_ready(&mut child, || root.join("ready").exists());
     assert!(ready);
+    fill_stderr(writer);
     lose_with_stalled_stderr(root, display, reader, writer, child);
 }
 
 fn lose_with_stalled_stderr(root: &Path, display: DisplaySession, reader: std::os::fd::OwnedFd,
                             writer: &std::os::fd::OwnedFd, mut child: std::process::Child) {
     use rustix::fs::{OFlags, fcntl_getfl};
-    fill_stderr(writer);
     drop(display);
     let deadline = Instant::now() + Duration::from_secs(15);
     while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
@@ -418,7 +418,48 @@ fn x11_loss_during_init_read_saves_with_stalled_stderr() {
         .stderr(writer.try_clone().unwrap()).spawn().unwrap();
     assert!(until_ready(&mut child, || root.join("reading").exists()));
     assert!(root.join("armed").exists() && !root.join("hook").exists() && !root.join("saved").exists());
-    lose_with_stalled_stderr(root, display, reader.into(), &writer.into(), child);
+    let writer = writer.into();
+    fill_stderr(&writer);
+    lose_with_stalled_stderr(root, display, reader.into(), &writer, child);
+}
+
+/// Answer while connected so the user-init phase must be written before
+/// the listener opens, without the emergency writer installed at loss.
+#[test]
+fn wayland_traced_init_can_finish_and_save_with_stalled_stderr() {
+    use rustix::fs::{OFlags, fcntl_setfl};
+    use std::io::Read;
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let config = "<labwc_config><core><xwayland>no</xwayland></core></labwc_config>";
+    let Some((display, wtype)) = display_test::start_labwc_or_skip(root, config) else { return };
+    // Keep a keyboard on labwc's seat from before the window maps.
+    let mut seat = display.isolated_command(root, &wtype.to_string_lossy()).unwrap()
+        .args(["-s", "120000", "-k", "Shift_L"]).spawn().unwrap();
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let mut child = init_read(root, &display, "nil").arg("--trace-latency")
+        .stderr(writer.try_clone().unwrap()).spawn().unwrap();
+    fcntl_setfl(&reader, OFlags::NONBLOCK).unwrap();
+    let mut log = Vec::new();
+    let prompted = until_ready(&mut child, || {
+        if let Err(error) = reader.read_to_end(&mut log) {
+            assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        }
+        String::from_utf8_lossy(&log).contains("\"minibuffer\":\"Init answer: \"")
+    });
+    let socket = root.join("romacs/loss/server.sock");
+    let armed = prompted && root.join("armed").exists() && !socket.exists();
+    let writer = writer.into();
+    fill_stderr(&writer);
+    let answer = display.isolated_command(root, "timeout").unwrap().arg("5").arg(wtype)
+        .args(["-k", "Return"]).status().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    until_ready(&mut child, || socket.exists() || Instant::now() >= deadline);
+    let listening = socket.exists() && !root.join("hook").exists() && !root.join("saved").exists();
+    let _ = seat.kill();
+    seat.wait().unwrap();
+    lose_with_stalled_stderr(root, display, reader.into(), &writer, child);
+    assert!(armed && answer.success() && listening, "prompted={prompted}, armed={armed}, Return={answer}, listening={listening}");
 }
 
 /// A compositor may disappear during logout, with SIGTERM already

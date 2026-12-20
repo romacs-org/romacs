@@ -101,8 +101,6 @@ pub fn install() {
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::Layer;
     if INSTALLED.swap(true, Ordering::Relaxed) { return; }
-    #[cfg(target_os = "linux")]
-    romacs_vm_gui::stderr::prepare_diagnostics();
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default(info);

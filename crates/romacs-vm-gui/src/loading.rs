@@ -357,7 +357,7 @@ fn screen_face(family: String, size: f32) -> Face {
 /// `romacs-world`'s `loading-frame`: the first frame painted, or ERROR.
 fn frame_event(error: Option<&str>) {
     let event = serde_json::json!({"event": "loading-frame", "painted": error.is_none(), "error": error});
-    crate::stderr::diagnostic_line(&format!("romacs-world: {event}"));
+    crate::stderr::diagnostic_event("romacs-world", &event);
 }
 
 /// Say whether the screen's first frame PAINTED: on stderr (`romacs-world`'s

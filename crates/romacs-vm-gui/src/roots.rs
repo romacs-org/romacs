@@ -376,7 +376,7 @@ mod tests {
         use rustix::fs::{Mode, OFlags, open};
         use std::{os::fd::AsRawFd, process::Command};
 
-        // Use the child's own stderr, prepared as in exit::install, without
+        // Use the child's own stderr, prepared as in configure_trace, without
         // changing the descriptor or process-wide sink of parallel tests.
         const CHILD: &str = "ROMACS_WINDOW_WARNING_CHILD";
         if std::env::var_os(CHILD).is_some() {
