@@ -148,12 +148,7 @@ Before applying edits check buffer liveness and modification tick.")))))
 
 (defun romacs-lint-snippet--form (form own targets emit)
   "Check FORM with local definitions OWN and TARGETS, passing findings to EMIT."
-  (when (and (eq (car-safe form) 'cl-defstruct) (proper-list-p form))
-    (when-let* ((spec (romacs-lint-snippet--struct-spec form)))
-      (dolist (fn (romacs-lint-modules--accessors (car spec) (cdr spec) (cddr form)))
-        (when (commandp fn)
-          (funcall emit "accessor-command" "warning" fn
-                   "Generated accessor shadows an editor command. Rename the slot or set :conc-name.")))))
+  (romacs-lint-modules-check-accessors form emit)
   (let ((events (condition-case nil
                     (romacs-lint-snippet--events form own)
                   (wrong-type-argument
@@ -178,20 +173,9 @@ Before applying edits check buffer liveness and modification tick.")))))
                   (hint (romacs-lint--worker-hint name (list (cons name calls)))))
         (funcall emit "worker-candidate" "hint" name hint)))))
 
-(defun romacs-lint-snippet--struct-spec (form)
-  "Return the name and normalized options of a supported cl-defstruct FORM."
-  (let* ((head (cadr form))
-         (name (or (car-safe head) head))
-         (raw (cdr-safe head))
-         (options (and (proper-list-p raw)
-                       (mapcar (lambda (x) (if (keywordp x) (list x) x)) raw))))
-    (when (and name (symbolp name) (proper-list-p raw)
-               (cl-every (lambda (x) (and (consp x) (proper-list-p x))) options))
-      (cons name options))))
-
 (defun romacs-lint-snippet--struct (form own)
   "Index ordinary cl-defstruct FORM in OWN without expanding it."
-  (when-let* ((spec (romacs-lint-snippet--struct-spec form))
+  (when-let* ((spec (romacs-lint-modules-struct-spec form))
               (name (car spec)))
     (let ((options (cdr spec)))
       (cl-labels ((record (fn arity)

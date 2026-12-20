@@ -717,6 +717,7 @@ revision its struct layouts are held to."
         (sort
          (append
           pins
+          (romacs-lint-modules-accessor-findings forms)
           (romacs-lint--header-findings unread load-error cookie)
           (cl-loop for (line function library arglist) in declarations
                    for untrue = (romacs-lint--declaration function library arglist root)
@@ -739,13 +740,12 @@ Return (FILE . ERROR) for each that still does not load."
 
 (defun romacs-lint-files (files &optional base-revision)
   "Lint FILES together: ((FILE . FINDINGS)...), FINDINGS as `romacs-lint-file'.
-Every Lisp file is loaded first, so each is judged against the others as
-they are now, whatever this machine was built with.  The directories of
-FILES' source tree come first on `load-path' meanwhile."
+Snapshot commands, then load with FILES' directories first on `load-path'."
   (let* ((files (mapcar #'expand-file-name files))
          (lisp (cl-remove-if-not (lambda (file) (string-suffix-p ".el" file)) files))
          (root (and files (romacs-lint--root (car files))))
          (load-path (append (and root (romacs-lint--source-directories root)) load-path))
+         (romacs-lint-modules--commands (and lisp (romacs-lint-modules-commands)))
          (unloaded (romacs-lint--load lisp)))
     (mapcar (lambda (file)
               (cons file (romacs-lint-file file base-revision (cdr (assoc file unloaded)))))
