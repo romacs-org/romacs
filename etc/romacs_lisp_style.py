@@ -61,6 +61,8 @@ def skip_char(text, i):
     while re.match(r'\\[CMSHsA]-|\\\^', text[i:i + 3]):
         i += 2 if text[i + 1] == '^' else 3
     i += 2 if text.startswith('\\', i) else 1
+    if i > len(text):
+        raise ReadError('unfinished character literal')
     if text[i - 1] == 'N' and text.startswith('{', i):
         i = text.find('}', i) + 1 or len(text)
     return skip_symbol(text, min(i, len(text)))
@@ -272,13 +274,11 @@ def lisp_comments(src):
             end = n if end < 0 else end
             out.append(src[i:end])
             i = end
-        elif c == '"':
+        elif c in ('"', '?'):
             try:
-                i = skip_string(src, i)
+                i = skip_string(src, i) if c == '"' else skip_char(src, i)
             except ReadError:
                 break
-        elif c == '?':
-            i = skip_char(src, i)
         else:
             i += 1
     return '\n'.join(out)
@@ -315,7 +315,7 @@ def findings(path, text):
                 yield item('long-function', fn.line, fn.name,
                            f'{fn.code} code lines, over {LONG_FUNCTION_LINES}; '
                            'fix: extract a separate job into a named helper.')
-    except (ReadError, RecursionError, IndexError):
+    except (ReadError, RecursionError):
         yield item('style-incomplete', 1, 'read', 'Could not measure definitions; fix: check reader syntax.')
 
 

@@ -145,6 +145,19 @@ class StyleTest(unittest.TestCase):
         self.assertEqual('', self.check(';; SMELL(long-function): table\n' + long, 0))
         self.assertIn('style-incomplete', self.check('(defun unfinished', 2))
 
+    def test_unfinished_large_draft_keeps_sibling_results(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / 'a.el', Path(tmp) / 'b.el'
+            a.write_text('\n' * 800 + '?')
+            b.write_text('\n' * 801)
+            run = subprocess.run([sys.executable, '-B', lint.__file__, '--style-only', str(a), str(b)],
+                                 capture_output=True, text=True)
+            self.assertEqual(2, run.returncode, run.stderr)
+            self.assertIn('a.el:1: hint: style-incomplete', run.stdout)
+            self.assertIn('b.el:1: hint: long-file', run.stdout)
+
     def test_file_threshold_and_declaration(self):
         self.assertEqual('', self.check('\n' * 800, 0))
         self.assertIn('801 lines', self.check('\n' * 801, 1))
