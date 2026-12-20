@@ -68,6 +68,14 @@ Let the reader distinguish active syntax from comments and literal text."
             (if (and (consp args) (proper-list-p args) (cl-every #'symbolp args))
                 (format " for %S" (cons name args)) ""))))
 
+(defun romacs-lint-snippet--missing (name)
+  "Suggest the worker API for unresolved worker names after exact guidance."
+  (or (romacs-lint--call-hint name)
+      (and (string-match-p "\\`\\(?:romacs-\\)?\\(?:async\\|worker\\|isolate\\)\\(?:-\\|\\'\\)"
+                           (symbol-name name))
+           (get 'make-thread 'romacs-lint-hint))
+      "No function here. Check the name or load its defining library."))
+
 (defun romacs-lint-snippet--call (event own targets emit)
   "Check a call EVENT against OWN definitions and the machine via EMIT."
   (pcase-let* ((`(,kind ,name ,argc ,known) event)
@@ -80,8 +88,7 @@ Let the reader distinguish active syntax from comments and literal text."
             (funcall emit "variable-as-function" "error" name
                      "Bound as a variable. Read its value without call parentheses.")
           (funcall emit "undefined" "warning" name
-                   (or (romacs-lint--call-hint name)
-                       "No function here. Check the name or load its defining library.")))))
+                   (romacs-lint-snippet--missing name)))))
      (t
       (when-let* ((argc)
                   (arity (or local (romacs-lint--arity name)))
@@ -93,8 +100,24 @@ Let the reader distinguish active syntax from comments and literal text."
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
         (when-let* ((text (romacs-lint--call-hint name))) (funcall emit "owner-hint" "hint" name text)))))))
 
+(defun romacs-lint-snippet--worker-call (form own emit)
+  "Report worker boundary mistakes in external call FORM via EMIT, respecting OWN."
+  (pcase form
+    ((or `(isolate-spawn (lambda . ,_) . ,_)
+         `(isolate-spawn (function (lambda . ,_)) . ,_))
+     (funcall emit "worker-closure" "warning" 'isolate-spawn
+              "A lexical lambda here creates a closure a worker cannot receive. \
+Pass code and data separately, e.g. (isolate-spawn '(lambda (xs) (apply #'+ xs)) xs). \
+Pass free values as arguments or :bindings. Keep live buffers in the main VM."))
+    (`(isolate-await (isolate-spawn . ,_))
+     (unless (gethash 'isolate-spawn own)
+       (funcall emit "immediate-await" "hint" 'isolate-await
+                "This caller waits for the worker. For interactive work return \
+(isolate-on-done future (lambda (done) (funcall callback (thaw (isolate-await done))))). \
+Before applying edits check buffer liveness and modification tick.")))))
+
 (defun romacs-lint-snippet--form (form own targets emit)
-  "Check FORM with local definitions OWN and MACROS, passing findings to EMIT."
+  "Check FORM with local definitions OWN and TARGETS, passing findings to EMIT."
   (let ((events (condition-case nil
                     (romacs-lint-snippet--events form own)
                   (wrong-type-argument
@@ -106,9 +129,10 @@ Let the reader distinguish active syntax from comments and literal text."
     (dolist (event events)
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets emit))
+        ('draft-call (romacs-lint-snippet--worker-call (cadr event) own emit))
         ('unexpanded
          (setq opaque t)
-         (funcall emit "unexpanded" "hint" (cadr event) "Macro skipped. Check trusted files with tools/romacs-lint."))))
+         (funcall emit "unexpanded" "hint" (cadr event) "Macro body unchecked. Keep the idiom. Use tools/romacs-lint for trusted files."))))
     (when (and name (not opaque))
       (when-let* ((calls (romacs-lint--inner-callees events))
                   ((not (cl-some (lambda (fn) (gethash fn own)) calls)))
