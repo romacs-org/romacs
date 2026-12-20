@@ -13,17 +13,18 @@
 (defun romacs-lint-snippet--check-depth (form depth)
   "Reject lists in FORM nested beyond DEPTH."
   (when (consp form)
-    (unless (and (> depth 0) (proper-list-p form))
-      (user-error "Use proper lists nested at most 48 levels deep"))
-    (dolist (item form) (romacs-lint-snippet--check-depth item (1- depth)))))
+    (unless (> depth 0) (user-error "Use lists nested at most 48 levels deep"))
+    (while (consp form)
+      (romacs-lint-snippet--check-depth (car form) (1- depth))
+      (setq form (cdr form)))))
 
 (defun romacs-lint-snippet--read (code on-error)
   "Read bounded CODE without shared reader objects or named character callbacks.
 Pass ON-ERROR to the shared reader."
   (unless (and (stringp code) (<= (string-bytes code) 4096))
     (user-error "code must be a string of at most 4096 UTF-8 bytes"))
-  (when (or (string-match-p "#[0-9]" code) (string-search "\\N{" code))
-    (user-error "Omit numbered reader syntax and named character escapes"))
+  (when (or (string-match-p "#[0-9]+[=#]" code) (string-search "\\N{" code))
+    (user-error "Omit reader labels and named character escapes"))
   (let ((parsed (romacs-lint-modules-read code on-error)))
     (dolist (entry (car parsed)) (romacs-lint-snippet--check-depth (cdr entry) 48))
     parsed))
@@ -84,7 +85,12 @@ Pass ON-ERROR to the shared reader."
 
 (defun romacs-lint-snippet--form (form own emit)
   "Check FORM with local definitions OWN, passing findings to EMIT."
-  (let ((events (romacs-lint-snippet--events form))
+  (let ((events (condition-case nil
+                    (romacs-lint-snippet--events form)
+                  (wrong-type-argument
+                   (funcall emit "malformed" "error" (if (symbolp (car-safe form)) (car-safe form) 'read)
+                            "Check binding and assignment syntax. Variable names must be symbols.")
+                   nil)))
         (name (and (eq (car-safe form) 'defun) (cadr form)))
         opaque)
     (dolist (event events)

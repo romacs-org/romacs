@@ -45,7 +45,7 @@ From Lisp, try the same check directly.
 Read each finding's rule, level, top-level line, symbol and message.
 The check uses loaded definitions and skips macro expansion. It reads
 and interns Lisp symbols. It accepts up to 4096 UTF-8 bytes and 48 levels
-of proper lists. Numbered reader syntax and named character escapes are
+of lists. Reader labels and named character escapes are
 filtered even in strings and comments. A truncated report stops at 24
 findings. For trusted files, `tools/romacs-lint` loads and expands code.
 

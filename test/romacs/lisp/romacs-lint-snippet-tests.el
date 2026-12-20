@@ -68,6 +68,19 @@
       (should-not (member "worker-candidate" (romacs-lint-snippet-tests--rules
                                              (concat "(defun draft (x) " state " " body ")")))))))
 
+(ert-deftest romacs-lint-snippet-data ()
+  (dolist (code '("(alist-get 'a '((a . 1)))" "(let ((x '(1 . 2))) (car x))"
+                  "; #1\n(+ #16rff 1)" "\"#42\""))
+    (should-not (romacs-lint-snippet-tests--rules code)))
+  (should (equal (romacs-lint-snippet-tests--rules "(lambda (x) (car))") '("arity")))
+  (should (equal (romacs-lint-snippet-tests--rules
+                  "(defun draft (x) (declare (indent 1)) (car))") '("arity"))))
+
+(ert-deftest romacs-lint-snippet-malformed ()
+  (dolist (code '("(setq 1 2)" "(let ((1 2)) 3)" "(let* ((1 2)) 3)" "#'(lambda (1) 2)"))
+    (should (equal (romacs-lint-snippet-tests--rules (concat code " (car)"))
+                   '("malformed" "arity")))))
+
 (ert-deftest romacs-lint-snippet-limits ()
   (should-error (romacs-lint-code (make-string 3000 ?λ)) :type 'user-error)
   (should-error (romacs-lint-code "#1=(x . #1#)") :type 'user-error)
