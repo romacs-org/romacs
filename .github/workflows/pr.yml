@@ -95,6 +95,7 @@ jobs:
             --skip treesit::query_memo::tests::a_text_is_joined_from_parts_of_its_own_grammar_and_kept \
             --skip treesit::query_memo::tests::one_grammar_shares_and_a_second_load_does_not
           cargo test --locked -p romacs-vm --test all -- buffer_order:: directory_files_and_attributes:: \
-            external_surfaces:: fileio:: filesave:: gc_payload:: line_events:: o7m_frozen_code:: \
+            external_surfaces:: fileio:: filesave:: gc_payload:: line_events:: \
             process_attributes_darwin:: scaling_fixes:: scanner:: sysname:: world_trace:: \
             --skip line_events::a_quit_stops_between_runs_after_batching_starts
+          cargo test --locked -p romacs-vm --test gnu -- o7m_frozen_code::
