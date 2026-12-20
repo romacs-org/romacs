@@ -35,6 +35,7 @@ pub struct PaintSender {
     facts: std::sync::Arc<crate::input_bridge::Facts>,
     /// The last request id issued (`InputEvent::Reply`).
     requests: std::sync::atomic::AtomicU64,
+    keyboard_focus: std::sync::Arc<std::sync::atomic::AtomicU64>,
     busy_completion_watch: std::sync::Arc<std::sync::atomic::AtomicBool>,
     input_cutoff: std::sync::Arc<crate::thread_comm::InputCutoff>,
     /// The (stream, producer)→surface bindings, the render thread's.
@@ -102,9 +103,8 @@ impl PaintHost {
                 }))
                 .map_err(|error| error.to_string())?;
         }
-        let (busy_completion_watch, external_bindings) =
-            (render.busy_completion_watch.clone(), render.external_bindings.clone());
-        let browser_stream = external_bindings.new_stream();
+        let external_bindings = render.external_bindings.clone();
+        let (busy_completion_watch, keyboard_focus) = (render.busy_completion_watch.clone(), render.keyboard_focus.clone());
         Ok((
             Self {
                 event_loop,
@@ -118,10 +118,11 @@ impl PaintHost {
                 proxy,
                 facts,
                 requests: std::sync::atomic::AtomicU64::new(0),
+                keyboard_focus,
                 busy_completion_watch,
                 input_cutoff,
+                browser_stream: external_bindings.new_stream(),
                 external_bindings,
-                browser_stream,
             },
         ))
     }
@@ -143,12 +144,7 @@ impl PaintHost {
     /// # Errors
     /// Display startup was interrupted or the native event loop failed.
     pub fn run(self) -> Result<render_thread::RenderLoopExit, render_thread::RenderLoopError> {
-        render_thread::run_render_loop_current_thread(
-            self.event_loop,
-            self.render,
-            self.size,
-            self.title,
-        )
+        render_thread::run_render_loop_current_thread(self.event_loop, self.render, self.size, self.title)
     }
 }
 
@@ -195,6 +191,11 @@ impl PaintSender {
         if take_busy_completion_watch(&self.busy_completion_watch) {
             self.proxy.wake_up();
         }
+    }
+
+    #[must_use]
+    pub fn focused_frame(&self) -> Option<u64> {
+        std::num::NonZeroU64::new(self.keyboard_focus.load(std::sync::atomic::Ordering::Acquire)).map(std::num::NonZeroU64::get)
     }
 
     fn next_request(&self) -> u64 {

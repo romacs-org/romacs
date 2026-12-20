@@ -140,6 +140,9 @@ pub trait HostInput {
         None
     }
 
+    /// Identity of a server window still being created, for held file requests.
+    fn window_opening(&mut self) -> Option<u32> { None }
+
     /// The most recent native outputs and the root frames on each.
     fn monitors(&mut self) -> Vec<romacs_display_protocol::Monitor> { Vec::new() }
 

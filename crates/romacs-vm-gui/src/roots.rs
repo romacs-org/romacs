@@ -143,10 +143,13 @@ impl Roots {
         ends
     }
 
+    pub fn retire_closing(&mut self) {
+        self.closing.retain(|ready| matches!(ready.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)));
+    }
+
     /// Retire each presentation against its own native window. A hidden
     /// window may receive no callbacks for the rest of the session.
     pub fn retire(&mut self, sender: &PaintSender) -> Result<(), String> {
-        self.closing.retain(|ready| matches!(ready.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)));
         for (&id, window) in &mut self.windows {
             if let Some(ready) = &window.opening {
                 match ready.try_recv() {
@@ -224,6 +227,13 @@ pub(super) fn synchronize(vm: &mut Vm, paints: Paints<'_>, live: &mut Presentati
                           (view_width, view_height): (&mut u32, &mut u32)) -> Result<(), String> {
     let Paints { host, sender, images, .. } = paints;
     if host.borrow_mut().poll_server() { live.changed(); }
+    let results = std::mem::take(&mut host.borrow_mut().window_results);
+    for (id, result) in results {
+        let failure = result.err().map_or_else(|| "nil".to_owned(), |message| crate::startup::lisp_string(&message));
+        if let Err(error) = vm.eval_source(&format!("(romacs-server--window-result {id} {failure})")) {
+            eprintln!("romacs: answering server window requests: {error}");
+        }
+    }
     // A hidden server can still have replies to cancelled requests.
     if !host.borrow().can_paint() { return host.borrow_mut().roots.retire(sender); }
     if !host.borrow().roots.active() && vm.initial_root_only() { return Ok(()); }
@@ -330,7 +340,6 @@ pub(super) fn window_event(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_lay
     if !selected && !vm.native_roots().iter().any(|r| r.id == root) { return Ok(true); }
     match *event {
         InputEvent::WindowFocus { focused, .. } => {
-            host.borrow_mut().focus(root, focused);
             if let Err(error) = vm.focus_root(root, focused) { crate::echo::show(vm, &error)?; }
         }
         InputEvent::WindowResize { width, height, scale_factor, .. } if width > 0 && height > 0 => {
@@ -355,6 +364,26 @@ pub(super) fn window_event(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_lay
 mod tests {
     use super::*;
     use romacs_vm::{CommandEvent, DisplayAcceptance, HostEvent, HostFrame, HostInput, PeerScene, WindowEnd};
+
+    #[test]
+    fn cancelled_initial_window_replies_retire_without_activating_peer_tracking() {
+        let mut shared = prompt::Shared {
+            server: Some(prompt::ServerWindow { state: prompt::ServerState::Hidden, size: (830, 590), title: "romacs".into() }),
+            ..prompt::Shared::default()
+        };
+        let (old, cancelled) = crossbeam_channel::bounded(1);
+        let (new, ready) = crossbeam_channel::bounded(1);
+        shared.roots.closing(cancelled);
+        shared.open_server(INITIAL_FRAME, ready);
+        new.send(Ok(())).unwrap();
+        assert!(shared.poll_server());
+        assert_eq!(shared.roots.closing.len(), 1);
+        old.send(Ok(())).unwrap();
+        assert!(!shared.poll_server());
+        assert!(shared.roots.closing.is_empty());
+        assert!(!shared.roots.active());
+        assert!(shared.can_paint());
+    }
 
     struct Reader(Roots);
 

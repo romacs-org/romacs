@@ -12,6 +12,13 @@ pub(super) fn initialize(
     size: (u32, u32),
 ) -> Result<(u32, u32), String> {
     let options = session.options;
+    // A read during init (including sit-for) must not submit a scratch
+    // scene before the server chooses its landing or first file.
+    if options.server.name.is_some() {
+        session.host.borrow_mut().server = Some(prompt::ServerWindow {
+            state: prompt::ServerState::Starting, size, title: "romacs".into(),
+        });
+    }
     let launch = options.launch;
     let (started, font) = start(vm, launch, carry)?;
     startup::mark_phase("session-lisp");
@@ -136,7 +143,10 @@ fn geometry(vm: &mut Vm, engine: &RefCell<romacs_layout::LayoutEngine>, font: Op
 /// (lisp/session/romacs-server.el); one that cannot listen ends here.
 pub(super) fn listen(vm: &mut Vm, host: &RefCell<prompt::Shared>, server: &cli::Server, size: (u32, u32)) -> Result<(), String> {
     let Some(name) = &server.name else { return Ok(()) };
-    host.borrow_mut().server = Some(prompt::ServerWindow { state: prompt::ServerState::Hidden, size, title: "romacs".into() });
+    if let Some(window) = &mut host.borrow_mut().server {
+        window.size = size;
+        window.state = prompt::ServerState::Hidden;
+    }
     vm.eval_source(&format!("(progn (require 'romacs-server) (romacs-server-start {}))", startup::lisp_string(name)))
         .map_err(|error| format!("server {name}: {error}"))?;
     // `daemonp' kept startup from showing the screen, and the window

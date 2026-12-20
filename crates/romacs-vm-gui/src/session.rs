@@ -18,7 +18,7 @@ mod transport;
 /// Stable across passes and shared with Lisp's nested reads.
 struct Session<'a> {
     options: &'a cli::Session,
-    sender: &'a PaintSender,
+    sender: &'a Arc<PaintSender>,
     host: &'a Rc<RefCell<prompt::Shared>>,
     engine: Rc<RefCell<romacs_layout::LayoutEngine>>,
     images: residency::Shared,
@@ -139,13 +139,13 @@ impl<'a> Session<'a> {
             Shown { frame: initial, ends: Rc::default(), presentation: self.last_presentation(), tab_bar: Vec::new() }
         };
         title::consider(vm, self.sender, host);
-        let trigger = trigger::Trigger::new(vm, host.borrow().can_paint())?;
+        let trigger = trigger::Trigger::new(vm, shown)?;
         if live && shown { live_presentation.submitted(previous.presentation, Instant::now()); }
         if live && host.borrow().roots.active() { live_presentation.changed(); }
         // A windowless daemon listens immediately. The oracle transport
         // has already waited for presentation activation.
         let keyboard = live && (self.options.server.name.is_none() || self.options.server.frame);
-        host.borrow_mut().on_launch(keyboard, writable.map(|current| move || world::prune(current)))?;
+        host.borrow_mut().on_launch(keyboard.then_some(self.sender), writable.map(|current| move || world::prune(current)))?;
         let view = View { presentation: live_presentation, width, height };
         // A live command's wait parks its turn. The loop resumes it when
         // the wait ends, while other buffers stay live.
