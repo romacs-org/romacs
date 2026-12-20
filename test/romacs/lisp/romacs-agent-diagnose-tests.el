@@ -332,6 +332,7 @@ error and its diagnosis as they were, within their size."
          (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
     (should (equal (plist-get data :error) "void-function"))
     (should (string-match-p "romacs-test-dispatch.*\\.\\.\\." (plist-get data :failingForm)))
+    (should (string-search "current signature: callback." (plist-get data :likelyCause)))
     (should (string-search "callback" (plist-get data :nextStep)))))
 
 (ert-deftest romacs-agent-diagnose-private-owner-hint ()

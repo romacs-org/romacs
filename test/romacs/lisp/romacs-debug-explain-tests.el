@@ -73,7 +73,7 @@
         (should-not (string-search "PRIVATE" (prin1-to-string answer)))
         (should-not (boundp symbol)))))
   (let ((answer (romacs-debug-explain '(void-variable car))))
-    (should (string-search "default is unbound" (plist-get answer :cause)))
+    (should (string-search "unbound here" (plist-get answer :cause)))
     (should (string-search "#'car" (plist-get answer :next)))))
 
 (ert-deftest romacs-debug-explain-no-autoload-or-guess ()

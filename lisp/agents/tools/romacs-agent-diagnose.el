@@ -16,8 +16,8 @@
 ;;
 ;; The frames and that explanation are kept as the signal is made,
 ;; before anything unwinds (`romacs-agent-diagnose-call'), and only of a
-;; signal no handler of the agent's own code takes.  Lexical frames carry no locals here, so the
-;; data says so rather than give none.  romacs_debug_inspect, the busy
+;; signal no handler of the agent's own code takes.  Lexical frames
+;; have no locals here.  romacs_debug_inspect, the busy
 ;; evaluator's stack, is answered by the relay and the VM, not here.
 
 ;;; Code:
