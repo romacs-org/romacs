@@ -46,13 +46,18 @@ The agent board and chat headers follow.")
 (defvar romacs-agent-ui--live-change nil
   "Non-nil while following a live event, including its later row updates.")
 
-(defun romacs-agent-ui--children-changed (session &optional baseline)
+(defvar romacs-agent-ui--announced (make-hash-table :test #'eq :weakness 'key)
+  "Each session's last transition key, including a retry of an unseen failure.")
+
+(defun romacs-agent-ui--children-changed (session &optional reset)
   "Refresh SESSION's rows at batch end, after any replay catches up.
-SESSION's own restore or catch-up needs a silent BASELINE with fresh rows.
+RESET starts a silent `baseline' on restore or catch-up, or marks a
+subsequent completion `live' before that first row refresh.
 Otherwise a live change takes precedence over a sibling's catch-up."
   (unless (romacs-agent--replaying-p session)
     (let ((pending (gethash session romacs-agent-ui--children-changed)))
-      (puthash session (cond ((or baseline (eq pending 'baseline)) 'baseline)
+      (puthash session (cond (reset reset)
+                             ((eq pending 'baseline) 'baseline)
                              ((or romacs-agent-ui--live-change (eq pending 'live)) 'live)
                              (t 'silent))
                romacs-agent-ui--children-changed))
@@ -93,13 +98,17 @@ follow, and the parent of one whose state that changed, in the next batch."
                   ((eq buffer (plist-get (keymap-popup--session-state keymap-popup--buffer) :source))))
         (keymap-popup--refresh keymap-popup--buffer)))))
 
-(defun romacs-agent-ui--parent-changed (session)
+(defun romacs-agent-ui--parent-changed (session &optional event)
   "Queue SESSION's parent, including a parent known only to the store: not
 while SESSION replays, as its catching up does (`romacs-agent-ui--caught-up')."
   (when-let* (((not (romacs-agent--replaying-p session)))
               (id (plist-get (romacs-agent-options session) :parent))
               (parent (romacs-agent-get id t)))
-    (romacs-agent-ui--children-changed parent)))
+    ;; After attach, the old rows can still say waiting even if the child
+    ;; finished during replay.  Only a live completion can end that wait.
+    (romacs-agent-ui--children-changed
+     parent (and romacs-agent-ui--live-change (eq (plist-get event :type) 'done)
+                 (eq (gethash parent romacs-agent-ui--announced) 'waiting) 'live))))
 
 (defun romacs-agent-ui--worker-state-moved-p (session)
   "Announce SESSION's state or update its persisted projection's liveness."
@@ -257,9 +266,6 @@ a plan only when it is offered to proceed with (`romacs-agent-plan-offer')."
       (and (eq (plist-get event :type) 'plan) (plist-get event :proceed))
       (and (eq (plist-get event :type) 'status) (member (plist-get event :text) romacs-agent-ui--state-statuses))))
 
-(defvar romacs-agent-ui--announced (make-hash-table :test #'eq :weakness 'key)
-  "Each session's last transition key, including a retry of an unseen failure.")
-
 (defun romacs-agent-ui--view-key (key)
   (if (eq key 'retrying) 'failed key))
 
@@ -355,7 +361,7 @@ with it.  One a supervisor still runs keeps its workers."
   (let ((romacs-agent-ui--live-change nil))
     (when (and (romacs-agent-subagents session) (romacs-agent-ui--stopped-p session))
       (romacs-agent-ui--end-subagents session nil t nil))
-    (romacs-agent-ui--children-changed session t)
+    (romacs-agent-ui--children-changed session 'baseline)
     (romacs-agent-ui--parent-changed session)))
 
 (defun romacs-agent-ui--track-children (session event)
@@ -366,11 +372,11 @@ Return whether the event may have changed the session's visible state."
     ;; completion may still be waiting on the last worker.
     (when (and romacs-agent-ui--live-change (eq (plist-get event :type) 'done)
                (gethash session romacs-agent-ui--children-changed))
-      (puthash session 'live romacs-agent-ui--children-changed))
+      (romacs-agent-ui--children-changed session 'live))
     (romacs-agent-ui-track-workers session event)
     (when (eq (plist-get event :type) 'watch-changed)
       (romacs-agent-ui--children-changed session))
-    (when moved (romacs-agent-ui--parent-changed session))
+    (when moved (romacs-agent-ui--parent-changed session event))
     moved))
 
 (defun romacs-agent-ui--summarize-children (session)
@@ -469,7 +475,7 @@ are kept: its views and its parent's follow once it catches up
 parent's made again, and its views drawn, once, in one batch."
   (let ((romacs-agent-ui--live-change nil))
     (romacs-agent-ui--announce session)
-    (romacs-agent-ui--children-changed session t)
+    (romacs-agent-ui--children-changed session 'baseline)
     (romacs-agent-ui--parent-changed session)
     (romacs-agent-ui--batch)))
 
