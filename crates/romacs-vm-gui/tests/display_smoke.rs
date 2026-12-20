@@ -258,25 +258,49 @@ fn x11_editor_saves_on_display_loss() {
 /// ever realizes a native window.
 #[test]
 fn windowless_wayland_server_saves_client_work() {
+    windowless_server_loss(false);
+}
+
+#[test]
+fn wayland_server_saves_client_work_when_first_gpu_fails() {
+    windowless_server_loss(true);
+}
+
+fn windowless_server_loss(fail_first_show: bool) {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let root = dir.path();
     let config = "<labwc_config><core><xwayland>no</xwayland></core></labwc_config>";
     let Some((display, _)) = display_test::start_labwc_or_skip(root, config) else { return };
     std::fs::write(root.join("original"), "old\n").unwrap();
-    let mut child = launch(root, &display, false).args(["--serve", "loss"]).spawn().unwrap();
+    let mut command = launch(root, &display, false);
+    if fail_first_show {
+        // Force actual surface acquisition to fail while the display stays up.
+        let absent = root.join("missing-driver.json");
+        command.env("WGPU_BACKEND", "vulkan").env("VK_DRIVER_FILES", &absent).env("VK_ICD_FILENAMES", &absent);
+    }
+    let mut child = command.args(["--serve", "loss"]).spawn().unwrap();
     let socket = root.join("romacs/loss/server.sock");
     let ready = until_ready(&mut child, || socket.exists());
-    let client = display.isolated_command(root, "timeout").unwrap()
+    let eval = |form: &str| display.isolated_command(root, "timeout").unwrap()
         .arg("15").arg(display_test::editor_binary())
-        .args(["--server", "loss", "--no-start", "-e", MODIFY]).output().unwrap();
+        .args(["--server", "loss", "--no-start", "-e", form]).output().unwrap();
+    let client = eval(MODIFY);
     let armed = ready && root.join("armed").exists() && !root.join("saved").exists()
         && !root.join("hook").exists();
-    drop(display);
+    if fail_first_show {
+        let show = eval("(romacs--native-window 'show)");
+        assert!(show.status.success(), "{}", String::from_utf8_lossy(&show.stderr));
+    } else {
+        drop(display);
+    }
     let status = child.wait().unwrap();
     assert!(client.status.success(), "{}", String::from_utf8_lossy(&client.stderr));
     check_loss(root, status, armed);
     let log = std::fs::read_to_string(root.join("editor.log")).unwrap();
     assert!(!log.contains("\"diagnostic\":\"paint\""), "{log}");
+    if fail_first_show {
+        assert!(log.lines().any(|line| line.starts_with("romacs-exit: ") && line.contains("surface")), "{log}");
+    }
 }
 
 #[test]

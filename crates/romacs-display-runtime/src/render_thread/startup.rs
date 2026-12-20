@@ -225,6 +225,9 @@ pub(super) fn run(event_loop: EventLoop, mut app: RenderApp) -> Result<RenderLoo
                 .err()
                 .map_or_else(|| "event loop exited".into(), |error| describe(&error)),
         )),
+        // A server can have unsaved client edits before its first Show.
+        // Give its evaluator the same recovery window as a lost connection.
+        Outcome::GpuFailed(error) if server => Err(RenderLoopError::EventLoop(error)),
         Outcome::GpuFailed(error) => Err(RenderLoopError::StartupInterrupted(error)),
         Outcome::EvaluatorExited => Ok(successful_exit(
             reason.or(Some(super::RenderShutdownReason::EvaluatorShutdown)),
