@@ -33,8 +33,7 @@ from pathlib import Path
 import subprocess
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 
 INIT = '''(setq gnosis-dir {gnosis})
@@ -198,7 +197,7 @@ def checked(binary, args, output, report):
     """The timer checks, over --trace-scene's scene dumps."""
     with session(binary, args, output, 'binary', report, True) as (env, state, process, log_path):
         def rows():
-            return ff.current_rows(log_path.read_text(errors='replace'))
+            return scenes.current_rows(log_path.read_text(errors='replace'))
 
         def check(name, ok, detail):
             report['checks'].append({'check': name, 'ok': bool(ok), 'detail': detail})
@@ -207,12 +206,12 @@ def checked(binary, args, output, report):
 
         def capture(name):
             report['captures'].append({'name': name, 'rows': rows()})
-            fio.shot(output / f'{name}.png', env, report)
+            scenes.shot(output / f'{name}.png', env, report)
 
-        fio.wait(lambda: '(init)' in records(state), args.timeout, 'init.el after --loadup', process)
-        fio.wait(rows, args.timeout, 'first frame', process)
+        scenes.wait(lambda: '(init)' in records(state), args.timeout, 'init.el after --loadup', process)
+        scenes.wait(rows, args.timeout, 'first frame', process)
         # Idle probe: fires once at >= 1s of idleness; the ordinary timer once.
-        # Not fio.wait: a binary without timers still reaches its checks.
+        # Not scenes.wait: a binary without timers still reaches its checks.
         # Each wait ends at its event; the bound only ends a failing one,
         # however late a loaded host runs the timers.
         deadline = time.monotonic() + args.timeout
@@ -225,7 +224,7 @@ def checked(binary, args, output, report):
         probes = idle_probes(first)
         check('idle probe fired once with >= 1s idleness', len(probes) == 1 and probes[0][1] >= 1.0, first)
         check('ordinary timer fired once, while idle', first.count('(ordinary t)') == 1, first)
-        fio.wait(lambda: any(r.startswith('(dwell') for r in records(state)), args.timeout, 'dwell probe', process)
+        scenes.wait(lambda: any(r.startswith('(dwell') for r in records(state)), args.timeout, 'dwell probe', process)
         check("a timer's queued input wakes a read (gnosis-feed--dwell-supported-p)",
               '(dwell t)' in records(state), records(state))
         # The display received it (whatever draws it, the echo line or a
@@ -235,9 +234,9 @@ def checked(binary, args, output, report):
         shown = '(echo "Idle probe 1" "Idle probe 1")'
         def drawn():
             return any('Idle probe 1' in row for scene in scenes(log_path.read_text(errors='replace'))
-                       for row in fio.scene_rows(scene))
+                       for row in scenes.scene_rows(scene))
         try:
-            fio.wait(lambda: shown in records(state) and drawn(), args.timeout, 'idle probe shown', process)
+            scenes.wait(lambda: shown in records(state) and drawn(), args.timeout, 'idle probe shown', process)
         except Exception:
             pass
         check('echo area shows the idle probe', shown in records(state),
@@ -247,12 +246,12 @@ def checked(binary, args, output, report):
         check('no more idle probes without input', len(idle_probes(records(state))) == 1, records(state))
 
         keys(env, '-M', 'alt', 'x', '-m', 'alt')
-        fio.wait(lambda: ff.prompt_shown(rows(), 'M-x '), args.timeout, 'M-x prompt', process)
+        scenes.wait(lambda: scenes.prompt_shown(rows(), 'M-x '), args.timeout, 'M-x prompt', process)
         keys(env, 'gnosis-dashboard', '-k', 'Return')
-        fio.wait(lambda: any('Gnosis Dashboard' in row or 'Studied today' in row for row in rows()),
+        scenes.wait(lambda: any('Gnosis Dashboard' in row or 'Studied today' in row for row in rows()),
                  args.timeout, 'gnosis dashboard', process)
         try:
-            fio.wait(lambda: any('Studied today' in row for row in rows())
+            scenes.wait(lambda: any('Studied today' in row for row in rows())
                      and not any('Loading statistics' in row for row in rows()),
                      args.timeout, 'dashboard statistics', process)
         finally:
@@ -265,7 +264,7 @@ def checked(binary, args, output, report):
         # The command's idle period: its probe, then time for a second one
         # (a repeating idle timer runs once per idle period).
         try:
-            fio.wait(lambda: idle_probes(after_dashboard(records(state)) or []), args.timeout, 'idle probe after the command', process)
+            scenes.wait(lambda: idle_probes(after_dashboard(records(state)) or []), args.timeout, 'idle probe after the command', process)
             time.sleep(1.5)
         except AssertionError:
             pass
@@ -288,14 +287,14 @@ def measured(binary, args, output, report):
     """Idle CPU without scene dumps: the same init and keys, each window
     once the evaluator is quiet (startup's timers and blinking done)."""
     with session(binary, args, output, 'idle', report, False) as (env, state, process, _):
-        fio.wait(lambda: '(init)' in records(state), args.timeout, 'init.el after --loadup (idle session)', process)
+        scenes.wait(lambda: '(init)' in records(state), args.timeout, 'init.el after --loadup (idle session)', process)
         quiet(process, args.settle, args.timeout)
         report['idle_cpu_started'] = idle_cpu(process.pid, args.cpu_window)
         keys(env, '-M', 'alt', 'x', '-m', 'alt')
         time.sleep(1)
         keys(env, 'gnosis-dashboard', '-k', 'Return')
         # The command's end starts a new idle period: the idle probe records it.
-        fio.wait(lambda: idle_probes(after_dashboard(records(state)) or []), args.timeout,
+        scenes.wait(lambda: idle_probes(after_dashboard(records(state)) or []), args.timeout,
                  'dashboard command (idle session)', process)
         quiet(process, args.settle, args.timeout)
         report['idle_cpu_dashboard'] = idle_cpu(process.pid, args.cpu_window)
@@ -326,21 +325,21 @@ def retired(binary, args, output, report):
     with session(binary, args, output, 'retire', report, False, RETIRE_INIT,
                  {'ROMACS_RENDER_STALL_MS': str(RETIRE_STALL * 1000)}) as (_, _, process, log_path):
         text = lambda: log_path.read_text(errors='replace')
-        fio.wait(lambda: 'retire probe' in text(), args.timeout, 'the retire probe message', process)
+        scenes.wait(lambda: 'retire probe' in text(), args.timeout, 'the retire probe message', process)
         # Every paint from the message on (showing it may take more than
         # one): once they stop coming, the last submitted must have rendered.
         def paints():
             return paint_lines(text().split('retire probe', 1)[1])
         def last(kind):
             return max((p for k, p in paints() if k == kind), default=0)
-        fio.wait(lambda: last('paint-submitted'), 15, "the probe message's paint submitted", process)
+        scenes.wait(lambda: last('paint-submitted'), 15, "the probe message's paint submitted", process)
         settled, count = time.monotonic(), len(paints())
         while time.monotonic() - settled < 2:
             time.sleep(.1)
             if len(paints()) != count:
                 settled, count = time.monotonic(), len(paints())
         try:
-            fio.wait(lambda: last('paint') >= last('paint-submitted'), RETIRE_STALL / 3, 'the last paint retired', process)
+            scenes.wait(lambda: last('paint') >= last('paint-submitted'), RETIRE_STALL / 3, 'the last paint retired', process)
         except Exception:  # noqa: BLE001
             pass
         check('a paint with no input or timer after it retires when it renders, not at the stall',

@@ -73,7 +73,7 @@ class Harnesses(unittest.TestCase):
             self.assertIs(getattr(module, 'private_runtime', None), private_runtime, name)
             aliases = [key for key, value in vars(module).items() if value is private_runtime]
             self.assertEqual(aliases, ['private_runtime'], name)
-        self.assertIs(importlib.import_module('user_shadowing_live').ff, importlib.import_module('find_file_live'))
+        self.assertIs(importlib.import_module('user_shadowing_live').scenes, importlib.import_module('scene_helpers'))
 
     def test_no_migrated_harness_names_a_runtime_of_its_own(self):
         for name in MIGRATED:

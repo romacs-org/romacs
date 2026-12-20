@@ -22,8 +22,7 @@ import json
 from pathlib import Path
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import timers_live as tl
 
 INIT = '''(setq inhibit-startup-screen t)
@@ -72,8 +71,8 @@ def main():
             watched = work / 'gnosis' / 'watched.txt'
             records = lambda: tl.records(state)
 
-            fio.wait(lambda: any(r.startswith('(init') for r in records()), args.timeout, 'init.el after --loadup', process)
-            fio.wait(lambda: ff.current_rows(log_path.read_text(errors='replace')), args.timeout, 'first frame', process)
+            scenes.wait(lambda: any(r.startswith('(init') for r in records()), args.timeout, 'init.el after --loadup', process)
+            scenes.wait(lambda: scenes.current_rows(log_path.read_text(errors='replace')), args.timeout, 'first frame', process)
             init = next(r for r in records() if r.startswith('(init'))
             check('filenotify found inotify and the buffer has a watch', init == '(init inotify t t)', init)
             tl.quiet(process, args.settle, args.timeout)
@@ -82,21 +81,21 @@ def main():
                 written = time.time()
                 watched.write_text(text + '\n')
                 try:
-                    fio.wait(lambda: len([r for r in records() if r.startswith('(reverted')]) > before
-                             and any(text in row for row in ff.current_rows(log_path.read_text(errors='replace'))),
+                    scenes.wait(lambda: len([r for r in records() if r.startswith('(reverted')]) > before
+                             and any(text in row for row in scenes.current_rows(log_path.read_text(errors='replace'))),
                              10, f'revert {n}', process)
                 except Exception:  # noqa: BLE001
                     pass
                 reverts = [r for r in records() if r.startswith('(reverted')]
                 latest = reverts[-1] if len(reverts) > before else None
                 latency = round(float(latest.split()[1]) - written, 3) if latest else None
-                rows = ff.current_rows(log_path.read_text(errors='replace'))
+                rows = scenes.current_rows(log_path.read_text(errors='replace'))
                 report.setdefault('reverts', []).append({'text': text, 'record': latest, 'latency_s': latency})
                 check(f'external write {n} reverted the buffer by notification', latest is not None
                       and json.dumps(text + '|') in latest and latency is not None and latency < 5, latest)
                 check(f'a frame shows external write {n}', any(text in row for row in rows), rows)
                 report['captures'].append({'name': f'revert-{n}', 'rows': rows})
-                fio.shot(output / f'revert-{n}.png', env, report)
+                scenes.shot(output / f'revert-{n}.png', env, report)
             tl.quiet(process, args.settle, args.timeout)
             report['idle_cpu'] = tl.idle_cpu(process.pid, args.cpu_window)
             check('idle with a live watch stays under 1% of a core', report['idle_cpu']['percent_of_core'] < 1,

@@ -28,7 +28,7 @@ import subprocess
 import tempfile
 import time
 
-import fileio_live as fio
+import scene_helpers as scenes
 import timers_live as tl
 
 FAMILY = '\U0001F468‍\U0001F469‍\U0001F467'
@@ -113,7 +113,7 @@ def run_gnu(output, magick, timeout):
                                   cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         emacs = None
         try:
-            fio.wait(lambda: socket.socket().connect_ex(('127.0.0.1', 6000 + number)) == 0, 10, 'Xvfb', server)
+            scenes.wait(lambda: socket.socket().connect_ex(('127.0.0.1', 6000 + number)) == 0, 10, 'Xvfb', server)
             home = root / 'home'
             home.mkdir()
             state = root / 'state'
@@ -124,7 +124,7 @@ def run_gnu(output, magick, timeout):
             setup = SETUP.format(line=json.dumps(LINE, ensure_ascii=False), state=json.dumps(str(state)))
             emacs = subprocess.Popen([os.environ['ROMACS_GNU_GUI_BINARY'], '-Q', '--eval', setup], env=env, cwd=root,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            fio.wait(state.exists, timeout, 'GNU ready', emacs)
+            scenes.wait(state.exists, timeout, 'GNU ready', emacs)
             time.sleep(2)
             capture = output / 'gnu.png'
             subprocess.run([magick, 'import', '-window', 'root', str(capture)], env=env, check=True, timeout=30)
@@ -159,10 +159,10 @@ def main():
     try:
         with tl.session(binary, args, output, 'emoji', report, True) as (env, state, process, log_path):
             magick = shutil.which('magick', path=env['PATH']) or 'magick'
-            fio.wait(lambda: tl.records(state) == ['ready'], args.timeout, 'Romacs ready', process)
+            scenes.wait(lambda: tl.records(state) == ['ready'], args.timeout, 'Romacs ready', process)
             tl.quiet(process, 2, args.timeout)
-            fio.shot(output / 'romacs.png', env, report)
-            scene = fio.last_scene(log_path.read_text(errors='replace'))
+            scenes.shot(output / 'romacs.png', env, report)
+            scene = scenes.last_scene(log_path.read_text(errors='replace'))
             report['romacs_glyphs'] = [[g.get('composed') or g['char'], g['x']] for g in (scene or {}).get('glyphs', [])
                                        if g['role'] == 'Text' and not g['char'].isascii()]
         runs, band = glyph_runs(output / 'romacs.png', magick)

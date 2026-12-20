@@ -19,8 +19,7 @@ from pathlib import Path
 import subprocess
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 from parity_live import lisp_layout
 
@@ -51,7 +50,7 @@ LINES = 400
 
 def scene_glyphs(text):
     """The last submitted scene's Text glyphs as (y, x, char, foreground)."""
-    scene = fio.last_scene(text) or {}
+    scene = scenes.last_scene(text) or {}
     return sorted((g['y'], g['x'], g['char'], g['foreground'])
                   for g in scene.get('glyphs', []) if g['role'] == 'Text')
 
@@ -102,12 +101,12 @@ def main():
             return log_path.read_text(errors='replace')
 
         def rows():
-            return ff.current_rows(text())
+            return scenes.current_rows(text())
 
-        fio.wait(lambda: any(row.startswith('(defmacro declare-function') for row in rows()),
+        scenes.wait(lambda: any(row.startswith('(defmacro declare-function') for row in rows()),
                  args.timeout, 'sample.el shown', process)
         time.sleep(1)
-        fio.shot(output / 'fontified.png', env, report)
+        scenes.shot(output / 'fontified.png', env, report)
         glyphs = scene_glyphs(text())
         report['captures'].append({'name': 'fontified', 'rows': rows()})
         defmacro = row_colours(glyphs, '(defmacro declare-function')
@@ -120,10 +119,10 @@ def main():
         if not defmacro or not comment or plain in colours['defmacro'] or plain in colours['comment']:
             raise AssertionError(f'not fontified on screen: {colours}')
         subprocess.run(['wtype', '-d', '40', '-M', 'alt', 'x', '-m', 'alt'], env=env, check=True, timeout=20)
-        fio.wait(lambda: ff.prompt_shown(rows(), 'M-x '), args.timeout, 'M-x prompt', process)
+        scenes.wait(lambda: scenes.prompt_shown(rows(), 'M-x '), args.timeout, 'M-x prompt', process)
         subprocess.run(['wtype', '-d', '40', 'romacs-live-fontify-state', '-k', 'Return'],
                        env=env, check=True, timeout=20)
-        fio.wait(state.exists, args.timeout, 'fontify state', process)
+        scenes.wait(state.exists, args.timeout, 'fontify state', process)
         recorded = state.read_text()
         report['checks'].append({'fontify_state': recorded})
         mode, jit, first, end, size, face = recorded.strip('()').split(' ')

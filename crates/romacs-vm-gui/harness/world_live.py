@@ -35,8 +35,7 @@ import subprocess
 import tempfile
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 import private_runtime
 
@@ -188,7 +187,7 @@ def main():
             with (output / 'compositor.log').open('w') as compositor_log:
                 compositor = subprocess.Popen([shutil.which('labwc', path=env['PATH']) or live.LABWC, '-C', str(config)],
                                               env=private_runtime.compositor_env(env, root), stdout=compositor_log, stderr=compositor_log)
-                fio.wait(lambda: any(p.is_socket() for p in root.glob('wayland-*')), 15, 'private compositor', compositor)
+                scenes.wait(lambda: any(p.is_socket() for p in root.glob('wayland-*')), 15, 'private compositor', compositor)
                 env['WAYLAND_DISPLAY'] = str(next(p for p in root.glob('wayland-*') if p.is_socket()))
                 assert 'DISPLAY' not in env and (root / env['WAYLAND_DISPLAY']).is_socket()
                 subprocess.run(['wlr-randr', '--output', 'HEADLESS-1', '--custom-mode', '1280x800'],
@@ -211,15 +210,15 @@ def main():
                         try:
                             if name == 'first':
                                 # The window while the world builds, for review.
-                                fio.wait(lambda: '"event":"preparing"' in log_path.read_text(errors='replace'),
+                                scenes.wait(lambda: '"event":"preparing"' in log_path.read_text(errors='replace'),
                                          args.timeout, f'{name}: preparing', process)
                                 time.sleep(1.5)
-                                fio.shot(output / 'preparing.png', env, report)
-                            fio.wait(lambda: ff.current_rows(log_path.read_text(errors='replace')),
+                                scenes.shot(output / 'preparing.png', env, report)
+                            scenes.wait(lambda: scenes.current_rows(log_path.read_text(errors='replace')),
                                      args.timeout, f'{name}: first frame', process)
                             seconds = time.monotonic() - started
                             if state is not None:
-                                fio.wait(state.exists, args.timeout, f'{name}: startup state', process)
+                                scenes.wait(state.exists, args.timeout, f'{name}: startup state', process)
                             # Pruning follows the first frame, off its path.
                             time.sleep(1.5)
                         finally:

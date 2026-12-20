@@ -37,7 +37,7 @@ import statistics
 import subprocess
 import time
 
-import fileio_live as fio
+import scene_helpers as scenes
 import live_oracle as live
 
 READER = r'''import json, os, sys, termios, threading, time, tty
@@ -119,12 +119,12 @@ def session(binary, regime, keys, delay, timeout, output, name):
 
         # No scene dumps (they would cost every paint): the first
         # paint, then the M-x prompt's, then the reader's own file.
-        fio.wait(lambda: '"diagnostic":"paint"' in trace(), timeout, 'first paint', process)
+        scenes.wait(lambda: '"diagnostic":"paint"' in trace(), timeout, 'first paint', process)
         time.sleep(1)
         before = len(trace())
         type_keys('-M', 'alt', 'x', '-m', 'alt')
         try:
-            fio.wait(lambda: '"prompt-paint"' in trace()[before:], 5, 'the M-x prompt', process)
+            scenes.wait(lambda: '"prompt-paint"' in trace()[before:], 5, 'the M-x prompt', process)
         except AssertionError:
             pass  # GNU's minibuffer (--loadup) paints no prompt of the GUI's own
         type_keys('romacs-term', '-k', 'Return', pause=2)
@@ -132,7 +132,7 @@ def session(binary, regime, keys, delay, timeout, output, name):
         for phase in ('typing', 'output'):
             out = work / f'{phase}.json'
             type_keys(f'python3 reader.py {phase}.json {phase}', '-k', 'Return')
-            fio.wait(lambda: Path(str(out) + '.ready').exists(), timeout, f'{phase} reader', process)
+            scenes.wait(lambda: Path(str(out) + '.ready').exists(), timeout, f'{phase} reader', process)
             time.sleep(.5)
             start = trace()
             offset, first_frame = len(start), last_presentation(start)
@@ -140,7 +140,7 @@ def session(binary, regime, keys, delay, timeout, output, name):
             end = trace()
             frames = last_presentation(end) - first_frame
             type_keys('-M', 'ctrl', ']', '-m', 'ctrl')
-            fio.wait(out.exists, timeout, f'{phase} stamps', process)
+            scenes.wait(out.exists, timeout, f'{phase} stamps', process)
             ingress = [r['monotonic_ns'] for r in records(end[offset:], '"key-ingress"')][:keys]
             arrivals = []
             for stamp, data in json.loads(out.read_text()):
