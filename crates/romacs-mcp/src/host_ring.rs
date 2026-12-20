@@ -2,8 +2,8 @@
 //! and a journal host's hot tail: what a cold attach (`from` 0) replays of it.
 //!
 //! Keeps the handshake, unevidenced turns, unanswered asks and idle notes.
-//! Cold attach also keeps the last pruned turn. Chat reuses that turn when
-//! it carries leading notes that the native transcript cannot reproduce.
+//! Cold attach also keeps the last pruned turn. Chat keeps a bounded set
+//! of selection notes keyed to native prompts after their turns are pruned.
 //! A finished turn is pruned only when its start `uuid` is in the log
 //! and either its final wire record's `uuid` is in the log (at or after its
 //! start) or the next turn's start `uuid` is in the log (after its start).
@@ -44,7 +44,7 @@ const HANDSHAKE_CAP: usize = 64;
 /// Bound each stream independently so idle notes cannot evict task completions.
 const PENDING_CAP: usize = 256;
 
-fn push_pending(queue: &mut VecDeque<RingEntry>, rec: &RingRecord<'_>) {
+fn push_pending<T>(queue: &mut VecDeque<T>, rec: impl Into<T>) {
     if queue.len() >= PENDING_CAP {
         queue.pop_front();
     }
@@ -86,7 +86,6 @@ struct RingTurn {
     start_seq: u64,
     start_uuid: Option<String>,
     start_log_offset: Option<u64>,
-    has_leading_notes: bool,
     end_uuid: Option<String>,
     finished: bool,
     records: Vec<RingEntry>,
@@ -99,7 +98,6 @@ impl RingTurn {
             start_seq,
             start_uuid,
             start_log_offset,
-            has_leading_notes: false,
             end_uuid: None,
             finished: false,
             records: Vec::new(),
@@ -355,6 +353,7 @@ pub struct RingStore {
     last_finished: Option<RingTurn>,
     pending_tasks: VecDeque<RingEntry>,
     pending_notes: VecDeque<RingEntry>,
+    native_selections: VecDeque<Json>,
     settings: [Option<RingEntry>; 2],
 }
 
@@ -388,6 +387,7 @@ impl RingStore {
             last_finished: None,
             pending_tasks: VecDeque::new(),
             pending_notes: VecDeque::new(),
+            native_selections: VecDeque::new(),
             settings: [None, None],
         }
     }
@@ -692,6 +692,7 @@ impl RingStore {
         self.last_finished = None;
         self.pending_tasks.clear();
         self.pending_notes.clear();
+        self.native_selections.clear();
         self.seen_uuids.clear();
         self.status.apply_exit(rec)
     }
@@ -700,7 +701,6 @@ impl RingStore {
         self.refresh_log();
         let start_log_offset = self.log_path.is_some().then_some(self.verified_log_offset);
         let mut turn = RingTurn::new(self.status.seq, start_uuid, start_log_offset);
-        turn.has_leading_notes = !self.pending_notes.is_empty();
         turn.records.extend(self.pending_tasks.drain(..));
         turn.records.extend(self.pending_notes.drain(..));
         turn.records.sort_unstable_by_key(|entry| entry.seq);
