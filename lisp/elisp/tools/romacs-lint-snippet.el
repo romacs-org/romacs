@@ -85,6 +85,7 @@ Let the reader distinguish active syntax from comments and literal text."
      (t
       (when-let* ((argc)
                   (arity (or local (romacs-lint--arity name)))
+                  ((consp arity))
                   ((not (romacs-lint--takes-p arity argc))))
         (funcall emit "arity" "error" name
                  (romacs-lint-snippet--arity-message name argc arity local)))
@@ -114,6 +115,60 @@ Let the reader distinguish active syntax from comments and literal text."
                   (hint (romacs-lint--worker-hint name (list (cons name calls)))))
         (funcall emit "worker-candidate" "hint" name hint)))))
 
+(defun romacs-lint-snippet--struct (form own)
+  "Index ordinary cl-defstruct FORM in OWN without expanding it."
+  (let* ((head (cadr form))
+         (name (or (car-safe head) head))
+         (options (cdr-safe head)))
+    (when (and name (symbolp name) (proper-list-p options)
+               (cl-every (lambda (x) (and (consp x) (proper-list-p x))) options)
+               (not (assq :type options)))
+      (cl-labels ((record (fn arity)
+                    (when (and fn (symbolp fn) (not (gethash fn own)))
+                      (puthash fn arity own))))
+        (dolist (fn (romacs-lint-modules--accessors name options (cddr form)))
+          (record fn '(1 . 1)))
+        (dolist (pair '((:predicate . "%s-p") (:copier . "copy-%s")))
+          (let ((option (assq (car pair) options)))
+            (record (if option (cadr option) (intern (format (cdr pair) name))) '(1 . 1))))
+        (if (assq :constructor options)
+            (dolist (option options)
+              (when (eq (car option) :constructor) (record (cadr option) 'unknown)))
+          (record (intern (format "make-%s" name)) 'unknown))))))
+
+(defun romacs-lint-snippet--extra (form own)
+  "Recognize source functions even when the worker lacks their library."
+  (when (and (consp form) (proper-list-p form))
+    (cond
+     ((eq (car form) 'cl-defstruct) (romacs-lint-snippet--struct form own))
+     ((and (memq (car form) '(cl-defun defsubst cl-defsubst cl-defgeneric define-inline))
+           (cadr form) (symbolp (cadr form)) (cddr form)
+           (proper-list-p (nth 2 form)) (not (gethash (cadr form) own)))
+      (let ((args (nth 2 form)))
+        (puthash (cadr form)
+                 (if (and (cl-every #'symbolp args)
+                          (not (cl-intersection args '(&key &allow-other-keys &aux))))
+                     (romacs-lint--arglist-arity args)
+                   'unknown)
+                 own))))))
+
+(defun romacs-lint-snippet--group (items)
+  "Group repeated file hints and warnings in ITEMS, retaining every line."
+  (let ((seen (make-hash-table :test #'equal)) result)
+    (dolist (item items)
+      (let* ((key (and (plist-get item :file) (not (equal (plist-get item :level) "error"))
+                       (mapcar (lambda (field) (plist-get item field)) '(:file :rule :symbol :message))))
+             (first (and key (gethash key seen))))
+        (if first
+            (push (plist-get item :line) (cdr first))
+          (when key (puthash key (list item (plist-get item :line)) seen))
+          (push item result))))
+    (maphash (lambda (_ group)
+               (when (cddr group)
+                 (nconc (car group) (list :lines (vconcat (nreverse (cdr group)))))))
+             seen)
+    (vconcat (nreverse result))))
+
 (defun romacs-lint-snippet--index (files own macros)
   "Index plain definitions from FILES in OWN and MACROS."
   (dolist (file files)
@@ -126,21 +181,27 @@ Let the reader distinguish active syntax from comments and literal text."
             (puthash (car definition) (cdr definition) own)))
          ((and (memq (car-safe form) '(defmacro cl-defmacro))
                (consp (cdr form)) (cadr form) (symbolp (cadr form)))
-          (puthash (cadr form) t macros)))))))
+          (puthash (cadr form) t macros))
+         (t (romacs-lint-snippet--extra form own)))))))
 
-(defun romacs-lint-sources (sources)
+(defun romacs-lint-sources (sources &optional context)
   "Check direct calls across SOURCES without evaluating or expanding them.
 Each entry is (PATH . CODE), with string CODE and string PATH or nil
-for inline code.  Share plain defuns across sources.  Return a plist
-with :findings (a vector) and :truncated (:false).  File findings
+for inline code.  Index CONTEXT after SOURCES without checking its bodies.
+Repeated file hints and warnings carry all occurrence lines in :lines.
+Return a plist with :findings (a vector) and :truncated (:false).  File findings
 include :file.  Line numbers refer to top-level forms."
-  (unless (proper-list-p sources) (user-error "Expected a list of sources"))
+  (unless (and (proper-list-p sources) (proper-list-p context)) (user-error "Expected a list of sources"))
   (save-match-data
     (let ((files (mapcar #'romacs-lint-snippet--read sources))
           (own (make-hash-table :test #'eq))
           (macros (make-hash-table :test #'eq))
           items)
       (romacs-lint-snippet--index files own macros)
+      (dolist (source context)
+        (let ((dep (romacs-lint-snippet--read source)))
+          (when (nth 2 dep) (user-error "Cannot index %s: %s" (car dep) (nth 2 dep)))
+          (romacs-lint-snippet--index (list dep) own macros)))
       (pcase-dolist (`(,path ,line ,problem ,forms) files)
         (cl-labels ((emit (rule level name message)
                       (push (append (list :rule rule :level level :line line
@@ -151,7 +212,7 @@ include :file.  Line numbers refer to top-level forms."
           (dolist (entry forms)
             (setq line (car entry))
             (romacs-lint-snippet--form (cdr entry) own macros #'emit))))
-      (list :findings (vconcat (nreverse items)) :truncated :false))))
+      (list :findings (romacs-lint-snippet--group (nreverse items)) :truncated :false))))
 
 (defun romacs-lint-code (code)
   "Check direct calls in Lisp CODE without running it.

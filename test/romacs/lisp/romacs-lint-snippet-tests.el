@@ -144,5 +144,27 @@
   (dolist (bad '(42 ((1 . "x")) (("a.el" . 1)) (nil)))
     (should-error (romacs-lint-sources bad) :type 'user-error)))
 
+(ert-deftest romacs-lint-snippet-context ()
+  (let* ((api '(("dep.el" . "(car) (defsubst lint-dep (x) x) (cl-defun lint-key (&key y) y)
+                   (cl-defstruct (lint-row (:constructor lint-build) (:copier nil)) value)")))
+         (code "(lint-dep) (lint-key :y 1) (lint-row-value) (lint-build)
+                (make-lint-row) (copy-lint-row) (lint-row) (lint-row-typo)")
+         (items (plist-get (romacs-lint-sources (list (cons "a.el" code)) api) :findings)))
+    (should (equal (mapcar (lambda (x) (plist-get x :rule)) items)
+                   '("arity" "arity" "undefined" "undefined" "undefined" "undefined")))
+    (should (equal (mapcar (lambda (x) (plist-get x :symbol)) items)
+                   '("lint-dep" "lint-row-value" "make-lint-row" "copy-lint-row" "lint-row" "lint-row-typo")))
+    (should-not (fboundp 'lint-build))
+    (should-error (romacs-lint-sources nil '(("broken.el" . "(car"))) :type 'user-error)))
+
+(ert-deftest romacs-lint-snippet-group ()
+  (let* ((code "(lint-absent)\n(car) (lint-absent) (car)\n(lint-absent)")
+         (sources (list (cons "one" code) (cons "two" code)))
+         (items (plist-get (romacs-lint-sources sources) :findings)))
+    (should (= 6 (length items)))
+    (should (equal [1 2 3] (plist-get (aref items 0) :lines)))
+    (should (equal "two" (plist-get (aref items 3) :file)))
+    (should (= 5 (length (plist-get (romacs-lint-code code) :findings))))))
+
 (provide 'romacs-lint-snippet-tests)
 ;;; romacs-lint-snippet-tests.el ends here
