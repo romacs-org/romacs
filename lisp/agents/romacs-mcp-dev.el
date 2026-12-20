@@ -201,9 +201,11 @@ name and the empty query are answered at once."
   "Describe draft sources and continuations for all clients."
   (let ((schema (romacs-mcp--schema
                  '(("instance" . "string") ("code" . "string") ("file" . "string")
-                   ("files" . "array") ("worktree" . "string") ("cursor" . "string")) nil)))
-    (puthash "items" (romacs-mcp--object "type" "string")
-             (gethash "files" (gethash "properties" schema)))
+                   ("files" . "array") ("context" . "array")
+                   ("worktree" . "string") ("cursor" . "string")) nil)))
+    (dolist (field '("files" "context"))
+      (puthash "items" (romacs-mcp--object "type" "string")
+               (gethash field (gethash "properties" schema))))
     schema))
 
 (defun romacs-mcp-dev--lint (arguments)
@@ -237,7 +239,7 @@ name and the empty query are answered at once."
    #'romacs-mcp-dev--guide (romacs-mcp--object "readOnlyHint" t))
   (romacs-mcp-register-tool
    "romacs_lint"
-   "Check code, file or files (local path strings relative to optional worktree, full access for files). A pooled worker checks direct calls against shared draft defuns and worker definitions without evaluation or macroexpansion. Returns findings with library hints and tentative worker candidates. Pass nextCursor alone as cursor until absent (10 minutes idle). Join fragment strings through moreFragment=false and parse as one finding."
+   "Check code, file or files (local path strings relative to optional worktree, full access for files). For file or files, context is an optional nonempty array of local dependency paths resolved the same way. Their definitions inform checks without reporting findings from those files. A pooled worker checks direct calls against shared draft defuns and worker definitions without evaluation or macroexpansion. Returns findings with library hints and tentative worker candidates. Repeated file hints and warnings are grouped with occurrence line numbers in lines. Pass nextCursor alone as cursor until absent (10 minutes idle). Join fragment strings through moreFragment=false and parse as one finding."
    (romacs-mcp-dev--lint-schema)
    #'romacs-mcp-dev--lint (romacs-mcp--object "readOnlyHint" t))
   (romacs-mcp-register-tool

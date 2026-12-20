@@ -9,7 +9,7 @@
 (require 'cl-lib)
 (require 'isolate)
 
-(declare-function romacs-lint-sources "romacs-lint-snippet" (sources))
+(declare-function romacs-lint-sources "romacs-lint-snippet" (sources &optional context))
 (declare-function romacs-mcp-lint-pages "romacs-mcp-lint-pages" (report token wire-limit))
 (declare-function romacs-mcp-defer "romacs-mcp-peer" (poll &optional deadline cleanup))
 (declare-function romacs-agent--uuid "romacs-agent-rpc" ())
@@ -28,9 +28,11 @@
 (defun romacs-mcp-lint--run (input token wire-limit)
   "Analyze INPUT and encode pages for TOKEN within WIRE-LIMIT."
   (romacs-mcp-lint-pages
-   (romacs-lint-sources
-    (if (stringp input) (list (cons nil input))
-      (mapcar #'romacs-mcp-lint--source input)))
+   (if (stringp input)
+       (romacs-lint-sources (list (cons nil input)))
+     (pcase-let ((`(,files ,context) input))
+       (romacs-lint-sources (mapcar #'romacs-mcp-lint--source files)
+                            (mapcar #'romacs-mcp-lint--source context))))
    token wire-limit))
 
 (cl-defstruct romacs-mcp-lint--job
@@ -118,11 +120,12 @@
   (let ((code (gethash "code" arguments))
         (file (gethash "file" arguments))
         (files (gethash "files" arguments))
+        (context (gethash "context" arguments))
         (root (gethash "worktree" arguments))
         (cursor (gethash "cursor" arguments)))
     (unless (and (= 1 (length (delq nil (list code file files cursor))))
-                 (or (not root) file files))
-      (user-error "Supply exactly one of code, file, files or cursor; worktree is for files"))
+                 (or file files (not (or root context))))
+      (user-error "Supply exactly one of code, file, files or cursor; worktree and context are for files"))
     (cond
      (cursor
       (unless (string-match "\\`\\([0-9a-f]\\{64\\}\\):\\([1-9][0-9]*\\)\\'" cursor)
@@ -130,7 +133,9 @@
       (romacs-mcp-lint--page (match-string 1 cursor)
                              (string-to-number (match-string 2 cursor))))
      (t (romacs-mcp-lint--subscribe
-         (or code (romacs-mcp-lint--paths (if file (vector file) files) root)))))))
+         (or code
+             (list (romacs-mcp-lint--paths (if file (vector file) files) root)
+                   (and context (romacs-mcp-lint--paths context root)))))))))
 
 (provide 'romacs-mcp-lint)
 ;;; romacs-mcp-lint.el ends here
