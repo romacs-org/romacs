@@ -200,11 +200,8 @@ name and the empty query are answered at once."
 (defun romacs-mcp-dev--lint (arguments)
   "Check the Lisp snippet in ARGUMENTS without evaluating it."
   (romacs-mcp-check-instance arguments)
-  (let ((code (gethash "code" arguments)))
-    (when (> (string-bytes code) 4096)
-      (user-error "code exceeds 4096 UTF-8 bytes"))
-    (require 'romacs-lint-snippet)
-    (romacs-lint-code code)))
+  (require 'romacs-lint-snippet)
+  (romacs-lint-code (gethash "code" arguments)))
 
 (defun romacs-mcp-dev--usage (arguments)
   "This session's errors and slow commands since the time ARGUMENTS give
@@ -232,7 +229,7 @@ name and the empty query are answered at once."
    #'romacs-mcp-dev--guide (romacs-mcp--object "readOnlyHint" t))
   (romacs-mcp-register-tool
    "romacs_lint"
-   "Check Lisp code (up to 4096 UTF-8 bytes) without execution or macroexpansion. Checks direct calls and defuns, suggests owners and tentative worker candidates, and reports skipped macros. Returns findings (rule, level, line of the top-level form, symbol, message) and truncated."
+   "Check Lisp code (up to 4096 UTF-8 bytes) without execution or macroexpansion. Checks direct calls and defuns, returns library guidance and tentative worker candidates, and reports skipped macros. Returns findings (rule, level, line of the top-level form, symbol, message) and truncated."
    (romacs-mcp--schema '(("instance" . "string") ("code" . "string")) '("code"))
    #'romacs-mcp-dev--lint (romacs-mcp--object "readOnlyHint" t))
   (romacs-mcp-register-tool

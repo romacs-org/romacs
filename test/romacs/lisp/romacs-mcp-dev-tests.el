@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-mcp-dev)
+(require 'romacs-agent-budget)
 
 (defun romacs-mcp-dev-tests--lint (&rest fields)
   "Call romacs_lint through MCP with argument FIELDS."

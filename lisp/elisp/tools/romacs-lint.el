@@ -168,6 +168,9 @@ A global may be declared SPECIAL or KNOWN from a guard."
              ((memq head '(save-excursion save-restriction save-current-buffer)) (funcall emit '(state))))
        (dolist (term arguments) (romacs-lint--walk term env known special emit))))))
 
+(defvar romacs-lint--unexpanded nil
+  "When non-nil, report macro calls without interpreting their arguments.")
+
 (defun romacs-lint--walk (form env known special emit)
   "Report what macroexpanded FORM names to EMIT.
 ENV holds lexical bindings (NAME . CELL).  CELL's car is non-nil for
@@ -205,7 +208,10 @@ the body of each function written out."
     (`((lambda ,arglist . ,body) . ,arguments)
      (dolist (term arguments) (romacs-lint--walk term env known special emit))
      (romacs-lint--walk-lambda arglist body env known special emit))
-    (`(,(pred symbolp) . ,_) (romacs-lint--walk-call form env known special emit))))
+    (`(,(and head (pred symbolp)) . ,_)
+     (if (and romacs-lint--unexpanded (macrop head))
+         (funcall emit (list 'unexpanded head))
+       (romacs-lint--walk-call form env known special emit)))))
 
 (defun romacs-lint--declared-variables (form into)
   "Put each variable expanded FORM declares with `defvar' in table INTO."
@@ -368,15 +374,19 @@ VISITING are the functions being judged."
                       (romacs-lint--stateless-p callee callees (cons name visiting))))
                 (cdr entry)))))
 
-(defun romacs-lint--worker-hints (definitions callees)
-  "Hints for each of DEFINITIONS, (LINE . NAME), that can run in a worker:
-a function of some size that reaches no machine state, by CALLEES."
+(defun romacs-lint--worker-hint (name callees)
+  "Suggest a worker experiment for NAME from CALLEES, or return nil."
   (and (fboundp 'isolate-spawn) (fboundp 'romacs--subr-effect) (featurep 'byte-opt)
-       (cl-loop for (line . name) in definitions
-                when (and (> (length (cdr (assq name callees))) 7)
-                          (romacs-lint--stateless-p name callees))
-                collect (list line 'hint
-                              (format "in %s: reaches no machine state (all it calls depends on its arguments alone), so large inputs can run in a worker, off the main VM; fix: (isolate-spawn #'%s ARGS...), see `isolate-spawn'" name name)))))
+       (> (length (cdr (assq name callees))) 7)
+       (romacs-lint--stateless-p name callees)
+       "Worker candidate from observed calls. For large inputs benchmark isolate-spawn. \
+Check definitions in the worker, pass snapshots and return changes explicitly."))
+
+(defun romacs-lint--worker-hints (definitions callees)
+  "Worker suggestions for DEFINITIONS, each (LINE . NAME), from CALLEES."
+  (cl-loop for (line . name) in definitions
+           for hint = (romacs-lint--worker-hint name callees)
+           when hint collect (list line 'hint (format "in %s: %s" name hint))))
 
 ;;;; Struct layouts
 
