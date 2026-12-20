@@ -34,13 +34,17 @@
 (defvar romacs-mcp-lint--jobs (make-hash-table :test #'equal))
 (defvar romacs-mcp-lint--reports (make-hash-table :test #'equal))
 
+(defun romacs-mcp-lint--check-access (files)
+  "Check current access before reading or disclosing FILES."
+  (when (and files (not romacs-mcp-full-access))
+    (user-error "File lint requires full access")))
+
 (defun romacs-mcp-lint--page (token index)
   "Return page INDEX, renewing TOKEN while its report is in use."
   (let ((report (gethash token romacs-mcp-lint--reports)))
     (unless (and report (< index (length (car report))))
       (user-error "Invalid or expired lint cursor"))
-    (when (and (nth 1 report) (not romacs-mcp-full-access))
-      (user-error "File lint requires full access"))
+    (romacs-mcp-lint--check-access (nth 1 report))
     (when (nth 2 report) (cancel-timer (nth 2 report)))
     (setf (nth 2 report)
           (run-at-time 600 nil #'remhash token romacs-mcp-lint--reports))
@@ -60,6 +64,7 @@
 
 (defun romacs-mcp-lint--poll (job input)
   "Collect JOB for INPUT once and share its encoded result."
+  (romacs-mcp-lint--check-access (listp input))
   (let ((future (or (romacs-mcp-lint--job-future job)
                     (romacs-mcp-lint--start job input))))
     ;; Standalone batch servers may have no command loop pumping workers.
@@ -67,6 +72,7 @@
       (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
         (isolate-poll)))
     (when (isolate-future-done-p future)
+      (romacs-mcp-lint--check-access (listp input))
       (unless (romacs-mcp-lint--job-pages job)
         (let ((pages (isolate-await future))
               (token (romacs-mcp-lint--job-token job)))
@@ -93,7 +99,7 @@
 
 (defun romacs-mcp-lint--paths (paths root)
   "Resolve PATHS against ROOT before dispatch."
-  (unless romacs-mcp-full-access (user-error "File lint requires full access"))
+  (romacs-mcp-lint--check-access t)
   (unless (and (vectorp paths) (> (length paths) 0))
     (user-error "Expected nonempty files array"))
   (let ((file-name-handler-alist nil))

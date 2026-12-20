@@ -23,16 +23,21 @@
                                    "arguments" (apply #'romacs-mcp--object fields)) t))
 
 (defun romacs-mcp-dev-tests--lint (&rest fields)
-  "Drive deferred lint requests with FIELDS in batch."
+  "Drive deferred lint requests with FIELDS in batch.
+Use a prepared worker like a session.  The suite owns the cold boot
+timeout.  Check that scheduled Lisp runs during a pending request."
   (let ((reply (apply #'romacs-mcp-dev-tests--lint-request fields))
-        (until (+ 30 (float-time))) result)
+        (isolate-zygotes t) result tick timer)
     (if (not (eq (car-safe reply) 'romacs-mcp--deferred)) reply
       (unwind-protect
           (progn
-            (while (and (< (float-time) until) (not (setq result (funcall (nth 1 reply)))))
+            (while (not (setq result (funcall (nth 1 reply))))
+              (unless timer (setq timer (run-at-time 0 nil (lambda () (setq tick t)))))
               (accept-process-output nil 0.01))
+            (when timer (should tick))
             (should result)
             (romacs-mcp--result (car result) nil t))
+        (when timer (cancel-timer timer))
         (funcall (nth 4 reply))))))
 
 (ert-deftest romacs-mcp-dev-tests-lint-contract ()
@@ -76,6 +81,7 @@
 
 (ert-deftest romacs-mcp-dev-tests-lint-shared-cancellation ()
   (let* ((romacs-mcp-tools nil)
+         (isolate-zygotes t)
          (romacs-mcp-lint--jobs (make-hash-table :test #'equal)))
     (romacs-mcp-enable-dev-tools)
     (let* ((first (romacs-mcp-dev-tests--lint-request "code" "(car)"))
@@ -83,12 +89,33 @@
            (job (gethash "(car)" romacs-mcp-lint--jobs)))
       (should (= 2 (romacs-mcp-lint--job-users job)))
       (funcall (nth 1 first))
-      (funcall (nth 4 first))
-      (should (eq job (gethash "(car)" romacs-mcp-lint--jobs)))
-      (should (= 1 (romacs-mcp-lint--job-users job)))
-      (funcall (nth 4 second))
-      (should (zerop (hash-table-count romacs-mcp-lint--jobs)))
-      (should (isolate-future-done-p (romacs-mcp-lint--job-future job))))))
+      (let ((cancel (symbol-function 'isolate-future-cancel))
+            (future (romacs-mcp-lint--job-future job)) cancelled)
+        (cl-letf (((symbol-function 'isolate-future-cancel)
+                   (lambda (item) (push item cancelled) (funcall cancel item))))
+          (funcall (nth 4 first))
+          (should-not cancelled)
+          (should (eq job (gethash "(car)" romacs-mcp-lint--jobs)))
+          (should (= 1 (romacs-mcp-lint--job-users job)))
+          (let ((pending (not (isolate-future-done-p future))))
+            (funcall (nth 4 second))
+            (should (equal cancelled (and pending (list future))))))
+        (should (zerop (hash-table-count romacs-mcp-lint--jobs)))
+        (while (not (isolate-future-done-p future))
+          (isolate-poll)
+          (accept-process-output nil 0.01))
+        (should (isolate-future-done-p future))))))
+
+(ert-deftest romacs-mcp-dev-tests-lint-revoked ()
+  (let ((romacs-mcp-lint--reports (make-hash-table :test #'equal))
+        (romacs-mcp-full-access nil))
+    (dolist (pages '(["first"] ["first" "second"]))
+      (let ((job (make-romacs-mcp-lint--job :future 'ready)))
+        (cl-letf (((symbol-function 'isolate-future-done-p) (lambda (_) t))
+                  ((symbol-function 'isolate-await) (lambda (_) pages)))
+          (should-error (romacs-mcp-lint--poll job '("private.el")) :type 'user-error)
+          (should-not (romacs-mcp-lint--job-pages job))
+          (should (zerop (hash-table-count romacs-mcp-lint--reports))))))))
 
 (defun romacs-mcp-dev-tests--report (&rest fields)
   "Return the parsed lint report for FIELDS."

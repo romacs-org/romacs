@@ -107,6 +107,14 @@
     (should (equal name (plist-get (aref items 80) :symbol)))
     (should (= 83 (plist-get (aref items 81) :line)))))
 
+(ert-deftest romacs-lint-snippet-invalid-utf8 ()
+  (let* ((raw (decode-coding-string (unibyte-string 40 97 255 41) 'utf-8))
+         (report (romacs-lint-sources (list (cons "bad.el" raw) '("good.el" . "(car)"))))
+         (items (plist-get report :findings)))
+    (should (equal '("read" "arity") (mapcar (lambda (x) (plist-get x :rule)) items)))
+    (should (equal "bad.el" (plist-get (aref items 0) :file)))
+    (should (stringp (json-serialize report)))))
+
 (ert-deftest romacs-lint-snippet-macro-namespace ()
   (let* ((report (romacs-lint-code "(defmacro draft-m (x) x)
 (let ((draft-m (car))) draft-m)

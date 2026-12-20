@@ -17,6 +17,9 @@ Let the reader distinguish active syntax from comments and literal text."
                (stringp (cdr source)))
     (user-error "Expected (PATH . CODE) with string CODE and string or nil PATH"))
   (let* ((code (cdr source))
+         (invalid (and (car source)
+                       (string-match-p (format "[^%c-%c]" 0 #x10ffff) code)))
+         (code (if invalid "" code))
          (case-fold-search nil)
          (safe (if (string-match-p "#[0-9]+=" code)
                    (replace-regexp-in-string "#[0-9]+=" "#<=" code t t)
@@ -24,7 +27,7 @@ Let the reader distinguish active syntax from comments and literal text."
          (safe (if (string-search "\\N{" safe) (string-replace "\\N{" "\\u{" safe) safe))
          (line 1)
          (parsed (romacs-lint-modules-read safe (lambda (n) (setq line n))))
-         (problem (cdr parsed)))
+         (problem (if invalid "Expected UTF-8 Lisp source. File skipped." (cdr parsed))))
     (when (and problem
                (or (and (not (eq safe code))
                         (or (string-search "unsupported # reader syntax" problem)
