@@ -7,6 +7,11 @@
 //! (`all/standalone.txt`): a syntax table's flat view keys on the
 //! char-table writes of the whole process, so another test's write renews
 //! it in the middle of a measurement.
+//!
+//! The GNU comparisons below use pinned byte-compiled loops and the
+//! optimized VM without test hooks. Subtract the slope of the control
+//! loop over 30,000 and 230,000 iterations. The tests use shorter runs
+//! with hooks, so allocation costs and generated code can differ.
 
 // Linux's: it counts instructions, which macOS gives no thread (`romacs-instructions` is nil there).
 #![cfg(target_os = "linux")]
@@ -65,10 +70,17 @@ fn bitwise_on_fixnums_stays_in_machine_words() {
     let _alone = alone();
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    for body in ["(logand i 1023)", "(logior i 1 2)", "(logxor i 5)", "(lognot i)", "(ash i 2)", "(ash i -1)", "(logcount i)"] {
+    // Pinned GNU .elc: 226 for binary logical operations and 186/182
+    // for the shifts. The direct calls take 82, 82, 86 and 103/92,
+    // down from 240-274 through ordinary leaf entry.
+    for (body, bound) in [
+        ("(logand i 1023)", 226.0), ("(logior i 7)", 226.0), ("(logxor i 5)", 226.0),
+        ("(ash i 2)", 186.0), ("(ash i -1)", 182.0),
+        ("(logior i 1 2)", 450.0), ("(lognot i)", 450.0), ("(logcount i)", 450.0),
+    ] {
         let cost = per_call(&mut vm, body);
-        // 290-350 with the fold; 770-990 through bignums.
-        assert!(cost < 450.0, "{body} costs {cost:.0} instructions a call");
+        println!("{body}: {cost:.1}");
+        assert!(cost > 0.0 && cost < bound, "{body} costs {cost:.0} instructions a call");
     }
     assert_eq!(
         eval(&mut vm, "(list (logand 12 10) (logand) (logior 12 3) (logxor 12 10) (lognot 5) (ash 5 2) (ash -5 -1) (ash 1 70) (logcount -1) (logand most-negative-fixnum -1))"),
@@ -80,6 +92,61 @@ fn bitwise_on_fixnums_stays_in_machine_words() {
         eval(&mut vm, "(list (ash 1 61) (ash -1 -64) (ash most-negative-fixnum 1) (with-temp-buffer (logand (point-marker))) (lognot most-negative-fixnum))"),
         "(2305843009213693952 -1 -4611686018427387904 1 2305843009213693951)"
     );
+}
+
+/// `eobp` takes 24 instructions against GNU's 8, `forward-char` 130
+/// against 97. Both resolve the current buffer through symbol and object
+/// slots. Keep a resolved view across calls while the buffer, restriction
+/// and write claim are valid. The walk (367 against 230 per character)
+/// additionally needs an advancing chunk cursor invalidated on edits.
+#[test]
+fn point_calls_stay_on_the_in_place_path() {
+    let _alone = alone();
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let buffer = "with-temp-buffer (insert (make-string 4000 ?x)) (goto-char 1)";
+    let end = per_call_in(&mut vm, buffer, "(eobp)");
+    let step = per_call_in(&mut vm, buffer, "(forward-char 1)");
+    // The full walk per character, including its loop. Restart every
+    // thousand characters to keep buffer size fixed at both lengths.
+    let mut walk = |n: usize| -> f64 {
+        let form = format!("(with-temp-buffer (insert (make-string 1000 ?x))
+            (let ((f (lambda (n) (let ((i 0) s)
+                        (while (< i n) (goto-char 1)
+                          (while (not (eobp)) (setq s (char-after)) (forward-char 1))
+                          (setq i (+ i 1000))) s))))
+              (funcall f 10)
+              (let* ((a (romacs-instructions)) (v (funcall f {n})) (b (romacs-instructions)))
+                (and (= v ?x) (= (point) 1001) (- b a)))))");
+        eval(&mut vm, &form).parse().unwrap()
+    };
+    let each = (walk(3000) - walk(1000)) / 2000.0;
+    println!("eobp {end:.1}, forward-char {step:.1}, walk {each:.1}");
+    assert!(end > 0.0 && end <= 40.0, "eobp {end}");
+    assert!(step > 0.0 && step <= 135.0, "forward-char {step}");
+    assert!(each > 0.0 && each <= 405.0, "walk {each}");
+}
+
+/// Nonconstant operands keep GNU's byte compiler from folding the call.
+/// 847 against GNU's 460 with raised collection thresholds, down from
+/// 1357. GNU takes 2645 at its usual batch threshold. To close the
+/// deferred-collection gap, specialize the allocating call and construct
+/// directly in a reusable VM string slot.
+#[test]
+fn short_concat_reads_each_plain_part_once() {
+    let _alone = alone();
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_collection_floor(10_000_000);
+    let wrap = r#"let ((x (copy-sequence "ab")) (y (copy-sequence "cd")) (z (copy-sequence "ef")))"#;
+    let cost = per_call_in(&mut vm, wrap, "(concat x y z)");
+    println!("short concat {cost:.1}");
+    assert!(cost > 0.0 && cost <= 1250.0, "short concat {cost}");
+    assert_eq!(eval(&mut vm, r#"(let* ((x (copy-sequence "ab")) (y (concat x "cd" "ef")))
+        (aset y 0 ?A) (list x y (multibyte-string-p y)
+          (get-text-property 2 'face (concat x (propertize "cd" 'face 'bold) "ef"))
+          (length (concat x (make-string 36 ?a) "b")) (concat x "λ" "z")))"#),
+        r#"("ab" "Abcdef" nil bold 39 "abλz")"#);
 }
 
 /// `float-time` rounds its exact ratio in machine words; building the ratio
@@ -127,12 +194,14 @@ fn a_cached_pattern_costs_no_copy_and_no_translation_table() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let buffer = "with-temp-buffer (dotimes (_ 200) (insert \"  (defun example (arg) ;; comment here\\n\")) (goto-char 400)";
-    // 3,124 and 4,063 with variables read where they were found and
-    // positions kept in bytes; 4,056 and 4,545 with the syntax memo; 4,525
-    // and 5,004 before it; 5,299 and 6,066 before either.
-    for (body, bound) in [("(looking-at \"[ \\t]*(def\")", 3500.0), ("(string-match \"b+\" \"aabbcc\")", 4400.0)] {
+    // 1315 for the failed prefix test and 3326 for the string match
+    // against GNU 1146/1702. Both pay for hashing and dynamic variable
+    // checks. Reuse a guarded compiled pattern at the call site and
+    // keep the backtracking and register storage across string matches.
+    for (body, bound) in [("(looking-at \"[ \\t]*(def\")", 1650.0), ("(string-match \"b+\" \"aabbcc\")", 3750.0)] {
         let cost = per_call_in(&mut vm, buffer, body);
-        assert!(cost < bound, "{body} costs {cost:.0} instructions a call");
+        println!("{body}: {cost:.1}");
+        assert!(cost > 0.0 && cost < bound, "{body} costs {cost:.0} instructions a call");
     }
     assert_eq!(
         eval(&mut vm, "(with-temp-buffer (insert \"  (Defun x)\") (goto-char 1) (list (looking-at \"[ \\t]*(def\") (let ((case-fold-search nil)) (looking-at \"[ \\t]*(def\")) (string-match \"B+\" \"aabbcc\") (let ((case-fold-search nil)) (string-match \"B+\" \"aabbcc\")) (condition-case e (string-match 1 \"a\") (error e)) (search-forward \"(D\" nil t)))"),
@@ -152,9 +221,14 @@ fn the_syntax_memo_follows_every_change_to_a_table() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let buffer = "with-temp-buffer (dotimes (_ 200) (insert \"  (defun example (arg) ;; comment here\\n\")) (goto-char 5)";
-    // 2,179 walking bytes from point; 2,898 with the memo; 3,720 before.
     let cost = per_call_in(&mut vm, buffer, "(progn (goto-char 5) (skip-syntax-forward \"^w\"))");
-    assert!(cost < 2500.0, "skip-syntax-forward costs {cost:.0} instructions a call");
+    // Including goto-char, 1397 against GNU's 678 on a word and 1923
+    // against 865 skipping three characters. Reuse a prepared syntax
+    // reader and chunk cursor while the syntax table and text are valid.
+    let moving = per_call_in(&mut vm, buffer, r#"(progn (goto-char 1) (skip-syntax-forward "^w"))"#);
+    println!("skip-syntax-forward {cost:.1}, moving {moving:.1}");
+    assert!(moving > 0.0 && moving < 2100.0, "moving skip-syntax-forward costs {moving}");
+    assert!(cost > 0.0 && cost < 1550.0, "skip-syntax-forward costs {cost:.0} instructions a call");
     // Pinned GNU's answers to the same form.
     assert_eq!(
         eval(&mut vm, "(with-temp-buffer (insert \"a-b c\") (let* ((r nil) (note (lambda () (setq r (cons (list (progn (goto-char 1) (skip-syntax-forward \"w\") (point)) (progn (goto-char 1) (and (looking-at \"\\\\sw+\") (match-end 0)))) r)))) (table (lambda (parent) (let ((tb (make-char-table 'syntax-table nil))) (set-char-table-parent tb parent) tb))) (parent (funcall table (standard-syntax-table))) (child (funcall table parent)) (other (funcall table (standard-syntax-table))) (old (syntax-table))) (set-syntax-table child) (funcall note) (modify-syntax-entry ?- \"w\" child) (funcall note) (aset child ?- (cons 2 nil)) (funcall note) (setcar (aref child ?-) 1) (funcall note) (aset child ?- nil) (modify-syntax-entry ?- \"w\" parent) (funcall note) (set-char-table-parent child other) (funcall note) (garbage-collect) (funcall note) (set-syntax-table parent) (funcall note) (set-syntax-table old) (funcall note) (nreverse r)))"),

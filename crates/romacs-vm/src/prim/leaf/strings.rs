@@ -152,8 +152,28 @@ impl Leaf<'_> {
     }
 
     pub fn concat_ascii(&mut self, args: &[Value]) -> Option<Value> {
+        if args.len() <= crate::prim::LEAF_ARGUMENTS && let Some(bytes) = self.inline_ascii(args) {
+            return Some(self.concat_result(data::LispString::from_ascii(bytes, false)));
+        }
         self.concat_ascii_joined::<false>(args, None).unwrap_or_else(|_| unreachable!())
     }
+
+    /// Plain strings that fit in the result's inline storage need neither a
+    /// sizing pass nor property assembly. Decline before spilling to the heap.
+    fn inline_ascii(&self, args: &[Value]) -> Option<data::StrBytes> {
+        let mut bytes = data::StrBytes::new();
+        for &arg in args {
+            let (data::Object::String(s) | data::Object::RawString(s)) = self.vm.objects.private_slot(arg)? else {
+                return None;
+            };
+            if !s.is_ascii() || !s.properties.is_absent() || s.bytes().len() > data::INLINE_BYTES - bytes.len() {
+                return None;
+            }
+            bytes.extend_from_slice(s.bytes());
+        }
+        Some(bytes)
+    }
+
     /// Join ASCII parts, or return None to use concat's general path.
     /// The result-list caller can stop while assembling its long output.
     pub fn concat_ascii_joined<const POLL: bool>(&mut self, args: &[Value], separator: Option<Value>)

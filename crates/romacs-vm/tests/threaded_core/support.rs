@@ -269,6 +269,7 @@ fn main() {
         t_add_wide, t_sub_wide, t_mul_wide, t_inc_wide, t_dec_wide, t_less_wide, t_greater_wide,
         t_less_equal_wide, t_greater_equal_wide, t_equal_wide, t_divide_wide,
         t_deep_equal, t_member, t_get, t_nthcdr, t_symbol_function, t_symbol_value, t_match_beginning, t_match_end,
+        t_logand, t_logior, t_logxor, t_ash,
         t_max, t_min, t_aset, t_length, t_list, t_insert_string, t_remainder, t_sequence_read, t_nconc2, t_cons,
         t_current_buffer, t_point, t_point_min, t_point_max, t_buffer_size, t_goto_char, t_char_after, t_char_before,
         t_following_char, t_preceding_char, t_bobp, t_eobp, t_bolp, t_eolp, t_forward_char, t_backward_char,
