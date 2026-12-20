@@ -33,6 +33,31 @@
     (should-not (cl-intersection '("worker-closure" "immediate-await")
                                  (romacs-lint-snippet-tests--rules code) :test #'equal))))
 
+(ert-deftest romacs-lint-snippet-batch-worker ()
+  (require 'romacs-agent-budget)
+  (let* ((command "(list (expand-file-name invocation-name invocation-directory)
+                         \"-Q\" \"--batch\" \"--eval\" code)")
+         (call (format "(make-process :name \"job\" :command %s)" command)))
+    (should (member "batch-worker" (romacs-lint-snippet-tests--rules call)))
+    (should (member "batch-worker" (romacs-lint-snippet-tests--rules
+                                    "(make-process :command (list exe \"-Q\" \"--batch\" \"--eval\" expr))")))
+    (dolist (code (list "(make-process :command (list exe \"--batch\" \"--eval\" code))"
+                        "(make-process :command (list \"other\" \"--batch\" \"--eval\" code))"
+                        "(make-process :command (list invocation-name \"--batch\" \"-l\" file))"
+                        "(make-process :command (list invocation-name \"--eval\" code))"
+                        (concat "'" call)
+                        (concat "(defun make-process (&rest args) args)" call)))
+      (should-not (member "batch-worker" (romacs-lint-snippet-tests--rules code))))))
+
+(ert-deftest romacs-lint-snippet-session-discovery ()
+  (require 'romacs-agent-api)
+  (dolist (name '(romacs-session-metadata romacs-agent--require-session-record))
+    (should (string-match-p "romacs-agent-list :parent ID :ids-only t"
+                            (romacs-lint-snippet--missing name))))
+  (should-not (string-match-p "ids-only" (romacs-lint-snippet--missing 'other-session)))
+  (should-not (romacs-lint-snippet-tests--rules
+               "(defun romacs-session-metadata (id) id) (romacs-session-metadata 1)")))
+
 (ert-deftest romacs-lint-snippet-agent-advice ()
   (require 'romacs-agent-budget)
   (dolist (pair '(("(make-thread (lambda () 1))" . "isolate-spawn")

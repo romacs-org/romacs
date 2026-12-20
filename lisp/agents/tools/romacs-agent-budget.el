@@ -38,8 +38,8 @@ budgetMs quits it: start a timer (run-at-time), a process sentinel or a worker V
 \(isolate-spawn) and return")
 
 (put 'make-thread 'romacs-lint-hint
-     "For CPU work bind future to (isolate-spawn '(lambda (xs) (apply #'+ xs)) xs). \
-Pass a quoted lambda and snapshot arguments, never a closure or live buffer. \
+     "For CPU work bind future to (isolate-spawn '(lambda (xs offset) (+ offset (apply #'+ xs))) xs offset). \
+Pass a quoted lambda and its snapshot arguments separately, never a closure or live buffer. \
 Use :require '(feature) for library definitions. With lexical binding this returns the future and calls back on the submitting VM: \
 (isolate-on-done future (lambda (done) (funcall callback (thaw (isolate-await done)))))")
 
