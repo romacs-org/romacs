@@ -37,7 +37,7 @@ pub enum PassInput {
     Yield,
 }
 
-/// Whether EVENT is a native quit that needs an AppKit reply.
+/// Whether EVENT is a native quit that needs an `AppKit` reply.
 #[must_use]
 pub fn application_quit(event: &InputEvent) -> bool {
     use romacs_display_runtime::host_types::FrontendKey;
@@ -675,27 +675,8 @@ mod tests {
         assert!(!vm.unread_pending());
     }
 
-    #[test]
-    fn application_quit_survives_control_g_and_confirms_a_dirty_workspace() {
-        let mut vm = workspace();
-        vm.eval_source(r#"(setq buffer-file-name "/nonexistent/application-quit") (insert "unsaved")
-                          (setq unread-command-events (list ?a))"#).unwrap();
-        let quit = InputEvent::Key {
-            key: romacs_display_runtime::host_types::FrontendKey::Event("ns-power-off"),
-            modifiers: 0, pressed: true, emacs_frame_id: 0,
-        };
-        let mut queue = std::collections::VecDeque::from([quit, crate::quit::quit_key(1)]);
-        let mut budget = UNREAD_PER_PASS;
-        let got = next_pass_input(&mut vm, true, &mut queue, &mut budget);
-        assert!(matches!(got, PassInput::Host(ref ev) if crate::quit::is_quit_char(ev)));
-        vm.eval_source("(setq unread-command-events (list ?b))").unwrap();
-        let got = next_pass_input(&mut vm, true, &mut queue, &mut budget);
-        assert!(matches!(got, PassInput::Host(ref ev) if application_quit(ev)));
-        assert!(!vm.unread_pending());
-        vm.eval_source("(romacs--run-special-event 'ns-power-off)").unwrap();
-        assert_eq!(vm.variable_non_nil("romacs-gui-pending"), Some(true));
-        assert_ne!(vm.variable_non_nil("romacs-gui-quit-requested"), Some(true));
-    }
+    #[path = "application_quit.rs"]
+    mod application_quit_tests;
 
     #[test]
     fn queued_quit_and_window_close_preempt_unread_spin() {

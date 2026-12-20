@@ -405,7 +405,8 @@ declined (`romacs--decline-quit'), so a logout waiting on Romacs stops."
   (unwind-protect
       (cond ((fboundp 'save-buffers-kill-emacs) (save-buffers-kill-emacs))
             ;; The standalone workspace confirms dirty files and terminals.
-            ((fboundp 'romacs-gui-quit) (romacs-gui-quit)))
+            ((fboundp 'romacs-gui-application-quit)
+             (romacs-gui-application-quit)))
     (romacs--decline-quit)))
 
 (defun romacs--special-event (event)

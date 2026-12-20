@@ -112,6 +112,18 @@ crash checkpoint holding it goes too (romacs-checkpoint-write.el), as
 this end runs no `kill-emacs-hook'."
   (when (fboundp 'romacs-checkpoint--clear) (romacs-checkpoint--clear))
   (setq romacs-gui-quit-requested t))
+(defun romacs-gui-application-quit ()
+  "Answer a native quit before the interrupted key read continues."
+  (when romacs-gui-pending (romacs-gui-answer-no))
+  (romacs-gui-quit)
+  (when romacs-gui-pending
+    (unwind-protect
+        (let ((answer (read-event (current-message))))
+          (cond ((eq answer ?y) (romacs-gui-answer-yes))
+                ((and answer (not (memq answer '(?n 7))))
+                 (setq unread-command-events (cons answer unread-command-events)))))
+      (when romacs-gui-pending (romacs-gui-answer-no))))
+  (when romacs-gui-quit-requested (kill-emacs)))
 (defun romacs-gui-quit ()
   "Quit, asking first while a file buffer is modified (any visit, as
 `save-buffers-kill-emacs' asks) or a terminal runs."
