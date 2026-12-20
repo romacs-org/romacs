@@ -525,3 +525,81 @@ fn stream_agent_message(store: &mut RingStore) {
         &json!({"method": "item/completed", "params": {"item": {"id": "msg-1", "type": "agentMessage", "text": "hi..."}}}),
     );
 }
+
+#[test]
+fn between_turn_notes_follow_the_next_turn_in_order_once() {
+    let dir = temp_dir("between-turn-notes");
+    let log = dir.join("claude.jsonl");
+    let mut store =
+        RingStore::open(&dir, Some(log.clone()), 0, "claude".into(), "run".into()).unwrap();
+    let replay = |store: &mut RingStore, from| {
+        replay_vec(store, from)
+            .iter()
+            .map(|r| r["seq"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    keep_one(&mut store, 1, "in", &json!({"type":"user","uuid":"u1"}));
+    keep_one(&mut store, 2, "out", &json!({"type":"result"}));
+    keep_one(
+        &mut store,
+        3,
+        "note",
+        &json!({"type":"selection","to":{"model":"opus"}}),
+    );
+    keep_one(
+        &mut store,
+        4,
+        "out",
+        &json!({"type":"system","subtype":"task_notification"}),
+    );
+    keep_one(&mut store, 5, "note", &json!({"type":"checkpoint"}));
+    assert_eq!(replay(&mut store, 0), [1, 2, 3, 4, 5]);
+    assert_eq!(replay(&mut store, 4), [4, 5]);
+    assert_eq!(seqs_of(&store.chat_snapshot().0), [1, 2, 3, 5]);
+    assert_eq!(delta(&mut store, 2, 4), [3]);
+    assert_eq!(delta(&mut store, 3, 5), [5]);
+
+    keep_one(&mut store, 6, "in", &json!({"type":"user","uuid":"u2"}));
+    keep_one(&mut store, 7, "note", &json!({"type":"mode"}));
+    assert_eq!(store.chat_snapshot().1["turnSeq"], 6);
+    assert_eq!(delta(&mut store, 5, 7), [6, 7]);
+    keep_one(&mut store, 8, "out", &json!({"type":"result"}));
+    assert_eq!(seqs_of(&store.chat_snapshot().0), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(delta(&mut store, 2, 6), [3, 4, 5, 6]);
+    assert_eq!(replay(&mut store, 0), [3, 4, 5, 6, 7, 8]);
+    assert_eq!(replay(&mut store, 5), [5, 6, 7, 8]);
+
+    keep_one(&mut store, 9, "in", &json!({"type":"user","uuid":"u3"}));
+    keep_one(&mut store, 10, "out", &json!({"type":"result"}));
+    assert_eq!(replay(&mut store, 0), [9, 10]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn idle_notes_are_bounded_without_displacing_task_notifications() {
+    let dir = temp_dir("idle-note-cap");
+    let mut store = RingStore::open(&dir, None, 0, "claude".into(), "run".into()).unwrap();
+    keep_one(
+        &mut store,
+        1,
+        "out",
+        &json!({"type":"system","subtype":"task_notification"}),
+    );
+    for seq in 2..=260 {
+        keep_one(&mut store, seq, "note", &json!({"type":"mode"}));
+    }
+    let idle = replay_vec(&mut store, 0);
+    assert_eq!(idle.len(), 257);
+    assert_eq!(idle[0]["seq"], 1);
+    assert_eq!(idle[1]["seq"], 5);
+    assert_eq!(idle.last().unwrap()["seq"], 260);
+    let (page, meta) = store.chat_snapshot_query(SnapshotQuery::Full { upto: Some(6) });
+    assert_eq!(meta["firstSeq"], 5);
+    assert_eq!(meta["seq"], 260);
+    assert_eq!(seqs_of(&page), [5, 6]);
+    assert_eq!(delta(&mut store, 4, 6), [5, 6]);
+    assert!(delta(&mut store, 3, 6).is_empty());
+    keep_one(&mut store, 261, "exit", &json!(0));
+    assert!(replay_vec(&mut store, 0).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}

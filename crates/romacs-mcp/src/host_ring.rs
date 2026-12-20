@@ -40,8 +40,15 @@ const SEQ_RESERVE: u64 = 4096;
 /// Maximum handshake records kept for one run.
 const HANDSHAKE_CAP: usize = 64;
 
-/// Maximum idle task-lifecycle records buffered between turns.
-const PENDING_TASKS_CAP: usize = 256;
+/// Bound each stream independently so idle notes cannot evict task completions.
+const PENDING_CAP: usize = 256;
+
+fn push_pending(queue: &mut VecDeque<RingEntry>, rec: &RingRecord<'_>) {
+    if queue.len() >= PENDING_CAP {
+        queue.pop_front();
+    }
+    queue.push_back(rec.into());
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostState {
@@ -74,6 +81,8 @@ struct RingEntry {
 
 #[derive(Clone, Debug)]
 struct RingTurn {
+    // Records retained between turns can precede the event that opened this turn.
+    start_seq: u64,
     start_uuid: Option<String>,
     start_log_offset: Option<u64>,
     end_uuid: Option<String>,
@@ -83,8 +92,9 @@ struct RingTurn {
 }
 
 impl RingTurn {
-    fn new(start_uuid: Option<String>, start_log_offset: Option<u64>) -> Self {
+    fn new(start_seq: u64, start_uuid: Option<String>, start_log_offset: Option<u64>) -> Self {
         Self {
+            start_seq,
             start_uuid,
             start_log_offset,
             end_uuid: None,
@@ -341,6 +351,7 @@ pub struct RingStore {
     turns: VecDeque<RingTurn>,
     last_finished: Option<RingTurn>,
     pending_tasks: VecDeque<RingEntry>,
+    pending_notes: VecDeque<RingEntry>,
     settings: [Option<RingEntry>; 2],
 }
 
@@ -373,6 +384,7 @@ impl RingStore {
             turns: VecDeque::new(),
             last_finished: None,
             pending_tasks: VecDeque::new(),
+            pending_notes: VecDeque::new(),
             settings: [None, None],
         }
     }
@@ -428,7 +440,7 @@ impl RingStore {
     }
 
     fn active_turn_seq(&self) -> Option<u64> {
-        self.active_turn().and_then(|t| t.records.first()).map(|e| e.seq)
+        self.active_turn().map(|turn| turn.start_seq)
     }
 
     /// The attachment ID's acknowledgement, the host's status in it: KIND
@@ -492,7 +504,8 @@ impl RingStore {
         }
         let retained = self.status.asks.values()
             .chain(self.settings.iter().flatten())
-            .chain(&self.pending_tasks);
+            .chain(&self.pending_tasks)
+            .chain(&self.pending_notes);
         Self::insert_entries(&mut merged, retained, from);
         merged.into_values().all(each)
     }
@@ -521,6 +534,7 @@ impl RingStore {
             Some("run") => self.push_handshake(rec),
             Some("log") if let Some(path) = note.get("path").and_then(Json::as_str)
                 && !path.is_empty() => self.set_log_path(PathBuf::from(path)),
+            _ if self.active_turn().is_none() => push_pending(&mut self.pending_notes, rec),
             _ => self.push_turn(rec),
         }
         dirty
@@ -620,10 +634,7 @@ impl RingStore {
                 self.set_log_path(PathBuf::from(path));
             }
         } else if !self.status.in_turn && is_claude_task_event(kind, payload) {
-            if self.pending_tasks.len() >= PENDING_TASKS_CAP {
-                self.pending_tasks.pop_front();
-            }
-            self.pending_tasks.push_back(rec.into());
+            push_pending(&mut self.pending_tasks, rec);
         } else {
             self.push_turn(rec);
         }
@@ -677,6 +688,7 @@ impl RingStore {
         self.turns.clear();
         self.last_finished = None;
         self.pending_tasks.clear();
+        self.pending_notes.clear();
         self.seen_uuids.clear();
         self.status.apply_exit(rec)
     }
@@ -684,10 +696,10 @@ impl RingStore {
     fn begin_turn_ring(&mut self, start_uuid: Option<String>) {
         self.refresh_log();
         let start_log_offset = self.log_path.is_some().then_some(self.verified_log_offset);
-        let mut turn = RingTurn::new(start_uuid, start_log_offset);
-        for pending in self.pending_tasks.drain(..) {
-            push_entry(&mut turn.records, pending);
-        }
+        let mut turn = RingTurn::new(self.status.seq, start_uuid, start_log_offset);
+        turn.records.extend(self.pending_tasks.drain(..));
+        turn.records.extend(self.pending_notes.drain(..));
+        turn.records.sort_unstable_by_key(|entry| entry.seq);
         self.turns.push_back(turn);
     }
 
