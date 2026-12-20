@@ -1,0 +1,126 @@
+;;; romacs-mcp-lint.el --- Deferred draft checks on pooled workers -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+(require 'cl-lib)
+(require 'isolate)
+
+(declare-function romacs-lint-sources "romacs-lint-snippet" (sources))
+(declare-function romacs-mcp-lint-pages "romacs-mcp-lint-pages" (report token wire-limit))
+(declare-function romacs-mcp-defer "romacs-mcp-peer" (poll &optional deadline cleanup))
+(declare-function romacs-agent--uuid "romacs-agent-rpc" ())
+(defvar romacs-mcp--output-limit)
+(defvar romacs-mcp-full-access)
+
+(defun romacs-mcp-lint--source (file)
+  "Read local FILE as data in the worker, without visiting it."
+  (let ((file-name-handler-alist nil)
+        (coding-system-for-read 'utf-8))
+    (unless (file-regular-p file) (user-error "Expected a regular file: %s" file))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (cons file (buffer-string)))))
+
+(defun romacs-mcp-lint--run (input token wire-limit)
+  "Analyze INPUT and encode pages for TOKEN within WIRE-LIMIT."
+  (romacs-mcp-lint-pages
+   (romacs-lint-sources
+    (if (stringp input) (list (cons nil input))
+      (mapcar #'romacs-mcp-lint--source input)))
+   token wire-limit))
+
+(cl-defstruct romacs-mcp-lint--job
+  (token (secure-hash 'sha256 (romacs-agent--uuid))) (users 0) future pages)
+(defvar romacs-mcp-lint--jobs (make-hash-table :test #'equal))
+(defvar romacs-mcp-lint--reports (make-hash-table :test #'equal))
+
+(defun romacs-mcp-lint--page (token index)
+  "Return page INDEX, renewing TOKEN while its report is in use."
+  (let ((report (gethash token romacs-mcp-lint--reports)))
+    (unless (and report (< index (length (car report))))
+      (user-error "Invalid or expired lint cursor"))
+    (when (and (nth 1 report) (not romacs-mcp-full-access))
+      (user-error "File lint requires full access"))
+    (when (nth 2 report) (cancel-timer (nth 2 report)))
+    (setf (nth 2 report)
+          (run-at-time 600 nil #'remhash token romacs-mcp-lint--reports))
+    (aref (car report) index)))
+
+(defun romacs-mcp-lint--start (job input)
+  "Start JOB once for all requests admitted before INPUT is read."
+  ;; A new file request after dispatch must observe intervening edits.
+  (when (listp input) (remhash input romacs-mcp-lint--jobs))
+  (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
+    (setf (romacs-mcp-lint--job-future job)
+          (isolate-spawn 'romacs-mcp-lint--run input
+                         (romacs-mcp-lint--job-token job) romacs-mcp--output-limit
+                         :require '(romacs-mcp-lint romacs-mcp-lint-pages romacs-lint-snippet
+                                    romacs-agent-api romacs-agent-budget
+                                    romacs-agent-service-history romacs-syntax)))))
+
+(defun romacs-mcp-lint--poll (job input)
+  "Collect JOB for INPUT once and share its encoded result."
+  (let ((future (or (romacs-mcp-lint--job-future job)
+                    (romacs-mcp-lint--start job input))))
+    ;; Standalone batch servers may have no command loop pumping workers.
+    (when (and noninteractive (not (isolate-future-done-p future)))
+      (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
+        (isolate-poll)))
+    (when (isolate-future-done-p future)
+      (unless (romacs-mcp-lint--job-pages job)
+        (let ((pages (isolate-await future))
+              (token (romacs-mcp-lint--job-token job)))
+          (when (> (length pages) 1)
+            (puthash token (list pages (listp input) nil) romacs-mcp-lint--reports)
+            (romacs-mcp-lint--page token 0))
+          (setf (romacs-mcp-lint--job-pages job) pages)))
+      (list (aref (romacs-mcp-lint--job-pages job) 0)))))
+
+(defun romacs-mcp-lint--subscribe (input)
+  "Share an outstanding check of INPUT until its last subscriber retires."
+  (let ((job (or (gethash input romacs-mcp-lint--jobs)
+                 (puthash input (make-romacs-mcp-lint--job) romacs-mcp-lint--jobs))))
+    (cl-incf (romacs-mcp-lint--job-users job))
+    (romacs-mcp-defer
+     (lambda () (romacs-mcp-lint--poll job input)) nil
+     (lambda ()
+       (when (zerop (cl-decf (romacs-mcp-lint--job-users job)))
+         (when (eq job (gethash input romacs-mcp-lint--jobs))
+           (remhash input romacs-mcp-lint--jobs))
+         (when-let* ((future (romacs-mcp-lint--job-future job))
+                     ((not (isolate-future-done-p future))))
+           (isolate-future-cancel future)))))))
+
+(defun romacs-mcp-lint--paths (paths root)
+  "Resolve PATHS against ROOT before dispatch."
+  (unless romacs-mcp-full-access (user-error "File lint requires full access"))
+  (unless (and (vectorp paths) (> (length paths) 0))
+    (user-error "Expected nonempty files array"))
+  (let ((file-name-handler-alist nil))
+    (mapcar (lambda (path)
+              (unless (and (stringp path) (> (length path) 0))
+                (user-error "Expected a file name"))
+              (expand-file-name path (expand-file-name (or root default-directory))))
+            paths)))
+
+(defun romacs-mcp-lint (arguments)
+  "Dispatch one check or retrieve a completed page from ARGUMENTS."
+  (let ((code (gethash "code" arguments))
+        (file (gethash "file" arguments))
+        (files (gethash "files" arguments))
+        (root (gethash "worktree" arguments))
+        (cursor (gethash "cursor" arguments)))
+    (unless (and (= 1 (length (delq nil (list code file files cursor))))
+                 (or (not root) file files))
+      (user-error "Supply exactly one of code, file, files or cursor; worktree is for files"))
+    (cond
+     (cursor
+      (unless (string-match "\\`\\([0-9a-f]\\{64\\}\\):\\([1-9][0-9]*\\)\\'" cursor)
+        (user-error "Invalid lint cursor"))
+      (romacs-mcp-lint--page (match-string 1 cursor)
+                             (string-to-number (match-string 2 cursor))))
+     (t (romacs-mcp-lint--subscribe
+         (or code (romacs-mcp-lint--paths (if file (vector file) files) root)))))))
+
+(provide 'romacs-mcp-lint)
+;;; romacs-mcp-lint.el ends here

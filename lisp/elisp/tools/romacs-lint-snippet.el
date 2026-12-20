@@ -30,7 +30,9 @@ Let the reader distinguish active syntax from comments and literal text."
                         (or (string-search "unsupported # reader syntax" problem)
                             (string-search "invalid Unicode escape" problem)))
                    (string-search "undefined numbered reference" problem)))
-      (user-error "Omit reader labels and named character escapes"))
+      (if (car source)
+          (setq problem "Reader labels and named character escapes are unsupported. Analysis stopped here.")
+        (user-error "Omit reader labels and named character escapes")))
     (list (car source) line problem (car parsed))))
 
 (defun romacs-lint-snippet--definition (form)
