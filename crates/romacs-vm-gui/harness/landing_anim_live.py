@@ -85,7 +85,7 @@ import shutil
 import subprocess
 import time
 
-import fileio_live as fio
+import scene_helpers as scenes
 import re
 import live_oracle as live
 
@@ -142,8 +142,8 @@ def main():
             env, proc = session.env, session.process
             # *scratch* is a programming buffer, numbered by default: rows
             # are compared without their line-number column.
-            rows = lambda: [re.sub(r'^\s*\d+ ', '', r) for r in fio.rows(stderr_path.read_text(errors='replace'))]
-            fio.wait(lambda: any('SPC pause' in r for r in rows()), a.timeout * 3, 'the landing', proc)
+            rows = lambda: [re.sub(r'^\s*\d+ ', '', r) for r in scenes.rows(stderr_path.read_text(errors='replace'))]
+            scenes.wait(lambda: any('SPC pause' in r for r in rows()), a.timeout * 3, 'the landing', proc)
 
             def keys(*parts):
                 subprocess.run(['wtype', *parts], env=env, check=True, timeout=20, stdin=subprocess.DEVNULL)
@@ -233,7 +233,7 @@ def main():
             # bounded by what a hang takes; the latency check judges.
             started = time.monotonic()
             keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'b*scratch*', '-k', 'Return', 'quick', '-k', 'Return')
-            fio.wait(lambda: any(r.startswith('quick') for r in rows()), a.timeout, 'quick in the scene', proc)
+            scenes.wait(lambda: any(r.startswith('quick') for r in rows()), a.timeout, 'quick in the scene', proc)
             latency = time.monotonic() - started
             check('typing right after the landing reaches the scene', latency < 5, round(latency, 2))
             keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'b*Romacs*', '-k', 'Return')
@@ -308,7 +308,7 @@ def main():
                 last, by its top, for windows at least 300 pixels tall (not
                 the echo area or a toast, which come and go): what part of
                 its buffer each shows."""
-                scene = fio.last_scene(stderr_path.read_text(errors='replace'))
+                scene = scenes.last_scene(stderr_path.read_text(errors='replace'))
                 found = {}
                 for g in scene['glyphs'] if scene else []:
                     if g['role'] == 'Text' and g['clip'] and g['clip']['height'] >= 300:
@@ -525,7 +525,7 @@ def main():
             keys('*scratch*')
             keys('-k', 'Return')
             keys('hello')
-            fio.wait(lambda: any(r.startswith('hello') for r in rows()), a.timeout, 'hello in the scene', proc)
+            scenes.wait(lambda: any(r.startswith('hello') for r in rows()), a.timeout, 'hello in the scene', proc)
             check('the scene shows hello in *scratch*', any(r.startswith('hello') for r in rows()), rows()[:4])
             time.sleep(1.0)
             away = shot('away')
@@ -550,7 +550,7 @@ def main():
             keys('*scratch*')
             keys('-k', 'Return')
             keys('abc')
-            fio.wait(lambda: any('helloabc' in r for r in rows()), a.timeout, 'abc in the scene', proc)
+            scenes.wait(lambda: any('helloabc' in r for r in rows()), a.timeout, 'abc in the scene', proc)
             check('the scene shows the typed text beside the landing', any('helloabc' in r for r in rows()), rows()[:6])
             time.sleep(1.0)
             left = f'{WIDTH // 2 - 20}x{HEIGHT - 80}+0+0'

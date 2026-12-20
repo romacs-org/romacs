@@ -51,7 +51,7 @@ import subprocess
 import tempfile
 import time
 
-import fileio_live as fio
+import scene_helpers as scenes
 import live_oracle as live
 import parity_live
 
@@ -108,7 +108,7 @@ def records(state):
 
 def scene_glyphs(log_path):
     """The last submitted scene's Text glyphs: (clip, y, x, char)."""
-    scene = fio.last_scene(log_path.read_text(errors='replace'))
+    scene = scenes.last_scene(log_path.read_text(errors='replace'))
     if scene is None:
         return []
     return [(json.dumps(g['clip'], sort_keys=True), g['y'], g['x'], g['char']) for g in scene['glyphs'] if g['role'] == 'Text']
@@ -137,13 +137,13 @@ def check_tabs(args, report, check):
     # Lines 41 to 58 are TAB-indented; the window ends at 58.
     with session(args.binary, ['+58', TAB_FILE.name], output, args.tools, INIT, files=[TAB_FILE]) as (process, env, work, state, display):
         report['display'] = display
-        fio.wait(lambda: any(r.startswith('(geometry') for r in records(state)), args.timeout, 'geometry record', process)
+        scenes.wait(lambda: any(r.startswith('(geometry') for r in records(state)), args.timeout, 'geometry record', process)
         _, cw, ch, body, tab_width, left, right_fringe, start, name = records(state)[0].strip('()').split(' ')
         cw, ch, body, tab_width, left, start, name = int(cw), int(ch), int(body), int(tab_width), int(left), int(start), json.loads(name)
         lines = TAB_FILE.read_text().split('\n')
         log = output / 'binary.stderr'
         time.sleep(1)
-        fio.shot(args.output / 'tabs.png', env, report)
+        scenes.shot(args.output / 'tabs.png', env, report)
         glyphs = scene_glyphs(log)
         # The file's window is the one whose top row shows its window-start line.
         lines = lines[start - 1:]
@@ -334,7 +334,7 @@ def check_motion(args, report, check, file=MIXED_FILE, keys=KEYS, name='motion')
     log = output / 'binary.stderr'
     with session(args.binary, [file.name], output, args.tools, INIT, files=[file]) as (process, env, work, state, display):
         report[f'{name}_display'] = display
-        fio.wait(lambda: any(r.startswith('(geometry') for r in records(state)), args.timeout, 'geometry record', process)
+        scenes.wait(lambda: any(r.startswith('(geometry') for r in records(state)), args.timeout, 'geometry record', process)
         _, cw, _, body, _, _, right_fringe, *_ = records(state)[0].strip('()').split(' ')
         # A native row holds the body's columns, less the continuation
         # glyph's without a right fringe; GNU -nw always shows the glyph,
@@ -342,7 +342,7 @@ def check_motion(args, report, check, file=MIXED_FILE, keys=KEYS, name='motion')
         glyphs = int(body) // int(cw) - (int(right_fringe) == 0)
         columns = glyphs + 1
         time.sleep(.5)
-        fio.shot(args.output / f'{name}-before.png', env, report)
+        scenes.shot(args.output / f'{name}-before.png', env, report)
         replies = reply_lines(log)
         for index, (key, _) in enumerate(keys):
             subprocess.run(['wtype', '-M', 'ctrl', key, '-m', 'ctrl'], env=env, check=True, timeout=args.timeout)
@@ -354,12 +354,12 @@ def check_motion(args, report, check, file=MIXED_FILE, keys=KEYS, name='motion')
                 break
             if index in (6 + 3, 6 + 60):
                 time.sleep(.5)
-                fio.shot(args.output / f'{name}-{index + 1}.png', env, report)
+                scenes.shot(args.output / f'{name}-{index + 1}.png', env, report)
         time.sleep(.5)
-        fio.shot(args.output / f'{name}-after.png', env, report)
+        scenes.shot(args.output / f'{name}-after.png', env, report)
         romacs = command_points(replies(), text)
         signals = command_signals(replies())
-        report[f'{name}_echo'] = fio.rows((output / 'binary.stderr').read_text(errors='replace'))[-2:]
+        report[f'{name}_echo'] = scenes.rows((output / 'binary.stderr').read_text(errors='replace'))[-2:]
     gnu, stalled = gnu_points(args.gnu, file, columns, 40, keys, args.timeout)
     report[name] = {'columns': columns, 'gnu_geometry': gnu[:1], 'gnu': gnu[1:], 'romacs': romacs}
     # What the oracle did not answer is no evidence, for Romacs or against it:
@@ -410,15 +410,15 @@ def check_return(args, report, check):
     log = output / 'binary.stderr'
     with session(args.binary, [], output, args.tools, RETURN_INIT, files=[]) as (process, env, work, state, display):
         report['keys_display'] = display
-        fio.wait(lambda: any(r.startswith('(bindings') for r in records(state)), args.timeout, 'bindings record', process)
+        scenes.wait(lambda: any(r.startswith('(bindings') for r in records(state)), args.timeout, 'bindings record', process)
         bindings = next(r for r in records(state) if r.startswith('(bindings'))
         ret, cj = bindings.split('(', 2)[2].split(')')[0].split()
         replies = lambda: [json.loads(line) for line in log.read_text(errors='replace').split('\n') if line.startswith('{') and '"native_command"' in line]
-        fio.wait(lambda: '(sit-start)' in records(state), args.timeout, 'sit-for in a timer', process)
+        scenes.wait(lambda: '(sit-start)' in records(state), args.timeout, 'sit-for in a timer', process)
         time.sleep(.5)
         typed = time.monotonic()
         subprocess.run(['wtype', '-M', 'ctrl', 'b', '-m', 'ctrl'], env=env, check=True, timeout=20)
-        fio.wait(lambda: len(replies()) >= 1, args.timeout, 'the key typed during sit-for as a command', process)
+        scenes.wait(lambda: len(replies()) >= 1, args.timeout, 'the key typed during sit-for as a command', process)
         unread = {'records': records(state), 'reply': replies()[0], 'seconds': round(time.monotonic() - typed, 2)}
         report['unread'] = unread
         check('a key sit-for read in a timer runs as the next command, with no other key',
@@ -427,13 +427,13 @@ def check_return(args, report, check):
         time.sleep(.5)
         for count, key in enumerate([['-k', 'Return'], ['-M', 'ctrl', 'j', '-m', 'ctrl']], 2):
             subprocess.run(['wtype', *key], env=env, check=True, timeout=20)
-            fio.wait(lambda: len(replies()) >= count, args.timeout, f'command {count}', process)
+            scenes.wait(lambda: len(replies()) >= count, args.timeout, f'command {count}', process)
         time.sleep(.5)
         shown = replies()[1:]
         start = len(records(state))
         subprocess.run(['wtype', '-k', 'F8'], env=env, check=True, timeout=20)
         try:
-            fio.wait(lambda: any(r.startswith('(post self-insert-command 99') for r in records(state)[start:]), args.timeout, 'the queued events', process)
+            scenes.wait(lambda: any(r.startswith('(post self-insert-command 99') for r in records(state)[start:]), args.timeout, 'the queued events', process)
         except AssertionError:
             pass
         later = records(state)[start:]
@@ -443,7 +443,7 @@ def check_return(args, report, check):
         hooked = len(later) == 8 and all(later[i].startswith('(pre') and later[i + 1].startswith('(post') for i in range(0, 8, 2))
         queued = {'posts': posts, 'hooked': bool(later) and hooked}
         time.sleep(.5)
-        fio.shot(args.output / 'keys.png', env, report)
+        scenes.shot(args.output / 'keys.png', env, report)
         # The selected window's point before the keys and after each.
         points, selected = [], None
         for line in log.read_text(errors='replace').split('\n'):

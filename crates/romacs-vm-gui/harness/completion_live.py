@@ -41,8 +41,7 @@ import subprocess
 import time
 import unicodedata
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 
 INIT = live.WRITE_WHOLE + '''(live-write-whole
@@ -125,19 +124,19 @@ def default_ui(report, keys, minibuffer, shown, selected, probe, work, timeout, 
     """M-x, C-x C-f and C-x b through the defaults' fido-vertical display."""
     # M-x: the vertical list, TAB, Return.
     keys('-M', 'alt', 'x', '-m', 'alt')
-    fio.wait(lambda: 'M-x' in minibuffer(), timeout, 'M-x prompt', process)
+    scenes.wait(lambda: 'M-x' in minibuffer(), timeout, 'M-x prompt', process)
     keys('romacs-live-com')
     shown('mx-list', 'M-x candidates',
           lambda m: 'M-x romacs-live-com' in m and '\nromacs-live-completion-probe' in m)
     keys('-k', 'Tab')
     shown('mx-tab', 'M-x force-completed', lambda m: 'M-x romacs-live-completion-probe ' in m)
     keys('-k', 'Return')
-    fio.wait(probe.exists, timeout, 'the probe command ran', process)
+    scenes.wait(probe.exists, timeout, 'the probe command ran', process)
     report['checks'].append({'mx_ran': probe.read_text()})
 
     # C-x C-f: completion of sub/n.
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', '-M', 'ctrl', 'f', '-m', 'ctrl')
-    fio.wait(lambda: 'Find file: ' in minibuffer(), timeout, 'find-file prompt', process)
+    scenes.wait(lambda: 'Find file: ' in minibuffer(), timeout, 'find-file prompt', process)
     keys('sub/n')
     shown('ff-list', 'completion of sub/n',
           lambda m: f'Find file: {work}/sub/n' in m and '\nnotes.txt' in m)
@@ -148,7 +147,7 @@ def default_ui(report, keys, minibuffer, shown, selected, probe, work, timeout, 
 
     # C-x b: buffers, the default in the prompt.
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'b')
-    fio.wait(lambda: 'Switch to buffer (default ' in minibuffer(), timeout, 'switch prompt', process)
+    scenes.wait(lambda: 'Switch to buffer (default ' in minibuffer(), timeout, 'switch prompt', process)
     keys('agent')
     shown('cxb-list', 'buffer candidates', lambda m: '): agent' in m and all(name in m for name in AGENT_BUFFERS))
     keys('al')
@@ -192,25 +191,25 @@ def file_preview(keys, layer, work, timeout, process, output, env, report, size)
         return record.read_text() if record.exists() else ''
 
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', '-M', 'ctrl', 'f', '-m', 'ctrl')
-    fio.wait(lambda: 'Find file: ' in layer()[0], timeout, 'file preview prompt', process)
+    scenes.wait(lambda: 'Find file: ' in layer()[0], timeout, 'file preview prompt', process)
     keys('preview$$.s')
-    fio.wait(lambda: shown() == str(image), timeout, 'selected image preview', process)
-    fio.shot(output / 'file-preview.png', env, report)
+    scenes.wait(lambda: shown() == str(image), timeout, 'selected image preview', process)
+    scenes.shot(output / 'file-preview.png', env, report)
     def resize(mode):
         subprocess.run([live.RANDR, '--output', 'HEADLESS-1', '--custom-mode', mode],
                        env=env, check=True, timeout=20)
 
     resize(f"720x{size.split('x')[1]}")
-    fio.wait(lambda: shown() == 'hidden', timeout, 'preview hidden on resize without input', process)
+    scenes.wait(lambda: shown() == 'hidden', timeout, 'preview hidden on resize without input', process)
     resize(size)
-    fio.wait(lambda: shown() == str(image), timeout, 'preview restored on resize without input', process)
+    scenes.wait(lambda: shown() == str(image), timeout, 'preview restored on resize without input', process)
     keys('-k', 'Tab', '-k', 'BackSpace', '-k', 'BackSpace', '-k', 'BackSpace', 'txt')
-    fio.wait(lambda: layer()[0].endswith('preview$$.txt') and shown() == 'hidden',
+    scenes.wait(lambda: layer()[0].endswith('preview$$.txt') and shown() == 'hidden',
              timeout, 'preview hidden on a text file', process)
     keys('-k', 'BackSpace', '-k', 'BackSpace', '-k', 'BackSpace', 'svg')
-    fio.wait(lambda: shown() == str(image), timeout, 'image preview restored', process)
+    scenes.wait(lambda: shown() == str(image), timeout, 'image preview restored', process)
     keys('-M', 'ctrl', 'g', '-m', 'ctrl')
-    fio.wait(lambda: shown() == 'hidden', timeout, 'image preview hidden after quit', process)
+    scenes.wait(lambda: shown() == 'hidden', timeout, 'image preview hidden after quit', process)
     report['checks'].append({'file_preview': 'escaped name, resize without input, text selection and quit'})
 
 
@@ -227,25 +226,25 @@ def has_candidate(rows: list[str], name: str) -> bool:
 def romacs_complete(report, keys, layer, selected, probe, heights, work, timeout, process, output, env, position, size):
     """M-x, C-x C-f and C-x b through `romacs-complete-mode'."""
     def shown(name, what, test):
-        fio.wait(lambda: test(*layer()), timeout, what, process)
+        scenes.wait(lambda: test(*layer()), timeout, what, process)
         time.sleep(.5)
-        fio.shot(output / f'{name}.png', env, report)
+        scenes.shot(output / f'{name}.png', env, report)
         mini, rows = layer()
         report['captures'].append({'name': name, 'minibuffer': mini, 'rows': rows})
 
     keys('-M', 'alt', 'x', '-m', 'alt')
-    fio.wait(lambda: 'M-x' in layer()[0], timeout, 'M-x prompt', process)
+    scenes.wait(lambda: 'M-x' in layer()[0], timeout, 'M-x prompt', process)
     keys('romacs-live-com')
     shown('mx-list', 'M-x candidates in the layer',
           lambda m, rows: m.endswith('M-x romacs-live-com') and has_candidate(rows, 'romacs-live-completion-probe'))
     keys('-k', 'Tab')
     shown('mx-tab', 'M-x candidate inserted', lambda m, rows: m.endswith('M-x romacs-live-completion-probe'))
     keys('-k', 'Return')
-    fio.wait(probe.exists, timeout, 'the probe command ran', process)
+    scenes.wait(probe.exists, timeout, 'the probe command ran', process)
     report['checks'].append({'mx_ran': probe.read_text()})
 
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', '-M', 'ctrl', 'f', '-m', 'ctrl')
-    fio.wait(lambda: 'Find file: ' in layer()[0], timeout, 'find-file prompt', process)
+    scenes.wait(lambda: 'Find file: ' in layer()[0], timeout, 'find-file prompt', process)
     keys('sub/n')
     shown('ff-list', 'completion of sub/n in the layer',
           lambda m, rows: m.endswith(f'Find file: {work}/sub/n') and has_candidate(rows, 'notes.txt'))
@@ -256,7 +255,7 @@ def romacs_complete(report, keys, layer, selected, probe, heights, work, timeout
     file_preview(keys, layer, work, timeout, process, output, env, report, size)
 
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'b')
-    fio.wait(lambda: 'Switch to buffer (default ' in layer()[0], timeout, 'switch prompt', process)
+    scenes.wait(lambda: 'Switch to buffer (default ' in layer()[0], timeout, 'switch prompt', process)
     keys('agent')
     shown('cxb-list', 'buffer candidates in the layer',
           lambda m, rows: m.endswith('): agent') and all(has_candidate(rows, name) for name in AGENT_BUFFERS))
@@ -268,12 +267,12 @@ def romacs_complete(report, keys, layer, selected, probe, heights, work, timeout
 
     # C-g leaves the prompt and hides its layer.
     keys('-M', 'alt', 'x', '-m', 'alt')
-    fio.wait(lambda: 'M-x' in layer()[0], timeout, 'M-x prompt again', process)
+    scenes.wait(lambda: 'M-x' in layer()[0], timeout, 'M-x prompt again', process)
     keys('-M', 'ctrl', 'g', '-m', 'ctrl')
     # The quit's exit record is written once its prompt has gone: wait for it,
     # not for a fixed time a loaded host can outrun.
-    fio.wait(lambda: every_prompt_exited(heights), timeout, "the quit prompt's exit record", process)
-    fio.shot(output / 'quit.png', env, report)
+    scenes.wait(lambda: every_prompt_exited(heights), timeout, "the quit prompt's exit record", process)
+    scenes.shot(output / 'quit.png', env, report)
     recorded = heights.read_text().splitlines()
     report['checks'].append({'root_heights': recorded})
     prompts = [line.split() for line in recorded if line.startswith(('(prompt', '(exit'))]
@@ -334,7 +333,7 @@ def main():
                              'socket_in_private_root': socket.is_socket()}
 
         def minibuffer():
-            rows = ff.current_rows(log_path.read_text(errors='replace'))
+            rows = scenes.current_rows(log_path.read_text(errors='replace'))
             return rows[0] if len(rows) == 1 and rows[0] is not None else ''
 
         def layer():
@@ -351,13 +350,13 @@ def main():
 
         def shown(name, what, test):
             """Wait until the prompt shows TEST, then capture it as NAME."""
-            fio.wait(lambda: test(minibuffer()), args.timeout, what, process)
+            scenes.wait(lambda: test(minibuffer()), args.timeout, what, process)
             time.sleep(.5)
-            fio.shot(output / f'{name}.png', env, report)
+            scenes.shot(output / f'{name}.png', env, report)
             report['captures'].append({'name': name, 'minibuffer': minibuffer()})
 
         def mode_lines():
-            scene = fio.last_scene(log_path.read_text(errors='replace'))
+            scene = scenes.last_scene(log_path.read_text(errors='replace'))
             by_y = {}
             for glyph in (scene or {}).get('glyphs', []):
                 # A pane's header, else its mode line (VM2-PANE-HEADER).
@@ -367,17 +366,17 @@ def main():
 
         def selected(name, buffer):
             """Wait until a mode line names BUFFER, then capture it as NAME."""
-            fio.wait(lambda: any(buffer in row for row in mode_lines()), args.timeout, f'{buffer} shown', process)
+            scenes.wait(lambda: any(buffer in row for row in mode_lines()), args.timeout, f'{buffer} shown', process)
             time.sleep(.5)
-            fio.shot(output / f'{name}.png', env, report)
+            scenes.shot(output / f'{name}.png', env, report)
             report['captures'].append({'name': name, 'mode_lines': mode_lines()})
 
-        fio.wait(defaults.exists, args.timeout, 'init.el after --loadup', process)
+        scenes.wait(defaults.exists, args.timeout, 'init.el after --loadup', process)
         at_init = defaults.read_text()
         report['checks'].append({'defaults_at_init': at_init})
         if at_init != EXPECTED_DEFAULTS:
             raise AssertionError(f'defaults at init: {at_init}, expected {EXPECTED_DEFAULTS}')
-        fio.wait(lambda: ff.current_rows(log_path.read_text(errors='replace')), args.timeout, 'first frame', process)
+        scenes.wait(lambda: scenes.current_rows(log_path.read_text(errors='replace')), args.timeout, 'first frame', process)
         time.sleep(1)
         if not args.fido:
             romacs_complete(report, keys, layer, selected, probe, heights, work, args.timeout, process, output, env,

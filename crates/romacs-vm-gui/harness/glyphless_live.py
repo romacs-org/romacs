@@ -31,8 +31,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import timers_live as tl
 
 CODES = [0x2FFF, 0xF8FE, 0x10FFFD, 0x0378]
@@ -126,8 +125,8 @@ def main():
             covered = {f'{code:X}': covering_fonts(code, env) for code in CODES}
             check('no installed font has these characters', not any(covered.values()), covered)
             records = lambda: tl.records(state)
-            fio.wait(lambda: any(r.startswith('(init') for r in records()), args.timeout, 'init.el after --loadup', process)
-            fio.wait(lambda: ff.current_rows(log_path.read_text(errors='replace')), args.timeout, 'first frame', process)
+            scenes.wait(lambda: any(r.startswith('(init') for r in records()), args.timeout, 'init.el after --loadup', process)
+            scenes.wait(lambda: scenes.current_rows(log_path.read_text(errors='replace')), args.timeout, 'first frame', process)
             init = next(r for r in records() if r.startswith('(init'))
             check("glyphless-char-display's no-font method is hex-code", init == '(init hex-code)', init)
             tl.quiet(process, args.settle, args.timeout)
@@ -137,7 +136,7 @@ def main():
                 tl.keys(env, '-k', 'Return')
                 want = [f'{c:X}' for c in CODES[:n]]
                 try:
-                    fio.wait(lambda: any(r.startswith('(inserted') and all(f'"{w}"' in r for w in want) for r in records()),
+                    scenes.wait(lambda: any(r.startswith('(inserted') and all(f'"{w}"' in r for w in want) for r in records()),
                              20, f'insert U+{code:04X}', process)
                 except AssertionError as error:
                     check(f'U+{code:04X} inserted', False, repr(error))
@@ -151,19 +150,19 @@ def main():
                     break
             if process.poll() is not None:
                 raise AssertionError(f'the session ended with status {process.poll()}')
-            fio.shot(output / 'glyphless.png', env, report)
+            scenes.shot(output / 'glyphless.png', env, report)
             # *Messages*, read through the same keys a user would: M-: shows it.
             tl.keys(env, '-M', 'alt', ':', '-m', 'alt')
             tl.keys(env, '(glyphless-live-record (list (quote messages) (with-current-buffer "*Messages*" (buffer-string))))')
             tl.keys(env, '-k', 'Return')
-            fio.wait(lambda: any(r.startswith('(messages') for r in records()), 20, '*Messages*', process)
+            scenes.wait(lambda: any(r.startswith('(messages') for r in records()), 20, '*Messages*', process)
             messages = next(r for r in records() if r.startswith('(messages'))
             check('*Messages* holds no error', 'rror' not in messages and 'unresolved' not in messages, messages)
             check('the session is still running', process.poll() is None, process.poll())
-            scene = fio.last_scene(log_path.read_text(errors='replace'))
+            scene = scenes.last_scene(log_path.read_text(errors='replace'))
             found = boxes(scene, BOXED) if scene else []
             check('each assigned character shows its code in the frame', len(found) == len(BOXED), found)
-            rows = fio.scene_rows(scene) if scene else []
+            rows = scenes.scene_rows(scene) if scene else []
             check('the unassigned code point shows its escape', all(any(e in row for row in rows) for e in ESCAPED.values()), rows[:6])
             width, height, rgb = pixels(output / 'glyphless.png', magick)
             measured = [dict(code, **box_at(rgb, width, code['x'], code['y'])) for code in found]

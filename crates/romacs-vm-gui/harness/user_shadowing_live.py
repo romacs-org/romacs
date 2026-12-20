@@ -34,8 +34,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools/lib'))
 import lisp_layout  # noqa: E402
-import fileio_live as fio  # noqa: E402
-import find_file_live as ff
+import scene_helpers as scenes  # noqa: E402
 import private_runtime
 import live_oracle as live
 
@@ -155,7 +154,7 @@ def main():
             with (output / 'compositor.log').open('w') as compositor_log:
                 compositor = subprocess.Popen([shutil.which('labwc', path=env['PATH']) or live.LABWC, '-C', str(config)],
                                               env=private_runtime.compositor_env(env, root), stdout=compositor_log, stderr=compositor_log)
-                fio.wait(lambda: any(p.is_socket() for p in root.glob('wayland-*')), 15, 'private compositor', compositor)
+                scenes.wait(lambda: any(p.is_socket() for p in root.glob('wayland-*')), 15, 'private compositor', compositor)
                 env['WAYLAND_DISPLAY'] = str(next(p for p in root.glob('wayland-*') if p.is_socket()))
                 subprocess.run(['wlr-randr', '--output', 'HEADLESS-1', '--custom-mode', '1280x800'],
                                env=env, check=True, timeout=15)
@@ -175,9 +174,9 @@ def main():
                         process = subprocess.Popen([str(binary), '--loadup', '--trace-scene'], env={**env, **(extra_env or {})}, cwd=work,
                                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log)
                         try:
-                            fio.wait(lambda: ff.current_rows(log_path.read_text(errors='replace')),
+                            scenes.wait(lambda: scenes.current_rows(log_path.read_text(errors='replace')),
                                      args.timeout, f'{name}: first frame', process)
-                            fio.wait(state.exists, args.timeout, f'{name}: init state', process)
+                            scenes.wait(state.exists, args.timeout, f'{name}: init state', process)
                             if compiles:
                                 time.sleep(5)
                                 settle(['--compile-lisp'], args.timeout)

@@ -51,7 +51,7 @@ import os
 from pathlib import Path
 import time
 
-import fileio_live as fio
+import scene_helpers as scenes
 import timers_live as tl
 
 # The session starts in its work directory, where its records go.
@@ -160,10 +160,10 @@ def measured(binary, args, output, report):
 
         def enter(key, name):
             tl.keys(env, '-k', key)
-            fio.wait(lambda: f'({name})' in tl.records(records), 30, f'state {name}', process)
+            scenes.wait(lambda: f'({name})' in tl.records(records), 30, f'state {name}', process)
 
-        fio.wait(lambda: '(init)' in tl.records(records), args.timeout, 'init', process)
-        fio.wait(lambda: stats(log.read_text(errors='replace')), args.timeout, 'the first frame-stats line', process)
+        scenes.wait(lambda: '(init)' in tl.records(records), args.timeout, 'init', process)
+        scenes.wait(lambda: stats(log.read_text(errors='replace')), args.timeout, 'the first frame-stats line', process)
         tl.quiet(process, 2, args.timeout)
         report['renderer'] = next((line for line in log.read_text(errors='replace').splitlines()
                                    if line.startswith('romacs: gpu ')), None)

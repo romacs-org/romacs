@@ -17,8 +17,7 @@ from pathlib import Path
 import subprocess
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 
 INIT = '''(defun entry-prompts-record (form)
@@ -54,7 +53,7 @@ def main():
         process, env = session.process, session.env
 
         def rows():
-            return ff.current_rows(session.log.read_text(errors='replace'))
+            return scenes.current_rows(session.log.read_text(errors='replace'))
 
         def shown(text):
             return any(text in row for row in rows())
@@ -62,14 +61,14 @@ def main():
         def records():
             return state.read_text().splitlines() if state.exists() else []
 
-        fio.wait(lambda: '(init)' in records(), args.timeout, 'init.el after --loadup', process)
-        fio.wait(rows, args.timeout, 'first frame', process)
+        scenes.wait(lambda: '(init)' in records(), args.timeout, 'init.el after --loadup', process)
+        scenes.wait(rows, args.timeout, 'first frame', process)
         time.sleep(2)
         for name, key, prompt in CASES:
             subprocess.run(['wtype', '-k', key], env=env, check=True, timeout=20)
-            fio.wait(lambda: shown(prompt), args.timeout, f'{name} prompt shown', process)
+            scenes.wait(lambda: shown(prompt), args.timeout, f'{name} prompt shown', process)
             subprocess.run(['wtype', '-k', 'Return'], env=env, check=True, timeout=20)
-            fio.wait(lambda: f'({name} "")' in records(), args.timeout, f'{name} prompt answered', process)
+            scenes.wait(lambda: f'({name} "")' in records(), args.timeout, f'{name} prompt answered', process)
             # A loaded host may repaint seconds late; a prompt that is
             # never taken down stays past what a hang takes.
             deadline = time.monotonic() + args.timeout

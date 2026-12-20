@@ -20,8 +20,7 @@ from pathlib import Path
 import subprocess
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 
 INIT = live.WRITE_WHOLE + '''(live-write-whole
@@ -66,7 +65,7 @@ SAMPLE = ''';;; sample.el --- A visited Lisp file  -*- lexical-binding: t -*-
 
 def scene_rows(text, role):
     """Rows of the last submitted scene's glyphs in ROLE (Text or ModeLine)."""
-    scene = fio.last_scene(text)
+    scene = scenes.last_scene(text)
     by_y = {}
     for glyph in (scene or {}).get('glyphs', []):
         if glyph['role'] == role:
@@ -103,7 +102,7 @@ def main():
                              (root / env['WAYLAND_DISPLAY']).is_socket()}
 
         def rows():
-            return ff.current_rows(log_path.read_text(errors='replace'))
+            return scenes.current_rows(log_path.read_text(errors='replace'))
 
         def keys(*parts):
             subprocess.run(['wtype', '-d', '40', *parts], env=env, check=True, timeout=20)
@@ -117,37 +116,37 @@ def main():
 
         def shown(buffer, text):
             """BUFFER names a window's mode line and TEXT is in a window."""
-            fio.wait(lambda: any(buffer in row for row in mode_lines()) and any(text in row for row in rows()),
+            scenes.wait(lambda: any(buffer in row for row in mode_lines()) and any(text in row for row in rows()),
                      args.timeout, f'{buffer} showing {text}', process)
 
         def run(command, buffer, text):
             keys('-M', 'alt', 'x', '-m', 'alt')
-            fio.wait(lambda: ff.prompt_shown(rows(), 'M-x '), args.timeout, 'M-x prompt', process)
+            scenes.wait(lambda: scenes.prompt_shown(rows(), 'M-x '), args.timeout, 'M-x prompt', process)
             keys(command, '-k', 'Return')
             try:
                 shown(buffer, text)
             finally:
                 time.sleep(1)
                 report['captures'].append({'name': command, 'rows': rows(), 'mode_lines': mode_lines()})
-                fio.shot(output / f'{command}.png', env, report)
+                scenes.shot(output / f'{command}.png', env, report)
             echo = scene_rows(log_path.read_text(errors='replace'), 'Text')[-1:]
             report['checks'].append({'command': command, 'shown': buffer, 'echo': echo})
 
-        fio.wait(state.exists, args.timeout, 'init.el after --loadup', process)
+        scenes.wait(state.exists, args.timeout, 'init.el after --loadup', process)
         at_init = state.read_text()
         report['checks'].append({'init_state': at_init})
         expected = '((gnosis-dashboard t t nil))'
         if at_init != expected:
             raise AssertionError(f'at init: {at_init}, expected {expected}')
-        fio.wait(session.exists, args.timeout, 'session state after init', process)
+        scenes.wait(session.exists, args.timeout, 'session state after init', process)
         at_init = session.read_text()
         report['checks'].append({'session_state': at_init})
         config_dir = f'{home}/config/romacs/'
         expected = f'(t "{config_dir}abbrev_defs" "{config_dir}auto-save-list/.saves-" "{config_dir}")'
         if at_init != expected:
             raise AssertionError(f'session at init: {at_init}, expected {expected}')
-        fio.wait(rows, args.timeout, 'first frame', process)
-        fio.shot(output / 'started.png', env, report)
+        scenes.wait(rows, args.timeout, 'first frame', process)
+        scenes.shot(output / 'started.png', env, report)
         report['captures'].append({'name': 'started', 'rows': rows()})
         # The launch font: no override, so the frame's own default.
         # A size in points is a fractional number of pixels (14 points: 18.67).
@@ -156,7 +155,7 @@ def main():
         if not font or float(font[-1][1]) < 10:
             raise AssertionError(f'default face font {font}: not a readable size')
         run('romacs-live-elisp-state', 'sample.el', '(defun sample-greet')
-        fio.wait(elisp.exists, args.timeout, 'Lisp buffer state', process)
+        scenes.wait(elisp.exists, args.timeout, 'Lisp buffer state', process)
         fontified = elisp.read_text()
         report['checks'].append({'elisp_state': fontified})
         if not fontified.startswith('(emacs-lisp-mode t t ') or 'font-lock-keyword-face' not in fontified:

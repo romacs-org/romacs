@@ -6,8 +6,7 @@ from pathlib import Path
 import subprocess
 import time
 
-import fileio_live as fio
-import find_file_live as ff
+import scene_helpers as scenes
 import live_oracle as live
 
 
@@ -15,7 +14,7 @@ def exercise_selection_replacement(process, keys, control, meta, capture, origin
     def save(expected, label):
         control('x')
         control('s')
-        fio.wait(lambda: original.read_text() == expected, timeout, label, process)
+        scenes.wait(lambda: original.read_text() == expected, timeout, label, process)
         capture(label)
         report['checks'].append(label)
 
@@ -89,12 +88,12 @@ def main():
                 keys('-M', 'alt', key, '-m', 'alt')
 
             def visible(text):
-                fio.wait(lambda: any(text in row for row in ff.current_rows(trace())),
+                scenes.wait(lambda: any(text in row for row in scenes.current_rows(trace())),
                          args.timeout, text, process)
 
             def capture(name):
-                fio.shot(output / (name + '.png'), env, report)
-                report['captures'].append({'name': name, 'rows': ff.current_rows(trace())})
+                scenes.shot(output / (name + '.png'), env, report)
+                report['captures'].append({'name': name, 'rows': scenes.current_rows(trace())})
 
             def extended(name):
                 meta('x')
@@ -138,7 +137,7 @@ def main():
             expected = initial + 'First λ line\n' * 2
             control('x')
             control('s')
-            fio.wait(lambda: original.read_text() == expected, args.timeout, 'region and register exact save', process)
+            scenes.wait(lambda: original.read_text() == expected, args.timeout, 'region and register exact save', process)
             capture('region-yank-register-saved')
             report['checks'].append('NATIVE_REGION_KILL_RING_AND_ONE_KEY_TEXT_REGISTER')
             extended('romacs-term')
@@ -158,7 +157,7 @@ def main():
             for _ in range(7):
                 control('f')
             capture('terminal-ansi-shared-region')
-            scene = fio.last_scene(trace())
+            scene = scenes.last_scene(trace())
             assert scene is not None, 'TERMINAL_SELECTION_SCENE_REQUIRED'
             selected = [g for g in scene['glyphs']
                         if g['role'] == 'Text' and g['background'] == '#3e4451']
@@ -174,7 +173,7 @@ def main():
             expected += 'COPY_ME'
             control('x')
             control('s')
-            fio.wait(lambda: original.read_text() == expected, args.timeout, 'terminal copy exact save', process)
+            scenes.wait(lambda: original.read_text() == expected, args.timeout, 'terminal copy exact save', process)
             capture('terminal-region-yanked-into-file')
             report['checks'].append('NATIVE_TERMINAL_AND_EDITOR_SHARE_ORDINARY_REGION_AND_KILL_RING')
             keys('-M', 'alt', '-k', 'F4', '-m', 'alt')
