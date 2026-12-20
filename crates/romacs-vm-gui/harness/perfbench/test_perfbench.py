@@ -886,10 +886,12 @@ class Markdown(unittest.TestCase):
             self.assertRegex(end, r'^<!-- perfbench-[a-z]+-end -->$')
 
     def test_the_readme_links_to_the_three_editor_comparison(self):
-        # Its heading and the link, in Markdown or HTML: the README's layout is its own.
-        text = (pb.REPO / 'README.md').read_text()
+        # Its heading and the link, in Markdown or HTML, outside comments: the
+        # README's layout is its own; the page relative or in the repository.
+        text = re.sub(r'(?s)<!--.*?-->', '', (pb.REPO / 'README.md').read_text())
         self.assertRegex(text, r'(?m)^(?:# Romacs|<h1\b[^>]*>Romacs</h1>)$')
-        self.assertRegex(text, r'\]\((?:[^)\s]*/)?doc/benchmarks\.md\)|href="(?:[^"]*/)?doc/benchmarks\.md"')
+        target = r'(?:\./)?doc/benchmarks\.md|https://github\.com/romacs-org/romacs/blob/(?:master|main)/doc/benchmarks\.md'
+        self.assertRegex(text, rf'\]\((?:{target})\)|href="(?:{target})"')
         page = (pb.REPO / 'doc/benchmarks.md').read_text()
         self.assertIn('| Whole batch | Romacs | GNU Emacs | Neomacs |', page)
 
