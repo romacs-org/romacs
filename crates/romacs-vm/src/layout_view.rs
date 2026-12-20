@@ -396,10 +396,10 @@ impl Vm {
         if (spelling || !props_empty) && matches!(self.object_if(buffer), Some(Object::ByteBuffer(_))) { return Ok(false); }
         if !props_empty {
             // The first property symbols have collision-free store bits.
-            let shows = [Key::DISPLAY, Key::INVISIBLE, Key::CATEGORY].map(store_key);
+            let shows = [Key::DISPLAY, Key::INVISIBLE, Key::CATEGORY, Key::LINE_PREFIX, Key::WRAP_PREFIX].map(store_key);
             if b.store().props().summary_mask() & romacs_store::props::keys_mask(&shows) != 0 { return Ok(false); }
         }
-        if !self.overlays_only_face(buffer) { return Ok(false); }
+        if !self.overlays_only_face(buffer) || self.prefix_defaults(buffer)? != [Value::NIL; 2] { return Ok(false); }
         if let Some(tb) = self.terminal_binding_for_buffer(buffer)
             && (tb.styles.has_layout_change() || (!tb.styles.is_empty() && (annotated || spelling)))
         {
@@ -564,7 +564,7 @@ impl Vm {
         let columns = self.buffer_width_rule(buffer)?;
         if self.font_alternatives_moved() { self.font_alternative_state()?; }
         let (fontsets, no_font) = (self.fontset_state(), self.no_font_display());
-        let view = SliceView::with_elements(&snapshot.text, &snapshot.stretches, &snapshot.images, &snapshot.wrap_flips);
+        let view = SliceView { prefixes: &snapshot.prefixes, ..SliceView::with_elements(&snapshot.text, &snapshot.stretches, &snapshot.images, &snapshot.wrap_flips) };
         let ctx = WindowCtx {
             bidi: snapshot.bidi.clone(),
             window_id: snapshot.id, width: snapshot.width, body_height: px::of(snapshot.height),

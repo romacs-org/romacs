@@ -165,7 +165,7 @@ impl Screen {
             underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(),
             header_line_rule: None, vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8,
             wrap: LineWrap::default(), cursor_off: true, cursor: CursorKinds::default(), stretches: vec![],
-            images: vec![], wrap_flips: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: self.faces,
+            images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: self.faces,
         };
         FrameSnapshot {
             font_selection: FontSelectionState::default(), font_alternatives: FontAlternativeState::default(),

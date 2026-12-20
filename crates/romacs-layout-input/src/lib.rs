@@ -382,6 +382,23 @@ impl TextSlice {
     }
 }
 
+/// Decoration immediately before the first buffer glyph of a row.
+/// Prefixes occupy pixels but have no byte or cursor position of their own.
+#[derive(Clone, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
+pub enum Prefix {
+    Text(Vec<(char, FaceHandle)>),
+    Space(StretchWidth),
+}
+
+/// Ordered disjoint display byte ranges. The final range can include
+/// the position after the last byte for an empty last line.
+#[derive(Clone, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
+pub struct PrefixRun {
+    pub bytes: Range<usize>,
+    pub line: Option<std::sync::Arc<Prefix>>,
+    pub wrap: Option<std::sync::Arc<Prefix>>,
+}
+
 #[derive(Clone, Debug, PartialEq, romacs_snapshot::Snapshot)]
 pub struct WindowSnapshot {
     pub bidi: BidiPolicy,
@@ -422,6 +439,7 @@ pub struct WindowSnapshot {
     /// character is. GNU's `IT_DISPLAYING_WHITESPACE` looks under a stretch
     /// or a string at the buffer's text.
     pub wrap_flips: Vec<usize>,
+    pub prefixes: Vec<PrefixRun>,
     /// `display-line-numbers`: what starts each row.
     pub line_numbers: Option<LineNumbers>,
     /// The margins and fringes around the text area: WIDTH is the text
@@ -653,7 +671,7 @@ impl CursorKinds {
 /// A stretch's width before it depends on where it is laid out, in pixels
 /// (GNU's `produce_stretch_glyph`): `:width`, which may be zero when `ZERO_OK`,
 /// or `:align-to` TARGET pixels from the text area's left edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, romacs_snapshot::Snapshot)]
 pub enum StretchWidth { Width { width: i64, zero_ok: bool }, AlignTo(i64) }
 
 /// GNU's `it->line_wrap': `truncate-lines' (or a partial-width window
@@ -703,14 +721,14 @@ impl WindowSnapshot {
         if std::ptr::eq(self, other) { return true; }
         // Decide both layout and paint reuse here for every new field.
         let WindowSnapshot { bidi, id, width, height, start_byte, point_byte, buffer_version: _,
-            text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off, cursor, stretches, images, wrap_flips, line_numbers, chrome, underline_rules, band_stretches, header_line_rule } = self;
+            text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off, cursor, stretches, images, wrap_flips, prefixes, line_numbers, chrome, underline_rules, band_stretches, header_line_rule } = self;
         (*id, *width, *height, *start_byte, *mode_line_face, *header_line_face, *vscroll_px, *hscroll, *tab_width)
             == (other.id, other.width, other.height, other.start_byte, other.mode_line_face, other.header_line_face, other.vscroll_px, other.hscroll, other.tab_width)
             && match comparison {
                 WindowComparison::Layout { point } => !(point || self.point_moves_glyphs()) || *point_byte == other.point_byte,
                 WindowComparison::Paint => (*point_byte, *cursor_off) == (other.point_byte, other.cursor_off),
             }
-            && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *line_numbers == other.line_numbers && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome
+            && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *prefixes == other.prefixes && *line_numbers == other.line_numbers && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome
             && *underline_rules == other.underline_rules && *band_stretches == other.band_stretches && *header_line_rule == other.header_line_rule
             && *cursor == other.cursor && *bidi == other.bidi
     }

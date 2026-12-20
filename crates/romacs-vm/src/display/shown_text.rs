@@ -43,6 +43,7 @@ pub(crate) struct ShownText {
     pub(super) stretches: Vec<romacs_layout_input::Stretch>,
     /// The characters shown as images, in byte order.
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
+    pub(super) prefixes: Vec<romacs_layout_input::PrefixRun>,
     pub(super) wrap_flips: Vec<usize>,
     pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
     /// Which of its kept walk's marks TEXT's elements are, when one is kept
@@ -68,7 +69,7 @@ impl ShownText {
     }
     /// Borrow this `ShownText` as a `SliceView`.
     pub(crate) fn view(&self) -> romacs_layout_input::SliceView<'_> {
-        romacs_layout_input::SliceView::with_elements(&self.text, &self.stretches, &self.images, &self.wrap_flips)
+        romacs_layout_input::SliceView { prefixes: &self.prefixes, ..romacs_layout_input::SliceView::with_elements(&self.text, &self.stretches, &self.images, &self.wrap_flips) }
     }
     pub(crate) fn start_byte(&self) -> usize { self.start_byte }
     /// The display byte where buffer byte `buffer` begins in this `ShownText`.
@@ -393,7 +394,8 @@ impl Vm {
             let key = keyed.then(|| self.walk_key(window, region.as_ref(), false)).transpose()?;
             self.walk_over(window, question.shown.clone(), false, region.as_ref(), key)?.ok_or("window text unconverted")?
         };
-        let shown = self.shown_from(window, &walk, question)?;
+        let mut shown = self.shown_from(window, &walk, question)?;
+        self.row_prefixes(window, buffer, &mut shown)?;
         if asked.is_none() { self.display_state.faces.note_shown(self.window(window)?.id, &shown); }
         self.keep_walk(window, walk)?;
         if keyed && self.display_check() { self.check_rows(window, height, asked.as_ref(), &shown)?; }
@@ -642,7 +644,7 @@ mod tests {
             segments: Some(segments.clone()),
             stretches: vec![],
             images: vec![],
-            wrap_flips: vec![],
+            wrap_flips: vec![], prefixes: vec![],
             line_numbers: None,
             marks: None,
         };

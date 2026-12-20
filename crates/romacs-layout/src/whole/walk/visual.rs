@@ -50,7 +50,8 @@ impl<'a> Walk<'a> {
         let mut cells = Vec::new();
         let mut until = range.start;
         let mut group = 0;
-        let mut before = self.pen.x;
+        let origin = self.pen.x;
+        let mut before = origin;
         for (i, (offset, ch)) in text[range.clone()].char_indices().enumerate() {
             crate::poll(i)?;
             let byte = range.start + offset;
@@ -70,11 +71,11 @@ impl<'a> Walk<'a> {
             let mixed = (item.ascent, item.height) != (ascent, height) && !matches!(item.shown, Shown::Image(_));
             cells.push(Cell { byte, end, width, height: item.height, mixed, open, first });
             self.pen.x += width;
-            if self.mode != LineWrap::Truncate && before > self.pen.x0 && self.pen.x > self.last_x && self.pen.x > before {
+            if self.mode != LineWrap::Truncate && before > origin && self.pen.x > self.last_x && self.pen.x > before {
                 let split = if self.mode == LineWrap::Word { word_break(text, &snapshot.wrap_flips, &cells, group, end) } else { group };
                 self.ink.box_open = cells[split].open;
                 cells.truncate(split);
-                self.pen.x = cells.iter().fold(self.pen.x0, |x, cell| x + cell.width);
+                self.pen.x = cells.iter().fold(origin, |x, cell| x + cell.width);
                 break;
             }
         }
@@ -127,28 +128,32 @@ impl Walk<'_> {
             // character after it. Find that break before forcing the start.
             let (open, settle) = (self.ink.box_open, self.ink.settle);
             let limit = if self.mode == LineWrap::Word { end } else { target };
+            let origin = self.pen.x;
             let prefix = self.fit(frame, script, from..limit)?;
             let next = prefix.last().map_or(target, |cell| cell.end);
             if next > target && limit > target {
-                self.pen.x = self.pen.x0;
+                self.pen.x = origin;
                 (self.ink.box_open, self.ink.settle) = (open, settle);
                 self.fit(frame, script, from..target)?;
             }
             from = next.min(target);
             self.continue_at(from, from == target);
+            self.prefix(frame, from, true);
         }
         loop {
+            let origin = self.pen.x;
             let cells = self.fit(frame, script, from..end)?;
             let next = cells.last().map_or(end, |cell| cell.end);
             let below = self.pen.y >= self.chrome.area.height;
             if !below || self.chrome.snapshot.point_byte == from {
-                self.replay(frame, resolver, script, text, &cells, from..next)?;
+                self.replay(frame, resolver, script, text, (&cells, origin), from..next)?;
             }
             if below { return Ok(false); }
             self.end.end = next;
             if next == end { return Ok(true); }
             self.finish_row(frame, next, Break::Wrap);
             self.continue_at(next, true);
+            self.prefix(frame, next, true);
             from = next;
         }
     }
@@ -198,12 +203,12 @@ impl Walk<'_> {
     }
 
     fn replay(&mut self, frame: &mut FrameGlyphBuilder<'_>, resolver: &mut FontResolver, script: &Script, text: &str,
-              cells: &[Cell], range: Range<usize>) -> Result<(), String> {
+              (cells, origin): (&[Cell], f32), range: Range<usize>) -> Result<(), String> {
         let rtl = script.levels.rtl();
         let area = self.chrome.area;
         let (ascent, height, nominal, _) = self.chrome.metrics[0];
         let (advance, open) = (self.pen.x, self.ink.box_open);
-        let left = if rtl { area.width - (advance - self.pen.x0) } else { self.pen.x0 };
+        let left = if rtl { area.width - (advance - self.pen.x0) } else { origin };
         let continued = range.end < script.start + text.len();
         if self.mode == LineWrap::Truncate && advance > self.last_x + self.pen.shift {
             self.pen.cut = Some(self.last_x);

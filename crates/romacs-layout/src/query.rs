@@ -213,7 +213,8 @@ impl<'a, 'v> Pass<'a, 'v> {
     fn read_line(&mut self, kept: &mut Kept, start: usize, limit: usize, force_point_shift: bool, must_reach: Option<usize>) -> Result<LineHandle, String> {
         romacs_layout_input::cancel::check()?;
         let direction = self.direction(start);
-        let certified = direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start);
+        let prefixed = !self.view.prefixes().is_empty() && line_start(self.view, start) < start;
+        let certified = !prefixed && (direction == Direction::Disabled || direction.ascii_ltr() && self.view.simple_ltr(start));
         if !certified {
             // A cold proof can be interrupted before the fallback reads the line.
             romacs_layout_input::cancel::check()?;
@@ -222,7 +223,7 @@ impl<'a, 'v> Pass<'a, 'v> {
             let nl = self.view.newline_after(start, bound);
             let end = nl.unwrap_or(bound);
             let partial = head != start || end > limit;
-            let indexed = direction.ascii_ltr() && (partial || self.geom.truncate)
+            let indexed = !prefixed && direction.ascii_ltr() && (partial || self.geom.truncate)
                 && self.can_clip(head..end)?;
             if !indexed {
                 let context = self.context(head, force_point_shift);
@@ -299,7 +300,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         let len = span.end - span.start;
         let cell = self.metrics0.2;
         let bound = context.last_x.min(self.geom.width);
-        if !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
+        if !self.view.prefixes().is_empty() || !span.direction.ascii_ltr() || !matches!(self.read, Read::FixedRows) || context.shift != 0.0 || len > 256 || context.x0 + px::count(len) * cell >= bound {
             return None;
         }
         let range = span.start..span.end;

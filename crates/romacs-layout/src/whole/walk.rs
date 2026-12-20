@@ -3,6 +3,10 @@
 //! word breaks, tab stops and stretches.
 
 mod visual;
+mod prefix;
+pub(super) fn prefix_width(chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, row: usize, wrap: bool, last: f32) -> f32 {
+    prefix::items(chrome, frame, row, wrap, last).iter().map(|(_, width)| width).sum()
+}
 
 use super::script::Scripts;
 use super::{WordBreaks, shown_advance, shown_at, shown_rise, shows_box};
@@ -105,6 +109,7 @@ pub(super) fn layout(chrome: &Chrome<'_>, frame: &mut FrameGlyphBuilder<'_>, res
         if walk.pen.drawing && walk.pen.y >= chrome.area.height && start < text.len() { break; }
         let script = scripts.window(snapshot, start, line, resolver)?;
         walk.direct(frame, script.as_ref().map(|s| s.levels.rtl()));
+        walk.prefix(frame, start, false);
         if let Some(script) = script {
             if !walk.visual(frame, resolver, line, &script)? { break; }
         } else if !walk.plain(frame, resolver, start, line) { break; }
@@ -361,6 +366,7 @@ impl Walk<'_> {
         };
         if breaking || starting {
             self.wrap(frame, item, breaking, starting);
+            self.prefix(frame, item.byte, true);
             width = self.width(frame, item);
         }
         let pen = &mut self.pen;

@@ -206,6 +206,8 @@ impl Source<'_, '_> {
         if prop == Value::NIL { return Ok(Some(0.0)); }
         if self.leaf.kind(prop) == Kind::Symbol {
             let name = self.leaf.symbol_name(prop)?;
+            // visual-wrap combines a pixel offset and (N . width) columns.
+            if name == "width" { return Ok(Some(px::signed64(self.view.column))); }
             if ["in", "mm", "cm"].contains(&name.as_str()) { return Err(unsupported("of a display width in physical units")); }
             if prop == s.height || prop == s.width { return Err(unsupported("of a font-relative display width in a displayed window")); }
             if let Some(width) = self.window_element(prop, alignment) { return Ok(Some(width)); }

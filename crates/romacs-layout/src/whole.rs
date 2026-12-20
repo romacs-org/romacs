@@ -50,6 +50,16 @@ fn window_faces(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuilder<'_>, re
     let mut slices = vec![(&snapshot.text, 0)];
     slices.extend(bands.iter().filter_map(|(band, face)| Some(((*band).as_ref()?, face.0))));
     let mut face_text = face_text(snapshot.faces.len(), &slices)?;
+    for run in &snapshot.prefixes {
+        for prefix in [run.line.as_deref(), run.wrap.as_deref()].into_iter().flatten() {
+            match prefix {
+                romacs_layout_input::Prefix::Text(chars) => for &(c, face) in chars {
+                    face_text[face.0 as usize].push(if c == '\t' { ' ' } else { c });
+                },
+                romacs_layout_input::Prefix::Space(_) => face_text[0].push(' '),
+            }
+        }
+    }
     if let Some(numbers) = &snapshot.line_numbers {
         for face in [numbers.face, numbers.current] { face_text[face.0 as usize].push_str("0123456789 "); }
     }
@@ -142,6 +152,7 @@ impl WordBreaks {
         let image_at = |byte: usize| snapshot.images.binary_search_by_key(&byte, |i| i.byte).ok().map(|i| snapshot.images[i]);
         let (row, x0) = (self.row, chrome.gutter(self.row).0);
         let (mut x, mut hpos, mut may_wrap, mut wrap_at) = (x0, 0usize, false, None::<(usize, f32, bool)>);
+        if !snapshot.prefixes.is_empty() { x += walk::prefix_width(chrome, frame, row, self.continued > 0.0, last_x); }
         let mut inside = 0;
         for (byte, ch) in text[row..].char_indices().map(|(at, ch)| (row + at, ch)) {
             if ch == '\n' { return None; }

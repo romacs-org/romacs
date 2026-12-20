@@ -24,6 +24,7 @@ mod faces;
 mod frame;
 mod measure;
 mod options;
+mod prefixes;
 mod publish;
 mod redisplay;
 mod shown_text;

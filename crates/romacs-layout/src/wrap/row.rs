@@ -33,6 +33,7 @@ impl Walk<'_> {
             pen: *from, restart: *restart, started: if ask.starting { Started::Never } else { Started::Row },
             horizon: from.state.at, min_height: default.1, point: None, first_in_view: false, settle: false, images: vec![],
         };
+        if !ask.starting { self.start_prefix(&mut row, &mut ask); }
         if let Some(levels) = &self.line.levels {
             return self.visual_row(row, levels, ask);
         }
@@ -45,6 +46,7 @@ impl Walk<'_> {
             if ask.until == Some(byte) { return Ok(Walked::At(row.pen)); }
             if row.started == Started::Never && Px(row.pen.x) == Px(row.pen.x0) {
                 row.begin(Started::InPlace, row.pen.state, self.x0_at(byte), default.1);
+                self.start_prefix(&mut row, &mut ask);
             }
             // Past truncation only the distance to point matters.
             if row.pen.cut.is_some() && (row.started == Started::Never || ask.point.is_none_or(|p| p <= byte)) {
@@ -55,7 +57,7 @@ impl Walk<'_> {
                 continue;
             }
             let item = self.character(&row.pen.state, ch, &mut row.horizon);
-            let fit = self.fit(&mut row, &item, ask.starting || byte != from.state.at);
+            let fit = self.fit(&mut row, &item, ask.starting || byte != from.state.at, &mut ask);
             row.pen.state.advance(&item);
             let width = match fit {
                 ControlFlow::Break(start) => {
@@ -73,6 +75,21 @@ impl Walk<'_> {
         if ask.until.is_some() { row.pen.state.at = self.line.len(); return Ok(Walked::At(row.pen)); }
         if next.is_none() { self.end_line(&mut row, &mut ask, from.state.at); }
         Ok(row.finish(self.line, next, ask))
+    }
+
+    fn start_prefix(&mut self, row: &mut Progress, ask: &mut Ask) {
+        if self.line.prefixes.is_empty() { return; }
+        let pen = &mut row.pen;
+        pen.x = self.prefix(pen.state.at, pen.state.continuation, pen.x0, |walk, item, x, width| {
+            pen.row_height = pen.row_height.max(item.height);
+            pen.mixed |= item.mixed;
+            row.min_height = row.min_height.min(item.height);
+            if let Some(ops) = ask.ops.as_deref_mut() && below(ask.clip, item.height)
+                && walk.context.in_from_left(pen.x0, x, width)
+            {
+                walk.draw(item, (x, 0.0), width, None, Some(ops), &mut row.images);
+            }
+        });
     }
 
     fn character(&mut self, state: &Restart, ch: char, horizon: &mut usize) -> Character {
@@ -98,7 +115,7 @@ impl Walk<'_> {
     /// A break normally finishes the row. At a window start inside a
     /// line it begins the first visible row and the advance is recomputed
     /// from that row's gutter. Word wrap already checked a break byte.
-    fn fit(&mut self, row: &mut Progress, item: &Character, check_word: bool) -> ControlFlow<Restart, f32> {
+    fn fit(&mut self, row: &mut Progress, item: &Character, check_word: bool, ask: &mut Ask) -> ControlFlow<Restart, f32> {
         let pen = &mut row.pen;
         let context = self.context;
         let rule = context.mode == Mode::Truncate && self.line.stretch_at(item.byte).is_some_and(|s| s.rule.is_some());
@@ -117,6 +134,7 @@ impl Walk<'_> {
         if row.started != Started::Never { return ControlFlow::Break(start); }
         let how = if breaking { Started::Broke } else { Started::Forced };
         row.begin(how, start, self.x0_at(item.byte), self.line.faces[0].metrics.1);
+        self.start_prefix(row, ask);
         ControlFlow::Continue(self.advance_at(&row.pen, item))
     }
 

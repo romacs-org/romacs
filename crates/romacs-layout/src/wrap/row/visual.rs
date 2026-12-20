@@ -44,6 +44,7 @@ impl Walk<'_> {
                 (Started::Forced, self.continuation(&row.pen))
             } else { (Started::InPlace, row.pen.state) };
             row.begin(how, restart, self.x0_at(at), self.line.faces[0].metrics.1);
+            self.start_prefix(&mut row, &mut ask);
         }
         let visual = self.arrange(levels, &mut row.pen, self.line.len())?;
         let next = (visual.end < self.line.len()).then(|| self.continuation(&row.pen));
@@ -78,13 +79,14 @@ impl Walk<'_> {
         #[cfg(test)]
         romacs_display_protocol::call_count::count("layout.visual-arrangements");
         let start = pen.state.at;
+        let origin = pen.x;
         let cells = self.measure_cells(pen, limit)?;
         let end = pen.state.at;
         let starts: Vec<_> = cells.iter().map(|c| c.at).collect();
         let order = levels.order(&self.line.text, start..end, &starts)?;
         let rtl = levels.rtl();
-        let left = if rtl { self.context.width - (pen.x - pen.x0) } else { pen.x0 };
-        let right = if rtl { self.context.width } else { pen.x };
+        let left = if rtl { self.context.width - (pen.x - pen.x0) } else { origin };
+        let right = if rtl { self.context.width - (origin - pen.x0) } else { pen.x };
         let shift = if rtl { -self.context.shift } else { self.context.shift };
         Ok(Visual { cells, order, end, left, right, rtl, shift })
     }
