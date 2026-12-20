@@ -49,7 +49,7 @@ pub(crate) fn dump(frame: &FrameSnapshot) {
     let windows = frame.windows.iter().map(|w| (0, w))
         .chain(frame.children.iter().enumerate().flat_map(|(i, c)| c.windows.iter().map(move |w| (i + 1, w))));
     for (child, placed) in windows {
-        let window = line_of(&placed.snapshot, &placed.snapshot.faces, |s| s.faces.clear());
+        let window = line_of(placed.snapshot.as_ref(), &placed.snapshot.faces, |s| s.faces.clear());
         parts.push(format!("window {child} at {},{} {window}", placed.x, placed.y));
     }
     if let Some(headers) = &frame.pane_headers { parts.push(format!("headers {}", line_of(headers, &headers.faces, |h| h.faces.clear()))); }

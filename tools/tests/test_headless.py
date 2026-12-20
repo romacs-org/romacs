@@ -173,7 +173,7 @@ class HeadlessPureTests(unittest.TestCase):
 
 class UnixMcpClientTests(unittest.TestCase):
     def test_unix_mcp_roundtrip_and_auto_instance(self):
-        with tempfile.TemporaryDirectory(prefix='hmcp-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='hmcp-', dir='/tmp') as tmp:
             sock_path = Path(tmp) / 'server.sock'
             server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             server.bind(str(sock_path))
@@ -238,7 +238,7 @@ class UnixMcpClientTests(unittest.TestCase):
 
 class CliContractTests(unittest.TestCase):
     def test_dry_run_and_validation_exit_codes(self):
-        with tempfile.TemporaryDirectory(prefix='hcli-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='hcli-', dir='/tmp') as tmp:
             root = Path(tmp)
             tools = root / 'tools'
             tools.mkdir()

@@ -27,6 +27,13 @@ fn usable_scale(scale: f32) -> f32 {
 /// animation demand.
 const ACTIVE_GRACE: Duration = Duration::from_millis(500);
 
+/// Cadence requested by visible animations, or one dirty shader pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShaderRate {
+    Display,
+    Capped(u32),
+}
+
 pub struct CachedShaderSurface {
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
@@ -51,6 +58,8 @@ pub struct CachedShaderSurface {
     width_px: u32,
     height_px: u32,
     scale: f32,
+    /// Page-scene inputs follow their owning window independently.
+    scene_input: bool,
     /// The texture holds premultiplied colour (a scene placement's root);
     /// every other surface holds straight alpha.
     pub premultiplied: bool,
@@ -81,6 +90,7 @@ impl CachedShaderSurface {
             width_px,
             height_px,
             scale: 1.0,
+            scene_input: false,
             premultiplied: false,
             default_fit: SurfaceFit::Fill,
             nearest_bind_group: None,
@@ -456,7 +466,13 @@ impl ShaderSurfaceCache {
         std::mem::take(&mut self.revisions.written)
     }
 
-    /// Resample every shader surface's render target to a new scale factor
+    pub(crate) fn pin_scene_input(&mut self, id: u32) {
+        if let Some(surface) = self.surfaces.get_mut(&id) {
+            surface.scene_input = true;
+        }
+    }
+
+    /// Resample every shared shader surface's render target to a new scale factor
     /// (DPI change / monitor move). Physical size is recomputed from the
     /// retained logical size EXACTLY as `create_shader` would at the new
     /// scale — no round-trip drift across repeated rescales — and `iTime`,
@@ -479,7 +495,7 @@ impl ShaderSurfaceCache {
         let new_scale = usable_scale(new_scale);
         let mut rescaled = Vec::new();
         for (id, surface) in &mut self.surfaces {
-            if surface.program.is_none() {
+            if surface.program.is_none() || surface.scene_input {
                 continue;
             }
             let (new_w, new_h) = Self::clamp_size(surface.width, surface.height, new_scale);
@@ -628,10 +644,8 @@ impl ShaderSurfaceCache {
         self.composited = true;
         self.drawn.insert(id);
         if let Some(program) = self.surfaces.get_mut(&id).and_then(|s| s.program.as_mut()) {
-            // LIFETIME, NOT PHASE: a real clock read, because the grace window
-            // is compared against real clock reads in `has_active_surfaces`
-            // and `active_animation_max_fps`, which the frame scheduler calls
-            // outside a frame where no sample exists.
+            // LIFETIME, NOT PHASE: shader_demand checks this grace window
+            // outside a frame, when there is no presentation sample.
             program.activate_until(Instant::now() + ACTIVE_GRACE);
         }
     }

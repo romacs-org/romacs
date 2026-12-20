@@ -111,11 +111,15 @@ fn a_dismissed_childs_ghost_fades_with_its_overlays_then_draws_nothing() {
 /// at once, through the opacity picture where one is needed; its pixels.
 fn drawer(root: FrameGlyphBuffer) -> impl Fn(&mut WgpuRenderer, &mut GuiFrameRenderState, romacs_display_protocol::frame_time::EventTime) -> Vec<u8> {
     use romacs_display_protocol::frame_time::FrameSample;
+    use std::sync::Arc;
+    let root = Arc::new(root);
     let style = ChildFrameStyle { corner_radius: 0.0, shadow_enabled: false, shadow_layers: 0, shadow_offset: 0.0, shadow_opacity: 0.0 };
     let size = romacs_renderer_wgpu::SnapshotSize::new(W, H).unwrap();
     move |renderer: &mut WgpuRenderer, render: &mut GuiFrameRenderState, at| {
         renderer.set_frame_sample(FrameSample::new(at, std::time::Duration::ZERO));
         render.child_opacity_src = super::super::super::composition_targets::prepare_child_targets(renderer, render, size).unwrap();
+        let mut root = Arc::clone(&root);
+        render.compositor.text_animations.paint(&mut root);
         let target = target(renderer);
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         draw_root(renderer, render, &view, &root);
@@ -128,19 +132,9 @@ fn drawer(root: FrameGlyphBuffer) -> impl Fn(&mut WgpuRenderer, &mut GuiFrameRen
 /// painted over it, frozen, its text still taken out under it, though the
 /// animation stopped with the child: it fades with the card, never
 /// dropping back to the glyph beneath.
-#[test]
-fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
-    use crate::render_thread::child_frames::ChildDraw;
+fn marked_card() -> FrameGlyphBuffer {
     use romacs_display_protocol::FrameGlyph;
     use romacs_display_protocol::face::BoxVerticalEdges;
-    use romacs_display_protocol::frame_time::{FrameSample, observe_platform_now};
-    use romacs_display_protocol::text_animation::{MarkStyle, TextAnimation};
-    use std::time::Duration;
-    let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
-    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
-    let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
-    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
-    render.set_current_frame(Some(root.clone()));
     // The card: window 7's text "ab R cd" on a row at Y 16.
     let mut card = picture(43, 42, 64.0);
     card.char_width = 8.0;
@@ -150,6 +144,23 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
         card_b.add_char(ch, (f32::from(c) * 8.0, 16.0, 3), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
         card_b.edit_last_glyph(|glyph| if let FrameGlyph::Char { byte, .. } = glyph { *byte = Some(u32::from(c)); });
     }
+    card
+}
+
+#[test]
+fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
+    use crate::render_thread::child_frames::ChildDraw;
+    use crate::render_thread::text_animations::Drawn;
+    use romacs_display_protocol::FrameGlyph;
+    use romacs_display_protocol::frame_time::{FrameSample, observe_platform_now};
+    use romacs_display_protocol::text_animation::{MarkStyle, TextAnimation};
+    use std::time::Duration;
+    let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
+    let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
+    render.set_current_frame(Some(root.clone()));
+    let card = marked_card();
     let chars = |frame: &FrameGlyphBuffer| -> String {
         frame.glyph_list().iter().filter_map(|g| match g { FrameGlyph::Char { char, .. } => Some(*char), _ => None }).collect()
     };
@@ -157,15 +168,20 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     let badge = TextAnimation { window: 7, top: 0, cols: 2, rows: 1, anchor: Some(3), rise: Some((16.0, 16.0)), row_byte: Some(3),
                                 fps: 30, moving: true, still: false, kind: mark };
     render.compositor.text_animations.replace(vec![(1, badge)]);
-    render.compositor.text_animations.prepare_scenes(&root, true, None, &mut renderer);
+    render.compositor.text_animations.prepare_scenes(&root, true, None, 1.0, &mut renderer);
     render.compositor.child_frames.set_motion(true);
     assert!(render.update_child_frame(card));
     let start = observe_platform_now();
     render.compositor.child_frames.advance_reveals(start);
+    let draw_at = drawer(root);
+    let scans = call_count::of("animation.visible-windows");
+    draw_at(&mut renderer, &mut render, start);
+    assert_eq!(call_count::of("animation.visible-windows"), scans + 1, "only the root is visible");
+    assert_eq!(render.compositor.text_animations.drawn(1), Some(Drawn::Hidden));
     let dismissed = start.plus(Duration::from_millis(200));
     render.compositor.child_frames.advance_reveals(dismissed);
-    let draw_at = drawer(root);
     draw_at(&mut renderer, &mut render, dismissed);
+    assert!(matches!(render.compositor.text_animations.drawn(1), Some(Drawn::Overlay(_))));
     let live = render.compositor.child_frames.frames[&43].last_drawn.as_ref().and_then(|drawn| drawn.frame.clone()).expect("its mark painted over a copy");
     assert_eq!(live.motion_overlays.len(), 1);
     // Hiding the badge stops its animation and dismisses its card.
@@ -231,4 +247,103 @@ fn only_a_child_drawn_on_the_target_by_a_pass_that_succeeds_is_recorded() {
     assert!(render.compositor.child_frames.frames[&44].last_drawn.is_none(), "the failed pass recorded nothing");
     draw_at(&mut renderer, &mut render, shown);
     assert!(render.compositor.child_frames.frames[&44].last_drawn.is_some(), "a pass that succeeds records it");
+}
+
+/// Sample a flash through settlement. Only its glyph pass can repeat.
+/// Compare each composite to the uncached glyph renderer.
+#[test]
+fn a_flash_replays_its_text_and_repaints_its_wash() {
+    use romacs_display_protocol::FrameGlyph;
+    use romacs_display_protocol::face::BoxVerticalEdges;
+    use romacs_display_protocol::text_animation::TextAnimation;
+    use romacs_renderer_wgpu::cost::ROOT_REPLAYS;
+    use std::sync::Arc;
+
+    let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
+    let mut root = pane_frame();
+    root.char_width = 8.0;
+    root.layout_identity = 7;
+    let mut builder = romacs_display_protocol::FrameGlyphBuilder::new(&mut root);
+    builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    builder.add_char('R', (32.0, 16.0, 1), (8.0, 16.0, 12.0), FaceId::new(1), BoxVerticalEdges::Both);
+    builder.edit_last_glyph(|glyph| if let FrameGlyph::Char { byte, .. } = glyph { *byte = Some(0); });
+    let root = Arc::new(root);
+    let flash = TextAnimation {
+        window: 1, top: 0, cols: 4, rows: 1, anchor: Some(0), rise: Some((16.0, 16.0)), row_byte: Some(0),
+        fps: 30, moving: true, still: false,
+        kind: TextAnimationKind::Flash { epoch: 1, colour: [255, 0, 0], duration_ms: 100 },
+    };
+    render.compositor.text_animations.replace(vec![(1, flash.clone())]);
+    render.compositor.text_animations.prepare_scenes(&root, true, None, 1.0, &mut renderer);
+    let start = observe_platform_now();
+    let mut previous = None;
+    for ms in [0, 25, 50, 75, 100] {
+        let animations = &mut render.compositor.text_animations;
+        assert!(animations.tick(start.plus(Duration::from_millis(ms)).into_instant(), std::num::NonZeroU16::new(60)));
+        let mut frame = Arc::clone(&root);
+        animations.paint(&mut frame);
+        assert_eq!(frame.motion_overlays.len(), usize::from(ms < 100));
+        let before = call_count::of(ROOT_REPLAYS);
+        let image = flash_pixels(&mut renderer, &mut render, &frame);
+        assert_eq!(call_count::of(ROOT_REPLAYS) - before, u64::from(ms != 0));
+        assert!(previous.as_ref() != Some(&image), "unchanged wash at {ms} ms");
+        previous = Some(image);
+    }
+
+    check_mixed_flash(&mut renderer, &mut render, &root, &flash);
+}
+
+/// A changed face already invalidated by face transitions, a covering
+/// overlay and cell painting all require a fresh pass even with a flash.
+fn check_mixed_flash(
+    renderer: &mut WgpuRenderer,
+    render: &mut GuiFrameRenderState,
+    root: &std::sync::Arc<FrameGlyphBuffer>,
+    flash: &romacs_display_protocol::text_animation::TextAnimation,
+) {
+    use romacs_display_protocol::text_animation::{LogoColours, TextAnimation};
+    use romacs_renderer_wgpu::cost::ROOT_REPLAYS;
+    use std::sync::Arc;
+
+    let beacon = TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] };
+    let cells = TextAnimationKind::Logo { cell_aspect: 0.5, epoch: 1, colours: LogoColours::default() };
+    for other in [None, Some(beacon), Some(cells)] {
+        // A zero identity drops the previous picture. Prove this case
+        // starts with a replayable root before changing its glyphs.
+        flash_pixels(renderer, render, root);
+        let primed = call_count::of(ROOT_REPLAYS);
+        flash_pixels(renderer, render, root);
+        assert_eq!(call_count::of(ROOT_REPLAYS), primed + 1);
+
+        let mut frame = Arc::clone(root);
+        let mut effects = vec![(2, flash.clone())];
+        if let Some(kind) = other {
+            effects.push((3, TextAnimation { kind, ..flash.clone() }));
+        } else {
+            let frame = Arc::make_mut(&mut frame);
+            frame.faces.get_mut(&FaceId::new(1)).unwrap().foreground = Color::BLUE;
+            frame.layout_identity = 0;
+        }
+        let animations = &mut render.compositor.text_animations;
+        animations.replace(effects);
+        animations.paint(&mut frame);
+        assert!(matches!(frame.motion_overlays[0].kind, TextAnimationKind::Flash { .. }));
+        assert_eq!(frame.layout_identity, 0);
+        let before = call_count::of(ROOT_REPLAYS);
+        flash_pixels(renderer, render, &frame);
+        assert_eq!(call_count::of(ROOT_REPLAYS), before);
+    }
+}
+
+fn flash_pixels(renderer: &mut WgpuRenderer, render: &mut GuiFrameRenderState, frame: &FrameGlyphBuffer) -> Vec<u8> {
+    let target = target(renderer);
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    render_frame_root_glyphs(renderer, render, &view, frame, mapping(frame, W, H), false);
+    let style = ChildFrameStyle { corner_radius: 0.0, shadow_enabled: false, shadow_layers: 0, shadow_offset: 0.0, shadow_opacity: 0.0 };
+    render_frame_content_overlays(renderer, (W, H), render, &view, frame, false, &style).unwrap();
+    let actual = pixels(renderer, &target);
+    draw_root_with_children(renderer, render, &view, frame);
+    assert!(actual == pixels(renderer, &target), "replay and fresh pixels differ");
+    actual
 }

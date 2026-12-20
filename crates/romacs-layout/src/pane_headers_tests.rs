@@ -24,7 +24,7 @@ fn window(id: u64, x: u32) -> PlacedWindowSnapshot {
         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(),
         stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face(ACTIVE, [220; 3])] };
-    PlacedWindowSnapshot { buffer_id: None, x, y: 20, snapshot }
+    PlacedWindowSnapshot { buffer_id: None, x, y: 20, snapshot: snapshot.into() }
 }
 
 /// WINDOW's header at X: a pilled name, the right-align marker and a
@@ -192,7 +192,7 @@ fn moved_point_and_new_header(shape: HeaderShape) {
     let mut engine = crate::test_fonts::engine();
     engine.layout_frame(&std::rc::Rc::new(shaped(two_panes(), shape)), 1, None).unwrap();
     let mut next = shaped(frame(vec![header(1, 0, 1, "main.rs"), header(2, 300, 0, "lib.rs*")]), shape);
-    next.windows[0].snapshot.point_byte = 2;
+    std::sync::Arc::make_mut(&mut next.windows[0].snapshot).point_byte = 2;
     // Store::check lays NEXT out whole too and panics where they differ.
     let (mut moved, _) = engine.layout_frame(&std::rc::Rc::new(next.clone()), 2, None).unwrap();
     // Laid out from the last frame: the one kept is still the first's.
@@ -213,9 +213,9 @@ fn moved_point_and_new_header(shape: HeaderShape) {
 fn a_column_header_line_is_ruled_off_the_body() {
     let mut snapshot = two_panes();
     let colour = [0xab, 0xcd, 0xef];
-    snapshot.windows[0].snapshot.header_line = Some(text("PID  Command"));
-    snapshot.windows[0].snapshot.header_line_rule = Some(colour);
-    snapshot.windows[1].snapshot.header_line = Some(text("Name"));
+    std::sync::Arc::make_mut(&mut snapshot.windows[0].snapshot).header_line = Some(text("PID  Command"));
+    std::sync::Arc::make_mut(&mut snapshot.windows[0].snapshot).header_line_rule = Some(colour);
+    std::sync::Arc::make_mut(&mut snapshot.windows[1].snapshot).header_line = Some(text("Name"));
     let painted = paint(&snapshot);
     let rules: Vec<_> = painted.glyph_list().iter().filter_map(|glyph| match glyph {
         FrameGlyph::Background { bounds, color } if (bounds.height - 1.0).abs() < 0.01 && *color == crate::color(colour) => Some((bounds.x, bounds.y, bounds.width)),

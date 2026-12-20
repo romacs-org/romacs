@@ -1181,17 +1181,12 @@ fn killing_indirect_clone_on_alternate_screen_detaches_its_annotations() {
     );
 }
 
-#[test]
-fn sideband_hyperlinks_marks_and_events_reach_lisp() {
+fn working_sideband() -> TerminalSideband {
     use romacs_vm::{
-        TerminalCommand, TerminalLinkRun, TerminalNotification, TerminalProgramState, TerminalProgramStatus,
+        TerminalCommand, TerminalNotification, TerminalProgramState, TerminalProgramStatus,
         TerminalResume,
     };
-    let (mut vm, state) = setup();
-    vm.poll_terminal_output().unwrap();
-    let first = eval(&mut vm, "(romacs--term-drain-events)");
-    assert!(first.contains(":resume nil"), "the first publication's resume replaces a restored one: {first}");
-    let sideband = TerminalSideband {
+    TerminalSideband {
         status: Some(TerminalProgramStatus {
             state: TerminalProgramState::Working, message: Some("hi".into()), progress: Some(40), app: None, id: None,
         }),
@@ -1200,8 +1195,18 @@ fn sideband_hyperlinks_marks_and_events_reach_lisp() {
         notifications: vec![TerminalNotification { title: "t".into(), body: Some("b".into()) }],
         commands: vec![TerminalCommand { prompt: Some(0), input: Some(2), output: Some(5), done: Some(10), exit: Some(0) }],
         ..TerminalSideband::default()
-    };
-    let faces = |vm: &mut Vm| vm.frame_snapshot(800, 600).unwrap().windows.remove(0).snapshot.faces;
+    }
+}
+
+#[test]
+fn sideband_hyperlinks_marks_and_events_reach_lisp() {
+    use romacs_vm::TerminalLinkRun;
+    let (mut vm, state) = setup();
+    vm.poll_terminal_output().unwrap();
+    let first = eval(&mut vm, "(romacs--term-drain-events)");
+    assert!(first.contains(":resume nil"), "the first publication's resume replaces a restored one: {first}");
+    let sideband = working_sideband();
+    let faces = |vm: &mut Vm| vm.frame_snapshot(800, 600).unwrap().windows[0].snapshot.faces.clone();
     let style = TerminalStyle { foreground: TerminalColor::Rgb([12, 34, 56]), ..Default::default() };
     {
         let mut s = state.borrow_mut();

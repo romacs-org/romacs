@@ -249,7 +249,7 @@ fn a_shader_click_made_before_a_capture_ends_with_its_release() {
     let (mut app, _emacs) = app_with_surface();
     let mut renderer = romacs_renderer_wgpu::WgpuRenderer::offscreen(std::sync::Arc::new(device), std::sync::Arc::new(queue), 800, 600);
     let wgsl = "fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(u.iMouse.xy, 0.0, 1.0); }";
-    renderer.create_shader_surface(9, romacs_renderer_wgpu::shader_surface::SurfaceShaderLanguage::Wgsl, wgsl, &[], 80, 40, false, None, None, false).expect("a shader");
+    renderer.create_shader_surface(9, romacs_renderer_wgpu::shader_surface::SurfaceShaderLanguage::Wgsl, wgsl, &[], 80, 40, false, None, None, false, None).expect("a shader");
     app.renderer = Some(renderer);
     app.handle_cursor_moved(WINDOW, winit::dpi::PhysicalPosition::new(260.0, 30.0));
     app.handle_mouse_input(WINDOW, Pressed, MouseButton::Left);

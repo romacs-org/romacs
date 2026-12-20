@@ -8,13 +8,13 @@ pub(super) fn next_scene_generation() -> u64 {
 }
 
 impl RenderApp {
-    pub(super) fn prepare_frame_state_for_render(&mut self) {
+    pub(super) fn prepare_frame_state_for_render(&mut self, frame: u64) {
         self.render_dirty_models();
         self.render_dirty_documents(romacs_display_protocol::frame_time::observe_platform_now().into_instant());
         romacs_display_protocol::meter::spent(super::frame_cost::SCENES, || {
-            self.prepare_page_scenes();
+            self.prepare_page_scenes(frame);
             self.process_shader_surfaces();
-            self.render_page_scenes();
+            self.render_page_scenes(frame);
         });
         self.synchronize_image_residency();
         self.evict_images();

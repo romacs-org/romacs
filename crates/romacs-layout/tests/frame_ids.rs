@@ -62,7 +62,7 @@ fn alternating_roots_keep_their_own_ids_and_children() {
     assert_root(&retained, 7, 2);
     // Point moved: the retained windows with their cursors placed anew.
     let mut moved = (*a).clone();
-    moved.windows[0].snapshot.point_byte = 4;
+    std::sync::Arc::make_mut(&mut moved.windows[0].snapshot).point_byte = 4;
     let (moved, _) = engine.layout_frame(&Rc::new(moved), 3, None).unwrap();
     assert_root(&moved, 7, 3);
     // Another root is laid out anew, never as the last root's retained frame.

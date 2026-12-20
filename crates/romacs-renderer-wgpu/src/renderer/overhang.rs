@@ -14,7 +14,7 @@ use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::vertex::CoverageGlyphInstance;
 use super::GlyphRenderStats;
 use super::clip::clip_geometry;
-use super::dynamic_buffer::FrameVertexArena;
+use super::dynamic_buffer::VertexUpload;
 
 /// Glyph quads in draw order, and the runs of them on one atlas page.
 pub(super) struct PageRuns<T> {
@@ -71,22 +71,18 @@ impl<T> PageRuns<T> {
     }
 }
 
-/// Where page runs draw from: an arena of the vertex type their quads cast to.
-pub(super) type RunArena<'a, V> = (&'a wgpu::Device, &'a wgpu::Queue, &'a mut FrameVertexArena<V>);
-
-/// Draw RUNS through PIPELINE from ARENA, one DRAW per run of quads on one
+/// Draw RUNS through PIPELINE from UPLOAD, one DRAW per run of quads on one
 /// atlas page (given the pass and the run's quads); the pass's bind group 0
 /// is the caller's.
-pub(super) fn draw_page_runs<T: bytemuck::Pod, V: bytemuck::Pod>(
+pub(super) fn draw_page_runs<T>(
     pass: &mut wgpu::RenderPass<'_>,
     pipeline: &wgpu::RenderPipeline,
     runs: &PageRuns<T>,
-    (device, queue, arena): RunArena<'_, V>,
+    upload: Option<&VertexUpload>,
     (atlas, stats): (&WgpuGlyphAtlas, &mut GlyphRenderStats),
     draw: impl Fn(&mut wgpu::RenderPass<'_>, Range<u32>),
 ) {
-    let Some(upload) = arena.upload(device, queue, bytemuck::cast_slice(&runs.quads)) else { return };
-    stats.glyph_vertex_buffer_creations += 1;
+    let Some(upload) = upload else { return };
     pass.set_pipeline(pipeline);
     pass.set_vertex_buffer(0, upload.buffer_slice());
     for (entry, quads) in runs.runs() {

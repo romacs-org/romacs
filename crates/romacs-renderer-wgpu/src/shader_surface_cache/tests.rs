@@ -1,6 +1,6 @@
 //! Tests for `ShaderSurfaceCache`, focused on DPI rescale on monitor change.
 
-use super::ShaderSurfaceCache;
+use super::{ShaderRate, ShaderSurfaceCache};
 use crate::image_cache::ImageCache;
 use crate::shader_surface::SurfaceShaderLanguage;
 
@@ -143,7 +143,7 @@ fn rescale_leaves_pixel_surfaces_untouched() {
 }
 
 #[test]
-fn active_animation_max_fps_takes_max_cap_and_uncapped_forces_full_rate() {
+fn shader_demand_takes_max_cap_and_uncapped_forces_full_rate() {
     let Some((device, _queue)) = try_device() else {
         eprintln!("skipping: no headless wgpu adapter");
         return;
@@ -173,7 +173,7 @@ fn active_animation_max_fps_takes_max_cap_and_uncapped_forces_full_rate() {
     };
 
     // Nothing composited yet → no sustained animation demand.
-    assert_eq!(cache.active_animation_max_fps(), None);
+    assert_eq!(cache.shader_demand(), None);
 
     // Two capped surfaces, both composited → highest cap wins.
     if !make(&mut cache, 1, Some(10)) {
@@ -183,12 +183,12 @@ fn active_animation_max_fps_takes_max_cap_and_uncapped_forces_full_rate() {
     assert!(make(&mut cache, 2, Some(30)));
     cache.mark_drawn(1);
     cache.mark_drawn(2);
-    assert_eq!(cache.active_animation_max_fps(), Some(30));
+    assert_eq!(cache.shader_demand(), Some(ShaderRate::Capped(30)));
 
-    // An uncapped active surface forces the full display rate (None).
+    // An uncapped active surface forces the full display rate.
     assert!(make(&mut cache, 3, None));
     cache.mark_drawn(3);
-    assert_eq!(cache.active_animation_max_fps(), None);
+    assert_eq!(cache.shader_demand(), Some(ShaderRate::Display));
 }
 
 /// SOL-REVIEW-3 SHOULD 1: a full-render-only workload (no retained build

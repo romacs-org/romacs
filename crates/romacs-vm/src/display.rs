@@ -88,7 +88,7 @@ pub(super) struct DisplayState {
     /// an unpruned map would grow for the life of the VM once windows start
     /// churning.
     #[snapshot(fresh)]
-    previous: BTreeMap<u64, WindowSnapshot>,
+    previous: BTreeMap<u64, std::sync::Arc<WindowSnapshot>>,
     /// Per window id, what its last full snapshot read (`ShownKey`), for
     /// GNU's redisplay shortcuts (`Vm::reuse_shown`).
     #[snapshot(fresh)]
@@ -311,18 +311,33 @@ pub fn cursor_colour(snapshot: &romacs_layout_input::FrameSnapshot) -> romacs_di
     romacs_display_protocol::Color::from_pixel(u32::from_be_bytes([0, r, g, b]))
 }
 
-/// ANIMATIONS on the rows ENDS laid their windows out in: an anchored one
-/// (a working thread) on the row its anchor is laid on, and dropped where
-/// no laid row shows it; any other as it is.
+/// Only animations of windows laid out in this scene. Anchored animations
+/// also require a laid row showing their anchor.
 #[must_use]
 pub fn placed_animations(
     animations: &[(u64, romacs_display_protocol::text_animation::TextAnimation)],
     ends: &[romacs_layout_input::WindowEnd],
 ) -> Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)> {
     animations.iter().filter_map(|(id, animation)| {
-        if animation.anchor.is_none() { return Some((*id, animation.clone())); }
         let end = ends.iter().find(|end| end.id == animation.window)?;
+        if animation.anchor.is_none() { return Some((*id, animation.clone())); }
         let rows: Vec<(usize, f32, f32)> = end.rows.iter().map(|row| (row.start, row.y, row.height)).collect();
         animation.placed(&rows, end.end, end.origin_y).map(|placed| (*id, placed))
     }).collect()
+}
+
+#[test]
+fn a_logo_belongs_only_to_the_scene_that_laid_out_its_window() {
+    use romacs_display_protocol::text_animation::{LogoColours, TextAnimation, TextAnimationKind};
+    let logo = TextAnimation {
+        window: 7, top: 0, cols: 80, rows: 24, anchor: None, rise: None, row_byte: None,
+        fps: 25, moving: true, still: false,
+        kind: TextAnimationKind::Logo { cell_aspect: 0.5, epoch: 1, colours: LogoColours::default() },
+    };
+    let end = |id| romacs_layout_input::WindowEnd {
+        id, end: 0, visible_end: 0, body_height: 400.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
+    };
+    let animations = vec![(1, logo)];
+    assert!(placed_animations(&animations, &[end(8)]).is_empty());
+    assert_eq!(placed_animations(&animations, &[end(6), end(7)]), animations);
 }

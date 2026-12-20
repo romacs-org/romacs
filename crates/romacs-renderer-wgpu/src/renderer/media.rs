@@ -44,7 +44,8 @@ impl WgpuRenderer {
     /// Create a shader surface from user WGSL. The composite bind group uses
     /// the image cache's layout/sampler so the inline-media phase can draw it
     /// with the shared image pipeline. Texture is allocated at physical
-    /// resolution (logical size x current scale factor).
+    /// resolution. Shared surfaces follow the renderer's scale. An explicit
+    /// scene scale stays fixed until its owning window replaces the input.
     ///
     /// # Errors
     /// Returns the shader validation, pipeline creation or size error.
@@ -60,6 +61,7 @@ impl WgpuRenderer {
         fps: Option<u32>,
         channel0: Option<u32>,
         recreatable: bool,
+        scene_scale: Option<f32>,
     ) -> Result<(), String> {
         let layout = self.caches.image.bind_group_layout();
         let sampler = self.caches.image.sampler();
@@ -74,11 +76,14 @@ impl WgpuRenderer {
             uniforms,
             width,
             height,
-            self.scale_factor,
+            scene_scale.unwrap_or(self.scale_factor),
             animate,
             fps,
             channel0,
         )?;
+        if scene_scale.is_some() {
+            self.caches.surface.pin_scene_input(id);
+        }
         self.register_surface_bytes(id, width_px, height_px, recreatable);
         Ok(())
     }
@@ -246,21 +251,9 @@ impl WgpuRenderer {
             .render_pending(&self.device, &self.queue, sample);
     }
 
-    /// Whether any animated shader surface was composited recently — drives
-    /// `DemandReason::ShaderSurface` pacing.
-    pub fn has_active_shader_surfaces(&self) -> bool {
-        self.caches.surface.has_active_surfaces()
-    }
-
-    /// The cadence the `DemandReason::ShaderSurface` demand should run at,
-    /// given the window's display refresh as the ceiling: the max of the
-    /// active surfaces' `:fps` caps (uncapped active surfaces force full
-    /// rate), clamped to `[1, display_rate]`.
-    pub fn shader_surface_demand_rate(&self, display_rate: u32) -> u32 {
-        let ceiling = display_rate.max(1);
-        match self.caches.surface.active_animation_max_fps() {
-            Some(cap) => cap.clamp(1, ceiling),
-            None => ceiling,
-        }
+    /// One process-wide shader demand, before applying each monitor's ceiling.
+    #[must_use]
+    pub fn shader_surface_demand(&self) -> Option<crate::shader_surface_cache::ShaderRate> {
+        self.caches.surface.shader_demand()
     }
 }

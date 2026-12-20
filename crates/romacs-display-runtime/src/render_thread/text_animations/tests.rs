@@ -1,6 +1,8 @@
 use super::*;
 use romacs_display_protocol::text_animation::{LogoColours, TextAnimationKind};
 
+const RATE: Option<NonZeroU16> = NonZeroU16::new(60);
+
 fn logo(moving: bool, epoch: u64) -> TextAnimation {
     TextAnimation { window: 1, top: 0, cols: 10, rows: 4, anchor: None, rise: None, row_byte: None, fps: 25, moving, still: false,
                     kind: TextAnimationKind::Logo { cell_aspect: 0.5, epoch, colours: LogoColours::default() } }
@@ -11,20 +13,20 @@ fn motion_is_paced_capped_and_never_caught_up() {
     let mut animations = TextAnimations::default();
     let start = Instant::now();
     animations.replace(vec![(1, logo(true, 0))]);
-    assert_eq!(animations.deadline(start), Some(start));
-    assert!(animations.tick(start), "the first frame is a still one");
+    assert_eq!(animations.deadline(start, None), Some(start));
+    assert!(animations.tick(start, None), "the first frame is a still one");
     assert_eq!(animations.running[&1].moved.abs().to_bits(), 0);
-    assert!(!animations.tick(start + Duration::from_millis(10)), "not yet due");
-    assert!(animations.tick(start + Duration::from_millis(40)));
+    assert!(!animations.tick(start + Duration::from_millis(10), None), "not yet due");
+    assert!(animations.tick(start + Duration::from_millis(40), None));
     assert!((animations.running[&1].moved - 0.04).abs() < 1e-9);
     // A late frame advances at most 80ms.
-    assert!(animations.tick(start + Duration::from_secs(5)));
+    assert!(animations.tick(start + Duration::from_secs(5), None));
     assert!((animations.running[&1].moved - 0.12).abs() < 1e-9);
     // Unfocused: no deadline; refocused: a still frame, then on.
     animations.focus(false);
-    assert_eq!(animations.deadline(start + Duration::from_secs(6)), None);
+    assert_eq!(animations.deadline(start + Duration::from_secs(6), None), None);
     animations.focus(true);
-    assert!(animations.tick(start + Duration::from_mins(1)));
+    assert!(animations.tick(start + Duration::from_mins(1), None));
     assert!((animations.running[&1].moved - 0.12).abs() < 1e-9);
 }
 
@@ -33,10 +35,10 @@ fn a_frame_keeps_motion_unless_it_starts_a_new_epoch_and_drops_what_it_omits() {
     let mut animations = TextAnimations::default();
     let start = Instant::now();
     animations.replace(vec![(1, logo(true, 0))]);
-    animations.tick(start);
-    animations.tick(start + Duration::from_millis(40));
+    animations.tick(start, None);
+    animations.tick(start + Duration::from_millis(40), None);
     animations.replace(vec![(1, logo(false, 0))]);
-    assert_eq!(animations.deadline(start), None, "paused");
+    assert_eq!(animations.deadline(start, None), None, "paused");
     assert!((animations.running[&1].moved - 0.04).abs() < 1e-9);
     animations.replace(vec![(1, logo(true, 1))]);
     assert_eq!(animations.running[&1].moved.abs().to_bits(), 0);
@@ -45,10 +47,11 @@ fn a_frame_keeps_motion_unless_it_starts_a_new_epoch_and_drops_what_it_omits() {
 }
 
 #[test]
-fn an_animated_frame_promises_no_layout_identity() {
+fn cell_painting_invalidates_layout_identity() {
     let mut animations = TextAnimations::default();
     let mut frame = FrameGlyphBuffer::new();
     frame.layout_identity = 7;
+    let mut frame = Arc::new(frame);
     animations.paint(&mut frame);
     assert_eq!(frame.layout_identity, 7, "nothing painted over it");
     animations.replace(vec![(1, logo(true, 0))]);
@@ -67,9 +70,9 @@ fn a_working_thread_moves_by_itself_and_keeps_its_motion_across_states() {
     let mut animations = TextAnimations::default();
     let start = Instant::now();
     animations.replace(vec![(1, thread(Work::Running, 0))]);
-    animations.tick(start);
+    animations.tick(start, None);
     let first = animations.running[&1].animation.cells(0.0);
-    for step in 1..=10 { animations.tick(start + Duration::from_millis(40 * step)); }
+    for step in 1..=10 { animations.tick(start + Duration::from_millis(40 * step), None); }
     let moved = animations.running[&1].moved;
     assert_ne!(animations.running[&1].animation.cells(moved), first, "the render thread alone moves it");
     // Its work changes: its motion goes on; a new epoch starts it over.
@@ -157,15 +160,15 @@ fn a_settled_one_shot_stops_asking_for_frames() {
     let start = Instant::now();
     let flash = TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 100 };
     animations.replace(vec![(1, overlaid(1, flash))]);
-    animations.tick(start);
+    animations.tick(start, RATE);
     let mut now = start;
     for _ in 0..20 {
         now += Duration::from_millis(17);
-        animations.tick(now);
+        animations.tick(now, RATE);
     }
     assert!(animations.running[&1].moved >= 0.1);
-    assert_eq!(animations.deadline(now), None, "settled: no more frames");
-    assert!(!animations.tick(now + Duration::from_secs(1)));
+    assert_eq!(animations.deadline(now, RATE), None, "settled: no more frames");
+    assert!(!animations.tick(now + Duration::from_secs(1), RATE));
 }
 
 #[test]
@@ -175,9 +178,15 @@ fn a_glitching_mark_sleeps_through_its_hold() {
     let start = Instant::now();
     let mark = TextAnimationKind::Mark { style: MarkStyle::Glitch, epoch: 1, colour: [255; 3], accent: [0; 3] };
     animations.replace(vec![(1, overlaid(1, mark))]);
-    animations.tick(start);
-    let next = animations.deadline(start).unwrap();
-    assert!(next - start > Duration::from_millis(100), "a calm hold is one wait, not a frame each 16 ms");
+    let rate = NonZeroU16::new(240);
+    animations.tick(start, rate);
+    let next = animations.deadline(start, rate).unwrap();
+    let hold = Duration::from_millis(1600);
+    assert_eq!(next, start + hold);
+    assert!(animations.tick(next, rate));
+    assert!((animations.running[&1].moved - hold.as_secs_f64()).abs() < 1e-9);
+    assert_eq!(animations.deadline(next, rate), Some(next + Duration::from_nanos(16_666_667)),
+               "the burst follows the busy mark's step even on a 240 Hz display");
 }
 
 #[test]
@@ -186,7 +195,7 @@ fn an_overlay_is_painted_over_its_anchor_and_covers_its_block() {
     let mut animations = TextAnimations::default();
     let mark = TextAnimationKind::Mark { style: MarkStyle::Fade, epoch: 1, colour: [255; 3], accent: [0; 3] };
     animations.replace(vec![(1, overlaid(1, mark))]);
-    let mut frame = window_text(1);
+    let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
     assert!(frame.motion_overlays.is_empty(), "no GPU: its text shows");
     assert_eq!(chars(&frame), "ab R cd");
@@ -200,11 +209,58 @@ fn an_overlay_is_painted_over_its_anchor_and_covers_its_block() {
 }
 
 #[test]
+fn children_only_scan_for_overlays() {
+    let scans = || romacs_display_protocol::call_count::of("animation.visible-windows");
+    let mut animations = TextAnimations::default();
+    let child = window_text(1);
+    let before = scans();
+    assert!(animations.painted_child(&child).is_none());
+    animations.replace(vec![(1, logo(true, 0))]);
+    assert!(animations.painted_child(&child).is_none());
+    animations.finish_paint();
+    assert_eq!(scans(), before);
+    animations.replace(vec![(1, overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
+    assert!(animations.painted_child(&child).is_none());
+    animations.finish_paint();
+    assert_eq!(scans(), before + 1);
+    assert_eq!(animations.drawn(1), Some(Drawn::Cells), "no GPU");
+}
+
+#[test]
+fn a_flash_preserves_only_the_supplied_glyph_identity() {
+    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
+    let flash = overlaid(1, TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 240 });
+    let mut root = window_text(1);
+    root.layout_identity = 7;
+    animations.replace(vec![(1, flash.clone())]);
+    let mut root = Arc::new(root);
+    animations.paint(&mut root);
+    assert_eq!(root.motion_overlays.len(), 1);
+    assert_eq!(chars(&root), "ab R cd");
+    assert_eq!(root.layout_identity, 7);
+    let mut changed = Arc::new(window_text(1));
+    animations.paint(&mut changed);
+    assert_eq!(changed.layout_identity, 0, "a prior change stays invalidated");
+
+    let beacon = overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
+    for other in [beacon, logo(true, 0)] {
+        let mut mixed = window_text(1);
+        mixed.layout_identity = 7;
+        animations.replace(vec![(1, other), (2, flash.clone())]);
+        let mut mixed = Arc::new(mixed);
+        animations.paint(&mut mixed);
+        assert_eq!(mixed.layout_identity, 0);
+    }
+}
+
+#[test]
 fn a_child_frame_is_painted_on_a_copy_and_the_root_skips_its_window() {
     let mut animations = TextAnimations { dynamic: true, ..Default::default() };
     animations.replace(vec![(1, overlaid(2, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
-    let mut root = window_text(1);
+    let retained = Arc::new(window_text(1));
+    let mut root = Arc::clone(&retained);
     animations.paint(&mut root);
+    assert!(Arc::ptr_eq(&retained, &root));
     assert!(root.motion_overlays.is_empty(), "the root does not show window 2");
     assert_eq!(animations.painted_child(&root), None);
     let child = window_text(2);
@@ -219,13 +275,13 @@ fn a_halted_overlay_shows_its_still_form() {
     let flash = TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 240 };
     animations.replace(vec![(1, overlaid(1, flash))]);
     let start = Instant::now();
-    animations.tick(start);
-    animations.tick(start + Duration::from_millis(50));
-    let mut frame = window_text(1);
+    animations.tick(start, RATE);
+    animations.tick(start + Duration::from_millis(50), RATE);
+    let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
     assert!(!frame.motion_overlays[0].still, "mid-flash, moving");
     animations.focus(false);
-    let mut frame = window_text(1);
+    let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
     assert!(frame.motion_overlays[0].still, "unfocused: its still form, not a frozen wash");
 }
@@ -237,24 +293,60 @@ fn a_clipped_overlay_stops_asking_for_frames_until_it_shows_again() {
     let mut animations = TextAnimations { dynamic: true, ..Default::default() };
     animations.replace(vec![(1, overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
     let start = Instant::now();
-    animations.tick(start);
-    animations.tick(start + Duration::from_millis(40));
+    animations.tick(start, RATE);
+    animations.tick(start + Duration::from_millis(40), RATE);
     let moved = animations.running[&1].moved;
     // Its row placed, but its anchor's glyph cut off the window's side.
     let mut clipped = window_text(1);
     clipped.retain_glyphs(|g| !matches!(g, FrameGlyph::Char { byte: Some(3), .. }));
+    let retained = Arc::new(clipped);
+    let mut clipped = Arc::clone(&retained);
     animations.paint(&mut clipped);
+    assert!(Arc::ptr_eq(&retained, &clipped));
     assert_eq!(animations.drawn(1), Some(Drawn::Hidden));
     let later = start + Duration::from_secs(2);
-    assert_eq!(animations.deadline(later), None, "hidden: no redraws");
-    assert!(!animations.tick(later));
+    assert_eq!(animations.deadline(later, RATE), None, "hidden: no redraws");
+    assert!(!animations.tick(later, RATE));
     assert!((animations.running[&1].moved - moved).abs() < 1e-9, "its motion held");
     // Scrolled back: a still first frame, then on.
-    let mut frame = window_text(1);
+    let mut frame = Arc::new(window_text(1));
     animations.paint(&mut frame);
-    assert_eq!(animations.deadline(later), Some(later));
-    assert!(animations.tick(later));
+    assert_eq!(animations.deadline(later, RATE), Some(later));
+    assert!(animations.tick(later, RATE));
     assert!((animations.running[&1].moved - moved).abs() < 1e-9, "never caught up");
+}
+
+#[test]
+fn clipping_every_character_stops_a_placed_beacon_even_on_its_first_frame() {
+    let mut animations = TextAnimations { dynamic: true, ..Default::default() };
+    let mut beacon = overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
+    beacon.cols = 1;
+    let placed = beacon.placed(&[(0, 0.0, 16.0)], 4, 100.0).unwrap();
+    let mut clipped = window_text(1);
+    clipped.retain_glyphs(|g| !matches!(g, FrameGlyph::Char { .. }));
+    let clipped = Arc::new(clipped);
+    let mut now = Instant::now();
+    for pass in 0..2 {
+        animations.replace(vec![(1, placed.clone())]);
+        let moved = animations.running[&1].moved;
+        let mut frame = Arc::clone(&clipped);
+        animations.paint(&mut frame);
+        animations.finish_paint();
+        assert!(Arc::ptr_eq(&frame, &clipped));
+        assert_eq!(animations.drawn(1), Some(Drawn::Hidden), "pass {pass}");
+        now += Duration::from_secs(2);
+        assert!(!animations.needs_display_rate());
+        assert_eq!(animations.deadline(now, RATE), None);
+        assert!(!animations.tick(now, RATE));
+
+        animations.paint(&mut Arc::new(window_text(1)));
+        animations.finish_paint();
+        assert!(animations.tick(now, RATE));
+        assert_eq!(animations.running[&1].moved.to_bits(), moved.to_bits(), "still first");
+        now += Duration::from_millis(40);
+        assert!(animations.tick(now, RATE));
+        assert!(animations.running[&1].moved > moved);
+    }
 }
 
 /// A child frame moved wholly off its parent is skipped before painting:
@@ -268,18 +360,25 @@ fn a_skipped_child_frame_stops_its_overlays_until_it_is_drawn_again() {
     animations.replace(vec![(1, overlaid(2, mark))]);
     let child = window_text(2);
     let start = Instant::now();
-    animations.painted_child(&child).expect("the child shows window 2");
-    animations.tick(start);
-    assert!(animations.deadline(start).is_some(), "drawn: it spins");
-    animations.hide_child(&window_text(1));
-    assert!(animations.deadline(start).is_some(), "another window's child leaves it be");
-    animations.hide_child(&child);
+    let mut root = Arc::new(window_text(1));
+    for now in [start, start + Duration::from_millis(40)] {
+        animations.paint(&mut root);
+        animations.painted_child(&child).expect("the child shows window 2");
+        assert!(animations.painted_child(&window_text(3)).is_none());
+        animations.finish_paint();
+        assert!(animations.tick(now, RATE));
+    }
+    assert!((animations.running[&1].moved - 0.04).abs() < 1e-9, "a live child keeps spinning");
+    animations.paint(&mut root);
+    animations.finish_paint();
     assert_eq!(animations.drawn(1), Some(Drawn::Hidden));
     let later = start + Duration::from_secs(1);
-    assert_eq!(animations.deadline(later), None, "offscreen: no 60 Hz frames");
-    assert!(!animations.tick(later));
+    assert_eq!(animations.deadline(later, RATE), None, "offscreen: no 60 Hz frames");
+    assert!(!animations.tick(later, RATE));
+    animations.paint(&mut root);
     animations.painted_child(&child).expect("drawn again");
-    assert_eq!(animations.deadline(later), Some(later), "back in view: a still first frame, then on");
+    animations.finish_paint();
+    assert_eq!(animations.deadline(later, RATE), Some(later), "back in view: a still first frame, then on");
 }
 
 #[test]
@@ -304,16 +403,80 @@ fn the_launch_logo_has_no_fallback_clock_and_retires_at_handoff() {
     launch.kind = TextAnimationKind::LaunchLogo { colours: LogoColours::default() };
     launch.fps = 0;
     animations.replace(vec![(0, launch)]);
-    assert_eq!(animations.deadline(now), None, "no GPU placement, no frame demand");
+    assert_eq!(animations.deadline(now, RATE), None, "no GPU placement, no frame demand");
     let mut scene = PageScene::new();
     scene.shown = Some(kurbo::Rect::new(0.0, 0.0, 200.0, 180.0));
     animations.running.get_mut(&0).unwrap().scene = Some(scene);
-    assert!(animations.tick(now));
+    assert!(animations.tick(now, RATE));
     animations.occlude(true);
-    assert_eq!(animations.deadline(now), None);
+    assert_eq!(animations.deadline(now, RATE), None);
     animations.occlude(false);
-    assert!(animations.tick(now));
-    animations.replace(vec![]);
-    assert_eq!(animations.deadline(now), None);
-    assert_eq!(animations.take_retired().len(), 1);
+    assert!(animations.tick(now, RATE));
+    let retired = animations.replace(vec![]);
+    assert_eq!(animations.deadline(now, RATE), None);
+    assert_eq!(retired.len(), 1);
+}
+
+#[test]
+fn gpu_motion_follows_its_root_through_late_wakes_monitor_and_focus_changes() {
+    use crate::render_thread::frame_windows::GuiFrameWindowState;
+    let start = Instant::now();
+    let mut slow = GuiFrameWindowState::pending(1, 320, 200, String::new());
+    let mut fast = GuiFrameWindowState::pending(2, 320, 200, String::new());
+    let rate = |window: &GuiFrameWindowState| {
+        NonZeroU16::new(if window.render.emacs_frame_id == 1 { 120 } else { 240 }).unwrap()
+    };
+    let period = frame_interval(rate(&fast));
+    let scene = &mut slow.render.compositor.text_animations;
+    scene.replace(vec![(1, logo(true, 0))]);
+    let mut page = PageScene::new();
+    page.shown = Some(kurbo::Rect::new(0.0, 0.0, 100.0, 80.0));
+    scene.running.get_mut(&1).unwrap().scene = Some(page);
+    let child = window_text(3);
+    let overlays = &mut fast.render.compositor.text_animations;
+    overlays.dynamic = true;
+    overlays.replace(vec![(1, overlaid(3, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] }))]);
+    assert!(overlays.painted_child(&child).is_some());
+    let slow_due = start + frame_interval(rate(&slow));
+    assert_eq!(service_window(&mut slow, start, rate), Some(slow_due));
+    assert_eq!(service_window(&mut fast, start, rate), Some(start + period));
+    slow.render.begin_presentable_render();
+    fast.render.begin_presentable_render();
+    let late = start + Duration::from_millis(6);
+    assert_eq!(service_window(&mut slow, late, rate), Some(slow_due));
+    assert_eq!(service_window(&mut fast, late, rate), Some(start + period * 2));
+    assert!(!slow.render.compositor.dirty && fast.render.compositor.dirty);
+    assert_eq!(service_window(&mut fast, late, |_| rate(&slow)), Some(slow_due));
+    fast.render.compositor.occlude_animations(true);
+    let exposed = start + Duration::from_secs(2);
+    assert_eq!(service_window(&mut fast, exposed, |_| panic!("occluded")), None);
+    fast.render.compositor.occlude_animations(false);
+    assert_eq!(service_window(&mut fast, exposed, rate), Some(exposed + period));
+    assert!((fast.render.compositor.text_animations.running[&1].moved - 0.006).abs() < 1e-9);
+    fast.render.compositor.focus_animations(false);
+    let resume = start + Duration::from_secs(3);
+    assert_eq!(service_window(&mut fast, resume, |_| panic!("unfocused")), None);
+    fast.render.compositor.focus_animations(true);
+    assert_eq!(service_window(&mut fast, resume, rate), Some(resume + period));
+    assert!((fast.render.compositor.text_animations.running[&1].moved - 0.006).abs() < 1e-9);
+    let overlays = &mut fast.render.compositor.text_animations;
+    overlays.paint(&mut Arc::new(window_text(2)));
+    overlays.finish_paint();
+    assert_eq!(service_window(&mut fast, resume, |_| panic!("hidden")), None);
+}
+
+#[test]
+fn failed_scenes_fall_back_to_cells_without_reading_the_monitor() {
+    let mut app = crate::render_thread::runtime_tests::make_test_app();
+    let window = app.frame_windows.primary_window_mut().unwrap();
+    let start = Instant::now();
+    assert_eq!(service_window(window, start, |_| panic!("idle")), None);
+    let animations = &mut window.render.compositor.text_animations;
+    animations.replace(vec![(1, logo(true, 0))]);
+    let mut page = PageScene::new();
+    page.shown = Some(kurbo::Rect::new(0.0, 0.0, 100.0, 80.0));
+    page.failed = true;
+    animations.running.get_mut(&1).unwrap().scene = Some(page);
+    assert_eq!(service_window(window, start, |_| panic!("cells")), Some(start + Duration::from_millis(40)));
+    assert_eq!(app.service_text_animations(start), None, "pending native window");
 }
