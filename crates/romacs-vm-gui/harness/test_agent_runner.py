@@ -65,6 +65,12 @@ def workflow(args, name, base):
     if name == 'exits-3':
         # Its result written, its process then fails (a teardown's crash).
         atexit.register(os._exit, 3)
+    if name == 'ok-none':
+        return {'ok': None, 'base': str(base)}
+    if name == 'ok-zero':
+        return {'ok': 0, 'base': str(base)}
+    if name == 'skipped':
+        return {'ok': None, 'skipped': 'no user bus', 'base': str(base)}
     ran = json.loads((base / 'ran').read_text())
     (base / 'ran').write_text(json.dumps({**ran, 'ended': time.time()}))
     return {'ok': not name.startswith('bad'), 'base': str(base)}
@@ -192,6 +198,22 @@ class Run(unittest.TestCase):
         self.assertIs(summary['leaves']['ok'], False)
         self.assertFalse(alive(left))
         self.assertNotIn('outlived', summary['good'])
+
+    def test_non_boolean_ok_fails_while_explicit_skip_passes(self):
+        status, _, summary = self.run_all(['ok-none', 'ok-zero', 'good'], 2)
+        self.assertEqual(status, 1)
+        self.assertIs(summary['ok-none']['ok'], False)
+        self.assertIs(summary['ok-zero']['ok'], False)
+        self.assertEqual(agent_runner.report(summary), {'status': 'FAIL', 'failed': ['ok-none', 'ok-zero']})
+        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'skip'
+        with contextlib.redirect_stdout(io.StringIO()):
+            skip_status = agent_runner.run(['skipped', 'good'], workflow, sweep, types.SimpleNamespace(jobs=2), out)
+        skip_summary = json.loads((out / 'summary.json').read_text())
+        self.assertEqual(skip_status, 0)
+        self.assertIsNone(skip_summary['skipped']['ok'])
+        self.assertEqual(json.loads((out / 'report.json').read_text()), {'status': 'PASS', 'failed': []})
+        self.assertEqual(agent_runner.report({'bad': {'ok': []}, 'raw': 'nope'}),
+                         {'status': 'FAIL', 'failed': ['bad', 'raw']})
 
     def test_all_passing(self):
         for jobs in (1, 3):

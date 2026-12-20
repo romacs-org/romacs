@@ -39,9 +39,15 @@ def default_jobs():
     return int(os.environ.get('ROMACS_AGENT_JOBS', '2'))
 
 
+def passed(result):
+    """True for an explicit boolean pass or an intentional skip."""
+    return isinstance(result, dict) and (result.get('ok') is True
+                                         or (result.get('ok') is None and bool(result.get('skipped'))))
+
+
 def report(results):
     """What romacs-check reads of a live harness, from RESULTS in order."""
-    failed = [name for name, result in results.items() if result.get('ok') is False]
+    failed = [name for name, result in results.items() if not passed(result)]
     return {'status': 'FAIL' if failed else 'PASS', 'failed': failed}
 
 
@@ -75,10 +81,12 @@ def end_group(pgid, seconds=10):
 
 def outcome(written, code):
     """A workflow's result from what its process WROTE (None: nothing) and its exit CODE."""
-    if code == 0 and written is not None:
-        return written
-    failed = {**(written or {}), 'ok': False, 'exit_code': code}
-    return failed if written is not None else {**failed, 'error': f'its process ended (exit code {code}) with no result'}
+    if code == 0 and isinstance(written, dict):
+        if type(written.get('ok')) is bool or (written.get('ok') is None and bool(written.get('skipped'))):
+            return written
+        return {**written, 'ok': False, 'error': f'non-boolean ok: {written.get("ok")!r}'}
+    failed = {**(written if isinstance(written, dict) else {}), 'ok': False, 'exit_code': code}
+    return failed if isinstance(written, dict) else {**failed, 'error': f'its process ended (exit code {code}) with no result'}
 
 
 def isolated(workflow, sweep, args, name, base):

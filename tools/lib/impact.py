@@ -207,8 +207,12 @@ QUIET = re.compile(
 # crates/ is also read by Rust, and deliberately stays on the Rust path.
 DESKTOP_TEST = 'tools/tests/test_install_desktop.py'
 AGENTBENCH_TEST = 'crates/romacs-vm-gui/harness/agentbench/test_agentbench.py'
+AGENT_RUNNER_TEST = 'crates/romacs-vm-gui/harness/test_agent_runner.py'
+SCENE_HELPERS_TEST = 'crates/romacs-vm-gui/harness/test_scene_helpers.py'
 PYTHON_ONLY = {
     AGENTBENCH_TEST: (AGENTBENCH_TEST,),
+    AGENT_RUNNER_TEST: (AGENT_RUNNER_TEST,),
+    SCENE_HELPERS_TEST: (SCENE_HELPERS_TEST,),
     'tools/install-desktop': (DESKTOP_TEST,),
     'assets/romacs.desktop': (DESKTOP_TEST,),
     'tools/install.sh': ('tools/tests/test_install.py', 'tools/tests/test_cef_packaging.py'),
@@ -390,10 +394,8 @@ def includers(support, sources, tests_dir):
     return {p for p in found if '/support/' not in p and p.count('/') == tests_dir.count('/')}
 
 
-def harness_users(changed, root):
-    """The live harnesses (HARNESSES and the rules' names) whose script is
-    CHANGED (a module of HARNESS_DIR) or imports it, directly or not.
-    The stage harnesses measure shared scenarios, so either selects both."""
+def harness_importers(changed, root):
+    """Module stems under HARNESS_DIR that are CHANGED or transitively import it."""
     harness = root / HARNESS_DIR
     modules = {p.stem: p.read_text(errors='replace') for p in harness.glob('*.py')}
     wanted, found = {pathlib.PurePosixPath(changed).stem}, set()
@@ -402,9 +404,24 @@ def harness_users(changed, root):
         found.add(name)
         pattern = re.compile(rf'^\s*(?:import\s+{re.escape(name)}\b|from\s+{re.escape(name)}\s+import\b)', re.M)
         wanted |= {m for m, text in modules.items() if m not in found and pattern.search(text)}
+    return found
+
+
+def harness_users(changed, root):
+    """The live harnesses (HARNESSES and the rules' names) whose script is
+    CHANGED (a module of HARNESS_DIR) or imports it, directly or not.
+    The stage harnesses measure shared scenarios, so either selects both."""
+    found = harness_importers(changed, root)
     names = set(HARNESSES) | {name for _, name in HARNESS_RULES}
     users = {m[:-len('_live')] for m in found if m.endswith('_live') and m[:-len('_live')] in names}
     return users.union(STAGE_HARNESSES) if users.intersection(STAGE_HARNESSES) else users
+
+
+def harness_rust_tests(changed, root):
+    """Rust test paths (python_tests.ELSEWHERE) owning harness test modules that import CHANGED."""
+    import python_tests
+    return sorted({python_tests.ELSEWHERE[f'{HARNESS_DIR}{m}.py']
+                   for m in harness_importers(changed, root) if f'{HARNESS_DIR}{m}.py' in python_tests.ELSEWHERE})
 
 
 # python_contract.rs exercises the GNU runner over its tree. The SVG extent
@@ -518,6 +535,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 name = pathlib.PurePosixPath(path).name
                 named = sorted(p for p, text in sources.items() if name in text)
                 used = harness_users(path, root) if path.startswith(HARNESS_DIR) and path.endswith('.py') else set()
+                named = sorted(set(named) | (set(harness_rust_tests(path, root))
+                                             if path.startswith(HARNESS_DIR) and path.endswith('.py') else set()))
                 for harness in sorted(used):
                     harnesses.setdefault(harness, f'{path} changed')
                 for user in named:

@@ -98,4 +98,4 @@ jobs:
             external_surfaces:: fileio:: filesave:: gc_payload:: line_events:: \
             process_attributes_darwin:: scaling_fixes:: scanner:: sysname:: world_trace:: \
             --skip line_events::a_quit_stops_between_runs_after_batching_starts
-          cargo test --locked -p romacs-vm --test gnu -- o7m_frozen_code::
+          cargo test --locked -p romacs-vm --test o7m_frozen_code

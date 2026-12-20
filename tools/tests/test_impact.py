@@ -562,6 +562,17 @@ class Select(unittest.TestCase):
             result = self.select(path, landing=True)
             self.assertFalse(result['everything'] or result['packages'])
             self.assertEqual(set(result['files']), {'romacs-vm-gui::' + target})
+        metadata = impact.metadata_of(ROOT)
+        scene = impact.select([impact.HARNESS_DIR + 'scene_helpers.py'], ROOT, metadata, landing=True)
+        self.assertTrue({'romacs-vm-gui::fileio_observer', 'romacs-vm-gui::find_file'} <= scene['files'].keys())
+        self.assertFalse(scene['packages'])
+        fileio = impact.select([impact.HARNESS_DIR + 'fileio_live.py'], ROOT, metadata, landing=True)
+        self.assertEqual(set(fileio['files']), {'romacs-vm-gui::fileio_observer'})
+        self.assertFalse(fileio['packages'] or fileio['harnesses'])
+        for test in (impact.AGENT_RUNNER_TEST, impact.SCENE_HELPERS_TEST):
+            only = self.select(test, landing=True)
+            self.assertEqual(only['python'], [test])
+            self.assertFalse(only['packages'] or only['files'])
 
     def test_scaling_and_codegen_obey_the_same_gate(self):
         entries = (('romacs-vm-gui::all', 'scaling::batch'), ('romacs-vm-gui::scaling', 'batch'), ('romacs-vm-gui', 'unit'))
