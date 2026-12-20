@@ -195,6 +195,17 @@ name and the empty query are answered at once."
            (and (romacs-dev-guide-search-done-p search)
                 (list (romacs-dev-guide-search-result search limit))))))))))
 
+(declare-function romacs-lint-code "romacs-lint-snippet" (code))
+
+(defun romacs-mcp-dev--lint (arguments)
+  "Check the Lisp snippet in ARGUMENTS without evaluating it."
+  (romacs-mcp-check-instance arguments)
+  (let ((code (gethash "code" arguments)))
+    (when (> (string-bytes code) 4096)
+      (user-error "code exceeds 4096 UTF-8 bytes"))
+    (require 'romacs-lint-snippet)
+    (romacs-lint-code code)))
+
 (defun romacs-mcp-dev--usage (arguments)
   "This session's errors and slow commands since the time ARGUMENTS give
 \(`romacs-usage-query')."
@@ -219,6 +230,11 @@ name and the empty query are answered at once."
                          ("worktree" . "string") ("trunk" . "string"))
                        nil)
    #'romacs-mcp-dev--guide (romacs-mcp--object "readOnlyHint" t))
+  (romacs-mcp-register-tool
+   "romacs_lint"
+   "Check Lisp code (up to 4096 UTF-8 bytes) without execution or macroexpansion. Checks direct calls and defuns, suggests owners and tentative worker candidates, and reports skipped macros. Returns findings (rule, level, line of the top-level form, symbol, message) and truncated."
+   (romacs-mcp--schema '(("instance" . "string") ("code" . "string")) '("code"))
+   #'romacs-mcp-dev--lint (romacs-mcp--object "readOnlyHint" t))
   (romacs-mcp-register-tool
    "romacs_usage_query"
    "This session's command errors and slow commands, from its usage log, grouped so a storm is one row: errors by command, mode and error symbol (count, first, last, the latest message, a backtrace when logged), slow commands by command and mode (count, totalMs, maxMs: commands of 100 ms or more; turns, turnMs, redisplayMs, turnMaxMs: turns whose loop and redisplay took 50 ms or more), the largest first, at most limit (20, up to 30) of each with errorGroups and slowGroups the totals. The user's own errors (end or beginning of buffer, C-g, user-error, read-only text) are left out and counted as noise. since: seconds since the epoch, such as an earlier answer's now; only what was logged since then, records without a time counted as undated; malformed counts records whose fields have the wrong types. log is null when the session keeps no usage log (ROMACS_USAGE_LOG unset), and the answer is then empty."
