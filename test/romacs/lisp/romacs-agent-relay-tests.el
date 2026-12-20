@@ -7,6 +7,99 @@
 (require 'romacs-agent)
 (require 'romacs-agent-board-mode)
 
+(ert-deftest romacs-agent-relay-catalog ()
+  (let ((romacs-mcp-tools nil) (romacs-mcp--peers nil)
+        (schema (romacs-mcp--object "type" "object")))
+    (romacs-mcp-register-tool "first" "One" schema #'ignore)
+    (romacs-mcp-register-tool "second" "Two" schema #'ignore)
+    (let ((catalog (romacs-mcp-tool-catalog)))
+      (setq romacs-mcp-tools (reverse romacs-mcp-tools))
+      (romacs-mcp-register-tool "first" "Updated description" schema #'identity)
+      (should (equal catalog (romacs-mcp-tool-catalog)))
+      (romacs-mcp-register-tool "first" "One"
+                                (romacs-mcp--object "type" "object" "additionalProperties" :false)
+                                #'ignore)
+      (should-not (equal catalog (romacs-mcp-tool-catalog))))))
+
+(defun romacs-agent-relay-tests--resume (session)
+  "Check SESSION resumes its own conversation with a Romacs relay."
+  (let ((native (romacs-agent-harness-session session)))
+    (pcase (romacs-agent-harness session)
+      ('codex
+       (let ((request (romacs-agent--codex-thread session 1)))
+         (should (equal "thread/resume" (gethash "method" request)))
+         (should (equal native (gethash "threadId" (gethash "params" request))))
+         (should (member "--reconnect" (romacs-agent--relay-args session)))))
+      ('claude
+       (let ((argv (romacs-agent--claude-argv session t)))
+         (should (equal native (cadr (member "--resume" argv))))
+         (should (member "--mcp-config" argv))))
+      ('agy
+       (let* ((request (romacs-agent--agy-session-request session 1))
+              (params (gethash "params" request)))
+         (should (equal "session/resume" (gethash "method" request)))
+         (should (equal native (gethash "sessionId" params)))
+         (should (equal "romacs" (gethash "name" (aref (gethash "mcpServers" params) 0)))))))))
+
+(defun romacs-agent-relay-tests--busy (session item)
+  "Keep SESSION's live work when refresh would stop a worker."
+  (setf (romacs-agent-subagents session) (make-hash-table :test #'equal))
+  (puthash "child" '(:state "running") (romacs-agent-subagents session))
+  (romacs-agent--dispatch session)
+  (clrhash (romacs-agent-subagents session))
+  (puthash "approval" t (romacs-agent-approvals session))
+  (romacs-agent--dispatch session)
+  (clrhash (romacs-agent-approvals session))
+  (setf (romacs-agent-item-held item) t)
+  (romacs-agent--dispatch session)
+  (setf (romacs-agent-item-held item) nil))
+
+(defun romacs-agent-relay-tests--tools (harness root)
+  "Restore HARNESS under ROOT and change its advertised tools."
+  (let* ((name (symbol-name harness))
+         (original (romacs-agent-relay-tests--session name))
+         (dir (romacs-agent-dir original))
+         (romacs-mcp-tools nil)
+         (romacs-mcp--peers nil))
+    (setf (romacs-agent-harness original) harness
+          (romacs-agent-provider original) name
+          (romacs-agent-cwd original) root
+          (romacs-agent-harness-session original) "conversation")
+    (romacs-agent--manifest original (list name))
+    (let* ((manifest (romacs-agent--manifest-of original))
+           (session (romacs-agent--of-manifest dir manifest))
+           (item (romacs-agent-item "next"))
+           (connection (make-pipe-process :name "tool-test" :noquery t))
+           (starts 0))
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-agent--relaunch)
+                     (lambda (s) (should (eq session s)) (cl-incf starts)))
+                    ((symbol-function 'romacs-agent--dispatch-one) #'ignore))
+            (setf (romacs-agent-connection session) connection
+                  (romacs-agent-caught-up session) t
+                  (romacs-agent-driver-state session) (list :ready t)
+                  (romacs-agent-state session) 'idle
+                  (romacs-agent-queue session) (list item))
+            (romacs-agent--dispatch session)
+            (should (zerop starts))
+            (romacs-mcp-register-tool "added" "New tool" (romacs-mcp--object "type" "object") #'ignore)
+            (romacs-agent-relay-tests--busy session item)
+            (should (zerop starts))
+            (dolist (state '(running waiting-approval idle))
+              (setf (romacs-agent-state session) state)
+              (romacs-agent--dispatch session)
+              (should (= starts (if (eq state 'idle) 1 0))))
+            (should (eq item (car (romacs-agent-queue session))))
+            (romacs-agent-relay-tests--resume session)
+            (remhash "toolCatalog" manifest)
+            (should (eq 'unknown (romacs-agent-restored-tools (romacs-agent--of-manifest dir manifest)))))
+        (delete-process connection)))))
+
+(ert-deftest romacs-agent-relay-restored-tools ()
+  (dolist (harness '(codex claude agy))
+    (romacs-agent-relay-tests--with-runtime
+     (lambda (root) (romacs-agent-relay-tests--tools harness root)))))
+
 (defun romacs-agent-relay-tests--with-runtime (body)
   "Call BODY with the path of a private runtime and session state."
   (let* ((root (make-temp-file "/var/tmp/p2-" t))

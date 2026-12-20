@@ -324,6 +324,7 @@ began: the error then reaches that caller too."
                                       (romacs-agent--segments-object (romacs-agent-segments session))
                                     :null)
                        "created" (float-time) "argv" (vconcat argv)
+                       "toolCatalog" (romacs-mcp-tool-catalog)
                        "unit" (or (romacs-agent-unit session) :null)
                        "options" (romacs-agent--options-object (romacs-agent-options session))
                        "switch" (romacs-agent--switch-object session)
@@ -411,7 +412,8 @@ to it."
       (setf (romacs-agent-unit session) nil))
     ;; It numbers its records from now on: notes wait for it to attach.
     (puthash (romacs-agent-id session) (romacs-agent-seq session) romacs-agent--launched)
-    (romacs-agent--manifest session argv)))
+    (romacs-agent--manifest session argv)
+    (setf (romacs-agent-restored-tools session) nil)))
 
 ;;; Recovering from a missing working directory
 

@@ -368,6 +368,21 @@ stop STOP (a function of the session and what follows the stop), and
                     (cl-incf launches))))
          ,@body))))
 
+(ert-deftest romacs-agent-cwd-relaunch-tools ()
+  "A surviving pre-catalog harness resumes once with its queued message."
+  (let ((then nil))
+    (romacs-agent-cwd-tests--relaunching (lambda (_session next) (setq then next))
+      (setf (romacs-agent-restored-tools session) 'unknown
+            (romacs-agent-state session) 'idle)
+      (let ((item (car (romacs-agent-queue session))))
+        (romacs-agent--dispatch session)
+        (should then)
+        (should (zerop launches))
+        (delete-process (romacs-agent-connection session))
+        (funcall then)
+        (should (= launches 1))
+        (should (equal (list item) (romacs-agent-queue session)))))))
+
 (ert-deftest romacs-agent-cwd-relaunch-settled ()
   "A settled task given a message goes on: its relaunch resumes it."
   (let ((then nil))

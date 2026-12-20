@@ -177,19 +177,32 @@ meanwhile; unwritten, it is let go again."
                    (romacs-agent--raise session (list :type 'error :text "A message was not sent: its text is not UTF-8")))))
       (when (eq (romacs-agent-item-held next) 'sending) (setf (romacs-agent-item-held next) nil)))))
 
+(defun romacs-agent--stale-tools-p (session)
+  "Whether SESSION's surviving harness needs fresh tool discovery.
+An old manifest without a catalog gets one refresh.  Some clients
+acknowledge a list change but keep sending the old tools to the model."
+  (and (romacs-agent-restored-tools session)
+       (eq (romacs-agent-state session) 'idle)
+       (romacs-agent-queue session)
+       (not (romacs-agent-item-held (car (romacs-agent-queue session))))
+       (not (equal (romacs-agent-restored-tools session) (romacs-mcp-tool-catalog)))
+       (romacs-agent--harness-quiet-p session)
+       (with-demoted-errors "Cannot refresh agent tools: %S"
+         (romacs-agent--check-resume session)
+         t)))
+
 (defun romacs-agent--stranded-p (session)
-  "Whether SESSION's live harness would take its next message now in a
-directory removed since it started: it runs again first, elsewhere."
+  "Whether SESSION needs to resume before its next turn.
+Its working directory disappeared or its restored tool list is stale."
   (and (or (romacs-agent-queue session) (romacs-agent--pending-renewal-input session))
        (not (romacs-agent--per-turn-p session))
-       (romacs-agent--cwd-gone-p session)
+       (or (romacs-agent--cwd-gone-p session) (romacs-agent--stale-tools-p session))
        (not (romacs-agent--turn-under-way-p session))
        (romacs-agent--open-p session nil)))
 
 (defun romacs-agent--dispatch (session)
   "Drain SESSION's eligible messages, deferring reentrant dispatch requests.
-A harness whose directory is gone runs again first, from another
-\(`romacs-agent--stranded-p'): they go to that run."
+Resume a stranded harness before writing any queued message."
   (cond ((romacs-agent-dispatch session) (setf (romacs-agent-dispatch session) 'again))
         ((romacs-agent--stranded-p session) (romacs-agent--relaunch session))
         (t (setf (romacs-agent-dispatch session) 'busy)
