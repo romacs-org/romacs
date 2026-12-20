@@ -60,6 +60,26 @@ def exercise_history_buffers(keys, control, extended, shell, visible, check, tra
     report.update(status='PASS', exit=0)
 
 
+def exited_transcript(trace, panes, width):
+    """Check each terminal pane in the same submitted scene."""
+    scene = fio.last_scene(trace)
+    if not scene:
+        return False
+    bands, bodies = {}, {}
+    for g in scene['glyphs']:
+        clip = g['clip']
+        if clip['width'] != width:
+            continue
+        if g['role'] == 'ModeLine':
+            bands.setdefault(clip['y'], []).append(g['char'])
+        elif g['role'] == 'Text':
+            bodies[clip['y'] + clip['height']] = clip
+    return (len(bands) == panes
+            and all(':exited' in ''.join(row) and y in bodies
+                    and fio.scene_rows(scene, bodies[y]).count('FINAL_EXIT_OUTPUT') == 1
+                    for y, row in bands.items()))
+
+
 def exercise_exit_resize(process, keys, control, extended, shell, visible, capture,
                          trace, original, env, args, report):
     control('x')
@@ -71,14 +91,14 @@ def exercise_exit_resize(process, keys, control, extended, shell, visible, captu
     visible('EXIT_READY')
     shell('printf "FINAL_EXIT_OUTPUT\\n"; exit')
     visible('FINAL_EXIT_OUTPUT')
-    fio.wait(lambda: any(g['role'] == 'ModeLine' for g in (fio.last_scene(trace()) or {}).get('glyphs', []))
-             and 'exited' in ''.join(g['char'] for g in fio.last_scene(trace())['glyphs'] if g['role'] == 'ModeLine'),
+    fio.wait(lambda: exited_transcript(trace(), 1, 2532),
              args.timeout, 'final output and exited mode line', process)
     capture('exited-transcript')
-    subprocess.run([args.wlr_randr, '--output', 'HEADLESS-1', '--custom-mode', '1800x1000'],
+    subprocess.run([live.RANDR, '--output', 'HEADLESS-1', '--custom-mode', '1800x1000'],
                    env=env, check=True, timeout=15)
     extended('romacs-gui-split-below')
-    visible('FINAL_EXIT_OUTPUT')
+    fio.wait(lambda: exited_transcript(trace(), 2, 1800),
+             args.timeout, 'exited transcript in both resized panes', process)
     capture('exited-after-resize-and-split')
     assert process.poll() is None, 'EXITED_TERMINAL_GEOMETRY_MUST_NOT_EXIT_EDITOR'
     extended('switch-to-buffer')
@@ -471,6 +491,7 @@ def main():
                     fio.wait(predicate, args.timeout, name, process)
                     report['checks'].append(name)
 
+                fio.wait(lambda: '"ready":true' in trace(), args.timeout, 'native GUI ready', process)
                 visible('Terminal safety sentinel')
                 if args.exit_resize:
                     exercise_exit_resize(process, keys, control, extended, shell, visible, capture,

@@ -654,7 +654,7 @@ fn mode_line_note(gnu: bool) -> String {
 /// the label says on screen that bindings.el did not load. [`workspace`] gives
 /// each of its buffers its own copy with that buffer's tag appended.
 pub const STAND_IN_MODE_LINE: &str =
-    r#"'("-" "%z%*%+%@" "  " "%12b" "   " "%p L%l" "   " "[stand-in: no bindings.el]")"#;
+    r#"'("-" "%z%*%+%@" "  " "%12b" "   " "%p L%l" mode-line-process "   " "[stand-in: no bindings.el]")"#;
 
 /// The scratch buffer lists the commands bound at startup. SHOWCASE adds
 /// an evaluations buffer beside it. A file argument gets the whole window.
