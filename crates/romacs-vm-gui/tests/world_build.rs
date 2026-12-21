@@ -5,8 +5,7 @@
 //! an installer does beside the executable (src/batch.rs). The batch world
 //! is the GUI's companion: one the installation serves is not built again,
 //! and one that cannot be built is a warning, not a failed build.
-// Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 
 fn build(home: &std::path::Path) -> (bool, String) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
@@ -17,7 +16,7 @@ fn build(home: &std::path::Path) -> (bool, String) {
 
 #[test]
 fn world_build_prepares_the_store_once_and_needs_no_display() {
-    let home = std::env::temp_dir().join(format!("romacs-world-build-{}", std::process::id()));
+    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-build-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let (ok, said) = build(&home);
@@ -60,7 +59,7 @@ fn world_build_prepares_the_store_once_and_needs_no_display() {
 #[test]
 fn a_gui_world_serves_a_session_however_it_was_started() {
     use std::os::unix::fs::PermissionsExt;
-    let home = std::env::temp_dir().join(format!("romacs-world-started-{}", std::process::id()));
+    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-started-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     let store = home.join("worlds");
     std::fs::create_dir_all(&store).unwrap();
@@ -358,7 +357,7 @@ fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs(
 /// an installer to refuse.
 #[test]
 fn a_world_built_over_broken_lisp_says_which_file_and_line() {
-    let home = std::env::temp_dir().join(format!("romacs-world-lisp-errors-{}", std::process::id()));
+    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-lisp-errors-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     let tree = home.join("tree");
     std::fs::create_dir_all(&tree).unwrap();

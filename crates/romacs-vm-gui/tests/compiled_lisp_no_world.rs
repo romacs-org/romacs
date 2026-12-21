@@ -5,7 +5,7 @@
 //! file it loaded, until the chain held every file of the boot. A compiled-
 //! Lisp store named through a symlink is one: the compile world's store
 //! opens no symlink (src/world/store.rs `World::new`). The session says why
-//! once. Where the process's heap is no world arena (macOS; Linux under an
+//! once. Where the process's heap is no world arena (Linux under an
 //! address-space limit below 4 GiB), compiled Lisp is off from the start
 //! (src/batch.rs `worlds_unavailable`).
 use std::path::{Path, PathBuf};
@@ -90,7 +90,7 @@ fn a_store_through_a_symlink_starts_no_compile() {
     assert!(compiles.is_empty(), "the session started compile processes: {compiles:?}");
     assert_eq!(compile_logs(&root.join("real")), Vec::<PathBuf>::new(), "a compile process ran: {stderr}");
     let notices: Vec<&str> = stderr.lines().filter(|line| line.starts_with("romacs-compiled-lisp: {\"off\"")).collect();
-    if cfg!(target_os = "linux") {
+    if romacs_vm::host::world_images_possible() {
         // Compiled Lisp on, every load read source for want of an identity,
         // and the session said why once.
         assert_eq!(written, "(6 0 nil t (no-identity))", "{stderr}");
@@ -108,13 +108,14 @@ fn a_store_through_a_symlink_starts_no_compile() {
 /// Without a world arena (the system allocator serves the heap) compiled
 /// Lisp is off from the start, whatever the store, as no compile world can
 /// key it: silently, as with worlds off, and no compile process starts.
-/// macOS has no arena; Linux has none under an address-space limit below
+/// Linux has none under an address-space limit below
 /// 4 GiB, as a quarter of the limit must hold the arena's 1 GiB alignment
 /// (crates/romacs-vm/src/world/arena.rs `reserve`).
+#[cfg(target_os = "linux")]
 #[test]
 fn without_a_world_arena_compiled_lisp_is_off() {
     let root = fresh("no-arena");
-    let limit = cfg!(target_os = "linux").then_some(3584 << 10);
+    let limit = Some(3584 << 10);
     let (written, stderr) = session(&root, &root.join("real/store"), limit);
     assert_eq!(written, "(6 0 nil nil nil)", "{stderr}");
     assert_eq!(compile_logs(&root.join("real")), Vec::<PathBuf>::new(), "a compile process ran: {stderr}");

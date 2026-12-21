@@ -1,18 +1,12 @@
-//! The arena's system calls that only Linux has, each beside its macOS
-//! twin; there the arena stays off (`start`) and these
-//! are not reached: a memory file, punching a file's pages out, the
-//! kernel's copy between files, and a mapping at an address that replaces
-//! nothing. The twins refuse with `ENOSYS`, which each caller already
-//! takes as "not here": no backing file, pages not released, a copy
-//! through a buffer. Entropy comes from `getentropy` there.
+//! Platform operations for world arenas. Darwin uses an unlinked sparse
+//! file for builders and the buffered copy and explicit zeroing paths.
 use std::os::fd::{BorrowedFd, OwnedFd};
 
-/// Whether this system can have world images, and so the world arena:
-/// images map at a fixed address and key on the loader's ELF objects,
-/// which is Linux's. Elsewhere the system allocator serves the heap and a
-/// world refuses.
+/// World mappings require a supported 64-bit address layout.
 #[must_use]
-pub fn images_possible() -> bool { cfg!(target_os = "linux") }
+pub fn images_possible() -> bool {
+    cfg!(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))
+}
 
 /// A memory file named NAME, close-on-exec.
 #[cfg(target_os = "linux")]
@@ -22,9 +16,31 @@ pub(super) fn memory_file(name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> 
     rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC)
 }
 
-/// Refused: no memory file here.
+/// Only a world builder may use disk backing. A live session copy can
+/// contain private user data and requires memory-only storage. This runs
+/// inside the allocator, before any heap allocation is possible.
 #[cfg(target_os = "macos")]
-pub(super) fn memory_file(_name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> { Err(rustix::io::Errno::NOSYS) }
+pub(super) fn memory_file(name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags};
+    if name != c"romacs-world" {
+        return Err(rustix::io::Errno::NOSYS);
+    }
+    let mut path = *b"/private/tmp/romacs-world-XXXXXXXXXXXXXXXXXXXXXXXX\0";
+    let mut entropy = [0; 24];
+    if !random(&mut entropy) {
+        return Err(rustix::io::Errno::IO);
+    }
+    for (slot, byte) in path[b"/private/tmp/romacs-world-".len()..].iter_mut().zip(entropy) {
+        *slot = b"abcdefghijklmnopqrstuvwxyz234567"[usize::from(byte & 31)];
+    }
+    let path = std::ffi::CStr::from_bytes_with_nul(&path).map_err(|_| rustix::io::Errno::INVAL)?;
+    let flags = OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::RDWR;
+    // HOST(rustix::file, acquisition): private sparse backing for the builder's first allocation
+    let fd = rustix::fs::open(path, flags, Mode::RUSR | Mode::WUSR)?;
+    // HOST(rustix::file, escape): remove the empty backing before any data is written
+    rustix::fs::unlink(path)?;
+    Ok(fd)
+}
 
 /// Drop LEN bytes of FD's pages from OFFSET, keeping its size: they read
 /// as zero again.

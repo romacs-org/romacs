@@ -251,7 +251,7 @@ impl World {
     fn prune_digest_cache(&self, files: &Files, deleted: &[String]) -> std::io::Result<()> {
         let deleted: HashSet<_> = deleted.iter().collect();
         let mut referenced = HashSet::new();
-        referenced.extend(host::metadata("/proc/self/exe").ok().map(|m| identity_name(&m)));
+        referenced.extend(host::open_own_executable().and_then(|file| host::file_metadata(&file)).ok().map(|m| identity_name(&m)));
         for key in files.keys().filter(|k| !deleted.contains(k)) {
             referenced.extend(host::metadata(self.store.join(format!("{key}.rwi"))).ok().map(|m| identity_name(&m)));
         }

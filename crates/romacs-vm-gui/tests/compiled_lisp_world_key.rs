@@ -5,8 +5,7 @@
 //! session that boots from source as in a tree's compile, though nothing
 //! the library's own compile read has changed. A user's session (LOGNAME
 //! set, as no compile process has it) takes what an earlier one compiled.
-// Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 use std::path::Path;
 use std::process::Command;
 
@@ -70,7 +69,7 @@ fn uses(root: &Path) -> usize {
 
 #[test]
 fn a_changed_preloaded_macro_is_not_run_from_a_stale_world_key() {
-    let root = std::env::temp_dir().join(format!("romacs-world-key-{}", std::process::id()));
+    let root = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-key-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("lib")).unwrap();
     std::fs::write(root.join("lib/t-key-user.el"), USER).unwrap();
