@@ -380,9 +380,19 @@ when writing it failed.  Sessions without a directory are local."
               ((romacs-agent-tools--host-pid-p pid host socket)))
     host))
 
-(defun romacs-agent--tracked-darwin-p (session)
-  "Whether SESSION is tracked by its supervisor record on macOS."
-  (and (eq system-type 'darwin) (plist-get (romacs-agent-options session) :tracked)))
+(defun romacs-agent--host-tracking (system tracked)
+  "How a supervisor started on SYSTEM is run and tracked.
+TRACKED is non-nil when the start must be tracked.  On macOS
+\(`darwin') it is `supervisor' when TRACKED: started directly, ready and
+stopped by its verified supervisor record; else `direct'.  Elsewhere it
+is `unit' when TRACKED: a user unit or no start; else `unit-or-setsid'."
+  (if (eq system 'darwin)
+      (if tracked 'supervisor 'direct)
+    (if tracked 'unit 'unit-or-setsid)))
+
+(defun romacs-agent--session-host-tracking (session)
+  "How SESSION's supervisor is run and tracked (`romacs-agent--host-tracking')."
+  (romacs-agent--host-tracking system-type (plist-get (romacs-agent-options session) :tracked)))
 
 (defun romacs-agent--stop-detached (session relaunch)
   "Stop SESSION's verified supervisor for Stop, cancellation or RELAUNCH.
@@ -466,7 +476,7 @@ RELAUNCH requests an internal restart without a stop marker."
   (if-let* ((unit (romacs-agent-unit session)))
       (call-process "systemctl" nil 0 nil "--user" "stop" unit)
     ;; A restored service session can have a verified host before attachment.
-    (unless (and (romacs-agent--tracked-darwin-p session)
+    (unless (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
                  (not (process-live-p (romacs-agent-connection session)))
                  (romacs-agent--stop-detached session relaunch))
       (romacs-agent--try-stop session (romacs-agent-connection session) nil relaunch))))

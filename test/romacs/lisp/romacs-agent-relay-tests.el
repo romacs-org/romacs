@@ -361,6 +361,29 @@
     (romacs-agent-relay-tests--wait
      (lambda () (member (alist-get 'state (process-attributes pid)) '(nil "Z"))))))
 
+(ert-deftest romacs-agent-relay-host-tracking-selection ()
+  (dolist (case '((darwin t supervisor) (darwin nil direct)
+                  (gnu/linux t unit) (gnu/linux nil unit-or-setsid)
+                  (berkeley-unix t unit)))
+    (pcase-let ((`(,system ,tracked ,expected) case))
+      (should (eq (romacs-agent--host-tracking system tracked) expected))
+      (let ((system-type system)
+            (session (romacs-agent--make :id "pick" :options (and tracked '(:tracked t)))))
+        (should (eq (romacs-agent--session-host-tracking session) expected))))))
+
+(ert-deftest romacs-agent-relay-verified-host-readiness-only-for-supervisor ()
+  (require 'romacs-agent-service-commands)
+  (dolist (case '((darwin t written) (darwin nil waiting) (gnu/linux t waiting)))
+    (pcase-let ((`(,system ,tracked ,expected) case))
+      (let ((system-type system)
+            (session (romacs-agent--make :id "ready" :state 'starting
+                                         :options (and tracked '(:tracked t)))))
+        (cl-letf (((symbol-function 'romacs-agent--verified-host) #'always)
+                  ((symbol-function 'romacs-agent--per-turn-p) #'ignore))
+          (let ((state (romacs-agent-service--launch-state session)))
+            (should (equal (if (hash-table-p state) (intern (gethash "state" state)) state)
+                           expected))))))))
+
 (ert-deftest romacs-agent-relay-darwin-tracked-exit ()
   (romacs-agent-relay-tests--with-runtime
    (lambda (root)

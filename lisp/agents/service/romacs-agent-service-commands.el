@@ -568,7 +568,8 @@ queued at DEADLINE (a repeat then reads it again,
   "How SESSION's start comes out: written, refused, or `waiting'."
   (let ((id (romacs-agent-id session)))
     (cond ((or (romacs-agent-unit session) (romacs-agent--per-turn-p session)
-               (and (romacs-agent--tracked-darwin-p session) (romacs-agent--verified-host session)))
+               (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
+                    (romacs-agent--verified-host session)))
            (romacs-agent-rpc-object "state" "written" "id" id))
           ((memq (romacs-agent-state session) '(unstarted ended))
            (list 'error -32012 "not-live"

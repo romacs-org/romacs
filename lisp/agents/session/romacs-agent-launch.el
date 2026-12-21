@@ -396,6 +396,7 @@ harness as its whole stdin, and IMAGES what the journal keeps as attached
 to it."
   (romacs-agent--before-launch session)
   (let* ((command (romacs-agent--host-command session argv input images))
+         (tracking (romacs-agent--session-host-tracking session))
          (unit (format "romacs-agent-%s" (romacs-agent--key (romacs-agent-id session))))
          (default-directory (file-name-as-directory (romacs-agent-cwd session))))
     (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
@@ -403,18 +404,16 @@ to it."
     ;; Arguments (paths, a directory) go out as UTF-8, whatever the locale:
     ;; the supervisor reads UTF-8.  The harness gets the editor's
     ;; environment but for the editor's own launch variables.
-    (if (and (not (eq system-type 'darwin))
+    (if (and (memq tracking '(unit unit-or-setsid))
              (romacs-agent--launch-unit unit command))
         (setf (romacs-agent-unit session) unit)
-      ;; On Darwin the service waits for a verified supervisor record.
-      ;; Elsewhere a tracked start still requires its own user unit.
-      (when (and (not (eq system-type 'darwin)) (plist-get (romacs-agent-options session) :tracked))
+      (when (eq tracking 'unit)
         (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
       (let ((coding-system-for-write 'utf-8-unix)
             (process-environment (romacs-agent--harness-environment)))
-        (if (eq system-type 'darwin)
-            (apply #'call-process (car command) nil 0 nil (cdr command))
-          (apply #'call-process "setsid" nil 0 nil "--fork" command)))
+        (if (eq tracking 'unit-or-setsid)
+            (apply #'call-process "setsid" nil 0 nil "--fork" command)
+          (apply #'call-process (car command) nil 0 nil (cdr command))))
       (setf (romacs-agent-unit session) nil))
     ;; It numbers its records from now on: notes wait for it to attach.
     (puthash (romacs-agent-id session) (romacs-agent-seq session) romacs-agent--launched)

@@ -152,6 +152,17 @@ line's `env' sets only its own configuration variable."
                   (should (member name (split-string (substring unset (length "--property=UnsetEnvironment=")))))
                   (should-not (member (concat "--setenv=" name) args)))))))))))
 
+(ert-deftest romacs-agent-linux-tracked-launch-requires-unit ()
+  (romacs-agent-driver-test--launched nil
+    (let ((system-type 'gnu/linux)
+          (session (romacs-agent-driver-test--session root 'claude nil)))
+      (setf (romacs-agent-options session) '(:tracked t))
+      (should-error (romacs-agent--launch session (romacs-agent--argv session nil)))
+      (should-not (romacs-agent-unit session))
+      (should-not (cl-find-if (lambda (call) (member (file-name-nondirectory (car call))
+                                                     '("setsid" "romacs-agent-host")))
+                              calls)))))
+
 (defconst romacs-agent-driver-test--fakerpc
   (expand-file-name "../../../crates/romacs-vm-gui/harness/fakerpc.el"
                     (file-name-directory (or load-file-name buffer-file-name))))
