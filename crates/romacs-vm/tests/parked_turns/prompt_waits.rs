@@ -100,6 +100,26 @@ fn a_sleep_in_a_prompt_s_post_command_hook_parks_with_its_input() {
     sleeping_prompt_parks_and_resumes("post-command-hook", "q");
 }
 
+/// A prompt that parked and resumed leaves its command in the window it
+/// began in: a wait after the prompt parks too, with that window selected.
+#[test]
+fn a_wait_after_a_prompt_that_parked_parks() {
+    let (mut vm, keys, _) = prompt_host("minibuffer-setup-hook", "0.02", "");
+    text(&mut vm, r#"(progn (setq t-window (selected-window))
+        (global-set-key [f11] (lambda () (interactive)
+          (setq t-other (read-string "Keep: "))
+          (sleep-for 0.3)
+          (setq t-other (list t-other (eq (selected-window) t-window))))))"#);
+    keys.press(CommandEvent::Named("f11".into()));
+    for key in typed("q\r") { keys.press(key); }
+    let step = vm.run_command_turn(TurnId(2)).unwrap();
+    let step = polled_until(&mut vm, 2, step, |vm| text(vm, "t-other") == r#""q""#);
+    assert!(matches!(step, CommandStep::Waiting(Wait::Poll { .. })), "the wait after the prompt parks: {step:?}");
+    assert_eq!(text(&mut vm, "(list (minibuffer-depth) (eq (selected-window) t-window) (assq 'minibuffer (romacs-turn-blocks)))"), "(0 t nil)");
+    assert_eq!(step_of(polled_until(&mut vm, 2, step, |_| false)), Err(None));
+    assert_eq!(text(&mut vm, "t-other"), r#"("q" t)"#);
+}
+
 /// Depth two stays in place: the nested read naps in its setup and the
 /// turn ends without parking, counted at `minibuffer`.
 #[test]

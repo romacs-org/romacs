@@ -12,7 +12,7 @@
 use crate::{Known, Value, Vm, data::{LispString, Object}, threaded::Escape};
 
 /// A window and its frame, by their stable ids: no heap reference to trace.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub(crate) struct Selection {
     window: u64,
     frame: u64,
@@ -76,7 +76,7 @@ impl Vm {
     }
 
     /// The live window with TO's id, among its frame's windows first.
-    fn live_window_with_id(&self, to: Selection) -> Option<Value> {
+    pub(crate) fn live_window_with_id(&self, to: Selection) -> Option<Value> {
         self.frames_from(to.frame).into_iter().find_map(|frame| {
             self.frame_windows(frame, true).into_iter().find(|&w| self.window(w).is_ok_and(|w| w.id == to.window))
         })
