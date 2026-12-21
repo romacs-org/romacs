@@ -242,17 +242,7 @@ events also carry original calls and unexpanded macro sites."
 
 ;;;; What the machine says of a function
 
-(defun romacs-lint--arglist-arity (arglist)
-  "The (MIN . MAX) ARGLIST declares."
-  (let ((min 0) (max 0) (state 'required))
-    (dolist (name arglist)
-      (pcase name
-        ('&optional (setq state 'optional))
-        ((or '&rest '&key '&body) (setq state 'rest max 'many))
-        (_ (pcase state
-             ('required (setq min (1+ min) max (1+ max)))
-             ('optional (setq max (1+ max)))))))
-    (cons min max)))
+(defalias 'romacs-lint--arglist-arity #'romacs-call-arglist-arity)
 
 (defun romacs-lint--similar (name)
   "The defined function whose name is nearest unknown NAME's, or nil."
@@ -342,7 +332,7 @@ ROOT is the source tree a Rust FILE is relative to."
         (let ((real (and (listp arglist) (romacs-call-arity function))))
           ;; (0 . many) is what a generic function or an advised one answers.
           (when (and real (not (equal real '(0 . many)))
-                     (not (equal (romacs-lint--arglist-arity arglist)
+                     (not (equal (romacs-call-arglist-arity arglist)
                                       (cons (car real) (if (integerp (cdr real)) (cdr real) 'many)))))
             (format "declare-function `%s' gives arguments %S, but it takes %S; fix: copy the definition's argument list" function arglist real))))))
 

@@ -116,6 +116,18 @@ in-place edits to function bodies, keymaps or captured state."
   (let ((before (romacs-call--observe symbol source)))
     (lambda () (romacs-call--report before (romacs-call--observe symbol source)))))
 
+(defun romacs-call-arglist-arity (arglist)
+  "The (MIN . MAX) ARGLIST declares."
+  (let ((min 0) (max 0) (state 'required))
+    (dolist (name arglist)
+      (pcase name
+        ('&optional (setq state 'optional))
+        ((or '&rest '&key '&body) (setq state 'rest max 'many))
+        (_ (pcase state
+             ('required (setq min (1+ min) max (1+ max)))
+             ('optional (setq max (1+ max)))))))
+    (cons min max)))
+
 (defun romacs-call-arity (function)
   "Return FUNCTION's (MIN . MAX), or nil for macros, autoloads and unknowns."
   (let ((definition (indirect-function function)))
