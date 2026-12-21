@@ -1,0 +1,78 @@
+;;; romacs-agent-board-store.el --- The board's last store read  -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+;; The local board paints from the loaded sessions and its last read of
+;; the store's unloaded rows, then reads the store once it has painted:
+;; opening it, or a loaded session's event, waits on no disk.  A read
+;; that waits lets other work run; one outdated meanwhile is dropped.
+
+;;; Code:
+(require 'cl-lib)
+(require 'romacs-agent-index)
+
+(defvar-local romacs-agent-board--unloaded nil
+  "The last store read of unloaded rows as (SOURCE LIMIT MORE . ROWS).
+LIMIT is how many roots it asked for, 0 when none was read yet.")
+
+(defvar-local romacs-agent-board--store-epoch 0
+  "Bumped as each store read is kept: a read that began earlier is dropped.")
+
+(defvar-local romacs-agent-board--store-timer nil
+  "The pending read of the store after the board paints, `reading' while
+it runs.")
+
+(defvar romacs-agent-board--after-paint 'interactive
+  "Whether the local board paints from its last store read and reads the
+store after it paints.  `interactive' means unless `noninteractive';
+nil reads the store before every paint whose listing changed.")
+
+(defun romacs-agent-board--after-paint-p ()
+  "Whether the board reads the store after it paints."
+  (if (eq romacs-agent-board--after-paint 'interactive)
+      (not noninteractive)
+    romacs-agent-board--after-paint))
+
+(defun romacs-agent-board--read-window (source target)
+  "Read SOURCE's newest TARGET unloaded roots from the store and keep them."
+  (let ((read (romacs-agent-index-window target nil nil)))
+    (romacs-agent-board--keep-unloaded
+     (cl-list* source target (or (plist-get read :more) 0) (plist-get read :rows)))))
+
+(defun romacs-agent-board--keep-unloaded (unloaded)
+  "Keep UNLOADED as the last store read, outdating any read under way."
+  (cl-incf romacs-agent-board--store-epoch)
+  (setq romacs-agent-board--unloaded unloaded))
+
+(defun romacs-agent-board--window-rows (source target)
+  "SOURCE's newest TARGET unloaded roots as (SOURCE LIMIT MORE . ROWS).
+After paint, the last store read while it covers TARGET, or none yet;
+a larger window is read now, as the user scrolled for it."
+  (let ((kept romacs-agent-board--unloaded))
+    (cond ((not (romacs-agent-board--after-paint-p)) (romacs-agent-board--read-window source target))
+          ((not (and kept (eq (car kept) source))) (list source 0 0))
+          ((or (<= target (nth 1 kept)) (and (> (nth 1 kept) 0) (zerop (nth 2 kept)))) kept)
+          (t (romacs-agent-board--read-window source target)))))
+
+(defun romacs-agent-board--store-read (source target read)
+  "Keep READ of SOURCE's newest TARGET roots; non-nil when it changed."
+  (let ((old romacs-agent-board--unloaded)
+        (new (cl-list* source target (or (plist-get read :more) 0) (plist-get read :rows))))
+    (romacs-agent-board--keep-unloaded new)
+    (not (equal old new))))
+
+(defun romacs-agent-board--reread-row (id)
+  "Read unloaded session ID's row afresh into the last store read: one
+session's files, never the history, after a user acted on it unloaded."
+  (when-let* ((kept romacs-agent-board--unloaded) ((> (nth 1 kept) 0)))
+    (pcase-let* ((`(,source ,limit ,more . ,rows) kept)
+                 (row (romacs-agent-index-one id))
+                 (rest (cl-remove id rows :key #'car :test #'equal)))
+      (when (and row (null (romacs-agent-store-row-parent row)))
+        (setq rest (romacs-agent-index--sort-desc (cons row rest))))
+      (romacs-agent-board--keep-unloaded (cl-list* source limit more rest)))))
+
+(provide 'romacs-agent-board-store)
+;;; romacs-agent-board-store.el ends here
