@@ -460,7 +460,7 @@ fn an_idle_worker_ends_on_sigterm_without_waiting_for_sigkill() {
 /// zygote refuses and its waiting job runs from source. The store is a
 /// linked copy of the installation's, so the worker takes the path of any
 /// store (`world::adopt`), not the installation's.
-// Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
+// Exercises Linux zygote refusal as well as direct worker refusal.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_worker_handed_the_batch_world_refuses_it_and_the_next_boots_from_source() {
@@ -510,7 +510,7 @@ fn a_worker_handed_the_batch_world_refuses_it_and_the_next_boots_from_source() {
 /// read only (0500) and locked by another process, changing nothing there;
 /// then the same file holds a byte more, as another build's would differ,
 /// and is refused.
-// Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
+// Appends bytes to an executable, which invalidates a Darwin signature.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_worker_whose_executable_was_replaced_refuses_its_spawners_world() {

@@ -18,7 +18,7 @@ struct Inventory {
 /// One permanently loaded Mach-O image.
 #[derive(Clone, Copy, Debug)]
 pub struct Library {
-    /// Path reported by dyld.
+    /// Path reported by dyld, or a stable label for the main image.
     pub name: &'static [u8],
     base: usize,
     image: Image<'static>,
@@ -76,11 +76,15 @@ pub(in super::super) fn take_inventory() {
         // UNSAFE(dyld has no safe launch image iterator)
         // SAFETY: first allocation, before threads or runtime dlopen. The
         // executable and its launch dependencies remain mapped until exit.
-        let Some(lib) = (unsafe { at(i, None) }) else {
+        let Some(mut lib) = (unsafe { at(i, None) }) else {
             return;
         };
-        if lib.image.executable && main.replace(lib).is_some() {
-            return;
+        if lib.image.executable {
+            // Moving an installation does not change the mapped code.
+            lib.name = b"<executable>";
+            if main.replace(lib).is_some() {
+                return;
+            }
         }
         let Some(slot) = LOADED.get(i as usize) else {
             return;
@@ -159,6 +163,7 @@ impl Library {
 }
 
 pub(in super::super) fn executable() -> Option<(usize, std::ops::Range<usize>)> {
+    state();
     let main = INVENTORY.get()?.main;
     Some((main.base, main.image.span(map::os_page())?))
 }
@@ -176,6 +181,7 @@ mod tests {
             .iter()
             .find(|lib| lib.address() == base)
             .expect("mapped executable");
+        assert_eq!(main.name, b"<executable>");
         assert_eq!(main.build_id().map(<[u8]>::len), Some(16));
         let system = libs
             .iter()

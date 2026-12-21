@@ -36,7 +36,8 @@ pub fn open_own_executable() -> io::Result<File> { open_world_file("/proc/self/e
 // HOST(block): open the executable for the world store
 #[cfg(target_os = "macos")]
 pub fn open_own_executable() -> io::Result<File> {
-    open_world_file(super::process::current_exe()?)
+    // HOST(pure): resolve the store key without recording a Lisp build input
+    open_world_file(std::env::current_exe()?)
 }
 
 /// Whether this system can key a world, and so build or restore one: where
