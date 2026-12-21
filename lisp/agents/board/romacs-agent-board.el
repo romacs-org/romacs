@@ -39,7 +39,13 @@ A settlement of a SESSION not loaded reads its row alone again."
           (romacs-agent-board--reread-row (romacs-agent-id session))
           (setq romacs-agent-board--listing nil))))))
 
+(defun romacs-agent-board--unloaded ()
+  "Read the store again after paint: sessions unloaded are known by rows."
+  (when-let* ((buffer (romacs-agent-board--shown)))
+    (romacs-agent-board--refresh-soon buffer)))
+
 (add-hook 'romacs-agent-event-functions #'romacs-agent-board--listing-event)
+(add-hook 'romacs-agent-unloaded-hook #'romacs-agent-board--unloaded)
 (add-hook 'romacs-agent-ui-changed-hook #'romacs-agent-board--local-refresh)
 
 (with-eval-after-load 'romacs-mode-menu

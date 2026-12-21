@@ -90,19 +90,24 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
   (romacs-agent-board-store-tests--with
     (romacs-agent-board--show)
     (setq stored (list (romacs-agent-board-store-tests--row "stale" 1e9)))
-    ;; While the read waits, another open asks for none, and a newer read
-    ;; is kept: the waiting one is dropped.
+    ;; While the read waits, another open starts no second read, and a
+    ;; newer read is kept: the waiting one is dropped, and read again after.
     (setq during (lambda ()
                    (romacs-agent-board--refresh-soon (current-buffer))
-                   (should (eq romacs-agent-board--store-timer 'reading))
+                   (should (eq romacs-agent-board--store-timer 'again))
                    (romacs-agent-board--keep-unloaded
                     (list romacs-agent-log-local 64 0 (romacs-agent-board-store-tests--row "newer" 2e8)))))
     (romacs-agent-board-store-tests--after-paint)
     (should (equal reads '(64)))
-    (should-not romacs-agent-board--store-timer)
     (romacs-agent-board--redraw t)
     (should (member "newer" (romacs-agent-board-store-tests--ids)))
     (should-not (member "stale" (romacs-agent-board-store-tests--ids)))
+    (setq stored nil)
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal reads '(64 64)))
+    (should-not romacs-agent-board--store-timer)
+    (romacs-agent-board--keep-unloaded
+     (list romacs-agent-log-local 64 0 (romacs-agent-board-store-tests--row "newer" 2e8)))
     ;; Another source while it waits: dropped too.
     (romacs-agent-board--refresh-soon (current-buffer))
     (setq during (lambda () (setq-local romacs-agent-board-source (copy-sequence romacs-agent-log-local))))
@@ -162,5 +167,48 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
       (should (equal reads '(64)))
       (should-not romacs-agent-board--store-timer)
       (should (member "old" (romacs-agent-board-store-tests--ids))))))
+
+(ert-deftest romacs-agent-board-store-idle-unload-reads-the-store-once ()
+  (romacs-agent-board-store-tests--with
+    (romacs-agent-board--show)
+    (romacs-agent-board-store-tests--after-paint)
+    (setq stored (list (romacs-agent-board-store-tests--row "live2" (+ 2e9 2))
+                       (romacs-agent-board-store-tests--row "live1" (+ 2e9 1))
+                       (romacs-agent-board-store-tests--row "live0" 2e9)))
+    (let ((notified 0) (romacs-agent-unloaded-hook romacs-agent-unloaded-hook))
+      (add-hook 'romacs-agent-unloaded-hook (lambda () (cl-incf notified)))
+      (cl-letf (((symbol-function 'romacs-agent--to-load) #'ignore))
+        (should (= (romacs-agent-unload-idle) 3)))
+      (should (= notified 1)))
+    (should (= (hash-table-count romacs-agent--sessions) 0))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal reads '(64 64)))
+    (should (equal (romacs-agent-board-store-tests--ids) '("live2" "live1" "live0")))))
+
+(ert-deftest romacs-agent-board-store-outdated-or-asked-again-reads-again ()
+  (romacs-agent-board-store-tests--with
+    (setq stored (list (romacs-agent-board-store-tests--row "u1" 1e9)))
+    (romacs-agent-board--show)
+    (romacs-agent-board-store-tests--after-paint)
+    ;; Settling an unloaded thread while a read waits outdates the read:
+    ;; another follows, which finds the session recorded meanwhile.
+    (romacs-agent-board--refresh-soon (current-buffer))
+    (setq during (lambda ()
+                   (setq stored (list (romacs-agent-board-store-tests--row "new" 1.5e9)
+                                      (romacs-agent-board-store-tests--row "u1" 1e9 t)))
+                   (romacs-agent--raise (romacs-agent--make :id "u1") (list :type 'settled))))
+    (romacs-agent-board-store-tests--after-paint)
+    (should-not (member "new" (romacs-agent-board-store-tests--ids)))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal (romacs-agent-board-store-tests--ids) '("live2" "live1" "live0" "new")))
+    (should-not romacs-agent-board--store-timer)
+    ;; Reopened while a read runs: one more read after it, no more.
+    (romacs-agent-board--refresh-soon (current-buffer))
+    (setq during (lambda () (romacs-agent-board--show) (romacs-agent-board--show)
+                   (should (eq romacs-agent-board--store-timer 'again))))
+    (romacs-agent-board-store-tests--after-paint)
+    (romacs-agent-board-store-tests--after-paint)
+    (should-not romacs-agent-board--store-timer)
+    (should (= (length reads) 5))))
 
 ;;; romacs-agent-board-store-tests.el ends here
