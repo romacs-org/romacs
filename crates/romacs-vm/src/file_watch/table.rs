@@ -189,10 +189,13 @@ impl Table {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn watches_child(&self, wd: i32, name: &[u8]) -> bool {
-        self.dirs.get(&wd).is_some_and(|entry| {
-            !entry.dir_watches.is_empty() || entry.by_name.contains_key(name)
-        })
+    pub(super) fn watches_file(&self, wd: i32, name: &[u8]) -> bool {
+        self.dirs.get(&wd).is_some_and(|entry| entry.by_name.contains_key(name))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn watches_directory(&self, wd: i32) -> bool {
+        self.dirs.get(&wd).is_some_and(|entry| !entry.dir_watches.is_empty())
     }
 
     #[cfg(target_os = "macos")]
@@ -204,13 +207,9 @@ impl Table {
     /// a kernel watch covering CHANGE and ATTRIBUTES.
     pub(crate) fn needed_kernel_mask(&self, dir: &[u8], change: bool, attributes: bool) -> Option<u32> {
         let want = request_mask(change, attributes);
-        if let Some(&wd) = self.wd_by_dir.get(dir)
-            && let Some(entry) = self.dirs.get(&wd)
-            && (entry.kernel_mask & want) == want
-        {
-            return None;
-        }
-        Some(want | IN_MASK_ADD)
+        let existing = self.wd_by_dir.get(dir).and_then(|wd| self.dirs.get(wd));
+        let covered = existing.is_some_and(|entry| entry.kernel_mask & want == want);
+        (!covered).then_some(want | IN_MASK_ADD)
     }
 
     pub(crate) fn wd_for_dir(&self, dir: &[u8]) -> Option<i32> {
