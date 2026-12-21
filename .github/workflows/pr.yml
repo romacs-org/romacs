@@ -15,20 +15,22 @@ concurrency:
 
 jobs:
   source:
-    if: github.event_name == 'pull_request'
     name: Source checks
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
-          # GitHub checks out the proposed merge. Include both parents.
-          fetch-depth: 2
+          # A beta push can span several merges. PRs only need both parents.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
-      - name: Check the changes against the target branch
+      - name: Check the proposed merge or pushed range
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=HEAD^1
+          fi
           git diff --check "$BASE" HEAD
           python3 tools/lib/generated_files.py check
           python3 tools/lib/agents_md.py check
@@ -36,7 +38,6 @@ jobs:
           python3 tools/lib/smells.py check-functions --base "$BASE"
 
   linux:
-    if: github.event_name == 'pull_request'
     name: Linux workspace
     runs-on: ubuntu-24.04
     timeout-minutes: 30
