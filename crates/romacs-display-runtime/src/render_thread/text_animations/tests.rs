@@ -193,6 +193,25 @@ fn a_landing_plays_once_whatever_is_edited_beside_it() {
     }
 }
 
+/// A pause holds the landing where it is, however long, and what is left of
+/// its motion plays after.
+#[test]
+fn a_paused_landing_resumes_and_still_settles() {
+    let mut animations = TextAnimations::default();
+    let start = Instant::now();
+    let mut play = |from: u64, to: u64, moving: bool| {
+        animations.replace(vec![(1, logo(moving, 0))]);
+        for ms in (from..to).step_by(10) { animations.tick(start + Duration::from_millis(ms), None); }
+        (animations.running[&1].moved, animations.deadline(start + Duration::from_millis(to), None))
+    };
+    let (played, due) = play(0, 5_000, true);
+    assert!((4.9..5.0).contains(&played) && due.is_some());
+    assert_eq!(play(5_000, 30_000, false), (played, None), "paused");
+    assert!(play(30_000, 35_000, true).1.is_some(), "it has 3 s left");
+    let (settled, due) = play(35_000, 40_000, true);
+    assert!(settled >= 13.0 && due.is_none(), "settled at {settled}");
+}
+
 #[test]
 fn a_glitching_mark_sleeps_through_its_hold() {
     use romacs_display_protocol::text_animation::MarkStyle;
