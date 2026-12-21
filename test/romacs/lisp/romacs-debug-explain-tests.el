@@ -94,6 +94,20 @@
       (set hook (let ((cycle (list 'ignore))) (setcdr cycle cycle) cycle))
       (should-not (romacs-debug-explain err 'run-hooks (list hook))))))
 
+(ert-deftest romacs-debug-explain-search-restriction ()
+  (with-temp-buffer
+    (insert "one two")
+    (let ((err '(search-failed "private")))
+      (should-not (romacs-debug-explain err 'search-forward))
+      (narrow-to-region 1 4)
+      (goto-char 2)
+      (let ((cause (plist-get (romacs-debug-explain err 're-search-forward) :cause)))
+        (should (string-search "narrowed to 1 through 4, with point at 2" cause))
+        (should-not (string-search "private" cause)))
+      (should-not (romacs-debug-explain err 'other))
+      (should (= (point) 2))
+      (should (buffer-narrowed-p)))))
+
 (ert-deftest romacs-debug-explain-no-autoload-or-guess ()
   (let ((symbol (make-symbol "unused")))
     (autoload symbol "missing-library")

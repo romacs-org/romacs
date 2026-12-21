@@ -58,6 +58,15 @@
                                "`%s' has no function definition in this image.") name)
               :next (or advice (format "Read %s without parentheses, or use funcall if it holds a function." name))))))))
 
+(defun romacs-debug-explain--search (callee)
+  "Report the restriction active during a failed search by CALLEE."
+  (when (and (memq callee '(search-forward search-backward
+                            re-search-forward re-search-backward))
+             (buffer-narrowed-p))
+    (list :cause (format "%s was narrowed to %d through %d, with point at %d."
+                         (romacs-debug-explain--buffer) (point-min) (point-max) (point))
+          :next "Check the search direction and limit. Confirm that the intended text lies inside the restriction.")))
+
 (defun romacs-debug-explain--variable (symbol)
   "Explain the binding of SYMBOL in the current buffer."
   (when-let* ((name (romacs-debug-explain--name symbol))
@@ -220,6 +229,7 @@ Return :cause, :next and optional :guide strings in a plist, or nil."
                :next (format "Inspect the arguments to %s and check which value should satisfy %s." name test)
                :guide name)))
       (`(void-function ,symbol) (romacs-debug-explain--function symbol callee arguments))
+      (`(search-failed . ,_) (romacs-debug-explain--search callee))
       (`(void-variable ,symbol) (romacs-debug-explain--variable symbol)))))
 
 (provide 'romacs-debug-explain)
