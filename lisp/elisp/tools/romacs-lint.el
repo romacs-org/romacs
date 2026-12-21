@@ -38,6 +38,8 @@
   (require 'romacs-lint-modules (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-binding.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-binding (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-worker.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-worker (and sibling (file-exists-p sibling) sibling)))
 
 (defconst romacs-lint--function-binders
   '(defun defmacro defsubst defalias cl-defun cl-defmacro cl-defgeneric
@@ -211,15 +213,30 @@ events also carry original calls and unexpanded macro sites."
     (`(,(and head (pred symbolp)) . ,_)
      (romacs-lint--walk-application head form env known special emit))))
 
+(defun romacs-lint--loop-let (form)
+  "Return a `let' scoped like standard `dolist' or `dotimes' FORM, or nil.
+Only `dotimes' binds its variable around the result.  The caller checks
+that the head is not redefined.  A malformed FORM gives nil."
+  (pcase form
+    (`(,(and head (or 'dolist 'dotimes)) (,(and var (pred symbolp)) ,input . ,result) . ,body)
+     (when (and (proper-list-p body) (proper-list-p result) (null (cdr result))
+                var (not (eq var t)) (not (keywordp var)))
+       (if (or (null result) (eq head 'dotimes))
+           `(let ((,var ,input)) ,@body ,@result)
+         `(let () (let ((,var ,input)) ,@body) ,@result))))))
+
 (defun romacs-lint--walk-application (head form env known special emit)
   "Walk FORM as a call or a recognized draft definition with HEAD."
-  (let ((local (and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded))))
+  (let ((local (and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded)))
+        loop)
     (cond
      ((eq local 'macro) (funcall emit (list 'unexpanded head)))
      ((or local (not romacs-lint--unexpanded)) (romacs-lint--walk-call form env known special emit))
      ((and (cdr form) (memq head '(when unless)))
       (let ((test (if (eq head 'when) (cadr form) (list 'not (cadr form)))))
         (romacs-lint--walk-call (list 'cond (cons test (cddr form))) env known special emit)))
+     ((setq loop (romacs-lint--loop-let form))
+      (romacs-lint--walk-let loop env known special emit))
      ((and (cddr form) (memq head '(cl-defgeneric cl-defmethod cl-defun defsubst)))
       (romacs-lint--walk-definition head (cddr form) env known special emit))
      ((romacs-lint-modules-walk-macro form env known special emit))
@@ -350,57 +367,6 @@ ROOT is the source tree a Rust FILE is relative to."
     (`(,new ,_ ,when)
      (format "`%s' is obsolete%s; fix: %s" function (if when (format " since %s" when) "")
              (cond ((stringp new) new) (new (format "use `%s'" new)) (t "see its docstring"))))))
-
-(defun romacs-lint--call-index (calls)
-  "Index CALLS by caller, keeping the first definition as `assq' would."
-  (let ((definitions (make-hash-table :test #'eq)))
-    (dolist (entry calls definitions)
-      (unless (gethash (car entry) definitions)
-        (puthash (car entry) entry definitions)))))
-
-(defun romacs-lint--stateless-p (name definitions)
-  "Check NAME against DEFINITIONS from `romacs-lint--call-index'.
-Visit each reachable name once, checking external calls against
-the VM and byte-opt."
-  (let ((seen (make-hash-table :test #'eq))
-        (pending (list name))
-        (ok t))
-    (while (and ok pending)
-      (let ((fn (pop pending)))
-        (unless (gethash fn seen)
-          (puthash fn t seen)
-          (if-let* ((entry (gethash fn definitions)))
-              (dolist (callee (cdr entry)) (push callee pending))
-            (setq ok (or (memq (romacs-lint--effect fn) '(pure mutates-args))
-                         (function-get fn 'pure)))))))
-    ok))
-
-(defun romacs-lint--input-loop-p (body args)
-  "Does BODY advance an argument in ARGS down a list in a direct loop?"
-  (cl-some
-   (lambda (form)
-     (pcase form
-       (`(,(or 'let 'let*) ,bindings . ,terms)
-        (and (proper-list-p bindings)
-             (romacs-lint--input-loop-p
-              terms (cl-loop for arg in args
-                             unless (or (memq arg bindings) (assq arg bindings)) collect arg))))
-       (`(while ,xs . ,terms)
-        (and (memq xs args) (proper-list-p terms)
-             (cl-loop for term in terms
-                      thereis (and (eq (car-safe term) 'setq) (proper-list-p term)
-                                   (equal (plist-get (cdr term) xs) `(cdr ,xs))))))))
-   (and (proper-list-p body) body)))
-
-(defun romacs-lint--worker-hint (form callees)
-  "Suggest a worker experiment for FORM given CALLEES, or return nil."
-  (pcase form
-    (`(,(or 'defun 'cl-defun) ,name ,args . ,body)
-     (and (fboundp 'isolate-spawn) (fboundp 'romacs--subr-effect) (featurep 'byte-opt)
-          (proper-list-p args) (romacs-lint--input-loop-p body args)
-          (romacs-lint--stateless-p name callees)
-          "Worker candidate: measure a large batch inline and with isolate-spawn. \
-Pass inputs explicitly and handle results with isolate-on-done (VM2-ISOLATE)."))))
 
 ;;;; Struct layouts
 
