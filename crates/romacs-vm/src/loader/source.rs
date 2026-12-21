@@ -142,17 +142,23 @@ impl Vm {
         let search = if path.is_absolute() { &[] } else { roots };
         Ok(find_source(search, path, nosuffix))
     }
-    /// The name and resolved path of a load of PATH. GNU names the file as openp
-    /// found it, expanded but not resolved through symlinks (`hist_file_name`,
-    /// lread.c:1452): that name is `load-file-name`, its `load-history` entry and
-    /// the after-load argument. The canonical path detects recursion and reads.
-    pub(super) fn admitted_load(&mut self, path: &Path) -> Result<(String, PathBuf, Option<usize>)> {
+    /// Name the source before resolving symlinks, as an actual load does.
+    pub(crate) fn load_paths(path: &Path) -> Result<(String, PathBuf)> {
         if path.extension().is_some_and(|s| s == "elc") {
             return Err("compiled .elc input is not supported".into());
         }
         let named = expanded_path(path)?;
         let path = crate::host::canonicalize(&named)
             .map_err(|e| format!("file missing: {}: {e}", path.display()))?;
+        Ok((named, path))
+    }
+
+    /// The name and resolved path of a load of PATH. GNU names the file as openp
+    /// found it, expanded but not resolved through symlinks (`hist_file_name`,
+    /// lread.c:1452): that name is `load-file-name`, its `load-history` entry and
+    /// the after-load argument. The canonical path detects recursion and reads.
+    pub(super) fn admitted_load(&mut self, path: &Path) -> Result<(String, PathBuf, Option<usize>)> {
+        let (named, path) = Self::load_paths(path)?;
         if self.loader.active.paths.len() >= 128 {
             return Err(format!("recursive source load: {}", path.display()));
         }
