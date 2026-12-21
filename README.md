@@ -63,7 +63,21 @@ Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 
 ### Experimental macOS support
 
-We test on Apple Silicon with macOS 15. To build from source, install
+Experimental support starts after v0.3.1. We test on Apple Silicon with
+macOS 15. Once the latest release includes `romacs-aarch64-macos.tar.gz`,
+run these commands in a native arm64 shell to install Romacs with its browser.
+
+```sh
+brew install fontconfig freetype
+curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef
+~/.local/bin/romacs
+```
+
+The installer verifies and installs the Chromium Embedded Framework (CEF)
+in your user data directory. Use `--no-cef` to skip it. The Mac release
+includes the browser helper and displays its frames with Metal.
+
+To build from source, install
 Xcode and its command line tools, [Homebrew](https://brew.sh/) and
 [Rustup](https://rustup.rs/). Then run the following in a native arm64 shell.
 
@@ -95,11 +109,9 @@ On Apple Silicon, Romacs supports warm restart, native startup images,
 isolated Lisp workers and local file notifications. Workers start as
 separate processes. Linux can also fork preloaded workers.
 
-The embedded browser uses a separate helper on both platforms. On macOS,
-install the Apple Silicon build of Chromium Embedded Framework (CEF) 151
+For a manual installation with the browser, download the Apple Silicon build of Chromium Embedded Framework (CEF) 151
 and add the directory containing `Chromium Embedded Framework.framework`
-to `romacs-browser-cef-path`. Romacs displays the helper's frames with
-Metal. The archive includes the helper. It does not include CEF.
+to `romacs-browser-cef-path`.
 
 ## Romacs 101
 

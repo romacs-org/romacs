@@ -1491,5 +1491,87 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(oct((share / 'applications/romacs.desktop').stat().st_mode & 0o777), '0o644')
         self.assertEqual(oct((share / 'icons/hicolor/scalable/apps/romacs.svg').stat().st_mode & 0o777), '0o644')
 
+
+class MacInstallerTests(unittest.TestCase):
+    """Run the piped installer with the system Bash, including on macOS CI."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.home = self.root / 'Mac home'
+        self.home.mkdir()
+        self.release = release(self.root / 'dist', name='romacs-aarch64-macos',
+                               extra_checksums=('0' * 64 + '  romacs-aarch64-linux.tar.gz',))
+        self.bin = self.root / 'tools'
+        if platform.system() != 'Darwin':
+            stub(self.bin, 'uname', 'case $1 in -m) echo arm64 ;; *) echo Darwin ;; esac\n')
+        self.cef = self.home / '.local/share/romacs/cef'
+        self.framework = 'Chromium Embedded Framework.framework'
+        self.archive = self.root / 'mac.tar.bz2'
+        bundle = self.root / 'Release' / self.framework
+        (bundle / 'Resources').mkdir(parents=True)
+        (bundle / 'Chromium Embedded Framework').write_bytes(b'framework')
+        (bundle / 'Resources/icudtl.dat').write_bytes(b'icu')
+        (bundle / 'alias').symlink_to('Resources/icudtl.dat')
+        with tarfile.open(self.archive, 'w:bz2') as archive:
+            archive.add(bundle, arcname=f'dist/Release/{self.framework}')
+        self.env = dict(HOME=str(self.home), PATH=f'{self.bin}:/usr/bin:/bin:{os.environ["PATH"]}',
+                        ROMACS_RELEASES=self.release.as_uri(), ROMACS_CEF_SEARCH_PATH=str(self.cef),
+                        ROMACS_CEF_SHA256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+                        ROMACS_CEF_URL=self.archive.as_uri())
+
+    def install(self, *args, status=0):
+        result = subprocess.run(['/bin/bash', '-s', '--', *args], input=SCRIPT_BYTES,
+                                env=self.env, capture_output=True, start_new_session=True, timeout=30)
+        self.assertEqual(result.returncode, status, result.stderr)
+        return result.stdout + result.stderr
+
+    def test_install_upgrade_and_remove(self):
+        out = self.install('--yes')
+        self.assertIn(b'macOS (experimental)', out)
+        for word in (b'Vulkan', b'WAYLAND_DISPLAY', b'glibc'):
+            self.assertNotIn(word, out)
+        launcher = self.home / '.local/bin/romacs'
+        self.assertTrue(launcher.is_file())
+        self.assertFalse((self.home / '.local/share/applications').exists())
+        alias = self.cef / self.framework / 'alias'
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(alias.read_bytes(), b'icu')
+        self.assertIn(b'CEF runtime found', self.install('--with-cef'))
+        marker = self.cef / '.romacs-installer-managed'
+        marker.write_text('old')
+        self.assertIn(b'CEF runtime installed', self.install('--with-cef'))
+        self.assertEqual(marker.read_text().strip(), self.env['ROMACS_CEF_SHA256'])
+        self.install('--uninstall')
+        self.assertFalse(launcher.is_symlink())
+        self.assertFalse(self.cef.exists())
+
+    def test_skip_and_reject_wrong_digest_or_layout(self):
+        self.install('--yes', '--no-cef')
+        self.assertFalse(self.cef.exists())
+        self.env['ROMACS_CEF_SHA256'] = '0' * 64
+        self.assertIn(b"doesn't match its SHA-256", self.install('--with-cef'))
+        linux, digest = cef_archive(self.root)
+        self.env.update(ROMACS_CEF_SHA256=digest, ROMACS_CEF_URL=linux.as_uri())
+        self.assertIn(b'no valid runtime', self.install('--with-cef'))
+        self.assertFalse(self.cef.exists())
+
+    def test_preserve_manual_directory(self):
+        self.cef.mkdir(parents=True)
+        existing = self.cef / 'notes'
+        existing.write_text('mine')
+        self.assertIn(b'unmanaged directory', self.install('--with-cef'))
+        self.install('--uninstall')
+        self.assertEqual(existing.read_text(), 'mine')
+
+    def test_unsupported_target_and_corrupt_release(self):
+        (self.release / 'latest/download/romacs-aarch64-macos.tar.gz').write_bytes(b'bad')
+        self.assertIn(b"doesn't match its SHA256SUMS", self.install(status=1))
+        stub(self.bin, 'uname', 'case $1 in -m) echo x86_64 ;; *) echo Darwin ;; esac\n')
+        self.assertIn(b'Apple Silicon', self.install(status=1))
+        self.assertFalse((self.home / '.local').exists())
+
+
 if __name__ == '__main__':
     unittest.main()

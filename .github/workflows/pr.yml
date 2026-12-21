@@ -132,10 +132,28 @@ jobs:
         run: |
           source tools/lib/release-targets.sh
           cargo build --locked "${release_targets[@]}"
+      - name: Test the piped installer with system Bash and a local CEF fixture
+        run: python3 -m unittest tools.tests.test_install.MacInstallerTests
       - name: Unpack the Mac archive and check helpers, Metal, save and quit
         run: |
           tools/package-release romacs-aarch64-macos target/debug "$RUNNER_TEMP/dist"
           tools/ci/smoke-release "$RUNNER_TEMP/dist/romacs-aarch64-macos.tar.gz" "$RUNNER_TEMP/Mac smoke"
+      - name: Install the Mac package and open a page with the pinned CEF
+        shell: bash
+        run: |
+          release="$RUNNER_TEMP/releases/latest/download"
+          mkdir -p "$release"
+          cp "$RUNNER_TEMP/dist/romacs-aarch64-macos.tar.gz" "$release/"
+          (cd "$release" && shasum -a 256 romacs-aarch64-macos.tar.gz > SHA256SUMS)
+          home=$(mktemp -d "$RUNNER_TEMP/installer.XXXXXX")
+          export ROMACS_TEST_CEF="$home/.local/share/romacs/cef"
+          HOME="$home" XDG_DATA_HOME="$home/.local/share" ROMACS_CEF_SEARCH_PATH="$ROMACS_TEST_CEF" \
+            ROMACS_RELEASES="file://$RUNNER_TEMP/releases" /bin/bash tools/install.sh --with-cef
+          HOME="$home" "$home/.local/bin/romacs" --version
+          cargo test --locked -p romacs-browser --test helper -- --exact \
+            a_page_opens_answers_navigates_and_closes 2>&1 | tee "$home/page.log"
+          grep -q '^test result: ok. 1 passed' "$home/page.log"
+          if grep -q 'skipped:' "$home/page.log"; then exit 1; fi
       - name: Verify shared-memory surface pixels and acknowledgements on Metal
         shell: bash
         run: |
