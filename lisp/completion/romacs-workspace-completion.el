@@ -62,6 +62,12 @@
 CANDIDATES is a `romacs-workspace-completion--candidates' function,
 KIND names what it offers and HISTORY is the history variable.  DEFAULT
 is the minibuffer's."
+  ;; Bind romacs-editing.el's prompt state dynamically, for its M-p, M-n
+  ;; and input replacement, whichever file loads first.
+  (defvar romacs-prompt--input-start)
+  (defvar romacs-prompt--history-position)
+  (defvar romacs-prompt--history-input)
+  (defvar romacs-prompt--history-variable)
   (let ((romacs-prompt--input-start (1+ (length prompt)))
         (romacs-prompt--history-position nil)
         (romacs-prompt--history-input nil)

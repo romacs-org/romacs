@@ -71,6 +71,9 @@ default `romacs-lint--binders'."
                ((consp name) (car name))))))
 
 ;;;; Walking expanded code
+(defvar romacs-lint--direct-site nil
+  "Optional application visitor with the arguments of `romacs-lint--walk'.")
+
 (defvar romacs-lint--unexpanded nil
   "Draft definition table, or nil when walking expanded code.")
 
@@ -185,14 +188,17 @@ events also carry original calls and unexpanded macro sites."
     ((or (pred atom) (guard (not (proper-list-p form)))) nil)
     (`(,(or 'quote 'romacs-lint--quiet) . ,_) nil)
     (`(interactive . ,arguments)
-     (when (consp (car arguments)) (romacs-lint--walk (car arguments) env known special emit)))
+     (cond (romacs-lint--direct-site (funcall emit '(omitted interactive)))
+           ((consp (car arguments)) (romacs-lint--walk (car arguments) env known special emit))))
     ((and (guard romacs-lint--unexpanded) `(declare . ,_)) nil)
     ((and (guard romacs-lint--unexpanded) `(lambda ,arglist . ,body))
-     (romacs-lint--walk-lambda arglist body env known special emit))
+     (if romacs-lint--direct-site (funcall emit '(omitted lambda))
+       (romacs-lint--walk-lambda arglist body env known special emit)))
     (`(function (lambda ,arglist . ,body))
-     (funcall emit '(enter))
-     (romacs-lint--walk-lambda arglist body env known special emit)
-     (funcall emit '(leave)))
+     (if romacs-lint--direct-site (funcall emit '(omitted function))
+       (funcall emit '(enter))
+       (romacs-lint--walk-lambda arglist body env known special emit)
+       (funcall emit '(leave))))
     (`(function ,(and name (pred symbolp))) (funcall emit (list 'function name known)))
     (`(function . ,_) nil)
     (`(,(or 'let 'let*) ,_ . ,_) (romacs-lint--walk-let form env known special emit))
@@ -209,7 +215,8 @@ events also carry original calls and unexpanded macro sites."
      (when rest (romacs-lint--walk (car rest) env known special emit)))
     (`((lambda ,arglist . ,body) . ,arguments)
      (dolist (term arguments) (romacs-lint--walk term env known special emit))
-     (romacs-lint--walk-lambda arglist body env known special emit))
+     (if romacs-lint--direct-site (funcall emit '(omitted immediate-lambda))
+       (romacs-lint--walk-lambda arglist body env known special emit)))
     (`(,(and head (pred symbolp)) . ,_)
      (romacs-lint--walk-application head form env known special emit))))
 
@@ -230,6 +237,7 @@ that the head is not redefined.  A malformed FORM gives nil."
   (let ((local (and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded)))
         loop)
     (cond
+     (romacs-lint--direct-site (funcall romacs-lint--direct-site form env known special emit))
      ((eq local 'macro) (funcall emit (list 'unexpanded head)))
      ((or local (not romacs-lint--unexpanded)) (romacs-lint--walk-call form env known special emit))
      ((and (cdr form) (memq head '(when unless)))
@@ -259,17 +267,7 @@ that the head is not redefined.  A malformed FORM gives nil."
 
 ;;;; What the machine says of a function
 
-(defun romacs-lint--arglist-arity (arglist)
-  "The (MIN . MAX) ARGLIST declares."
-  (let ((min 0) (max 0) (state 'required))
-    (dolist (name arglist)
-      (pcase name
-        ('&optional (setq state 'optional))
-        ((or '&rest '&key '&body) (setq state 'rest max 'many))
-        (_ (pcase state
-             ('required (setq min (1+ min) max (1+ max)))
-             ('optional (setq max (1+ max)))))))
-    (cons min max)))
+(defalias 'romacs-lint--arglist-arity #'romacs-call-arglist-arity)
 
 (defun romacs-lint--similar (name)
   "The defined function whose name is nearest unknown NAME's, or nil."
@@ -359,7 +357,7 @@ ROOT is the source tree a Rust FILE is relative to."
         (let ((real (and (listp arglist) (romacs-call-arity function))))
           ;; (0 . many) is what a generic function or an advised one answers.
           (when (and real (not (equal real '(0 . many)))
-                     (not (equal (romacs-lint--arglist-arity arglist)
+                     (not (equal (romacs-call-arglist-arity arglist)
                                       (cons (car real) (if (integerp (cdr real)) (cdr real) 'many)))))
             (format "declare-function `%s' gives arguments %S, but it takes %S; fix: copy the definition's argument list" function arglist real))))))
 
@@ -695,6 +693,7 @@ Return (FILE . ERROR) for each that still does not load."
 (defun romacs-lint-files (files &optional base-revision)
   "Lint FILES together: ((FILE . FINDINGS)...), FINDINGS as `romacs-lint-file'.
 Snapshot commands, then load with FILES' directories first on `load-path'."
+  (defvar romacs-lint-modules--catalog)
   (let* ((files (mapcar #'expand-file-name files))
          (lisp (cl-remove-if-not (lambda (file) (string-suffix-p ".el" file)) files))
          (root (and files (romacs-lint--root (car files))))

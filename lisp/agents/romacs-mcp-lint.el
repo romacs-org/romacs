@@ -8,6 +8,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'isolate)
+(require 'romacs-call)
 
 (declare-function romacs-lint-sources "romacs-lint-snippet" (sources &optional context observations))
 (declare-function romacs-mcp-lint-pages "romacs-mcp-lint-pages" (report token wire-limit))
@@ -49,15 +50,7 @@
 
 (defun romacs-mcp-lint--signature (name)
   "Observe NAME without interning it, invoking it or following autoloads."
-  (condition-case nil
-      (let* ((symbol (intern-soft name))
-             (fn (and symbol (indirect-function symbol))))
-        (cond ((null fn) 'missing)
-              ((autoloadp fn) 'autoload)
-              ((macrop fn) 'macro)
-              ((special-form-p symbol) 'special)
-              (t (func-arity fn))))
-    (error 'unknown)))
+  (romacs-call-signature (intern-soft name)))
 
 (defun romacs-mcp-lint--snapshot (names)
   "Capture only requested function signatures for NAMES at admission."
@@ -73,6 +66,15 @@
               (push (list name (romacs-mcp-lint--signature name)) rows)))
           names)
     (nreverse rows)))
+
+(defun romacs-mcp-lint--recheck (snapshot)
+  "Reject the first signature that changed since admission in SNAPSHOT."
+  (cl-loop for (name old) in snapshot
+           for new = (romacs-mcp-lint--signature name)
+           unless (equal old new)
+           do (user-error "Image signature for %s changed from %s to %s. Please retry romacs_lint"
+                          name (if (consp old) (romacs-call-range old) old)
+                          (if (consp new) (romacs-call-range new) new))))
 
 (defun romacs-mcp-lint--run (input token wire-limit)
   "Analyze INPUT and encode pages for TOKEN within WIRE-LIMIT."
@@ -122,7 +124,7 @@
                                     romacs-agent-service-history romacs-syntax)))))
 
 (defun romacs-mcp-lint--poll (job input)
-  "Collect JOB for INPUT once and share its encoded result."
+  "Share JOB's encoded result, rechecking INPUT for each subscriber."
   (romacs-mcp-lint--check-access (listp input))
   (let ((future (or (romacs-mcp-lint--job-future job)
                     (romacs-mcp-lint--start job input))))
@@ -132,14 +134,17 @@
         (isolate-poll)))
     (when (isolate-future-done-p future)
       (romacs-mcp-lint--check-access (listp input))
-      (unless (romacs-mcp-lint--job-pages job)
-        (let ((pages (isolate-await future))
-              (token (romacs-mcp-lint--job-token job)))
+      (let* ((cached (romacs-mcp-lint--job-pages job))
+             (pages (or cached (isolate-await future))))
+        (when-let* ((snapshot (and (listp input) (nth 2 input))))
+          (romacs-mcp-lint--recheck snapshot))
+        (unless cached
           (when (> (length pages) 1)
-            (puthash token (list pages (listp input) nil) romacs-mcp-lint--reports)
-            (romacs-mcp-lint--page token 0))
-          (setf (romacs-mcp-lint--job-pages job) pages)))
-      (list (aref (romacs-mcp-lint--job-pages job) 0)))))
+            (let ((token (romacs-mcp-lint--job-token job)))
+              (puthash token (list pages (listp input) nil) romacs-mcp-lint--reports)
+              (romacs-mcp-lint--page token 0)))
+          (setf (romacs-mcp-lint--job-pages job) pages))
+        (list (aref pages 0))))))
 
 (defun romacs-mcp-lint--subscribe (input)
   "Share an outstanding check of INPUT until its last subscriber retires."
