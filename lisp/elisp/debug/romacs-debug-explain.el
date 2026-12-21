@@ -493,12 +493,50 @@ Keep HINT's diagnosis.  A nil argument need not be the callback."
                                 (1+ pos) name source field
                                 (or (romacs-debug-explain--literal-state (cdr context) var key 'plist) ""))))))))))
 
-(defun romacs-debug-explain--caller (err callee caller args guide)
-  "Describe CALLER's contract if ARGS and the verified arity GUIDE identify CALLEE."
+(defconst romacs-debug-explain--pure-predicates
+  '(stringp arrayp sequencep listp consp symbolp integerp natnump numberp
+    characterp bufferp markerp integer-or-marker-p number-or-marker-p)
+  "Type predicates safe to call on argument values from a frame.")
+
+(defun romacs-debug-explain--satisfier (args predicate value)
+  "Return the position from 1 of another of ARGS satisfying PREDICATE.
+Decline unless VALUE occurs once and PREDICATE is a known pure test."
+  (when (and (memq predicate romacs-debug-explain--pure-predicates)
+             (proper-list-p args) (null (nthcdr 16 args))
+             (= 1 (cl-count value args :test #'eq)))
+    (when-let* ((pos (cl-position-if (lambda (arg) (and (not (eq arg value)) (funcall predicate arg)))
+                                     args)))
+      (1+ pos))))
+
+(defun romacs-debug-explain--apply-source (err callee args apply-args)
+  "Relate the failing value of ERR in CALLEE's ARGS to APPLY-ARGS spreading them.
+Decline unless apply spread exactly ARGS and another argument satisfies the
+failed test.  apply-partially's closure always calls apply with one list."
+  (pcase-let* ((`(wrong-type-argument ,predicate ,value) err)
+               (fixed (butlast (cdr apply-args)))
+               (spread (car (last apply-args)))
+               (combined (and (proper-list-p spread) (null (nthcdr 16 spread))
+                              (append fixed spread))))
+    (when-let* ((value) ((eq (car apply-args) callee))
+                (name (romacs-debug-explain--name callee))
+                ((= (length combined) (length args)))
+                ((cl-every #'eq combined args))
+                (other (romacs-debug-explain--satisfier args predicate value)))
+      (let ((pos (1+ (cl-position value args :test #'eq))))
+        (concat (format "Argument %d to %s %s, while argument %d (of type %s) satisfies %s. "
+                        pos name
+                        (if (<= pos (length fixed)) "was a fixed argument to apply"
+                          (format "came from element %d of apply's final list" (- pos (length fixed))))
+                        other (type-of (nth (1- other) args)) predicate)
+                (if fixed "Check the order of apply's arguments."
+                  "Check the order of that list. If apply-partially built it, its fixed arguments come first; use a lambda to choose the order."))))))
+
+(defun romacs-debug-explain--caller (err callee callee-args caller args guide)
+  "Describe CALLER's contract if ARGS and the verified arity GUIDE identify CALLEE.
+CALLEE-ARGS are CALLEE's own evaluated arguments."
   (cond
-   ((and (eq caller 'apply) (eq (car args) callee) (nth 2 err)
-         (eq (car err) 'wrong-type-argument))
-    "Check the argument order in apply. If you used apply-partially, its fixed arguments come first. Use a lambda to put the mapped element first.")
+   ((and (eq caller 'apply) (eq (car err) 'wrong-type-argument))
+    (romacs-debug-explain--apply-source err callee callee-args args))
    ((and (eq (car err) 'wrong-number-of-arguments)
          (not (and guide (equal guide (romacs-debug-explain--name callee))
                    (or (not (subrp (cadr err)))
@@ -579,7 +617,7 @@ CALLER and CALLER-ARGS describe the immediate calling frame."
                                        (null (nth 2 err)) (equal args '(nil)))
                                   (let ((context (romacs-debug-explain--expression (car caller-args))))
                                     (romacs-debug-explain--nil-input callee (car context) (cdr context)))
-                                (romacs-debug-explain--caller err callee caller caller-args (plist-get hint :guide)))))
+                                (romacs-debug-explain--caller err callee args caller caller-args (plist-get hint :guide)))))
                    (plist-put hint :next next))))))
         hint)))
 
