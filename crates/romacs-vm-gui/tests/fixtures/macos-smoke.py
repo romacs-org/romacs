@@ -34,14 +34,15 @@ def wait_for_frame(editor, log):
     raise RuntimeError(f"No focused, painted editor frame ({metal=}, {ready=}, {latest=})")
 
 
-def run(binary, home):
+def run(binary, home, installed):
     probe = home / "probe.txt"
     probe.write_bytes(b"original\n")
     log = home / "editor.log"
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("ROMACS_", "XDG_", "EMACS"))}
-    env.update(HOME=str(home), ROMACS_DIAGNOSTICS="1", ROMACS_WORLD="off",
-               ROMACS_RUNTIME_ROOT=str(Path.cwd()), ROMACS_LISP_DIR=str(Path.cwd() / "lisp"))
+    env.update(HOME=str(home), ROMACS_DIAGNOSTICS="1", ROMACS_WORLD="off")
+    if not installed:
+        env.update(ROMACS_RUNTIME_ROOT=str(Path.cwd()), ROMACS_LISP_DIR=str(Path.cwd() / "lisp"))
     command = [binary, "--loadup", "-Q", probe, "-l", Path(__file__).with_suffix(".el")]
     with log.open("wb") as output, subprocess.Popen(
             command, env=env, stdout=output, stderr=subprocess.STDOUT) as editor:
@@ -65,5 +66,5 @@ def run(binary, home):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        run(sys.argv[1], Path(directory))
+        run(sys.argv[1], Path(directory), "--installed" in sys.argv[2:])
     print("Metal frame painted, Command-S saved and Command-Q exited")

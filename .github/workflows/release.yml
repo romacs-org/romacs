@@ -1,7 +1,7 @@
-# Linux release tarballs, published with the GitHub CLI.
+# Linux and macOS release tarballs, published with the GitHub CLI.
 #
 # A pushed `v*` tag, which must name the workspace version, builds and
-# smoke-tests romacs-x86_64-linux.tar.gz and romacs-aarch64-linux.tar.gz,
+# smoke-tests the Linux and Apple Silicon archives,
 # combines their SHA256SUMS, and creates a permanent release marked latest.
 # Only a version tag publishes a release. Advancing master publishes source.
 name: release
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   build:
-    name: linux-${{ matrix.arch }}
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
     # The runners' glibc (2.39) is the oldest a user can run.
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
@@ -27,17 +27,23 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - arch: x86_64
+          - platform: linux
+            arch: x86_64
             runner: ubuntu-24.04
             jemalloc_lg_page: ''
           # 64 KiB LG_PAGE lets one aarch64 binary run on 4 KiB (Ubuntu/cloud),
           # 16 KiB (Raspberry Pi 5, Asahi Linux), and 64 KiB ARM64 kernels
           # (world images require 47/48-bit VA; narrower VA kernels fall back to source boot).
-          - arch: aarch64
+          - platform: linux
+            arch: aarch64
             runner: ubuntu-24.04-arm
             jemalloc_lg_page: '16'
+          - platform: macos
+            arch: aarch64
+            runner: macos-15
+            jemalloc_lg_page: ''
     env:
-      ASSET: romacs-${{ matrix.arch }}-linux.tar.gz
+      PACKAGE: romacs-${{ matrix.arch }}-${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
 
@@ -53,18 +59,23 @@ jobs:
       # The libraries the binary links (fontconfig, freetype, zlib) and
       # libclang for bindgen (mupdf-sys); every other native library is loaded
       # at run time. DejaVu gives the smoke test's world build a font.
-      - name: Install build packages
+      - name: Install Linux build packages
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev fonts-dejavu-core
+
+      - name: Install macOS build and test packages
+        if: runner.os == 'macOS'
+        run: brew install pkgconf fontconfig freetype coreutils
 
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.arch }}
+          key: ${{ env.PACKAGE }}
           save-if: true
 
       - name: Build
@@ -75,15 +86,15 @@ jobs:
           tools/build-release
 
       - name: Package
-        run: tools/package-release "romacs-${{ matrix.arch }}-linux" target/release dist
+        run: tools/package-release "$PACKAGE" target/release dist
 
       - name: Smoke-test the tarball
-        run: tools/ci/smoke-release "dist/$ASSET" "$RUNNER_TEMP/smoke"
+        run: tools/ci/smoke-release "dist/$PACKAGE.tar.gz" "$RUNNER_TEMP/smoke"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: romacs-${{ matrix.arch }}-linux
-          path: dist/${{ env.ASSET }}
+          name: ${{ env.PACKAGE }}
+          path: dist/${{ env.PACKAGE }}.tar.gz
           retention-days: 1
 
   publish:
@@ -101,7 +112,7 @@ jobs:
 
       - name: Checksum
         run: |
-          (cd dist && LC_ALL=C sha256sum romacs-aarch64-linux.tar.gz romacs-x86_64-linux.tar.gz > SHA256SUMS)
+          (cd dist && LC_ALL=C sha256sum romacs-aarch64-linux.tar.gz romacs-x86_64-linux.tar.gz romacs-aarch64-macos.tar.gz > SHA256SUMS)
 
       - name: Publish release
         run: |
@@ -109,5 +120,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             dist/romacs-x86_64-linux.tar.gz \
             dist/romacs-aarch64-linux.tar.gz \
+            dist/romacs-aarch64-macos.tar.gz \
             dist/SHA256SUMS \
             --verify-tag --latest --title "Romacs $GITHUB_REF_NAME" --generate-notes

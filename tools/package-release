@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# package-release -- assemble and archive a relocatable Linux release.
+# package-release -- assemble and archive a relocatable Linux or macOS release.
 #
 #   tools/package-release NAME BIN_DIR OUT_DIR
 #
@@ -7,7 +7,7 @@
 #
 #   bin/ programs from tools/lib/release-binaries (Cargo package, then executables)
 #   bin/romacs, which runs romacs-vm-gui with GNU's Lisp unless told otherwise
-#   share/romacs/{lisp,etc,assets/fonts}  share/applications  share/icons
+#   share/romacs/{lisp,etc,assets/fonts}  (Linux also includes desktop assets)
 #   COPYING  NOTICE
 #
 # The binary finds share/romacs beside its bin/ (host::runtime_root), so the
@@ -31,24 +31,28 @@ if [ -e "$stage" ] || [ -e "$stage.tar.gz" ]; then
     exit 1
 fi
 
-while read -ra binaries; do
-    for binary in "${binaries[@]:1}"; do
-        install -D -m 0755 "$bin_dir/$binary" "$stage/bin/$binary"
-    done
-done < "$repo/tools/lib/release-binaries"
+source "$repo/tools/lib/release-targets.sh"
+mkdir -p "$stage/bin"
+for binary in "${release_binaries[@]}"; do
+    install -m 0755 "$bin_dir/$binary" "$stage/bin/$binary"
+done
 # A later mode argument overrides this one.
 cat >"$stage/bin/romacs" <<'EOF'
 #!/bin/sh
-exec "$(dirname "$(readlink -f "$0")")/romacs-vm-gui" --loadup "$@"
+exec "$(dirname "$(realpath "$0")")/romacs-vm-gui" --loadup "$@"
 EOF
 chmod 0755 "$stage/bin/romacs"
 mkdir -p "$stage/share/romacs"
-cp -r "$repo/lisp" "$repo/etc" "$stage/share/romacs/"
+cp -R "$repo/lisp" "$repo/etc" "$stage/share/romacs/"
 mkdir -p "$stage/share/romacs/assets"
-cp -r "$repo/assets/fonts" "$stage/share/romacs/assets/"
-bash "$repo/tools/install-linux-desktop-assets.sh" "$stage"
+cp -R "$repo/assets/fonts" "$stage/share/romacs/assets/"
 cp "$repo/COPYING" "$repo/NOTICE" "$stage/"
 
-tar -C "$out_dir" --sort=name --owner=0 --group=0 --numeric-owner \
-    -czf "$stage.tar.gz" "$name"
+if [[ $OSTYPE == darwin* ]]; then
+    COPYFILE_DISABLE=1 tar -C "$out_dir" -czf "$stage.tar.gz" "$name"
+else
+    bash "$repo/tools/install-linux-desktop-assets.sh" "$stage"
+    tar -C "$out_dir" --sort=name --owner=0 --group=0 --numeric-owner \
+        -czf "$stage.tar.gz" "$name"
+fi
 echo "package-release: wrote $stage.tar.gz"

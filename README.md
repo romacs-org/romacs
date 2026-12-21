@@ -20,7 +20,7 @@
 
 ## Install
 
-You'll need Linux (x86_64 or aarch64), glibc 2.39 or newer and a Wayland
+On Linux (x86_64 or aarch64), you'll need glibc 2.39 or newer and a Wayland
 or X11 session. Install your GPU's Vulkan driver for hardware acceleration.
 
 ```sh
@@ -28,6 +28,22 @@ curl -fsSL https://romacs.org/install.sh | bash
 ```
 
 Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
+
+On Apple Silicon Macs running macOS 15, look for
+`romacs-aarch64-macos.tar.gz` on the [releases page](https://github.com/romacs-org/romacs/releases).
+For releases that include it, install the font libraries with Homebrew,
+unpack the archive and keep its `bin` and `share` directories together.
+The binaries are ad-hoc signed. Apple has not notarized them, so macOS
+may block the first launch.
+
+```sh
+brew install fontconfig freetype
+tar -xzf romacs-aarch64-macos.tar.gz
+./romacs-aarch64-macos/bin/romacs
+```
+
+The Mac build supports warm restart. Native world images, isolated Lisp
+workers and the embedded browser currently require Linux.
 
 [Install, upgrade and uninstall](doc/getting-started.org) · [First session](doc/getting-started.org#your-first-session) ·
 [Moving from GNU Emacs](doc/gnu-emacs.org) · [Report a bug](doc/getting-started.org#report-a-bug)
