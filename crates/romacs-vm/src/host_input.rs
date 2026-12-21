@@ -110,24 +110,22 @@ pub trait HostInput {
     /// again before waiting for input.
     fn images_behind(&mut self) -> bool { false }
 
-    /// Read CLIPBOARD text with a bounded wait and without running Lisp.
-    /// A successful read with no text returns `None`.
-    ///
+    /// Read CLIPBOARD text with a bounded wait and without running Lisp; `None` when absent.
     /// # Errors
-    ///
     /// Returns an error if the clipboard is unavailable or the read fails.
-    fn clipboard_text(&mut self) -> std::result::Result<Option<String>, String> {
-        Err("native clipboard is unavailable".into())
-    }
-
+    fn clipboard_text(&mut self) -> std::result::Result<Option<String>, String> { Err("native clipboard is unavailable".into()) }
     /// Publish CLIPBOARD text with a bounded wait and without running Lisp.
-    ///
     /// # Errors
-    ///
     /// Returns an error if the clipboard is unavailable or the write fails.
-    fn set_clipboard_text(&mut self, _text: &str) -> std::result::Result<(), String> {
-        Err("native clipboard is unavailable".into())
-    }
+    fn set_clipboard_text(&mut self, _text: &str) -> std::result::Result<(), String> { Err("native clipboard is unavailable".into()) }
+    /// List offered CLIPBOARD MIME types with a bounded wait and without running Lisp.
+    /// # Errors
+    /// Returns an error if the clipboard is unavailable or the probe fails.
+    fn clipboard_offers(&mut self) -> std::result::Result<Vec<String>, String> { Err("native clipboard is unavailable".into()) }
+    /// Read raw CLIPBOARD image bytes for MIME with a bounded wait and without running Lisp; `None` when absent.
+    /// # Errors
+    /// Returns an error if the clipboard is unavailable or the read fails.
+    fn clipboard_image(&mut self, _mime: &str) -> std::result::Result<Option<Vec<u8>>, String> { Err("native clipboard is unavailable".into()) }
 
     /// Whether the display shows frame-by-frame animation
     /// (`romacs--display-animates`): None until it knows its adapter.  A
