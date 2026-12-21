@@ -649,9 +649,8 @@ shows it and focused while the selected one does."
         (switch-to-buffer buffer)
         (romacs-browser--sync-views)
         (should (romacs-browser-tests--logged log (format "hidden %d 0" page)))
-        (should (equal (cl-count-if (lambda (line) (string-prefix-p (format "focus %d 1" page) line))
-                                    (with-temp-buffer (insert-file-contents log) (split-string (buffer-string) "\n" t)))
-                       2))
+        ;; Showing the page and focusing it are separate helper requests.
+        (should (romacs-browser-tests--counted log (format "focus %d 1" page) 2))
         (kill-buffer buffer)))))
 
 (defun romacs-browser-tests--in-real-prompt (body)
