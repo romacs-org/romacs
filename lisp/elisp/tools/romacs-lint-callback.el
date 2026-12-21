@@ -8,7 +8,6 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'romacs-call)
-(declare-function romacs-lint--arglist-arity "romacs-lint" (arglist))
 
 (defun romacs-lint-callback--empty-p (form)
   "Recognize a literal empty sequence FORM."
@@ -36,24 +35,28 @@
   "Return the arity of plain positional ARGS, or nil for other signatures."
   (when (and (proper-list-p args) (cl-every #'symbolp args)
              (not (cl-intersection args '(&key &allow-other-keys &aux &body))))
-    (romacs-lint--arglist-arity args)))
+    (romacs-call-arglist-arity args)))
 
-(defun romacs-lint-callback--signature (callback own)
-  "Resolve literal CALLBACK to (NAME . ARITY), preferring definitions in OWN."
+(defun romacs-lint-callback--signature (callback own live)
+  "Resolve literal CALLBACK to (NAME ARITY ORIGIN) using OWN then LIVE."
   (pcase callback
     (`(,(or 'quote 'function) ,(and name (pred symbolp)))
-     (when-let* ((arity (or (gethash name own) (romacs-call-arity name)))
-                 ((consp arity))
-                 ((not (eq (cdr arity) 'unevalled))))
-       (cons name arity)))
+     (let* ((local (gethash name own))
+            (image (and live (gethash name live)))
+            (arity (or local image (romacs-call-arity name))))
+       (when (and (consp arity) (not (eq (cdr arity) 'unevalled)))
+         ;; A live function replacing a worker macro also guides the walker in OWN.
+         (list name arity (cond ((eq arity image) "in the live image")
+                                (local "in source")
+                                (t "in the lint host"))))))
     ((or `(lambda ,args . ,body)
          `(,(or 'quote 'function) (lambda ,args . ,body)))
      (when-let* (((proper-list-p body)) (arity (romacs-lint-callback-arglist args)))
-       (cons 'lambda arity)))))
+       (list 'lambda arity "in source")))))
 
-(defun romacs-lint-callback-check (form own emit)
+(defun romacs-lint-callback-check (form own emit &optional live)
   "Report incompatible callback arities in external call FORM via EMIT.
-OWN contains source definitions, including replacements for apply-partially."
+Use source definitions in OWN before LIVE signatures and the lint host."
   (when-let* ((width (romacs-lint-callback--width form)))
     (let ((callback (cadr form)) (fixed 0))
       (while (and (eq (car-safe callback) 'apply-partially)
@@ -61,15 +64,14 @@ OWN contains source definitions, including replacements for apply-partially."
                   (consp (cdr callback)) (proper-list-p callback))
         (setq fixed (+ fixed (length (cddr callback)))
               callback (cadr callback)))
-      (when-let* ((target (romacs-lint-callback--signature callback own))
-                  ((not (romacs-call-takes-p (cdr target) (+ fixed width)))))
-        (funcall emit "callback-arity" "hint" (car target)
-                 (format "`%s' supplies %d argument%s%s. `%s' expects %s%s. Check the callback or adapt it with a lambda."
-                         (car form) width (if (= width 1) "" "s")
-                         (if (zerop fixed) "" (format " in addition to %d fixed by apply-partially" fixed))
-                         (car target) (romacs-call-range (cdr target))
-                         (if (or (eq (car target) 'lambda) (gethash (car target) own))
-                             "" " in the lint host")))))))
+      (pcase (romacs-lint-callback--signature callback own live)
+        (`(,name ,arity ,origin)
+         (unless (romacs-call-takes-p arity (+ fixed width))
+           (funcall emit "callback-arity" "hint" name
+                    (format "`%s' supplies %d argument%s%s. `%s' expects %s %s. Check the callback or adapt it with a lambda."
+                            (car form) width (if (= width 1) "" "s")
+                            (if (zerop fixed) "" (format " in addition to %d fixed by apply-partially" fixed))
+                            name (romacs-call-range arity) origin))))))))
 
 (provide 'romacs-lint-callback)
 ;;; romacs-lint-callback.el ends here

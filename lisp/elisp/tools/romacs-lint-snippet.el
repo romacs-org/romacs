@@ -17,7 +17,7 @@
     (unless (and (proper-list-p form) (cadr form) (symbolp (cadr form)) (cddr form)
                  (proper-list-p (nth 2 form)) (cl-every #'symbolp (nth 2 form)))
       (user-error "Expected (defun NAME (ARGS...) BODY...)"))
-    (cons (cadr form) (romacs-lint--arglist-arity (nth 2 form)))))
+    (cons (cadr form) (romacs-call-arglist-arity (nth 2 form)))))
 
 (defun romacs-lint-snippet--arity-message (name argc arity local)
   "Explain ARGC against ARITY, showing NAME's loaded parameters unless LOCAL."
@@ -82,7 +82,7 @@
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
         ('draft-call
-         (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit))
+         (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit live))
         ('unexpanded
          (romacs-lint-modules-process-buffer (nth 2 event) (nth 3 event) own emit)
          (setq opaque t)
@@ -111,7 +111,7 @@
                  (if (and (not (eq (car form) 'cl-defgeneric))
                           (cl-every #'symbolp args)
                           (not (cl-intersection args '(&key &allow-other-keys &aux))))
-                     (romacs-lint--arglist-arity args)
+                     (romacs-call-arglist-arity args)
                    'unknown)
                  own))))))
 
@@ -162,9 +162,11 @@ Record live SIGNATURES separately so draft macros retain their walk rules."
            for source = (and symbol (gethash symbol own))
            for mismatch = (and source (not (memq 'unknown (list source live))) (not (equal source live)))
            for drift = (or mismatch (and (not (memq 'unknown (list live worker))) (not (equal live worker))))
-           do (when (and symbol (not (equal live worker)) (not source) (not (eq live 'missing)))
-                (if (or (eq live 'macro) (and (consp live) (eq worker 'macro)))
-                    (puthash symbol live own)
+           do (when (and symbol (not source) (not (eq live 'missing)))
+                (when (and (not (equal live worker))
+                           (or (eq live 'macro) (and (consp live) (eq worker 'macro))))
+                  (puthash symbol live own))
+                (when (or (consp live) (not (equal live worker)))
                   (puthash symbol live signatures)))
            collect
            (list :rule (if drift "image-drift" "image") :level "hint"

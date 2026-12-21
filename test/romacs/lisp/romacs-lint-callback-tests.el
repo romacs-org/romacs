@@ -45,6 +45,33 @@
     (should (equal [1 2] (plist-get (aref items 0) :lines)))
     (should (string-match-p "2 to 3" (plist-get (aref items 0) :message)))))
 
+(ert-deftest romacs-lint-callback-trusted-definitions ()
+  (dolist (head '(defsubst cl-defsubst define-inline))
+    (let* ((code (format "(%s pkg-two (x y) (cons x y))\n(mapcar #'pkg-two xs)" head))
+           (forms (car (romacs-lint-modules-read code)))
+           (message (caddar (romacs-lint-modules-source-findings forms))))
+      (should (string-match-p "pkg-two.*2 in source" message))
+      (should-not (romacs-lint-modules-source-findings
+                   (list (list 1 head 'mapcar '(fn xs) nil) '(2 mapcar #'cons xs))))))
+  (should (string-match-p "pkg-row-id.*1 in source"
+                          (caddar (romacs-lint-modules-source-findings
+                                   '((1 cl-defstruct pkg-row id) (2 maphash #'pkg-row-id table)))))))
+
+(ert-deftest romacs-lint-callback-image-precedence ()
+  (cl-flet ((messages (code image)
+              (cl-loop for item across (plist-get (romacs-lint-sources (list (cons nil code)) nil image) :findings)
+                       when (equal (plist-get item :rule) "callback-arity") collect (plist-get item :message))))
+    (let ((image '(("cons" (1 . 1) (2 . 2)))))
+      (should-not (messages "(mapcar #'cons xs)" image))
+      (should (string-match-p "1 in the live image"
+                              (car (messages "(mapcar (apply-partially #'cons k) xs)" image))))
+      (should (string-match-p "3 in source"
+                              (car (messages "(defun cons (x y z) x) (mapcar #'cons xs)" image)))))
+    (should (string-match-p "2 in the lint host" (car (messages "(mapcar #'cons xs)" nil))))
+    (dolist (image '((("cons" (2 . 2) (2 . 2))) (("when" (2 . 2) macro)) (("pkg-two" (2 . 2) missing))))
+      (should (string-match-p "2 in the live image"
+                              (car (messages (format "(mapcar #'%s xs)" (caar image)) image)))))))
+
 (ert-deftest romacs-lint-callback-partial ()
   (let* ((code "(mapcar (apply-partially #'identity 7) xs)")
          (item (car (romacs-lint-callback-tests--findings code))))
