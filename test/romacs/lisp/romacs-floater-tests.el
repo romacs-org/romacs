@@ -317,5 +317,123 @@ FIRST-WINDOW), SELECTED the selected window.  BODY sees them as `ws',
       (delete-window menu)
       (kill-buffer other))))
 
+;;;; Placement-aware layer sizing
+
+(defmacro romacs-floater-tests--with-geometry (&rest body)
+  "Run BODY against a deterministic 2000x1200 root frame geometry.
+Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
+  (declare (indent 0))
+  `(let ((size nil) (pos nil) (scanned 0) (romacs-layer-show-functions nil))
+     (ignore size pos scanned)
+     (cl-letf* (((symbol-function 'romacs-layer--frame) (lambda (&rest _) 'child))
+                ((symbol-function 'romacs-layer--frame-of) (lambda (&rest _) 'child))
+                ((symbol-function 'modify-frame-parameters)
+                 (lambda (f p) (setf (nth 3 (assq f fs)) (append p (nth 3 (assq f fs))))))
+                ((symbol-function 'frame-native-width) (lambda (&rest _) 2000))
+                ((symbol-function 'frame-native-height) (lambda (&rest _) 1200))
+                ((symbol-function 'frame-text-width) (lambda (&rest _) 1988))
+                ((symbol-function 'frame-text-height) (lambda (&rest _) 1188))
+                ((symbol-function 'frame-width) (lambda (&rest _) 200))
+                ((symbol-function 'frame-text-lines) (lambda (&rest _) 50))
+                ((symbol-function 'frame-char-width) (lambda (&rest _) 10))
+                ((symbol-function 'frame-char-height) (lambda (&rest _) 24))
+                ((symbol-function 'frame-internal-border-width) (lambda (&rest _) 6))
+                ((symbol-function 'romacs-chrome-top) (lambda (&optional _) 0))
+                ((symbol-function 'romacs-layer--bottom) (lambda (&optional _) 1200))
+                ((symbol-function 'set-frame-size) (lambda (_f w h &optional p) (setq size (list w h p))))
+                ((symbol-function 'set-frame-position) (lambda (_f x y) (setq pos (list x y))))
+                ((symbol-function 'set-window-start) #'ignore)
+                ((symbol-function 'make-frame-visible) (lambda (f) (setf (nth 2 (assq f fs)) t)))
+                (orig-text-size (symbol-function 'romacs-layer--text-size))
+                ((symbol-function 'romacs-layer--text-size)
+                 (lambda (buf) (setq scanned (1+ scanned)) (funcall orig-text-size buf))))
+       ,@body)))
+
+(ert-deftest romacs-layer-drawer-explicit-columns-skips-text-size ()
+  "A drawer with explicit `:columns' never calls `romacs-layer--text-size'."
+  (romacs-floater-tests--world (cons '(cw child nil nil) romacs-floater-tests--root)
+      '((root nil t nil w1) (child root nil ((child-frame-border-width . 12)) cw)) 'w1
+    (with-temp-buffer
+      (dotimes (_ 200) (insert (make-string 80 ?x) "\n"))
+      (romacs-floater-tests--with-geometry
+        (should (eq (romacs-layer-show (current-buffer) :position '(drawer left) :columns 50) 'child))
+        (should (= scanned 0))
+        (should (equal size '(500 1170 t)))
+        (should (equal pos '(6 6)))
+        (should (eq (romacs-layer-show (current-buffer) :position '(drawer right) :columns 50) 'child))
+        (should (= scanned 0))
+        (should (equal size '(500 1170 t)))
+        (should (equal pos '(1470 6)))))))
+
+(ert-deftest romacs-layer-drawer-auto-width-measures-text-size ()
+  "A drawer without `:columns' still measures buffer text for its width."
+  (romacs-floater-tests--world (cons '(cw child nil nil) romacs-floater-tests--root)
+      '((root nil t nil w1) (child root nil ((child-frame-border-width . 12)) cw)) 'w1
+    (with-temp-buffer
+      (insert (make-string 25 ?a) "\nshort\n")
+      (romacs-floater-tests--with-geometry
+        (should (eq (romacs-layer-show (current-buffer) :position '(drawer left)) 'child))
+        (should (= scanned 1))
+        (should (equal size '(250 1170 t)))
+        (should (equal pos '(6 6)))
+        ;; Explicit :lines without :columns still measures width.
+        (should (eq (romacs-layer-show (current-buffer) :position '(drawer right) :lines 3) 'child))
+        (should (= scanned 2))
+        (should (equal size '(250 1170 t)))
+        (should (equal pos '(1720 6)))))))
+
+(ert-deftest romacs-layer-placement-aware-sizing-preserves-other-placements ()
+  "Other placements keep measuring any omitted dimension they use."
+  (romacs-floater-tests--world (cons '(cw child nil nil) romacs-floater-tests--root)
+      '((root nil t nil w1) (child root nil ((child-frame-border-width . 12)) cw)) 'w1
+    (with-temp-buffer
+      (insert "one\ntwo\nthree\nfour\n")
+      (romacs-floater-tests--with-geometry
+        ;; `bottom' width follows frame: explicit :lines skips --text-size.
+        (should (eq (romacs-layer-show (current-buffer) :position 'bottom :lines 3) 'child))
+        (should (= scanned 0))
+        (should (equal size '(1964 72 t)))
+        ;; `bottom' without :lines still measures height.
+        (should (eq (romacs-layer-show (current-buffer) :position 'bottom :columns 30) 'child))
+        (should (= scanned 1))
+        (should (equal size '(1964 96 t)))
+        ;; `center' and `float' with only :columns still measure lines.
+        (should (eq (romacs-layer-show (current-buffer) :position 'center :columns 30) 'child))
+        (should (= scanned 2))
+        (should (equal size '(300 96 t)))
+        (should (eq (romacs-layer-show (current-buffer) :position 'float :columns 30) 'child))
+        (should (= scanned 3))
+        (should (equal size '(300 96 t)))
+        ;; Direct placement accepts nil for frame-driven axis.
+        (should (equal (romacs-layer--placement '(drawer left) 50 nil 12 'root) '(6 6 500 1170)))
+        (should (equal (romacs-layer--placement 'bottom nil 3 12 'root) '(6 1104 1964 72)))))))
+
+(ert-deftest romacs-popup-drawer-display-buffer-skips-text-size ()
+  "The actual drawer path through `romacs-popup-drawer-display-buffer' skips `--text-size'."
+  (romacs-floater-tests--world (cons '(cw child nil nil) romacs-floater-tests--root)
+      '((root nil t nil w1) (child root nil nil cw)) 'w1
+    (with-temp-buffer
+      (dotimes (_ 200) (insert (make-string 90 ?b) "\n"))
+      (let ((buffer (current-buffer))
+            (romacs-layer-glass t)
+            (romacs-floater-show-functions nil)
+            (keys-for nil) (win-params nil))
+        (romacs-floater-tests--with-geometry
+          (cl-letf (((symbol-function 'set-window-hscroll) #'ignore)
+                    ((symbol-function 'romacs-popup-take-keys) (lambda (b &rest _) (push b keys-for)))
+                    ((symbol-function 'set-window-parameter)
+                     (lambda (w p v) (push (list w p v) win-params))))
+            (should (eq (romacs-popup-drawer-display-buffer buffer '((side . left) (window-width . 56))) 'cw))
+            (should (= scanned 0))
+            (should (equal size '(560 1170 t)))
+            (should (equal pos '(6 6)))
+            (should (equal keys-for (list buffer)))
+            (should (equal (car win-params) '(cw mode-line-format none)))
+            ;; Right side with fractional width also skips --text-size.
+            (should (eq (romacs-popup-drawer-display-buffer buffer '((side . right) (window-width . 0.25))) 'cw))
+            (should (= scanned 0))
+            (should (equal size '(500 1170 t)))
+            (should (equal pos '(1470 6)))))))))
+
 (provide 'romacs-floater-tests)
 ;;; romacs-floater-tests.el ends here
