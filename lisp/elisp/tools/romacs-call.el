@@ -6,6 +6,33 @@
 
 ;;; Code:
 
+(defun romacs-call-cost (function)
+  "Describe known costs of the primitive behind FUNCTION, or nil.
+Return a plist with a :work category and :guidance for callers.
+These are algorithmic properties of specific inputs, not timings.
+Resolve aliases on every query and leave autoloads dormant."
+  (let ((definition (indirect-function function)))
+    (when (subrp definition)
+      (pcase (subr-name definition)
+        ((or "nth" "nthcdr" "elt")
+         '(:work list-index :guidance
+           "Indexing a list walks from its head. Use dolist for one pass or a vector with aref for repeated indexing."))
+        ("length"
+         '(:work list-length :guidance
+           "Counting a list walks its spine. Cache an invariant length or test the remaining tail."))
+        ((or "member" "memq" "memql" "assoc" "assq")
+         '(:work list-search :guidance
+           "A miss scans the list. For repeated searches consider a hash table with matching equality and duplicate handling."))
+        ("append"
+         '(:work copy-prefix :guidance
+           "Copies all but the last sequence and shares the last argument. Check growth, order and shared tails before changing list construction."))
+        ("nconc"
+         '(:work splice :guidance
+           "Walks and can mutate nonfinal lists. Only splice lists you own. Repeated tail insertion can be quadratic."))
+        ("concat"
+         '(:work string-build :guidance
+           "Repeatedly concatenating a growing string can copy a quadratic amount of text. Collect pieces and join once."))))))
+
 (declare-function romacs--load-source-stamp "prims/load_progress.rs" (file))
 
 (defun romacs-call-binding (symbol)
@@ -88,6 +115,36 @@ in-place edits to function bodies, keymaps or captured state."
   (unless (and symbol (symbolp symbol)) (signal 'wrong-type-argument (list 'symbolp symbol)))
   (let ((before (romacs-call--observe symbol source)))
     (lambda () (romacs-call--report before (romacs-call--observe symbol source)))))
+
+(defun romacs-call-source-alias (form)
+  "Return the literal name of a function replaced by FORM, if any."
+  (pcase form
+    (`(,(or 'defalias 'fset 'autoload 'define-obsolete-function-alias)
+       (,(or 'quote 'function) ,(and name (pred symbolp))) . ,_)
+     name)))
+
+(defun romacs-call-index-alias (form own)
+  "Keep source replacements in FORM from inheriting host signatures in OWN."
+  ;; The draft is indexed first and takes precedence over its dependencies.
+  (when-let* ((name (romacs-call-source-alias form))
+              ((not (gethash name own))))
+    (cond
+     ((memq name '(dolist dotimes)) (puthash name 'macro own))
+     ;; An autoload leaves an existing definition intact in either load order.
+     ((eq (car form) 'autoload) nil)
+     (t (puthash name (if (ignore-errors (macrop name)) 'macro 'unknown) own)))))
+
+(defun romacs-call-arglist-arity (arglist)
+  "The (MIN . MAX) ARGLIST declares."
+  (let ((min 0) (max 0) (state 'required))
+    (dolist (name arglist)
+      (pcase name
+        ('&optional (setq state 'optional))
+        ((or '&rest '&key '&body) (setq state 'rest max 'many))
+        (_ (pcase state
+             ('required (setq min (1+ min) max (1+ max)))
+             ('optional (setq max (1+ max)))))))
+    (cons min max)))
 
 (defun romacs-call-arity (function)
   "Return FUNCTION's (MIN . MAX), or nil for macros, autoloads and unknowns."

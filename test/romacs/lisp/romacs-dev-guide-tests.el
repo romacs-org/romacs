@@ -36,6 +36,26 @@ its effect class where its definition declares one."
       (should (string-match-p "primitive, pure" (car lines)))
       (should (equal (nth 1 lines) "  pure: depends on its arguments alone")))))
 
+(ert-deftest romacs-dev-guide-tests-recheck-paths ()
+  (let ((paths (romacs-dev-guide "")))
+    (should (string-match-p "romacs-call-watch SYMBOL" paths))
+    (should (string-match-p "romacs-insight-inspect TEXT NAME" paths))))
+
+(ert-deftest romacs-dev-guide-tests-cost ()
+  "The cost belongs to the loaded primitive, even through an alias."
+  (should (string-match-p "^  cost: Indexing a list.*vector" (romacs-dev-guide "elt")))
+  (should (string-match-p "shared tails" (romacs-dev-guide "append")))
+  (should (eq (plist-get (romacs-call-cost 'nconc) :work) 'splice))
+  (let ((alias (make-symbol "nth")))
+    (fset alias 'nth)
+    (should (eq (plist-get (romacs-call-cost alias) :work) 'list-index))
+    (should (string-match-p "dolist" (romacs-dev-guide-describe alias)))
+    (fset alias #'identity)
+    (should-not (romacs-call-cost alias))
+    (should-not (string-match-p "dolist" (romacs-dev-guide-describe alias)))
+    (fset alias '(autoload "absent"))
+    (should-not (romacs-call-cost alias))))
+
 (ert-deftest romacs-dev-guide-tests-describe-romacs-primitive ()
   "A primitive Romacs adds is described by the comment above its defsubr!:
 `documentation' gives that text and `describe-function' shows it."
