@@ -267,7 +267,7 @@ impl X11SelectionReader {
     }
 }
 
-/// GetProperty's length, in 32-bit units, that reads one byte past LIMIT,
+/// `GetProperty`'s length, in 32-bit units, that reads one byte past LIMIT,
 /// so `bytes_after` tells an oversized value apart from one that fits.
 fn limit_words(limit: usize) -> u32 {
     u32::try_from(limit / 4 + 1).unwrap_or(u32::MAX)

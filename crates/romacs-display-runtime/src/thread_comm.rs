@@ -391,7 +391,7 @@ pub(crate) enum ClipboardCommand {
         expires_at: Instant,
         request: u64,
     },
-    /// Read one offered `image/*` type, at most MAX_BYTES.
+    /// Read one offered `image/*` type, at most `MAX_BYTES`.
     ReadImage {
         selection: ClipboardSelection,
         mime: String,

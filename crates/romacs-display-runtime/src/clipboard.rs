@@ -38,7 +38,7 @@ trait ClipboardBackend: Send {
     }
 
     /// REQUEST's image bytes from SELECTION's owner, by DEADLINE.  Bytes are
-    /// the owner's own, except where a platform must convert (AppKit TIFF
+    /// the owner's own, except where a platform must convert (`AppKit` TIFF
     /// for a PNG request).
     fn read_image(
         &mut self,
@@ -82,7 +82,7 @@ impl ClipboardService {
                 }
             }
             _ => {
-                let _ = display;
+                drop(display);
             }
         }
 

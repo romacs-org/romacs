@@ -12,7 +12,7 @@
 pub(crate) const MAX_IMAGE_BYTES: usize = 64 << 20;
 
 /// The types the selection owner offers, as MIME strings where the platform
-/// names them otherwise (X11 atoms such as `UTF8_STRING`, AppKit UTIs).
+/// names them otherwise (X11 atoms such as `UTF8_STRING`, `AppKit` UTIs).
 /// Empty when nothing is offered or there is no owner.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ClipboardOffer {
@@ -50,7 +50,7 @@ pub(crate) struct ImageRequest {
 
 impl ImageRequest {
     /// Read MIME, an `image/*` type spelled as offered (parameters kept),
-    /// up to MAX_BYTES (clamped to `MAX_IMAGE_BYTES`).  Anything else is
+    /// up to `MAX_BYTES` (clamped to `MAX_IMAGE_BYTES`).  Anything else is
     /// refused: this path must not become a second, unvalidated text read.
     pub(crate) fn new(mime: &str, max_bytes: usize) -> Result<Self, String> {
         let mime = mime.trim();
@@ -169,7 +169,7 @@ pub(super) fn x11_target_mime(name: &str) -> Option<String> {
     }
 }
 
-/// AppKit pasteboard types this reader maps, both ways.
+/// `AppKit` pasteboard types this reader maps, both ways.
 #[cfg(any(target_os = "macos", test))]
 const APPKIT_TYPES: &[(&str, &str)] = &[
     ("public.png", "image/png"),

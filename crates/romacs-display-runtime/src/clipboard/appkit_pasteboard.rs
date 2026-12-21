@@ -1,4 +1,4 @@
-//! General-pasteboard offer probes and image reads through AppKit.
+//! General-pasteboard offer probes and image reads through `AppKit`.
 //!
 //! arboard answers text on macOS but converts images to RGBA, so offers and
 //! raw image bytes come from `NSPasteboard` directly.  `NSPasteboard` is not
@@ -66,11 +66,12 @@ pub(super) fn read_image(request: &ImageRequest) -> ImageRead {
     request.answer(request.mime(), data.to_vec())
 }
 
-/// TIFF re-encoded as PNG, or `None` when AppKit cannot decode it.
+/// TIFF re-encoded as PNG, or `None` when `AppKit` cannot decode it.
 #[expect(unsafe_code, reason = "AppKit types the PNG encoder's properties as untyped objects")]
 fn tiff_to_png(tiff: &NSData) -> Option<Retained<NSData>> {
     let image = NSBitmapImageRep::imageRepWithData(tiff)?;
     let properties = NSDictionary::<NSBitmapImageRepPropertyKey, AnyObject>::new();
+    // UNSAFE(objc2 exposes only an unchecked encoder for this property dictionary)
     // SAFETY: an empty property dictionary holds no object of a wrong type.
     unsafe { image.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties) }
 }

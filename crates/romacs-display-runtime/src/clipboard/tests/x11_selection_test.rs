@@ -29,7 +29,7 @@ enum Serve {
     Never,
 }
 
-/// Own CLIPBOARD on DISPLAY offering PNG (and UTF8_STRING), served as SERVE.
+/// Own CLIPBOARD on DISPLAY offering PNG (and `UTF8_STRING`), served as SERVE.
 /// Returns once ownership is taken; the owner thread lives until the process
 /// ends or another client takes the selection and the test moves on.
 fn own(display: &str, png: Vec<u8>, serve: Serve) {
