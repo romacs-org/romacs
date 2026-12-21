@@ -213,19 +213,19 @@ Let the reader distinguish active syntax from comments and literal text."
   "Collect commands and struct declarations across parsed FILES.
 SNAPSHOT holds commands visible before a trusted load."
   (let ((commands (or snapshot (make-hash-table :test #'eq)))
-        (structs (make-hash-table :test #'eq)) features)
+        (structs (make-hash-table :test #'eq)) provided-features)
     (dolist (file files)
       (pcase-dolist (`(,_ . ,form) (nth 3 file))
         (when (and (consp form) (proper-list-p form))
           (dolist (feature (romacs-lint-modules--features 'provide form))
-            (push feature features))
+            (push feature provided-features))
           (cond
            ((romacs-lint-modules-command-p form) (puthash (cadr form) t commands))
            ((eq (car form) 'cl-defstruct)
             (when-let* ((spec (romacs-lint-modules-struct-spec form))
                         (name (car spec)))
               (unless (gethash name structs) (puthash name form structs))))))))
-    (list commands structs snapshot features)))
+    (list commands structs snapshot provided-features)))
 
 (defun romacs-lint-modules--slots (form)
   "Collect FORM's slots, following indexed includes at most once per type."
@@ -369,7 +369,7 @@ Before applying edits check buffer liveness and modification tick.")))))
     (romacs-lint-modules-catalog (append files (romacs-lint-modules-dependencies files))
                                  (romacs-lint-modules-commands))))
 
-(declare-function romacs-lint--guards "romacs-lint" (condition &optional negated))
+(declare-function romacs-lint--guards "romacs-lint" (condition &optional negated env))
 (declare-function romacs-lint--bind "romacs-lint" (name used env special emit))
 
 (defun romacs-lint-modules-shadow (name facts)
@@ -389,7 +389,7 @@ Before applying edits check buffer liveness and modification tick.")))))
         (let* ((pair (and (consp binding) (cdr binding)))
                (test (cond (pair (cadr binding)) ((consp binding) (car binding)) (t binding))))
           (romacs-lint--walk test env success special emit)
-          (setq success (append (romacs-lint--guards test) success))
+          (setq success (append (romacs-lint--guards test nil env) success))
           (when pair
             (setq env (romacs-lint--bind (car binding) t env special emit))
             (setq known (romacs-lint-modules-shadow (car binding) known)

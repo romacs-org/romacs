@@ -70,15 +70,16 @@ default `romacs-lint--binders'."
 (defvar romacs-lint--unexpanded nil
   "Draft definition table, or nil when walking expanded code.")
 
-(defun romacs-lint--guards (condition &optional negated)
+(defun romacs-lint--guards (condition &optional negated env)
   "What CONDITION being true establishes: (function . F) for (fboundp \\='F),
-(variable . V) for (boundp \\='V).  With NEGATED, what its being false does."
+(variable . V) for (boundp \\='V).  With NEGATED, what its being false does.
+ENV distinguishes a local main-thread binding from the runtime flag."
   (pcase condition
-    (`(,(or 'not 'null) ,inner) (romacs-lint--guards inner (not negated)))
+    (`(,(or 'not 'null) ,inner) (romacs-lint--guards inner (not negated) env))
     (`(,(or 'fboundp 'functionp) (,(or 'quote 'function) ,(and name (pred symbolp))))
      (unless negated (list (cons 'function name))))
     ;; VM2-THREAD1 keeps main-thread bound to nil for fallback branches.
-    ((or 'main-thread `(featurep 'threads))
+    ((or (and 'main-thread (guard (not (assq 'main-thread env)))) `(featurep 'threads))
      (unless negated
        (mapcar (lambda (fn) (cons 'function fn))
                '(make-thread thread-join current-thread thread-live-p))))
@@ -89,7 +90,7 @@ default `romacs-lint--binders'."
     ;; All of an `and' hold when it is true, none of an `or' when it is false.
     (`(,(and head (or 'and 'or)) . ,conditions)
      (and (eq (eq head 'or) (and negated t)) (proper-list-p conditions)
-          (mapcan (lambda (each) (romacs-lint--guards each negated)) conditions)))))
+          (mapcan (lambda (each) (romacs-lint--guards each negated env)) conditions)))))
 
 (defun romacs-lint--special-p (name special)
   "Non-nil for a dynamic NAME, global or in the file's SPECIAL declarations."
@@ -97,9 +98,10 @@ default `romacs-lint--binders'."
 
 (defun romacs-lint--bind (name used env special emit)
   "Extend ENV with NAME and its initial USED flag.
-For a SPECIAL binding, report state to EMIT and keep ENV unchanged."
+Report SPECIAL bindings to EMIT. Retain main-thread for guard checks."
   (if (romacs-lint--special-p name special)
-      (progn (funcall emit '(state)) env)
+      (progn (funcall emit '(state))
+             (if (eq name 'main-thread) (cons (list name t) env) env))
     (cons (list name used) env)))
 
 (defun romacs-lint--variable (name env known special emit)
@@ -141,7 +143,7 @@ A global may be declared SPECIAL or KNOWN from a guard."
 (defun romacs-lint--walk-call (form env known special emit)
   "Walk FORM's arguments, extending KNOWN where a test controls evaluation."
   (cl-flet ((guards (test &optional negated)
-              (append (romacs-lint--guards test negated) known)))
+              (append (romacs-lint--guards test negated env) known)))
     (pcase form
       (`(cond . ,clauses)
        (dolist (clause clauses)

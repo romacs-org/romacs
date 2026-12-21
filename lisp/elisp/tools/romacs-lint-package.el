@@ -1,6 +1,10 @@
 ;;; romacs-lint-package.el --- Review package sources in batch -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Run romacs-lint-package-batch on related local files together.
+;; This entry point reads source as data and summarizes unchecked calls.
+
 ;;; Code:
 (require 'cl-lib)
 (require 'romacs-lint-snippet)

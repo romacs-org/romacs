@@ -16,6 +16,8 @@
                   "(unless (not main-thread) (thread-join job))"))
     (should-not (romacs-lint-idioms-tests--rules code)))
   (dolist (code '("(when (boundp 'main-thread) (make-thread #'ignore))"
+                  "(defun pkg-dispatch (main-thread) (when main-thread (make-thread #'ignore)))"
+                  "(let ((main-thread t)) (when main-thread (make-thread #'ignore)))"
                   "(unless (featurep 'threads) (make-thread #'ignore))"
                   "(if main-thread (current-thread) (current-thread))"
                   "(when main-thread (misspelled-worker))"))

@@ -32,6 +32,9 @@
   (should (equal [] (plist-get (romacs-lint-code "(sleep-for 1) (accept-process-output)") :findings))))
 
 (ert-deftest romacs-thread-hints-tests-guards ()
+  (should (romacs-thread-hints-tests--file
+           "(let ((main-thread job)) (when main-thread (make-thread #'ignore)))"))
+  (should-not (romacs-thread-hints-tests--file "(if main-thread (current-thread) job)"))
   (dolist (name '("make-thread" "thread-join"))
     (let* ((guarded (format "(when (fboundp '%s) (%s job))" name name))
            (both (concat guarded (format " (%s job)" name))))
