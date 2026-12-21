@@ -237,17 +237,20 @@ fn isolate_affinity(cx, tid: Value) {
     cx.isolate_affinity(low_word(natural_number(tid)?).cast_signed())
 }}
 
-// (romacs--isolate-pss &optional ID): worker ID's proportional memory, or
-// every live worker's together, in kilobytes.
+// (romacs--isolate-pss &optional ID READING): worker ID's memory, or every
+// live worker's together, in kilobytes (proportional on Linux, physical
+// footprint on macOS), 0 for workers none of which could be read. With
+// READING, (KILOBYTES . UNREAD): KILOBYTES nil when none could be read,
+// UNREAD how many live workers were not.
 defsubr! { name = "romacs--isolate-pss", gnu = "romacs:isolate", effect = Reads,
-fn isolate_pss(cx; optional isolate: Value) {
+fn isolate_pss(cx; optional isolate: Value, reading: Value) {
     let isolate = if isolate == Value::NIL { None } else { Some(natural_number(isolate)?) };
-    cx.isolate_pss(isolate)
+    cx.isolate_pss(isolate, reading != Value::NIL)
 }}
 
-// (romacs--isolate-pool-memory): the pool's proportional memory in
-// kilobytes, as last sampled off the evaluator.
+// (romacs--isolate-pool-memory &optional READING): the pool's memory as last
+// sampled off the evaluator, in the forms of `romacs--isolate-pss'.
 defsubr! { name = "romacs--isolate-pool-memory", gnu = "romacs:isolate", effect = Global,
-fn isolate_pool_memory(cx) {
-    Value::integer(cx.isolate_pool_memory().cast_signed()).map_err(Fault::Error)
+fn isolate_pool_memory(cx; optional reading: Value) {
+    cx.isolate_pool_memory(reading != Value::NIL)
 }}

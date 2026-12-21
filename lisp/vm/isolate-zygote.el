@@ -190,10 +190,15 @@ forked with."
         (setq bytes (+ bytes (or (aref (aref isolate 11) 13) 0)))))))
 
 (defun romacs--isolate-memory-room-p (&optional headroom)
-  "Whether the pool fits its memory limit with HEADROOM more bytes reserved."
+  "Whether the pool fits its memory limit with HEADROOM more bytes reserved.
+A pool whose live workers could none be read has no room: its memory is
+unknown, not zero, so jobs run one at a time.  Workers that could not be
+read beside others that were (mostly ones exiting) count for nothing."
   (or (null isolate-pool-memory-limit)
-      (<= (+ (* 1024 (romacs--isolate-pool-memory)) (romacs--isolate-reserved) (or headroom 0))
-          isolate-pool-memory-limit)))
+      (let ((kilobytes (car (romacs--isolate-pool-memory t))))
+        (and kilobytes
+             (<= (+ (* 1024 kilobytes) (romacs--isolate-reserved) (or headroom 0))
+                 isolate-pool-memory-limit)))))
 
 (defun romacs--isolate-room-p (&optional zygote)
   "Whether one more forked job fits, on ZYGOTE if given: fewer than the
