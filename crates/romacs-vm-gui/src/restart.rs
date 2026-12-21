@@ -144,10 +144,27 @@ fn alive(pid: u32) -> bool {
         .is_ok_and(|stat| stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()) != Some("Z"))
 }
 
+fn exit_fd(pid: u32) -> Option<std::os::fd::OwnedFd> {
+    i32::try_from(pid).ok().and_then(romacs_vm::host::pidfd_open)
+}
+
+/// The session belongs to another parent. Its descriptor only wakes us:
+/// check liveness even on timeout, and fall back to polling on error.
+fn wait_exit(pid: u32, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    if !alive(pid) { return true; }
+    if let Some(fd) = exit_fd(pid) { ready(&[], Some(&fd), deadline); }
+    wait_until(deadline, || !alive(pid))
+}
+
 fn wait_until(deadline: Instant, mut done: impl FnMut() -> bool) -> bool {
+    // Split only the first interval: catch a unit settling just after
+    // exit at the cost of one extra systemctl call on a long wait.
+    let mut pauses = [50, 150].into_iter();
     while Instant::now() < deadline {
         if done() { return true; }
-        std::thread::sleep(Duration::from_millis(200));
+        let pause = Duration::from_millis(pauses.next().unwrap_or(200));
+        std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
     }
     done()
 }
@@ -264,8 +281,7 @@ fn run(mut command: std::process::Command, limit: Duration) -> Answer {
     let mut child = command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
     let streams = [child.stdout.take().map(Stream::new), child.stderr.take().map(Stream::new)];
-    let exited = i32::try_from(child.id()).ok()
-        .and_then(|pid| romacs_keeper::spawn::Pidfd::open(pid).ok()).map(std::os::fd::OwnedFd::from);
+    let exited = exit_fd(child.id());
     let deadline = Instant::now() + limit;
     let mut streams: Vec<Stream> = match streams.into_iter().flatten().collect() {
         Ok(streams) => streams,
@@ -419,7 +435,7 @@ fn stop(server: &str, pid: Option<u32>) {
     }
     if let Some(pid) = pid.filter(|&pid| alive(pid)) {
         signal(pid, rustix::process::Signal::TERM);
-        if !wait_until(Instant::now() + Duration::from_secs(15), || !alive(pid)) { signal(pid, rustix::process::Signal::KILL); }
+        if !wait_exit(pid, Duration::from_secs(15)) { signal(pid, rustix::process::Signal::KILL); }
     }
 }
 
@@ -530,10 +546,10 @@ pub fn supervise(argv: &[String]) -> i32 {
     let mut record = Record::begin(plan.record.clone(), json);
     // The old session ends: its hooks may take a while; past the deadline
     // its image is already written, and it is ended.
-    if !wait_until(Instant::now() + plan.exit, || !alive(plan.old_pid)) {
+    if !wait_exit(plan.old_pid, plan.exit) {
         record.note("old-killed", json!({"after": plan.exit.as_secs()}));
         signal(plan.old_pid, rustix::process::Signal::TERM);
-        if !wait_until(Instant::now() + Duration::from_secs(10), || !alive(plan.old_pid)) { signal(plan.old_pid, rustix::process::Signal::KILL); }
+        if !wait_exit(plan.old_pid, Duration::from_secs(10)) { signal(plan.old_pid, rustix::process::Signal::KILL); }
     }
     wait_until(Instant::now() + Duration::from_secs(30), || settled(&plan.server));
     record.note("old-gone", json!({}));

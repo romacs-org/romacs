@@ -340,7 +340,7 @@ fn image_path(dir: &std::path::Path, generation: u32) -> PathBuf {
 
 /// The save arena, given back when this goes: as its writer ends, or as a
 /// panic unwinds it, so a later pass may hold it.
-struct Closing;
+pub(super) struct Closing;
 
 impl Drop for Closing {
     fn drop(&mut self) {
@@ -547,7 +547,7 @@ impl Vm {
 
     /// Why this VM cannot be copied now: execution state that only the
     /// running VM holds, which a copy cannot leave behind.
-    fn copy_at_rest(&self) -> Result<(), String> {
+    pub(super) fn copy_at_rest(&self) -> Result<(), String> {
         let checks = [
             ("stack", self.mutator.stack.is_empty() && self.mutator.stack.depth() == 0 && self.owner_turns.none_parked()),
             ("dynamic", self.mutator.dynamic.is_empty()),

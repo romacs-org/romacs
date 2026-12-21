@@ -704,6 +704,12 @@ pub fn active() -> bool {
     state() == ARENA
 }
 
+/// Does this address belong to the save mapping held by the caller?
+#[cfg(all(feature = "test-hooks", target_os = "linux"))]
+pub(super) fn holds_save_address(at: usize) -> bool {
+    save::holding(at).is_some()
+}
+
 /// Whether this process's global allocator is the arena: a new block lies
 /// in its range. The arena exists in any process that asks for it, whatever
 /// allocator serves the heap, so `active` alone does not tell.

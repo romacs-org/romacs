@@ -319,6 +319,16 @@ impl<T> Table<T> {
         self
     }
 
+    /// A continuing session needs its original occupied slots and remembered
+    /// base entries.  Rebuild allocation cards from the copied colours.
+    #[cfg(all(feature = "test-hooks", target_os = "linux"))]
+    pub(crate) fn resume_from(&mut self, source: &Self) {
+        self.colors = source.colors.clone();
+        self.image = source.image.clone();
+        self.cards = Storage::from(vec![0; self.entries.len().div_ceil(CARD)]);
+        self.clear_marks();
+    }
+
     /// A copy's colours, every entry in use and old, and its clean cards:
     /// made by its writer (`Vm::rest_copy`), not in a step of the copy, as
     /// they take a byte an entry.

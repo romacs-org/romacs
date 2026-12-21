@@ -12,6 +12,9 @@
 //! time-zone rule, and no object holding a resource (`Object::
 //! foreign_resource`). These are the fields and variants the VM's
 //! `SnapshotSafe` listing names as at rest (`world::safe`).
+#[cfg(all(feature = "test-hooks", target_os = "linux"))]
+pub mod resume;
+
 use super::arena::{self, ImageFields};
 use super::safe::Schema;
 use crate::{Value, Vm};
@@ -380,6 +383,13 @@ fn carry_name<T: ?Sized>() -> [u8; arena::CARRY_NAME] {
 /// Why not, for the world's record: no image mapped, one made for another
 /// key, one made for another carry (naming both), or one restored already.
 pub fn restore<T: super::safe::SnapshotSafe + 'static>(key: &[u8; 32]) -> Result<(Vm, T), String> {
+    let (mut vm, carry) = take_root(key)?;
+    vm.make_image_permanent();
+    Ok((vm, carry))
+}
+
+/// Take the root before choosing the lifetime of its table entries.
+fn take_root<T: super::safe::SnapshotSafe + 'static>(key: &[u8; 32]) -> Result<(Vm, T), String> {
     use std::sync::atomic::AtomicBool;
     static TAKEN: AtomicBool = AtomicBool::new(false);
     let fields = arena::mapped_image().ok_or("no image mapped")?;
@@ -409,9 +419,6 @@ pub fn restore<T: super::safe::SnapshotSafe + 'static>(key: &[u8; 32]) -> Result
     // Profiler is `#[snapshot(at_rest)]`, so a live image captured with
     // profiling on restores with an idle profiler: recompute `call_flags`.
     root.0.sync_call_flags();
-    // To this process the image is a generation no collection frees, and of
-    // which a full reads only what may name the rest.
-    root.0.make_image_permanent();
     // With the other counters of the process: what the VM stores from now
     // on is stamped at or above the epoch its last collection ended at.
     crate::epoch::raise(root.0.allocation.since);
