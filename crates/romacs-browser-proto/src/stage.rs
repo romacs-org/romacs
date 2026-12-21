@@ -111,12 +111,18 @@ const STAGED: &str = "stage-";
 const PARTIAL: &str = ".staging";
 const RETIRED: &str = ".retired";
 
+/// What the name of a stage's lease file adds to the stage's. The lease is
+/// beside the stage, not in it: a repair replaces the directory, and a lock
+/// on the old one would then protect nothing.
+const LEASE: &str = ".lease";
+
 /// A staged helper's directory, leased: while this lives, no session's
 /// [`stage`] removes the directory, so it lives as long as the helper.
 #[derive(Debug)]
 pub struct Staged {
     dir: PathBuf,
-    /// A shared lock on the stage, which the kernel drops with the session.
+    /// A shared lock on the stage's lease file, which the kernel drops with
+    /// the session.
     _lease: File,
 }
 
@@ -152,10 +158,15 @@ pub fn stage(runtime: &Runtime, helper: &Path, root: &Path) -> io::Result<Staged
     if !intact(runtime, helper, &dir)? {
         make(runtime, helper, root, &dir)?;
     }
-    let lease = File::open(&dir)?;
+    let lease = lease(root, &name)?;
     lease.lock_shared()?;
     sweep(root, &name);
     Ok(Staged { dir: staged_dir(runtime, &dir), _lease: lease })
+}
+
+/// The lease file of the stage NAME under the locked ROOT.
+fn lease(root: &Path, name: &str) -> io::Result<File> {
+    File::options().create(true).append(true).open(root.join(format!("{name}{LEASE}")))
 }
 
 /// Make the stage DIR under the locked ROOT, in place of a damaged one. A
@@ -190,11 +201,15 @@ fn remove(dir: &Path) -> io::Result<()> {
 /// Remove what the locked ROOT holds of stages no session leases, but KEEP:
 /// a framework's copy is some 300 MB. Best effort; the next stage tries again.
 fn sweep(root: &Path, keep: &str) {
-    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let stale = name != keep && name.to_str().is_some_and(|name| name.starts_with(STAGED));
-        if stale && File::open(entry.path()).is_ok_and(|stage| stage.try_lock().is_ok()) {
-            let _ = remove(&entry.path());
+    // By a stage or by its lease alone, whichever an interrupted call left.
+    let names: std::collections::BTreeSet<String> = std::fs::read_dir(root).into_iter().flatten().flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .map(|name| name.strip_suffix(LEASE).map_or_else(|| name.clone(), str::to_owned))
+        .filter(|name| name.starts_with(STAGED) && name != keep).collect();
+    for name in names {
+        if lease(root, &name).is_ok_and(|lease| lease.try_lock().is_ok()) && remove(&root.join(&name)).is_ok() {
+            // No one waits for this lease: that takes ROOT's lock.
+            let _ = std::fs::remove_file(root.join(format!("{name}{LEASE}")));
         }
     }
 }

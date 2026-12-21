@@ -416,5 +416,36 @@ fn another_builds_stage_goes_with_its_last_lease() {
     let again = stage(&runtime, &helper, &stage_root).expect("v2 again");
     assert!(!first_dir.exists(), "swept");
     assert!(second.join(HELPER).exists() && again.join(HELPER).exists() && older.exists());
+    assert_eq!(leases(&stage_root), 1, "and its lease");
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+fn leases(stage_root: &Path) -> usize {
+    std::fs::read_dir(stage_root).expect("read stage root").flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "lease")).count()
+}
+
+/// A session's lease holds through another's repair of the same stage, and
+/// after that other session has gone.
+#[test]
+fn a_repair_by_another_session_keeps_the_first_ones_lease() {
+    let root = scratch("repair-lease");
+    let fw = root.join(FRAMEWORK);
+    make_framework(&fw);
+    let helper = root.join("bin").join(HELPER);
+    write_file(&helper, b"helper-v1");
+    let (stage_root, runtime) = (root.join("stage"), Runtime::at(&fw).expect("runtime"));
+    let first = stage(&runtime, &helper, &stage_root).expect("A");
+    std::fs::remove_file(first.join(HELPER)).expect("damage");
+    let second = stage(&runtime, &helper, &stage_root).expect("B repairs");
+    assert_eq!(*second, *first);
+    drop(second);
+    write_file(&helper, b"helper-v2-longer");
+    let other = stage(&runtime, &helper, &stage_root).expect("C stages another build");
+    assert!(first.join(HELPER).exists(), "A's stage survives");
+    let kept = first.to_path_buf();
+    drop(first);
+    drop(stage(&runtime, &helper, &stage_root).expect("C again"));
+    assert!(!kept.exists() && other.join(HELPER).exists(), "until A goes");
     std::fs::remove_dir_all(root).expect("cleanup");
 }
