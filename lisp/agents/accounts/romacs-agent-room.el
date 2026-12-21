@@ -38,15 +38,38 @@ and a plist whose :time is a number, its :resets one or none."
        (numberp (plist-get (cdr entry) :time))
        (let ((resets (plist-get (cdr entry) :resets))) (or (null resets) (numberp resets)))))
 
-(defun romacs-agent--room-kept ()
+(defun romacs-agent--read-account-file (file updating decode)
+  "Read FILE's list with DECODE.  A missing file holds no entries.
+On failure return nil for display, but when UPDATING report the
+failure and return :unreadable so the writer leaves FILE alone."
+  (condition-case err
+      (with-temp-buffer
+        (when (condition-case missing
+                  (insert-file-contents file)
+                (file-missing
+                 (when (file-attributes file)
+                   (signal (car missing) (cdr missing)))))
+          (let ((entries (read (current-buffer))))
+            (unless (proper-list-p entries) (error "Expected a list of accounts"))
+            (when updating
+              (skip-chars-forward " \t\r\n")
+              (unless (eobp) (error "Unexpected data after account list")))
+            (funcall decode entries))))
+    (error
+     (when updating
+       (message "romacs-agent: cannot read %s, update skipped: %s" file (error-message-string err))
+       :unreadable))))
+
+(defun romacs-agent--room-kept (&optional updating)
   "The limits kept in the room file, (NAME . LIMITS) each, those an older
 Romacs kept in the shape of now (`romacs-agent-usage-upgrade'): what is
-not an entry (`romacs-agent--room-entry-p') is not known, skipped."
-  (let ((kept (ignore-errors (with-temp-buffer (insert-file-contents (romacs-agent--room-file))
-                                               (read (current-buffer))))))
-    (and (proper-list-p kept)
-         (mapcar (lambda (entry) (cons (car entry) (romacs-agent-usage-upgrade (cdr entry))))
-                 (cl-remove-if-not #'romacs-agent--room-entry-p kept)))))
+not an entry (`romacs-agent--room-entry-p') is not known, skipped.
+When UPDATING, return :unreadable on read failure."
+  (romacs-agent--read-account-file
+   (romacs-agent--room-file) updating
+   (lambda (kept)
+     (mapcar (lambda (entry) (cons (car entry) (romacs-agent-usage-upgrade (cdr entry))))
+             (cl-remove-if-not #'romacs-agent--room-entry-p kept)))))
 
 (defconst romacs-agent--room-initial-delay 10
   "Seconds before checking whether accounts spent at startup have room again.")
@@ -103,13 +126,14 @@ wrote there meanwhile, under its lock: each account's newer limits win."
   (romacs-agent--with-lock (romacs-agent--room-file) #'romacs-agent--merge-room))
 
 (defun romacs-agent--merge-room ()
-  (let ((file (romacs-agent--room-file)) (rows nil))
-    (pcase-dolist (`(,name . ,room) (romacs-agent--room-kept))
-      (puthash name (romacs-agent--room-merged (romacs-agent-usage-upgrade (gethash name romacs-agent--room)) room)
-               romacs-agent--room))
-    (maphash (lambda (name room) (push (cons name room) rows)) romacs-agent--room)
-    (make-directory (file-name-directory file) t)
-    (romacs-mcp-write-private file (lambda () (prin1 rows (current-buffer))))))
+  (let ((file (romacs-agent--room-file)) (kept (romacs-agent--room-kept t)) rows)
+    (unless (eq kept :unreadable)
+      (pcase-dolist (`(,name . ,room) kept)
+        (puthash name (romacs-agent--room-merged (romacs-agent-usage-upgrade (gethash name romacs-agent--room)) room)
+                 romacs-agent--room))
+      (maphash (lambda (name room) (push (cons name room) rows)) romacs-agent--room)
+      (make-directory (file-name-directory file) t)
+      (romacs-mcp-write-private file (lambda () (prin1 rows (current-buffer)))))))
 
 (defvar romacs-agent-room-functions nil
   "Functions called with an instance's name once a report gives it room
@@ -177,15 +201,17 @@ runs `romacs-agent-room-functions'; any change runs
   "The sign-in file as this editor last read it: (FILE VERSION . ENTRIES),
 VERSION its modification time and inode (each write a new file).")
 
-(defun romacs-agent--sign-in-read (file)
+(defun romacs-agent--sign-in-read (file &optional updating)
   "FILE's entries, (INSTANCE STAMP . REASON) each, STAMP a credentials
 stamp (`romacs-agent--valid-stamp-p') and REASON a string: what is not
-one is skipped, so nothing read from the file can signal later."
-  (let ((kept (ignore-errors (with-temp-buffer (insert-file-contents file) (read (current-buffer))))))
-    (and (proper-list-p kept)
-         (cl-remove-if-not (lambda (entry) (and (consp entry) (stringp (car entry)) (consp (cdr entry))
-                                                (romacs-agent--valid-stamp-p (cadr entry)) (stringp (cddr entry))))
-                           kept))))
+one is skipped, so nothing read from the file can signal later.
+When UPDATING, return :unreadable on read failure."
+  (romacs-agent--read-account-file
+   file updating
+   (lambda (kept)
+     (cl-remove-if-not (lambda (entry) (and (consp entry) (stringp (car entry)) (consp (cdr entry))
+                                            (romacs-agent--valid-stamp-p (cadr entry)) (stringp (cddr entry))))
+                       kept))))
 
 (defun romacs-agent--sign-in-entries ()
   "The refused sign-ins, as every editor has written them: the file read
@@ -224,14 +250,15 @@ lock not got by then, nothing is written."
       (sleep-for 0.01))
     (when held
       (unwind-protect
-          (let* ((entries (romacs-agent--sign-in-read file))
-                 (old (cdr (assoc instance entries)))
-                 (new (funcall function old)))
-            (unless (equal old new)
-              (setq entries (append (and new (list (cons instance new)))
-                                    (cl-remove instance entries :key #'car :test #'equal)))
-              (romacs-mcp-write-private file (lambda () (prin1 entries (current-buffer))))
-              (setq romacs-agent--sign-in-cache nil)))
+          (let ((entries (romacs-agent--sign-in-read file t)))
+            (unless (eq entries :unreadable)
+              (let* ((old (cdr (assoc instance entries)))
+                     (new (funcall function old)))
+                (unless (equal old new)
+                  (setq entries (append (and new (list (cons instance new)))
+                                        (cl-remove instance entries :key #'car :test #'equal)))
+                  (romacs-mcp-write-private file (lambda () (prin1 entries (current-buffer))))
+                  (setq romacs-agent--sign-in-cache nil)))))
         (ignore-errors (delete-directory lock))))))
 
 (defun romacs-agent-sign-in-refuse (instance stamp reason)
