@@ -14,10 +14,10 @@
 To encrypt separately, use pass init -p otp KEY before enrolling."
   :group 'romacs-pass)
 
-(defface romacs-authenticator-code '((t :inherit (bold default)))
+(defface romacs-authenticator-code '((t :inherit bold))
   "A revealed one-time password.")
 
-(defface romacs-authenticator-time '((t :inherit default))
+(defface romacs-authenticator-time '((t :weight normal))
   "Seconds remaining in the current time step.")
 
 (defvar romacs-authenticator--writing nil)
@@ -101,6 +101,7 @@ Show at most two successive codes.  Wipe the setup key after one unlock."
       (setq romacs-authenticator--request request
             romacs-authenticator--overlay
             (make-overlay (- (line-end-position) 7) (line-end-position)))
+      (overlay-put romacs-authenticator--overlay 'face 'romacs-authenticator-code)
       (romacs-authenticator--unlock request))))
 
 (defun romacs-authenticator-copy ()
@@ -114,6 +115,7 @@ Show at most two successive codes.  Wipe the setup key after one unlock."
         (inhibit-read-only t)
         pos)
     (erase-buffer)
+    (insert "\n")
     (let* ((entries (seq-filter (lambda (entry) (string-prefix-p "otp/" entry))
                                 (romacs-pass-entries)))
            (width (min 32 (apply #'max 14 (mapcar #'string-width entries)))))
@@ -122,13 +124,13 @@ Show at most two successive codes.  Wipe the setup key after one unlock."
         (let ((name (substring entry 4)))
           (insert (propertize
                    (concat "  " name (make-string (max 3 (- width (string-width name))) ?\s)
-                           (propertize "••• •••" 'face 'shadow))
+                           (propertize "••• •••" 'display (propertize "••• •••" 'face 'shadow)))
                    'romacs-authenticator-entry entry)
                   "\n"))))
-    (when (bobp)
+    (when (= (point) 2)
       (insert (propertize "  No accounts yet. Add a setup key or scan a QR image."
                           'face 'shadow)))
-    (goto-char (or pos (point-min)))
+    (goto-char (or pos (1+ (point-min))))
     (hl-line-highlight)))
 
 (defun romacs-authenticator--save (name uri)
@@ -221,12 +223,7 @@ With a prefix argument, read a PNG from the clipboard instead."
   (setq-local revert-buffer-function #'romacs-authenticator--render
               truncate-lines t
               warm-restart-regenerable "time-based accounts")
-  (setq-local hl-line-range-function
-              (lambda ()
-                (cons (line-beginning-position)
-                      (if (romacs-authenticator--entry)
-                          (- (line-end-position) 8)
-                        (line-beginning-position)))))
+  (setq-local cursor-type nil)
   (hl-line-mode 1)
   (add-hook 'kill-buffer-hook #'romacs-authenticator--hide nil t)
   (add-hook 'change-major-mode-hook #'romacs-authenticator--hide nil t)
