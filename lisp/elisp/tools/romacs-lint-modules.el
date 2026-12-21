@@ -31,6 +31,8 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(let ((file (and load-file-name (expand-file-name "romacs-lint-complexity.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-complexity (and file (file-exists-p file) file)))
 
 ;;;; Reading
 
@@ -443,6 +445,7 @@ ENV distinguishes a local main-thread binding from the runtime flag."
 (defun romacs-lint-modules-check-top-level (form own emit)
   "Check declarations and direct dependencies of FORM with OWN and EMIT."
   (romacs-lint-modules-check-accessors form emit)
+  (romacs-lint-complexity-check form own emit)
   (when (and (member form '((require 'term) (require 'term nil) (require 'term nil nil)))
              (not (gethash 'require own))
              (not (featurep 'term))
@@ -647,14 +650,14 @@ is one when it requires a feature it provides, a cycle of one."
   "What FROM reaches by NEXT, a function from a path to the paths after
 it: a table from each path reached to the one before it on a shortest
 way from FROM.  FROM is in it only when a way leads back to it."
-  (let ((before (make-hash-table :test #'equal)) (queue (list from)))
+  (let ((before (make-hash-table :test #'equal)) (queue (list from)) fresh)
     (while queue
-      (let ((path (pop queue)) fresh)
+      (let ((path (pop queue)))
         (dolist (target (funcall next path))
           (unless (gethash target before)
             (puthash target path before)
             (push target fresh)))
-        (setq queue (append queue (nreverse fresh)))))
+        (unless queue (setq queue (nreverse fresh) fresh nil))))
     before))
 
 (defun romacs-lint-modules--below (index path)
