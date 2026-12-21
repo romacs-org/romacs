@@ -21,6 +21,7 @@ use romacs_record::surface::{self, DmabufPaint, RegionMap, SURFACE_CLASS, ShmPai
 use romacs_record::{ClassRange, Decoder, Hello, Record};
 
 /// What the peer sent.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "a DMA-BUF paint's descriptors and a popup's hide are read only where DMA-BUFs are imported; elsewhere they close unread"))]
 pub(super) enum Event {
     /// A paint of a page's view, and its planes' descriptors.
     Paint(Paint, Vec<OwnedFd>),
