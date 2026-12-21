@@ -395,6 +395,8 @@ The same keyword arguments are supported as in
   (when (featurep 'tramp)
     (cond
      ((getenv "REMOTE_TEMPORARY_FILE_DIRECTORY"))
+     ;; Romacs provides the mock method directly through its loopback transport.
+     ((featurep 'romacs-remote) (concat "/mock:local:" temporary-file-directory))
      ((eq system-type 'windows-nt) null-device)
      ;; Android's built-in shell is far too dysfunctional to support.
      ;; Tramp.

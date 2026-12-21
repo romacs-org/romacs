@@ -214,31 +214,40 @@ a long option."
       (string-match "\\([^=]*\\)\\(?:=\\(.*\\)\\)?" switch)
       (cons (match-string 1 switch) (match-string 2 switch)))))
 
-(defun eshell--set-option (name ai opt value options opt-vals)
-  "Using NAME's remaining args (index AI), set the OPT within OPTIONS.
+(defun eshell--next-args (prev)
+  "Return the tail of `eshell--args' after the cons cell PREV.
+A nil PREV stands for the head of `eshell--args'."
+  (if prev (cdr prev) eshell--args))
+
+(defun eshell--pop-arg (prev)
+  "Remove and return the argument after the cons cell PREV.
+A nil PREV pops the head of `eshell--args'; otherwise PREV's cdr is
+spliced past the removed cell."
+  (if prev (pop (cdr prev)) (pop eshell--args)))
+
+(defun eshell--set-option (name prev opt value options opt-vals)
+  "Using NAME's remaining args (after cell PREV), set the OPT within OPTIONS.
 VALUE is the potential value of the OPT, coming from args like
 \"-fVALUE\" or \"--foo=VALUE\", or nil if no value was supplied.  If
 OPT doesn't consume a value, return VALUE unchanged so that it can be
 processed later; otherwise, return nil.
 
 If the OPT consumes an argument for its value and VALUE is nil, the
-argument list will be modified."
+argument after PREV is removed from `eshell--args' (see
+`eshell--pop-arg')."
   (if (not (nth 3 opt))
       (eshell-show-usage name options)
     (if (eq (nth 2 opt) t)
         (progn
           (setcdr (assq (nth 3 opt) opt-vals)
-                  (or value
-                      (if (> ai (length eshell--args))
-                          (error "%s: missing option argument" name)
-                        (pop (nthcdr ai eshell--args)))))
+                  (or value (eshell--pop-arg prev)))
           nil)
       (setcdr (assq (nth 3 opt) opt-vals)
               (or (nth 2 opt) t))
       value)))
 
-(defun eshell--process-option (name switch kind ai options opt-vals)
-  "For NAME, process SWITCH (of type KIND), from args at index AI.
+(defun eshell--process-option (name switch kind prev options opt-vals)
+  "For NAME, process SWITCH (of type KIND), from args after cell PREV.
 The SWITCH will be looked up in the set of OPTIONS.
 
 SWITCH should be a string starting with the option to process,
@@ -260,7 +269,7 @@ triggered to say that the switch is unrecognized."
       (if (and (listp (car opts))
                (equal (car switch) (nth kind (car opts))))
 	  (progn
-	    (setq remaining (eshell--set-option name ai (car opts)
+	    (setq remaining (eshell--set-option name prev (car opts)
                                                 (cdr switch) options opt-vals))
             (when (and remaining (eq kind 1))
               (error "%s: option --%s doesn't allow an argument"
@@ -285,33 +294,36 @@ OPTION-SYMS is a list of symbols that will hold the processed arguments.
 Return a list of values corresponding to each element in OPTION-SYMS,
 followed by any additional positional arguments."
   (let* ((opt-vals (mapcar #'list option-syms))
-         (ai 0) arg
+         (prev nil) arg
          (eshell--args args)
          (pos-argument-found nil))
-    (while (and (< ai (length eshell--args))
+    ;; PREV is the cell before the next argument, so removing a switch
+    ;; splices it out without rescanning the list.
+    (while (and (eshell--next-args prev)
                 ;; Abort if we saw the first pos argument and option is set
                 (not (and pos-argument-found
                           (memq :parse-leading-options-only options))))
-      (setq arg (nth ai eshell--args))
+      (setq arg (car (eshell--next-args prev)))
       (if (not (and (stringp arg)
                     ;; A string of length 1 can't be an option; (if
                     ;; it's "-", that generally means stdin).
                     (> (length arg) 1)
 		    (string-match "^-\\(-\\)?\\(.*\\)" arg)))
           ;; Positional argument found, skip
-	  (setq ai (1+ ai)
+	  (setq prev (eshell--next-args prev)
                 pos-argument-found t)
         ;; dash or switch argument found, parse
 	(let* ((dash (match-string 1 arg))
 	       (switch (match-string 2 arg)))
-	  (pop (nthcdr ai eshell--args))
+	  (eshell--pop-arg prev)
 	  (if dash
 	      (if (> (length switch) 0)
-		  (eshell--process-option name switch 1 ai options opt-vals)
-		(setq ai (length eshell--args)))
+		  (eshell--process-option name switch 1 prev options opt-vals)
+                ;; "--" ends option parsing.
+		(setq prev (last eshell--args)))
 	    (while (> (length switch) 0)
 	      (setq switch (eshell--process-option name switch 0
-                                                   ai options opt-vals)))))))
+                                                   prev options opt-vals)))))))
     (nconc (mapcar #'cdr opt-vals) eshell--args)))
 
 (provide 'esh-opt)

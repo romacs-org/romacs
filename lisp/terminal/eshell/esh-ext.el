@@ -224,9 +224,11 @@ machine.  If COMMAND is a remote file name, run it on the host for that
 file; if COMMAND is a local file name, run it locally."
   (let* ((cwd-connection (file-remote-p default-directory))
          (command-connection (file-remote-p command))
+         ;; Expand "~" against a local base: a remote `default-directory'
+         ;; would otherwise make it the remote home.
          (default-directory (if (equal cwd-connection command-connection)
                                 default-directory
-                              (or command-connection (expand-file-name "~"))))
+                              (or command-connection (expand-file-name "~" "/"))))
          ;; Never use the remote connection here.  We don't want to
          ;; expand the local name!  Instead, we want it as the user
          ;; typed, so that if COMMAND is "/ssh:host:cat", we just get
@@ -263,13 +265,15 @@ current working directory."
 (defun eshell-external-command (command args)
   "Insert output from an external COMMAND, using ARGS."
   (cond
-   ((and eshell-explicit-remote-commands
-         (file-remote-p command))
-    (eshell-remote-command command args))
+   ;; Test the local prefix first: remote-name syntax that accepts a
+   ;; bare "/HOST:" would otherwise read "/local:" as a host.
    ((and eshell-explicit-remote-commands
          (string-prefix-p eshell--local-prefix command))
     (eshell-remote-command
      (substring command (length eshell--local-prefix)) args))
+   ((and eshell-explicit-remote-commands
+         (file-remote-p command))
+    (eshell-remote-command command args))
    (t
     (eshell-connection-local-command command args))))
 

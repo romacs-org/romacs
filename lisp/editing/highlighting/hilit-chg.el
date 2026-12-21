@@ -888,7 +888,7 @@ changes are made, so \\[highlight-changes-next-change] and
 	(setq extent (list (overlay-start (car p))
 			   (overlay-end (car p))))
 	(setq p (cdr p))
-	(setq hilit-x (append hilit-x (list extent) )));; while p
+	(push extent hilit-x));; while p
       ;;
       (setq vb (ediff-get-fine-diff-vector n 'B))
       ;; vb is a vector
@@ -903,8 +903,10 @@ changes are made, so \\[highlight-changes-next-change] and
 	(setq extent (list (overlay-start (car p))
 			   (overlay-end (car p))))
 	(setq p (cdr p))
-        (setq hilit-y (append hilit-y (list extent))))
+        (push extent hilit-y))
       (setq n (1+ n)));; while
+    (setq hilit-x (nreverse hilit-x)
+          hilit-y (nreverse hilit-y))
     ;; ediff-quit doesn't work here.
     ;; No point in returning a value, since this is a hook function.
     ))

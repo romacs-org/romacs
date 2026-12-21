@@ -165,12 +165,16 @@ and dependent variables."
 			     table)))
     (when (or deps (>= ind 0)) ;; remove non-plotting columns
       (setf deps (delq ind deps))
-      (setf table (mapcar (lambda (row)
-			    (dotimes (col (length row))
-			      (unless (memq col deps)
-				(setf (nth col row) nil)))
-			    (delq nil row))
-			  table)))
+      (let ((keep (make-hash-table :test #'eq)))
+	(dolist (dep deps) (puthash dep t keep))
+	(setf table (mapcar (lambda (row)
+			      (let ((tail row))
+				(dotimes (col (length row))
+				  (unless (gethash col keep)
+				    (setcar tail nil))
+				  (setq tail (cdr tail))))
+			      (delq nil row))
+			    table))))
     ;; write table to gnuplot grid datafile format
     (with-temp-file data-file
       (let ((num-rows (length table)) (num-cols (length (nth 0 table)))
@@ -179,21 +183,18 @@ and dependent variables."
 			   (format "%f  %f  %f\n%f  %f  %f\n"
 				   col (- row 0.5) value ;; lower edge
 				   col (+ row 0.5) value))) ;; upper edge
-	    front-edge back-edge)
+	    ;; The remaining cells of each row, advanced one column per pass.
+	    (tails (copy-sequence table)))
 	(dotimes (col num-cols)
-	  (dotimes (row num-rows)
-	    (setf back-edge
-		  (concat back-edge
-			  (funcall gnuplot-row (- col 1) row
-				   (string-to-number (nth col (nth row table))))))
-	    (setf front-edge
-		  (concat front-edge
-			  (funcall gnuplot-row col row
-				   (string-to-number (nth col (nth row table)))))))
-	  ;; only insert once per row
-	  (insert back-edge) (insert "\n") ;; back edge
-	  (insert front-edge) (insert "\n") ;; front edge
-	  (setf back-edge "") (setf front-edge ""))))
+	  (let ((cells tails) back-edge front-edge)
+	    (dotimes (row num-rows)
+	      (let ((value (string-to-number (caar cells))))
+		(push (funcall gnuplot-row (- col 1) row value) back-edge)
+		(push (funcall gnuplot-row col row value) front-edge))
+	      (setcar cells (cdar cells))
+	      (setq cells (cdr cells)))
+	    (insert (mapconcat #'identity (nreverse back-edge) "")) (insert "\n") ;; back edge
+	    (insert (mapconcat #'identity (nreverse front-edge) "")) (insert "\n"))))) ;; front edge
     row-vals))
 
 (defun org--plot/values-stats (nums &optional hard-min hard-max)

@@ -60,6 +60,11 @@
 This is slower, but filters out some innocuous shadowing."
   :type 'boolean)
 
+(defun load-path-shadows--fold (name)
+  "Return NAME with each character upcased, as `compare-strings' folds.
+Two names are `string-equal-ignore-case' when their folds are `equal'."
+  (concat (mapcar #'upcase (string-to-multibyte name))))
+
 (defun load-path-shadows-find (&optional path)
   "Return a list of Emacs Lisp files that create shadows.
 This function does the work for `list-load-path-shadows'.
@@ -70,17 +75,21 @@ the file in position 2i+1.  Emacs Lisp file suffixes \(.el and .elc)
 are stripped from the file names in the list.
 
 See the documentation for `list-load-path-shadows' for further information."
-  (let (true-names			; List of dirs considered.
-	shadows				; List of shadowings, to be returned.
-	files				; File names ever seen, with dirs.
+  (let ((true-names (make-hash-table :test #'equal)) ; Dirs considered.
+	(files (make-hash-table :test #'equal)) ; Name -> (NAME . DIR) first seen.
+	;; Case-folded name -> most recent (NAME . DIR) entry, so a
+	;; case-insensitive dir finds what `assoc' with
+	;; `string-equal-ignore-case' would find in a newest-first list.
+	(folded-files (make-hash-table :test #'equal))
+	(files-seen-this-dir (make-hash-table :test #'equal))
+	shadows				; Reversed list of shadowings.
 	dir				; The dir being currently scanned.
         dir-case-insensitive            ; `file-name-case-insensitive-p' of dir.
 	curr-files			; This dir's Emacs Lisp files.
-	orig-dir			; Where the file was first seen.
-	files-seen-this-dir)		; Files seen so far in this dir.
+	orig-dir)			; Where the file was first seen.
     (dolist (pp (or path load-path))
       (setq dir (directory-file-name (file-truename (or pp "."))))
-      (if (member dir true-names)
+      (if (gethash dir true-names)
 	  ;; We have already considered this PATH redundant directory.
 	  ;; Show the redundancy if we are interactive, unless the PATH
 	  ;; dir is nil or "." (these redundant directories are just a
@@ -91,7 +100,7 @@ See the documentation for `list-load-path-shadows' for further information."
 		   (not (string= pp "."))
 		   (message "Ignoring redundant directory %s" pp)))
 
-	(setq true-names (append true-names (list dir)))
+	(puthash dir t true-names)
 	(setq dir (directory-file-name (or pp ".")))
 	(setq curr-files (if (file-accessible-directory-p dir)
 			     (directory-files dir nil
@@ -100,7 +109,7 @@ See the documentation for `list-load-path-shadows' for further information."
 	     (not noninteractive)
 	     (message "Checking %d files in %s..." (length curr-files) dir))
 
-	(setq files-seen-this-dir nil)
+	(clrhash files-seen-this-dir)
         ;; We assume that case sensitivity of a directory applies to
         ;; its files.
         (setq dir-case-insensitive (file-name-case-insensitive-p dir))
@@ -113,7 +122,7 @@ See the documentation for `list-load-path-shadows' for further information."
 		      file 0 (if (string= (substring file -1) "c") -4 -3)))
 
 	  ;; FILE now contains the current file name, with no suffix.
-	  (unless (or (member file files-seen-this-dir)
+	  (unless (or (gethash file files-seen-this-dir)
 		      ;; Ignore these files.
 		      (member file
                               (list "subdirs" "leim-list"
@@ -124,12 +133,13 @@ See the documentation for `list-load-path-shadows' for further information."
 	    ;; File has not been seen yet in this directory.
 	    ;; This test prevents us declaring that XXX.el shadows
 	    ;; XXX.elc (or vice-versa) when they are in the same directory.
-	    (setq files-seen-this-dir (cons file files-seen-this-dir))
+	    (puthash file t files-seen-this-dir)
 
             (if (setq orig-dir
-                      (assoc file files
-                             (and dir-case-insensitive
-                                  #'string-equal-ignore-case)))
+                      (gethash (if dir-case-insensitive
+                                   (load-path-shadows--fold file)
+                                 file)
+                               (if dir-case-insensitive folded-files files)))
 		;; This file was seen before, we have a shadowing.
 		;; Report it unless the files are identical.
                 (let ((base1 (concat (cdr orig-dir) "/" (car orig-dir)))
@@ -140,13 +150,14 @@ See the documentation for `list-load-path-shadows' for further information."
 				;; This is a bit strict, but safe.
 				(load-path-shadows-same-file-or-nonexistent
 				 (concat base1 ".elc") (concat base2 ".elc"))))
-		      (setq shadows
-			    (append shadows (list base1 base2)))))
+		      (setq shadows (cons base2 (cons base1 shadows)))))
 
-	      ;; Not seen before, add it to the list of seen files.
-	      (push (cons file dir) files))))))
+	      ;; Not seen before, add it to the seen files.
+	      (let ((entry (cons file dir)))
+		(puthash file entry files)
+		(puthash (load-path-shadows--fold file) entry folded-files)))))))
     ;; Return the list of shadowings.
-    shadows))
+    (nreverse shadows)))
 
 ;; Return true if neither file exists, or if both exist and have identical
 ;; contents.
