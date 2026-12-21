@@ -153,12 +153,14 @@ windows and all but its registers were already (`warm-restart--lay-out')."
 (defun warm-restart--lay-out (form records buffers)
   "Show FORM's windows with the buffers of RECORDS restored so far in
 BUFFERS, first in the buffer list, and its kill ring, histories and
-globals; its registers wait for every buffer.  The problems."
+globals; its registers wait for every buffer.  A terminal or a view
+shown takes up its work now, not after the buffers no window shows.
+The problems."
   (let ((warm-restart--problems nil))
     (setq warm-restart--histories nil warm-restart--history-names nil)
     (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))
     (warm-restart--show-windows form records buffers)
-    warm-restart--problems))
+    (append (warm-restart--activate) warm-restart--problems)))
 
 ;;;; Startup restore
 

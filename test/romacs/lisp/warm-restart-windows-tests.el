@@ -99,6 +99,44 @@ Dired buffer and a view whose handler takes a window; all of them gone."
       (dolist (state states) (should (equal state before)))
       (should (equal (car (warm-restart-windows-tests--state)) '("wr-left" "wr-right"))))))
 
+(ert-deftest warm-restart-a-shown-view-activates-before-the-unseen-return ()
+  ;; A terminal or a page a window shows is of no use until it is
+  ;; attached, however many buffers no window shows are still to come.
+  (let* ((warm-restart-directory (make-temp-file "romacs-wr-" t)) (romacs-progress-state nil) (order nil) image
+         (desktop-buffer-mode-handlers
+          (cons (cons 'warm-restart-windows-tests--view-mode
+                      (lambda (_file name _misc)
+                        (push (lambda () (push (list 'activated name (buffer-name (window-buffer))) order))
+                              warm-restart-activate-functions)
+                        (with-current-buffer (get-buffer-create name)
+                          (warm-restart-windows-tests--view-mode)
+                          (current-buffer))))
+                desktop-buffer-mode-handlers))
+         (names '("wr-shown-view" "wr-unseen-view" "wr-unseen-text")))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (dolist (name names)
+            (with-current-buffer (get-buffer-create name)
+              (if (string-suffix-p "text" name) (progn (text-mode) (insert "text\n"))
+                (warm-restart-windows-tests--view-mode)
+                (setq-local desktop-save-buffer (lambda (_dir) '(view))))))
+          (switch-to-buffer "wr-shown-view")
+          (setq image (warm-restart-write))
+          (switch-to-buffer "*scratch*")
+          (mapc #'kill-buffer names)
+          (cl-letf* ((real (symbol-function 'warm-restart--restore-one))
+                     ((symbol-function 'warm-restart--restore-one)
+                      (lambda (record &rest args) (push (plist-get record :name) order) (apply real record args))))
+            (warm-restart-restore-image image t)
+            (warm-restart-windows-tests--restored))
+          (setq order (cl-remove-if (lambda (e) (and (stringp e) (not (member e names)))) (nreverse order)))
+          (should (equal (seq-take order 2) '("wr-shown-view" (activated "wr-shown-view" "wr-shown-view"))))
+          (should (equal (car (last order)) '(activated "wr-unseen-view" "wr-shown-view")))
+          (should (= (length order) 5)))
+      (dolist (name names) (when (get-buffer name) (kill-buffer name)))
+      (delete-directory warm-restart-directory t))))
+
 ;;;; What the usage log says of a restore
 
 (defun warm-restart-windows-tests--logged (image)
