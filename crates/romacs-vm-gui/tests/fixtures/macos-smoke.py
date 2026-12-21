@@ -38,9 +38,10 @@ def run(binary, home):
     probe = home / "probe.txt"
     probe.write_bytes(b"original\n")
     log = home / "editor.log"
-    env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home / "cache"),
-               XDG_STATE_HOME=str(home / "state"), ROMACS_DIAGNOSTICS="1",
-               ROMACS_RUNTIME_ROOT=str(Path.cwd()), ROMACS_WORLD="off")
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("ROMACS_", "XDG_", "EMACS"))}
+    env.update(HOME=str(home), ROMACS_DIAGNOSTICS="1", ROMACS_WORLD="off",
+               ROMACS_RUNTIME_ROOT=str(Path.cwd()), ROMACS_LISP_DIR=str(Path.cwd() / "lisp"))
     command = [binary, "--loadup", "-Q", probe, "-l", Path(__file__).with_suffix(".el")]
     with log.open("wb") as output, subprocess.Popen(
             command, env=env, stdout=output, stderr=subprocess.STDOUT) as editor:
