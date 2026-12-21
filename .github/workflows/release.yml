@@ -3,47 +3,33 @@
 # A pushed `v*` tag, which must name the workspace version, builds and
 # smoke-tests the Linux and Apple Silicon archives,
 # combines their SHA256SUMS, and creates a permanent release marked latest.
-# Only a version tag publishes a release. Advancing master publishes source.
+# Manual runs rehearse the Apple Silicon build without publishing.
 name: release
 
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: ${{ matrix.platform }}-${{ matrix.arch }}
-    # The runners' glibc (2.39) is the oldest a user can run.
-    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.target }}
+    # The Linux runners' glibc (2.39) is the oldest a user can run.
+    runs-on: ${{ matrix.target == 'aarch64-macos' && 'macos-15' || matrix.target == 'aarch64-linux' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 240
     strategy:
       fail-fast: true
       matrix:
-        include:
-          - platform: linux
-            arch: x86_64
-            runner: ubuntu-24.04
-            jemalloc_lg_page: ''
-          # 64 KiB LG_PAGE lets one aarch64 binary run on 4 KiB (Ubuntu/cloud),
-          # 16 KiB (Raspberry Pi 5, Asahi Linux), and 64 KiB ARM64 kernels
-          # (world images require 47/48-bit VA; narrower VA kernels fall back to source boot).
-          - platform: linux
-            arch: aarch64
-            runner: ubuntu-24.04-arm
-            jemalloc_lg_page: '16'
-          - platform: macos
-            arch: aarch64
-            runner: macos-15
-            jemalloc_lg_page: ''
+        target: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["aarch64-macos"]' || '["x86_64-linux","aarch64-linux","aarch64-macos"]') }}
     env:
-      PACKAGE: romacs-${{ matrix.arch }}-${{ matrix.platform }}
+      PACKAGE: romacs-${{ matrix.target }}
     steps:
       - uses: actions/checkout@v5
 
@@ -80,8 +66,9 @@ jobs:
 
       - name: Build
         run: |
-          if [ -n "${{ matrix.jemalloc_lg_page }}" ]; then
-            export JEMALLOC_SYS_WITH_LG_PAGE="${{ matrix.jemalloc_lg_page }}"
+          # Support Linux hosts with 4, 16 or 64 KiB pages.
+          if [ "$PACKAGE" = romacs-aarch64-linux ]; then
+            export JEMALLOC_SYS_WITH_LG_PAGE=16
           fi
           tools/build-release
 
@@ -98,6 +85,9 @@ jobs:
           retention-days: 1
 
   publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
