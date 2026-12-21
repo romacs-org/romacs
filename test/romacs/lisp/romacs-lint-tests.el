@@ -297,6 +297,17 @@ Dynamic binding disables the lexical walk but leaves the file checks intact."
     (put 'romacs-lint-tests--slow 'romacs-lint-hint nil)
     (fmakunbound 'romacs-lint-tests--slow)))
 
+(ert-deftest romacs-lint-tests-stale-purity ()
+  "A retained pure property must not override a changed function cell."
+  (let ((fn (make-symbol "old-pure"))
+        (index (make-hash-table :test #'eq)))
+    (put fn 'pure t)
+    (dolist (replacement (list (symbol-function 'insert) (lambda () (insert "changed"))))
+      (fset fn replacement)
+      (should-not (romacs-lint--stateless-p fn index)))
+    (fset fn 'atom)
+    (should (romacs-lint--stateless-p fn index))))
+
 (ert-deftest romacs-lint-tests-stateless ()
   "Work that reaches only pure primitives is stateless; a read of the
 machine's state under it is not."

@@ -18,6 +18,14 @@
       (unless (gethash (car entry) definitions)
         (puthash (car entry) entry definitions)))))
 
+(defun romacs-lint-worker--safe-call-p (fn)
+  "Check FN's current primitive before relying on its byte-opt property."
+  (if-let* ((effect (romacs-lint--effect fn)))
+      (memq effect '(pure mutates-args))
+    (let ((definition (symbol-function fn)))
+      (and (subrp definition) (equal (symbol-name fn) (subr-name definition))
+           (get fn 'pure)))))
+
 (defun romacs-lint--stateless-p (name definitions)
   "Check NAME against DEFINITIONS from `romacs-lint--call-index'.
 Visit each reachable name once, checking external calls against
@@ -31,8 +39,7 @@ the VM and byte-opt."
           (puthash fn t seen)
           (if-let* ((entry (gethash fn definitions)))
               (dolist (callee (cdr entry)) (push callee pending))
-            (setq ok (or (memq (romacs-lint--effect fn) '(pure mutates-args))
-                         (function-get fn 'pure)))))))
+            (setq ok (romacs-lint-worker--safe-call-p fn))))))
     ok))
 
 (defun romacs-lint--input-loop-p (body args)
