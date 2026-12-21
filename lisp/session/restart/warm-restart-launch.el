@@ -50,6 +50,36 @@ build names its runtime here.")
 
 (defvar romacs-server-name)
 
+(defun romacs-restart--side ()
+  "What the next process runs: a plist of its program :exe, its launch
+:flags, and the environment variables it is given, :set (NAME=VALUE), and
+does not inherit, :unset.  The supervisor's plan, a session's own
+successor and the check before either all run this."
+  (pcase-let ((`((,exe . ,flags) . ,own-runtime) (romacs-restart--command)))
+    (list :exe exe :flags flags :set romacs-restart-environment
+          :unset (and own-runtime romacs-restart-unset-environment))))
+
+(defun romacs-restart--side-environment (side)
+  "The `process-environment' SIDE runs in."
+  (append (plist-get side :set)
+          (cl-remove-if (lambda (entry) (member (car (split-string entry "=")) (plist-get side :unset)))
+                        process-environment)))
+
+(defun romacs-restart--own-side-p (side)
+  "Whether SIDE is this process's own build: its program file, not one that
+replaced it since, with this session's flags and runtime."
+  (let ((environment (romacs-restart--side-environment side))
+        (running "/proc/self/exe"))
+    (and (equal (plist-get side :flags) romacs--restart-flags)
+         (file-equal-p (plist-get side :exe)
+                       (if (file-symlink-p running) running (expand-file-name invocation-name invocation-directory)))
+         (cl-every (lambda (name) (equal (getenv name) (getenv-internal name environment)))
+                   '("ROMACS_RUNTIME_ROOT" "ROMACS_LISP_DIR")))))
+
+(defun romacs-restart--start-directory ()
+  "The directory the next process starts in."
+  (or (bound-and-true-p command-line-default-directory) (expand-file-name "~/")))
+
 (defun romacs-restart--environment-arguments ()
   "systemd-run arguments giving a unit this environment, by name."
   (cl-loop for entry in process-environment
@@ -73,17 +103,16 @@ deadline rolls the restart back."
   "Where restarts' plans, records and kept images go."
   (expand-file-name "romacs/restarts/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))
 
-(defun romacs-restart--plan (image command own-runtime server)
-  "Write the plan of a supervised restart of server SERVER into COMMAND
-\=(program and launch flags; with OWN-RUNTIME, one that chooses its runtime),
-restoring IMAGE; return its file.  The image is kept beside it for a
-rollback, as the restore consumes it."
+(defun romacs-restart--plan (image side server)
+  "Write the plan of a supervised restart of server SERVER into SIDE
+\=(`romacs-restart--side'), restoring IMAGE; return its file.
+The image is kept beside it for a rollback, as the restore consumes it."
   (let* ((dir (progn (make-directory (romacs-restart--directory) t) (romacs-restart--directory)))
          (id (file-name-base image))
          (keep (expand-file-name (concat id ".image") dir))
          (file (expand-file-name (concat id ".plan.json") dir))
          (set (let ((table (make-hash-table :test #'equal)))
-                (dolist (entry romacs-restart-environment table)
+                (dolist (entry (plist-get side :set) table)
                   (when (string-match "\\`\\([^=]+\\)=\\(.*\\)\\'" entry)
                     (puthash (match-string 1 entry) (match-string 2 entry) table))))))
     (condition-case nil (add-name-to-file image keep t) (file-error (copy-file image keep t)))
@@ -94,8 +123,8 @@ rollback, as the restore consumes it."
                      :requester (or romacs-restart-requester :null)
                      :old (list :pid (emacs-pid) :exe (expand-file-name invocation-name invocation-directory)
                                 :flags (vconcat romacs--restart-flags))
-                     :target (list :exe (car command) :flags (vconcat (cdr command)) :set set
-                                   :unset (if own-runtime (vconcat romacs-restart-unset-environment) []))
+                     :target (list :exe (plist-get side :exe) :flags (vconcat (plist-get side :flags)) :set set
+                                   :unset (vconcat (plist-get side :unset)))
                      :deadlines romacs-restart-deadlines))))
     (set-file-modes file #o600)
     file))
@@ -109,20 +138,14 @@ successor does not come up, so it keeps this session's environment and
 gives the successor's changes to the successor alone.  Another session's
 successor starts once this one is gone, its output in the image's .log
 file."
-  (pcase-let* ((`(,command . ,own-runtime) (romacs-restart--command))
-               (default-directory (or (bound-and-true-p command-line-default-directory) (expand-file-name "~/")))
-               (server (bound-and-true-p romacs-server-name)))
+  (let ((side (romacs-restart--side))
+        (default-directory (romacs-restart--start-directory))
+        (server (bound-and-true-p romacs-server-name)))
     (if server
-        (romacs-restart--supervise (romacs-restart--plan image command own-runtime server) server)
-      (let ((process-environment
-             (append romacs-restart-environment
-                     (if own-runtime
-                         (cl-remove-if (lambda (entry)
-                                         (cl-some (lambda (var) (or (equal entry var) (string-prefix-p (concat var "=") entry)))
-                                                  romacs-restart-unset-environment))
-                                       process-environment)
-                       process-environment))))
-        (romacs-restart--start command image (concat (file-name-sans-extension image) ".log"))))))
+        (romacs-restart--supervise (romacs-restart--plan image side server) server)
+      (let ((process-environment (romacs-restart--side-environment side)))
+        (romacs-restart--start (cons (plist-get side :exe) (plist-get side :flags))
+                               image (concat (file-name-sans-extension image) ".log"))))))
 
 (defun romacs-restart--supervise (plan server)
   "Start PLAN's supervisor for server SERVER, this build's own binary,
@@ -172,7 +195,7 @@ to now, so the session stays on that build when the link moves, and its
 runtime root is spelled as a launcher that resolves the link spells it,
 whose worlds it then boots from.  This session's own executable keeps
 this session's runtime (ROMACS_RUNTIME_ROOT, ROMACS_LISP_DIR)."
-  (let ((target (file-truename target)))
+  (let ((target (directory-file-name (file-truename target))))
     (cond ((file-directory-p target)
            (let ((binary (expand-file-name "romacs-vm-gui" target)))
              (dolist (path (list binary (expand-file-name "etc" target)))

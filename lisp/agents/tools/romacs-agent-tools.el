@@ -210,8 +210,8 @@ known: a harness not asked yet in this run is asked in the background."
 
 ;;; Restart requests (the agents-develop-Romacs-live loop)
 
-(defvar warm-restart-last-result)
 (declare-function warm-restart-request "warm-restart")
+(declare-function warm-restart-request-state "warm-restart" ())
 (declare-function romacs-session-reset-target "romacs-live" ())
 
 (defun romacs-agent-tools--restart-wake-file (session)
@@ -251,19 +251,42 @@ editor is between commands; tell the calling session its verdict."
                             (romacs-agent-mark id 'wake nil)
                             (romacs-agent-tools--deliver session (format "Romacs restart did not start, this session goes on: %s" why)
                                                          #'ignore))))
-    (romacs-mcp--object
-     "status" (symbol-name (plist-get warm-restart-last-result :status))
-     "target" (or target :null)
-     "waitsFor" "this call's reply, then the editor between commands"
-     "verdict" "told this session when the new Romacs is judged; romacs_restart_status reads the record")))
+    (let ((state (warm-restart-request-state)))
+      (romacs-mcp--object
+       "status" (symbol-name (plist-get state :status))
+       "target" (or target :null)
+       "check" (symbol-name (plist-get state :check))
+       "waitsFor" "this call's reply, then the editor between commands and the target's check"
+       "verdict" "told this session when the new Romacs is judged, or why it did not restart; \
+romacs_restart_status reads the request and the record"))))
+
+(defun romacs-agent-tools--restart-request-object ()
+  "The last restart request of this process as a JSON object, or null."
+  (if-let* ((state (warm-restart-request-state)))
+      (let ((failure (plist-get state :failure)))
+        (romacs-mcp--object
+         "status" (symbol-name (plist-get state :status))
+         "target" (or (plist-get state :target) :null)
+         "check" (if-let* ((check (plist-get state :check))) (symbol-name check) :null)
+         "obstacles" (vconcat (plist-get state :obstacles))
+         "error" (or (plist-get state :error) :null)
+         "failure" (if failure (romacs-mcp--object "step" (symbol-name (plist-get failure :step))
+                                                   "exit" (plist-get failure :exit)
+                                                   "output" (plist-get failure :output))
+                     :null)))
+    :null))
 
 (defun romacs-agent-tools--restart-status (arguments)
-  "The record of a restart: its plan, its phases with times, its verdict."
+  "The record of a restart: its plan, its phases with times, its verdict.
+Unless ARGUMENTS name a restart, also the last request, which has no
+record before it starts or when it is refused."
   (romacs-mcp-check-instance arguments)
   (require 'warm-restart)
-  (or (romacs-restart-record (gethash "restart" arguments))
-      (romacs-mcp--object "state" "none" "restart" (or (gethash "restart" arguments) :null)
-                          "message" "No restart record")))
+  (let* ((id (gethash "restart" arguments))
+         (answer (or (romacs-restart-record id)
+                     (romacs-mcp--object "state" "none" "restart" (or id :null) "message" "No restart record"))))
+    (unless id (puthash "request" (romacs-agent-tools--restart-request-object) answer))
+    answer))
 
 (defun romacs-agent-tools--build-text ()
   "Which build this process runs, for the restarted sessions' message."
@@ -654,7 +677,8 @@ chat instead; a request answered already is refused."
 carry over, and the new process must show its socket, a window, its init done and its restore done within \
 deadlines, or the old build is started again with the same session. target is a build directory (one holding \
 romacs-vm-gui and lisp/) or a binary; omitted, this build again. It starts once this call's reply is out and the \
-editor is between commands. This session is told the verdict (verified, rolled back and why) when it is known; \
+editor is between commands. Another build is checked first, in the background: it must start and have a world \
+(a missing one is built), or the restart is refused and this session told why. This session is told the verdict (verified, rolled back and why) when it is known; \
 romacs_restart_status reads the record."
  (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number") ("expiry" . "number")) nil)
  #'romacs-agent-tools--restart)
@@ -662,7 +686,10 @@ romacs_restart_status reads the record."
 (romacs-mcp-register-tool
  "romacs_restart_status"
  "A restart's record, the newest when restart (its id) is omitted: its plan, each phase with its time, the \
-checks that failed and the verdict (verified, rolled-back, rollback-failed)."
+checks that failed and the verdict (verified, rolled-back, rollback-failed). With restart omitted, request is \
+this process's last request: its status (scheduled, deferred, expired, restarting, cancelled, failed), what it \
+waits for (obstacles), the target's check (checking, building its world, rechecking, ready, failed) and, when \
+that failed, the step, its exit status and output."
  (romacs-mcp--schema '(("instance" . "string") ("restart" . "string")) nil)
  #'romacs-agent-tools--restart-status
  (romacs-mcp--object "readOnlyHint" t))
@@ -676,8 +703,8 @@ command or its own binary. fresh true makes it a reset (romacs-session-reset): o
 when target is omitted, carrying no live Lisp files, kill ring, registers, histories or kept globals, only \
 unsaved text and agent sessions; keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is BLOCKED (unsaved work that cannot be \
 carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \
-to expiry seconds (default 900). The same supervised restart as romacs_restart, whose verdict this session is \
-told."
+to expiry seconds (default 900). The same check of the target and supervised restart as romacs_restart, whose verdict \
+this session is told."
  (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number")
                        ("expiry" . "number") ("force" . "boolean") ("fresh" . "boolean")
                        ("keepBuffers" . "boolean"))
