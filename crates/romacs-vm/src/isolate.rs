@@ -6,14 +6,14 @@
 //! parent can reach their process groups after a kill.
 //!
 //! A packet is a frame: KIND, GENERATION, then either the frozen encoding
-//! inline (below a page) or a sealed memfd passed beside the packet. The
+//! inline or, on Linux, a sealed memfd passed beside the packet. The
 //! same frame carries a job, a result, an error or a message; what the value
 //! means is the Lisp half's. A frozen value waits in the peer's inbox as
 //! bytes or a descriptor until Lisp takes it, when it is attached as a
 //! frozen region (`frozen.rs`). A text frame carries inline UTF-8 and is
 //! delivered as an ordinary string.
 //!
-//! Lifecycle, as the design states it: a worker installs `PR_SET_PDEATHSIG`
+//! A worker watches its parent (Linux parent-death signal or Darwin kqueue)
 //! and checks its parent's pid; SIGTERM ends its loop and drops its VM, whose
 //! subprocess table sends SIGHUP to each unreaped child's group; after a
 //! SIGKILL the parent signals, through the pidfds the worker reported and had
@@ -77,8 +77,10 @@ impl Worker {
     /// no error for a forked worker, which its zygote reaps.
     fn signal(&self, signal: i32) -> std::io::Result<()> {
         let sent = match &self.pidfd {
-            Some(pidfd) => crate::host::pidfd_send_signal(pidfd.as_fd(), signal, false),
-            None => crate::host::kill(self.pid, signal),
+            Some(pidfd) if cfg!(target_os = "linux") => crate::host::pidfd_send_signal(pidfd.as_fd(), signal, false),
+            // Darwin's kqueue observes exit only. We own this child and
+            // have not reaped it, so its pid cannot be reused.
+            _ => crate::host::kill(self.pid, signal),
         };
         match sent {
             Err(e) if e.raw_os_error() == Some(libc::ESRCH) && self.zygote.is_some() => Ok(()),
@@ -157,6 +159,7 @@ pub(crate) fn hello(boot: &str) -> String {
 
 /// Why this worker cannot fork now, or None.
 pub(crate) fn fork_refusal() -> Option<String> {
+    if cfg!(target_os = "macos") { return Some("Darwin workers must be spawned".into()); }
     match crate::host::other_threads() {
         Ok(others) if others.is_empty() => None,
         Ok(others) => Some(format!("Threads {others:?} run beside the zygote's evaluator")),
@@ -169,8 +172,8 @@ impl Isolates {
     /// is its hello, which `isolate_take` returns for the Lisp half to check.
     pub(crate) fn start(&mut self, program: &std::path::Path, args: &[std::ffi::OsString]) -> Result<u64> {
         let (ours, theirs) = crate::host::socketpair().map_err(|e| e.to_string())?;
-        let pid = crate::host::spawn_isolate(program, args, theirs).map_err(|e| format!("Cannot start isolate worker: {e}"))?;
-        Ok(self.add_worker(ours, pid, None))
+        let (pid, watch) = crate::host::spawn_isolate(program, args, theirs).map_err(|e| format!("Cannot start isolate worker: {e}"))?;
+        Ok(self.add_worker(ours, pid, watch, None))
     }
 
     /// Ask zygote ZYGOTE, a worker that became one, for a child: a socket
@@ -180,13 +183,12 @@ impl Isolates {
         let (ours, theirs) = crate::host::socketpair().map_err(|e| e.to_string())?;
         let peer = &self.workers.get(&zygote).ok_or_else(|| format!("no isolate {zygote}"))?.peer;
         peer.send(Kind::Fork, self.next + 1, &Payload::Socket(theirs), Delivery::Now).map_err(|e| format!("Cannot ask zygote {zygote} to fork: {e}"))?;
-        Ok(self.add_worker(ours, 0, Some(zygote)))
+        Ok(self.add_worker(ours, 0, None, Some(zygote)))
     }
 
     /// The parked waits lack this socket. A zygote supplies the child's
     /// pid and pidfd later, in its fork report.
-    fn add_worker(&mut self, socket: OwnedFd, pid: i32, zygote: Option<u64>) -> u64 {
-        let pidfd = if pid == 0 { None } else { crate::host::pidfd_open(pid) };
+    fn add_worker(&mut self, socket: OwnedFd, pid: i32, pidfd: Option<OwnedFd>, zygote: Option<u64>) -> u64 {
         let worker = Worker { peer: Peer::new(socket), pid, pidfd, children: HashMap::default(), status: None, zygote, reported: None, held: None };
         self.next += 1;
         self.workers.insert(self.next, worker);
@@ -570,10 +572,22 @@ impl Vm {
     }
 }
 
-/// A worker's start: SIGTERM once its spawner's thread is gone, the
-/// spawner PARENT checked against the pid this process has now (a parent
-/// gone before the prctl leaves another), the isolate signals caught, and
-/// descriptor FD taken as the control socket.
+/// Watch the parent even during loadup or a blocked primitive. As with
+/// `PR_SET_PDEATHSIG`, check the parent's identity after arming the watch.
+#[cfg(target_os = "macos")]
+fn watch_parent() -> Result<()> {
+    let parent = crate::host::parent_pid();
+    let watch = crate::host::pidfd_open(parent).ok_or("Cannot watch isolate parent")?;
+    // HOST(pure): starts the worker's own parent monitor thread
+    std::thread::Builder::new().name("isolate-parent".into()).spawn(move || {
+        let _ = crate::subprocess::poll_retrying(&[(watch.as_raw_fd(), libc::POLLIN)], None, || false);
+        let _ = crate::host::kill(crate::host::pid().cast_signed(), libc::SIGTERM);
+    }).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Arm parent death notification, check the parent, install the worker
+/// signals and take descriptor FD as the control socket.
 ///
 /// # Errors
 ///
@@ -582,6 +596,9 @@ pub fn worker_socket(fd: i32, parent: Option<i32>) -> std::result::Result<OwnedF
     // Before any VM: a zygote must hold no thread, and an isolate inherits
     // whatever asks for them.
     crate::gc_mark::forbid_threads();
+    #[cfg(target_os = "macos")]
+    watch_parent()?;
+    #[cfg(target_os = "linux")]
     // HOST(thread): the isolate worker's own startup, before its VM serves
     crate::host::set_parent_death_signal(libc::SIGTERM).map_err(|e| e.to_string())?;
     if let Some(parent) = parent && crate::host::parent_pid() != parent {
@@ -662,6 +679,5 @@ impl Vm {
     }
 }
 
-// Worker VMs need a Unix SOCK_SEQPACKET pair.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests;

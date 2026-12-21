@@ -5,9 +5,6 @@ use std::time::Duration;
 
 impl Leaf<'_> {
     pub(crate) fn isolate_start(&mut self, program: Value, args: Value) -> Out {
-        // Worker VMs are Linux's (`host::workers_possible`): elsewhere the start
-        // is refused as an isolate error, which the callers that then run
-        // the job here catch.
         if !crate::host::workers_possible() {
             let text = self.string("worker VMs are not available on this system yet");
             let data = self.cons(text, Value::NIL);
@@ -68,6 +65,8 @@ impl Leaf<'_> {
     }
 
     pub(crate) fn isolate_signal(&mut self, id: u64, signal: i32) -> Out {
+        // isolate-delivery.el uses 10 for a generation's SIGUSR1.
+        let signal = if signal == 10 { libc::SIGUSR1 } else { signal };
         self.vm.isolates.signal(id, signal).map_err(Fault::Error)?;
         Ok(Value::NIL)
     }

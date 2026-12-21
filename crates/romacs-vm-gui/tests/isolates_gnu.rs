@@ -91,7 +91,7 @@ fn process_exists(pid: i64) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "))
 }
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
+// Linux's pidfd group signaling and /proc child checks.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_killed_workers_reported_child_is_reached_and_a_reaped_one_is_retired() {
@@ -122,7 +122,7 @@ fn a_killed_workers_reported_child_is_reached_and_a_reaped_one_is_retired() {
     panic!("worker {worker} or orphan {child} survived: {out}");
 }
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
+// Linux's pidfd group signaling and /proc child checks.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_worker_killed_from_outside_has_its_reported_child_reached() {
@@ -151,8 +151,6 @@ fn a_worker_killed_from_outside_has_its_reported_child_reached() {
     panic!("orphan {child} survived the worker's death: {out}");
 }
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
-#[cfg(target_os = "linux")]
 #[test]
 fn the_project_commands_give_the_synchronous_results() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
@@ -189,8 +187,6 @@ fn the_project_commands_give_the_synchronous_results() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
-#[cfg(target_os = "linux")]
 #[test]
 fn a_ready_worker_that_will_not_take_the_job_gives_way_to_the_original() {
     // Sol r6: readiness is checked before submission; a full queue or a
@@ -255,8 +251,6 @@ fn a_small_project_enumerates_in_the_session_and_its_time_is_recorded() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
-#[cfg(target_os = "linux")]
 #[test]
 fn a_worker_search_leaves_its_xref_window_selected_as_gnus_does() {
     // GNU's synchronous `project-find-regexp' ends in `pop-to-buffer': the
@@ -290,8 +284,6 @@ fn a_worker_search_leaves_its_xref_window_selected_as_gnus_does() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
-#[cfg(target_os = "linux")]
 #[test]
 fn a_snapshot_carries_the_text_and_its_worker_buffer_refuses_text_edits() {
     // Design §3.6: the accessible text (raw bytes included), its start, point,
@@ -347,7 +339,6 @@ fn a_snapshot_carries_the_text_and_its_worker_buffer_refuses_text_edits() {
 /// whitespace-scan caches (`c-in-sws`, `c-is-sws`, which record what the
 /// walk happened to scan), as merged (BEG END ALIST) runs with sorted
 /// keys: a Lisp form that prints to compare two buffers.
-#[cfg(target_os = "linux")]
 const RUNS: &str = "(lambda (buffer)
   (with-current-buffer buffer
     (let ((pos (point-min)) runs)
@@ -363,8 +354,6 @@ const RUNS: &str = "(lambda (buffer)
           (setq pos next)))
       (nreverse runs))))";
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
-#[cfg(target_os = "linux")]
 #[test]
 fn a_workers_fontification_is_the_sessions() {
     // The fontification consumer: the worker's jit-lock walk over a snapshot,
@@ -414,8 +403,6 @@ fn a_workers_fontification_is_the_sessions() {
     assert!(out.starts_with("((emacs-lisp-mode blocks 5 5 fingerprint t same t runs ") && out.contains(") (c-mode blocks 3 3 fingerprint t same t runs "), "{out}\n{err}");
 }
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
-#[cfg(target_os = "linux")]
 #[test]
 fn a_pooled_job_sees_no_advice_an_earlier_one_added() {
     // romacs#396: a worker the pool made runs one job, so advice one job
@@ -429,8 +416,24 @@ fn a_pooled_job_sees_no_advice_an_earlier_one_added() {
     assert_eq!(out.trim(), "(t nil)", "{err}");
 }
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
-#[cfg(target_os = "linux")]
+#[test]
+fn a_spawned_worker_round_trips_large_frames_and_survives_interrupt() {
+    let script = format!("(progn {PREAMBLE}
+      (let* ((iso (isolate-create))
+             (data (make-string 131072 ?x))
+             (answer (isolate-await (isolate-spawn 'identity data :isolate iso) 120))
+             (busy (isolate-spawn '(lambda () (while t)) :isolate iso)))
+        (romacs--isolate-wait 0.2)
+        (isolate-interrupt iso)
+        (prin1 (list (equal data (thaw answer))
+                     (condition-case nil (isolate-await busy 5) (quit 'interrupted))
+                     (isolate-await (isolate-spawn '+ 1 2 :isolate iso) 5)))
+        (isolate-kill-all)))");
+    let (ok, out, err) = batch(&script, Path::new("/"));
+    assert!(ok, "batch failed: {err}");
+    assert_eq!(out.trim(), "(t interrupted 3)", "{err}");
+}
+
 #[test]
 fn an_idle_worker_ends_on_sigterm_without_waiting_for_sigkill() {
     // The GUI's worker waits on its evaluator thread while the main thread
@@ -551,8 +554,6 @@ fn a_worker_whose_executable_was_replaced_refuses_its_spawners_world() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-// Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
-#[cfg(target_os = "linux")]
 #[test]
 fn results_wait_for_a_widened_buffer_and_a_changed_setup_refuses_them() {
     // Sol r1 S1-S3: a block delivered again while the owner is narrowed; a

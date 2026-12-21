@@ -1,5 +1,7 @@
 //! Frames over a real worker socket.
-use super::peer::{FLAG_SEALED, PACKET, Received, Report};
+use super::peer::{FLAG_SEALED, PACKET, Received};
+#[cfg(target_os = "linux")]
+use super::peer::Report;
 use super::*;
 use crate::frozen::INLINE_LIMIT;
 
@@ -61,9 +63,11 @@ fn text_packets_must_fit_inline_and_carry_no_flags_or_descriptor() {
     let (receiver, sender) = crate::host::socketpair().unwrap();
     let mut peer = Peer::new(receiver);
     let extra_byte = vec![b'x'; INLINE_LIMIT + 1];
+    #[cfg(target_os = "linux")]
     let truncated = vec![b'x'; PACKET];
     for (body, flags, fd, reason) in [
         (extra_byte.as_slice(), 0, None, "inline limit"),
+        #[cfg(target_os = "linux")]
         (truncated.as_slice(), 0, None, "larger than its buffer"),
         (b"text", FLAG_SEALED, None, "must be inline"),
         (b"text", 0, Some(sender.as_fd()), "must be inline"),
@@ -118,6 +122,7 @@ fn a_worker_text_reply_waits_for_socket_space() {
 
 /// A peer that dies with a frame of ours unread: the reset comes first,
 /// and its last frame and report still come through, then the close.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_peer_dead_with_our_frame_unread_still_delivers_its_last_frames() {
     let (ours, theirs) = crate::host::socketpair().unwrap();
