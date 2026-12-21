@@ -331,20 +331,25 @@ will not ask now is not asked, DONE told why, and stays due."
       (let ((line (car (last (split-string (buffer-string) "\n" t "[ \t]+")))))
         (and line (truncate-string-to-width line 200))))))
 
+(defun romacs-agent--probe-close (errors buffer)
+  "Close the probe's ERRORS pipe and discard its private BUFFER."
+  (when (buffer-live-p buffer) (kill-buffer buffer))
+  (delete-process errors))
+
 (defun romacs-agent--probe-ended (outcome errors done)
   "Close the probe's ERRORS pipe and call DONE with OUTCOME."
-  (let ((said (and (eq (car outcome) :error) (romacs-agent--probe-said (process-buffer errors)))))
-    (when (buffer-live-p (process-buffer errors)) (kill-buffer (process-buffer errors)))
-    (delete-process errors)
+  (let* ((buffer (process-buffer errors))
+         (said (and (eq (car outcome) :error) (romacs-agent--probe-said buffer))))
+    (romacs-agent--probe-close errors buffer)
     (when done (funcall done (if said (list :error (format "%s: %s" (cadr outcome) said)) outcome)))))
 
 (defun romacs-agent--probe-spawn (errors &rest arguments)
-  "`make-process' of ARGUMENTS; ERRORS, its stderr pipe, gone with its
-buffer should it not start."
-  (condition-case err (apply #'make-process arguments)
-    (error (kill-buffer (process-buffer errors))
-           (delete-process errors)
-           (signal (car err) (cdr err)))))
+  "Call `make-process' with ARGUMENTS and clean up ERRORS on failure.
+Save the stderr buffer before spawning in case the pipe loses it."
+  (let ((buffer (process-buffer errors)))
+    (condition-case err (apply #'make-process arguments)
+      (error (romacs-agent--probe-close errors buffer)
+             (signal (car err) (cdr err))))))
 
 (defun romacs-agent--probe-process (instance probe done)
   "Return INSTANCE's discovery PROBE process and call DONE once.
