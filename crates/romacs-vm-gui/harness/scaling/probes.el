@@ -31,6 +31,10 @@
 ;;           does for the redisplay, rather than for a time.
 ;;   :gap    how often, in seconds, a GUI probe looks for its step's
 ;;           redisplay (default 0.1).
+;;   :settle also wait after each non-`:idle' step until no timer is ripe
+;;           and a display pass ran after any follow-up timer (such as
+;;           `jit-lock-force-redisplay'), so the step's follow-up redisplay
+;;           counts in it regardless of host load.
 ;;   :idle   a GUI probe whose steps change nothing shown: each step's
 ;;           instructions are reported apart, and the harness counts the
 ;;           steps no paint followed (the host repaints for reasons of its
@@ -613,12 +617,18 @@ objects landed."
       (when cleanup (funcall cleanup n it)))))
 
 (defun scaling--quiet ()
-  "Hide the toasts start-up left (the startup message's): one hides
-`romacs-layer-toast-timeout' after it showed, which on a quick host lands
-in the first steps, redisplays its window in each of them and paints once
-as it goes.  Called before a setup: the toasts a setup makes are what its
-probe measures (`toasts-clear', `toasts-follow')."
-  (when (fboundp 'romacs-layer-toast-clear) (romacs-layer-toast-clear)))
+  "Hide startup toasts and cancel the startup desktop-motion probe.
+A toast hides `romacs-layer-toast-timeout' after it showed, and
+`romacs-motion--follow-desktop' runs on a 1s idle timer from startup:
+either can land inside the first steps on a quick host and outside them
+on a loaded one.  Called before a setup: the toasts a setup makes are
+what its probe measures (`toasts-clear', `toasts-follow')."
+  (when (fboundp 'romacs-layer-toast-clear) (romacs-layer-toast-clear))
+  (when (boundp 'romacs-motion-follow-desktop)
+    (setq romacs-motion-follow-desktop nil))
+  (dolist (timer (copy-sequence timer-idle-list))
+    (when (eq (timer--function timer) #'romacs-motion--follow-desktop)
+      (cancel-timer timer))))
 
 (defun scaling--mark (plist)
   "Append PLIST as a JSON line to stderr, among the host's paint diagnostics.
@@ -646,28 +656,56 @@ would stop, and the session wait for the harness's time-out."
                (ignore-errors (with-temp-file out (insert (json-encode (list :error text)))))
                (kill-emacs 1))))))
 
+(defun scaling--display-passes ()
+  "Completed display passes: redisplay cycles and checks finding the frame current.
+A stale check requests a cycle that may still be waiting for a paint in flight."
+  (let ((stats (romacs--display-stats)))
+    (+ (alist-get 'cycles stats)
+       (- (alist-get 'trigger-checks stats 0) (alist-get 'trigger-stale stats 0)))))
+
 (defun scaling--gui-steps (name n out plist it)
   "Run the steps of GUI probe NAME, PLIST, at size N on IT, each from a timer
-after the host's redisplay of the step before; then write the count to OUT
-and kill Emacs (`scaling-gui-start')."
+after the host's redisplay of the step before; with `:settle', also wait for
+ripe follow-up timers such as `jit-lock-force-redisplay' and their display
+pass to finish.  Then write the count to OUT and kill Emacs (`scaling-gui-start')."
   (let* ((steps (or (plist-get plist :steps) 1))
          (body (plist-get plist :body))
          (gap (or (plist-get plist :gap) 0.1))
          (idle (plist-get plist :idle))
+         (settle (and (plist-get plist :settle) (not idle)))
          (ready (or (plist-get plist :ready) #'always))
-         (start (romacs-instructions)) (i 0) readings step laid-out)
-    (setq laid-out (scaling--guard out (lambda ()
-                                         (if (and (romacs--redisplay-since-mark) (funcall ready))
-                                             (funcall step)
-                                           (run-with-timer gap nil laid-out)))))
+         (start (romacs-instructions)) (i 0) readings owed step laid-out timer-track)
+    (setq laid-out
+          (scaling--guard
+           out (lambda ()
+                 (if (and (romacs--redisplay-since-mark)
+                          (or (not settle)
+                              (and (not (eql (romacs--timer-delay) 0))
+                                   (or (null owed)
+                                       (and (> (scaling--display-passes) owed)
+                                            (progn (setq owed nil) t)))))
+                          (funcall ready))
+                     (funcall step)
+                   (run-with-timer gap nil laid-out)))))
+    (when settle
+      (setq timer-track
+            (lambda (run timer)
+              (if (eq (timer--function timer) laid-out)
+                  (funcall run timer)
+                (setq owed (scaling--display-passes))
+                (funcall run timer))))
+      (advice-add 'timer-event-handler :around timer-track))
     (setq step (lambda ()
                  ;; An :idle probe's steps are counted one by one.
                  (when idle (push (romacs-instructions) readings))
                  (if (< i steps)
-                     (progn (scaling--mark (list :scaling "step" :i i))
+                     (progn (setq owed nil)
+                            (scaling--mark (list :scaling "step" :i i))
                             (funcall body n it i) (setq i (1+ i))
                             (romacs--redisplay-since-mark t)
                             (run-with-timer gap nil laid-out))
+                   (when timer-track
+                     (advice-remove 'timer-event-handler timer-track))
                    (let ((end (romacs-instructions)))
                      (scaling--mark (list :scaling "end"))
                      (with-temp-file out
