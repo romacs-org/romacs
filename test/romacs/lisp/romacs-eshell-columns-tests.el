@@ -41,6 +41,47 @@
     (should (equal (car (nth 1 (cdr result))) (nth rows names)))))
 
 (ert-deftest romacs-eshell-columns-signals-on-malformed-entries ()
-  (should-error (eshell-ls-find-column-lengths '("plain")) :type 'wrong-type-argument))
+  (should-error (eshell-ls-find-column-lengths '("plain")) :type 'wrong-type-argument)
+  (should (equal (romacs-eshell-columns-tests--layout 10 []) '([12])))
+  (should (equal (should-error (eshell-ls-find-column-lengths [("a") ("b")]))
+                 '(wrong-type-argument listp [("a") ("b")]))))
+
+(defvar romacs-eshell-columns-tests--steps 0
+  "Cons cells walked by indexed list lookups in the instrumented layout.")
+
+(defun romacs-eshell-columns-tests--nthcdr (n list)
+  "Count N steps, then return `nthcdr' N of LIST."
+  (setq romacs-eshell-columns-tests--steps
+        (+ romacs-eshell-columns-tests--steps n))
+  (nthcdr n list))
+
+(defun romacs-eshell-columns-tests--nth (n list)
+  "Count N steps, then return `nth' N of LIST."
+  (car (romacs-eshell-columns-tests--nthcdr n list)))
+
+(defun romacs-eshell-columns-tests--instrumented ()
+  "Define the layout from em-ls.el source with counted list lookups."
+  (let* ((file (file-name-with-extension
+                (symbol-file 'eshell-ls-find-column-lengths 'defun) "el"))
+         (form (with-temp-buffer
+                 (insert-file-contents file)
+                 (search-forward "(defun eshell-ls-find-column-lengths ")
+                 (goto-char (match-beginning 0))
+                 (read (current-buffer)))))
+    (setq form (cl-subst 'romacs-eshell-columns-tests--nth 'nth
+                         (cl-subst 'romacs-eshell-columns-tests--nthcdr
+                                   'nthcdr form)))
+    (setcar (cdr form) 'romacs-eshell-columns-tests--counted-layout)
+    (eval form t)))
+
+(ert-deftest romacs-eshell-columns-walks-no-list-per-slot ()
+  (romacs-eshell-columns-tests--instrumented)
+  (let ((files (mapcar (lambda (i) (list (format "file-%06d" i)))
+                       (number-sequence 1 512)))
+        (romacs-eshell-columns-tests--steps 0))
+    (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 80)))
+      (should (equal (romacs-eshell-columns-tests--counted-layout files)
+                     (eshell-ls-find-column-lengths files))))
+    (should (< romacs-eshell-columns-tests--steps (length files)))))
 
 ;;; romacs-eshell-columns-tests.el ends here

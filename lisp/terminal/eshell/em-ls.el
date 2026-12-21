@@ -838,12 +838,15 @@ to use, and each member of which is the width of that column
 \(including spacing)."
   (let* ((numcols 1)
 	 (width 0)
-	 (entries (vconcat files))
 	 (widths
-	  (cl-map 'vector
-                  (lambda (file)
-                    (+ 2 (length (car file))))
-	          entries))
+	  (vconcat
+	   (mapcar
+            (lambda (file)
+              (+ 2 (length (car file))))
+	    files)))
+	 (entries (if (or (listp files) (zerop (length widths)))
+		      (vconcat files)
+		    (signal 'wrong-type-argument (list 'listp files))))
 	 (max-width (+ (window-body-width nil 'remap) 2))
 	 col-widths
 	 colw)
