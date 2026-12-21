@@ -190,6 +190,152 @@
              (setq alive nil)
              (should (romacs-agent--relaunch-gone-p session)))))))))
 
+;;; A selection's restart shares the relaunch's wait for the old run
+
+(ert-deftest romacs-agent-relaunch-selection-waits-for-slow-supervisor ()
+  (romacs-agent-relaunch-tests--with-runtime
+   (lambda (root)
+     (let* ((system-type 'darwin)
+            (session (romacs-agent-relaunch-tests--session "slow-select" t))
+            (dir (romacs-agent-dir session))
+            (socket (romacs-agent-host-socket session))
+            (termed (expand-file-name "termed" dir))
+            (release (expand-file-name "release" dir))
+            (reused (expand-file-name "reused" dir))
+            (proc (start-process "slow-supervisor" nil "python3" "-c"
+                                 romacs-agent-relaunch-tests--slow-supervisor
+                                 socket (expand-file-name "host.json" dir)
+                                 termed release reused))
+            (resumes 0)
+            saw-live-at-resume)
+       (setf (romacs-agent-cwd session) root (romacs-agent-provider session) "claude")
+       (unwind-protect
+           (cl-letf (((symbol-function 'romacs-agent--keep-soon) #'ignore)
+                     ((symbol-function 'romacs-agent--reattach-later) #'ignore)
+                     ((symbol-function 'romacs-agent--check-resume) #'ignore)
+                     ((symbol-function 'romacs-agent--argv) (lambda (&rest _) '("true")))
+                     ((symbol-function 'romacs-agent--launch)
+                      (lambda (s _argv)
+                        (cl-incf resumes)
+                        (setq saw-live-at-resume
+                              ;; The editor's own notes host may answer there.
+                              (and (romacs-agent--verified-host s) t)))))
+             (romacs-agent--manifest session nil)
+             (romacs-agent-relaunch-tests--wait (lambda () (romacs-agent--verified-host session)))
+             (should (process-live-p (romacs-agent--attach session 0)))
+             (romacs-agent-relaunch-tests--wait (lambda () (romacs-agent-caught-up session)))
+             (setf (romacs-agent-pending-selection session) (list :state 'armed :model "b"))
+             (romacs-agent--restart session)
+             (romacs-agent-relaunch-tests--wait
+              (lambda () (and (file-exists-p termed) (null (romacs-agent-connection session)))))
+             (accept-process-output nil 0.25)
+             (should (romacs-agent--verified-host session))
+             (should (zerop resumes))
+             (should (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting))
+             (write-region "" nil release nil 'silent)
+             (romacs-agent-relaunch-tests--wait (lambda () (= resumes 1)))
+             (accept-process-output nil 0.25)
+             (should (= resumes 1))
+             (should-not saw-live-at-resume)
+             (should-not (file-exists-p reused))
+             (should (equal (plist-get (romacs-agent-options session) :model) "b")))
+         (when (file-directory-p dir) (write-region "" nil release nil 'silent))
+         (when-let* ((conn (romacs-agent-connection session)))
+           (set-process-sentinel conn #'ignore)
+           (delete-process conn))
+         (when (process-live-p proc) (delete-process proc)))))))
+
+(defun romacs-agent-relaunch-tests--selection-wait (system tracked body)
+  "Call BODY with a stopped selection restart on SYSTEM, TRACKED or not.
+BODY gets the session, a setter for whether its host lives, the queued
+timers and the resumed sessions."
+  (romacs-agent-relaunch-tests--with-runtime
+   (lambda (_root)
+     (let* ((system-type system)
+            (session (romacs-agent-relaunch-tests--mock-verified "select-wait" tracked))
+            (socket (romacs-agent-host-socket session))
+            (alive t) timers resumed)
+       (romacs-agent--manifest session nil)
+       (setf (romacs-agent-pending-selection session)
+             (list :state 'restarting :stopped t :restart (list 'restart) :model "b"))
+       (cl-letf (((symbol-function 'signal-process) (lambda (_pid _sig) (if alive 0 1)))
+                 ((symbol-function 'process-attributes)
+                  (lambda (_pid) (and alive `((state . "S") (args . ,socket)))))
+                 ;; Only the exit wait's own looks; a note's host never starts.
+                 ((symbol-function 'run-at-time)
+                  (lambda (_time _repeat fn &rest args)
+                    (when (eq fn #'romacs-agent--when-gone) (push (cons fn args) timers))
+                    nil))
+                 (romacs-agent--resume-function (lambda (s) (push s resumed))))
+         (funcall body session (lambda (v) (setq alive v))
+                  (lambda () timers) (lambda () (setq timers nil))
+                  (lambda () resumed)))))))
+
+(defun romacs-agent-relaunch-tests--tick (timers clear)
+  "Run the one queued timer in TIMERS, cleared by CLEAR."
+  (let ((queued (funcall timers)))
+    (should (= (length queued) 1))
+    (funcall clear)
+    (apply (caar queued) (cdar queued))))
+
+(ert-deftest romacs-agent-relaunch-selection-linux-and-untracked-arm-nothing ()
+  (dolist (case '((gnu/linux nil) (gnu/linux t) (darwin nil)))
+    (romacs-agent-relaunch-tests--selection-wait
+     (car case) (cadr case)
+     (lambda (session _alive timers _clear resumed)
+       (romacs-agent--restarted session)
+       (should-not (funcall timers))
+       (should (equal (funcall resumed) (list session)))
+       (should (equal (plist-get (romacs-agent-options session) :model) "b"))))))
+
+(ert-deftest romacs-agent-relaunch-selection-one-wait-newest-target ()
+  (romacs-agent-relaunch-tests--selection-wait
+   'darwin t
+   (lambda (session alive timers clear resumed)
+     ;; Settled again and again while the old supervisor lingers: one wait.
+     (dotimes (_ 3) (romacs-agent--settle session))
+     (should (= (length (funcall timers)) 1))
+     (should-not (funcall resumed))
+     (romacs-agent-relaunch-tests--tick timers clear)
+     (should (= (length (funcall timers)) 1))
+     ;; Retargeted meanwhile: the newest selection applies.
+     (romacs-agent-select session "c" nil)
+     (should (equal (plist-get (romacs-agent-pending-selection session) :model) "c"))
+     (funcall alive nil)
+     (romacs-agent-relaunch-tests--tick timers clear)
+     (should (equal (funcall resumed) (list session)))
+     (should-not (funcall timers))
+     (should (equal (plist-get (romacs-agent-options session) :model) "c")))))
+
+(ert-deftest romacs-agent-relaunch-selection-wait-expires-and-cancels ()
+  (dolist (mode '(expired replaced cancelled))
+    (romacs-agent-relaunch-tests--selection-wait
+     'darwin t
+     (lambda (session _alive timers clear resumed)
+       (let ((romacs-agent--exit-tries 2) raised)
+         (cl-letf (((symbol-function 'romacs-agent--raise)
+                    (lambda (_s event) (when (eq (plist-get event :type) 'error) (push event raised)))))
+           (romacs-agent--restarted session)
+           (pcase mode
+             ('expired
+              (dotimes (_ 2) (romacs-agent-relaunch-tests--tick timers clear))
+              (should (= (length raised) 1))
+              (should-not (plist-get (romacs-agent-pending-selection session) :awaiting))
+              ;; The next settling looks again.
+              (romacs-agent--settle session)
+              (should (= (length (funcall timers)) 1)))
+             ('replaced
+              (setf (romacs-agent-pending-selection session)
+                    (plist-put (romacs-agent-pending-selection session) :restart (list 'restart)))
+              (romacs-agent-relaunch-tests--tick timers clear)
+              (should-not (funcall timers)))
+             ('cancelled
+              (setf (romacs-agent-cancelled session) t)
+              (romacs-agent-relaunch-tests--tick timers clear)
+              (should-not (funcall timers))))
+           (unless (eq mode 'expired) (should-not raised))
+           (should-not (funcall resumed))))))))
+
 (ert-deftest romacs-agent-relaunch-host-pid-ignores-zombie ()
   (let ((host (romacs-mcp--object "pid" 2147483647))
         (socket "/tmp/zombie/host.sock"))
