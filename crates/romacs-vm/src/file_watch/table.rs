@@ -162,9 +162,29 @@ struct PendingRename {
 /// How a watched directory ended: deleted or moved itself, or merely
 /// stopped (unmount, kernel `IN_IGNORED`, overflow revalidation).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DirEnd {
+pub(super) enum DirEnd {
     Gone,
     Stopped,
+}
+
+impl DirEnd {
+    pub(super) const fn from_inotify_mask(mask: u32) -> Option<Self> {
+        if mask & (IN_DELETE_SELF | IN_MOVE_SELF) != 0 {
+            Some(Self::Gone)
+        } else if mask & (IN_UNMOUNT | IN_IGNORED) != 0 {
+            Some(Self::Stopped)
+        } else {
+            None
+        }
+    }
+
+    #[cfg(any(test, target_os = "macos"))]
+    pub(super) const fn mask(self) -> u32 {
+        match self {
+            Self::Gone => IN_DELETE_SELF,
+            Self::Stopped => IN_UNMOUNT,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -373,17 +393,14 @@ impl Table {
         if mask & IN_DELETE != 0 {
             self.route_simple(record, Action::Deleted, true, false, scratch, out, rm_wds);
         }
-        if mask & (IN_DELETE_SELF | IN_MOVE_SELF) != 0 {
-            self.drop_dir(record.wd, DirEnd::Gone, mask & IN_IGNORED == 0, out, rm_wds);
-        }
         if mask & IN_MOVED_FROM != 0 {
             self.route_moved_from(record, now, scratch, out, rm_wds);
         }
         if mask & IN_MOVED_TO != 0 {
             self.route_moved_to(record, scratch, out, rm_wds);
         }
-        if mask & (IN_UNMOUNT | IN_IGNORED) != 0 {
-            self.drop_dir(record.wd, DirEnd::Stopped, mask & IN_IGNORED == 0, out, rm_wds);
+        if let Some(end) = DirEnd::from_inotify_mask(mask) {
+            self.drop_dir(record.wd, end, mask & IN_IGNORED == 0, out, rm_wds);
         }
     }
 
@@ -888,5 +905,76 @@ mod tests {
         assert!(pending2.is_none());
         assert!(!deadline_changed2);
         assert!(table.is_empty());
+    }
+
+    #[test]
+    fn unmount_stops_dir_and_file_watches_without_spurious_delete() {
+        const IN_ISDIR: u32 = 0x4000_0000;
+        let t0 = Instant::now();
+
+        for (records, expect_rm) in [
+            (vec![rec(10, DirEnd::Stopped.mask(), 0, b"")], vec![10]),
+            (vec![rec(10, IN_UNMOUNT | IN_ISDIR, 0, b"")], vec![10]),
+            (vec![rec(10, IN_UNMOUNT, 0, b""), rec(10, IN_IGNORED, 0, b"")], vec![10]),
+            (vec![rec(10, IN_UNMOUNT | IN_IGNORED, 0, b"")], vec![]),
+        ] {
+            let mut table = Table::default();
+            let wf = table.add(1, 10, request_mask(true, true), file_spec(b"/d", b"a.txt", true, true, Client::Buffer));
+            let wd = table.add(2, 10, request_mask(true, true), dir_spec(b"/d", true, true, Client::Callback));
+            let (mut out, mut rm) = (Vec::new(), Vec::new());
+
+            table.route(&records, t0, &mut out, &mut rm);
+            assert!(!table.valid(wf) && !table.valid(wd) && table.is_empty());
+            assert_eq!(rm, expect_rm);
+            assert_eq!(
+                out.iter().filter(|d| d.id == wf).map(|d| (d.action, d.file.as_slice())).collect::<Vec<_>>(),
+                vec![(Action::Stopped, b"/d/a.txt".as_slice())]
+            );
+            assert_eq!(
+                out.iter().filter(|d| d.id == wd).map(|d| (d.action, d.file.as_slice())).collect::<Vec<_>>(),
+                vec![(Action::Stopped, b"/d".as_slice())]
+            );
+        }
+    }
+
+    #[test]
+    fn unmount_flushes_pending_rename_and_coalesced_delete_or_move_preserves_gone() {
+        let t0 = Instant::now();
+
+        // Pending rename is flushed as Deleted before unmount emits Stopped.
+        let mut table = Table::default();
+        let wd = table.add(1, 10, request_mask(true, false), dir_spec(b"/d", true, false, Client::Callback));
+        let (mut out, mut rm) = (Vec::new(), Vec::new());
+        table.route(&[rec(10, IN_MOVED_FROM, 7, b"x"), rec(10, IN_UNMOUNT, 0, b"")], t0, &mut out, &mut rm);
+        assert_eq!(
+            out.iter().map(|d| (d.action, d.file.as_slice())).collect::<Vec<_>>(),
+            vec![(Action::Deleted, b"/d/x".as_slice()), (Action::Stopped, b"/d".as_slice())]
+        );
+        assert!(!table.valid(wd) && table.is_empty());
+        assert_eq!(rm, vec![10]);
+
+        // Coalesced IN_DELETE_SELF / IN_MOVE_SELF with IN_UNMOUNT or IN_IGNORED keeps Gone.
+        for (mask, expect_rm) in [
+            (DirEnd::Gone.mask(), vec![10]),
+            (IN_DELETE_SELF | IN_IGNORED, vec![]),
+            (IN_DELETE_SELF | IN_UNMOUNT, vec![10]),
+            (IN_MOVE_SELF | IN_UNMOUNT, vec![10]),
+        ] {
+            let mut table = Table::default();
+            let wf = table.add(1, 10, request_mask(true, false), file_spec(b"/d", b"a", true, false, Client::Buffer));
+            let wd = table.add(2, 10, request_mask(true, false), dir_spec(b"/d", true, false, Client::Callback));
+            let wa = table.add(3, 10, request_mask(false, true), dir_spec(b"/d", false, true, Client::Callback));
+            let (mut out, mut rm) = (Vec::new(), Vec::new());
+
+            table.route(&[rec(10, mask, 0, b"")], t0, &mut out, &mut rm);
+            assert!(table.is_empty());
+            assert_eq!(rm, expect_rm);
+            assert_eq!(out.iter().filter(|d| d.id == wf).map(|d| d.action).collect::<Vec<_>>(), vec![Action::Stopped]);
+            assert_eq!(
+                out.iter().filter(|d| d.id == wd).map(|d| d.action).collect::<Vec<_>>(),
+                vec![Action::Deleted, Action::Stopped]
+            );
+            assert_eq!(out.iter().filter(|d| d.id == wa).map(|d| d.action).collect::<Vec<_>>(), vec![Action::Stopped]);
+        }
     }
 }
