@@ -66,10 +66,11 @@
 
 (ert-deftest romacs-debug-argument-runs-no-predicate ()
   "Diagnosis never calls the failed predicate, even a redefined one."
-  (let ((called nil))
+  (let ((called nil)
+        (args (list 1 "apple")))
     (cl-letf (((symbol-function 'arrayp) (lambda (_) (setq called t))))
-      (should (romacs-debug-explain-context '(wrong-type-argument arrayp 1) 'substring '(1 "apple")
-                                            'apply '(substring (1 "apple")))))
+      (should (romacs-debug-explain-context '(wrong-type-argument arrayp 1) 'substring args
+                                            'apply (list 'substring args))))
     (should-not called)))
 
 (ert-deftest romacs-debug-argument-declines-mismatch ()
