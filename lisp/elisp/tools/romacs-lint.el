@@ -719,6 +719,7 @@ Return (FILE . ERROR) for each that still does not load."
 (defun romacs-lint-files (files &optional base-revision)
   "Lint FILES together: ((FILE . FINDINGS)...), FINDINGS as `romacs-lint-file'.
 Snapshot commands, then load with FILES' directories first on `load-path'."
+  (defvar romacs-lint-modules--catalog)
   (let* ((files (mapcar #'expand-file-name files))
          (lisp (cl-remove-if-not (lambda (file) (string-suffix-p ".el" file)) files))
          (root (and files (romacs-lint--root (car files))))
