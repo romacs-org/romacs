@@ -12,6 +12,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'romacs-agent-index)
+(require 'romacs-agent-summary)
 
 (defvar-local romacs-agent-board--unloaded nil
   "The last store read of unloaded rows as (SOURCE LIMIT MORE . ROWS).
@@ -35,11 +36,17 @@ nil reads the store before every paint whose listing changed.")
       (not noninteractive)
     romacs-agent-board--after-paint))
 
+(defun romacs-agent-board--store-rows (source target)
+  "SOURCE's newest TARGET unloaded roots read from the store now, as
+\(SOURCE TARGET MORE . ROWS), through `romacs-agent-summary'."
+  (let ((romacs-agent-summary--window-more 0)
+        (romacs-agent-summary--unloaded-rows nil))
+    (romacs-agent-summary nil source target)
+    (cl-list* source target romacs-agent-summary--window-more romacs-agent-summary--unloaded-rows)))
+
 (defun romacs-agent-board--read-window (source target)
   "Read SOURCE's newest TARGET unloaded roots from the store and keep them."
-  (let ((read (romacs-agent-index-window target nil nil)))
-    (romacs-agent-board--keep-unloaded
-     (cl-list* source target (or (plist-get read :more) 0) (plist-get read :rows)))))
+  (romacs-agent-board--keep-unloaded (romacs-agent-board--store-rows source target)))
 
 (defun romacs-agent-board--keep-unloaded (unloaded)
   "Keep UNLOADED as the last store read, outdating any read under way."
@@ -56,12 +63,11 @@ a larger window is read now, as the user scrolled for it."
           ((or (<= target (nth 1 kept)) (and (> (nth 1 kept) 0) (zerop (nth 2 kept)))) kept)
           (t (romacs-agent-board--read-window source target)))))
 
-(defun romacs-agent-board--store-read (source target read)
-  "Keep READ of SOURCE's newest TARGET roots; non-nil when it changed."
-  (let ((old romacs-agent-board--unloaded)
-        (new (cl-list* source target (or (plist-get read :more) 0) (plist-get read :rows))))
-    (romacs-agent-board--keep-unloaded new)
-    (not (equal old new))))
+(defun romacs-agent-board--store-read (read)
+  "Keep READ (`romacs-agent-board--store-rows'); non-nil when it changed."
+  (let ((old romacs-agent-board--unloaded))
+    (romacs-agent-board--keep-unloaded read)
+    (not (equal old read))))
 
 (defun romacs-agent-board--reread-row (id)
   "Read unloaded session ID's row afresh into the last store read: one

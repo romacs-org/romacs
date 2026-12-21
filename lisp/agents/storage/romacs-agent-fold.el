@@ -35,6 +35,10 @@ HARNESSES names the drivers the worker will use to decode records."
 (defvar romacs-agent-restored-hook nil
   "Run after `romacs-agent-restore' has loaded every recorded session.")
 
+(defvar romacs-agent-unloaded-hook nil
+  "Run once after `romacs-agent-unload-idle' unloads sessions: they are
+known by their rows again, which views read anew.")
+
 (defvar romacs-agent--restored nil
   "The session table (`romacs-agent--sessions') the recorded sessions were
 restored into (`romacs-agent-restore'), once: another table, as a test
@@ -299,6 +303,7 @@ when next asked for.  Return how many were unloaded."
       (dolist (session gone)
         (romacs-agent--unpublish session)
         (romacs-agent--summary-stale (romacs-agent-id session)))
+      (when gone (romacs-agent--run-hook 'romacs-agent-unloaded-hook))
       (when (called-interactively-p 'interactive)
         (message "Unloaded %d idle sessions, %d loaded" (length gone) (hash-table-count romacs-agent--sessions)))
       (length gone))))

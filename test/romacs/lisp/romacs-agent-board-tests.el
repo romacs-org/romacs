@@ -714,7 +714,8 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (listings 0) (archives 0))
       (cl-letf (((symbol-function 'romacs-agent-summary)
                  (lambda (id &rest args)
-                   (unless id (cl-incf listings))
+                   ;; A full listing: no WINDOW of rows, read or to read.
+                   (unless (or id (nth 1 args)) (cl-incf listings))
                    (apply summary id args)))
                 ((symbol-function 'romacs-agent-board-source-history)
                  (lambda (_) (cl-incf archives) nil)))
