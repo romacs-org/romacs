@@ -713,6 +713,15 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((xdg / 'romacs/cef').exists())
         self.assertEqual(self.cef_leftovers(xdg / 'romacs'), [])
 
+    def test_an_incomplete_manual_cef_tree_survives_setup(self):
+        xdg = self.root / 'data'
+        cef = xdg / 'romacs/cef'
+        cef.mkdir(parents=True)
+        (cef / 'notes').write_text('mine')
+        run = self.run_script('--with-cef', env_extra=self.cef_env(xdg, *self._cef_split))
+        self.assertIn(b'unmanaged directory', run.stderr)
+        self.assertEqual((cef / 'notes').read_text(), 'mine')
+
     def test_replacing_a_cef_dir_never_nests_and_restores_on_failure(self):
         archive, sha = self._cef_split
         xdg = self.root / 'xdg-replace'
@@ -720,6 +729,7 @@ class InstallTests(unittest.TestCase):
 
         def stale():
             cef.mkdir(parents=True, exist_ok=True)
+            (cef / '.romacs-installer-managed').touch()
             (cef / 'stale').write_text('old\n')
 
         # A cef dir reappearing between move-aside and publish (another
@@ -760,7 +770,7 @@ class InstallTests(unittest.TestCase):
                               env_extra=self.cef_env(xdg, archive, sha))
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn(b'CEF was not installed', run.stderr)
-        self.assertEqual(sorted(p.name for p in cef.iterdir()), ['stale'])
+        self.assertEqual(sorted(p.name for p in cef.iterdir()), ['.romacs-installer-managed', 'stale'])
         self.assertEqual(self.cef_leftovers(xdg / 'romacs'), [])
 
     def test_arch_yes_passes_noconfirm_to_pacman(self):
@@ -1556,6 +1566,12 @@ class MacInstallerTests(unittest.TestCase):
         self.env.update(ROMACS_CEF_SHA256=digest, ROMACS_CEF_URL=linux.as_uri())
         self.assertIn(b'no valid runtime', self.install('--with-cef'))
         self.assertFalse(self.cef.exists())
+
+    def test_translated_shell_can_remove_native_release(self):
+        self.install('--no-cef')
+        stub(self.bin, 'uname', 'case $1 in -m) echo x86_64 ;; *) echo Darwin ;; esac\n')
+        self.install('--uninstall')
+        self.assertFalse((self.home / '.local/bin/romacs').is_symlink())
 
     def test_preserve_manual_directory(self):
         self.cef.mkdir(parents=True)

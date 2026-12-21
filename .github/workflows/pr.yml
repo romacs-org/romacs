@@ -149,11 +149,11 @@ jobs:
           export ROMACS_TEST_CEF="$home/.local/share/romacs/cef"
           HOME="$home" XDG_DATA_HOME="$home/.local/share" ROMACS_CEF_SEARCH_PATH="$ROMACS_TEST_CEF" \
             ROMACS_RELEASES="file://$RUNNER_TEMP/releases" /bin/bash tools/install.sh --with-cef
-          HOME="$home" "$home/.local/bin/romacs" --version
-          cargo test --locked -p romacs-browser --test helper -- --exact \
-            a_page_opens_answers_navigates_and_closes 2>&1 | tee "$home/page.log"
-          grep -q '^test result: ok. 1 passed' "$home/page.log"
-          if grep -q 'skipped:' "$home/page.log"; then exit 1; fi
+          HOME="$home" "$home/.local/bin/romacs" -Q --batch -l ert \
+            -l test/romacs/lisp/romacs-browser-mode-tests.el \
+            --eval '(ert-run-tests-batch-and-exit "romacs-browser-insert-types-into-a-field-cef")' \
+            2>&1 | tee "$home/page.log"
+          grep -Eq 'passed +1/1 +romacs-browser-insert-types-into-a-field-cef' "$home/page.log"
       - name: Verify shared-memory surface pixels and acknowledgements on Metal
         shell: bash
         run: |

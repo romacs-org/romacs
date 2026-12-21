@@ -213,6 +213,8 @@ init_platform() {
     local machine system cef_target
     machine=$(uname -m)
     system=$(uname -s)
+    # A translated shell can still remove a native Mac installation.
+    if [ "$system" = Darwin ] && [ "${1:-}" = 1 ]; then machine=arm64; fi
     case "$system/$machine" in
         Linux/x86_64 | Linux/aarch64)
             platform=linux
@@ -535,6 +537,11 @@ cef_target_sha256() {
     printf '%s\n' "${ROMACS_CEF_SHA256:-$default_cef_sha256}"
 }
 
+# The marker belongs to this directory, never to a symlink target.
+managed_cef() {
+    [ ! -L "$cef_dir" ] && [ ! -L "$cef_dir/$cef_marker" ] && [ -f "$cef_dir/$cef_marker" ]
+}
+
 # True when DIR is this installer's managed CEF and its recorded SHA-256
 # differs from the target archive's (including empty markers from earlier
 # releases).  System and hand-installed runtimes are never touched.
@@ -542,7 +549,7 @@ cef_needs_update() {
     local dir=$1 marker current target
     [ "$dir" = "$cef_dir" ] || return 1
     marker=$dir/$cef_marker
-    [ -f "$marker" ] || return 1
+    managed_cef || return 1
     current=$(tr -d '[:space:]' <"$marker" 2>/dev/null || true)
     target=$(cef_target_sha256)
     [ "$current" != "$target" ]
@@ -571,7 +578,7 @@ verify_sha256() {
     else
         actual=$(sha256sum <"$1") || return 1
     fi
-    [ "${actual%% *}" = "$2" ]
+    [ "${actual%% *}" = "$(printf '%s' "$2" | tr 'A-F' 'a-f')" ]
 }
 
 # Verify FILE in DIR against its single entry in DIR/SHA256SUMS.
@@ -586,13 +593,21 @@ fetch_release() {
     local url size
     url=$(release_url)
     say "Downloading Romacs"
-    curl_download "$1/$name.tar.gz" "$url/$name.tar.gz" ||
+    if ! curl_download "$1/$name.tar.gz" "$url/$name.tar.gz"; then
+        if [ "$platform" = macos ]; then
+            die "couldn't download $url/$name.tar.gz. Check that the latest release includes experimental Apple Silicon binaries."
+        fi
         die "couldn't download $url/$name.tar.gz; check your connection and run this again."
+    fi
     curl -fsSL -o "$1/SHA256SUMS" "$url/SHA256SUMS" ||
         die "couldn't download $url/SHA256SUMS; check your connection and run this again."
     verify_release_checksum "$1" "$name.tar.gz" ||
         die "the download doesn't match its SHA256SUMS; nothing was installed."
-    size=$(du -h "$1/$name.tar.gz" | cut -f1)
+    if [ "$platform" = linux ]; then
+        size=$(du -h --apparent-size "$1/$name.tar.gz" | cut -f1)
+    else
+        size=$(du -h "$1/$name.tar.gz" | cut -f1)
+    fi
     ok "Verified $name.tar.gz ($size) against SHA256SUMS"
 }
 
@@ -697,7 +712,12 @@ move_exact() {
 # The shell retains the locked open file description after the helper exits.
 lock_fd() {
     if [ "$platform" = macos ]; then
-        perl -MFcntl=:flock -e 'alarm 600; flock(STDIN, LOCK_EX) or die "flock: $!"' <&"$1"
+        perl -MFcntl=:flock -e '
+            exit if flock(STDIN, LOCK_EX | LOCK_NB);
+            warn "Waiting for another Romacs install to finish\n";
+            alarm 600;
+            flock(STDIN, LOCK_EX) or die "flock: $!";
+        ' <&"$1"
     else
         flock -w 600 "$1"
     fi
@@ -867,8 +887,7 @@ place_cef() {
         warn "couldn't lock $parent for the CEF runtime"
         return 1
     fi
-    if [ "$platform" = macos ] && { [ -e "$cef_dir" ] || [ -L "$cef_dir" ]; } &&
-       { [ -L "$cef_dir" ] || [ ! -f "$cef_dir/$cef_marker" ]; }; then
+    if { [ -e "$cef_dir" ] || [ -L "$cef_dir" ]; } && ! managed_cef; then
         warn "leaving unmanaged directory $cef_dir untouched"
         return 1
     fi
@@ -1161,7 +1180,7 @@ uninstall() {
     lock_install
     local helper
     if ! link_is_ours romacs && [ ! -e "$prefix" ]; then
-        if other_arch_installed || [ ! -f "$cef_dir/$cef_marker" ]; then
+        if other_arch_installed || ! managed_cef; then
             ok "Romacs isn't installed in $(tilde "$opt"); nothing to remove."
             return 0
         fi
@@ -1169,7 +1188,7 @@ uninstall() {
     if ! other_arch_installed; then
         if [ "$platform" = linux ]; then remove_desktop_files; fi
         # Only a CEF runtime this installer placed; never a hand-installed one.
-        if [ -f "$cef_dir/$cef_marker" ]; then
+        if managed_cef; then
             rm -rf -- "$cef_dir"
         fi
     fi
@@ -1211,7 +1230,7 @@ main() {
         shift
     done
     init_style
-    init_platform
+    init_platform "$do_uninstall"
     if [ "$do_uninstall" -eq 1 ]; then
         uninstall
         return 0
