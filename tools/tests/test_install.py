@@ -1516,6 +1516,10 @@ class MacInstallerTests(unittest.TestCase):
         self.bin = self.root / 'tools'
         if platform.system() != 'Darwin':
             stub(self.bin, 'uname', 'case $1 in -m) echo arm64 ;; *) echo Darwin ;; esac\n')
+        self.mpv = self.home / 'libmpv.2.dylib'
+        self.calls = self.home / 'brew-calls'
+        stub(self.bin, 'brew', 'echo "$*" >> "$HOME/brew-calls"\n'
+             'touch "$HOME/libmpv.2.dylib"\n')
         self.cef = self.home / '.local/share/romacs/cef'
         self.framework = 'Chromium Embedded Framework.framework'
         self.archive = self.root / 'mac.tar.bz2'
@@ -1532,10 +1536,33 @@ class MacInstallerTests(unittest.TestCase):
                         ROMACS_CEF_URL=self.archive.as_uri())
 
     def install(self, *args, status=0):
-        result = subprocess.run(['/bin/bash', '-s', '--', *args], input=SCRIPT_BYTES,
+        # Isolate both library locations even on Macs with mpv already installed.
+        script = SCRIPT_BYTES
+        for directory in (b'/opt/homebrew/lib', b'/usr/local/lib'):
+            script = script.replace(directory + b'/libmpv.2.dylib', b'"$HOME/libmpv.2.dylib"')
+        result = subprocess.run(['/bin/bash', '-s', '--', *args], input=script,
                                 env=self.env, capture_output=True, start_new_session=True, timeout=30)
         self.assertEqual(result.returncode, status, result.stderr)
         return result.stdout + result.stderr
+
+    def test_media_install_is_independent_and_survives_uninstall(self):
+        self.install('--no-cef', '--with-mpv')
+        self.assertTrue(self.mpv.is_file())
+        self.install('--yes', '--no-cef')
+        self.install('--uninstall')
+        self.assertEqual(self.calls.read_text(), 'install mpv\n')
+        self.assertTrue(self.mpv.is_file())
+
+    def test_media_opt_out_and_auto(self):
+        self.install('--yes', '--no-mpv', '--no-cef')
+        self.install('--no-cef')
+        self.assertFalse(self.calls.exists())
+        self.install('--yes', '--no-cef')
+        self.assertEqual(self.calls.read_text(), 'install mpv\n')
+
+    def test_explicit_media_requires_a_library_even_if_brew_succeeds(self):
+        stub(self.bin, 'brew', 'exit 0\n')
+        self.assertIn(b'did not provide libmpv', self.install('--with-mpv', '--no-cef', status=1))
 
     def test_install_upgrade_and_remove(self):
         out = self.install('--yes')

@@ -6,8 +6,10 @@
 # Arguments, after `bash -s --' when piped:
 #
 #   --with-cef    install the CEF browser runtime if missing
+#   --with-mpv    Install libmpv for media playback via Homebrew (macOS)
+#   --no-mpv      Skip Homebrew media setup
 #   --no-cef      skip CEF browser runtime setup
-#   --yes, -y     accept prompts non-interactively (installs CEF unless --no-cef)
+#   --yes, -y     accept prompts non-interactively (includes CEF and, on macOS, mpv unless skipped)
 #   --no-compile  accepted for compatibility (nothing compiles at install)
 #   --uninstall   remove the installation; your init and data stay
 #   --help, -h    show this usage summary
@@ -123,8 +125,10 @@ Install Romacs for the current user on x86_64 or aarch64 Linux or experimental A
 
 Options:
   --with-cef    Install the CEF browser runtime if missing
+  --with-mpv    Install libmpv for media playback via Homebrew (macOS)
+  --no-mpv      Skip Homebrew media setup
   --no-cef      Skip CEF browser runtime setup
-  --yes, -y     Accept prompts non-interactively (installs CEF unless --no-cef)
+  --yes, -y     Accept prompts non-interactively (includes CEF and, on macOS, mpv unless skipped)
   --no-compile  Accepted for compatibility (no-op)
   --uninstall   Remove the installation (keeps your init and data)
   --help, -h    Show this help message
@@ -448,6 +452,27 @@ missing_from_list() {
     for library in "$@"; do
         grep -qF "$library" <<<"$known" || printf '%s\n' "$library"
     done
+}
+
+# Keep the search order in sync with romacs-media's library_name.
+mac_mpv_present() {
+    [ -f /opt/homebrew/lib/libmpv.2.dylib ] || [ -f /usr/local/lib/libmpv.2.dylib ]
+}
+
+setup_mpv() {
+    local mode=$1
+    [ "$platform" = macos ] && [ "$mode" != skip ] || return 0
+    mac_mpv_present && return 0
+    if [ "$mode" = auto ] && ! confirm_yes "Run 'brew install mpv' for audio and video playback?"; then
+        say "Skipping media setup (pass --with-mpv to install libmpv)"
+        return 0
+    fi
+    if command -v brew >/dev/null && brew install mpv && mac_mpv_present; then
+        ok "Media runtime installed"
+        return 0
+    fi
+    warn "Media playback needs libmpv. Check Homebrew and run 'brew install mpv'."
+    [ "$mode" != install ] || die "Homebrew did not provide libmpv.2.dylib for Romacs."
 }
 
 install_libraries() {
@@ -1214,11 +1239,13 @@ interrupted() {
 }
 
 main() {
-    local cef_mode=auto do_uninstall=0
+    local cef_mode=auto mpv_mode=auto do_uninstall=0
     trap cleanup EXIT
     trap interrupted INT TERM HUP
     while [ $# -gt 0 ]; do
         case $1 in
+            --with-mpv)   mpv_mode=install ;;
+            --no-mpv)     mpv_mode=skip ;;
             --with-cef)   cef_mode=install ;;
             --no-cef)     cef_mode=skip ;;
             --yes | -y)   auto_yes=1 ;;
@@ -1238,6 +1265,9 @@ main() {
     if [ -n "${ROMACS_TTY:-}" ] && [ -r "$ROMACS_TTY" ]; then
         exec 9<"$ROMACS_TTY"
     fi
+    if [ "$mpv_mode" = install ] && [ "$platform" != macos ]; then
+        die "--with-mpv is for macOS. Install libmpv.so.2 with your distribution's package manager."
+    fi
     check_platform
     local program
     for program in romacs "${companions[@]}"; do check_link "$program"; done
@@ -1251,6 +1281,7 @@ main() {
     fetch_release "$work"
     place_release "$work/$name.tar.gz"
     setup_cef "$work" "$cef_mode"
+    setup_mpv "$mpv_mode"
     report_session
     print_cheatsheet
 }

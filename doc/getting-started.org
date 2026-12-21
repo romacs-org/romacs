@@ -42,9 +42,12 @@ Mac releases are planned after v0.3.1. Once the latest release includes
 
 #+begin_src sh
 brew install fontconfig freetype
-curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef
+curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef --with-mpv
 ~/.local/bin/romacs
 #+end_src
+
+For audio and video, =--with-mpv= installs Homebrew’s =mpv= formula.
+Use =--no-mpv= to skip it. Uninstalling Romacs leaves Homebrew packages in place.
 
 The installer checks the release and the separate CEF download before
 unpacking each. It puts the framework in =$XDG_DATA_HOME/romacs/cef=,

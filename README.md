@@ -69,9 +69,12 @@ run these commands in a native arm64 shell to install Romacs with its browser.
 
 ```sh
 brew install fontconfig freetype
-curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef
+curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef --with-mpv
 ~/.local/bin/romacs
 ```
+
+For audio and video, `--with-mpv` installs Homebrew’s `mpv` formula.
+Use `--no-mpv` to skip it. Uninstalling Romacs leaves Homebrew packages in place.
 
 The installer verifies and installs the Chromium Embedded Framework (CEF)
 in your user data directory. Use `--no-cef` to skip it. The Mac release

@@ -148,7 +148,8 @@ jobs:
           home=$(mktemp -d "$RUNNER_TEMP/installer.XXXXXX")
           export ROMACS_TEST_CEF="$home/.local/share/romacs/cef"
           HOME="$home" XDG_DATA_HOME="$home/.local/share" ROMACS_CEF_SEARCH_PATH="$ROMACS_TEST_CEF" \
-            ROMACS_RELEASES="file://$RUNNER_TEMP/releases" /bin/bash tools/install.sh --with-cef
+            ROMACS_RELEASES="file://$RUNNER_TEMP/releases" /bin/bash tools/install.sh --with-cef --with-mpv
+          python3 -c 'import ctypes; mpv = ctypes.CDLL("/opt/homebrew/lib/libmpv.2.dylib"); assert mpv.mpv_client_api_version() >> 16 == 2'
           HOME="$home" "$home/.local/bin/romacs" -Q --batch -l ert \
             -l test/romacs/lisp/romacs-browser-mode-tests.el \
             --eval '(ert-run-tests-batch-and-exit "romacs-browser-insert-types-into-a-field-cef")' \
