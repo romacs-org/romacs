@@ -383,6 +383,7 @@ the user sees what an agent changed.  VERB names it."
  "Evaluate Emacs Lisp in the running editor (its buffers, frames and state) and return the last value printed. \
 Runs at a wait point of the editor's command loop; C-g or budgetMs (default 0, none) quits it at its next safepoint. \
 A failure answers its message, then a JSON diagnosis (failingForm, frames, likelyCause, nextStep, devGuideQuery). \
+failingForm can show fn(evaluated-args), a call preview that cannot be replayed as Lisp. \
 instance (from romacs_identity) is optional: across a Romacs restart a call is held, sent again if it never ran, or \
 answered what it did; never repeat blind after `outcome unknown' or `Romacs instance mismatch': call romacs_call_outcome."
  (romacs-mcp--schema '(("instance" . "string") ("code" . "string") ("budgetMs" . "integer")) '("code"))
