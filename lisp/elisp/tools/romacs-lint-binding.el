@@ -55,12 +55,34 @@ Recognize the expanded `setq' and the draft place macros."
            (cl-some (lambda (part) (romacs-lint-binding--accumulates-p name part))
                     (romacs-lint-binding--operands form)))))
 
+(defun romacs-lint-binding--pushnew-p (name form)
+  "Recognize the membership check and update of an expanded `cl-pushnew'."
+  (pcase form
+    (`(if (,(or 'memq 'memql 'member) ,_ ,place) ,kept (setq ,target (cons ,_ ,tail)))
+     (and (eq name place) (eq name target) (eq name tail)
+          (or (eq kept name) (equal kept (list 'romacs-lint--quiet name)))))))
+
+(defun romacs-lint-binding--let-reads-p (name form)
+  "Search initializers and body of FORM until a binding shadows NAME."
+  (let ((bindings (cadr form)) shadow read)
+    (when (proper-list-p bindings)
+      (while (and bindings (not read) (not (and shadow (eq (car form) 'let*))))
+        (let ((binding (pop bindings)))
+          (setq read (romacs-lint-binding--reads-p name (car-safe (cdr-safe binding))))
+          (when (eq name (if (consp binding) (car binding) binding))
+            (setq shadow t))))
+      (or read (and (not shadow)
+                    (cl-some (lambda (term) (romacs-lint-binding--reads-p name term))
+                             (cddr form)))))))
+
 (defun romacs-lint-binding--reads-p (name form)
   "Non-nil when FORM reads NAME itself, apart from growing or setting it."
   (cond ((eq form name) t)
-        ((or (atom form) (not (proper-list-p form)) (eq (car form) 'quote)
+        ((or (atom form) (not (proper-list-p form)) (memq (car form) '(quote \`))
+             (romacs-lint-binding--pushnew-p name form)
              (romacs-lint-binding--grows-p name form))
          nil)
+        ((memq (car form) '(let let*)) (romacs-lint-binding--let-reads-p name form))
         ((memq (car form) '(setq setf))
          (cl-loop for (target value) on (cdr form) by #'cddr
                   thereis (or (and (not (eq target name)) (romacs-lint-binding--reads-p name target))

@@ -121,5 +121,13 @@
     (should-not (romacs-lint-binding-tests--sources
                  (list (cons "c.el" (concat declares romacs-lint-binding-tests--incident)))))))
 
+(ert-deftest romacs-lint-binding-indirect-reads ()
+  (should-not (romacs-lint-binding-tests--hints
+               "(require 'cl-lib)"
+               "(defun trial () (let (process-environment) (cl-pushnew \"A=1\" process-environment) (ignore)))"))
+  (dolist (body '("`(foo process-environment)" "(let (x process-environment) (ignore x))"))
+    (let ((code (format "(let (process-environment) (push 1 process-environment) %s)" body)))
+      (should-not (romacs-lint-binding-tests--sources (list (cons "draft.el" code)))))))
+
 (provide 'romacs-lint-binding-tests)
 ;;; romacs-lint-binding-tests.el ends here
