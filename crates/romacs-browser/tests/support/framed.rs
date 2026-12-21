@@ -243,4 +243,3 @@ fn a_framed_popup_paints_once_shown() {
     display.check(&gpu.1);
     shut(child, session);
 }
-

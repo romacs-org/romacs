@@ -253,4 +253,3 @@ pub(crate) fn shut(mut child: Child, mut session: Session) {
     let (code, stderr) = wait(&mut child);
     assert_eq!(code, Some(0), "{stderr}");
 }
-
