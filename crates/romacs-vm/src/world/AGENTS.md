@@ -1,8 +1,6 @@
 # crates/romacs-vm/src/world
-World builds and their images: the VM's side of a build's recipe, an
-image's capture and restore (`crates/romacs-vm/src/world/image.rs`), the
-arenas images live in, and live images, the running session copied at
-idle for its workers to adopt (`crates/romacs-vm/src/world/save.rs`).
+World builds, capture and restore, and idle copies for workers
+(`image.rs` and `save.rs`).
 
 ## Contracts
 - A live image pass reads the VM and never writes it. Its copy allocates
