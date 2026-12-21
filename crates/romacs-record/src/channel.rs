@@ -186,6 +186,22 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn truncated_descriptors_are_an_error_and_none_is_kept() {
+        // Run alone so the descriptor limit and the slots we need belong
+        // to this test, even when the parent runs other tests in parallel.
+        const CHILD: &str = "ROMACS_RECORD_FD_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let thread = std::thread::current();
+            let name = thread.name().expect("a named test thread");
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && stdout.contains("test result: ok. 1 passed;"),
+                    "{name} in child: {}\n{stdout}{}", run.status, String::from_utf8_lossy(&run.stderr));
+            return;
+        }
+        make_room_for_descriptors();
         for count in [MAX_FDS + 1, 2 * MAX_FDS, 32, crate::sys::MOST_FDS] {
             let (ours, theirs) = UnixStream::pair().unwrap();
             let before = open_copies(&ours);
@@ -195,9 +211,25 @@ mod tests {
             assert!(control.push(SendAncillaryMessage::ScmRights(&sent)));
             rustix::net::sendmsg(&ours, &[IoSlice::new(b"x")], &mut control, rustix::net::SendFlags::empty()).unwrap();
             let mut fds = Vec::new();
-            assert_eq!(receive(&theirs, &mut [0; 8], &mut fds).unwrap_err().kind(), io::ErrorKind::InvalidData, "{count} sent");
+            let error = receive(&theirs, &mut [0; 8], &mut fds).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{count} sent: {error}");
             assert!(fds.is_empty());
             assert_eq!(open_copies(&ours), before, "{count} sent: none of them stays open");
+        }
+    }
+
+    /// XNU must install the whole batch before receive can reject it.
+    /// The default limit of 256 leaves no room for the socket pair and
+    /// the descriptors the test inherited alongside the largest batch.
+    #[cfg(target_os = "macos")]
+    fn make_room_for_descriptors() {
+        use rustix::process::{Resource, getrlimit, setrlimit};
+        let open = std::fs::read_dir("/dev/fd").unwrap().count();
+        let needed = (open + 2 + crate::sys::MOST_FDS) as u64;
+        let mut limit = getrlimit(Resource::Nofile);
+        if limit.current.is_some_and(|soft| soft < needed) {
+            limit.current = Some(needed);
+            setrlimit(Resource::Nofile, limit).unwrap_or_else(|error| panic!("need {needed} descriptor slots: {error}"));
         }
     }
 

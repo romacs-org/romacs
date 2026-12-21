@@ -15,5 +15,8 @@ rustix = { workspace = true, features = ["fs", "net"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 rustix = { workspace = true, features = ["shm"] }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+rustix = { workspace = true, features = ["process"] }
+
 [lints]
 workspace = true
