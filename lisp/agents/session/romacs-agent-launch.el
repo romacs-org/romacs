@@ -495,6 +495,14 @@ given, is called just before the resume."
 goes to the conversation it left; a stop and a resume go on."
   (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the relaunch: stop it, then resume it")))
 
+(defun romacs-agent--relaunch-gone-p (session)
+  "Whether SESSION's stopped supervisor is gone before relaunch resumes.
+For a tracked macOS supervisor, its verified supervisor must also have
+exited so relaunch cannot attach to the old live socket."
+  (and (not (process-live-p (romacs-agent-connection session)))
+       (not (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
+                 (romacs-agent--verified-host session)))))
+
 (defun romacs-agent--resume-when-gone (session tries &optional before)
   "Resume SESSION once its connection to the stopped supervisor is gone,
 looking again for TRIES tenths of a second; BEFORE as `romacs-agent--relaunch'.
@@ -502,7 +510,7 @@ Not once it was resumed meanwhile, nor cancelled: nothing runs then.  A
 settled one goes on, as a message to it does."
   (cond ((not (gethash session romacs-agent--relaunching)))
         ((romacs-agent-cancelled session) (remhash session romacs-agent--relaunching))
-        ((not (process-live-p (romacs-agent-connection session)))
+        ((romacs-agent--relaunch-gone-p session)
          (remhash session romacs-agent--relaunching)
          (when before (funcall before))
          (romacs-agent-resume session))

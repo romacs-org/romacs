@@ -350,7 +350,9 @@ process is none."
   (and (> pid 0) (eql (signal-process pid 0) 0)
        (let ((kept (gethash "startTime" host)))
          (or (not (integerp kept)) (eql (romacs-agent-tools--start-time pid) kept)))
-       (string-search socket (or (alist-get 'args (process-attributes pid)) ""))))
+       (let ((attributes (process-attributes pid)))
+         (and (not (equal (alist-get 'state attributes) "Z"))
+              (string-search socket (or (alist-get 'args attributes) ""))))))
 
 (defun romacs-agent--term-detached (pid harness)
   "Stop supervisor PID and its group when it leads one, as with `setsid'.
