@@ -1120,6 +1120,24 @@ gives them, and a key with Super is not sent."
           (should (equal (append (romacs-browser-tests--js "seen") nil) expected))))
       (kill-buffer buffer))))
 
+(ert-deftest romacs-browser-text-commit-and-modified-keys-cef ()
+  "A supplementary character commits once.  Chords keep their key identities."
+  (romacs-browser-tests--with-cef
+    (let ((buffer (romacs-browser-tests--open
+                   (romacs-browser-tests--file dir "keys.html" "<!doctype html><title>Keys</title><input id=field autofocus>
+<script>window.seen=[];for(let t of ['keydown','keyup','input'])
+addEventListener(t,e=>seen.push(t==='input'?field.value:t+' '+e.key),true)</script>"))))
+      (with-current-buffer buffer
+        (dolist (event '(?🙂 C-- C-/ C-a f13 f24 left))
+          (romacs-browser--key romacs-browser-page event))
+        (should (romacs-browser-tests--until
+                 (lambda () (romacs-browser-tests--js "seen.includes('keyup ArrowLeft')"))))
+        (should (equal (append (romacs-browser-tests--js "seen") nil)
+                       '("🙂" "keydown -" "keyup -" "keydown /" "keyup /"
+                         "keydown a" "keyup a" "keydown F13" "keyup F13"
+                         "keydown F24" "keyup F24" "keydown ArrowLeft" "keyup ArrowLeft"))))
+      (kill-buffer buffer))))
+
 (ert-deftest romacs-browser-hidden-page-gets-its-keys-cef ()
   "A page loaded while hidden has not painted, and Chromium drops its
 input: its keys are held, not lost, and reach it within 600 ms of its
