@@ -113,6 +113,29 @@
                     "Check the required parameters in the loaded definition before supplying missing arguments."
                   "Check the call for extra arguments."))))
 
+(defconst romacs-debug-explain--alias-limit 16
+  "Most alias hops followed before a chain counts as unresolved.")
+
+(defun romacs-debug-explain--resolve (symbol)
+  "Follow SYMBOL's alias chain without loading anything.
+Return (TARGET . DEFINITION), TARGET being the last symbol in the chain,
+or nil for a void cell, autoload, cycle or chain over the limit."
+  (let ((target symbol) (definition symbol) (hops 0))
+    (while (and definition (symbolp definition)
+                (< hops romacs-debug-explain--alias-limit))
+      (setq target definition
+            definition (and (fboundp definition) (symbol-function definition))
+            hops (1+ hops)))
+    (and definition (not (symbolp definition)) (not (autoloadp definition))
+         (cons target definition))))
+
+(defun romacs-debug-explain--alias (name target)
+  "Describe TARGET when the invoked NAME is an alias of it."
+  (let ((target-name (romacs-debug-explain--name target)))
+    (if (and target-name (not (equal target-name name)))
+        (format ", an alias of `%s'" target-name)
+      "")))
+
 (defun romacs-debug-explain--matches-p (definition pair arity args count)
   "Check compiled PAIR against DEFINITION's ARITY and ARGS for COUNT."
   (and (closurep definition)
@@ -123,13 +146,17 @@
 
 (defun romacs-debug-explain--arity (target count callee)
   "Explain TARGET and COUNT, checking CALLEE against a compiled arity pair.
-The pair counts non-rest parameters even for an &rest definition."
+The pair counts non-rest parameters even for an &rest definition.  A
+symbol is explained by the invoked name through its current alias chain."
   (when (natnump count)
     (let* ((pair (and (consp target) (natnump (car target)) (natnump (cdr target))
                       (<= (car target) (cdr target)) target))
            (function (if pair callee target))
            (name (if (subrp function) (subr-name function) (romacs-debug-explain--name function)))
-           (definition (if (and name (symbolp function)) (symbol-function function) function))
+           (resolved (if (symbolp function)
+                         (and name (romacs-debug-explain--resolve function))
+                       (cons nil function)))
+           (definition (cdr resolved))
            (arity (and (or (closurep definition) (subrp definition))
                        (romacs-call-arity definition)))
            (args (and arity (romacs-call-parameters definition 16))))
@@ -138,7 +165,9 @@ The pair counts non-rest parameters even for an &rest definition."
                                  (romacs-debug-explain--matches-p definition pair arity args count))))
              (romacs-debug-explain--count
               arity count (concat (if (symbolp function) "the current definition of " "")
-                                  (romacs-debug-explain--signature name args)) name))
+                                  (romacs-debug-explain--signature name args)
+                                  (romacs-debug-explain--alias name (car resolved)))
+              name))
             (pair
              (romacs-debug-explain--count
               (if (< count (car pair)) (cons (car pair) 'many) pair) count))))))
@@ -226,7 +255,8 @@ The pair counts non-rest parameters even for an &rest definition."
             :next "Inspect the read-only property at the edit position and choose a writable region."))))
 
 (defun romacs-debug-explain--summary (definition)
-  "Read a short first line stored on DEFINITION without running Lisp."
+  "Read a short first line stored on DEFINITION without running Lisp.
+Only a string documentation slot counts; nothing is looked up elsewhere."
   (when-let* (((closurep definition))
               (doc (romacs--closure-document definition))
               ((stringp doc))
@@ -236,28 +266,55 @@ The pair counts non-rest parameters even for an &rest definition."
               ((not (string-match-p "[[:cntrl:]]" summary))))
     summary))
 
-(defun romacs-debug-explain--nil-call (callee arguments)
-  "Identify explicit nil arguments by position in CALLEE's current signature."
-  (let* ((name (unless (memq callee '(apply funcall))
-                 (romacs-debug-explain--name callee)))
-         (definition (and name (symbol-function callee)))
-         (params (romacs-call-parameters definition 16))
-         (summary (romacs-debug-explain--summary definition))
-         names)
+(defun romacs-debug-explain--nil-arguments (params arguments)
+  "Return (POSITION . PARAM) for each nil in ARGUMENTS named by PARAMS.
+Positions count from 1 and stop at &rest."
+  (let ((position 0) found)
     (while (and params (consp arguments) (not (eq (car params) '&rest)))
       (unless (eq (car params) '&optional)
-        (when (null (pop arguments))
-          (when-let* ((param (romacs-debug-explain--name (car params))))
-            (push param names))))
+        (setq position (1+ position))
+        (when-let* (((null (pop arguments)))
+                    (param (romacs-debug-explain--name (car params))))
+          (push (cons position param) found)))
       (setq params (cdr params)))
+    (nreverse found)))
+
+(defun romacs-debug-explain--nil-list (nils format-string)
+  "Join NILS with FORMAT-STRING given POSITION and PARAM, or nil if long."
+  (let ((text (mapconcat (lambda (nil-arg) (format format-string (car nil-arg) (cdr nil-arg)))
+                         nils ", ")))
+    (and nils (< (length text) 160) text)))
+
+(defun romacs-debug-explain--nil-next (name nils documented)
+  "Suggest where NAME's nil function came from given its NILS.
+DOCUMENTED is (TARGET . SUMMARY) when the definition has a docstring."
+  (let ((positions (romacs-debug-explain--nil-list nils "argument %d (%s)")))
+    (concat
+     (cond (positions
+            (format "Check the form passed as %s to %s, such as a variable or a plist-get key that returned nil."
+                    positions name))
+           (name (format "Check the function values %s looks up, such as a missing plist-get key." name))
+           (t "Check which callback or function lookup returned nil."))
+     (when documented
+       (format " %s documents: %s" (car documented) (cdr documented))))))
+
+(defun romacs-debug-explain--nil-call (callee arguments)
+  "Explain calling nil inside CALLEE given its evaluated ARGUMENTS.
+Name nil arguments by position in CALLEE's current signature, read
+through its alias chain."
+  (let* ((name (unless (memq callee '(apply funcall))
+                 (romacs-debug-explain--name callee)))
+         (resolved (and name (romacs-debug-explain--resolve callee)))
+         (definition (cdr resolved))
+         (nils (romacs-debug-explain--nil-arguments
+                (romacs-call-parameters definition 16) arguments))
+         (names (romacs-debug-explain--nil-list nils "%2$s"))
+         (summary (romacs-debug-explain--summary definition)))
     (list :cause (concat "The function to call was nil."
-                         (when (and names (< (apply #'+ (mapcar #'length names)) 160))
-                           (format " Nil arguments to %s by current signature: %s." name
-                                   (mapconcat #'identity (nreverse names) ", "))))
-          :next (cond
-                 (summary (format "Check callback arguments. %s documents: %s" name summary))
-                 (name (format "Check %s's docstring for required callbacks and inspect function lookups." name))
-                 (t "Check which callback or function lookup returned nil."))
+                         (when names
+                           (format " Nil arguments to %s by current signature: %s." name names)))
+          :next (romacs-debug-explain--nil-next
+                 name nils (and summary (cons (romacs-debug-explain--name (car resolved)) summary)))
           :guide name)))
 
 (defun romacs-debug-explain (err &optional callee arguments)
