@@ -232,8 +232,8 @@ failure is the copy's."
 
 ;;;; The clipboard's image
 
-(declare-function romacs--clipboard-offers "romacs:clipboard" ())
-(declare-function romacs--clipboard-image "romacs:clipboard" (mime))
+(declare-function romacs--clipboard-offers "crates/romacs-vm/src/prims/clipboard.rs" ())
+(declare-function romacs--clipboard-image "crates/romacs-vm/src/prims/clipboard.rs" (mime))
 
 (defconst romacs-attach--clipboard-seconds 10
   "How long comparing a file with the clipboard's image may take before
