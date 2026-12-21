@@ -62,8 +62,10 @@ tar -xzf romacs-aarch64-macos.tar.gz
 ./romacs-aarch64-macos/bin/romacs
 ```
 
-The Mac build supports warm restart. Native world images, isolated Lisp
-workers and the embedded browser currently require Linux.
+On Apple Silicon, Romacs supports warm restart, native startup images,
+isolated Lisp workers and local file notifications. Workers start as
+separate processes. Linux also supports forking preloaded workers and
+running the embedded browser.
 
 ## Romacs 101
 
