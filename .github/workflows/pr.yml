@@ -115,7 +115,7 @@ jobs:
             process_attributes_darwin:: scaling_fixes:: scanner:: sysname:: world_trace:: \
             --skip line_events::a_quit_stops_between_runs_after_batching_starts
           cargo test --locked -p romacs-vm --test o7m_frozen_code
-          cargo test --locked -p romacs-vm --test isolates -- --test-threads=1
+          cargo test --locked -p romacs-vm --test isolates --test live_image -- --test-threads=1
 
   macos-gui:
     name: macOS GUI and helpers
@@ -166,8 +166,11 @@ jobs:
             -Q --batch -l ert -l test/romacs/lisp/romacs-macos-tests.el \
             -l test/romacs/lisp/file-notify-native-tests.el -f ert-run-tests-batch-and-exit
           target/debug/romacs-vm-gui -Q --batch -L test/romacs/lisp -l ert \
+            -l test/romacs/lisp/file-acl-native-tests.el \
+            -l test/romacs/lisp/romacs-service-tests.el \
+            -l test/romacs/lisp/romacs-agent-relaunch-tests.el \
             -l test/romacs/lisp/romacs-agent-driver-tests.el \
             -l test/romacs/lisp/romacs-agent-log-images-tests.el \
             -l test/romacs/lisp/romacs-agent-notify-tests.el \
             -l test/romacs/lisp/romacs-agent-relay-tests.el \
-            --eval '(ert-run-tests-batch-and-exit "darwin\\|clipboard\\|host-tracking\\|verified-host-readiness\\|tracked-launch")'
+            --eval '(ert-run-tests-batch-and-exit "restart\\|selection\\|relaunch\\|host-pid-ignores-zombie\\|socket-discovery\\|darwin\\|clipboard\\|host-tracking\\|verified-host-readiness\\|tracked-launch")'
