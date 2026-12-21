@@ -50,8 +50,8 @@ LIMIT = 1
 ATTRIBUTED = .9
 # Each scenario's one call, on FILE, a file under the mount, or DIR, its directory.
 # `directory-files' waits on a worker thread while its command parks.  `menu'
-# and `after-prompt' make the same call where a command may not park today:
-# from a floating menu's command, and after a prompt that itself waited.
+# and `after-prompt' make the same call from a floating menu's command, and
+# after a prompt that itself waited.
 # `load' looks a file up and reads it as Lisp.
 SCENARIOS = {
     'find-file': '(find-file FILE)',
@@ -71,10 +71,6 @@ ON_EVALUATOR = 'the call waits on the evaluator thread'
 EXPECTED_FAILURES = {
     (name, verdict): ON_EVALUATOR
     for name in ('find-file', 'file-exists-p', 'file-name-case-insensitive-p', 'insert-file-contents', 'load')
-    for verdict in ('other-buffer', 'quit')
-} | {
-    (name, verdict): 'the command may not park with another window selected than the one it began in'
-    for name in ('menu', 'after-prompt')
     for verdict in ('other-buffer', 'quit')
 }
 

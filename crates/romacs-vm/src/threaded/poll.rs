@@ -100,7 +100,7 @@ pub(super) fn interrupt_quit(e: &mut Engine<'_>) -> Option<Value> {
 fn should_block_parked(e: &mut Engine<'_>) -> bool {
     if e.vm.may_park() {
         if e.park.as_ref().is_some_and(|wait| !matches!(wait.site, crate::owner_turn::WaitSite::Block(_))) { return false; }
-        let refused = e.vm.park_refusal();
+        let refused = e.vm.turn_blocks_at();
         if refused.is_none() { return false; }
         if let Some(wait) = &mut e.park { wait.refused = refused; }
     }

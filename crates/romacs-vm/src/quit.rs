@@ -97,7 +97,7 @@ pub(crate) struct WaitRecord {
     pub(crate) wake: Option<std::sync::Arc<std::os::fd::OwnedFd>>,
     /// The prompt reader or the blocking site counted by `Turns::blocks`.
     pub(crate) site: crate::owner_turn::WaitSite,
-    /// Why it waits in place, once a park was refused (`Vm::park_refusal`).
+    /// Why it waits in place, once a park was refused (`Vm::turn_blocks_at`).
     pub(crate) refused: Option<&'static str>,
 }
 

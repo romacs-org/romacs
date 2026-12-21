@@ -288,23 +288,23 @@ impl Vm {
             && self.window(self.selected_window_peek()).is_ok_and(|w| w.live() && w.mini)
     }
 
-    pub(crate) fn minibuffer_level(&self) -> i64 {
+    fn minibuffer_level(&self) -> i64 {
         self.known_slot_peek(Known::RomacsMinibufLevel).and_then(|slot| self.var(slot).integer_value()).unwrap_or(0)
     }
 
-    /// Keep a recursive prompt, a window the turn chose for the user and a
-    /// saved window configuration in place. Restoring one across another
-    /// command could undo the windows it made. The host can keep a single
-    /// prompt's keys. A window selected for a while (`with-selected-window`)
-    /// is the turn's alone: the user waits in the one it began in
-    /// (`swap_out_selection`).
+    /// Why the running turn may not park now, as its blocks are counted:
+    /// `prompt`, a nested minibuffer or one not its own; `selected-window`,
+    /// one it chose for the user; `window-excursion`, a saved configuration.
+    /// Restoring one across another command could undo the windows it made.
+    /// The host can keep a single prompt's keys. A window selected for a
+    /// while (`with-selected-window`) is the turn's alone: the user waits in
+    /// the one it began in (`swap_out_selection`).
     pub(crate) fn turn_blocks_at(&self) -> Option<&'static str> {
         let level = self.minibuffer_level();
-        if !(level == 1 && self.owns_prompt())
-            && (level > 1 || (level == 1 && self.parked_prompt().is_none())
-                || self.mutator.turn_window.is_some_and(|began| Some(began) != self.selection_now()
-                    && !(level == 0 && self.selected_for_a_while(began)))) {
-            return Some("minibuffer");
+        if !(level == 1 && self.owns_prompt()) {
+            if level > 1 || (level == 1 && self.parked_prompt().is_none()) { return Some("prompt"); }
+            let away = self.mutator.turn_window.filter(|&began| Some(began) != self.selection_now());
+            if away.is_some_and(|began| level != 0 || !self.selected_for_a_while(began)) { return Some("selected-window"); }
         }
         (self.mutator.window_configs > 0).then_some("window-excursion")
     }

@@ -330,7 +330,7 @@ pub(super) fn list_directory(cx: &mut Leaf<'_>, directory: Value, file: Value, s
             }, &args);
         }
     } else {
-        let refused = cx.vm_mut().park_refusal();
+        let refused = cx.vm_mut().turn_blocks_at();
         count_in_place(cx, name, refused);
     }
     cx.quittable(|cx| {

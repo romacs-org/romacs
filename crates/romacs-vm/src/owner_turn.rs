@@ -5,7 +5,7 @@ use romacs_core::{ClaimKey, TurnId};
 use crate::{HashMap, Value, Vm, binding_exchange::ParkedBindings, command_loop::{CommandVariables, Store, stream::CommandKeys}, known::Known, loader::LoadActive,
     macro_record::MacroActive, mutator::{Mutator, MutatorRest}, quit::WaitRecord, threaded::Suspended};
 
-/// Counts by what waited and why it could not park (`Vm::park_refusal`),
+/// Counts by what waited and why it could not park (`Vm::turn_blocks_at`),
 /// none where no rule of the turn's refused it.
 type Blocks = BTreeMap<(&'static str, Option<&'static str>), u64>;
 
@@ -481,16 +481,6 @@ impl Vm {
             };
             (id.0, buffer)
         }).collect()
-    }
-
-    /// Why the running turn may not park now (`turn_blocks_at`), as its
-    /// blocks are counted: `minibuffer`'s two causes apart, a `prompt` being
-    /// read and a `selected-window` that is not the one the turn began in.
-    pub(crate) fn park_refusal(&self) -> Option<&'static str> {
-        let why = self.turn_blocks_at()?;
-        if why != "minibuffer" { return Some(why); }
-        let reading = match self.minibuffer_level() { 0 => false, 1 => self.parked_prompt().is_none(), _ => true };
-        Some(if reading { "prompt" } else { "selected-window" })
     }
 
     /// The parked turn that owns the minibuffer and its input.

@@ -33,7 +33,7 @@ fn site_counts(cx: &mut crate::prim::Leaf<'_>, counts: Vec<(&'static str, u64)>)
 // could not park, as an alist of ((SITE . WHY) . N). SITE is what waited:
 // `read' and `read-timed' (a prompt, a prefix key, `sit-for'),
 // `call-process', `process', `browser', `directory-files'... WHY is what
-// kept the turn from parking (`Vm::park_refusal'): `prompt', a minibuffer
+// kept the turn from parking (`Vm::turn_blocks_at'): `prompt', a minibuffer
 // being read, `selected-window', a window selected other than the one the
 // turn began in, `window-excursion', or `pattern', a regexp only the VM can
 // match; nil where the wait never parks or runs nested in native code.
