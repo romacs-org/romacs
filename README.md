@@ -29,10 +29,30 @@ curl -fsSL https://romacs.org/install.sh | bash
 
 Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 
-On Apple Silicon Macs running macOS 15, look for
-`romacs-aarch64-macos.tar.gz` on the [releases page](https://github.com/romacs-org/romacs/releases).
-For releases that include it, install the font libraries with Homebrew,
-unpack the archive and keep its `bin` and `share` directories together.
+[Install, upgrade and uninstall](doc/getting-started.org) · [First session](doc/getting-started.org#your-first-session) ·
+[Moving from GNU Emacs](doc/gnu-emacs.org) · [Report a bug](doc/getting-started.org#report-a-bug)
+
+### Experimental macOS support
+
+We test on Apple Silicon with macOS 15. To build from source, install
+Xcode and its command line tools, [Homebrew](https://brew.sh/) and
+[Rustup](https://rustup.rs/). Then run the following in a native arm64 shell.
+
+```sh
+brew install pkgconf fontconfig freetype
+git clone https://github.com/romacs-org/romacs.git
+cd romacs
+rustup toolchain install
+tools/build-release
+tools/package-release romacs-aarch64-macos target/release dist
+./dist/romacs-aarch64-macos/bin/romacs
+```
+
+The packaging step puts the Lisp runtime and fonts beside the binaries.
+Keep `bin` and `share` together if you move the directory.
+
+If a [release](https://github.com/romacs-org/romacs/releases) includes
+`romacs-aarch64-macos.tar.gz`, you can use the archive instead.
 The binaries are ad-hoc signed. Apple has not notarized them, so macOS
 may block the first launch.
 
@@ -44,9 +64,6 @@ tar -xzf romacs-aarch64-macos.tar.gz
 
 The Mac build supports warm restart. Native world images, isolated Lisp
 workers and the embedded browser currently require Linux.
-
-[Install, upgrade and uninstall](doc/getting-started.org) · [First session](doc/getting-started.org#your-first-session) ·
-[Moving from GNU Emacs](doc/gnu-emacs.org) · [Report a bug](doc/getting-started.org#report-a-bug)
 
 ## Romacs 101
 
