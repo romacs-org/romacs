@@ -5,6 +5,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-agent)
+(require 'romacs-test-notes)
 
 (defconst romacs-agent-relaunch-tests--slow-supervisor
   (mapconcat
@@ -42,7 +43,9 @@
   "Disposable slow supervisor fixture that closes its client before exiting.")
 
 (defun romacs-agent-relaunch-tests--with-runtime (body)
-  "Call BODY with a private runtime root and isolated session table."
+  "Call BODY with a private runtime root and isolated session table.
+A note with no host attached is journaled in-process
+\(`romacs-test-notes-host'): no notes-only host process starts."
   (let* ((root (make-temp-file "/var/tmp/relaunch-" t))
          (process-environment (copy-sequence process-environment))
          (romacs-agent--sessions (make-hash-table :test #'equal))
@@ -51,7 +54,10 @@
          (romacs-mcp--socket-identity nil)
          (romacs-mcp--starting nil)
          (romacs-agent--pending-routes nil)
-         (romacs-mcp--peers nil))
+         (romacs-mcp--peers nil)
+         (romacs-agent--held-notes (make-hash-table :test #'equal))
+         (romacs-agent--note-hosts (make-hash-table :test #'equal))
+         (romacs-agent--notes-host #'romacs-test-notes-host))
     (setenv "XDG_RUNTIME_DIR" root)
     (setenv "XDG_STATE_HOME" (expand-file-name "state" root))
     (unwind-protect (funcall body root)
@@ -218,8 +224,8 @@
                       (lambda (s _argv)
                         (cl-incf resumes)
                         (setq saw-live-at-resume
-                              ;; The editor's own notes host may answer there.
-                              (and (romacs-agent--verified-host s) t)))))
+                              (or (and (romacs-agent--verified-host s) t)
+                                  (romacs-agent--listening-p socket))))))
              (romacs-agent--manifest session nil)
              (romacs-agent-relaunch-tests--wait (lambda () (romacs-agent--verified-host session)))
              (should (process-live-p (romacs-agent--attach session 0)))
@@ -238,7 +244,9 @@
              (should (= resumes 1))
              (should-not saw-live-at-resume)
              (should-not (file-exists-p reused))
-             (should (equal (plist-get (romacs-agent-options session) :model) "b")))
+             (should-not (romacs-agent--listening-p socket))
+             (should (equal (plist-get (romacs-agent-options session) :model) "b"))
+             (should (romacs-agent-relaunch-tests--selection-noted session "b")))
          (when (file-directory-p dir) (write-region "" nil release nil 'silent))
          (when-let* ((conn (romacs-agent-connection session)))
            (set-process-sentinel conn #'ignore)
@@ -274,6 +282,11 @@ sessions."
                   (lambda () timers) (lambda () (setq timers nil))
                   (lambda () resumed))))))))
 
+(defun romacs-agent-relaunch-tests--selection-noted (session model)
+  "Whether SESSION's journal notes a selection to MODEL."
+  (cl-some (lambda (note) (equal (gethash "model" (gethash "to" note)) model))
+           (romacs-agent--journal-notes session "selection")))
+
 (defun romacs-agent-relaunch-tests--tick (timers clear)
   "Run the one queued timer in TIMERS, cleared by CLEAR."
   (let ((queued (funcall timers)))
@@ -289,7 +302,8 @@ sessions."
        (romacs-agent--restarted session)
        (should-not (funcall timers))
        (should (equal (funcall resumed) (list session)))
-       (should (equal (plist-get (romacs-agent-options session) :model) "b"))))))
+       (should (equal (plist-get (romacs-agent-options session) :model) "b"))
+       (should (romacs-agent-relaunch-tests--selection-noted session "b"))))))
 
 (ert-deftest romacs-agent-relaunch-selection-one-wait-newest-target ()
   (romacs-agent-relaunch-tests--selection-wait
