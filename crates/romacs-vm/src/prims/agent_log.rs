@@ -91,8 +91,8 @@ fn agent_rows_one(cx, root: Value, id: Value) {
 // (nil for all), in one scan with no file reads.  With UNRECORDED, those with
 // no manifest.json yet too.  The scan runs on a worker while the caller's
 // turn waits parked; C-g gives it up.  A turn that cannot park scans nothing:
-// it gets PREFIX's matches among the names the last scan read, those gone
-// since left out, or t when that cannot answer.
+// PREFIX is matched against the names the last scan read, or it gets t: when
+// PREFIX is nil, or a session was made or removed since that scan.
 defsubr! { name = "romacs--agent-rows-ids", gnu = "romacs:agent-log", effect = Global,
 fn agent_rows_ids(cx, root: Value, prefix: Value; optional unrecorded: Value) -> Next {
     cx.agent_rows_ids(root, prefix, unrecorded != Value::NIL)

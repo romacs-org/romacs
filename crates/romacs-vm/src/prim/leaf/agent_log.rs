@@ -31,7 +31,7 @@ pub(crate) struct AgentLogs {
     // CELL(Plain)
     scans: crate::worker_jobs::JobTickets<Scanned>,
     /// The names the last id listing read, and the state root it listed.
-    known: Option<(PathBuf, Vec<String>)>,
+    known: Option<(PathBuf, rows::Names)>,
     /// Per-VM bounded incremental index cache for session `romacs.jsonl` files.
     romacs_indices: RomacsIndexCache,
 }
@@ -55,7 +55,7 @@ impl super::job_wait::Parked for Scanned {
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         let failed = |e: std::io::Error| Fault::Error(format!("Agent rows: {e}"));
         match self {
-            Scanned::Ids(root, listed) => cx.agent_rows_ids_value(root, listed.map_err(failed)?),
+            Scanned::Ids(root, listed) => Ok(cx.agent_rows_ids_value(root, listed.map_err(failed)?)),
             Scanned::Requested(rows) => cx.agent_requested_value(&rows.map_err(failed)?, args[0]),
             Scanned::All(rows) => cx.agent_rows_list(&rows.map_err(failed)?),
             Scanned::Since(since) => cx.agent_rows_since_value(since.map_err(failed)?),

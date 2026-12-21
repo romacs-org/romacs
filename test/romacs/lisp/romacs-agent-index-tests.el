@@ -382,11 +382,14 @@
                  (lambda (&rest _) (puthash "aa000003" t romacs-agent--sessions) (list old))))
         ;; Loaded while the scan waited.
         (should (equal (sort (romacs-agent-api--prefixed "aa0000") #'string<) (list old "aa000003"))))
+      (remhash "aa000003" romacs-agent--sessions)
       ;; No scan where the turn cannot wait: said so, never none.
       (cl-letf (((symbol-function 'romacs--agent-rows-ids) (lambda (&rest _) t)))
         (should-error (romacs-agent-index-prefixed-ids "aa") :type 'romacs-agent-store-unread)
         (should-error (romacs-agent-index-ids) :type 'romacs-agent-store-unread)
-        (should (equal (romacs-agent-api--prefixed "aa0000") '("aa000003")))))))
+        (should-error (romacs-agent-find "aa0000") :type 'romacs-agent-store-unread)
+        (cl-letf (((symbol-function 'romacs-agent-api--matching) (lambda (&rest _) (list old))))
+          (should (equal (romacs-agent-api--id "A title") old)))))))
 
 (ert-deftest romacs-agent-index-request-id-survives-loading ()
   (pcase-dolist (`(,current ,legacy) '(("client" nil) ("client" "old") (:null "old") (17 "old")))

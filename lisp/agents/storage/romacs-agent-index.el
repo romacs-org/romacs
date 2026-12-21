@@ -167,7 +167,7 @@ The scan can wait.  Read the live children after it returns."
 (defun romacs-agent-index--read-ids (prefix &optional unrecorded)
   "The answer of `romacs--agent-rows-ids' to PREFIX and UNRECORDED.
 Its scan may wait.  Signal `romacs-agent-store-unread' where this turn
-cannot wait for one and the last scan's names do not answer."
+cannot wait for one and sessions came or went since the last."
   (let ((ids (romacs--agent-rows-ids (romacs-agent--state-root) prefix unrecorded)))
     (if (listp ids) ids
       (signal 'romacs-agent-store-unread

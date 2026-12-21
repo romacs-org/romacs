@@ -472,10 +472,11 @@ turn can wait for a scan: a caller's own Lisp may not."
     (setq romacs-agent--restoring t)
     (require 'romacs-agent-cost)
     (romacs-agent-cost-start)
-    (run-at-time 0 nil #'romacs-agent--restore-choose)))
+    (run-at-time 0 nil #'romacs-agent--restore-choose romacs-agent--restored)))
 
-(defun romacs-agent--restore-choose ()
-  "Choose the sessions a `romacs-agent-restore-soon' loads, then load them."
+(defun romacs-agent--restore-choose (before)
+  "Choose the sessions a `romacs-agent-restore-soon' loads, then load them.
+BEFORE is what `romacs-agent--restored' was when it was asked for."
   (when romacs-agent--restoring
     (pcase (condition-case err (pcase-let ((`(,dirs . ,quick) (romacs-agent--start-choice)))
                                  (cons 'chosen (romacs-agent--to-load dirs quick)))
@@ -493,6 +494,10 @@ turn can wait for a scan: a caller's own Lisp may not."
        (setq romacs-agent--restore-pending dirs romacs-agent--restore-count (length dirs))
        (romacs-agent--restore-progress 'running)
        (run-at-time 0 nil #'romacs-agent--restore-step))
+      ;; A view restored them all while this one was due or waited.
+      ((and `(chosen . ,_) (guard (and (not (eq before romacs-agent--restored))
+                                       (eq romacs-agent--restored romacs-agent--sessions))))
+       (setq romacs-agent--restoring nil))
       ;; Its tail waits for sessions loaded earlier and folded aside still.
       (`(chosen . ,_) (romacs-agent--restore-finish)))))
 

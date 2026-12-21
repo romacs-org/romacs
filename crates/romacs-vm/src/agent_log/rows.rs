@@ -29,7 +29,7 @@ mod changes;
 mod ids;
 mod page;
 pub use changes::rows_since;
-pub use ids::{IdQuery, Listed, Prefixes, list_ids, recall_ids};
+pub use ids::{IdQuery, Listed, Names, Prefixes, list_ids, recall_ids};
 
 /// A change cursor. At the floor, keys distinguish same-tick renames
 /// and appends. Keys above it also encode the exact time, for writes

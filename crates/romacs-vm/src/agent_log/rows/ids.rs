@@ -1,6 +1,6 @@
 //! Which sessions are recorded, by name: one listing answers for every
 //! prefix asked, and only a name that matches one is stat'ed.
-use super::{Stop, dir_names, open_root, rel_path, statx_exists, stopped};
+use super::{Stamp, Stop, dir_names, open_root, rel_path, statx_exists, statx_mtime, stopped};
 use rustix::fd::OwnedFd;
 use std::collections::{BTreeSet, HashSet};
 use std::io;
@@ -39,11 +39,19 @@ impl IdQuery {
     }
 }
 
+/// Every name a listing read, and the root's time before it was read: a
+/// session made or removed since moves that time.
+#[derive(Debug, Default)]
+pub struct Names {
+    at: Option<Stamp>,
+    names: Vec<String>,
+}
+
 /// A listing: the ids its query keeps, and every name it read.
 #[derive(Debug, Default)]
 pub struct Listed {
     pub ids: Vec<String>,
-    pub names: Vec<String>,
+    pub names: Names,
 }
 
 /// List the sessions under ROOT that QUERY keeps, sorted, with zero file reads.
@@ -53,6 +61,7 @@ pub struct Listed {
 /// or `Interrupted` once STOP holds.
 pub fn list_ids(root: &Path, query: &IdQuery, stop: Stop<'_>) -> io::Result<Listed> {
     let Some(fd) = open_root(root)? else { return Ok(Listed::default()) };
+    let at = statx_mtime(&fd, ".");
     let names = dir_names(root)?;
     let (mut ids, mut rel) = (Vec::new(), String::with_capacity(64));
     for id in &names {
@@ -62,19 +71,20 @@ pub fn list_ids(root: &Path, query: &IdQuery, stop: Stop<'_>) -> io::Result<List
         if query.keeps(&fd, id, &mut rel) { ids.push(id.clone()); }
     }
     ids.sort();
-    Ok(Listed { ids, names })
+    Ok(Listed { ids, names: Names { at, names } })
 }
 
-/// Those of NAMES, an earlier listing's, that QUERY keeps now, sorted. The
-/// root is not listed again: a session removed since is left out, and one
-/// recorded since is not found.
+/// What listing ROOT now would keep for QUERY, from KNOWN, an earlier
+/// listing's names; None once a session was made or removed since, when a
+/// prefix they match once could now match two.
 ///
 /// # Errors
 /// Returns an I/O error if `root` exists but cannot be opened.
-pub fn recall_ids(root: &Path, names: &[String], query: &IdQuery) -> io::Result<Vec<String>> {
-    let Some(fd) = open_root(root)? else { return Ok(Vec::new()) };
+pub fn recall_ids(root: &Path, known: &Names, query: &IdQuery) -> io::Result<Option<Vec<String>>> {
+    let Some(fd) = open_root(root)? else { return Ok(Some(Vec::new())) };
+    if known.at.is_none() || statx_mtime(&fd, ".") != known.at { return Ok(None); }
     let mut rel = String::with_capacity(64);
-    let mut ids: Vec<String> = names.iter().filter(|id| query.keeps(&fd, id, &mut rel)).cloned().collect();
+    let mut ids: Vec<String> = known.names.iter().filter(|id| query.keeps(&fd, id, &mut rel)).cloned().collect();
     ids.sort();
-    Ok(ids)
+    Ok(Some(ids))
 }

@@ -35,22 +35,22 @@ impl Leaf<'_> {
             && !(self.vm.may_park() && self.vm.turn_blocks_at().is_none())
     }
 
-    /// QUERY answered from the last listing of ROOT; t when it cannot be.
-    /// Asking for every id, or for directories without a manifest, needs a scan.
+    /// QUERY answered from the last listing of ROOT while that is current,
+    /// else t. Every id asked for is a scan's work, a stat a session.
     fn agent_ids_recalled(&mut self, root: &Path, query: &IdQuery) -> Out {
         let known = self.vm.agent_logs.known.as_ref().filter(|(of, _)| of == root);
         let ids = match known {
-            Some((_, names)) if query.prefixes.is_some() && !query.unrecorded => {
+            Some((_, names)) if query.prefixes.is_some() => {
                 rows::recall_ids(root, names, query).map_err(|e| Fault::Error(format!("Agent rows: {e}")))?
             }
-            _ => Vec::new(),
+            _ => None,
         };
-        Ok(if ids.is_empty() { Value::TRUE } else { self.agent_ids_list(&ids) })
+        Ok(ids.map_or(Value::TRUE, |ids| self.agent_ids_list(&ids)))
     }
 
-    pub(super) fn agent_rows_ids_value(&mut self, root: PathBuf, listed: Listed) -> Out {
+    pub(super) fn agent_rows_ids_value(&mut self, root: PathBuf, listed: Listed) -> Value {
         self.vm.agent_logs.known = Some((root, listed.names));
-        Ok(self.agent_ids_list(&listed.ids))
+        self.agent_ids_list(&listed.ids)
     }
 
     fn agent_ids_list(&mut self, ids: &[String]) -> Value {
@@ -145,13 +145,27 @@ mod tests {
         let step = vm.run_turn(TurnId(1), &format!("(setq ids {})", ask(&root, "\"zz\""))).unwrap();
         resumed(&mut vm, TurnId(1), step);
         std::fs::remove_file(&release).unwrap();
-        std::fs::remove_dir_all(root.join("bb000002")).unwrap();
-        record(&root, "dd000004");
-        for (prefix, expected) in [
-            ("\"aa\"", "(\"aa000001\")"), ("\"bb\"", "t"), ("\"dd\"", "t"), ("nil", "t"), ("\"aa\" t", "t"),
-        ] {
+        for (prefix, expected) in [("\"aa\"", "(\"aa000001\")"), ("\"dd\"", "nil"), ("nil", "t")] {
             assert_eq!(text(&mut vm, &ask(&root, prefix)), expected, "{prefix}");
         }
         assert_eq!(text(&mut vm, &ask(tmp.path(), "\"aa\"")), "t", "another root");
+        // A twin recorded since: the one known is no longer the only match.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        record(&root, "aa000004");
+        assert_eq!(text(&mut vm, &ask(&root, "\"aa\"")), "t");
+    }
+
+    /// The outermost engine may still not park with a window configuration
+    /// held (`turn_blocks_at`), as inside `save-window-excursion`.
+    #[test]
+    fn a_held_window_configuration_starts_no_scan() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().join("held-window");
+        corpus(&root);
+        let mut vm = vm();
+        vm.set_host_parking(true);
+        let form = format!("(progn (current-window-configuration) (setq ids {}))", ask(&root, "\"aa\""));
+        assert_eq!(vm.run_turn(TurnId(1), &form).unwrap(), Step::Done);
+        assert_eq!(text(&mut vm, "ids"), "t");
     }
 }

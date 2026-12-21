@@ -135,7 +135,7 @@
         (romacs-agent-kept-tests--stepping
           (romacs-agent-restore-soon)
           (romacs-agent-restore-soon)
-          (should (equal romacs-agent-kept-tests--due '((romacs-agent--restore-choose))))
+          (should (equal (mapcar #'car romacs-agent-kept-tests--due) '(romacs-agent--restore-choose)))
           (let ((choose (pop romacs-agent-kept-tests--due))) (apply (car choose) (cdr choose)))
           (should romacs-agent--restore-pending)
           (should-not (gethash romacs-agent-kept-tests--id romacs-agent--sessions))
@@ -273,6 +273,27 @@
       (should (= (romacs-agent-unload-idle) 1))
       (should (equal (sort (hash-table-keys romacs-agent--sessions) #'string<) '("again" "busy"))))))
 
+(ert-deftest romacs-agent-kept-one-restore-ends-for-two-that-waited ()
+  (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent--restored nil) (romacs-agent--restoring nil) (romacs-agent--restore-pending nil) (tails 0)
+         (tail (lambda () (cl-incf tails) (setq romacs-agent--restored romacs-agent--sessions))))
+    (cl-letf (((symbol-function 'romacs-agent--restore-tail) tail)
+              ((symbol-function 'romacs-agent--load-new) (lambda (&rest _) (funcall tail) nil))
+              ((symbol-function 'romacs-agent--start-choice) (lambda () '(nil . t))))
+      ;; Another view's restore ended while this one's scan waited.
+      (romacs-agent-restore)
+      (should (= tails 1))
+      ;; And a start's retry after it.
+      (setq romacs-agent--restoring t)
+      (romacs-agent--restore-choose nil)
+      (should (= tails 1))
+      (should-not romacs-agent--restoring)
+      ;; One asked for later attaches again what has come loose.
+      (setq romacs-agent--restoring t)
+      (romacs-agent--restore-choose romacs-agent--restored)
+      (should (= tails 2))
+      (should-not romacs-agent--restoring))))
+
 (ert-deftest romacs-agent-kept-a-start-that-could-not-choose-tries-again ()
   ;; Quit, or in a turn that cannot wait for the scan: nothing is taken as
   ;; restored or looked at, and the restore is due again.
@@ -283,7 +304,7 @@
       (cl-letf (((symbol-function 'romacs-agent--start-choice)
                  (lambda () (signal (car condition) (cdr condition))))
                 ((symbol-function 'romacs-agent--restore-later) (lambda () (cl-incf later))))
-        (romacs-agent--restore-choose)
+        (romacs-agent--restore-choose nil)
         (should (equal (list later romacs-agent--restoring romacs-agent--restored romacs-agent--rows-seen)
                        '(1 nil nil nil)))))))
 
