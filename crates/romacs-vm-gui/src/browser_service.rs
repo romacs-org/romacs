@@ -597,7 +597,7 @@ impl BrowserHost for Service {
         }
         let gone = self.shared.mirror().gone.is_some();
         if !gone && let Link::Running(connection) = &self.owned().link
-            && dirs.iter().any(|dir| dir == &connection.cef_dir || dir.join("Release") == connection.cef_dir)
+            && dirs.iter().any(|dir| proto::stage::matches_root(dir, &connection.cef_dir))
         {
             return Some(connection.cef_dir.clone());
         }
@@ -907,6 +907,13 @@ mod tests {
         // Remove CEF dir from disk: fast-path must still return it without statting.
         std::fs::remove_dir_all(&cef).expect("remove cef");
         assert_eq!(svc.cef_runtime(std::slice::from_ref(&cef)), Some(cef));
+        let framework = dir.join("Release").join(proto::stage::darwin::FRAMEWORK);
+        if let Link::Running(connection) = &mut svc.owned().link {
+            connection.cef_dir = framework.clone();
+        }
+        for root in [&dir, &dir.join("Release"), &framework] {
+            assert_eq!(svc.cef_runtime(std::slice::from_ref(root)), Some(framework.clone()));
+        }
         drop(svc);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -48,6 +48,14 @@ pub enum Runtime {
     Framework(PathBuf),
 }
 
+/// Whether a running library directory matches a search root, even after
+/// the installation has moved. This must not touch the filesystem.
+#[must_use]
+pub fn matches_root(root: &Path, library: &Path) -> bool {
+    let matches = |dir: &Path| dir == root || dir == root.join("Release");
+    matches(library) || library.ends_with(darwin::FRAMEWORK) && library.parent().is_some_and(matches)
+}
+
 impl Runtime {
     /// The runtime in DIR, if DIR holds one.
     #[must_use]
