@@ -6247,19 +6247,27 @@ See also `string-equal'."
   (declare (side-effect-free t))
   (eq t (compare-strings string1 0 nil string2 0 nil t)))
 
-(defun file-name-call-with-case-fold (filename function)
-  "Call FUNCTION with `case-fold-search' as FILENAME's file system has it.
-That is t where the file system ignores case, else nil.  Asking the file
-system can wait for the disk, so FUNCTION is first called with
-`case-fold-search' nil and then t, and `file-name-case-insensitive-p' is
-asked only when the two results are not `equal'.  FUNCTION must
-therefore have no effect that calling it twice would repeat."
-  (let ((exact (let ((case-fold-search nil)) (funcall function)))
-        (folded (let ((case-fold-search t)) (funcall function))))
-    (if (or (equal exact folded)
-            (not (file-name-case-insensitive-p filename)))
-        exact
-      folded)))
+(defun string-match-case-matters-p (alist string)
+  "Whether ignoring case can change how ALIST's regexps match STRING.
+Each element of ALIST is a regexp or a cons with one as its car, and the
+first to match STRING is the one used, as in `assoc-default'.  Return nil
+only when the same one matches at the same places with `case-fold-search'
+nil and t, or none matches with either.  An invalid regexp counts as
+non-nil, for the caller's own match to signal.  Keep the match data."
+  (save-match-data
+    (let (matters found)
+      (while (and alist (not matters) (not found))
+        (let* ((elt (car alist))
+               (regexp (if (consp elt) (car elt) elt)))
+          (condition-case nil
+              (setq found (let ((case-fold-search nil))
+                            (and (string-match regexp string) (match-data t)))
+                    matters (not (equal found
+                                        (let ((case-fold-search t))
+                                          (and (string-match regexp string) (match-data t))))))
+            (error (setq matters t))))
+        (setq alist (cdr alist)))
+      matters)))
 
 (defun string-prefix-p (prefix string &optional ignore-case)
   "Return non-nil if STRING begins with PREFIX.

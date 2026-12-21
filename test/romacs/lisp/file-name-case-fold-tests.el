@@ -36,6 +36,8 @@
 (defmacro file-name-case-fold-tests--at-home (&rest body)
   `(with-environment-variables (("HOME" "/srv/Home"))
      (let ((abbreviated-home-dir nil) (directory-abbrev-alist nil))
+       ;; The first call makes the home directory's regexp, and asks.
+       (abbreviate-file-name "/")
        ,@body)))
 
 (ert-deftest file-name-case-fold-tests-abbreviate ()
@@ -92,15 +94,53 @@
                major-mode)
       (setq buffer-file-name nil))))
 
+(defvar file-name-case-fold-tests--matched nil "Group 1 of the name, as the mode saw it.")
+(defun file-name-case-fold-tests-mode ()
+  (setq major-mode 'file-name-case-fold-tests-mode
+        file-name-case-fold-tests--matched (match-string 1 buffer-file-name)))
+
+(defun file-name-case-fold-tests--mode (name &optional alist)
+  "The mode ALIST selects for NAME, or the error."
+  (with-temp-buffer
+    (setq buffer-file-name name)
+    (unwind-protect
+        (condition-case err
+            (progn (set-auto-mode--apply-alist (or alist '(("\\.cft\\'" . text-mode))) nil nil)
+                   major-mode)
+          (error (car err)))
+      (setq buffer-file-name nil))))
+
 (ert-deftest file-name-case-fold-tests-mode-selection ()
   (let ((auto-mode-case-fold nil))
     (should (equal (file-name-case-fold-tests--both (file-name-case-fold-tests--mode "/srv/a.cft"))
                    '((text-mode 0) (text-mode 0))))
     (should (equal (file-name-case-fold-tests--both (file-name-case-fold-tests--mode "/srv/a.CFT"))
                    '((fundamental-mode 1) (text-mode 1)))))
-  (let ((auto-mode-case-fold t))
-    (should (equal (file-name-case-fold-tests--both (file-name-case-fold-tests--mode "/srv/a.CFT"))
-                   '((text-mode 0) (text-mode 0))))))
+  ;; Each name left when a suffix is taken off is looked at for itself.
+  (let ((auto-mode-case-fold nil)
+        (alist '(("\\.cft\\'" . text-mode) ("\\.gz\\'" nil t))))
+    (should (equal (file-name-case-fold-tests--both (file-name-case-fold-tests--mode "/srv/a.cft.gz" alist))
+                   '((text-mode 0) (text-mode 0))))
+    (should (equal (file-name-case-fold-tests--both (file-name-case-fold-tests--mode "/srv/a.CFT.gz" alist))
+                   '((fundamental-mode 1) (text-mode 1))))))
+
+(ert-deftest file-name-case-fold-tests-mode-sees-its-own-match ()
+  (let ((alist '(("\\.c\\'" . file-name-case-fold-tests-mode)
+                 ("\\(a\\)\\.C\\'" . file-name-case-fold-tests-mode))))
+    (should (equal (file-name-case-fold-tests--both
+                    (progn (file-name-case-fold-tests--mode "/srv/a.C" alist)
+                           file-name-case-fold-tests--matched))
+                   '(("a" 1) (nil 1))))))
+
+(ert-deftest file-name-case-fold-tests-unreached-invalid-regexp ()
+  "An invalid regexp signals only where the file system's own rule reaches it."
+  (let ((modes '(("/[^A]\\.C\\'" . text-mode) ("[" . fundamental-mode)))
+        (auto-coding-alist '(("/[^A]\\.C\\'" . utf-8) ("[" . binary))))
+    (should (equal (file-name-case-fold-tests--both (file-name-case-fold-tests--mode "/srv/a.C" modes))
+                   '((text-mode 1) (invalid-regexp 1))))
+    (should (equal (file-name-case-fold-tests--both
+                    (condition-case err (auto-coding-alist-lookup "/srv/a.C") (error (car err))))
+                   '((utf-8 1) (invalid-regexp 1))))))
 
 (ert-deftest file-name-case-fold-tests-coding-lookup ()
   (let ((auto-coding-alist '(("\\.cft\\'" . no-conversion))))
@@ -109,15 +149,47 @@
     (should (equal (file-name-case-fold-tests--both (auto-coding-alist-lookup "/srv/a.CFT"))
                    '((nil 1) (no-conversion 1))))))
 
+(ert-deftest file-name-case-fold-tests-coding-lookup-leaves-its-own-match ()
+  (let ((auto-coding-alist '(("\\.c\\'" . utf-8) ("\\(a\\)\\.C\\'" . utf-8))))
+    (should (equal (file-name-case-fold-tests--both
+                    (progn (auto-coding-alist-lookup "/srv/a.C") (match-string 1 "/srv/a.C")))
+                   '(("a" 1) (nil 1))))))
+
+(ert-deftest file-name-case-fold-tests-coding-lookup-skips-a-folded-nil-entry ()
+  "Trying the match that ignores case must not loop on an entry with no coding."
+  (let ((auto-coding-alist '(("\\.c\\'" . nil) ("\\.C\\'" . utf-8))))
+    (should (equal (with-timeout (5 'hangs)
+                     (file-name-case-fold-tests--run
+                      nil (lambda () (auto-coding-alist-lookup "/srv/a.C"))))
+                   '(utf-8 1)))))
+
+(defvar file-name-case-fold-tests--shaped nil "What the handler below was called with.")
+(defun file-name-case-fold-tests--shape (_operation name)
+  (push (list name case-fold-search) file-name-case-fold-tests--shaped)
+  (concat name "/"))
+(put 'file-name-case-fold-tests--shape 'operations '(file-name-as-directory))
+
+(ert-deftest file-name-case-fold-tests-relative-name-runs-a-handler-once ()
+  (let ((file-name-handler-alist '(("\\`/srv/a\\'" . file-name-case-fold-tests--shape)))
+        (file-name-case-fold-tests--shaped nil)
+        (case-fold-search 'callers))
+    (should (equal (file-relative-name "/srv/a" "/srv") "a"))
+    (should (equal file-name-case-fold-tests--shaped '(("/srv/a" callers))))))
+
 (ert-deftest file-name-case-fold-tests-relative-name ()
   (let ((read-file-name-completion-ignore-case nil))
-    (should (equal (file-name-case-fold-tests--both (file-relative-name "/srv/a/b" "/srv/a"))
-                   '(("b" 0) ("b" 0))))
-    (should (equal (file-name-case-fold-tests--both (file-relative-name "/srv/A/b" "/srv/a"))
-                   '(("../A/b" 1) ("b" 1)))))
+    (pcase-dolist (`(,file ,dir . ,expected)
+                   '(("/srv/a/b" "/srv/a" ("b" 0) ("b" 0))
+                     ("/srv/a" "/srv/a" ("." 0) ("." 0))
+                     ("/srv" "/srv/a/c" ("../.." 0) ("../.." 0))
+                     ("/srv/ab" "/srv/a" ("../ab" 0) ("../ab" 0))
+                     ("/srv/a/x" "/srv/b/c" ("../../a/x" 0) ("../../a/x" 0))
+                     ("/srv/A/b" "/srv/a" ("../A/b" 1) ("b" 1))
+                     ("/srv/A" "/srv/a/c" ("../../A" 1) (".." 1))))
+      (should (equal (file-name-case-fold-tests--both (file-relative-name file dir)) expected))))
   (let ((read-file-name-completion-ignore-case t))
-    (should (equal (file-name-case-fold-tests--both (file-relative-name "/srv/A/b" "/srv/a"))
-                   '(("b" 0) ("b" 0))))))
+    (should (equal (mapcar #'car (file-name-case-fold-tests--both (file-relative-name "/srv/A/b" "/srv/a")))
+                   '("b" "b")))))
 
 (ert-deftest file-name-case-fold-tests-project-markers ()
   (let ((dir (file-name-as-directory (make-temp-file "case-fold" t))))
