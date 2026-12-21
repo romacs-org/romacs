@@ -1,0 +1,1 @@
+Worker interrupts pass SIGUSR1 by name to romacs--isolate-signal.

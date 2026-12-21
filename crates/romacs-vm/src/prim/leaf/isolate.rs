@@ -65,8 +65,6 @@ impl Leaf<'_> {
     }
 
     pub(crate) fn isolate_signal(&mut self, id: u64, signal: i32) -> Out {
-        // isolate-delivery.el uses 10 for a generation's SIGUSR1.
-        let signal = if signal == 10 { libc::SIGUSR1 } else { signal };
         self.vm.isolates.signal(id, signal).map_err(Fault::Error)?;
         Ok(Value::NIL)
     }

@@ -38,6 +38,32 @@ fn eval_with_signal(vm: &mut Vm, signal: Signal, delay_ms: u64, source: &str) ->
     })
 }
 
+/// Keep the spawner's end open and silent after the refusal. Only the
+/// signal wake pipe can reliably end a wait on the evaluator thread.
+#[test]
+fn a_refusing_worker_ends_on_term_without_another_packet() {
+    use romacs_vm::host;
+    use std::os::fd::AsFd;
+    if !own_test::alone(module_path!(), "a_refusing_worker_ends_on_term_without_another_packet") { return; }
+    host::catch_isolate_signals().unwrap();
+    let (parent, worker) = host::socketpair().unwrap();
+    let (done, finished) = channel();
+    let serving = std::thread::spawn(move || done.send(romacs_vm::isolate_refuse(worker, "no world")).unwrap());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match host::recv_packet(parent.as_fd(), 1024) {
+            Ok(Some(_)) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            other => panic!("missing refusal: {other:?}"),
+        }
+    }
+    kill_process(getpid(), Signal::TERM).unwrap();
+    finished.recv_timeout(Duration::from_secs(3)).expect("TERM must end refusal").unwrap();
+    serving.join().unwrap();
+}
+
 #[test]
 fn sigusr1_quits_a_tight_loop_and_sigterm_quits_once() {
     // Any VM polling in this process could take the signal first.
