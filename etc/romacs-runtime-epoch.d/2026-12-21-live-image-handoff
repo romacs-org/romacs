@@ -1,0 +1,1 @@
+romacs--isolate-start takes a live image generation to hand by descriptor; a live image's state may be :private with no :file.

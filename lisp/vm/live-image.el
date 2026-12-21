@@ -9,6 +9,10 @@
 ;; copied at idle and written as an image (crates/romacs-vm/src/world/save.rs):
 ;; a worker adopts it in place of the world the session booted from, so
 ;; what the session loaded and set up, its children have too.
+;; On Linux the image is a file of `romacs-live-image-directory'; on
+;; Darwin an unlinked memory file only the session holds, handed by
+;; descriptor to a worker whose spawn asks for its generation
+;; (`romacs--isolate-handoff'): no session's copy reaches a disk.
 ;;
 ;; When one is due is native (`Vm::live_image_due'): the session restored
 ;; from a world, idle for `romacs-live-image-idle-delay' seconds, and a
@@ -38,7 +42,8 @@ and writes it to `romacs-live-image-directory' from another thread.")
 \"romacs/live-images\" in the user's state directory (XDG_STATE_HOME, else
 ~/.local/state).  An image serves only the session that wrote it: it is
 never synced, and the session removes it as it ends.  The directory is
-made private (0700), and one that another user could change is refused.")
+made private (0700), and one that another user could change is refused.
+Darwin writes no image here: its images are private memory.")
 
 (defvar romacs--live-image-asked-features nil
   "The features when the last pass was asked for: the next image's.")
@@ -59,7 +64,8 @@ made private (0700), and one that another user could change is refused.")
 
 (defun romacs--live-image-last ()
   "The session's last live image, as `romacs--live-image-state' says it
-under :last: its :file, :at, :generation and :pass; nil before the
+under :last: its :file (nil for a :private one), :at, :generation and
+:pass; nil before the
 first.  Its features are noted in `romacs--live-image-features': those of
 the pass asked for last, as no pass is asked for while one runs."
   (let ((last (plist-get (romacs--live-image-state) :last)))

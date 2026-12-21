@@ -4,7 +4,10 @@ use crate::prim::{Next, Step};
 use std::time::Duration;
 
 impl Leaf<'_> {
-    pub(crate) fn isolate_start(&mut self, program: Value, args: Value) -> Out {
+    /// With LIVE, a generation, the worker is handed this session's private
+    /// live image of it when the session holds one (`Vm::live_image_handoff`):
+    /// a generation it does not hold, or a stale one, hands nothing.
+    pub(crate) fn isolate_start(&mut self, program: Value, args: Value, live: Value) -> Out {
         if !crate::host::workers_possible() {
             let text = self.string("worker VMs are not available on this system yet");
             let data = self.cons(text, Value::NIL);
@@ -15,7 +18,12 @@ impl Leaf<'_> {
         for arg in self.vm.list_values(args).map_err(Fault::Error)? {
             strings.push(std::ffi::OsString::from(String::from_utf8_lossy(self.string_view(arg)?.bytes()).into_owned()));
         }
-        let id = self.vm.isolates.start(&program, &strings).map_err(Fault::Error)?;
+        let live = if live == Value::NIL { None } else {
+            let generation = u32::try_from(natural_number(live)?).map_err(|_| Fault::Wrong("natnump", live))?;
+            self.vm.live_image_handoff(generation).map(|image| (generation, image))
+        };
+        let id = self.vm.isolates.start(&program, &strings, live.as_ref().map(|(generation, image)| (*generation, &**image)))
+            .map_err(Fault::Error)?;
         Value::integer(id.cast_signed()).map_err(Fault::Error)
     }
 

@@ -310,12 +310,26 @@ fn ours(world: &World, key: &[u8; 32]) -> Result<(), String> {
 /// is mapped: the worker may then adopt its world instead.
 pub fn map_live(file: &Path, key: &[u8; 32]) -> Result<(), String> {
     let image = romacs_vm::host::open_store_file(file, romacs_vm::host::StoreOpen::Read).map_err(|e| format!("{}: {e}", file.display()))?;
-    if romacs_vm::world::arena::image_key(&image).as_ref() != Some(key) {
-        return Err(format!("{}: not the image of this world at this generation", file.display()));
-    }
-    match romacs_vm::world::arena::adopt(&image) {
+    map_live_file(&image, key).map_err(|why| format!("{}: {why}", file.display()))
+}
+
+/// `map_live` of the live image IMAGE holds, opened by name or handed by
+/// descriptor (`romacs_vm::isolate_take_live_image`). Its spawner can still
+/// write a handed image: where it cannot be mapped private (Darwin's shared
+/// memory), it is copied, never aliased (`arena::adopt_live`).
+pub fn map_live_file(image: &std::fs::File, key: &[u8; 32]) -> Result<(), String> {
+    // Darwin's adoption checks the key of the copy it maps.
+    #[cfg(target_os = "macos")]
+    let restored = romacs_vm::world::arena::adopt_live(image, key);
+    #[cfg(not(target_os = "macos"))]
+    let restored = if romacs_vm::world::arena::image_key(image).as_ref() == Some(key) {
+        romacs_vm::world::arena::adopt(image)
+    } else {
+        return Err("not the image of this world at this generation".into());
+    };
+    match restored {
         romacs_vm::world::arena::Restore::Mapped => Ok(()),
-        failed => Err(format!("{}: {failed:?}", file.display())),
+        failed => Err(format!("{failed:?}")),
     }
 }
 

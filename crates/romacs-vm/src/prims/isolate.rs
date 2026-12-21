@@ -9,11 +9,13 @@ fn size(value: Value) -> std::result::Result<usize, Fault> {
     value.index_value().ok_or_else(|| Fault::Wrong("natnump", value))
 }
 
-// (romacs--isolate-start PROGRAM ARGS): a worker process running PROGRAM
-// (a file name) with the strings ARGS after `--isolate FD'; its id.
+// (romacs--isolate-start PROGRAM ARGS &optional LIVE): a worker process
+// running PROGRAM (a file name) with the strings ARGS after `--isolate FD';
+// its id.  With LIVE, a generation, it is handed the session's private live
+// image of that generation by descriptor, when the session holds one.
 defsubr! { name = "romacs--isolate-start", gnu = "romacs:isolate", effect = Global,
-fn isolate_start(cx, program: Value, args: Value) {
-    cx.isolate_start(program, args)
+fn isolate_start(cx, program: Value, args: Value; optional live: Value) {
+    cx.isolate_start(program, args, live)
 }}
 
 // (romacs--isolate-post ID KIND GENERATION VALUE): send a frame of KIND.

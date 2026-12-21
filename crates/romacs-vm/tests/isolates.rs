@@ -990,3 +990,36 @@ fn shutdown_kills_a_stopped_retired_zygote() {
     );
     assert!(exited, "shutdown left the stopped retired zygote alive");
 }
+
+/// A private live image is named by no argument and handed by its
+/// generation; a spawn asking for a generation the session does not hold
+/// hands nothing, so the worker is told of no image and boots as asked.
+/// Where no zygote forks, a pooled worker boots from the image that holds
+/// its features.
+#[test]
+fn a_private_live_image_is_handed_only_for_a_held_generation() {
+    let mut vm = vm();
+    assert_eq!(eval(&mut vm, "(let ((isolate-boot 'world) (isolate-world '(\"/w\" . \"k\")) (isolate-compiled-store nil))
+                               (list (romacs--isolate-boot-arguments '(:file nil :private t :generation 3))
+                                     (romacs--isolate-handoff '(:file nil :private t :generation 3))
+                                     (romacs--isolate-boot-arguments '(:file \"/i\" :private nil :generation 3))
+                                     (romacs--isolate-handoff '(:file \"/i\" :private nil :generation 3))
+                                     (let ((isolate-boot 'source)) (romacs--isolate-handoff '(:private t :generation 3)))))"),
+               r#"(("--world" "/w" "k") 3 ("--world" "/w" "k" "--live-image" "/i" "3") nil nil)"#);
+    // The bare worker refuses any argument it does not know, a handed
+    // image's included: its hello says none was named.
+    assert_eq!(eval(&mut vm, "(let ((id (romacs--isolate-start isolate-worker-program '(\"--bare\") 9)) hello)
+                               (while (and (null hello) (romacs--isolate-wait 5)) (setq hello (romacs--isolate-take id)))
+                               (romacs--isolate-signal id 9)
+                               (car hello))"), "hello");
+    assert_eq!(eval(&mut vm, "(let ((for (symbol-function 'romacs--live-image-for)) (last (symbol-function 'romacs--live-image-last)))
+                               (unwind-protect
+                                   (progn (fset 'romacs--live-image-for (lambda (require) (memq 'held require)))
+                                          (fset 'romacs--live-image-last (lambda () '(:private t :generation 5)))
+                                          (list (let ((isolate-zygotes nil)) (romacs--isolate-pool-image '(held)))
+                                                (let ((isolate-zygotes nil)) (romacs--isolate-pool-image '(other)))
+                                                (let ((isolate-zygotes t) (system-type 'gnu/linux)) (romacs--isolate-pool-image '(held)))))
+                                 (fset 'romacs--live-image-for for)
+                                 (fset 'romacs--live-image-last last)))"),
+               "((:private t :generation 5) nil nil)");
+}

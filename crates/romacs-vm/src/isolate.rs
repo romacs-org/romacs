@@ -173,9 +173,18 @@ pub(crate) fn fork_refusal() -> Option<String> {
 impl Isolates {
     /// Spawn a worker: PROGRAM with ARGS, its id. The first frame it sends
     /// is its hello, which `isolate_take` returns for the Lisp half to check.
-    pub(crate) fn start(&mut self, program: &std::path::Path, args: &[std::ffi::OsString]) -> Result<u64> {
+    /// With LIVE, the private live image of a generation, the image goes
+    /// first on its socket (`hand_live_image`), queued before the worker
+    /// exists, and the worker is told to take it (`--live-image-fd`); an
+    /// image that cannot be queued is not offered, and the worker boots
+    /// from its world.
+    pub(crate) fn start(&mut self, program: &std::path::Path, args: &[std::ffi::OsString], live: Option<(u32, &std::fs::File)>) -> Result<u64> {
         let (ours, theirs) = crate::host::socketpair().map_err(|e| e.to_string())?;
-        let (pid, watch) = crate::host::spawn_isolate(program, args, theirs).map_err(|e| format!("Cannot start isolate worker: {e}"))?;
+        let mut args = args.to_vec();
+        if let Some((generation, image)) = live && hand_live_image(ours.as_fd(), generation, image.as_fd()).is_ok() {
+            args.extend([LIVE_IMAGE_FD.into(), generation.to_string().into()]);
+        }
+        let (pid, watch) = crate::host::spawn_isolate(program, &args, theirs).map_err(|e| format!("Cannot start isolate worker: {e}"))?;
         Ok(self.add_worker(ours, pid, watch, None))
     }
 
@@ -614,6 +623,57 @@ pub fn worker_socket(fd: i32, parent: Option<i32>) -> std::result::Result<OwnedF
     // SAFETY: the launcher put the socket at FD and nothing else owns it, so
     // this one owner closes it once.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// The worker argument that names the generation of the live image queued
+/// first on its socket (`Isolates::start`).
+pub const LIVE_IMAGE_FD: &str = "--live-image-fd";
+
+/// What precedes a handed live image's generation in its packet.
+const LIVE_IMAGE_PACKET: &[u8] = b"romacs-live-image\n";
+
+/// The longest packet a handed live image comes in: its prefix and a u32.
+const LIVE_IMAGE_PACKET_MAX: usize = LIVE_IMAGE_PACKET.len() + 10;
+
+/// Queue IMAGE, the live image of GENERATION, on SOCKET, the spawner's end
+/// of a worker not yet started: one packet naming the generation, with the
+/// image's descriptor. Queued before the spawn, it is the first packet the
+/// worker reads, so taking it waits for nothing (`take_live_image`).
+///
+/// # Errors
+///
+/// A world build's `EPERM`, or the send's error; a full queue is refused.
+pub fn hand_live_image(socket: BorrowedFd<'_>, generation: u32, image: BorrowedFd<'_>) -> std::io::Result<()> {
+    let mut packet = LIVE_IMAGE_PACKET.to_vec();
+    packet.extend_from_slice(generation.to_string().as_bytes());
+    // A fresh socket's queue is empty: a full one is refused, never waited on.
+    crate::host::send_packet(socket, &packet, Some(image), || Ok(false))
+}
+
+/// In a worker told to take the live image of GENERATION
+/// (`LIVE_IMAGE_FD`): the image its spawner queued first on SOCKET, read
+/// without waiting. None when nothing waits, so the worker boots from its
+/// world. A first packet that is no live image of GENERATION, or comes
+/// without exactly one descriptor, is an error: it was the spawner's, and
+/// reading it lost it.
+///
+/// # Errors
+///
+/// For such a packet, or when the socket cannot be read.
+pub fn take_live_image(socket: BorrowedFd<'_>, generation: u32) -> std::result::Result<Option<std::fs::File>, String> {
+    // HOST(thread): the isolate worker's own startup, before its VM serves
+    crate::host::set_nonblocking(socket).map_err(|e| format!("live image: {e}"))?;
+    let received = match crate::host::recv_packet(socket, LIVE_IMAGE_PACKET_MAX) {
+        Ok(received) => received,
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+        Err(error) => return Err(format!("live image: {error}")),
+    };
+    let Some((bytes, mut fds)) = received else { return Ok(None) };
+    let named = bytes.strip_prefix(LIVE_IMAGE_PACKET).and_then(|digits| std::str::from_utf8(digits).ok()?.parse::<u32>().ok());
+    if named != Some(generation) || fds.len() != 1 {
+        return Err(format!("live image: the first packet is no image of generation {generation}"));
+    }
+    Ok(fds.pop().map(std::fs::File::from))
 }
 
 /// A worker that cannot boot as its spawner asked, for REASON: its hello
