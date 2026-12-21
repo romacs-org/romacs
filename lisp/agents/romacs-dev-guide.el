@@ -187,6 +187,8 @@ here."
                 (format "  %s, %d: %s" (car class) (alist-get (car class) classes 0) (cdr class)))
               romacs-dev-guide--effects)
       (list (format "  no class declared: %d" unclassed)
+            "Use (romacs-call-watch SYMBOL) to recheck a live binding in this VM."
+            "For direct calls and costs in a draft, (require 'romacs-insight) then (romacs-insight-inspect TEXT NAME)."
             "Ask with words for the functions whose name or docstring has them all."))
      "\n")))
 
