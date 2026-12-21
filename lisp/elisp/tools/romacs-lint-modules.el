@@ -31,6 +31,8 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(let ((file (and load-file-name (expand-file-name "romacs-lint-callback.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-callback (and file (file-exists-p file) file)))
 (let ((file (and load-file-name (expand-file-name "romacs-lint-complexity.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-complexity (and file (file-exists-p file) file)))
 
@@ -455,8 +457,9 @@ ENV distinguishes a local main-thread binding from the runtime flag."
 (romacs-term-run-command name program args...) from romacs-term-compat. \
 Prompt navigation and emulator internals need a separate fallback.")))
 
-(defun romacs-lint-modules-check-call (form known own emit)
-  "Check original call FORM with guard facts KNOWN and definitions OWN via EMIT."
+(defun romacs-lint-modules-check-call (form known own emit &optional live)
+  "Check FORM with guard facts KNOWN, definitions OWN and LIVE signatures via EMIT."
+  (romacs-lint-callback-check form own emit live)
   (romacs-lint-modules-process-buffer form known own emit)
   (romacs-lint-modules-worker-call form own emit)
   (pcase form
@@ -478,8 +481,16 @@ skip JSON whitespace and signal json-trailing-content unless at eobp.")))))
   (let ((own (make-hash-table :test #'eq)) items
         (entries (romacs-lint-modules-flatten forms)))
     (pcase-dolist (`(,_ . ,form) entries)
-      (when (and (proper-list-p form) (memq (car-safe form) '(defun cl-defun defmacro cl-defmacro)))
-        (puthash (cadr form) (if (memq (car form) '(defmacro cl-defmacro)) 'macro t) own)))
+      (when (and (consp form) (proper-list-p form))
+        (pcase (car form)
+          ((or 'defmacro 'cl-defmacro) (puthash (cadr form) 'macro own))
+          ((or 'defun 'cl-defun 'defsubst 'cl-defsubst 'define-inline)
+           (puthash (cadr form) (or (and (cddr form) (romacs-lint-callback-arglist (nth 2 form)))
+                                    'unknown) own))
+          ('cl-defgeneric (puthash (cadr form) 'unknown own))
+          ('cl-defstruct
+           (dolist (entry (romacs-lint-modules-generated form))
+             (unless (gethash (car entry) own) (puthash (car entry) (cdr entry) own)))))))
     (pcase-dolist (`(,line . ,form) entries)
       (cl-flet ((emit (rule level _name message)
                   (push (list line (intern level) (format "[%s] %s" rule message)) items)))

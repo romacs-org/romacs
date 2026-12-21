@@ -180,6 +180,20 @@
     (aset text (- (length text) 3) ?2)
     (romacs-insight-tests--check r text 'stale)))
 
+(ert-deftest romacs-insight-test-loop-bindings ()
+  (cl-letf (((symbol-function 'ri-step) 'identity))
+    (let* ((text "(defun ri-root (xs)
+  (dolist (x xs (car xs)) (ri-step x))
+  (dotimes (i (length xs)) (nth i xs)))")
+           (r (romacs-insight-inspect text 'ri-root))
+           (shadow (concat "(defmacro dolist (&rest _) nil) " text)))
+      (should (equal (romacs-insight-tests--fields r :name) '(ri-step car length nth)))
+      (should (assq 'nth (plist-get (car r) :loop-hints)))
+      (should-not (memq 'ri-step (romacs-insight-tests--fields
+                                  (romacs-insight-inspect shadow 'ri-root) :name)))
+      (fset 'ri-step 'atom)
+      (romacs-insight-tests--check r text 'stale '(ri-step)))))
+
 (ert-deftest romacs-insight-test-loop-shadowing ()
   (let* ((text "(defun ri-root (xs) (while (> (length xs) 0) (setq xs (cdr xs))))")
          (r (romacs-insight-inspect text 'ri-root))

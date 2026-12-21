@@ -38,7 +38,8 @@ its effect class where its definition declares one."
 
 (ert-deftest romacs-dev-guide-tests-cost ()
   "The cost belongs to the loaded primitive, even through an alias."
-  (should (string-match-p "list.*vector" (romacs-dev-guide "elt")))
+  (should (string-match-p "^  cost: Indexing a list.*vector" (romacs-dev-guide "elt")))
+  (should (string-match-p "shared tails" (romacs-dev-guide "append")))
   (should (eq (plist-get (romacs-call-cost 'nconc) :work) 'splice))
   (let ((alias (make-symbol "nth")))
     (fset alias 'nth)

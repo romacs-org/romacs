@@ -17,7 +17,7 @@
     (unless (and (proper-list-p form) (cadr form) (symbolp (cadr form)) (cddr form)
                  (proper-list-p (nth 2 form)) (cl-every #'symbolp (nth 2 form)))
       (user-error "Expected (defun NAME (ARGS...) BODY...)"))
-    (cons (cadr form) (romacs-lint--arglist-arity (nth 2 form)))))
+    (cons (cadr form) (romacs-call-arglist-arity (nth 2 form)))))
 
 (defun romacs-lint-snippet--arity-message (name argc arity local)
   "Explain ARGC against ARITY, showing NAME's loaded parameters unless LOCAL."
@@ -67,8 +67,10 @@
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
         (when-let* ((text (romacs-lint--call-hint name local))) (funcall emit "owner-hint" "hint" name text)))))))
 
-(defun romacs-lint-snippet--form (form own targets live emit)
-  "Check FORM with OWN, TARGETS and LIVE signatures, passing findings to EMIT."
+(defun romacs-lint-snippet--form (form own targets live declared emit)
+  "Check FORM with OWN, TARGETS and LIVE signatures, passing findings to EMIT.
+DECLARED is what the form's source declares dynamic, as returned by
+`romacs-lint-snippet--declared'."
   (romacs-lint-modules-check-top-level form own emit)
   (let ((events (condition-case nil
                     (romacs-lint-modules-events form own)
@@ -81,8 +83,11 @@
     (dolist (event events)
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
+        ('accumulator
+         (unless (or (eq declared t) (gethash (cadr event) declared))
+           (funcall emit "special-accumulator" "hint" (cadr event) romacs-lint-binding-message)))
         ('draft-call
-         (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit))
+         (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit live))
         ('unexpanded
          (romacs-lint-modules-process-buffer (nth 2 event) (nth 3 event) own emit)
          (setq opaque t)
@@ -111,7 +116,7 @@
                  (if (and (not (eq (car form) 'cl-defgeneric))
                           (cl-every #'symbolp args)
                           (not (cl-intersection args '(&key &allow-other-keys &aux))))
-                     (romacs-lint--arglist-arity args)
+                     (romacs-call-arglist-arity args)
                    'unknown)
                  own))))))
 
@@ -162,9 +167,11 @@ Record live SIGNATURES separately so draft macros retain their walk rules."
            for source = (and symbol (gethash symbol own))
            for mismatch = (and source (not (memq 'unknown (list source live))) (not (equal source live)))
            for drift = (or mismatch (and (not (memq 'unknown (list live worker))) (not (equal live worker))))
-           do (when (and symbol (not (equal live worker)) (not source) (not (eq live 'missing)))
-                (if (or (eq live 'macro) (and (consp live) (eq worker 'macro)))
-                    (puthash symbol live own)
+           do (when (and symbol (not source) (not (eq live 'missing)))
+                (when (and (not (equal live worker))
+                           (or (eq live 'macro) (and (consp live) (eq worker 'macro))))
+                  (puthash symbol live own))
+                (when (or (consp live) (not (equal live worker)))
                   (puthash symbol live signatures)))
            collect
            (list :rule (if drift "image-drift" "image") :level "hint"
@@ -183,6 +190,16 @@ Record live SIGNATURES separately so draft macros retain their walk rules."
                         "Signature information is incomplete. Check the defining library.")
                        (t "Matching signatures do not establish matching implementations.")))))
 
+(defun romacs-lint-snippet--declared (source file)
+  "What SOURCE, parsed as FILE, declares dynamic: a table of the variables
+it `defvar's or `defconst's, as the file lint keeps, or t when its cookie
+asks for dynamic binding and every `let' binds dynamically."
+  (if (equal (romacs-lint--cookie (cdr source)) "nil")
+      t
+    (let ((declared (make-hash-table :test #'eq)))
+      (pcase-dolist (`(,_ . ,form) (nth 3 file)) (romacs-lint--declared-variables form declared))
+      declared)))
+
 (defun romacs-lint-sources (sources &optional context observations)
   "Check direct calls across SOURCES without evaluating or expanding them.
 OBSERVATIONS lists (NAME LIVE WORKER) function signatures for comparison.
@@ -198,6 +215,7 @@ include :file.  Line numbers refer to top-level forms."
            (auto (romacs-lint-modules-dependencies (append files explicit)))
            (romacs-lint-modules--catalog (romacs-lint-modules-catalog (append files explicit auto)))
            (targets (romacs-lint-snippet--index files (make-hash-table :test #'eq)))
+           (declared (cl-mapcar #'romacs-lint-snippet--declared sources files))
            (own (if (or explicit auto observations) (copy-hash-table targets) targets))
            (live (and observations (make-hash-table :test #'eq)))
            comparisons items)
@@ -225,7 +243,8 @@ include :file.  Line numbers refer to top-level forms."
           (when problem (emit "read" "error" 'read problem))
           (dolist (entry forms)
             (setq line (car entry))
-            (romacs-lint-snippet--form (cdr entry) own targets live #'emit))))
+            (romacs-lint-snippet--form (cdr entry) own targets live (car declared) #'emit))
+          (pop declared)))
       (list :findings (vconcat comparisons (romacs-lint-snippet--group (nreverse items))) :truncated :false))))
 
 (defun romacs-lint-code (code)

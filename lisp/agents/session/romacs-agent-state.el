@@ -59,23 +59,24 @@
 due or running (`romacs-agent--releasing'): one a hold, however many
 admissions end in it.  One dropped unfired, as with `timer-list' bound
 around it, is set again."
-  (let ((timer (nth 3 romacs-agent--held)))
+  (let ((timer (romacs-agent--hold-timer romacs-agent--held)))
     (unless (and timer (or (eq romacs-agent--releasing romacs-agent--held) (memq timer timer-list)))
-      (setf (nth 3 romacs-agent--held) (run-at-time 0 nil #'romacs-agent--release)))))
+      (setf (romacs-agent--hold-timer romacs-agent--held)
+            (run-at-time 0 nil #'romacs-agent--release)))))
 
 (defun romacs-agent--hand-out (held)
   "Call each callback HELD answers with its answer, oldest first, and
 those answered meanwhile after them, each one's error or quit said, not
 passed on.  Should a callback leave by a throw, the answers after it
 stay held, before those that came meanwhile."
-  (while (nth 2 held)
-    (let ((answers (reverse (nth 2 held))))
-      (setf (nth 2 held) nil)
+  (while (romacs-agent--hold-answers held)
+    (let ((answers (reverse (romacs-agent--hold-answers held))))
+      (setf (romacs-agent--hold-answers held) nil)
       (unwind-protect
           (while answers
             (let ((each (pop answers)))
               (romacs-agent--call-guarded "an answer" (car each) (cdr each))))
-        (setf (nth 2 held) (nconc (nth 2 held) (nreverse answers)))))))
+        (cl-callf nconc (romacs-agent--hold-answers held) (nreverse answers))))))
 
 (defun romacs-agent--release ()
   "Let the hold go (`romacs-agent--held'), from its one timer, unless an
@@ -94,11 +95,12 @@ session told it changed, in order (`romacs-agent--run-held')."
             (romacs-agent--hand-out held)
             (setq romacs-agent--held nil done t)
             (romacs-agent--run-held
-             (append (reverse (nth 1 held))
-                     (mapcar (lambda (session) (lambda () (romacs-agent--changed session))) (reverse (nth 0 held))))))
+             (append (reverse (romacs-agent--hold-observers held))
+                     (mapcar (lambda (session) (lambda () (romacs-agent--changed session)))
+                             (reverse (romacs-agent--hold-sessions held))))))
         (unless done
           (let ((inhibit-quit t))
-            (setf (nth 3 held) nil)
+            (setf (romacs-agent--hold-timer held) nil)
             (when (zerop romacs-agent--admitting) (romacs-agent--release-later))))))))
 
 (defun romacs-agent--changed (session)
@@ -112,7 +114,7 @@ once, after their answers (`romacs-agent--held'); its summary is stale
 at once."
   (romacs-agent--summary-stale (romacs-agent-id session))
   (if romacs-agent--held
-      (cl-pushnew session (car romacs-agent--held))
+      (cl-pushnew session (romacs-agent--hold-sessions romacs-agent--held))
     (romacs-agent--raise session (list :type 'changed))))
 
 ;;; Session lookup, options and state queries

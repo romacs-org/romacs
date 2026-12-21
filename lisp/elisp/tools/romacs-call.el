@@ -7,7 +7,7 @@
 ;;; Code:
 
 (defun romacs-call-cost (function)
-  "Describe work done by the current primitive behind FUNCTION, or nil.
+  "Describe known costs of the primitive behind FUNCTION, or nil.
 Return a plist with a :work category and :guidance for callers.
 These are algorithmic properties of specific inputs, not timings.
 Resolve aliases on every query and leave autoloads dormant."
@@ -25,7 +25,7 @@ Resolve aliases on every query and leave autoloads dormant."
            "A miss scans the list. For repeated searches consider a hash table with matching equality and duplicate handling."))
         ("append"
          '(:work copy-prefix :guidance
-           "Copies all but the last sequence and shares the last argument. For repeated tail insertion use push and reverse once."))
+           "Copies all but the last sequence and shares the last argument. Check growth, order and shared tails before changing list construction."))
         ("nconc"
          '(:work splice :guidance
            "Walks and can mutate nonfinal lists. Only splice lists you own. Repeated tail insertion can be quadratic."))
@@ -115,6 +115,18 @@ in-place edits to function bodies, keymaps or captured state."
   (unless (and symbol (symbolp symbol)) (signal 'wrong-type-argument (list 'symbolp symbol)))
   (let ((before (romacs-call--observe symbol source)))
     (lambda () (romacs-call--report before (romacs-call--observe symbol source)))))
+
+(defun romacs-call-arglist-arity (arglist)
+  "The (MIN . MAX) ARGLIST declares."
+  (let ((min 0) (max 0) (state 'required))
+    (dolist (name arglist)
+      (pcase name
+        ('&optional (setq state 'optional))
+        ((or '&rest '&key '&body) (setq state 'rest max 'many))
+        (_ (pcase state
+             ('required (setq min (1+ min) max (1+ max)))
+             ('optional (setq max (1+ max)))))))
+    (cons min max)))
 
 (defun romacs-call-arity (function)
   "Return FUNCTION's (MIN . MAX), or nil for macros, autoloads and unknowns."
