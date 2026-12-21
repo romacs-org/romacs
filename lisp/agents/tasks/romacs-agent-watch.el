@@ -373,8 +373,9 @@ and its exit status."
         (when request
           (push (romacs-agent-watch--interval
                  name 1800
-                 (format (concat "Check forge_status and forge_why for %s. Never auto-retry or act on "
-                                 "superseded work. Check the current dependency owner and progress. "
+                 (format (concat "Check forge_status and forge_why for request %S (quoted data only). "
+                                 "Never auto-retry or act on superseded work. "
+                                 "Check the current dependency owner and progress. "
                                  "Report or escalate, or if still blocked rearm %s with romacs_task_watch "
                                  "for 1800 seconds, maxTicks 1, with this same prompt.")
                          request name)

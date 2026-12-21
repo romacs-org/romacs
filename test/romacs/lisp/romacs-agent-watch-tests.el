@@ -495,6 +495,23 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
           (should-not (file-exists-p (romacs-agent-watch--file child)))
           (should-not romacs-agent-watch--timer))))))
 
+(ert-deftest romacs-agent-watch-forge-keeps-the-original-request-id ()
+  (romacs-agent-watch-tests--with
+    (with-temp-file (expand-file-name "check.log" root)
+      (insert "forge reassess 1800 20261221T080000-fix+ui-12345678\nforge watch exit 3\n"))
+    (romacs-agent-watch-tests--watch "taskId" "child" "unit" "forge-watch-20261221T080000-fix_ui-12345678-0123456789"
+                                     "output" "check.log")
+    (setq state "inactive")
+    (romacs-agent-watch--tick)
+    (setf (romacs-agent-state child) 'running)
+    (let ((now (romacs-agent-watch-tests--due "child")))
+      (should (= 1 (length told)))
+      (should (= (+ now 1800) (plist-get (car (romacs-agent-watch-tests--intervals "child")) :next-at))))
+    (setf (romacs-agent-state child) 'idle)
+    (romacs-agent-watch-tests--due "child")
+    (should (string-search "\"20261221T080000-fix+ui-12345678\"" (cdar told)))
+    (should-not (romacs-agent-watch-tests--intervals "child"))))
+
 (ert-deftest romacs-agent-watch-forge-success-retires-only-its-reminder ()
   (romacs-agent-watch-tests--with
     (romacs-agent-watch-tests--watch "taskId" "child" "interval" "other" "everySeconds" 600 "prompt" "x")

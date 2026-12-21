@@ -100,12 +100,13 @@ the unit name to 120 characters and appends a state-specific hash."
     (save-match-data
       (when (and tail
                  (string-match
-                  (rx line-start "forge reassess 1800 " (group (+ (any "A-Za-z0-9_.-")))
+                  (rx line-start "forge reassess 1800 " (group (+ (not (any "\000-\040/\177"))))
                       "\nforge watch exit " (group (any "13")) string-end)
                   tail))
         (let* ((id (match-string 1 tail))
                (exit (match-string 2 tail))
-               (prefix (substring id 0 (min 120 (length id)))))
+               (prefix (replace-regexp-in-string "[^A-Za-z0-9_.-]" "_"
+                                                 (substring id 0 (min 120 (length id))))))
           (and (or (null record)
                    (and (equal (nth 1 record) "exited") (equal (nth 2 record) exit)))
                (string-match-p
