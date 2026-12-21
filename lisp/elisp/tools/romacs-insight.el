@@ -1,0 +1,172 @@
+;;; romacs-insight.el --- Recheck direct source calls in one VM -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; Keep source sites separate from current function cells.  A caller owns
+;; the recheck closure and can drop it to release the source and cell values.
+
+;;; Code:
+(require 'romacs-lint-snippet)
+
+(defun romacs-insight--binding (form own special)
+  "Record FORM's extra bindings in OWN and SPECIAL and return its function name."
+  (pcase form
+    (`(,(or 'defvar 'defvar-local 'defcustom 'defconst) ,(and name (pred symbolp)) . ,_)
+     (puthash name t special) nil)
+    (`(,(or 'defalias 'fset 'autoload) (,(or 'quote 'function) ,(and name (pred symbolp))) . ,_)
+     (puthash name 'opaque-alias own) name)
+    (`(cl-defsubst ,name . ,_) name)
+    (_ (romacs-lint--name form romacs-lint--function-binders))))
+
+(defun romacs-insight--read (text name)
+  "Select one direct top-level defun NAME and index bindings in TEXT."
+  ;; The snippet source reader flattens wrappers before returning forms.
+  ;; Keep original boundaries and conservatively reject even literal uses.
+  (when (or (string-match-p "#[0-9]+=" text) (string-search "\\N{" text))
+    (user-error "Omit reader labels and named character escapes"))
+  (pcase-let* ((`(,entries . ,problem) (romacs-lint-modules-read text))
+               (own (make-hash-table :test #'eq))
+               (special (make-hash-table :test #'eq))
+               (matches nil))
+    (when problem (user-error "%s" problem))
+    (let ((forms (romacs-lint-modules-flatten entries)))
+      (romacs-lint-snippet--index (list (list nil nil nil forms)) own)
+      (dolist (entry forms)
+        (when (eq name (romacs-insight--binding (cdr entry) own special))
+          (push entry matches))))
+    (unless (and name (= 1 (length matches)) (eq (cadar matches) 'defun)
+                 (memq (car matches) entries))
+      (user-error "Expected one direct defun of %s" name))
+    (dolist (term (cdddr (cdar matches)))
+      (when (memq (car-safe term) '(defvar defconst))
+        (romacs-lint--declared-variables term special)))
+    (list (caar matches) (cdar matches) own special)))
+
+(defun romacs-insight--resolve (name cells)
+  "Return (PATH . ENDPOINT), saving each cell on NAME's path in CELLS."
+  (let ((next name) (budget 32) path)
+    (while (and next (symbolp next))
+      (when (zerop budget) (user-error "Cyclic or long alias from %s" name))
+      (setq budget (1- budget))
+      (push next path)
+      (setq next (puthash next (symbol-function next) cells)))
+    (cons (nreverse path) next)))
+
+(defun romacs-insight--call (path argc fn local)
+  "Describe an ARGC call through PATH to FN, respecting LOCAL bindings."
+  (let* ((prim (and (not local) (subrp fn) (subr-name fn)))
+         (effect (and prim (romacs-lint--effect fn)))
+         (work (and prim (plist-get (romacs-call-cost fn) :work)))
+         (why (cond (local 'source-binding)
+                    ((null fn) 'unbound)
+                    ((autoloadp fn) 'autoload)
+                    ((member prim '("funcall" "apply" "eval")) 'dynamic-target)
+                    ((not prim) 'opaque-nonprimitive)
+                    ((not effect) 'unclassified-primitive))))
+    (list :name (car path) :argc argc :path path :primitive prim
+          :effect (or effect 'unknown) :work (or work 'unknown) :unknown why)))
+
+(defun romacs-insight--site (head argc own cells emit)
+  "Report HEAD with ARGC arguments via EMIT and choose how to walk it.
+OWN holds source bindings.  CELLS records the separate image path."
+  (pcase-let* ((`(,path . ,fn) (romacs-insight--resolve head cells))
+               (local (cl-some (lambda (sym) (gethash sym own)) path)))
+    (cond
+     ((eq local 'opaque-alias)
+      (funcall emit (list 'source-alias head :image-path path)) nil)
+     ((or (eq local 'macro) (and (not local) (macrop fn)))
+      (let ((surface (and (not local) (memq head '(when unless)))))
+        (funcall emit (list (if surface 'surface-macro 'unexpanded) path))
+        (and surface 'arguments)))
+     ((and (not local) (special-form-p head)) 'special)
+     (t (funcall emit (list 'call (romacs-insight--call path argc fn local)))
+        (if (or local fn (zerop argc)) 'arguments
+          ;; An unresolved head may turn out to be a macro.
+          (funcall emit (list 'omitted 'unresolved-arguments path)) nil)))))
+
+(defun romacs-insight--hints (form own calls)
+  "Restrict loop hints for FORM to matching primitive CALLS outside OWN."
+  (let ((verified (make-hash-table :test #'eq)) hints)
+    (dolist (call calls)
+      (let ((op (plist-get call :name)))
+        (when (equal (symbol-name op) (plist-get call :primitive))
+          (puthash op t verified))))
+    (romacs-lint-complexity-check
+     form own
+     (lambda (_rule _level op advice)
+       (when (gethash op verified) (push (list op advice) hints))))
+    (nreverse hints)))
+
+(defun romacs-insight--observe (text name cells)
+  "Observe direct calls in NAME's source TEXT and record image CELLS."
+  (pcase-let* ((`(,line ,form ,own ,special) (romacs-insight--read text name))
+               (root (car (romacs-insight--resolve name cells)))
+               (calls nil) (gaps nil) (state nil) (skip nil))
+    (cl-labels ((visit (site env known special emit)
+                  (pcase (romacs-insight--site (car site) (length (cdr site)) own cells emit)
+                    ('arguments
+                     (dolist (term (cdr site)) (romacs-lint--walk term env known special emit)))
+                    ('special (romacs-lint--walk-call site env known special emit))))
+                (emit (event)
+                  (pcase (car event)
+                    ('call (push (cadr event) calls))
+                    ('state (unless state (push '(state-access) gaps) (setq state t)))
+                    ('surface-macro (push event gaps))
+                    ((or 'source-alias 'unexpanded 'omitted)
+                     (push event gaps) (setq skip t)))))
+      (let ((romacs-lint--unexpanded own)
+            (romacs-lint--direct-site #'visit))
+        (when (equal (romacs-lint--cookie text) "nil") (emit '(state)))
+        (romacs-lint--walk-lambda (nth 2 form) (cdddr form) nil nil special #'emit)))
+    (setq calls (nreverse calls))
+    (list :scope 'direct-source :name name :line line :image-path root
+          :source-image-link 'unverified :calls calls :gaps (nreverse gaps)
+          :coverage (if skip 'partial 'direct-sites)
+          :loop-hints (if skip 'unchecked (romacs-insight--hints form own calls))
+          :callbacks 'unknown :total-cost 'unknown :function-effect 'unknown)))
+
+(defun romacs-insight--check (source name report cells now)
+  "Compare fresh NOW with SOURCE, saved CELLS and NAME's previous REPORT."
+  (let ((edited (not (equal source now))) changed)
+    (maphash (lambda (sym fn)
+               (unless (eq fn (symbol-function sym)) (push sym changed)))
+             cells)
+    (cond
+     ((or edited changed) (list :status 'stale :source-changed edited :cells changed))
+     ((not (equal report (romacs-insight--observe now name (make-hash-table :test #'eq))))
+      '(:status stale :reason observations-changed))
+     (t (list :status 'current-in-scope :coverage (plist-get report :coverage))))))
+
+(defun romacs-insight--copy (value)
+  "Copy lists and strings in a public report VALUE."
+  (cond ((consp value) (mapcar #'romacs-insight--copy value))
+        ((stringp value) (copy-sequence value))
+        (t value)))
+
+(defun romacs-insight-inspect (text name)
+  "Inspect one top-level defun named NAME in TEXT.  Return (REPORT . RECHECK).
+NAME is a symbol.  Use ordinary source without reader labels or named
+character escapes.  No source forms are executed or macros expanded.
+REPORT lists syntactic :calls, conditional primitive :work, declared
+primitive :effect and :gaps.  Loop hints apply by operator.  Callbacks
+and arguments of unresolved heads are outside the walk.  Total cost,
+function effect and the link between source and image remain unverified.
+
+Call RECHECK with fresh text from the same origin in this VM.  Its :status
+is `current-in-scope' for equal text, identical observed function cells
+and matching observations, `stale' for a change or `unknown' on error.
+When :coverage is `partial', omitted bodies in :gaps remain unchecked.
+It cannot detect intervening changes since restored, hidden bindings or
+transitive callees.  Alias paths are limited to 32 symbols."
+  (let* ((source (substring-no-properties text))
+         (cells (make-hash-table :test #'eq))
+         (report (save-match-data (romacs-insight--observe source name cells))))
+    (cons (romacs-insight--copy report)
+          (lambda (now)
+            (save-match-data
+              (condition-case err
+                  (romacs-insight--check source name report cells now)
+                (error (list :status 'unknown :reason (car err)))))))))
+
+(provide 'romacs-insight)
+;;; romacs-insight.el ends here
