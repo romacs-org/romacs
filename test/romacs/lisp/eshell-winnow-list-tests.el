@@ -18,14 +18,16 @@
 (ert-deftest eshell-winnow-list-excludes-and-requires-every-predicate ()
   (let (calls)
     (should (equal (eshell-winnow-list
-                    '("a1" "b2" "a3" "a22")
+                    '("a1" "b2" "b1" "a4" "a3" "a22")
                     "2\\'"
                     (list (lambda (f) (push (list 'first f) calls)
                             (string-prefix-p "a" f))
-                          (lambda (f) (push (list 'second f) calls) t)))
+                          (lambda (f) (push (list 'second f) calls)
+                            (not (equal f "a4")))))
                    '("a1" "a3")))
     (should (equal (nreverse calls)
-                   '((first "a1") (second "a1") (first "a3") (second "a3"))))))
+                   '((first "a1") (second "a1") (first "b1")
+                     (first "a4") (second "a4") (first "a3") (second "a3"))))))
 
 (ert-deftest eshell-winnow-list-without-predicates-keeps-all-but-excluded ()
   (should (equal (eshell-winnow-list '("x" "y" "z") "y") '("x" "z")))
