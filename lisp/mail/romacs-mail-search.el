@@ -20,6 +20,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
+(require 'romacs-desktop-view)
 (require 'romacs-mail-find)
 (require 'romacs-working)
 (require 'romacs-rows)
@@ -349,13 +350,14 @@ list's filter stay."
                                   :where where :args args))))
     (setq romacs-mail-search--source source)
     (romacs-mail-search--fit-columns)
-    (romacs-list-rows-show source)))
+    (romacs-list-rows-show source nil (plist-get (romacs-desktop-view-settle) :spot))))
 
 (defun romacs-mail-search--handle-reply (query live filter result err)
   "Handle the current `search' reply RESULT/ERR for QUERY, LIVE, and FILTER."
   (setq romacs-mail-search--pending nil romacs-mail-search--pending-filter nil)
   (force-mode-line-update)
   (cond
+   ((romacs-mail-search--refused-p err))
    ((and err live) (when romacs-mail-search--on-reply (funcall romacs-mail-search--on-reply nil)))
    (err (romacs-mail--notify (format "Search error: %s" (or (gethash "message" err) "unknown")) 'error)
         (let ((fallback (or (and romacs-mail-search--slot-dirty romacs-mail-search--query)
@@ -583,7 +585,8 @@ It persists in the image, as `romacs-option-save' does."
   (let ((query (or romacs-mail-search--pending romacs-mail-search--query romacs-mail-search--base-query))
         (filter (cond (romacs-mail-search--pending romacs-mail-search--pending-filter)
                       (romacs-mail-search--query romacs-mail-search--filter))))
-    (when query (romacs-mail-search--run query nil filter))))
+    (unless (romacs-desktop-view-refill)
+      (when query (romacs-mail-search--run query nil filter)))))
 
 (defun romacs-mail-search--with-last-message (action)
   "Fetch the thread at point asynchronously and pass its last message to ACTION."
@@ -669,7 +672,8 @@ It persists in the image, as `romacs-option-save' does."
   "Major mode for paged mail thread search results.
 \\{romacs-mail-search-mode-map}"
   :interactive nil
-  (setq-local romacs-list-rows-columns romacs-mail-search--columns
+  (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              romacs-list-rows-columns romacs-mail-search--columns
               romacs-list-rows-filter-command #'romacs-mail-search-filter
               truncate-string-ellipsis "…"
               romacs-mail-target-function #'romacs-mail-search--target
@@ -693,6 +697,29 @@ It persists in the image, as `romacs-option-save' does."
   (with-current-buffer (window-buffer window)
     (when (and romacs-mail-search--source (romacs-mail-search--fit-columns))
       (romacs-list-rows-redraw))))
+
+;;; Across a restart
+
+(defun romacs-mail-search--recipe ()
+  "What a restart keeps of this search and the thread at point, nil for a preview."
+  (when romacs-mail-search--base-query
+    (list romacs-mail-search--base-query
+          :filter (if romacs-mail-search--pending romacs-mail-search--pending-filter romacs-mail-search--filter)
+          :spot (romacs-list-rows-spot))))
+(defun romacs-mail-search--fill (query how)
+  "Search QUERY again in this restored list, narrowed as HOW says."
+  (setq romacs-mail-search--base-query query)
+  (let ((filter (plist-get how :filter)))
+    (romacs-mail-search--run (romacs-mail-find-combine-query query filter) nil filter)))
+(defun romacs-mail-search--refused-p (err)
+  "Explain why this restored list has no rows, if so: ERR, or no index to read."
+  (when-let* (((romacs-desktop-view-recipe))
+              (why (cond (err (format "Mail could not be searched: %s" (or (gethash "message" err) "unknown error")))
+                         ((not (romacs-mail-index-db)) "The mail index cannot be opened: it is missing or unreadable."))))
+    (romacs-desktop-view-explain why)
+    t))
+(romacs-desktop-view-define 'romacs-mail-search-mode
+  :save #'romacs-mail-search--recipe :fill #'romacs-mail-search--fill :refresh #'romacs-mail-search-refresh)
 
 ;;; Searching as the query is typed
 
@@ -758,7 +785,8 @@ completed: people by name for `from:' and `to:', tags, folders, dates."
          (buf (or (romacs-mail-search--adopt-preview q name)
                   (let ((buf (get-buffer-create name)))
                     (with-current-buffer buf
-                      (unless (derived-mode-p 'romacs-mail-search-mode) (romacs-mail-search-mode))
+                      (when (or (romacs-desktop-view-recipe) (not (derived-mode-p 'romacs-mail-search-mode)))
+                        (romacs-mail-search-mode))
                       (setq romacs-mail-search--base-query q)
                       (romacs-mail-search--run q))
                     buf))))

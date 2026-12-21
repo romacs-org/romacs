@@ -1,0 +1,84 @@
+;;; romacs-mail-desktop.el --- Mail found again by its Message-ID  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+;; The mail views survive a restart as recipes (romacs-desktop-view.el): a
+;; query, a thread or a message, never its text.  The index numbers threads
+;; and messages, and may have been built again since, so trees and message
+;; views save Message-IDs too: their recipes are
+;;
+;;   ((THREAD MESSAGE-ID . REST) . (:row MESSAGE-ID ...))
+;;
+;; and a reply with neither message is explained, never shown.  Reading a
+;; restored view changes no tag.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'romacs-desktop-view)
+
+(defun romacs-mail-desktop-name (message)
+  "MESSAGE's Message-ID, or nil."
+  (when-let* ((name (and message (gethash "message_id" message))) ((stringp name))) name))
+
+(defun romacs-mail-desktop-find (messages name)
+  "The index's number for the one of MESSAGES whose Message-ID is NAME, or nil."
+  (when-let* ((name) (message (seq-find (lambda (m) (equal (romacs-mail-desktop-name m) name)) messages)))
+    (gethash "id" message)))
+
+(defun romacs-mail-desktop--refusal (recipe messages err)
+  "Why MESSAGES, a reply that came with the error ERR, are not what RECIPE
+was saved from; nil when they are."
+  (pcase-let ((`((,_thread ,name . ,_) . ,how) recipe))
+    (cond (err (format "Mail could not be read: %s" (or (gethash "message" err) "unknown error")))
+          ((not (or (romacs-mail-desktop-find messages name)
+                    (romacs-mail-desktop-find messages (plist-get how :row))))
+           "This mail was not found: it was deleted or moved, or the mail index has numbered it anew."))))
+
+(defun romacs-mail-desktop-verified (messages err)
+  "How this restored view was left, once its reply, MESSAGES or ERR, is the
+mail it was saved from.  Else explain why not and return nil."
+  (if-let* ((why (romacs-mail-desktop--refusal (romacs-desktop-view-recipe) messages err)))
+      (progn (romacs-desktop-view-explain why) nil)
+    (romacs-desktop-view-settle)))
+
+(defun romacs-mail-desktop-thread ()
+  "The number of the thread this buffer was restored for and has not yet
+verified, or nil."
+  (car-safe (car (romacs-desktop-view-recipe))))
+
+;;; Messages in a buffer that shows several
+
+(defun romacs-mail-desktop--start (id)
+  "Where message ID starts in this buffer, or nil."
+  (and id (text-property-any (point-min) (point-max) 'romacs-mail-message-id id)))
+
+(defun romacs-mail-desktop-place (messages expanded)
+  "How MESSAGES show here: (:open MESSAGE-IDS :row MESSAGE-ID :line N), those
+the table EXPANDED has open, then point's message and its line there."
+  (let* ((id (get-text-property (point) 'romacs-mail-message-id))
+         (start (romacs-mail-desktop--start id)))
+    (list :open (cl-loop for message in messages
+                         when (gethash (gethash "id" message) expanded)
+                         collect (romacs-mail-desktop-name message))
+          :row (romacs-mail-desktop-name (seq-find (lambda (m) (eql (gethash "id" m) id)) messages))
+          :line (and start (count-lines start (pos-bol))))))
+
+(defun romacs-mail-desktop-expanded (messages place)
+  "The table of those of MESSAGES that PLACE (`romacs-mail-desktop-place')
+has open."
+  (let ((table (make-hash-table :test #'eql)))
+    (dolist (name (plist-get place :open) table)
+      (when-let* ((id (romacs-mail-desktop-find messages name))) (puthash id t table)))))
+
+(defun romacs-mail-desktop-goto (messages place)
+  "Move to PLACE among MESSAGES: its message's start when it is shorter now."
+  (when-let* ((id (romacs-mail-desktop-find messages (plist-get place :row)))
+              (start (romacs-mail-desktop--start id)))
+    (goto-char start)
+    (forward-line (or (plist-get place :line) 0))
+    (romacs-desktop-view-goto (if (eql (get-text-property (point) 'romacs-mail-message-id) id) (point) start))))
+
+(provide 'romacs-mail-desktop)
+;;; romacs-mail-desktop.el ends here

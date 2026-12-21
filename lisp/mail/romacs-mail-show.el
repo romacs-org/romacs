@@ -18,6 +18,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
+(require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
 (require 'romacs-mail-html)
 (require 'romacs-mail-message)
@@ -385,16 +386,28 @@ When MARK-READ is non-nil, remove `unread' if any message shown is unread."
     (let ((buf (current-buffer))
           (gen (cl-incf romacs-mail-show--generation))
           (one romacs-mail-show--message-id))
-      (setq romacs-mail-show--thread-id thread-id)
+      ;; A restored view has a thread once its reply is verified.
+      (unless (romacs-desktop-view-recipe) (setq romacs-mail-show--thread-id thread-id))
       (romacs-mail-request
        "show" (if one (romacs-agent-rpc-object "message" one) (romacs-agent-rpc-object "thread" thread-id))
        (lambda (result err)
          (when (buffer-live-p buf)
            (with-current-buffer buf
              (when (= romacs-mail-show--generation gen)
-               (if err
-                   (romacs-mail--notify (format "Show failed: %s" (or (gethash "message" err) "error")) 'error)
-                 (romacs-mail-show--apply-fetch thread-id one mark-read result))))))))))
+               (cond
+                ((romacs-desktop-view-recipe) (romacs-mail-show--restored thread-id one result err))
+                (err (romacs-mail--notify (format "Show failed: %s" (or (gethash "message" err) "error")) 'error))
+                (t (romacs-mail-show--apply-fetch thread-id one mark-read result)))))))))))
+
+(defun romacs-mail-show--restored (thread one result err)
+  "Show RESULT, THREAD's or message ONE's reply or its error ERR, if it is
+the mail this restored view was saved from.  Unread mail stays unread."
+  (let ((msgs (and (null err) (append (gethash "messages" result) nil))))
+    (when-let* ((how (romacs-mail-desktop-verified msgs err)))
+      (setq romacs-mail-show--thread-id thread
+            romacs-mail-show--expanded (romacs-mail-desktop-expanded msgs how))
+      (romacs-mail-show--apply-fetch thread one nil result)
+      (romacs-mail-desktop-goto msgs how))))
 
 (defun romacs-mail-show--refresh-buffers (&optional ids)
   "Refresh open thread buffers matching thread IDS, or all when IDS is nil."
@@ -665,7 +678,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
 (defun romacs-mail-show-refresh ()
   "Reload the current thread from the daemon, clearing the decode cache."
   (interactive nil romacs-mail-show-mode)
-  (when romacs-mail-show--thread-id
+  (when (and (not (romacs-desktop-view-refill)) romacs-mail-show--thread-id)
     (when romacs-mail-show--body-cache (clrhash romacs-mail-show--body-cache))
     (romacs-mail-show--fetch romacs-mail-show--thread-id nil)))
 
@@ -723,11 +736,23 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
   "Major mode for viewing a mail thread.
 \\{romacs-mail-show-mode-map}"
   :interactive nil
-  (setq-local word-wrap t
+  (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              word-wrap t
               truncate-lines nil
               romacs-mail-target-function #'romacs-mail-show--target
               romacs-mail-show--body-cache (make-hash-table :test #'eql)
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh))))
+
+;; Across a restart: `romacs-mail-show--restored' takes the reply.
+(romacs-desktop-view-define 'romacs-mail-show-mode
+  :save (lambda ()
+          (when-let* ((name (romacs-mail-desktop-name (car romacs-mail-show--messages))))
+            `((,romacs-mail-show--thread-id ,name ,romacs-mail-show--message-id) :terms ,romacs-mail-show-terms
+              ,@(romacs-mail-desktop-place romacs-mail-show--messages romacs-mail-show--expanded))))
+  :fill (lambda (what how)
+          (setq romacs-mail-show--message-id (nth 2 what) romacs-mail-show-terms (plist-get how :terms))
+          (romacs-mail-show--fetch (car what)))
+  :refresh #'romacs-mail-show-refresh)
 
 ;;;###autoload
 (defun romacs-mail-show (thread-id &optional query single terms)
@@ -745,7 +770,7 @@ With KEEP-UNREAD leave unread messages unread; mark TERMS when non-nil."
   (interactive "nThread ID: ")
   (let ((buf (get-buffer-create (format "*romacs-mail-thread: %s*" thread-id))))
     (with-current-buffer buf
-      (unless (derived-mode-p 'romacs-mail-show-mode)
+      (when (or (romacs-desktop-view-recipe) (not (derived-mode-p 'romacs-mail-show-mode)))
         (romacs-mail-show-mode))
       (setq romacs-mail-show--expanded nil romacs-mail-show--messages nil
             romacs-mail-show-terms terms
@@ -759,7 +784,7 @@ With KEEP-UNREAD leave unread messages unread; mark TERMS when non-nil."
 TERMS marked (`romacs-mail-show-terms').  OPS is the plist of tree callbacks
 (:step :last-p :target :read).  Marks the message read once it shows."
   (with-current-buffer buffer
-    (unless (derived-mode-p 'romacs-mail-show-mode)
+    (when (or (romacs-desktop-view-recipe) (not (derived-mode-p 'romacs-mail-show-mode)))
       (romacs-mail-show-mode))
     (setq romacs-mail-show--tree tree
           romacs-mail-show-terms terms)

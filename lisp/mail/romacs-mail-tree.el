@@ -27,6 +27,7 @@
 (require 'keymap-popup)
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
+(require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
 (require 'romacs-mail-show)
@@ -145,23 +146,28 @@
   "Fetch this tree's rows; FIRST places point on the first unread row."
   (let ((buf (current-buffer))
         (gen (cl-incf romacs-mail-tree--generation))
+        (thread (or romacs-mail-tree--thread-id (romacs-mail-desktop-thread)))
         (req-query romacs-mail-tree--query))
     (romacs-mail-request
      "tree" (if req-query
-                (romacs-agent-rpc-object "thread" romacs-mail-tree--thread-id
+                (romacs-agent-rpc-object "thread" thread
                                          "query" req-query
                                          "utc_offset" (or (car (current-time-zone)) 0))
-              (romacs-agent-rpc-object "thread" romacs-mail-tree--thread-id))
+              (romacs-agent-rpc-object "thread" thread))
      (lambda (result err)
        (when (buffer-live-p buf)
          (with-current-buffer buf
            (when (= romacs-mail-tree--generation gen)
-             (if err
-                 (romacs-mail--notify (format "Tree failed: %s" (or (gethash "message" err) "error")) 'error)
-               (setq romacs-mail-tree--truncated (eq (gethash "truncated" result) t))
-               (when (equal req-query romacs-mail-tree--query)
-                 (romacs-mail-tree--take-matches result))
-               (romacs-mail-tree--apply (gethash "rows" result) first)))))))))
+             (cond ((romacs-desktop-view-recipe) (romacs-mail-tree--restored thread result err))
+                   (err (romacs-mail--notify (format "Tree failed: %s" (or (gethash "message" err) "error")) 'error))
+                   (t (romacs-mail-tree--take-reply result first req-query))))))))))
+
+(defun romacs-mail-tree--take-reply (result first query)
+  "Show the `tree' RESULT for QUERY; FIRST places point on the first unread row."
+  (setq romacs-mail-tree--truncated (eq (gethash "truncated" result) t))
+  (when (equal query romacs-mail-tree--query)
+    (romacs-mail-tree--take-matches result))
+  (romacs-mail-tree--apply (gethash "rows" result) first))
 
 (defun romacs-mail-tree--take-matches (result)
   "Keep the search's matches and terms a `tree' RESULT gives."
@@ -611,7 +617,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "Fetch the tree again."
   (interactive nil romacs-mail-tree-mode)
   (setq romacs-mail-tree--own-changes 0)
-  (romacs-mail-tree--fetch))
+  (unless (romacs-desktop-view-refill) (romacs-mail-tree--fetch)))
 (defun romacs-mail-tree-toggle-view ()
   "Show this thread flat, every message in one buffer."
   (interactive nil romacs-mail-tree-mode)
@@ -683,7 +689,8 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "Major mode for viewing a mail thread as a tree.
 \\{romacs-mail-tree-mode-map}"
   :interactive nil
-  (setq-local romacs-list-rows-columns romacs-mail-tree--columns
+  (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              romacs-list-rows-columns romacs-mail-tree--columns
               romacs-list-rows-filter-command #'romacs-mail-tree-filter
               truncate-string-ellipsis "…"
               romacs-mail-target-function #'romacs-mail-tree--target
@@ -695,12 +702,44 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (add-hook 'post-command-hook #'romacs-mail-tree--mark-ancestors nil t)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-tree--mark-ancestors nil t))
 
+;;; Across a restart
+
+(defun romacs-mail-tree--recipe ()
+  "What a restart keeps: the thread, how it is narrowed, the message at point."
+  (when-let* ((thread romacs-mail-tree--thread-id)
+              ((> (length romacs-mail-tree--rows) 0))
+              (name (romacs-mail-desktop-name (aref romacs-mail-tree--rows 0))))
+    (list (list thread name)
+          :query romacs-mail-tree--query :filter romacs-mail-tree--filter :only romacs-mail-tree--only
+          :row (romacs-mail-desktop-name (gethash (romacs-mail-tree--id-at-point) romacs-mail-tree--by-id)))))
+
+(defun romacs-mail-tree--fill (_thread how)
+  "Fetch this restored tree, HOW's search marked."
+  (setq romacs-mail-tree--query (plist-get how :query))
+  (romacs-mail-tree--fetch t))
+
+(defun romacs-mail-tree--restored (thread result err)
+  "Show RESULT, THREAD's `tree' reply or its error ERR, in this restored
+tree if it is the thread that was saved."
+  (let ((rows (and (null err) (gethash "rows" result))))
+    (when-let* ((how (romacs-mail-desktop-verified rows err)))
+      (setq romacs-mail-tree--thread-id thread
+            romacs-mail-tree--only (plist-get how :only))
+      (romacs-mail-tree--take-reply result t romacs-mail-tree--query)
+      (when-let* ((id (romacs-mail-desktop-find rows (plist-get how :row))))
+        (romacs-mail-tree--goto id t))
+      (romacs-desktop-view-goto (point))
+      (romacs-mail-tree--set-filter (plist-get how :filter)))))
+
+(romacs-desktop-view-define 'romacs-mail-tree-mode
+  :save #'romacs-mail-tree--recipe :fill #'romacs-mail-tree--fill :refresh #'romacs-mail-tree-refresh)
+
 (defun romacs-mail-tree--find-buffer (thread-id)
-  "Return the live `romacs-mail-tree-mode' buffer for THREAD-ID, or nil."
+  "Return the `romacs-mail-tree-mode' buffer for THREAD-ID, or nil."
   (cl-find-if (lambda (b)
                 (with-current-buffer b
                   (and (derived-mode-p 'romacs-mail-tree-mode)
-                       (eql romacs-mail-tree--thread-id thread-id))))
+                       (eql (or romacs-mail-tree--thread-id (romacs-mail-desktop-thread)) thread-id))))
               (buffer-list)))
 
 ;;;###autoload
@@ -711,7 +750,7 @@ QUERY, the search it was found by, marks the messages it matches."
   (let ((buf (or (romacs-mail-tree--find-buffer thread-id)
                  (get-buffer-create (format "*romacs-mail-tree: %s*" thread-id)))))
     (with-current-buffer buf
-      (unless (derived-mode-p 'romacs-mail-tree-mode)
+      (when (or (romacs-desktop-view-recipe) (not (derived-mode-p 'romacs-mail-tree-mode)))
         (romacs-mail-tree-mode))
       (setq romacs-mail-tree--thread-id thread-id
             romacs-mail-tree--query (and query (not (member (string-trim query) '("" "*"))) query)
