@@ -211,4 +211,47 @@ the rows the store answers, `reads' the store reads, `drawn' row draws."
     (should-not romacs-agent-board--store-timer)
     (should (= (length reads) 5))))
 
+(ert-deftest romacs-agent-board-store-batches-read-disk-after-paint-while-shown ()
+  (romacs-agent-board-store-tests--with
+    (romacs-agent-board--show)
+    (romacs-agent-board-store-tests--after-paint)
+    ;; Another process asked for attention: a local batch shows it after paint.
+    (setq stored (list (romacs-agent-board-store-tests--row "ext" 1e9)))
+    (run-hooks 'romacs-agent-ui-changed-hook)
+    (should (equal reads '(64)))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (member "ext" (romacs-agent-board-store-tests--ids)))
+    ;; Batches while a read runs collapse into one more read, which
+    ;; asks for none itself.
+    (setq during (lambda () (dotimes (_ 3) (run-hooks 'romacs-agent-ui-changed-hook))))
+    (run-hooks 'romacs-agent-ui-changed-hook)
+    (romacs-agent-board-store-tests--after-paint)
+    (romacs-agent-board-store-tests--after-paint)
+    (should-not romacs-agent-board--store-timer)
+    (should (equal reads '(64 64 64 64)))
+    ;; Hidden, a batch reads nothing.
+    (cl-letf (((symbol-function 'romacs-agent-board--shown) #'ignore))
+      (run-hooks 'romacs-agent-ui-changed-hook))
+    (should-not romacs-agent-board--store-timer)
+    ;; A filter reads everything itself: no window read after paint.
+    (setq romacs-agent-board--words '("ext"))
+    (run-hooks 'romacs-agent-ui-changed-hook)
+    (should-not romacs-agent-board--store-timer)))
+
+(ert-deftest romacs-agent-board-store-back-to-local-reads-after-paint ()
+  (romacs-agent-board-store-tests--with
+    (setq stored (list (romacs-agent-board-store-tests--row "old" 1e9)))
+    ;; A remote board, disconnected, shows this editor's sessions again.
+    (let ((remote (make-symbol "remote")))
+      (cl-letf (((symbol-function 'romacs-agent-board--full-needed-p) (lambda (source) (eq source remote))))
+        (setq romacs-agent-board-source remote)
+        (romacs-agent-board--refresh)
+        (should-not romacs-agent-board--store-timer)
+        (setq romacs-agent-board-source romacs-agent-log-local)
+        (romacs-agent-board--refresh)))
+    (should (null reads))
+    (romacs-agent-board-store-tests--after-paint)
+    (should (equal reads '(64)))
+    (should (member "old" (romacs-agent-board-store-tests--ids)))))
+
 ;;; romacs-agent-board-store-tests.el ends here

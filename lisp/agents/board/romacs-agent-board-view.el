@@ -648,10 +648,11 @@ Unfiltered local opens list `romacs-agent-board--window-size' (default
 ;;; Reading the store after paint
 
 (defun romacs-agent-board--refresh-soon (buffer)
-  "Read BUFFER's store window once the board has painted: one read pending."
+  "Read BUFFER's store window once the board has painted: one read pending.
+A full view (filter, Settled) has read everything already."
   (with-current-buffer buffer
     (when (and (romacs-agent-board--after-paint-p)
-               (romacs-agent-log-local-source-p romacs-agent-board-source))
+               (not (romacs-agent-board--full-needed-p romacs-agent-board-source)))
       (pcase romacs-agent-board--store-timer
         ('nil (setq romacs-agent-board--store-timer
                     (run-with-idle-timer 0 nil #'romacs-agent-board--store-refresh buffer)))
@@ -682,7 +683,7 @@ Return `outdated' when a newer read was kept meanwhile."
       (let ((source romacs-agent-board-source)
             (epoch romacs-agent-board--store-epoch)
             (target (or romacs-agent-board--window-size romacs-agent-board-window-limit)))
-        (when (and (romacs-agent-log-local-source-p source) (integerp target))
+        (when (and (not (romacs-agent-board--full-needed-p source)) (integerp target))
           (let ((read (romacs-agent-board--store-rows source target)))
             (when (and (buffer-live-p buffer) (eq source (buffer-local-value 'romacs-agent-board-source buffer)))
               (with-current-buffer buffer
@@ -747,11 +748,14 @@ On REFRESH keep unchanged rows of the same source and layout."
     buffer))
 
 (defun romacs-agent-board--refresh ()
-  "Invalidate the listing and draw it again while the board shows."
+  "Invalidate the listing and draw it again while the board shows, then
+read the store after paint: what changed on disk shows too."
   (let ((shown (romacs-agent-board--shown)))
     (when-let* ((buffer (or shown (get-buffer romacs-agent-board--name))))
       (with-current-buffer buffer (setq romacs-agent-board--listing nil))
-      (when shown (romacs-agent-board--render buffer nil t)))))
+      (when shown
+        (romacs-agent-board--render buffer nil t)
+        (romacs-agent-board--refresh-soon buffer)))))
 
 (defun romacs-agent-board--redraw (&optional listing-changed)
   "Draw the board, keeping unchanged rows; make the listing again when
