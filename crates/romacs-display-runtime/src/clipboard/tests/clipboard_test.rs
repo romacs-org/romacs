@@ -157,3 +157,165 @@ fn reply(answers: &crossbeam_channel::Receiver<crate::thread_comm::Fact>, reques
         other => panic!("expected the answer to {request}, got {other:?}"),
     }
 }
+
+/// A mixed offer: text, PNG and TIFF at once.
+struct MixedOfferClipboard {
+    png: Vec<u8>,
+    deadlines: Sender<std::time::Instant>,
+}
+
+impl ClipboardBackend for MixedOfferClipboard {
+    fn set_text(&mut self, _selection: ClipboardSelection, _text: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+        Ok(text_policy::TextRead::Text("caption".to_owned()))
+    }
+
+    fn offer(&mut self, _selection: ClipboardSelection, deadline: std::time::Instant) -> Result<ClipboardOffer, String> {
+        let _ = self.deadlines.send(deadline);
+        Ok(ClipboardOffer {
+            mimes: vec!["text/plain;charset=utf-8".to_owned(), "image/png".to_owned(), "image/tiff".to_owned()],
+        })
+    }
+
+    fn read_image(
+        &mut self,
+        _selection: ClipboardSelection,
+        request: &ImageRequest,
+        deadline: std::time::Instant,
+    ) -> Result<ImageRead, String> {
+        let _ = self.deadlines.send(deadline);
+        Ok(if request.matches("image/png") {
+            request.answer("image/png", self.png.clone())
+        } else {
+            ImageRead::NotOffered
+        })
+    }
+}
+
+fn mixed_service(png: Vec<u8>) -> (ClipboardService, crossbeam_channel::Receiver<crate::thread_comm::Fact>, crossbeam_channel::Receiver<std::time::Instant>) {
+    let (answers, result) = crossbeam_channel::unbounded();
+    let (deadlines, seen) = crossbeam_channel::unbounded();
+    (ClipboardService::with_backend(MixedOfferClipboard { png, deadlines }, answers), result, seen)
+}
+
+fn read_image(mime: &str, max_bytes: usize, request: u64) -> ClipboardCommand {
+    ClipboardCommand::ReadImage {
+        selection: ClipboardSelection::Clipboard,
+        mime: mime.to_owned(),
+        max_bytes,
+        expires_at: std::time::Instant::now() + Duration::from_secs(5),
+        request,
+    }
+}
+
+#[test]
+fn a_mixed_offer_keeps_text_for_text_reads_and_reports_every_type() {
+    let (service, result, _) = mixed_service(vec![0x89, b'P', b'N', b'G']);
+    service.submit(ClipboardCommand::GetText {
+        selection: ClipboardSelection::Clipboard,
+        expires_at: std::time::Instant::now() + Duration::from_secs(5),
+        request: 1,
+    });
+    service.submit(ClipboardCommand::Offers {
+        selection: ClipboardSelection::Clipboard,
+        expires_at: std::time::Instant::now() + Duration::from_secs(5),
+        request: 2,
+    });
+    assert_eq!(reply(&result, 1), Reply::Text(Ok(Some("caption".to_owned()))));
+    assert_eq!(
+        reply(&result, 2),
+        Reply::Offers(Ok(vec![
+            "text/plain;charset=utf-8".to_owned(),
+            "image/png".to_owned(),
+            "image/tiff".to_owned()
+        ]))
+    );
+}
+
+#[test]
+fn an_image_read_returns_the_owners_bytes_unchanged() {
+    let png = vec![0x89, b'P', b'N', b'G', 0, 0xff];
+    let (service, result, seen) = mixed_service(png.clone());
+    let command = read_image("image/png", 1024, 3);
+    let ClipboardCommand::ReadImage { expires_at, .. } = &command else { unreachable!() };
+    let expires_at = *expires_at;
+    service.submit(command);
+    assert_eq!(reply(&result, 3), Reply::Image(Ok(Some(png))));
+    assert_eq!(seen.recv().unwrap(), expires_at, "the native read is bounded by the request's own deadline");
+}
+
+#[test]
+fn an_unoffered_image_type_is_absence_not_failure() {
+    let (service, result, _) = mixed_service(vec![1]);
+    service.submit(read_image("image/jpeg", 1024, 4));
+    assert_eq!(reply(&result, 4), Reply::Image(Ok(None)));
+}
+
+#[test]
+fn an_oversized_image_is_refused_whole() {
+    let (service, result, _) = mixed_service(vec![0; 9]);
+    service.submit(read_image("image/png", 8, 5));
+    assert_eq!(reply(&result, 5), Reply::Image(Err("clipboard image exceeds 8 bytes".to_owned())));
+}
+
+#[test]
+fn an_image_read_never_reads_text_types() {
+    let (service, result, seen) = mixed_service(vec![1]);
+    service.submit(read_image("text/plain;charset=utf-8", 1024, 6));
+    assert!(matches!(reply(&result, 6), Reply::Image(Err(err)) if err.contains("not an image MIME type")));
+    assert!(seen.try_recv().is_err(), "a refused request never reaches the backend");
+}
+
+#[test]
+fn a_backend_without_images_says_so_instead_of_reporting_absence() {
+    struct TextOnlyClipboard;
+    impl ClipboardBackend for TextOnlyClipboard {
+        fn set_text(&mut self, _selection: ClipboardSelection, _text: Option<&str>) -> Result<(), String> {
+            Ok(())
+        }
+        fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+            Ok(text_policy::TextRead::NoSelection)
+        }
+    }
+    let (answers, result) = crossbeam_channel::unbounded();
+    let service = ClipboardService::with_backend(TextOnlyClipboard, answers);
+    service.submit(ClipboardCommand::Offers {
+        selection: ClipboardSelection::Clipboard,
+        expires_at: std::time::Instant::now() + Duration::from_secs(5),
+        request: 7,
+    });
+    service.submit(read_image("image/png", 1024, 8));
+    assert_eq!(reply(&result, 7), Reply::Offers(Err(IMAGES_UNSUPPORTED.to_owned())));
+    assert_eq!(reply(&result, 8), Reply::Image(Err(IMAGES_UNSUPPORTED.to_owned())));
+}
+
+#[test]
+fn image_requests_are_rejected_in_their_own_reply_shape() {
+    let offers = ClipboardCommand::Offers {
+        selection: ClipboardSelection::Clipboard,
+        expires_at: std::time::Instant::now(),
+        request: 9,
+    };
+    assert_eq!(reject_command(&offers, "gone".to_owned()), (9, Reply::Offers(Err("gone".to_owned()))));
+    assert_eq!(
+        reject_command(&read_image("image/png", 1, 10), "gone".to_owned()),
+        (10, Reply::Image(Err("gone".to_owned())))
+    );
+}
+
+#[test]
+fn an_expired_image_read_never_reaches_the_backend() {
+    let (service, result, seen) = mixed_service(vec![1]);
+    service.submit(ClipboardCommand::ReadImage {
+        selection: ClipboardSelection::Clipboard,
+        mime: "image/png".to_owned(),
+        max_bytes: 1024,
+        expires_at: std::time::Instant::now(),
+        request: 11,
+    });
+    assert_eq!(reply(&result, 11), Reply::Image(Err("clipboard request expired before execution".to_owned())));
+    assert!(seen.try_recv().is_err());
+}

@@ -2,13 +2,21 @@ use crate::thread_comm::{ClipboardCommand, ClipboardSelection};
 use arboard::Clipboard;
 use crossbeam_channel::{Receiver, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use winit::event_loop::OwnedDisplayHandle;
 
+mod image;
 mod text_policy;
 
+#[cfg(target_os = "macos")]
+mod appkit_pasteboard;
 #[cfg(target_os = "linux")]
 mod wayland_data_control;
+#[cfg(target_os = "linux")]
+mod x11_selection;
+
+pub(crate) use image::MAX_IMAGE_BYTES;
+use image::{ClipboardOffer, ImageRead, ImageRequest};
 
 const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_QUEUE_CAPACITY: usize = 32;
@@ -18,7 +26,32 @@ trait ClipboardBackend: Send {
     -> Result<(), String>;
 
     fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String>;
+
+    /// The types SELECTION's owner offers, by DEADLINE.  Never reads content.
+    fn offer(
+        &mut self,
+        selection: ClipboardSelection,
+        deadline: Instant,
+    ) -> Result<ClipboardOffer, String> {
+        let (ClipboardSelection::Clipboard, _) = (selection, deadline);
+        Err(IMAGES_UNSUPPORTED.to_owned())
+    }
+
+    /// REQUEST's image bytes from SELECTION's owner, by DEADLINE.  Bytes are
+    /// the owner's own, except where a platform must convert (AppKit TIFF
+    /// for a PNG request).
+    fn read_image(
+        &mut self,
+        selection: ClipboardSelection,
+        request: &ImageRequest,
+        deadline: Instant,
+    ) -> Result<ImageRead, String> {
+        let (ClipboardSelection::Clipboard, _, _) = (selection, request, deadline);
+        Err(IMAGES_UNSUPPORTED.to_owned())
+    }
 }
+
+const IMAGES_UNSUPPORTED: &str = "clipboard offers and images are not supported by this backend";
 
 enum ServiceCommand {
     Request(ClipboardCommand),
@@ -182,6 +215,24 @@ fn execute_command(backend: &mut dyn ClipboardBackend, command: ClipboardCommand
             }
             (request, Reply::Text(result))
         }
+        ClipboardCommand::Offers { selection, expires_at, request } => {
+            let result = backend
+                .offer(selection, expires_at)
+                .map(ClipboardOffer::into_mimes);
+            if let Err(err) = &result {
+                tracing::warn!(?selection, "clipboard offer probe failed: {err}");
+            }
+            (request, Reply::Offers(result))
+        }
+        ClipboardCommand::ReadImage { selection, mime, max_bytes, expires_at, request } => {
+            let result = ImageRequest::new(&mime, max_bytes)
+                .and_then(|image| backend.read_image(selection, &image, expires_at))
+                .and_then(ImageRead::into_bytes);
+            if let Err(err) = &result {
+                tracing::warn!(?selection, mime, "clipboard image read failed: {err}");
+            }
+            (request, Reply::Image(result))
+        }
     }
 }
 
@@ -191,6 +242,8 @@ pub(crate) fn reject_command(command: &ClipboardCommand, error: String) -> (u64,
     match command {
         ClipboardCommand::SetText { request, .. } => (*request, Reply::Done(Err(error))),
         ClipboardCommand::GetText { request, .. } => (*request, Reply::Text(Err(error))),
+        ClipboardCommand::Offers { request, .. } => (*request, Reply::Offers(Err(error))),
+        ClipboardCommand::ReadImage { request, .. } => (*request, Reply::Image(Err(error))),
     }
 }
 
@@ -212,13 +265,37 @@ impl Answers {
 
 struct ArboardClipboard {
     clipboard: Clipboard,
+    /// Offers and images on X11, connected on first use.
+    #[cfg(target_os = "linux")]
+    x11: Option<x11_selection::X11SelectionReader>,
 }
 
 impl ArboardClipboard {
     fn new() -> Result<Self, String> {
         Clipboard::new()
-            .map(|clipboard| Self { clipboard })
+            .map(|clipboard| Self {
+                clipboard,
+                #[cfg(target_os = "linux")]
+                x11: None,
+            })
             .map_err(|err| format!("failed to initialize the system clipboard: {err}"))
+    }
+
+    /// Run READ on the X11 reader, reconnecting after a failure.
+    #[cfg(target_os = "linux")]
+    fn with_x11<T>(
+        &mut self,
+        read: impl FnOnce(&x11_selection::X11SelectionReader) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let reader = match self.x11.take() {
+            Some(reader) => reader,
+            None => x11_selection::X11SelectionReader::connect(None)?,
+        };
+        let result = read(&reader);
+        if result.is_ok() {
+            self.x11 = Some(reader);
+        }
+        result
     }
 
     /// Classify an arboard read into the clipboard's text vocabulary; this is
@@ -252,6 +329,41 @@ impl ClipboardBackend for ArboardClipboard {
         let ClipboardSelection::Clipboard = selection;
         Self::text_result(self.clipboard.get_text())
     }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn offer(
+        &mut self,
+        selection: ClipboardSelection,
+        deadline: Instant,
+    ) -> Result<ClipboardOffer, String> {
+        let ClipboardSelection::Clipboard = selection;
+        std::cfg_select! {
+            target_os = "linux" => { self.with_x11(|reader| reader.offer(deadline)) }
+            _ => {
+                // AppKit answers from its own process state without a peer
+                // wait; the deadline only bounds peer transfers.
+                let _ = deadline;
+                Ok(appkit_pasteboard::offer())
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn read_image(
+        &mut self,
+        selection: ClipboardSelection,
+        request: &ImageRequest,
+        deadline: Instant,
+    ) -> Result<ImageRead, String> {
+        let ClipboardSelection::Clipboard = selection;
+        std::cfg_select! {
+            target_os = "linux" => { self.with_x11(|reader| reader.read_image(request, deadline)) }
+            _ => {
+                let _ = deadline;
+                Ok(appkit_pasteboard::read_image(request))
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -262,7 +374,8 @@ struct WaylandClipboard {
     display: OwnedDisplayHandle,
 }
 
-/// Lazily bound fallback for CLIPBOARD reads; see `wayland_data_control`.
+/// Lazily bound reader for CLIPBOARD text fallback, offers and images; see
+/// `wayland_data_control`.
 #[cfg(target_os = "linux")]
 enum DataControl {
     Unbound,
@@ -284,20 +397,37 @@ impl WaylandClipboard {
     /// data-control (or the reader could not be bound); the caller keeps
     /// smithay's classification in that case.
     fn data_control_text(&mut self) -> Result<Option<text_policy::TextRead>, String> {
+        match self.data_control_reader() {
+            Some(reader) => Ok(Some(reader.read_text()?)),
+            None => Ok(None),
+        }
+    }
+
+    /// The data-control reader, binding it on first use.
+    fn data_control_reader(&mut self) -> Option<&mut wayland_data_control::DataControlReader> {
         if let DataControl::Unbound = self.data_control {
             self.data_control = match self.bind_data_control() {
                 Ok(Some(reader)) => DataControl::Bound(reader),
                 Ok(None) => DataControl::Unavailable,
                 Err(err) => {
-                    tracing::warn!("clipboard data-control fallback unavailable: {err}");
+                    tracing::warn!("clipboard data-control reader unavailable: {err}");
                     DataControl::Unavailable
                 }
             };
         }
         match &mut self.data_control {
-            DataControl::Bound(reader) => Ok(Some(reader.read_text()?)),
-            DataControl::Unbound | DataControl::Unavailable => Ok(None),
+            DataControl::Bound(reader) => Some(reader),
+            DataControl::Unbound | DataControl::Unavailable => None,
         }
+    }
+
+    /// smithay-clipboard reads text only; offers and images need
+    /// data-control.
+    fn image_reader(&mut self) -> Result<&mut wayland_data_control::DataControlReader, String> {
+        self.data_control_reader().ok_or_else(|| {
+            "clipboard offers and images need ext-data-control-v1, which this compositor does not offer"
+                .to_owned()
+        })
     }
 
     fn bind_data_control(&self) -> Result<Option<wayland_data_control::DataControlReader>, String> {
@@ -338,6 +468,26 @@ impl ClipboardBackend for WaylandClipboard {
             ClipboardSelection::Clipboard => self.clipboard.get().load(),
         };
         text_policy::wayland_read(selection, native, || self.data_control_text())
+    }
+
+    fn offer(
+        &mut self,
+        selection: ClipboardSelection,
+        _deadline: Instant,
+    ) -> Result<ClipboardOffer, String> {
+        let ClipboardSelection::Clipboard = selection;
+        // The probe is one compositor roundtrip; no owner transfer.
+        self.image_reader()?.offer()
+    }
+
+    fn read_image(
+        &mut self,
+        selection: ClipboardSelection,
+        request: &ImageRequest,
+        deadline: Instant,
+    ) -> Result<ImageRead, String> {
+        let ClipboardSelection::Clipboard = selection;
+        self.image_reader()?.read_image(request, deadline)
     }
 }
 
