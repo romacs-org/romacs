@@ -36,6 +36,8 @@
   (require 'romacs-call (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-modules (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-binding.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-binding (and sibling (file-exists-p sibling) sibling)))
 
 (defconst romacs-lint--function-binders
   '(defun defmacro defsubst defalias cl-defun cl-defmacro cl-defgeneric
@@ -109,6 +111,8 @@ A global may be declared SPECIAL or KNOWN from a guard."
                (inner env) (facts known))
     (dolist (binding (and (proper-list-p bindings) bindings))
       (let ((name (if (consp binding) (car binding) binding)))
+        (when (romacs-lint-binding-accumulator-p name (car-safe (cdr-safe binding)) body special)
+          (funcall emit (list 'accumulator name)))
         (when (consp binding)
           (if (eq head 'let*)
               (romacs-lint--walk (cadr binding) inner facts special emit)
@@ -633,6 +637,7 @@ declared variables, declared functions and own definitions."
     (pcase-dolist (`(,kind ,variable) events)
       (pcase kind
         ('free (push (list 'warning (format "`%s' is a free variable; fix: `defvar' it, or bind it" variable)) findings))
+        ('accumulator (push (list 'warning (format "`%s': %s" variable romacs-lint-binding-message)) findings))
         ('unused (push (list 'warning (format "lexical variable `%s' is never used; fix: drop it or name it `_%s'; if a callee reads it, it is dynamic: add (defvar %s)" variable variable variable)) findings))))
     (let ((calls (cl-remove-if-not (lambda (event) (memq (car event) '(call function))) events)))
       (cons (mapcar (lambda (finding) (list line (car finding) (concat where (cadr finding))))

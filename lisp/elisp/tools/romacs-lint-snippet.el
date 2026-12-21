@@ -67,8 +67,9 @@
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
         (when-let* ((text (romacs-lint--call-hint name local))) (funcall emit "owner-hint" "hint" name text)))))))
 
-(defun romacs-lint-snippet--form (form own targets live emit)
-  "Check FORM with OWN, TARGETS and LIVE signatures, passing findings to EMIT."
+(defun romacs-lint-snippet--form (form own targets live declared emit)
+  "Check FORM with OWN, TARGETS and LIVE signatures, passing findings to EMIT.
+DECLARED holds the variables the sources declare dynamic."
   (romacs-lint-modules-check-top-level form own emit)
   (let ((events (condition-case nil
                     (romacs-lint-modules-events form own)
@@ -81,6 +82,9 @@
     (dolist (event events)
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
+        ('accumulator
+         (unless (gethash (cadr event) declared)
+           (funcall emit "special-accumulator" "warning" (cadr event) romacs-lint-binding-message)))
         ('draft-call
          (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit))
         ('unexpanded
@@ -183,6 +187,12 @@ Record live SIGNATURES separately so draft macros retain their walk rules."
                         "Signature information is incomplete. Check the defining library.")
                        (t "Matching signatures do not establish matching implementations.")))))
 
+(defun romacs-lint-snippet--declared (files)
+  "The variables parsed FILES declare with `defvar' or `defconst', in a table."
+  (let ((declared (make-hash-table :test #'eq)))
+    (dolist (file files declared)
+      (pcase-dolist (`(,_ . ,form) (nth 3 file)) (romacs-lint--declared-variables form declared)))))
+
 (defun romacs-lint-sources (sources &optional context observations)
   "Check direct calls across SOURCES without evaluating or expanding them.
 OBSERVATIONS lists (NAME LIVE WORKER) function signatures for comparison.
@@ -198,6 +208,7 @@ include :file.  Line numbers refer to top-level forms."
            (auto (romacs-lint-modules-dependencies (append files explicit)))
            (romacs-lint-modules--catalog (romacs-lint-modules-catalog (append files explicit auto)))
            (targets (romacs-lint-snippet--index files (make-hash-table :test #'eq)))
+           (declared (romacs-lint-snippet--declared (append files explicit auto)))
            (own (if (or explicit auto observations) (copy-hash-table targets) targets))
            (live (and observations (make-hash-table :test #'eq)))
            comparisons items)
@@ -225,7 +236,7 @@ include :file.  Line numbers refer to top-level forms."
           (when problem (emit "read" "error" 'read problem))
           (dolist (entry forms)
             (setq line (car entry))
-            (romacs-lint-snippet--form (cdr entry) own targets live #'emit))))
+            (romacs-lint-snippet--form (cdr entry) own targets live declared #'emit))))
       (list :findings (vconcat comparisons (romacs-lint-snippet--group (nreverse items))) :truncated :false))))
 
 (defun romacs-lint-code (code)
