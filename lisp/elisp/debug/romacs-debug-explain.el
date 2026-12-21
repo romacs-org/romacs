@@ -15,18 +15,48 @@
     (let ((name (symbol-name symbol)))
       (and (< 0 (length name) 97) (not (string-match-p "[[:cntrl:]]" name)) name))))
 
-(defun romacs-debug-explain--function (symbol)
-  "Explain a missing function from a variable binding or owner hint on SYMBOL."
+(defun romacs-debug-explain--member-p (symbol value)
+  "Check SYMBOL against the first 32 entries of VALUE."
+  (let ((left 32))
+    (while (and (consp value) (> left 0) (not (eq symbol (car value))))
+      (setq value (cdr value) left (1- left)))
+    (and (> left 0) (consp value) (eq symbol (car value)))))
+
+(defun romacs-debug-explain--hook (symbol callee arguments)
+  "Find a hook passed to CALLEE that actually lists missing SYMBOL."
+  (when (memq callee '(run-hooks run-hook-with-args run-hook-with-args-until-success
+                       run-hook-with-args-until-failure run-hook-wrapped))
+    (let ((left (if (eq callee 'run-hooks) 8 1)) found)
+      (while (and (not found) (> left 0) (consp arguments))
+        (let* ((hook (pop arguments))
+               (name (romacs-debug-explain--name hook))
+               (value (and name (boundp hook) (symbol-value hook))))
+          (when (or (eq value symbol) (romacs-debug-explain--member-p symbol value)
+                    (and (romacs-debug-explain--member-p t value)
+                         (default-boundp hook)
+                         (romacs-debug-explain--member-p symbol (default-value hook))))
+            (setq found name)))
+        (setq left (1- left)))
+      found)))
+
+(defun romacs-debug-explain--function (symbol callee arguments)
+  "Explain missing SYMBOL from CALLEE, ARGUMENTS and the current image."
   (when-let* ((name (romacs-debug-explain--name symbol))
               ((not (fboundp symbol))))
-    (let* ((variable (boundp symbol))
+    (let* ((hook (romacs-debug-explain--hook symbol callee arguments))
+           (variable (boundp symbol))
            (hint (romacs-call-hint symbol))
            (advice (and hint (< 0 (length hint) 401) (concat "Owner hint (unverified): " (substring-no-properties hint)))))
-      (when (or variable advice)
+      (cond
+       (hook
+        (list :cause (format "Hook %s lists %s, which has no function definition." hook name)
+              :next (or advice (format "Check the spelling of %s in add-hook and whether its library is loaded." name))
+              :guide hook))
+       ((or variable advice)
         (list :cause (format (if variable
                                  "`%s' is bound as a variable here but has no function definition."
                                "`%s' has no function definition in this image.") name)
-              :next (or advice (format "Read %s without parentheses, or use funcall if it holds a function." name)))))))
+              :next (or advice (format "Read %s without parentheses, or use funcall if it holds a function." name))))))))
 
 (defun romacs-debug-explain--variable (symbol)
   "Explain the binding of SYMBOL in the current buffer."
@@ -189,7 +219,7 @@ Return :cause, :next and optional :guide strings in a plist, or nil."
                               name test (type-of value))
                :next (format "Inspect the arguments to %s and check which value should satisfy %s." name test)
                :guide name)))
-      (`(void-function ,symbol) (romacs-debug-explain--function symbol))
+      (`(void-function ,symbol) (romacs-debug-explain--function symbol callee arguments))
       (`(void-variable ,symbol) (romacs-debug-explain--variable symbol)))))
 
 (provide 'romacs-debug-explain)
