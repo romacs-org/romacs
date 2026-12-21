@@ -1649,6 +1649,20 @@ class MacInstallerTests(unittest.TestCase):
         env['XDG_DATA_HOME'] = '/override'
         self.assertEqual(subprocess.check_output([program], env=env, text=True), '/override\n')
 
+    def test_finder_sets_a_locale_only_when_there_is_none(self):
+        self.install('--no-cef', '--no-mpv')
+        app = self.home / 'Applications/Romacs.app'
+        (app.resolve().parent / 'bin/romacs').write_text(
+            '#!/bin/sh\nprintf "%s|%s|%s" "${LC_ALL-unset}" "${LC_CTYPE-unset}" "${LANG-unset}"\n')
+        for given, seen in (({}, 'unset|unset|en_US.UTF-8'),
+                            (dict(LC_ALL='', LC_CTYPE='', LANG=''), '||en_US.UTF-8'),
+                            (dict(LANG='el_GR.UTF-8'), 'unset|unset|el_GR.UTF-8'),
+                            (dict(LC_CTYPE='UTF-8'), 'unset|UTF-8|unset'),
+                            (dict(LC_ALL='C', LANG=''), 'C|unset|')):
+            with self.subTest(given=given):
+                env = dict(HOME=str(self.home), PATH='/usr/bin:/bin', **given)
+                self.assertEqual(subprocess.check_output([app / 'Contents/MacOS/Romacs'], env=env, text=True), seen)
+
     def test_missing_homebrew_has_a_next_step(self):
         self.fonts[0].unlink()
         (self.bin / 'brew').unlink()

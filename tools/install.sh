@@ -865,6 +865,8 @@ case ${XDG_DATA_HOME:-} in
 esac
 cd "$HOME"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# Finder gives no locale, and the shells and tools Romacs starts need UTF-8.
+[ -n "${LC_ALL:-}${LC_CTYPE:-}${LANG:-}" ] || export LANG=en_US.UTF-8
 exec "$here/../../../bin/romacs" "$@"
 LAUNCH
     chmod 0755 "$contents/MacOS/Romacs"
