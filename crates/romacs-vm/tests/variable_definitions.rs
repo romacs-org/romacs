@@ -158,7 +158,7 @@ fn a_symbol_interned_again_after_unintern_is_not_special_as_in_gnu() {
 /// argument or the condition. A real dynamic-scope call still rebinds it.
 #[test]
 fn lexical_arguments_and_conditions_shadow_declared_specials_as_in_compiled_gnu() {
-    let source = r#";;; -*- lexical-binding: t -*-
+    let source = r";;; -*- lexical-binding: t -*-
 (defvar scope-x 1)
 (defun scope-get () scope-x)
 (defun scope-param (scope-x) (list scope-x (scope-get) (lambda () scope-x)))
@@ -171,7 +171,7 @@ fn lexical_arguments_and_conditions_shadow_declared_specials_as_in_compiled_gnu(
   (list (scope-result (scope-param 2)) (scope-result (scope-handler))
         (let ((scope-x 3)) (scope-get))
         (eval '(funcall (lambda (scope-x) (scope-get)) 4) nil) scope-x))
-"#;
+";
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scope.el");
     std::fs::write(&path, source).unwrap();
