@@ -152,3 +152,11 @@ fn a_group_without_processes_is_not_alive() {
     child.wait().expect("reap");
     assert!(!group_alive(id), "a reaped child's group");
 }
+
+#[test]
+fn ps_lists_this_test_in_its_group() {
+    let own = rustix::process::Pid::as_raw(Some(rustix::process::getpgrp())).unsigned_abs();
+    let listed = listing();
+    let found = in_group(&listed, own);
+    assert!(found.iter().any(|(pid, _)| *pid == std::process::id()), "this process in group {own}: {found:?}");
+}
