@@ -31,6 +31,17 @@
     (should (equal (tramp-file-name-localname vec) "/srv/app"))
     (should (equal (tramp-make-tramp-file-name vec) "/ssh:alice@box#2200:/srv/app"))))
 
+(ert-deftest romacs-remote-test-file-remote-p-never-reads-the-name ()
+  "CONNECTED `never' answers from the name, keeping the local name's properties."
+  (let* ((file (concat "/ssh:romacs-unconnected:/src/"
+                       (propertize "*" 'romacs-test-mark t) ".el"))
+         (local (file-remote-p file 'localname 'never)))
+    (should (equal (file-remote-p file nil 'never) "/ssh:romacs-unconnected:"))
+    (should (equal local "/src/*.el"))
+    (should (get-text-property 5 'romacs-test-mark local))
+    (should (get-text-property 5 'romacs-test-mark (file-remote-p file 'localname)))
+    (should-not (file-remote-p file 'localname t))))
+
 (ert-deftest romacs-remote-test-mock-file-io-dir-and-vc ()
   "End-to-end file I/O, directory listing, Dired, and VC probe over `/mock:'."
   (let* ((tmp (make-temp-file "romacs-remote-ert-" t))
