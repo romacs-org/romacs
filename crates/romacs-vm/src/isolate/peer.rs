@@ -24,17 +24,15 @@ pub(super) const FLAG_REGION: u8 = 2;
 pub(super) const WIRE: usize = if cfg!(target_os = "macos") { 1024 } else { PACKET };
 /// The longest hello: a build identity, a boot, or a refusal's reason.
 pub(super) const HELLO_LIMIT: usize = 64 << 10;
-/// Bound the private copy of a peer-writable frozen frame to 64 MiB.
-/// Immutable sealed frames need no copy and have no such limit.
-pub(super) const FROZEN_LIMIT: usize = 64 << 20;
-
 /// The most payload bytes a frame of KIND carries, inline or in a region:
-/// the one cap its sender and receiver both enforce.
+/// the one cap its sender and receiver both enforce. A frozen frame has
+/// none, as a sealed one has none: its region's copy is bounded by the
+/// machine's memory and allocated fallibly (`host::read_packet_region`).
 fn limit(kind: Kind) -> usize {
     match kind {
         Kind::Text => INLINE_LIMIT,
         Kind::Hello => HELLO_LIMIT,
-        _ => FROZEN_LIMIT,
+        _ => usize::MAX,
     }
 }
 
@@ -407,3 +405,7 @@ pub(crate) fn child_reaped(pid: i32) {
         let _ = deliver(socket.as_fd(), &bytes, None, Delivery::Now);
     }
 }
+
+#[cfg(test)]
+#[path = "peer_region_tests.rs"]
+mod region_tests;

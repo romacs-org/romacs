@@ -94,17 +94,28 @@ pub fn packet_region(bytes: &[u8]) -> io::Result<OwnedFd> {
     region.fd().try_clone_to_owned()
 }
 
-/// The first LEN bytes of the region FD a peer passed, copied out: the
-/// peer may write the region at any time, so nothing reads it in place.
+/// The LEN bytes of the region FD a peer made for them (`packet_region`),
+/// copied out: the peer may write the region at any time, so nothing reads
+/// it in place. No LEN past the machine's memory is copied: no such copy
+/// could finish, and macOS cannot tell a written region from a sized one.
 ///
 /// # Errors
 /// `PermissionDenied` for a descriptor that could be resized, `InvalidData`
-/// for a LEN of zero or past the region's end, or the mapping's error.
+/// for a LEN of zero or past physical memory, or a region of another size or
+/// with holes, `OutOfMemory` for a copy that cannot be allocated, or the
+/// mapping's error.
 // HOST(pure): maps a passed region read-only for one copy, unmapped on return
 pub fn read_packet_region(fd: BorrowedFd<'_>, len: u64) -> io::Result<Vec<u8>> {
-    let size = usize::try_from(len).map_err(|_| io::ErrorKind::InvalidData)?;
-    let reader = romacs_record::RegionReader::open_len(fd, size)?;
-    reader.copy(romacs_record::Span { offset: 0, len }).map_err(io::Error::other)
+    let size = usize::try_from(len).ok().filter(|_| len <= region_bound(super::clock::memory_info()))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "region frame exceeds physical memory"))?;
+    romacs_record::RegionReader::open_exact(fd, size)?.copy_all()
+}
+
+/// The longest region `read_packet_region` copies, given MEMORY (`memory_info`):
+/// physical memory, or the 64 MiB the frames were once capped at when the
+/// machine cannot say.
+fn region_bound(memory: Option<[u64; 4]>) -> u64 {
+    memory.map_or(64 << 20, |[total, ..]| total)
 }
 
 /// `send_packet`'s sendmsg.
@@ -655,4 +666,14 @@ pub fn await_gate(gate: OwnedFd) -> bool {
 pub fn open_gate(gate: OwnedFd) -> io::Result<()> {
     self::gate(|| "gate".into())?;
     rustix::io::write(gate, &[1u8]).map(drop).map_err(os)
+}
+
+#[cfg(test)]
+mod region_bound_tests {
+    /// A machine that cannot say its memory still bounds a region's copy.
+    #[test]
+    fn an_unknown_memory_size_keeps_a_bound() {
+        assert_eq!(super::region_bound(None), 64 << 20);
+        assert_eq!(super::region_bound(Some([1 << 34, 0, 0, 0])), 1 << 34);
+    }
 }
