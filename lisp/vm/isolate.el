@@ -108,8 +108,10 @@ groups at its death, as at any worker's; one it could not report or
 cannot reach, or one that ignores SIGHUP, outlives it, as after a crash.")
 
 (defvar isolate-pool-memory-limit nil
-  "Bytes the pool may hold (proportional memory plus running jobs'
-`isolate-job-memory-headroom'), or nil for no cap.  A job past it waits.")
+  "Pool budget in bytes, or nil for no cap.
+Count proportional memory on Linux and physical footprint on macOS,
+plus running jobs' `isolate-job-memory-headroom'.  If no live worker
+can be measured, admit no additional concurrent forked jobs.")
 
 (defvar isolate-zygote-limit nil
   "How many zygotes may live at once, or nil for no cap; LRU goes first.")
