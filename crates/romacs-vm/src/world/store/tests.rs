@@ -595,6 +595,52 @@ fn a_world_being_built_counts_in_its_familys_bound() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A world whose executable was deleted goes at any launch's prune, however
+/// recent and whichever family it is of. One that may come back stays: in
+/// use, being built, or its executable only out of reach.
+#[test]
+fn pruning_deletes_the_worlds_of_a_deleted_executable_only() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = marked_store("prune-deleted");
+    let builds = dir.with_extension("builds");
+    // A failed run leaves it closed.
+    let _ = std::fs::set_permissions(builds.join("locked"), PermissionsExt::from_mode(0o700));
+    let _ = std::fs::remove_dir_all(&builds);
+    for name in ["kept", "locked", "unmounted"] { std::fs::create_dir_all(builds.join(name)).unwrap(); }
+    std::fs::write(builds.join("kept/romacs"), "").unwrap();
+    std::fs::write(builds.join("locked/romacs"), "").unwrap();
+    symlink(builds.join("away"), builds.join("link")).unwrap();
+    std::fs::set_permissions(builds.join("locked"), PermissionsExt::from_mode(0o000)).unwrap();
+    let recipe = |exe: &Path| vec!["consumer t".to_owned(), "launch gui".to_owned(), format!("exe {}", exe.display())];
+    let current = World { store: dir.clone(), key: [0xaa; 32], recipe: vec!["consumer t".into(), "launch batch".into()] };
+    // The key's digit, and where its executable was.
+    let worlds = [
+        ("b", builds.join("kept/deleted")), ("c", builds.join("removed/target/romacs")), // deleted
+        ("d", builds.join("removed/romacs")), ("e", builds.join("removed/romacs")), // deleted, in use and being built
+        ("f", builds.join("kept/romacs")), ("0", builds.join("locked/romacs")), // there, one behind a permission
+        ("1", builds.join("unmounted/target/romacs")), ("2", builds.join("link/romacs")), // the disk not mounted
+        ("3", PathBuf::from("removed/romacs")), // no absolute name
+    ];
+    for (key, exe) in &worlds {
+        let key = key.repeat(64);
+        std::fs::write(dir.join(format!("{key}.json")), json!({"recipe": recipe(exe)}).to_string()).unwrap();
+        for suffix in ["rwi", "use", "lock"] { std::fs::write(dir.join(format!("{key}.{suffix}")), "").unwrap(); }
+    }
+    let lock = |key: &str, suffix: &str, how| {
+        let file = std::fs::File::open(dir.join(format!("{}.{suffix}", key.repeat(64)))).unwrap();
+        assert!(host::lock(&file, how).unwrap());
+        file
+    };
+    let busy = (lock("d", "use", host::Flock::Shared), lock("e", "lock", host::Flock::Exclusive));
+    // Another family's prune, which no age or bound of these worlds concerns.
+    assert_eq!(current.prune_family().unwrap(), ["b".repeat(64), "c".repeat(64)]);
+    drop(busy);
+    assert_eq!(current.prune_family().unwrap(), ["d".repeat(64), "e".repeat(64)], "once no process holds them");
+    std::fs::set_permissions(builds.join("locked"), PermissionsExt::from_mode(0o700)).unwrap();
+    let _ = std::fs::remove_dir_all(&builds);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A builder that published a world has not failed, even when the world
 /// is stale already because its inputs changed while it built (a Lisp
 /// tree edited meanwhile): no failure is counted, so no backoff holds the

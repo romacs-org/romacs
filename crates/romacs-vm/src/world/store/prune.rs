@@ -1,5 +1,6 @@
 //! Decide which worlds to keep and remove only files in a checked store.
 use super::names::{identity_entry, world_file};
+use super::recipe::family;
 use super::{Json, World, checked_store, hex, host, identity_name, lock_store, now_seconds, store_path};
 use std::collections::{BTreeMap, HashSet};
 use std::os::unix::fs::MetadataExt;
@@ -35,6 +36,29 @@ struct Stored {
     /// It has a manifest and no image: what a build on its inputs could not
     /// capture, which keeps a launch from building it again.
     uncaptured: bool,
+    /// Its executable was deleted (`deleted`): no launch can restore it.
+    orphaned: bool,
+}
+
+/// What a world's manifest says of it, read before the store is locked: a
+/// key names one recipe, so none of it changes, and a slow disk an
+/// executable was on holds no launch back.
+struct Described {
+    family: String,
+    orphaned: bool,
+}
+
+/// Whether the executable at EXE was deleted, not only out of reach. A disk
+/// that is not mounted answers "not found" too: its mount point is left
+/// empty, or goes with it from a directory of the system's. So the nearest
+/// directory left above EXE must be USER's own and hold something. Any
+/// other error (a permission, a dead mount) says nothing.
+fn deleted(exe: &Path, user: u32) -> bool {
+    let missing = |path: &Path| host::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if !exe.is_absolute() || !missing(exe) { return false }
+    let Some(left) = exe.ancestors().find(|path| !missing(path)) else { return false };
+    host::symlink_metadata(left).is_ok_and(|meta| meta.file_type().is_dir() && meta.uid() == user)
+        && host::read_dir(left).is_ok_and(|mut entries| entries.next().is_some_and(|entry| entry.is_ok()))
 }
 
 /// The worlds of WORLDS to delete, family by family (`plan_family`), each
@@ -48,7 +72,8 @@ fn prune_plan(worlds: &[Stored], current: &str, now: u64, most: usize) -> Vec<St
 }
 
 /// The worlds of WORLDS, one family's, to delete, CURRENT's kept: those a
-/// builder or a restored process holds are kept too, and the others, most
+/// builder or a restored process holds are kept too, those of a deleted
+/// executable go, and the others, most
 /// recently used first, while they were used within `UNUSED` and the family
 /// stays within MOST worlds (`MOST_WORLDS` but for a test's) and
 /// `MOST_BYTES` bytes. A manifest of what was not captured is
@@ -62,12 +87,12 @@ fn plan_family(mut others: Vec<&Stored>, current: &str, now: u64, most: usize) -
             bytes += world.bytes;
             return false;
         }
-        !world.uncaptured || now.saturating_sub(world.used) > UNUSED
+        world.orphaned || !world.uncaptured || now.saturating_sub(world.used) > UNUSED
     });
     others.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.key.cmp(&b.key)));
     let mut delete = vec![];
     for world in others {
-        if now.saturating_sub(world.used) <= UNUSED && count < most && bytes + world.bytes <= MOST_BYTES {
+        if !world.orphaned && now.saturating_sub(world.used) <= UNUSED && count < most && bytes + world.bytes <= MOST_BYTES {
             count += 1;
             bytes += world.bytes;
         } else {
@@ -166,8 +191,9 @@ impl World {
         self.prune_in(host::getenv("HOME").map(PathBuf::from).as_deref(), false, MOST_WORLDS)
     }
 
-    /// `prune` within this world's family only: what a batch builder
-    /// bounds, so it never deletes a GUI's world, however long unused.
+    /// `prune` within this world's family only, and any world of a deleted
+    /// executable: what a batch builder bounds, so it never deletes a world
+    /// a GUI could restore, however long unused.
     ///
     /// # Errors
     /// Returns an I/O error if the store cannot be validated, locked, read or cleaned.
@@ -188,6 +214,7 @@ impl World {
 
     pub(super) fn prune_in(&self, home: Option<&Path>, own_family: bool, most: usize) -> std::io::Result<Vec<String>> {
         checked_store(&self.store, home)?;
+        let described = self.described()?;
         // No process is between opening a world's lock or use file and
         // locking it while this is held: each lock below is as it is.
         let _store = self.store_lock(host::Flock::Exclusive)?;
@@ -203,8 +230,8 @@ impl World {
         }
         let current = hex(&self.key);
         let mine = self.family(&current);
-        let worlds: Vec<Stored> = files.iter().map(|(key, group)| self.stored(key, group))
-            .filter(|world| !own_family || world.family == mine).collect();
+        let worlds: Vec<Stored> = files.iter().map(|(key, group)| self.stored(key, group, described.get(key)))
+            .filter(|world| !own_family || world.orphaned || world.family == mine).collect();
         let mut deleted = vec![];
         for key in prune_plan(&worlds, &current, now_seconds(), most) {
             // Taken now, these say no builder or restored process came since.
@@ -224,7 +251,23 @@ impl World {
         Ok(deleted)
     }
 
-    fn stored(&self, key: &str, files: &[(String, std::fs::Metadata)]) -> Stored {
+    /// What each manifest in the store says of its world, by key.
+    fn described(&self) -> std::io::Result<BTreeMap<String, Described>> {
+        let user = host::metadata(&self.store)?.uid();
+        let mut described = BTreeMap::new();
+        for entry in host::read_dir(&self.store)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            let Some((key, "json")) = world_file(&name) else { continue };
+            let Some(recipe) = self.manifest_recipe(key) else { continue };
+            let orphaned = recipe.iter().find_map(|line| line.strip_prefix("exe ")).is_some_and(|exe| deleted(Path::new(exe), user));
+            described.insert(key.to_owned(), Described { family: family(recipe.iter().map(String::as_str)), orphaned });
+        }
+        Ok(described)
+    }
+
+    /// The world KEY, of FILES, as DESCRIBED; one published since that was
+    /// read is described by its manifest now.
+    fn stored(&self, key: &str, files: &[(String, std::fs::Metadata)], described: Option<&Described>) -> Stored {
         let (mut used, mut bytes) = (0, 0);
         let (mut manifest, mut image) = (false, false);
         for (name, meta) in files {
@@ -239,11 +282,12 @@ impl World {
         }
         Stored {
             key: key.to_owned(),
-            family: self.family(key),
+            family: described.map_or_else(|| self.family(key), |world| world.family.clone()),
             used,
             bytes,
             busy: held(&self.store.join(format!("{key}.lock"))) || held(&self.store.join(format!("{key}.use"))),
             uncaptured: manifest && !image,
+            orphaned: described.is_some_and(|world| world.orphaned),
         }
     }
 
@@ -275,7 +319,7 @@ mod tests {
     use super::*;
 
     fn stored(key: &str, days_ago: u64, mib: u64, busy: bool) -> Stored {
-        Stored { key: key.repeat(64 / key.len()), family: String::new(), used: 100 * 86400 - days_ago * 86400, bytes: mib << 20, busy, uncaptured: false }
+        Stored { key: key.repeat(64 / key.len()), family: String::new(), used: 100 * 86400 - days_ago * 86400, bytes: mib << 20, busy, uncaptured: false, orphaned: false }
     }
 
     #[test]
@@ -311,5 +355,11 @@ mod tests {
         // (`prune_family_to_current`), however recent.
         let worlds = [stored("a", 0, 300, false), stored("b", 0, 300, false), stored("c", 0, 300, true), uncaptured("d", 0)];
         assert_eq!(prune_plan(&worlds, &key("a"), now, 0), [key("b")]);
+        // A deleted executable's worlds go within every bound, captured or
+        // not, but for the current and the held.
+        let orphaned = |world| Stored { orphaned: true, ..world };
+        let worlds = [orphaned(stored("a", 0, 1, false)), orphaned(stored("b", 0, 1, false)), orphaned(stored("c", 0, 1, true)),
+                      orphaned(uncaptured("d", 0)), stored("e", 1, 1, false)];
+        assert_eq!(prune_plan(&worlds, &key("a"), now, MOST_WORLDS), [key("b"), key("d")]);
     }
 }
