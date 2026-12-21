@@ -220,29 +220,34 @@ READ returns (BLOB . BYTES) for a path, or nil if absent."
   "More paths than this share one walk of the session's lists.
 Fewer search them natively, which costs less than building the table.")
 
+(defun romacs-live--session-index (paths ledger retired loaded)
+  "PATHS' records as `romacs-live--session-records' has them, from one
+walk of each of LEDGER, RETIRED and LOADED."
+  (let ((index (make-hash-table :test #'equal :size (length paths))))
+    (dolist (path paths) (puthash path (list nil nil nil) index))
+    (dolist (entry ledger)
+      (let ((slot (gethash (car-safe entry) index)))
+        (when (and slot (not (car slot))) (setcar slot entry))))
+    (dolist (entry retired)
+      (let ((slot (gethash (car-safe entry) index)))
+        (when (and slot (not (cdar slot)) (not (cadr slot))) (setcar (cdr slot) entry))))
+    (dolist (path loaded)
+      (let ((slot (gethash path index)))
+        (when slot (setcar (cddr slot) t))))
+    (mapcar (lambda (path) (gethash path index)) paths)))
+
 (defun romacs-live--session-records (paths request)
   "Each of PATHS' (LEDGER RETIRED LOADED) in REQUEST's session, in order:
 its first `:ledger' entry as `assoc' finds it, its first `:retired' one
 when that entry holds nothing, and whether `:loaded' has it."
   (let ((ledger (plist-get request :ledger)) (retired (plist-get request :retired))
         (loaded (plist-get request :loaded)))
-    (if (<= (length paths) romacs-live--index-paths)
-        (mapcar (lambda (path)
-                  (let ((stored (assoc path ledger)))
-                    (list stored (and (not (cdr stored)) (assoc path retired)) (and (member path loaded) t))))
-                paths)
-      (let ((index (make-hash-table :test #'equal :size (length paths))))
-        (dolist (path paths) (puthash path (list nil nil nil) index))
-        (dolist (entry ledger)
-          (let ((slot (gethash (car-safe entry) index)))
-            (when (and slot (not (car slot))) (setcar slot entry))))
-        (dolist (entry retired)
-          (let ((slot (gethash (car-safe entry) index)))
-            (when (and slot (not (cdar slot)) (not (cadr slot))) (setcar (cdr slot) entry))))
-        (dolist (path loaded)
-          (let ((slot (gethash path index)))
-            (when slot (setcar (cddr slot) t))))
-        (mapcar (lambda (path) (gethash path index)) paths)))))
+    (if (> (length paths) romacs-live--index-paths)
+        (romacs-live--session-index paths ledger retired loaded)
+      (mapcar (lambda (path)
+                (let ((stored (assoc path ledger)))
+                  (list stored (and (not (cdr stored)) (assoc path retired)) (and (member path loaded) t))))
+              paths))))
 
 (defun romacs-live--survey-file (path read root session)
   "Compare PATH from READ with its SESSION record and installed Lisp ROOT.
