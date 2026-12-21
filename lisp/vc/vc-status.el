@@ -17,6 +17,7 @@
 (require 'keymap-popup)
 (require 'vc-change)
 (require 'vc-ops)
+(require 'romacs-desktop-view)
 (require 'vc-status-commit)
 (require 'vc-status-render)
 (require 'vc-status-worktrees)
@@ -61,8 +62,9 @@
 ;;;; Layout
 
 (defun vc-status--root ()
-  "This status buffer's repository root."
-  (vc-change-root vc-change--change))
+  "This status buffer's repository root; nil when it was restored and not
+read yet."
+  (and vc-change--change (vc-change-root vc-change--change)))
 
 (defun vc-status--window-width ()
   "Target column width for rendering rows in this status buffer."
@@ -262,7 +264,18 @@ Recent commits exclude commits already listed in Unpushed."
                        top
                        (car (romacs-sections-roots)))))
       (setq vc-status--goal (and hunk target (equal (vc-status--key target) at) (cons at hunk)))
-      (goto-char (if target (romacs-section-start target) (point-min))))))
+      (romacs-desktop-view-goto (if target (romacs-section-start target) (point-min))))))
+
+(defun vc-status--kept ()
+  "The state the next layout keeps: a restored buffer's saved one until
+its rows have come, else what shows."
+  (or (plist-get (cdr (romacs-desktop-view-recipe)) :state) (vc-status--state)))
+
+(defun vc-status--settle-restored (state)
+  "This buffer's rows came, but the worktrees' when STATE has point on one
+and they are still read: a restored buffer waits for nothing else."
+  (unless (and (eq (car (nth 2 state)) 'worktrees) (vc-status-worktrees-busy-p))
+    (romacs-desktop-view-settle)))
 
 (defun vc-status--patch-came (file)
   "FILE's patch came: put point on the hunk `vc-status--goal' names in it."
@@ -274,31 +287,6 @@ Recent commits exclude commits already listed in Unpushed."
 
 ;;;; Refreshing
 
-(defun vc-status--update-worktrees-in-place ()
-  "Update existing worktree rows in place when paths and counts are unchanged.
-Return non-nil if updated in place, nil when a full render is needed."
-  (when-let* ((section (vc-status--find 'worktrees))
-              (sdata (romacs-section-data section))
-              (wt (vc-status-worktrees-summary))
-              (shown (plist-get wt :shown))
-              ((equal (list (plist-get sdata :total) (plist-get sdata :agents) (plist-get sdata :more))
-                      (list (plist-get wt :total) (plist-get wt :agents) (plist-get wt :more))))
-              (children (seq-filter (lambda (c) (plist-get (romacs-section-data c) :worktree))
-                                    (romacs-section-children section)))
-              ((equal (mapcar (lambda (c) (plist-get (plist-get (romacs-section-data c) :worktree) :path)) children)
-                      (mapcar (lambda (r) (plist-get r :path)) shown))))
-    (let ((now (float-time))
-          (width (vc-status--window-width))
-          (cols (vc-status-render-worktree-widths shown (vc-status--window-width))))
-      (cl-mapc (lambda (child row)
-                 (setf (romacs-section-data child) (list :worktree row))
-                 (romacs-sections-set-heading child (vc-status-render-worktree row now width cols)))
-               children shown)
-      (when (romacs-section-hidden section)
-        (romacs-sections-collapse section)))
-    (force-mode-line-update)
-    t))
-
 (defun vc-status--worktrees-changed ()
   "Reflect updated worktree data without discarding expanded file patches."
   (when (and vc-status--data (not vc-change--writing))
@@ -307,12 +295,13 @@ Return non-nil if updated in place, nil when a full render is needed."
       (cond
        ((and (not has-section) (not shown))
         (force-mode-line-update))
-       ((vc-status--update-worktrees-in-place))
+       ((vc-status-worktrees-redraw (vc-status--find 'worktrees) (vc-status--window-width)))
        ((not vc-status--reading)
-        (let ((state (vc-status--state))
+        (let ((state (vc-status--kept))
               (goal vc-status--goal))
           (vc-status--render)
           (vc-status--restore state)
+          (vc-status--settle-restored state)
           (unless vc-status--goal (setq vc-status--goal goal))))))))
 
 (defun vc-status--fingerprint (data)
@@ -333,14 +322,20 @@ Return non-nil if updated in place, nil when a full render is needed."
     (vc-status--cache-tree-summary vc-status--data))
   (setq vc-status--error error)
   (vc-status--render)
-  (vc-status--restore state))
+  (vc-status--restore state)
+  (when data (vc-status--settle-restored state)))
 
 (defun vc-status-refresh ()
   "Read the status again; the buffer keeps showing the last one until the
 new one comes, folds and point kept."
   (interactive nil vc-status-mode)
   (when (called-interactively-p 'any) (vc-change-release-write))
-  (let ((state (vc-status--state)) (slow vc-status--slow))
+  (when vc-status--data (romacs-desktop-view-settle))
+  (unless (romacs-desktop-view-refill) (vc-status--read (vc-status--kept))))
+
+(defun vc-status--read (state)
+  "Read the status for `vc-status-refresh', STATE kept."
+  (let ((slow vc-status--slow))
     (vc-change-stop)
     (vc-status--settled)
     (when slow (vc-status--show-header))
@@ -414,6 +409,7 @@ A write under way is never stopped; the read after one is, ending it."
   "An operation ended in repository KEY: refresh its status buffers."
   (dolist (buffer vc-status--buffers)
     (when (and (buffer-live-p buffer)
+               (buffer-local-value 'vc-change--change buffer)
                (equal (vc-ops-repository (buffer-local-value 'default-directory buffer)) key))
       (if (get-buffer-window buffer 'visible)
           (with-current-buffer buffer (vc-status-refresh))
@@ -728,7 +724,8 @@ a file's line, the full review dashboard, or toggle a section."
 (define-derived-mode vc-status-mode vc-change-files-mode "Status"
   "A repository's status: branch, files, worktrees, stashes and recent commits.
 \\{vc-status-mode-map}"
-  (setq-local truncate-lines t
+  (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              truncate-lines t
               revert-buffer-function (lambda (&rest _) (vc-status-refresh)))
   (setq header-line-format '(:eval (vc-status--header-line))
         vc-ops-revision-function #'vc-status--commit-at-point
@@ -742,6 +739,22 @@ a file's line, the full review dashboard, or toggle a section."
   (add-hook 'change-major-mode-hook #'vc-status--forget nil t))
 
 ;;;; Entry points
+
+(defun vc-status--set-up (root backend)
+  "Make this buffer ROOT's status, through BACKEND, not read yet."
+  (setq vc-change--change (vc-change--make :root root :backend-name backend) default-directory root)
+  (hack-dir-local-variables-non-file-buffer)
+  (vc-status--render))
+
+;; Across a restart: the repository, then its folds and what point is on.
+(romacs-desktop-view-define 'vc-status-mode
+  :save (lambda ()
+          (when-let* ((change vc-change--change))
+            `((,(vc-change-root change) ,(vc-change-backend-name change)) :state ,(vc-status--state))))
+  :fill (pcase-lambda (`(,root ,backend) _how)
+          (vc-status--set-up (vc-change-check-root root) backend)
+          (vc-status-refresh))
+  :refresh #'vc-status-refresh)
 
 (defun vc-status--repository (directory)
   "DIRECTORY's repository as (ROOT . BACKEND), or a user error."
@@ -759,9 +772,7 @@ One buffer per repository root; showing it again reads the status again."
     (with-current-buffer buffer
       (unless (derived-mode-p 'vc-status-mode)
         (vc-status-mode)
-        (setq vc-change--change (vc-change--make :root root :backend-name backend) default-directory root)
-        (hack-dir-local-variables-non-file-buffer)
-        (vc-status--render))
+        (vc-status--set-up root backend))
       (vc-status-refresh))
     (pop-to-buffer-same-window buffer)
     buffer))

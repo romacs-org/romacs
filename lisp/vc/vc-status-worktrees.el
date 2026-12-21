@@ -19,6 +19,7 @@
 (require 'romacs-sections)
 (require 'vc-change)
 (require 'vc-change-marks)
+(require 'vc-status-render)
 (require 'vc-ops)
 
 (declare-function vc-status "vc-status" (&optional directory))
@@ -303,6 +304,30 @@ Return (:shown :probe :more :total :active :agents :trunk)."
             (t (setq vc-status-worktrees--loading nil))))))))
 
 ;;;; Section helpers and actions
+
+(defun vc-status-worktrees-redraw (section width)
+  "Update SECTION's rows in place at WIDTH if paths and counts are unchanged.
+Return non-nil if updated in place, nil when a full render is needed."
+  (when-let* ((section)
+              (sdata (romacs-section-data section))
+              (wt (vc-status-worktrees-summary))
+              (shown (plist-get wt :shown))
+              ((equal (list (plist-get sdata :total) (plist-get sdata :agents) (plist-get sdata :more))
+                      (list (plist-get wt :total) (plist-get wt :agents) (plist-get wt :more))))
+              (children (seq-filter (lambda (c) (plist-get (romacs-section-data c) :worktree))
+                                    (romacs-section-children section)))
+              ((equal (mapcar (lambda (c) (plist-get (plist-get (romacs-section-data c) :worktree) :path)) children)
+                      (mapcar (lambda (r) (plist-get r :path)) shown))))
+    (let ((now (float-time))
+          (cols (vc-status-render-worktree-widths shown width)))
+      (cl-mapc (lambda (child row)
+                 (setf (romacs-section-data child) (list :worktree row))
+                 (romacs-sections-set-heading child (vc-status-render-worktree row now width cols)))
+               children shown)
+      (when (romacs-section-hidden section)
+        (romacs-sections-collapse section)))
+    (force-mode-line-update)
+    t))
 
 (defun vc-status-worktrees-at-point ()
   "Return the worktree row plist at point, or nil."
