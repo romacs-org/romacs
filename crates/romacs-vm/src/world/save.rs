@@ -499,15 +499,18 @@ impl Vm {
         }
     }
 
-    /// How long until a live image is due, zero once it is: the session
-    /// restored from a world (`isolate-world`), idle for
-    /// `romacs-live-image-idle-delay` seconds, no pass under way or being
+    /// How long until a live image is due, zero once it is: a save arena
+    /// can be had here, the session restored from a world (`isolate-world`),
+    /// idle for `romacs-live-image-idle-delay` seconds, no pass under way or being
     /// written, a feature loaded since the last pass written or refused by
     /// its writer, and a collection since the last refused as it began.
     /// None while it is not due for any other reason than time. Native and
     /// allocating nothing: the command loop asks at every idle check and
     /// every millisecond a paint is in flight.
     pub fn live_image_due(&mut self) -> Option<Duration> {
+        if !arena::saves_possible() {
+            return None;
+        }
         let since = self.ui.idle_since?;
         self.live_image.poll_writer();
         let saver = &self.live_image;

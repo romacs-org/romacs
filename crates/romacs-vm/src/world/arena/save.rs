@@ -110,6 +110,12 @@ impl Drop for Routing {
     }
 }
 
+/// Whether a save arena can be had here: only a memory file backs it, never
+/// disk, as a session's copy holds private data.
+pub(crate) const fn saves_possible() -> bool {
+    super::sys::MEMORY_FILES
+}
+
 /// Open the save arena for a pass: mapped once, at the first, a memory file
 /// shared at a random address in BUILD, as large as an arena reserves, and
 /// kept mapped for the session; empty at every pass. Why not, when another
