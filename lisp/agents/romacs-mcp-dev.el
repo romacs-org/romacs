@@ -201,9 +201,9 @@ name and the empty query are answered at once."
   "Describe draft sources and continuations for all clients."
   (let ((schema (romacs-mcp--schema
                  '(("instance" . "string") ("code" . "string") ("file" . "string")
-                   ("files" . "array") ("context" . "array")
+                   ("files" . "array") ("context" . "array") ("image" . "array")
                    ("worktree" . "string") ("cursor" . "string")) nil)))
-    (dolist (field '("files" "context"))
+    (dolist (field '("files" "context" "image"))
       (puthash "items" (romacs-mcp--object "type" "string")
                (gethash field (gethash "properties" schema))))
     schema))
@@ -239,7 +239,7 @@ name and the empty query are answered at once."
    #'romacs-mcp-dev--guide (romacs-mcp--object "readOnlyHint" t))
   (romacs-mcp-register-tool
    "romacs_lint"
-   "Check code, file or files (local path strings relative to optional worktree, full access for files). For file or files, context is an optional nonempty array of local dependency paths resolved the same way. Their definitions inform checks without reporting findings from those files. A pooled worker checks direct calls against shared draft defuns and worker definitions without evaluation or macroexpansion. Reports oversized definitions and files using Romacs style rules. Returns findings with library hints and tentative worker candidates. Repeated file hints and warnings are grouped with occurrence line numbers in lines. Pass nextCursor alone as cursor until absent (10 minutes idle). Join fragment strings through moreFragment=false and parse as one finding."
+   "Check code, file or files (local path strings relative to optional worktree, full access for files). For file or files, context is an optional nonempty array of local dependency paths resolved the same way. Their definitions inform checks without reporting findings from those files. A pooled worker checks direct calls against shared draft defuns and worker definitions without evaluation or macroexpansion. With full access, pass image (nonempty array of function names) alone or alongside sources to compare source, live session and lint worker arities. Reports oversized definitions and files using Romacs style rules. Returns findings with library hints and tentative worker candidates. Repeated file hints and warnings are grouped with occurrence line numbers in lines. Pass nextCursor alone as cursor until absent (10 minutes idle). Join fragment strings through moreFragment=false and parse as one finding."
    (romacs-mcp-dev--lint-schema)
    #'romacs-mcp-dev--lint (romacs-mcp--object "readOnlyHint" t))
   (romacs-mcp-register-tool

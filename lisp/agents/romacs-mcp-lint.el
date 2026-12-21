@@ -9,7 +9,7 @@
 (require 'cl-lib)
 (require 'isolate)
 
-(declare-function romacs-lint-sources "romacs-lint-snippet" (sources &optional context))
+(declare-function romacs-lint-sources "romacs-lint-snippet" (sources &optional context observations))
 (declare-function romacs-mcp-lint-pages "romacs-mcp-lint-pages" (report token wire-limit))
 (declare-function romacs-mcp-defer "romacs-mcp-peer" (poll &optional deadline cleanup))
 (declare-function romacs-agent--uuid "romacs-agent-rpc" ())
@@ -47,12 +47,43 @@
          [(:rule "style-incomplete" :level "hint" :line 1 :symbol "style"
            :message "Size checks unavailable. Check Python 3 and the Romacs runtime.")])))))
 
+(defun romacs-mcp-lint--signature (name)
+  "Observe NAME without interning it, invoking it or following autoloads."
+  (condition-case nil
+      (let* ((symbol (intern-soft name))
+             (fn (and symbol (indirect-function symbol))))
+        (cond ((null fn) 'missing)
+              ((autoloadp fn) 'autoload)
+              ((macrop fn) 'macro)
+              ((special-form-p symbol) 'special)
+              (t (func-arity fn))))
+    (error 'unknown)))
+
+(defun romacs-mcp-lint--snapshot (names)
+  "Capture only requested function signatures for NAMES at admission."
+  (romacs-mcp-lint--check-access t)
+  (unless (and (vectorp names) (> (length names) 0))
+    (user-error "Expected a nonempty image array"))
+  (let ((seen (make-hash-table :test #'equal)) rows)
+    (mapc (lambda (name)
+            (unless (and (stringp name) (> (length name) 0))
+              (user-error "Expected a function name in image"))
+            (unless (gethash name seen)
+              (puthash name t seen)
+              (push (list name (romacs-mcp-lint--signature name)) rows)))
+          names)
+    (nreverse rows)))
+
 (defun romacs-mcp-lint--run (input token wire-limit)
   "Analyze INPUT and encode pages for TOKEN within WIRE-LIMIT."
-  (let* ((sources (if (stringp input) (list (cons nil input))
+  (let* ((code (if (stringp input) input (nth 3 input)))
+         (sources (if code (list (cons nil code))
                     (mapcar #'romacs-mcp-lint--source (car input))))
          (context (and (listp input) (mapcar #'romacs-mcp-lint--source (cadr input))))
-         (report (romacs-lint-sources sources context)))
+         (observations (and (listp input)
+                            (cl-loop for (name live) in (nth 2 input)
+                                     collect (list name live (romacs-mcp-lint--signature name)))))
+         (report (romacs-lint-sources sources context observations)))
     (setf (plist-get report :findings)
           (vconcat (plist-get report :findings) (romacs-mcp-lint--style sources)))
     (romacs-mcp-lint-pages report token wire-limit)))
@@ -65,7 +96,7 @@
 (defun romacs-mcp-lint--check-access (files)
   "Check current access before reading or disclosing FILES."
   (when (and files (not romacs-mcp-full-access))
-    (user-error "File lint requires full access")))
+    (user-error "File and image lint require full access")))
 
 (defun romacs-mcp-lint--page (token index)
   "Return page INDEX, renewing TOKEN while its report is in use."
@@ -143,9 +174,11 @@
         (file (gethash "file" arguments))
         (files (gethash "files" arguments))
         (context (gethash "context" arguments))
+        (image (gethash "image" arguments))
         (root (gethash "worktree" arguments))
         (cursor (gethash "cursor" arguments)))
-    (unless (and (= 1 (length (delq nil (list code file files cursor))))
+    (when (and image (not (or code file files cursor))) (setq code ""))
+    (unless (and (not (and cursor image)) (= 1 (length (delq nil (list code file files cursor))))
                  (or file files (not (or root context))))
       (user-error "Supply exactly one of code, file, files or cursor; worktree and context are for files"))
     (cond
@@ -154,10 +187,11 @@
         (user-error "Invalid lint cursor"))
       (romacs-mcp-lint--page (match-string 1 cursor)
                              (string-to-number (match-string 2 cursor))))
+     ((and code (not image)) (romacs-mcp-lint--subscribe code))
      (t (romacs-mcp-lint--subscribe
-         (or code
-             (list (romacs-mcp-lint--paths (if file (vector file) files) root)
-                   (and context (romacs-mcp-lint--paths context root "context")))))))))
+         (list (unless code (romacs-mcp-lint--paths (if file (vector file) files) root))
+               (and context (romacs-mcp-lint--paths context root "context"))
+               (and image (romacs-mcp-lint--snapshot image)) code))))))
 
 (provide 'romacs-mcp-lint)
 ;;; romacs-mcp-lint.el ends here

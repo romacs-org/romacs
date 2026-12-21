@@ -34,6 +34,34 @@
                   "'(kill-buffer (process-buffer p))"))
     (should-not (member "process-buffer" (romacs-lint-snippet-tests--rules code)))))
 
+(ert-deftest romacs-lint-snippet-image-precedence ()
+  (dolist (case '(("when" "(when t)" macro)
+                  ("trial-score" "(declare-function trial-score \"trial\" (xs cutoff)) (trial-score xs)" missing)))
+    (pcase-let* ((`(,name ,code ,worker) case)
+                 (report (romacs-lint-sources (list (cons nil code)) nil
+                                              (list (list name '(2 . 2) worker)))))
+      (should (equal (mapcar (lambda (item) (plist-get item :rule))
+                             (plist-get report :findings))
+                     '("image-drift" "arity"))))))
+
+(ert-deftest romacs-lint-snippet-image-unknown ()
+  (let* ((name (symbol-name (gensym "lint-image-uninterned-")))
+         (report (romacs-lint-sources
+                  '((nil . "(cl-defgeneric seq-filter (pred seq))")) nil
+                  (list '("seq-filter" (2 . 2) (2 . 2)) (list name 'missing 'missing))))
+         (item (aref (plist-get report :findings) 0)))
+    (should (equal "unknown" (plist-get item :source)))
+    (should (equal "image" (plist-get item :rule)))
+    (should-not (intern-soft name))))
+
+(ert-deftest romacs-lint-snippet-worker-definition ()
+  (let ((prefix "(defun draft-score (x) x) "))
+    (dolist (call '("(isolate-spawn 'draft-score 1)" "(isolate-spawn #'draft-score 1)"))
+      (should (member "worker-definition" (romacs-lint-snippet-tests--rules (concat prefix call)))))
+    (dolist (call '("(isolate-spawn 'draft-score 1 :require '(scores))"
+                    "(isolate-spawn 'car xs)" "(isolate-spawn '(lambda (x) x) 1)"))
+      (should-not (member "worker-definition" (romacs-lint-snippet-tests--rules (concat prefix call)))))))
+
 (ert-deftest romacs-lint-snippet-worker-boundary ()
   (dolist (code '("(isolate-spawn (lambda (x) x) 1)"
                   "(defun score (x) (isolate-spawn #'(lambda () x)))"))

@@ -2580,7 +2580,7 @@ def mcp_tour(args, base):
                 'romacs_option_save': {'name': 'kill-ring-max', 'value': '62'},
                 'romacs_orchestrator_capabilities': {},
                 'romacs_delegate_task': {'task': 'say toured', 'cwd': str(a.work)},
-                'romacs_task_list': {}, 'romacs_lint': {'code': '(car)'},
+                'romacs_task_list': {}, 'romacs_lint': {'code': '(car)', 'image': ['car']},
                 'romacs_live_update': {'files': [str(a.work / 'tour-live.el')], 'plan': True},
                 'romacs_live_test': {'worktree': str(TREE), 'modules': ['romacs-live-tour-none']},
                 'romacs_usage_query': {}, 'romacs_dev_guide': {}, 'romacs_limits': {}, 'romacs_orchestration_issues': {},

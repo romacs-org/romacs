@@ -77,6 +77,29 @@ Reader labels and named character escapes are unsupported. A file read
 finding marks where analysis stopped. Trusted `tools/romacs-lint` loads
 and expands code for deeper checking.
 
+For a function you just evaluated, include `image` in a full-access request
+to `romacs_lint`. You can also send `image` alone or with files.
+
+```json
+{"code":"(score xs)","image":["score","isolate-spawn"]}
+```
+
+The main VM captures just those names' call signatures when the request
+arrives. The worker compares them with its own definitions and indexed
+source, without running the function or loading its autoload. Each unique
+name gets an `image` or `image-drift` hint with `source`, `live` and `worker`.
+Values include exact counts, ranges such as `1..many`, `missing`, `autoload`,
+`macro`, `special`, `unknown` and `unindexed` (no source declaration).
+These summaries have no source line. Direct calls use indexed source
+first, then a known live signature, then the lint worker's definition.
+Compare again after redefinition. Equal arities say nothing about bodies.
+
+The lint worker runs with lint libraries. Its environment can differ from
+both a cold worker and the session's last saved image. A `worker-definition`
+hint means a named worker call depends on a definition that the draft
+alone cannot deliver. Pass a self-contained quoted lambda or require the
+defining library in the worker. Exercise the actual callback in a cold VM.
+
 When a review or a failed check finds a recurring Lisp mistake, preserve
 the failing example and a correct counterpart. Put the detection in a shared
 lint rule when source provides enough evidence. Exercise both the agent
