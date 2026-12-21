@@ -23,6 +23,21 @@
 (declare-function romacs-keeper-attached-p "romacs-keeper")
 (declare-function romacs-keeper-close-orphans "romacs-keeper")
 
+(defvar warm-restart--operation nil
+  "The session handover in progress, `restore' or `restart', across turns.")
+
+(defun warm-restart--obstacle ()
+  "Return the reason another handover must wait, or nil."
+  (pcase warm-restart--operation
+    ('restore "a session restore is in progress")
+    ('restart "a restart is in progress")))
+
+(defun warm-restart--begin (operation)
+  "Claim the session for OPERATION before any hook or timer can run."
+  (when-let* ((reason (warm-restart--obstacle)))
+    (user-error "Cannot %s now: %s" operation reason))
+  (setq warm-restart--operation operation))
+
 (defvar warm-restart--steps nil
   "What the restore from the command loop spent, newest first: per part
 (:part READER :seconds S), per record (:name NAME :mode MODE :wait W
@@ -221,12 +236,14 @@ the count done and the problems."
 (defun warm-restart--report-later (file start state)
   "Finish the restore of FILE begun at START with STATE, as the
 `restore' step's end."
-  (let ((report (warm-restart--report file start state)))
-    (romacs-startup-progress 'restore (if (plist-get report :error) "Session restore failed" "Session restored")
-                             (list :status (if (plist-get report :error) 'failed 'done)
-                                   :done (warm-restart--accounted report) :of (plist-get report :records)
-                                   :error (plist-get report :error) :seconds (plist-get report :seconds)))
-    report))
+  (unwind-protect
+      (let ((report (warm-restart--report file start state)))
+        (romacs-startup-progress 'restore (if (plist-get report :error) "Session restore failed" "Session restored")
+                                 (list :status (if (plist-get report :error) 'failed 'done)
+                                       :done (warm-restart--accounted report) :of (plist-get report :records)
+                                       :error (plist-get report :error) :seconds (plist-get report :seconds)))
+        report)
+    (setq warm-restart--operation nil)))
 
 ;;;; Activation and reporting
 
