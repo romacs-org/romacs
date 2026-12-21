@@ -124,11 +124,15 @@ Accepts internal (:fn FUNCTION :args ARGS :evald BOOL) plists and public
   "Explain ERR in its first named frame, stopping at the evaluator.
 Retain a safe :cause even when an optional :next or :guide is rejected."
   (when-let* (((memq 'error (get (car err) 'error-conditions)))
-              (frame (cl-find-if-not (lambda (f) (eq (cadr f) 'signal)) (cdr frames)))
+              (tail (cl-member-if-not (lambda (f) (eq (cadr f) 'signal)) (cdr frames)))
+              (frame (car tail))
+              (caller (cadr tail))
               (said (if (or (not (symbolp (cadr frame)))
-                            (memq (cadr frame) '(eval romacs-mcp-eval-string romacs-agent-diagnose--run)))
+                            (memq (cadr frame) '(romacs-mcp-eval-string romacs-agent-diagnose--run)))
                         (romacs-debug-explain err)
-                      (romacs-debug-explain err (cadr frame) (and (car frame) (nth 2 frame)))))
+                      (romacs-debug-explain-context
+                       err (cadr frame) (and (car frame) (nth 2 frame))
+                       (cadr caller) (and (car caller) (nth 2 caller)))))
               (limit romacs-agent-diagnose--explanation-chars)
               (cause (romacs-agent-diagnose--clip (plist-get said :cause) limit))
               ((or (null (plist-get said :next)) (stringp (plist-get said :next)))))

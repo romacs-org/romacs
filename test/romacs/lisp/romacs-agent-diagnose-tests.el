@@ -423,4 +423,18 @@ error and its diagnosis as they were, within their size."
       (should failed)
       (should-not (plist-get data :likelyCause)))))
 
+(ert-deftest romacs-agent-diagnose-callback-context ()
+  (dolist (case '(("(let ((cfg '(:cb identity :label nil))) (funcall (plist-get cfg :callback) nil))"
+                   . ":callback in cfg")
+                  ("(mapcar #'cons '(3 5))" . "mapcar passes one argument")
+                  ("(mapconcat #'identity '(\"a\" 2) \",\")" . "mapconcat callback")
+                  ("(mapconcat #'identity '(\"a\" \"b\") 2)" . "separator")
+                  ("(let ((h (make-symbol \"trial-hook\"))) (set h '(trial-missing)) (run-hooks h))"
+                   . "trial-missing")))
+    (let ((data (nth 2 (romacs-agent-diagnose-tests--eval (car case)))))
+      (should (string-search (cdr case) (plist-get data :nextStep)))))
+  (let* ((code "(progn (funcall nil) (funcall (plist-get other :decoy)))")
+         (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+    (should-not (string-search "decoy" (plist-get data :nextStep)))))
+
 ;;; romacs-agent-diagnose-tests.el ends here

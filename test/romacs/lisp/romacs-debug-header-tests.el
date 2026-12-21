@@ -66,5 +66,17 @@
           (should (eq 0 (backtrace-get-index)))))
       (should (equal calls '((error "oops") (void-variable x)))))))
 
+(ert-deftest romacs-debug-header-caller-in-debugger-buffer ()
+  (let ((source (current-buffer)))
+    (with-temp-buffer
+      (let* ((frame (backtrace-make-frame :evald t :fun 'cons :args '(1)))
+             (caller (backtrace-make-frame :evald t :fun 'mapcar :args '(cons (1))))
+             (backtrace-frames (list frame caller))
+             (err '(wrong-number-of-arguments cons 1)))
+        (should (string-search "mapcar passes one argument"
+                               (romacs-debug-header--hint err source frame)))
+        (setf (backtrace-frame-evald caller) nil)
+        (should-not (string-search "mapcar" (romacs-debug-header--hint err source frame)))))))
+
 (provide 'romacs-debug-header-tests)
 ;;; romacs-debug-header-tests.el ends here
