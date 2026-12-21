@@ -247,7 +247,8 @@ mod tests {
     fn relay(reply_timeout: u64) -> Relay {
         let config = super::super::Config { socket: "/nonexistent".into(), session: "s".to_owned(),
                                             reply_timeout: Duration::from_secs(reply_timeout), restart_pending: None };
-        Relay { state: std::sync::Mutex::new(State::default()), stdout: std::sync::Mutex::new(std::io::stdout()), config,
+        Relay { state: std::sync::Mutex::new(State::default()), upstream_ready: std::sync::Condvar::new(),
+                stdout: std::sync::Mutex::new(std::io::stdout()), config,
                 incarnation: "i".to_owned(), inspections: std::sync::atomic::AtomicUsize::new(0) }
     }
 
