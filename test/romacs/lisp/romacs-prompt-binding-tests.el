@@ -21,16 +21,21 @@
 
 (defvar buffer-name-history)
 
+(defun romacs-prompt-binding-tests--press (map key start)
+  "Run KEY's command in MAP, then return the input after START."
+  (call-interactively (lookup-key map key))
+  (buffer-substring-no-properties start (point-max)))
+
 (defun romacs-prompt-binding-tests--type (prompt map)
   "Stand in for `read-from-minibuffer' with PROMPT and MAP.
 Type a partial name, then TAB, M-p and M-n; return each input."
   (with-temp-buffer
     (insert prompt "pbt-al")
-    (let ((seen nil))
-      (dolist (key '([9] [27 112] [27 110]))
-        (call-interactively (lookup-key map key))
-        (push (buffer-substring-no-properties (1+ (length prompt)) (point-max)) seen))
-      (string-join (nreverse seen) "|"))))
+    (let* ((start (1+ (length prompt)))
+           (tab (romacs-prompt-binding-tests--press map [9] start))
+           (previous (romacs-prompt-binding-tests--press map [27 112] start))
+           (next (romacs-prompt-binding-tests--press map [27 110] start)))
+      (string-join (list tab previous next) "|"))))
 
 (defun romacs-prompt-binding-tests--child ()
   "Load the libraries the next argument names, in order, then read a buffer."
