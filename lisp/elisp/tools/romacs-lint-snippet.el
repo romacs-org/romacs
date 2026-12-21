@@ -65,7 +65,7 @@
 
 (defun romacs-lint-snippet--form (form own targets live emit)
   "Check FORM with OWN, TARGETS and LIVE signatures, passing findings to EMIT."
-  (romacs-lint-modules-check-accessors form emit)
+  (romacs-lint-modules-check-top-level form own emit)
   (let ((events (condition-case nil
                     (romacs-lint-modules-events form own)
                   (wrong-type-argument
@@ -78,8 +78,7 @@
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
         ('draft-call
-         (romacs-lint-modules-process-buffer (cadr event) (nth 2 event) own emit)
-         (romacs-lint-modules-worker-call (cadr event) own emit))
+         (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit))
         ('unexpanded
          (romacs-lint-modules-process-buffer (nth 2 event) (nth 3 event) own emit)
          (setq opaque t)

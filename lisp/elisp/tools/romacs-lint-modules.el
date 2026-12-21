@@ -198,7 +198,7 @@ Let the reader distinguish active syntax from comments and literal text."
     (list (car source) line problem (romacs-lint-modules-flatten (car parsed)))))
 
 (defvar romacs-lint-modules--catalog nil
-  "Current batch's declared commands, structures and pre-load command names.")
+  "Current batch's declared commands, structures, pre-load commands and features.")
 
 (defun romacs-lint-modules-flatten (forms)
   "Expose definitions in unconditional top-level wrappers in FORMS."
@@ -213,17 +213,19 @@ Let the reader distinguish active syntax from comments and literal text."
   "Collect commands and struct declarations across parsed FILES.
 SNAPSHOT holds commands visible before a trusted load."
   (let ((commands (or snapshot (make-hash-table :test #'eq)))
-        (structs (make-hash-table :test #'eq)))
+        (structs (make-hash-table :test #'eq)) features)
     (dolist (file files)
       (pcase-dolist (`(,_ . ,form) (nth 3 file))
         (when (and (consp form) (proper-list-p form))
+          (dolist (feature (romacs-lint-modules--features 'provide form))
+            (push feature features))
           (cond
            ((romacs-lint-modules-command-p form) (puthash (cadr form) t commands))
            ((eq (car form) 'cl-defstruct)
             (when-let* ((spec (romacs-lint-modules-struct-spec form))
                         (name (car spec)))
               (unless (gethash name structs) (puthash name form structs))))))))
-    (list commands structs snapshot)))
+    (list commands structs snapshot features)))
 
 (defun romacs-lint-modules--slots (form)
   "Collect FORM's slots, following indexed includes at most once per type."
@@ -401,6 +403,9 @@ Before applying edits check buffer liveness and modification tick.")))))
 (defun romacs-lint-modules-walk-macro (form env known special emit)
   "Walk recognized draft FORM without expansion.  Return non-nil if handled."
   (pcase (car form)
+    ('ignore-errors
+     (dolist (term (cdr form)) (romacs-lint--walk term env known special emit))
+     t)
     ((or 'with-current-buffer 'with-temp-buffer 'save-current-buffer)
      (funcall emit '(state))
      (funcall emit (list 'draft-call form known))
@@ -415,6 +420,36 @@ Before applying edits check buffer liveness and modification tick.")))))
        (romacs-lint--walk (nth 2 form) env known special emit))
      t)))
 
+(defun romacs-lint-modules-check-top-level (form own emit)
+  "Check declarations and direct dependencies of FORM with OWN and EMIT."
+  (romacs-lint-modules-check-accessors form emit)
+  (when (and (member form '((require 'term) (require 'term nil) (require 'term nil nil)))
+             (not (gethash 'require own))
+             (not (featurep 'term))
+             (not (memq 'term (nth 3 romacs-lint-modules--catalog))))
+    (funcall emit "retired-term" "hint" 'term
+             "Stock Romacs omits term.el (LISP-TERM). For program launch use \
+(romacs-term-run-command name program args...) from romacs-term-compat. \
+Prompt navigation and emulator internals need a separate fallback.")))
+
+(defun romacs-lint-modules-check-call (form known own emit)
+  "Check original call FORM with guard facts KNOWN and definitions OWN via EMIT."
+  (romacs-lint-modules-process-buffer form known own emit)
+  (romacs-lint-modules-worker-call form own emit)
+  (pcase form
+    (`(with-temp-buffer (insert (json-serialize ,_ . ,_)) . ,_)
+     (unless (or (gethash 'insert own) (gethash 'json-serialize own))
+       (funcall emit "json-insert" "hint" 'json-serialize
+                "In a multibyte buffer, inserting serialized UTF-8 bytes can corrupt text. \
+Use (json-insert value ...) with the same options.")))
+    (`(json-parse-string (with-temp-buffer (insert-file-contents ,_) (buffer-string)) . ,_)
+     (unless (cl-some (lambda (fn) (gethash fn own))
+                      '(with-temp-buffer insert-file-contents buffer-string))
+       (funcall emit "json-parse-buffer" "hint" 'json-parse-string
+                "Avoid copying the file into a string. Call json-parse-buffer at point-min \
+inside the temporary buffer with the same options. To preserve strict parsing, \
+skip JSON whitespace and signal json-trailing-content unless at eobp.")))))
+
 (defun romacs-lint-modules-source-findings (forms)
   "Check original FORMS before expansion erases worker and buffer idioms."
   (let ((own (make-hash-table :test #'eq)) items
@@ -425,12 +460,11 @@ Before applying edits check buffer liveness and modification tick.")))))
     (pcase-dolist (`(,line . ,form) entries)
       (cl-flet ((emit (rule level _name message)
                   (push (list line (intern level) (format "[%s] %s" rule message)) items)))
-        (romacs-lint-modules-check-accessors form #'emit)
+        (romacs-lint-modules-check-top-level form own #'emit)
         (dolist (event (condition-case nil (romacs-lint-modules-events form own)
                          (wrong-type-argument nil)))
           (when (eq (car event) 'draft-call)
-            (romacs-lint-modules-process-buffer (cadr event) (nth 2 event) own #'emit)
-            (romacs-lint-modules-worker-call (cadr event) own #'emit)))))
+            (romacs-lint-modules-check-call (cadr event) (nth 2 event) own #'emit)))))
     (nreverse items)))
 
 ;; The CLI may load an older romacs-lint.el as its own comparison input.
