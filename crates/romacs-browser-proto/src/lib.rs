@@ -42,10 +42,12 @@ pub const CLASS: u16 = 3;
 pub const NAME: &str = "browser";
 pub const FRAME_CLASS: u16 = 4;
 pub const FRAME_NAME: &str = "browser-frames";
-/// The version both sides built from this source speak: 6 added
-/// [`Push::PopupOpened`], [`Request::PopupIds`] and the self-close flag of
-/// [`Push::Closed`].
+/// Control v6: retained for legacy Linux peers (`Request::Display`, `browser-frames` v5).
 pub const VERSION: u16 = 6;
+/// Control v7: adds [`Request::SoftwareDisplay`] and typed [`Presentation`] negotiation.
+pub const PRESENTATION_VERSION: u16 = 7;
+/// Maximum DMA-BUF `(fourcc, modifier)` pairs a [`DmabufDisplay`] may carry (`u16::MAX`).
+pub const MAX_DMABUF_FORMATS: usize = u16::MAX as usize;
 /// The least base of the ids the helper gives pages pages open; the
 /// session's own count from 1 and stay below it. Each helper's popups
 /// take ids above its base and below the next [`POPUP_BASE`] multiple.
@@ -57,10 +59,13 @@ const _: () = assert!(POPUP_BASE < POPUP_LIMIT, "a popup's id is a Lisp fixnum")
 /// the popup widget's records.
 pub const FRAME_VERSION: u16 = 5;
 
-#[must_use]
-pub fn class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=VERSION) }
-#[must_use]
-pub fn frame_class() -> ClassRange { ClassRange::new(FRAME_CLASS, FRAME_NAME, FRAME_VERSION..=FRAME_VERSION) }
+/// Legacy v6-only control class, kept for existing v6 peers.
+#[must_use] pub fn class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=VERSION) }
+/// Control class supporting legacy v6 Linux peers and v7 [`Presentation`] negotiation.
+#[must_use] pub fn control_class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=PRESENTATION_VERSION) }
+/// Control class requiring v7 [`Presentation`] negotiation (`Shm` or non-Linux helpers).
+#[must_use] pub fn presentation_class() -> ClassRange { ClassRange::new(CLASS, NAME, PRESENTATION_VERSION..=PRESENTATION_VERSION) }
+#[must_use] pub fn frame_class() -> ClassRange { ClassRange::new(FRAME_CLASS, FRAME_NAME, FRAME_VERSION..=FRAME_VERSION) }
 
 /// The helper's exit statuses before it can speak, which the session turns
 /// into the plain "what to install" message. The dynamic loader exits 127
@@ -142,6 +147,11 @@ pub enum Request {
     /// helper reads this before anything else and before it starts CEF: its
     /// private Wayland endpoint advertises exactly these.
     Display { render_node: u64, formats: Vec<(u32, u64)> },
+    /// Control v7 software counterpart to [`Request::Display`]: a helper
+    /// started with `--frames-fd` paints complete pictures in shared memory
+    /// over `surface-frames` v1 instead of Linux DMA-BUF `browser-frames` v5,
+    /// composing popup widgets into the page at the producer.
+    SoftwareDisplay,
     /// One press of a key on the page, down and up: KEY is its Windows
     /// key code (Chromium's `VKEY_*`), MODS its [`modifier`] bits, TEXT
     /// what it types (empty for a key that types nothing), and COMMANDS
@@ -272,6 +282,8 @@ pub mod kind {
     pub const DOWNLOAD: u16 = 15;
     /// base u64.
     pub const POPUP_IDS: u16 = 16;
+    /// Control v7 software presentation (`Request::SoftwareDisplay`): no body.
+    pub const SOFTWARE_DISPLAY: u16 = 17;
 
     /// Helper: cef version str, chromium version str, api version u32.
     /// Sent once, after libcef initialised.
@@ -314,6 +326,7 @@ impl Request {
                 let w = formats.iter().take(count as usize).fold(w.u64(*render_node).u32(count), |w, (fourcc, modifier)| w.u32(*fourcc).u64(*modifier));
                 (kind::DISPLAY, w)
             }
+            Request::SoftwareDisplay => (kind::SOFTWARE_DISPLAY, w),
             Request::Key { page, key, mods, text, commands } => {
                 let count = u8::try_from(commands.len()).unwrap_or(u8::MAX);
                 let w = commands.iter().take(usize::from(count))
@@ -369,6 +382,7 @@ impl Request {
             kind::PROMPT_REPLY => Request::PromptReply { prompt: r.u64()?, ok: r.u8()? != 0, values: prompt::read_values(&mut r)? },
             kind::DOWNLOAD => Request::Download { download: r.u32()?, action: DownloadAction::of(r.u8()?)? },
             kind::POPUP_IDS => Request::PopupIds { base: r.u64()? },
+            kind::SOFTWARE_DISPLAY => Request::SoftwareDisplay,
             _ => return Ok(None),
         }))
     }
@@ -674,5 +688,98 @@ pub mod frame {
     }
 }
 
+/// One DRM DMA-BUF format (`fourcc`, `modifier`) a display GPU can import.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmabufFormat { pub fourcc: u32, pub modifier: u64 }
+/// Why a [`DmabufDisplay`] description is invalid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayError { EmptyFormats, TooManyFormats(usize), InvalidFourcc }
+impl std::fmt::Display for DisplayError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyFormats => write!(f, "DMA-BUF display must advertise at least one format"),
+            Self::TooManyFormats(n) => write!(f, "{n} DMA-BUF formats exceed the {MAX_DMABUF_FORMATS} limit"),
+            Self::InvalidFourcc => write!(f, "DMA-BUF format fourcc must be non-zero"),
+        }
+    }
+}
+impl std::error::Error for DisplayError {}
+/// Validated Linux DMA-BUF display: DRM render node (`dev_t`) and non-empty bounded formats.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DmabufDisplay { render_node: u64, formats: Vec<DmabufFormat> }
+impl DmabufDisplay {
+    /// # Errors
+    /// Returns [`DisplayError`] when `formats` is empty, exceeds [`MAX_DMABUF_FORMATS`], or has a zero fourcc.
+    pub fn new(render_node: u64, formats: Vec<DmabufFormat>) -> Result<Self, DisplayError> {
+        if formats.is_empty() { return Err(DisplayError::EmptyFormats); }
+        if formats.len() > MAX_DMABUF_FORMATS { return Err(DisplayError::TooManyFormats(formats.len())); }
+        if formats.iter().any(|f| f.fourcc == 0) { return Err(DisplayError::InvalidFourcc); }
+        Ok(Self { render_node, formats })
+    }
+    /// # Errors
+    /// Same validation errors as [`Self::new`].
+    pub fn from_raw(render_node: u64, formats: Vec<(u32, u64)>) -> Result<Self, DisplayError> {
+        Self::new(render_node, formats.into_iter().map(|(fourcc, modifier)| DmabufFormat { fourcc, modifier }).collect())
+    }
+    #[must_use] pub fn render_node(&self) -> u64 { self.render_node }
+    #[must_use] pub fn formats(&self) -> &[DmabufFormat] { &self.formats }
+    #[must_use] pub fn raw_formats(&self) -> Vec<(u32, u64)> { self.formats.iter().map(|f| (f.fourcc, f.modifier)).collect() }
+}
+/// How a browser helper presents painted pages: `--headless`, v7 software SHM (`surface-frames` v1), or Linux DMA-BUF (`browser-frames` v5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Presentation { Headless, Shm, Dmabuf(DmabufDisplay) }
+/// Why negotiating or decoding a [`Presentation`] failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresentationError { Display(DisplayError), UnsupportedVersion { version: u16, presentation: &'static str }, UnexpectedRequest { version: u16 } }
+impl std::fmt::Display for PresentationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Display(err) => write!(f, "invalid DMA-BUF display: {err}"),
+            Self::UnsupportedVersion { version, presentation } => write!(f, "browser control v{version} does not support {presentation} presentation"),
+            Self::UnexpectedRequest { version } => write!(f, "unexpected startup display request for browser control v{version}"),
+        }
+    }
+}
+impl std::error::Error for PresentationError {}
+impl Presentation {
+    #[must_use] pub fn label(&self) -> &'static str { match self { Self::Headless => "headless", Self::Shm => "shm", Self::Dmabuf(_) => "dmabuf" } }
+    #[must_use] pub fn uses_frame_socket(&self) -> bool { !matches!(self, Self::Headless) }
+    #[must_use] pub fn min_control_version(&self) -> u16 { if matches!(self, Self::Shm) { PRESENTATION_VERSION } else { VERSION } }
+    #[must_use] pub fn control_class(&self) -> ClassRange { ClassRange::new(CLASS, NAME, self.min_control_version()..=PRESENTATION_VERSION) }
+    /// # Errors
+    /// Returns a human-readable refusal when `theirs` lacks a compatible version.
+    pub fn agree_control(&self, theirs: &[ClassRange]) -> Result<u16, String> {
+        let agreement = romacs_record::hello::agree(&self.control_class(), theirs);
+        match (&agreement, self) {
+            (romacs_record::hello::Agreement::Refused { theirs: (_, max), .. }, Self::Shm) if *max == VERSION => Err(format!(
+                "the helper speaks browser control v{VERSION}, which does not support shared-memory presentation (requires v{PRESENTATION_VERSION})"
+            )),
+            _ => agreement.version(),
+        }
+    }
+    /// # Errors
+    /// Returns [`PresentationError::UnsupportedVersion`] for unsupported versions or v6 `Shm`.
+    pub fn startup_request(&self, agreed_version: u16) -> Result<Option<Request>, PresentationError> {
+        match (agreed_version, self) {
+            (VERSION | PRESENTATION_VERSION, Self::Headless) => Ok(None),
+            (VERSION | PRESENTATION_VERSION, Self::Dmabuf(d)) => Ok(Some(Request::Display { render_node: d.render_node(), formats: d.raw_formats() })),
+            (PRESENTATION_VERSION, Self::Shm) => Ok(Some(Request::SoftwareDisplay)),
+            _ => Err(PresentationError::UnsupportedVersion { version: agreed_version, presentation: self.label() }),
+        }
+    }
+    /// # Errors
+    /// Rejects `Request::SoftwareDisplay` on v6, invalid DMA-BUF formats, or non-display requests.
+    pub fn from_startup_request(agreed_version: u16, request: Request) -> Result<Self, PresentationError> {
+        match (agreed_version, request) {
+            (VERSION | PRESENTATION_VERSION, Request::Display { render_node, formats }) => {
+                DmabufDisplay::from_raw(render_node, formats).map(Self::Dmabuf).map_err(PresentationError::Display)
+            }
+            (PRESENTATION_VERSION, Request::SoftwareDisplay) => Ok(Self::Shm),
+            (VERSION, Request::SoftwareDisplay) => Err(PresentationError::UnsupportedVersion { version: VERSION, presentation: "shm" }),
+            (VERSION | PRESENTATION_VERSION, _) => Err(PresentationError::UnexpectedRequest { version: agreed_version }),
+            _ => Err(PresentationError::UnsupportedVersion { version: agreed_version, presentation: "display" }),
+        }
+    }
+}
 #[cfg(test)]
 mod tests;
