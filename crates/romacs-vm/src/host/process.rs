@@ -397,7 +397,8 @@ pub fn spawn_child(argv: &[Vec<u8>], env: &[Vec<u8>], dir: &[u8], fds: [std::os:
     let invalid = || io::Error::from_raw_os_error(libc::EINVAL);
     let strings = |list: &[Vec<u8>]| list.iter().map(|b| CString::new(b.as_slice())).collect::<Result<Vec<_>, _>>().map_err(|_| invalid());
     let (argv, env, dir) = (strings(argv)?, strings(env)?, CString::new(dir).map_err(|_| invalid())?);
-    sys::spawn(&argv, &env, &dir, fds)
+    // It returns once the child has entered DIR and read its program: both may wait for a disk.
+    blocking("spawn", "acquisition", || sys::spawn(&argv, &env, &dir, fds))
 }
 
 /// kill(2): SIGNAL to PID, a process group when negative. Signal 0 asks
@@ -629,7 +630,8 @@ pub fn open_tty(name: &[u8]) -> io::Result<OwnedFd> {
     use rustix::fs::OFlags;
     gate(|| format!("terminal {}", String::from_utf8_lossy(name)))?;
     let path = std::ffi::CString::new(name).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    rustix::fs::open(&*path, OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, rustix::fs::Mode::empty()).map_err(os)
+    let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+    blocking("open-tty", "acquisition", || rustix::fs::open(&*path, flags, rustix::fs::Mode::empty())).map_err(os)
 }
 
 /// The C library's text for the error ERRNO (`emacs_strerror`).

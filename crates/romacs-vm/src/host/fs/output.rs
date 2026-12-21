@@ -7,6 +7,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use super::{Input, path_c_string};
+use crate::host::blocking::host_call;
 use crate::host::record::{gate, wrote};
 use crate::host::{bytes, os, sys};
 
@@ -20,7 +21,7 @@ use crate::host::{bytes, os, sys};
 pub fn set_posix_acl(path: &Path, value: &[u8]) -> io::Result<()> {
     gate(|| format!("set ACL of {}", bytes(path)))?;
     let name = path_c_string(path)?;
-    crate::host_calls::counted("set-acl", || rustix::fs::setxattr(&*name, super::posix_acl_name()?, value, rustix::fs::XattrFlags::empty()).map_err(os))
+    host_call("set-acl", "escape", || rustix::fs::setxattr(&*name, super::posix_acl_name()?, value, rustix::fs::XattrFlags::empty()).map_err(os))
 }
 
 /// sync(2): every pending disk update, the whole system's.
@@ -30,7 +31,7 @@ pub fn set_posix_acl(path: &Path, value: &[u8]) -> io::Result<()> {
 // HOST(escape): forces disk writes (sync, fsync): a host write with no inverse
 pub fn sync_all() -> io::Result<()> {
     gate(|| "sync".into())?;
-    rustix::fs::sync();
+    host_call("sync", "escape", rustix::fs::sync);
     Ok(())
 }
 
@@ -43,7 +44,7 @@ pub fn sync_all() -> io::Result<()> {
 pub fn open_output(path: impl AsRef<Path>, options: &OpenOptions) -> io::Result<File> {
     wrote(path.as_ref());
     gate(|| format!("write {}", bytes(path.as_ref())))?;
-    crate::host_calls::counted("open-output", || options.clone().read(false).write(true).open(&path))
+    host_call("open-output", "acquisition", || options.clone().read(false).write(true).open(&path))
 }
 
 /// GNU copy-file's fast paths: share SOURCE's extents with DEST, else
@@ -53,11 +54,13 @@ pub fn open_output(path: impl AsRef<Path>, options: &OpenOptions) -> io::Result<
 #[must_use]
 pub fn clone_file(dest: &File, source: &Input) -> bool {
     const COPY_MAX: usize = (isize::MAX as usize) >> 30 << 30;
-    if rustix::fs::ioctl_ficlone(dest, &source.0).is_ok() {
-        return true;
-    }
-    while rustix::fs::copy_file_range(&source.0, None, dest, None, COPY_MAX).is_ok_and(|n| n > 0) {}
-    false
+    host_call("clone-file", "escape", || {
+        if rustix::fs::ioctl_ficlone(dest, &source.0).is_ok() {
+            return true;
+        }
+        while rustix::fs::copy_file_range(&source.0, None, dest, None, COPY_MAX).is_ok_and(|n| n > 0) {}
+        false
+    })
 }
 
 /// macOS's `clonefile` creates a new file, so an open destination needs
@@ -78,7 +81,7 @@ pub fn clone_file(_: &File, _: &Input) -> bool {
 pub fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> io::Result<()> {
     wrote(path.as_ref());
     gate(|| format!("write {}", bytes(path.as_ref())))?;
-    crate::host_calls::counted("write", || std::fs::write(&path, &data))
+    host_call("write", "acquisition", || std::fs::write(&path, &data))
 }
 
 /// Move FROM to TO, replacing an existing entry when the host permits.
@@ -91,7 +94,7 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     wrote(from.as_ref());
     wrote(to.as_ref());
     gate(|| format!("rename {} {}", bytes(from.as_ref()), bytes(to.as_ref())))?;
-    crate::host_calls::counted("rename", || std::fs::rename(&from, &to))
+    host_call("rename", "escape", || std::fs::rename(&from, &to))
 }
 
 /// fsync the directory DIR, so a rename into it survives a host crash.
@@ -102,7 +105,7 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
 // HOST(escape): forces disk writes (sync, fsync): a host write with no inverse
 pub fn sync_dir(dir: impl AsRef<Path>) -> io::Result<()> {
     gate(|| format!("sync directory {}", bytes(dir.as_ref())))?;
-    File::open(dir)?.sync_all()
+    host_call("sync-dir", "escape", || File::open(dir)?.sync_all())
 }
 
 /// Unlink PATH, removing a symlink itself when present.
@@ -114,7 +117,7 @@ pub fn sync_dir(dir: impl AsRef<Path>) -> io::Result<()> {
 pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
     wrote(path.as_ref());
     gate(|| format!("delete {}", bytes(path.as_ref())))?;
-    crate::host_calls::counted("remove-file", || std::fs::remove_file(&path))
+    host_call("remove-file", "escape", || std::fs::remove_file(&path))
 }
 
 /// Remove the empty directory at PATH.
@@ -126,7 +129,7 @@ pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
 pub fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
     wrote(path.as_ref());
     gate(|| format!("delete directory {}", bytes(path.as_ref())))?;
-    crate::host_calls::counted("remove-dir", || std::fs::remove_dir(&path))
+    host_call("remove-dir", "escape", || std::fs::remove_dir(&path))
 }
 
 /// mkdir with MODE before the umask.
@@ -138,7 +141,7 @@ pub fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
 pub fn create_dir(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
     wrote(path.as_ref());
     gate(|| format!("make directory {}", bytes(path.as_ref())))?;
-    crate::host_calls::counted("mkdir", || std::fs::DirBuilder::new().mode(mode).create(&path))
+    host_call("mkdir", "acquisition", || std::fs::DirBuilder::new().mode(mode).create(&path))
 }
 
 /// Create PATH and any missing parent directories.
@@ -150,7 +153,7 @@ pub fn create_dir(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
 pub fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
     wrote(path.as_ref());
     gate(|| format!("make directory {}", bytes(path.as_ref())))?;
-    crate::host_calls::counted("mkdir-all", || std::fs::create_dir_all(&path))
+    host_call("mkdir-all", "acquisition", || std::fs::create_dir_all(&path))
 }
 
 /// Give ORIGINAL an additional name LINK.
@@ -162,7 +165,7 @@ pub fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
 pub fn hard_link(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     wrote(link.as_ref());
     gate(|| format!("link {}", bytes(link.as_ref())))?;
-    crate::host_calls::counted("link", || std::fs::hard_link(&original, &link))
+    host_call("link", "acquisition", || std::fs::hard_link(&original, &link))
 }
 
 /// Create LINK with TARGET as its literal symlink contents.
@@ -174,7 +177,7 @@ pub fn hard_link(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Resu
 pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     wrote(link.as_ref());
     gate(|| format!("symlink {}", bytes(link.as_ref())))?;
-    crate::host_calls::counted("symlink", || std::os::unix::fs::symlink(&target, &link))
+    host_call("symlink", "acquisition", || std::os::unix::fs::symlink(&target, &link))
 }
 
 /// ftruncate FILE to empty: `copy-file`'s replacement of an existing
@@ -184,7 +187,7 @@ pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<(
 /// Propagates errors setting the file length to zero.
 // HOST(escape): changes an output file's content
 pub fn truncate(file: &File) -> io::Result<()> {
-    crate::host_calls::counted("ftruncate", || file.set_len(0))
+    host_call("ftruncate", "escape", || file.set_len(0))
 }
 
 /// Set the owner or group of FILE, leaving each unspecified ID unchanged.
@@ -193,7 +196,7 @@ pub fn truncate(file: &File) -> io::Result<()> {
 /// Propagates `fchown` errors, including insufficient permission.
 // HOST(escape): changes a file's metadata others see
 pub fn fchown(file: &File, uid: Option<u32>, gid: Option<u32>) -> io::Result<()> {
-    crate::host_calls::counted("fchown", || std::os::unix::fs::fchown(file, uid, gid))
+    host_call("fchown", "escape", || std::os::unix::fs::fchown(file, uid, gid))
 }
 
 /// fchmodat: PATH's mode bits, a symlink's own under NOFOLLOW.
@@ -205,7 +208,7 @@ pub fn fchown(file: &File, uid: Option<u32>, gid: Option<u32>) -> io::Result<()>
 pub fn chmod(path: &CStr, mode: u32, nofollow: bool) -> io::Result<()> {
     wrote(Path::new(OsStr::from_bytes(path.to_bytes())));
     gate(|| format!("chmod {}", String::from_utf8_lossy(path.to_bytes())))?;
-    crate::host_calls::counted("chmod", || sys::chmod(path, mode, nofollow))
+    host_call("chmod", "escape", || sys::chmod(path, mode, nofollow))
 }
 
 /// renameat2 with `RENAME_NOREPLACE`: EEXIST rather than replace TO.
@@ -217,7 +220,7 @@ pub fn chmod(path: &CStr, mode: u32, nofollow: bool) -> io::Result<()> {
 pub fn rename_noreplace(from: &CStr, to: &CStr) -> io::Result<()> {
     wrote(Path::new(OsStr::from_bytes(to.to_bytes())));
     gate(|| format!("rename {}", String::from_utf8_lossy(to.to_bytes())))?;
-    crate::host_calls::counted("rename", || rustix::fs::renameat_with(rustix::fs::CWD, from, rustix::fs::CWD, to, rustix::fs::RenameFlags::NOREPLACE).map_err(os))
+    host_call("rename", "escape", || rustix::fs::renameat_with(rustix::fs::CWD, from, rustix::fs::CWD, to, rustix::fs::RenameFlags::NOREPLACE).map_err(os))
 }
 
 /// utimensat: both of PATH's times set to STAMP, a symlink's own under
@@ -242,7 +245,7 @@ pub fn set_times(path: &CStr, time: Option<(i64, i64)>, nofollow: bool) -> io::R
         Some((seconds, nanos)) => rustix::fs::Timespec { tv_sec: seconds, tv_nsec: nanos },
         None => rustix::fs::Timespec { tv_sec: 0, tv_nsec: rustix::fs::UTIME_NOW },
     };
-    crate::host_calls::counted("set-times", || utimensat(path, stamp, nofollow))
+    host_call("set-times", "escape", || utimensat(path, stamp, nofollow))
 }
 
 /// mkostemp: a new close-on-exec file named TEMPLATE with its trailing
@@ -255,7 +258,7 @@ pub fn set_times(path: &CStr, time: Option<(i64, i64)>, nofollow: bool) -> io::R
 // HOST(acquisition): makes a file or directory name
 pub fn temp_file(template: &Path) -> io::Result<(PathBuf, File)> {
     gate(|| format!("temporary file {}", bytes(template)))?;
-    let (name, file) = sys::temp_file(template.as_os_str().as_bytes())?;
+    let (name, file) = host_call("temp-file", "acquisition", || sys::temp_file(template.as_os_str().as_bytes()))?;
     Ok((PathBuf::from(OsString::from_vec(name)), file))
 }
 
@@ -265,5 +268,5 @@ pub fn temp_file(template: &Path) -> io::Result<(PathBuf, File)> {
 /// What close(2) reports.
 // HOST(escape): closes a descriptor, with no inverse (the closing rule)
 pub fn close_file(file: File) -> io::Result<()> {
-    sys::close_owned(file.into())
+    host_call("close", "escape", || sys::close_owned(file.into()))
 }

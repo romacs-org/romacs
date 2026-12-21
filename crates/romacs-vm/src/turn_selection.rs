@@ -5,6 +5,10 @@
 //! choice stands, as GNU's command result does (`pop-to-buffer` at a
 //! command's end). The current buffer is the turn's throughout.
 //!
+//! A turn's home is the window it began in, the user's then. One that waits
+//! in another it selected for a while leaves the user at home, and going
+//! back home is no choice of its own: a user who left meanwhile stays put.
+//!
 //! A turn whose window was deleted while it waited runs in a live window
 //! showing its current buffer, one on its frame first, never the user's.
 //! With none, it signals at its first quit look, before its continuation
@@ -12,7 +16,7 @@
 use crate::{Known, Value, Vm, data::{LispString, Object}, threaded::Escape};
 
 /// A window and its frame, by their stable ids: no heap reference to trace.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub(crate) struct Selection {
     window: u64,
     frame: u64,
@@ -24,10 +28,30 @@ pub(crate) struct Selection {
 pub(crate) struct Swapped {
     user: Selection,
     own: Option<u64>,
+    /// It resumed in a minibuffer window.
+    prompt: bool,
     /// Input belongs to another buffer for this resumption.
     pub(super) background: bool,
     /// No window still shows this turn's buffer. Signal once at its next quit check.
     window_lost: bool,
+}
+
+impl Swapped {
+    /// Where the user goes as the turn, NOW in its last window, parks or
+    /// ends. One who stayed with it waits at HOME and ends where it does;
+    /// one who left stays put, unless it chose a window for its result.
+    fn user_goes(&self, now: Selection, home: Option<Selection>, parks: bool) -> Selection {
+        let in_own = Some(now.window) == self.own;
+        let Some(home) = home else { return if in_own { self.user } else { now } };
+        // Its prompt's minibuffer window, where the user was typing, or home.
+        let stayed = self.user == home || (self.prompt && Some(self.user.window) == self.own);
+        match (parks, stayed) {
+            (true, true) => home,
+            (false, true) => now,
+            (true, false) => self.user,
+            (false, false) => if in_own || now == home { self.user } else { now },
+        }
+    }
 }
 
 impl Vm {
@@ -76,7 +100,7 @@ impl Vm {
     }
 
     /// The live window with TO's id, among its frame's windows first.
-    fn live_window_with_id(&self, to: Selection) -> Option<Value> {
+    pub(crate) fn live_window_with_id(&self, to: Selection) -> Option<Value> {
         self.frames_from(to.frame).into_iter().find_map(|frame| {
             self.frame_windows(frame, true).into_iter().find(|&w| self.window(w).is_ok_and(|w| w.id == to.window))
         })
@@ -96,18 +120,41 @@ impl Vm {
         let window = own.map(|own| self.own_window(own, user));
         if let Some(Some(window)) = window { self.select_quietly(window); }
         let window_lost = matches!(window, Some(None));
-        self.owner_turns.swapped = Some(Swapped { user, background, own: self.selected_window_id_peek(), window_lost });
+        let prompt = self.window(self.selected_window_peek()).is_ok_and(|w| w.mini);
+        self.owner_turns.swapped = Some(Swapped { user, background, own: self.selected_window_id_peek(), prompt, window_lost });
         !window_lost
     }
 
-    /// The running turn parks or ends: the user's selection back, or its
-    /// frame's selected window if the user's went, unless the turn selected
-    /// another window since it resumed.
-    pub(crate) fn swap_out_selection(&mut self) {
-        let Some(swapped) = self.owner_turns.swapped.take() else { return };
-        if self.selected_window_id_peek() != swapped.own { return; }
-        let user = self.live_window_with_id(swapped.user).or_else(|| self.frame_selected_with_id(swapped.user.frame));
-        if let Some(window) = user { self.select_quietly(window); }
+    /// The running turn selects WINDOW without NORECORD: for the user, but
+    /// for a minibuffer window's coming and going, a prompt's.
+    pub(crate) fn note_window_choice(&mut self, window: Value) {
+        let mini = |window| self.window(window).is_ok_and(|w| w.mini);
+        if mini(window) || mini(self.selected_window_peek()) { return; }
+        self.mutator.turn_chose = self.window(window).ok().map(|w| w.id);
+    }
+
+    /// Whether the turn that BEGAN in another window selected this one for a
+    /// while, with NORECORD as `with-selected-window` does, and BEGAN is
+    /// still there for the user. A minibuffer window is a prompt's.
+    pub(crate) fn selected_for_a_while(&self, began: Selection) -> bool {
+        self.window(self.selected_window_peek()).is_ok_and(|w| !w.mini && self.mutator.turn_chose != Some(w.id))
+            && self.live_window_with_id(began).is_some()
+    }
+
+    /// The running turn, which began at HOME, parks (PARKS) or ends: select
+    /// the window the user is to be in (`Swapped::user_goes`), or its
+    /// frame's selected window if that went.
+    pub(crate) fn swap_out_selection(&mut self, home: Option<Selection>, parks: bool) {
+        let swapped = self.owner_turns.swapped.take();
+        let Some(now) = self.selection_now() else { return };
+        let to = match (swapped, home) {
+            (Some(swapped), _) => swapped.user_goes(now, home, parks),
+            (None, Some(home)) if parks => home,
+            _ => return,
+        };
+        if to == now { return; }
+        let window = self.live_window_with_id(to).or_else(|| self.frame_selected_with_id(to.frame));
+        if let Some(window) = window { self.select_quietly(window); }
     }
 
     /// The running turn's window went with no stand-in (`swap_in_selection`):

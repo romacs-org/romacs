@@ -106,6 +106,14 @@ pub fn blocking<T>(api: &'static str, class: &'static str, call: impl FnOnce() -
     metered(evaluator_here(), api, class, call)
 }
 
+/// CALL, one host.rs makes itself: counted by name wherever it runs
+/// (`romacs--host-calls`), and metered as [`blocking`] meters it.  Every file
+/// system call host.rs makes goes through here, a stat too: `pure` says a
+/// call changes nothing, and it still waits for the disk to answer.
+pub(super) fn host_call<T>(api: &'static str, class: &'static str, call: impl FnOnce() -> T) -> T {
+    crate::host_calls::counted(api, || blocking(api, class, call))
+}
+
 /// CALL, metered as API and CLASS when EVALUATOR (`blocking`).
 fn metered<T>(evaluator: bool, api: &'static str, class: &'static str, call: impl FnOnce() -> T) -> T {
     if !evaluator {
