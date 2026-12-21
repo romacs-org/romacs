@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-core)
 (require 'romacs-agent-queue)
 
 ;;; Submitting a draft
