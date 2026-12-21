@@ -22,7 +22,7 @@ fn stalled_selection_owner_times_out() {
     let (mut reader, writer) = std::io::pipe().unwrap();
     let started = Instant::now();
     let result = read_to_end_before(&mut reader, started + Duration::from_millis(50), usize::MAX);
-    assert_eq!(result, Err("data-control transfer timed out".to_owned()));
+    assert_eq!(result, Err("clipboard transfer timed out".to_owned()));
     assert!(started.elapsed() < Duration::from_secs(2));
     drop(writer);
 }

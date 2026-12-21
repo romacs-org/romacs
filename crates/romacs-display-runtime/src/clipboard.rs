@@ -13,6 +13,8 @@ mod appkit_pasteboard;
 #[cfg(target_os = "linux")]
 mod wayland_data_control;
 #[cfg(target_os = "linux")]
+mod wl_paste;
+#[cfg(target_os = "linux")]
 mod x11_selection;
 
 pub(crate) use image::MAX_IMAGE_BYTES;
@@ -370,12 +372,15 @@ impl ClipboardBackend for ArboardClipboard {
 struct WaylandClipboard {
     clipboard: crate::wayland_guest::SmithayClipboard,
     data_control: DataControl,
+    /// Offers and images when this compositor has no data-control.
+    wl_paste: wl_paste::WlPaste,
     /// Where the data-control reader binds, when it first reads.
     display: OwnedDisplayHandle,
 }
 
 /// Lazily bound reader for CLIPBOARD text fallback, offers and images; see
-/// `wayland_data_control`.
+/// `wayland_data_control`.  `Unavailable` routes offers and images to
+/// `wl_paste`.
 #[cfg(target_os = "linux")]
 enum DataControl {
     Unbound,
@@ -389,6 +394,7 @@ impl WaylandClipboard {
         Self {
             clipboard,
             data_control: DataControl::Unbound,
+            wl_paste: wl_paste::WlPaste::new(),
             display,
         }
     }
@@ -419,15 +425,6 @@ impl WaylandClipboard {
             DataControl::Bound(reader) => Some(reader),
             DataControl::Unbound | DataControl::Unavailable => None,
         }
-    }
-
-    /// smithay-clipboard reads text only; offers and images need
-    /// data-control.
-    fn image_reader(&mut self) -> Result<&mut wayland_data_control::DataControlReader, String> {
-        self.data_control_reader().ok_or_else(|| {
-            "clipboard offers and images need ext-data-control-v1, which this compositor does not offer"
-                .to_owned()
-        })
     }
 
     fn bind_data_control(&self) -> Result<Option<wayland_data_control::DataControlReader>, String> {
@@ -473,11 +470,16 @@ impl ClipboardBackend for WaylandClipboard {
     fn offer(
         &mut self,
         selection: ClipboardSelection,
-        _deadline: Instant,
+        deadline: Instant,
     ) -> Result<ClipboardOffer, String> {
         let ClipboardSelection::Clipboard = selection;
-        // The probe is one compositor roundtrip; no owner transfer.
-        self.image_reader()?.offer()
+        // smithay-clipboard reads text only.  The data-control probe is one
+        // compositor roundtrip with no owner transfer; without data-control
+        // only wl-paste can see the offer.
+        match self.data_control_reader() {
+            Some(reader) => reader.offer(),
+            None => self.wl_paste.offer(deadline),
+        }
     }
 
     fn read_image(
@@ -487,7 +489,10 @@ impl ClipboardBackend for WaylandClipboard {
         deadline: Instant,
     ) -> Result<ImageRead, String> {
         let ClipboardSelection::Clipboard = selection;
-        self.image_reader()?.read_image(request, deadline)
+        match self.data_control_reader() {
+            Some(reader) => reader.read_image(request, deadline),
+            None => self.wl_paste.read_image(request, deadline),
+        }
     }
 }
 

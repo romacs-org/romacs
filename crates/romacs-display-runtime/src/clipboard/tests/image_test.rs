@@ -56,7 +56,7 @@ fn bounded_bytes_accepts_up_to_its_limit_only() {
 fn x11_targets_keep_mime_names_and_drop_protocol_atoms() {
     let offer = ClipboardOffer::from_names(
         ["TARGETS", "TIMESTAMP", "image/png", "UTF8_STRING", "STRING", "TEXT", "text/plain;charset=utf-8", "image/png"],
-        x11_target_mime,
+        selection_target_mime,
     );
     assert_eq!(offer.into_mimes(), ["image/png", "text/plain;charset=utf-8", "text/plain"]);
 }
