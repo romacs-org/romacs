@@ -7,7 +7,8 @@ unused variables, line pins, undocumented public definitions in Romacs's own
 Lisp, its module boundaries (a `require' cycle, a reach into another
 subsystem's `--' internals or up into a file that requires this one:
 romacs-lint-modules.el), and hints for what Romacs offers
-instead. One finding a line, with its fix.
+instead. One finding a line, with its fix. When both ends of a
+dependency report the same upward reference, show it at the use.
 
 Each file is linted in a machine of its own, since loading a file can change
 the machine that loads it (a load script resets `load-path`, reloads
@@ -97,6 +98,36 @@ def added(candidate, base):
         else:
             fresh.append(line)
     return fresh
+
+
+# Match only the paired warnings from romacs-lint-modules--upward and
+# --read-from-below. Unknown wording (including older hosts) stays visible.
+UPWARD = re.compile(r"(?:in (.+?): )?names `(.+?)' of (.+?), a higher layer that requires this file")
+BELOW = re.compile(r"(.+?), which this file requires, names its `(.+?)'(?: \(in (.+?)\))?")
+
+
+def reportable(lines: list[str]) -> list[str]:
+    """Pair only visible findings, after comparing each file with its base."""
+    uses = Counter()
+    requires = {}
+    for i, line in enumerate(lines):
+        finding = FINDING.match(line)
+        if finding['level'] != 'warning':
+            continue
+        text = finding['text'].partition('; fix: ')[0]
+        if match := UPWARD.fullmatch(text):
+            caller, symbol, owner = match.groups()
+            uses[finding['file'], owner, symbol, caller] += 1
+        elif match := BELOW.fullmatch(text):
+            user, symbol, caller = match.groups()
+            requires[i] = user, finding['file'], symbol, caller
+    shown = []
+    for i, line in enumerate(lines):
+        if i in requires and uses[requires[i]]:
+            uses[requires[i]] -= 1
+        else:
+            shown.append(line)
+    return shown
 
 
 def summary(files, lines, base, older, unjudged=0):
@@ -292,6 +323,7 @@ def main():
     if unbased:
         sys.stderr.write(base_errors)
         print(f'romacs-lint: the base did not lint {", ".join(unbased)}: its findings count as new', file=sys.stderr)
+    shown = reportable(shown)
     for line in shown:
         print(line)
     unjudged = len(quiet) + len(broken)

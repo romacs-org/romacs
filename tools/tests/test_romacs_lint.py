@@ -31,6 +31,26 @@ class EnvironmentTest(unittest.TestCase):
             self.assertEqual(lint.environment(binary, Path(tmp))['ROMACS_RUNTIME_ROOT'], '/explicit')
 
 
+class BoundaryReportingTest(unittest.TestCase):
+    lower = "lisp/a.el:9: warning: in f: names `x' of lisp/b.el, a higher layer that requires this file; fix: move x"
+    upper = "lisp/b.el:2: warning: lisp/a.el, which this file requires, names its `x' (in f); fix: pass x"
+
+    def test_prefer_the_use_in_either_order_and_keep_every_use(self):
+        second = self.lower.replace(':9:', ':19:')
+        for pair in ([self.lower, self.upper], [self.upper, self.lower]):
+            self.assertEqual(lint.reportable([OLD, *pair, second]), [OLD, self.lower, second])
+        self.assertEqual(lint.reportable([self.upper.replace(' (in f)', ''), self.lower.replace('in f: ', '')]),
+                         [self.lower.replace('in f: ', '')])
+
+    def test_keep_unmatched_require_warnings(self):
+        for old, new in [('in f', 'in g'), ('a.el', 'c.el'), ('b.el', 'd.el'), ("`x'", "`y'")]:
+            lines = [self.lower.replace(old, new), self.upper]
+            self.assertEqual(lint.reportable(lines), lines)
+        self.assertEqual(lint.reportable([self.upper, self.lower, self.upper]), [self.lower, self.upper])
+        fresh = lint.added([self.lower, self.upper], [self.lower])
+        self.assertEqual(lint.reportable(fresh), [self.upper])
+
+
 class AddedTest(unittest.TestCase):
     def test_only_finding_lines_are_findings(self):
         output = '\n'.join(['Loading a...', OLD, 'romacs-lint: 1 file, 0 errors, 1 warning, 0 hints', NEW])
