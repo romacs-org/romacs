@@ -1,0 +1,102 @@
+;;; warm-restart-windows-tests.el --- A restore keeps the windows it laid out -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+(require 'ert)
+(require 'cl-lib)
+(require 'dired)
+(require 'warm-restart)
+
+;; What `romacs-startup-progress' keeps: bound here around each restore.
+(defvar romacs-progress-state)
+
+(define-derived-mode warm-restart-windows-tests--view-mode special-mode "WR View")
+
+(defun warm-restart-windows-tests--show (_file name _misc)
+  "A handler that shows NAME as `vc-dir' does, in another window it selects."
+  (delete-other-windows)
+  (select-window (split-window))
+  (switch-to-buffer (get-buffer-create name))
+  (warm-restart-windows-tests--view-mode)
+  (current-buffer))
+
+(defun warm-restart-windows-tests--state ()
+  "Each window's buffer, the selected one's first, and the current buffer."
+  (list (mapcar (lambda (window) (buffer-name (window-buffer window))) (window-list nil 'never))
+        (buffer-name)))
+
+(defmacro warm-restart-windows-tests--with-image (image &rest body)
+  "Run BODY with IMAGE, of two text buffers in two windows and, unseen, a
+Dired buffer and a view whose handler takes a window; all of them gone."
+  (declare (indent 1))
+  `(let* ((warm-restart-directory (make-temp-file "romacs-wr-" t))
+          (listed (file-name-as-directory (expand-file-name "listed" warm-restart-directory)))
+          (romacs-progress-state nil)
+          (desktop-buffer-mode-handlers
+           (cons (cons 'warm-restart-windows-tests--view-mode #'warm-restart-windows-tests--show)
+                 desktop-buffer-mode-handlers))
+          ,image)
+     (unwind-protect
+         (save-window-excursion
+           (delete-other-windows)
+           (make-directory listed)
+           (write-region "" nil (expand-file-name "entry" listed) nil 'silent)
+           (dolist (name '("wr-left" "wr-right"))
+             (with-current-buffer (get-buffer-create name) (text-mode) (insert name "\n")))
+           (dired-noselect listed)
+           (with-current-buffer (get-buffer-create "wr-view")
+             (warm-restart-windows-tests--view-mode)
+             (setq-local desktop-save-buffer (lambda (_dir) '(view))))
+           (switch-to-buffer "wr-left")
+           (set-window-buffer (split-window) "wr-right")
+           (setq ,image (warm-restart-write))
+           (delete-other-windows)
+           (switch-to-buffer "*scratch*")
+           (mapc #'kill-buffer (list "wr-left" "wr-right" "wr-view" (dired-find-buffer-nocreate listed)))
+           ,@body)
+       (dolist (buffer (list "wr-left" "wr-right" "wr-view" (dired-find-buffer-nocreate listed)))
+         (when (and buffer (get-buffer buffer)) (kill-buffer buffer)))
+       (delete-directory warm-restart-directory t))))
+
+(defun warm-restart-windows-tests--restored ()
+  "Wait for the start's restore to end."
+  (with-timeout (20 (ert-fail "the restore did not end"))
+    (while (not (memq (plist-get (alist-get 'restore romacs-progress-state) :status) '(done failed)))
+      (accept-process-output nil 0.05))))
+
+(ert-deftest warm-restart-a-handler-leaves-the-windows-laid-out-alone ()
+  ;; The unseen buffers come back after the windows are laid out: `dired'
+  ;; shows its buffer in the selected window, and other handlers split.
+  (warm-restart-windows-tests--with-image image
+    (let ((seen nil))
+      (cl-letf* ((real (symbol-function 'warm-restart--restored-one))
+                 ((symbol-function 'warm-restart--restored-one)
+                  (lambda (start blobs records record &rest args)
+                    (prog1 (apply real start blobs records record args)
+                      (push (cons (plist-get record :mode) (warm-restart-windows-tests--state)) seen)))))
+        (warm-restart-restore-image image t)
+        (warm-restart-windows-tests--restored))
+      (dolist (mode '(dired-mode warm-restart-windows-tests--view-mode))
+        (should (equal (car (alist-get mode seen)) '("wr-left" "wr-right"))))
+      (should (equal (car (warm-restart-windows-tests--state)) '("wr-left" "wr-right")))
+      ;; Their buffers are back all the same, whatever shows them.
+      (with-current-buffer (dired-find-buffer-nocreate listed)
+        (should (derived-mode-p 'dired-mode))
+        (should (dired-goto-file (expand-file-name "entry" listed))))
+      (should (with-current-buffer "wr-view" (derived-mode-p 'warm-restart-windows-tests--view-mode)))
+      (should-not (plist-get warm-restart-last-report :problems)))))
+
+(ert-deftest warm-restart-a-handler-leaves-the-current-buffer-alone ()
+  ;; A restore asked of a running session, whose handlers run in turn.
+  (warm-restart-windows-tests--with-image image
+    (let ((before (warm-restart-windows-tests--state)) (states nil))
+      (cl-letf* ((real (symbol-function 'warm-restart--restore-one))
+                 ((symbol-function 'warm-restart--restore-one)
+                  (lambda (&rest args)
+                    (prog1 (apply real args) (push (warm-restart-windows-tests--state) states)))))
+        (should-not (plist-get (warm-restart-restore-image image) :problems)))
+      (should (= (length states) (plist-get warm-restart-last-report :records)))
+      (dolist (state states) (should (equal state before)))
+      (should (equal (car (warm-restart-windows-tests--state)) '("wr-left" "wr-right"))))))
+
+(provide 'warm-restart-windows-tests)
+;;; warm-restart-windows-tests.el ends here

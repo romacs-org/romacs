@@ -32,7 +32,10 @@ and return nil to decline restoring a buffer without error or rescue.")
 
 (defun warm-restart--call-desktop-handler (record dirname buffers)
   "Call RECORD's desktop handler with DIRNAME's bindings, returning its buffer.
-Record an explicit decline in BUFFERS with a nil value for RECORD's id."
+Record an explicit decline in BUFFERS with a nil value for RECORD's id.
+A handler may show its buffer, as Dired's does: the selected frame's
+windows, the selection and the current buffer are put back after it,
+since the user may already be working in them."
   (let* ((mode (plist-get record :mode))
          (handler (or (cdr (assq mode desktop-buffer-mode-handlers))
                       (error "No desktop handler for %s" mode)))
@@ -50,7 +53,7 @@ Record an explicit decline in BUFFERS with a nil value for RECORD's id."
          (desktop-buffer-fail-count 0)
          (default-directory (plist-get record :directory))
          (warm-restart-handler-skipped 'armed)
-         (buffer (save-current-buffer
+         (buffer (save-window-excursion
                    (funcall handler desktop-buffer-file-name desktop-buffer-name desktop-buffer-misc))))
     (cond ((eq warm-restart-handler-skipped t) (puthash (plist-get record :id) nil buffers))
           ((buffer-live-p buffer) buffer)
