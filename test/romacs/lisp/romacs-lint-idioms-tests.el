@@ -57,5 +57,39 @@
       (should-not (member "json-insert" rules))
       (should-not (member "json-parse-buffer" rules)))))
 
+(ert-deftest romacs-lint-idioms-complexity ()
+  (dolist (code '("(dotimes (i n) (setq xs (append xs (list i))))"
+                  "(dolist (x xs) (setq ys (nconc ys (list x))))"
+                  "(dolist (x xs) (nconc ys (list x)))"
+                  "(while (< i n) (nth i xs) (setq i (1+ i)))"
+                  "(cl-loop for i below n collect (elt xs i))"
+                  "(while (< i (length xs)) (cl-incf i))"
+                  "(cl-loop while (length xs) do (pop xs))"
+                  "(dolist (x xs) (setq s (concat s x)))"
+                  "(dolist (x xs) (unless (member x seen) (push x seen)))"
+                  "(while xs (assoc k table) (setq table (cons (pop xs) table)))"
+                  "(while more (buffer-substring (point-min) (point)))"
+                  "(while more (buffer-substring-no-properties start end))"
+                  "(while (looking-back re nil) (backward-char))"))
+    (ert-info (code)
+      (should (= 1 (cl-count "complexity" (romacs-lint-idioms-tests--rules code) :test #'equal)))
+      (should (string-prefix-p "[complexity]"
+                              (caddar (romacs-lint-modules-source-findings
+                                       (list (cons 1 (read code))))))))))
+
+(ert-deftest romacs-lint-idioms-complexity-controls ()
+  (dolist (code '("'(while more (setq s (concat s x)))"
+                  "(dotimes (i (length xs)) (nth 1 xs) (elt [a b] i))"
+                  "(while xs (member x fixed) (push x seen) (assoc x other))"
+                  "(while xs (setq xs (append (list x) xs)))"
+                  "(dolist (x xs) (let ((s x)) (setq s (concat s suffix))))"
+                  "(dotimes (i n) (let ((i 0)) (nth i xs)))"
+                  "(dolist (x xs) (let ((next (list x))) (nconc tail next) (setq tail next)))"
+                  "(while more (looking-back re (line-beginning-position)))"
+                  "(while more (buffer-substring (point) (1+ (point))))"
+                  "(while more (let ((start (point))) (forward-line) (buffer-substring start (point))))"))
+    (ert-info (code)
+      (should-not (member "complexity" (romacs-lint-idioms-tests--rules code))))))
+
 (provide 'romacs-lint-idioms-tests)
 ;;; romacs-lint-idioms-tests.el ends here
