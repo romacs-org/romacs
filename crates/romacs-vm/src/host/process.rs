@@ -105,6 +105,14 @@ pub fn die_with_parent(parent: u32) {
     }
 }
 
+/// Whether PID runs, neither a zombie nor dead, and is the process that
+/// started at STARTED, when that was recorded (`romacs_keeper::process`).
+// HOST(pure): a query of the kernel's process table
+#[must_use]
+pub fn process_alive(pid: u32, started: Option<u64>) -> bool {
+    romacs_keeper::process::alive(pid, started)
+}
+
 /// How far a background process steps back from the session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {

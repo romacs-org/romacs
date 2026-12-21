@@ -9,6 +9,7 @@
 //! `KERN_PROCARGS2` sysctl, and the libc crate declares no `devname_r` and
 //! only a deprecated `mach_timebase_info`: each call is one small wrapper
 //! here, over a local the call fills.
+use romacs_keeper::bsd_info;
 use std::ffi::c_int;
 use std::io;
 
@@ -137,16 +138,6 @@ fn state_letter(status: u32) -> Option<u8> {
 /// The bytes of C string FIELD before its NUL.
 fn c_bytes(field: &[libc::c_char]) -> Vec<u8> {
     field.iter().take_while(|&&c| c != 0).map(|&c| c.cast_unsigned()).collect()
-}
-
-/// `proc_pidinfo`'s BSD record of PID, a zombie's too.
-fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
-    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-    let size = c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
-    // UNSAFE(no crate wraps libproc: proc_pidinfo is the C library's)
-    // SAFETY: INFO is SIZE bytes, which the call writes at most; the record
-    // is plain integers, so its zeroed bytes, and any it wrote, are a value.
-    unsafe { (libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) == size).then(|| info.assume_init()) }
 }
 
 /// `proc_pidinfo`'s task record of PID: its memory and threads.
