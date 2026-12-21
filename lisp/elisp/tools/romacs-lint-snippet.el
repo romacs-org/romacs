@@ -87,7 +87,7 @@
     (when (and name (not opaque))
       (when-let* ((calls (romacs-lint--inner-callees events))
                   ((not (cl-some (lambda (fn) (gethash fn own)) calls)))
-                  (hint (romacs-lint--worker-hint name (list (cons name calls)))))
+                  (hint (romacs-lint--worker-hint form (list (cons name calls)))))
         (funcall emit "worker-candidate" "hint" name hint)))))
 
 (defun romacs-lint-snippet--extra (form own)
