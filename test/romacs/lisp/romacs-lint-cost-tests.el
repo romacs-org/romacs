@@ -1,4 +1,4 @@
-;;; romacs-lint-cost-tests.el --- Indexed tail walks -*- lexical-binding: t; -*-
+;;; romacs-lint-cost-tests.el --- List traversal costs -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Code:
@@ -11,6 +11,32 @@
   (mapcar #'caddr
           (romacs-lint-modules-source-findings
            (mapcar (lambda (form) (cons 1 form)) forms))))
+
+(ert-deftest romacs-lint-cost-shadowed-builders ()
+  (dolist (rhs '((append ys (list x)) (concat ys x)
+                 (nconc ys (list x)) (nconc (list x) ys (list x))))
+    (ert-info ((prin1-to-string rhs))
+      (let* ((definition `(defun ,(car rhs) (&rest args) args))
+             (body `(defun collect-items (xs)
+                       (let (ys) (dolist (x xs ys) (setq ys ,rhs)))))
+             (code (mapconcat #'prin1-to-string (list definition body) "\n"))
+             (draft (romacs-lint-sources (list (cons nil code)))))
+        (should (= 1 (length (romacs-lint-cost-tests--hints body))))
+        (should-not (romacs-lint-cost-tests--hints definition body))
+        (should-not (cl-find "complexity" (plist-get draft :findings)
+                             :key (lambda (item) (plist-get item :rule)) :test #'equal)))))
+  (should-not (romacs-lint-cost-tests--hints
+               '(defun nconc (&rest args) args)
+               '(dolist (x xs) (setq ys (nconc ys (list x))) (length ys)))))
+
+(ert-deftest romacs-lint-cost-shared-tails ()
+  ;; calendar-check-holidays appends the borrowed tail of each entry.
+  (dolist (form '((dolist (h holidays) (setq names (append names (cdr h))))
+                  (dolist (x xs) (nconc names (list x)))))
+    (let ((hints (romacs-lint-cost-tests--hints form)))
+      (should (= 1 (length hints)))
+      (should (string-match-p "; fix: .*order.*shared tails" (car hints)))
+      (should-not (string-match-p "reverse\\|tail pointer" (car hints))))))
 
 (ert-deftest romacs-lint-cost-indexed-tails ()
   ;; eshell-ls-find-column-lengths writes through the tail.
