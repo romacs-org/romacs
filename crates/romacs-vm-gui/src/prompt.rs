@@ -557,6 +557,14 @@ impl HostInput for GuiHost {
         self.sender.set_clipboard_text(text)
     }
 
+    fn clipboard_offers(&mut self) -> Result<Vec<String>, String> {
+        self.sender.clipboard_offers()
+    }
+
+    fn clipboard_image(&mut self, mime: &str) -> Result<Option<Vec<u8>>, String> {
+        self.sender.clipboard_image(mime)
+    }
+
     fn display_animates(&mut self) -> Option<bool> {
         romacs_vm_gui::presentation::display_animates(&self.sender)
     }
