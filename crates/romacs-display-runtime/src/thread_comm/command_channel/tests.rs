@@ -581,3 +581,14 @@ fn a_saturated_channel_keeps_the_latest_window_request_and_state_per_root() {
         }) if frame == id));
     }
 }
+
+#[test]
+fn keyboard_focus_tracks_the_current_window_only_while_connected() {
+    let (sender, receiver) = command_channel(1);
+    receiver.focus(1, true);
+    receiver.focus(2, true);
+    receiver.focus(1, false);
+    assert_eq!(sender.focused_frame(), Some(2));
+    drop(receiver);
+    assert_eq!(sender.focused_frame(), None);
+}

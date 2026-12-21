@@ -478,7 +478,6 @@ impl ThreadComms {
         let render = RenderComms {
             input_interrupt: None,
             busy_completion_watch: Arc::default(),
-            keyboard_focus: Arc::default(),
             monitors_wanted: true,
             #[cfg(target_os = "linux")]
             external_bindings: Arc::default(),
@@ -530,9 +529,6 @@ pub(crate) struct RenderComms {
     pub maximize_primary: bool,
     /// The embedder's quit for a busy evaluator, when it has one.
     pub input_interrupt: Option<Arc<dyn InputInterrupt>>,
-    /// Only the render thread writes this. Unlike a queued gain, it
-    /// cannot outlive the native window that received keyboard focus.
-    pub(crate) keyboard_focus: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) busy_completion_watch: Arc<std::sync::atomic::AtomicBool>,
     /// A fresh `Fact::Monitors` is wanted: set by a query or a window's
     /// activation, taken once per event-loop pass (`render_thread::monitors`).
@@ -549,16 +545,6 @@ pub(crate) struct RenderComms {
 }
 
 impl RenderComms {
-    /// Zero is the not-yet-adopted window. Its focus is sampled at adoption.
-    pub(crate) fn focus(&self, frame: u64, focused: bool) {
-        use std::sync::atomic::Ordering;
-        if focused {
-            self.keyboard_focus.store(frame, Ordering::Release);
-        } else if self.keyboard_focus.load(Ordering::Relaxed) == frame {
-            self.keyboard_focus.store(0, Ordering::Release);
-        }
-    }
-
     /// Record a pressed key's or a scroll's platform receive time in the
     /// presentation trace, when one is open.
     fn trace_input_received(event: &InputEvent) {
