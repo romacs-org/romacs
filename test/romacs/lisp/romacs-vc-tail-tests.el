@@ -3,7 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;; `vc-annotate-compcar' used to restart `nthcdr' from the head for each
-;; element.  These tests compare it with that definition, kept below as
+;; element.  These tests compare it with a reference scan below as
 ;; the oracle, on results (by `eq'), stops and signalled errors.
 
 (require 'ert)
@@ -11,13 +11,11 @@
 (require 'vc-annotate)
 
 (defun romacs-vc-tail-tests--oracle (threshold a-list)
-  "The `vc-annotate-compcar' definition inherited from GNU, for THRESHOLD, A-LIST."
-  (let ((i 1)
-        (tmp-cons (car a-list)))
-    (while (and tmp-cons (< (car tmp-cons) threshold))
-      (setq tmp-cons (car (nthcdr i a-list)))
-      (setq i (+ i 1)))
-    tmp-cons))
+  "Reference scan for THRESHOLD in A-LIST, stopping at a nil element."
+  (catch 'found
+    (dolist (entry a-list)
+      (unless (and entry (< (car entry) threshold))
+        (throw 'found entry)))))
 
 (defun romacs-vc-tail-tests--outcome (fn threshold a-list)
   "Call FN on THRESHOLD and A-LIST; return (:value V) or (:error DATA)."
