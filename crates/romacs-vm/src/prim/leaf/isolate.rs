@@ -202,13 +202,26 @@ impl Leaf<'_> {
         Ok(self.vm.keymap_cons(count, digest))
     }
 
-    pub(crate) fn isolate_pss(&mut self, id: Option<u64>) -> Out {
-        let kilobytes = self.vm.isolates.pss(id).map_err(Fault::Error)?;
-        Value::integer(kilobytes.cast_signed()).map_err(Fault::Error)
+    pub(crate) fn isolate_pss(&mut self, id: Option<u64>, detail: bool) -> Out {
+        let reading = self.vm.isolates.pss(id).map_err(Fault::Error)?;
+        self.memory_reading(reading.kilobytes, reading.unread, detail)
     }
 
-    pub(crate) fn isolate_pool_memory(&mut self) -> u64 {
-        self.vm.isolates.pool_memory()
+    pub(crate) fn isolate_pool_memory(&mut self, detail: bool) -> Out {
+        let reading = self.vm.isolates.pool_memory();
+        self.memory_reading(reading.kilobytes, reading.unread, detail)
+    }
+
+    /// A memory reading (`isolate::memory`) as KNOWN kilobytes, 0 standing
+    /// in for none read; with DETAIL as (KNOWN . UNREAD), KNOWN nil then.
+    fn memory_reading(&mut self, known: Option<u64>, unread: u64, detail: bool) -> Out {
+        let integer = |n: u64| Value::integer(n.cast_signed()).map_err(Fault::Error);
+        if !detail {
+            return integer(known.unwrap_or(0));
+        }
+        let known = known.map_or(Ok(Value::NIL), integer)?;
+        let unread = integer(unread)?;
+        Ok(self.cons(known, unread))
     }
 }
 
