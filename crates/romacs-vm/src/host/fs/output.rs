@@ -20,7 +20,7 @@ use crate::host::{bytes, os, sys};
 pub fn set_posix_acl(path: &Path, value: &[u8]) -> io::Result<()> {
     gate(|| format!("set ACL of {}", bytes(path)))?;
     let name = path_c_string(path)?;
-    crate::host_calls::counted("set-acl", || rustix::fs::setxattr(&*name, c"system.posix_acl_access", value, rustix::fs::XattrFlags::empty()).map_err(os))
+    crate::host_calls::counted("set-acl", || rustix::fs::setxattr(&*name, super::posix_acl_name()?, value, rustix::fs::XattrFlags::empty()).map_err(os))
 }
 
 /// sync(2): every pending disk update, the whole system's.
