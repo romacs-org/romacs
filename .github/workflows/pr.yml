@@ -157,5 +157,7 @@ jobs:
             -Q --batch -l ert -l test/romacs/lisp/romacs-macos-tests.el \
             -l test/romacs/lisp/file-notify-native-tests.el -f ert-run-tests-batch-and-exit
           target/debug/romacs-vm-gui -Q --batch -l ert \
+            -l test/romacs/lisp/romacs-agent-log-images-tests.el \
+            -l test/romacs/lisp/romacs-agent-notify-tests.el \
             -l test/romacs/lisp/romacs-agent-relay-tests.el \
-            --eval '(ert-run-tests-batch-and-exit "darwin-tracked")'
+            --eval '(ert-run-tests-batch-and-exit "darwin")'

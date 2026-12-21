@@ -16,14 +16,21 @@ pub(super) fn memory_file(name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> 
     rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC)
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn builder_file() -> rustix::io::Result<OwnedFd> {
+    memory_file(c"romacs-world")
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn memory_file(_name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> {
+    Err(rustix::io::Errno::NOSYS)
+}
+
 /// Only a world builder may use disk backing. A live session copy can
 /// contain private user data and requires memory-only storage. This runs
 /// inside the allocator, before any heap allocation is possible.
 #[cfg(target_os = "macos")]
-pub(super) fn memory_file(name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> {
-    if name != c"romacs-world" {
-        return Err(rustix::io::Errno::NOSYS);
-    }
+pub(super) fn builder_file() -> rustix::io::Result<OwnedFd> {
     let mut path = *b"/private/tmp/romacs-world-XXXXXXXXXXXXXXXXXXXXXXXX\0";
     let mut entropy = [0; 24];
     if !random(&mut entropy) {
