@@ -17,7 +17,9 @@
 (require 'warm-restart-buffer)
 (require 'warm-restart-text)
 (require 'warm-restart-windows)
+(require 'romacs-checkpoint)
 
+(declare-function warm-restart-unsaved-p "warm-restart-capture" ())
 (declare-function romacs-startup-progress "animate.rs" (stage &optional label state))
 
 (declare-function romacs-keeper-attached-p "romacs-keeper")
@@ -79,10 +81,11 @@ undefined or signalled."
 (defun warm-restart--restore-globals (form buffers &optional part)
   "Restore FORM's kill ring, registers, histories and globals; PART
 `early' all but the registers, which point into BUFFERS, `registers'
-those alone."
+those alone.  What FORM does not carry stays as it is here."
   (unless (eq part 'registers)
-    (setq kill-ring (plist-get form :kill-ring)
-          kill-ring-yank-pointer (nthcdr (or (plist-get form :yank-index) 0) kill-ring))
+    (when (plist-member form :kill-ring)
+      (setq kill-ring (plist-get form :kill-ring)
+            kill-ring-yank-pointer (nthcdr (or (plist-get form :yank-index) 0) kill-ring)))
     (pcase-dolist (`(,var . ,value) (append (plist-get form :histories) (plist-get form :globals)))
       (set-default var value)))
   (unless (eq part 'early)
@@ -155,6 +158,52 @@ globals; its registers wait for every buffer.  The problems."
     (warm-restart--show-windows form records buffers)
     warm-restart--problems))
 
+;;;; Claiming the image
+
+(defun warm-restart--claim (file)
+  "Claim image FILE for this process, then remove the pending record
+naming it; the file to restore.  In that order: until the claim is made
+the record leads the next start to the image, and after it the claim is
+found once this process is gone (`romacs-checkpoint-stale').  A file kept
+anywhere else, as a supervisor's rollback copy, stays as it is."
+  (prog1 (or (and (member (file-name-directory (expand-file-name file))
+                          (list (warm-restart--base-directory) (romacs-checkpoint--directory)))
+                  (romacs-checkpoint--claim file))
+             file)
+    (with-demoted-errors "warm-restart: %S" (warm-restart--claim-pending file))))
+
+(defun warm-restart--discard-image (file)
+  "Delete image FILE's claim, and what an attempt at the same restart that
+ended left: its claim, or the image itself and its pending record."
+  (let* ((name (romacs-checkpoint--original-name (file-name-nondirectory file)))
+         (image (expand-file-name name (warm-restart--base-directory)))
+         (directory (romacs-checkpoint--directory))
+         (claims (and (file-directory-p directory)
+                      (directory-files directory t (format "\\`claiming-.*-%s\\'" (regexp-quote name))))))
+    (warm-restart--claim-pending image)
+    (dolist (copy (cons image (seq-filter (lambda (claim) (memq (romacs-checkpoint--file-status claim) '(self dead)))
+                                          claims)))
+      (ignore-error file-missing (delete-file copy)))))
+
+(defun warm-restart--settle (file state)
+  "Delete image FILE, which STATE restored whole, once this session's own
+checkpoint holds its unsaved text (`romacs-checkpoint--hold'); a problem
+saying why it stays, else nil.  A view's own data (a chat's draft) is its
+package's again: no checkpoint carries it."
+  (condition-case err
+      (let ((unsaved (cl-loop for record in (plist-get state :records)
+                              for buffer = (gethash (plist-get record :id) (plist-get state :buffers))
+                              when (and (not (eq (plist-get record :strategy) 'handler))
+                                        (romacs-checkpoint--unsaved-record-p record)
+                                        (buffer-live-p buffer)
+                                        (with-current-buffer buffer (warm-restart-unsaved-p)))
+                              collect buffer)))
+        (unless (romacs-checkpoint--hold unsaved)
+          (error "This session's checkpoint does not hold its unsaved text"))
+        (warm-restart--discard-image file)
+        nil)
+    (error (list :image file :text t :reason (error-message-string err)))))
+
 ;;;; Startup restore
 
 (defun warm-restart--restore-later (file)
@@ -164,10 +213,10 @@ freezes the session.  The buffers its windows show come first, then its
 windows are laid out, then the rest come back while no key waits, their
 modes waiting for each to be shown (`warm-restart--defer').  Its progress
 is the `restore' stage of `romacs-startup-progress'."
-  (let ((start (float-time)))
+  (let ((start (float-time)) (file (warm-restart--claim file)))
     (setq warm-restart--steps nil warm-restart--step-end start)
     (condition-case err
-        (pcase-let* ((`(,form . ,blobs) (progn (warm-restart--claim-pending file) (warm-restart--read file)))
+        (pcase-let* ((`(,form . ,blobs) (warm-restart--read file))
                      (records (warm-restart--prepare form)))
           (romacs-startup-progress 'restore (format "Restoring buffers 0/%d" (length records))
                                    (list :status 'running :done 0 :of (length records) :seconds 0))
@@ -291,10 +340,6 @@ the report."
       (cl-some (lambda (p) (plist-get p :text)) (plist-get report :problems))
       (< (warm-restart--accounted report) (plist-get report :records))))
 
-(defun warm-restart--consume (file)
-  "Keep FILE as the last restored image, replacing the previous one."
-  (rename-file file (expand-file-name "restored.image" (file-name-directory file)) t))
-
 (defun warm-restart--announce (report)
   "Say what REPORT's restore did; a failure is a warning, which shows.
 Either way it names each buffer whose unsaved text the image left out."
@@ -329,10 +374,8 @@ Either way it names each buffer whose unsaved text the image left out."
     (setq report (append (list :seconds (- (float-time) start) :steps (reverse warm-restart--steps)) report))
     (setq warm-restart--steps nil warm-restart--step-end nil)
     (unless (warm-restart--keep-p report)
-      (condition-case err (warm-restart--consume file)
-        (error (setq report (plist-put report :problems
-                                       (cons (list :image file :reason (error-message-string err))
-                                             (plist-get report :problems)))))))
+      (when-let* ((problem (warm-restart--settle file state)))
+        (setq report (plist-put report :problems (cons problem (plist-get report :problems))))))
     (setq warm-restart-last-report report)
     (warm-restart--announce report)
     report))

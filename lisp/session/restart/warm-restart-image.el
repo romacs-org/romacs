@@ -95,6 +95,14 @@ what the image did not carry (:lost), problems, and timings.")
       (setq warm-restart-buffer-id (cons id (current-buffer)))
       id)))
 
+(defun warm-restart--take-id (id)
+  "Give the current buffer, which holds the text of image record ID, that
+ID, unless a live buffer has it: a later image then names it the same."
+  (unless (cl-some (lambda (buffer)
+                     (equal (buffer-local-value 'warm-restart-buffer-id buffer) (cons id buffer)))
+                   (buffer-list))
+    (setq warm-restart-buffer-id (cons id (current-buffer)))))
+
 (defconst warm-restart--shell-modes
   '(eshell-mode comint-mode term-mode inferior-emacs-lisp-mode)
   "Modes of a shell, and the modes they derive.  A shell's buffer revived

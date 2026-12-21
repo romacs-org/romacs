@@ -113,6 +113,7 @@ relative to its `load-path' directory); return its file."
 
 (declare-function warm-restart--directory "warm-restart-paths" ())
 (declare-function romacs-restart--directory "warm-restart-launch" ())
+(declare-function romacs-checkpoint--directory "romacs-checkpoint-write" ())
 
 (defvar romacs-live--touch-timer nil
   "The hourly timer marking the ledger's store directories used.")
@@ -135,7 +136,7 @@ relative to its `load-path' directory); return its file."
 
 (defun romacs-live--imaged-blobs ()
   "The store blobs the session images on disk name: a restart's pending
-image, a kept one, a rollback's; `unreadable' when an image could not be
+image, a claimed one, a rollback's; `unreadable' when an image could not be
 read, whose blobs are then unknown."
   (require 'warm-restart)
   ;; The store's path as an image prints it: `prin1''s escapes in place.
@@ -143,7 +144,7 @@ read, whose blobs are then unknown."
                          "\\([0-9a-f]\\{40,64\\}\\)/"))
         (blobs nil))
     (catch 'unreadable
-      (dolist (dir (list (warm-restart--directory) (romacs-restart--directory)))
+      (dolist (dir (list (warm-restart--directory) (romacs-checkpoint--directory) (romacs-restart--directory)))
         (when (file-directory-p dir)
           (dolist (image (directory-files dir t "\\.image\\'"))
             (with-temp-buffer

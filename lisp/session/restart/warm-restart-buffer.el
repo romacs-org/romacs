@@ -222,6 +222,7 @@ or nil when there is neither."
   (when-let* ((text (warm-restart--rescued-text record blobs condition)))
     (with-current-buffer (generate-new-buffer (plist-get record :name))
       (warm-restart--put-text text (plist-get record :unibyte))
+      (warm-restart--take-id (plist-get record :id))
       (when (and (plist-get record :file) (plist-get record :blob)) (setq buffer-file-name (plist-get record :file)))
       (set-buffer-modified-p t)
       (setq default-directory (plist-get record :directory))
@@ -247,6 +248,7 @@ it, and the problem names both."
   (when-let* ((text (warm-restart--carried-text record blobs)))
     (with-current-buffer (generate-new-buffer (format "%s (restored)" (plist-get record :name)))
       (warm-restart--put-text text (plist-get record :unibyte))
+      (warm-restart--take-id (plist-get record :id))
       (setq default-directory (plist-get record :directory))
       (push (list :buffer (plist-get record :name) :text t
                   :reason (format "edited in %s before its turn in the restore, which kept the edits; the carried text is in %s"
