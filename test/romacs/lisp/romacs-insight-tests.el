@@ -228,5 +228,55 @@
         (fset 'ri-alias next))
       (should-error (romacs-insight-inspect text 'ri-root) :type 'user-error))))
 
+(ert-deftest romacs-insight-test-conditional-bindings ()
+  (cl-letf (((symbol-function 'ri-w) 'atom))
+    (dolist (binding '("(define-obsolete-function-alias 'ri-w 'insert \"1\")"
+                       "(unless (fboundp 'zz) (defun ri-w (x) (insert x)))"
+                       "(let ((k 1)) (when k (defalias 'ri-w 'insert)))"
+                       "(cond (t (defmacro ri-w (x) x)))"
+                       "(cl-defmethod ri-w ((x string)) x)"))
+      (let* ((text (concat binding " (defun ri-root (x) (ri-w (point)))"))
+             (r (romacs-insight-inspect text 'ri-root)))
+        (should-not (plist-get (car r) :calls))
+        (should (eq (plist-get (car r) :coverage) 'partial))
+        (should-error (romacs-insight-inspect (concat "(defun ri-w (x) x) " binding) 'ri-w)
+                      :type 'user-error)))
+    (let ((text "(when t '(defun ri-w () nil)) (defun ri-root (x) (ri-w x))"))
+      (should (equal (romacs-insight-tests--fields (romacs-insight-inspect text 'ri-root) :effect)
+                     '(pure))))
+    (should (eq (symbol-function 'ri-w) 'atom))))
+
+(ert-deftest romacs-insight-test-body-declarations ()
+  (dolist (text '("(defun ri-root () (defconst ri-var 3))"
+                  "(defun ri-root () (let () (defvar ri-var) (let ((ri-var 1)) ri-var)))"))
+    (should (member '(state-access) (plist-get (car (romacs-insight-inspect text 'ri-root)) :gaps))))
+  (let ((text "(defun ri-root () '(defvar ri-var))"))
+    (should-not (plist-get (car (romacs-insight-inspect text 'ri-root)) :gaps)))
+  (should-not (special-variable-p 'ri-var)))
+
+(ert-deftest romacs-insight-test-interactive-loops ()
+  (let ((body "(while (> (length xs) 0) (setq xs (cdr xs)))"))
+    (dolist (spec '("(interactive)" "(interactive \"P\")"))
+      (let* ((text (format "(defun ri-root (xs) %s %s)" spec body))
+             (report (car (romacs-insight-inspect text 'ri-root))))
+        (should (assq 'length (plist-get report :loop-hints)))
+        (should (eq (plist-get report :coverage) 'direct-sites))))
+    (let* ((text (format "(defun ri-root (xs) (interactive (list (point))) %s)" body))
+           (r (romacs-insight-inspect text 'ri-root)))
+      (should-not (memq 'point (romacs-insight-tests--fields r :name)))
+      (should (member '(omitted interactive) (plist-get (car r) :gaps)))
+      (should (eq (plist-get (car r) :loop-hints) 'unchecked)))))
+
+(ert-deftest romacs-insight-test-unverified-hints ()
+  (let* ((text "(defun ri-root (xs) (while xs (looking-back \"a\" nil)
+                  (add-to-list 'acc (car xs)) (setq xs (cdr xs))))")
+         (report (car (romacs-insight-inspect text 'ri-root)))
+         (hints (plist-get report :loop-hints))
+         (shadowed (concat "(defun looking-back (a b) nil) " text)))
+    (should (equal (assq 'looking-back hints) '(looking-back unverified)))
+    (should (equal (assq 'add-to-list hints) '(add-to-list unverified)))
+    (should-not (assq 'looking-back (plist-get (car (romacs-insight-inspect shadowed 'ri-root))
+                                              :loop-hints)))))
+
 (provide 'romacs-insight-tests)
 ;;; romacs-insight-tests.el ends here
