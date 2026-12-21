@@ -7,7 +7,7 @@
 ;;; Code:
 
 (defun romacs-call-cost (function)
-  "Describe work done by the current primitive behind FUNCTION, or nil.
+  "Describe known costs of the primitive behind FUNCTION, or nil.
 Return a plist with a :work category and :guidance for callers.
 These are algorithmic properties of specific inputs, not timings.
 Resolve aliases on every query and leave autoloads dormant."
@@ -25,7 +25,7 @@ Resolve aliases on every query and leave autoloads dormant."
            "A miss scans the list. For repeated searches consider a hash table with matching equality and duplicate handling."))
         ("append"
          '(:work copy-prefix :guidance
-           "Copies all but the last sequence and shares the last argument. For repeated tail insertion use push and reverse once."))
+           "Copies all but the last sequence and shares the last argument. Check growth, order and shared tails before changing list construction."))
         ("nconc"
          '(:work splice :guidance
            "Walks and can mutate nonfinal lists. Only splice lists you own. Repeated tail insertion can be quadratic."))
