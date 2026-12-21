@@ -65,12 +65,11 @@ def members(archive):
 
 def place(archive, data_home):
     """Run tools/install.sh's own place_cef on ARCHIVE; the placed dir."""
-    functions = ''.join(run('sed', '-n', f'/^{name}() {{/,/^}}/p', INSTALL).stdout
-                        for name in ('cef_dir_valid', 'place_cef', 'restore_cef'))
+    functions = INSTALL.read_text().rsplit('main "$@"', 1)[0]
     cef_dir = data_home / 'romacs/cef'
-    script = (functions + 'warn() { echo "$*" >&2; }\n'
+    script = (functions + 'init_platform\n'
               f'cef_dir={cef_dir}; cef_marker=.romacs-installer-managed; cef_staging=; cef_old=\n'
-              'place_cef "$1" && cef_dir_valid "$cef_dir"\n')
+              'place_cef "$1" fixture && cef_dir_valid "$cef_dir"\n')
     run('bash', '-c', script, 'place', archive)
     return cef_dir
 

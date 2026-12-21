@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Install Romacs for the current user on x86_64 or aarch64 Linux.
+# Install Romacs for the current user on x86_64 or aarch64 Linux or experimental Apple Silicon macOS.
 #
 #   curl -fsSL https://romacs.org/install.sh | bash
 #
 # Arguments, after `bash -s --' when piped:
 #
 #   --with-cef    install the CEF browser runtime if missing
+#   --with-mpv    Install libmpv for media playback via Homebrew (macOS)
+#   --no-mpv      Skip Homebrew media setup
 #   --no-cef      skip CEF browser runtime setup
-#   --yes, -y     accept prompts non-interactively (installs CEF unless --no-cef)
+#   --yes, -y     accept prompts non-interactively (includes CEF and, on macOS, mpv unless skipped)
 #   --no-compile  accepted for compatibility (nothing compiles at install)
 #   --uninstall   remove the installation; your init and data stay
 #   --help, -h    show this usage summary
@@ -35,7 +37,9 @@
 set -euo pipefail
 
 releases=${ROMACS_RELEASES:-https://github.com/romacs-org/romacs/releases}
+platform=''
 arch=''
+framework='Chromium Embedded Framework.framework'
 name=''
 opt=$HOME/.local/opt
 prefix=''
@@ -55,7 +59,7 @@ icon_path=icons/hicolor/scalable/apps/romacs.svg
 desktop_file=$data_home/$desktop_path
 icon_file=$data_home/$icon_path
 # The files outside $prefix a release writes; a rollback puts each back.
-integration=("$launcher" "$desktop_file" "$icon_file")
+integration=("$launcher")
 legacy_desktop=()
 staging=''
 icon_tmp=''
@@ -67,14 +71,10 @@ cef_old=''
 work=''
 min_glibc=2.39
 
-# Pinned stable CEF minimal Linux builds (API >= 15100; matches Arch's CEF 158).
-default_cef_version='158.0.7+g8900448+chromium-158.0.8127.108'
+# Each target selects its release and checksum-pinned minimal CEF build together.
+default_cef_version=''
 default_cef_url=''
 default_cef_sha256=''
-default_cef_url_x86_64='https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linux64_minimal.tar.bz2'
-default_cef_sha256_x86_64='c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085'
-default_cef_url_aarch64='https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linuxarm64_minimal.tar.bz2'
-default_cef_sha256_aarch64='db98ffce22dc76d5cadc4a5ca3df0b861a17515d597d05112c7966511352e405'
 
 libraries=(libfontconfig.so.1 libfreetype.so.6 libz.so.1 libwayland-client.so.0
            libxkbcommon.so.0 libvulkan.so.1 libX11.so.6 libX11-xcb.so.1
@@ -121,12 +121,14 @@ usage() {
     cat <<'EOF'
 Usage: install.sh [OPTIONS]
 
-Install Romacs for the current user on x86_64 or aarch64 Linux.
+Install Romacs for the current user on x86_64 or aarch64 Linux or experimental Apple Silicon macOS.
 
 Options:
   --with-cef    Install the CEF browser runtime if missing
+  --with-mpv    Install libmpv for media playback via Homebrew (macOS)
+  --no-mpv      Skip Homebrew media setup
   --no-cef      Skip CEF browser runtime setup
-  --yes, -y     Accept prompts non-interactively (installs CEF unless --no-cef)
+  --yes, -y     Accept prompts non-interactively (includes CEF and, on macOS, mpv unless skipped)
   --no-compile  Accepted for compatibility (no-op)
   --uninstall   Remove the installation (keeps your init and data)
   --help, -h    Show this help message
@@ -212,27 +214,52 @@ detect_distro() {
 }
 
 init_platform() {
-    arch=$(uname -m)
-    name=romacs-$arch-linux
-    prefix=$opt/$name
-    case $arch in
-        x86_64)
-            default_cef_url=$default_cef_url_x86_64
-            default_cef_sha256=$default_cef_sha256_x86_64
-            ;;
-        aarch64)
-            default_cef_url=$default_cef_url_aarch64
-            default_cef_sha256=$default_cef_sha256_aarch64
-            ;;
+    local machine system cef_target
+    machine=$(uname -m)
+    system=$(uname -s)
+    # A translated shell can still remove a native Mac installation.
+    if [ "$system" = Darwin ] && [ "${1:-}" = 1 ]; then machine=arm64; fi
+    case "$system/$machine" in
+        Linux/x86_64 | Linux/aarch64)
+            platform=linux
+            arch=$machine
+            integration+=("$desktop_file" "$icon_file")
+            default_cef_version='158.0.7+g8900448+chromium-158.0.8127.108'
+            if [ "$arch" = x86_64 ]; then
+                cef_target=linux64
+                default_cef_sha256=c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085
+            else
+                cef_target=linuxarm64
+                default_cef_sha256=db98ffce22dc76d5cadc4a5ca3df0b861a17515d597d05112c7966511352e405
+            fi ;;
+        Darwin/arm64)
+            platform=macos
+            arch=aarch64
+            cef_target=macosarm64
+            default_cef_version='151.3.11+gd08600e+chromium-151.0.7922.47'
+            default_cef_sha256=b3814cffbd3ed44e7eddd4801fcac25c8094b8a9275d52a8907eaf9d64812316 ;;
+        Darwin/*) die "experimental macOS releases require Apple Silicon and a native arm64 shell." ;;
+        Linux/*) die "releases are x86_64 and aarch64 only; this is $machine. See README.md to build from source." ;;
+        *) die "no release for $system on $machine." ;;
     esac
+    name=romacs-$arch-$platform
+    prefix=$opt/$name
+    default_cef_url="https://cef-builds.spotifycdn.com/cef_binary_${default_cef_version//+/%2B}_${cef_target}_minimal.tar.bz2"
 }
 
 check_platform() {
-    [ "$(uname -s)" = Linux ] || die "Romacs needs Linux; this is $(uname -s)."
-    case $arch in
-        x86_64 | aarch64) ;;
-        *) die "releases are x86_64 and aarch64 only; this is $arch. See README.md to build from source." ;;
-    esac
+    if [ "$platform" = macos ]; then
+        local tool
+        for tool in curl tar gzip mktemp shasum perl; do
+            command -v "$tool" >/dev/null || die "the installer needs $tool."
+        done
+        if [ ! -e /opt/homebrew/opt/fontconfig/lib/libfontconfig.1.dylib ] ||
+           [ ! -e /opt/homebrew/opt/freetype/lib/libfreetype.6.dylib ]; then
+            warn "Romacs needs Homebrew font libraries. Install them with: brew install fontconfig freetype"
+        fi
+        return 0
+    fi
+    detect_distro
     detected_glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}') || true
     [ -n "$detected_glibc" ] || die "releases need glibc; this system has another C library. See README.md to build from source."
     version_at_least "$detected_glibc" "$min_glibc" ||
@@ -427,6 +454,34 @@ missing_from_list() {
     done
 }
 
+# Keep the search order in sync with romacs-media's library_name.
+mac_mpv_present() {
+    local library
+    for library in /opt/homebrew/lib/libmpv.2.dylib /usr/local/lib/libmpv.2.dylib; do
+        if [ -f "$library" ]; then
+            lipo "$library" -verify_arch arm64 >/dev/null 2>&1
+            return $?
+        fi
+    done
+    return 1
+}
+
+setup_mpv() {
+    local mode=$1
+    [ "$platform" = macos ] && [ "$mode" != skip ] || return 0
+    mac_mpv_present && return 0
+    if [ "$mode" = auto ] && ! confirm_yes "Run 'brew install mpv' for audio and video playback?"; then
+        say "Skipping media setup (pass --with-mpv to install libmpv)"
+        return 0
+    fi
+    if command -v brew >/dev/null && brew install mpv </dev/null && mac_mpv_present; then
+        ok "Media runtime installed"
+        return 0
+    fi
+    warn "Media playback needs libmpv. Check Homebrew and run 'brew install mpv'."
+    [ "$mode" != install ] || die "Homebrew did not provide libmpv.2.dylib for arm64. Romacs itself is installed."
+}
+
 install_libraries() {
     local missing command
     missing=$(missing_from_list "${libraries[@]}")
@@ -462,8 +517,23 @@ check_tools() {
         die "run '$command', then run this again."
 }
 
-# True when DIR holds a valid CEF runtime (flat or Release/Resources layout).
+# Keep the accepted layouts in sync with browser-proto's Runtime::at.
+cef_framework() {
+    local candidate
+    for candidate in "$1" "$1/$framework" "$1/Release/$framework"; do
+        if [ -f "$candidate/Chromium Embedded Framework" ] && [ -f "$candidate/Resources/icudtl.dat" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
 cef_dir_valid() {
+    if [ "$platform" = macos ]; then
+        cef_framework "$1" >/dev/null
+        return
+    fi
     local dir=$1
     if [ -f "$dir/libcef.so" ] && [ -f "$dir/icudtl.dat" ]; then
         return 0
@@ -499,6 +569,11 @@ cef_target_sha256() {
     printf '%s\n' "${ROMACS_CEF_SHA256:-$default_cef_sha256}"
 }
 
+# The marker belongs to this directory, never to a symlink target.
+managed_cef() {
+    [ ! -L "$cef_dir" ] && [ ! -L "$cef_dir/$cef_marker" ] && [ -f "$cef_dir/$cef_marker" ]
+}
+
 # True when DIR is this installer's managed CEF and its recorded SHA-256
 # differs from the target archive's (including empty markers from earlier
 # releases).  System and hand-installed runtimes are never touched.
@@ -506,7 +581,7 @@ cef_needs_update() {
     local dir=$1 marker current target
     [ "$dir" = "$cef_dir" ] || return 1
     marker=$dir/$cef_marker
-    [ -f "$marker" ] || return 1
+    managed_cef || return 1
     current=$(tr -d '[:space:]' <"$marker" 2>/dev/null || true)
     target=$(cef_target_sha256)
     [ "$current" != "$target" ]
@@ -528,11 +603,21 @@ tilde() {
     esac
 }
 
+verify_sha256() {
+    local actual
+    if [ "$platform" = macos ]; then
+        actual=$(shasum -a 256 <"$1") || return 1
+    else
+        actual=$(sha256sum <"$1") || return 1
+    fi
+    [ "${actual%% *}" = "$(printf '%s' "$2" | tr 'A-F' 'a-f')" ]
+}
+
 # Verify FILE in DIR against its single entry in DIR/SHA256SUMS.
 verify_release_checksum() {
     local dir=$1 file=$2 entry
-    entry=$(awk -v f="$file" 'NF == 2 && ($2 == f || $2 == "*" f) { print; n++ } END { exit (n == 1 ? 0 : 1) }' "$dir/SHA256SUMS") || return 1
-    (cd "$dir" && printf '%s\n' "$entry" | sha256sum --check --quiet - >/dev/null 2>&1)
+    entry=$(awk -v f="$file" 'NF == 2 && ($2 == f || $2 == "*" f) { print $1; n++ } END { exit (n == 1 ? 0 : 1) }' "$dir/SHA256SUMS") || return 1
+    verify_sha256 "$dir/$file" "$entry"
 }
 
 # Download the latest release to directory $1 and verify it.
@@ -540,13 +625,21 @@ fetch_release() {
     local url size
     url=$(release_url)
     say "Downloading Romacs"
-    curl_download "$1/$name.tar.gz" "$url/$name.tar.gz" ||
+    if ! curl_download "$1/$name.tar.gz" "$url/$name.tar.gz"; then
+        if [ "$platform" = macos ]; then
+            die "couldn't download $url/$name.tar.gz. Check that the latest release includes experimental Apple Silicon binaries."
+        fi
         die "couldn't download $url/$name.tar.gz; check your connection and run this again."
+    fi
     curl -fsSL -o "$1/SHA256SUMS" "$url/SHA256SUMS" ||
         die "couldn't download $url/SHA256SUMS; check your connection and run this again."
     verify_release_checksum "$1" "$name.tar.gz" ||
         die "the download doesn't match its SHA256SUMS; nothing was installed."
-    size=$(du -h --apparent-size "$1/$name.tar.gz" | cut -f1)
+    if [ "$platform" = linux ]; then
+        size=$(du -h --apparent-size "$1/$name.tar.gz" | cut -f1)
+    else
+        size=$(du -h "$1/$name.tar.gz" | cut -f1)
+    fi
     ok "Verified $name.tar.gz ($size) against SHA256SUMS"
 }
 
@@ -638,14 +731,40 @@ prepare_desktop_move() {
     integration+=("${legacy_desktop[@]}")
 }
 
+# BSD mv can nest the source under an existing directory. Use rename(2)
+# for the same-filesystem staging moves on macOS, including rollback.
+move_exact() {
+    if [ "$platform" = macos ]; then
+        perl -e 'rename $ARGV[0], $ARGV[1] or die "rename: $!"' -- "$1" "$2"
+    else
+        mv -T -- "$1" "$2"
+    fi
+}
+
+# The shell retains the locked open file description after the helper exits.
+lock_fd() {
+    if [ "$platform" = macos ]; then
+        perl -MFcntl=:flock -e '
+            exit if flock(STDIN, LOCK_EX | LOCK_NB);
+            warn "Waiting for another Romacs install to finish\n";
+            alarm 600;
+            flock(STDIN, LOCK_EX) or die "flock: $!";
+        ' <&"$1"
+    else
+        flock -w 600 "$1"
+    fi
+}
+
 # Hold the install lock until this installer exits, so that two installs,
 # or an install and an uninstall, never look at or change a release at once.
 lock_install() {
     mkdir -p -- "${install_lock%/*}"
     exec 7>>"$install_lock"
-    flock -n 7 && return 0
-    say "Waiting for another Romacs install to finish"
-    flock -w 600 7 || die "another Romacs install held $(tilde "$install_lock") for 10 minutes; nothing was changed."
+    if [ "$platform" = linux ]; then
+        flock -n 7 && return 0
+        say "Waiting for another Romacs install to finish"
+    fi
+    lock_fd 7 || die "another Romacs install held $(tilde "$install_lock") for 10 minutes; nothing was changed."
 }
 
 # Replace the installation with the tree in archive $1, so no file of an
@@ -655,8 +774,11 @@ place_release() {
     local i helper
     lock_install
     check_link romacs
-    prepare_desktop_move
-    mkdir -p -- "$opt" "$bin" "${desktop_file%/*}" "${icon_file%/*}"
+    if [ "$platform" = linux ]; then
+        prepare_desktop_move
+        mkdir -p -- "${desktop_file%/*}" "${icon_file%/*}"
+    fi
+    mkdir -p -- "$opt" "$bin"
     staging=$(mktemp -d "$opt/.romacs-new.XXXXXX")
     tar -xzf "$1" -C "$staging" || die "couldn't unpack the release; nothing was installed."
     [ -x "$staging/$name/bin/romacs" ] || die "the archive holds no bin/romacs; nothing was installed."
@@ -671,9 +793,9 @@ place_release() {
             cp -P -- "${integration[i]}" "$staging/saved.$i"
         fi
     done
-    if [ -e "$prefix" ]; then mv -T -- "$prefix" "$staging/old"; fi
+    if [ -e "$prefix" ]; then move_exact "$prefix" "$staging/old"; fi
     placing=1
-    mv -T -- "$staging/$name" "$prefix" || die "couldn't place the new release."
+    move_exact "$staging/$name" "$prefix" || die "couldn't place the new release."
     ln -sfn -- "$prefix/bin/romacs" "$launcher"
     for helper in "${companions[@]}"; do
         if [ -x "$prefix/bin/$helper" ]; then
@@ -682,25 +804,29 @@ place_release() {
             rm -f -- "$bin/$helper"
         fi
     done
+    if [ "$platform" = linux ]; then install_desktop; fi
+    release_committed=1
+    ok "Installed to $(tilde "$prefix")"
+}
+
+install_desktop() {
     # Each is written beside its destination and renamed into place: one
     # that is a symlink is replaced, never written through.
     icon_tmp=$(mktemp "${icon_file%/*}/.romacs-install.XXXXXX")
     cp -- "$prefix/share/$icon_path" "$icon_tmp"
     chmod 0644 -- "$icon_tmp"
-    mv -T -- "$icon_tmp" "$icon_file"
+    move_exact "$icon_tmp" "$icon_file"
     icon_tmp=''
     refresh_icon_themes "$icon_file"
     desktop_tmp=$(mktemp "${desktop_file%/*}/.romacs-install.XXXXXX")
     write_desktop_entry >"$desktop_tmp"
     chmod 0644 -- "$desktop_tmp"
-    mv -T -- "$desktop_tmp" "$desktop_file"
+    move_exact "$desktop_tmp" "$desktop_file"
     desktop_tmp=''
     if [ "${#legacy_desktop[@]}" -gt 0 ]; then remove_desktop_assets "${legacy_desktop[@]}"; fi
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database -q "${desktop_file%/*}" || true
     fi
-    release_committed=1
-    ok "Installed to $(tilde "$prefix")"
 }
 
 # Undo an uncommitted `place_release': its release out, and the release
@@ -713,20 +839,20 @@ rollback_release() {
     if [ -n "$icon_tmp" ]; then rm -f -- "$icon_tmp" || ok=0; fi
     if [ -n "$desktop_tmp" ]; then rm -f -- "$desktop_tmp" || ok=0; fi
     if [ "$placing" -eq 1 ] && [ -e "$prefix" ]; then
-        mv -T -- "$prefix" "$staging/failed" || ok=0
+        move_exact "$prefix" "$staging/failed" || ok=0
     fi
     if [ -e "$staging/old" ] && [ ! -e "$prefix" ]; then
-        if mv -T -- "$staging/old" "$prefix"; then restored=1; else ok=0; fi
+        if move_exact "$staging/old" "$prefix"; then restored=1; else ok=0; fi
     fi
     if [ "$placing" -eq 1 ]; then
         for i in "${!integration[@]}"; do
             if [ -e "$staging/saved.$i" ] || [ -L "$staging/saved.$i" ]; then
-                mv -T -- "$staging/saved.$i" "${integration[i]}" || ok=0
+                move_exact "$staging/saved.$i" "${integration[i]}" || ok=0
             else
                 rm -f -- "${integration[i]}" || ok=0
             fi
         done
-        refresh_icon_themes "${integration[@]}"
+        if [ "$platform" = linux ]; then refresh_icon_themes "${integration[@]}"; fi
     fi
     if [ "$ok" -eq 0 ]; then
         warn "couldn't roll the install back fully."
@@ -747,6 +873,7 @@ rollback_release() {
 }
 
 check_cef_libraries() {
+    [ "$platform" = linux ] || return 0
     local missing command
     missing=$(missing_from_list "${cef_libraries[@]}")
     [ -n "$missing" ] || return 0
@@ -763,6 +890,24 @@ check_cef_libraries() {
     fi
 }
 
+# Keep the entire Mac bundle (including internal links), or Linux's
+# Release and Resources pair. Flat archives are already runtime-only.
+stage_cef() {
+    local root=$1 ready=$2 bundle
+    if [ "$platform" = macos ]; then
+        bundle=$(cef_framework "$root") || return 1
+        mkdir -- "$ready" && move_exact "$bundle" "$ready/$framework" || return 1
+    elif [ -f "$root/Release/libcef.so" ] && [ -f "$root/Resources/icudtl.dat" ]; then
+        mkdir -- "$ready" && mv -- "$root/Release" "$root/Resources" "$ready/" || return 1
+    else
+        move_exact "$root" "$ready"
+        return
+    fi
+    if [ -f "$root/LICENSE.txt" ]; then
+        mv -- "$root/LICENSE.txt" "$ready/" || return 1
+    fi
+}
+
 # Publish the CEF runtime of archive $1 at $cef_dir, recording SHA-256 $2 in
 # $cef_marker.  Every step is checked: the caller's `||' turns off `set -e'
 # here.  A failure leaves any earlier $cef_dir in place.
@@ -770,8 +915,12 @@ place_cef() {
     local archive=$1 sha256=$2 parent=${cef_dir%/*} unpack root='' candidate
     mkdir -p -- "$parent" || return 1
     # One installer at a time places CEF; the lock goes with the process.
-    if ! { exec 8<"$parent" && flock -w 600 8; }; then
+    if ! { exec 8<"$parent" && lock_fd 8; }; then
         warn "couldn't lock $parent for the CEF runtime"
+        return 1
+    fi
+    if { [ -e "$cef_dir" ] || [ -L "$cef_dir" ]; } && ! managed_cef; then
+        warn "leaving unmanaged directory $cef_dir untouched"
         return 1
     fi
     cef_staging=$(mktemp -d "$parent/.cef-new.XXXXXX") || return 1
@@ -788,22 +937,14 @@ place_cef() {
             fi
         done
     fi
-    [ -n "$root" ] || { warn "the CEF archive holds no valid runtime (libcef.so and icudtl.dat)"; return 1; }
-    if [ -f "$root/Release/libcef.so" ] && [ -f "$root/Resources/icudtl.dat" ]; then
-        mkdir -- "$cef_staging/ready" &&
-            mv -- "$root/Release" "$root/Resources" "$cef_staging/ready/" || return 1
-        if [ -f "$root/LICENSE.txt" ]; then
-            mv -- "$root/LICENSE.txt" "$cef_staging/ready/" || return 1
-        fi
-    else
-        mv -T -- "$root" "$cef_staging/ready" || return 1
-    fi
+    [ -n "$root" ] || { warn "the CEF archive holds no valid runtime for $platform"; return 1; }
+    stage_cef "$root" "$cef_staging/ready" || return 1
     printf '%s\n' "$sha256" >"$cef_staging/ready/$cef_marker" || return 1
     if [ -e "$cef_dir" ] || [ -L "$cef_dir" ]; then
         cef_old=$parent/.cef-old.${cef_staging##*.}
-        mv -T -- "$cef_dir" "$cef_old" || { cef_old=''; return 1; }
+        move_exact "$cef_dir" "$cef_old" || { cef_old=''; return 1; }
     fi
-    mv -T -- "$cef_staging/ready" "$cef_dir" || { restore_cef; return 1; }
+    move_exact "$cef_staging/ready" "$cef_dir" || { restore_cef; return 1; }
     if [ -n "$cef_old" ]; then
         rm -rf -- "$cef_old"
         cef_old=''
@@ -814,7 +955,7 @@ place_cef() {
 # Put the CEF runtime moved aside by `place_cef' back, if none replaced it.
 restore_cef() {
     if [ -n "$cef_old" ] && [ ! -e "$cef_dir" ] && [ ! -L "$cef_dir" ]; then
-        mv -T -- "$cef_old" "$cef_dir" && cef_old=''
+        move_exact "$cef_old" "$cef_dir" && cef_old=''
     fi
 }
 
@@ -852,7 +993,7 @@ install_cef_tarball() {
         say "Downloading CEF browser runtime (${default_cef_version})"
     fi
     curl_download "$archive" "$url" || { warn "couldn't download the CEF runtime"; return 1; }
-    printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --quiet - >/dev/null 2>&1 ||
+    verify_sha256 "$archive" "$sha256" ||
         { warn "the CEF download doesn't match its SHA-256"; return 1; }
     place_cef "$archive" "$sha256" || return 1
     ok "CEF runtime installed at $(tilde "$cef_dir")"
@@ -969,15 +1110,23 @@ gpu_vulkan_advice() {
     esac
 }
 
-print_summary() {
-    local cef_found=''
-    say "System summary"
+linux_summary() {
     printf '    %sPlatform:%s %s Linux (glibc %s)\n' "$c_bold" "$c_reset" "$arch" "$detected_glibc"
     printf '    %sDistro:%s   %s\n' "$c_bold" "$c_reset" "$distro_name"
     if gpu_vulkan_driver; then
         printf '    %sGPU:%s      %s✓%s Vulkan GPU driver installed\n' "$c_bold" "$c_reset" "$c_green" "$c_reset"
     else
         printf '    %sGPU:%s      %s!%s no hardware Vulkan ICD found\n' "$c_bold" "$c_reset" "$c_yellow" "$c_reset"
+    fi
+}
+
+print_summary() {
+    local cef_found=''
+    say "System summary"
+    if [ "$platform" = macos ]; then
+        printf '    Platform: Apple Silicon macOS (experimental), Metal\n'
+    else
+        linux_summary
     fi
     if cef_found=$(find_cef_runtime); then
         if cef_needs_update "$cef_found"; then
@@ -1008,6 +1157,7 @@ path_advice() {
 
 report_session() {
     bin_on_path || warn "$(tilde "$bin") isn't on your PATH; add it with: $(path_advice)"
+    [ "$platform" = linux ] || return 0
     [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] || warn "set WAYLAND_DISPLAY or DISPLAY to open a Romacs window."
     if ! gpu_vulkan_driver; then
         warn "no Vulkan driver for your GPU found; Romacs draws with OpenGL, or on the CPU, slowly. Install your GPU's ($(gpu_vulkan_advice "$distro_family"))."
@@ -1018,7 +1168,11 @@ print_cheatsheet() {
     local run=romacs
     bin_on_path || run=$(tilde "$launcher")
     printf '\n'
-    ok "Romacs is ready. Start it from your app launcher, or run:"
+    if [ "$platform" = linux ]; then
+        ok "Romacs is ready. Start it from your app launcher, or run:"
+    else
+        ok "Start Romacs from your terminal:"
+    fi
     printf '\n    %s%s%s\n\n' "$c_bold" "$run" "$c_reset"
     printf '  %sThe first start prepares its startup image.%s\n' "$c_dim" "$c_reset"
     printf '  %sC-x w o%s   open a URL in the built-in browser\n' "$c_bold" "$c_reset"
@@ -1028,7 +1182,7 @@ print_cheatsheet() {
 # True when another architecture's Romacs installation exists in $opt.
 other_arch_installed() {
     local candidate
-    for candidate in "$opt"/romacs-*-linux; do
+    for candidate in "$opt"/romacs-*-linux "$opt"/romacs-*-macos; do
         [ -e "$candidate" ] || continue
         [ "$candidate" = "$prefix" ] && continue
         return 0
@@ -1058,15 +1212,15 @@ uninstall() {
     lock_install
     local helper
     if ! link_is_ours romacs && [ ! -e "$prefix" ]; then
-        if other_arch_installed || [ ! -f "$cef_dir/$cef_marker" ]; then
+        if other_arch_installed || ! managed_cef; then
             ok "Romacs isn't installed in $(tilde "$opt"); nothing to remove."
             return 0
         fi
     fi
     if ! other_arch_installed; then
-        remove_desktop_files
+        if [ "$platform" = linux ]; then remove_desktop_files; fi
         # Only a CEF runtime this installer placed; never a hand-installed one.
-        if [ -f "$cef_dir/$cef_marker" ]; then
+        if managed_cef; then
             rm -rf -- "$cef_dir"
         fi
     fi
@@ -1092,11 +1246,13 @@ interrupted() {
 }
 
 main() {
-    local cef_mode=auto do_uninstall=0
+    local cef_mode=auto mpv_mode=auto do_uninstall=0
     trap cleanup EXIT
     trap interrupted INT TERM HUP
     while [ $# -gt 0 ]; do
         case $1 in
+            --with-mpv)   mpv_mode=install ;;
+            --no-mpv)     mpv_mode=skip ;;
             --with-cef)   cef_mode=install ;;
             --no-cef)     cef_mode=skip ;;
             --yes | -y)   auto_yes=1 ;;
@@ -1108,7 +1264,7 @@ main() {
         shift
     done
     init_style
-    init_platform
+    init_platform "$do_uninstall"
     if [ "$do_uninstall" -eq 1 ]; then
         uninstall
         return 0
@@ -1116,18 +1272,23 @@ main() {
     if [ -n "${ROMACS_TTY:-}" ] && [ -r "$ROMACS_TTY" ]; then
         exec 9<"$ROMACS_TTY"
     fi
+    if [ "$mpv_mode" = install ] && [ "$platform" != macos ]; then
+        die "--with-mpv is for macOS. Install libmpv.so.2 with your distribution's package manager."
+    fi
     check_platform
-    detect_distro
     local program
     for program in romacs "${companions[@]}"; do check_link "$program"; done
     print_banner
     print_summary
-    check_tools
-    install_libraries
+    if [ "$platform" = linux ]; then
+        check_tools
+        install_libraries
+    fi
     work=$(mktemp -d)
     fetch_release "$work"
     place_release "$work/$name.tar.gz"
     setup_cef "$work" "$cef_mode"
+    setup_mpv "$mpv_mode"
     report_session
     print_cheatsheet
 }

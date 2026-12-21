@@ -713,6 +713,15 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((xdg / 'romacs/cef').exists())
         self.assertEqual(self.cef_leftovers(xdg / 'romacs'), [])
 
+    def test_an_incomplete_manual_cef_tree_survives_setup(self):
+        xdg = self.root / 'data'
+        cef = xdg / 'romacs/cef'
+        cef.mkdir(parents=True)
+        (cef / 'notes').write_text('mine')
+        run = self.run_script('--with-cef', env_extra=self.cef_env(xdg, *self._cef_split))
+        self.assertIn(b'unmanaged directory', run.stderr)
+        self.assertEqual((cef / 'notes').read_text(), 'mine')
+
     def test_replacing_a_cef_dir_never_nests_and_restores_on_failure(self):
         archive, sha = self._cef_split
         xdg = self.root / 'xdg-replace'
@@ -720,6 +729,7 @@ class InstallTests(unittest.TestCase):
 
         def stale():
             cef.mkdir(parents=True, exist_ok=True)
+            (cef / '.romacs-installer-managed').touch()
             (cef / 'stale').write_text('old\n')
 
         # A cef dir reappearing between move-aside and publish (another
@@ -760,7 +770,7 @@ class InstallTests(unittest.TestCase):
                               env_extra=self.cef_env(xdg, archive, sha))
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn(b'CEF was not installed', run.stderr)
-        self.assertEqual(sorted(p.name for p in cef.iterdir()), ['stale'])
+        self.assertEqual(sorted(p.name for p in cef.iterdir()), ['.romacs-installer-managed', 'stale'])
         self.assertEqual(self.cef_leftovers(xdg / 'romacs'), [])
 
     def test_arch_yes_passes_noconfirm_to_pacman(self):
@@ -1490,6 +1500,128 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in share.rglob('.romacs-install.*')), [])
         self.assertEqual(oct((share / 'applications/romacs.desktop').stat().st_mode & 0o777), '0o644')
         self.assertEqual(oct((share / 'icons/hicolor/scalable/apps/romacs.svg').stat().st_mode & 0o777), '0o644')
+
+
+class MacInstallerTests(unittest.TestCase):
+    """Run the piped installer with the system Bash, including on macOS CI."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.home = self.root / 'Mac home'
+        self.home.mkdir()
+        self.release = release(self.root / 'dist', name='romacs-aarch64-macos',
+                               extra_checksums=('0' * 64 + '  romacs-aarch64-linux.tar.gz',))
+        self.bin = self.root / 'tools'
+        if platform.system() != 'Darwin':
+            stub(self.bin, 'uname', 'case $1 in -m) echo arm64 ;; *) echo Darwin ;; esac\n')
+        self.mpv = self.home / 'libmpv.2.dylib'
+        self.calls = self.home / 'brew-calls'
+        stub(self.bin, 'lipo', 'test "$2 $3" = "-verify_arch arm64" && grep -q arm64 "$1"\n')
+        stub(self.bin, 'brew', 'echo "$*" >> "$HOME/brew-calls"\n'
+             'echo arm64 > "$HOME/libmpv.2.dylib"\n')
+        self.cef = self.home / '.local/share/romacs/cef'
+        self.framework = 'Chromium Embedded Framework.framework'
+        self.archive = self.root / 'mac.tar.bz2'
+        bundle = self.root / 'Release' / self.framework
+        (bundle / 'Resources').mkdir(parents=True)
+        (bundle / 'Chromium Embedded Framework').write_bytes(b'framework')
+        (bundle / 'Resources/icudtl.dat').write_bytes(b'icu')
+        (bundle / 'alias').symlink_to('Resources/icudtl.dat')
+        with tarfile.open(self.archive, 'w:bz2') as archive:
+            archive.add(bundle, arcname=f'dist/Release/{self.framework}')
+        self.env = dict(HOME=str(self.home), PATH=f'{self.bin}:/usr/bin:/bin:{os.environ["PATH"]}',
+                        ROMACS_RELEASES=self.release.as_uri(), ROMACS_CEF_SEARCH_PATH=str(self.cef),
+                        ROMACS_CEF_SHA256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+                        ROMACS_CEF_URL=self.archive.as_uri())
+
+    def install(self, *args, status=0):
+        # Isolate both library locations even on Macs with mpv already installed.
+        script = SCRIPT_BYTES
+        for directory in (b'/opt/homebrew/lib', b'/usr/local/lib'):
+            script = script.replace(directory + b'/libmpv.2.dylib', b'"$HOME/libmpv.2.dylib"')
+        result = subprocess.run(['/bin/bash', '-s', '--', *args], input=script,
+                                env=self.env, capture_output=True, start_new_session=True, timeout=30)
+        self.assertEqual(result.returncode, status, result.stderr)
+        return result.stdout + result.stderr
+
+    def test_media_install_is_independent_and_survives_uninstall(self):
+        self.install('--no-cef', '--with-mpv')
+        self.assertTrue(self.mpv.is_file())
+        self.install('--yes', '--no-cef')
+        self.install('--uninstall')
+        self.assertEqual(self.calls.read_text(), 'install mpv\n')
+        self.assertTrue(self.mpv.is_file())
+
+    def test_intel_only_mpv_does_not_prevent_native_install(self):
+        self.mpv.write_text('x86_64')
+        self.install('--with-mpv', '--no-cef')
+        self.assertEqual(self.calls.read_text(), 'install mpv\n')
+        self.assertEqual(self.mpv.read_text().strip(), 'arm64')
+
+    def test_media_opt_out_and_auto(self):
+        self.install('--yes', '--no-mpv', '--no-cef')
+        self.install('--no-cef')
+        self.assertFalse(self.calls.exists())
+        self.install('--yes', '--no-cef')
+        self.assertEqual(self.calls.read_text(), 'install mpv\n')
+
+    def test_explicit_media_requires_a_library_even_if_brew_succeeds(self):
+        stub(self.bin, 'brew', 'exit 0\n')
+        self.assertIn(b'did not provide libmpv', self.install('--with-mpv', '--no-cef', status=1))
+
+    def test_install_upgrade_and_remove(self):
+        out = self.install('--yes')
+        self.assertIn(b'macOS (experimental)', out)
+        for word in (b'Vulkan', b'WAYLAND_DISPLAY', b'glibc'):
+            self.assertNotIn(word, out)
+        launcher = self.home / '.local/bin/romacs'
+        self.assertTrue(launcher.is_file())
+        self.assertFalse((self.home / '.local/share/applications').exists())
+        alias = self.cef / self.framework / 'alias'
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(alias.read_bytes(), b'icu')
+        self.assertIn(b'CEF runtime found', self.install('--with-cef'))
+        marker = self.cef / '.romacs-installer-managed'
+        marker.write_text('old')
+        self.assertIn(b'CEF runtime installed', self.install('--with-cef'))
+        self.assertEqual(marker.read_text().strip(), self.env['ROMACS_CEF_SHA256'])
+        self.install('--uninstall')
+        self.assertFalse(launcher.is_symlink())
+        self.assertFalse(self.cef.exists())
+
+    def test_skip_and_reject_wrong_digest_or_layout(self):
+        self.install('--yes', '--no-cef')
+        self.assertFalse(self.cef.exists())
+        self.env['ROMACS_CEF_SHA256'] = '0' * 64
+        self.assertIn(b"doesn't match its SHA-256", self.install('--with-cef'))
+        linux, digest = cef_archive(self.root)
+        self.env.update(ROMACS_CEF_SHA256=digest, ROMACS_CEF_URL=linux.as_uri())
+        self.assertIn(b'no valid runtime', self.install('--with-cef'))
+        self.assertFalse(self.cef.exists())
+
+    def test_translated_shell_can_remove_native_release(self):
+        self.install('--no-cef')
+        stub(self.bin, 'uname', 'case $1 in -m) echo x86_64 ;; *) echo Darwin ;; esac\n')
+        self.install('--uninstall')
+        self.assertFalse((self.home / '.local/bin/romacs').is_symlink())
+
+    def test_preserve_manual_directory(self):
+        self.cef.mkdir(parents=True)
+        existing = self.cef / 'notes'
+        existing.write_text('mine')
+        self.assertIn(b'unmanaged directory', self.install('--with-cef'))
+        self.install('--uninstall')
+        self.assertEqual(existing.read_text(), 'mine')
+
+    def test_unsupported_target_and_corrupt_release(self):
+        (self.release / 'latest/download/romacs-aarch64-macos.tar.gz').write_bytes(b'bad')
+        self.assertIn(b"doesn't match its SHA256SUMS", self.install(status=1))
+        stub(self.bin, 'uname', 'case $1 in -m) echo x86_64 ;; *) echo Darwin ;; esac\n')
+        self.assertIn(b'Apple Silicon', self.install(status=1))
+        self.assertFalse((self.home / '.local').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

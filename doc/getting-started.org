@@ -35,6 +35,26 @@ romacs --batch --eval '(princ (+ 2 2))'
 This prints =4=. There is no interactive text terminal frontend.
 The [[https://github.com/fatfingererr/romacs-windows][Windows port]] is an independent project by [[https://github.com/fatfingererr][@fatfingererr]].
 
+* Install on Apple Silicon (experimental)
+
+Mac releases are planned after v0.3.1. Once the latest release includes
+=romacs-aarch64-macos.tar.gz=, use a native arm64 shell and [[https://brew.sh/][Homebrew]].
+
+#+begin_src sh
+brew install fontconfig freetype
+curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef --with-mpv
+~/.local/bin/romacs
+#+end_src
+
+For audio and video, =--with-mpv= installs Homebrew’s =mpv= formula.
+Use =--no-mpv= to skip it. Uninstalling Romacs leaves Homebrew packages in place.
+
+The installer checks the release and the separate CEF download before
+unpacking each. It puts the framework in =$XDG_DATA_HOME/romacs/cef=,
+normally =~/.local/share/romacs/cef=. Open a page with =C-x w o=.
+Use =--no-cef= to skip the browser runtime. Apple has not notarized the
+binaries and macOS may block the first launch.
+
 * Your first session
 
 On the first launch Romacs prepares a startup image of its bundled
@@ -175,7 +195,7 @@ Search the [[https://github.com/romacs-org/romacs/issues][Romacs issues]] first.
 new issue there. Include the following details.
 
 - the version above, install method and commit if built from source,
-- your Linux distribution, CPU architecture and Wayland or X11 session,
+- your operating system version, CPU architecture and display system,
   plus GPU and driver for a display problem,
 - the exact launch command, editing style, keys in order and a small
   sample file or Lisp example, with any required package versions,
