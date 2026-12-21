@@ -30,9 +30,9 @@
                 '(mapcar (apply-partially #'substring 1) (list "PRIVATE")) 'substring))
          (next (plist-get hint :next)))
     (should (string-search "matches argument 1" (plist-get hint :cause)))
-    (should (string-search "Argument 1 to substring came from element 1 of apply's final list" next))
-    (should (string-search "argument 2 (of type string) satisfies arrayp" next))
-    (should (string-search "If apply-partially built it" next))
+    (should (string-search "Argument 1 to substring came from element 1 of apply's final list." next))
+    (should (string-search "If apply-partially built that list" next))
+    (should-not (string-search "order" next))
     (should-not (string-search "PRIVATE" (prin1-to-string hint)))))
 
 (ert-deftest romacs-debug-argument-ambiguous-list ()
@@ -47,22 +47,30 @@
   (let ((next (plist-get (romacs-debug-argument-tests--explain
                           '(apply #'substring 1 (list "apple")) 'substring)
                          :next)))
-    (should (string-search "Argument 1 to substring was a fixed argument to apply" next))
-    (should (string-search "Check the order of apply's arguments." next))
+    (should (string-search "Argument 1 to substring was fixed argument 1 to apply." next))
     (should-not (string-search "apply-partially" next))))
 
-(ert-deftest romacs-debug-argument-no-satisfier ()
-  (dolist (form '((apply #'substring (list 1 2))
-                  (funcall #'substring 1 "apple")))
-    (let ((next (plist-get (romacs-debug-argument-tests--explain form 'substring) :next)))
-      (should (string-search "Check which value in substring should satisfy arrayp" next))
-      (should-not (string-search "order" next))))
-  (dolist (case '(((apply #'car (list "apple")) . car)
-                  ((mapcar (apply-partially #'+ 1) (list "a")) . +)
+(ert-deftest romacs-debug-argument-no-order-guess ()
+  "Another argument passing the failed test is no evidence of order."
+  (dolist (case '(((apply #'string= (list 1 "a")) . string=)
+                  ((apply #'string= (list "a" 1)) . string=)
+                  ((apply #'% (list 1 "a")) . %)
                   ((apply #'+ (list 1 "a")) . +)))
     (let ((next (plist-get (romacs-debug-argument-tests--explain (car case) (cdr case)) :next)))
-      (should (string-search "Check which value" next))
-      (should-not (string-search "order" next)))))
+      (should (string-search "of apply's final list." next))
+      (should-not (string-search "order" next))))
+  (let ((next (plist-get (romacs-debug-argument-tests--explain
+                          '(funcall #'substring 1 "apple") 'substring)
+                         :next)))
+    (should (string-search "Check which value in substring" next))))
+
+(ert-deftest romacs-debug-argument-runs-no-predicate ()
+  "Diagnosis never calls the failed predicate, even a redefined one."
+  (let ((called nil))
+    (cl-letf (((symbol-function 'arrayp) (lambda (_) (setq called t))))
+      (should (romacs-debug-explain-context '(wrong-type-argument arrayp 1) 'substring '(1 "apple")
+                                            'apply '(substring (1 "apple")))))
+    (should-not called)))
 
 (ert-deftest romacs-debug-argument-declines-mismatch ()
   (let ((err '(wrong-type-argument arrayp 1)))
@@ -70,7 +78,6 @@
     (should-not (romacs-debug-explain--apply-source err 'substring '(1 "apple") '(other (1 "apple"))))
     (should-not (romacs-debug-explain--apply-source '(wrong-type-argument arrayp nil)
                                                     'substring '(nil "apple") '(substring (nil "apple"))))
-    (should-not (romacs-debug-explain--satisfier '(1 "apple") 'romacs-debug-argument-tests--unknown 1))
-    (should-not (romacs-debug-explain--satisfier '(1 1 "apple") 'arrayp 1))))
+    (should-not (romacs-debug-explain--apply-source err 'substring '(1 1) '(substring (1 1))))))
 
 ;;; romacs-debug-argument-tests.el ends here

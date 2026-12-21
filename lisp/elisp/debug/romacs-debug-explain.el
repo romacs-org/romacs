@@ -493,46 +493,27 @@ Keep HINT's diagnosis.  A nil argument need not be the callback."
                                 (1+ pos) name source field
                                 (or (romacs-debug-explain--literal-state (cdr context) var key 'plist) ""))))))))))
 
-(defconst romacs-debug-explain--pure-predicates
-  '(stringp arrayp sequencep listp consp symbolp integerp natnump numberp
-    characterp bufferp markerp integer-or-marker-p number-or-marker-p)
-  "Type predicates safe to call on argument values from a frame.")
-
-(defun romacs-debug-explain--satisfier (args predicate value)
-  "Return the position from 1 of another of ARGS satisfying PREDICATE.
-Decline unless VALUE occurs once and PREDICATE is a known pure test."
-  (when (and (memq predicate romacs-debug-explain--pure-predicates)
-             (proper-list-p args) (null (nthcdr 16 args))
-             (= 1 (cl-count value args :test #'eq)))
-    (when-let* ((pos (cl-position-if (lambda (arg) (and (not (eq arg value)) (funcall predicate arg)))
-                                     args)))
-      (1+ pos))))
-
 (defun romacs-debug-explain--apply-source (err callee args apply-args)
-  "Relate the failing value of ERR in CALLEE's ARGS to APPLY-ARGS spreading them.
-Decline unless apply spread exactly ARGS to a callee of bounded arity and
-another argument satisfies the failed test.  A callee taking any number of
-arguments checks them alike, so order cannot explain the failure.
+  "Locate the failing value of ERR among CALLEE's ARGS in APPLY-ARGS.
+Decline unless apply spread exactly ARGS and the value occurs once.
 apply-partially's closure always calls apply with one list."
-  (pcase-let* ((`(wrong-type-argument ,predicate ,value) err)
+  (pcase-let* ((`(wrong-type-argument ,_ ,value) err)
                (fixed (butlast (cdr apply-args)))
                (spread (car (last apply-args)))
                (combined (and (proper-list-p spread) (null (nthcdr 16 spread))
                               (append fixed spread))))
     (when-let* ((value) ((eq (car apply-args) callee))
                 (name (romacs-debug-explain--name callee))
-                ((integerp (cdr (romacs-call-arity callee))))
                 ((= (length combined) (length args)))
                 ((cl-every #'eq combined args))
-                (other (romacs-debug-explain--satisfier args predicate value)))
+                ((= 1 (cl-count value args :test #'eq))))
       (let ((pos (1+ (cl-position value args :test #'eq))))
-        (concat (format "Argument %d to %s %s, while argument %d (of type %s) satisfies %s. "
-                        pos name
-                        (if (<= pos (length fixed)) "was a fixed argument to apply"
-                          (format "came from element %d of apply's final list" (- pos (length fixed))))
-                        other (type-of (nth (1- other) args)) predicate)
-                (if fixed "Check the order of apply's arguments."
-                  "Check the order of that list. If apply-partially built it, its fixed arguments come first; use a lambda to choose the order."))))))
+        (if (<= pos (length fixed))
+            (format "Argument %d to %s was fixed argument %d to apply. Check that apply operand." pos name pos)
+          (concat (format "Argument %d to %s came from element %d of apply's final list."
+                          pos name (- pos (length fixed)))
+                  (unless fixed
+                    " If apply-partially built that list, its fixed arguments come first; a lambda can place a mapped element elsewhere.")))))))
 
 (defun romacs-debug-explain--caller (err callee callee-args caller args guide)
   "Describe CALLER's contract if ARGS and the verified arity GUIDE identify CALLEE.
