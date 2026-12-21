@@ -369,7 +369,27 @@ Before applying edits check buffer liveness and modification tick.")))))
     (romacs-lint-modules-catalog (append files (romacs-lint-modules-dependencies files))
                                  (romacs-lint-modules-commands))))
 
-(declare-function romacs-lint--guards "romacs-lint" (condition &optional negated env))
+(defun romacs-lint-modules-guards (condition &optional negated env)
+  "What CONDITION being true establishes: (function . F) for (fboundp \\='F),
+(variable . V) for (boundp \\='V).  With NEGATED, what its being false does.
+ENV distinguishes a local main-thread binding from the runtime flag."
+  (pcase condition
+    (`(,(or 'not 'null) ,inner) (romacs-lint-modules-guards inner (not negated) env))
+    (`(,(or 'fboundp 'functionp) (,(or 'quote 'function) ,(and name (pred symbolp))))
+     (unless negated (list (cons 'function name))))
+    ;; VM2-THREAD1 keeps main-thread bound to nil for fallback branches.
+    ((or (and 'main-thread (guard (not (assq 'main-thread env)))) `(featurep 'threads))
+     (unless negated
+       (mapcar (lambda (fn) (cons 'function fn))
+               '(make-thread thread-join current-thread thread-live-p))))
+    (`(boundp (quote ,(and name (pred symbolp))))
+     (unless negated (list (cons 'variable name))))
+    ((or `(process-buffer ,proc) `(buffer-live-p (process-buffer ,proc)))
+     (and romacs-lint--unexpanded (not negated) (symbolp proc) (list (cons 'process-buffer proc))))
+    ;; All of an `and' hold when it is true, none of an `or' when it is false.
+    (`(,(and head (or 'and 'or)) . ,conditions)
+     (and (eq (eq head 'or) (and negated t)) (proper-list-p conditions)
+          (mapcan (lambda (each) (romacs-lint-modules-guards each negated env)) conditions)))))
 (declare-function romacs-lint--bind "romacs-lint" (name used env special emit))
 
 (defun romacs-lint-modules-shadow (name facts)
@@ -389,7 +409,7 @@ Before applying edits check buffer liveness and modification tick.")))))
         (let* ((pair (and (consp binding) (cdr binding)))
                (test (cond (pair (cadr binding)) ((consp binding) (car binding)) (t binding))))
           (romacs-lint--walk test env success special emit)
-          (setq success (append (romacs-lint--guards test nil env) success))
+          (setq success (append (romacs-lint-modules-guards test nil env) success))
           (when pair
             (setq env (romacs-lint--bind (car binding) t env special emit))
             (setq known (romacs-lint-modules-shadow (car binding) known)

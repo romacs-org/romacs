@@ -70,27 +70,8 @@ default `romacs-lint--binders'."
 (defvar romacs-lint--unexpanded nil
   "Draft definition table, or nil when walking expanded code.")
 
-(defun romacs-lint--guards (condition &optional negated env)
-  "What CONDITION being true establishes: (function . F) for (fboundp \\='F),
-(variable . V) for (boundp \\='V).  With NEGATED, what its being false does.
-ENV distinguishes a local main-thread binding from the runtime flag."
-  (pcase condition
-    (`(,(or 'not 'null) ,inner) (romacs-lint--guards inner (not negated) env))
-    (`(,(or 'fboundp 'functionp) (,(or 'quote 'function) ,(and name (pred symbolp))))
-     (unless negated (list (cons 'function name))))
-    ;; VM2-THREAD1 keeps main-thread bound to nil for fallback branches.
-    ((or (and 'main-thread (guard (not (assq 'main-thread env)))) `(featurep 'threads))
-     (unless negated
-       (mapcar (lambda (fn) (cons 'function fn))
-               '(make-thread thread-join current-thread thread-live-p))))
-    (`(boundp (quote ,(and name (pred symbolp))))
-     (unless negated (list (cons 'variable name))))
-    ((or `(process-buffer ,proc) `(buffer-live-p (process-buffer ,proc)))
-     (and romacs-lint--unexpanded (not negated) (symbolp proc) (list (cons 'process-buffer proc))))
-    ;; All of an `and' hold when it is true, none of an `or' when it is false.
-    (`(,(and head (or 'and 'or)) . ,conditions)
-     (and (eq (eq head 'or) (and negated t)) (proper-list-p conditions)
-          (mapcan (lambda (each) (romacs-lint--guards each negated env)) conditions)))))
+;; A trusted comparison may load a previous romacs-lint-modules.el.
+(defalias 'romacs-lint--guards #'romacs-lint-modules-guards)
 
 (defun romacs-lint--special-p (name special)
   "Non-nil for a dynamic NAME, global or in the file's SPECIAL declarations."
@@ -143,7 +124,7 @@ A global may be declared SPECIAL or KNOWN from a guard."
 (defun romacs-lint--walk-call (form env known special emit)
   "Walk FORM's arguments, extending KNOWN where a test controls evaluation."
   (cl-flet ((guards (test &optional negated)
-              (append (romacs-lint--guards test negated env) known)))
+              (append (romacs-lint-modules-guards test negated env) known)))
     (pcase form
       (`(cond . ,clauses)
        (dolist (clause clauses)
