@@ -1,0 +1,277 @@
+use super::*;
+use crate::file_watch::{Action, Client, FileWatch};
+use std::fs;
+use std::os::unix::net::UnixListener;
+use std::time::{Duration, Instant};
+
+fn subscribe(watch: &mut FileWatch, path: &Path, name: Option<&[u8]>) -> u64 {
+    let dir = path.as_os_str().as_bytes().to_vec();
+    let target = match name {
+        Some(name) => Target::File { dir, name: name.to_vec() },
+        None => Target::Directory(dir),
+    };
+    watch.add(Spec { target, change: true, attributes: true, client: Client::Callback }).unwrap()
+}
+
+fn expect_event(watch: &mut FileWatch, id: u64, action: Action, path: &Path) {
+    let limit = Instant::now() + Duration::from_secs(5);
+    loop {
+        let deliveries = watch.take_deliveries();
+        if deliveries.iter().any(|d| d.id == id && d.action == action && d.file == path.as_os_str().as_bytes()) {
+            return;
+        }
+        assert!(watch.valid(id) && Instant::now() < limit, "missing {action:?} for {path:?}: {deliveries:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn fifo_and_socket_do_not_block_or_stop_regular_watches() {
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tmp.path();
+    assert!(std::process::Command::new("mkfifo").arg(dir.join("pipe")).status().unwrap().success());
+    let _socket = UnixListener::bind(dir.join("sock")).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let path = dir.to_owned();
+    std::thread::spawn(move || {
+        let mut watch = FileWatch::default();
+        let id = subscribe(&mut watch, &path, None);
+        send.send((watch, id)).unwrap();
+    });
+    let (mut watch, id) = receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    let file = dir.join("child");
+    fs::write(&file, "first").unwrap();
+    expect_event(&mut watch, id, Action::Created, &file);
+    let _later = UnixListener::bind(dir.join("second")).unwrap();
+    expect_event(&mut watch, id, Action::Created, &dir.join("second"));
+    fs::write(&file, "second").unwrap();
+    expect_event(&mut watch, id, Action::Changed, &file);
+    watch.remove(id);
+    assert!(watch.is_empty());
+}
+
+#[test]
+fn thousand_children_under_256_descriptors_keep_explicit_watches() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    if !crate::alone_tests::in_child() {
+        return;
+    }
+    let mut limit = getrlimit(Resource::Nofile);
+    limit.current = Some(256);
+    setrlimit(Resource::Nofile, limit).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for i in 0..1000 {
+        fs::write(dir.join(i.to_string()), "x").unwrap();
+    }
+    let mut watch = FileWatch::default();
+    let id = subscribe(&mut watch, dir, None);
+    let explicit = subscribe(&mut watch, dir, Some(b"0"));
+    fs::write(dir.join("999"), "updated").unwrap();
+    expect_event(&mut watch, id, Action::Changed, &dir.join("999"));
+    fs::rename(dir.join("999"), dir.join("moved")).unwrap();
+    expect_event(&mut watch, id, Action::Renamed, &dir.join("999"));
+    watch.remove(id);
+    fs::write(dir.join("0"), "new").unwrap();
+    expect_event(&mut watch, explicit, Action::Changed, &dir.join("0"));
+    watch.remove(explicit);
+    assert!(watch.is_empty());
+}
+
+/// Files watched by name are as many as the user opens: past the share
+/// they are sampled, and the session can still open what it needs.
+#[test]
+fn many_explicit_watches_leave_descriptors_and_still_deliver() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    if !crate::alone_tests::in_child() {
+        return;
+    }
+    let mut limit = getrlimit(Resource::Nofile);
+    limit.current = Some(256);
+    setrlimit(Resource::Nofile, limit).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut watch = FileWatch::default();
+    let mut files = Vec::new();
+    for i in 0..300 {
+        let dir = tmp.path().join(format!("d{}", i % 20));
+        fs::create_dir_all(&dir).unwrap();
+        let name = format!("f{i}");
+        fs::write(dir.join(&name), "x").unwrap();
+        files.push((subscribe(&mut watch, &dir, Some(name.as_bytes())), dir.join(name)));
+    }
+    let open = fs::read_dir("/dev/fd").unwrap().count();
+    assert!(open < 160, "{open} descriptors open under a limit of 256");
+    let held: Vec<File> = (0..80).map(|_| File::open("/dev/null").unwrap()).collect();
+    drop(held);
+    for at in [0, 150, 299] {
+        let (id, path) = &files[at];
+        fs::write(path, "changed").unwrap();
+        expect_event(&mut watch, *id, Action::Changed, path);
+    }
+    // What a closed file held serves another.
+    for (id, _) in &files[..200] {
+        watch.remove(*id);
+    }
+    let again = subscribe(&mut watch, tmp.path(), Some(b"d0"));
+    assert!(watch.valid(again));
+    watch.remove(again);
+    for (id, _) in &files[200..] {
+        watch.remove(*id);
+    }
+    assert!(watch.is_empty());
+}
+
+#[test]
+fn descriptor_pressure_bounds_small_dirs_and_delivers_explicit_samples() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    if !crate::alone_tests::in_child() {
+        return;
+    }
+    let mut limit = getrlimit(Resource::Nofile);
+    limit.current = Some(96);
+    setrlimit(Resource::Nofile, limit).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut dirs = Vec::new();
+    for d in 0..8 {
+        let sub = tmp.path().join(format!("d{d}"));
+        fs::create_dir(&sub).unwrap();
+        for f in 0..16 {
+            fs::write(sub.join(format!("f{f}")), "x").unwrap();
+        }
+        dirs.push(sub);
+    }
+    let mut watch = FileWatch::default();
+    let mut ids = Vec::new();
+    for sub in &dirs {
+        ids.push(subscribe(&mut watch, sub, None));
+    }
+    let sampled = dirs[7].join("f14");
+    let target = dirs[7].join("f15");
+    let explicit = subscribe(&mut watch, &dirs[7], Some(b"f15"));
+    fs::write(&sampled, "dir-updated").unwrap();
+    expect_event(&mut watch, ids[7], Action::Changed, &sampled);
+    fs::write(&target, "explicit-updated").unwrap();
+    expect_event(&mut watch, explicit, Action::Changed, &target);
+    watch.remove(explicit);
+    for id in ids {
+        watch.remove(id);
+    }
+    assert!(watch.is_empty());
+}
+
+#[test]
+fn refresh_retries_after_temporary_descriptor_pressure_and_delivers_changes() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    if !crate::alone_tests::in_child() {
+        return;
+    }
+    let mut limit = getrlimit(Resource::Nofile);
+    limit.current = Some(64);
+    setrlimit(Resource::Nofile, limit).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let before = dir.join("before");
+    let after = dir.join("after");
+    fs::write(&before, "x").unwrap();
+
+    let mut watch = FileWatch::default();
+    let dir_id = subscribe(&mut watch, dir, None);
+    // Keep an explicit watch on "before" so shedding opportunistic directory
+    // children frees zero descriptors, forcing refresh_dir to hit EMFILE.
+    let file_id = subscribe(&mut watch, dir, Some(b"before"));
+
+    let mut held = Vec::new();
+    loop {
+        match File::open("/dev/null") {
+            Ok(file) => held.push(file),
+            Err(err) if is_fd_pressure(&err) => break,
+            Err(err) => panic!("unexpected open error while exhausting descriptors: {err}"),
+        }
+    }
+
+    // rename(2) opens no file descriptor while triggering kqueue NOTE_WRITE on dir.
+    fs::rename(&before, &after).unwrap();
+
+    let wait_limit = Instant::now() + Duration::from_secs(3);
+    loop {
+        let pending = {
+            let shared = watch.worker.as_ref().unwrap().state.lock();
+            let wd = shared.table.directory_of(dir_id).unwrap();
+            let entry = &shared.backend.dirs[&wd];
+            entry.refresh_retry.is_pending() && entry.timer_active
+        };
+        if pending {
+            break;
+        }
+        assert!(Instant::now() < wait_limit, "expected refresh_retry to arm under EMFILE");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Release pressure with no further filesystem events; timer retry must deliver the rename.
+    drop(held);
+    expect_event(&mut watch, dir_id, Action::Renamed, &before);
+    assert!(watch.valid(dir_id));
+    assert!(!watch.valid(file_id));
+    {
+        let shared = watch.worker.as_ref().unwrap().state.lock();
+        let wd = shared.table.directory_of(dir_id).unwrap();
+        let entry = &shared.backend.dirs[&wd];
+        assert!(!entry.refresh_retry.is_pending());
+        assert!(!entry.timer_active);
+    }
+    watch.remove(dir_id);
+    assert!(watch.is_empty());
+}
+
+#[test]
+fn old_registration_and_parent_link_count_do_not_notify() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    fs::write(path.join("a"), "x").unwrap();
+    fs::write(path.join("b"), "x").unwrap();
+    let mut watch = FileWatch::default();
+    let keep = subscribe(&mut watch, path, Some(b"a"));
+    let old = subscribe(&mut watch, path, Some(b"b"));
+    let token = {
+        let shared = watch.worker.as_ref().unwrap().state.lock();
+        let wd = shared.table.directory_of(old).unwrap();
+        shared.backend.dirs[&wd].children[b"b".as_slice()].0
+    };
+    watch.remove(old);
+    let new = subscribe(&mut watch, path, Some(b"b"));
+    let shared = watch.worker.as_ref().unwrap().state.lock();
+    let wd = shared.table.directory_of(keep).unwrap();
+    assert_eq!(shared.table.directory_of(new), Some(wd));
+    let dir = &shared.backend.dirs[&wd];
+    assert_ne!(dir.children[b"b".as_slice()].0, token);
+    let mut out = Vec::new();
+    let mut dirty = HashSet::new();
+    observe(dir, wd, token, libc::NOTE_WRITE, &mut out, &mut dirty);
+    observe(dir, wd, 0, libc::NOTE_LINK, &mut out, &mut dirty);
+    assert!(out.is_empty() && dirty.is_empty());
+}
+
+#[test]
+fn directory_revoke_stops_without_delete_and_preserves_delete_or_rename() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    let mut watch = FileWatch::default();
+    let id = subscribe(&mut watch, path, None);
+    let shared = watch.worker.as_ref().unwrap().state.lock();
+    let wd = shared.table.directory_of(id).unwrap();
+    let dir = &shared.backend.dirs[&wd];
+
+    for (notes, expected) in [
+        (libc::NOTE_REVOKE, IN_UNMOUNT),
+        (libc::NOTE_REVOKE | libc::NOTE_ATTRIB | libc::NOTE_WRITE, IN_UNMOUNT),
+        (libc::NOTE_DELETE | libc::NOTE_REVOKE, IN_DELETE_SELF),
+        (libc::NOTE_RENAME | libc::NOTE_REVOKE, IN_DELETE_SELF),
+    ] {
+        let mut records = Vec::new();
+        let mut dirty = HashSet::new();
+        observe(dir, wd, 0, notes, &mut records, &mut dirty);
+        assert!(dirty.is_empty());
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].mask, expected);
+    }
+}
