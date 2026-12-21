@@ -396,6 +396,7 @@ harness as its whole stdin, and IMAGES what the journal keeps as attached
 to it."
   (romacs-agent--before-launch session)
   (let* ((command (romacs-agent--host-command session argv input images))
+         (tracking (romacs-agent--session-host-tracking session))
          (unit (format "romacs-agent-%s" (romacs-agent--key (romacs-agent-id session))))
          (default-directory (file-name-as-directory (romacs-agent-cwd session))))
     (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
@@ -403,18 +404,16 @@ to it."
     ;; Arguments (paths, a directory) go out as UTF-8, whatever the locale:
     ;; the supervisor reads UTF-8.  The harness gets the editor's
     ;; environment but for the editor's own launch variables.
-    (if (and (not (eq system-type 'darwin))
+    (if (and (memq tracking '(unit unit-or-setsid))
              (romacs-agent--launch-unit unit command))
         (setf (romacs-agent-unit session) unit)
-      ;; A session the agents service started is tracked, or not started:
-      ;; said as a launch that failed is.
-      (when (plist-get (romacs-agent-options session) :tracked)
+      (when (eq tracking 'unit)
         (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
       (let ((coding-system-for-write 'utf-8-unix)
             (process-environment (romacs-agent--harness-environment)))
-        (if (eq system-type 'darwin)
-            (apply #'call-process (car command) nil 0 nil (cdr command))
-          (apply #'call-process "setsid" nil 0 nil "--fork" command)))
+        (if (eq tracking 'unit-or-setsid)
+            (apply #'call-process "setsid" nil 0 nil "--fork" command)
+          (apply #'call-process (car command) nil 0 nil (cdr command))))
       (setf (romacs-agent-unit session) nil))
     ;; It numbers its records from now on: notes wait for it to attach.
     (puthash (romacs-agent-id session) (romacs-agent-seq session) romacs-agent--launched)
@@ -496,6 +495,14 @@ given, is called just before the resume."
 goes to the conversation it left; a stop and a resume go on."
   (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the relaunch: stop it, then resume it")))
 
+(defun romacs-agent--relaunch-gone-p (session)
+  "Whether SESSION's stopped supervisor is gone before relaunch resumes.
+For a tracked macOS supervisor, its verified supervisor must also have
+exited so relaunch cannot attach to the old live socket."
+  (and (not (process-live-p (romacs-agent-connection session)))
+       (not (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
+                 (romacs-agent--verified-host session)))))
+
 (defun romacs-agent--resume-when-gone (session tries &optional before)
   "Resume SESSION once its connection to the stopped supervisor is gone,
 looking again for TRIES tenths of a second; BEFORE as `romacs-agent--relaunch'.
@@ -503,7 +510,7 @@ Not once it was resumed meanwhile, nor cancelled: nothing runs then.  A
 settled one goes on, as a message to it does."
   (cond ((not (gethash session romacs-agent--relaunching)))
         ((romacs-agent-cancelled session) (remhash session romacs-agent--relaunching))
-        ((not (process-live-p (romacs-agent-connection session)))
+        ((romacs-agent--relaunch-gone-p session)
          (remhash session romacs-agent--relaunching)
          (when before (funcall before))
          (romacs-agent-resume session))

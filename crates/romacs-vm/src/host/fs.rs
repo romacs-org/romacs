@@ -344,7 +344,7 @@ impl Input {
     // HOST(pure): a stat, a listing or a path query
     #[must_use]
     pub fn has_acl(&self) -> bool {
-        crate::host_calls::counted("has-acl", || [c"system.posix_acl_access", c"system.nfs4_acl"].iter().any(|attribute| {
+        crate::host_calls::counted("has-acl", || cfg!(target_os = "linux") && [c"system.posix_acl_access", c"system.nfs4_acl"].iter().any(|attribute| {
             rustix::fs::fgetxattr_query(&self.0, *attribute).is_ok()
         }))
     }
@@ -451,6 +451,13 @@ impl Drop for ReadDir {
 pub struct DirEntry(std::fs::DirEntry, bool);
 
 impl DirEntry {
+    // HOST(pure): vnode identity from the listing, without another stat
+    #[cfg(target_os = "macos")]
+    pub(crate) fn inode(&self) -> u64 {
+        use std::os::unix::fs::DirEntryExt;
+        self.0.ino()
+    }
+
     // HOST(pure): a stat, a listing or a path query
     #[must_use]
     pub fn file_name(&self) -> OsString {
@@ -641,6 +648,16 @@ pub fn directory_flags(directory: &Path) -> io::Result<u32> {
     result
 }
 
+// Darwin ACLs are not Linux xattrs. Writing this name there would only
+// create an ordinary attribute, without enforcing its permissions.
+fn posix_acl_name() -> io::Result<&'static CStr> {
+    if cfg!(target_os = "linux") {
+        Ok(c"system.posix_acl_access")
+    } else {
+        Err(io::Error::from_raw_os_error(libc::ENOTSUP))
+    }
+}
+
 /// The POSIX access ACL of the file PATH names, following a symlink: its
 /// `system.posix_acl_access` attribute, or None when it has none (its
 /// mode bits are then its ACL). A keyed probe.
@@ -650,17 +667,17 @@ pub fn directory_flags(directory: &Path) -> io::Result<u32> {
 /// the size query yields `Ok(None)`.
 // HOST(pure): a stat, a listing or a path query
 pub fn posix_acl(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    const NAME: &CStr = c"system.posix_acl_access";
     let result = (|| {
+        let attr = posix_acl_name()?;
         let name = path_c_string(path)?;
         loop {
-            let size = match rustix::fs::getxattr_query(&*name, NAME) {
+            let size = match rustix::fs::getxattr_query(&*name, attr) {
                 Ok(size) => size,
                 Err(rustix::io::Errno::NODATA) => return Ok(None),
                 Err(error) => return Err(os(error)),
             };
             let mut value = vec![0u8; size];
-            match rustix::fs::getxattr(&*name, NAME, &mut value[..]) {
+            match rustix::fs::getxattr(&*name, attr, &mut value[..]) {
                 Ok(read) => { value.truncate(read); return Ok(Some(value)); }
                 // The attribute grew between the two calls: ask its size again.
                 Err(rustix::io::Errno::RANGE) => {}
@@ -692,6 +709,14 @@ mod tests {
     use super::*;
     use std::time::SystemTime;
     use super::super::record::{Pinned, begin_recipe, enter_build, leave_build};
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_refuses_linux_acl_attributes_for_both_reads_and_writes() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        assert_eq!(posix_acl(file.path()).unwrap_err().raw_os_error(), Some(libc::ENOTSUP));
+        assert_eq!(output::set_posix_acl(file.path(), b"acl").unwrap_err().raw_os_error(), Some(libc::ENOTSUP));
+    }
 
     /// Whether PWD names the working directory is asked of the host, and
     /// a build records nothing of it: the builder's pinned directory is

@@ -74,6 +74,9 @@ pub use fs::case_sensitive;
 #[cfg(target_os = "linux")]
 pub use fs::{directory_flags, filesystem_type};
 
+#[cfg(target_os = "macos")]
+pub(crate) use notify::vnode;
+
 pub use notify::{inotify_add_watch, inotify_init, inotify_possible, inotify_read, inotify_rm_watch};
 
 pub(crate) use inspect::is_watched_evaluator;
@@ -91,7 +94,7 @@ pub(crate) use isolate::fork_threaded;
 pub use isolate::{
     USER_SIGNAL_NAMES, await_gate, catch_isolate_signals, catch_user_signals, clear_user_signal_arrival, drain_isolate_wake, exit_at_once,
     fork_isolate, forked_child, forked_child_reset, interrupt_pending, isolate_wake_fd, limit_termination, open_gate, other_threads, parent_pid,
-    pidfd_send_signal, process_pss, recv_packet, safepoint_pending, send_packet, set_nonblocking, set_parent_death_signal,
+    packet_region, pidfd_send_signal, process_pss, read_packet_region, recv_packet, safepoint_pending, send_packet, set_nonblocking, set_parent_death_signal,
     socketpair, spawn_isolate, take_interrupt, take_terminate_quit, take_user_signal, take_user_signals, terminate_pending, thread_affinity,
     thread_id, user_signal_waiting, workers_possible,
 };

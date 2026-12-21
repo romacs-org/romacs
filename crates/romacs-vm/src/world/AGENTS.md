@@ -1,14 +1,14 @@
 # crates/romacs-vm/src/world
-World builds and their images: the VM's side of a build's recipe, an
-image's capture and restore (`crates/romacs-vm/src/world/image.rs`), the
-arenas images live in, and live images, the running session copied at
-idle for its workers to adopt (`crates/romacs-vm/src/world/save.rs`).
+World builds, capture and restore, and idle copies for workers
+(`image.rs` and `save.rs`).
 
 ## Contracts
 - A live image pass reads the VM and never writes it. Its copy allocates
   from the save arena only inside a step, on the VM's thread. Anything that
   runs between two steps (a call, an allocation, a collection, a function
   definition) abandons the pass and drops its arena whole.
+- Schedule a live image only where memory files can back the save arena.
+  Elsewhere workers start from the world.
 - When an image is due is native and allocates nothing: idle for the
   delay and a feature loaded since the last image; one refused as it began
   is tried again only after a collection. Lisp runs only as a pass begins,

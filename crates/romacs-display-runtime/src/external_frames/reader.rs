@@ -21,6 +21,7 @@ use romacs_record::surface::{self, DmabufPaint, RegionMap, SURFACE_CLASS, ShmPai
 use romacs_record::{ClassRange, Decoder, Hello, Record};
 
 /// What the peer sent.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "a DMA-BUF paint's descriptors and a popup's hide are read only where DMA-BUFs are imported; elsewhere they close unread"))]
 pub(super) enum Event {
     /// A paint of a page's view, and its planes' descriptors.
     Paint(Paint, Vec<OwnedFd>),
@@ -41,8 +42,11 @@ pub(super) enum Event {
     Invalid(Option<(u64, u64)>, String),
 }
 
-/// The classes a frame socket's display speaks, in its hello.
-pub(super) fn classes() -> Vec<ClassRange> { vec![surface_class(), frame_class()] }
+/// The classes a frame socket's display speaks, in its hello: the
+/// browser's only where its DMA-BUFs are imported.
+pub(super) fn classes() -> Vec<ClassRange> {
+    if cfg!(target_os = "linux") { vec![surface_class(), frame_class()] } else { vec![surface_class()] }
+}
 
 pub(super) struct Reader<'a> {
     stream: &'a UnixStream,

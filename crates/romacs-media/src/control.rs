@@ -9,6 +9,9 @@ use std::thread;
 const LIMIT: u64 = 65536;
 
 pub fn connect(mut socket: UnixStream) -> io::Result<(UnixStream, Receiver<Value>)> {
+    // Darwin accepts in the listener's nonblocking mode. The control
+    // reader waits for the next command, even when playback is idle.
+    socket.set_nonblocking(false)?;
     socket.set_write_timeout(Some(std::time::Duration::from_secs(2)))?;
     send(
         &mut socket,
@@ -83,6 +86,21 @@ pub fn reply(id: Option<u64>, result: Result<(), String>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_control_connection_survives_a_nonblocking_listener() {
+        use std::time::Duration;
+
+        let (server, mut client) = UnixStream::pair().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let (_socket, requests) = connect(server).unwrap();
+        let mut reader = BufReader::new(&client);
+        assert!(read(&mut reader).unwrap().is_some());
+        assert_eq!(requests.recv_timeout(Duration::from_millis(50)), Err(mpsc::RecvTimeoutError::Timeout));
+        let command = json!({"method": "command", "id": 1});
+        send(&mut client, &command).unwrap();
+        assert_eq!(requests.recv_timeout(Duration::from_secs(2)).unwrap(), command);
+    }
 
     #[test]
     fn one_line_per_request_with_bounded_input() -> io::Result<()> {

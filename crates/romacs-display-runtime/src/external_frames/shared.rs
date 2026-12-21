@@ -76,8 +76,18 @@ pub(super) struct PageTexture {
     pub binding: Binding,
     pub texture: wgpu::Texture,
     pub generation: u64,
-    pub popup: Option<super::popup::Popup>,
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "no popup is shown where DMA-BUFs are not imported"))]
+    pub popup: Option<Popup>,
 }
+
+/// A browser page's popup widget (`super::popup`), drawn only where its
+/// DMA-BUF paints are imported.
+#[cfg(target_os = "linux")]
+pub(super) type Popup = super::popup::Popup;
+/// No popup paint is imported here, so none is ever shown.
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone)]
+pub(super) enum Popup {}
 
 #[derive(Default)]
 struct Bindings {
@@ -117,8 +127,8 @@ pub(crate) struct Shared {
     streams: Mutex<Streams>,
     bindings: Mutex<Bindings>,
     mail: Mutex<Mail>,
-    /// How long each copy took, for the tests' measurements.
-    #[cfg(test)]
+    /// How long each DMA-BUF copy took, for the tests' measurements.
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) copies: Mutex<Vec<std::time::Duration>>,
 }
 

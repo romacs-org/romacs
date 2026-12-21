@@ -127,17 +127,22 @@ line's `env' sets only its own configuration variable."
     launch))
 
 (ert-deftest romacs-agent-children-inherit-no-harness-variables ()
-  (dolist (systemd '(t nil darwin))
+  (dolist (systemd '(t nil darwin darwin-tracked))
     (dolist (case '((claude nil) (codex "/home/x/.codex-second") (agy "/home/x/.gemini")))
       (romacs-agent-driver-test--launched systemd
-        (let* ((system-type (if (eq systemd 'darwin) 'darwin 'gnu/linux))
+        (let* ((system-type (if (memq systemd '(darwin darwin-tracked)) 'darwin 'gnu/linux))
                (harness (car case)) (config-dir (cadr case))
                (session (romacs-agent-driver-test--session root harness config-dir)))
+          (when (eq systemd 'darwin-tracked)
+            (setf (romacs-agent-options session) '(:tracked t)))
           (romacs-agent--launch session (romacs-agent--argv session nil))
+          (when (eq systemd 'darwin-tracked)
+            (should-not (romacs-agent-unit session))
+            (should (= (length calls) 1)))
           (let* ((launch (romacs-agent-driver-test--check calls harness config-dir))
                  (args (nth 1 launch)))
             (should (equal (file-name-nondirectory (car launch))
-                           (cond ((eq systemd 'darwin) "romacs-agent-host")
+                           (cond ((eq system-type 'darwin) "romacs-agent-host")
                                  (systemd "systemd-run") (t "setsid"))))
             (when (eq systemd t)
               ;; The unit unsets them from the user manager's environment
@@ -146,6 +151,17 @@ line's `env' sets only its own configuration variable."
                 (dolist (name '("CLAUDECODE" "CLAUDE_CONFIG_DIR" "T3CODE_THREAD_ID" "CODEX_HOME" "ROMACS_USAGE_LOG"))
                   (should (member name (split-string (substring unset (length "--property=UnsetEnvironment=")))))
                   (should-not (member (concat "--setenv=" name) args)))))))))))
+
+(ert-deftest romacs-agent-linux-tracked-launch-requires-unit ()
+  (romacs-agent-driver-test--launched nil
+    (let ((system-type 'gnu/linux)
+          (session (romacs-agent-driver-test--session root 'claude nil)))
+      (setf (romacs-agent-options session) '(:tracked t))
+      (should-error (romacs-agent--launch session (romacs-agent--argv session nil)))
+      (should-not (romacs-agent-unit session))
+      (should-not (cl-find-if (lambda (call) (member (file-name-nondirectory (car call))
+                                                     '("setsid" "romacs-agent-host")))
+                              calls)))))
 
 (defconst romacs-agent-driver-test--fakerpc
   (expand-file-name "../../../crates/romacs-vm-gui/harness/fakerpc.el"

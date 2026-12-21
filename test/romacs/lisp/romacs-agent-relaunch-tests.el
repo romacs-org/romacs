@@ -1,0 +1,206 @@
+;;; romacs-agent-relaunch-tests.el --- Tracked macOS relaunch exit checks -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+(require 'ert)
+(require 'cl-lib)
+(require 'romacs-agent)
+
+(defconst romacs-agent-relaunch-tests--slow-supervisor
+  (mapconcat
+   #'identity
+   '("import json, os, signal, socket, sys, time"
+     "sock, host_file, termed, release, reused = sys.argv[1:6]"
+     "srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)"
+     "srv.bind(sock); srv.listen(5); srv.settimeout(0.05)"
+     "with open(host_file, 'w') as f:"
+     "    json.dump({'pid': os.getpid(), 'socket': sock}, f)"
+     "clients, got_term, attached = [], [False], 0"
+     "def on_term(_sig, _frame):"
+     "    got_term[0] = True"
+     "    while clients:"
+     "        try: clients.pop().close()"
+     "        except OSError: pass"
+     "    open(termed, 'w').close()"
+     "signal.signal(signal.SIGTERM, on_term)"
+     "deadline = time.monotonic() + 10.0"
+     "while time.monotonic() < deadline:"
+     "    if got_term[0] and os.path.exists(release): break"
+     "    try:"
+     "        conn, _ = srv.accept(); conn.settimeout(0.2)"
+     "        try: line = conn.recv(4096)"
+     "        except OSError: line = b''"
+     "        if b'\"attach\"' in line:"
+     "            attached += 1"
+     "            if attached > 1: open(reused, 'w').close()"
+     "            conn.sendall(b'{\"attached\":\"slow\"}\\n')"
+     "            clients.append(conn)"
+     "        else: conn.close()"
+     "    except socket.timeout: pass"
+     "srv.close()")
+   "\n")
+  "Disposable slow supervisor fixture that closes its client before exiting.")
+
+(defun romacs-agent-relaunch-tests--with-runtime (body)
+  "Call BODY with a private runtime root and isolated session table."
+  (let* ((root (make-temp-file "/var/tmp/relaunch-" t))
+         (process-environment (copy-sequence process-environment))
+         (romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-mcp--listener nil)
+         (romacs-mcp--socket nil)
+         (romacs-mcp--socket-identity nil)
+         (romacs-mcp--starting nil)
+         (romacs-agent--pending-routes nil)
+         (romacs-mcp--peers nil))
+    (setenv "XDG_RUNTIME_DIR" root)
+    (setenv "XDG_STATE_HOME" (expand-file-name "state" root))
+    (unwind-protect (funcall body root)
+      (when romacs-mcp--listener (romacs-mcp-stop))
+      (delete-directory root t))))
+
+(defun romacs-agent-relaunch-tests--session (id &optional tracked)
+  "Register a detached session ID in the private state directory."
+  (let* ((dir (expand-file-name id (romacs-agent--state-root)))
+         (session (romacs-agent--make :id id :dir dir :harness 'claude :state 'detached
+                                      :seen-seq 0 :host-socket (expand-file-name "host.sock" dir)
+                                      :options (and tracked '(:tracked t)))))
+    (make-directory dir t)
+    (puthash id session romacs-agent--sessions)
+    session))
+
+(defun romacs-agent-relaunch-tests--wait (predicate)
+  "Service process output until PREDICATE succeeds or time expires."
+  (with-timeout (5 (ert-fail "Timed out waiting for relaunch fixture"))
+    (while (not (funcall predicate))
+      (accept-process-output nil 0.05))))
+
+(defun romacs-agent-relaunch-tests--mock-verified (id &optional tracked)
+  "Create session ID with a fake verified host record and dummy socket file."
+  (let* ((session (romacs-agent-relaunch-tests--session id tracked))
+         (socket (romacs-agent-host-socket session)))
+    (with-temp-file socket)
+    (romacs-agent--write-json (expand-file-name "host.json" (romacs-agent-dir session))
+                              (romacs-mcp--object "pid" 2147483647 "socket" socket))
+    session))
+
+(ert-deftest romacs-agent-relaunch-darwin-waits-for-slow-supervisor ()
+  (romacs-agent-relaunch-tests--with-runtime
+   (lambda (root)
+     (let* ((system-type 'darwin)
+            (session (romacs-agent-relaunch-tests--session "slow" t))
+            (dir (romacs-agent-dir session))
+            (socket (romacs-agent-host-socket session))
+            (termed (expand-file-name "termed" dir))
+            (release (expand-file-name "release" dir))
+            (reused (expand-file-name "reused" dir))
+            (proc (start-process "slow-supervisor" nil "python3" "-c"
+                                 romacs-agent-relaunch-tests--slow-supervisor
+                                 socket (expand-file-name "host.json" dir)
+                                 termed release reused))
+            (resumes 0)
+            saw-live-at-resume)
+       (setf (romacs-agent-cwd session) root (romacs-agent-provider session) "claude")
+       (unwind-protect
+           (cl-letf (((symbol-function 'romacs-agent--keep-soon) #'ignore)
+                     ((symbol-function 'romacs-agent--reattach-later) #'ignore)
+                     ((symbol-function 'romacs-agent--check-resume) #'ignore)
+                     ((symbol-function 'romacs-agent--argv) (lambda (&rest _) '("true")))
+                     ((symbol-function 'romacs-agent--launch)
+                      (lambda (s _argv)
+                        (cl-incf resumes)
+                        (setq saw-live-at-resume
+                              (or (and (romacs-agent--verified-host s) t)
+                                  (romacs-agent--listening-p socket))))))
+             (romacs-agent-relaunch-tests--wait (lambda () (romacs-agent--verified-host session)))
+             (should (process-live-p (romacs-agent--attach session 0)))
+             (romacs-agent-relaunch-tests--wait (lambda () (romacs-agent-caught-up session)))
+             (romacs-agent--relaunch session)
+             (romacs-agent-relaunch-tests--wait
+              (lambda () (and (file-exists-p termed) (null (romacs-agent-connection session)))))
+             (accept-process-output nil 0.25)
+             (should (romacs-agent--verified-host session))
+             (should (romacs-agent--listening-p socket))
+             (should-not (file-exists-p reused))
+             (should (zerop resumes))
+             (write-region "" nil release nil 'silent)
+             (romacs-agent-relaunch-tests--wait (lambda () (= resumes 1)))
+             (should-not saw-live-at-resume)
+             (should-not (file-exists-p reused))
+             (should-not (romacs-agent--verified-host session))
+             (should-not (romacs-agent--listening-p socket))
+             (should-not (gethash session romacs-agent--relaunching)))
+         (when (file-directory-p dir) (write-region "" nil release nil 'silent))
+         (when-let* ((conn (romacs-agent-connection session)))
+           (set-process-sentinel conn #'ignore)
+           (delete-process conn))
+         (when (process-live-p proc) (delete-process proc)))))))
+
+(ert-deftest romacs-agent-relaunch-darwin-timeout-and-cancel ()
+  (dolist (mode '(timeout cancelled cleared))
+    (romacs-agent-relaunch-tests--with-runtime
+     (lambda (_root)
+       (let* ((system-type 'darwin)
+              (session (romacs-agent-relaunch-tests--mock-verified "stuck" t))
+              (socket (romacs-agent-host-socket session))
+              timers resumed not-stopped)
+         (puthash session t romacs-agent--relaunching)
+         (unwind-protect
+             (cl-letf (((symbol-function 'signal-process) (lambda (_pid _sig) 0))
+                       ((symbol-function 'process-attributes)
+                        (lambda (_pid) `((state . "S") (args . ,socket))))
+                       ((symbol-function 'run-at-time)
+                        (lambda (_time _repeat fn &rest args) (push (cons fn args) timers)))
+                       ((symbol-function 'romacs-agent-resume) (lambda (s) (push s resumed)))
+                       ((symbol-function 'romacs-agent--not-stopped) (lambda (s) (push s not-stopped))))
+               (romacs-agent--resume-when-gone session 2)
+               (should (= (length timers) 1))
+               (pcase mode
+                 ('cancelled
+                  (setf (romacs-agent-cancelled session) t)
+                  (let ((tick (pop timers))) (apply (car tick) (cdr tick))))
+                 ('cleared
+                  (remhash session romacs-agent--relaunching)
+                  (let ((tick (pop timers))) (apply (car tick) (cdr tick))))
+                 ('timeout
+                  (dotimes (_ 2)
+                    (should-not resumed)
+                    (should (= (length timers) 1))
+                    (let ((tick (pop timers))) (apply (car tick) (cdr tick))))))
+               (should-not resumed)
+               (should-not timers)
+               (should-not (gethash session romacs-agent--relaunching))
+               (if (eq mode 'timeout)
+                   (should (equal not-stopped (list session)))
+                 (should-not not-stopped)))
+           (remhash session romacs-agent--relaunching)))))))
+
+(ert-deftest romacs-agent-relaunch-gone-preserves-linux-and-untracked ()
+  (dolist (case '((gnu/linux nil t) (gnu/linux t t) (darwin nil t) (darwin t nil)))
+    (pcase-let ((`(,system ,tracked ,expected) case))
+      (romacs-agent-relaunch-tests--with-runtime
+       (lambda (_root)
+         (let* ((system-type system)
+                (session (romacs-agent-relaunch-tests--mock-verified "gone-check" tracked))
+                (socket (romacs-agent-host-socket session))
+                (alive t))
+           (cl-letf (((symbol-function 'signal-process) (lambda (_pid _sig) (if alive 0 1)))
+                     ((symbol-function 'process-attributes)
+                      (lambda (_pid) (and alive `((state . "S") (args . ,socket))))))
+             (should (eq (not (not (romacs-agent--relaunch-gone-p session))) expected))
+             (setq alive nil)
+             (should (romacs-agent--relaunch-gone-p session)))))))))
+
+(ert-deftest romacs-agent-relaunch-host-pid-ignores-zombie ()
+  (let ((host (romacs-mcp--object "pid" 2147483647))
+        (socket "/tmp/zombie/host.sock"))
+    (cl-letf (((symbol-function 'signal-process) (lambda (_pid _sig) 0))
+              ((symbol-function 'process-attributes)
+               (lambda (_pid) `((state . "Z") (args . ,socket)))))
+      (should-not (romacs-agent-tools--host-pid-p 2147483647 host socket)))
+    (cl-letf (((symbol-function 'signal-process) (lambda (_pid _sig) 0))
+              ((symbol-function 'process-attributes)
+               (lambda (_pid) `((state . "S") (args . ,socket)))))
+      (should (romacs-agent-tools--host-pid-p 2147483647 host socket)))))
+
+(provide 'romacs-agent-relaunch-tests)
+;;; romacs-agent-relaunch-tests.el ends here

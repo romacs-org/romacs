@@ -5,9 +5,6 @@ use std::time::Duration;
 
 impl Leaf<'_> {
     pub(crate) fn isolate_start(&mut self, program: Value, args: Value) -> Out {
-        // Worker VMs are Linux's (`host::workers_possible`): elsewhere the start
-        // is refused as an isolate error, which the callers that then run
-        // the job here catch.
         if !crate::host::workers_possible() {
             let text = self.string("worker VMs are not available on this system yet");
             let data = self.cons(text, Value::NIL);

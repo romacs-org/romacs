@@ -5,7 +5,6 @@
 mod app_handler;
 mod asset_commands;
 mod bootstrap;
-#[cfg(target_os = "linux")]
 mod external_frames;
 pub(crate) mod busy_toast;
 pub(crate) mod child_frames;

@@ -361,6 +361,78 @@
     (romacs-agent-relay-tests--wait
      (lambda () (member (alist-get 'state (process-attributes pid)) '(nil "Z"))))))
 
+(ert-deftest romacs-agent-relay-host-tracking-selection ()
+  (dolist (case '((darwin t supervisor) (darwin nil direct)
+                  (gnu/linux t unit) (gnu/linux nil unit-or-setsid)
+                  (berkeley-unix t unit)))
+    (pcase-let ((`(,system ,tracked ,expected) case))
+      (should (eq (romacs-agent--host-tracking system tracked) expected))
+      (let ((system-type system)
+            (session (romacs-agent--make :id "pick" :options (and tracked '(:tracked t)))))
+        (should (eq (romacs-agent--session-host-tracking session) expected))))))
+
+(ert-deftest romacs-agent-relay-verified-host-readiness-only-for-supervisor ()
+  (require 'romacs-agent-service-commands)
+  (dolist (case '((darwin t written) (darwin nil waiting) (gnu/linux t waiting)))
+    (pcase-let ((`(,system ,tracked ,expected) case))
+      (let ((system-type system)
+            (session (romacs-agent--make :id "ready" :state 'starting
+                                         :options (and tracked '(:tracked t)))))
+        (cl-letf (((symbol-function 'romacs-agent--verified-host) #'always)
+                  ((symbol-function 'romacs-agent--per-turn-p) #'ignore))
+          (let ((state (romacs-agent-service--launch-state session)))
+            (should (equal (if (hash-table-p state) (intern (gethash "state" state)) state)
+                           expected))))))))
+
+(ert-deftest romacs-agent-relay-darwin-tracked-exit ()
+  (romacs-agent-relay-tests--with-runtime
+   (lambda (root)
+     (let* ((system-type 'darwin)
+            (session (romacs-agent-relay-tests--session "once"))
+            (runs (expand-file-name "runs" root)))
+       (setf (romacs-agent-cwd session) root (romacs-agent-provider session) "claude"
+             (romacs-agent-options session) '(:tracked t))
+       (cl-letf (((symbol-function 'romacs-agent--route-here) #'ignore))
+         (romacs-agent--launch session '("/bin/sh" "-c" "echo run >> runs"))
+         (romacs-agent-relay-tests--wait
+          (lambda () (and (file-exists-p runs) (romacs-agent--host-pid-gone-p session))))
+         (should-not (romacs-agent-unit session))
+         (should-not (romacs-agent--verified-host session))
+         (with-temp-buffer
+           (insert-file-contents runs)
+           (should (equal (buffer-string) "run\n"))))))))
+
+(ert-deftest romacs-agent-relay-darwin-tracked-supervisor ()
+  (require 'romacs-agent-service-commands)
+  (romacs-agent-relay-tests--with-runtime
+   (lambda (root)
+     (let* ((system-type 'darwin)
+            (id "tracked")
+            (session (romacs-agent-relay-tests--session id))
+            (dir (romacs-agent-dir session)))
+       (setf (romacs-agent-host-socket session) (romacs-agent--host-socket id)
+             (romacs-agent-cwd session) root (romacs-agent-provider session) "claude"
+             (romacs-agent-options session) '(:tracked t) (romacs-agent-state session) 'starting)
+       (cl-letf (((symbol-function 'romacs-agent--route-here) #'ignore)
+                 ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+         (should (eq (romacs-agent-service--launch-state session) 'waiting))
+         (unwind-protect
+             (progn
+               (romacs-agent--launch session '("/bin/cat"))
+               (romacs-agent-relay-tests--wait (lambda () (romacs-agent--verified-host session)))
+               (let* ((manifest (romacs-agent--manifest-of session))
+                      (restored (romacs-agent--of-manifest dir manifest))
+                      (host (romacs-agent--verified-host restored))
+                      (pid (gethash "pid" host)))
+                 (should-not (romacs-agent-unit restored))
+                 (should (equal (gethash "state" (romacs-agent-service--launch-state restored)) "written"))
+                 (should (equal (romacs-agent-tools--host-of id host manifest)
+                                (list nil pid (gethash "harness" host))))
+                 (romacs-agent-stop restored)
+                 (romacs-agent-relay-tests--wait (lambda () (not (romacs-agent--verified-host restored))))
+                 (should (romacs-agent-stopped restored))))
+           (romacs-agent--stop-detached session t)))))))
+
 (ert-deftest romacs-agent-relay-board-stop-before-socket-opens ()
   (romacs-agent-relay-tests--with-runtime
    (lambda (_root)

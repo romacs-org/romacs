@@ -29,23 +29,22 @@ pub fn open_world_file(path: impl AsRef<Path>) -> io::Result<File> {
 #[cfg(target_os = "linux")]
 pub fn open_own_executable() -> io::Result<File> { open_world_file("/proc/self/exe") }
 
-/// A world's key names this process's executable by /proc, which macOS
-/// lacks: world images are not available there, and a world says so.
+/// Darwin keys the executable file alongside the loaded Mach-O image.
 ///
 /// # Errors
-///
-/// Always `Unsupported`.
-// HOST(pure): refuses, touching nothing
+/// Returns the lookup or open error.
+// HOST(block): open the executable for the world store
 #[cfg(target_os = "macos")]
 pub fn open_own_executable() -> io::Result<File> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "world images are not available on this system"))
+    // Resolve the store key without recording a Lisp build input
+    open_world_file(std::env::current_exe()?)
 }
 
 /// Whether this system can key a world, and so build or restore one: where
 /// `open_own_executable` opens this process's executable.
 // HOST(pure): which system calls this build makes
 #[must_use]
-pub fn world_images_possible() -> bool { cfg!(target_os = "linux") }
+pub fn world_images_possible() -> bool { crate::world::arena::images_possible() }
 
 /// How `open_store_file` opens a world store's file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,12 +370,11 @@ pub fn agent_log_gate() -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    /// A world's key reads the executable by /proc: macOS refuses it,
-    /// saying world images are not available, rather than a missing file.
-    #[cfg(target_os = "macos")]
     #[test]
-    fn a_world_key_is_refused_without_proc() {
-        let error = super::open_own_executable().unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+    fn world_key_reads_the_running_executable() {
+        use std::os::unix::fs::MetadataExt;
+        let actual = super::open_own_executable().unwrap().metadata().unwrap();
+        let expected = std::env::current_exe().unwrap().metadata().unwrap();
+        assert_eq!((actual.dev(), actual.ino()), (expected.dev(), expected.ino()));
     }
 }

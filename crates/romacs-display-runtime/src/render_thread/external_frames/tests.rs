@@ -6,8 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use romacs_browser_proto::FRAME_CLASS;
-use romacs_browser_proto::frame::{self, Paint, Plane};
+use romacs_record::surface::{self, PixelFormat, SURFACE_CLASS, ShmPaint};
 use romacs_record::{Decoder, Hello};
 
 use crate::external_frames::{Key, StreamId};
@@ -50,8 +49,8 @@ fn attach(app: &RenderApp, emacs: &EmacsComms) -> UnixStream {
     ours
 }
 
-/// As the helper: read the display's hello, send a paint of page 1 (bound
-/// to nothing), and time its ack.
+/// As the peer: read the display's hello, send a shared-memory paint of
+/// producer 1 (bound to nothing), and time its ack.
 fn paint_and_time_the_ack(helper: &UnixStream) -> Duration {
     helper.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
     let mut decoder = Decoder::default();
@@ -65,17 +64,16 @@ fn paint_and_time_the_ack(helper: &UnixStream) -> Duration {
         decoder.push(&buffer[..count]);
     };
     assert!(Hello::read(&next(&mut decoder)).is_ok(), "the display greets first");
-    let file = std::fs::File::open("/dev/null").expect("a descriptor to send");
-    let paint = Paint { page: 1, seq: 1, width: 4, height: 4, format: u32::from_le_bytes(*b"AR24"), modifier: 0, planes: vec![Plane { stride: 16, offset: 0, size: 64 }] };
+    let paint = ShmPaint { producer: 1, seq: 1, region: 1, offset: 0, width: 4, height: 4, stride: 16, format: PixelFormat::Bgra8Srgb };
     let mut bytes = Vec::new();
-    romacs_record::record::encode(1, FRAME_CLASS, frame::PAINT, &paint.encode(), &mut bytes);
+    romacs_record::record::encode(1, SURFACE_CLASS, surface::SHM_PAINT, &paint.encode(), &mut bytes);
     // CLOCK: a stopwatch around one paint's round trip, in a test.
     let start = Instant::now();
-    romacs_record::channel::send_all(helper, &bytes, &[std::os::fd::AsFd::as_fd(&file)]).expect("the paint went");
+    romacs_record::channel::send_all(helper, &bytes, &[]).expect("the paint went");
     let ack = next(&mut decoder);
     let took = start.elapsed();
-    assert_eq!((ack.class, ack.kind), (FRAME_CLASS, frame::ACK));
-    assert_eq!(frame::read_ack(&ack.payload).expect("an ack"), (1, 1));
+    assert_eq!((ack.class, ack.kind), (SURFACE_CLASS, surface::ACK));
+    assert_eq!(surface::read_ack(&ack.payload).expect("an ack"), (1, 1));
     took
 }
 
@@ -173,6 +171,7 @@ fn exiting_ends_the_import_thread() {
 
 /// Two top-level windows, frames A and B, neither dirty, each last showing
 /// the surface paired with it.
+#[cfg(target_os = "linux")]
 fn two_frames(app: &mut RenderApp, (a, shown_a): (u64, u32), (b, shown_b): (u64, u32)) {
     use crate::render_thread::frame_windows::{FrameKey, GuiFrameWindowManager};
     let mut windows = GuiFrameWindowManager::new();
@@ -189,6 +188,7 @@ fn two_frames(app: &mut RenderApp, (a, shown_a): (u64, u32), (b, shown_b): (u64,
 }
 
 /// Whether frame KEY was marked to draw again; the mark is cleared.
+#[cfg(target_os = "linux")]
 fn take_dirty(app: &mut RenderApp, key: u64) -> bool {
     let window = app.frame_windows.windows.get_mut(&crate::render_thread::frame_windows::FrameKey::Adopted(key)).expect("the frame");
     std::mem::take(&mut window.render.compositor.dirty)
@@ -198,6 +198,7 @@ fn take_dirty(app: &mut RenderApp, key: u64) -> bool {
 /// into surface 40, shown on frame A only; frame B shows surface 41. Each
 /// pass of the render thread's surface service is one loop wake. A is asked
 /// a frame at the page's rate, B never.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_page_painting_asks_frames_only_of_the_window_showing_it() {
     const SPAN: Duration = Duration::from_secs(3);

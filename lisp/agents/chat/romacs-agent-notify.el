@@ -15,8 +15,9 @@
 
 (defgroup romacs-agent-notify nil
   "Notifications for sessions outside the selected windows.
-A toast appears on the frame.  Desktop notifications go through
-notify-send on the session bus only when all top-level frames lack focus."
+A toast appears on the frame.  Desktop notifications go
+through macOS Notification Center or notify-send only when all top-level
+frames lack focus."
   :group 'romacs-agent)
 
 (defcustom romacs-agent-notify-approval '(toast desktop)
@@ -56,7 +57,12 @@ notify-send on the session bus only when all top-level frames lack focus."
 (defun romacs-agent-notify--desktop (text)
   (let ((default-directory temporary-file-directory))
     (make-process :name "romacs-agent-notify" :buffer nil :noquery t
-                  :connection-type 'pipe :command (list "notify-send" "--app-name=Romacs" "--" text)
+                  :connection-type 'pipe
+                  :command (if (eq system-type 'darwin)
+                               (list "/usr/bin/osascript" "-e"
+                                     "on run argv\n  display notification (item 1 of argv) with title \"Romacs\"\nend run"
+                                     "--" text)
+                             (list "notify-send" "--app-name=Romacs" "--" text))
                   :sentinel (lambda (process event)
                               (when (and (memq (process-status process) '(exit signal))
                                          (not (zerop (process-exit-status process))))

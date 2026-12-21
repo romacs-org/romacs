@@ -16,7 +16,7 @@
 (defcustom romacs-service-socket-directory nil
   "Override directory for private Romacs service sockets, or nil for default.
 When nil, defaults to `$XDG_RUNTIME_DIR/romacs/services' (falling back to
-`/tmp/romacs-UID/services')."
+`/tmp/romacs-UID/services', under `/private/tmp' on macOS)."
   :type '(choice (const :tag "Default runtime directory" nil) directory)
   :group 'romacs-service)
 

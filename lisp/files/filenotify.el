@@ -36,6 +36,7 @@
 (defconst file-notify--library
   (cond
    ((featurep 'inotify) 'inotify)
+   ((and (eq system-type 'darwin) (fboundp 'romacs--file-watch-add)) 'kqueue)
    ((featurep 'kqueue) 'kqueue)
    ((featurep 'gfilenotify) 'gfilenotify)
    ((featurep 'w32notify) 'w32notify))
@@ -438,7 +439,7 @@ When BUFFER is non-nil and FILE is local, register a native buffer watch."
       (signal 'file-notify-error `("Directory does not exist" ,dir)))
 
     (let* ((native (and (null handler)
-                        (eq file-notify--library 'inotify)
+                        (memq file-notify--library '(inotify kqueue))
                         (fboundp 'romacs--file-watch-add)))
            (desc
             (cond

@@ -34,17 +34,12 @@ pub struct PaintSender {
     busy_completion_watch: std::sync::Arc<std::sync::atomic::AtomicBool>,
     input_cutoff: std::sync::Arc<crate::thread_comm::InputCutoff>,
     /// The (stream, producer)→surface bindings, the render thread's.
-    #[cfg(target_os = "linux")]
     external_bindings: std::sync::Arc<crate::external_frames::Shared>,
     /// The browser helper's stream, the same for every helper it starts.
-    #[cfg(target_os = "linux")]
     browser_stream: crate::external_frames::StreamId,
 }
 
-#[cfg(target_os = "linux")]
 mod external_surfaces;
-#[cfg(not(target_os = "linux"))]
-mod no_external_surfaces;
 mod mac_app;
 
 impl PaintHost {
@@ -64,8 +59,7 @@ impl PaintHost {
     }
 
     /// In server mode [`PaintSender::realize`] opens the first window.
-    /// The session and GPU outlive individual windows. Off Linux no other
-    /// process's frames are imported (`crate::external_frames`).
+    /// The session and GPU outlive individual windows.
     ///
     /// # Errors
     /// A dimension is zero, the event loop or input bridge cannot start,
@@ -102,7 +96,6 @@ impl PaintHost {
                 .map_err(|error| error.to_string())?;
         }
         let busy_completion_watch = render.busy_completion_watch.clone();
-        #[cfg(target_os = "linux")]
         let external_bindings = render.external_bindings.clone();
         Ok((
             Self {
@@ -118,9 +111,7 @@ impl PaintHost {
                 requests: std::sync::atomic::AtomicU64::new(0),
                 busy_completion_watch,
                 input_cutoff,
-                #[cfg(target_os = "linux")]
                 browser_stream: external_bindings.new_stream(),
-                #[cfg(target_os = "linux")]
                 external_bindings,
             },
         ))

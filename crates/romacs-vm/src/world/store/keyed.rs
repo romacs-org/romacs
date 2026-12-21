@@ -183,7 +183,7 @@ pub fn lisp_digest(manifest: &Json, roots: &[PathBuf]) -> Option<String> {
 }
 
 /// `libraries_digest` as hex: the shared libraries this process loaded,
-/// by content, not the executable.
+/// by content. Darwin also binds the mapped executable independently of its path.
 ///
 /// # Errors
 ///

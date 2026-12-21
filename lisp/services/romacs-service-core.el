@@ -111,19 +111,17 @@ Signal an error unless MODE is `external', `child' or `keeper'."
 
 ;;; Path and program discovery
 
-(defun romacs-service-core-socket-dir (runtime-dir uid)
-  "Return the private services socket directory for RUNTIME-DIR and UID."
-  (if (and (stringp runtime-dir) (not (string-empty-p runtime-dir)))
-      (expand-file-name "romacs/services" runtime-dir)
-    (expand-file-name "services" (format "/tmp/romacs-%d" uid))))
-
 (defun romacs-service-core-private-ancestors (runtime-dir uid)
   "Return ordered directories that must be user-owned 0700 for RUNTIME-DIR/UID."
-  (if (and (stringp runtime-dir) (not (string-empty-p runtime-dir)))
-      (list (expand-file-name "romacs" runtime-dir)
-            (expand-file-name "romacs/services" runtime-dir))
-    (let ((root (format "/tmp/romacs-%d" uid)))
-      (list root (expand-file-name "services" root)))))
+  ;; Darwin's /tmp symlink would fail the service ancestor check.
+  (let ((root (if (and (stringp runtime-dir) (not (string-empty-p runtime-dir)))
+                  (expand-file-name "romacs" runtime-dir)
+                (format "%s/romacs-%d" (if (eq system-type 'darwin) "/private/tmp" "/tmp") uid))))
+    (list root (expand-file-name "services" root))))
+
+(defun romacs-service-core-socket-dir (runtime-dir uid)
+  "Return the private services socket directory for RUNTIME-DIR and UID."
+  (car (last (romacs-service-core-private-ancestors runtime-dir uid))))
 
 (defun romacs-service-core-socket-path (spec runtime-dir uid &optional option-val env-val)
   "Resolve SPEC's Unix socket path from OPTION-VAL, ENV-VAL, or default dir.

@@ -146,8 +146,7 @@ pub(super) fn copy_extents(from: BorrowedFd<'_>, to: BorrowedFd<'_>, len: usize)
 /// through a buffer of this module's where it cannot copy between them.
 /// The caller holds the allocator's lock, so nothing here may allocate.
 fn copy_range(from: BorrowedFd<'_>, to: BorrowedFd<'_>, start: u64, end: u64) -> std::io::Result<()> {
-    static BUFFER: std::sync::Mutex<[u8; 1 << 20]> = std::sync::Mutex::new([0; 1 << 20]);
-    let ended = || std::io::Error::other("the backing file ended early");
+    let ended = || std::io::Error::from(std::io::ErrorKind::UnexpectedEof);
     let mut at = start;
     while at < end {
         let (mut input, mut output) = (at, at);
@@ -161,7 +160,9 @@ fn copy_range(from: BorrowedFd<'_>, to: BorrowedFd<'_>, start: u64, end: u64) ->
             Err(rustix::io::Errno::XDEV | rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP) => {}
             Err(error) => return Err(error.into()),
         }
-        let mut buffer = BUFFER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A static Mutex lazily allocates its pthread lock on Darwin,
+        // reentering the allocator while we hold its lock.
+        let mut buffer = [0_u8; 16 * 1024];
         let want = buffer.len().min(want);
         // HOST(pure): reads an image or arena file, a regular file
         let read = rustix::io::pread(from, &mut buffer[..want], at)?;
@@ -171,7 +172,9 @@ fn copy_range(from: BorrowedFd<'_>, to: BorrowedFd<'_>, start: u64, end: u64) ->
         let mut done = 0;
         while done < read {
             // HOST(thread, escape): writes the image file, in a world capture, which consumes its VM: no turn follows
-            done += rustix::io::pwrite(to, &buffer[done..read], at + done as u64)?;
+            let n = rustix::io::pwrite(to, &buffer[done..read], at + done as u64)?;
+            if n == 0 { return Err(std::io::ErrorKind::WriteZero.into()); }
+            done += n;
         }
         at += read as u64;
     }

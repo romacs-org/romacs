@@ -7,6 +7,7 @@
 //! A held right keeps the name the thread's own: once the thread is gone it
 //! is a dead name, which `thread_info` refuses.
 use std::io;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::{Mutex, PoisonError};
 
 // UNSAFE(no crate in Cargo.lock wraps Mach ports, the libc crate deprecates its mach_thread_self and lacks addinherit_np)
@@ -124,4 +125,25 @@ pub(super) fn thread_id() -> i32 {
     // SAFETY: pthread_self is the calling thread; the name is only read.
     let port = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
     i32::try_from(port).unwrap_or(i32::MAX)
+}
+
+/// Submit vnode registrations or block for events on the watcher queue.
+pub(super) fn kevent(queue: &OwnedFd, changes: &[libc::kevent], events: &mut [libc::kevent]) -> io::Result<usize> {
+    let nchanges = i32::try_from(changes.len()).map_err(io::Error::other)?;
+    let nevents = i32::try_from(events.len()).map_err(io::Error::other)?;
+    loop {
+        // UNSAFE(rustix kevent requires registered fds to outlive the queue)
+        // SAFETY: Both slices live through the call with their exact lengths. The
+        // kernel only copies udata, an integer tag. Closing a vnode removes its filter.
+        let count = unsafe {
+            libc::kevent(queue.as_raw_fd(), changes.as_ptr(), nchanges, events.as_mut_ptr(), nevents, std::ptr::null())
+        };
+        if let Ok(count) = usize::try_from(count) {
+            return Ok(count);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
 }

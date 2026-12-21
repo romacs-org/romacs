@@ -502,11 +502,10 @@ mod tests {
         assert_eq!(default_store(env(&[])), None);
     }
 
-    // A world key needs world images, which macOS lacks (`host::open_own_executable`).
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
     #[test]
     fn a_builder_gets_the_recipe_and_an_absolute_store_whatever_the_launch_was_given() {
-        let scratch = std::env::temp_dir().join(format!("romacs-gui-world-{}", std::process::id()));
+        let scratch = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-gui-world-{}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
         // A relative name of the scratch store, from this process's
         // directory, without changing that directory under other tests.
@@ -524,11 +523,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
-    // A world key needs world images, which macOS lacks (`host::open_own_executable`).
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
     #[test]
     fn deleting_or_restoring_a_lisp_subdir_changes_the_world_key() {
-        let scratch = std::env::temp_dir().join(format!("romacs-world-subdirs-{}", std::process::id()));
+        let scratch = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-subdirs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         let store = scratch.join("store");
         let lisp = scratch.join("lisp");

@@ -65,7 +65,7 @@ mod save;
 mod sys;
 pub use sys::images_possible;
 mod write;
-pub(crate) use save::{Routing, close_save, open_save, write_save};
+pub(crate) use save::{Routing, close_save, open_save, saves_possible, write_save};
 use blocks::{allocate_with, class_size};
 pub use reclaim::{census, image_census, settle, trim};
 pub use restore::{adopt, executable_guard, heap_file, image_key, map_failure, mapped_image, restore_outcome};
@@ -593,7 +593,7 @@ fn start(locked: &mut Locked) -> u8 {
 /// so touching a page cannot exhaust a small /dev/shm mount and raise SIGBUS.
 fn backing_file(reserve: usize) -> Option<OwnedFd> {
     // Private arena memory before host.rs can run. The static name needs no allocation.
-    let fd = sys::memory_file(c"romacs-world").ok()?;
+    let fd = sys::builder_file().ok()?;
     // HOST(rustix::file, pure): in-process memory: sizing the arena's unlinked memory file, which no
     // other process sees; no Lisp value depends on it
     rustix::fs::ftruncate(&fd, reserve as u64).ok()?;
