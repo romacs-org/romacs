@@ -95,16 +95,26 @@ pub fn uid() -> u32 {
 
 /// Die with PARENT: SIGTERM when the thread that started this process
 /// (on macOS the process itself) ends, and exit now if PARENT is gone
-/// already. A child of a session thread then never outlives the session.
+/// already or its end cannot be learnt. A child of a session thread then
+/// never outlives the session.
 // HOST(escape): sets the kernel's death signal and may exit: a process attribute the host keeps
 pub fn die_with_parent(parent: u32) {
     #[cfg(target_os = "linux")]
-    let _ = super::platform::parent_death_signal(rustix::process::Signal::TERM);
+    let armed = super::platform::parent_death_signal(rustix::process::Signal::TERM).map_err(io::Error::from);
     #[cfg(target_os = "macos")]
-    let _ = watch_parent(parent.cast_signed());
-    if std::os::unix::process::parent_id() != parent {
+    let armed = watch_parent(parent.cast_signed());
+    if let Err(why) = bound_to(parent, armed, std::os::unix::process::parent_id()) {
+        // HOST(escape): stdout and stderr are sends another process reads
+        eprintln!("romacs: {why}");
         std::process::exit(1);
     }
+}
+
+/// Whether this process, whose parent is NOW, ends with PARENT: its end is
+/// watched for (ARMED), and it had not come before that.
+fn bound_to(parent: u32, armed: io::Result<()>, now: u32) -> Result<(), String> {
+    armed.map_err(|why| format!("cannot watch the parent process {parent}: {why}"))?;
+    if now == parent { Ok(()) } else { Err(format!("the parent process {parent} is gone")) }
 }
 
 /// Send this process SIGTERM once PARENT ends, which macOS has no signal
@@ -115,14 +125,15 @@ pub fn die_with_parent(parent: u32) {
 /// PARENT cannot be watched, or the thread cannot start.
 #[cfg(target_os = "macos")]
 pub(crate) fn watch_parent(parent: i32) -> io::Result<()> {
-    let watch = pidfd_open(parent).ok_or_else(io::Error::last_os_error)?;
-    when_ended(watch, || { let _ = kill(pid().cast_signed(), libc::SIGTERM); })
+    when_ended(pidfd_open(parent), || { let _ = kill(pid().cast_signed(), libc::SIGTERM); })
 }
 
-/// Run THEN on a thread of its own once the process PIDFD names has ended.
+/// Run THEN on a thread of its own once the process PIDFD names has ended;
+/// an error when there is none, its registration having failed.
 #[cfg(any(target_os = "macos", test))]
-fn when_ended(pidfd: OwnedFd, then: impl FnOnce() + Send + 'static) -> io::Result<()> {
+fn when_ended(pidfd: Option<OwnedFd>, then: impl FnOnce() + Send + 'static) -> io::Result<()> {
     use rustix::event::{PollFd, PollFlags, poll};
+    let pidfd = pidfd.ok_or_else(|| io::Error::other("no descriptor for its end"))?;
     // HOST(pure): starts a thread of this process, no outside resource (rule 5)
     std::thread::Builder::new().name("romacs-parent".into()).spawn(move || {
         while poll(&mut [PollFd::new(&pidfd, PollFlags::IN)], None) == Err(rustix::io::Errno::INTR) {}
@@ -742,11 +753,19 @@ mod tests {
     fn a_watched_process_is_told_of_once_it_ends_and_not_before() {
         let mut child = Command::new("sleep").arg("30").spawn().unwrap();
         let (told, heard) = std::sync::mpsc::channel();
-        when_ended(pidfd_open(child.id().cast_signed()).unwrap(), move || told.send(()).unwrap()).unwrap();
+        when_ended(pidfd_open(child.id().cast_signed()), move || told.send(()).unwrap()).unwrap();
         assert!(heard.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "it runs");
         child.kill().unwrap();
         heard.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         child.wait().unwrap();
+    }
+
+    #[test]
+    fn a_process_that_cannot_watch_its_parent_or_lost_it_does_not_go_on() {
+        let unregistered = when_ended(None, || unreachable!());
+        assert!(bound_to(7, unregistered, 7).unwrap_err().starts_with("cannot watch the parent process 7: "));
+        assert_eq!(bound_to(7, Ok(()), 1), Err("the parent process 7 is gone".to_owned()));
+        assert_eq!(bound_to(7, Ok(()), 7), Ok(()));
     }
 
     #[test]
