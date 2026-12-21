@@ -328,6 +328,20 @@ the echo area said last."
     (should-not (string-prefix-p "Not " (vc-rebase-tests--run #'vc-ops-continue)))
     (should (equal (vc-rebase-tests--subjects root base) '("c1" "c2" "c3" "c4")))))
 
+(ert-deftest vc-rebase-restart-protects-an-accepted-message ()
+  (require 'warm-restart)
+  (vc-rebase-tests--with-repo
+    (let ((plan (vc-rebase-tests--plan root base)))
+      (with-current-buffer plan
+        (should-not (eq (car (warm-restart--classify)) 'blocked))
+        (vc-rebase-tests--goto "c1")
+        (vc-rebase-message)
+        (vc-rebase-tests--keep-message "Only in the unsubmitted plan"))
+      (with-current-buffer plan
+        (should (eq (car (warm-restart--classify)) 'blocked))
+        (should-error (warm-restart-write) :type 'warm-restart-blocked)
+        (should (equal (plist-get (car vc-rebase--rows) :text) "Only in the unsubmitted plan"))))))
+
 (ert-deftest vc-rebase-picks-moves-shows-messages-and-quits ()
   (vc-rebase-tests--with-repo
     (with-current-buffer (vc-rebase-tests--plan root base)

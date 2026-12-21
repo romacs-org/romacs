@@ -77,6 +77,27 @@ See [[file:agents.org][Agents in Romacs]] for accounts and working with several 
 
 The agent workflow was inspired by [[https://github.com/pingdotgg/t3code][T3Code]].
 
+** Restart with your buffers open
+
+Run =M-x romacs-restart= to start a new process with your window layout,
+open files and unsaved edits. Romacs reads the session after loading your
+init. It restores the buffers on screen first. You can work while the
+remaining buffers come back. Use =M-x warm-restart-report= to see what
+came back and what was left out.
+
+A browser buffer reopens its last HTTP or HTTPS address when shown.
+A page in the background waits until you visit its buffer. This loads
+the page again, so save any work in forms before restarting. The page's
+back and forward history does not travel with it. If the browser fails
+to start, press =g= in that buffer to retry.
+
+The session image includes eligible URLs with their queries and
+fragments. To leave browser pages out, put this in your init.
+
+#+begin_src emacs-lisp
+(setq romacs-browser-restore-pages nil)
+#+end_src
+
 * Configure Romacs
 
 A normal graphical session adds site Lisp to the search path, loads

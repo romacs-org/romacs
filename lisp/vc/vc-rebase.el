@@ -410,11 +410,17 @@ written yet has it written first, then this goes on."
   "C-c C-k" #'vc-rebase-quit
   "q" #'vc-rebase-quit)
 
+(defun vc-rebase--restart-blocker ()
+  "Explain why an edited plan cannot be handed over."
+  (when (buffer-modified-p)
+    "Submit or cancel the edited rebase plan before restarting"))
+
 (define-derived-mode vc-rebase-mode special-mode "Rebase"
   "An interactive rebase's plan: a commit a line, oldest first, each with
 what becomes of it.
 \\{vc-rebase-mode-map}"
   :interactive nil
+  (add-hook 'warm-restart-blocker-functions #'vc-rebase--restart-blocker nil t)
   (setq-local header-line-format '(:eval (vc-rebase--hints))
               truncate-lines t))
 
@@ -434,6 +440,7 @@ what becomes of it.
               vc-rebase--branch (plist-get value :branch)
               vc-rebase--rows (if vc-rebase-autosquash (vc-rebase-arrange rows) rows)))
       (vc-rebase--render 0)
+      (set-buffer-modified-p nil)
       (pop-to-buffer (current-buffer)))))
 
 (defun vc-rebase--read ()

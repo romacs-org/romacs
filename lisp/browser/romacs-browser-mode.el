@@ -40,6 +40,8 @@
 (require 'romacs-browser-view)
 (require 'romacs-browser-popup)
 (require 'romacs-browser-pointer)
+(require 'romacs-browser-zoom)
+(require 'romacs-browser-desktop)
 (require 'romacs-mode-buffers)
 
 (declare-function romacs-browser--go "prims/browser.rs" (id how))
@@ -61,17 +63,6 @@
 (defface romacs-browser-passthrough-state
   '((t :inherit warning :weight bold))
   "Face of the mode line's Passthrough badge in a browser buffer."
-  :group 'romacs-browser)
-
-(defface romacs-browser-zoom-badge
-  '((t :inherit mode-line-emphasis))
-  "Face of the mode line's zoom percentage badge in a browser buffer."
-  :group 'romacs-browser)
-
-(defcustom romacs-browser-zoom-step 0.5
-  "CEF zoom level step for `romacs-browser-zoom-in' and `romacs-browser-zoom-out'.
-CEF scales pages by 1.2^level, so 0.5 is roughly 10% per step."
-  :type 'number
   :group 'romacs-browser)
 
 (defcustom romacs-browser-buffer-name-format "*web: %s*"
@@ -110,9 +101,6 @@ Defaults to nil so the web page fills the entire viewport."
 
 (defvar-local romacs-browser--find-text nil
   "The text the last find in this page looked for.")
-
-(defvar-local romacs-browser--zoom-percent 100
-  "Current zoom percentage of this browser buffer's page.")
 
 ;;;; Keymaps
 
@@ -330,13 +318,6 @@ TIMEOUT seconds (10 by default); return its value."
                         :result)
              :value))
 
-(defun romacs-browser--zoom-badge ()
-  "Return the mode line's zoom percentage badge when zoomed away from 100%."
-  (if (= romacs-browser--zoom-percent 100)
-      ""
-    (propertize (format " %d%%" romacs-browser--zoom-percent)
-                'face 'romacs-browser-zoom-badge)))
-
 (defun romacs-browser--badge ()
   "The mode line's key-state badge, in its state's face, plus zoom, adblock
 and the active downloads."
@@ -351,8 +332,8 @@ and the active downloads."
 
 (defun romacs-browser--retitle (title)
   "Name this buffer after TITLE using `romacs-browser-buffer-name-format'.
-Does nothing when TITLE is nil or empty, or the buffer already has that name."
-  (unless (or (null title) (string-empty-p title))
+Ignore empty titles and ones containing URL credentials."
+  (unless (or (null title) (string-empty-p title) (romacs-browser--credentials-p title))
     (let ((name (format romacs-browser-buffer-name-format title)))
       (unless (equal (buffer-name) name)
         (rename-buffer name t)))))
@@ -405,7 +386,7 @@ in place of the page; a page a page opened that closed itself leaves
   (romacs-browser-log--on-event romacs-browser-page type plist)
   (pcase type
     ((or 'crashed 'dead 'start-failed)
-     (setq romacs-browser--zoom-percent 100)
+     (romacs-browser--forget-page-zoom)
      (romacs-browser--gone type plist))
     ('closed (romacs-browser-view-gone (if (plist-get plist :itself)
                                            "The page closed itself."
@@ -427,6 +408,7 @@ in place of the page; a page a page opened that closed itself leaves
 
 ;;;; The mode
 
+;;;###autoload
 (define-derived-mode romacs-browser-mode special-mode "Browser"
   "Major mode of a buffer showing one web page, driven from the keyboard.
 Keys go to commands in Normal, to the page in Insert and Passthrough;
@@ -439,11 +421,32 @@ the mode line names the state.
               revert-buffer-function (lambda (&rest _) (romacs-browser-reload))
               cursor-type nil
               buffer-read-only t)
+  (when romacs-browser-restore-pages
+    (setq-local desktop-save-buffer #'romacs-browser--desktop-save))
   (add-hook 'romacs-browser-page-functions #'romacs-browser--on-event nil t)
   (add-hook 'kill-buffer-hook #'romacs-browser--kill nil t)
   (add-hook 'romacs--sequence-start-functions #'romacs-browser--use-state-map)
   (dolist (hook '(window-size-change-functions window-buffer-change-functions window-selection-change-functions))
     (add-hook hook #'romacs-browser--sync-views)))
+
+(defvar desktop-buffer-mode-handlers)
+(defvar warm-restart-handler-skipped)
+
+(defun romacs-browser--desktop-restore (_file name misc)
+  "Restore NAME as a browser buffer from MISC, deferring its page until shown."
+  (if-let* ((url (and romacs-browser-restore-pages
+                      (romacs-browser--desktop-url (plist-get misc :url)))))
+      (let ((buffer (generate-new-buffer name))
+            (zoom (plist-get misc :zoom)))
+        (with-current-buffer buffer (romacs-browser-mode))
+        (romacs-browser--defer-page buffer url zoom)
+        buffer)
+    (when (eq (bound-and-true-p warm-restart-handler-skipped) 'armed)
+      (setq warm-restart-handler-skipped t))
+    nil))
+
+(with-eval-after-load 'desktop
+  (add-to-list 'desktop-buffer-mode-handlers '(romacs-browser-mode . romacs-browser--desktop-restore)))
 
 (defun romacs-browser-make-buffer (url)
   "A new browser buffer opening URL, its page sized to the selected
@@ -572,11 +575,11 @@ browser buffer."
   (romacs-browser--go (romacs-browser--page) 'forward))
 
 (defun romacs-browser-reload ()
-  "Reload this page; a dead one's URL opens again in a new page here."
+  "Reload this page or retry a failed restore or dead page in this buffer."
   (interactive nil romacs-browser-mode)
-  (if (or (romacs-browser--live-p) (null romacs-browser-page))
-      (romacs-browser--go (romacs-browser--page) 'reload)
-    (romacs-browser--reopen)))
+  (cond (romacs-browser--pending-url (romacs-browser--open-pending))
+        ((and romacs-browser-page (not (romacs-browser--live-p))) (romacs-browser--reopen))
+        (t (romacs-browser--go (romacs-browser--page) 'reload))))
 
 (defun romacs-browser--reopen ()
   "Open this buffer's dead page's URL, as its state last gave it, in a
@@ -585,36 +588,26 @@ start dies in turn, and the same key tries again."
   (let* ((dead romacs-browser-page)
          (url (plist-get (romacs-browser-page-state dead) :url)))
     (when (member url '(nil "")) (user-error "This buffer's page had no URL"))
-    (romacs-browser-view-open url)
+    (romacs-browser-view-open url (romacs-browser--view-window (current-buffer)))
     (remhash dead romacs-browser--buffers)
     (ignore-errors (romacs-browser-close-page dead))
-    (setq romacs-browser--editable-focus nil
-          romacs-browser--zoom-percent 100)))
-
-(defun romacs-browser--zoom (params)
-  "Apply zoom PARAMS via `Romacs.page.zoom' and update the mode-line badge.
-Returns the resulting zoom percentage reported by CEF."
-  (let* ((res (romacs-browser-call (romacs-browser--page) "Romacs.page.zoom" params 5))
-         (pct (or (plist-get res :percent) 100)))
-    (setq romacs-browser--zoom-percent pct)
-    (force-mode-line-update)
-    (message "%s" (propertize (format "Zoom: %d%%" pct) 'face 'romacs-browser-zoom-badge))
-    pct))
+    (setq romacs-browser--editable-focus nil)
+    (romacs-browser--forget-page-zoom)))
 
 (defun romacs-browser-zoom-in ()
   "Zoom this browser page in by `romacs-browser-zoom-step' from CEF's live level."
   (interactive nil romacs-browser-mode)
-  (romacs-browser--zoom (list :delta (float romacs-browser-zoom-step))))
+  (romacs-browser--zoom (romacs-browser--page) (list :delta (float romacs-browser-zoom-step))))
 
 (defun romacs-browser-zoom-out ()
   "Zoom this browser page out by `romacs-browser-zoom-step' from CEF's live level."
   (interactive nil romacs-browser-mode)
-  (romacs-browser--zoom (list :delta (- (float romacs-browser-zoom-step)))))
+  (romacs-browser--zoom (romacs-browser--page) (list :delta (- (float romacs-browser-zoom-step)))))
 
 (defun romacs-browser-zoom-reset ()
   "Reset this browser page's zoom level to 100%."
   (interactive nil romacs-browser-mode)
-  (romacs-browser--zoom (list :level 0.0)))
+  (romacs-browser--zoom (romacs-browser--page) (list :level 0.0)))
 
 (defun romacs-browser-copy-url ()
   "Copy this page's URL to the kill ring, and say it."

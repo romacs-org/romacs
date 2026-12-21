@@ -38,8 +38,9 @@
 (defvar-local romacs-mail-send--kind 'compose
   "Composition kind: `compose', `reply', `reply-all', or `forward'.")
 
-(defvar-local romacs-mail-send--replied-message-id nil
-  "RFC Message-ID of the message being replied to, tagged `replied' on send.")
+(defvar-local message-romacs-mail-replied-id nil
+  "Message-ID to tag as replied after successful delivery.
+The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
 
 (defvar-local romacs-mail-send--sep-overlay nil
   "Overlay styling `mail-header-separator' as a subtle horizontal divider.")
@@ -402,6 +403,7 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   (romacs-mode-menu-register 'romacs-mail-compose-minor-mode
                              'romacs-mail-compose-minor-mode-map))
 
+;;;###autoload
 (define-minor-mode romacs-mail-compose-minor-mode
   "Minor mode giving `message-mode' buffers Romacs Mail keys and chrome."
   :lighter nil
@@ -440,13 +442,49 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   (setq romacs-mail-send--pending-draft
         (buffer-substring-no-properties (point-min) (point-max))))
 
+;;;###autoload
+(define-minor-mode romacs-mail-send--transport-mode
+  "Use the Romacs outbox and keep an editable draft for retry."
+  :interactive nil
+  :lighter nil
+  (if romacs-mail-send--transport-mode
+      (progn
+        (setq-local message-send-mail-function #'romacs-mail-send-it
+                    message-fcc-handler-function #'ignore
+                    gnus-message-archive-group nil)
+        (add-hook 'message-send-hook #'romacs-mail-send--capture-draft -90 t))
+    (remove-hook 'message-send-hook #'romacs-mail-send--capture-draft t)
+    (when (eq message-send-mail-function #'romacs-mail-send-it)
+      (kill-local-variable 'message-send-mail-function))
+    (when (eq message-fcc-handler-function #'ignore)
+      (kill-local-variable 'message-fcc-handler-function))
+    (unless gnus-message-archive-group
+      (kill-local-variable 'gnus-message-archive-group))))
+
+(defun romacs-mail-send--restore-transport (locals)
+  "Restore delivery only when LOCALS still select the Romacs outbox."
+  (when (eq (alist-get 'message-send-mail-function locals) #'romacs-mail-send-it)
+    (romacs-mail-send--transport-mode 1)))
+
+(defun romacs-mail-send--restore-compose (locals)
+  "Restore compose keys and the draft style recorded in LOCALS."
+  (if-let* ((kind (alist-get 'romacs-mail-send--kind locals)))
+      (romacs-mail-send--style-buffer kind)
+    (romacs-mail-compose-minor-mode 1)))
+
+(add-to-list 'desktop-minor-mode-handlers
+             '(romacs-mail-send--transport-mode . romacs-mail-send--restore-transport))
+(add-to-list 'desktop-minor-mode-handlers
+             '(romacs-mail-compose-minor-mode . romacs-mail-send--restore-compose))
+
 (defun romacs-mail-send--setup-buffer (&optional kind)
   "Configure the current `message-mode' buffer to send through `romacs-mail'.
 KIND is `compose', `reply', `reply-all', or `forward'."
-  (setq-local message-send-mail-function #'romacs-mail-send-it
-              message-fcc-handler-function #'ignore
-              gnus-message-archive-group nil)
-  (add-hook 'message-send-hook #'romacs-mail-send--capture-draft -90 t)
+  (romacs-mail-send--transport-mode 1)
+  (make-local-variable 'desktop-locals-to-save)
+  (dolist (var '(message-send-mail-function romacs-mail-send--kind
+                 message-romacs-mail-replied-id))
+    (cl-pushnew var desktop-locals-to-save))
   (save-excursion
     (save-restriction
       (message-narrow-to-headers)
@@ -500,7 +538,7 @@ When ALL is non-nil, compose a wide reply."
             (romacs-mail-send--setup-buffer (if all 'reply-all 'reply))
             (let ((mid (gethash "message_id" msg)))
               (when (and (stringp mid) (not (string-empty-p mid)))
-                (setq-local romacs-mail-send--replied-message-id mid)))
+                (setq-local message-romacs-mail-replied-id mid)))
             (set-buffer-modified-p nil)))
       (when (buffer-live-p orig) (kill-buffer orig)))))
 
@@ -626,7 +664,7 @@ When REPLIED-ID is a nonempty Message-ID, tag it `replied' once sent."
            (let ((buf (romacs-mail-send--reopen-draft draft-text spool short reason)))
              (when (and buf replied-id)
                (with-current-buffer buf
-                 (setq-local romacs-mail-send--replied-message-id replied-id)))))
+                 (setq-local message-romacs-mail-replied-id replied-id)))))
        (when (equal (plist-get romacs-mail-send--last-failed :spool) spool)
          (setq romacs-mail-send--last-failed nil))
        (when (and (stringp replied-id) (not (string-empty-p replied-id)))
@@ -638,7 +676,7 @@ When REPLIED-ID is a nonempty Message-ID, tag it `replied' once sent."
 Intended as `message-send-mail-function'; returns immediately without blocking."
   (let* ((mailbuf (current-buffer))
          (from (romacs-mail-send--extract-from mailbuf))
-         (replied-id romacs-mail-send--replied-message-id)
+         (replied-id message-romacs-mail-replied-id)
          (draft (prog1 romacs-mail-send--pending-draft
                   (setq romacs-mail-send--pending-draft nil)))
          (spool (romacs-mail-send--spool-path)))
@@ -680,7 +718,7 @@ Intended as `message-send-mail-function'; returns immediately without blocking."
             :from (ignore-errors (message-fetch-field "from"))
             :to (ignore-errors (message-fetch-field "to"))
             :subject (or (ignore-errors (message-fetch-field "subject")) "")
-            :replied-id romacs-mail-send--replied-message-id))))
+            :replied-id message-romacs-mail-replied-id))))
 
 (provide 'romacs-mail-send)
 ;;; romacs-mail-send.el ends here

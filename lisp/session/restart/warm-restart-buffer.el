@@ -31,7 +31,11 @@ visits a file whose own mode, local variables and `find-file-hook' wait
 too.")
 
 (defvar warm-restart--deferred-buffers nil
-  "The buffers restored unseen whose modes wait, newest first.")
+  "Buffers restored unseen, oldest first.
+Killed buffers and those woken on demand drop out at the front.")
+
+(defvar warm-restart--deferred-tail nil
+  "Last cons of `warm-restart--deferred-buffers', or nil when empty.")
 
 (defvar warm-restart--wake-timer nil
   "The idle timer that gives the next unseen buffer its modes, or nil.")
@@ -376,11 +380,27 @@ and the buffer is rescued as text).  Its problems."
   "Let the current buffer's modes wait for it to be shown: RECORD's, and
 FILE's own first when it visits one (`warm-restart--deferred')."
   (setq warm-restart--deferred (cons record file))
-  (push (current-buffer) warm-restart--deferred-buffers)
-  (add-hook 'window-buffer-change-functions #'warm-restart--wake-shown)
-  (add-hook 'before-save-hook #'warm-restart--wake-current)
-  ;; Code that reads a file's buffer (an agenda) finds it through this.
-  (advice-add 'find-file-noselect :filter-return #'warm-restart--wake-found))
+  (let ((tail warm-restart--deferred-tail))
+    (setq warm-restart--deferred-tail (list (current-buffer)))
+    (if tail
+        (setcdr tail warm-restart--deferred-tail)
+      (setq warm-restart--deferred-buffers warm-restart--deferred-tail)
+      (add-hook 'window-buffer-change-functions #'warm-restart--wake-shown)
+      (add-hook 'before-save-hook #'warm-restart--wake-current)
+      ;; Code that reads a file's buffer (an agenda) finds it through this.
+      (advice-add 'find-file-noselect :filter-return #'warm-restart--wake-found))))
+
+(defun warm-restart--trim-deferred ()
+  "Discard finished entries up to the oldest buffer still waiting."
+  (while (when-let* ((buffer (car warm-restart--deferred-buffers)))
+           (or (not (buffer-live-p buffer))
+               (not (buffer-local-value 'warm-restart--deferred buffer))))
+    (pop warm-restart--deferred-buffers))
+  (unless warm-restart--deferred-buffers
+    (setq warm-restart--deferred-tail nil)
+    (remove-hook 'window-buffer-change-functions #'warm-restart--wake-shown)
+    (remove-hook 'before-save-hook #'warm-restart--wake-current)
+    (advice-remove 'find-file-noselect #'warm-restart--wake-found)))
 
 (defun warm-restart--wake (buffer)
   "Give BUFFER, restored unseen, the modes its record names: its file's
@@ -407,13 +427,7 @@ image names unless `vc-follow-symlinks' says to follow."
                                                    (warm-restart--apply-modes record)))))
           (when (buffer-live-p buffer)
             (with-current-buffer buffer (set-buffer-modified-p modified)))))))
-  (setq warm-restart--deferred-buffers
-        (cl-remove-if-not (lambda (b) (and (buffer-live-p b) (buffer-local-value 'warm-restart--deferred b)))
-                          warm-restart--deferred-buffers))
-  (unless warm-restart--deferred-buffers
-    (remove-hook 'window-buffer-change-functions #'warm-restart--wake-shown)
-    (remove-hook 'before-save-hook #'warm-restart--wake-current)
-    (advice-remove 'find-file-noselect #'warm-restart--wake-found)))
+  (when warm-restart--deferred-buffers (warm-restart--trim-deferred)))
 
 (defun warm-restart--on-whole-text (buffer function)
   "Call FUNCTION in BUFFER, when it is live, on its whole text, as at a
@@ -450,7 +464,7 @@ agenda reading its files) finds its mode soon."
 
 (defun warm-restart--wake-idle ()
   (setq warm-restart--wake-timer nil)
-  (when-let* ((buffer (car (last warm-restart--deferred-buffers))))
+  (when-let* ((buffer (car warm-restart--deferred-buffers)))
     (unless (input-pending-p) (warm-restart--wake buffer))
     (warm-restart--wake-soon)))
 
