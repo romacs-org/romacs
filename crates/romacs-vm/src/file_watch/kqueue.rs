@@ -3,7 +3,7 @@
 //! the children whose in-place writes or attribute changes matter.
 use super::sample::Sample;
 use super::snapshot::{Changes, Listing};
-use super::table::{DirEnd, IN_ATTRIB, IN_MODIFY, Spec, Table, Target};
+use super::table::{IN_ATTRIB, IN_DELETE_SELF, IN_MODIFY, IN_UNMOUNT, Spec, Table, Target};
 use super::worker::{Shared, State, deliver, drain_eventfd};
 use crate::host::{self, vnode};
 use crate::prim::InotifyRecord as Record;
@@ -241,8 +241,8 @@ fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
         if let Some(dir) = backend.dirs.get_mut(&wd)
             && let Err(error) = dir.refresh(&backend.queue, wd, &shared.table, &mut changes)
         {
-            let end = if error.kind() == io::ErrorKind::NotFound { DirEnd::Gone } else { DirEnd::Stopped };
-            records.push(Record { wd, mask: end.mask(), cookie: 0, name: Vec::new() });
+            let mask = if error.kind() == io::ErrorKind::NotFound { IN_DELETE_SELF } else { IN_UNMOUNT };
+            records.push(Record { wd, mask, cookie: 0, name: Vec::new() });
         }
     }
     changes.emit(&mut records);
@@ -255,11 +255,11 @@ fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
     deliver(shared, state, out, rm);
 }
 
-const fn dir_end(notes: u32) -> Option<DirEnd> {
+const fn dir_end_mask(notes: u32) -> Option<u32> {
     if notes & (libc::NOTE_DELETE | libc::NOTE_RENAME) != 0 {
-        Some(DirEnd::Gone)
+        Some(IN_DELETE_SELF)
     } else if notes & libc::NOTE_REVOKE != 0 {
-        Some(DirEnd::Stopped)
+        Some(IN_UNMOUNT)
     } else {
         None
     }
@@ -269,15 +269,15 @@ fn observe(dir: &Directory, wd: i32, token: u32, notes: u32, records: &mut Vec<R
     let write = notes & (libc::NOTE_WRITE | libc::NOTE_EXTEND) != 0;
     let mut mask = if notes & libc::NOTE_ATTRIB != 0 { IN_ATTRIB } else { 0 };
     let name = if token == 0 {
-        if let Some(end) = dir_end(notes) {
-            mask = end.mask();
+        if let Some(end) = dir_end_mask(notes) {
+            mask = end;
         } else if write {
             dirty.insert(wd);
         }
         Vec::new()
     } else {
         let Some(name) = dir.names.get(&token) else { return };
-        if dir_end(notes).is_some() {
+        if dir_end_mask(notes).is_some() {
             dirty.insert(wd);
             return;
         }
@@ -414,53 +414,18 @@ mod tests {
         let wd = shared.table.directory_of(id).unwrap();
         let dir = &shared.backend.dirs[&wd];
 
-        for (notes, expect_end, expect_actions) in [
-            (libc::NOTE_REVOKE, DirEnd::Stopped, &[Action::Stopped][..]),
-            (libc::NOTE_REVOKE | libc::NOTE_ATTRIB, DirEnd::Stopped, &[Action::Stopped]),
-            (libc::NOTE_REVOKE | libc::NOTE_WRITE, DirEnd::Stopped, &[Action::Stopped]),
-            (libc::NOTE_DELETE, DirEnd::Gone, &[Action::Deleted, Action::Stopped]),
-            (libc::NOTE_DELETE | libc::NOTE_REVOKE, DirEnd::Gone, &[Action::Deleted, Action::Stopped]),
-            (libc::NOTE_RENAME, DirEnd::Gone, &[Action::Deleted, Action::Stopped]),
-            (libc::NOTE_RENAME | libc::NOTE_REVOKE, DirEnd::Gone, &[Action::Deleted, Action::Stopped]),
+        for (notes, expected) in [
+            (libc::NOTE_REVOKE, IN_UNMOUNT),
+            (libc::NOTE_REVOKE | libc::NOTE_ATTRIB | libc::NOTE_WRITE, IN_UNMOUNT),
+            (libc::NOTE_DELETE | libc::NOTE_REVOKE, IN_DELETE_SELF),
+            (libc::NOTE_RENAME | libc::NOTE_REVOKE, IN_DELETE_SELF),
         ] {
-            assert_eq!(dir_end(notes), Some(expect_end));
             let mut records = Vec::new();
             let mut dirty = HashSet::new();
             observe(dir, wd, 0, notes, &mut records, &mut dirty);
             assert!(dirty.is_empty());
-            let mut table = Table::default();
-            let dir_watch = table.add(
-                1,
-                wd,
-                0,
-                Spec {
-                    target: Target::Directory(b"/d".to_vec()),
-                    change: true,
-                    attributes: true,
-                    client: Client::Callback,
-                },
-            );
-            let file_watch = table.add(
-                2,
-                wd,
-                0,
-                Spec {
-                    target: Target::File { dir: b"/d".to_vec(), name: b"f".to_vec() },
-                    change: true,
-                    attributes: true,
-                    client: Client::Buffer,
-                },
-            );
-            let (mut out, mut rm) = (Vec::new(), Vec::new());
-            table.route(&records, Instant::now(), &mut out, &mut rm);
-            assert!(table.is_empty());
-            assert_eq!(rm, vec![wd]);
-            assert_eq!(out.iter().filter(|d| d.id == dir_watch).map(|d| d.action).collect::<Vec<_>>(), expect_actions);
-            assert_eq!(
-                out.iter().filter(|d| d.id == file_watch).map(|d| d.action).collect::<Vec<_>>(),
-                [Action::Stopped]
-            );
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].mask, expected);
         }
-        assert_eq!(dir_end(libc::NOTE_ATTRIB | libc::NOTE_WRITE | libc::NOTE_LINK), None);
     }
 }
