@@ -156,14 +156,14 @@ fn a_wait_after_a_prompt_in_a_temporary_window_parks_outside_the_minibuffer() {
 /// window keep their wait in place: the command ends without parking.
 #[test]
 fn a_chosen_window_or_a_saved_configuration_waits_in_place() {
-    for (command, site) in [("(select-window t-b-window) (sleep-for 0.02)", "minibuffer"),
-        ("(select-window t-b-window) (with-selected-window t-c-window (ignore)) (sleep-for 0.02)", "minibuffer"),
-        ("(select-window (minibuffer-window) 'norecord) (sleep-for 0.02) (select-window t-a-window 'norecord)", "minibuffer"),
+    for (command, why) in [("(select-window t-b-window) (sleep-for 0.02)", "selected-window"),
+        ("(select-window t-b-window) (with-selected-window t-c-window (ignore)) (sleep-for 0.02)", "selected-window"),
+        ("(select-window (minibuffer-window) 'norecord) (sleep-for 0.02) (select-window t-a-window 'norecord)", "selected-window"),
         ("(save-window-excursion (sleep-for 0.02))", "window-excursion"),
         ("(save-window-excursion (with-selected-window t-b-window (sleep-for 0.02)))", "window-excursion")] {
         let (mut vm, keys) = beside(command);
         keys.press(CommandEvent::Named("f12".into()));
         assert_eq!(step_of(vm.run_command_turn(TurnId(1)).unwrap()), Err(None), "{command}");
-        assert_eq!(text(&mut vm, &format!("(and (assq '{site} (romacs-turn-blocks)) t)")), "t", "{command}");
+        assert_eq!(text(&mut vm, &format!("(and (assoc '(process . {why}) (romacs-turn-blocks)) t)")), "t", "{command}");
     }
 }

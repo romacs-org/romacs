@@ -3,6 +3,20 @@
 use crate::Value;
 use crate::prim::{Leaf, Next, Step};
 
+// An alist of ((SITE . WHY) . N), both interned, WHY nil for none, in order.
+fn block_counts(cx: &mut Leaf<'_>, counts: impl DoubleEndedIterator<Item = ((&'static str, Option<&'static str>), u64)>) -> std::result::Result<Value, crate::prim::Fault> {
+    let mut list = Value::NIL;
+    for ((site, why), n) in counts.rev() {
+        let why = why.map_or(Value::NIL, |why| cx.intern(why));
+        let site = cx.intern(site);
+        let site = cx.cons(site, why);
+        let n = Value::integer(i64::try_from(n).unwrap_or(i64::MAX)).map_err(crate::prim::Fault::Error)?;
+        let pair = cx.cons(site, n);
+        list = cx.cons(pair, list);
+    }
+    Ok(list)
+}
+
 // An alist of (SITE . N), SITE interned, in site order.
 fn site_counts(cx: &mut crate::prim::Leaf<'_>, counts: Vec<(&'static str, u64)>) -> std::result::Result<Value, crate::prim::Fault> {
     let mut list = Value::NIL;
@@ -16,9 +30,14 @@ fn site_counts(cx: &mut crate::prim::Leaf<'_>, counts: Vec<(&'static str, u64)>)
 }
 
 // (romacs-turn-blocks): the waits a host turn blocked on in place, where it
-// could not park, as an alist of (SITE . N): `read' and `read-timed' (a
-// prompt, a prefix key, `sit-for'), `call-process', `process', `browser',
-// `minibuffer' and `window-excursion' (`Vm::turn_blocks_at'). With TAKE,
+// could not park, as an alist of ((SITE . WHY) . N). SITE is what waited:
+// `read' and `read-timed' (a prompt, a prefix key, `sit-for'),
+// `call-process', `process', `browser', `directory-files'... WHY is what
+// kept the turn from parking (`Vm::park_refusal'): `prompt', a minibuffer
+// being read, `selected-window', a window selected other than the one the
+// turn began in, `window-excursion', or `pattern', a regexp only the VM can
+// match; nil where the wait never parks or runs nested in native code.
+// With TAKE,
 // the running turn's since it last took them, which it takes (a usage log
 // charges them to the command ending).
 defsubr! { name = "romacs-turn-blocks", gnu = "romacs:turns", effect = Global,
@@ -27,9 +46,9 @@ fn turn_blocks(cx; optional take: Value) {
     let counts = if take == Value::NIL {
         vm.owner_turns.blocks()
     } else {
-        vm.turn_claims.running().into_iter().flat_map(|id| vm.owner_turns.take_blocks(id)).collect()
+        vm.turn_claims.running().map(|id| vm.owner_turns.take_blocks(id)).unwrap_or_default()
     };
-    site_counts(cx, counts)
+    block_counts(cx, counts.into_iter())
 }}
 
 // (romacs-turn-buried): the waiting turns a fallback block kept from
