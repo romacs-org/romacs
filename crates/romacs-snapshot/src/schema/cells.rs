@@ -63,6 +63,36 @@ impl<T: Schema> Schema for OnceLock<T> {
 
 const TAKEN_IN_COPY: &str = "a copy met a cell or lock taken";
 
+thread_local! {
+    /// How many source locks this thread is taking now (`natively`).
+    static NATIVE_LOCKING: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Whether this thread is taking a lock of the value being walked, weighed
+/// or copied. The standard library may allocate a lock's native state the
+/// first time it is taken (a pthread mutex on Darwin): that block belongs
+/// to the source and outlives any arena the copy is made in, so an
+/// allocator that routes a copy's blocks elsewhere asks this first.
+#[must_use]
+pub fn native_locking() -> bool {
+    NATIVE_LOCKING.get() != 0
+}
+
+/// TAKE a source lock with `native_locking` true, and false again however
+/// TAKE ends, a panic included. What the guard then reads or copies is
+/// the copy's.
+fn natively<R>(take: impl FnOnce() -> R) -> R {
+    struct Taken;
+    impl Drop for Taken {
+        fn drop(&mut self) {
+            NATIVE_LOCKING.set(NATIVE_LOCKING.get() - 1);
+        }
+    }
+    NATIVE_LOCKING.set(NATIVE_LOCKING.get() + 1);
+    let _taken = Taken;
+    take()
+}
+
 /// A reader counts as taken too. Its borrow would survive a restore.
 fn walk_guard<T: Schema>(w: &mut Walk<'_>, value: Option<&T>) {
     match value {
@@ -113,7 +143,7 @@ fn lock_for_copy<G>(attempt: TryLockResult<G>) -> G {
 
 impl<T: Schema> Schema for Mutex<T> {
     fn walk(&self, w: &mut Walk<'_>) {
-        walk_guard(w, available(self.try_lock()).as_deref());
+        walk_guard(w, available(natively(|| self.try_lock())).as_deref());
     }
     fn any(&self) -> Option<&dyn Any> {
         None
@@ -122,13 +152,13 @@ impl<T: Schema> Schema for Mutex<T> {
         self.get_mut().unwrap_or_else(PoisonError::into_inner).settle(s);
     }
     fn copy(&self, c: &mut Copier) -> Self {
-        Self::new(lock_for_copy(self.try_lock()).copy(c))
+        Self::new(lock_for_copy(natively(|| self.try_lock())).copy(c))
     }
     fn copy_step(&self, p: &mut Partial, c: &mut Copier) -> Option<Self> {
-        lock_for_copy(self.try_lock()).copy_step(p, c).map(Self::new)
+        lock_for_copy(natively(|| self.try_lock())).copy_step(p, c).map(Self::new)
     }
     fn weigh(&self, budget: &mut usize) {
-        if let Ok(value) = self.try_lock() {
+        if let Ok(value) = natively(|| self.try_lock()) {
             value.weigh(budget);
         }
     }
@@ -136,7 +166,7 @@ impl<T: Schema> Schema for Mutex<T> {
 
 impl<T: Schema> Schema for RwLock<T> {
     fn walk(&self, w: &mut Walk<'_>) {
-        walk_guard(w, available(self.try_write()).as_deref());
+        walk_guard(w, available(natively(|| self.try_write())).as_deref());
     }
     fn any(&self) -> Option<&dyn Any> {
         None
@@ -145,6 +175,20 @@ impl<T: Schema> Schema for RwLock<T> {
         self.get_mut().unwrap_or_else(PoisonError::into_inner).settle(s);
     }
     fn copy(&self, c: &mut Copier) -> Self {
-        Self::new(lock_for_copy(self.try_read()).copy(c))
+        Self::new(lock_for_copy(natively(|| self.try_read())).copy(c))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{native_locking, natively};
+
+    #[test]
+    fn a_lock_is_taken_natively_and_the_scope_ends_even_on_panic() {
+        assert!(!native_locking());
+        assert!(natively(|| natively(native_locking) && native_locking()));
+        assert!(!native_locking());
+        assert!(std::panic::catch_unwind(|| natively(|| panic!("the lock's acquisition fails"))).is_err());
+        assert!(!native_locking());
     }
 }

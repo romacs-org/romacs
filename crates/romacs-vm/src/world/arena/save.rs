@@ -88,10 +88,12 @@ pub(super) fn holding(at: usize) -> Option<Published> {
 
 /// Whether this thread's new blocks come from the save arena, which is open
 /// (`ROUTE`'s `SAVING`, which alone a process off a pass reads): it asked,
-/// and it is not panicking.
+/// it is not panicking, and it is not taking a lock of the live VM, whose
+/// native state the lock may allocate then and keeps after the arena is
+/// emptied (`romacs_snapshot::native_locking`).
 #[inline]
 pub(super) fn routed() -> bool {
-    ROUTED.get() && !std::thread::panicking()
+    ROUTED.get() && !std::thread::panicking() && !romacs_snapshot::native_locking()
 }
 
 /// A block for LAYOUT from the save arena, zeroed when ZEROED: null when
