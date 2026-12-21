@@ -129,21 +129,17 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: brew install pkgconf fontconfig freetype
+      - run: brew install pkgconf fontconfig freetype coreutils
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # The browser depends on Linux CEF bindings. Its protocol is tested above.
       - name: Link the editor and companion binaries
         run: |
-          targets=()
-          while read -ra entry; do
-            if [[ ${entry[0]} == romacs-browser ]]; then continue; fi
-            targets+=(-p "${entry[0]}")
-            for bin in "${entry[@]:1}"; do targets+=(--bin "$bin"); done
-          done < tools/lib/release-binaries
-          cargo build --locked "${targets[@]}"
-      - name: Open a Metal window and exercise Mac save and quit bindings
-        run: python3 crates/romacs-vm-gui/tests/fixtures/macos-smoke.py target/debug/romacs-vm-gui
+          source tools/lib/release-targets.sh
+          cargo build --locked "${release_targets[@]}"
+      - name: Unpack the Mac archive and check helpers, Metal, save and quit
+        run: |
+          tools/package-release romacs-aarch64-macos target/debug "$RUNNER_TEMP/dist"
+          tools/ci/smoke-release "$RUNNER_TEMP/dist/romacs-aarch64-macos.tar.gz" "$RUNNER_TEMP/Mac smoke"
       # The GUI layer stays compiled on macOS. Its tests run where they
       # exercise macOS's own code: the NS modifier policy and how a Mac
       # keyboard's modifiers cook by it, the request to quit, the Dock icon,
