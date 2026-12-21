@@ -619,9 +619,20 @@ that holds the git whose command line has the word `hold' names, until
       (should-not (vc-status-tests--do #'vc-status-discard)))
     (should (equal (vc-status-tests--read root "b.txt") "bee\nhive\n"))))
 
+(defun vc-status-tests--visit-change ()
+  "Visit the current row and wait for its change view to finish loading."
+  (vc-status-visit)
+  (let ((deadline (+ (float-time) 20)))
+    (while (and (not (derived-mode-p 'vc-change-mode)) (< (float-time) deadline))
+      (accept-process-output nil 0.05)
+      (set-buffer (window-buffer (selected-window)))))
+  (should (derived-mode-p 'vc-change-mode))
+  (vc-status-tests--settle))
+
 (ert-deftest vc-status-commits-rows-open-their-change ()
   (vc-status-tests--with-repo
-    (let ((clone (expand-file-name "clone" scratch)))
+    ;; A hexadecimal directory name can look like a revision in the status buffer name.
+    (let ((clone (expand-file-name "clone-deadbeef" scratch)))
       (vc-status-tests--git scratch "clone" "-q" root clone)
       (setq root (file-name-as-directory clone))
       (vc-status-tests--git root "config" "user.name" "t")
@@ -637,24 +648,12 @@ that holds the git whose command line has the word `hold' names, until
       (should (string-match-p "Upstream.*origin/main.*↑1" text))
       (should (string-match-p "stash@{0}" text)))
     (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--section 'unpushed)))))
-    (vc-status-visit)
-    (let ((deadline (+ (float-time) 20)))
-      (while (and (not (derived-mode-p 'vc-change-mode)) (< (float-time) deadline))
-        (accept-process-output nil 0.05)
-        (set-buffer (window-buffer (selected-window)))))
-    (should (derived-mode-p 'vc-change-mode))
-    (vc-status-tests--settle-here)
+    (vc-status-tests--visit-change)
     (should (equal (mapcar (lambda (s) (plist-get (romacs-section-data s) :file)) (romacs-sections-roots)) '("b.txt")))
     (set-buffer (vc-status root))
     (vc-status-tests--settle)
     (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--section 'stashes)))))
-    (vc-status-visit)
-    (let ((deadline (+ (float-time) 20)))
-      (while (and (not (string-match-p "stash\\|[[:xdigit:]]\\{7\\}" (buffer-name))) (< (float-time) deadline))
-        (accept-process-output nil 0.05)
-        (set-buffer (window-buffer (selected-window)))))
-    (should (derived-mode-p 'vc-change-mode))
-    (vc-status-tests--settle-here)
+    (vc-status-tests--visit-change)
     (should (equal (mapcar (lambda (s) (plist-get (romacs-section-data s) :file)) (romacs-sections-roots)) '("a.txt")))))
 
 (ert-deftest vc-status-extends-rewords-and-fixes-up ()
@@ -683,10 +682,6 @@ that holds the git whose command line has the word `hold' names, until
       (vc-status-fixup "HEAD")
       (vc-status-tests--commit-done status)
       (should (equal (vc-status-tests--git root "log" "--format=%s") "fixup! one, reworded\none, reworded\n")))))
-
-(defun vc-status-tests--settle-here ()
-  "Wait until the view here has its answers."
-  (vc-status-tests--settle (current-buffer)))
 
 ;;;; Data safety (review of the first cut)
 
@@ -930,13 +925,7 @@ that holds the git whose command line has the word `hold' names, until
           (should (equal (plist-get (vc-status-worktrees-at-point) :branch) "agent/1"))
           (vc-status-copy)
           (should (equal (current-kill 0 t) "agent/1"))
-          (vc-status-visit)
-          (let ((deadline (+ (float-time) 20)))
-            (while (and (not (derived-mode-p 'vc-change-mode)) (< (float-time) deadline))
-              (accept-process-output nil 0.05)
-              (set-buffer (window-buffer (selected-window)))))
-          (should (derived-mode-p 'vc-change-mode))
-          (vc-status-tests--settle-here)
+          (vc-status-tests--visit-change)
           (should (equal (mapcar (lambda (s) (plist-get (romacs-section-data s) :file)) (romacs-sections-roots))
                          '("a.txt")))
           ;; Opening the linked worktree's status shows its Worktree linked header row.
