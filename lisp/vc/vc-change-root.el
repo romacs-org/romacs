@@ -35,12 +35,15 @@ The names come from the backend as the prompt shows, without waiting."
                          nil nil nil 'vc-change-revision-history)
       (vc-change-cancel stop))))
 
-(defun vc-change-check-root (root)
-  "ROOT, which a restored view is of, or an error saying it is no more."
-  (let ((name (abbreviate-file-name (directory-file-name root))))
+(defun vc-change-check-root (root backend)
+  "Signal why ROOT is no more the root of the BACKEND repository it was when
+a view of it was saved, if it is not: gone, or just inside another one."
+  (let ((name (abbreviate-file-name (directory-file-name root)))
+        (now (and (file-directory-p root) (vc-responsible-backend root t))))
     (cond ((not (file-directory-p root)) (error "%s no longer exists" name))
-          ((not (vc-responsible-backend root t)) (error "%s is no longer under version control" name))
-          (t root))))
+          ((not now) (error "%s is no longer under version control" name))
+          ((not (and (eq now backend) (file-equal-p (vc-call-backend now 'root root) root)))
+           (error "%s is no longer a %s repository of its own" name backend)))))
 
 (provide 'vc-change-root)
 ;;; vc-change-root.el ends here

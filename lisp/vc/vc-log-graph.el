@@ -720,7 +720,8 @@ without the rows between; any command meanwhile stays where it is."
             `((,vc-log-graph--root ,vc-log-graph--backend ,vc-log-graph--scope)
               :base ,vc-log-graph--base-scope :title ,vc-log-graph--title :spot ,(romacs-list-rows-spot))))
   :fill (pcase-lambda (`(,root ,backend ,scope) how)
-          (setq default-directory (vc-change-check-root root) vc-log-graph--root root
+          (vc-change-check-root root backend)
+          (setq default-directory root vc-log-graph--root root
                 vc-log-graph--backend backend vc-log-graph--scope scope
                 vc-log-graph--base-scope (plist-get how :base) vc-log-graph--title (plist-get how :title))
           (vc-log-graph-refresh (plist-get how :spot)))

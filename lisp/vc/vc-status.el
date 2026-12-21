@@ -752,7 +752,8 @@ a file's line, the full review dashboard, or toggle a section."
           (when-let* ((change vc-change--change))
             `((,(vc-change-root change) ,(vc-change-backend-name change)) :state ,(vc-status--state))))
   :fill (pcase-lambda (`(,root ,backend) _how)
-          (vc-status--set-up (vc-change-check-root root) backend)
+          (vc-change-check-root root backend)
+          (vc-status--set-up root backend)
           (vc-status-refresh))
   :refresh #'vc-status-refresh)
 

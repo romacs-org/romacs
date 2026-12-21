@@ -197,6 +197,47 @@ has what it was restored from."
           (should (string-search (if (derived-mode-p 'vc-log-graph-mode) "one" "b.txt") (buffer-string)))
           (should-not (romacs-desktop-view-recipe)))))))
 
+(defconst vc-desktop-tests--reads '(status change-resolve log-graph)
+  "The backend's functions a status, a change and a log are read by.")
+
+(defun vc-desktop-tests--restored (root read)
+  "ROOT's view read by READ, opened, saved and restored, unseen."
+  (let ((view (pcase read
+                ('status (vc-desktop-tests--status root))
+                ('change-resolve (vc-change-show root "HEAD" :worktree))
+                ('log-graph (vc-log-graph-show root nil)))))
+    (vc-desktop-tests--settle view)
+    (vc-desktop-tests--restart view)))
+
+(defun vc-desktop-tests--settle (view)
+  "Wait until VIEW, restored and shown, has been read."
+  (if (eq (buffer-local-value 'major-mode view) 'vc-log-graph-mode)
+      (vc-log-graph-tests--settle view)
+    (vc-status-tests--settle view)))
+
+(ert-deftest vc-desktop-views-never-turn-to-the-repository-around ()
+  "A nested repository that is gone is not the one it was in."
+  (vc-desktop-tests--with-repo
+    (let* ((nested (file-name-as-directory (expand-file-name "nested" root))) (git (expand-file-name ".git" nested)))
+      (make-directory nested)
+      (vc-status-tests--git nested "init" "-q" "-b" "main")
+      (dolist (option '(("user.name" "t") ("user.email" "t@t") ("commit.gpgsign" "false")))
+        (apply #'vc-status-tests--git nested "config" option))
+      (dolist (file '("a.txt" "b.txt")) (vc-status-tests--write nested file "own\n"))
+      (vc-status-tests--git nested "add" ".")
+      (vc-status-tests--git nested "commit" "-q" "-m" "own commit")
+      (let ((views (mapcar (lambda (read) (vc-desktop-tests--restored nested read)) vc-desktop-tests--reads)))
+        (rename-file git (concat git ".away"))
+        (dolist (view views)
+          (vc-desktop-tests--starting 0 (vc-desktop-tests--show view))
+          (vc-desktop-tests--explained view "no longer")
+          (should (equal (caar (romacs-desktop-view-save nil)) nested)))
+        (rename-file (concat git ".away") git)
+        (dolist (view views)
+          (with-current-buffer view (call-interactively (key-binding "g")))
+          (vc-desktop-tests--settle view)
+          (with-current-buffer view (should-not (romacs-desktop-view-recipe))))))))
+
 ;;;; Changes
 
 (ert-deftest vc-desktop-change-keeps-its-open-files-and-point ()
