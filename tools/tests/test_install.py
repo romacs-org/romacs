@@ -1636,6 +1636,19 @@ class MacInstallerTests(unittest.TestCase):
         self.install('--uninstall')
         self.assertFalse(app.is_symlink() or app.exists())
 
+    def test_finder_keeps_the_installed_data_home_unless_overridden(self):
+        data = self.home / "User's $data"
+        self.env['XDG_DATA_HOME'] = str(data)
+        self.install('--with-cef', '--no-mpv')
+        self.assertTrue((data / 'romacs/cef' / self.framework).is_dir())
+        app = self.home / 'Applications/Romacs.app'
+        program = app / 'Contents/MacOS/Romacs'
+        (app.resolve().parent / 'bin/romacs').write_text('#!/bin/sh\nprintenv XDG_DATA_HOME\n')
+        env = dict(HOME=str(self.home), PATH='/usr/bin:/bin')
+        self.assertEqual(subprocess.check_output([program], env=env, text=True), f'{data}\n')
+        env['XDG_DATA_HOME'] = '/override'
+        self.assertEqual(subprocess.check_output([program], env=env, text=True), '/override\n')
+
     def test_missing_homebrew_has_a_next_step(self):
         self.fonts[0].unlink()
         (self.bin / 'brew').unlink()

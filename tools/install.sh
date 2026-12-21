@@ -854,10 +854,15 @@ stage_mac_app() {
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+    printf '%s' "$data_home" >"$contents/data-home"
     cat >"$contents/MacOS/Romacs" <<'LAUNCH'
 #!/bin/sh
 set -e
 here=$(dirname "$(realpath "$0")")
+case ${XDG_DATA_HOME:-} in
+    /*) ;;
+    *) XDG_DATA_HOME=$(cat "$here/../data-home"); export XDG_DATA_HOME ;;
+esac
 cd "$HOME"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 exec "$here/../../../bin/romacs" "$@"
