@@ -1,6 +1,9 @@
-//! Proportional memory of live workers. Reading `smaps_rollup` walks a
+//! Memory of live workers: proportional set size on Linux, physical
+//! footprint on macOS (`host::process_pss`). Reading `smaps_rollup` walks a
 //! process's page tables, so the evaluator samples the pool off-thread
-//! after the first dispatch.
+//! after the first dispatch. A pool with live workers none of which could be read
+//! measures as None, apart from an empty pool's genuine zero; the Lisp
+//! primitives still see 0 for both.
 use super::{Isolates, Result, Worker};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -16,9 +19,21 @@ fn live_pid(worker: &Worker) -> Option<i32> {
     (worker.status.is_none() && worker.pid != 0).then_some(worker.pid)
 }
 
-/// A page shared by workers counts once across the sum.
+/// The sum over PIDS as READ measures them, skipping a worker that exited
+/// meanwhile. On Linux a page shared by workers counts once across the sum;
+/// macOS's footprint is not proportional, so its sum can overstate. None when there were workers but
+/// not one reading: accounting unavailable, not zero usage.
+fn measure(pids: impl Iterator<Item = i32>, read: impl Fn(i32) -> Option<u64>) -> Option<u64> {
+    let mut pids = pids.peekable();
+    if pids.peek().is_none() {
+        return Some(0);
+    }
+    pids.filter_map(read).reduce(u64::saturating_add)
+}
+
+/// The pool's kilobytes as the Lisp primitives see them: 0 when unavailable.
 fn kilobytes(pids: impl Iterator<Item = i32>) -> u64 {
-    pids.filter_map(crate::host::process_pss).sum()
+    measure(pids, crate::host::process_pss).unwrap_or(0)
 }
 
 impl PoolMemory {
@@ -61,5 +76,38 @@ impl Isolates {
         let _ = std::thread::Builder::new().name("romacs-pool-memory".into()).stack_size(64 * 1024).spawn(move || PoolMemory::sample(&sampler));
         self.pool_memory = Some(memory);
         total
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::measure;
+
+    fn read(pid: i32) -> Option<u64> {
+        match pid {
+            1 => Some(100),
+            2 => Some(0),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_empty_pool_is_a_genuine_zero() {
+        assert_eq!(measure(std::iter::empty(), read), Some(0));
+    }
+
+    #[test]
+    fn workers_read_as_zero_stay_zero() {
+        assert_eq!(measure([2, 2].into_iter(), read), Some(0));
+    }
+
+    #[test]
+    fn workers_none_of_which_read_are_unavailable() {
+        assert_eq!(measure([3, 4].into_iter(), read), None);
+    }
+
+    #[test]
+    fn an_unreadable_worker_is_skipped_from_the_sum() {
+        assert_eq!(measure([1, 3, 2, 1].into_iter(), read), Some(200));
     }
 }
