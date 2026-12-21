@@ -21,6 +21,7 @@
 (declare-function romacs--session-image-write "session_image.rs" (file form buffers))
 
 (defvar uniquify-managed)
+(defvar warm-restart--deferred)
 
 (defcustom warm-restart-buffer-properties '(hard)
   "Text properties carried with a buffer's text: those a mode cannot
@@ -218,14 +219,18 @@ secret's text starred (`warm-restart--strip')."
         library))))
 
 (defun warm-restart--common ()
-  "What every carried buffer records."
-  (list :id (warm-restart--buffer-id) :name (buffer-name) :mode major-mode
-        :library (warm-restart--library major-mode)
-        :directory default-directory :point (point) :mark (mark t) :mark-active (and mark-active t)
-        :mark-ring (mapcar #'marker-position (cl-remove-if-not #'marker-position mark-ring))
-        :read-only buffer-read-only :uniquify (and (bound-and-true-p uniquify-managed) t)
-        :narrowing (and (buffer-narrowed-p) (cons (point-min) (point-max)))
-        :minor-modes (warm-restart--minor-modes) :locals (warm-restart--locals)))
+  "Record live buffer state, keeping modes still waiting for first display.
+Until they run, the current mode and its locals are temporary."
+  (let ((pending (car (bound-and-true-p warm-restart--deferred))))
+    (list :id (warm-restart--buffer-id) :name (buffer-name)
+          :mode (if pending (plist-get pending :mode) major-mode)
+          :library (if pending (plist-get pending :library) (warm-restart--library major-mode))
+          :directory default-directory :point (point) :mark (mark t) :mark-active (and mark-active t)
+          :mark-ring (mapcar #'marker-position (cl-remove-if-not #'marker-position mark-ring))
+          :read-only buffer-read-only :uniquify (and (bound-and-true-p uniquify-managed) t)
+          :narrowing (and (buffer-narrowed-p) (cons (point-min) (point-max)))
+          :minor-modes (if pending (plist-get pending :minor-modes) (warm-restart--minor-modes))
+          :locals (if pending (plist-get pending :locals) (warm-restart--locals)))))
 
 (define-error 'warm-restart-secret "its text holds a secret")
 
