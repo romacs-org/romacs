@@ -60,7 +60,7 @@
   (car (romacs-eshell-columns-tests--nthcdr n list)))
 
 (defun romacs-eshell-columns-tests--instrumented ()
-  "Define the layout from em-ls.el source with counted list lookups."
+  "Return the layout from em-ls.el source with counted list lookups."
   (let* ((file (file-name-with-extension
                 (symbol-file 'eshell-ls-find-column-lengths 'defun) "el"))
          (form (with-temp-buffer
@@ -71,16 +71,15 @@
     (setq form (cl-subst 'romacs-eshell-columns-tests--nth 'nth
                          (cl-subst 'romacs-eshell-columns-tests--nthcdr
                                    'nthcdr form)))
-    (setcar (cdr form) 'romacs-eshell-columns-tests--counted-layout)
-    (eval form t)))
+    (eval (cons 'lambda (cddr form)) t)))
 
 (ert-deftest romacs-eshell-columns-walks-no-list-per-slot ()
-  (romacs-eshell-columns-tests--instrumented)
-  (let ((files (mapcar (lambda (i) (list (format "file-%06d" i)))
+  (let ((layout (romacs-eshell-columns-tests--instrumented))
+        (files (mapcar (lambda (i) (list (format "file-%06d" i)))
                        (number-sequence 1 512)))
         (romacs-eshell-columns-tests--steps 0))
     (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 80)))
-      (should (equal (romacs-eshell-columns-tests--counted-layout files)
+      (should (equal (funcall layout files)
                      (eshell-ls-find-column-lengths files))))
     (should (< romacs-eshell-columns-tests--steps (length files)))))
 
