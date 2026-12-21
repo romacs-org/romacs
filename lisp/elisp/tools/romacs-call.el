@@ -29,10 +29,22 @@ If LIMIT is given, omit longer signatures.  Never read documentation."
     (and (consp args) (or (null limit) (null (nthcdr limit args)))
          (proper-list-p args) (not (memq nil (mapcar #'symbolp args))) args)))
 
+(defconst romacs-call--thread-hint
+  "Romacs lacks GNU Lisp threads (VM2-THREAD1). For pure work on snapshot data \
+(VM2-ISOLATE), bind future to (isolate-spawn '(lambda (xs) (apply #'+ xs)) xs). \
+Pass data separately, never a closure. Keep live buffers and UI on the main VM. \
+Register (isolate-on-done future (lambda (done) (funcall callback (isolate-await done)))) \
+and return. Use thaw before modifying the result.")
+
+(dolist (name '(make-thread thread-join))
+  (put name 'romacs-lint-hint romacs-call--thread-hint))
+
 (defun romacs-call-hint (function)
   "Return the caller guidance declared on FUNCTION, if any."
   (let ((declared (get function 'romacs-lint-hint)))
-    (and (stringp declared) declared)))
+    (and (stringp declared)
+         (not (and (eq declared romacs-call--thread-hint) (fboundp function)))
+         declared)))
 
 (provide 'romacs-call)
 ;;; romacs-call.el ends here
