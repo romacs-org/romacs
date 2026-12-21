@@ -17,6 +17,7 @@ pub fn flags(mods: u8) -> u32 {
 /// The X11 keycode (evdev's plus 8) of the US-layout key with the Windows
 /// key code KEY, 0 for a key with none; Chromium reads the physical key
 /// (the DOM `code`) from it.
+#[cfg(target_os = "linux")]
 fn native_code(key: u16) -> i32 {
     const LETTERS: [i32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
     let evdev = match key {
@@ -35,10 +36,50 @@ fn native_code(key: u16) -> i32 {
     evdev + 8
 }
 
+/// Carbon virtual key codes (`Events.h`, `kVK_ANSI_*` and `kVK_*`). These
+/// identify physical keys, independent of the text supplied by Lisp.
+#[cfg(target_os = "macos")]
+fn native_code(key: u16) -> i32 {
+    const LETTERS: [i32; 26] = [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6];
+    const DIGITS: [i32; 10] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25];
+    const FUNCTIONS: [i32; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
+    match key {
+        0x41..=0x5A => LETTERS[usize::from(key - 0x41)],
+        0x30..=0x39 => DIGITS[usize::from(key - 0x30)],
+        0x70..=0x7B => FUNCTIONS[usize::from(key - 0x70)],
+        0x08 => 51, 0x09 => 48, 0x0D => 36, 0x1B => 53, 0x20 => 49,
+        0x21 => 116, 0x22 => 121, 0x23 => 119, 0x24 => 115,
+        0x25 => 123, 0x26 => 126, 0x27 => 124, 0x28 => 125, 0x2D => 114, 0x2E => 117,
+        0xBA => 41, 0xBB => 24, 0xBC => 43, 0xBD => 27, 0xBE => 47, 0xBF => 44, 0xC0 => 50,
+        0xDB => 33, 0xDC => 42, 0xDD => 30, 0xDE => 39,
+        _ => 0xFFFF,
+    }
+}
+
+/// `AppKit` gives even navigation keys a character (`NSEvent.h`). With
+/// both character fields empty CEF delivers key-up as a second key-down.
+/// These identities never generate a text event.
+#[cfg(target_os = "macos")]
+fn key_character(key: u16, text: u16) -> u16 {
+    if text != 0 { return text; }
+    match key {
+        0x08 => 0x7F, 0x1B => 0x1B,
+        0x21 => 0xF72C, 0x22 => 0xF72D, 0x23 => 0xF72B, 0x24 => 0xF729,
+        0x25 => 0xF702, 0x26 => 0xF700, 0x27 => 0xF703, 0x28 => 0xF701,
+        0x2D => 0xF727, 0x2E => 0xF728,
+        0x70..=0x7B => 0xF704 + (key - 0x70),
+        _ => key,
+    }
+}
+
 /// Press KEY with MODS on PAGE's HOST, typing TEXT.
 pub fn press(page: u64, host: &BrowserHost, key: u16, mods: u8, text: &str) {
     let units: Vec<u16> = text.encode_utf16().collect();
-    let character = match units.as_slice() { [unit] => *unit, _ => 0 };
+    let typed = match units.as_slice() { [unit] => *unit, _ => 0 };
+    #[cfg(target_os = "macos")]
+    let character = key_character(key, typed);
+    #[cfg(target_os = "linux")]
+    let character = typed;
     let mut event = KeyEvent {
         type_: KeyEventType::RAWKEYDOWN,
         modifiers: flags(mods),
@@ -49,7 +90,7 @@ pub fn press(page: u64, host: &BrowserHost, key: u16, mods: u8, text: &str) {
         ..KeyEvent::default()
     };
     host.send_key_event(Some(&event));
-    if character != 0 {
+    if typed != 0 {
         event.type_ = KeyEventType::CHAR;
         host.send_key_event(Some(&event));
     } else if !text.is_empty() {
