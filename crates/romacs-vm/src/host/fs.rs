@@ -229,6 +229,13 @@ pub fn random_source() -> io::Result<Input> {
     File::open("/dev/urandom").map(|file| Input(file, None, None))
 }
 
+impl io::Read for Input {
+    // HOST(block): buffered readers use the same counted, captured input as direct reads
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        Self::read(self, buffer)
+    }
+}
+
 impl Input {
     /// fstat.
     ///

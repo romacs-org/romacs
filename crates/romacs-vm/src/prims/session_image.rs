@@ -15,18 +15,25 @@
 use super::{Fault, Leaf, Value};
 use crate::prim::leaf::io_text;
 use crate::host;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8] = b"ROMACS-SESSION 1\n";
 
-/// One part's bytes and whether they are multibyte internal text.
+/// Validated text ready to move into a Lisp string. Multibyte parts
+/// carry the character count and UTF-8 validity from validation.
 #[derive(Debug)]
-struct Part<'a> { bytes: &'a [u8], multibyte: bool }
+struct Part {
+    bytes: Vec<u8>,
+    multibyte: Option<(usize, bool)>,
+}
 
-impl Part<'_> {
-    fn string(&self, cx: &mut Leaf<'_>) -> Value {
-        cx.make_string(crate::data::StrBytes::from_slice(self.bytes), self.multibyte)
+impl Part {
+    fn string(self, cx: &mut Leaf<'_>) -> Value {
+        match self.multibyte {
+            Some((chars, utf8)) => cx.make_multibyte_string(self.bytes, chars, utf8),
+            None => cx.make_string(self.bytes, false),
+        }
     }
 }
 
@@ -99,48 +106,126 @@ fn session_image_write(cx, file: Value, form: Value, buffers: Value) {
     size.and_then(Value::fixnum).ok_or_else(|| Fault::Error("session image size exceeds fixnum range".into()))
 }}
 
-/// The parts of image BYTES, or why it is not one.
-fn parts(bytes: &[u8]) -> std::result::Result<Vec<Part<'_>>, String> {
-    let rest = bytes.strip_prefix(MAGIC).ok_or("not a session image")?;
-    let end = rest.windows(2).position(|w| w == b"\n\n").ok_or("truncated header")?;
-    let mut lengths = Vec::new();
-    for line in rest[..end].split(|&b| b == b'\n') {
-        let line = std::str::from_utf8(line).map_err(|_| "bad header line")?;
-        let mut words = line.split(' ');
-        let (kind, len, multibyte, digest) = (words.next(), words.next(), words.next(), words.next());
-        let len: usize = len.and_then(|n| n.parse().ok()).ok_or("bad part length")?;
-        let multibyte = match multibyte { Some("1") => true, Some("0") => false, _ => return Err("bad part flag".into()) };
-        let digest = digest.ok_or("part without a digest")?;
-        let expected = if lengths.is_empty() { "FORM" } else { "BLOB" };
-        if kind != Some(expected) || words.next().is_some() { return Err(format!("bad header line {line:?}")); }
-        lengths.push((len, multibyte, digest));
-    }
-    let mut data = &rest[end + 2..];
-    let mut out = Vec::with_capacity(lengths.len());
-    for (len, multibyte, digest) in lengths {
-        if data.len() < len { return Err("truncated image".into()); }
-        let (part, tail) = data.split_at(len);
-        if sha1(part) != digest { return Err(format!("part {} differs from its digest", out.len())); }
-        if multibyte && !internal(part) { return Err(format!("part {} is not internal text", out.len())); }
-        out.push(Part { bytes: part, multibyte });
-        data = tail;
-    }
-    if !data.is_empty() { return Err("trailing bytes after the last part".into()); }
-    Ok(out)
+/// A header line with a 20-digit length needs at most 69 bytes.
+const LINE_LIMIT: u64 = 80;
+const CHUNK: usize = 1024 * 1024;
+
+struct Entry {
+    len: usize,
+    multibyte: bool,
+    digest: [u8; 40],
 }
 
-/// Whether BYTES is text in GNU's internal multibyte form, as a string
-/// made of it needs.
-fn internal(bytes: &[u8]) -> bool {
-    if std::str::from_utf8(bytes).is_ok() { return true; }
+enum ReadError {
+    File(String),
+    Quit(Fault),
+}
+
+impl From<std::io::Error> for ReadError {
+    fn from(error: std::io::Error) -> Self { Self::File(io_text(&error)) }
+}
+
+impl From<&str> for ReadError {
+    fn from(reason: &str) -> Self { Self::File(reason.into()) }
+}
+
+fn entry(line: &[u8], expected: &str) -> Result<Entry, ReadError> {
+    let line = std::str::from_utf8(line).map_err(|_| "bad header line")?;
+    let mut words = line.split(' ');
+    if words.next() != Some(expected) { return Err("bad header line".into()); }
+    let len = words.next().and_then(|n| n.parse().ok()).ok_or("bad part length")?;
+    let multibyte = match words.next() {
+        Some("1") => true, Some("0") => false, _ => return Err("bad part flag".into()),
+    };
+    let digest = words.next().ok_or("part without a digest")?.as_bytes().try_into().map_err(|_| "bad digest")?;
+    if words.next().is_some() { return Err("bad header line".into()); }
+    Ok(Entry { len, multibyte, digest })
+}
+
+/// Charge both header and payload against the open file before reserving
+/// any payload. A declared length alone must never size an allocation.
+fn entries(input: &mut impl BufRead, size: u64, poll: &mut impl FnMut() -> Result<(), ReadError>) -> Result<Vec<Entry>, ReadError> {
+    let mut magic = [0; MAGIC.len()];
+    input.read_exact(&mut magic)?;
+    if magic != MAGIC { return Err("not a session image".into()); }
+    let mut left = size.checked_sub(MAGIC.len() as u64).ok_or("truncated header")?;
+    let mut entries = Vec::new();
+    let mut line = Vec::new();
+    loop {
+        if entries.len().is_multiple_of(512) { poll()?; }
+        line.clear();
+        let n = input.by_ref().take(LINE_LIMIT).read_until(b'\n', &mut line)?;
+        if line.pop() != Some(b'\n') { return Err("truncated header".into()); }
+        left = left.checked_sub(n as u64).ok_or("truncated image")?;
+        if line.is_empty() { break; }
+        let item = entry(&line, if entries.is_empty() { "FORM" } else { "BLOB" })?;
+        left = left.checked_sub(item.len as u64).ok_or("truncated image")?;
+        entries.push(item);
+    }
+    if entries.is_empty() { return Err("no form".into()); }
+    if left != 0 { return Err("trailing bytes after the last part".into()); }
+    Ok(entries)
+}
+
+fn read_parts(input: &mut impl BufRead, size: u64, mut poll: impl FnMut() -> Result<(), ReadError>) -> Result<Vec<Part>, ReadError> {
+    use sha1::Digest;
+    let entries = entries(input, size, &mut poll)?;
+    let mut parts = Vec::with_capacity(entries.len());
+    for (index, item) in entries.into_iter().enumerate() {
+        poll()?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(item.len).map_err(|_| "session image part too large")?;
+        let mut hash = sha1::Sha1::new();
+        for start in (0..item.len).step_by(CHUNK) {
+            if start != 0 { poll()?; }
+            bytes.resize((start + CHUNK).min(item.len), 0);
+            let block = &mut bytes[start..];
+            input.read_exact(block)?;
+            hash.update(block);
+        }
+        if crate::digest::hex(&hash.finalize()).as_bytes() != item.digest {
+            return Err(ReadError::File(format!("part {index} differs from its digest")));
+        }
+        let multibyte = if item.multibyte { Some(internal(&bytes, index, &mut poll)?) } else { None };
+        parts.push(Part { bytes, multibyte });
+    }
+    // The file could have grown since stat, even within the read-ahead buffer.
+    if !input.fill_buf()?.is_empty() { return Err("trailing bytes after the last part".into()); }
+    Ok(parts)
+}
+
+/// Validate and count once, including GNU's non-UTF-8 internal characters.
+fn internal(bytes: &[u8], index: usize, poll: &mut impl FnMut() -> Result<(), ReadError>) -> Result<(usize, bool), ReadError> {
+    const BLOCK: usize = 64 * 1024;
     let mut rest = bytes;
+    let mut count = 0;
+    let mut utf8 = true;
     while !rest.is_empty() {
-        match crate::lstring::decode_char(rest) {
-            Some((_, width)) if width > 0 => rest = &rest[width..],
-            _ => return false,
+        poll()?;
+        // An internal character has at most four continuation bytes.
+        // Bound the lookback even on a run of invalid continuations.
+        let mut end = rest.len().min(BLOCK);
+        while end > BLOCK - 4 && rest.get(end).is_some_and(|b| b & 0xc0 == 0x80) {
+            end -= 1;
+        }
+        let (mut block, tail) = rest.split_at(end);
+        rest = tail;
+        if block.is_ascii() {
+            count += block.len();
+        } else if let Ok(text) = std::str::from_utf8(block) {
+            count += text.chars().count();
+        } else {
+            utf8 = false;
+            while !block.is_empty() {
+                let Some((_, width)) = crate::lstring::decode_char(block) else {
+                    return Err(ReadError::File(format!("part {index} is not internal text")));
+                };
+                block = &block[width..];
+                count += 1;
+            }
         }
     }
-    true
+    Ok((count, utf8))
 }
 
 // Read the session image FILE: (FORM . BLOBS), FORM the printed plist as a
@@ -149,11 +234,17 @@ defsubr! { name = "romacs--session-image-read", gnu = "romacs:session-image", ef
 fn session_image_read(cx, file: Value) {
     let path = cx.file_name_path(file)?;
     let fail = |cx: &mut Leaf<'_>, message: &str| file_fault(cx, "Reading session image", file, message);
-    let bytes = host::read_file(&path).map_err(|e| fail(cx, &io_text(&e)))?;
-    let parts = parts(&bytes).map_err(|reason| fail(cx, &reason))?;
-    let (form, blobs) = parts.split_first().ok_or_else(|| fail(cx, "no form"))?;
-    let form = form.string(cx);
-    let blobs = blobs.iter().map(|part| part.string(cx)).collect();
+    let input = host::open_input(&path, 0).map_err(|e| fail(cx, &io_text(&e)))?;
+    let size = input.stat().map_err(|e| fail(cx, &io_text(&e)))?.len();
+    let parts = cx.quittable(|cx| {
+        read_parts(&mut BufReader::new(input), size, || cx.native_poll().map_err(ReadError::Quit)).map_err(|error| match error {
+            ReadError::File(reason) => fail(cx, &reason),
+            ReadError::Quit(fault) => fault,
+        })
+    })?;
+    let mut parts = parts.into_iter();
+    let form = parts.next().ok_or_else(|| fail(cx, "no form"))?.string(cx);
+    let blobs = parts.map(|part| part.string(cx)).collect();
     let blobs = cx.vector_from(blobs);
     Ok(cx.cons(form, blobs))
 }}
@@ -168,6 +259,14 @@ mod tests {
         out
     }
 
+    fn parts(bytes: &[u8]) -> Result<Vec<Part>, String> {
+        let mut input = bytes;
+        read_parts(&mut input, bytes.len() as u64, || Ok(())).map_err(|error| match error {
+            ReadError::File(reason) => reason,
+            ReadError::Quit(_) => panic!("unexpected quit"),
+        })
+    }
+
     #[test]
     fn parts_round_trip_and_refuse_damage() {
         let raw = [b'a', 0xC1, 0xBF, b'z'];
@@ -177,8 +276,10 @@ mod tests {
         assert_eq!(read.len(), 4);
         assert_eq!(read[0].bytes, b"(:schema 1)");
         assert_eq!(read[1].bytes, "λ\n".as_bytes());
-        assert!(!read[2].multibyte && read[2].bytes == [0xff, 0x00]);
+        assert!(read[2].multibyte.is_none() && read[2].bytes == [0xff, 0x00]);
         assert_eq!(read[3].bytes, raw);
+        assert_eq!(read[1].multibyte, Some((2, true)));
+        assert_eq!(read[3].multibyte, Some((3, false)));
         assert!(parts(&whole[..whole.len() - 1]).unwrap_err().contains("truncated"));
         let mut longer = whole.clone();
         longer.push(b'x');
@@ -190,5 +291,80 @@ mod tests {
         flipped[last] ^= 1;
         assert!(parts(&flipped).unwrap_err().contains("digest"), "a same-length corruption is refused");
         assert!(parts(b"ROMACS-SESSION 2\n").is_err());
+    }
+
+    #[test]
+    fn refuses_hostile_lengths_and_malformed_headers() {
+        let huge = header(&[("FORM", usize::MAX, true, sha1(b""))]);
+        assert!(parts(&huge).unwrap_err().contains("truncated"));
+        let mut long = MAGIC.to_vec();
+        long.extend_from_slice(&[b'x'; 200]);
+        let mut input = &long[..];
+        assert!(read_parts(&mut input, long.len() as u64, || Ok(())).is_err());
+        assert_eq!(input.len() as u64, 200 - LINE_LIMIT);
+        assert!(parts(&header(&[])).is_err());
+        assert!(parts(&image(&[("BLOB", b"", false)])).is_err());
+        assert!(parts(&image(&[("FORM", b"", true), ("FORM", b"", true)])).is_err());
+        assert!(parts(&image(&[("FORM", b"", true), ("BLOB", b"", false)])).is_ok());
+    }
+
+    #[test]
+    fn exact_eof_even_when_the_file_changes_after_stat() {
+        let mut whole = image(&[("FORM", b"()", true)]);
+        let size = whole.len() as u64;
+        let mut short = &whole[..whole.len() - 1];
+        assert!(read_parts(&mut short, size, || Ok(())).is_err());
+        whole.push(0);
+        let mut input = BufReader::new(&whole[..]);
+        assert!(matches!(read_parts(&mut input, size, || Ok(())), Err(ReadError::File(e)) if e.contains("trailing")));
+    }
+
+    #[test]
+    fn quit_between_blocks_and_validate_split_characters() {
+        let mut bytes = vec![b'a'; CHUNK - 1];
+        bytes.extend_from_slice("λ".as_bytes());
+        let whole = image(&[("FORM", b"", true), ("BLOB", &bytes, true)]);
+        let mut input = &whole[..];
+        let mut polls = 0;
+        let result = read_parts(&mut input, whole.len() as u64, || {
+            polls += 1;
+            if polls == 4 { Err(ReadError::Quit(Fault::Escape)) } else { Ok(()) }
+        });
+        assert!(matches!(result, Err(ReadError::Quit(Fault::Escape))));
+        assert_eq!(input.len(), 1);
+        let read = parts(&whole).unwrap();
+        assert_eq!(read[1].bytes, bytes);
+        assert_eq!(read[1].multibyte, Some((CHUNK, true)));
+    }
+
+    #[test]
+    fn primitive_preserves_byte_modes_and_refuses_a_bad_last_blob() -> crate::Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session");
+        let mut bytes = image(&[("FORM", b"()", true), ("BLOB", &[0xff], false), ("BLOB", &[0xc1, 0xbf], true)]);
+        std::fs::write(&file, &bytes).unwrap();
+        let mut vm = crate::Vm::new();
+        let read = format!("(romacs--session-image-read {file:?})");
+        let check = format!("(let ((image {read}))
+            (let ((a (aref (cdr image) 0)) (b (aref (cdr image) 1)))
+              (list (car image) (length (cdr image)) (aref a 0) (length b) (string-bytes b) (aref b 0))))");
+        assert_eq!(vm.eval_source(&check)?.display()?, r#"("()" 2 255 1 2 4194303)"#);
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&file, bytes).unwrap();
+        let refuse = format!("(condition-case nil {read} (file-error 'refused))");
+        assert_eq!(vm.eval_source(&refuse)?.display()?, "refused");
+        Ok(())
+    }
+
+    #[test]
+    fn quit_during_valid_multibyte_text_validation() {
+        let text = "€".repeat(CHUNK);
+        let mut polls = 0;
+        let result = internal(text.as_bytes(), 1, &mut || {
+            polls += 1;
+            if polls == 3 { Err(ReadError::Quit(Fault::Escape)) } else { Ok(()) }
+        });
+        assert!(matches!(result, Err(ReadError::Quit(Fault::Escape))));
+        assert!(matches!(internal(text.as_bytes(), 1, &mut || Ok(())), Ok((CHUNK, true))));
     }
 }
