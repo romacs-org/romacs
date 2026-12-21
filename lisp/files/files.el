@@ -1664,8 +1664,8 @@ PREV-DIRS as `file-truename' takes them."
 	    (setq dirfile (directory-file-name dir))
 	    ;; If these are equal, we have the (or a) root directory.
 	    (or (string= dir dirfile)
-		(and (file-name-case-insensitive-p dir)
-		     (string-equal-ignore-case dir dirfile))
+		(and (string-equal-ignore-case dir dirfile)
+		     (file-name-case-insensitive-p dir))
 		;; If this is the same dir we last got the truename for,
 		;; save time--don't recalculate.
 		(if (assoc dir (car prev-dirs))
@@ -2343,6 +2343,48 @@ this function prepends a \"|\" to the final result if necessary."
   "Regexp matching the user's homedir at the beginning of file name.
 The value includes abbreviation according to `directory-abbrev-alist'.")
 
+(defun files--abbreviate (filename)
+  "FILENAME as `abbreviate-file-name' shortens it, under `case-fold-search'."
+  ;; If any elt of directory-abbrev-alist matches this name,
+  ;; abbreviate accordingly.
+  (setq filename (directory-abbrev-apply filename))
+
+  ;; Compute and save the abbreviated homedir name.
+  ;; We defer computing this until the first time it's needed, to
+  ;; give time for directory-abbrev-alist to be set properly.
+  (unless abbreviated-home-dir
+    (put 'abbreviated-home-dir 'home (expand-file-name "~"))
+    (setq abbreviated-home-dir
+          (directory-abbrev-make-regexp
+           (let ((abbreviated-home-dir "\\`\\'.")) ;Impossible regexp.
+             (abbreviate-file-name
+              (get 'abbreviated-home-dir 'home))))))
+
+  ;; If FILENAME starts with the abbreviated homedir,
+  ;; and ~ hasn't changed since abbreviated-home-dir was set,
+  ;; make it start with `~' instead.
+  ;; If ~ has changed, we ignore abbreviated-home-dir rather than
+  ;; invalidating it, on the assumption that a change in HOME
+  ;; is likely temporary (eg for testing).
+  ;; FIXME Is it even worth caching abbreviated-home-dir?
+  ;; Ref: https://debbugs.gnu.org/19657#20
+  (let (mb1)
+    (if (and (string-match abbreviated-home-dir filename)
+             (setq mb1 (match-beginning 1))
+             ;; If the home dir is just /, don't change it.
+             (not (and (= (match-end 0) 1)
+                       (= (aref filename 0) ?/)))
+             ;; MS-DOS root directories can come with a drive letter;
+             ;; Novell Netware allows drive letters beyond `Z:'.
+             (not (and (memq system-type '(ms-dos windows-nt cygwin))
+                       (string-match "\\`[a-zA-`]:/\\'" filename)))
+             (equal (get 'abbreviated-home-dir 'home)
+                    (expand-file-name "~")))
+        (setq filename
+              (concat "~"
+                      (substring filename mb1))))
+    filename))
+
 (defun abbreviate-file-name (filename)
   "Return a version of FILENAME shortened using `directory-abbrev-alist'.
 This also substitutes \"~\" for the user's home directory (unless the
@@ -2358,46 +2400,8 @@ started Emacs, set `abbreviated-home-dir' to nil so it will be recalculated)."
     (if-let* ((handler (find-file-name-handler filename 'abbreviate-file-name)))
         (funcall handler 'abbreviate-file-name filename)
       ;; Avoid treating /home/foo as /home/Foo during `~' substitution.
-      (let ((case-fold-search (file-name-case-insensitive-p filename)))
-        ;; If any elt of directory-abbrev-alist matches this name,
-        ;; abbreviate accordingly.
-        (setq filename (directory-abbrev-apply filename))
-
-        ;; Compute and save the abbreviated homedir name.
-        ;; We defer computing this until the first time it's needed, to
-        ;; give time for directory-abbrev-alist to be set properly.
-        (unless abbreviated-home-dir
-          (put 'abbreviated-home-dir 'home (expand-file-name "~"))
-          (setq abbreviated-home-dir
-                (directory-abbrev-make-regexp
-                 (let ((abbreviated-home-dir "\\`\\'.")) ;Impossible regexp.
-                   (abbreviate-file-name
-                    (get 'abbreviated-home-dir 'home))))))
-
-        ;; If FILENAME starts with the abbreviated homedir,
-        ;; and ~ hasn't changed since abbreviated-home-dir was set,
-        ;; make it start with `~' instead.
-        ;; If ~ has changed, we ignore abbreviated-home-dir rather than
-        ;; invalidating it, on the assumption that a change in HOME
-        ;; is likely temporary (eg for testing).
-        ;; FIXME Is it even worth caching abbreviated-home-dir?
-        ;; Ref: https://debbugs.gnu.org/19657#20
-        (let (mb1)
-          (if (and (string-match abbreviated-home-dir filename)
-                   (setq mb1 (match-beginning 1))
-                   ;; If the home dir is just /, don't change it.
-                   (not (and (= (match-end 0) 1)
-                             (= (aref filename 0) ?/)))
-                   ;; MS-DOS root directories can come with a drive letter;
-                   ;; Novell Netware allows drive letters beyond `Z:'.
-                   (not (and (memq system-type '(ms-dos windows-nt cygwin))
-                             (string-match "\\`[a-zA-`]:/\\'" filename)))
-                   (equal (get 'abbreviated-home-dir 'home)
-                          (expand-file-name "~")))
-              (setq filename
-                    (concat "~"
-                            (substring filename mb1))))
-          filename)))))
+      (file-name-call-with-case-fold
+       filename (lambda () (files--abbreviate filename))))))
 
 (defun find-buffer-visiting (filename &optional predicate)
   "Return the buffer visiting file FILENAME (a string).
@@ -3562,8 +3566,6 @@ extra checks should be done."
   (if buffer-file-name
       (let ((name buffer-file-name)
             (remote-id (file-remote-p buffer-file-name))
-            (case-insensitive-p (file-name-case-insensitive-p
-                                 buffer-file-name))
             was-set)
         ;; Remove backup-suffixes from file name.
         (setq name (file-name-sans-versions name))
@@ -3571,8 +3573,11 @@ extra checks should be done."
         (when (and (stringp remote-id)
                    (string-match (regexp-quote remote-id) name))
           (setq name (substring name (match-end 0))))
-        (dolist (mode (set-auto-mode--matching-alist-modes
-                       alist name case-insensitive-p))
+        (dolist (mode (file-name-call-with-case-fold
+                       buffer-file-name
+                       (lambda ()
+                         (set-auto-mode--matching-alist-modes
+                          alist name case-fold-search))))
           (if (and dir-local
                    (not (set-auto-mode--dir-local-valid-p mode)))
               (message "Ignoring invalid mode `%S'" mode)
@@ -5936,6 +5941,50 @@ Uses `backup-directory-alist' in the same way as
   "Return number of names file FILENAME has."
   (car (cdr (file-attributes filename))))
 
+(defun files--relative-name (filename directory fold-case)
+  "FILENAME relative to DIRECTORY, both absolute and on one machine.
+FOLD-CASE non-nil means compare them ignoring case."
+  (if ;; Test for different filesystems on DOS/Windows
+      (and
+       ;; Should `cygwin' really be included here?  --stef
+       (memq system-type '(ms-dos cygwin windows-nt))
+       (or
+        ;; Test for different drive letters
+        (not (eq t (compare-strings filename 0 2 directory 0 2 fold-case)))
+        ;; Test for UNCs on different servers
+        (not (string-equal-ignore-case
+              (if (string-match "\\`//\\([^:/]+\\)/" filename)
+                  (match-string 1 filename)
+                ;; Windows file names cannot have ? in
+                ;; them, so use that to detect when
+                ;; neither FILENAME nor DIRECTORY is a
+                ;; UNC.
+                "?")
+              (if (string-match "\\`//\\([^:/]+\\)/" directory)
+                  (match-string 1 directory)
+                "?")))))
+      filename
+    (let ((ancestor ".")
+          (filename-dir (file-name-as-directory filename)))
+      (while (not
+              (or (string-prefix-p directory filename-dir fold-case)
+                  (string-prefix-p directory filename fold-case)))
+        (setq directory (file-name-directory (substring directory 0 -1))
+              ancestor (if (equal ancestor ".")
+                           ".."
+                         (concat "../" ancestor))))
+      ;; Now ancestor is empty, or .., or ../.., etc.
+      (if (string-prefix-p directory filename fold-case)
+          ;; We matched within FILENAME's directory part.
+          ;; Add the rest of FILENAME onto ANCESTOR.
+          (let ((rest (substring filename (length directory))))
+            (if (and (equal ancestor ".") (not (equal rest "")))
+                ;; But don't bother with ANCESTOR if it would give us `./'.
+                rest
+              (concat (file-name-as-directory ancestor) rest)))
+        ;; We matched FILENAME's directory equivalent.
+        ancestor))))
+
 (defun file-relative-name (filename &optional directory)
   "Convert FILENAME to be relative to DIRECTORY (default: `default-directory').
 This function returns a relative file name that is equivalent to FILENAME
@@ -5949,61 +5998,20 @@ on a DOS/Windows machine, it returns FILENAME in expanded form."
 	  (file-name-as-directory (expand-file-name (or directory
 							default-directory))))
     (setq filename (expand-file-name filename))
-    (let ((fremote (file-remote-p filename))
-	  (dremote (file-remote-p directory))
-	  (fold-case (or (file-name-case-insensitive-p filename)
-			 ;; During bootstrap, it can happen that
-                         ;; `read-file-name-completion-ignore-case' is
-                         ;; not defined yet.
-                         ;; FIXME: `read-file-name-completion-ignore-case' is
-                         ;; a user-config which we shouldn't trust to reflect
-                         ;; the actual file system's semantics.
-			 (and (boundp 'read-file-name-completion-ignore-case)
-			      read-file-name-completion-ignore-case))))
-      (if ;; Conditions for separate trees
-	  (or
-	   ;; Test for different filesystems on DOS/Windows
-	   (and
-	    ;; Should `cygwin' really be included here?  --stef
-	    (memq system-type '(ms-dos cygwin windows-nt))
-	    (or
-	     ;; Test for different drive letters
-	     (not (eq t (compare-strings filename 0 2 directory 0 2 fold-case)))
-	     ;; Test for UNCs on different servers
-	     (not (string-equal-ignore-case
-		   (if (string-match "\\`//\\([^:/]+\\)/" filename)
-		       (match-string 1 filename)
-		     ;; Windows file names cannot have ? in
-		     ;; them, so use that to detect when
-		     ;; neither FILENAME nor DIRECTORY is a
-		     ;; UNC.
-		     "?")
-		   (if (string-match "\\`//\\([^:/]+\\)/" directory)
-		       (match-string 1 directory)
-		     "?")))))
-	   ;; Test for different remote file system identification
-	   (not (equal fremote dremote)))
-	  filename
-        (let ((ancestor ".")
-	      (filename-dir (file-name-as-directory filename)))
-          (while (not
-		  (or (string-prefix-p directory filename-dir fold-case)
-		      (string-prefix-p directory filename fold-case)))
-            (setq directory (file-name-directory (substring directory 0 -1))
-		  ancestor (if (equal ancestor ".")
-			       ".."
-			     (concat "../" ancestor))))
-          ;; Now ancestor is empty, or .., or ../.., etc.
-          (if (string-prefix-p directory filename fold-case)
-	      ;; We matched within FILENAME's directory part.
-	      ;; Add the rest of FILENAME onto ANCESTOR.
-	      (let ((rest (substring filename (length directory))))
-		(if (and (equal ancestor ".") (not (equal rest "")))
-		    ;; But don't bother with ANCESTOR if it would give us `./'.
-		    rest
-		  (concat (file-name-as-directory ancestor) rest)))
-            ;; We matched FILENAME's directory equivalent.
-            ancestor))))))
+    (cond
+     ((not (equal (file-remote-p filename) (file-remote-p directory)))
+      filename)
+     ;; During bootstrap, it can happen that
+     ;; `read-file-name-completion-ignore-case' is not defined yet.
+     ;; FIXME: `read-file-name-completion-ignore-case' is
+     ;; a user-config which we shouldn't trust to reflect
+     ;; the actual file system's semantics.
+     ((bound-and-true-p read-file-name-completion-ignore-case)
+      (files--relative-name filename directory t))
+     (t
+      (file-name-call-with-case-fold
+       filename
+       (lambda () (files--relative-name filename directory case-fold-search)))))))
 
 (defun save-buffer (&optional arg)
   "Save current buffer in visited file if modified.

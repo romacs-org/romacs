@@ -1865,14 +1865,16 @@ files.")
 
 (defun auto-coding-alist-lookup (filename)
   "Return the coding system specified by `auto-coding-alist' for FILENAME."
-  (let ((alist auto-coding-alist)
-	(case-fold-search (file-name-case-insensitive-p filename))
-	coding-system)
-    (while (and alist (not coding-system))
-      (if (string-match (car (car alist)) filename)
-	  (setq coding-system (cdr (car alist)))
-	(setq alist (cdr alist))))
-    coding-system))
+  (file-name-call-with-case-fold
+   filename
+   (lambda ()
+     (let ((alist auto-coding-alist)
+	   coding-system)
+       (while (and alist (not coding-system))
+	 (if (string-match (car (car alist)) filename)
+	     (setq coding-system (cdr (car alist)))
+	   (setq alist (cdr alist))))
+       coding-system))))
 
 (put 'enable-character-translation 'permanent-local t)
 (put 'enable-character-translation 'safe-local-variable	#'booleanp)

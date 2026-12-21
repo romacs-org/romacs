@@ -6247,6 +6247,20 @@ See also `string-equal'."
   (declare (side-effect-free t))
   (eq t (compare-strings string1 0 nil string2 0 nil t)))
 
+(defun file-name-call-with-case-fold (filename function)
+  "Call FUNCTION with `case-fold-search' as FILENAME's file system has it.
+That is t where the file system ignores case, else nil.  Asking the file
+system can wait for the disk, so FUNCTION is first called with
+`case-fold-search' nil and then t, and `file-name-case-insensitive-p' is
+asked only when the two results are not `equal'.  FUNCTION must
+therefore have no effect that calling it twice would repeat."
+  (let ((exact (let ((case-fold-search nil)) (funcall function)))
+        (folded (let ((case-fold-search t)) (funcall function))))
+    (if (or (equal exact folded)
+            (not (file-name-case-insensitive-p filename)))
+        exact
+      folded)))
+
 (defun string-prefix-p (prefix string &optional ignore-case)
   "Return non-nil if STRING begins with PREFIX.
 PREFIX should be a string; the function returns non-nil if the

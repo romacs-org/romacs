@@ -191,6 +191,7 @@ const CODING_FORMS: &[(&str, &[&str])] = &[
     ]),
     ("subr", &[
         "(defun caar", "(defmacro ignore-errors", "(defsubst string-match-p", "(defun ensure-list",
+        "(defun file-name-call-with-case-fold",
     ]),
     ("files", &[
         "(defvar find-file-literally", "(put 'find-file-literally",
