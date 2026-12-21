@@ -9,13 +9,11 @@
 ;;; Code:
 
 (require 'romacs-browser-view)
+(require 'romacs-desktop-view)
 (require 'romacs-browser-popup)
 (require 'romacs-browser-zoom)
 
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
-
-(defvar warm-restart-passive)
-(defvar warm-restart-activate-functions)
 
 (defcustom romacs-browser-restore-pages t
   "Whether to save and reopen regular browser pages across restarts.
@@ -67,7 +65,6 @@ Check page titles too, since they become saved buffer names."
 (defun romacs-browser--open-pending ()
   "Open the saved page here once.
 Leave a failed start for `romacs-browser-reload'."
-  (remove-hook 'window-buffer-change-functions #'romacs-browser--open-shown t)
   (condition-case err
       (progn
         (romacs-browser-view-open romacs-browser--pending-url
@@ -82,21 +79,6 @@ Leave a failed start for `romacs-browser-reload'."
       (concat (error-message-string err)
               (substitute-command-keys "  \\[romacs-browser-reload] tries again."))))))
 
-(defun romacs-browser--open-shown (window)
-  "Open this buffer's pending page if WINDOW now displays it."
-  (when (and romacs-browser--pending-url (window-live-p window)
-             (eq (window-buffer window) (current-buffer)))
-    (romacs-browser--open-pending)))
-
-(defun romacs-browser--activate (buffer)
-  "Open BUFFER's page if shown, otherwise wait for its first window."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (when romacs-browser--pending-url
-        (if-let* ((window (get-buffer-window buffer t)))
-            (romacs-browser--open-shown window)
-          (add-hook 'window-buffer-change-functions #'romacs-browser--open-shown nil t))))))
-
 (defun romacs-browser--defer-page (buffer url zoom)
   "Prepare BUFFER to load URL at ZOOM when active and shown."
   (with-current-buffer buffer
@@ -104,10 +86,9 @@ Leave a failed start for `romacs-browser-reload'."
     (when (and (numberp zoom) (<= -5 zoom 5))
       (setq romacs-browser--zoom-level zoom)
       (add-hook 'romacs-browser-page-functions #'romacs-browser--restore-zoom nil t))
-    (romacs-browser-view-gone "Waiting to open this page."))
-  (if (bound-and-true-p warm-restart-passive)
-      (push (lambda () (romacs-browser--activate buffer)) warm-restart-activate-functions)
-    (romacs-browser--activate buffer)))
+    (romacs-browser-view-gone "Waiting to open this page.")
+    (romacs-desktop-view-when-shown
+     (lambda () (when romacs-browser--pending-url (romacs-browser--open-pending))))))
 
 (provide 'romacs-browser-desktop)
 ;;; romacs-browser-desktop.el ends here
