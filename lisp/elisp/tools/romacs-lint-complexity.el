@@ -99,7 +99,9 @@
 (defun romacs-lint-complexity--advance-p (form next)
   "Does NEXT move the cursor to the end of the chunk just processed?"
   (and (memq (car form) '(nconc buffer-substring buffer-substring-no-properties))
-       (symbolp (cadr form)) (nth 2 form) (symbolp (nth 2 form)) (null (nthcdr 3 form))
+       (symbolp (cadr form)) (nth 2 form) (null (nthcdr 3 form))
+       (or (symbolp (nth 2 form))
+           (and (not (eq (car form) 'nconc)) (equal (nth 2 form) '(point))))
        (equal next (list 'setq (cadr form) (nth 2 form)))))
 
 (defun romacs-lint-complexity--without (record names)
@@ -146,18 +148,19 @@ NEXT follows FORM."
                  do (romacs-lint-complexity--walk child own emit record test
                                                  (if (and (eq op 'push) (eq child (cadr form))) next after))))))))
 
-(defun romacs-lint-complexity--body (form own emit record)
-  "Walk repeated portions of FORM with OWN, EMIT and RECORD."
+(defun romacs-lint-complexity--body (form own emit record outer)
+  "Walk repeated portions of FORM with OWN, EMIT and RECORD.
+The sequence or count expression runs in OUTER before the binding."
   (let ((op (car form)) (body (cdr form)) test)
     (pcase op
       ((or 'dotimes 'dolist)
        (let ((spec (pop body)))
          (funcall record (if (eq op 'dotimes) 'index 'bound) (car-safe spec) op)
-         (romacs-lint-complexity--walk (car-safe (cdr-safe spec)) own emit)))
+         (romacs-lint-complexity--walk (car-safe (cdr-safe spec)) own emit outer)))
       ('while (setq test t)))
     (while body
       (let ((child (pop body)))
-        (when (and (eq op 'cl-loop) (memq child '(for as and)))
+        (when (and (eq op 'cl-loop) (memq child '(for as and with)))
           (funcall record (if (memq (cadr body) '(from upfrom downfrom below to downto upto))
                               'index 'bound)
                    (car body) op))
@@ -198,7 +201,7 @@ NEXT follows FORM."
                     ((memq var arrays) nil)
                     ((eq kind 'length) kind)))
              (_ kind))))
-      (romacs-lint-complexity--body form own emit #'record)
+      (romacs-lint-complexity--body form own emit #'record outer)
       (pcase-dolist (`(,kind ,var ,op) (nreverse uses))
         (when-let* ((cost (resolve kind var op))
                     (advice (romacs-lint-complexity--advice cost op)))

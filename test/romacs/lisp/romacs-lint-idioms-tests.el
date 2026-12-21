@@ -98,6 +98,7 @@
                   "(dolist (x xs) (cl-pushnew x seen :test #'equal))"
                   "(dolist (x xs) (add-to-list 'seen x))"
                   "(dotimes (i n) (dolist (x xs) (nth i rows)))"
+                  "(dotimes (i n) (dolist (x (nth i rows)) (print x)))"
                   "(while more (dolist (x xs) (elt rows i)) (cl-incf i))"
                   "(dotimes (i n) (dotimes (j m) (nth j rows)))"
                   "(while more (push (buffer-substring at next) parts) (setq at (1+ at)))"))
@@ -120,6 +121,8 @@
                   "(while more (when (null buf) (setq buf (fetch)) (length buf)) (pop buf))"
                   "(while (< i (length s)) (get-text-property i 'face s) (cl-incf i))"
                   "(dotimes (i n) (dolist (i rows) (nth i xs)))"
+                  "(dotimes (i n) (cl-loop with i = 0 for x in xs do (nth i rows)))"
+                  "(while more (push (buffer-substring at (point)) parts) (setq at (point)))"
                   "(dotimes (i n) (let ((i 0)) (while more (nth i rows))))"
                   "(dolist (x xs) (let (seen) (cl-pushnew x seen)))"
                   "(defun cl-pushnew (a b) nil) (dolist (x xs) (cl-pushnew x seen))"))
