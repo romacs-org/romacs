@@ -291,7 +291,7 @@ DOCUMENTED is (TARGET . SUMMARY) when the definition has a docstring."
   (let ((positions (romacs-debug-explain--nil-list nils "argument %d (%s)")))
     (concat
      (cond (positions
-            (format "Check the form passed as %s to %s, such as a variable or a plist-get key that returned nil."
+            (format "Check whether %s to %s supplies the callback. If it does not, inspect function variables and plist-get keys inside the call."
                     positions name))
            (name (format "Check the function values %s looks up, such as a missing plist-get key." name))
            (t "Check which callback or function lookup returned nil."))
