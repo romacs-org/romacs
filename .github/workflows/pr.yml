@@ -1,6 +1,7 @@
 name: Pull request and beta
 
 on:
+  workflow_dispatch:
   push:
     branches: [beta]
   pull_request:
@@ -9,9 +10,11 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces a pull request's run. Every beta commit keeps its own:
+# promotion and release read it (tools/ci/hosted-checks).
 concurrency:
-  group: pr-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: pr-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   source:
@@ -28,7 +31,8 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+          # A manual run or a new branch has no earlier tip.
+          if [[ -z "$BASE" || "$BASE" == 0000000000000000000000000000000000000000 ]]; then
             BASE=HEAD^1
           fi
           git diff --check "$BASE" HEAD
