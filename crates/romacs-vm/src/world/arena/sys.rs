@@ -4,12 +4,32 @@ use std::os::fd::{BorrowedFd, OwnedFd};
 
 /// World mappings require a supported 64-bit address layout.
 #[must_use]
-pub fn images_possible() -> bool {
+pub const fn images_possible() -> bool {
     cfg!(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))
 }
 
 /// Whether `memory_file` works here (`save::saves_possible`).
 pub(super) const MEMORY_FILES: bool = cfg!(target_os = "linux");
+
+/// Whether live images can be made here (`save::saves_possible`): where
+/// world images can, the save arena being memory on both.
+pub(super) const LIVE_SAVES: bool = images_possible();
+
+/// Whether a live image is restored by copying it out of a shared mapping
+/// (`restore::adopt_live`): where a memory file cannot be mapped private,
+/// as Darwin's POSIX shared memory cannot (`EINVAL`).
+pub(super) const LIVE_COPIES: bool = cfg!(target_os = "macos");
+
+/// Let the system take the whole OS pages of AT..AT+LEN when it needs
+/// them (`MADV_FREE`): they may keep their bytes, so the caller treats
+/// them as dirty. Whether the advice was taken.
+pub(super) fn free_pages(at: usize, len: usize) -> bool {
+    let Some((at, len)) = super::map::whole_os_pages(at, len) else { return true };
+    // UNSAFE(madvise on memory this module maps has no safe wrapper: rustix's is unsafe)
+    // SAFETY: the caller passes pages of its private save arena that no
+    // pass holds; MADV_FREE leaves them mapped and readable.
+    unsafe { libc::madvise(at as *mut libc::c_void, len, libc::MADV_FREE) == 0 }
+}
 
 /// A memory file named NAME, close-on-exec.
 #[cfg(target_os = "linux")]

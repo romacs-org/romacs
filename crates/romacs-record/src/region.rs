@@ -217,6 +217,28 @@ impl RegionReader {
         Ok(Self { map: Mapping::new(fd, len, false)? })
     }
 
+    /// Map the LEN bytes a peer's [`RegionWriter`] put in a region made
+    /// just big enough for them, read-only, as [`Self::open`] maps it.
+    /// The file must be exactly the size the writer's smallest capacity
+    /// makes, and on Linux have pages behind all LEN bytes, so a sized but
+    /// unwritten file is refused before anything copies it.
+    ///
+    /// # Errors
+    /// As [`Self::open`], and `InvalidData` for a LEN of zero, a file of
+    /// any other size or one with holes.
+    pub fn open_exact(fd: BorrowedFd<'_>, len: usize) -> io::Result<Self> {
+        let invalid = |reason| io::Error::new(io::ErrorKind::InvalidData, reason);
+        let size = sealed_len(fd)?;
+        let capacity = (len as u64).checked_next_multiple_of(ALIGN.max(crate::sys::size_alignment()));
+        if len == 0 || capacity != Some(size as u64) {
+            return Err(invalid("region is not the size of its payload"));
+        }
+        if !crate::sys::backed(&rustix::fs::fstat(fd)?, len as u64) {
+            return Err(invalid("region has holes"));
+        }
+        Ok(Self { map: Mapping::new(fd, len, false)? })
+    }
+
     /// Bytes mapped.
     #[must_use]
     pub fn len(&self) -> usize { self.map.0.len() }
@@ -233,18 +255,37 @@ impl RegionReader {
     pub fn copy(&self, span: Span) -> Result<Vec<u8>, Error> {
         let (offset, len) = self.map.place(span).ok_or(Error::Span(span))?;
         let mut bytes = Vec::<u8>::with_capacity(len);
-        // SAFETY: SPAN was checked to lie inside the mapping, which stays
-        // mapped and backed (the file cannot shrink), and the destination
-        // is a fresh allocation of that capacity. The source is read
-        // through a raw pointer, never a reference, since another process
-        // may write it; whatever bytes arrive are plain u8. No crate reads
-        // memory another process writes without this: a safe slice of it
-        // would promise bytes that cannot change under it.
+        self.fill(offset, len, &mut bytes);
+        Ok(bytes)
+    }
+
+    /// Every mapped byte, copied out into memory allocated fallibly: a
+    /// region too large for this process is an error, not an abort.
+    ///
+    /// # Errors
+    /// `OutOfMemory` when the copy cannot be allocated.
+    pub fn copy_all(&self) -> io::Result<Vec<u8>> {
+        let len = self.len();
+        let mut bytes = Vec::<u8>::new();
+        bytes.try_reserve_exact(len).map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "region copy cannot be allocated"))?;
+        self.fill(0, len, &mut bytes);
+        Ok(bytes)
+    }
+
+    /// Copy the LEN mapped bytes at OFFSET into BYTES, empty with room.
+    fn fill(&self, offset: usize, len: usize, bytes: &mut Vec<u8>) {
+        assert!(bytes.is_empty() && bytes.capacity() >= len && offset.checked_add(len).is_some_and(|end| end <= self.len()));
+        // SAFETY: the bytes copied lie inside the mapping (asserted), which
+        // stays mapped and backed (the file cannot shrink), and the
+        // destination has room for LEN. The source is read through a raw
+        // pointer, never a reference, since another process may write it;
+        // whatever bytes arrive are plain u8. No crate reads memory another
+        // process writes without this: a safe slice of it would promise
+        // bytes that cannot change under it.
         unsafe {
             std::ptr::copy_nonoverlapping(self.map.0.as_ptr().add(offset), bytes.as_mut_ptr(), len);
             bytes.set_len(len);
         }
-        Ok(bytes)
     }
 }
 
@@ -330,6 +371,32 @@ mod tests {
         for len in [0, whole + 1] {
             assert_eq!(RegionReader::open_len(writer.fd(), len).err().map(|e| e.kind()), Some(io::ErrorKind::InvalidData), "{len}");
         }
+    }
+
+    #[test]
+    fn an_exact_region_opens_only_at_its_payload_size() {
+        for len in [1, 7, 8, 4097, 70_000] {
+            let bytes: Vec<u8> = (0..251).cycle().take(len).collect();
+            let mut writer = RegionWriter::create(len.next_multiple_of(8)).unwrap();
+            writer.put(&bytes).unwrap();
+            assert_eq!(RegionReader::open_exact(writer.fd(), len).unwrap().copy_all().unwrap(), bytes, "{len}");
+        }
+        let writer = RegionWriter::create(1 << 20).unwrap();
+        for len in [0, 1024, (1 << 20) + 1] {
+            assert_eq!(RegionReader::open_exact(writer.fd(), len).err().map(|e| e.kind()), Some(io::ErrorKind::InvalidData), "{len}");
+        }
+    }
+
+    /// A region only sized, never written, would become that much private
+    /// memory in a copy: Linux refuses its holes. macOS reports no blocks
+    /// for a shared memory object, and its caller bounds the length.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_region_with_holes_is_refused() {
+        let writer = RegionWriter::create(1 << 30).unwrap();
+        let error = RegionReader::open_exact(writer.fd(), 1 << 30).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("holes"), "{error}");
     }
 
     #[test]

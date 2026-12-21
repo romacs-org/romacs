@@ -3,10 +3,10 @@
 //! was never visible is a change, never a deletion of the watched pathname.
 use super::table::{IN_CREATE, IN_DELETE, IN_MODIFY, IN_MOVED_FROM, IN_MOVED_TO};
 use crate::prim::InotifyRecord as Record;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-type Identity = (u64, u64);
-pub(super) type Listing = HashMap<Vec<u8>, Identity>;
+pub(super) type Identity = (u64, u64);
+pub(super) type Listing = BTreeMap<Vec<u8>, Identity>;
 
 #[derive(Default)]
 pub(super) struct Changes {

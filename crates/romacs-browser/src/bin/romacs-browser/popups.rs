@@ -73,8 +73,8 @@ pub fn before(asked: Asked<'_>) -> ::std::os::raw::c_int {
     let host = Arc::new(ArcSwap::from_pointee(host_of_url(&url).unwrap_or_default()));
     let blocked = Arc::new(AtomicU64::new(0));
     let opening = Opening { opener, popup_id, url, disposition };
-    let Some((page, framed, rules)) = state::with(|helper| helper.reserve_popup(opening, &host, &blocked)).flatten() else { return 1 };
-    requests::make_windowless(window, settings, framed);
+    let Some((page, painting, rules)) = state::with(|helper| helper.reserve_popup(opening, &host, &blocked)).flatten() else { return 1 };
+    requests::make_windowless(window, settings, painting);
     *client = Some(client::client(page, rules, host, blocked));
     0
 }
@@ -92,7 +92,7 @@ impl Helper {
     /// shared with its client: its id, whether it paints frames, and the
     /// blocker. `None` when the opener may open none.
     fn reserve_popup(&mut self, opening: Opening, host: &Arc<ArcSwap<String>>, blocked: &Arc<AtomicU64>)
-                     -> Option<(u64, bool, Arc<ArcSwap<BlockerState>>)> {
+                     -> Option<(u64, state::Painting, Arc<ArcSwap<BlockerState>>)> {
         let opener = self.pages.get(&opening.opener).filter(|entry| !entry.closing && entry.opening.is_none())?;
         // The ids of one base run out before the next base's.
         if self.ending || self.last_popup + 1 >= POPUP_BASE { return None }
@@ -101,7 +101,7 @@ impl Helper {
         self.last_popup += 1;
         let page = self.popup_base + self.last_popup;
         self.pages.insert(page, entry);
-        Some((page, self.frames.is_some(), self.blocker.state()))
+        Some((page, self.painting(), self.blocker.state()))
     }
 
     /// CEF gave up on OPENER's popup `popup_id` before it made it.

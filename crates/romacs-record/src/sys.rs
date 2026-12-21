@@ -76,6 +76,29 @@ pub(crate) fn is_fixed(fd: BorrowedFd<'_>) -> bool {
     rustix::fs::fstat(fd).is_ok_and(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Unknown && stat.st_size > 0)
 }
 
+/// File sizes are exact on Linux and rounded to whole pages on Darwin.
+pub(crate) fn size_alignment() -> u64 {
+    #[cfg(target_os = "linux")]
+    { 1 }
+    #[cfg(target_os = "macos")]
+    { rustix::param::page_size() as u64 }
+}
+
+/// Whether the first LEN bytes of the file STAT describes have pages behind
+/// them: a writer that put LEN bytes touched every one, while a file only
+/// sized is a hole that a copy would turn into private memory.
+#[cfg(target_os = "linux")]
+pub(crate) fn backed(stat: &rustix::fs::Stat, len: u64) -> bool {
+    u64::try_from(stat.st_blocks).is_ok_and(|blocks| blocks.saturating_mul(512) >= len)
+}
+
+/// A shared memory object reports no blocks, written or not: the reader
+/// bounds a length by the machine's memory instead.
+#[cfg(target_os = "macos")]
+pub(crate) fn backed(_: &rustix::fs::Stat, _: u64) -> bool {
+    true
+}
+
 /// Send BYTES and CONTROL on SOCKET, which never raises SIGPIPE.
 #[cfg(target_os = "linux")]
 pub(crate) fn send(socket: &UnixStream, bytes: &[IoSlice<'_>], control: &mut SendAncillaryBuffer<'_, '_, '_>) -> rustix::io::Result<usize> {

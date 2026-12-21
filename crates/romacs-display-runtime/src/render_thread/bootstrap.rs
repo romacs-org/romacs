@@ -363,7 +363,7 @@ pub(crate) fn build_render_event_loop(display: &super::DisplaySelection) -> Resu
     build_render_event_loop_wayland_stream(stream, socket)
 }
 
-/// macOS's event loop, on AppKit: a regular application, in the Dock and
+/// macOS's event loop, on `AppKit`: a regular application, in the Dock and
 /// frontmost, even when started from a terminal and not from a bundle, with
 /// winit's application menu (About, Services, Hide, Quit).
 #[cfg(target_os = "macos")]

@@ -20,6 +20,7 @@
 //! At-rest fields are not walked: an image holds them empty
 //! (`world_quiescent`).
 mod cells;
+pub use cells::native_locking;
 mod impls;
 mod store;
 

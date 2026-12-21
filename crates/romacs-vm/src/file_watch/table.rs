@@ -203,6 +203,11 @@ impl Table {
         self.watches.get(&id).map(|watch| watch.wd)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn watched_files(&self, wd: i32) -> impl Iterator<Item = &[u8]> {
+        self.dirs.get(&wd).into_iter().flat_map(|entry| entry.by_name.keys().map(Vec::as_slice))
+    }
+
     /// Mask needed from `inotify_add_watch`, or `None` when DIR already has
     /// a kernel watch covering CHANGE and ATTRIBUTES.
     pub(crate) fn needed_kernel_mask(&self, dir: &[u8], change: bool, attributes: bool) -> Option<u32> {

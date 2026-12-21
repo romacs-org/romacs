@@ -47,7 +47,7 @@ pub mod copy;
 mod schema;
 pub use copy::{Copier, Disarm, Partial, Pointee};
 
-pub use schema::{EMPTY_HASH_TABLE, Notes, Schema, Settle, TAKEN, Walk};
+pub use schema::{EMPTY_HASH_TABLE, Notes, Schema, Settle, TAKEN, Walk, native_locking};
 pub use romacs_snapshot_derive::Snapshot;
 
 // The standard library's data types: their representations hold no

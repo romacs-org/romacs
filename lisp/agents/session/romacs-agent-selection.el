@@ -286,12 +286,36 @@ Asked to another account while at its limit, it goes on there first
                    (romacs-agent--changed session)
                    (romacs-agent--restarted session)))))))
 
+(defun romacs-agent--await-restart-exit (session)
+  "Look again for SESSION's stopped supervisor to exit, once per restart:
+its connection closed before a tracked macOS supervisor exited.  The
+wait ends with the restart it belongs to, or a cancellation or settling.
+Expired, the selection waits armed again, as one restored does."
+  (let* ((switch (romacs-agent-pending-selection session))
+         (restart (plist-get switch :restart)))
+    (unless (eq (plist-get switch :awaiting) restart)
+      (setf (romacs-agent-pending-selection session) (plist-put switch :awaiting restart))
+      (romacs-agent--when-gone
+       session romacs-agent--exit-tries
+       (lambda () (and (eq (plist-get (romacs-agent-pending-selection session) :restart) restart)
+                       (romacs-agent--goes-on-p session)))
+       (lambda () (romacs-agent--restarted session))
+       (lambda ()
+         (setf (romacs-agent-pending-selection session)
+               (cons :state (cons 'armed (romacs-agent--without (romacs-agent-pending-selection session)
+                                                                '(:state :stopped :restart :awaiting :waiting)))))
+         (romacs-agent--keep-switch session)
+         (romacs-agent--changed session)
+         (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the selection: stop it, then resume it")))))))
+
 (defun romacs-agent--restarted (session)
-  "Resume SESSION on its selection, once its harness and its unit are gone;
-not one cancelled or settled meanwhile."
+  "Resume SESSION on its selection, once its harness and its unit are gone
+\(`romacs-agent--relaunch-gone-p'); not one cancelled or settled meanwhile."
   (when (and (plist-get (romacs-agent-pending-selection session) :stopped)
              (not (process-live-p (romacs-agent-connection session)))
-             (romacs-agent--goes-on-p session))
+             (romacs-agent--goes-on-p session)
+             (or (romacs-agent--relaunch-gone-p session)
+                 (progn (romacs-agent--await-restart-exit session) nil)))
     ;; Its unit stopped, confirmed: ended, whatever socket it left, so its
     ;; journal is this server's to note the switch in.
     (when (eq (romacs-agent-state session) 'detached) (setf (romacs-agent-state session) 'ended))

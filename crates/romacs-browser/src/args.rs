@@ -12,7 +12,12 @@ use std::path::PathBuf;
 /// with GL drawn by ANGLE on `SwiftShader`, on the CPU. Without the second,
 /// the GPU process looks for an X display it must not use, fails, and is
 /// restarted until Chromium gives up on it.
+#[cfg(target_os = "linux")]
 pub const HEADLESS: [&str; 2] = ["--ozone-platform=headless", "--use-angle=swiftshader"];
+
+/// Cocoa uses the same windowless runtime with or without a frame sink.
+#[cfg(target_os = "macos")]
+pub const HEADLESS: [&str; 0] = [];
 
 /// Where the browser process's pages are drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +66,9 @@ pub fn parse(argv: impl IntoIterator<Item = OsString>) -> Result<Invocation, Str
             Some("--headless") => headless = true,
             _ => cef.push(arg),
         }
+    }
+    if control_fd.is_some() && control_fd == frames_fd {
+        return Err("--control-fd and --frames-fd must name separate sockets".into());
     }
     let ours = match (control_fd, profile) {
         (Some(control_fd), Some(profile)) => Some(Args { control_fd, profile, mode: mode(headless, frames_fd)? }),
@@ -121,6 +129,7 @@ mod tests {
     fn a_session_names_exactly_one_place_to_draw() {
         assert!(split("helper --control-fd 3 --profile /p").is_err());
         assert!(split("helper --control-fd 3 --profile /p --headless --frames-fd 4").is_err());
+        assert!(split("helper --control-fd 3 --profile /p --frames-fd 3").is_err());
         assert!(split("helper --control-fd 3 --profile /p --frames-fd -1").is_err());
     }
 }

@@ -471,6 +471,16 @@ pub(crate) fn mode(bits: u32) -> rustix::fs::Mode { rustix::fs::Mode::from_raw_m
 #[cfg(target_os = "macos")]
 pub(crate) fn mode(bits: u32) -> rustix::fs::Mode { rustix::fs::Mode::from_raw_mode(u16::try_from(bits & 0o7777).unwrap_or(0)) }
 
+/// A spec's RESOURCE number, as setrlimit's resource.
+#[cfg(target_os = "linux")]
+pub(crate) fn resource(raw: u32) -> libc::__rlimit_resource_t { raw }
+
+/// A spec's RESOURCE number, as setrlimit's `c_int` resource. One past
+/// `c_int` names no resource: it becomes -1, which setrlimit refuses with
+/// `EINVAL`.
+#[cfg(target_os = "macos")]
+pub(crate) fn resource(raw: u32) -> libc::c_int { libc::c_int::try_from(raw).unwrap_or(-1) }
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use std::os::fd::AsFd;

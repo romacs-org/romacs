@@ -278,7 +278,8 @@ fn the_child_reports_setup_failures_before_exec() {
     let mut client = keeper.client();
     let missing = Spec { cwd: keeper.dir.join("missing").as_os_str().as_encoded_bytes().to_vec(), ..shell("exit 0") };
     let oversized = Spec { fds: vec![(0, End::Null); 65], ..shell("exit 0") };
-    for (spec, errno) in [(missing, libc::ENOENT), (oversized, libc::E2BIG)] {
+    let no_resource = Spec { limits: vec![(u32::MAX, 0, 0)], ..shell("exit 0") };
+    for (spec, errno) in [(missing, libc::ENOENT), (oversized, libc::E2BIG), (no_resource, libc::EINVAL)] {
         let refusal = client.spawn("test", 1, b"", false, &spec).unwrap_err();
         assert_eq!(refusal, format!("spawn /bin/sh: {}", std::io::Error::from_raw_os_error(errno)));
     }

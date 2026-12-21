@@ -18,8 +18,8 @@ opens a page of the page's own, as `window.open' does, at its params'
 id, counted past the base `PopupIds' gave; `Stub.close-self' closes the
 page, as its `window.close()' does, saying it closed itself.  Its hello is the session's own, echoed, so it
 needs no copy of the framing hash.  Started with --frames-fd it wants the
-display (`Display') first, as the helper does, and writes on the frame socket
-the line "display NODE FOURCC:MODIFIER ..." it was told, and its CEF version
+display (`Display' or `SoftwareDisplay') first, as the helper does, and writes on the frame socket
+the line "display NODE FOURCC:MODIFIER ..." or "shm", and its CEF version
 says so ("0.0.0+stub-framed"); started with neither that nor --headless, it
 exits.
 
@@ -47,6 +47,7 @@ import urllib.parse
 CLASS = 3
 OPEN, NAVIGATE, GO, RESIZE, HIDDEN, FOCUS, CALL, CLOSE, SHUTDOWN = range(1, 10)
 DISPLAY = 10
+SOFTWARE_DISPLAY = 17
 MOUSE = 13
 PROMPT_REPLY, DOWNLOAD, POPUP_IDS = 14, 15, 16
 READY, STATE, EVENT, REPLY, CLOSED = range(20, 25)
@@ -283,9 +284,30 @@ def serve(sock):
             return
 
 
-def show_display(sock, frames):
+def greet(sock, here):
+    """Echo the hello, or constrain its browser version with STUB-VERSION."""
+    cls, kind, payload = next(records(sock))
+    marker = os.path.join(here, 'STUB-VERSION')
+    if not os.path.exists(marker):
+        record(sock, cls, kind, payload)
+        return None
+    with open(marker, encoding='ascii') as source:
+        highest = int(source.read())
+    # One class follows the magic, hash, session, pid and class count.
+    browser, low, high = struct.unpack_from('<HHH', payload, 30)
+    assert browser == CLASS
+    record(sock, cls, kind, payload[:32] + u16(6) + u16(highest) + payload[36:])
+    if low > highest or high < 6:
+        sys.exit(2)
+    return min(highest, high)
+
+
+def show_display(sock, frames, agreed):
     """Read the session's `Display', which comes first, and write it on FRAMES."""
     _, kind, payload = next(records(sock))
+    if kind == SOFTWARE_DISPLAY and agreed in (None, 7) and not payload:
+        os.write(frames, b'shm\n')
+        return
     if kind != DISPLAY:
         print(f'display-missing: request {kind} before the display', file=sys.stderr)
         sys.exit(2)
@@ -306,19 +328,20 @@ def main():
     if os.path.exists(os.path.join(here, 'STUB-LOG')):
         with open(os.path.join(here, 'STUB-LOG'), encoding='utf-8') as f:
             LOG.append(f.read().strip())
-    hello = next(records(sock))
-    record(sock, hello[0], hello[1], hello[2])
+    agreed = greet(sock, here)
     if os.path.exists(os.path.join(here, 'STUB-LOCKED')) and 'romacs-browser-' not in os.path.basename(profile.rstrip('/')):
         print(f'profile-locked: {profile}', file=sys.stderr)
         sys.exit(4)
     if os.path.exists(os.path.join(here, 'STUB-SLOW')):
         time.sleep(2)
     if '--frames-fd' in args:
-        show_display(sock, int(args[args.index('--frames-fd') + 1]))
+        show_display(sock, int(args[args.index('--frames-fd') + 1]), agreed)
     elif '--headless' not in args:
         print('neither --headless nor --frames-fd', file=sys.stderr)
         sys.exit(2)
     version = '0.0.0+stub-framed' if '--frames-fd' in args else '0.0.0+stub'
+    if agreed is not None:
+        version = f'0.0.0+v{agreed}'
     record(sock, CLASS, READY, text(version) + text('0.0.0.0') + u32(15100))
     serve(sock)
 

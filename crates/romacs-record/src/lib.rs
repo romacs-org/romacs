@@ -46,6 +46,21 @@ pub use hello::{Agreement, ClassRange, Hello};
 pub use record::{Decoder, Record};
 pub use region::{RegionReader, RegionWriter, Span};
 
+/// Allocate anonymous shared memory whose size no peer can change.
+/// Darwin rounds the size up to whole pages. Contents remain writable.
+///
+/// # Errors
+/// Returns the system error creating, sizing or sealing the object.
+pub fn fixed_file(len: u64) -> std::io::Result<std::os::fd::OwnedFd> {
+    sys::fixed_file(len)
+}
+
+/// Whether the kernel prevents resizing this shared memory object.
+#[must_use]
+pub fn is_fixed(fd: std::os::fd::BorrowedFd<'_>) -> bool {
+    sys::is_fixed(fd)
+}
+
 /// What a peer's bytes can get wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {

@@ -396,6 +396,27 @@ is `unit' when TRACKED: a user unit or no start; else `unit-or-setsid'."
   "How SESSION's supervisor is run and tracked (`romacs-agent--host-tracking')."
   (romacs-agent--host-tracking system-type (plist-get (romacs-agent-options session) :tracked)))
 
+(defun romacs-agent--relaunch-gone-p (session)
+  "Whether SESSION's stopped supervisor is gone before relaunch resumes.
+For a tracked macOS supervisor, its verified supervisor must also have
+exited so relaunch cannot attach to the old live socket."
+  (and (not (process-live-p (romacs-agent-connection session)))
+       (not (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
+                 (romacs-agent--verified-host session)))))
+
+(defconst romacs-agent--exit-tries 50
+  "How many tenths of a second a restart waits for its stopped run to go.")
+
+(defun romacs-agent--when-gone (session tries current then expired)
+  "Call THEN once SESSION's stopped run is gone (`romacs-agent--relaunch-gone-p'),
+looking again every tenth of a second for TRIES more, else call EXPIRED.
+Each look first asks CURRENT: nil means the wait was cancelled or taken
+over, and nothing more runs."
+  (cond ((not (funcall current)))
+        ((romacs-agent--relaunch-gone-p session) (funcall then))
+        ((> tries 0) (run-at-time 0.1 nil #'romacs-agent--when-gone session (1- tries) current then expired))
+        (t (funcall expired))))
+
 (defun romacs-agent--stop-detached (session relaunch)
   "Stop SESSION's verified supervisor for Stop, cancellation or RELAUNCH.
 Recheck the marker after reading the host, since another editor clears

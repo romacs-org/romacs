@@ -160,7 +160,24 @@ pub fn with<R>(f: impl FnOnce(&mut Helper) -> R) -> Option<R> {
     HELPER.with(|cell| cell.borrow_mut().as_mut().map(f))
 }
 
+/// Only the accelerated sink accepts a borrowed GPU texture. Both
+/// visible modes request the display frame rate from CEF.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Painting {
+    Headless,
+    Software,
+    Accelerated,
+}
+
 impl Helper {
+    pub fn painting(&self) -> Painting {
+        match &self.frames {
+            None => Painting::Headless,
+            Some(frames) if frames.is_software() => Painting::Software,
+            Some(_) => Painting::Accelerated,
+        }
+    }
+
     /// Push to the session. A session that is gone is noticed by the reader
     /// thread, which ends the helper; a push it misses is no loss.
     pub fn push(&mut self, push: &Push) { let _ = self.send(push); }
@@ -438,6 +455,9 @@ impl Helper {
     /// that the caller refuses its prompts and drops it, and its CEF
     /// references, outside the borrow.
     pub fn closed(&mut self, page: u64) -> Option<Page> {
+        if let Some(frames) = &mut self.frames {
+            frames.forget(page);
+        }
         let entry = self.pages.remove(&page);
         self.fail_calls(page, &format!("page {page} closed"));
         if let Some(entry) = &entry {

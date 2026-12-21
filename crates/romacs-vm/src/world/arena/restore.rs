@@ -28,7 +28,27 @@ static HEAP_FILE: std::sync::OnceLock<Result<(), file_heap::Refused>> = std::syn
 /// the window is not reserved (`place`), when it is a whole image of this
 /// format. Once per process; the first arena keeps the blocks allocated
 /// before. Refused, `map_failure` says at which step and why.
+#[must_use]
 pub fn adopt(file: &std::fs::File) -> Restore {
+    adopt_from(file.as_fd(), None)
+}
+
+/// Adopt the live image FILE holds, as `adopt` does, when it is one of the
+/// world KEY (`Restore::Format` otherwise): the memory file a session
+/// published (`save::write_live`) and handed to this process. Where a
+/// memory file maps private (Linux) it is mapped copy-on-write. Where it
+/// cannot (Darwin's shared memory), its header is read once through a
+/// read-only shared mapping and checked, the image is copied into private
+/// anonymous memory at its address, under the allocator's lock, and the
+/// copy's header must equal what was checked: the arena never aliases
+/// memory its sender can still write.
+#[must_use]
+pub fn adopt_live(file: &std::fs::File, key: &[u8; 32]) -> Restore {
+    adopt_from(file.as_fd(), Some(key))
+}
+
+/// `adopt`, of the live image of world KEY when one is given.
+fn adopt_from(fd: BorrowedFd<'_>, key: Option<&[u8; 32]>) -> Restore {
     if state() != ARENA {
         return refuse(1, 0, false);
     }
@@ -36,7 +56,7 @@ pub fn adopt(file: &std::fs::File) -> Restore {
     if IMAGE_ARENA.get().is_some() {
         return refuse(2, 0, false);
     }
-    let Some(outcome) = map_image_fd(file.as_fd()) else { return refuse(2, 0, false) };
+    let Some(outcome) = map_image_fd(fd, key) else { return refuse(2, 0, false) };
     // A failure is said only while no image is adopted: one adopted at the
     // same time by another thread keeps what became of it. Under the lock
     // its publication took, so the two cannot interleave.
@@ -66,11 +86,24 @@ pub fn map_failure() -> Option<(&'static str, i32, bool)> {
 }
 
 /// The key of the image FILE names, read from its header before anything of
-/// it is mapped: None when it is no image of this format.
+/// it is adopted: None when it is no image of this format. Where a live
+/// image's memory file takes no read (Darwin's shared memory), its header
+/// is copied once out of a read-only shared mapping of it (`live_source`).
 #[must_use]
 pub fn image_key(file: &std::fs::File) -> Option<[u8; 32]> {
-    let image = read_header(file.as_fd())?;
+    let image = read_header(file.as_fd()).or_else(|| mapped_header(file.as_fd()))?;
     (image.magic == MAGIC).then_some(image.image.key)
+}
+
+/// FD's header copied out of a read-only shared mapping, where live images
+/// are copied (`LIVE_COPIES`) and FD keeps its size.
+fn mapped_header(fd: BorrowedFd<'_>) -> Option<Header> {
+    if !super::sys::LIVE_COPIES {
+        return None;
+    }
+    // HOST(rustix::file, pure): the size of a live image's memory file, read before its header
+    let stat = rustix::fs::fstat(fd).ok()?;
+    live_source(fd, &stat).ok()?.header()
 }
 
 fn read_header(fd: BorrowedFd<'_>) -> Option<Header> {
@@ -89,14 +122,43 @@ fn fits(image: &Header, size: i64) -> bool {
         && (base..=base + len).contains(&image.top)
 }
 
-/// FD's image mapped where it was made, as `adopt` says; None when another
-/// thread adopted one first, whose outcome stays said.
-fn map_image_fd(fd: BorrowedFd<'_>) -> Option<Restore> {
-    let image = read_header(fd);
+/// A live image's memory file mapped shared and read-only, to be copied
+/// from (`adopt_live`): only where memory files cannot map private, and
+/// only of a file whose size no peer can change, as a copy from one that
+/// shrank would fault.
+fn live_source(fd: BorrowedFd<'_>, stat: &rustix::fs::Stat) -> Result<map::Shared, Restore> {
+    if !romacs_record::is_fixed(fd) {
+        return Err(Restore::Format);
+    }
+    let len = usize::try_from(stat.st_size).map_err(|_| Restore::Format)?;
+    map::Shared::map(fd, len, false).map_err(|_| Restore::Unreadable)
+}
+
+/// Whether HEADER, read from a file of SIZE bytes, is a whole image of
+/// this format and, when KEY is given, of that world.
+fn admits(header: &Header, size: i64, key: Option<&[u8; 32]>) -> bool {
+    fits(header, size) && key.is_none_or(|key| header.image.key == *key)
+}
+
+/// FD's image mapped where it was made, as `adopt` and `adopt_live` say;
+/// None when another thread adopted one first, whose outcome stays said.
+fn map_image_fd(fd: BorrowedFd<'_>, key: Option<&[u8; 32]>) -> Option<Restore> {
     // HOST(rustix::file, pure): the allocator checks the image is whole before it adopts it
-    let stat = rustix::fs::fstat(fd);
-    let (Some(image), Ok(stat)) = (image, stat) else { return Some(Restore::Unreadable) };
-    if !fits(&image, stat.st_size) {
+    let Ok(stat) = rustix::fs::fstat(fd) else { return Some(Restore::Unreadable) };
+    let source = if key.is_some() && super::sys::LIVE_COPIES {
+        match live_source(fd, &stat) {
+            Ok(source) => Some(source),
+            Err(outcome) => return Some(outcome),
+        }
+    } else {
+        None
+    };
+    let image = match &source {
+        Some(source) => source.header(),
+        None => read_header(fd),
+    };
+    let Some(image) = image else { return Some(Restore::Unreadable) };
+    if !admits(&image, stat.st_size, key) {
         return Some(Restore::Format);
     }
     let (base, len) = (image.base, image.image.len);
@@ -117,20 +179,13 @@ fn map_image_fd(fd: BorrowedFd<'_>) -> Option<Restore> {
     // failure leaves is given up: only what this module mapped, never what
     // refused it, which the launch's source boot may be using.
     let place = map::place(base, reserve);
-    let mapped = match map::map(&place, base, len, &map::Of::File { fd, shared: false }) {
-        Ok(mapped) => mapped,
-        Err(refused) => return Some(refuse(4, refused.errno, refused.over_reservation)),
+    let placed = match source {
+        Some(source) => copy_image(&place, source, &image, reserve),
+        None => map_image(&place, fd, base, len, reserve),
     };
-    match map::map(&place, base + len, reserve - len, &map::Of::Memory) {
-        Ok(rest) => rest.keep(),
-        Err(refused) => {
-            mapped.undo();
-            return Some(refuse(5, refused.errno, refused.over_reservation));
-        }
+    if let Err(outcome) = placed {
+        return Some(outcome);
     }
-    // The kernel reads the file ahead while the process starts.
-    mapped.will_need();
-    mapped.keep();
     IMAGE_ARENA.publish(base, reserve);
     if let Some(mut heap) = locked.heap(&IMAGE_ARENA) {
         // This process's reservation, not the builder's.
@@ -141,6 +196,50 @@ fn map_image_fd(fd: BorrowedFd<'_>) -> Option<Restore> {
     GUARD.store(guard_executable(image.image.executable) as u8, Ordering::Release);
     start_heap_file(reserve);
     Some(Restore::Mapped)
+}
+
+/// FD's first LEN bytes mapped copy-on-write at BASE, fresh memory after
+/// them to RESERVE, as PLACE says; what a failure leaves is given up.
+fn map_image(place: &map::Place, fd: BorrowedFd<'_>, base: usize, len: usize, reserve: usize) -> Result<(), Restore> {
+    let mapped = map::map(place, base, len, &map::Of::File { fd, shared: false })
+        .map_err(|refused| refuse(4, refused.errno, refused.over_reservation))?;
+    match map::map(place, base + len, reserve - len, &map::Of::Memory) {
+        Ok(rest) => rest.keep(),
+        Err(refused) => {
+            mapped.undo();
+            return Err(refuse(5, refused.errno, refused.over_reservation));
+        }
+    }
+    // The kernel reads the file ahead while the process starts.
+    mapped.will_need();
+    mapped.keep();
+    Ok(())
+}
+
+/// IMAGE, checked as read from SOURCE, copied into fresh private memory at
+/// its base, RESERVE bytes, as PLACE says: what its sender writes from now
+/// on reaches nothing of this process. The copy's header must equal IMAGE,
+/// as the sender may have changed it since it was read.
+fn copy_image(place: &map::Place, source: map::Shared, image: &Header, reserve: usize) -> Result<(), Restore> {
+    let (base, len) = (image.base, image.image.len);
+    let mapped = map::map(place, base, reserve, &map::Of::Memory)
+        .map_err(|refused| refuse(4, refused.errno, refused.over_reservation))?;
+    // UNSAFE(a raw copy out of memory the sender may still write)
+    // SAFETY: BASE's LEN bytes are the fresh private mapping above, which
+    // nothing else refers to yet, and the source holds LEN bytes (`fits`
+    // read its size).
+    unsafe { source.copy_out(base, len) };
+    drop(source);
+    // UNSAFE(the header is read from memory this module just mapped and wrote)
+    // SAFETY: BASE starts the private copy, which holds a header's bytes;
+    // the header is plain words, read unaligned.
+    let copied = unsafe { (base as *const Header).read_unaligned() };
+    if bytemuck::bytes_of(&copied) != bytemuck::bytes_of(image) {
+        mapped.undo();
+        return Err(Restore::Format);
+    }
+    mapped.keep();
+    Ok(())
 }
 
 /// With `ROMACS_HEAP_FILE=1`, start the file heap, LEN bytes as an arena
@@ -225,4 +324,93 @@ fn an_image_must_fill_its_file_and_fit_its_address_window() {
     header.base = usize::MAX - ALIGN + 1;
     header.top = header.base;
     assert!(!fits(&header, size));
+}
+
+#[cfg(test)]
+mod live {
+    use super::super::write;
+    use super::{Header, MAGIC, WINDOW, admits, live_source, map};
+    use std::os::fd::AsFd;
+
+    /// An image of LEN bytes whose first DATA bytes hold a header for KEY
+    /// and a pattern; the rest zero, as an arena's untouched pages are.
+    fn image(len: usize, data: usize, key: [u8; 32]) -> Vec<u8> {
+        let mut header: Header = bytemuck::Zeroable::zeroed();
+        header.magic = MAGIC;
+        header.base = WINDOW.0;
+        header.top = WINDOW.0 + data;
+        header.image.len = len;
+        header.image.key = key;
+        let mut bytes: Vec<u8> = (0..len).map(|i| if i < data { u8::try_from(i % 251).unwrap() | 1 } else { 0 }).collect();
+        bytes[..size_of::<Header>()].copy_from_slice(bytemuck::bytes_of(&header));
+        bytes
+    }
+
+    #[test]
+    fn a_live_image_round_trips_through_fresh_shared_memory_by_copies() {
+        let page = map::os_page();
+        let (len, data, key) = (4 * page, 2 * page + 64, [9; 32]);
+        let source = image(len, data, key);
+        let shm = romacs_record::fixed_file(len as u64).unwrap();
+        // UNSAFE(the writers take raw arena addresses)
+        // SAFETY: SOURCE's bytes are this test's, and nothing writes them.
+        unsafe { write::copy_mapped(source.as_ptr() as usize, write::touched(source.as_ptr() as usize, source.as_ptr() as usize + data, len), shm.as_fd(), len) }.unwrap();
+        let stat = rustix::fs::fstat(&shm).unwrap();
+        assert_eq!(usize::try_from(stat.st_size).unwrap(), len, "sized exactly once");
+        let shared = live_source(shm.as_fd(), &stat).ok().unwrap();
+        let header = shared.header().unwrap();
+        assert!(admits(&header, stat.st_size, Some(&key)));
+        assert!(admits(&header, stat.st_size, None));
+        assert!(!admits(&header, stat.st_size, Some(&[8; 32])), "another world's image is refused");
+        assert!(!admits(&header, stat.st_size - 1, Some(&key)), "a size other than the image's is refused");
+        let mut copy = vec![0xAA_u8; len];
+        // UNSAFE(the copy takes a raw address)
+        // SAFETY: COPY is this test's, LEN bytes.
+        unsafe { shared.copy_out(copy.as_mut_ptr() as usize, len) };
+        assert!(copy == source, "the private copy holds the image, its untouched tail zero");
+    }
+
+    #[test]
+    fn a_live_image_without_its_magic_is_refused() {
+        let page = map::os_page();
+        let mut source = image(page, 128, [1; 32]);
+        source[0] ^= 1;
+        let header: Header = bytemuck::pod_read_unaligned(&source[..size_of::<Header>()]);
+        assert!(!admits(&header, i64::try_from(page).unwrap(), Some(&[1; 32])));
+    }
+
+    #[test]
+    fn a_private_arena_writes_a_regular_file_with_a_hole_above_its_data() {
+        let page = map::os_page();
+        let (len, data) = (3 * page, page + 10);
+        let source = image(len, data, [2; 32]);
+        let dir = std::env::temp_dir().join(format!("romacs-arena-write-raw-{}", std::process::id()));
+        let file = std::fs::File::options().read(true).write(true).create_new(true).open(&dir).unwrap();
+        std::fs::remove_file(&dir).unwrap();
+        let base = source.as_ptr() as usize;
+        // UNSAFE(the writers take raw arena addresses)
+        // SAFETY: SOURCE's bytes are this test's, and nothing writes them.
+        unsafe { write::write_raw(base, write::touched(base, base + data, len), file.as_fd(), len) }.unwrap();
+        let mut back = vec![0_u8; len];
+        rustix::io::pread(&file, &mut back, 0).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), len as u64);
+        assert!(back == source);
+    }
+
+    #[test]
+    fn only_touched_pages_are_copied() {
+        let page = map::os_page();
+        assert_eq!(write::touched(WINDOW.0, WINDOW.0, 4 * page), 0);
+        assert_eq!(write::touched(WINDOW.0, WINDOW.0 + 1, 4 * page), page);
+        assert_eq!(write::touched(WINDOW.0, WINDOW.0 + 2 * page, 4 * page), 2 * page);
+        assert_eq!(write::touched(WINDOW.0, WINDOW.0 + 9 * page, 4 * page), 4 * page, "never past the image");
+    }
+
+    #[test]
+    fn a_resizable_file_is_no_live_source_where_copies_are_made() {
+        // Linux's stand-in admits a regular file; a socket is no image file.
+        let (socket, _) = std::os::unix::net::UnixStream::pair().unwrap();
+        let stat = rustix::fs::fstat(&socket).unwrap();
+        assert!(live_source(socket.as_fd(), &stat).is_err());
+    }
 }

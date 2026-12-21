@@ -93,8 +93,13 @@ tar -xzf romacs-aarch64-macos.tar.gz
 
 On Apple Silicon, Romacs supports warm restart, native startup images,
 isolated Lisp workers and local file notifications. Workers start as
-separate processes. Linux also supports forking preloaded workers and
-running the embedded browser.
+separate processes. Linux can also fork preloaded workers.
+
+The embedded browser uses a separate helper on both platforms. On macOS,
+install the Apple Silicon build of Chromium Embedded Framework (CEF) 151
+and add the directory containing `Chromium Embedded Framework.framework`
+to `romacs-browser-cef-path`. Romacs displays the helper's frames with
+Metal. The archive includes the helper. It does not include CEF.
 
 ## Romacs 101
 

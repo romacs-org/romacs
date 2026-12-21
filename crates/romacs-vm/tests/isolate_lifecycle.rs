@@ -160,6 +160,33 @@ fn admission_decides_admit_wait_or_evict() {
     assert_eq!(decide(&mut vm, "'start 2 3 t t"), "admit");
 }
 
+/// No live worker is a measured zero; the numeric forms stay integers.
+#[test]
+fn memory_readings_of_an_empty_pool_are_a_measured_zero() {
+    let mut vm = vm();
+    assert_eq!(eval(&mut vm, "(romacs--isolate-pss)"), "0");
+    assert_eq!(eval(&mut vm, "(romacs--isolate-pss nil t)"), "(0 . 0)");
+    assert_eq!(eval(&mut vm, "(romacs--isolate-pool-memory)"), "0");
+    assert_eq!(eval(&mut vm, "(romacs--isolate-pool-memory t)"), "(0 . 0)");
+}
+
+/// A pool whose memory could not be read has no room under a limit; one
+/// partly read is judged by what was read.
+#[test]
+fn the_room_check_refuses_an_unread_pool_and_judges_a_partial_one() {
+    let mut vm = vm();
+    let room = |vm: &mut Vm, reading: &str, limit: &str| eval(vm, &format!(
+        "(let ((real (symbol-function 'romacs--isolate-pool-memory)))
+           (fset 'romacs--isolate-pool-memory (lambda (&optional detail) (if detail '{reading} (or (car '{reading}) 0))))
+           (unwind-protect (let ((isolate-pool-memory-limit {limit})) (romacs--isolate-memory-room-p 0))
+             (fset 'romacs--isolate-pool-memory real)))"));
+    assert_eq!(room(&mut vm, "(nil . 2)", "nil"), "t", "no limit, nothing to judge");
+    assert_eq!(room(&mut vm, "(nil . 2)", "most-positive-fixnum"), "nil", "unknown is not zero");
+    assert_eq!(room(&mut vm, "(0 . 0)", "1"), "t", "a measured zero fits");
+    assert_eq!(room(&mut vm, "(10 . 1)", "10240"), "t");
+    assert_eq!(room(&mut vm, "(10 . 1)", "10239"), "nil");
+}
+
 /// §7 and S20: a round takes its calls at its head only; after a wait it
 /// only notes what came.
 #[test]

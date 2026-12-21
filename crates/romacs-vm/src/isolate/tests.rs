@@ -1,5 +1,5 @@
 //! Frames over a real worker socket.
-use super::peer::{FLAG_REGION, FLAG_SEALED, FROZEN_LIMIT, HELLO_LIMIT, PACKET, Received, WIRE, Wire, wire};
+use super::peer::{FLAG_REGION, FLAG_SEALED, HELLO_LIMIT, PACKET, Received, WIRE, Wire, wire};
 #[cfg(target_os = "linux")]
 use super::peer::Report;
 use super::*;
@@ -125,8 +125,8 @@ fn one_packet_up_to_the_budget_and_a_region_past_it() {
     assert!(matches!(wire(Kind::Result, &sealed, 0).unwrap(), Wire::Packet { flags: FLAG_SEALED, fd: Some(_), .. }));
     assert!(matches!(wire(Kind::Text, &at(INLINE_LIMIT + 1), WIRE), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
     assert!(matches!(wire(Kind::Hello, &at(HELLO_LIMIT + 1), WIRE), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
-    let huge = Payload::Frozen(Backing::Inline(Arc::new(vec![0; FROZEN_LIMIT + 1])));
-    assert!(matches!(wire(Kind::Job, &huge, WIRE), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
+    let huge = Payload::Frozen(Backing::Inline(Arc::new(vec![0; (64 << 20) + 1])));
+    assert!(matches!(wire(Kind::Job, &huge, WIRE).unwrap(), Wire::Region(body) if body.len() == (64 << 20) + 1));
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn malformed_region_frames_are_refused_or_unreadable() {
     }
     for (body, fd, reason) in [
         (past_end.as_slice(), Some(region.as_fd()), "unreadable"),
-        (&((FROZEN_LIMIT + 1) as u64).to_le_bytes(), Some(region.as_fd()), "exceeds its kind's limit"),
+        (&u64::MAX.to_le_bytes(), Some(region.as_fd()), "unreadable"),
         (&past_end, None, "without one descriptor"),
         (&past_end[..4], Some(region.as_fd()), "without its length"),
         (&64_u64.to_le_bytes(), Some(unsealed.as_fd()), "unreadable"),
@@ -269,4 +269,32 @@ fn a_peer_dead_with_our_frame_unread_still_delivers_its_last_frames() {
 fn disconnected_datagram_is_a_dead_peer() {
     let error = std::io::Error::from_raw_os_error(libc::EDESTADDRREQ);
     assert!(matches!(peer::send_error(&error), FreezeError::PeerGone));
+}
+
+/// A live image handed at spawn is the first packet on the worker's socket,
+/// taken without waiting; nothing queued is a world boot; a first packet
+/// that is no image of the generation asked for is an error, never skipped.
+#[test]
+fn a_handed_live_image_is_taken_whole_or_refused() {
+    use std::io::{Read, Seek, Write};
+    let mut image = tempfile::tempfile().unwrap();
+    image.write_all(b"image bytes").unwrap();
+    let (ours, theirs) = crate::host::socketpair().unwrap();
+    hand_live_image(ours.as_fd(), 7, image.as_fd()).unwrap();
+    let mut handed = take_live_image(theirs.as_fd(), 7).unwrap().expect("the queued image");
+    let mut bytes = Vec::new();
+    handed.rewind().unwrap();
+    handed.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"image bytes");
+    assert!(take_live_image(theirs.as_fd(), 7).unwrap().is_none(), "nothing more is queued");
+
+    let refused = |packet: &[u8], fd: Option<BorrowedFd<'_>>| {
+        let (ours, theirs) = crate::host::socketpair().unwrap();
+        crate::host::send_packet(ours.as_fd(), packet, fd, || Ok(false)).unwrap();
+        take_live_image(theirs.as_fd(), 7).unwrap_err()
+    };
+    assert!(refused(b"romacs-live-image\n6", Some(image.as_fd())).contains("generation 7"), "a stale generation");
+    assert!(refused(b"romacs-live-image\n7", None).contains("generation 7"), "no descriptor");
+    assert!(refused(&packet(Kind::Job, 1, 0, b"x"), None).contains("generation 7"), "a frame of the spawner's");
+    assert!(refused(&[b'x'; 64], None).contains("larger"), "a packet past the bound");
 }

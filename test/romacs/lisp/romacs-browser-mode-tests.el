@@ -6,7 +6,8 @@
 ;; The pure parts (URLs, history, labels, key states) run anywhere.  The
 ;; page tests run the real helper on the system's CEF, headless: the
 ;; helper named by ROMACS_BROWSER_TEST_HELPER (else `romacs-browser'
-;; beside Romacs) and a CEF at /usr/lib/cef; without them they skip.
+;; beside Romacs) and a CEF runtime.  ROMACS_TEST_CEF requires a real
+;; run.  Otherwise use /usr/lib/cef when installed.
 
 ;;; Code:
 
@@ -649,9 +650,8 @@ shows it and focused while the selected one does."
         (switch-to-buffer buffer)
         (romacs-browser--sync-views)
         (should (romacs-browser-tests--logged log (format "hidden %d 0" page)))
-        (should (equal (cl-count-if (lambda (line) (string-prefix-p (format "focus %d 1" page) line))
-                                    (with-temp-buffer (insert-file-contents log) (split-string (buffer-string) "\n" t)))
-                       2))
+        ;; Showing the page and focusing it are separate helper requests.
+        (should (romacs-browser-tests--counted log (format "focus %d 1" page) 2))
         (kill-buffer buffer)))))
 
 (defun romacs-browser-tests--in-real-prompt (body)
@@ -925,15 +925,21 @@ the history in it; skip without CEF."
   (declare (indent 0))
   `(let* ((dir (make-temp-file "romacs-browser-mode-tests" t))
           (romacs-browser-helper-program (romacs-browser-tests--cef-helper))
-          (romacs-browser-cef-path '("/usr/lib/cef"))
+          (existing-pages (romacs-mode-buffers 'romacs-browser-mode))
+          (romacs-browser-cef-path (list (or (getenv "ROMACS_TEST_CEF") "/usr/lib/cef")))
           (romacs-browser-history-file (expand-file-name "history" dir))
           (romacs-browser--history nil)
           (romacs-browser--history-cells (make-hash-table :test #'equal))
           (romacs-browser--history-loaded nil))
-     (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
+     (if (getenv "ROMACS_TEST_CEF")
+         (should romacs-browser-helper-program)
+       (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef")))
      (unless romacs-browser-helper-program (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)"))
      (romacs-browser-shutdown)
      (unwind-protect (progn ,@body)
+       ;; A failed assertion must not leave a page for the next popup test.
+       (dolist (page (romacs-mode-buffers 'romacs-browser-mode))
+         (unless (memq page existing-pages) (kill-buffer page)))
        (romacs-browser-shutdown)
        (romacs-browser--take-events)
        (delete-directory dir t))))
@@ -1112,6 +1118,24 @@ gives them, and a key with Super is not sent."
                           "ArrowLeft ArrowLeft" "ArrowDown ArrowDown")))
           (should (romacs-browser-tests--until (lambda () (= (length (romacs-browser-tests--js "seen")) 8))))
           (should (equal (append (romacs-browser-tests--js "seen") nil) expected))))
+      (kill-buffer buffer))))
+
+(ert-deftest romacs-browser-text-commit-and-modified-keys-cef ()
+  "A supplementary character commits once.  Chords keep their key identities."
+  (romacs-browser-tests--with-cef
+    (let ((buffer (romacs-browser-tests--open
+                   (romacs-browser-tests--file dir "keys.html" "<!doctype html><title>Keys</title><input id=field autofocus>
+<script>window.seen=[];for(let t of ['keydown','keyup','input'])
+addEventListener(t,e=>seen.push(t==='input'?field.value:t+' '+e.key),true)</script>"))))
+      (with-current-buffer buffer
+        (dolist (event '(?🙂 C-- C-/ C-a f13 f24 left))
+          (romacs-browser--key romacs-browser-page event))
+        (should (romacs-browser-tests--until
+                 (lambda () (romacs-browser-tests--js "seen.includes('keyup ArrowLeft')"))))
+        (should (equal (append (romacs-browser-tests--js "seen") nil)
+                       '("🙂" "keydown -" "keyup -" "keydown /" "keyup /"
+                         "keydown a" "keyup a" "keydown F13" "keyup F13"
+                         "keydown F24" "keyup F24" "keydown ArrowLeft" "keyup ArrowLeft"))))
       (kill-buffer buffer))))
 
 (ert-deftest romacs-browser-hidden-page-gets-its-keys-cef ()

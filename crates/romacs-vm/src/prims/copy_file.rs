@@ -85,6 +85,7 @@ pub(super) fn copy_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> N
     }
     let preserve_owner = preserve_uid_gid != Value::NIL;
     let preserve_mode = preserve_permissions != Value::NIL;
+    #[cfg(target_os = "linux")]
     if preserve_mode && input.has_acl() {
         return Err(Fault::unsupported("copy-file ACL preservation"));
     }
@@ -97,16 +98,51 @@ pub(super) fn copy_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> N
     if preserve_owner {
         mode = copy_owner(&output, &status, mode);
     }
+    #[cfg(target_os = "macos")]
+    let source_acl = if preserve_mode { source_acl(cx, &input, file)? } else { None };
     if preserve_mode || (!existed && new_mask & !realmask != mode) {
         // HOST(escape): `copy-file`'s mode on its output, visible to others with no inverse
         output.set_permissions(Permissions::from_mode(mode))
             .map_err(|e| errno(cx, "Copying permissions to", &[newname], &e))?;
+    }
+    #[cfg(target_os = "macos")]
+    if preserve_mode {
+        copy_acl(&output, source_acl.as_ref()).map_err(|e| errno(cx, "Copying permissions to", &[newname], &e))?;
     }
     if keep_time != Value::NIL {
         copy_times(cx, &output, &status, newname)?;
     }
     Leaf::fileio_close_output(output).map_err(|e| errno(cx, "Write error", &[newname], &e))?;
     Ok(Step::Done(Value::NIL))
+}
+
+/// gnulib's Darwin `get_permissions`: INPUT's extended ACL, FILE's; None
+/// when it has none or `acl_errno_valid` rejects the error.
+#[cfg(target_os = "macos")]
+fn source_acl(cx: &mut Leaf<'_>, input: &host::Input, file: Value) -> std::result::Result<Option<host::Acl>, Fault> {
+    match input.extended_acl() {
+        Ok(acl) => Ok(acl),
+        Err(e) if super::filesave::acl_errno_valid(&e) => Err(errno(cx, "Copying permissions from", &[file], &e)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// gnulib's Darwin `set_acls`, after the mode: the source's ACL on OUTPUT,
+/// else an ACL OUTPUT has (inherited or kept from a replaced file)
+/// removed. A refused set is no error when the file system has no ACLs
+/// and the ACL is empty.
+#[cfg(target_os = "macos")]
+fn copy_acl(output: &File, acl: Option<&host::Acl>) -> std::io::Result<()> {
+    match acl {
+        Some(acl) => match host::set_descriptor_acl(output, acl) {
+            Err(e) if !super::filesave::acl_errno_valid(&e) && acl.is_empty() => Ok(()),
+            result => result,
+        },
+        None => match host::descriptor_acl(output) {
+            Ok(Some(_)) => host::set_descriptor_acl(output, &host::Acl::empty()?),
+            _ => Ok(()),
+        },
+    }
 }
 
 /// Open a new target exclusively. Only an existing regular file needs truncating.

@@ -229,6 +229,9 @@ pub fn store_dir_is_empty(dir: BorrowedFd<'_>) -> io::Result<bool> {
 
 /// Whether the directory DIR holds nothing. macOS has no getdents: this
 /// reads a stream of DIR reopened, from its first entry.
+///
+/// # Errors
+/// Propagates errors reopening DIR or reading its entries.
 // HOST(pure): reads a world store's regular file or directory, never blocking on what is no file
 #[cfg(target_os = "macos")]
 pub fn store_dir_is_empty(dir: BorrowedFd<'_>) -> io::Result<bool> {
@@ -322,6 +325,9 @@ pub fn sealed_memfd(bytes: &[u8]) -> io::Result<File> {
 
 /// macOS has no memfd or file seals: ENOSYS, and a frozen region keeps its
 /// bytes inline there.
+///
+/// # Errors
+/// A world build returns `EPERM`; otherwise always `ENOSYS`.
 // HOST(acquisition, internal): a private memfd, which leaves the process only through a frame's send
 #[cfg(target_os = "macos")]
 pub fn sealed_memfd(_: &[u8]) -> io::Result<File> {

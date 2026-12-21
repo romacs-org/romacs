@@ -108,8 +108,10 @@ groups at its death, as at any worker's; one it could not report or
 cannot reach, or one that ignores SIGHUP, outlives it, as after a crash.")
 
 (defvar isolate-pool-memory-limit nil
-  "Bytes the pool may hold (proportional memory plus running jobs'
-`isolate-job-memory-headroom'), or nil for no cap.  A job past it waits.")
+  "Pool budget in bytes, or nil for no cap.
+Count proportional memory on Linux and physical footprint on macOS,
+plus running jobs' `isolate-job-memory-headroom'.  If no live worker
+can be measured, admit no additional concurrent forked jobs.")
 
 (defvar isolate-zygote-limit nil
   "How many zygotes may live at once, or nil for no cap; LRU goes first.")
@@ -306,14 +308,24 @@ and the live IMAGE of this session (as `romacs--live-image-last' gives it)
 it adopts in its place when it can; else the chain from source (a VM that
 booted from source, or whose world is gone), else a bare VM.  A worker with
 no world boots slower; one that cannot adopt the world refuses it once
-\(the `world-refused' row of `romacs--isolate-transition')."
+\(the `world-refused' row of `romacs--isolate-transition').  A private
+IMAGE, one with no :file, is named by no argument: the spawn hands it
+\(`romacs--isolate-handoff')."
   (cond ((and (eq isolate-boot 'world) isolate-world)
          (append (list "--world" (car isolate-world) (cdr isolate-world))
-                 (and image (list "--live-image" (plist-get image :file)
-                                  (number-to-string (plist-get image :generation))))
+                 (and image (plist-get image :file)
+                      (list "--live-image" (plist-get image :file)
+                            (number-to-string (plist-get image :generation))))
                  (and isolate-compiled-store (list "--compiled-store" isolate-compiled-store))))
         ((memq isolate-boot '(world source)) (list "--source"))
         (t (list "--bare"))))
+
+(defun romacs--isolate-handoff (image)
+  "The generation of IMAGE (as `romacs--live-image-last' gives it) a
+worker's spawn asks to be handed by descriptor (`romacs--isolate-start'):
+a private image's, for a worker that boots from the world; else nil."
+  (and image (plist-get image :private) (eq isolate-boot 'world) isolate-world
+       (plist-get image :generation)))
 
 (defun romacs--isolate-seeds ()
   "The inherited variables as an alist of (SYMBOL . VALUE), the freezable ones."
@@ -364,7 +376,7 @@ that image, never the world (`romacs--isolate-forget-world')."
                             (romacs--isolate-boot-arguments image)
                             isolate-worker-arguments))
          (program (or isolate-worker-program (romacs--isolate-executable)))
-         (id (romacs--isolate-start program arguments))
+         (id (romacs--isolate-start program arguments (romacs--isolate-handoff image)))
          (isolate (romacs--isolate-make id name require program
                                         ;; A copy: the arguments are what the
                                         ;; worker was told, whatever later
@@ -451,11 +463,22 @@ nor a caller's own (`isolate-create')."
 pooled job may go to."
   (delq nil (mapcar (lambda (i) (and (not (aref i 6)) i)) (romacs--isolate-pooled))))
 
+(defun romacs--isolate-pool-image (require)
+  "The live image a worker the pool makes for REQUIRE boots from where no
+zygote forks (Darwin, or `isolate-zygotes' nil): the session's last
+\(`romacs--live-image-last') when it holds REQUIRE's features
+\(`romacs--live-image-for'); else nil, the world.  Where zygotes fork, the
+`live' zygote serves the image."
+  (and (not (romacs--isolate-zygotes-p)) (romacs--live-image-for require)
+       (romacs--live-image-last)))
+
 (defun romacs--isolate-pool-create (require kind)
   "A worker the pool makes for REQUIRE's features, admitted as KIND
 \(`romacs--isolate-admit-p'): one of the pool's (`pool'), or, for KIND
-`create', a `:fresh' job's, outside its bound (`fresh')."
-  (let ((isolate (romacs--isolate-start-worker nil require kind)))
+`create', a `:fresh' job's, outside its bound (`fresh').  It boots from the
+session's live image where no zygote forks (`romacs--isolate-pool-image'),
+and is prepared with REQUIRE either way, so a world boot loads them."
+  (let ((isolate (romacs--isolate-start-worker nil require kind (romacs--isolate-pool-image require))))
     (aset isolate 10 (if (eq kind 'create) 'fresh 'pool))
     isolate))
 

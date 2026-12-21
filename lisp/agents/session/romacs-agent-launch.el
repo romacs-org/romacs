@@ -477,14 +477,14 @@ with the conversation it leaves, and its next message tells it
   "Run SESSION's harness anew, its conversation where its journal now has
 it (a rollback's, a renewal's): stopped first when it runs.  BEFORE, when
 given, is called just before the resume."
-  (if (not (process-live-p (romacs-agent-connection session)))
+  (if (romacs-agent--relaunch-gone-p session)
       (progn (when before (funcall before)) (romacs-agent-resume session))
     ;; Held from here: nothing more goes to the run it ends, attached still
     ;; while it stops (its exit, or the resume, starts the next run's state).
     (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :relaunching t))
     (puthash session t romacs-agent--relaunching)
     (condition-case err
-        (romacs-agent--stop-then session (lambda () (romacs-agent--resume-when-gone session 50 before)))
+        (romacs-agent--stop-then session (lambda () (romacs-agent--resume-when-gone session romacs-agent--exit-tries before)))
       ;; Its stop not even started: held still, as for one that does not stop.
       (error (remhash session romacs-agent--relaunching)
              (romacs-agent--not-stopped session)
@@ -495,28 +495,24 @@ given, is called just before the resume."
 goes to the conversation it left; a stop and a resume go on."
   (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the relaunch: stop it, then resume it")))
 
-(defun romacs-agent--relaunch-gone-p (session)
-  "Whether SESSION's stopped supervisor is gone before relaunch resumes.
-For a tracked macOS supervisor, its verified supervisor must also have
-exited so relaunch cannot attach to the old live socket."
-  (and (not (process-live-p (romacs-agent-connection session)))
-       (not (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
-                 (romacs-agent--verified-host session)))))
-
 (defun romacs-agent--resume-when-gone (session tries &optional before)
-  "Resume SESSION once its connection to the stopped supervisor is gone,
+  "Resume SESSION once its stopped run is gone (`romacs-agent--when-gone'),
 looking again for TRIES tenths of a second; BEFORE as `romacs-agent--relaunch'.
 Not once it was resumed meanwhile, nor cancelled: nothing runs then.  A
 settled one goes on, as a message to it does."
-  (cond ((not (gethash session romacs-agent--relaunching)))
-        ((romacs-agent-cancelled session) (remhash session romacs-agent--relaunching))
-        ((romacs-agent--relaunch-gone-p session)
-         (remhash session romacs-agent--relaunching)
-         (when before (funcall before))
-         (romacs-agent-resume session))
-        ((> tries 0) (run-at-time 0.1 nil #'romacs-agent--resume-when-gone session (1- tries) before))
-        (t (remhash session romacs-agent--relaunching)
-           (romacs-agent--not-stopped session))))
+  (romacs-agent--when-gone
+   session tries
+   (lambda ()
+     (and (gethash session romacs-agent--relaunching)
+          (or (not (romacs-agent-cancelled session))
+              (progn (remhash session romacs-agent--relaunching) nil))))
+   (lambda ()
+     (remhash session romacs-agent--relaunching)
+     (when before (funcall before))
+     (romacs-agent-resume session))
+   (lambda ()
+     (remhash session romacs-agent--relaunching)
+     (romacs-agent--not-stopped session))))
 
 (defun romacs-agent--fork-note (source after)
   "The note saying a fork goes on from SOURCE as it stands now; AFTER is

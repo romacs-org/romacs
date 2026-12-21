@@ -1,4 +1,6 @@
-//! CLIPBOARD reads through the `ext-data-control-v1` protocol.
+//! CLIPBOARD reads through the `ext-data-control-v1` protocol: text when
+//! smithay-clipboard sees no offer, and every offer probe and image read
+//! (smithay-clipboard reads text only).
 //!
 //! Romacs has two `wl_data_device` objects on its single Wayland
 //! connection: winit's (drag and drop) and smithay-clipboard's.  Wayland
@@ -10,11 +12,12 @@
 //!
 //! A data-control device is not a `wl_data_device` and is not tied to
 //! keyboard focus, so it observes the selection regardless of how the
-//! compositor routes data-device offers.  The reader is used only when
-//! smithay-clipboard reports no offer; it creates one short-lived device per
-//! read, takes the selection the compositor sends on creation, transfers it
-//! and destroys every object it was given.
+//! compositor routes data-device offers.  Text reads use it only when
+//! smithay-clipboard reports no offer.  Each read creates one short-lived
+//! device, takes the selection the compositor sends on creation, transfers
+//! it and destroys every object it was given.
 
+use super::image::{BoundedBytes, ClipboardOffer, ImageRead, ImageRequest, selection_target_mime};
 use super::text_policy::{TextMime, TextRead};
 use crate::wayland_guest::Guest;
 
@@ -152,6 +155,69 @@ impl DataControlReader {
     /// The current CLIPBOARD selection as text, keeping "no owner" distinct
     /// from "an owner with no readable text type".
     pub(super) fn read_text(&mut self) -> Result<TextRead, String> {
+        let deadline = Instant::now() + TRANSFER_TIMEOUT;
+        self.with_selection(|reader, selection| {
+            let Some(offer) = selection else {
+                return Ok(TextRead::NoSelection);
+            };
+            let Some(mime) = TextMime::choose(&offer_mimes(offer)) else {
+                return Ok(TextRead::TargetUnavailable);
+            };
+            let bytes = reader
+                .transfer(offer, mime.as_str(), usize::MAX, deadline)?
+                .ok_or("data-control text transfer exceeded memory")?;
+            Ok(TextRead::Text(mime.decode(&bytes)))
+        })
+    }
+
+    /// The MIME types the CLIPBOARD owner offers, legacy text targets named
+    /// as MIME; empty without an owner.
+    pub(super) fn offer(&mut self) -> Result<ClipboardOffer, String> {
+        self.with_selection(|_, selection| {
+            let mimes = selection.map(offer_mimes).unwrap_or_default();
+            Ok(ClipboardOffer::from_names(
+                mimes.iter().map(String::as_str),
+                selection_target_mime,
+            ))
+        })
+    }
+
+    /// REQUEST's image type from the CLIPBOARD owner, bounded by its limit
+    /// and abandoned at DEADLINE.
+    pub(super) fn read_image(
+        &mut self,
+        request: &ImageRequest,
+        deadline: Instant,
+    ) -> Result<ImageRead, String> {
+        self.with_selection(|reader, selection| {
+            let Some(offer) = selection else {
+                return Ok(ImageRead::NotOffered);
+            };
+            // Ask with the owner's own spelling of the type.
+            let Some(mime) = offer_mimes(offer)
+                .into_iter()
+                .find(|mime| request.matches(mime))
+            else {
+                return Ok(ImageRead::NotOffered);
+            };
+            Ok(match reader.transfer(offer, &mime, request.limit(), deadline)? {
+                Some(bytes) => request.answer(&mime, bytes),
+                None => ImageRead::TooLarge {
+                    limit: request.limit(),
+                },
+            })
+        })
+    }
+
+    /// Run READ on the selection a fresh per-read device receives, then
+    /// destroy every object the compositor gave that device.
+    fn with_selection<T>(
+        &mut self,
+        read: impl FnOnce(
+            &Self,
+            Option<&ext_data_control_offer_v1::ExtDataControlOfferV1>,
+        ) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut state = ReaderState::default();
         let device = self
             .manager
@@ -161,7 +227,7 @@ impl DataControlReader {
             .queue
             .roundtrip(&mut state)
             .map_err(|err| format!("data-control roundtrip: {err}"))
-            .and_then(|_| self.transfer(state.selection.as_ref()));
+            .and_then(|_| read(self, state.selection.as_ref()));
         // Collect offers announced during the transfer so they are destroyed
         // too; anything still in flight is ignored once the device is gone.
         let _ = self.queue.dispatch_pending(&mut state);
@@ -173,26 +239,17 @@ impl DataControlReader {
         result
     }
 
+    /// OFFER's bytes as MIME by DEADLINE, or `None` once they pass LIMIT.
     fn transfer(
         &self,
-        selection: Option<&ext_data_control_offer_v1::ExtDataControlOfferV1>,
-    ) -> Result<TextRead, String> {
-        let Some(offer) = selection else {
-            return Ok(TextRead::NoSelection);
-        };
-        let mime = {
-            let mimes = offer
-                .data::<OfferMimes>()
-                .map(|mimes| mimes.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
-                .unwrap_or_default();
-            TextMime::choose(&mimes)
-        };
-        let Some(mime) = mime else {
-            return Ok(TextRead::TargetUnavailable);
-        };
+        offer: &ext_data_control_offer_v1::ExtDataControlOfferV1,
+        mime: &str,
+        limit: usize,
+        deadline: Instant,
+    ) -> Result<Option<Vec<u8>>, String> {
         let (mut reader, writer) =
             std::io::pipe().map_err(|err| format!("data-control pipe: {err}"))?;
-        offer.receive(mime.as_str().to_owned(), writer.as_fd());
+        offer.receive(mime.to_owned(), writer.as_fd());
         // Only the selection owner may hold the write end, or EOF never comes.
         drop(writer);
         match self.guest.connection().flush() {
@@ -201,9 +258,15 @@ impl DataControlReader {
             Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
             Err(err) => return Err(format!("data-control flush: {err}")),
         }
-        let bytes = read_to_end_before(&mut reader, Instant::now() + TRANSFER_TIMEOUT)?;
-        Ok(TextRead::Text(mime.decode(&bytes)))
+        read_to_end_before(&mut reader, deadline, limit)
     }
+}
+
+fn offer_mimes(offer: &ext_data_control_offer_v1::ExtDataControlOfferV1) -> Vec<String> {
+    offer
+        .data::<OfferMimes>()
+        .map(|mimes| mimes.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
+        .unwrap_or_default()
 }
 
 impl Drop for DataControlReader {
@@ -213,29 +276,36 @@ impl Drop for DataControlReader {
     }
 }
 
-fn read_to_end_before(
-    reader: &mut std::io::PipeReader,
+/// READER's bytes until EOF, or `None` once they pass LIMIT (the read stops
+/// there and the owner sees its pipe close).  Shared with `wl_paste`.
+pub(super) fn read_to_end_before(
+    reader: &mut (impl Read + AsFd),
     deadline: Instant,
-) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
+    limit: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut bytes = BoundedBytes::new(limit);
     let mut chunk = [0_u8; 8192];
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err("data-control transfer timed out".to_owned());
+            return Err("clipboard transfer timed out".to_owned());
         }
         let timeout = Timespec::try_from(remaining).map_err(|err| err.to_string())?;
         let mut fds = [PollFd::new(reader, PollFlags::IN)];
         match poll(&mut fds, Some(&timeout)) {
             Ok(0) | Err(rustix::io::Errno::INTR) => continue,
             Ok(_) => {}
-            Err(err) => return Err(format!("data-control poll: {err}")),
+            Err(err) => return Err(format!("clipboard transfer poll: {err}")),
         }
         match reader.read(&mut chunk) {
-            Ok(0) => return Ok(bytes),
-            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+            Ok(0) => return Ok(Some(bytes.into_bytes())),
+            Ok(n) => {
+                if bytes.extend(&chunk[..n]).is_err() {
+                    return Ok(None);
+                }
+            }
             Err(err) if err.kind() == ErrorKind::Interrupted => {}
-            Err(err) => return Err(format!("data-control read: {err}")),
+            Err(err) => return Err(format!("clipboard transfer read: {err}")),
         }
     }
 }

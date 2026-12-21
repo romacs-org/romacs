@@ -170,7 +170,7 @@ class Transport(unittest.TestCase):
                 # Deliberately split UTF8 sequences and framing both ways.
                 for byte in data:
                     peer.sendall(bytes([byte]))
-            peer.shutdown(socket.SHUT_WR)
+            peer.close()
         self.thread(server)
         for chunk in [payload[:1], payload[1:8], payload[8:]]:
             p.stdin.write(chunk)
@@ -186,7 +186,7 @@ class Transport(unittest.TestCase):
         def server():
             while data := peer.recv(16384):
                 peer.sendall(data)
-            peer.shutdown(socket.SHUT_WR)
+            peer.close()
         self.thread(server)
         out, err = p.communicate(payload, timeout=6)
         self.assertEqual(p.returncode, 0)
@@ -346,12 +346,23 @@ class Transport(unittest.TestCase):
         os.unlink(self.path)
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(self.path)
-        self.listener.listen(0)
-        filler = socket.socket(socket.AF_UNIX)
-        self.sockets.append(filler)
-        filler.connect(self.path)
-        p = self.launch()
-        self.assertEqual(self.finish(p, False, b"connect deadline/worker"), b"")
+        # Zero requests the default backlog on Darwin. Fill a small queue
+        # until the kernel confirms saturation before starting the relay.
+        self.listener.listen(1)
+        for count in range(8):
+            filler = socket.socket(socket.AF_UNIX)
+            self.sockets.append(filler)
+            filler.setblocking(False)
+            try:
+                filler.connect(self.path)
+            except (BlockingIOError, ConnectionRefusedError):
+                self.assertGreater(count, 0)
+                break
+        else:
+            self.fail("listener backlog never filled")
+        # Linux blocks the connect worker. Darwin refuses immediately.
+        expected = b"connect: Connection refused" if sys.platform == "darwin" else b"connect deadline/worker"
+        self.assertEqual(self.finish(self.launch(), False, expected), b"")
         self.assertTrue(pathlib.Path(self.path).exists())
 
     # The reconnect relay, against a session that accepts and goes silent.

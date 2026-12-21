@@ -15,6 +15,8 @@ use super::record::{Fact, building, gate, p_read};
 use super::store::set_blocking;
 use super::sys;
 
+mod footprint;
+
 /// FD nonblocking: a worker's inherited control socket.
 ///
 /// # Errors
@@ -44,7 +46,13 @@ pub fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
     let kind = rustix::net::SocketType::SEQPACKET;
     #[cfg(target_os = "macos")]
     let kind = rustix::net::SocketType::DGRAM;
-    super::platform::socketpair(kind, true).map_err(os)
+    let (parent, worker) = super::platform::socketpair(kind, true).map_err(os)?;
+    // Darwin defaults to a 4 KiB receive queue. Allow a burst of 64
+    // inline jobs with space for the kernel's address records.
+    // The parent never waits for space. Replies already wait for it.
+    #[cfg(target_os = "macos")]
+    rustix::net::sockopt::set_socket_recv_buffer_size(&worker, 128 * 1024).map_err(os)?;
+    Ok((parent, worker))
 }
 
 /// What a send to a worker passes: no SIGPIPE (macOS's sockets carry
@@ -94,17 +102,28 @@ pub fn packet_region(bytes: &[u8]) -> io::Result<OwnedFd> {
     region.fd().try_clone_to_owned()
 }
 
-/// The first LEN bytes of the region FD a peer passed, copied out: the
-/// peer may write the region at any time, so nothing reads it in place.
+/// The LEN bytes of the region FD a peer made for them (`packet_region`),
+/// copied out: the peer may write the region at any time, so nothing reads
+/// it in place. No LEN past the machine's memory is copied: no such copy
+/// could finish, and macOS cannot tell a written region from a sized one.
 ///
 /// # Errors
 /// `PermissionDenied` for a descriptor that could be resized, `InvalidData`
-/// for a LEN of zero or past the region's end, or the mapping's error.
+/// for a LEN of zero or past physical memory, or a region of another size or
+/// with holes, `OutOfMemory` for a copy that cannot be allocated, or the
+/// mapping's error.
 // HOST(pure): maps a passed region read-only for one copy, unmapped on return
 pub fn read_packet_region(fd: BorrowedFd<'_>, len: u64) -> io::Result<Vec<u8>> {
-    let size = usize::try_from(len).map_err(|_| io::ErrorKind::InvalidData)?;
-    let reader = romacs_record::RegionReader::open_len(fd, size)?;
-    reader.copy(romacs_record::Span { offset: 0, len }).map_err(io::Error::other)
+    let size = usize::try_from(len).ok().filter(|_| len <= region_bound(super::clock::memory_info()))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "region frame exceeds physical memory"))?;
+    romacs_record::RegionReader::open_exact(fd, size)?.copy_all()
+}
+
+/// The longest region `read_packet_region` copies, given MEMORY (`memory_info`):
+/// physical memory, or the 64 MiB the frames were once capped at when the
+/// machine cannot say.
+fn region_bound(memory: Option<[u64; 4]>) -> u64 {
+    memory.map_or(64 << 20, |[total, ..]| total)
 }
 
 /// `send_packet`'s sendmsg.
@@ -619,13 +638,13 @@ pub fn thread_affinity(tid: i32) -> Option<(u32, u64)> {
 // HOST(pure): a process, user or system query
 pub fn thread_affinity(_tid: i32) -> Option<(u32, u64)> { None }
 
-/// PID's proportional set size, in kilobytes (`/proc/PID/smaps_rollup`);
-/// None once it is gone.
+/// PID's memory in kilobytes: its proportional set size on Linux, its
+/// physical footprint on macOS. None when there is no reading, the process
+/// gone or the system refusing; never a zero standing in for one.
 // HOST(pure): a process, user or system query
 #[must_use]
 pub fn process_pss(pid: i32) -> Option<u64> {
-    let rollup = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?;
-    rollup.lines().find_map(|line| line.strip_prefix("Pss:")?.split_whitespace().next()?.parse().ok())
+    footprint::kilobytes(pid)
 }
 
 /// Wait at GATE, a pipe's read end, until one byte arrives (true) or the
@@ -655,4 +674,14 @@ pub fn await_gate(gate: OwnedFd) -> bool {
 pub fn open_gate(gate: OwnedFd) -> io::Result<()> {
     self::gate(|| "gate".into())?;
     rustix::io::write(gate, &[1u8]).map(drop).map_err(os)
+}
+
+#[cfg(test)]
+mod region_bound_tests {
+    /// A machine that cannot say its memory still bounds a region's copy.
+    #[test]
+    fn an_unknown_memory_size_keeps_a_bound() {
+        assert_eq!(super::region_bound(None), 64 << 20);
+        assert_eq!(super::region_bound(Some([1 << 34, 0, 0, 0])), 1 << 34);
+    }
 }

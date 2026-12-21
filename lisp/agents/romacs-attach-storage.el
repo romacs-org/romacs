@@ -232,32 +232,12 @@ failure is the copy's."
 
 ;;;; The clipboard's image
 
+(declare-function romacs--clipboard-offers "crates/romacs-vm/src/prims/clipboard.rs" ())
+(declare-function romacs--clipboard-image "crates/romacs-vm/src/prims/clipboard.rs" (mime))
+
 (defconst romacs-attach--clipboard-seconds 10
-  "How long reading the clipboard, or comparing a file with it, may take
-before it is given up.")
-
-(defconst romacs-attach--darwin-clipboard
-  '("/usr/bin/osascript" "-l" "JavaScript" "-e"
-    "ObjC.import('AppKit')
-function run(argv) {
-    const board = $.NSPasteboard.generalPasteboard
-    const types = board && board.types
-    if (!types || !types.count) return
-    const png = types.containsObject('public.png')
-    if (!png && !types.containsObject('public.tiff')) return
-    if (!argv.length) return 'image/png'
-
-    let data = board.dataForType(png ? 'public.png' : 'public.tiff')
-    if (!data || !data.length) return
-    const rep = $.NSBitmapImageRep.imageRepWithData(data)
-    if (!rep || !(rep.pixelsWide > 0 && rep.pixelsHigh > 0)) return
-    if (!png) data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}))
-    if (!data || !data.length) return
-    const file = $.NSFileHandle.fileHandleForWritingAtPath(argv[0])
-    file.writeData(data)
-    file.closeFile
-}")
-  "Probe pasteboard types only, or write PNG to the supplied staging file.")
+  "How long comparing a file with the clipboard's image may take before
+it is given up.")
 
 (defun romacs-attach--image-type-p (type)
   "Whether TYPE is an `image/*' MIME type string (parameters allowed)."
@@ -270,50 +250,34 @@ Prefer `image/png', else the first offered `image/*' MIME type."
   (or (car (member "image/png" types))
       (seq-find #'romacs-attach--image-type-p types)))
 
-(defun romacs-attach--clipboard-backend ()
-  "The active clipboard image backend (`darwin' or `wayland'), or nil."
-  (cond
-   ((eq system-type 'darwin) 'darwin)
-   ((executable-find "wl-paste") 'wayland)))
+(defun romacs-attach--clipboard-image-policy (offers text)
+  "The image MIME type to read from the clipboard's OFFERS, a list of MIME
+strings, given its TEXT (a string or nil), or nil: nonempty text wins a
+mixed offer, else PNG, else the first offered image type."
+  (and (or (null text) (string-empty-p text))
+       (romacs-attach--select-clipboard-image-type offers)))
 
-(defun romacs-attach--darwin-image-type ()
-  "Prefer desktop text without launching AppKit.  Bound the type-only
-probe for non-text offers so an unresponsive pasteboard cannot stall yank."
-  (when (string-empty-p (or (romacs--clipboard-text) ""))
-    (with-temp-buffer
-      (let ((deadline (+ (float-time) 0.5))
-            (probe (make-process :name "romacs-attach-types" :buffer (current-buffer)
-                                 :command romacs-attach--darwin-clipboard :connection-type 'pipe
-                                 :noquery t :sentinel #'ignore)))
-        (unwind-protect
-            (progn
-              (while (and (process-live-p probe) (< (float-time) deadline))
-                (accept-process-output probe 0.02 nil 1))
-              (when (and (eq (process-status probe) 'exit)
-                         (zerop (process-exit-status probe))
-                         (equal (string-trim (buffer-string)) "image/png"))
-                "image/png"))
-          (when (process-live-p probe) (delete-process probe)))))))
+(defun romacs-attach--plain-text-p (mime)
+  "Whether normalized MIME offers plain text for an ordinary yank."
+  (or (string-equal-ignore-case mime "text/plain")
+      (string-prefix-p "text/plain;" mime t)))
 
 (defun romacs-attach-clipboard-image-type ()
   "The MIME type to read the clipboard's image as, or nil for no image.
-On macOS prefer text, then PNG, converting TIFF to PNG when reading."
-  (pcase (romacs-attach--clipboard-backend)
-    ('darwin (ignore-errors (romacs-attach--darwin-image-type)))
-    ('wayland
-     ;; The offer's types come from the compositor, not the clipboard's
-     ;; owner; bounded all the same, as the command waits on them.
-     (with-temp-buffer
-       (when (eql 0 (ignore-errors (call-process "timeout" nil '(t nil) nil "1" "wl-paste" "--list-types")))
-         (romacs-attach--select-clipboard-image-type (split-string (buffer-string) "\n" t)))))))
+Nonempty text wins; a clipboard that cannot be read offers no image."
+  (ignore-errors
+    (let ((offers (romacs--clipboard-offers)))
+      (when-let* ((image (romacs-attach--select-clipboard-image-type offers)))
+        (if (seq-some #'romacs-attach--plain-text-p offers)
+            (romacs-attach--clipboard-image-policy offers (romacs--clipboard-text))
+          image)))))
 
-(defun romacs-attach--clipboard-read-command (type file)
-  "Command writing clipboard image TYPE to FILE for the active backend, or nil."
-  (pcase (romacs-attach--clipboard-backend)
-    ('darwin (and (equal type "image/png")
-                  (append romacs-attach--darwin-clipboard (list file))))
-    ('wayland (and (romacs-attach--image-type-p type)
-                   (list "sh" "-c" "exec wl-paste --type \"$1\" > \"$2\"" "sh" type file)))))
+(defun romacs-attach--clipboard-bytes (type)
+  "The clipboard's image as MIME TYPE, a nonempty unibyte string, or nil
+when it is not offered or cannot be read."
+  (let ((bytes (ignore-errors (romacs--clipboard-image type))))
+    (and (stringp bytes) (> (length bytes) 0) (not (multibyte-string-p bytes))
+         bytes)))
 
 (defun romacs-attach--image-extension (type)
   "The file name extension of an image of MIME TYPE, with its dot."
@@ -367,19 +331,21 @@ first, those of SIZE bytes among them."
                             (romacs-attach--same-bytes file (cdr candidates) then))))))
 
 (defun romacs-attach-clipboard-file (type then)
-  "Call THEN with the user's file of the clipboard's image, read as MIME
-TYPE, or with nil when it cannot be read.  It is the file the image was
-copied from, when one of the recent ones in `romacs-attach-save-directory'
-has its bytes (a screenshot saved and copied at once): nothing is copied.
-Else the image is saved there once, named by the time.  Off the command
-loop: the clipboard is read into this process's staging directory, and
-compared with `cmp'."
-  (let ((extension (and (romacs-attach--image-type-p type) (romacs-attach--image-extension type))))
-    (if (not extension)
+  "Call THEN once with the user's file of the clipboard's image, read as
+MIME TYPE, or with nil when it cannot be read.  It is the file the image
+was copied from, when one of the recent ones in
+`romacs-attach-save-directory' has its bytes (a screenshot saved and
+copied at once): nothing is copied.  Else the image is saved there once,
+named by the time.  The image is staged in this process's staging
+directory and compared with `cmp' off the command loop.  THEN runs from a
+timer, never before this returns."
+  (let* ((extension (and (romacs-attach--image-type-p type) (romacs-attach--image-extension type)))
+         (bytes (and extension (romacs-attach--clipboard-bytes type)))
+         (then (let ((then then)) (lambda (file) (run-at-time 0 nil then file)))))
+    (if (not bytes)
         (funcall then nil)
       (let* ((directory (romacs-attach--save-directory))
              (read (make-temp-file (expand-file-name "clipboard-" (romacs-attach-staging-directory)) nil extension))
-             (command (romacs-attach--clipboard-read-command type read))
              (finish (lambda (file)
                        (when (file-exists-p read) (delete-file read))
                        (funcall then file)))
@@ -390,16 +356,14 @@ compared with `cmp'."
                                     (romacs-attach--save-owned
                                      read directory
                                      (format-time-string (concat "clipboard-%Y-%m-%d_%H-%M-%S" extension)))))))))
-        (if (not command)
+        (if (not (ignore-errors
+                   (let ((coding-system-for-write 'no-conversion))
+                     (write-region bytes nil read nil 'silent))
+                   t))
             (funcall finish nil)
-          (romacs-attach--run
-           command
-           (lambda (ok)
-             (let ((size (and ok (file-attribute-size (file-attributes read)))))
-               (if (and size (> size 0))
-                   (romacs-attach--same-bytes
-                    read (and (file-directory-p directory) (romacs-attach--recent-of-size directory size)) keep)
-                 (funcall finish nil))))))))))
+          (romacs-attach--same-bytes
+           read (and (file-directory-p directory) (romacs-attach--recent-of-size directory (length bytes)))
+           keep))))))
 
 (provide 'romacs-attach-storage)
 ;;; romacs-attach-storage.el ends here

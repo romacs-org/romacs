@@ -5,6 +5,7 @@ use super::{
     AsFd, BACKING, BINS, BorrowedFd, CLASSES, FIRST_ARENA, Heap, IMAGE_ARENA, ImageFields, Locked,
     PAGE, RUN_HEAD, Run, active, class_size, map,
 };
+use std::os::fd::AsRawFd;
 
 /// Write the arena to FILE as an image with FIELDS (its length is set
 /// here), with holes where the arena never touched a page. The caller
@@ -41,7 +42,7 @@ pub unsafe fn write_image(file: &std::fs::File, mut fields: ImageFields) -> std:
         drop(locked);
         return Err(std::io::Error::other("the arena is not this process's heap"));
     };
-    scrub(&mut heap, backing.as_fd());
+    scrub(&mut heap, Some(backing.as_fd()));
     let Some(len) = padded_len(&mut heap) else {
         drop(locked);
         return Err(std::io::Error::other("arena image reaches its reservation limit"));
@@ -72,9 +73,10 @@ pub(super) fn padded_len(heap: &mut Heap<'_>) -> Option<usize> {
 }
 
 /// Zero free blocks (but for their links) and uncarved slab tails, and punch
-/// or zero free runs' tails directly in BACKING so freed bytes are never copied
-/// into an image.
-pub(super) fn scrub(heap: &mut Heap<'_>, backing: BorrowedFd<'_>) {
+/// free runs' tails in BACKING, or zero them where there is none (a private
+/// save arena) or it punches nothing, so freed bytes are never copied into
+/// an image.
+pub(super) fn scrub(heap: &mut Heap<'_>, backing: Option<BorrowedFd<'_>>) {
     for class in 0..CLASSES {
         let size = class_size(class);
         let mut at = heap.free[class];
@@ -99,7 +101,7 @@ pub(super) fn scrub(heap: &mut Heap<'_>, backing: BorrowedFd<'_>) {
                         heap.zero(tail_at, rel_at - tail_at);
                     }
                     let offset = (rel_at - heap.base) as u64;
-                    let punched = super::sys::punch(backing, offset, rel_len as u64).is_ok();
+                    let punched = backing.is_some_and(|fd| super::sys::punch(fd, offset, rel_len as u64).is_ok());
                     if !punched {
                         heap.zero(rel_at, rel_len);
                     }
@@ -117,6 +119,63 @@ pub(super) fn scrub(heap: &mut Heap<'_>, backing: BorrowedFd<'_>) {
             at = run.next;
         }
     }
+}
+
+/// How many bytes from an arena's BASE a copy of its LEN byte image must
+/// move: those below its zero mark ZERO, in whole OS pages. What lies
+/// above was never touched, so reads as zero, as a fresh file does.
+pub(super) fn touched(base: usize, zero: usize, len: usize) -> usize {
+    zero.saturating_sub(base).next_multiple_of(map::os_page()).min(len)
+}
+
+/// Copy the image of a private arena at BASE into TO, a fresh memory file
+/// of LEN bytes, through a shared mapping: Darwin's shared memory takes no
+/// write(2). Only the DATA bytes from BASE are moved (`touched`).
+///
+/// # Safety
+/// BASE..BASE+DATA is mapped readable and nothing writes it meanwhile.
+// UNSAFE(only the caller knows the arena's range is mapped and its copy done)
+pub(super) unsafe fn copy_mapped(base: usize, data: usize, to: BorrowedFd<'_>, len: usize) -> std::io::Result<()> {
+    if data == 0 {
+        return Ok(());
+    }
+    let mut window = map::Shared::map(to, len, true)?;
+    // UNSAFE(raw arena bytes, some never initialized)
+    // SAFETY: by the contract BASE's DATA bytes are readable and stable;
+    // the window is writable and DATA <= LEN.
+    unsafe { window.copy_in(base, data.min(len)) };
+    Ok(())
+}
+
+/// Write the image of a private arena at BASE to TO, a regular file opened
+/// for writing, LEN bytes long after: DATA bytes from BASE by pwrite(2)
+/// straight from the arena (no slice of it is made: it holds bytes no Rust
+/// value initialized), holes above.
+///
+/// # Safety
+/// BASE..BASE+DATA is mapped readable and nothing writes it meanwhile.
+// UNSAFE(only the caller knows the arena's range is mapped and its copy done)
+pub(super) unsafe fn write_raw(base: usize, data: usize, to: BorrowedFd<'_>, len: usize) -> std::io::Result<()> {
+    let mut done = 0;
+    while done < data {
+        let at = libc::off_t::try_from(done).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        // HOST(thread, escape): writes an explicit session image file the caller opened
+        // UNSAFE(a slice of arena bytes would read padding no value initialized; the kernel reads them)
+        // SAFETY: BASE+DONE..BASE+DATA is readable by the contract.
+        let n = unsafe { libc::pwrite(to.as_raw_fd(), (base + done) as *const libc::c_void, data - done, at) };
+        match n {
+            0 => return Err(std::io::ErrorKind::WriteZero.into()),
+            n if n < 0 => {
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+            n => done += n.unsigned_abs(),
+        }
+    }
+    // HOST(rustix::file, thread, escape): sizes the explicit session image file, its tail a hole
+    Ok(rustix::fs::ftruncate(to, len as u64)?)
 }
 
 /// Copy the data extents of FROM's first LEN bytes to the same offsets

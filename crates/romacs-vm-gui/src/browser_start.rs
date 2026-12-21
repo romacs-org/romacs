@@ -1,13 +1,13 @@
 //! Starting the browser helper (`romacs-browser`): for each CEF runtime the
 //! session's `romacs-browser-cef-path` names, stage the helper beside it
 //! (`romacs_browser_proto::stage`), start it, exchange hellos and wait for
-//! its `Ready`. A start with a display starts it framed: a second socket's
-//! end is its `--frames-fd`, it is told the display (`Request::Display`)
-//! before it starts CEF, and once ready the other end goes to the display,
-//! which reads its paints; without one it starts headless. A runtime whose helper exits before it is ready
-//! is noted with the reason the helper gave, and the next is tried; when
-//! none starts, the error names each directory with its reason and says
-//! what to do. A profile another session holds is replaced once by a
+//! its `Ready`. A start with a framed [`Target`] (`Shm` or `Dmabuf`) passes a
+//! second socket as `--frames-fd`, negotiates presentation over control
+//! v6/v7 before CEF starts, and hands the display end to the display once
+//! ready; a headless start passes `--headless`. A runtime whose helper exits
+//! before it is ready is noted with the reason the helper gave, and the next
+//! is tried; when none starts, the error names each directory with its reason
+//! and says what to do. A profile another session holds is replaced once by a
 //! temporary one, and the session is told so.
 
 use std::io::{Read, Write};
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use romacs_browser_proto::{self as proto, Push, stage};
+use romacs_browser_proto::{self as proto, Presentation, Push, stage};
 use romacs_keeper::spawn::{self, End, Spec, Status};
 use romacs_record::{Decoder, Hello, Record, channel};
 
@@ -25,8 +25,24 @@ use crate::browser_log::{self, BrowserLog};
 
 /// How long a helper has to say it is ready.
 const READY_WITHIN: Duration = Duration::from_secs(20);
+/// Expected CEF runtime artifact description for the host platform.
+#[cfg(any(test, not(target_os = "macos")))]
+const LINUX_RUNTIME_DESC: &str = "libcef.so beside icudtl.dat";
+#[cfg(any(test, target_os = "macos"))]
+const DARWIN_RUNTIME_DESC: &str = "Chromium Embedded Framework.framework";
+#[cfg(any(test, not(target_os = "macos")))]
+const LINUX_ADVICE: &str = "Install your distribution's cef package (Arch: pacman -S cef), or add its directory to `romacs-browser-cef-path'.";
+#[cfg(any(test, target_os = "macos"))]
+const DARWIN_ADVICE: &str = "Install CEF (Chromium Embedded Framework.framework), or add its directory to `romacs-browser-cef-path'.";
+#[cfg(target_os = "macos")]
+const RUNTIME_DESC: &str = DARWIN_RUNTIME_DESC;
+#[cfg(not(target_os = "macos"))]
+const RUNTIME_DESC: &str = LINUX_RUNTIME_DESC;
 /// What the user does when no runtime starts.
-const ADVICE: &str = "Install your distribution's cef package (Arch: pacman -S cef), or add its directory to `romacs-browser-cef-path'.";
+#[cfg(target_os = "macos")]
+const ADVICE: &str = DARWIN_ADVICE;
+#[cfg(not(target_os = "macos"))]
+const ADVICE: &str = LINUX_ADVICE;
 /// How the helper's stderr line begins when the profile is locked.
 const LOCKED: &str = "profile-locked: ";
 /// The most of the helper's stderr kept.
@@ -63,13 +79,28 @@ pub(crate) enum Failure {
     Other(String),
 }
 
-/// The display a framed helper paints for: the renderer's DRM render node
-/// and the (fourcc, modifier) pairs it imports, and what takes the frame
-/// socket's display end once the helper is ready.
-pub(crate) struct Framed<'a> {
-    pub(crate) render_node: u64,
-    pub(crate) formats: Vec<(u32, u64)>,
-    pub(crate) attach: &'a dyn Fn(UnixStream) -> Result<(), String>,
+/// How the helper presents pages, and where its frame socket goes when it paints.
+pub(crate) enum Target<'a> {
+    Headless,
+    Shm { attach: &'a dyn Fn(UnixStream) -> Result<(), String> },
+    Dmabuf { display: proto::DmabufDisplay, attach: &'a dyn Fn(UnixStream) -> Result<(), String> },
+}
+
+impl Target<'_> {
+    fn presentation(&self) -> Presentation {
+        match self {
+            Self::Headless => Presentation::Headless,
+            Self::Shm { .. } => Presentation::Shm,
+            Self::Dmabuf { display, .. } => Presentation::Dmabuf(display.clone()),
+        }
+    }
+
+    fn attach(&self, stream: UnixStream) -> Result<(), String> {
+        match self {
+            Self::Headless => Ok(()),
+            Self::Shm { attach } | Self::Dmabuf { attach, .. } => attach(stream),
+        }
+    }
 }
 
 /// What a start asks for: the runtimes' directories, the helper program,
@@ -77,7 +108,7 @@ pub(crate) struct Framed<'a> {
 /// told of each helper while it is not ready yet (Some), and once it no
 /// longer waits on it (None), so that a shutdown can end it, whether
 /// the session still wants the start, asked before each runtime, and the
-/// display it paints for, None for a headless helper.
+/// presentation target it runs for.
 pub(crate) struct Start<'a> {
     pub(crate) cef_path: &'a [PathBuf],
     pub(crate) helper: &'a Path,
@@ -87,7 +118,7 @@ pub(crate) struct Start<'a> {
     pub(crate) temporary: &'a dyn Fn() -> std::io::Result<PathBuf>,
     pub(crate) waiting: &'a dyn Fn(Option<&spawn::Child>),
     pub(crate) wanted: &'a dyn Fn() -> bool,
-    pub(crate) framed: Option<Framed<'a>>,
+    pub(crate) target: Target<'a>,
     pub(crate) log: &'a BrowserLog,
 }
 
@@ -137,14 +168,18 @@ fn try_runtime(start: &Start<'_>, runtime: &stage::Runtime) -> Result<Helper, St
 /// The message when no helper started: TRIED, each runtime's directory and
 /// why, or that SEARCHED held none.
 pub(crate) fn start_error(searched: &[PathBuf], tried: &[(PathBuf, String)]) -> String {
+    start_error_with(searched, tried, RUNTIME_DESC, ADVICE)
+}
+
+fn start_error_with(searched: &[PathBuf], tried: &[(PathBuf, String)], runtime_desc: &str, advice: &str) -> String {
     let lines: Vec<String> = if tried.is_empty() {
         let dirs: Vec<String> = searched.iter().map(|dir| dir.display().to_string()).collect();
         let dirs = if dirs.is_empty() { "no directory (romacs-browser-cef-path is empty)".to_owned() } else { dirs.join(", ") };
-        vec![format!("No CEF runtime (libcef.so beside icudtl.dat) in {dirs}.")]
+        vec![format!("No CEF runtime ({runtime_desc}) in {dirs}.")]
     } else {
         tried.iter().map(|(dir, why)| format!("{}: {why}", dir.display())).collect()
     };
-    format!("The browser could not start.\n{}\n{ADVICE}", lines.join("\n"))
+    format!("The browser could not start.\n{}\n{advice}", lines.join("\n"))
 }
 
 /// What the helper's exit STATUS and STDERR say of why it did not start.
@@ -163,30 +198,29 @@ pub(crate) fn classify(status: Option<Status>, stderr: &str) -> Failure {
     }
 }
 
-/// The helper PROGRAM started with PROFILE, framed when START has a
-/// display, ready; a framed one's frame socket is the display's.
+/// The helper PROGRAM started with PROFILE for START's presentation target,
+/// ready; a framed one's frame socket is handed to its display.
 fn attempt(start: &Start<'_>, program: &Path, profile: &Path, is_temporary: bool, cef_dir: &Path) -> Result<Helper, Failure> {
-    let framed = start.framed.as_ref();
-    let mut child = spawn_helper(program, profile, framed.is_some()).map_err(|e| {
+    let presentation = start.target.presentation();
+    let mut child = spawn_helper(program, profile, &presentation).map_err(|e| {
         start.log.write("start", &format!("spawn-failed helper={} cef={} error={e}", start.helper.display(), cef_dir.display()));
         Failure::Other(format!("cannot start {}: {e}", program.display()))
     })?;
     (start.waiting)(Some(&child));
     // Kept ends in the spec's order: stderr, control, frames.
-    let frame_end = framed.map(|_| UnixStream::from(child.fds.remove(2)));
+    let frame_end = presentation.uses_frame_socket().then(|| UnixStream::from(child.fds.remove(2)));
     let stream = UnixStream::from(child.fds.remove(1));
     let (stderr_kept, stderr_done) = drain(std::fs::File::from(child.fds.remove(0)), child.pid, start.log.clone());
-    let mode = if framed.is_some() { "framed" } else { "headless" };
+    let mode = presentation.label();
     let temp_tag = if is_temporary { " (temporary)" } else { "" };
     start.log.write(
         "start",
         &format!("launch pid={} mode={mode} helper={} cef={} profile={}{temp_tag}",
                  child.pid, start.helper.display(), cef_dir.display(), profile.display()),
     );
-    let display = framed.map(|framed| proto::Request::Display { render_node: framed.render_node, formats: framed.formats.clone() });
-    let ready = handshake(&stream, display.as_ref()).and_then(|ready| match (framed, frame_end) {
-        (Some(framed), Some(end)) => (framed.attach)(end).map(|()| ready),
-        _ => Ok(ready),
+    let ready = handshake(&stream, &presentation).and_then(|ready| match frame_end {
+        Some(end) => start.target.attach(end).map(|()| ready).map_err(HandshakeError::Transport),
+        None => Ok(ready),
     });
     match ready {
         // Keep `waiting` populated across the handoff until `connect` moves
@@ -195,29 +229,36 @@ fn attempt(start: &Start<'_>, program: &Path, profile: &Path, is_temporary: bool
             child, stream, decoder, cef_dir: cef_dir.to_path_buf(), cef_version, note: None,
             headless: None, profile: profile.to_path_buf(), stderr_done, log: start.log.clone(),
         }),
-        Err(why) => {
-            // Its own exit says why; one it would not make, the wait's error.
-            let on_its_own = exited_within(&child, Duration::from_secs(2));
+        Err(error) => {
+            drop(stream);
+            let grace = match error {
+                HandshakeError::Incompatible(_) => Duration::from_millis(200),
+                HandshakeError::Transport(_) => Duration::from_secs(2),
+            };
+            let on_its_own = exited_within(&child, grace);
             let status = end(&child, Duration::ZERO).filter(|_| on_its_own);
             (start.waiting)(None);
-            // Its last words are in the pipe once it has exited.
             let _ = stderr_done.recv_timeout(Duration::from_millis(500));
+            let why = error.message();
             start.log.write("start", &format!("start-failed pid={} {} error={why}", child.pid, browser_log::format_status(status)));
-            Err(match classify(status, &tail(&stderr_kept)) {
-                Failure::Other(text) if status.is_none() => Failure::Other(format!("{text} ({why})")),
-                failure => failure,
+            Err(match error {
+                HandshakeError::Incompatible(msg) => Failure::Other(msg),
+                HandshakeError::Transport(msg) => match classify(status, &tail(&stderr_kept)) {
+                    Failure::Other(text) if status.is_none() => Failure::Other(format!("{text} ({msg})")),
+                    failure => failure,
+                },
             })
         }
     }
 }
 
 /// PROGRAM spawned on PROFILE with its control socket at 3, and framed
-/// with its frame socket at 4, else headless.
-fn spawn_helper(program: &Path, profile: &Path, framed: bool) -> std::io::Result<spawn::Child> {
+/// (`Shm` or `Dmabuf`) with its frame socket at 4, else headless.
+fn spawn_helper(program: &Path, profile: &Path, presentation: &Presentation) -> std::io::Result<spawn::Child> {
     use std::os::unix::ffi::OsStringExt;
     let env = helper_env(romacs_vm::host::inherited_env()).into_iter().map(|(name, value)| [name.into_vec(), b"=".to_vec(), value.into_vec()].concat()).collect();
     let cwd = program.parent().unwrap_or(Path::new("/")).as_os_str().as_bytes().to_vec();
-    let (argv, fds) = helper_argv(program, profile, framed);
+    let (argv, fds) = helper_argv(program, profile, presentation);
     let spec = Spec { argv, env, cwd, umask: 0o022, setsid: true, fds, ..Spec::default() };
     // A child another thread forked while the staged copy was open for
     // writing holds it until it execs: the first exec of a fresh stage can
@@ -258,11 +299,11 @@ fn endpoint_roots(env: &[(std::ffi::OsString, std::ffi::OsString)], uid: u32) ->
 }
 
 /// The helper's arguments and descriptors: its control socket at 3, and
-/// framed its frame socket at 4, else `--headless`.
-pub(crate) fn helper_argv(program: &Path, profile: &Path, framed: bool) -> (Vec<Vec<u8>>, Vec<(u32, End)>) {
+/// framed (`Shm` or `Dmabuf`) its frame socket at 4, else `--headless`.
+pub(crate) fn helper_argv(program: &Path, profile: &Path, presentation: &Presentation) -> (Vec<Vec<u8>>, Vec<(u32, End)>) {
     let mut argv: Vec<Vec<u8>> = [program.as_os_str().as_bytes(), b"--control-fd", b"3", b"--profile", profile.as_os_str().as_bytes()].iter().map(|a| a.to_vec()).collect();
     let mut fds = vec![(0, End::Null), (1, End::Null), (2, End::Writes), (3, End::Socket)];
-    if framed {
+    if presentation.uses_frame_socket() {
         argv.extend([b"--frames-fd".to_vec(), b"4".to_vec()]);
         fds.push((4, End::Socket));
     } else {
@@ -322,26 +363,45 @@ fn tail(kept: &Mutex<Vec<u8>>) -> String {
     String::from_utf8_lossy(&kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).into_owned()
 }
 
-/// Hellos exchanged on STREAM, then DISPLAY sent, for a framed helper,
-/// which reads it before it starts CEF, then the helper's `Ready`: what it
-/// sent after, and its CEF version.
-fn handshake(stream: &UnixStream, display: Option<&proto::Request>) -> Result<(Decoder, String), String> {
+/// Why the control-socket handshake failed.
+#[derive(Debug, PartialEq, Eq)]
+enum HandshakeError {
+    /// The peer's `Hello` or startup protocol is incompatible with the requested presentation.
+    Incompatible(String),
+    /// Socket I/O, framing, timeout, or early EOF before `Ready`.
+    Transport(String),
+}
+
+impl HandshakeError {
+    fn message(&self) -> &str {
+        match self { Self::Incompatible(msg) | Self::Transport(msg) => msg }
+    }
+}
+
+/// Hellos exchanged on STREAM, negotiating control v6/v7 for PRESENTATION,
+/// then the startup display request (`Request::Display` or v7
+/// `Request::SoftwareDisplay`) sent for framed helpers before CEF starts,
+/// then the helper's `Ready`: what it sent after, and its CEF version.
+fn handshake(stream: &UnixStream, presentation: &Presentation) -> Result<(Decoder, String), HandshakeError> {
     let mut wire = Vec::new();
-    Hello { epoch: 0, pid: std::process::id(), classes: vec![proto::class()] }.record().encode_into(&mut wire);
-    (&*stream).write_all(&wire).map_err(|e| format!("cannot greet the helper: {e}"))?;
+    Hello { epoch: 0, pid: std::process::id(), classes: vec![presentation.control_class()] }.record().encode_into(&mut wire);
+    (&*stream).write_all(&wire).map_err(|e| HandshakeError::Transport(format!("cannot greet the helper: {e}")))?;
     let until = Instant::now() + READY_WITHIN;
     let mut decoder = Decoder::default();
-    let hello = next_record(stream, &mut decoder, until)?;
-    let theirs = Hello::read(&hello).map_err(|e| format!("the helper's hello: {e}"))?;
-    romacs_record::hello::agree(&proto::class(), &theirs.classes).version().map_err(|why| format!("the helper speaks another version: {why}"))?;
-    if let Some(display) = display {
-        let wire = crate::browser_link::wire(display)?;
-        (&*stream).write_all(&wire).map_err(|e| format!("cannot tell the helper its display: {e}"))?;
+    let hello = next_record(stream, &mut decoder, until).map_err(HandshakeError::Transport)?;
+    let theirs = Hello::read(&hello).map_err(|e| HandshakeError::Incompatible(format!("the helper's hello: {e}")))?;
+    let agreed = presentation.agree_control(&theirs.classes)
+        .map_err(|why| HandshakeError::Incompatible(format!("the helper speaks another version: {why}")))?;
+    if let Some(request) = presentation.startup_request(agreed)
+        .map_err(|e| HandshakeError::Incompatible(e.to_string()))?
+    {
+        let wire = crate::browser_link::wire(&request).map_err(HandshakeError::Transport)?;
+        (&*stream).write_all(&wire).map_err(|e| HandshakeError::Transport(format!("cannot tell the helper its display: {e}")))?;
     }
     loop {
-        let record = next_record(stream, &mut decoder, until)?;
+        let record = next_record(stream, &mut decoder, until).map_err(HandshakeError::Transport)?;
         if let Ok(Some(Push::Ready { cef, chromium, .. })) = Push::decode(record.kind, &record.payload) {
-            stream.set_read_timeout(None).map_err(|e| e.to_string())?;
+            stream.set_read_timeout(None).map_err(|e| HandshakeError::Transport(e.to_string()))?;
             return Ok((decoder, format!("{cef} (Chromium {chromium})")));
         }
     }
@@ -435,8 +495,18 @@ mod tests {
     fn the_start_error_names_each_directory_and_what_to_do() {
         let searched = [PathBuf::from("/usr/lib/cef"), PathBuf::from("/opt/cef")];
         let none = start_error(&searched, &[]);
+        assert_eq!(none, format!("The browser could not start.\nNo CEF runtime ({RUNTIME_DESC}) in /usr/lib/cef, /opt/cef.\n{ADVICE}"));
+        #[cfg(not(target_os = "macos"))]
         assert_eq!(none, "The browser could not start.\nNo CEF runtime (libcef.so beside icudtl.dat) in /usr/lib/cef, /opt/cef.\n\
                           Install your distribution's cef package (Arch: pacman -S cef), or add its directory to `romacs-browser-cef-path'.");
+        #[cfg(target_os = "macos")]
+        assert!(none.contains("Chromium Embedded Framework.framework"), "{none}");
+        let darwin = start_error_with(&searched, &[], DARWIN_RUNTIME_DESC, DARWIN_ADVICE);
+        assert!(darwin.contains("No CEF runtime (Chromium Embedded Framework.framework) in /usr/lib/cef, /opt/cef."), "{darwin}");
+        assert!(darwin.ends_with(DARWIN_ADVICE), "{darwin}");
+        let linux = start_error_with(&searched, &[], LINUX_RUNTIME_DESC, LINUX_ADVICE);
+        assert_eq!(linux, "The browser could not start.\nNo CEF runtime (libcef.so beside icudtl.dat) in /usr/lib/cef, /opt/cef.\n\
+                           Install your distribution's cef package (Arch: pacman -S cef), or add its directory to `romacs-browser-cef-path'.");
         let tried = [(PathBuf::from("/usr/lib/cef"), "this libcef does not serve the API the helper was built for: hash abc".to_owned()),
                      (PathBuf::from("/opt/cef/Release"), "libcef or a library it needs could not be loaded".to_owned())];
         let message = start_error(&searched, &tried);
@@ -451,5 +521,93 @@ mod tests {
         assert_eq!(classify(Some(Status::Exited(127)), "error while loading shared libraries: libcef.so"),
                    Failure::Other("libcef or a library it needs could not be loaded: error while loading shared libraries: libcef.so".into()));
         assert_eq!(classify(Some(Status::Exited(proto::exit::ABI)), ""), Failure::Other("this libcef does not serve the API the helper was built for".into()));
+    }
+
+    #[test]
+    fn helper_argv_selects_frames_fd_for_shm_and_dmabuf_and_headless_otherwise() {
+        let dmabuf = Presentation::Dmabuf(proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf"));
+        let (h_argv, h_fds) = helper_argv(Path::new("/h"), Path::new("/p"), &Presentation::Headless);
+        assert!(h_argv.contains(&b"--headless".to_vec()) && !h_argv.contains(&b"--frames-fd".to_vec()));
+        assert_eq!(h_fds.len(), 4);
+        for framed in [&Presentation::Shm, &dmabuf] {
+            let (argv, fds) = helper_argv(Path::new("/h"), Path::new("/p"), framed);
+            assert!(argv.contains(&b"--frames-fd".to_vec()) && !argv.contains(&b"--headless".to_vec()));
+            assert_eq!(fds.len(), 5);
+        }
+    }
+
+    type ExchangeResult = (Result<String, HandshakeError>, Option<(u16, Vec<u8>)>);
+
+    fn peer_exchange(peer_classes: &[romacs_record::ClassRange], presentation: &Presentation, expect_startup: bool) -> ExchangeResult {
+        let (session, mut peer) = UnixStream::pair().expect("pair");
+        // A live helper keeps its socket through the handshake. On Darwin,
+        // changing SO_RCVTIMEO after the peer closes fails even with Ready queued.
+        std::thread::scope(|scope| {
+            let thread = scope.spawn(|| {
+                let mut hello = Vec::new();
+                Hello { epoch: 0, pid: 1, classes: peer_classes.to_vec() }.record().encode_into(&mut hello);
+                peer.write_all(&hello).expect("peer hello");
+                let mut dec = Decoder::default();
+                let until = Instant::now() + Duration::from_secs(5);
+                let session_hello = next_record(&peer, &mut dec, until).expect("session hello");
+                let theirs = Hello::read(&session_hello).expect("valid hello");
+                let agreed = peer_classes.first().and_then(|ours| romacs_record::hello::agree(ours, &theirs.classes).version().ok());
+                agreed?;
+                let got = if expect_startup {
+                    let rec = next_record(&peer, &mut dec, until).expect("startup record");
+                    Some((rec.kind, rec.payload))
+                } else {
+                    None
+                };
+                let (kind, payload) = Push::Ready { cef: "1.0".into(), chromium: "2.0".into(), api: 15100 }.encode();
+                let mut ready = Vec::new();
+                romacs_record::record::encode(1, proto::CLASS, kind, &payload, &mut ready);
+                peer.write_all(&ready).expect("send Ready");
+                got
+            });
+            let result = handshake(&session, presentation).map(|(_, version)| version);
+            drop(session);
+            (result, thread.join().expect("peer thread"))
+        })
+    }
+
+    #[test]
+    fn handshake_retains_v6_linux_peers_and_negotiates_v7_presentations() {
+        let dmabuf = Presentation::Dmabuf(proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf"));
+
+        // Legacy v6 peer: Headless (no startup request) and Dmabuf (Request::Display) work; Shm is refused.
+        let (res, rec) = peer_exchange(&[proto::class()], &Presentation::Headless, false);
+        assert!(res.is_ok() && rec.is_none(), "{res:?} {rec:?}");
+        let (res, rec) = peer_exchange(&[proto::class()], &dmabuf, true);
+        assert!(res.is_ok(), "{res:?}");
+        let (kind, payload) = rec.expect("v6 display record");
+        assert_eq!(kind, proto::kind::DISPLAY);
+        let req = proto::Request::decode(kind, &payload).expect("decode").expect("request");
+        assert_eq!(Presentation::from_startup_request(proto::VERSION, req), Ok(dmabuf.clone()));
+        let (res, _) = peer_exchange(&[proto::class()], &Presentation::Shm, false);
+        let Err(HandshakeError::Incompatible(err)) = res else { panic!("expected v6 shm refusal: {res:?}") };
+        assert!(err.contains("v6") && err.contains("v7") && err.contains("shared-memory"), "{err}");
+
+        // v7 peers (both 6..=7 and 7..=7): Headless sends no startup request; Shm sends Request::SoftwareDisplay; Dmabuf sends Request::Display.
+        for peer in [vec![proto::control_class()], vec![proto::presentation_class()]] {
+            let (res, rec) = peer_exchange(&peer, &Presentation::Headless, false);
+            assert!(res.is_ok() && rec.is_none(), "{res:?} {rec:?}");
+            for mode in [&Presentation::Shm, &dmabuf] {
+                let (res, rec) = peer_exchange(&peer, mode, true);
+                assert!(res.is_ok(), "{res:?}");
+                let (kind, payload) = rec.expect("v7 startup record");
+                let req = proto::Request::decode(kind, &payload).expect("decode").expect("request");
+                assert_eq!(Presentation::from_startup_request(proto::PRESENTATION_VERSION, req), Ok(mode.clone()));
+            }
+        }
+
+        // Incompatible v5 and v8 peers are rejected explicitly.
+        for bad in [5, 8] {
+            let peer = vec![romacs_record::ClassRange::new(proto::CLASS, proto::NAME, bad..=bad)];
+            for mode in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
+                let (res, _) = peer_exchange(&peer, mode, false);
+                assert!(matches!(res, Err(HandshakeError::Incompatible(_))), "{res:?}");
+            }
+        }
     }
 }

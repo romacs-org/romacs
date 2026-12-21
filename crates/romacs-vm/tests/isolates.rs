@@ -4,9 +4,7 @@
 //! retirement, no zombie and no orphan, a refused worker, the world
 //! refusal.
 //!
-//! Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start
-//! elsewhere (src/host/isolate.rs).
-#![cfg(target_os = "linux")]
+//! Only the zygote tests require Linux fork and pidfd support.
 #[path = "support/own_test.rs"]
 mod own_test;
 #[path = "support/tree_lisp.rs"]
@@ -22,8 +20,20 @@ fn vm() -> Vm {
     vm
 }
 
+/// None means the worker has been reaped. A zombie still has a state.
+#[cfg(target_os = "linux")]
+fn process_state(pid: i64) -> Option<u8> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(") ")?.1.bytes().next()
+}
+
+#[cfg(target_os = "macos")]
+fn process_state(pid: i64) -> Option<u8> {
+    romacs_vm::host::process_state(i32::try_from(pid).unwrap()).map(|(state, _)| state.unwrap_or(b'?'))
+}
+
 fn process_exists(pid: i64) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "))
+    process_state(pid).is_some_and(|state| state != b'Z')
 }
 
 fn settles(mut check: impl FnMut() -> bool) -> bool {
@@ -478,7 +488,7 @@ fn a_termination_supersedes_a_pending_interrupt() {
 /// ready file, written once it waits, and $3 for the pid of the helper it
 /// starts when HELPER. The milliseconds from the cancel to the quit, once
 /// the call quit, the worker served its next job, and, while the worker
-/// lives, the child was reaped (its /proc entry gone) and the helper is not
+/// lives, the child was reaped (its process table entry gone) and the helper is not
 /// live (gone, or a zombie its new parent has yet to reap).
 fn cancel_call_process(name: &str, script: &str, helper: bool) -> String {
     let mut vm = vm();
@@ -502,7 +512,7 @@ fn cancel_call_process(name: &str, script: &str, helper: bool) -> String {
     assert_eq!(head, "(interrupted 2", "{out}");
     let pid_in = |file: &std::path::Path| -> i64 { std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display())).trim().parse().unwrap() };
     let child = pid_in(&pidfile);
-    assert!(settles(|| !std::path::Path::new(&format!("/proc/{child}")).exists()), "child {child} was not reaped, the worker still live");
+    assert!(settles(|| process_state(child).is_none()), "child {child} was not reaped, the worker still live");
     if helper {
         let helper = pid_in(&helperfile);
         assert!(settles(|| !process_exists(helper)), "helper {helper} outlived the cancel, the worker still live");
@@ -578,8 +588,9 @@ fn a_worker_is_spawned_without_running_atfork_handlers() {
     assert_eq!(FORKS.with(std::cell::Cell::get), 0, "spawning the worker forked");
     // The handler sees a fork: a uid makes the standard library fork, which
     // posix_spawn cannot set; this process's own needs no privilege.
-    let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap());
-    let mut forked = std::process::Command::new("/bin/true");
+    let uid = rustix::process::getuid().as_raw();
+    let mut forked = std::process::Command::new("/bin/sh");
+    forked.args(["-c", ":"]);
     forked.uid(uid);
     assert!(forked.status().unwrap().success());
     assert_eq!(FORKS.with(std::cell::Cell::get), 1);
@@ -615,7 +626,9 @@ fn a_worker_that_is_not_this_executable_is_refused_and_a_dead_one_reported() {
     // The submission may already find the worker gone (isolate-died at the
     // spawn) or its death arrives at the await; either way the death is
     // reported once and the worker forgotten.
-    assert_eq!(eval(&mut vm, "(let ((isolate-worker-program \"/bin/true\") (events nil)) (push (lambda (_iso event _data) (push event events)) isolate-error-functions) (list (condition-case e (isolate-await (isolate-spawn '+ 1 2) 5) (isolate-error (car e))) (progn (romacs--isolate-pump 0.5) events) (isolate-list)))"), "(isolate-died (isolate-died) nil)");
+    let done = isolate_script("exits", "exit 0");
+    assert_eq!(eval(&mut vm, &format!("(let ((isolate-worker-program {done:?}) (events nil)) (push (lambda (_iso event _data) (push event events)) isolate-error-functions) (list (condition-case e (isolate-await (isolate-spawn '+ 1 2) 5) (isolate-error (car e))) (progn (romacs--isolate-pump 0.5) events) (isolate-list)))")), "(isolate-died (isolate-died) nil)");
+    std::fs::remove_file(done).unwrap();
     // A worker always starts: with no world to adopt it boots from source,
     // never refused while its callers wait.
     assert_eq!(eval(&mut vm, "(let ((isolate-boot 'world) (isolate-world nil)) (romacs--isolate-boot-arguments))"), "(\"--source\")");
@@ -911,6 +924,7 @@ fn every_condition_isolate_el_raises_is_an_isolate_error() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_reported_job_of_a_refused_zygote_settles_with_the_refusal() {
     if !own_test::alone(module_path!(), "a_reported_job_of_a_refused_zygote_settles_with_the_refusal") { return; }
@@ -943,6 +957,7 @@ fn a_reported_job_of_a_refused_zygote_settles_with_the_refusal() {
     assert_eq!(out, "(t isolate-refused (isolate-refused t) 0)");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn shutdown_kills_a_stopped_retired_zygote() {
     struct KillOnDrop(std::os::fd::OwnedFd);
@@ -989,4 +1004,38 @@ fn shutdown_kills_a_stopped_retired_zygote() {
         "shutdown blocked instead of escalating immediately: {shutdown_elapsed:?}"
     );
     assert!(exited, "shutdown left the stopped retired zygote alive");
+}
+
+/// A private live image is named by no argument and handed by its
+/// generation; a spawn asking for a generation the session does not hold
+/// hands nothing, so the worker is told of no image and boots as asked.
+/// Where no zygote forks, a pooled worker boots from the image that holds
+/// its features.
+#[test]
+fn a_private_live_image_is_handed_only_for_a_held_generation() {
+    let mut vm = vm();
+    assert_eq!(eval(&mut vm, "(let ((isolate-boot 'world) (isolate-world '(\"/w\" . \"k\")) (isolate-compiled-store nil))
+                               (list (romacs--isolate-boot-arguments '(:file nil :private t :generation 3))
+                                     (romacs--isolate-handoff '(:file nil :private t :generation 3))
+                                     (romacs--isolate-boot-arguments '(:file \"/i\" :private nil :generation 3))
+                                     (romacs--isolate-handoff '(:file \"/i\" :private nil :generation 3))
+                                     (let ((isolate-boot 'source)) (romacs--isolate-handoff '(:private t :generation 3)))))"),
+               r#"(("--world" "/w" "k") 3 ("--world" "/w" "k" "--live-image" "/i" "3") nil nil)"#);
+    // The bare worker refuses any argument it does not know, a handed
+    // image's included: its hello says none was named.
+    assert_eq!(eval(&mut vm, "(let ((id (romacs--isolate-start isolate-worker-program '(\"--bare\") 9)) hello)
+                               (while (and (null hello) (romacs--isolate-wait 5)) (setq hello (romacs--isolate-take id)))
+                               (romacs--isolate-signal id 9)
+                               (car hello))"), "hello");
+    assert_eq!(eval(&mut vm, "(let ((for (symbol-function 'romacs--live-image-for)) (last (symbol-function 'romacs--live-image-last)))
+                               (unwind-protect
+                                   (progn (fset 'romacs--live-image-for (lambda (require) (memq 'held require)))
+                                          (fset 'romacs--live-image-last (lambda () '(:private t :generation 5)))
+                                          (list (let ((isolate-zygotes nil)) (romacs--isolate-pool-image '(held)))
+                                                (let ((isolate-zygotes nil)) (romacs--isolate-pool-image '(other)))
+                                                (let ((isolate-zygotes t) (system-type 'darwin)) (romacs--isolate-pool-image '(held)))
+                                                (let ((isolate-zygotes t) (system-type 'gnu/linux)) (romacs--isolate-pool-image '(held)))))
+                                 (fset 'romacs--live-image-for for)
+                                 (fset 'romacs--live-image-last last)))"),
+               "((:private t :generation 5) nil (:private t :generation 5) nil)");
 }

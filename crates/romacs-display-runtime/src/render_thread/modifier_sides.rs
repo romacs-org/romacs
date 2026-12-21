@@ -152,7 +152,7 @@ mod appkit {
         }
 
         /// The application menu's Command keys are Emacs's or the menu's,
-        /// as the policies say. AppKit makes the menu as it finishes
+        /// as the policies say. `AppKit` makes the menu as it finishes
         /// launching: until then there is none to take, and a later call
         /// takes it.
         fn sync_menu_keys(&mut self) {

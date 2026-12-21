@@ -12,6 +12,12 @@
 //! own, which owns it from then on, and the arena is emptied once it is
 //! written. A worker of the image sees the session as it was when the
 //! pass began: what was written since, it does not.
+//!
+//! Where it is written is the system's: Linux names a file in the images
+//! directory (`/dev/shm`), Darwin publishes an unlinked memory file this
+//! process alone holds (`arena::write_live`), handed to a worker by
+//! descriptor at its spawn (`Vm::live_image_handoff`). A session's copy
+//! never reaches a disk.
 use super::arena;
 use crate::Vm;
 use romacs_snapshot::{Copier, Partial, Schema};
@@ -33,10 +39,32 @@ pub enum Stepped {
     Copied,
 }
 
+/// Where an image was published.
+#[derive(Clone, Debug)]
+pub enum Published {
+    /// A file of the images directory, which a worker opens by name.
+    File(PathBuf),
+    /// An unlinked memory file only this process holds, which a worker
+    /// spawned for it receives by descriptor. The worker can still write
+    /// it, as this process can: a worker copies, never trusts, what it maps.
+    Private(std::sync::Arc<std::fs::File>),
+}
+
+impl Published {
+    /// The file it names, for a file.
+    #[must_use]
+    pub fn file(&self) -> Option<&std::path::Path> {
+        match self {
+            Self::File(path) => Some(path),
+            Self::Private(_) => None,
+        }
+    }
+}
+
 /// One image written, and how its pass went.
 #[derive(Clone, Debug)]
 pub struct Written {
-    pub path: PathBuf,
+    pub image: Published,
     /// When it was written.
     pub at: std::time::SystemTime,
     pub generation: u32,
@@ -101,9 +129,9 @@ pub(crate) struct Saver {
     /// The writer of the last pass copied, and the features its pass began with.
     writer: Option<(std::thread::JoinHandle<Result<Written, String>>, u64)>,
     last: Option<Written>,
-    /// The file of the image before the last, kept while a worker may still
-    /// be starting from it: the next image written replaces it.
-    previous: Option<PathBuf>,
+    /// The image before the last, kept while a worker may still be
+    /// starting from it: the next image written replaces it.
+    previous: Option<Written>,
     /// Passes begun: the last one's number is its image's generation.
     passes: u32,
     /// The slots of `romacs-live-image-idle-delay` and `isolate-world`, once found.
@@ -169,7 +197,7 @@ impl Saver {
         self.attempted = Some(features);
         match writer.join() {
             Ok(Ok(written)) => {
-                self.previous = self.last.take().map(|last| last.path);
+                self.previous = self.last.take();
                 self.last = Some(written);
             }
             Ok(Err(why)) => self.why = Some(why),
@@ -228,8 +256,8 @@ impl Saver {
         steps.push(cpu_since(cpu));
         let report = Report { steps: steps.len(), cpu: quantiles(steps), shared };
         // The image before the last: the last stays while a worker may still
-        // be starting from it.
-        let replaced = self.previous.clone();
+        // be starting from it. A private one goes as the next is taken.
+        let replaced = self.previous.as_ref().and_then(|previous| previous.image.file()).map(std::path::Path::to_path_buf);
         let sweep = !std::mem::replace(&mut self.swept, true);
         let spawned = std::thread::Builder::new().name("romacs-live-image".into())
             // HOST(pure): starts a thread of this process, no outside resource (rule 5)
@@ -301,6 +329,7 @@ pub fn live_key(world: &[u8; 32], generation: u32) -> [u8; 32] {
 /// sessions no longer running: `live-PID.GENERATION.rwi` or `.tmp`, PID no
 /// process of this machine. A session removes its own as it ends
 /// (`Vm::live_image_forget`); one that crashed left them.
+#[cfg(not(target_os = "macos"))]
 fn sweep_dead(dir: &std::path::Path) {
     // HOST(thread): the writer's thread, which holds no session's Vm, lists the images' directory
     let Ok(entries) = crate::host::read_dir(dir) else { return };
@@ -323,6 +352,7 @@ fn sweep_dead(dir: &std::path::Path) {
 /// `.tmp`, each number decimal digits alone, and the PID one a process may
 /// have (above 0, within an i32); None for any other name. A session names
 /// its images by its own PID (`image_path`).
+#[cfg(not(target_os = "macos"))]
 fn image_pid(name: &str) -> Option<u32> {
     let rest = name.strip_prefix("live-")?;
     let rest = rest.strip_suffix(".rwi").or_else(|| rest.strip_suffix(".tmp"))?;
@@ -333,6 +363,7 @@ fn image_pid(name: &str) -> Option<u32> {
 }
 
 /// The file of this session's live image at GENERATION in DIR.
+#[cfg(not(target_os = "macos"))]
 fn image_path(dir: &std::path::Path, generation: u32) -> PathBuf {
     // HOST(std::process::id, pure): the session's process names its images
     dir.join(format!("live-{}.{generation}.rwi", std::process::id()))
@@ -349,10 +380,9 @@ impl Drop for Closing {
 }
 
 /// Write COPY as the live image ASKED for, at GENERATION, replacing the
-/// image REPLACED: settled in the arena, written to a temporary file that
-/// is renamed into place, at idle priority. The arena is emptied
-/// either way. With SWEEP, the images directory is swept first
-/// (`sweep_dead`).
+/// image file REPLACED: settled in the arena and published (`publish`), at
+/// idle priority. The arena is emptied either way. With SWEEP, the images
+/// directory is swept first where images are files (`sweep_dead`).
 fn write(copy: Copy, asked: &Asked, generation: u32, replaced: Option<PathBuf>, sweep: bool, pass: Report) -> Result<Written, String> {
     let closing = Closing;
     // Declared after the guard, so a panic drops the copy, whose blocks are
@@ -362,34 +392,59 @@ fn write(copy: Copy, asked: &Asked, generation: u32, replaced: Option<PathBuf>, 
     // profile on a saturated host saw the session's threads wait on the run
     // queue behind the writer.
     crate::host::lower_priority(crate::host::Priority::Idle);
-    if sweep {
-        sweep_dead(&asked.dir);
-    }
-    let written = write_copy(copy, &asked.dir, generation, live_key(&asked.world, generation));
+    let published = publish(copy, &asked.dir, generation, live_key(&asked.world, generation), sweep);
     drop(closing);
-    let path = written?;
-    if let Some(replaced) = replaced.filter(|replaced| *replaced != path) {
+    let image = published?;
+    if let Some(replaced) = replaced.filter(|replaced| image.file() != Some(replaced.as_path())) {
         // HOST(thread): the writer's thread, which holds no session's Vm, removes the image it replaces
         let _ = crate::host::remove_file(replaced);
     }
     // HOST(SystemTime::now, pure): when the image was written, for its report
-    Ok(Written { path, at: std::time::SystemTime::now(), generation, pass })
+    Ok(Written { image, at: std::time::SystemTime::now(), generation, pass })
 }
 
-/// COPY written as the image KEY to DIR, at GENERATION: its path.
-fn write_copy(copy: Copy, dir: &std::path::Path, generation: u32, key: [u8; 32]) -> Result<PathBuf, String> {
+/// COPY settled in the save arena as the image KEY: its fields.
+fn settle(copy: Copy, key: [u8; 32]) -> Result<arena::ImageFields, String> {
     let Copy { vm, copier, partial } = copy;
     // The pass's bookkeeping is the arena's: freed into it, with the copies
     // only weak pointers met (`Copier::rc_weak`).
     drop(partial);
     drop(copier);
-    let fields = {
-        let routing = arena::Routing::begin().ok_or("the save arena is gone")?;
-        let prepared = super::image::prepare_live(*vm, key);
-        // A refusal is said outside the arena, which goes before it is read.
-        drop(routing);
-        prepared.map_err(|why| why.as_str().to_owned())?
-    };
+    let routing = arena::Routing::begin().ok_or("the save arena is gone")?;
+    let prepared = super::image::prepare_live(*vm, key);
+    // A refusal is said outside the arena, which goes before it is read.
+    drop(routing);
+    prepared.map_err(|why| why.as_str().to_owned())
+}
+
+/// COPY published as the image KEY: a file of DIR at GENERATION, which a
+/// worker opens by name, DIR swept first with SWEEP.
+#[cfg(not(target_os = "macos"))]
+fn publish(copy: Copy, dir: &std::path::Path, generation: u32, key: [u8; 32], sweep: bool) -> Result<Published, String> {
+    if sweep {
+        sweep_dead(dir);
+    }
+    write_copy(settle(copy, key)?, dir, generation).map(Published::File)
+}
+
+/// COPY published as the image KEY: an unlinked memory file this process
+/// alone holds, which only a worker spawned for it receives
+/// (`Vm::live_image_handoff`). The images directory is never touched: on
+/// Darwin it would be a disk's.
+#[cfg(target_os = "macos")]
+fn publish(copy: Copy, _dir: &std::path::Path, _generation: u32, key: [u8; 32], _sweep: bool) -> Result<Published, String> {
+    let fields = settle(copy, key)?;
+    // UNSAFE(write_live's root is a promise only this caller can keep)
+    // SAFETY: FIELDS' root is the box `prepare_live` leaked in the arena for
+    // this image, which the image owns from here and its restore takes back.
+    let file = unsafe { arena::write_live(fields) }.map_err(|e| format!("live image: {e}"))?;
+    Ok(Published::Private(std::sync::Arc::new(file)))
+}
+
+/// FIELDS, settled in the save arena, written as a file of DIR at
+/// GENERATION: its path.
+#[cfg(not(target_os = "macos"))]
+fn write_copy(fields: arena::ImageFields, dir: &std::path::Path, generation: u32) -> Result<PathBuf, String> {
     // Private as a world store is (under /dev/shm, any user may make a
     // directory): made 0700 where missing, never through a symlink, and in
     // no directory another user owns or may write.
@@ -424,10 +479,27 @@ impl Vm {
     /// a temporary file, which the next session's sweep removes.
     pub fn live_image_forget(&mut self) {
         let saver = &mut self.live_image;
-        for path in saver.last.take().map(|last| last.path).into_iter().chain(saver.previous.take()) {
-            // HOST(thread): the session's end removes the images it wrote
-            let _ = crate::host::remove_file(path);
+        for written in saver.last.take().into_iter().chain(saver.previous.take()) {
+            // A private image closes with its last descriptor here.
+            if let Published::File(path) = written.image {
+                // HOST(thread): the session's end removes the images it wrote
+                let _ = crate::host::remove_file(path);
+            }
         }
+    }
+
+    /// The private image of GENERATION, the last or the one before, for a
+    /// worker spawned to boot from it (`romacs--isolate-start`); None for
+    /// any other generation, or one published as a file, which a worker
+    /// opens by name. Only a spawn that asks for that generation gets it.
+    pub(crate) fn live_image_handoff(&mut self, generation: u32) -> Option<std::sync::Arc<std::fs::File>> {
+        self.live_image.poll_writer();
+        let saver = &self.live_image;
+        saver.last.iter().chain(&saver.previous).find(|written| written.generation == generation)
+            .and_then(|written| match &written.image {
+                Published::Private(file) => Some(std::sync::Arc::clone(file)),
+                Published::File(_) => None,
+            })
     }
 
     /// The last live image's generation, None before one is written: what
@@ -617,4 +689,21 @@ fn live_image_delay_accepts_only_nonnegative_fixnums_and_finite_durations() {
     assert_eq!(vm.live_image_delay(fractional), Some(Duration::from_millis(125)));
     let max = Value::integer(Value::MAX_FIXNUM).unwrap();
     assert_eq!(vm.live_image_delay(max), Some(Duration::from_secs(1 << 61)));
+}
+
+#[test]
+fn only_a_held_private_generation_is_handed_to_a_worker() {
+    let mut vm = Vm::new();
+    let written = |generation, image| Written { image, at: std::time::UNIX_EPOCH, generation, pass: Report::default() };
+    let private = std::sync::Arc::new(tempfile::tempfile().unwrap());
+    vm.live_image.previous = Some(written(2, Published::File(PathBuf::from("/dev/shm/live-1.2.rwi"))));
+    vm.live_image.last = Some(written(3, Published::Private(std::sync::Arc::clone(&private))));
+    assert!(vm.live_image_handoff(3).is_some_and(|handed| std::sync::Arc::ptr_eq(&handed, &private)));
+    assert!(vm.live_image_handoff(2).is_none(), "a file is opened by name, never handed");
+    assert!(vm.live_image_handoff(1).is_none(), "a generation no longer held");
+    assert!(vm.live_image_handoff(4).is_none(), "a generation not yet written");
+    vm.live_image.previous = None;
+    vm.live_image_forget();
+    assert!(vm.live_image_handoff(3).is_none(), "forgotten with the session");
+    assert_eq!(std::sync::Arc::strong_count(&private), 1, "the session holds no descriptor of it");
 }

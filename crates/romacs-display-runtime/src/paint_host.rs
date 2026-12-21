@@ -4,7 +4,7 @@
 
 use crate::render_thread::{self, DisplaySelection, InitialWindowSize};
 use crate::thread_comm::{
-    ClipboardCommand, ClipboardSelection, EmacsComms, FrameRef, LifecycleCommand, RenderCommand,
+    EmacsComms, FrameRef, LifecycleCommand, RenderCommand,
     RenderComms, Reply, ThreadComms, WindowCommand,
 };
 use romacs_display_protocol::{FrameGlyphBuffer, Px};
@@ -39,6 +39,7 @@ pub struct PaintSender {
     browser_stream: crate::external_frames::StreamId,
 }
 
+mod clipboard;
 mod external_surfaces;
 mod mac_app;
 
@@ -223,67 +224,6 @@ impl PaintSender {
     pub fn software_adapter(&self) -> Option<bool> {
         romacs_display_protocol::call_count::count("sender.software_adapter");
         self.facts.software_adapter()
-    }
-
-    /// Ask the display worker for CLIPBOARD text. Only the evaluator waits,
-    /// for up to one second. Missing text gives `Ok(None)`, while an empty
-    /// string is a successful text reply.
-    ///
-    /// # Errors
-    /// The request cannot be queued, fails in the worker, times out or has no valid reply.
-    pub fn clipboard_text(&self) -> Result<Option<String>, String> {
-        romacs_display_protocol::call_count::count("sender.clipboard_text");
-        self.clipboard_request(
-            |expires_at, request| ClipboardCommand::GetText { selection: ClipboardSelection::Clipboard, expires_at, request },
-            |reply| match reply {
-                Reply::Text(text) => text,
-                other @ Reply::Done(_) => Err(format!("clipboard read answered {other:?}")),
-            },
-        )
-    }
-
-    /// Publish owned CLIPBOARD text through the same worker. A timeout is not
-    /// a background-command result or proof of cancellation: native work that
-    /// already started may finish later; queued expired requests are rejected.
-    ///
-    /// # Errors
-    /// The request cannot be queued, fails in the worker, times out or has no valid reply.
-    pub fn set_clipboard_text(&self, text: &str) -> Result<(), String> {
-        romacs_display_protocol::call_count::count("sender.set_clipboard_text");
-        self.clipboard_request(
-            |expires_at, request| ClipboardCommand::SetText {
-                selection: ClipboardSelection::Clipboard,
-                text: Some(text.to_owned()),
-                expires_at,
-                request,
-            },
-            |reply| match reply {
-                Reply::Done(done) => done,
-                other @ Reply::Text(_) => Err(format!("clipboard write answered {other:?}")),
-            },
-        )
-    }
-
-    /// A clipboard request by id, answered within a second: COMMAND made
-    /// with its deadline and id, its reply read by ANSWER.
-    fn clipboard_request<T: Send + 'static>(
-        &self,
-        command: impl FnOnce(std::time::Instant, u64) -> ClipboardCommand,
-        answer: fn(Reply) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let expires_at = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let (reply, response) = crossbeam_channel::bounded(1);
-        let request = self.next_request();
-        self.facts.expect(request, Box::new(move |done| { let _ = reply.send(answer(done)); }));
-        if let Err(error) = self.commands.try_send(RenderCommand::Clipboard(command(expires_at, request))) {
-            self.facts.forget(request);
-            return Err(format!("clipboard request could not be queued: {error}"));
-        }
-        self.proxy.wake_up();
-        response.recv_deadline(expires_at).map_err(|error| match error {
-            crossbeam_channel::RecvTimeoutError::Timeout => "clipboard request timed out".to_owned(),
-            crossbeam_channel::RecvTimeoutError::Disconnected => "clipboard reply channel closed".to_owned(),
-        })?
     }
 
     /// Wait for FRAME to render PRESENTATION or a later revision.
@@ -538,7 +478,7 @@ impl PaintSender {
         self.facts.expect_window(request, Box::new(move |answer| {
             let made = match answer {
                 Reply::Done(made) => made,
-                other @ Reply::Text(_) => Err(format!("window realization answered {other:?}")),
+                other => Err(format!("window realization answered {other:?}")),
             };
             if reply.send(made.clone()).is_err() && made.is_ok() {
                 let _ = commands.try_send(RenderCommand::Window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(frame) }));
