@@ -9,6 +9,8 @@ idle for its workers to adopt (`crates/romacs-vm/src/world/save.rs`).
   from the save arena only inside a step, on the VM's thread. Anything that
   runs between two steps (a call, an allocation, a collection, a function
   definition) abandons the pass and drops its arena whole.
+- Schedule a live image only where memory files can back the save arena.
+  Elsewhere workers start from the world.
 - When an image is due is native and allocates nothing: idle for the
   delay and a feature loaded since the last image; one refused as it began
   is tried again only after a collection. Lisp runs only as a pass begins,
