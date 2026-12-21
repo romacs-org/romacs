@@ -389,38 +389,6 @@ harnesses, its journal otherwise, numbered on from its last seq
                     (romacs-agent--environment-arguments)
                     (cons "--" command))))))
 
-(defun romacs-agent--launchd-script ()
-  "Restore the harness environment without putting its values on argv.
-The job starts with an empty environment.  The first binding of a name
-in `process-environment' wins, so export it last."
-  (concat "/bin/rm -f \"$0\" || exit 1\n"
-          (mapconcat (lambda (entry)
-                       (when (string-match-p "\\`[A-Za-z_][A-Za-z0-9_]*=" entry)
-                         (concat "export " (shell-quote-argument entry t) "\n")))
-                     (reverse process-environment) "")
-          "cd \"$1\" || exit 1\nshift\nexec \"$@\"\n"))
-
-(defun romacs-agent--launchd-submit (unit command directory)
-  "Submit COMMAND as a one-shot launchd job named UNIT.
-Keep its environment in a private file under the socket DIRECTORY
-until the job opens it.  Also expire it if stopped before exec."
-  (let* ((coding-system-for-write 'utf-8-unix)
-         (process-environment (romacs-agent--harness-environment))
-         (file (make-temp-file (expand-file-name "launch-" directory)))
-         submitted)
-    (unwind-protect
-        (progn
-          (write-region (romacs-agent--launchd-script) nil file nil 'silent)
-          (set-file-modes file #o600)
-          (setq submitted
-                (eql 0 (apply #'call-process "/bin/launchctl" nil nil nil
-                              "submit" "-l" unit "--" "/usr/bin/env" "-i" "/bin/sh"
-                              file (expand-file-name default-directory) command))))
-      (if submitted
-          (run-at-time romacs-agent-start-deadline nil
-                       (lambda () (ignore-error file-missing (delete-file file))))
-        (ignore-error file-missing (delete-file file))))))
-
 (defun romacs-agent--launch (session argv &optional input images)
   "Run SESSION's supervisor with harness ARGV, as a user unit when a user
 manager answers, else detached.  INPUT is a file the supervisor gives the
@@ -429,28 +397,25 @@ to it."
   (romacs-agent--before-launch session)
   (let* ((command (romacs-agent--host-command session argv input images))
          (unit (format "romacs-agent-%s" (romacs-agent--key (romacs-agent-id session))))
-         (directory (file-name-directory (romacs-agent-host-socket session)))
-         (tracked (plist-get (romacs-agent-options session) :tracked))
          (default-directory (file-name-as-directory (romacs-agent-cwd session))))
-    (make-directory directory t)
-    (set-file-modes directory #o700)
+    (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
+    (set-file-modes (file-name-directory (romacs-agent-host-socket session)) #o700)
     ;; Arguments (paths, a directory) go out as UTF-8, whatever the locale:
     ;; the supervisor reads UTF-8.  The harness gets the editor's
     ;; environment but for the editor's own launch variables.
-    (cond
-     ((if (eq system-type 'darwin)
-          (and tracked (romacs-agent--launchd-submit unit command directory))
-        (romacs-agent--launch-unit unit command))
-      (setf (romacs-agent-unit session) unit))
-     (tracked
-      (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
-     (t
+    (if (and (not (eq system-type 'darwin))
+             (romacs-agent--launch-unit unit command))
+        (setf (romacs-agent-unit session) unit)
+      ;; On Darwin the service waits for a verified supervisor record.
+      ;; Elsewhere a tracked start still requires its own user unit.
+      (when (and (not (eq system-type 'darwin)) (plist-get (romacs-agent-options session) :tracked))
+        (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
       (let ((coding-system-for-write 'utf-8-unix)
             (process-environment (romacs-agent--harness-environment)))
         (if (eq system-type 'darwin)
             (apply #'call-process (car command) nil 0 nil (cdr command))
           (apply #'call-process "setsid" nil 0 nil "--fork" command)))
-      (setf (romacs-agent-unit session) nil)))
+      (setf (romacs-agent-unit session) nil))
     ;; It numbers its records from now on: notes wait for it to attach.
     (puthash (romacs-agent-id session) (romacs-agent-seq session) romacs-agent--launched)
     (romacs-agent--manifest session argv)
