@@ -451,3 +451,40 @@ fn adaptive_idle_pacer_backs_off_when_quiet_and_wakes_on_activity() {
     sample.forget_stale(&listing);
     assert_eq!(sample.stride(), 1);
 }
+
+#[test]
+fn refresh_retry_recovers_after_temporary_pressure_and_bounds_persistent_pressure() {
+    let mut retry = RefreshRetry::default();
+    assert!(!retry.is_pending());
+    assert!(!retry.on_timer_tick());
+
+    // Initial EMFILE arms retry for the next timer tick; event bursts do not consume timer attempts.
+    assert_eq!(retry.on_pressure(false), RefreshRetryOutcome::Scheduled);
+    assert!(retry.is_pending());
+    for _ in 0..32 {
+        assert_eq!(retry.on_pressure(false), RefreshRetryOutcome::Scheduled);
+    }
+    assert!(retry.on_timer_tick(), "first timer tick after temporary pressure must retry immediately");
+    retry.clear();
+    assert!(!retry.is_pending());
+    assert!(!retry.on_timer_tick());
+
+    // Persistent pressure backs off exponentially (1 -> 2 -> 4 -> 8) and stops after MAX_REFRESH_RETRIES.
+    assert_eq!(retry.on_pressure(false), RefreshRetryOutcome::Scheduled);
+    let mut due_ticks = Vec::new();
+    let mut exhausted = false;
+    for tick in 1..=200u32 {
+        if retry.on_timer_tick() {
+            due_ticks.push(tick);
+            if retry.on_pressure(true) == RefreshRetryOutcome::Exhausted {
+                exhausted = true;
+                break;
+            }
+        }
+    }
+    assert!(exhausted, "persistent EMFILE must eventually yield Exhausted");
+    assert!(!retry.is_pending());
+    assert_eq!(u32::try_from(due_ticks.len()).unwrap(), MAX_REFRESH_RETRIES);
+    // Ticks 1 (+1), 3 (+2), 7 (+4), 15 (+8), 23 (+8)...
+    assert_eq!(&due_ticks[..5], &[1, 3, 7, 15, 23]);
+}
