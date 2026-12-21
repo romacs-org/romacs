@@ -1,6 +1,12 @@
 ;;; romacs-authenticator.el --- Time-based codes from pass  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+
+;; `romacs-authenticator' lists accounts in the otp/ folder of pass.
+;; Reveal a code for up to two time steps or copy the current code.
+;; Enroll an account from a setup key, an otpauth URI or a QR image.
+
 ;;; Code:
 
 (require 'romacs-pass)
