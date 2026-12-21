@@ -52,6 +52,15 @@
         (list :cause (format "Hook %s lists %s, which has no function definition." hook name)
               :next (or advice (format "Check the spelling of %s in add-hook and whether its library is loaded." name))
               :guide hook))
+       ((and (eq symbol (car arguments))
+             (memq callee '(mapcar mapc mapcan mapconcat maphash apply funcall)))
+        (list :cause (format "%s received %s as its callback, but that symbol has no function definition."
+                             callee name)
+              :next (or advice
+                        (if variable
+                            (format "If the variable %s holds the callback, pass its value without quoting its name." name)
+                          "Check the callback name and whether its defining library is loaded."))
+              :guide (symbol-name callee)))
        ((or variable advice)
         (list :cause (format (if variable
                                  "`%s' is bound as a variable here but has no function definition."

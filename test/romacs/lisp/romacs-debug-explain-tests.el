@@ -108,6 +108,15 @@
       (should (= (point) 2))
       (should (buffer-narrowed-p)))))
 
+(ert-deftest romacs-debug-explain-quoted-callback ()
+  (let* ((callback (make-symbol "trial-transform"))
+         (err (list 'void-function callback)))
+    (should-not (romacs-debug-explain err 'mapcar '(other nil)))
+    (set callback #'identity)
+    (let ((answer (romacs-debug-explain err 'mapcar (list callback '(1 2)))))
+      (should (string-search "mapcar received trial-transform" (plist-get answer :cause)))
+      (should (string-search "without quoting" (plist-get answer :next))))))
+
 (ert-deftest romacs-debug-explain-no-autoload-or-guess ()
   (let ((symbol (make-symbol "unused")))
     (autoload symbol "missing-library")
