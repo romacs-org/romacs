@@ -293,7 +293,7 @@ after `romacs-pass-clear-seconds', or earlier at Unix time EXPIRES or exit."
       (if (<= delay 0)
           (progn (romacs-pass--forget copy) (message "Copy cleared"))
         (run-at-time delay nil #'romacs-pass--forget copy)
-        (message "Copied %s; clearing in %d s" what (ceiling delay))))))
+        (message "Copied %s (clears in %ds)" what (ceiling delay))))))
 
 (defun romacs-pass--forget-all ()
   "Forget every copy not yet forgotten: Romacs exits, and its timers with it."
@@ -363,7 +363,7 @@ The code is computed from the entry's `otpauth://totp/' URI."
                    ('nil (message "%s has no otpauth:// URI" entry))
                    (`(,code . ,valid)
                     (unwind-protect
-                        (romacs-pass--copy code (format "%s's code" entry) (+ now valid))
+                        (romacs-pass--copy code (string-remove-prefix "otp/" entry) (+ now valid))
                       (clear-string code)))))))))
   nil)
 

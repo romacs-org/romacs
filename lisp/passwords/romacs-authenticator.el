@@ -16,7 +16,7 @@ To encrypt separately, use pass init -p otp KEY before enrolling."
 (defface romacs-authenticator-code '((t :inherit (bold default)))
   "A revealed one-time password.")
 
-(defface romacs-authenticator-time '((t :inherit (link default) :underline nil))
+(defface romacs-authenticator-time '((t :inherit shadow))
   "Seconds remaining in the current time step.")
 
 (defvar romacs-authenticator--writing nil)
@@ -215,13 +215,12 @@ With a prefix argument, read a PNG from the clipboard instead."
   (setq-local revert-buffer-function #'romacs-authenticator--render
               truncate-lines t
               warm-restart-regenerable "time-based accounts")
-  (hl-line-mode 1)
   (add-hook 'kill-buffer-hook #'romacs-authenticator--hide nil t)
   (add-hook 'change-major-mode-hook #'romacs-authenticator--hide nil t)
   (add-hook 'quit-window-hook #'romacs-authenticator--hide nil t)
   (setq header-line-format
         (romacs-key-hints '((romacs-authenticator-copy . "copy")
-                            (romacs-authenticator-reveal . "reveal")
+                            (romacs-authenticator-reveal . "toggle")
                             (romacs-authenticator-add . "add")
                             (romacs-authenticator-scan . "scan QR")
                             (revert-buffer . "reload"))
