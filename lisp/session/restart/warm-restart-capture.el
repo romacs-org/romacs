@@ -264,6 +264,13 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
                  (list :file buffer-file-name :modtime (visited-file-modtime) :coding buffer-file-coding-system))
             (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs))))))
 
+(defun warm-restart--unsaved-data ()
+  "The current buffer's `warm-restart-unsaved-data-function' text, each
+secret starred, or nil when it is blank."
+  (when-let* ((text (and warm-restart-unsaved-data-function (funcall warm-restart-unsaved-data-function)))
+              ((not (string-blank-p text))))
+    (warm-restart--strip text t)))
+
 (defun warm-restart--record (entry blobs)
   "The image record of plan ENTRY's buffer, or a `lost' entry when its data
 is not portable."
@@ -279,7 +286,9 @@ is not portable."
                             (warm-restart--strip (funcall desktop-save-buffer desktop-dirname) t)))
                          ((warm-restart--gnosis-view-descriptor)))))
          (if (warm-restart--portable-p misc)
-             (append (warm-restart--common) (list :strategy 'handler :misc misc :file buffer-file-name))
+             (append (warm-restart--common)
+                     (list :strategy 'handler :misc misc :file buffer-file-name
+                           :unsaved (warm-restart--unsaved-data)))
            (list :lost (buffer-name) :reason (format "%s data is not portable" major-mode))))))))
 
 ;;;; Capturing the session

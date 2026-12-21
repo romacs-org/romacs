@@ -30,7 +30,9 @@
 ;;   image, unsaved edits and all; the restored session names it.  So
 ;;   are decrypted and memory-only files (warm-restart-kept-out.el).
 ;; - desktop.el's `desktop-save-buffer' and `desktop-buffer-mode-handlers'
-;;   carry a buffer as its package's own data instead of its text.
+;;   carry a buffer as its package's own data instead of its text;
+;;   `warm-restart-unsaved-data-function' (buffer-local) says what of it a
+;;   user typed and nothing else holds.
 ;; - A handler that would attach live resources checks
 ;;   `warm-restart-passive' and defers to `warm-restart-activate-functions',
 ;;   which run once every buffer exists.
@@ -277,12 +279,11 @@ stays, and the report's :file names it, when any may not have arrived."
 (defun warm-restart--restore-now (file)
   "Apply FILE synchronously and return its restore report."
   (let* ((start (float-time))
-         (file (warm-restart--claim file))
          (state (condition-case err
-                    (pcase-let ((`(,form . ,blobs) (warm-restart--read file)))
+                    (pcase-let ((`(,form . ,blobs) (warm-restart--read (warm-restart--claim file))))
                       (warm-restart--apply form blobs))
-                  (error (list :error (error-message-string err))))))
-    (warm-restart--report file start state)))
+                  ((error quit) (list :error (error-message-string err))))))
+    (warm-restart--report (warm-restart--claimed-name file) start state)))
 
 ;;;; Commands
 
@@ -378,6 +379,15 @@ prevents restart.  See `romacs-restart-command' for running a newer build."
   (unwind-protect (warm-restart--handover force)
     (setq warm-restart--operation nil)))
 
+(defun warm-restart--claim-own (image)
+  "Claim IMAGE, just written by this session, which is no server; the claim.
+No record leads to such an image: as a claim it is found once this process
+is gone.  Refuse the restart when it cannot be one, no copy left behind."
+  (condition-case err (romacs-checkpoint--take image)
+    (error (delete-file image)
+           (user-error "Not restarting, no later session would find this one's image: %s"
+                       (error-message-string err)))))
+
 (defun warm-restart--handover (force)
   "Hand this session to the supervisor, skipping process questions if FORCE."
   (let ((asked (warm-restart--confirm (warm-restart-plan) force nil)) plan)
@@ -393,9 +403,7 @@ prevents restart.  See `romacs-restart-command' for running a newer build."
              (not (eq asked before))))
     (let* ((server (bound-and-true-p romacs-server-name))
            (written (warm-restart-write plan))
-           ;; No record leads to the image of a session that is no server.
-           ;; Claimed here, it is found once this process is gone.
-           (image (or (and (not server) (romacs-checkpoint--claim written)) written)))
+           (image (if server written (warm-restart--claim-own written))))
       ;; Before anything closes the endpoint: whoever starts this server
       ;; next restores the image, the successor or a server a launcher
       ;; started first (`warm-restart-adopt-pending').

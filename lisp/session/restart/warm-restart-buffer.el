@@ -135,6 +135,21 @@ restored transcript takes none of its shell's, only a header naming it."
            (warm-restart--apply-modes record))))
       (unless (buffer-live-p buffer) (error "Buffer killed while restoring its modes")))))
 
+(declare-function romacs-checkpoint--local-p "romacs-checkpoint-write" (file))
+(declare-function romacs-checkpoint--disk-state "romacs-checkpoint" (file))
+(declare-function romacs-checkpoint--unchanged-p "romacs-checkpoint" (disk-state record))
+
+(defun warm-restart--replaced-p (record)
+  "Non-nil when RECORD's local file is not the one its buffer read, though
+its time may be the same (`romacs-checkpoint--unchanged-p').  Its buffer
+then takes a time no file has, so saving asks and no checkpoint takes the
+file on disk for the one read.  An older image's record does not say."
+  (when-let* ((file (plist-get record :file))
+              ((plist-member record :disk-meta))
+              ((romacs-checkpoint--local-p file))
+              (state (romacs-checkpoint--disk-state file)))
+    (not (romacs-checkpoint--unchanged-p state record))))
+
 (defun warm-restart--restore-file (record blobs)
   "Visit RECORD's file, put its carried text back, and return the buffer.
 A buffer with carried text keeps the old visited-file modtime, so saving
@@ -159,7 +174,7 @@ reported, not restored empty."
       (when text
         (warm-restart--put-text text (plist-get record :unibyte))
         (set-buffer-modified-p (plist-get record :modified))
-        (ignore-errors (set-visited-file-modtime (plist-get record :modtime)))
+        (ignore-errors (set-visited-file-modtime (if (warm-restart--replaced-p record) '(0 1) (plist-get record :modtime))))
         (when (plist-get record :modified) (setq-local warm-restart-lock-pending t)))
       (warm-restart--put-properties (plist-get record :properties))
       (warm-restart--initialize-modes record text file-mode)
@@ -259,13 +274,20 @@ it, and the problem names both."
 ;;;; Transcripts in older images
 
 (defun warm-restart--prepare (form)
-  "FORM's records, ready to restore.  An image written before shells were
+  "FORM's records, ready to restore.  An unedited file's record carries its
+text when the file was gone: gone still, its buffer comes back modified,
+so a checkpoint holds the one copy left.  An image written before shells were
 carried as transcripts (no `:transcripts') may name a shell's mode for a
 file, text or indirect buffer: each such record carries `:legacy-names',
 a table of the image's names shared by them all, for
 `warm-restart--legacy-destination' to choose its buffer's name from at
 its own turn, before its buffer is made."
-  (let ((records (plist-get form :buffers)))
+  (let ((records (mapcar (lambda (record)
+                           (if (and (eq (plist-get record :strategy) 'file) (plist-get record :blob)
+                                    (not (or (plist-get record :modified) (file-exists-p (plist-get record :file)))))
+                               (plist-put (copy-sequence record) :modified t)
+                             record))
+                         (plist-get form :buffers))))
     (if (plist-get form :transcripts)
         records
       (let ((names (make-hash-table :test #'equal)))

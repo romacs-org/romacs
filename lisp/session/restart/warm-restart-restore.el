@@ -160,30 +160,49 @@ globals; its registers wait for every buffer.  The problems."
 
 ;;;; Claiming the image
 
+(defun warm-restart--own-image-p (file)
+  "Non-nil when FILE is in one of Romacs's two image directories.  One kept
+anywhere else, as a supervisor's rollback copy, is never renamed or deleted."
+  (member (file-name-directory (expand-file-name file))
+          (list (warm-restart--base-directory) (romacs-checkpoint--directory))))
+
 (defun warm-restart--claim (file)
   "Claim image FILE for this process, then remove the pending record
 naming it; the file to restore.  In that order: until the claim is made
 the record leads the next start to the image, and after it the claim is
-found once this process is gone (`romacs-checkpoint-stale').  A file kept
-anywhere else, as a supervisor's rollback copy, stays as it is."
-  (prog1 (or (and (member (file-name-directory (expand-file-name file))
-                          (list (warm-restart--base-directory) (romacs-checkpoint--directory)))
-                  (romacs-checkpoint--claim file))
-             file)
-    (with-demoted-errors "warm-restart: %S" (warm-restart--claim-pending file))))
+found once this process is gone (`romacs-checkpoint-stale').  FILE itself,
+its record too, when it is kept elsewhere or cannot be claimed."
+  (if-let* ((claim (and (warm-restart--own-image-p file) (romacs-checkpoint--claim file))))
+      (progn (with-demoted-errors "warm-restart: %S" (warm-restart--claim-pending file))
+             claim)
+    file))
+
+(defun warm-restart--claimed-name (file)
+  "Where image FILE is once `warm-restart--claim' ran, or was cut short."
+  (let ((claim (romacs-checkpoint--claim-name file)))
+    (if (and (warm-restart--own-image-p file) (file-exists-p claim)) claim file)))
+
+(defun warm-restart--copies (file)
+  "The image and claims that are copies of image FILE, by name and digest:
+what an attempt at the same restart that ended left."
+  (let* ((name (romacs-checkpoint--original-name (file-name-nondirectory file)))
+         (directory (romacs-checkpoint--directory))
+         (digest (lambda (image) (ignore-errors (nth 3 (romacs-checkpoint--read-header image)))))
+         (own (funcall digest file)))
+    (seq-filter (lambda (copy) (and own (equal own (funcall digest copy))))
+                (cons (expand-file-name name (warm-restart--base-directory))
+                      (seq-filter (lambda (claim) (memq (romacs-checkpoint--file-status claim) '(self dead)))
+                                  (and (file-directory-p directory)
+                                       (directory-files directory t (format "\\`claiming-.*-%s\\'" (regexp-quote name)))))))))
 
 (defun warm-restart--discard-image (file)
-  "Delete image FILE's claim, and what an attempt at the same restart that
-ended left: its claim, or the image itself and its pending record."
-  (let* ((name (romacs-checkpoint--original-name (file-name-nondirectory file)))
-         (image (expand-file-name name (warm-restart--base-directory)))
-         (directory (romacs-checkpoint--directory))
-         (claims (and (file-directory-p directory)
-                      (directory-files directory t (format "\\`claiming-.*-%s\\'" (regexp-quote name))))))
-    (warm-restart--claim-pending image)
-    (dolist (copy (cons image (seq-filter (lambda (claim) (memq (romacs-checkpoint--file-status claim) '(self dead)))
-                                          claims)))
-      (ignore-error file-missing (delete-file copy)))))
+  "Delete image FILE, unless it is kept elsewhere (`warm-restart--own-image-p'),
+its copies (`warm-restart--copies'), and a record left naming none."
+  (let ((image (expand-file-name (romacs-checkpoint--original-name (file-name-nondirectory file))
+                                 (warm-restart--base-directory))))
+    (dolist (copy (append (warm-restart--copies file) (and (warm-restart--own-image-p file) (list file))))
+      (ignore-error file-missing (delete-file copy)))
+    (unless (file-exists-p image) (warm-restart--claim-pending image))))
 
 (defun warm-restart--settle (file state)
   "Delete image FILE, which STATE restored whole, once this session's own
@@ -213,10 +232,11 @@ freezes the session.  The buffers its windows show come first, then its
 windows are laid out, then the rest come back while no key waits, their
 modes waiting for each to be shown (`warm-restart--defer').  Its progress
 is the `restore' stage of `romacs-startup-progress'."
-  (let ((start (float-time)) (file (warm-restart--claim file)))
+  (let ((start (float-time)))
     (setq warm-restart--steps nil warm-restart--step-end start)
     (condition-case err
-        (pcase-let* ((`(,form . ,blobs) (warm-restart--read file))
+        (pcase-let* ((file (warm-restart--claim file))
+                     (`(,form . ,blobs) (warm-restart--read file))
                      (records (warm-restart--prepare form)))
           (romacs-startup-progress 'restore (format "Restoring buffers 0/%d" (length records))
                                    (list :status 'running :done 0 :of (length records) :seconds 0))
@@ -229,7 +249,8 @@ is the `restore' stage of `romacs-startup-progress'."
                         (warm-restart--step file start form blobs records shown unseen 0 (make-hash-table :test #'equal)
                                             problems))
                     ((error quit) (warm-restart--report-later file start (list :error (error-message-string err))))))))
-      ((error quit) (warm-restart--report-later file start (list :error (error-message-string err)))))))
+      ((error quit) (warm-restart--report-later (warm-restart--claimed-name file) start
+                                                (list :error (error-message-string err)))))))
 
 (defun warm-restart--step (file start form blobs records pending unseen done buffers problems)
   "Restore the first of PENDING, the records of FORM's RECORDS shown in

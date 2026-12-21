@@ -138,19 +138,24 @@ START its byte offset; nil when BYTES holds no whole header of one."
     (insert-file-contents-literally file nil beg end)
     (buffer-string)))
 
-(defun romacs-checkpoint--read-form (file)
-  "The printed form of session image FILE, its digest checked, read from
-its header and form alone, never its text; signal when FILE is no image."
+(defun romacs-checkpoint--read-header (file)
+  "Session image FILE's `romacs-checkpoint--parse-header'; signal when it
+is no image."
   (let ((size (file-attribute-size (file-attributes file))) (read 4096) where)
     (while (and (not (setq where (romacs-checkpoint--parse-header
                                   (romacs-checkpoint--read-bytes file 0 (min read size)))))
                 (< read size))
       (setq read (* read 8)))
-    (pcase-let* ((`(,start ,length ,multibyte ,digest) (or where (error "Not a session image: %s" file)))
-                 (bytes (romacs-checkpoint--read-bytes file start (+ start length))))
-      (unless (and (= (length bytes) length) (equal (secure-hash 'sha1 bytes) digest))
-        (error "Session image form differs from its digest: %s" file))
-      (if multibyte (decode-coding-string bytes 'utf-8-emacs t) bytes))))
+    (or where (error "Not a session image: %s" file))))
+
+(defun romacs-checkpoint--read-form (file)
+  "The printed form of session image FILE, its digest checked, read from
+its header and form alone, never its text; signal when FILE is no image."
+  (pcase-let* ((`(,start ,length ,multibyte ,digest) (romacs-checkpoint--read-header file))
+               (bytes (romacs-checkpoint--read-bytes file start (+ start length))))
+    (unless (and (= (length bytes) length) (equal (secure-hash 'sha1 bytes) digest))
+      (error "Session image form differs from its digest: %s" file))
+    (if multibyte (decode-coding-string bytes 'utf-8-emacs t) bytes)))
 
 (defun romacs-checkpoint--read-meta (file)
   "The `:checkpoint' plist of checkpoint FILE, or nil when it cannot be read."
@@ -205,20 +210,27 @@ warning, when their directory is no private one of this user's."
 
 ;;;; Recovering
 
-(defun romacs-checkpoint--claim (file)
-  "Rename FILE, a stale checkpoint or a restart's image, to a claim of
-this process's in the checkpoint directory, stale once this process is
-gone; the claim, or nil when another session claimed it first, it cannot
-be renamed, or it is no private file of this user's."
+(defun romacs-checkpoint--claim-name (file)
+  "The name of this process's claim of FILE, in the checkpoint directory."
   (romacs-checkpoint--own)
-  (and (romacs-checkpoint--trusted-file-p file)
-       (condition-case nil
-           (let ((claim (expand-file-name (format "claiming-%d-%s-%s" (emacs-pid) romacs-checkpoint--token
-                                                  (romacs-checkpoint--original-name (file-name-nondirectory file)))
-                                          (romacs-checkpoint--private-directory))))
-             (rename-file file claim nil)
-             claim)
-         (error nil))))
+  (expand-file-name (format "claiming-%d-%s-%s" (emacs-pid) romacs-checkpoint--token
+                            (romacs-checkpoint--original-name (file-name-nondirectory file)))
+                    (romacs-checkpoint--directory)))
+
+(defun romacs-checkpoint--take (file)
+  "Rename FILE, a stale checkpoint or a restart's image, to a claim of
+this process's, stale once this process is gone; the claim.  Signal when
+FILE cannot be renamed or is no private file of this user's."
+  (unless (romacs-checkpoint--trusted-file-p file) (error "%s is not a private file of yours" file))
+  (romacs-checkpoint--private-directory)
+  (let ((claim (romacs-checkpoint--claim-name file)))
+    (rename-file file claim nil)
+    claim))
+
+(defun romacs-checkpoint--claim (file)
+  "The claim of FILE (`romacs-checkpoint--take'), or nil when it cannot be
+made, as when another session claimed it first."
+  (condition-case nil (romacs-checkpoint--take file) (error nil)))
 
 (defun romacs-checkpoint--modified-p (buffer)
   "Non-nil when BUFFER is live and holds edits."
@@ -263,11 +275,14 @@ FILE cannot be read."
 (defun romacs-checkpoint--unsaved-record-p (record)
   "Non-nil when image RECORD holds unsaved text.  Each record of a
 checkpoint does; a restart's image also carries views, saved files and
-text nobody typed."
+text nobody typed.  A view's record says what of its package's data is
+unsaved (`warm-restart-unsaved-data-function'); an older image's says
+nothing, and may hold some."
   (pcase (plist-get record :strategy)
     ;; Edited, or gone from the disk.
     ('file (plist-get record :blob))
-    ((or 'text 'handler) (and (plist-get record :modified) (not (plist-get record :read-only))))))
+    ('text (and (plist-get record :modified) (not (plist-get record :read-only))))
+    ('handler (or (plist-get record :unsaved) (not (plist-member record :unsaved))))))
 
 (defun romacs-checkpoint--record-action (record)
   "Choose how to recover RECORD given its destination here and on disk.
@@ -296,7 +311,8 @@ restores into a session it was handed, not a crash's."
 (defun romacs-checkpoint--beside (record blobs buffers action)
   "Recover RECORD from BLOBS in a non-file buffer offered for save on exit.
 Register it in BUFFERS for verification and return the result of ACTION."
-  (let ((text (warm-restart--rescued-text record blobs '(error "its session ended first")))
+  (let ((text (or (plist-get record :unsaved)
+                  (warm-restart--rescued-text record blobs '(error "its session ended first"))))
         (name (plist-get record :name)))
     (if (not text)
         (list :buffer name :action action :lost t)
