@@ -61,7 +61,7 @@ frames lack focus."
                   :command (if (eq system-type 'darwin)
                                (list "/usr/bin/osascript" "-e"
                                      "on run argv\n  display notification (item 1 of argv) with title \"Romacs\"\nend run"
-                                     text)
+                                     "--" text)
                              (list "notify-send" "--app-name=Romacs" "--" text))
                   :sentinel (lambda (process event)
                               (when (and (memq (process-status process) '(exit signal))

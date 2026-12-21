@@ -415,7 +415,7 @@ second line") request)
         (should (equal (seq-take command 2) '("/usr/bin/osascript" "-e")))
         (should (string-match-p "display notification" (nth 2 command)))
         (should-not (string-search text (nth 2 command)))
-        (should (equal (nthcdr 3 command) (list text)))))))
+        (should (equal (nthcdr 3 command) (list "--" text)))))))
 
 (provide 'romacs-agent-notify-tests)
 ;;; romacs-agent-notify-tests.el ends here
