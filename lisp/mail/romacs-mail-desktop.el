@@ -17,6 +17,7 @@
 
 (require 'cl-lib)
 (require 'romacs-desktop-view)
+(require 'romacs-list-rows)
 
 (defun romacs-mail-desktop-name (message)
   "MESSAGE's Message-ID, or nil."
@@ -47,6 +48,27 @@ mail it was saved from.  Else explain why not and return nil."
   "The number of the thread this buffer was restored for and has not yet
 verified, or nil."
   (car-safe (car (romacs-desktop-view-recipe))))
+
+;;; Threads in a list
+
+(defun romacs-mail-desktop-refused-p (err index)
+  "Explain why this restored list has no rows, if so: ERR, or no INDEX to read."
+  (when-let* (((romacs-desktop-view-recipe))
+              (why (cond (err (format "Mail could not be searched: %s" (or (gethash "message" err) "unknown error")))
+                         ((not index) "The mail index cannot be opened: it is missing or unreadable."))))
+    (romacs-desktop-view-explain why)
+    t))
+
+(defun romacs-mail-desktop-show-rows (source how subject)
+  "Show SOURCE's threads with point where HOW, nil for a new list, has it.
+HOW's :spot names a thread by its number, and :subject says which it was:
+when SUBJECT, called on that row, says another, point goes where the
+saved one's date puts it."
+  (let ((spot (plist-get how :spot)))
+    (romacs-list-rows-show source nil spot)
+    (when (and spot (eql (get-text-property (pos-bol) 'romacs-list-id) (car spot))
+               (not (equal (funcall subject) (plist-get how :subject))))
+      (romacs-list-rows-show source nil (cons -1 (cdr spot))))))
 
 ;;; Messages in a buffer that shows several
 

@@ -478,5 +478,76 @@ Binds `e2e-toasts' and `e2e-changed-events'."
       (delete-directory root t)
       (delete-directory other t))))
 
+(defun romacs-mail-e2e--message (root file id subject &rest headers)
+  "Write FILE in ROOT's inbox: message ID with SUBJECT and HEADERS."
+  (romacs-mail-e2e--write-msg
+   root "Work/Inbox/cur" (concat file ":2,S")
+   (concat "Message-ID: <" id "@example.org>\r\nFrom: Ann <ann@example.org>\r\nTo: Me <me@example.org>\r\n"
+           (mapconcat (lambda (h) (concat h "\r\n")) headers)
+           "Subject: " subject "\r\nDate: Fri, 04 Dec 2026 12:00:00 +0000\r\n\r\nText.\r\n")))
+
+(defun romacs-mail-e2e--opened-reply (thread)
+  "The reply's own buffer, opened from THREAD's tree, with its message."
+  (set-buffer (romacs-mail-tree thread))
+  (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
+  (romacs-mail-tree--goto (gethash "id" (seq-find (lambda (r) (equal (gethash "message_id" r) "reply@example.org"))
+                                                  romacs-mail-tree--rows)))
+  (romacs-mail-tree-show-message)
+  (set-buffer (window-buffer))
+  (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
+  (current-buffer))
+
+(defmacro romacs-mail-e2e--tagged (&rest body)
+  "Run BODY, its `tag' requests kept from the daemon; return their queries."
+  (declare (indent 0) (debug t))
+  `(let ((queries nil) (ask (symbol-function 'romacs-mail-request)))
+     (cl-letf (((symbol-function 'romacs-mail-request)
+                (lambda (method params &rest rest)
+                  (if (equal method "tag") (push (gethash "query" params) queries)
+                    (apply ask method params rest)))))
+       ,@body)
+     queries))
+
+(ert-deftest romacs-mail-e2e-restored-message-acts-on-the-thread-it-is-in-now ()
+  "A new index has the message under its old number and in another thread."
+  (let ((root (make-temp-file "rmail-e2e-root-" t)) (other (make-temp-file "rmail-e2e-other-" t))
+        (saved nil) (was nil) (number nil))
+    (unwind-protect
+        (save-window-excursion
+          (romacs-mail-e2e--message root "1.1" "start" "Plans")
+          (romacs-mail-e2e--message root "2.2" "reply" "Re: Plans" "In-Reply-To: <start@example.org>")
+          (romacs-mail-e2e--message other "1.1" "else" "Private")
+          (romacs-mail-e2e--message other "2.2" "reply" "Re: Plans" "In-Reply-To: <start@example.org>")
+          (romacs-mail-e2e--with-daemon root "allowed@example.org"
+            (romacs-mail-e2e--indexed 2)
+            (setq was (romacs-mail-e2e--thread "subject:plans"))
+            (with-current-buffer (romacs-mail-e2e--opened-reply was)
+              (setq number romacs-mail-show--message-id
+                    saved `(,(buffer-name) ,major-mode . ,(romacs-desktop-view-save nil)))
+              (kill-buffer)))
+          (romacs-mail-e2e--with-daemon other "allowed@example.org"
+            (romacs-mail-e2e--indexed 2)
+            (let* ((now (romacs-mail-e2e--thread "subject:plans")) (query (format "thread:%d" now)))
+              (should-not (eql now was))
+              (should (eql was (romacs-mail-e2e--thread "subject:private")))
+              (with-current-buffer (romacs-mail-e2e--restored saved)
+                (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))
+                (should (eql (gethash "id" (car romacs-mail-show--messages)) number))
+                (dolist (command (list #'romacs-mail-show-archive-thread
+                                       (lambda () (romacs-mail-tag-all '(("x"))))
+                                       (lambda () (cl-letf (((symbol-function 'romacs-mail-show-quit) #'ignore))
+                                                    (romacs-mail-show-archive-thread-then-exit)))))
+                  (should (equal (romacs-mail-e2e--tagged (funcall command)) (list query))))
+                (should (equal (plist-get (plist-get (romacs-mail--target) :stash) :query) query))
+                (romacs-mail-show-toggle-view))
+              (with-current-buffer (window-buffer)
+                (should (derived-mode-p 'romacs-mail-tree-mode))
+                (should (eql romacs-mail-tree--thread-id now))
+                (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
+                (should (equal (mapcar (lambda (r) (gethash "message_id" r)) romacs-mail-tree--rows)
+                               '("reply@example.org")))))))
+      (delete-directory root t)
+      (delete-directory other t))))
+
 (provide 'romacs-mail-e2e-tests)
 ;;; romacs-mail-e2e-tests.el ends here

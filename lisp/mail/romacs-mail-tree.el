@@ -55,6 +55,9 @@
 (defvar-local romacs-mail-tree--truncated nil "Non-nil when the thread was truncated to its first rows.")
 (defvar-local romacs-mail-tree--viewer nil "The buffer showing an opened message of this thread.")
 (defvar-local romacs-mail-tree--generation 0 "Monotonic generation guarding async `tree' replies.")
+;; A reply to the buffer's last mode is no newer.
+(put 'romacs-mail-tree--generation 'permanent-local t)
+(put 'romacs-mail-tree--filter-generation 'permanent-local t)
 (defvar-local romacs-mail-tree--own-changes 0 "`changed' events pending from tags this tree applied.")
 
 (defvar romacs-mail-tree--filter-history nil "Tree filters read.")
@@ -141,6 +144,10 @@
      (concat lead counts filter details (if (string-empty-p hints) "" (concat "   " hints))))))
 
 ;;; Loading
+
+(defun romacs-mail-tree--thread ()
+  "The thread this tree shows, or a `user-error' while its rows are to come."
+  (or romacs-mail-tree--thread-id (user-error "This thread has not been read yet")))
 
 (defun romacs-mail-tree--fetch (&optional first)
   "Fetch this tree's rows; FIRST places point on the first unread row."
@@ -363,7 +370,7 @@ Falls back to TREE's row at point when ID is nil."
   (let* ((row (if id
                   (or (gethash id romacs-mail-tree--by-id) (user-error "No such message here"))
                 (romacs-mail-tree--row-at-point)))
-         (thread (format "thread:%d" romacs-mail-tree--thread-id))
+         (thread (format "thread:%d" (romacs-mail-tree--thread)))
          (shown (romacs-mail-tree--viewer-message (gethash "id" row))))
     (list :query (format "id:%S" (gethash "message_id" row))
           :tags (romacs-mail-message-tags row)
@@ -457,6 +464,7 @@ Falls back to TREE's row at point when ID is nil."
 (defun romacs-mail-tree--set-filter (text)
   "Filter the tree by TEXT; nil or blank shows every message.
 Its words go to the daemon, the tree following its answer."
+  (romacs-mail-tree--thread)
   (let ((text (and text (not (string-blank-p text)) (string-trim text))))
     (unless (equal text romacs-mail-tree--filter)
       (setq romacs-mail-tree--filter text romacs-mail-tree--found nil)
@@ -510,6 +518,7 @@ Its words go to the daemon, the tree following its answer."
 
 (defun romacs-mail-tree--read-filter ()
   "Read a filter over the tree's header line, completing tags and authors."
+  (romacs-mail-tree--thread)
   (let ((tree (current-buffer))
         (old romacs-mail-tree--filter)
         (cands (romacs-mail-tree--filter-candidates romacs-mail-tree--rows)))
@@ -549,6 +558,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 (defun romacs-mail-tree-clear-filter ()
   "Clear every active or pending filter and show all messages of the thread."
   (interactive nil romacs-mail-tree-mode)
+  (romacs-mail-tree--thread)
   (if (not (romacs-mail-tree--clearable-p))
       (message "No filter active")
     (setq romacs-mail-tree--filter nil romacs-mail-tree--found nil romacs-mail-tree--only nil
@@ -568,7 +578,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "Open the message at point in a buffer."
   (interactive nil romacs-mail-tree-mode)
   (let* ((tree (current-buffer))
-         (thread romacs-mail-tree--thread-id)
+         (thread (romacs-mail-tree--thread))
          (id (gethash "id" (romacs-mail-tree--row-at-point)))
          (terms (romacs-mail-tree--marked-terms))
          (buf (romacs-mail-tree--viewer-buffer)))
@@ -607,7 +617,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 (defun romacs-mail-tree-archive-thread ()
   "Archive every message of the thread."
   (interactive nil romacs-mail-tree-mode)
-  (romacs-mail-tag-thread romacs-mail-tree--thread-id '("archived") '("inbox" "unread")))
+  (romacs-mail-tag-thread (romacs-mail-tree--thread) '("archived") '("inbox" "unread")))
 (defun romacs-mail-tree-archive-thread-then-exit ()
   "Archive every message of the thread, then quit."
   (interactive nil romacs-mail-tree-mode)
@@ -621,7 +631,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 (defun romacs-mail-tree-toggle-view ()
   "Show this thread flat, every message in one buffer."
   (interactive nil romacs-mail-tree-mode)
-  (romacs-mail-show-flat romacs-mail-tree--thread-id t))
+  (romacs-mail-show-flat (romacs-mail-tree--thread) t))
 
 (keymap-popup-define romacs-mail-tree-mode-map
   "Mail Tree"

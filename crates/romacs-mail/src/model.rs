@@ -252,6 +252,8 @@ pub struct AttachmentMeta {
 pub struct ShowMessage {
     /// Database message id.
     pub id: i64,
+    /// Id of the thread the message is in now.
+    pub thread: i64,
     /// Normalized `Message-ID` (without angle brackets).
     pub message_id: String,
     /// Unix timestamp in seconds.

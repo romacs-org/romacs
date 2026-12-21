@@ -60,6 +60,7 @@
 (defvar-local romacs-mail-search--query nil "Effective query string displayed by this search buffer.")
 (defvar-local romacs-mail-search--source nil "Wrapped `romacs-rows-source' currently shown.")
 (defvar-local romacs-mail-search--generation 0 "Monotonic generation guarding async `search' replies.")
+(put 'romacs-mail-search--generation 'permanent-local t) ; A reply to the buffer's last mode is no newer.
 (defvar-local romacs-mail-search--search-id nil "Materialized `search_results' slot id, or nil.")
 (defvar-local romacs-mail-search--slot-dirty nil "Non-nil when an in-flight replace may have overwritten our slot.")
 (defvar-local romacs-mail-search--partial nil "Non-nil when the list holds only the newest matching threads.")
@@ -350,14 +351,14 @@ list's filter stay."
                                   :where where :args args))))
     (setq romacs-mail-search--source source)
     (romacs-mail-search--fit-columns)
-    (romacs-list-rows-show source nil (plist-get (romacs-desktop-view-settle) :spot))))
+    (romacs-mail-desktop-show-rows source (romacs-desktop-view-settle) #'romacs-mail-search--subject)))
 
 (defun romacs-mail-search--handle-reply (query live filter result err)
   "Handle the current `search' reply RESULT/ERR for QUERY, LIVE, and FILTER."
   (setq romacs-mail-search--pending nil romacs-mail-search--pending-filter nil)
   (force-mode-line-update)
   (cond
-   ((romacs-mail-search--refused-p err))
+   ((romacs-mail-desktop-refused-p err (romacs-mail-index-db)))
    ((and err live) (when romacs-mail-search--on-reply (funcall romacs-mail-search--on-reply nil)))
    (err (romacs-mail--notify (format "Search error: %s" (or (gethash "message" err) "unknown")) 'error)
         (let ((fallback (or (and romacs-mail-search--slot-dirty romacs-mail-search--query)
@@ -705,19 +706,15 @@ It persists in the image, as `romacs-option-save' does."
   (when romacs-mail-search--base-query
     (list romacs-mail-search--base-query
           :filter (if romacs-mail-search--pending romacs-mail-search--pending-filter romacs-mail-search--filter)
-          :spot (romacs-list-rows-spot))))
+          :spot (romacs-list-rows-spot) :subject (romacs-mail-search--subject))))
+(defun romacs-mail-search--subject ()
+  "The subject of the thread at point, or nil."
+  (when-let* ((cells (plist-get (romacs-list-row) :cells))) (plist-get (aref cells 6) :subject)))
 (defun romacs-mail-search--fill (query how)
   "Search QUERY again in this restored list, narrowed as HOW says."
   (setq romacs-mail-search--base-query query)
   (let ((filter (plist-get how :filter)))
     (romacs-mail-search--run (romacs-mail-find-combine-query query filter) nil filter)))
-(defun romacs-mail-search--refused-p (err)
-  "Explain why this restored list has no rows, if so: ERR, or no index to read."
-  (when-let* (((romacs-desktop-view-recipe))
-              (why (cond (err (format "Mail could not be searched: %s" (or (gethash "message" err) "unknown error")))
-                         ((not (romacs-mail-index-db)) "The mail index cannot be opened: it is missing or unreadable."))))
-    (romacs-desktop-view-explain why)
-    t))
 (romacs-desktop-view-define 'romacs-mail-search-mode
   :save #'romacs-mail-search--recipe :fill #'romacs-mail-search--fill :refresh #'romacs-mail-search-refresh)
 

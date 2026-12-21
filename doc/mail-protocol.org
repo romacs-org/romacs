@@ -162,7 +162,7 @@ folder =folder:F= takes.
 =message= (a database id).  Each M:
 
 #+begin_src json
-{"id": 12, "message_id": "...", "date": 1764900000,
+{"id": 12, "thread": 7, "message_id": "...", "date": 1764900000,
  "from": "Name <addr>", "to": "...", "cc": "...", "subject": "...",
  "tags": ["inbox", "unread"], "path": "/home/.../cur/...",
  "body": "text", "body_file": null,
