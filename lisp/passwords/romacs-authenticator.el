@@ -4,7 +4,7 @@
 ;;; Commentary:
 
 ;; `romacs-authenticator' lists accounts in the otp/ folder of pass.
-;; Reveal a code for up to two time steps or copy the current code.
+;; Use `romacs-otp' to choose an account and copy its code in any buffer.
 ;; Enroll an account from a setup key, an otpauth URI or a QR image.
 
 ;;; Code:
@@ -110,6 +110,26 @@ Show at most two successive codes.  Wipe the setup key after one unlock."
       (overlay-put romacs-authenticator--overlay 'face 'romacs-authenticator-code)
       (romacs-authenticator--unlock request))))
 
+(defun romacs-authenticator--entries ()
+  (seq-filter (lambda (entry) (string-prefix-p "otp/" entry)) (romacs-pass-entries)))
+
+(defvar romacs-otp-history nil
+  "Account names chosen with `romacs-otp'.")
+
+;;;###autoload
+(defun romacs-otp ()
+  "Choose an authenticator account and copy its current one-time code.
+Only the chosen entry is decrypted.  The copy is cleared at expiry
+or after `romacs-pass-clear-seconds', whichever comes first."
+  (interactive)
+  (let ((names (mapcar (lambda (entry) (substring entry 4))
+                       (romacs-authenticator--entries))))
+    (unless names
+      (user-error "No accounts yet.  Add one with \\[romacs-authenticator]"))
+    (let ((name (completing-read "Copy code: " names nil t nil 'romacs-otp-history)))
+      (unless (member name names) (user-error "Select an authenticator account"))
+      (romacs-pass-otp (concat "otp/" name)))))
+
 (defun romacs-authenticator-copy ()
   "Copy a freshly calculated code for the account at point."
   (interactive nil romacs-authenticator-mode)
@@ -122,8 +142,7 @@ Show at most two successive codes.  Wipe the setup key after one unlock."
         pos)
     (erase-buffer)
     (insert "\n")
-    (let* ((entries (seq-filter (lambda (entry) (string-prefix-p "otp/" entry))
-                                (romacs-pass-entries)))
+    (let* ((entries (romacs-authenticator--entries))
            (width (min 32 (apply #'max 14 (mapcar #'string-width entries)))))
       (dolist (entry entries)
         (when (equal entry at) (setq pos (point)))
