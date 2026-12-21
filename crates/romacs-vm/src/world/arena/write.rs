@@ -162,7 +162,7 @@ fn copy_range(from: BorrowedFd<'_>, to: BorrowedFd<'_>, start: u64, end: u64) ->
         }
         // A static Mutex lazily allocates its pthread lock on Darwin,
         // reentering the allocator while we hold its lock.
-        let mut buffer = [0_u8; 64 * 1024];
+        let mut buffer = [0_u8; 16 * 1024];
         let want = buffer.len().min(want);
         // HOST(pure): reads an image or arena file, a regular file
         let read = rustix::io::pread(from, &mut buffer[..want], at)?;
