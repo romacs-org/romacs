@@ -64,14 +64,17 @@
     (list :name (car path) :argc argc :path path :primitive prim
           :effect (or effect 'unknown) :work (or work 'unknown) :unknown why)))
 
-(defun romacs-insight--site (head argc own watches emit)
-  "Report HEAD with ARGC arguments via EMIT and choose how to walk it.
+(defun romacs-insight--site (form own watches emit)
+  "Report FORM via EMIT and choose how to walk it.
 OWN holds source bindings.  WATCHES tracks the separate image path."
-  (pcase-let* ((`(,path . ,fn) (romacs-insight--resolve head watches))
-               (local (cl-some (lambda (sym) (gethash sym own)) path)))
+  (pcase-let* ((head (car form)) (argc (length (cdr form)))
+               (`(,path . ,fn) (romacs-insight--resolve head watches))
+               (local (cl-some (lambda (sym) (gethash sym own)) path))
+               (loop (and (not local) (macrop fn) (romacs-lint--loop-let form))))
     (cond
      ((eq local 'opaque-alias)
       (funcall emit (list 'source-alias head :image-path path)) nil)
+     (loop (funcall emit (list 'surface-macro path)) loop)
      ((or (eq local 'macro) (and (not local) (macrop fn)))
       (let ((surface (and (not local) (memq head '(when unless)))))
         (funcall emit (list (if surface 'surface-macro 'unexpanded) path))
@@ -101,7 +104,8 @@ OWN holds source bindings.  WATCHES tracks the separate image path."
                (root (car (romacs-insight--resolve name watches)))
                (calls nil) (gaps nil) (state nil) (skip nil))
     (cl-labels ((visit (site env known special emit)
-                  (pcase (romacs-insight--site (car site) (length (cdr site)) own watches emit)
+                  (pcase (romacs-insight--site site own watches emit)
+                    ((and loop (pred consp)) (romacs-lint--walk-let loop env known special emit))
                     ('arguments
                      (dolist (term (cdr site)) (romacs-lint--walk term env known special emit)))
                     ('special (romacs-lint--walk-call site env known special emit))))
