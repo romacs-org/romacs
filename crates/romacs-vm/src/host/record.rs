@@ -654,7 +654,10 @@ fn replay_probe(kind: &str, path: PathBuf) -> Option<()> {
         "dir-flags" => { let _ = fs::directory_flags(&path); }
         #[cfg(target_os = "macos")]
         "case-sensitive" => { let _ = fs::case_sensitive(&path); }
+        #[cfg(target_os = "linux")]
         "acl" => { let _ = fs::posix_acl(&path); }
+        #[cfg(target_os = "macos")]
+        "acl" => { let _ = fs::acl::extended_acl_text(&path); }
         access => {
             let mut words = access.strip_prefix("access ")?.split(' ');
             let mode = words.next()?.parse().ok()?;

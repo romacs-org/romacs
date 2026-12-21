@@ -542,121 +542,16 @@ fn newer_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     Ok(Step::Done(if second < first { Value::TRUE } else { Value::NIL }))
 }
 
-// ACLs and SELinux contexts, as pinned GNU answers them: built with libacl
-// (USE_ACL, HAVE_ACL_SET_FILE) and without libselinux. An access ACL is the
-// file's `system.posix_acl_access' attribute, else its mode bits, in
-// libacl's text forms (acl_to_text, acl_from_text).
-const ACL_USER_OBJ: u16 = 0x01;
-const ACL_USER: u16 = 0x02;
-const ACL_GROUP_OBJ: u16 = 0x04;
-const ACL_GROUP: u16 = 0x08;
-const ACL_MASK: u16 = 0x10;
-const ACL_OTHER: u16 = 0x20;
-const ACL_UNDEFINED_ID: u32 = u32::MAX;
+// ACLs and SELinux contexts, as pinned GNU answers them: built with ACLs
+// (USE_ACL, HAVE_ACL_SET_FILE) and without libselinux. On Linux an access
+// ACL is the file's `system.posix_acl_access' attribute, else its mode
+// bits, in libacl's text forms (`posix_acl`); on Darwin it is the extended
+// ACL in the system's text form (`extended_acl`).
 
-/// An ACL entry: its tag, permission bits (r 4, w 2, x 1) and qualifier.
-type AclEntry = (u16, u16, u32);
-
-/// The entries of an attribute value: version 2, then 8-byte entries.
-fn acl_entries(value: &[u8]) -> Option<Vec<AclEntry>> {
-    let (header, body) = (value.get(..4)?, &value[4..]);
-    if u32::from_le_bytes(header.try_into().ok()?) != 2 || body.len() % 8 != 0 { return None; }
-    Some(body.chunks(8).map(|e| (u16::from_le_bytes([e[0], e[1]]), u16::from_le_bytes([e[2], e[3]]), u32::from_le_bytes([e[4], e[5], e[6], e[7]]))).collect())
-}
-
-/// `acl_from_mode`: the ACL a file without an attribute has.
-fn acl_from_mode(mode: u32) -> Vec<AclEntry> {
-    let bits = |shift: u32| ((mode >> shift) & 7) as u16;
-    vec![(ACL_USER_OBJ, bits(6), ACL_UNDEFINED_ID), (ACL_GROUP_OBJ, bits(3), ACL_UNDEFINED_ID), (ACL_OTHER, bits(0), ACL_UNDEFINED_ID)]
-}
-
-fn acl_perms(text: &mut String, perm: u16) {
-    for (bit, c) in [(4, 'r'), (2, 'w'), (1, 'x')] {
-        text.push(if perm & bit == 0 { '-' } else { c });
-    }
-}
-
-/// `acl_to_text`: one line per entry, a named user or group by its name when
-/// it has one, and the rights a mask withholds noted as `#effective`.
-/// NAMES gives a user's (`true`) or group's name by its id.
-fn acl_text(entries: &[AclEntry], names: impl Fn(bool, u32) -> Option<String>) -> String {
-    let mask = entries.iter().find(|e| e.0 == ACL_MASK).map(|e| e.1);
-    let mut text = String::new();
-    for &(tag, perm, id) in entries {
-        text.push_str(match tag {
-            ACL_USER_OBJ | ACL_USER => "user:",
-            ACL_GROUP_OBJ | ACL_GROUP => "group:",
-            ACL_MASK => "mask:",
-            _ => "other:",
-        });
-        if matches!(tag, ACL_USER | ACL_GROUP) {
-            text.push_str(&names(tag == ACL_USER, id).unwrap_or_else(|| id.to_string()));
-        }
-        text.push(':');
-        acl_perms(&mut text, perm);
-        if let Some(mask) = mask.filter(|_| matches!(tag, ACL_USER | ACL_GROUP_OBJ | ACL_GROUP)) && perm & !mask != 0 {
-            text.push_str("\t#effective:");
-            acl_perms(&mut text, perm & mask);
-        }
-        text.push('\n');
-    }
-    text
-}
-
-#[test]
-fn acl_text_preserves_numeric_ids_and_masked_permissions() {
-    let entries = [
-        (ACL_USER_OBJ, 7, ACL_UNDEFINED_ID),
-        (ACL_USER, 7, 42),
-        (ACL_GROUP_OBJ, 6, ACL_UNDEFINED_ID),
-        (ACL_GROUP, 4, 17),
-        (ACL_MASK, 4, ACL_UNDEFINED_ID),
-        (ACL_OTHER, 0, ACL_UNDEFINED_ID),
-    ];
-    let text = acl_text(&entries, |user, id| (user && id == 42).then(|| "alice".to_owned()));
-    assert_eq!(text, concat!(
-        "user::rwx\nuser:alice:rwx\t#effective:r--\n",
-        "group::rw-\t#effective:r--\ngroup:17:r--\nmask::r--\nother::---\n",
-    ));
-    let parsed = acl_parse(&text, |user, name| (user && name == "alice").then_some(42));
-    assert_eq!(parsed.as_deref(), Some(entries.as_slice()));
-}
-
-/// `acl_from_text`: entries separated by commas or newlines, `#` comments,
-/// long or one-letter tags, a user or group by name or number. None is
-/// EINVAL. The entries come back in the order the kernel requires.
-/// IDS gives a user's (`true`) or group's id by its name.
-fn acl_parse(text: &str, ids: impl Fn(bool, &str) -> Option<u32>) -> Option<Vec<AclEntry>> {
-    let mut entries = vec![];
-    for line in text.lines() {
-        let line = line.split('#').next().unwrap_or("");
-        for entry in line.split(',').map(str::trim).filter(|e| !e.is_empty()) {
-            let fields: Vec<&str> = entry.split(':').collect();
-            let tag = match fields[0] { "user" | "u" => ACL_USER_OBJ, "group" | "g" => ACL_GROUP_OBJ, "mask" | "m" => ACL_MASK, "other" | "o" => ACL_OTHER, _ => return None };
-            let (qualifier, perms) = match (tag, fields.len()) {
-                (ACL_MASK | ACL_OTHER, 2) => ("", fields[1]),
-                (_, 3) => (fields[1], fields[2]),
-                _ => return None,
-            };
-            let mut perm = 0;
-            for c in perms.trim().chars() {
-                let bit = match c { 'r' => 4, 'w' => 2, 'x' => 1, '-' => 0, _ => return None };
-                if perm & bit != 0 { return None; }
-                perm |= bit;
-            }
-            let qualifier = qualifier.trim();
-            let (tag, id) = match (tag, qualifier.is_empty()) {
-                (_, true) => (tag, ACL_UNDEFINED_ID),
-                (ACL_USER_OBJ, false) => (ACL_USER, qualifier.parse().ok().or_else(|| ids(true, qualifier))?),
-                (ACL_GROUP_OBJ, false) => (ACL_GROUP, qualifier.parse().ok().or_else(|| ids(false, qualifier))?),
-                _ => return None,
-            };
-            entries.push((tag, perm, id));
-        }
-    }
-    entries.sort_by_key(|&(tag, _, id)| (tag, id));
-    Some(entries)
-}
+#[cfg(target_os = "macos")]
+use extended_acl::{access_acl, set_access_acl};
+#[cfg(target_os = "linux")]
+use posix_acl::{access_acl, set_access_acl};
 
 defsubr! { name = "file-acl", gnu = "fileio.c:3534", effect = Global,
 fn file_acl(cx, filename: Value) -> Next {
@@ -666,32 +561,27 @@ fn acl_expanded(cx: &mut Leaf<'_>, expanded: Value, saved: &[Value]) -> Next {
     let (path, absname) = match dir_to_file(cx, expanded, acl_expanded, saved, 0, false)? { Ok(file) => file, Err(call) => return call };
     if let Some(call) = handler(cx, absname, "file-acl", vec![absname])? { return call; }
     utf8_file_names(cx, "filesave")?;
-    // acl_get_file (ACL_TYPE_ACCESS): the attribute, else the mode bits.
-    // A missing file, and an error acl_errno_valid rejects, answer nil.
-    let entries = match host::posix_acl(std::path::Path::new(&path)) {
-        Ok(Some(value)) => acl_entries(&value),
-        Ok(None) => match host::metadata(&path) {
-            Ok(meta) => { use std::os::unix::fs::MetadataExt; Some(acl_from_mode(meta.mode())) }
-            Err(e) => return acl_errno(cx, "Getting ACLs", absname, &e),
-        },
-        Err(e) => return acl_errno(cx, "Getting ACLs", absname, &e),
-    };
-    let Some(entries) = entries else { return Ok(Step::Done(Value::NIL)) };
-    // The names come from NSS, which can wait on sssd or LDAP.
-    let text = acl_text(&entries, |user, id| {
-        let name = if user { host::user_by_uid(id, 1 << 16).ok().and_then(|p| p.name) } else { host::group_by_gid(id, 1 << 16).ok() };
-        name.map(|n| String::from_utf8_lossy(&n).into_owned())
-    });
-    Ok(Step::Done(cx.string(&text)))
+    access_acl(cx, &path, absname)
+}
+
+/// gnulib's `acl_errno_valid`: whether ERROR means the file system has
+/// ACLs. EBUSY, EINVAL, ENOSYS, ENOTSUP and EOPNOTSUPP (one value on
+/// Linux) say it has none, and on Darwin ENOENT too.
+pub(super) fn acl_errno_valid(error: &std::io::Error) -> bool {
+    let Some(code) = error.raw_os_error() else { return true };
+    let no_acls = matches!(code, libc::EBUSY | libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)
+        || code == libc::EOPNOTSUPP
+        || (cfg!(target_os = "macos") && code == libc::ENOENT);
+    !no_acls
 }
 
 /// An ACL call's error: nil when the file is missing or `acl_errno_valid`
-/// rejects it (gnulib: EBUSY, EINVAL, ENOSYS, ENOTSUP), else signalled.
+/// rejects it, else signalled.
 fn acl_errno(cx: &mut Leaf<'_>, operation: &str, absname: Value, e: &std::io::Error) -> Next {
-    match e.raw_os_error() {
-        Some(libc::ENOENT | libc::ENOTDIR | libc::EBUSY | libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => Ok(Step::Done(Value::NIL)),
-        _ => Err(errno(cx, operation, &[absname], e)),
+    if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) || !acl_errno_valid(e) {
+        return Ok(Step::Done(Value::NIL));
     }
+    Err(errno(cx, operation, &[absname], e))
 }
 
 defsubr! { name = "set-file-acl", gnu = "fileio.c:3580", effect = Global,
@@ -703,21 +593,203 @@ fn set_acl_expanded(cx: &mut Leaf<'_>, absname: Value, saved: &[Value]) -> Next 
     if let Some(call) = handler(cx, absname, "set-file-acl", vec![absname, acl_string])? { return call; }
     if !matches!(cx.kind(acl_string), crate::prim::leaf::Kind::String | crate::prim::leaf::Kind::Bytes) { return Ok(Step::Done(Value::NIL)); }
     utf8_file_names(cx, "filesave")?;
-    // acl_from_text's EINVAL is not a valid ACL errno: nil.
-    let text = cx.string_text(acl_string)?;
-    // A name is looked up in NSS, which can wait on sssd or LDAP.
-    let parsed = acl_parse(&text, |user, name| {
-        let name = std::ffi::CString::new(name).ok()?;
-        if user { host::user_by_name(&name, 1 << 16).ok().map(|p| p.uid) } else { host::group_by_name(&name, 1 << 16).ok() }
-    });
-    let Some(entries) = parsed else { return Ok(Step::Done(Value::NIL)) };
-    let mut value = 2u32.to_le_bytes().to_vec();
-    for (tag, perm, id) in entries { value.extend(tag.to_le_bytes().into_iter().chain(perm.to_le_bytes()).chain(id.to_le_bytes())); }
     let path = cx.file_name_path(absname)?;
-    match host::set_posix_acl(&path, &value) {
-        Ok(()) => Ok(Step::Done(Value::TRUE)),
-        Err(e) if matches!(e.raw_os_error(), Some(libc::EBUSY | libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)) => Ok(Step::Done(Value::NIL)),
-        Err(e) => Err(errno(cx, "Setting ACL", &[absname], &e)),
+    set_access_acl(cx, &path, absname, acl_string)
+}
+
+/// Linux's access ACLs: the `system.posix_acl_access` attribute, read and
+/// written in libacl's text forms.
+#[cfg(target_os = "linux")]
+mod posix_acl {
+    use super::{Leaf, MetadataExt, Next, Step, Value, acl_errno, acl_errno_valid, errno, host};
+    const ACL_USER_OBJ: u16 = 0x01;
+    const ACL_USER: u16 = 0x02;
+    const ACL_GROUP_OBJ: u16 = 0x04;
+    const ACL_GROUP: u16 = 0x08;
+    const ACL_MASK: u16 = 0x10;
+    const ACL_OTHER: u16 = 0x20;
+    const ACL_UNDEFINED_ID: u32 = u32::MAX;
+
+    /// An ACL entry: its tag, permission bits (r 4, w 2, x 1) and qualifier.
+    type AclEntry = (u16, u16, u32);
+
+    /// The entries of an attribute value: version 2, then 8-byte entries.
+    fn acl_entries(value: &[u8]) -> Option<Vec<AclEntry>> {
+        let (header, body) = (value.get(..4)?, &value[4..]);
+        if u32::from_le_bytes(header.try_into().ok()?) != 2 || body.len() % 8 != 0 { return None; }
+        Some(body.chunks(8).map(|e| (u16::from_le_bytes([e[0], e[1]]), u16::from_le_bytes([e[2], e[3]]), u32::from_le_bytes([e[4], e[5], e[6], e[7]]))).collect())
+    }
+
+    /// `acl_from_mode`: the ACL a file without an attribute has.
+    fn acl_from_mode(mode: u32) -> Vec<AclEntry> {
+        let bits = |shift: u32| ((mode >> shift) & 7) as u16;
+        vec![(ACL_USER_OBJ, bits(6), ACL_UNDEFINED_ID), (ACL_GROUP_OBJ, bits(3), ACL_UNDEFINED_ID), (ACL_OTHER, bits(0), ACL_UNDEFINED_ID)]
+    }
+
+    fn acl_perms(text: &mut String, perm: u16) {
+        for (bit, c) in [(4, 'r'), (2, 'w'), (1, 'x')] {
+            text.push(if perm & bit == 0 { '-' } else { c });
+        }
+    }
+
+    /// `acl_to_text`: one line per entry, a named user or group by its name when
+    /// it has one, and the rights a mask withholds noted as `#effective`.
+    /// NAMES gives a user's (`true`) or group's name by its id.
+    fn acl_text(entries: &[AclEntry], names: impl Fn(bool, u32) -> Option<String>) -> String {
+        let mask = entries.iter().find(|e| e.0 == ACL_MASK).map(|e| e.1);
+        let mut text = String::new();
+        for &(tag, perm, id) in entries {
+            text.push_str(match tag {
+                ACL_USER_OBJ | ACL_USER => "user:",
+                ACL_GROUP_OBJ | ACL_GROUP => "group:",
+                ACL_MASK => "mask:",
+                _ => "other:",
+            });
+            if matches!(tag, ACL_USER | ACL_GROUP) {
+                text.push_str(&names(tag == ACL_USER, id).unwrap_or_else(|| id.to_string()));
+            }
+            text.push(':');
+            acl_perms(&mut text, perm);
+            if let Some(mask) = mask.filter(|_| matches!(tag, ACL_USER | ACL_GROUP_OBJ | ACL_GROUP)) && perm & !mask != 0 {
+                text.push_str("\t#effective:");
+                acl_perms(&mut text, perm & mask);
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    #[test]
+    fn acl_text_preserves_numeric_ids_and_masked_permissions() {
+        let entries = [
+            (ACL_USER_OBJ, 7, ACL_UNDEFINED_ID),
+            (ACL_USER, 7, 42),
+            (ACL_GROUP_OBJ, 6, ACL_UNDEFINED_ID),
+            (ACL_GROUP, 4, 17),
+            (ACL_MASK, 4, ACL_UNDEFINED_ID),
+            (ACL_OTHER, 0, ACL_UNDEFINED_ID),
+        ];
+        let text = acl_text(&entries, |user, id| (user && id == 42).then(|| "alice".to_owned()));
+        assert_eq!(text, concat!(
+            "user::rwx\nuser:alice:rwx\t#effective:r--\n",
+            "group::rw-\t#effective:r--\ngroup:17:r--\nmask::r--\nother::---\n",
+        ));
+        let parsed = acl_parse(&text, |user, name| (user && name == "alice").then_some(42));
+        assert_eq!(parsed.as_deref(), Some(entries.as_slice()));
+    }
+
+    /// `acl_from_text`: entries separated by commas or newlines, `#` comments,
+    /// long or one-letter tags, a user or group by name or number. None is
+    /// EINVAL. The entries come back in the order the kernel requires.
+    /// IDS gives a user's (`true`) or group's id by its name.
+    fn acl_parse(text: &str, ids: impl Fn(bool, &str) -> Option<u32>) -> Option<Vec<AclEntry>> {
+        let mut entries = vec![];
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or("");
+            for entry in line.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+                let fields: Vec<&str> = entry.split(':').collect();
+                let tag = match fields[0] { "user" | "u" => ACL_USER_OBJ, "group" | "g" => ACL_GROUP_OBJ, "mask" | "m" => ACL_MASK, "other" | "o" => ACL_OTHER, _ => return None };
+                let (qualifier, perms) = match (tag, fields.len()) {
+                    (ACL_MASK | ACL_OTHER, 2) => ("", fields[1]),
+                    (_, 3) => (fields[1], fields[2]),
+                    _ => return None,
+                };
+                let mut perm = 0;
+                for c in perms.trim().chars() {
+                    let bit = match c { 'r' => 4, 'w' => 2, 'x' => 1, '-' => 0, _ => return None };
+                    if perm & bit != 0 { return None; }
+                    perm |= bit;
+                }
+                let qualifier = qualifier.trim();
+                let (tag, id) = match (tag, qualifier.is_empty()) {
+                    (_, true) => (tag, ACL_UNDEFINED_ID),
+                    (ACL_USER_OBJ, false) => (ACL_USER, qualifier.parse().ok().or_else(|| ids(true, qualifier))?),
+                    (ACL_GROUP_OBJ, false) => (ACL_GROUP, qualifier.parse().ok().or_else(|| ids(false, qualifier))?),
+                    _ => return None,
+                };
+                entries.push((tag, perm, id));
+            }
+        }
+        entries.sort_by_key(|&(tag, _, id)| (tag, id));
+        Some(entries)
+    }
+
+    /// Linux `file-acl`'s answer for PATH, ABSNAME's.
+    pub(super) fn access_acl(cx: &mut Leaf<'_>, path: &std::path::Path, absname: Value) -> Next {
+        // acl_get_file (ACL_TYPE_ACCESS): the attribute, else the mode bits.
+        // A missing file, and an error acl_errno_valid rejects, answer nil.
+        let entries = match host::posix_acl(path) {
+            Ok(Some(value)) => acl_entries(&value),
+            Ok(None) => match host::metadata(path) {
+                Ok(meta) => Some(acl_from_mode(meta.mode())),
+                Err(e) => return acl_errno(cx, "Getting ACLs", absname, &e),
+            },
+            Err(e) => return acl_errno(cx, "Getting ACLs", absname, &e),
+        };
+        let Some(entries) = entries else { return Ok(Step::Done(Value::NIL)) };
+        // The names come from NSS, which can wait on sssd or LDAP.
+        let text = acl_text(&entries, |user, id| {
+            let name = if user { host::user_by_uid(id, 1 << 16).ok().and_then(|p| p.name) } else { host::group_by_gid(id, 1 << 16).ok() };
+            name.map(|n| String::from_utf8_lossy(&n).into_owned())
+        });
+        Ok(Step::Done(cx.string(&text)))
+    }
+
+    /// Linux `set-file-acl` of PATH, ABSNAME's, to ACL-STRING: libacl's text
+    /// as a `system.posix_acl_access` attribute.
+    pub(super) fn set_access_acl(cx: &mut Leaf<'_>, path: &std::path::Path, absname: Value, acl_string: Value) -> Next {
+        // acl_from_text's EINVAL is not a valid ACL errno: nil.
+        let text = cx.string_text(acl_string)?;
+        // A name is looked up in NSS, which can wait on sssd or LDAP.
+        let parsed = acl_parse(&text, |user, name| {
+            let name = std::ffi::CString::new(name).ok()?;
+            if user { host::user_by_name(&name, 1 << 16).ok().map(|p| p.uid) } else { host::group_by_name(&name, 1 << 16).ok() }
+        });
+        let Some(entries) = parsed else { return Ok(Step::Done(Value::NIL)) };
+        let mut value = 2u32.to_le_bytes().to_vec();
+        for (tag, perm, id) in entries { value.extend(tag.to_le_bytes().into_iter().chain(perm.to_le_bytes()).chain(id.to_le_bytes())); }
+        match host::set_posix_acl(path, &value) {
+            Ok(()) => Ok(Step::Done(Value::TRUE)),
+            Err(e) if !acl_errno_valid(&e) => Ok(Step::Done(Value::NIL)),
+            Err(e) => Err(errno(cx, "Setting ACL", &[absname], &e)),
+        }
+    }
+}
+
+/// Darwin's extended ACLs, in `acl_to_text`'s form.
+#[cfg(target_os = "macos")]
+mod extended_acl {
+    use super::{Leaf, Next, Step, Value, acl_errno, acl_errno_valid, errno, host};
+
+    /// Darwin `file-acl`'s answer for PATH, ABSNAME's: its extended ACL in
+    /// `acl_to_text`'s form (`acl_get_file`, `ACL_TYPE_EXTENDED`), nil when it
+    /// has none.
+    pub(super) fn access_acl(cx: &mut Leaf<'_>, path: &std::path::Path, absname: Value) -> Next {
+        // The names come from the membership service, which can wait on a
+        // directory server.
+        match host::extended_acl_text(path) {
+            Ok(Some(text)) => Ok(Step::Done(cx.string(&String::from_utf8_lossy(&text)))),
+            Ok(None) => Ok(Step::Done(Value::NIL)),
+            Err(e) => acl_errno(cx, "Getting ACLs", absname, &e),
+        }
+    }
+
+    /// Darwin `set-file-acl` of PATH, ABSNAME's, to ACL-STRING: its bytes up
+    /// to a NUL, as GNU passes SSDATA, read by `acl_from_text` and set by
+    /// `acl_set_file`. An errno `acl_errno_valid` rejects answers nil.
+    pub(super) fn set_access_acl(cx: &mut Leaf<'_>, path: &std::path::Path, absname: Value, acl_string: Value) -> Next {
+        let bytes = cx.string_bytes(acl_string)?;
+        let text = std::ffi::CString::new(bytes.split(|&b| b == 0).next().unwrap_or_default()).expect("split at the first NUL");
+        let acl = match host::Acl::from_text(&text) {
+            Ok(acl) => acl,
+            Err(e) if acl_errno_valid(&e) => return Err(errno(cx, "Converting ACL", &[absname], &e)),
+            Err(_) => return Ok(Step::Done(Value::NIL)),
+        };
+        match host::set_extended_acl(path, &acl) {
+            Ok(()) => Ok(Step::Done(Value::TRUE)),
+            Err(e) if !acl_errno_valid(&e) => Ok(Step::Done(Value::NIL)),
+            Err(e) => Err(errno(cx, "Setting ACL", &[absname], &e)),
+        }
     }
 }
 

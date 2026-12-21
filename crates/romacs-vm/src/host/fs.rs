@@ -14,6 +14,8 @@ use super::record::{
 };
 use super::{bytes, os, sys};
 
+#[cfg(target_os = "macos")]
+pub(super) mod acl;
 mod chunks;
 pub(super) mod output;
 
@@ -347,6 +349,16 @@ impl Input {
         crate::host_calls::counted("has-acl", || cfg!(target_os = "linux") && [c"system.posix_acl_access", c"system.nfs4_acl"].iter().any(|attribute| {
             rustix::fs::fgetxattr_query(&self.0, *attribute).is_ok()
         }))
+    }
+
+    /// The file's Darwin extended ACL (`acl_get_fd`), None when it has none.
+    ///
+    /// # Errors
+    /// Returns the `acl_get_fd` errno.
+    // HOST(pure): a stat, a listing or a path query
+    #[cfg(target_os = "macos")]
+    pub fn extended_acl(&self) -> io::Result<Option<acl::Acl>> {
+        acl::descriptor_acl(&self.0)
     }
 
     /// close(2), with its error.
