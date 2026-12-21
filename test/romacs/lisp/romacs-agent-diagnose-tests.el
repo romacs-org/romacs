@@ -52,7 +52,7 @@ the evaluation's own; type errors use the failed check and the actual value's ty
     (should (string-prefix-p "Wrong type argument: listp, 6\n{" text))
     (should (equal (plist-get data :error) "wrong-type-argument"))
     (should (equal (plist-get data :data) '("listp" "6")))
-    (should (equal (plist-get data :failingForm) "(car 6)"))
+    (should (equal (plist-get data :failingForm) "car(6)"))
     (let ((frames (plist-get data :frames)))
       (should (equal (car frames) '(:fn "car" :args ("6"))))
       (should (equal (cadr frames) '(:fn "romacs-agent-diagnose-tests--inner" :args ("3"))))
@@ -71,7 +71,7 @@ code caught leaves no frames behind."
     (should failed)
     (should (string-prefix-p "Plain failure\n" text))
     (should (equal (plist-get data :error) "error"))
-    (should (equal (plist-get data :failingForm) "(error \"Plain failure\")"))
+    (should (equal (plist-get data :failingForm) "error(\"Plain failure\")"))
     (should-not (member "car" (mapcar (lambda (frame) (plist-get frame :fn)) (plist-get data :frames))))
     (should-not (plist-get data :likelyCause)))
   (should-not (plist-get (romacs-agent-diagnose '(arith-error)) :cause)))
@@ -205,7 +205,7 @@ environment string whose KEY does, are redacted in frames and form."
     (should (equal (plist-get (cadr (plist-get data :frames)) :args) '("<redacted>" "<redacted>" "<redacted>")))
     (should-not (string-match-p "T27-CANARY\\|T27-ENV" text)))
   (pcase-let ((`(,text ,_ ,data) (romacs-agent-diagnose-tests--eval "(puthash \"token\" \"T27-CANARY\" nil)")))
-    (should (equal (plist-get data :failingForm) "(puthash <redacted> <redacted> nil)"))
+    (should (equal (plist-get data :failingForm) "puthash(<redacted> <redacted> nil)"))
     (should-not (string-match-p "T27-CANARY" (cadr (split-string text "\n")))))
   (should (equal (romacs-agent-diagnose--print-all '(("PATH=/bin" "OPENAI_API_KEY=x"))) '("<redacted>"))))
 
@@ -227,7 +227,7 @@ too long to leave it room goes alone."
   (pcase-let ((`(,text ,_ ,data) (romacs-agent-diagnose-tests--eval "(error \"Γεια\")")))
     (should (string-prefix-p "Γεια\n" text))
     (should (equal (plist-get data :data) '("\"Γεια\"")))
-    (should (equal (plist-get data :failingForm) "(error \"Γεια\")"))
+    (should (equal (plist-get data :failingForm) "error(\"Γεια\")"))
     (should-not (string-search "\ufffd" text))))
 
 (defmacro romacs-agent-diagnose-tests--explaining (explain &rest body)
@@ -285,7 +285,7 @@ error and its diagnosis as they were, within their size."
       (pcase-let ((`(,text ,failed ,data) (romacs-agent-diagnose-tests--eval "(car 1)")))
         (should failed)
         (should (string-prefix-p "Wrong type argument: listp, 1\n{" text))
-        (should (equal (plist-get data :failingForm) "(car 1)"))
+        (should (equal (plist-get data :failingForm) "car(1)"))
         (should-not (plist-get data :likelyCause)))))
   (romacs-agent-diagnose-tests--explaining
       (lambda (&rest _) (list :cause (make-string 50000 ?c) :next (make-string 50000 ?n)))
@@ -332,7 +332,7 @@ error and its diagnosis as they were, within their size."
                 (romacs-test-dispatch nil 1 2 3 4 5 6)")
          (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
     (should (equal (plist-get data :error) "void-function"))
-    (should (string-match-p "romacs-test-dispatch.*\\.\\.\\." (plist-get data :failingForm)))
+    (should (equal (plist-get data :failingForm) "romacs-test-dispatch(nil 1 2 3 4 5 ...)"))
     (should (string-search "Dispatch XS" (plist-get data :nextStep)))
     (should (string-search "current signature: callback." (plist-get data :likelyCause)))
     (should (string-search "callback" (plist-get data :nextStep)))))
@@ -373,5 +373,54 @@ error and its diagnosis as they were, within their size."
     (should (string-search "nil" (plist-get data :likelyCause)))
     (should-not (string-search "eval" (plist-get data :nextStep)))
     (should-not (plist-get data :devGuideQuery))))
+
+(ert-deftest romacs-agent-diagnose-evaluated-vs-unevaluated-form ()
+  "Evaluated frame previews use `fn(args)' rather than runnable Lisp `(fn args)'."
+  (pcase-let ((`(,_ ,failed ,data) (romacs-agent-diagnose-tests--eval "(mapcar nil (list 1 2))")))
+    (should failed)
+    (should (equal (plist-get data :error) "void-function"))
+    (should (equal (plist-get data :failingForm) "mapcar(nil (1 2))"))
+    (should (equal (plist-get data :frames) '((:fn "mapcar" :args ("nil" "(1 2)")))))
+    (should (string-search "current signature: function." (plist-get data :likelyCause))))
+  (let ((direct (romacs-agent-diagnose '(void-function nil) '((mapcar "nil" "(1 2)")))))
+    (should (equal (plist-get direct :form) "mapcar(nil (1 2))"))
+    (should (equal (plist-get direct :frames) '((mapcar "nil" "(1 2)")))))
+  (should (equal (plist-get (romacs-agent-diagnose '(error "x") '((zero-arg))) :form) "zero-arg()"))
+  (let* ((unevald (romacs-agent-diagnose--frames-of
+                   '((t romacs-agent-diagnose--record nil nil)
+                     (nil my-special (x (list 1 2)) nil))))
+         (found (romacs-agent-diagnose '(error "x") unevald)))
+    (should (equal (plist-get found :form) "(my-special x (list 1 2))"))
+    (should (equal (plist-get found :frames) '((my-special "x" "(list 1 2)")))))
+  (let* ((unevald-zero (romacs-agent-diagnose--frames-of
+                        '((t romacs-agent-diagnose--record nil nil)
+                          (nil my-special nil nil))))
+         (redacted (romacs-agent-diagnose--frames-of
+                    '((t romacs-agent-diagnose--record nil nil)
+                      (nil my-special ("token" "T27-SECRET") nil)))))
+    (should (equal (plist-get (romacs-agent-diagnose '(error "x") unevald-zero) :form) "(my-special)"))
+    (should (equal (plist-get (romacs-agent-diagnose '(error "x") redacted) :form)
+                   "(my-special <redacted> <redacted>)"))))
+
+(ert-deftest romacs-agent-diagnose-safe-cause-with-sensitive-doc-summary ()
+  "A sensitive keyword in an optional doc summary drops :nextStep but keeps a safe :likelyCause."
+  (let* ((code "(defun romacs-agent-diagnose-tests--doc-dispatch (callback input)
+                 \"Read a token (T27-DOC-CANARY) through CALLBACK.\"
+                 (funcall callback input))
+                (romacs-agent-diagnose-tests--doc-dispatch nil \"ok\")"))
+    (pcase-let ((`(,text ,failed ,data) (romacs-agent-diagnose-tests--eval code)))
+      (should failed)
+      (should (equal (plist-get data :error) "void-function"))
+      (should (equal (plist-get data :failingForm) "romacs-agent-diagnose-tests--doc-dispatch(nil \"ok\")"))
+      (should (string-search "current signature: callback." (plist-get data :likelyCause)))
+      (should-not (plist-get data :nextStep))
+      (should (equal (plist-get data :devGuideQuery)
+                     "(romacs-dev-guide \"romacs-agent-diagnose-tests--doc-dispatch\")"))
+      (should-not (string-search "T27-DOC-CANARY" text))))
+  (romacs-agent-diagnose-tests--explaining
+      (lambda (&rest _) '(:cause "safe" :next 3))
+    (pcase-let ((`(,_ ,failed ,data) (romacs-agent-diagnose-tests--eval "(car 1)")))
+      (should failed)
+      (should-not (plist-get data :likelyCause)))))
 
 ;;; romacs-agent-diagnose-tests.el ends here

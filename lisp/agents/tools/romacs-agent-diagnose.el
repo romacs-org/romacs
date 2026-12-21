@@ -6,7 +6,8 @@
 ;; Agents write Elisp from GNU habits.  When an agent's romacs_eval
 ;; fails, its answer is the error's message and then the error as data,
 ;; one JSON line (`romacs-agent-diagnose-text'): the error's symbol and
-;; data, the failing form, the frames from the signal out to the call
+;; data, the failing form or evaluated call preview, the frames from the
+;; signal out to the call
 ;; (each function and its arguments, printed short, a secret's redacted),
 ;; and, when the error matches a pattern agents fall into
 ;; (`romacs-agent-diagnose-patterns'), its likely cause, the next step
@@ -90,18 +91,29 @@ string (\"token\" SECRET), redacted."
 
 (defun romacs-agent-diagnose--frames-of (frames)
   "FRAMES (`backtrace-frames') from the signal out to the agent's code's
-call, each (FUNCTION . ARGUMENTS) printed: the recorder's frame dropped,
-and the evaluation's own (`romacs-mcp-eval-string', the budget's) cut.
-A function whose name reads as a secret has its arguments redacted."
-  (cl-loop for (_evald function arguments) in (cdr frames)
+call, each (:fn FUNCTION :args ARGUMENTS :evald BOOL) printed: the
+recorder's frame dropped, and the evaluation's own
+\(`romacs-mcp-eval-string', the budget's) cut.  A function whose name
+reads as a secret has its arguments redacted."
+  (cl-loop for (evald function arguments) in (cdr frames)
            for name = (if (symbolp function) function (romacs-agent-diagnose--print function))
            until (memq name '(romacs-mcp-eval-string romacs-agent-diagnose--run))
-           collect (cons name (if (romacs-agent-diagnose--secret-p (format "%s" name)) (list "<redacted>")
-                                (append (romacs-agent-diagnose--print-all (seq-take arguments 6))
-                                        (when (nthcdr 6 arguments) (list "...")))))
+           collect (list :fn name
+                         :args (if (romacs-agent-diagnose--secret-p (format "%s" name)) (list "<redacted>")
+                                 (append (romacs-agent-diagnose--print-all (seq-take arguments 6))
+                                         (when (nthcdr 6 arguments) (list "..."))))
+                         :evald (and evald t))
            into kept
-           finally return (seq-take (if (eq (car (car (last kept))) 'eval) (butlast kept) kept)
+           finally return (seq-take (if (eq (plist-get (car (last kept)) :fn) 'eval) (butlast kept) kept)
                                     romacs-agent-diagnose--frame-limit)))
+
+(defun romacs-agent-diagnose--frame-parts (frame)
+  "Decode FRAME into (FUNCTION ARGS EVALD).
+Accepts internal (:fn FUNCTION :args ARGS :evald BOOL) plists and public
+\(FUNCTION . ARGS) pairs, whose printed arguments are treated as evaluated."
+  (if (and (eq (car frame) :fn) (plist-member frame :args))
+      (list (plist-get frame :fn) (plist-get frame :args) (and (plist-get frame :evald) t))
+    (list (car frame) (cdr frame) t)))
 
 (defun romacs-agent-diagnose--clip (text limit)
   "Bound TEXT for transport, rejecting sensitive content before clipping."
@@ -109,7 +121,8 @@ A function whose name reads as a secret has its arguments redacted."
     (truncate-string-to-width text limit nil nil "...")))
 
 (defun romacs-agent-diagnose--explain (err frames)
-  "Explain ERR in its first named frame, stopping at the evaluator."
+  "Explain ERR in its first named frame, stopping at the evaluator.
+Retain a safe :cause even when an optional :next or :guide is rejected."
   (when-let* (((memq 'error (get (car err) 'error-conditions)))
               (frame (cl-find-if-not (lambda (f) (eq (cadr f) 'signal)) (cdr frames)))
               (said (if (or (not (symbolp (cadr frame)))
@@ -118,8 +131,9 @@ A function whose name reads as a secret has its arguments redacted."
                       (romacs-debug-explain err (cadr frame) (and (car frame) (nth 2 frame)))))
               (limit romacs-agent-diagnose--explanation-chars)
               (cause (romacs-agent-diagnose--clip (plist-get said :cause) limit))
-              (next (romacs-agent-diagnose--clip (plist-get said :next) limit)))
-    (list :cause cause :next next
+              ((or (null (plist-get said :next)) (stringp (plist-get said :next)))))
+    (list :cause cause
+          :next (romacs-agent-diagnose--clip (plist-get said :next) limit)
           :guide (romacs-agent-diagnose--clip (plist-get said :guide) 96))))
 
 (defun romacs-agent-diagnose--record (err)
@@ -236,31 +250,44 @@ query).")
 ;;; The diagnosis
 
 (defun romacs-agent-diagnose--form (err frames)
-  "The failing form of ERR, printed: the call of a missing function,
-else the innermost call on FRAMES but `signal'."
+  "The failing form or evaluated call preview of ERR, printed: the call
+of a missing function, else the innermost call on FRAMES but `signal'.
+Evaluated frames print as `fn(args)' so evaluated argument values are
+distinguished from unevaluated forms `(fn args)'."
   (cond
    ((and (eq (car err) 'void-variable) (symbolp (cadr err)))
     (romacs-agent-diagnose--print (cadr err)))
    ((and (memq (car err) '(void-function romacs-absent-by-design)) (cadr err) (symbolp (cadr err)))
     (format "(%s ...)" (cadr err)))
    (t
-    (when-let* ((frame (cl-find-if-not (lambda (frame) (eq (car frame) 'signal)) frames)))
-      (format "(%s)" (string-join (cons (format "%s" (car frame)) (cdr frame)) " "))))))
+    (when-let* ((parts (cl-loop for frame in frames
+                                for parts = (romacs-agent-diagnose--frame-parts frame)
+                                unless (eq (car parts) 'signal) return parts)))
+      (pcase-let ((`(,fn ,args ,evald) parts))
+        (if evald
+            (format "%s(%s)" fn (string-join args " "))
+          (format "(%s)" (string-join (cons (format "%s" fn) args) " "))))))))
 
 (defun romacs-agent-diagnose (err &optional frames)
   "What ERR, an error (SYMBOL . DATA) an agent's Lisp failed with, likely
 means, as a plist: :error, :data, :form, :frames, :cause, :next, :guide.
-FRAMES are its frames, (FUNCTION . PRINTED-ARGUMENTS) innermost first;
-:data and :form are printed short, a secret's redacted.  :cause, :next
-and :guide come from the first of `romacs-agent-diagnose-patterns' that
+FRAMES are its frames, (FUNCTION . PRINTED-ARGUMENTS) innermost first
+\(or internal captured frame plists); :data and :form are printed short,
+a secret's redacted.  Evaluated frame previews in :form print as
+`fn(args)' rather than runnable Lisp `(fn args)'.  :cause, :next and
+:guide come from the first of `romacs-agent-diagnose-patterns' that
 knows ERR, nil when none does: a call past its budget (a synchronous
 wait, or work), a GNU primitive absent by design, a session's id or
 title passed where its record is wanted, an agent internal that is not
 there, what the image knew as the signal was made, a missing `require',
 a macro called as a function."
-  (let ((found (cl-some (lambda (pattern) (funcall pattern err frames)) romacs-agent-diagnose-patterns)))
+  (let* ((pairs (mapcar (lambda (frame)
+                          (pcase-let ((`(,fn ,args ,_) (romacs-agent-diagnose--frame-parts frame)))
+                            (cons fn args)))
+                        frames))
+         (found (cl-some (lambda (pattern) (funcall pattern err pairs)) romacs-agent-diagnose-patterns)))
     (list :error (car err) :data (romacs-agent-diagnose--print-all (cdr err))
-          :form (romacs-agent-diagnose--form err frames) :frames frames
+          :form (romacs-agent-diagnose--form err frames) :frames pairs
           :cause (plist-get found :cause) :next (plist-get found :next) :guide (plist-get found :guide))))
 
 (defun romacs-agent-diagnose--json (err found frames)
