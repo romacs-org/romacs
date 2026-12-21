@@ -44,12 +44,73 @@ and `romacs-agent-worktree-directory' a private directory, `home'."
            ,@body)
        (delete-directory root t))))
 
-(defun romacs-agent-worktree-tests--made (cwd)
-  "What `romacs-agent-worktree-create' gives for CWD, waited for."
+(defun romacs-agent-worktree-tests--made (cwd &optional start)
+  "Wait for START in CWD, defaulting to `romacs-agent-worktree-create'."
   (let ((result nil) (end (+ (float-time) 30)))
-    (romacs-agent-worktree-create cwd (lambda (made) (setq result made)))
+    (funcall (or start #'romacs-agent-worktree-create) cwd (lambda (made) (setq result made)))
     (while (and (not result) (< (float-time) end)) (accept-process-output nil 0.05))
     result))
+
+(defun romacs-agent-worktree-tests--lose-stream (stream action)
+  "Return Git's single callback after ACTION removes STREAM before delivery."
+  (let ((caller (current-buffer)) calls git sentinel pipe out err)
+    (romacs-agent-worktree-tests--made
+     default-directory
+     (lambda (cwd done)
+       (setq git (romacs-agent-worktree--git
+                  cwd '("--version")
+                  (lambda (status text) (funcall done (push (list status text) calls)))
+                  (lambda (why) (funcall done (push (list :error why) calls))))
+             sentinel (process-sentinel git)
+             pipe (get-process "romacs-agent-worktree-stderr")
+             out (process-buffer git)
+             err (process-buffer pipe))
+       (should (buffer-live-p out))
+       (should (buffer-live-p err))
+       (if (eq action 'detach)
+           (set-process-buffer (if (eq stream 'stdout) git pipe) nil)
+         (kill-buffer (if (eq stream 'stdout) out err)))))
+    (should calls)
+    (funcall sentinel git "finished\n")
+    (should (length= calls 1))
+    (should (buffer-live-p caller))
+    (should-not (buffer-live-p out))
+    (should-not (buffer-live-p err))
+    (should-not (process-live-p pipe))
+    (car calls)))
+
+(ert-deftest romacs-agent-worktree-git-lost-stderr-still-finishes ()
+  (dolist (action '(detach kill))
+    (pcase-let ((`(,status ,text)
+                 (romacs-agent-worktree-tests--lose-stream 'stderr action)))
+      (should (integerp status))
+      (when (zerop status)
+        (should (string-prefix-p "git version " text))))))
+
+(ert-deftest romacs-agent-worktree-git-lost-stdout-fails ()
+  (dolist (action '(detach kill))
+    (let ((result (romacs-agent-worktree-tests--lose-stream 'stdout action)))
+      (should (string-match-p "stdout" (plist-get result :error))))))
+
+(ert-deftest romacs-agent-worktree-successful-add-needs-only-status ()
+  (romacs-agent-worktree-tests--with
+    (let* ((place (cons (expand-file-name "new" root) "agent/new"))
+           (base (romacs-agent-worktree-tests--git repo "rev-parse" "HEAD"))
+           (repository (list :base base :prefix "sub/"))
+           (add (lambda (cwd done)
+                  (let ((git (romacs-agent-worktree--add
+                              cwd repository place done
+                              (lambda (why) (funcall done (list :error why))))))
+                    (set-process-buffer git nil))))
+           (made (romacs-agent-worktree-tests--made repo add)))
+      (should (equal (plist-get made :path) (car place)))
+      (should (equal (plist-get made :branch) (cdr place)))
+      (should (equal (plist-get made :cwd) (expand-file-name "sub" (car place))))
+      (should (equal (romacs-agent-worktree-tests--git (car place) "branch" "--show-current")
+                     (cdr place)))
+      (should (equal (romacs-agent-worktree-tests--git (car place) "rev-parse" "HEAD") base))
+      (should (string-match-p "git worktree add .* failed"
+                              (plist-get (romacs-agent-worktree-tests--made repo add) :error))))))
 
 (ert-deftest romacs-agent-worktree-at-head-on-a-new-branch ()
   (romacs-agent-worktree-tests--with

@@ -7,7 +7,8 @@ unused variables, line pins, undocumented public definitions in Romacs's own
 Lisp, its module boundaries (a `require' cycle, a reach into another
 subsystem's `--' internals or up into a file that requires this one:
 romacs-lint-modules.el), and hints for what Romacs offers
-instead. One finding a line, with its fix.
+instead. One finding a line, with its fix. When both ends of a
+dependency report the same upward reference, show it at the use.
 
 Each file is linted in a machine of its own, since loading a file can change
 the machine that loads it (a load script resets `load-path`, reloads
@@ -23,8 +24,9 @@ the base gives no result for has every finding counted new. Exit 1 when an
 error or a warning is shown, else 2 when a file was left unjudged (the check
 is incomplete, never passed), else 0.
 
-An installed host (one beside its `romacs-vm-gui.worlds`) restores its batch
-world, so a run takes about a second; a build's host boots from source.
+Installed hosts use the checkout's Lisp for checkout files and base copies
+unless ROMACS_RUNTIME_ROOT or ROMACS_LISP_DIR is set. They can restore their
+batch world when the Lisp tree matches.
 """
 import argparse
 from collections import Counter
@@ -57,16 +59,19 @@ def merge_base(root, trunk):
     return found.stdout.strip() if found.returncode == 0 else None
 
 
-def environment(binary, home):
-    """The host's environment: a private HOME, and its installation's world when it has one."""
+def environment(binary, home, *, checkout=False):
+    """Give the host a private HOME and the Lisp tree it will search."""
     env = {k: v for k, v in os.environ.items() if k not in SCRUBBED}
     env.update(HOME=str(home), TMPDIR=str(home))
     for key in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME'):
         directory = home / key.lower()
         directory.mkdir()
         env[key] = str(directory)
-    # An installed host finds share/romacs beside bin/ or a tree around the executable.
-    if not (binary.parent / (binary.name + '.worlds')).is_dir():
+    # Lint prepends the checkout to load-path, even for a base copy. Start
+    # with those same libraries, leaving runtime discovery to the host.
+    installed = ((binary.parent.parent / 'share/romacs/lisp').is_dir()
+                 or (binary.parent / (binary.name + '.worlds')).is_dir())
+    if (checkout or not installed) and 'ROMACS_RUNTIME_ROOT' not in env:
         env.setdefault('ROMACS_LISP_DIR', str(ROOT / 'lisp'))
     return env
 
@@ -97,6 +102,37 @@ def added(candidate, base):
         else:
             fresh.append(line)
     return fresh
+
+
+# Match only the paired warnings from romacs-lint-modules--upward and
+# --read-from-below. Unknown wording (including older hosts) stays visible.
+UPWARD = re.compile(r"(?:in (.+?): )?names `(.+?)' of (.+?), a higher layer that requires this file")
+BELOW = re.compile(r"(.+?), which this file requires, names its `(.+?)'(?: \(in (.+?)\))?")
+
+
+def reportable(lines: list[str]) -> list[str]:
+    """Pair only visible findings, after comparing each file with its base."""
+    uses = Counter()
+    requires = {}
+    for i, line in enumerate(lines):
+        finding = FINDING.match(line)
+        if finding['level'] != 'warning':
+            continue
+        text = finding['text'].partition('; fix: ')[0]
+        if match := UPWARD.fullmatch(text):
+            caller, symbol, owners = match.groups()
+            for owner in owners.split(', '):
+                uses[finding['file'], owner, symbol, caller] += 1
+        elif match := BELOW.fullmatch(text):
+            user, symbol, caller = match.groups()
+            requires[i] = user, finding['file'], symbol, caller
+    shown = []
+    for i, line in enumerate(lines):
+        if i in requires and uses[requires[i]]:
+            uses[requires[i]] -= 1
+        else:
+            shown.append(line)
+    return shown
 
 
 def summary(files, lines, base, older, unjudged=0):
@@ -150,8 +186,8 @@ def named_from(line, home, root):
     return path + line[len(found['file']):]
 
 
-def lint(binary, arguments, timeout, root=ROOT):
-    """Run the host's lint with ARGUMENTS in a private home, its working
+def lint(binary, options, file, timeout, root=ROOT):
+    """Run the host's lint on FILE with OPTIONS in a private home, its working
     directory too: (STATUS, OUTPUT, ERRORS), each finding's file given from
     ROOT. The lint loads the file it judges, which may be the lint itself in
     another version, so the launcher, not the Lisp, says where a file is.
@@ -161,7 +197,8 @@ def lint(binary, arguments, timeout, root=ROOT):
     command = [str(binary), '-Q', '--batch', '-l', str(lisp_layout.library(ROOT, 'romacs-lint')), '-f', 'romacs-lint-batch']
     with tempfile.TemporaryDirectory(prefix='romacs-lint-') as home:
         try:
-            done = subprocess.run(command + arguments, env=environment(binary, Path(home)), cwd=home,
+            env = environment(binary, Path(home), checkout=Path(file).is_relative_to(root))
+            done = subprocess.run([*command, *options, str(file)], env=env, cwd=home,
                                   capture_output=True, text=True, errors='replace', timeout=timeout)
         except subprocess.TimeoutExpired:
             return None, '', f'no result within {timeout:g}s\n', 'timeout'
@@ -180,7 +217,7 @@ def lint_each(binary, options, files, timeout, root=ROOT, jobs=4):
     if not files:
         return [], ''
     with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(files)))) as pool:
-        runs = list(pool.map(lambda file: lint(binary, [*options, str(file)], timeout, root), files))
+        runs = list(pool.map(lambda file: lint(binary, options, file, timeout, root), files))
     errors = ''.join(errors for _, _, errors, _ in runs)
     return [findings(output) if cause is None else cause for _, output, _, cause in runs], errors
 
@@ -292,6 +329,7 @@ def main():
     if unbased:
         sys.stderr.write(base_errors)
         print(f'romacs-lint: the base did not lint {", ".join(unbased)}: its findings count as new', file=sys.stderr)
+    shown = reportable(shown)
     for line in shown:
         print(line)
     unjudged = len(quiet) + len(broken)

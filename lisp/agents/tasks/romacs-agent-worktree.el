@@ -31,29 +31,53 @@ for a caller in a worktree), ID the branch agent/ID's."
   (lambda () (format "%08x" (random #x100000000)))
   "A function returning a new worktree's candidate id.")
 
-(defun romacs-agent-worktree--git (directory args then fail)
-  "Run git ARGS in DIRECTORY; call THEN with its exit status and output
-\(its standard error too, when it failed).  An error THEN signals is
-FAIL's, with its message: the chain it continues always ends."
+(defun romacs-agent-worktree--git-output (process status output errors status-only)
+  "Read PROCESS's OUTPUT and available ERRORS on nonzero STATUS.
+Only a STATUS-ONLY command may lose its stdout buffer."
+  (let ((text (when (and (buffer-live-p output) (eq output (process-buffer process)))
+                (with-current-buffer output (buffer-string)))))
+    (unless (or text status-only)
+      (error "Lost Git stdout buffer"))
+    (string-trim
+     (concat (when (and (/= status 0) (buffer-live-p errors))
+               (with-current-buffer errors (buffer-string)))
+             text))))
+
+(defun romacs-agent-worktree--git-cleanup (output errors pipe)
+  "Release Git's OUTPUT and ERRORS buffers and stderr PIPE."
+  (when pipe (delete-process pipe))
+  (when (buffer-live-p output) (kill-buffer output))
+  (when (buffer-live-p errors) (kill-buffer errors)))
+
+(defun romacs-agent-worktree--git (directory args then fail &optional status-only)
+  "Run Git ARGS in DIRECTORY and call THEN with its exit status and output.
+Include available stderr on failure.  Report errors from THEN to FAIL.
+Lost stdout also calls FAIL unless STATUS-ONLY is non-nil."
   (let* ((default-directory (file-name-as-directory directory))
          (process-environment (append romacs-agent-git-variables process-environment))
          (output (generate-new-buffer " *romacs-agent-worktree*"))
-         (errors (make-pipe-process :name "romacs-agent-worktree-stderr" :noquery t
-                                    :buffer (generate-new-buffer " *romacs-agent-worktree-stderr*"))))
-    (make-process
-     :name "romacs-agent-worktree" :buffer output :stderr errors :noquery t :connection-type 'pipe
-     :command (append (list "git" "--no-pager") args)
-     :sentinel (lambda (process _)
-                 (unless (process-live-p process)
-                   (let ((status (process-exit-status process))
-                         (text (with-current-buffer output (buffer-string)))
-                         (said (with-current-buffer (process-buffer errors) (buffer-string))))
-                     (kill-buffer output)
-                     (kill-buffer (process-buffer errors))
-                     (delete-process errors)
-                     (condition-case err
-                         (funcall then status (string-trim (if (= status 0) text (concat said text))))
-                       (error (funcall fail (error-message-string err))))))))))
+         (errors (generate-new-buffer " *romacs-agent-worktree-stderr*"))
+         pipe git finished
+         (sentinel
+          (lambda (process _)
+            (unless (or finished (process-live-p process))
+              (setq finished t)
+              (condition-case err
+                  (let* ((status (process-exit-status process))
+                         (text (unwind-protect
+                                   (romacs-agent-worktree--git-output
+                                    process status output errors status-only)
+                                 (romacs-agent-worktree--git-cleanup output errors pipe))))
+                    (funcall then status text))
+                (error (funcall fail (error-message-string err))))))))
+    (unwind-protect
+        (setq pipe (make-pipe-process :name "romacs-agent-worktree-stderr"
+                                      :noquery t :buffer errors)
+              git (make-process
+                   :name "romacs-agent-worktree" :buffer output :stderr pipe
+                   :noquery t :connection-type 'pipe :sentinel sentinel
+                   :command (append (list "git" "--no-pager") args)))
+      (unless git (romacs-agent-worktree--git-cleanup output errors pipe)))))
 
 (defun romacs-agent-worktree--repository (text)
   "`git rev-parse --show-toplevel --show-prefix --git-common-dir HEAD''s
@@ -139,7 +163,7 @@ is not in the commit), or (:error MESSAGE)."
                        (list :path (car place) :branch (cdr place) :base (plist-get repository :base)
                              ;; An untracked or ignored directory is not checked out.
                              :cwd (directory-file-name (if (file-directory-p within) within (car place))))))))
-   fail))
+   fail :status-only))
 
 ;;; Who works in a worktree
 
