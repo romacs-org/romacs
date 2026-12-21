@@ -15,19 +15,26 @@ thread_local! {
 
 struct Recording;
 
+// UNSAFE(the allocation observer must implement GlobalAlloc to intercept native allocations)
 // SAFETY: every call forwards to System unchanged; only thread-local
 // counters with no destructor are touched besides.
 unsafe impl GlobalAlloc for Recording {
+    // UNSAFE(GlobalAlloc requires an unsafe alloc implementation)
+    // SAFETY: the caller supplies a valid allocation layout.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let (on, routed, native) = RECORD.get();
         if on {
             RECORD.set(if native_locking() { (on, routed, native + 1) } else { (on, routed + 1, native) });
         }
-        // SAFETY: the caller's contract, passed on.
+        // UNSAFE(System.alloc requires the original allocator contract)
+        // SAFETY: the caller supplies a valid allocation layout.
         unsafe { System.alloc(layout) }
     }
+    // UNSAFE(GlobalAlloc requires an unsafe dealloc implementation)
+    // SAFETY: the pointer and layout came from the same System allocation.
     unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
-        // SAFETY: the caller's contract, passed on.
+        // UNSAFE(System.dealloc requires the original allocator contract)
+        // SAFETY: the pointer and layout came from the same System allocation.
         unsafe { System.dealloc(at, layout) }
     }
 }

@@ -114,12 +114,8 @@ impl WlPaste {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|err| format!("wl-paste: {err}"))?;
-        let mut child = Reaped(Some(child));
-        let mut stdout = child
-            .get()
-            .stdout
-            .take()
-            .ok_or("wl-paste: no output pipe")?;
+        let mut child = Reaped(child);
+        let mut stdout = child.0.stdout.take().ok_or("wl-paste: no output pipe")?;
         let Some(bytes) = read_to_end_before(&mut stdout, deadline, limit)? else {
             return Ok(Run::TooLarge);
         };
@@ -148,24 +144,17 @@ fn parse_types(bytes: &[u8]) -> Vec<String> {
 }
 
 /// A child that is killed and reaped on drop unless it already exited.
-struct Reaped(Option<Child>);
+struct Reaped(Child);
 
 impl Reaped {
-    fn get(&mut self) -> &mut Child {
-        self.0
-            .as_mut()
-            .expect("a reaped child is only consumed by wait_before")
-    }
-
     /// The exit status by DEADLINE; past it, the child is killed on drop.
     fn wait_before(&mut self, deadline: Instant) -> Result<ExitStatus, String> {
         loop {
             if let Some(status) = self
-                .get()
+                .0
                 .try_wait()
                 .map_err(|err| format!("wl-paste: {err}"))?
             {
-                self.0 = None;
                 return Ok(status);
             }
             // CLOCK: the request's own deadline bounds a child that closed
@@ -180,10 +169,9 @@ impl Reaped {
 
 impl Drop for Reaped {
     fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        // Child remembers a completed wait, so kill and wait are harmless then.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
