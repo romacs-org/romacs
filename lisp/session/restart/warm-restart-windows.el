@@ -52,6 +52,15 @@ of its previous and next buffers."
       (dolist (frame (plist-get form :frames)) (walk (plist-get frame :state))))
     names))
 
+(defun warm-restart--selected-back-p (form records buffers)
+  "Non-nil when the selected window shows the buffer FORM's showed, one of
+RECORDS restored in BUFFERS."
+  (when-let* ((name (cl-loop for leaf in (warm-restart--leaves (cdr (plist-get (car (plist-get form :frames)) :state)))
+                             for (name . props) = (alist-get 'buffer (cdr leaf))
+                             when (alist-get 'selected props) return name))
+              (record (seq-find (lambda (record) (equal (plist-get record :name) name)) records)))
+    (eq (window-buffer) (gethash (plist-get record :id) buffers))))
+
 (defun warm-restart--split (form records)
   "RECORDS as (SHOWN . UNSEEN), each in restore order: those FORM's
 windows show, with the buffers they are indirect to, and the rest."

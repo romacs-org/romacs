@@ -2,6 +2,7 @@
 use super::CommandLoop;
 use crate::{cycle_ended, echo, exit, host_wait, next_presentation, pass_done, presentation, queue,
             quit, roots, run_non_command, service_unread_yield, shutdown_editor, timers};
+use crate::prompt::windows;
 use crate::render::{Wait, changed_frame, paint};
 use romacs_vm::Vm;
 use romacs_vm_gui::live_image;
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 
 impl CommandLoop<'_> {
     pub(super) fn after_batch(&mut self, vm: &mut Vm, unread_budget: usize) -> Result<Option<exit::Exit>, String> {
+        self.settle_windows(vm)?;
         let host = self.session.host;
         let sender = self.session.sender;
         let paints = self.session.paints();
@@ -41,6 +43,19 @@ impl CommandLoop<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// Whether a restart's windows are back (prompt/windows.rs): the launch
+    /// screen gives way to them, and what was typed meanwhile runs there.
+    fn settle_windows(&mut self, vm: &mut Vm) -> Result<(), String> {
+        let host = self.session.host;
+        if host.borrow().awaits_windows() {
+            let said = windows::said(vm);
+            if host.borrow_mut().settle_windows(said, Instant::now()) { self.view.presentation.changed(); }
+        }
+        let dropped = host.borrow_mut().take_typed_dropped();
+        if dropped > 0 { windows::say_dropped(vm, dropped)?; echo::sync_current_message(vm)?; }
+        Ok(())
     }
 
     /// A vanished root or a new C-g leaves the last paint in place.
@@ -152,6 +167,7 @@ impl CommandLoop<'_> {
         if vm.take_quit_key() { host.borrow_mut().enqueue(quit::quit_key(vm.selected_root_id())); return None; }
         // A live image's pass steps here first, while nothing else is due.
         let next = timers::sooner(self.view.presentation.wait(presentation::render_stall()), delay);
+        let next = timers::sooner(next, host.borrow().windows_wait(Instant::now()));
         let turn = self.waits.deadline().map(|deadline| deadline.saturating_duration_since(Instant::now()));
         match live_image::wait(vm, sender.input(), &self.session.native_ready, timers::sooner(next, turn), &processes) {
             host_wait::Wake::Input(event) => if !sender.input_discarded(&event) { host.borrow_mut().enqueue(event); },

@@ -1,5 +1,6 @@
 //! While the prompt waits on I/O its typeahead is held. During its
-//! resumption the same FIFO holds any peers' incomplete key sequences.
+//! resumption the same FIFO holds any peers' incomplete key sequences, and
+//! at a restart what is typed before the windows are back (windows.rs).
 //! Window notifications stay live in both directions.
 use super::{InputEvent, Shared, VecDeque};
 use crate::quit;
@@ -10,10 +11,12 @@ pub(crate) struct Blocked {
     held: VecDeque<InputEvent>,
 }
 
-enum Readers {
+pub(super) enum Readers {
     /// Input without an explicit root (zero) belongs to the prompt.
     Prompt { roots: [u64; 2], quit_pending: bool },
     Prefixes(Vec<u64>),
+    /// Keys in any window wait for the windows a restart brings back.
+    Windows { quit: bool },
 }
 
 impl Blocked {
@@ -21,10 +24,23 @@ impl Blocked {
         match &self.readers {
             Readers::Prompt { roots, .. } => roots,
             Readers::Prefixes(roots) => roots,
+            Readers::Windows { .. } => &[],
         }
     }
 
+    /// Whether a C-g ends the wait for the windows.
+    pub(super) fn quits(&self) -> bool { matches!(self.readers, Readers::Windows { quit: true }) }
+
+    pub(super) fn into_held(self) -> VecDeque<InputEvent> { self.held }
+
     pub(super) fn route(&mut self, event: InputEvent) -> Option<InputEvent> {
+        if let Readers::Windows { quit } = &mut self.readers {
+            // A click was aimed at nothing the restored windows show.
+            if user_input_root(&event).is_none() { return Some(event); }
+            *quit |= quit::is_quit_char(&event);
+            if super::windows::key(&event) { self.held.push_back(event); }
+            return None;
+        }
         if user_input_root(&event).is_none_or(|id| self.roots().binary_search(&id).is_err()) {
             return Some(event);
         }
@@ -57,7 +73,7 @@ impl Shared {
     }
 
     /// Include typeahead that arrived before the reader parked.
-    fn reserve(&mut self, readers: Readers) {
+    pub(super) fn reserve(&mut self, readers: Readers) {
         self.blocked = Some(Blocked { readers, held: VecDeque::new() });
         for _ in 0..self.pending.len() {
             if let Some(event) = self.pending.pop_front() { self.enqueue(event); }

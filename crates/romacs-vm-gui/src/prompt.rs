@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod blocked;
+pub(crate) mod windows;
 
 /// A painted frame: snapshot, selected window, presentation, window ends, text animations.
 pub type Painted = (Rc<romacs_layout_input::FrameSnapshot>, Option<u64>, u64, Rc<[romacs_vm::WindowEnd]>,
@@ -53,6 +54,9 @@ pub struct Shared {
     /// Set when a prompt's drawn paint settled the outer loop's in-flight
     /// one (a later presentation drawn settles every earlier).
     pub settled: Option<u64>,
+    /// A restart's wait for its windows (windows.rs), and the keys it dropped.
+    pub(super) restoring: Option<windows::Restoring>,
+    pub(super) typed_dropped: usize,
     /// Latest frame geometry seen by the prompt.
     pub size: Option<(u32, u32)>,
     pub closed: bool,
@@ -199,7 +203,7 @@ impl Shared {
     }
 
     pub fn can_paint(&self) -> bool {
-        self.server.as_ref().is_none_or(|server| matches!(server.state, ServerState::Shown))
+        !self.screen_waits() && self.server.as_ref().is_none_or(|server| matches!(server.state, ServerState::Shown))
     }
 
     fn can_show_prompt(&self, frame: &HostFrame<'_>) -> bool {
@@ -468,6 +472,7 @@ impl GuiHost {
     /// here too, before returning to the input wait.
     fn show_prompt(&self, frame: &HostFrame<'_>) -> Result<bool, String> {
         let mut shared = self.shared.borrow_mut();
+        if frame.asks_for_input { shared.forgo_windows(); }
         if !shared.can_show_prompt(frame) { return Ok(false); }
         if frame.roots.is_none() && !shared.roots.active() { return Ok(true); }
         let first = romacs_vm::NativeRoot {

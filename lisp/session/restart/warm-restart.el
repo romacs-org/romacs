@@ -262,6 +262,7 @@ not have arrived."
         (if startup
             (progn
               (run-at-time 0 nil #'warm-restart--restore-later file)
+              (setq warm-restart-windows-awaited t warm-restart-window-back nil)
               (setq scheduled t)
               nil)
           (warm-restart--restore-now file))

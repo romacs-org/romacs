@@ -27,6 +27,15 @@
 (defvar warm-restart--operation nil
   "The session handover in progress, `restore' or `restart', across turns.")
 
+(defvar warm-restart-windows-awaited nil
+  "Non-nil from a start's `--restore' until its windows are laid out or the
+restore ends.  The host (romacs-vm-gui prompt/windows.rs) keeps the launch
+screen meanwhile, up to a second, and holds what is typed.")
+
+(defvar warm-restart-window-back nil
+  "Non-nil once a start's restore laid its windows out with the selected one
+on the buffer it showed: what was typed meanwhile runs there.")
+
 (defun warm-restart--obstacle ()
   "Return the reason another handover must wait, or nil."
   (pcase warm-restart--operation
@@ -160,6 +169,8 @@ The problems."
     (setq warm-restart--histories nil warm-restart--history-names nil)
     (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))
     (warm-restart--show-windows form records buffers)
+    (setq warm-restart-window-back (warm-restart--selected-back-p form records buffers)
+          warm-restart-windows-awaited nil)
     (append (warm-restart--activate) warm-restart--problems)))
 
 ;;;; Startup restore
@@ -252,7 +263,7 @@ the count done and the problems."
                                        :error (plist-get report :error) :seconds (plist-get report :seconds)))
         (warm-restart--log-event (if (plist-get report :error) "restore-failed" "restored"))
         report)
-    (setq warm-restart--operation nil)))
+    (setq warm-restart--operation nil warm-restart-windows-awaited nil)))
 
 ;;;; Activation and reporting
 
@@ -328,6 +339,15 @@ Either way it names each buffer whose unsaved text the image left out."
                (if (> lost 0) (format "; %d not carried" lost) "")
                (if (> problems 0) (format "; %d problems" problems) "")
                (if (> (+ lost problems) 0) " (M-x warm-restart-report)" "")))))
+
+(defun warm-restart-typed-dropped (n)
+  "Say that N keys typed during the restart ran nowhere: the buffer they
+were typed for is not back.  The host calls this (romacs-vm-gui
+prompt/windows.rs).  It is said at once, and again, in *Messages* too,
+when the user next pauses: the restart's own messages come between."
+  (let ((said (format "Dropped %d key%s typed during the restart: their buffer is not back" n (if (= n 1) "" "s"))))
+    (let ((message-log-max nil)) (message "%s" said))
+    (run-with-idle-timer 2 nil #'message "%s" said)))
 
 (defun warm-restart--report (file start state)
   "Finish STATE's restore of image FILE begun at START; return the report."
