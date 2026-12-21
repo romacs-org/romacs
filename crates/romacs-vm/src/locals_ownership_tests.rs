@@ -181,9 +181,10 @@ fn a_buffers_storage_counts_its_locals() {
     let index = vm.var(named).index(0).unwrap() - 1;
     let before = storage(&vm, index);
     vm.eval_source_raw("(save-current-buffer (set-buffer sb) (let ((i 0)) (while (< i 100) (set (make-local-variable (intern (format \"sb-l%d\" i))) i) (setq i (1+ i)))))").unwrap();
-    let entry = size_of::<(Value, Value)>();
-    assert_eq!(storage(&vm, index) - before, 100 * entry, "multibyte");
+    // LocalVars grows its position index to 16, 64, then 256 slots at locals 8, 17 and 65.
+    let locals = 100 * size_of::<(Value, Value)>() + 256 * size_of::<u16>();
+    assert_eq!(storage(&vm, index) - before, locals, "multibyte");
     vm.eval_source_raw("(save-current-buffer (set-buffer sb) (set-buffer-multibyte nil))").unwrap();
     let index = vm.var(named).index(0).unwrap() - 1;
-    assert!(storage(&vm, index) >= 100 * entry, "unibyte");
+    assert!(storage(&vm, index) >= locals, "unibyte");
 }
