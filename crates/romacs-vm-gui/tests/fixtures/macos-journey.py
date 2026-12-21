@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -49,8 +50,20 @@ class Editor:
         command = [binary, "--loadup", home / "probe.txt", "-l", Path(__file__).with_suffix(".el")]
         with self.log.open("wb") as output:
             self.process = subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT)
+
+    def painted(self):
         with self.log.open(errors="replace") as lines:
             smoke.wait_for_frame(self.process, lines)
+
+    def close(self):
+        """End the editor, if it runs: asked first, as then it ends its helpers."""
+        for end in (self.process.terminate, self.process.kill):
+            if self.process.poll() is None:
+                end()
+                try:
+                    self.process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
 
     def keys(self, keys):
         script(FRONT.format(pid=self.process.pid, keys=keys))
@@ -82,9 +95,10 @@ class Editor:
 def session(binary, home, drive):
     editor = Editor(binary, home)
     try:
+        editor.painted()
         drive(editor)
     except BaseException:
-        editor.process.kill()
+        editor.close()
         print(editor.log.read_text(errors="replace")[-6000:], file=sys.stderr)
         raise
 
@@ -117,7 +131,7 @@ def command_q(editor):
 
 
 def furnish(home, cef):
-    """A home with a file to edit, a page, a clip and, for Chromium, a keychain."""
+    """A home with a file to edit and, for Chromium, a page and a clip."""
     (home / "ask").mkdir()
     (home / "probe.txt").write_bytes(b"original\n")
     if not cef:
@@ -128,10 +142,6 @@ def furnish(home, cef):
     data = home / ".local/share/romacs"
     data.mkdir(parents=True)
     (data / "cef").symlink_to(Path(cef).resolve())
-    (home / "Library/Keychains").mkdir(parents=True)
-    for action in ("create-keychain", "default-keychain"):
-        password = ["-p", ""] if action == "create-keychain" else ["-s"]
-        subprocess.run(["security", action, *password, "login.keychain"], env={**os.environ, "HOME": str(home)}, check=True)
 
 
 if __name__ == "__main__":
@@ -139,7 +149,9 @@ if __name__ == "__main__":
     parser.add_argument("editor")
     parser.add_argument("--cef")
     options = parser.parse_args()
-    with tempfile.TemporaryDirectory() as directory:
+    # A cancelled job ends the editor too.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
         home = Path(directory).resolve()
         furnish(home, options.cef)
         session(options.editor, home, lambda editor: everyday(editor, options.cef))
