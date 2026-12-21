@@ -583,7 +583,7 @@ impl World {
         if wait {
             announce();
         }
-        let child = match self.start_builder(builder_args(), lock) {
+        let child = match self.start_builder(builder_args(), lock, wait) {
             Ok(child) => child,
             Err(e) => return Err(json!({"world": reason, "builder": e.to_string()})),
         };
@@ -665,7 +665,8 @@ impl World {
         }
     }
 
-    /// Start a builder with ARGS, handing it LOCK as its standard input: in
+    /// Start a builder with ARGS, handing it LOCK as its standard input. With
+    /// WAIT it ends with this process's group, else it has its own. It runs in
     /// the pinned environment under the store, its output in `KEY.log`.
     ///
     /// The builder is spawned, never forked: a launch forks while its GPU
@@ -674,7 +675,7 @@ impl World {
     /// destructors ran (NVIDIA's then lock a mutex that is gone, at NULL).
     /// With no `pre_exec` the standard library uses `posix_spawn`, which runs
     /// no handlers (`host::spawn_isolate` does the same).
-    fn start_builder(&self, args: Vec<OsString>, lock: std::fs::File) -> std::io::Result<std::process::Child> {
+    fn start_builder(&self, args: Vec<OsString>, lock: std::fs::File, wait: bool) -> std::io::Result<std::process::Child> {
         use std::os::unix::process::CommandExt;
         let pinned = pinned_dirs(&self.store)?;
         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
@@ -689,7 +690,8 @@ impl World {
         command.args(args).env_clear().envs(env).current_dir(pinned.join("cwd"))
             // HOST(acquisition): duplicates the log descriptor for the child's output
             // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-            .stdin(lock).stdout(log.try_clone()?).stderr(log).process_group(0);
+            .stdin(lock).stdout(log.try_clone()?).stderr(log);
+        if !wait { command.process_group(0); }
         // HOST(acquisition): starts the world builder's child
         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
         command.spawn()

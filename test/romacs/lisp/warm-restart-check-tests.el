@@ -28,8 +28,9 @@ esac\n"
 (defmacro warm-restart-check-test--with (script &rest body)
   "Run BODY with `target' a build directory whose program is SCRIPT.
 SCRIPT sees its directory as $dir; each run is a line of its `ran' file.
-`restarted' is non-nil once a restart got as far as its successor, and
-`told' lists what the requester was told."
+Once a restart got as far as its successor, `restarted' is the successor's
+command and `launched-in' its environment.  `told' lists what the requester
+was told."
   (declare (indent 1) (debug t))
   `(let* ((target (file-name-as-directory (file-truename (make-temp-file "wr-check-" t))))
           (process-environment (append '("ROMACS_WORLD" "ROMACS_RESTART_COMMAND") process-environment))
@@ -39,16 +40,19 @@ SCRIPT sees its directory as $dir; each run is a line of its `ran' file.
           (warm-restart--request nil) (warm-restart-last-result nil)
           (romacs-restart-command nil) (romacs-server-name nil)
           (romacs--restart-flags '("--loadup" "-Q"))
-          (restarted nil) (told nil))
-     (ignore restarted told)
+          (restarted nil) (launched-in nil) (told nil))
+     (ignore restarted launched-in told)
      (make-directory (expand-file-name "etc" target))
      (warm-restart-check-test--write target ,script)
      (unwind-protect
          (cl-letf (((symbol-function 'current-idle-time) (lambda () '(0 100 0 0)))
-                   ((symbol-function 'warm-restart-plan) (lambda () nil))
+                   ((symbol-function 'warm-restart-plan)
+                    (lambda () (list :processes (warm-restart--processes))))
                    ((symbol-function 'warm-restart-write) (lambda (&rest _) "image"))
-                   ((symbol-function 'romacs-restart--spawn)
-                    (lambda (_) (setq restarted (romacs-restart--command)) (error "The test ends here"))))
+                   ((symbol-function 'romacs-restart--start)
+                    (lambda (command &rest _)
+                      (setq restarted command launched-in process-environment)
+                      (error "The test ends here"))))
            ,@body)
        (warm-restart-cancel)
        (delete-directory target t))))
@@ -97,7 +101,7 @@ SCRIPT sees its directory as $dir; each run is a line of its `ran' file.
       (warm-restart-check-test--until
        (lambda () (cl-pushnew (plist-get (warm-restart-request-state) :check) states) told))
       (should (memq 'building states))
-      (should (equal (list (expand-file-name "romacs-vm-gui" target) "--loadup" "-Q") (car restarted)))
+      (should (equal (list (expand-file-name "romacs-vm-gui" target) "--loadup" "-Q") restarted))
       ;; What it was started with is what the successor is.
       (should (equal (warm-restart-check-test--ran target)
                      (mapcar (lambda (operation)
@@ -141,35 +145,114 @@ SCRIPT sees its directory as $dir; each run is a line of its `ran' file.
       (warm-restart-check-test--until (lambda () restarted)))
     (should (string-match-p " --version " (car (warm-restart-check-test--ran target))))))
 
-(ert-deftest warm-restart-check-gives-a-server-its-loadup ()
-  ;; The client that starts a server adds --loadup to a launch without it.
-  (warm-restart-check-test--with "exit 0\n"
-    (let ((romacs--restart-flags '("-Q")) (romacs-server-name "wr-check"))
-      (should (equal (cdr (warm-restart-check--command (romacs-restart--side) 'checking))
-                     '("--loadup" "-Q" "--world-census")))
-      (setq romacs--restart-flags '("-Q" "--loadup"))
-      (should (equal (cdr (warm-restart-check--command (romacs-restart--side) 'building))
-                     '("-Q" "--loadup" "--world-build"))))))
+(defun warm-restart-check-test--client-launch (target flags)
+  "The arguments this build's client starts a server with, given FLAGS.
+Nothing starts: programs in TARGET stand in for those that would start it."
+  (let* ((bin (expand-file-name "bin" target)) (said (expand-file-name "said" target))
+         (process-environment
+          (append (list (concat "PATH=" bin) (concat "HOME=" target) (concat "XDG_RUNTIME_DIR=" target)
+                        "DBUS_SESSION_BUS_ADDRESS" "DISPLAY=:none" "WAYLAND_DISPLAY" "ROMACS_SERVER_START_TIMEOUT=0")
+                  process-environment)))
+    (make-directory bin t)
+    (dolist (program `(("systemd-run" . "exit 1") ("setsid" . ,(format "printf '%%s\\n' \"$@\" >'%s'" said))))
+      (with-temp-file (expand-file-name (car program) bin) (insert "#!/bin/sh\n" (cdr program) "\n"))
+      (set-file-modes (expand-file-name (car program) bin) #o755))
+    (apply #'call-process (expand-file-name invocation-name invocation-directory) nil nil nil
+           "--server" "wr-check" flags)
+    (with-temp-buffer
+      (insert-file-contents said)
+      ;; --fork, the program and the server's name come first.
+      (nthcdr 3 (cl-remove-if (lambda (argument) (string-prefix-p "--serve" argument))
+                              (split-string (buffer-string) "\n" t))))))
 
-(ert-deftest warm-restart-check-leaves-no-process-when-cancelled ()
-  ;; The world's builder is a process group of its own.
-  (warm-restart-check-test--with
-      "case \" $* \" in
-*' --world-build '*) set -m; sleep 60 & echo $! >\"$dir/builder\"; wait ;;
+(ert-deftest warm-restart-check-asks-what-a-server-s-plan-launches ()
+  ;; client.rs adds a mode to a server's launch by the rule the plan's flags follow.
+  (skip-unless (eq system-type 'gnu/linux))
+  (warm-restart-check-test--with "exit 0\n"
+    (let* ((process-environment (cons (concat "XDG_STATE_HOME=" target) process-environment))
+           (romacs-server-name "wr-check")
+           (image (expand-file-name "session.image" target)))
+      (with-temp-file image)
+      (dolist (flags '(("-Q") ("--loadup" "-Q") ("-Q" "--gnu-lisp")))
+        (let* ((romacs--restart-flags flags) (side (romacs-restart--side))
+               (plan (with-temp-buffer
+                       (insert-file-contents (romacs-restart--plan image side "wr-check"))
+                       (json-parse-buffer)))
+               (launched (append (gethash "flags" (gethash "target" plan)) nil)))
+          (should (equal launched (warm-restart-check-test--client-launch target flags)))
+          (should (equal launched (warm-restart-check-test--client-launch target launched)))
+          (should (equal launched (butlast (cdr (warm-restart-check--command side 'checking))))))))))
+
+(defconst warm-restart-check-test--building
+  "case \" $* \" in
+*' --world-build '*) sleep 60 & echo $! >\"$dir/builder.new\"; mv \"$dir/builder.new\" \"$dir/builder\"; wait ;;
 *) exit 1 ;;
 esac\n"
+  "A build whose world takes a minute.")
+
+(defun warm-restart-check-test--gone-p (pid)
+  (member (alist-get 'state (process-attributes pid)) '(nil "Z")))
+
+(ert-deftest warm-restart-check-leaves-no-process-when-cancelled ()
+  (warm-restart-check-test--with warm-restart-check-test--building
     (let ((file (expand-file-name "builder" target)) builder waiter)
       (warm-restart-request :target target :delay 0 :force t :failed (lambda (why) (push why told)))
-      (warm-restart-check-test--until (lambda () (and (file-exists-p file) (> (file-attribute-size (file-attributes file)) 0))))
+      (warm-restart-check-test--until (lambda () (file-exists-p file)))
       (setq builder (with-temp-buffer (insert-file-contents file) (read (current-buffer)))
             waiter (process-id (warm-restart-check-process (plist-get warm-restart--request :check))))
-      (should (memq #'warm-restart-cancel kill-emacs-hook))
-      (warm-restart-cancel)
+      ;; From a buffer whose directory is gone.
+      (let ((default-directory (expand-file-name "gone/" target))) (warm-restart-cancel))
+      (should-not warm-restart--request)
       (should (eq 'cancelled (warm-restart-check-test--status)))
       (warm-restart-check-test--until
-       (lambda () (cl-notany (lambda (pid) (member (alist-get 'state (process-attributes pid)) '("S" "R" "T" "D")))
-                             (list builder waiter))))
+       (lambda () (and (warm-restart-check-test--gone-p builder) (warm-restart-check-test--gone-p waiter))))
       (should-not told))))
+
+(ert-deftest warm-restart-check-retires-a-request-whose-check-cannot-be-ended ()
+  (warm-restart-check-test--with "sleep 60\n"
+    (warm-restart-request :target target :delay 0 :force t)
+    (let* ((check (plist-get warm-restart--request :check)) (process (warm-restart-check-process check)))
+      (cl-letf (((symbol-function 'delete-process) (lambda (_) (error "Not now")))
+                ((symbol-function 'call-process) (lambda (&rest _) (error "Not now"))))
+        (ignore-errors (warm-restart-cancel)))
+      (should-not warm-restart--request)
+      ;; It is still known, so it can be ended.
+      (should (eq process (warm-restart-check-process check)))
+      (warm-restart-check-cancel check)
+      (warm-restart-check-test--until (lambda () (not (process-live-p process)))))))
+
+(ert-deftest warm-restart-check-says-at-once-that-a-step-did-not-start ()
+  (warm-restart-check-test--with "rmdir \"$dir/start\"; echo 'no world' >&2; exit 1\n"
+    (let ((command-line-default-directory (expand-file-name "start/" target)))
+      (make-directory command-line-default-directory)
+      (warm-restart-request :target target :delay 0 :force t :failed (lambda (why) (push why told)))
+      (warm-restart-check-test--until (lambda () told))
+      (should (string-match-p "directory" (car told)))
+      (let ((failure (plist-get warm-restart-last-result :failure)))
+        (should (eq 'building (plist-get failure :step)))
+        (should-not (plist-get failure :exit))))))
+
+(ert-deftest warm-restart-check-is-of-the-build-that-is-launched ()
+  ;; Replaced once its check was read, while the image is written.
+  (warm-restart-check-test--with "exit 0\n"
+    (cl-letf (((symbol-function 'warm-restart-write)
+               (lambda (&rest _)
+                 (delete-file (expand-file-name "romacs-vm-gui" target))
+                 (warm-restart-check-test--write target warm-restart-check-test--broken)
+                 "image")))
+      (warm-restart-request :target target :delay 0 :force t :failed (lambda (why) (push why told)))
+      (warm-restart-check-test--until (lambda () told)))
+    (should-not restarted)
+    (should (string-match-p "changed" (car told)))))
+
+(ert-deftest warm-restart-check-and-launch-share-the-request-s-environment ()
+  (warm-restart-check-test--with "exit 0\n"
+    (let ((process-environment (append '("ROMACS_WORLD=off" "WR_CHECK=asked") process-environment)))
+      (warm-restart-request :target target :delay 0 :force t))
+    (warm-restart-check-test--until (lambda () restarted))
+    (should (equal "off" (getenv-internal "ROMACS_WORLD" launched-in)))
+    (should (equal "asked" (getenv-internal "WR_CHECK" launched-in)))
+    (should (= 1 (length (warm-restart-check-test--ran target))))))
 
 (ert-deftest warm-restart-check-refuses-a-command-before-anything-is-written ()
   ;; M-x romacs-restart into another build.
@@ -194,14 +277,65 @@ esac\n"
       (let ((asked (car romacs-restart-command)))
         (setq romacs-restart-command nil)
         (warm-restart-check-test--until (lambda () restarted))
-        (should (equal asked (caar restarted)))))))
+        (should (equal asked (car restarted)))))))
 
-(ert-deftest warm-restart-check-can-be-turned-off ()
-  (warm-restart-check-test--with warm-restart-check-test--broken
-    (let ((warm-restart-check-target nil))
-      (warm-restart-request :target target :delay 0 :force t)
-      (warm-restart-check-test--until (lambda () restarted))
-      (should-not (warm-restart-check-test--ran target)))))
+(defun warm-restart-check-test--process (name)
+  "A process called NAME that asks before it is ended."
+  (make-process :name name :command '("sleep" "60")))
+
+(ert-deftest warm-restart-check-lets-a-command-end-only-what-was-approved ()
+  (warm-restart-check-test--with "exit 0\n"
+    (let* ((romacs-restart-command (list (expand-file-name "romacs-vm-gui" target) "--loadup"))
+           (warm-restart-request-delay 0) (asked nil)
+           (approved (warm-restart-check-test--process "wr-approved")) later)
+      (unwind-protect
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (prompt) (push prompt asked) t)))
+            (should-error (romacs-restart) :type 'user-error)
+            (should (= 1 (length asked)))
+            (setq later (warm-restart-check-test--process "wr-later"))
+            (warm-restart-check-test--until
+             (lambda () (equal '("process wr-later would end") (plist-get warm-restart-last-result :obstacles))))
+            (should-not restarted)
+            (delete-process later)
+            (warm-restart-check-test--until (lambda () restarted))
+            (should (= 1 (length asked))))
+        (delete-process approved)
+        (when later (delete-process later))))))
+
+(ert-deftest warm-restart-check-asks-nothing-from-its-timer ()
+  ;; A process started while the handover hooks wait.
+  (warm-restart-check-test--with "exit 0\n"
+    (let* ((later nil) (warm-restart-request-delay 0)
+           (warm-restart-before-handover-functions
+            (cons (lambda () (unless later (setq later (warm-restart-check-test--process "wr-later"))))
+                  warm-restart-before-handover-functions)))
+      (unwind-protect
+          (progn
+            (warm-restart-request :target target :failed (lambda (why) (push why told)))
+            (warm-restart-check-test--until
+             (lambda () (equal '("process wr-later would end") (plist-get warm-restart-last-result :obstacles))))
+            (should-not (or restarted told))
+            (delete-process later)
+            (warm-restart-check-test--until (lambda () restarted)))
+        (when later (delete-process later))))))
+
+(ert-deftest warm-restart-check-says-how-to-start-a-build-too-old-to-answer ()
+  (warm-restart-check-test--with "echo 'romacs-vm-gui: unknown option --world-census' >&2; exit 1\n"
+    (warm-restart-request :target target :delay 0 :force t :failed (lambda (why) (push why told)))
+    (warm-restart-check-test--until (lambda () told))
+    (should (string-match-p "older" (car told)))
+    (should (string-search (concat (expand-file-name "romacs-vm-gui" target) " --loadup -Q") (car told)))
+    ;; Its world is not built for nothing.
+    (should (= 1 (length (warm-restart-check-test--ran target))))))
+
+(ert-deftest warm-restart-check-refuses-a-command-that-asks-a-server ()
+  ;; A client would answer for the server it finds, not for the build.
+  (warm-restart-check-test--with "exit 0\n"
+    (let ((romacs-restart-command (list (expand-file-name "romacs-vm-gui" target) "--loadup" "--server" "x")))
+      (warm-restart-request :delay 0 :force t :failed (lambda (why) (push why told)))
+      (warm-restart-check-test--until (lambda () told))
+      (should (string-match-p "--server" (car told)))
+      (should-not (or restarted (warm-restart-check-test--ran target))))))
 
 (ert-deftest warm-restart-check-is-what-the-status-tool-says ()
   (warm-restart-check-test--with warm-restart-check-test--broken

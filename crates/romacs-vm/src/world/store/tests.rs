@@ -521,7 +521,7 @@ fn a_fifo_in_place_of_a_store_file_is_refused_without_blocking() {
     let w = world.clone();
     assert!(bounded("the failure record", move || w.failures()).is_none());
     let w = world.clone();
-    assert!(bounded("the builder's log", move || w.start_builder(vec![], tempfile_lock(&w))).is_err());
+    assert!(bounded("the builder's log", move || w.start_builder(vec![], tempfile_lock(&w), true)).is_err());
     let w = world.clone();
     bounded("pruning", move || w.prune_in(None, false, MOST_WORLDS)).unwrap();
     let store = dir.clone();

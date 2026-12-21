@@ -50,27 +50,55 @@ build names its runtime here.")
 
 (defvar romacs-server-name)
 
+(defconst romacs-restart--modes '("--loadup" "--gnu-lisp" "--no-gnu-lisp")
+  "The flags that say what Lisp a launch runs.")
+
+(defun romacs-restart--launch-flags (flags)
+  "FLAGS as a restart passes them.
+A server runs GNU's Lisp unless they name a mode: `server_launch' in
+client.rs has the same rule for a server it starts."
+  (if (and (bound-and-true-p romacs-server-name) (not (cl-intersection flags romacs-restart--modes :test #'equal)))
+      (cons "--loadup" flags)
+    flags))
+
 (defun romacs-restart--side ()
   "What the next process runs: a plist of its program :exe, its launch
-:flags, and the environment variables it is given, :set (NAME=VALUE), and
-does not inherit, :unset.  The supervisor's plan, a session's own
-successor and the check before either all run this."
-  (pcase-let ((`((,exe . ,flags) . ,own-runtime) (romacs-restart--command)))
-    (list :exe exe :flags flags :set romacs-restart-environment
-          :unset (and own-runtime romacs-restart-unset-environment))))
+:flags, and its environment: the one :inherited, with :unset removed and
+:set (NAME=VALUE) given.  The supervisor's plan, a session's own successor
+and the check before either all run this."
+  (pcase-let* ((`((,exe . ,flags) . ,own-runtime) (romacs-restart--command)))
+    (list :exe exe :flags (romacs-restart--launch-flags flags)
+          :set romacs-restart-environment :unset (and own-runtime romacs-restart-unset-environment)
+          :inherited (copy-sequence process-environment))))
 
 (defun romacs-restart--side-environment (side)
   "The `process-environment' SIDE runs in."
   (append (plist-get side :set)
           (cl-remove-if (lambda (entry) (member (car (split-string entry "=")) (plist-get side :unset)))
-                        process-environment)))
+                        (plist-get side :inherited))))
+
+(defun romacs-restart--identity (side)
+  "SIDE with the file its program is now: another once it is replaced."
+  (let ((file (file-attributes (file-truename (plist-get side :exe)))))
+    (list side (file-attribute-file-identifier file) (file-attribute-modification-time file))))
+
+(defvar romacs-restart--checked nil
+  "While a checked build is restarted into, its `romacs-restart--identity'.")
+
+(defun romacs-restart--side-to-launch ()
+  "The side a restart starts now: the one checked, when it is as it was."
+  (if (null romacs-restart--checked) (romacs-restart--side)
+    (let ((side (car romacs-restart--checked)))
+      (unless (equal romacs-restart--checked (romacs-restart--identity side))
+        (error "%s changed after it was checked" (plist-get side :exe)))
+      side)))
 
 (defun romacs-restart--own-side-p (side)
   "Whether SIDE is this process's own build: its program file, not one that
 replaced it since, with this session's flags and runtime."
   (let ((environment (romacs-restart--side-environment side))
         (running "/proc/self/exe"))
-    (and (equal (plist-get side :flags) romacs--restart-flags)
+    (and (equal (plist-get side :flags) (romacs-restart--launch-flags romacs--restart-flags))
          (file-equal-p (plist-get side :exe)
                        (if (file-symlink-p running) running (expand-file-name invocation-name invocation-directory)))
          (cl-every (lambda (name) (equal (getenv name) (getenv-internal name environment)))
@@ -138,14 +166,15 @@ successor does not come up, so it keeps this session's environment and
 gives the successor's changes to the successor alone.  Another session's
 successor starts once this one is gone, its output in the image's .log
 file."
-  (let ((side (romacs-restart--side))
-        (default-directory (romacs-restart--start-directory))
-        (server (bound-and-true-p romacs-server-name)))
-    (if server
-        (romacs-restart--supervise (romacs-restart--plan image side server) server)
-      (let ((process-environment (romacs-restart--side-environment side)))
-        (romacs-restart--start (cons (plist-get side :exe) (plist-get side :flags))
-                               image (concat (file-name-sans-extension image) ".log"))))))
+  (let* ((side (romacs-restart--side-to-launch))
+         (default-directory (romacs-restart--start-directory))
+         (server (bound-and-true-p romacs-server-name))
+         (plan (and server (romacs-restart--plan image side server)))
+         ;; The supervisor gives the target its own changes.
+         (process-environment (if server (plist-get side :inherited) (romacs-restart--side-environment side))))
+    (if server (romacs-restart--supervise plan server)
+      (romacs-restart--start (cons (plist-get side :exe) (plist-get side :flags))
+                             image (concat (file-name-sans-extension image) ".log")))))
 
 (defun romacs-restart--supervise (plan server)
   "Start PLAN's supervisor for server SERVER, this build's own binary,

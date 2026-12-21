@@ -271,7 +271,7 @@ romacs_restart_status reads the request and the record"))))
          "obstacles" (vconcat (plist-get state :obstacles))
          "error" (or (plist-get state :error) :null)
          "failure" (if failure (romacs-mcp--object "step" (symbol-name (plist-get failure :step))
-                                                   "exit" (plist-get failure :exit)
+                                                   "exit" (or (plist-get failure :exit) :null)
                                                    "output" (plist-get failure :output))
                      :null)))
     :null))
@@ -677,8 +677,9 @@ chat instead; a request answered already is refused."
 carry over, and the new process must show its socket, a window, its init done and its restore done within \
 deadlines, or the old build is started again with the same session. target is a build directory (one holding \
 romacs-vm-gui and lisp/) or a binary; omitted, this build again. It starts once this call's reply is out and the \
-editor is between commands. Another build is checked first, in the background: it must start and have a world \
-(a missing one is built), or the restart is refused and this session told why. This session is told the verdict (verified, rolled back and why) when it is known; \
+editor is between commands. Another build is checked first, in the background: it must start and, unless \
+ROMACS_WORLD=off or its launch mode has none, have a world (a missing one is built), or the restart is refused and \
+this session told why. This session is told the verdict (verified, rolled back and why) when it is known; \
 romacs_restart_status reads the record."
  (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number") ("expiry" . "number")) nil)
  #'romacs-agent-tools--restart)
@@ -687,9 +688,10 @@ romacs_restart_status reads the record."
  "romacs_restart_status"
  "A restart's record, the newest when restart (its id) is omitted: its plan, each phase with its time, the \
 checks that failed and the verdict (verified, rolled-back, rollback-failed). With restart omitted, request is \
-this process's last request: its status (scheduled, deferred, expired, restarting, cancelled, failed), what it \
-waits for (obstacles), the target's check (checking, building its world, rechecking, ready, failed) and, when \
-that failed, the step, its exit status and output."
+this process's last request, null when it made none: its status (scheduled, deferred, expired, restarting, \
+cancelled, failed), target (null: the session's own restart command), what it waits for (obstacles), error (null \
+unless failed) and check, null once it ended for another reason: checking, building (its world), rechecking, ready \
+or failed. failure is null unless the check failed: its step, exit (null: it did not start) and output."
  (romacs-mcp--schema '(("instance" . "string") ("restart" . "string")) nil)
  #'romacs-agent-tools--restart-status
  (romacs-mcp--object "readOnlyHint" t))
