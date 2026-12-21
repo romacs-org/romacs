@@ -456,7 +456,14 @@ missing_from_list() {
 
 # Keep the search order in sync with romacs-media's library_name.
 mac_mpv_present() {
-    [ -f /opt/homebrew/lib/libmpv.2.dylib ] || [ -f /usr/local/lib/libmpv.2.dylib ]
+    local library
+    for library in /opt/homebrew/lib/libmpv.2.dylib /usr/local/lib/libmpv.2.dylib; do
+        if [ -f "$library" ]; then
+            lipo "$library" -verify_arch arm64 >/dev/null 2>&1
+            return $?
+        fi
+    done
+    return 1
 }
 
 setup_mpv() {
@@ -467,12 +474,12 @@ setup_mpv() {
         say "Skipping media setup (pass --with-mpv to install libmpv)"
         return 0
     fi
-    if command -v brew >/dev/null && brew install mpv && mac_mpv_present; then
+    if command -v brew >/dev/null && brew install mpv </dev/null && mac_mpv_present; then
         ok "Media runtime installed"
         return 0
     fi
     warn "Media playback needs libmpv. Check Homebrew and run 'brew install mpv'."
-    [ "$mode" != install ] || die "Homebrew did not provide libmpv.2.dylib for Romacs."
+    [ "$mode" != install ] || die "Homebrew did not provide libmpv.2.dylib for arm64. Romacs itself is installed."
 }
 
 install_libraries() {

@@ -1518,8 +1518,9 @@ class MacInstallerTests(unittest.TestCase):
             stub(self.bin, 'uname', 'case $1 in -m) echo arm64 ;; *) echo Darwin ;; esac\n')
         self.mpv = self.home / 'libmpv.2.dylib'
         self.calls = self.home / 'brew-calls'
+        stub(self.bin, 'lipo', 'test "$2 $3" = "-verify_arch arm64" && grep -q arm64 "$1"\n')
         stub(self.bin, 'brew', 'echo "$*" >> "$HOME/brew-calls"\n'
-             'touch "$HOME/libmpv.2.dylib"\n')
+             'echo arm64 > "$HOME/libmpv.2.dylib"\n')
         self.cef = self.home / '.local/share/romacs/cef'
         self.framework = 'Chromium Embedded Framework.framework'
         self.archive = self.root / 'mac.tar.bz2'
@@ -1552,6 +1553,12 @@ class MacInstallerTests(unittest.TestCase):
         self.install('--uninstall')
         self.assertEqual(self.calls.read_text(), 'install mpv\n')
         self.assertTrue(self.mpv.is_file())
+
+    def test_intel_only_mpv_does_not_prevent_native_install(self):
+        self.mpv.write_text('x86_64')
+        self.install('--with-mpv', '--no-cef')
+        self.assertEqual(self.calls.read_text(), 'install mpv\n')
+        self.assertEqual(self.mpv.read_text().strip(), 'arm64')
 
     def test_media_opt_out_and_auto(self):
         self.install('--yes', '--no-mpv', '--no-cef')
