@@ -257,13 +257,18 @@ mixed offer, else PNG, else the first offered image type."
   (and (or (null text) (string-empty-p text))
        (romacs-attach--select-clipboard-image-type offers)))
 
+(defun romacs-attach--plain-text-p (mime)
+  "Whether normalized MIME offers plain text for an ordinary yank."
+  (or (string-equal-ignore-case mime "text/plain")
+      (string-prefix-p "text/plain;" mime t)))
+
 (defun romacs-attach-clipboard-image-type ()
   "The MIME type to read the clipboard's image as, or nil for no image.
 Nonempty text wins; a clipboard that cannot be read offers no image."
   (ignore-errors
     (let ((offers (romacs--clipboard-offers)))
       (when-let* ((image (romacs-attach--select-clipboard-image-type offers)))
-        (if (seq-some (lambda (mime) (string-prefix-p "text/" mime t)) offers)
+        (if (seq-some #'romacs-attach--plain-text-p offers)
             (romacs-attach--clipboard-image-policy offers (romacs--clipboard-text))
           image)))))
 

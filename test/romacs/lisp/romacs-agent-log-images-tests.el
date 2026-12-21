@@ -223,10 +223,14 @@ directory `saved' under `dir', and `done' the file it gave, read by `take'."
              (lambda () (error "Native clipboard is unavailable"))))
     (should-not (romacs-attach-clipboard-image-type)))
   ;; A Wayland fallback reader can lose focus after listing the offers.
-  (let ((read nil))
-    (romacs-agent-log-images-tests--native '("image/png") (setq read t) nil
-      (should (equal (romacs-attach-clipboard-image-type) "image/png"))
-      (should-not read)))
+  (dolist (offers '(("image/png") ("text/html" "image/png")
+                    ("text/plainish" "image/png") ("text/uri-list" "image/png")))
+    (let ((read nil))
+      (romacs-agent-log-images-tests--native offers (setq read t) nil
+        (should (equal (romacs-attach-clipboard-image-type) "image/png"))
+        (should-not read))))
+  (romacs-agent-log-images-tests--native '("text/plain;charset=utf-8" "image/png") "words" nil
+    (should-not (romacs-attach-clipboard-image-type)))
   ;; If text was offered, a failed read must not turn a yank into an attachment.
   (romacs-agent-log-images-tests--native '("text/plain" "image/png") (error "Clipboard timeout") nil
     (should-not (romacs-attach-clipboard-image-type))))
