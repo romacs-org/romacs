@@ -510,8 +510,10 @@ Decline unless VALUE occurs once and PREDICATE is a known pure test."
 
 (defun romacs-debug-explain--apply-source (err callee args apply-args)
   "Relate the failing value of ERR in CALLEE's ARGS to APPLY-ARGS spreading them.
-Decline unless apply spread exactly ARGS and another argument satisfies the
-failed test.  apply-partially's closure always calls apply with one list."
+Decline unless apply spread exactly ARGS to a callee of bounded arity and
+another argument satisfies the failed test.  A callee taking any number of
+arguments checks them alike, so order cannot explain the failure.
+apply-partially's closure always calls apply with one list."
   (pcase-let* ((`(wrong-type-argument ,predicate ,value) err)
                (fixed (butlast (cdr apply-args)))
                (spread (car (last apply-args)))
@@ -519,6 +521,7 @@ failed test.  apply-partially's closure always calls apply with one list."
                               (append fixed spread))))
     (when-let* ((value) ((eq (car apply-args) callee))
                 (name (romacs-debug-explain--name callee))
+                ((integerp (cdr (romacs-call-arity callee))))
                 ((= (length combined) (length args)))
                 ((cl-every #'eq combined args))
                 (other (romacs-debug-explain--satisfier args predicate value)))

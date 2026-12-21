@@ -9,7 +9,6 @@
 ;;; Code:
 
 (require 'ert)
-(require 'backtrace)
 (require 'romacs-debug-explain)
 
 (defun romacs-debug-argument-tests--explain (form callee)
@@ -58,10 +57,12 @@
     (let ((next (plist-get (romacs-debug-argument-tests--explain form 'substring) :next)))
       (should (string-search "Check which value in substring should satisfy arrayp" next))
       (should-not (string-search "order" next))))
-  (let ((next (plist-get (romacs-debug-argument-tests--explain
-                          '(apply #'car (list "apple")) 'car)
-                         :next)))
-    (should-not (string-search "order" next))))
+  (dolist (case '(((apply #'car (list "apple")) . car)
+                  ((mapcar (apply-partially #'+ 1) (list "a")) . +)
+                  ((apply #'+ (list 1 "a")) . +)))
+    (let ((next (plist-get (romacs-debug-argument-tests--explain (car case) (cdr case)) :next)))
+      (should (string-search "Check which value" next))
+      (should-not (string-search "order" next)))))
 
 (ert-deftest romacs-debug-argument-declines-mismatch ()
   (let ((err '(wrong-type-argument arrayp 1)))
