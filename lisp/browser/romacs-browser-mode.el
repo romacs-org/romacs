@@ -386,9 +386,7 @@ in place of the page; a page a page opened that closed itself leaves
   (romacs-browser-log--on-event romacs-browser-page type plist)
   (pcase type
     ((or 'crashed 'dead 'start-failed)
-     (setq romacs-browser--zoom-percent 100)
-     (unless (memq #'romacs-browser--restore-zoom romacs-browser-page-functions)
-       (setq romacs-browser--zoom-level nil))
+     (romacs-browser--forget-page-zoom)
      (romacs-browser--gone type plist))
     ('closed (romacs-browser-view-gone (if (plist-get plist :itself)
                                            "The page closed itself."
@@ -593,8 +591,8 @@ start dies in turn, and the same key tries again."
     (romacs-browser-view-open url (romacs-browser--view-window (current-buffer)))
     (remhash dead romacs-browser--buffers)
     (ignore-errors (romacs-browser-close-page dead))
-    (setq romacs-browser--editable-focus nil
-          romacs-browser--zoom-percent 100)))
+    (setq romacs-browser--editable-focus nil)
+    (romacs-browser--forget-page-zoom)))
 
 (defun romacs-browser-zoom-in ()
   "Zoom this browser page in by `romacs-browser-zoom-step' from CEF's live level."

@@ -27,6 +27,12 @@ CEF scales pages by 1.2^level, so 0.5 is roughly 10% per step."
 (defvar-local romacs-browser--zoom-level nil
   "Last non-default zoom level requested here, as CEF applied it.")
 
+(defun romacs-browser--forget-page-zoom ()
+  "Discard a dead page's zoom, keeping any pending restore for retry."
+  (setq romacs-browser--zoom-percent 100)
+  (unless (memq #'romacs-browser--restore-zoom romacs-browser-page-functions)
+    (setq romacs-browser--zoom-level nil)))
+
 (defun romacs-browser--zoom-badge ()
   "Return the mode line's zoom percentage badge when zoomed away from 100%."
   (if (= romacs-browser--zoom-percent 100)

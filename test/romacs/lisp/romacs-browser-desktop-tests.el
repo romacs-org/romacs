@@ -229,7 +229,7 @@
               (should (equal requests '((:level 0.5) (:delta 0.5)))))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
-(ert-deftest romacs-browser-desktop-reopened-zoom ()
+(defun romacs-browser-desktop-tests--reopen (early)
   "A fresh page after a crash no longer owns the previous zoom."
   (romacs-browser-tests--with-stub
     (save-window-excursion
@@ -240,15 +240,24 @@
               (switch-to-buffer buffer)
               (romacs-browser-wait-load romacs-browser-page 10)
               (setq romacs-browser--zoom-percent 110 romacs-browser--zoom-level 0.5)
-              (ignore-errors (romacs-browser-call romacs-browser-page "Stub.crash" nil 30))
-              (should (romacs-browser-tests--until
-                       (lambda () (string-match-p "g opens it again" (buffer-string)))))
-              (romacs-browser-reload)
+              (let ((romacs-browser-page-functions
+                     (unless early romacs-browser-page-functions)))
+                (ignore-errors (romacs-browser-call romacs-browser-page "Stub.crash" nil 30))
+                (should (romacs-browser-tests--until
+                         (lambda () (if early
+                                        (plist-get (romacs-browser-page-state romacs-browser-page) :dead)
+                                      (string-match-p "g opens it again" (buffer-string))))))
+                (romacs-browser-reload))
               (romacs-browser-wait-load romacs-browser-page 10)
               (should (= romacs-browser--zoom-percent 100))
               (should (equal (plist-get (romacs-browser-desktop-tests--record buffer) :misc)
                              (list :url url))))
           (kill-buffer buffer))))))
+
+(ert-deftest romacs-browser-desktop-reopened-zoom ()
+  "Reopen before and after the page death event reaches Lisp."
+  (romacs-browser-desktop-tests--reopen nil)
+  (romacs-browser-desktop-tests--reopen t))
 
 (ert-deftest romacs-browser-desktop-helper-failure ()
   "A helper startup failure leaves the restored address retryable in place."
