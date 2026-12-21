@@ -19,7 +19,6 @@
 #[cfg(any(target_os = "macos", test))]
 mod app_quit;
 pub mod backend;
-#[cfg(target_os = "linux")]
 mod external_frames;
 /// The browser import thread for tests outside this crate.
 #[cfg(all(target_os = "linux", feature = "browser-testing"))]
@@ -72,18 +71,9 @@ pub fn frame_metrics_snapshot() -> FrameSchedSnapshot {
 /// The paints other processes (the browser among them) made that were
 /// imported into their surfaces' textures and dropped since the process
 /// started, (IMPORTED, DROPPED), from any thread.
-#[cfg(target_os = "linux")]
 #[must_use]
 pub fn browser_paint_counts() -> (u64, u64) {
     external_frames::paint_counts()
-}
-
-/// No other process paints a surface off Linux (`external_frames` imports
-/// DMA-BUFs), so none was imported or dropped.
-#[cfg(not(target_os = "linux"))]
-#[must_use]
-pub fn browser_paint_counts() -> (u64, u64) {
-    (0, 0)
 }
 
 pub(crate) fn wgpu_instance_descriptor_with_display(

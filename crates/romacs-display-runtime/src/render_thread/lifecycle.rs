@@ -113,7 +113,6 @@ impl RenderApp {
     fn service_surfaces(&mut self, now: romacs_display_protocol::frame_time::EventTime) {
         self.service_models(now);
         self.render_dirty_documents(now.into_instant());
-        #[cfg(target_os = "linux")]
         self.service_external_frames();
         self.redraw_written_surfaces();
     }
@@ -531,7 +530,6 @@ impl RenderApp {
         ));
 
         // The import threads end, and their textures go, before the device.
-        #[cfg(target_os = "linux")]
         self.shutdown_external_frames();
         drop(self.renderer.take());
         self.note_renderer_lost();

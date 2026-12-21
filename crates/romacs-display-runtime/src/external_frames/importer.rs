@@ -1,21 +1,25 @@
 //! One import thread's work: each paint copied into its producer's texture
 //! on the renderer's device and delivered to its surface binding.
 
-use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Arc;
 use std::time::Duration;
 
-use romacs_browser_proto::frame::{Paint, PopupPaint};
-use romacs_record::surface::{DmabufPaint, PixelFormat, ShmPaint};
+use romacs_record::surface::{PixelFormat, ShmPaint};
 use romacs_renderer_wgpu::renderer::external_surfaces;
 
-use super::popup::{self, Popup, ViewIn};
 use super::reader::Event;
 use super::regions::Regions;
 use super::shared::PageTexture;
-#[cfg(test)]
-use super::shared::lock;
 use super::{Ack, Binding, Gpu, Key, Shared, StreamId, ack_of, count};
+
+/// DMA-BUF paints, the browser's among them, copied on the renderer's
+/// device: Linux's alone.
+#[cfg(target_os = "linux")]
+mod dmabuf;
+
+/// Why a DMA-BUF paint is dropped where no DMA-BUF is imported.
+#[cfg(not(target_os = "linux"))]
+const NO_DMABUF: &str = "DMA-BUF paints are imported on Linux only";
 
 /// Longest the import thread waits for the GPU to finish one paint.
 const COPY_WAIT: Duration = Duration::from_secs(1);
@@ -40,33 +44,6 @@ impl Refusal {
         match self {
             Refusal::Dropped(error) | Refusal::Unfinished(error) => error,
         }
-    }
-}
-
-/// A DMA-BUF a paint names, whichever class carried it: SIZE pixels of
-/// FOURCC with MODIFIER, each plane's (offset, stride) beside its
-/// descriptor in FDS.
-struct Buffer<'a> {
-    size: (u32, u32),
-    fourcc: u32,
-    modifier: u64,
-    planes: Vec<(u64, u32)>,
-    fds: &'a [OwnedFd],
-}
-
-impl<'a> Buffer<'a> {
-    fn browser(paint: &Paint, fds: &'a [OwnedFd]) -> Self {
-        let planes = paint.planes.iter().map(|plane| (plane.offset, plane.stride)).collect();
-        Self { size: (paint.width, paint.height), fourcc: paint.format, modifier: paint.modifier, planes, fds }
-    }
-
-    fn surface(paint: &DmabufPaint, fds: &'a [OwnedFd]) -> Self {
-        let planes = paint.planes.iter().map(|plane| (plane.offset, plane.stride)).collect();
-        Self { size: (paint.width, paint.height), fourcc: paint.fourcc, modifier: paint.modifier, planes, fds }
-    }
-
-    fn format(&self) -> Result<wgpu::TextureFormat, String> {
-        romacs_dmabuf::texture_format(self.fourcc).ok_or_else(|| format!("DRM format {:#010x}", self.fourcc))
     }
 }
 
@@ -107,10 +84,12 @@ impl<W: Fn()> Importer<W> {
     /// stream must end.
     pub fn handle(&mut self, event: Event) -> Result<Option<Ack>, String> {
         let result = match &event {
-            Event::Paint(paint, fds) => self.paint(self.key(paint.page), &Buffer::browser(paint, fds)),
-            Event::Popup(popup, fds) => self.popup(popup, fds),
             Event::Shm(paint) => self.shm(paint),
-            Event::Dmabuf(paint, fds) => self.paint(self.key(paint.producer), &Buffer::surface(paint, fds)),
+            #[cfg(target_os = "linux")]
+            Event::Paint(..) | Event::Popup(..) | Event::Dmabuf(..) => self.import_dmabuf(&event),
+            // Its descriptors close with the event, before the ack.
+            #[cfg(not(target_os = "linux"))]
+            Event::Paint(..) | Event::Popup(..) | Event::Dmabuf(..) => Err(Refusal::Dropped(NO_DMABUF.to_owned())),
             Event::Invalid(_, error) => Err(Refusal::Dropped(error.clone())),
             Event::Hide(_) | Event::Map(..) | Event::Unmap(_) => {
                 self.note(event);
@@ -136,6 +115,7 @@ impl<W: Fn()> Importer<W> {
     /// Do what EVENT, which is no paint, asks.
     fn note(&mut self, event: Event) {
         let result = match event {
+            #[cfg(target_os = "linux")]
             Event::Hide(page) => self.hide(page).map(drop).map_err(Refusal::text),
             Event::Map(map, fd) => self.regions.map(map, &fd),
             Event::Unmap(region) => self.regions.unmap(region).then_some(()).ok_or_else(|| format!("region {region} is not mapped")),
@@ -160,71 +140,6 @@ impl<W: Fn()> Importer<W> {
             return Err(format!("a {width}x{height} paint"));
         }
         Ok(Some((binding, gpu)))
-    }
-
-    /// Copy BUFFER into KEY's texture, or into the base under its popup
-    /// and draw the popup over it again; and deliver it to KEY's current
-    /// surface binding. `Ok(true)` when delivered, `Ok(false)` when KEY
-    /// has no surface binding, there is no device, or the binding changed
-    /// before delivery; `Err` when the import failed.
-    fn paint(&mut self, key: Key, buffer: &Buffer<'_>) -> Result<bool, Refusal> {
-        let Some((binding, gpu)) = self.target(key, buffer.size)? else { return Ok(false) };
-        let format = buffer.format()?;
-        let (texture, fresh, mut popup) = match self.shared.kept(key, binding, gpu.generation) {
-            Some(kept) if fits(&kept.texture, buffer.size, format) => (kept.texture, false, kept.popup),
-            // A new size keeps the popup over it, on a base of that size.
-            kept => (external_surfaces::texture(&gpu.device, buffer.size, format), true, kept.and_then(|kept| kept.popup)),
-        };
-        #[cfg(test)]
-        let start = std::time::Instant::now();
-        match popup.as_mut() {
-            None => copy(&gpu, buffer, &texture)?,
-            Some(popup) => {
-                if !fits(&popup.base, buffer.size, format) {
-                    popup.base = popup::base_for(&gpu, &texture);
-                }
-                copy(&gpu, buffer, &popup.base)?;
-                popup::compose(&gpu, &texture, popup, ViewIn::Base)?;
-            }
-        }
-        #[cfg(test)]
-        lock(&self.shared.copies).push(start.elapsed());
-        Ok(self.deliver(key, PageTexture { binding, texture, generation: gpu.generation, popup }, fresh))
-    }
-
-    /// Copy POPUP, a paint of its page's popup widget with its planes in
-    /// FDS, and draw it over the page's view; as [`Importer::paint`] says.
-    /// A page whose view was never copied draws no popup.
-    fn popup(&mut self, popup: &PopupPaint, fds: &[OwnedFd]) -> Result<bool, Refusal> {
-        let (key, buffer) = (self.key(popup.paint.page), Buffer::browser(&popup.paint, fds));
-        let Some((binding, gpu)) = self.target(key, buffer.size)? else { return Ok(false) };
-        let format = buffer.format()?;
-        let Some(mut kept) = self.shared.kept(key, binding, gpu.generation) else { return Ok(false) };
-        let shown = kept.popup.take();
-        let texture = match shown.as_ref().map(|shown| &shown.texture) {
-            Some(texture) if fits(texture, buffer.size, format) => texture.clone(),
-            _ => external_surfaces::texture(&gpu.device, buffer.size, format),
-        };
-        copy(&gpu, &buffer, &texture)?;
-        let origin = (popup.x, popup.y);
-        let (layer, view) = match shown {
-            Some(shown) => (Popup { texture, origin, base: shown.base }, ViewIn::Base),
-            None => (Popup { texture, origin, base: popup::base_for(&gpu, &kept.texture) }, ViewIn::Page),
-        };
-        popup::compose(&gpu, &kept.texture, &layer, view)?;
-        kept.popup = Some(layer);
-        Ok(self.deliver(key, kept, false))
-    }
-
-    /// PAGE's popup closed: copy the view under it back. Whether a page
-    /// with a popup shown was delivered.
-    fn hide(&mut self, page: u64) -> Result<bool, Refusal> {
-        let key = self.key(page);
-        let (Some(binding), Some(gpu)) = (self.shared.binding(key), self.shared.gpu()) else { return Ok(false) };
-        let Some(mut kept) = self.shared.kept(key, binding, gpu.generation) else { return Ok(false) };
-        let Some(shown) = kept.popup.take() else { return Ok(false) };
-        popup::restore(&gpu, &kept.texture, &shown.base)?;
-        Ok(self.deliver(key, kept, false))
     }
 
     /// Upload PAINT's pixels, copied out of its region, into its
@@ -257,19 +172,6 @@ impl<W: Fn()> Importer<W> {
         }
         delivered
     }
-}
-
-/// Copy BUFFER into TEXTURE on GPU and wait until it is done.
-fn copy(gpu: &Gpu, buffer: &Buffer<'_>, texture: &wgpu::Texture) -> Result<(), Refusal> {
-    let planes: Vec<_> = buffer.planes.iter().zip(buffer.fds).map(|(&(offset, stride), fd)| romacs_dmabuf::Plane { fd: fd.as_fd(), offset, stride }).collect();
-    let (width, height) = buffer.size;
-    let dmabuf = romacs_dmabuf::Dmabuf { width, height, fourcc: buffer.fourcc, modifier: buffer.modifier, planes: &planes };
-    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let copied = romacs_dmabuf::copy_into(&gpu.device, &gpu.queue, &dmabuf, texture);
-    if let Some(error) = pollster::block_on(scope.pop()) {
-        return Err(Refusal::Dropped(format!("the copy was refused: {error}")));
-    }
-    wait(gpu, copied?)
 }
 
 /// Wait until SUBMISSION on GPU is done.
