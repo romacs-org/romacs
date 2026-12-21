@@ -664,15 +664,20 @@ A full view (filter, Settled) has read everything already."
 The read may wait: no other starts meanwhile, and one another read or
 source outdated is dropped.  One asked for meanwhile, or dropped as
 outdated, reads again after it, so new sessions are still found."
-  (when (buffer-live-p buffer)
+  (when (romacs-agent-board--store-buffer-p buffer)
     (with-current-buffer buffer (setq romacs-agent-board--store-timer 'reading))
     (let ((outcome nil))
       (unwind-protect (setq outcome (romacs-agent-board--store-read-now buffer))
-        (when (buffer-live-p buffer)
+        (when (romacs-agent-board--store-buffer-p buffer)
           (with-current-buffer buffer
             (let ((again (or (eq romacs-agent-board--store-timer 'again) (eq outcome 'outdated))))
               (setq romacs-agent-board--store-timer nil)
               (when again (romacs-agent-board--refresh-soon buffer)))))))))
+
+(defun romacs-agent-board--store-buffer-p (buffer)
+  "Whether BUFFER is live and a board still, whose store read may go on."
+  (and (buffer-live-p buffer)
+       (eq (buffer-local-value 'romacs-list-redraw-function buffer) #'romacs-agent-board--redraw)))
 
 (defun romacs-agent-board--store-read-now (buffer)
   "Know new sessions, then read BUFFER's store window and keep it if current.
@@ -685,7 +690,8 @@ Return `outdated' when a newer read was kept meanwhile."
             (target (or romacs-agent-board--window-size romacs-agent-board-window-limit)))
         (when (and (not (romacs-agent-board--full-needed-p source)) (integerp target))
           (let ((read (romacs-agent-board--store-rows source target)))
-            (when (and (buffer-live-p buffer) (eq source (buffer-local-value 'romacs-agent-board-source buffer)))
+            (when (and (romacs-agent-board--store-buffer-p buffer)
+                       (eq source (buffer-local-value 'romacs-agent-board-source buffer)))
               (with-current-buffer buffer
                 (cond ((not (eql epoch romacs-agent-board--store-epoch)) 'outdated)
                       ((romacs-agent-board--store-read read)
@@ -732,7 +738,9 @@ On REFRESH keep unchanged rows of the same source and layout."
       (unless reuse (setq romacs-agent-board--drawn-glyphs (romacs-agent-board--glyph-snapshot)))
       (setq romacs-agent-board--drawn-source source
             header-line-format (romacs-agent-board--header width rows))
-      (force-mode-line-update))))
+      (force-mode-line-update)
+      (when (and romacs-agent-board--store-stale (romacs-list-windows buffer))
+        (romacs-agent-board--refresh-soon buffer)))))
 
 (defun romacs-agent-board--fresh (row)
   "ROW of its session's summary read again, for its live cells."
@@ -748,14 +756,14 @@ On REFRESH keep unchanged rows of the same source and layout."
     buffer))
 
 (defun romacs-agent-board--refresh ()
-  "Invalidate the listing and draw it again while the board shows, then
-read the store after paint: what changed on disk shows too."
+  "Invalidate the listing and draw it again while the board shows; the
+store is read after a paint while shown, so what changed on disk shows."
   (let ((shown (romacs-agent-board--shown)))
     (when-let* ((buffer (or shown (get-buffer romacs-agent-board--name))))
-      (with-current-buffer buffer (setq romacs-agent-board--listing nil))
-      (when shown
-        (romacs-agent-board--render buffer nil t)
-        (romacs-agent-board--refresh-soon buffer)))))
+      (with-current-buffer buffer
+        (setq romacs-agent-board--listing nil)
+        (romacs-agent-board--store-wanted))
+      (when shown (romacs-agent-board--render buffer nil t)))))
 
 (defun romacs-agent-board--redraw (&optional listing-changed)
   "Draw the board, keeping unchanged rows; make the listing again when
