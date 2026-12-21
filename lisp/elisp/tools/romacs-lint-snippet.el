@@ -26,8 +26,8 @@
     (format "Got %d arguments, expected %s%s." argc (romacs-call-range arity)
             (if args (format " for %S" (cons name args)) ""))))
 
-(defun romacs-lint-snippet--missing (name)
-  "Suggest a public API for unresolved NAME after exact guidance."
+(defun romacs-lint-snippet--guidance (name)
+  "Return specific guidance for unresolved NAME, if available."
   (or (romacs-lint--call-hint name)
       (and (string-match-p "\\`\\(?:romacs-\\)?\\(?:async\\|worker\\|isolate\\)\\(?:-\\|\\'\\)"
                            (symbol-name name))
@@ -36,7 +36,11 @@
                                                      (zero-or-more (+ alpha) "-"))
                                "session" (or "-" eos))
                            (symbol-name name))
-           (get 'romacs-agent-list 'romacs-lint-discovery))
+           (get 'romacs-agent-list 'romacs-lint-discovery))))
+
+(defun romacs-lint-snippet--missing (name)
+  "Suggest a public API for unresolved NAME after exact guidance."
+  (or (romacs-lint-snippet--guidance name)
       "Unknown to the lint worker. Check the name or library. With full access, include the name in image to check the live session."))
 
 (defun romacs-lint-snippet--call (event own targets live emit)
@@ -61,7 +65,7 @@
                  (romacs-lint-snippet--arity-message name argc arity local)))
       (unless (gethash name targets)
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
-        (when-let* ((text (romacs-lint--call-hint name))) (funcall emit "owner-hint" "hint" name text)))))))
+        (when-let* ((text (romacs-lint--call-hint name local))) (funcall emit "owner-hint" "hint" name text)))))))
 
 (defun romacs-lint-snippet--form (form own targets live emit)
   "Check FORM with OWN, TARGETS and LIVE signatures, passing findings to EMIT."

@@ -4,7 +4,6 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'romacs-lint-snippet)
-(require 'romacs-agent-budget)
 (require 'romacs-syntax)
 
 (defun romacs-lint-package--source (file)
@@ -39,7 +38,7 @@
              do (cond
                  ((equal rule "unexpanded") (cl-incf opaque hits))
                  ((and (equal rule "undefined")
-                       (not (romacs-call-hint (intern-soft (plist-get item :symbol)))))
+                       (not (romacs-lint-snippet--guidance (intern-soft (plist-get item :symbol)))))
                   (cl-incf undefined hits))
                  (t
                   (princ (romacs-lint-package--diagnostic item))

@@ -3,27 +3,13 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A lint that asks the running machine instead of guessing.  It loads
-;; each file it is given, expands every form with the macros now defined,
-;; and holds what the code names to what the machine has:
+;; Trusted file checks load libraries and expand forms on the target VM.
+;; Draft and package checks share the reader and walker without doing either.
 ;;
-;;   error    a file that does not read or load; a call to a function
-;;            nothing defines; a call with a number of arguments the
-;;            function does not take; a `declare-function' that is not
-;;            true (its file does not define the function, or its
-;;            argument list is not the function's).
-;;   warning  a free variable; an unused lexical variable; an obsolete
-;;            function; a missing or nil `lexical-binding' cookie; a
-;;            docstring line over 80 columns; a string that pins a line
-;;            of a file of this repository; in Romacs's own Lisp, a
-;;            public definition or a command with no docstring; a name
-;;            of another subsystem's `--' internals or of a higher layer
-;;            (`romacs-lint-modules', which also gives as an error a
-;;            `require' cycle among Romacs's own files).
-;;   hint     what the machine offers instead: a `romacs-lint-hint' the
-;;            owner of a better path put on the function called, a
-;;            stateless input traversal worth measuring in a worker, a
-;;            `cl-defstruct' whose layout left its base's.
+;; Errors identify read and load failures, invalid calls and declarations,
+;; and dependency cycles.  Warnings cover variable use, obsolete calls,
+;; documentation, line pins and subsystem boundaries.  Hints suggest native
+;; APIs, worker experiments for stateless traversals and struct repairs.
 ;;
 ;; The owner of a faster path declares it beside its definition:
 ;;
@@ -375,9 +361,9 @@ ROOT is the source tree a Rust FILE is relative to."
 
 ;;;; Hints the machine holds
 
-(defun romacs-lint--call-hint (function)
-  "Format the caller guidance declared on FUNCTION, if any."
-  (when-let* ((hint (romacs-call-hint function)))
+(defun romacs-lint--call-hint (function &optional resolved)
+  "Format guidance for FUNCTION, passing RESOLVED to `romacs-call-hint'."
+  (when-let* ((hint (romacs-call-hint function resolved)))
     (format "`%s': %s" function hint)))
 
 (defun romacs-lint--obsolete (function)

@@ -39,11 +39,12 @@ and return. Use thaw before modifying the result.")
 (dolist (name '(make-thread thread-join))
   (put name 'romacs-lint-hint romacs-call--thread-hint))
 
-(defun romacs-call-hint (function)
-  "Return the caller guidance declared on FUNCTION, if any."
+(defun romacs-call-hint (function &optional resolved)
+  "Return the caller guidance declared on FUNCTION, if any.
+RESOLVED means a source or live definition supplies FUNCTION."
   (let ((declared (get function 'romacs-lint-hint)))
     (and (stringp declared)
-         (not (and (eq declared romacs-call--thread-hint) (fboundp function)))
+         (not (and (eq declared romacs-call--thread-hint) (or resolved (fboundp function))))
          declared)))
 
 (provide 'romacs-call)

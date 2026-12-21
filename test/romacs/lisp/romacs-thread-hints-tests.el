@@ -41,6 +41,10 @@
       (should (= 1 (length (romacs-thread-hints-tests--file both)))))))
 
 (ert-deftest romacs-thread-hints-tests-shadowing ()
+  (should (equal [] (plist-get (romacs-lint-sources
+                                '(("caller.el" . "(make-thread job)"))
+                                '(("api.el" . "(defun make-thread (job) job)")))
+                               :findings)))
   (should (equal [] (plist-get (romacs-lint-code
                                 "(defun make-thread (f) f) (defun thread-join (job) job)
                                  (thread-join (make-thread #'ignore))")
