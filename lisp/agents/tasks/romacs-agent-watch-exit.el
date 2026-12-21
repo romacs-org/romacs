@@ -92,5 +92,27 @@ for one unloaded that systemd unloads only when it did not fail."
                 (equal (plist-get watch :collect) "inactive"))
            (list "success" "unloaded" nil invocation)))))
 
+(defun romacs-agent-watch--forge-request (unit tail record)
+  "Return the request named by UNIT's final control lines in TAIL.
+Reject a conflicting exit RECORD.  Forge bounds the readable part of
+the unit name to 120 characters and appends a state-specific hash."
+  (let ((case-fold-search nil))
+    (save-match-data
+      (when (and tail
+                 (string-match
+                  (rx line-start "forge reassess 1800 " (group (+ (any "A-Za-z0-9_.-")))
+                      "\nforge watch exit " (group (any "13")) string-end)
+                  tail))
+        (let* ((id (match-string 1 tail))
+               (exit (match-string 2 tail))
+               (prefix (substring id 0 (min 120 (length id)))))
+          (and (or (null record)
+                   (and (equal (nth 1 record) "exited") (equal (nth 2 record) exit)))
+               (string-match-p
+                (rx-to-string `(seq string-start "forge-watch-" ,prefix
+                                    (? "-" (= 10 (any "0-9a-f"))) ".service" string-end))
+                unit)
+               id))))))
+
 (provide 'romacs-agent-watch-exit)
 ;;; romacs-agent-watch-exit.el ends here
