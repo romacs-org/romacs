@@ -4,8 +4,8 @@
 ;; `org-plot/gnuplot-to-grid-data' writes one back and one front edge per
 ;; column, walking every row.  It walks row tails once per column and
 ;; joins each edge once, so these cases pin its output, its return value,
-;; the caller's table it edits or leaves alone, its buffer changes and
-;; its error on short rows.
+;; the caller's table it edits or leaves alone, its buffer changes, its
+;; string allocation relative to output and its error on short rows.
 
 (require 'ert)
 (require 'org-plot)
@@ -81,13 +81,35 @@
   (let ((file (make-temp-file "org-plot-grid"))
         (changes 0))
     (unwind-protect
-        (let ((after-change-functions
-               (list (lambda (&rest _) (setq changes (1+ changes))))))
-          (org-plot/gnuplot-to-grid-data
-           (list (list "a" "1" "2") (list "b" "3" "4") (list "c" "5" "6"))
-           file '(:ind 1)))
+        ;; A fresh buffer has no local hook, so `let' binds the default
+        ;; value the file's temporary buffer runs.
+        (with-temp-buffer
+          (let ((after-change-functions
+                 (list (lambda (&rest _) (setq changes (1+ changes))))))
+            (org-plot/gnuplot-to-grid-data
+             (list (list "a" "1" "2") (list "b" "3" "4") (list "c" "5" "6"))
+             file '(:ind 1))))
       (delete-file file))
     (should (= changes 8))))
+
+(ert-deftest org-plot-grid-data-allocates-in-proportion-to-output ()
+  "Writing a 120x40 table allocates a few times its output in strings.
+Growing each edge by `concat' allocated about sixty times the output."
+  (let ((file (make-temp-file "org-plot-grid"))
+        table)
+    (dotimes (r 120)
+      (let (row)
+        (dotimes (c 40)
+          (push (number-to-string (+ (* r 1000) c)) row))
+        (push (nreverse row) table)))
+    (unwind-protect
+        (let ((before (nth 4 (memory-use-counts))))
+          (org-plot/gnuplot-to-grid-data (nreverse table) file '(:ind 0))
+          (let ((chars (- (nth 4 (memory-use-counts)) before))
+                (output (file-attribute-size (file-attributes file))))
+            (should (> output 0))
+            (should (< chars (* 4 output)))))
+      (delete-file file))))
 
 (ert-deftest org-plot-grid-data-short-row-signals-like-gnu ()
   "A row missing a cell reaches `string-to-number' with nil."
