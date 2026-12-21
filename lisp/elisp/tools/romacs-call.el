@@ -125,10 +125,14 @@ in-place edits to function bodies, keymaps or captured state."
 
 (defun romacs-call-index-alias (form own)
   "Keep source replacements in FORM from inheriting host signatures in OWN."
-  (when-let* ((name (romacs-call-source-alias form)))
-    (puthash name (if (or (memq name '(dolist dotimes)) (eq (gethash name own) 'macro)
-                          (ignore-errors (macrop name)))
-                      'macro 'unknown) own)))
+  ;; The draft is indexed first and takes precedence over its dependencies.
+  (when-let* ((name (romacs-call-source-alias form))
+              ((not (gethash name own))))
+    (cond
+     ((memq name '(dolist dotimes)) (puthash name 'macro own))
+     ;; An autoload leaves an existing definition intact in either load order.
+     ((eq (car form) 'autoload) nil)
+     (t (puthash name (if (ignore-errors (macrop name)) 'macro 'unknown) own)))))
 
 (defun romacs-call-arglist-arity (arglist)
   "The (MIN . MAX) ARGLIST declares."

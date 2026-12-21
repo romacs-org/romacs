@@ -126,5 +126,18 @@
           (should-not (romacs-lint-callback-tests--findings code))
           (should-not (romacs-lint-modules-source-findings (car (romacs-lint-modules-read code)))))))))
 
+(ert-deftest romacs-lint-callback-autoload-keeps-definition ()
+  "An autoload cannot replace a definition, regardless of load order."
+  (let ((a '("a.el" . "(defun draft-one (x) x) (draft-one 1 2)"))
+        (b '("b.el" . "(autoload 'draft-one \"a\") (draft-one 1 2)")))
+    (cl-flet ((errors-in (sources &optional context)
+                (cl-loop for item across (plist-get (romacs-lint-sources sources context) :findings)
+                         count (equal (plist-get item :rule) "arity"))))
+      (should (= 2 (errors-in (list a b))))
+      (should (= 2 (errors-in (list b a))))
+      (should (= 1 (errors-in (list a) (list b))))
+      (should (= 1 (errors-in (list b) (list a))))
+      (should (= 1 (errors-in '((nil . "(autoload 'car \"lib\") (car 1 2)"))))))))
+
 (provide 'romacs-lint-callback-tests)
 ;;; romacs-lint-callback-tests.el ends here
