@@ -395,7 +395,7 @@
     (should (equal toasts '("Asks you — Worker")))))
 
 (ert-deftest romacs-agent-notify-desktop-command-and-failure ()
-  (let (request report)
+  (let ((system-type 'gnu/linux) request report)
     (cl-letf (((symbol-function 'make-process) (lambda (&rest args) (setq request args)))
               ((symbol-function 'process-status) (lambda (_) 'exit))
               ((symbol-function 'process-exit-status) (lambda (_) 1))
@@ -405,6 +405,17 @@
       (should (plist-get request :noquery))
       (funcall (plist-get request :sentinel) 'helper "failed with code 1\n")
       (should (equal report "Agent desktop notification failed: failed with code 1")))))
+
+(ert-deftest romacs-agent-notify-darwin-passes-text-as-data ()
+  (let ((system-type 'darwin) (text "--title \"$x\"
+second line") request)
+    (cl-letf (((symbol-function 'make-process) (lambda (&rest args) (setq request args))))
+      (romacs-agent-notify--desktop text)
+      (let ((command (plist-get request :command)))
+        (should (equal (seq-take command 2) '("/usr/bin/osascript" "-e")))
+        (should (string-match-p "display notification" (nth 2 command)))
+        (should-not (string-search text (nth 2 command)))
+        (should (equal (nthcdr 3 command) (list text)))))))
 
 (provide 'romacs-agent-notify-tests)
 ;;; romacs-agent-notify-tests.el ends here
