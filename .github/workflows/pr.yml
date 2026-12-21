@@ -66,7 +66,7 @@ jobs:
       # The helper's own tests need a CEF: the macOS GUI job runs them.
       - run: cargo test --locked -p romacs-browser --lib
 
-      - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world
+      - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world --test compile_parent
 
   macos:
     env:
@@ -191,7 +191,7 @@ jobs:
       - name: Check the GUI layer and test its macOS code
         run: |
           cargo check --locked --all-targets -p romacs-display-protocol -p romacs-display-runtime -p romacs-vm-gui
-          cargo test --locked -p romacs-vm-gui --test world_build --test compiled_lisp_no_world \
+          cargo test --locked -p romacs-vm-gui --test world_build --test compiled_lisp_no_world --test compile_parent \
             --test compiled_lisp_world_key --test isolates_gnu -- --test-threads=1
           cargo test --locked -p romacs-display-protocol --lib -- modifier_policy::
           cargo test --locked -p romacs-display-runtime --lib -- app_quit:: macos_app:: \

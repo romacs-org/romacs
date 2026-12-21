@@ -584,20 +584,6 @@ impl Vm {
     }
 }
 
-/// Watch the parent even during loadup or a blocked primitive. As with
-/// `PR_SET_PDEATHSIG`, check the parent's identity after arming the watch.
-#[cfg(target_os = "macos")]
-fn watch_parent() -> Result<()> {
-    let parent = crate::host::parent_pid();
-    let watch = crate::host::pidfd_open(parent).ok_or("Cannot watch isolate parent")?;
-    // HOST(pure): starts the worker's own parent monitor thread
-    std::thread::Builder::new().name("isolate-parent".into()).spawn(move || {
-        let _ = crate::subprocess::poll_retrying(&[(watch.as_raw_fd(), libc::POLLIN)], None, || false);
-        let _ = crate::host::kill(crate::host::pid().cast_signed(), libc::SIGTERM);
-    }).map_err(|error| error.to_string())?;
-    Ok(())
-}
-
 /// Arm parent death notification, check the parent, install the worker
 /// signals and take descriptor FD as the control socket.
 ///
@@ -608,8 +594,9 @@ pub fn worker_socket(fd: i32, parent: Option<i32>) -> std::result::Result<OwnedF
     // Before any VM: a zygote must hold no thread, and an isolate inherits
     // whatever asks for them.
     crate::gc_mark::forbid_threads();
+    // HOST(thread): the isolate worker's own startup, before its VM serves
     #[cfg(target_os = "macos")]
-    watch_parent()?;
+    crate::host::watch_parent(crate::host::parent_pid()).map_err(|e| format!("Cannot watch isolate parent: {e}"))?;
     #[cfg(target_os = "linux")]
     // HOST(thread): the isolate worker's own startup, before its VM serves
     crate::host::set_parent_death_signal(libc::SIGTERM).map_err(|e| e.to_string())?;
