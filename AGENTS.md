@@ -179,17 +179,19 @@ still apply.
 - In a new maintainer clone create `beta` from `master` before `tools/git-setup`.
   Promotion and release each require explicit authorization. Unless the
   promotion is README-only as defined above, run `python3 tools/gate full`
-  on frozen `beta` and verify the receipt. Always verify both tips, then
+  on frozen `beta` and verify the receipt. Push that `beta` to the canonical
+  remote and wait for `tools/ci/hosted-checks CHECKED_REV` to pass: a job that
+  failed or never got a runner is no pass. Always verify both tips, then
   fast-forward master with the expected old tip.
 
   ```sh
   ROMACS_LAND=1 git update-ref refs/heads/master CHECKED_REV OLD_MASTER
   ```
 
-  Push only `master` to the canonical remote and verify the GitHub mirror.
+  Push `master` to the canonical remote and verify the GitHub mirror.
   To release, verify the workspace version on checked `master`, sign the
   matching version tag and push that tag explicitly to GitHub. A v* tag
-  triggers release.
+  triggers release, which publishes only once those checks passed for it.
 
 ## Local instructions
 
