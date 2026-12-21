@@ -31,3 +31,8 @@ fn dispatch_history_writes(cx: &mut super::Leaf<'_>, writes: &[Value]) -> Step {
 }
 
 const NEXT_HISTORY_WRITE: super::Then = |cx, _, saved| Ok(dispatch_history_writes(cx, saved));
+
+// (romacs--load-source-stamp FILE) returns (PATH . SHA256) or nil on a
+// loader miss.  Never evaluate FILE.  Signal on read errors or over 1 MiB.
+defsubr! { name = "romacs--load-source-stamp", gnu = "romacs:load", effect = Global,
+fn load_source_stamp(cx, file: Value) { cx.load_source_stamp(file) }}

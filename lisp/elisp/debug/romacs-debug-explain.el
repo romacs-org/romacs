@@ -132,21 +132,12 @@ Only probe existing symbols. Never scan or populate the obarray."
                     "Check the required parameters in the loaded definition before supplying missing arguments."
                   "Check the call for extra arguments."))))
 
-(defconst romacs-debug-explain--alias-limit 16
-  "Most alias hops followed before a chain counts as unresolved.")
-
 (defun romacs-debug-explain--resolve (symbol)
-  "Follow SYMBOL's alias chain without loading anything.
-Return (TARGET . DEFINITION), TARGET being the last symbol in the chain,
-or nil for a void cell, autoload, cycle or chain over the limit."
-  (let ((target symbol) (definition symbol) (hops 0))
-    (while (and definition (symbolp definition)
-                (< hops romacs-debug-explain--alias-limit))
-      (setq target definition
-            definition (and (fboundp definition) (symbol-function definition))
-            hops (1+ hops)))
-    (and definition (not (symbolp definition)) (not (autoloadp definition))
-         (cons target definition))))
+  "Return (TARGET . DEFINITION) for a loaded binding of SYMBOL."
+  (let* ((binding (romacs-call-binding symbol))
+         (definition (cdr binding)))
+    (and definition (not (autoloadp definition))
+         (cons (car (last (car binding))) definition))))
 
 (defun romacs-debug-explain--alias (name target)
   "Describe TARGET when the invoked NAME is an alias of it."
