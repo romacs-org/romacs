@@ -451,6 +451,13 @@ impl Drop for ReadDir {
 pub struct DirEntry(std::fs::DirEntry, bool);
 
 impl DirEntry {
+    // HOST(pure): vnode identity from the listing, without another stat
+    #[cfg(target_os = "macos")]
+    pub(crate) fn inode(&self) -> u64 {
+        use std::os::unix::fs::DirEntryExt;
+        self.0.ino()
+    }
+
     // HOST(pure): a stat, a listing or a path query
     #[must_use]
     pub fn file_name(&self) -> OsString {

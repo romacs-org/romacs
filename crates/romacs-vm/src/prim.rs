@@ -20,7 +20,9 @@ mod lines;
 pub(crate) use dispatch::{alias_now, call_native_watcher, clear_local_slot, land, native_watcher};
 pub(crate) use lines::{line_beginning, line_end_after, line_motion};
 pub(crate) use leaf::graphics::{IMAGE_ERROR_LOG, ImageEnv};
-pub(crate) use leaf::inotify::{Record as InotifyRecord, records as inotify_records};
+pub(crate) use leaf::inotify::Record as InotifyRecord;
+#[cfg(target_os = "linux")]
+pub(crate) use leaf::inotify::records as inotify_records;
 pub(crate) use leaf::agent_log::AgentLogs;
 /// Only the innermost step can be waiting on an open descriptor.
 pub(crate) enum PendingIo {

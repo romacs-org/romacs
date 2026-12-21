@@ -188,6 +188,18 @@ impl Table {
         self.watches.get(&id).is_some_and(Watch::is_dir_watch)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn watches_child(&self, wd: i32, name: &[u8]) -> bool {
+        self.dirs.get(&wd).is_some_and(|entry| {
+            !entry.dir_watches.is_empty() || entry.by_name.contains_key(name)
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn directory_of(&self, id: WatchId) -> Option<i32> {
+        self.watches.get(&id).map(|watch| watch.wd)
+    }
+
     /// Mask needed from `inotify_add_watch`, or `None` when DIR already has
     /// a kernel watch covering CHANGE and ATTRIBUTES.
     pub(crate) fn needed_kernel_mask(&self, dir: &[u8], change: bool, attributes: bool) -> Option<u32> {
@@ -213,10 +225,7 @@ impl Table {
             Target::File { dir, name } => (dir, Some(name)),
             Target::Directory(dir) => (dir, None),
         };
-        let entry = self
-            .dirs
-            .entry(wd)
-            .or_insert_with(|| DirEntry::new(dir_vec.clone(), added_mask));
+        let entry = self.dirs.entry(wd).or_insert_with(|| DirEntry::new(dir_vec.clone(), added_mask));
         entry.kernel_mask |= added_mask;
         if !entry.paths.iter().any(|p| p == &dir_vec) {
             entry.paths.push(dir_vec.clone());
@@ -227,19 +236,8 @@ impl Table {
             None => entry.dir_watches.push(id),
         }
         self.wd_by_dir.insert(dir_vec.clone(), wd);
-        let dir: Arc<[u8]> = Arc::from(dir_vec);
-        self.watches.insert(
-            id,
-            Watch {
-                id,
-                wd,
-                dir,
-                name,
-                change: spec.change,
-                attributes: spec.attributes,
-                client: spec.client,
-            },
-        );
+        let Spec { change, attributes, client, .. } = spec;
+        self.watches.insert(id, Watch { id, wd, dir: Arc::from(dir_vec), name, change, attributes, client });
         id
     }
 
@@ -299,6 +297,7 @@ impl Table {
     }
 
     /// Next expiry time of a pending rename that still has interested watches.
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) fn deadline(&self) -> Option<std::time::Instant> {
         self.pending_rename
             .as_ref()

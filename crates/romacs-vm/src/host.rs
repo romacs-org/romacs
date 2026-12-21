@@ -74,6 +74,9 @@ pub use fs::case_sensitive;
 #[cfg(target_os = "linux")]
 pub use fs::{directory_flags, filesystem_type};
 
+#[cfg(target_os = "macos")]
+pub(crate) use notify::vnode;
+
 pub use notify::{inotify_add_watch, inotify_init, inotify_possible, inotify_read, inotify_rm_watch};
 
 pub(crate) use inspect::is_watched_evaluator;

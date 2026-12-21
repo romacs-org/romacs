@@ -2,11 +2,8 @@
 //! inotify.c's one instance per Emacs, whose descriptor the keyboard waits
 //! poll.
 //!
-//! On Linux these are inotify's system calls. On macOS there is no inotify,
-//! and Romacs has no kqueue backend yet: each call fails with ENOSYS, and
-//! lisp/vm/inotify.el does not provide the `inotify` feature there, so
-//! filenotify.el finds no library and `file-notify-add-watch` signals
-//! `file-notify-error`, as GNU built without file notification does.
+//! Raw inotify remains Linux-only. The native watcher uses vnode filters
+//! on macOS and shares delivery and routing with Linux.
 
 use std::ffi::CStr;
 use std::io;
@@ -122,4 +119,56 @@ pub fn inotify_read(_: BorrowedFd<'_>) -> io::Result<Vec<u8>> {
 #[cfg(target_os = "macos")]
 fn unavailable() -> io::Error {
     io::Error::from_raw_os_error(libc::ENOSYS)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) mod vnode {
+    use super::{OwnedFd, gate, io};
+    use crate::host::darwin::kevent;
+    use std::fs::File;
+    use std::os::fd::{AsRawFd, RawFd};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::path::Path;
+
+    // HOST(acquisition): one queue per watcher, including its shutdown wake
+    pub(crate) fn queue(control: &File) -> io::Result<OwnedFd> {
+        gate(|| "kqueue".into())?;
+        let queue = rustix::event::kqueue::kqueue()?;
+        rustix::io::fcntl_setfd(&queue, rustix::io::FdFlags::CLOEXEC)?;
+        register(&queue, control, libc::EVFILT_READ, 0, 0)?;
+        Ok(queue)
+    }
+
+    // HOST(acquisition): closing this event-only descriptor removes its filter
+    pub(crate) fn watch(queue: &OwnedFd, path: &Path, wd: i32, directory: bool) -> io::Result<File> {
+        gate(|| format!("vnode watch {}", path.display()))?;
+        let flags = if directory { libc::O_DIRECTORY } else { libc::O_NOFOLLOW };
+        let file = File::options().read(true).custom_flags(libc::O_EVTONLY | flags).open(path)?;
+        let notes = libc::NOTE_WRITE | libc::NOTE_EXTEND | libc::NOTE_ATTRIB | libc::NOTE_LINK
+            | libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_REVOKE;
+        register(queue, &file, libc::EVFILT_VNODE, notes, wd)?;
+        Ok(file)
+    }
+
+    fn register(queue: &OwnedFd, file: &File, filter: i16, fflags: u32, wd: i32) -> io::Result<()> {
+        let change = libc::kevent {
+            ident: usize::try_from(file.as_raw_fd()).map_err(io::Error::other)?,
+            filter, flags: libc::EV_ADD | libc::EV_CLEAR, fflags, data: 0,
+            udata: std::ptr::without_provenance_mut(usize::try_from(wd).map_err(io::Error::other)?),
+        };
+        kevent(queue, &[change], &mut []).map(|_| ())
+    }
+
+    // HOST(take): wait for vnode changes or the control FIFO, consuming ready events
+    pub(crate) fn wait(queue: &OwnedFd) -> io::Result<Vec<(i32, RawFd, u32)>> {
+        let mut events = [libc::kevent {
+            ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: std::ptr::null_mut(),
+        }; 64];
+        let count = kevent(queue, &[], &mut events)?;
+        events[..count].iter().map(|event| {
+            let wd = i32::try_from(event.udata.addr()).map_err(io::Error::other)?;
+            let fd = RawFd::try_from(event.ident).map_err(io::Error::other)?;
+            Ok((wd, fd, event.fflags))
+        }).collect()
+    }
 }
