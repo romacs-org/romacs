@@ -63,5 +63,22 @@ class Restore(unittest.TestCase):
             profile.hidden_text(self.engine, 1024)
 
 
+class RestoreReport(unittest.TestCase):
+    counted = [':buffers', 22, ':skipped', 1, ':records', 23, ':problems', 1]
+
+    def test_counted_records_with_a_text_error_are_incomplete(self):
+        # A :text problem makes warm-restart--keep-p true even when every record is counted.
+        with self.assertRaisesRegex(RuntimeError, 'incomplete'):
+            profile.checked_restore(self.counted + [':complete', None])
+
+    def test_an_unrelated_problem_does_not_invalidate_the_profile(self):
+        report = profile.checked_restore(self.counted + [':complete', 't'])
+        self.assertEqual(report['problems'], 1)
+
+    def test_totals_must_still_match(self):
+        with self.assertRaisesRegex(RuntimeError, 'account'):
+            profile.checked_restore([':buffers', 22, ':skipped', 0, ':records', 21, ':complete', 't'])
+
+
 if __name__ == '__main__':
     unittest.main()
