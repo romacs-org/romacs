@@ -1,22 +1,51 @@
 <p align="center">
-  <a href="https://romacs.org/"><img src="https://raw.githubusercontent.com/romacs-org/.github/main/profile/romacs.svg" width="200" alt="Romacs"></a>
+  <a href="https://romacs.org/"><img src="https://raw.githubusercontent.com/romacs-org/.github/main/profile/romacs.svg" width="128" alt="Romacs"></a>
 </p>
 
 <h1 align="center">Romacs</h1>
 
-<p align="center">An agent-native computing environment built on an Emacs Lisp machine written in Rust.</p>
+<p align="center"><strong>The Everything Program</strong></p>
 
-<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="https://romacs.org/about">About</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/getting-started.org">Getting started</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/benchmarks.md">Benchmarks</a></p>
+<p align="center">A programmable personal computing environment in the tradition of Lisp machines, Smalltalk and Emacs.</p>
+
+<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="https://romacs.org/about">About</a> · <a href="https://romacs.org/extensions">Extensions</a> · <a href="doc/getting-started.org">Getting started</a> · <a href="doc/benchmarks.md">Benchmarks</a></p>
+
+Romacs is an Emacs Lisp machine written in Rust. Your browser, mail, documents, terminals, editor and agents share one programmable environment. You can ask an agent to change how any of them works while you use it.
+
+**As agents get better at programming, they get better at building the computer you want.**
 
 [![Mozart (Hardstyle Remix) playing on YouTube in the Romacs browser beside a staged Codex chat about rewriting the Linux kernel as a Romacs extension](https://romacs.org/screenshots/mozart-boot.webp)](https://romacs.org/screenshots/mozart-boot.webp)
 
-- Emacs Lisp VM written in Rust.
+## Agents
+
+**An agent can rebuild Romacs, restart into the new build and resume the same conversation with your workspace intact.**
+
+Romacs provides the tools. You choose the harness.
+
+Codex, Claude Code and Antigravity can operate your applications, inspect the running Lisp machine and extend it while you work.
+
+Agents can delegate across harnesses, work in parallel, review each other's changes and wake each other up instead of you.
+
+The [agent board](doc/agents.org) lets you follow their work and intervene in any session.
+
+## Extensions
+
+Write applications in any language and use Emacs Lisp to connect them to Romacs.
+
+[![Freedoom running in a Romacs buffer](https://romacs.org/screenshots/romacs-doom.png)](https://romacs.org/screenshots/romacs-doom.png)
+
+The [Doom engine](https://github.com/romacs-org/romacs-doom) runs in C. You can redefine its controls in Lisp while playing. [Jabber](https://github.com/romacs-org/romacs-jabber) uses Elixir to maintain the XMPP connection while you change the chat interface in Lisp.
+
+## Under the hood
+
+- Emacs Lisp virtual machine written in Rust.
 - Smalltalk-inspired world images.
 - Persistent treaps with monoidal summaries and O(1) buffer snapshots.
-- Parallel Lisp execution through isolated worker VMs.
+- Isolated worker VMs run pure Lisp in parallel over immutable snapshots.
 - GPU rendering on a dedicated thread.
-- Native agent orchestration across Codex, Claude and Antigravity.
-- Programmable at runtime by you and your agents.
+- [Out-of-process services](CONTRACT.md) for applications written in other languages.
+
+[Architecture](ARCHITECTURE.md) · [Benchmarks](doc/benchmarks.md) · [Back to the Future](https://thanosapollo.org/posts/romacs-back-to-the-future/)
 
 ## Install
 
