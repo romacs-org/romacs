@@ -262,8 +262,10 @@ mixed offer, else PNG, else the first offered image type."
 Nonempty text wins; a clipboard that cannot be read offers no image."
   (ignore-errors
     (let ((offers (romacs--clipboard-offers)))
-      (and (romacs-attach--select-clipboard-image-type offers)
-           (romacs-attach--clipboard-image-policy offers (romacs--clipboard-text))))))
+      (when-let* ((image (romacs-attach--select-clipboard-image-type offers)))
+        (if (seq-some (lambda (mime) (string-prefix-p "text/" mime t)) offers)
+            (romacs-attach--clipboard-image-policy offers (romacs--clipboard-text))
+          image)))))
 
 (defun romacs-attach--clipboard-bytes (type)
   "The clipboard's image as MIME TYPE, a nonempty unibyte string, or nil
