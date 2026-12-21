@@ -1,13 +1,14 @@
-//! A vnode reports changes to itself, without child names. Keep a directory
-//! listing for moves and replacements, and open event-only descriptors for
-//! the children whose in-place writes or attribute changes matter.
-use super::sample::Sample;
+//! A vnode reports changes to itself, without child names. Keep an ordered
+//! directory listing for moves and replacements, open event-only descriptors
+//! for children within descriptor budgets, and fall back to bounded fair
+//! sampling when a directory is wide or descriptors are scarce.
+use super::sample::{CHILD_LIMIT, CoverPlan, SAMPLE_BATCH_LIMIT, Sample, cover_plan, is_fd_pressure, probe_batch};
 use super::snapshot::{Changes, Listing};
 use super::table::{IN_ATTRIB, IN_DELETE_SELF, IN_MODIFY, IN_UNMOUNT, Spec, Table, Target};
 use super::worker::{Shared, State, deliver, drain_eventfd};
 use crate::host::{self, vnode};
 use crate::prim::InotifyRecord as Record;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
@@ -22,45 +23,55 @@ pub(super) struct Backend {
     queue: Arc<OwnedFd>,
     dirs: HashMap<i32, Directory>,
     next: i32,
+    sample_gen: u64,
 }
-
-// Directory subscriptions may spend at most this many child descriptors.
-// Explicit subscriptions always get their own immediate vnode notifications.
-const CHILD_LIMIT: usize = 32;
 
 struct Directory {
     path: PathBuf,
     file: File,
-    listing: Arc<Listing>,
+    listing: Listing,
     children: HashMap<Vec<u8>, (u32, File)>,
     names: HashMap<u32, Vec<u8>>,
+    deferred_files: BTreeSet<Vec<u8>>,
     serial: u32,
-    sample: Option<Arc<Sample>>,
+    sample: Option<Sample>,
 }
 
 impl Backend {
     pub(super) fn start(control: &File) -> io::Result<(Self, Arc<OwnedFd>)> {
         let queue = Arc::new(vnode::queue(control)?);
-        Ok((Self { queue: Arc::clone(&queue), dirs: HashMap::new(), next: 1 }, queue))
+        Ok((Self { queue: Arc::clone(&queue), dirs: HashMap::new(), next: 1, sample_gen: 1 }, queue))
     }
 
     pub(super) fn add(&mut self, table: &Table, spec: &Spec) -> io::Result<(i32, u32)> {
         let bytes = spec.target.dir();
         let mask = table.needed_kernel_mask(bytes, spec.change, spec.attributes).unwrap_or_default();
         if let Some(wd) = table.wd_for_dir(bytes) {
-            let dir = self.dirs.get_mut(&wd).ok_or_else(|| io::Error::other("missing vnode watch"))?;
-            dir.subscribe(&self.queue, wd, &spec.target, table)?;
+            self.subscribe_target(wd, &spec.target, table)?;
             return Ok((wd, mask));
         }
         let wd = self.next;
-        self.next = wd.checked_add(1).ok_or_else(|| io::Error::other("watch IDs exhausted"))?;
+        let next = wd.checked_add(1).ok_or_else(|| io::Error::other("watch IDs exhausted"))?;
         let path = PathBuf::from(OsStr::from_bytes(bytes));
-        let file = vnode::watch(&self.queue, &path, wd, 0)?;
-        let listing = Arc::new(list(&path, &file)?);
-        let mut dir =
-            Directory { path, file, listing, serial: 0, sample: None, children: HashMap::new(), names: HashMap::new() };
-        dir.subscribe(&self.queue, wd, &spec.target, table)?;
+        let file = self.watch_with_shed(table, &path, wd, 0)?;
+        let device = host::file_metadata(&file)?.dev();
+        let listing = self.list_with_shed(table, &path, device)?;
+        let dir = Directory {
+            path,
+            file,
+            listing,
+            children: HashMap::new(),
+            names: HashMap::new(),
+            deferred_files: BTreeSet::new(),
+            serial: 0,
+            sample: None,
+        };
+        self.next = next;
         self.dirs.insert(wd, dir);
+        if let Err(err) = self.subscribe_target(wd, &spec.target, table) {
+            self.remove(wd);
+            return Err(err);
+        }
         Ok((wd, mask))
     }
 
@@ -72,7 +83,9 @@ impl Backend {
 
     pub(super) fn prune(&mut self, wd: i32, table: &Table) {
         if let Some(dir) = self.dirs.get_mut(&wd) {
-            if !table.watches_directory(wd) && dir.sample.take().is_some() {
+            dir.deferred_files.retain(|name| table.watches_file(wd, name));
+            let need_sample = table.watches_directory(wd) || !dir.deferred_files.is_empty();
+            if !need_sample && dir.sample.take().is_some() {
                 let _ = vnode::timer(&self.queue, wd, false);
             }
             if dir.sample.is_some() || !table.watches_directory(wd) {
@@ -80,10 +93,128 @@ impl Backend {
             }
         }
     }
+
+    fn subscribe_target(&mut self, wd: i32, target: &Target, table: &Table) -> io::Result<()> {
+        match target {
+            Target::File { name, .. } => self.subscribe_file(wd, name, table),
+            Target::Directory(_) => self.subscribe_directory(wd, table),
+        }
+    }
+
+    fn subscribe_directory(&mut self, wd: i32, table: &Table) -> io::Result<()> {
+        let global_dir_children = self.opportunistic_child_count(table);
+        let dir = self.dirs.get_mut(&wd).ok_or_else(|| io::Error::other("missing vnode watch"))?;
+        dir.cover_directory(&self.queue, wd, table, global_dir_children, &mut self.sample_gen)
+    }
+
+    fn subscribe_file(&mut self, wd: i32, name: &[u8], table: &Table) -> io::Result<()> {
+        let attempt = {
+            let dir = self.dirs.get_mut(&wd).ok_or_else(|| io::Error::other("missing vnode watch"))?;
+            dir.open_child(&self.queue, wd, name)
+        };
+        let err = match attempt {
+            Ok(()) => {
+                if let Some(dir) = self.dirs.get_mut(&wd) {
+                    dir.deferred_files.remove(name);
+                }
+                return Ok(());
+            }
+            Err(e) if is_fd_pressure(&e) => e,
+            Err(e) => return Err(e),
+        };
+        if self.shed_directory_children(table)
+            && let Some(Ok(())) = self.dirs.get_mut(&wd).map(|dir| dir.open_child(&self.queue, wd, name))
+        {
+            if let Some(dir) = self.dirs.get_mut(&wd) {
+                dir.deferred_files.remove(name);
+            }
+            return Ok(());
+        }
+        let Some(dir) = self.dirs.get_mut(&wd) else { return Err(err) };
+        dir.enable_sampling(&self.queue, wd, &mut self.sample_gen)?;
+        dir.deferred_files.insert(name.to_vec());
+        Ok(())
+    }
+
+    fn opportunistic_child_count(&self, table: &Table) -> usize {
+        self.dirs
+            .iter()
+            .filter(|(_, dir)| dir.sample.is_none())
+            .map(|(&wd, dir)| dir.children.keys().filter(|name| !table.watches_file(wd, name)).count())
+            .sum()
+    }
+
+    fn shed_directory_children(&mut self, table: &Table) -> bool {
+        let mut freed = false;
+        let mut candidates: Vec<i32> = self
+            .dirs
+            .iter()
+            .filter_map(|(&wd, dir)| {
+                (dir.sample.is_none() && dir.children.keys().any(|name| !table.watches_file(wd, name)))
+                    .then_some(wd)
+            })
+            .collect();
+        candidates.sort_unstable();
+        for wd in candidates {
+            if let Some(dir) = self.dirs.get_mut(&wd) {
+                let before = dir.children.len();
+                dir.retain(|name| table.watches_file(wd, name));
+                if dir.children.len() < before {
+                    freed = true;
+                }
+                if table.watches_directory(wd) {
+                    let _ = dir.enable_sampling(&self.queue, wd, &mut self.sample_gen);
+                }
+            }
+        }
+        freed
+    }
+
+    fn watch_with_shed(&mut self, table: &Table, path: &Path, wd: i32, token: u32) -> io::Result<File> {
+        match vnode::watch(&self.queue, path, wd, token) {
+            Ok(file) => Ok(file),
+            Err(e) if is_fd_pressure(&e) && self.shed_directory_children(table) => {
+                vnode::watch(&self.queue, path, wd, token)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn list_with_shed(&mut self, table: &Table, path: &Path, device: u64) -> io::Result<Listing> {
+        match list_path(path, device) {
+            Ok(listing) => Ok(listing),
+            Err(e) if is_fd_pressure(&e) && self.shed_directory_children(table) => list_path(path, device),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn refresh_dir(&mut self, wd: i32, table: &Table, changes: &mut Changes) -> io::Result<()> {
+        let (path, device) = {
+            let Some(dir) = self.dirs.get(&wd) else { return Ok(()) };
+            (dir.path.clone(), host::file_metadata(&dir.file)?.dev())
+        };
+        let next = self.list_with_shed(table, &path, device)?;
+        let explicit: Vec<Vec<u8>> = {
+            let Some(dir) = self.dirs.get_mut(&wd) else { return Ok(()) };
+            let before = dir.replace_listing(next);
+            changes.compare(wd, &before, &dir.listing);
+            table
+                .watched_files(wd)
+                .filter(|name| dir.listing.contains_key(*name) && !dir.children.contains_key(*name))
+                .map(<[u8]>::to_vec)
+                .collect()
+        };
+        for name in explicit {
+            let _ = self.subscribe_file(wd, &name, table);
+        }
+        if table.watches_directory(wd) {
+            let _ = self.subscribe_directory(wd, table);
+        }
+        Ok(())
+    }
 }
 
-fn list(path: &Path, file: &File) -> io::Result<Listing> {
-    let device = host::file_metadata(file)?.dev();
+fn list_path(path: &Path, device: u64) -> io::Result<Listing> {
     host::read_dir(path)?
         .map(|entry| {
             let entry = entry?;
@@ -103,29 +234,62 @@ impl Directory {
         });
     }
 
-    fn subscribe(&mut self, queue: &OwnedFd, wd: i32, target: &Target, table: &Table) -> io::Result<()> {
-        match target {
-            Target::File { name, .. } => self.open_child(queue, wd, name),
-            Target::Directory(_) => self.cover_directory(queue, wd, table),
+    fn replace_listing(&mut self, next: Listing) -> Listing {
+        let before = std::mem::replace(&mut self.listing, next);
+        let listing = &self.listing;
+        self.children.retain(|name, (token, _)| {
+            if listing.contains_key(name) && listing.get(name) == before.get(name) {
+                return true;
+            }
+            self.names.remove(token);
+            false
+        });
+        if let Some(sample) = &mut self.sample {
+            sample.forget_stale(&self.listing);
         }
+        before
     }
 
-    fn cover_directory(&mut self, queue: &OwnedFd, wd: i32, table: &Table) -> io::Result<()> {
+    fn enable_sampling(&mut self, queue: &OwnedFd, wd: i32, next_gen: &mut u64) -> io::Result<()> {
         if self.sample.is_some() {
             return Ok(());
         }
-        let listing = Arc::clone(&self.listing);
-        if listing.len() <= CHILD_LIMIT {
-            let result = listing.keys().try_for_each(|name| self.open_child(queue, wd, name));
-            if result.is_ok() {
+        let generation = *next_gen;
+        *next_gen = generation.wrapping_add(1);
+        vnode::timer(queue, wd, true)?;
+        self.sample = Some(Sample::new(generation));
+        Ok(())
+    }
+
+    fn cover_directory(
+        &mut self,
+        queue: &OwnedFd,
+        wd: i32,
+        table: &Table,
+        global_dir_children: usize,
+        next_gen: &mut u64,
+    ) -> io::Result<()> {
+        if self.sample.is_some() {
+            return Ok(());
+        }
+        let needed = if self.listing.len() <= CHILD_LIMIT {
+            self.listing.keys().filter(|name| !self.children.contains_key(name.as_slice())).count()
+        } else {
+            self.listing.len()
+        };
+        if cover_plan(false, self.listing.len(), needed, global_dir_children) == CoverPlan::DirectChildren {
+            let missing: Vec<Vec<u8>> = self
+                .listing
+                .keys()
+                .filter(|name| !self.children.contains_key(name.as_slice()))
+                .cloned()
+                .collect();
+            if missing.iter().try_for_each(|name| self.open_child(queue, wd, name)).is_ok() {
                 return Ok(());
             }
         }
         self.retain(|name| table.watches_file(wd, name));
-        let sample = Sample::new();
-        vnode::timer(queue, wd, true)?;
-        self.sample = Some(Arc::new(sample));
-        Ok(())
+        self.enable_sampling(queue, wd, next_gen)
     }
 
     fn open_child(&mut self, queue: &OwnedFd, wd: i32, name: &[u8]) -> io::Result<()> {
@@ -134,8 +298,7 @@ impl Directory {
         }
         let path = self.path.join(OsStr::from_bytes(name));
         match host::symlink_metadata(&path) {
-            // HOST(Path::is_file, pure): inspect the metadata already returned by the host
-            Ok(meta) if !meta.is_file() => return Ok(()),
+            Ok(meta) if !meta.file_type().is_file() => return Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
             Ok(_) => {}
@@ -156,39 +319,44 @@ impl Directory {
         }
         Ok(())
     }
-
-    fn refresh(&mut self, queue: &OwnedFd, wd: i32, table: &Table, changes: &mut Changes) -> io::Result<()> {
-        let next = Arc::new(list(&self.path, &self.file)?);
-        let before = std::mem::replace(&mut self.listing, Arc::clone(&next));
-        self.retain(|name| next.contains_key(name) && next.get(name) == before.get(name));
-        for name in next.keys() {
-            if table.watches_file(wd, name) {
-                self.open_child(queue, wd, name)?;
-            }
-        }
-        if table.watches_directory(wd) {
-            self.cover_directory(queue, wd, table)?;
-        }
-        changes.compare(wd, &before, &next);
-        Ok(())
-    }
 }
 
 fn sample_directory(state: &State, wd: i32) {
-    let (path, listing, previous) = {
-        let shared = state.lock();
-        let Some(dir) = shared.backend.dirs.get(&wd) else { return };
-        let Some(sample) = &dir.sample else { return };
-        (dir.path.clone(), Arc::clone(&dir.listing), Arc::clone(sample))
+    let (path, generation, probes) = {
+        let mut shared = state.lock();
+        let Shared { backend, table, .. } = &mut *shared;
+        let Some(dir) = backend.dirs.get_mut(&wd) else { return };
+        let Some(sample) = &mut dir.sample else { return };
+        let watch_dir = table.watches_directory(wd);
+        let probes = sample.plan_tick(
+            &dir.listing,
+            &dir.deferred_files,
+            watch_dir,
+            |name| dir.children.contains_key(name),
+            SAMPLE_BATCH_LIMIT,
+        );
+        (dir.path.clone(), sample.generation(), probes)
     };
-    let (next, mut records) = previous.scan(wd, &path, &listing, &state.stop);
-    let mut shared = state.lock();
-    let Some(dir) = shared.backend.dirs.get_mut(&wd) else { return };
-    if !dir.sample.as_ref().is_some_and(|sample| Arc::ptr_eq(sample, &previous)) {
+    if probes.is_empty() {
         return;
     }
-    dir.sample = Some(Arc::new(next));
-    records.retain(|record| !dir.children.contains_key(&record.name));
+    let observations = probe_batch(&path, &probes, &state.stop);
+    if state.stop.load(Ordering::Acquire) {
+        return;
+    }
+    let mut shared = state.lock();
+    let records = {
+        let Shared { backend, table, .. } = &mut *shared;
+        let Some(dir) = backend.dirs.get_mut(&wd) else { return };
+        let Some(sample) = &mut dir.sample else { return };
+        if sample.generation() != generation {
+            return;
+        }
+        let watch_dir = table.watches_directory(wd);
+        sample.apply_observations(wd, &observations, |name| {
+            !dir.children.contains_key(name) && (watch_dir || table.watches_file(wd, name))
+        })
+    };
     if !records.is_empty() {
         let mut out = Vec::new();
         let mut rm = Vec::new();
@@ -220,6 +388,9 @@ pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) {
         dispatch(&mut shared, state, &events);
         drop(shared);
         for &(wd, token, _) in &events {
+            if state.stop.load(Ordering::Acquire) {
+                return;
+            }
             if token == vnode::TIMER {
                 sample_directory(state, wd);
             }
@@ -237,9 +408,8 @@ fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
     }
     let mut changes = Changes::default();
     for &wd in &dirty {
-        let backend = &mut shared.backend;
-        if let Some(dir) = backend.dirs.get_mut(&wd)
-            && let Err(error) = dir.refresh(&backend.queue, wd, &shared.table, &mut changes)
+        if let Err(error) = shared.backend.refresh_dir(wd, &shared.table, &mut changes)
+            && !is_fd_pressure(&error)
         {
             let mask = if error.kind() == io::ErrorKind::NotFound { IN_DELETE_SELF } else { IN_UNMOUNT };
             records.push(Record { wd, mask, cookie: 0, name: Vec::new() });
@@ -373,6 +543,44 @@ mod tests {
         fs::write(dir.join("0"), "new").unwrap();
         expect_event(&mut watch, explicit, Action::Changed, &dir.join("0"));
         watch.remove(explicit);
+        assert!(watch.is_empty());
+    }
+
+    #[test]
+    fn descriptor_pressure_bounds_small_dirs_and_delivers_explicit_samples() {
+        use rustix::process::{Resource, getrlimit, setrlimit};
+        if !crate::alone_tests::in_child() {
+            return;
+        }
+        let mut limit = getrlimit(Resource::Nofile);
+        limit.current = Some(96);
+        setrlimit(Resource::Nofile, limit).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut dirs = Vec::new();
+        for d in 0..8 {
+            let sub = tmp.path().join(format!("d{d}"));
+            fs::create_dir(&sub).unwrap();
+            for f in 0..16 {
+                fs::write(sub.join(format!("f{f}")), "x").unwrap();
+            }
+            dirs.push(sub);
+        }
+        let mut watch = FileWatch::default();
+        let mut ids = Vec::new();
+        for sub in &dirs {
+            ids.push(subscribe(&mut watch, sub, None));
+        }
+        let sampled = dirs[7].join("f14");
+        let target = dirs[7].join("f15");
+        let explicit = subscribe(&mut watch, &dirs[7], Some(b"f15"));
+        fs::write(&sampled, "dir-updated").unwrap();
+        expect_event(&mut watch, ids[7], Action::Changed, &sampled);
+        fs::write(&target, "explicit-updated").unwrap();
+        expect_event(&mut watch, explicit, Action::Changed, &target);
+        watch.remove(explicit);
+        for id in ids {
+            watch.remove(id);
+        }
         assert!(watch.is_empty());
     }
 
