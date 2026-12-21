@@ -34,7 +34,7 @@ enum Backend {
     Wayland(PathBuf),
     #[cfg(any(target_os = "linux", test))]
     X11,
-    /// macOS's one window server, through winit's AppKit backend.
+    /// macOS's one window server, through winit's `AppKit` backend.
     #[cfg(target_os = "macos")]
     AppKit,
 }
@@ -83,7 +83,7 @@ impl DisplaySelection {
     }
 
     /// macOS has one window server, whatever the environment says (an
-    /// XQuartz `DISPLAY` included): AppKit's. A Wayland socket, which only
+    /// `XQuartz` `DISPLAY` included): `AppKit`'s. A Wayland socket, which only
     /// a Linux compositor serves, is refused.
     ///
     /// # Errors

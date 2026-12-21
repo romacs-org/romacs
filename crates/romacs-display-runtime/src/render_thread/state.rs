@@ -121,7 +121,7 @@ pub(super) struct RenderApp {
     /// are (`crate::macos_app::MenuKeys`).
     #[cfg(target_os = "macos")]
     pub(super) menu_keys: Option<crate::macos_app::MenuKeys>,
-    /// The application's delegate, which AppKit holds weakly: it puts each
+    /// The application's delegate, which `AppKit` holds weakly: it puts each
     /// request to quit to Lisp (`crate::app_quit`).
     #[cfg(target_os = "macos")]
     pub(super) quit_delegate: Option<objc2::rc::Retained<crate::macos_app::QuitDelegate>>,

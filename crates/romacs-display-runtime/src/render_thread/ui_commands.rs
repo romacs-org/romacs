@@ -24,7 +24,7 @@ impl RenderApp {
 #[cfg(target_os = "macos")]
 impl RenderApp {
     /// Lisp ended the platform's request to quit without ending the
-    /// session: AppKit's waiting `terminate:` is refused.
+    /// session: `AppKit`'s waiting `terminate:` is refused.
     fn decline_quit(&self) {
         if let Some(delegate) = &self.quit_delegate {
             delegate.decline();

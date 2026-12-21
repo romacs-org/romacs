@@ -83,10 +83,10 @@ pub(super) struct StartingApp {
     quit_wait: Option<QuitWait>,
 }
 
-/// What ends the session inside AppKit's wait on a request to quit.
+/// What ends the session inside `AppKit`'s wait on a request to quit.
 #[cfg(target_os = "macos")]
 struct QuitWait {
-    /// AppKit's application delegate, which knows whether AppKit waits.
+    /// `AppKit`'s application delegate, which knows whether `AppKit` waits.
     delegate: objc2::rc::Retained<crate::macos_app::QuitDelegate>,
     /// The session's end, which the loop's own end takes otherwise.
     end: Rc<Cell<Option<SessionEnd>>>,
@@ -164,7 +164,7 @@ impl StartingApp {
         }
     }
 
-    /// AppKit waits on Lisp's answer to a request to quit in a loop of its
+    /// `AppKit` waits on Lisp's answer to a request to quit in a loop of its
     /// own, which winit's exit does not end and the event loop cannot
     /// return through. A loop told to exit meanwhile ends the session from
     /// there, through the session's own end, and the process's end answers

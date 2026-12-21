@@ -49,7 +49,7 @@ impl RasterizedWindowIcon {
             .map(Into::into)
     }
 
-    /// The icon as a PNG file's bytes, as AppKit reads an image.
+    /// The icon as a PNG file's bytes, as `AppKit` reads an image.
     #[cfg(target_os = "macos")]
     pub(crate) fn png(&self) -> Option<Vec<u8>> {
         let size = resvg::tiny_skia::IntSize::from_wh(self.width(), self.height())?;
@@ -154,12 +154,16 @@ impl WindowIconService {
         let _ = display;
     }
 
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(clippy::unused_self, reason = "Linux tears down its Wayland toplevel icon service")
+    )]
     pub(crate) fn shutdown(&mut self) {
         #[cfg(target_os = "linux")]
         self.wayland.shutdown();
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 #[path = "tests/window_icon_test.rs"]
 mod tests;
