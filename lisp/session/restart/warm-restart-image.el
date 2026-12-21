@@ -13,6 +13,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(defvar desktop-locals-to-save)
 (declare-function romacs--session-image-read "session_image.rs" (file))
 
 ;;;; The protocol packages use
@@ -43,9 +44,8 @@ session that is no buffer (romacs-live.el's ledger of live files).")
   "Non-nil while a reset writes its image (`romacs-session-reset'):
 `buffers' carries the file buffers and their windows, `unsaved' only
 the buffers holding unsaved text; neither carries the kill ring,
-registers, histories, `warm-restart-globals' or any image part.  A
-buffer a package restores (an agent's chat) is carried either way: what
-it shows lives outside the session.")
+registers or any image part.  A buffer a package restores (an agent's
+chat) is carried either way: what it shows lives outside the session.")
 
 (defvar warm-restart-blocker-functions nil
   "Abnormal hook naming why the current buffer cannot be handed over now.
@@ -59,9 +59,10 @@ carried anyway.")
 
 (defvar-local warm-restart-unsaved-data-function nil
   "A function returning the text typed in this buffer and saved nowhere else.
-It returns nil or a blank string when there is none.  For a buffer its package carries
-as data (`desktop-save-buffer'), which no `buffer-modified-p' speaks for:
-a crash of the session restoring it gives this text back.")
+It returns nil or a blank string when there is none.  For a buffer its
+package carries as data (`desktop-save-buffer'), which no
+`buffer-modified-p' speaks for: a crash of the session restoring it gives
+this text back.")
 
 (defvar-local warm-restart-buffer-id nil
   "This buffer's identity in session images, made at its first image:
@@ -143,6 +144,19 @@ one over the transcript."
 (defun warm-restart--transcript-name-p (name)
   "Whether NAME is a transcript's (`warm-restart--transcript-name')."
   (string-match-p " (transcript)\\(<[0-9]+>\\)?\\'" name))
+
+;;;; What of a buffer is data
+
+(defun warm-restart--package-locals (locals)
+  "The entries of LOCALS, (VAR . VALUE), that are a buffer's data: a
+companion's or a transcript's header, and, where its package made
+`desktop-locals-to-save' local, that and what the package added to it.
+The rest are settings, which only an older image carries."
+  (let ((added (seq-difference (alist-get 'desktop-locals-to-save locals)
+                               (default-value 'desktop-locals-to-save))))
+    (seq-filter (lambda (cell)
+                  (memq (car cell) (append '(header-line-format buffer-offer-save desktop-locals-to-save) added)))
+                locals)))
 
 ;;;; Portable data
 
@@ -273,8 +287,8 @@ after the build that stopped writing them."
                                                      r
                                                    (thread-first (copy-sequence r)
                                                                  (plist-put :strategy 'text) (plist-put :companion (plist-get r :copy-of))
-                                                                 (plist-put :mode 'fundamental-mode) (plist-put :library nil)
-                                                                 (plist-put :minor-modes nil) (plist-put :modified t)
+                                                                 (plist-put :mode 'fundamental-mode) (plist-put :minor-modes nil)
+                                                                 (plist-put :modified t)
                                                                  (plist-put :locals (append (plist-get r :locals)
                                                                                             (list (cons 'header-line-format
                                                                                                         (format "Text of %s, its secrets starred"

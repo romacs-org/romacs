@@ -7,14 +7,20 @@
 
 ;;; Commentary:
 
-;; A session image is the Lisp-visible state a user made: buffers with
-;; their unsaved text, point, mark, narrowing, undo and modes; the window
-;; layout of each frame; the kill ring, registers, minibuffer histories and
-;; `warm-restart-globals'.  A new process, of this build or a newer one,
-;; reads it after its own init and recreates that state; all code comes
-;; from the new build.  Unsaved text always travels in the image, so a
-;; restart never loses it: a restore that fails keeps the image and says
+;; A session image is the work a user has open: buffers with their unsaved
+;; text, point, mark, narrowing and undo; the window layout of each frame;
+;; the kill ring and registers.  A new process, of this build or a newer
+;; one, reads it after its own init and recreates that state; all code
+;; comes from the new build.  Unsaved text always travels in the image, so
+;; a restart never loses it: a restore that fails keeps the image and says
 ;; where it is.
+;;
+;; How a buffer behaves is not in it: the new session's init and mode hooks
+;; decide that, so a restarted session is the one its init makes.  A file
+;; gets its mode from `normal-mode'; a buffer without one keeps its major
+;; mode when the new session defines it, and is plain text otherwise.
+;; Histories and recent files are savehist's and recentf's, which save them
+;; as this process ends.
 ;;
 ;; `romacs-restart' writes an image, ends this process and starts the next
 ;; one with `--restore IMAGE'.  `warm-restart-plan' says, as data, what an
@@ -33,6 +39,10 @@
 ;;   carry a buffer as its package's own data instead of its text;
 ;;   `warm-restart-unsaved-data-function' (buffer-local) says what of it a
 ;;   user typed and nothing else holds.
+;; - A package whose buffer is carried as text but has data of its own (a
+;;   mail draft's transport) makes `desktop-locals-to-save' buffer-local and
+;;   adds its variables; they are carried, and so are its minor modes with
+;;   a `desktop-minor-mode-handlers' entry, restored through it.
 ;; - A handler that would attach live resources checks
 ;;   `warm-restart-passive' and defers to `warm-restart-activate-functions',
 ;;   which run once every buffer exists.
@@ -69,25 +79,7 @@
 (declare-function romacs-agent-mark "romacs-agent-core" (id kind on))
 (declare-function romacs-agent-id "romacs-agent-core" (session))
 
-(defvar savehist-minibuffer-history-variables)
-(defvar savehist-additional-variables)
-
 (defvar romacs-keeper-restarting)
-
-(defcustom warm-restart-globals '(recentf-list)
-  "Global variables carried in images besides the kill ring, registers and
-the minibuffer histories."
-  :group 'warm-restart
-  :type '(repeat variable))
-
-(defcustom warm-restart-history-variables
-  '(minibuffer-history extended-command-history file-name-history
-    buffer-name-history query-replace-history regexp-history
-    read-expression-history shell-command-history search-ring
-    regexp-search-ring command-history)
-  "History variables carried besides savehist's own lists."
-  :group 'warm-restart
-  :type '(repeat variable))
 
 ;;;; Planning and writing a session
 
@@ -120,44 +112,16 @@ nil when it cannot be carried, or is a secret."
                           (marker-position value))))))
         (t (let ((value (warm-restart--strip value))) (and (warm-restart--portable-p value) value)))))
 
-(defconst warm-restart--credentials
-  '(password-data auth-source-netrc-cache auth-source--session-nonce epa-file-passphrase-alist
-    plstore-passphrase-alist url-http-real-basic-auth-storage url-http-proxy-basic-auth-storage url-digest-auth-storage
-    mail-source-password-cache romacs-pass--copies)
-  "Caches of credentials: never in an image, whoever lists them.")
-
-(defun warm-restart--variables (variables)
-  "(VAR . VALUE) for each bound VARIABLES whose value is data, and the
-names of those that are not.  A cache of credentials is neither
-\(`warm-restart--credentials')."
-  (let (carried lost)
-    (dolist (var (delete-dups (copy-sequence variables)))
-      (when (and (symbolp var) (boundp var) (not (memq var warm-restart--credentials)))
-        (let ((value (warm-restart--strip (symbol-value var))))
-          (if (warm-restart--portable-p value) (push (cons var value) carried) (push var lost)))))
-    (cons (nreverse carried) (nreverse lost))))
-
-(defun warm-restart--history-variables ()
-  "Every minibuffer history variable carried."
-  (append (bound-and-true-p savehist-minibuffer-history-variables)
-          (bound-and-true-p savehist-additional-variables)
-          warm-restart-history-variables))
-
 (defun warm-restart--globals ()
   "The session-wide part of an image, and what of it is lost.
 The kill ring's secrets (`warm-restart--secret-p') are left out."
   (let ((registers (mapcar (lambda (cell) (cons (car cell) (warm-restart--register (cdr cell)))) register-alist))
-        (histories (warm-restart--variables (warm-restart--history-variables)))
-        (globals (warm-restart--variables warm-restart-globals))
         (kills (seq-remove #'warm-restart--secret-p kill-ring)))
     (list :kill-ring (mapcar #'substring-no-properties kills)
           :yank-index (- (length kills) (length (seq-remove #'warm-restart--secret-p kill-ring-yank-pointer)))
           :registers (cl-remove-if-not #'cdr registers)
-          :histories (car histories) :globals (car globals)
-          :lost (append (cl-loop for (char . value) in registers unless value
-                                 collect (list :register char :reason "not data"))
-                        (mapcar (lambda (var) (list :variable var :reason "value is not data"))
-                                (append (cdr histories) (cdr globals)))))))
+          :lost (cl-loop for (char . value) in registers unless value
+                         collect (list :register char :reason "not data")))))
 
 (defun warm-restart--omissions (plan records globals)
   "List what PLAN, RECORDS and GLOBALS leave out of the image."

@@ -5,10 +5,11 @@
 ;;; Commentary:
 ;; `wrt-make' builds a session in DIR (the test's private directory): file
 ;; buffers modified, narrowed, renamed and unibyte, an indirect view, a
-;; text buffer with hard newlines and a local fill column, undo, a split
-;; window layout, registers, the kill ring, histories, recentf, a process
-;; and a regenerable view, and a handler-owned buffer that attaches only
-;; at activation.  `wrt-observe' prints what a restore must reproduce.
+;; text buffer with hard newlines, undo, a split window layout, registers,
+;; the kill ring, a process and a regenerable view, and a handler-owned
+;; buffer that attaches only at activation.  `wrt-observe' prints what a
+;; restore must reproduce.  `wrt-histories' prints what savehist and
+;; recentf save for the next session, `wrt-search' having filled them.
 
 ;;; Code:
 
@@ -57,8 +58,7 @@
     (with-current-buffer (make-indirect-buffer a "a-view")
       (widen) (narrow-to-region 7 18) (goto-char 9))
     (with-current-buffer notes
-      (text-mode) (setq default-directory "/tmp/") (setq-local fill-column 50)
-      (auto-fill-mode 1) (use-hard-newlines 1 'never)
+      (text-mode) (setq default-directory "/tmp/") (use-hard-newlines 1 'never)
       (insert "para one") (newline) (insert "para two") (insert (string #x3fff80 #x41))
       (goto-char 4))
     ;; A deleted hard newline, which undo must bring back hard.
@@ -91,14 +91,28 @@
     (set-register ?n 42)
     (set-register ?p (with-current-buffer b (copy-marker 50)))
     (set-register ?q (with-current-buffer notes (copy-marker 3)))
-    (window-configuration-to-register ?w)
-    (setq minibuffer-history '("one" "two") file-name-history '("/x/y"))
-    (defvar wrt-history nil)
-    (setq wrt-history '("h1" "h2"))
-    (defvar savehist-additional-variables nil)
-    (add-to-list 'savehist-additional-variables 'wrt-history)
-    (defvar recentf-list nil)
-    (setq recentf-list (list (expand-file-name "a.txt" dir) (expand-file-name "b.txt" dir)))))
+    (window-configuration-to-register ?w)))
+
+(defvar recentf-list)
+(defun wrt-histories-start (&optional init)
+  "Turn on Romacs's defaults, run INIT, a form, and set what waits for the
+first idle moment, as an interactive session does."
+  (require 'romacs-defaults)
+  (romacs-defaults-start nil)
+  (eval init t)
+  (romacs-defaults--set-pending))
+
+(defun wrt-search (dir)
+  "Use the histories and visit a file in DIR, as a user does."
+  (dolist (history '(minibuffer-history file-name-history extended-command-history))
+    (let ((minibuffer-history-variable history)) (savehist-minibuffer-hook))
+    (set history (list (format "%s-used" history))))
+  (setq search-ring '("searched λ") regexp-search-ring '("re.*") command-history '((forward-char 3)))
+  (find-file-noselect (wrt-file dir "recent.txt" "seen\n")))
+
+(defun wrt-histories ()
+  (list minibuffer-history file-name-history extended-command-history search-ring regexp-search-ring command-history
+        (mapcar #'file-name-nondirectory (bound-and-true-p recentf-list))))
 
 (defun wrt-buffer (name)
   (let ((b (get-buffer name)))
@@ -111,8 +125,7 @@
                    :modified (and (buffer-modified-p) t) :mode major-mode :read-only buffer-read-only
                    :file (and buffer-file-name (file-name-nondirectory buffer-file-name))
                    :base (and (buffer-base-buffer) (buffer-name (buffer-base-buffer)))
-                   :directory default-directory :fill-column fill-column
-                   :auto-fill (and auto-fill-function t)
+                   :directory default-directory
                    :hard (save-restriction (widen) (cl-loop for pos from (point-min) below (point-max)
                                                             when (get-text-property pos 'hard) collect pos))
                    :undo-entries (if (listp buffer-undo-list) (length (delq nil (copy-sequence buffer-undo-list))) buffer-undo-list))))))
@@ -129,9 +142,7 @@
         :kill-ring (mapcar #'substring-no-properties kill-ring) :yank (substring-no-properties (car kill-ring-yank-pointer))
         :registers (list (get-register ?t) (get-register ?n)
                          (let ((p (get-register ?p))) (if (markerp p) (list (buffer-name (marker-buffer p)) (marker-position p)) p))
-                         (let ((q (get-register ?q))) (and (markerp q) (list (buffer-name (marker-buffer q)) (marker-position q)))))
-        :histories (list minibuffer-history file-name-history (bound-and-true-p wrt-history))
-        :recentf (mapcar #'file-name-nondirectory (bound-and-true-p recentf-list))))
+                         (let ((q (get-register ?q))) (and (markerp q) (list (buffer-name (marker-buffer q)) (marker-position q)))))))
 
 (defun wrt-undo (name)
   "Undo NAME's last change group as `undo' does, past the boundary that

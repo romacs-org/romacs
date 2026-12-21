@@ -117,6 +117,11 @@ GNU's, which `romacs-defaults-mode' off gives back."
 (defconst romacs-defaults--session-options '(savehist-file save-place-file recentf-save-file)
   "Options of the libraries above whose standard value names a per-user file.")
 
+(defconst romacs-defaults--histories '(search-ring regexp-search-ring command-history)
+  "Histories `savehist-mode' saves too, which it lists only once a
+minibuffer reads with them.  Not `savehist-additional-variables': any
+there stops it from merging what another session saved.")
+
 (defgroup romacs-defaults nil
   "Romacs's interactive defaults."
   :group 'environment)
@@ -314,6 +319,18 @@ setting's, keeps its value."
     (display-line-numbers-mode 1)
     (setq romacs-defaults--numbered t)))
 
+(defun romacs-defaults--secret-p (entry)
+  "Whether ENTRY, of a history, holds text marked `romacs-secret'."
+  (cond ((stringp entry) (text-property-not-all 0 (length entry) 'romacs-secret nil entry))
+        ((proper-list-p entry) (seq-some #'romacs-defaults--secret-p entry))))
+
+(defun romacs-defaults--forget-secrets ()
+  "Drop from the histories about to be saved each entry holding a secret,
+such as a password yanked into a search."
+  (dolist (history savehist-minibuffer-history-variables)
+    (when (and (boundp history) (seq-some #'romacs-defaults--secret-p (symbol-value history)))
+      (set history (seq-remove #'romacs-defaults--secret-p (symbol-value history))))))
+
 (defun romacs-defaults--line-numbers-off ()
   "Leave `prog-mode-hook', and turn off the numbers it turned on."
   (remove-hook 'prog-mode-hook #'romacs-defaults--line-numbers)
@@ -341,13 +358,17 @@ off the disk (lisp/session/romacs-ram-files.el); a buffer turning
 `auto-save-mode' on gets the auto-save directory made.  Off, each option
 has its GNU standard value again, unless it was given another value while
 the mode was on.  An interactive session turns this on before the user's
-init, unless started with -Q."
+init, unless started with -Q.  `savehist-mode' saves the search rings and
+`command-history' too (`romacs-defaults--histories'), and no secret."
   :global t
   :group 'romacs-defaults
   (if romacs-defaults-mode
       (progn (romacs-defaults--apply romacs-defaults-settings)
              (when (eq (lookup-key ctl-x-map "m") 'compose-mail)
                (define-key ctl-x-map "m" #'romacs-mail))
+             (setq savehist-minibuffer-history-variables
+                   (seq-union savehist-minibuffer-history-variables romacs-defaults--histories))
+             (add-hook 'savehist-save-hook #'romacs-defaults--forget-secrets)
              (add-hook 'prog-mode-hook #'romacs-defaults--line-numbers)
              (add-hook 'find-file-hook #'romacs-ram-files-keep-off-disk)
              (add-hook 'after-change-major-mode-hook #'romacs-ram-files-keep-off-disk)
@@ -355,6 +376,7 @@ init, unless started with -Q."
     (romacs-defaults--line-numbers-off)
     (when (eq (lookup-key ctl-x-map "m") #'romacs-mail)
       (define-key ctl-x-map "m" 'compose-mail))
+    (remove-hook 'savehist-save-hook #'romacs-defaults--forget-secrets)
     (remove-hook 'find-file-hook #'romacs-ram-files-keep-off-disk)
     (remove-hook 'after-change-major-mode-hook #'romacs-ram-files-keep-off-disk)
     (remove-hook 'auto-save-mode-hook #'romacs-defaults--auto-save-directory)

@@ -4,14 +4,21 @@
 (require 'ert)
 (require 'warm-restart)
 
+(defvar warm-restart-recapture-tests--note nil)
+(define-minor-mode warm-restart-recapture-tests-mode "A package's mode, with a desktop handler.")
+
 (ert-deftest warm-restart-recaptures-pending-modes-with-current-text ()
   (let* ((name (generate-new-buffer-name "wr-unvisited"))
          (buffers (make-hash-table :test #'equal))
          (warm-restart-directory (make-temp-file "wr-repeat-" t))
-         (desktop-locals-to-save '(fill-column))
+         (desktop-minor-mode-handlers
+          (cons (cons 'warm-restart-recapture-tests-mode (lambda (_) (warm-restart-recapture-tests-mode 1)))
+                desktop-minor-mode-handlers))
          (record (list :strategy 'text :name name :id "hidden" :blob 0 :point 1
-                       :directory default-directory :mode 'emacs-lisp-mode :library "elisp-mode"
-                       :minor-modes '(auto-fill-mode) :locals '((fill-column . 51)))))
+                       :directory default-directory :mode 'emacs-lisp-mode
+                       :minor-modes '(warm-restart-recapture-tests-mode)
+                       :locals '((desktop-locals-to-save warm-restart-recapture-tests--note)
+                                 (warm-restart-recapture-tests--note . "its package's")))))
     (unwind-protect
         (progn
           (let ((warm-restart--defer t))
@@ -26,8 +33,8 @@
               (warm-restart-restore-image image)))
           (with-current-buffer name
             (should (eq major-mode 'emacs-lisp-mode))
-            (should auto-fill-function)
-            (should (= fill-column 51))
+            (should warm-restart-recapture-tests-mode)
+            (should (equal warm-restart-recapture-tests--note "its package's"))
             (should (equal (buffer-string) "abcd"))
             (should (= (point) 5))))
       (when-let* ((buffer (get-buffer name)))

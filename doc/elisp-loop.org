@@ -188,7 +188,8 @@ is dropped as landed, and one whose base the new build changed is dropped
 as superseded; the report says which.
 
 =romacs-session-reset= restarts onto the installed build with a fresh
-session: no live files, kill ring, registers, histories or kept globals.
+session: no live files, kill ring or registers. Histories and recent files
+stay, as =savehist-mode= and =recentf-mode= keep them across any exit.
 Unsaved text is carried, as every restart carries it, and so are agent
 sessions and the keeper's terminals, which are your work outside the
 session. With a prefix argument the file buffers and their windows are

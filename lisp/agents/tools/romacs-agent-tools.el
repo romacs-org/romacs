@@ -673,9 +673,9 @@ checks that failed and the verdict (verified, rolled-back, rollback-failed)."
 and its agent sessions: after an install, the new build runs. target is a build directory (one holding \
 romacs-vm-gui and lisp, e.g. the launcher's current) or a binary; omitted, the session's restart \
 command or its own binary. fresh true makes it a reset (romacs-session-reset): onto the installed build \
-when target is omitted, carrying no live Lisp files, kill ring, registers, histories or kept globals, only \
-unsaved text and agent sessions; keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is BLOCKED (unsaved work that cannot be \
-carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \
+when target is omitted, carrying no live Lisp files, kill ring or registers, only unsaved text and agent sessions; \
+keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is \
+BLOCKED (unsaved work that cannot be carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \
 to expiry seconds (default 900). The same supervised restart as romacs_restart, whose verdict this session is \
 told."
  (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number")

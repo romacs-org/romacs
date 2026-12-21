@@ -692,19 +692,20 @@ command names or one beside the runtime."
 ;;;###autoload
 (defun romacs-session-reset (&optional keep-buffers)
   "Restart onto the installed build with a fresh session: its image and
-init only, no live files (`romacs-live-ledger'), kill ring, registers,
-histories or kept globals; the content store loses what no session needs
-\(`romacs-live-prune-store').  Unsaved text is carried, as every restart
-carries it, and so are agent sessions and the keeper's terminals, the
-user's work outside the session.  With a prefix argument, KEEP-BUFFERS:
-the file buffers and their windows too.  The same supervised restart as
+init only, no live files (`romacs-live-ledger'), kill ring or registers;
+histories and recent files are savehist's and recentf's, and stay.  The
+content store loses what no session needs (`romacs-live-prune-store').
+Unsaved text is carried, as every restart carries it, and so are agent
+sessions and the keeper's terminals, the user's work outside the session.
+With a prefix argument, KEEP-BUFFERS: the file buffers and their windows
+too.  The same supervised restart as
 `romacs-restart', once the editor is idle (`warm-restart-request')."
   (interactive (list current-prefix-arg))
   (require 'warm-restart)
   (let ((target (romacs-session-reset-target))
         (live (length (plist-get romacs-live-ledger :entries))))
     (when (or (not (called-interactively-p 'any))
-              (yes-or-no-p (format "Reset onto %s%s, dropping histories and the kill ring%s? "
+              (yes-or-no-p (format "Reset onto %s%s, dropping the kill ring and registers%s? "
                                    (abbreviate-file-name target)
                                    (if (> live 0) (format " without its %d live files" live) "")
                                    (if keep-buffers "" " and every buffer but unsaved ones"))))

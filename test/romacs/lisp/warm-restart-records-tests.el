@@ -1,0 +1,230 @@
+;;; warm-restart-records-tests.el --- An image holds the user's work, not settings -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+;; The new session's init and mode hooks decide how a restored buffer
+;; behaves; the image says which buffer, its text and where the user was.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'recentf)
+(require 'warm-restart)
+
+(defvar savehist-additional-variables)
+(defvar romacs-progress-state)
+(defvar warm-restart-records-tests--setting nil)
+(defvar warm-restart-records-tests--note nil "What the test package keeps for its buffer.")
+
+(define-derived-mode warm-restart-records-tests-old-mode text-mode "Old")
+(define-derived-mode warm-restart-records-tests-new-mode text-mode "New")
+
+(defun warm-restart-records-tests--kill (name)
+  (when-let* ((buffer (get-buffer name)))
+    (with-current-buffer buffer (set-buffer-modified-p nil))
+    (kill-buffer buffer)))
+
+(defmacro warm-restart-records-tests--with (names &rest body)
+  "Run BODY with an image directory `dir' of its own, then kill NAMES."
+  (declare (indent 1))
+  `(let* ((dir (make-temp-file "romacs-wr-records-" t))
+          (warm-restart-directory (expand-file-name "images/" dir))
+          (process-environment (cons (concat "XDG_STATE_HOME=" dir) process-environment))
+          (romacs-progress-state nil))
+     (unwind-protect (progn ,@body)
+       (mapc #'warm-restart-records-tests--kill ,names)
+       (delete-directory dir t))))
+
+(defun warm-restart-records-tests--restart (names &optional unseen)
+  "Write this session's image, end the buffers NAMES, and restore it, waking
+each buffer after when UNSEEN; the report."
+  (let ((image (warm-restart-write)))
+    (mapc #'warm-restart-records-tests--kill names)
+    (let ((report (let ((warm-restart--defer unseen)) (warm-restart-restore-image image))))
+      (when unseen (mapc (lambda (name) (warm-restart--wake (get-buffer name))) names))
+      report)))
+
+(ert-deftest warm-restart-records-a-files-mode-is-the-new-sessions ()
+  ;; Its name maps to another mode now, and one picked by hand goes too.
+  (dolist (unseen '(nil t))
+    (dolist (edited '(nil t))
+      (warm-restart-records-tests--with '("a.wrrec" "b.wrrec")
+        (let ((auto-mode-alist (cons '("\\.wrrec\\'" . warm-restart-records-tests-old-mode) auto-mode-alist)))
+          (dolist (name '("a.wrrec" "b.wrrec"))
+            (write-region "on disk\n" nil (expand-file-name name dir) nil 'silent)
+            (find-file-noselect (expand-file-name name dir)))
+          (with-current-buffer "b.wrrec" (prog-mode))
+          (when edited (dolist (name '("a.wrrec" "b.wrrec")) (with-current-buffer name (insert "typed ")))))
+        (let* ((auto-mode-alist (cons '("\\.wrrec\\'" . warm-restart-records-tests-new-mode) auto-mode-alist))
+               (report (warm-restart-records-tests--restart '("a.wrrec" "b.wrrec") unseen)))
+          (should-not (plist-get report :problems))
+          (dolist (name '("a.wrrec" "b.wrrec"))
+            (with-current-buffer name
+              (should (eq major-mode 'warm-restart-records-tests-new-mode))
+              (should (equal (buffer-string) (if edited "typed on disk\n" "on disk\n")))
+              (should (eq (buffer-modified-p) edited)))))))))
+
+(ert-deftest warm-restart-records-a-binary-file-keeps-its-files-mode ()
+  ;; Its buffer is unibyte, as one visited literally is, which has none.
+  (dolist (unseen '(nil t))
+    (dolist (edited '(nil t))
+      (warm-restart-records-tests--with '("pic.wrbin" "raw.wrbin")
+        (let ((auto-mode-alist (cons '("\\.wrbin\\'" . warm-restart-records-tests-new-mode) auto-mode-alist))
+              (file-coding-system-alist (cons '("\\.wrbin\\'" . no-conversion) file-coding-system-alist))
+              (bytes (unibyte-string 137 80 200 10)))
+          (dolist (name '("pic.wrbin" "raw.wrbin"))
+            (let ((coding-system-for-write 'no-conversion))
+              (write-region bytes nil (expand-file-name name dir) nil 'silent)))
+          (find-file-noselect (expand-file-name "pic.wrbin" dir))
+          (find-file-noselect (expand-file-name "raw.wrbin" dir) nil t)
+          (when edited (dolist (name '("pic.wrbin" "raw.wrbin")) (with-current-buffer name (insert "x"))))
+          (should-not (plist-get (warm-restart-records-tests--restart '("pic.wrbin" "raw.wrbin") unseen) :problems))
+          (pcase-dolist (`(,name ,mode ,literal) '(("pic.wrbin" warm-restart-records-tests-new-mode nil)
+                                                   ("raw.wrbin" fundamental-mode t)))
+            (with-current-buffer name
+              (should (eq major-mode mode))
+              (should (eq (bound-and-true-p find-file-literally) literal))
+              (should-not enable-multibyte-characters)
+              (should (equal (buffer-string) (if edited (concat "x" bytes) bytes))))))))))
+
+(defun warm-restart-records-tests--settings (fresh)
+  "Check that no setting comes back from an image of kind FRESH, of a
+file or of a buffer without one."
+  (warm-restart-records-tests--with '("set.txt" "wr-set-notes")
+    (let ((file (expand-file-name "set.txt" dir)))
+      (write-region "on disk\n" nil file nil 'silent)
+      (dolist (buffer (list (find-file-noselect file) (get-buffer-create "wr-set-notes")))
+        (with-current-buffer buffer
+          (text-mode)
+          (insert "typed ")
+          (setq-local fill-column 99 tab-width 3)
+          (visual-line-mode 1)))
+      (let ((warm-restart-fresh fresh))
+        (warm-restart-records-tests--restart '("set.txt" "wr-set-notes")))
+      (dolist (name '("set.txt" "wr-set-notes"))
+        (with-current-buffer name
+          (should (string-prefix-p "typed " (buffer-string)))
+          (should-not visual-line-mode)
+          (should (= fill-column (default-value 'fill-column)))
+          (should (= tab-width (default-value 'tab-width))))))))
+
+(ert-deftest warm-restart-records-settings-are-the-new-sessions ()
+  (warm-restart-records-tests--settings nil))
+
+(ert-deftest warm-restart-records-a-reset-carries-no-settings ()
+  (dolist (fresh '(buffers unsaved))
+    (warm-restart-records-tests--settings fresh)))
+
+(ert-deftest warm-restart-records-variables-are-the-new-sessions ()
+  ;; What savehist saves is savehist's, and recentf's list recentf's.
+  (warm-restart-records-tests--with nil
+    (let ((savehist-additional-variables '(warm-restart-records-tests--setting))
+          (warm-restart-records-tests--setting "old") (minibuffer-history '("old")) (recentf-list '("/old")))
+      (let ((image (warm-restart-write)))
+        (with-temp-buffer
+          (insert-file-contents-literally image)
+          (should-not (search-forward "\"old\"" nil t)))
+        (setq warm-restart-records-tests--setting "new" minibuffer-history '("new") recentf-list '("/new"))
+        (warm-restart-restore-image image))
+      (should (equal warm-restart-records-tests--setting "new"))
+      (should (equal minibuffer-history '("new")))
+      (should (equal recentf-list '("/new"))))))
+
+(ert-deftest warm-restart-records-a-restore-reorders-no-recent-file ()
+  ;; A file brought back is not one just opened: recentf's list, which its
+  ;; own file kept, stays, with a file closed since still first.
+  (dolist (unseen '(nil t))
+    (warm-restart-records-tests--with '("recent.txt")
+      (let ((file (expand-file-name "recent.txt" dir)) (recentf-list nil)
+            (find-file-hook '(recentf-track-opened-file)))
+        (write-region "seen" nil file nil 'silent)
+        (find-file-noselect file)
+        (should (= (length recentf-list) 1))
+        (let ((saved (cons "/closed-later" recentf-list)))
+          (setq recentf-list saved)
+          (warm-restart-records-tests--restart '("recent.txt") unseen)
+          (should (equal recentf-list saved)))))))
+
+(ert-deftest warm-restart-records-an-undefined-mode-is-text-and-named ()
+  ;; The new session has no such mode: its text comes back plain, the
+  ;; report says so, no library is loaded for it, and the image goes.
+  (warm-restart-records-tests--with '("wr-gone-mode")
+    (let ((library (expand-file-name "wr-records-gone.el" dir)) (load-path (cons dir load-path)))
+      (with-temp-file library
+        (insert "(define-derived-mode wr-records-gone-mode text-mode \"Gone\")\n(provide 'wr-records-gone)\n"))
+      (load library nil t)
+      (with-current-buffer (get-buffer-create "wr-gone-mode") (funcall 'wr-records-gone-mode) (insert "kept"))
+      (let ((image (warm-restart-write)))
+        (warm-restart-records-tests--kill "wr-gone-mode")
+        (fmakunbound 'wr-records-gone-mode)
+        (setq features (delq 'wr-records-gone features))
+        (let ((report (warm-restart-restore-image image)))
+          (should-not (featurep 'wr-records-gone))
+          (with-current-buffer "wr-gone-mode"
+            (should (eq major-mode 'fundamental-mode))
+            (should (equal (buffer-string) "kept")))
+          (should (cl-some (lambda (p) (and (equal (plist-get p :buffer) "wr-gone-mode")
+                                            (string-search "wr-records-gone-mode" (plist-get p :reason))))
+                           (plist-get report :problems)))
+          (should-not (file-exists-p (plist-get report :file))))))))
+
+(ert-deftest warm-restart-records-an-older-images-settings-are-ignored ()
+  (warm-restart-records-tests--with '("wr-older")
+    (let ((image (expand-file-name "older.image" dir)) (stage (get-buffer-create " wr-older-stage"))
+          (minibuffer-history '("new")) (warm-restart-records-tests--setting "new"))
+      (with-current-buffer stage (insert "text"))
+      (romacs--session-image-write
+       image
+       (warm-restart--print
+        (list :schema warm-restart--schema :transcripts t
+              :buffers (list (list :id "o" :name "wr-older" :strategy 'text :mode 'text-mode :library "no-such-library"
+                                   :directory "/" :point 3 :modified t :blob 0
+                                   :hash (with-current-buffer stage (buffer-hash)) :size (buffer-size stage)
+                                   :minor-modes '(visual-line-mode) :locals '((fill-column . 99) (truncate-lines . t))))
+              :histories '((minibuffer-history "old")) :globals '((warm-restart-records-tests--setting . "old"))))
+       (list stage))
+      (kill-buffer stage)
+      (should-not (plist-get (warm-restart-restore-image image) :problems))
+      (should (equal minibuffer-history '("new")))
+      (should (equal warm-restart-records-tests--setting "new"))
+      (with-current-buffer "wr-older"
+        (should (eq major-mode 'text-mode))
+        (should (= (point) 3))
+        (should-not visual-line-mode)
+        (should-not (local-variable-p 'fill-column))
+        (should-not (local-variable-p 'truncate-lines))))))
+
+(define-minor-mode warm-restart-records-tests-package-mode "A package's mode, with a desktop handler.")
+
+(ert-deftest warm-restart-records-a-packages-own-data-comes-back ()
+  ;; A package that makes `desktop-locals-to-save' local says what of its
+  ;; buffer is data: the variables it adds and its modes with a handler.
+  (let ((desktop-minor-mode-handlers
+         (cons (cons 'warm-restart-records-tests-package-mode
+                     (lambda (locals)
+                       (warm-restart-records-tests-package-mode 1)
+                       (setq-local warm-restart-records-tests--setting
+                                   (alist-get 'warm-restart-records-tests--note locals))))
+               desktop-minor-mode-handlers)))
+    (warm-restart-records-tests--with '("wr-package")
+      (with-current-buffer (get-buffer-create "wr-package")
+        (text-mode)
+        (insert "draft")
+        (setq-local warm-restart-records-tests--note "for whom" fill-column 99)
+        (setq-local desktop-locals-to-save (cons 'warm-restart-records-tests--note desktop-locals-to-save))
+        (warm-restart-records-tests-package-mode 1)
+        (visual-line-mode 1))
+      ;; Twice: the restored buffer still says what is its package's.
+      (dotimes (_ 2)
+        (warm-restart-records-tests--restart '("wr-package"))
+        (with-current-buffer "wr-package"
+          (should warm-restart-records-tests-package-mode)
+          (should (equal warm-restart-records-tests--note "for whom"))
+          (should (equal warm-restart-records-tests--setting "for whom"))
+          (should-not visual-line-mode)
+          (should-not (local-variable-p 'fill-column)))))))
+
+(provide 'warm-restart-records-tests)
+;;; warm-restart-records-tests.el ends here
