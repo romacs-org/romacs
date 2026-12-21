@@ -47,15 +47,17 @@ put it."
     (should (equal prefixes '("> " ">" " > " ">  " "")))))
 
 (ert-deftest romacs-markdown-code-point-offset-deep-row-irregular-prefixes ()
-  ;; A line far down a block whose lines carry prefixes of mixed widths.
+  ;; A line far down a block whose lines carry prefixes of mixed widths:
+  ;; 2+1+1+3+2 up to point's line, unlike a constant width (10) or the
+  ;; prefixes one line on (8).
   (let ((result (romacs-markdown-code-point-offset-tests--finish
-                    "> ```py\n> a = 1\n>b = 2\n > c = 3\n> d = 4\n> e = |5\n> f = 6\n> ```\n"
+                    "> ```py\n> a = 1\n>b = 2\n>c = 3\n > d = 4\n> e = |5\n>f = 6\n> ```\n"
                   (goto-char (point-min))
                   (end-of-line)
                   (insert "00")
                   (search-forward "e = "))))
     (should (equal (car result)
-                   "> ```py\n> a = 100\n>b = 2\n > c = 3\n> d = 4\n> e = 5\n> f = 6\n> ```\n"))
+                   "> ```py\n> a = 100\n>b = 2\n>c = 3\n > d = 4\n> e = 5\n>f = 6\n> ```\n"))
     (should (equal (romacs-markdown-code-point-offset-tests--at result) "5"))))
 
 (ert-deftest romacs-markdown-code-point-offset-end-of-code ()
@@ -71,7 +73,8 @@ put it."
                   (erase-buffer)
                   (insert "x = 1\n\ny = 2"))))
     (should (equal (car result) "> ```py\n> x = 1\n>\n> y = 2\n> ```\n"))
-    (should (equal (romacs-markdown-code-point-offset-tests--at result) "")))
+    ;; Right after "y = 2".
+    (should (= (cadr result) (+ 1 (string-search "y = 2" (car result)) (length "y = 2")))))
   ;; Emptied: the closing fence.
   (let ((result (romacs-markdown-code-point-offset-tests--finish
                     "> ```py\n> a = |1\n> ```\n"
