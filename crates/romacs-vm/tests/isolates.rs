@@ -1033,8 +1033,9 @@ fn a_private_live_image_is_handed_only_for_a_held_generation() {
                                           (fset 'romacs--live-image-last (lambda () '(:private t :generation 5)))
                                           (list (let ((isolate-zygotes nil)) (romacs--isolate-pool-image '(held)))
                                                 (let ((isolate-zygotes nil)) (romacs--isolate-pool-image '(other)))
+                                                (let ((isolate-zygotes t) (system-type 'darwin)) (romacs--isolate-pool-image '(held)))
                                                 (let ((isolate-zygotes t) (system-type 'gnu/linux)) (romacs--isolate-pool-image '(held)))))
                                  (fset 'romacs--live-image-for for)
                                  (fset 'romacs--live-image-last last)))"),
-               "((:private t :generation 5) nil nil)");
+               "((:private t :generation 5) nil (:private t :generation 5) nil)");
 }

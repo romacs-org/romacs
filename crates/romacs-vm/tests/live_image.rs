@@ -153,14 +153,10 @@ fn restored(image: &Json) -> Vm {
     let socket = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
     let file = romacs_vm::isolate_take_live_image(socket.as_fd(), generation).unwrap().expect("the image queued first");
     assert!(romacs_vm::isolate_take_live_image(socket.as_fd(), generation).unwrap().is_none(), "one image is handed");
-    // Darwin's adoption checks the key of the copy it maps.
-    #[cfg(target_os = "macos")]
+    assert_eq!(arena::image_key(&file), Some(key), "the image of this world at this generation");
+    let stale = romacs_vm::world::save::live_key(&WORLD, generation.wrapping_add(1));
+    assert_eq!(arena::adopt_live(&file, &stale), arena::Restore::Format);
     assert_eq!(arena::adopt_live(&file, &key), arena::Restore::Mapped);
-    #[cfg(not(target_os = "macos"))]
-    {
-        assert_eq!(arena::image_key(&file), Some(key), "the image of this world at this generation");
-        assert_eq!(arena::adopt(&file), arena::Restore::Mapped);
-    }
     romacs_vm::world::image::restore::<()>(&key).unwrap().0
 }
 

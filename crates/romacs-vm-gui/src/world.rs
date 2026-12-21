@@ -318,16 +318,8 @@ pub fn map_live(file: &Path, key: &[u8; 32]) -> Result<(), String> {
 /// write a handed image: where it cannot be mapped private (Darwin's shared
 /// memory), it is copied, never aliased (`arena::adopt_live`).
 pub fn map_live_file(image: &std::fs::File, key: &[u8; 32]) -> Result<(), String> {
-    // Darwin's adoption checks the key of the copy it maps.
-    #[cfg(target_os = "macos")]
-    let restored = romacs_vm::world::arena::adopt_live(image, key);
-    #[cfg(not(target_os = "macos"))]
-    let restored = if romacs_vm::world::arena::image_key(image).as_ref() == Some(key) {
-        romacs_vm::world::arena::adopt(image)
-    } else {
-        return Err("not the image of this world at this generation".into());
-    };
-    match restored {
+    match romacs_vm::world::arena::adopt_live(image, key) {
+        romacs_vm::world::arena::Restore::Format => Err("not the image of this world at this generation".into()),
         romacs_vm::world::arena::Restore::Mapped => Ok(()),
         failed => Err(format!("{failed:?}")),
     }
