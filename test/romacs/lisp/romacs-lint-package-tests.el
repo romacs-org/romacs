@@ -11,6 +11,11 @@
   (with-output-to-string
     (should (= status (romacs-lint-package--review files)))))
 
+(ert-deftest romacs-lint-package-catalog ()
+  (ert-with-temp-file file :suffix ".el"
+      :text "(require 'find-func) (require 'compile) (require 'term)"
+    (should (string-search "[retired-term]" (romacs-lint-package-tests--output 0 file)))))
+
 (ert-deftest romacs-lint-package-guidance ()
   (ert-with-temp-file file :suffix ".el"
       :text "(make-thread fn)\n(unknown-pkg-call)\n(make-thread fn)\n(unknown-pkg-call)"

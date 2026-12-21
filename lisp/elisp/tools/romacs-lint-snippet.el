@@ -10,6 +10,9 @@
 (require 'cl-lib)
 (require 'romacs-lint)
 (require 'romacs-call)
+;; Load cl-every before indexing declarations from find-func and compile.
+;; Autoloading cl-extra mid-catalog can run hooks against incomplete state.
+(require 'cl-extra)
 
 (defun romacs-lint-snippet--definition (form)
   "Return (NAME . ARITY) for a plain defun FORM."

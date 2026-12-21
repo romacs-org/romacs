@@ -363,7 +363,8 @@ ROOT is the source tree a Rust FILE is relative to."
 
 (defun romacs-lint--call-hint (function &optional resolved)
   "Format guidance for FUNCTION, passing RESOLVED to `romacs-call-hint'."
-  (when-let* ((hint (romacs-call-hint function resolved)))
+  ;; Trusted checks can load the base revision of romacs-call itself.
+  (when-let* ((hint (if resolved (romacs-call-hint function t) (romacs-call-hint function))))
     (format "`%s': %s" function hint)))
 
 (defun romacs-lint--obsolete (function)
