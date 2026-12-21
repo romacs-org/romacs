@@ -143,15 +143,25 @@ The pair counts non-rest parameters even for an &rest definition."
                         "The buffer")
             (or (romacs-debug-explain--name major-mode) "unknown mode"))))
 
+(defconst romacs-debug-explain--property-edits
+  '(put-text-property set-text-properties add-text-properties
+    remove-text-properties remove-list-of-text-properties)
+  "Region edits whose optional object may be a buffer or a string.")
+
+(defun romacs-debug-explain--edit-p (callee)
+  "Whether CALLEE edits a region given by its first two arguments."
+  (or (memq callee '(delete-region delete-and-extract-region))
+      (memq callee romacs-debug-explain--property-edits)))
+
 (defun romacs-debug-explain--target (callee args)
   "Return the buffer operand of CALLEE from evaluated ARGS, if known."
   (pcase callee
-    ((or 'delete-region 'buffer-substring 'buffer-substring-no-properties)
+    ((or 'delete-region 'delete-and-extract-region 'buffer-substring 'buffer-substring-no-properties)
      (current-buffer))
     ('insert-buffer-substring
      (when (or (bufferp (car args)) (stringp (car args)))
        (get-buffer (car args))))
-    ((or 'put-text-property 'set-text-properties)
+    ((guard (memq callee romacs-debug-explain--property-edits))
      (let ((tail (nthcdr (if (eq callee 'put-text-property) 3 2) args)))
        (when (consp tail)
          (let ((object (cadr tail)))
@@ -177,11 +187,11 @@ The pair counts non-rest parameters even for an &rest definition."
                                (if (and (not full) (buffer-narrowed-p))
                                    (format " (narrowed from 1 to %d)" (1+ (buffer-size))) ""))
                 :next (if full "Check the requested restriction against the full buffer bounds."
-                        "Check both endpoints against (point-min) and (point-max) in the source buffer.")))))))
+                        "Check both endpoints against (point-min) and (point-max) in the named buffer.")))))))
 
 (defun romacs-debug-explain--requested (callee args buffer)
   "Describe the region requested by CALLEE with ARGS targeting BUFFER."
-  (when-let* (((memq callee '(delete-region put-text-property set-text-properties)))
+  (when-let* (((romacs-debug-explain--edit-p callee))
               ((eq buffer (romacs-debug-explain--target callee args)))
               (from (romacs-debug-explain--position (car args)))
               (to (romacs-debug-explain--position (cadr args))))
@@ -189,7 +199,7 @@ The pair counts non-rest parameters even for an &rest definition."
 
 (defun romacs-debug-explain--text (callee args)
   "Describe the requested edit in CALLEE without inferring it from point."
-  (let* ((edit (memq callee '(delete-region put-text-property set-text-properties)))
+  (let* ((edit (romacs-debug-explain--edit-p callee))
          (output (memq callee '(princ prin1 print write-char terpri)))
          (stream (and output (or (if (eq callee 'terpri) (car args) (cadr args))
                                  standard-output)))
