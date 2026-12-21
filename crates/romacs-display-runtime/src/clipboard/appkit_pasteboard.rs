@@ -10,7 +10,7 @@
 
 use super::image::{ClipboardOffer, ImageRead, ImageRequest, appkit_type_for_mime, appkit_type_mime};
 
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSPasteboard,
@@ -24,6 +24,10 @@ const TIFF: &str = "image/tiff";
 /// `image/png` is listed when only TIFF is offered, since a PNG read
 /// converts it.
 pub(super) fn offer() -> ClipboardOffer {
+    autoreleasepool(|_| offer_in_pool())
+}
+
+fn offer_in_pool() -> ClipboardOffer {
     let pasteboard = NSPasteboard::generalPasteboard();
     let names: Vec<String> = pasteboard
         .types()
@@ -38,6 +42,10 @@ pub(super) fn offer() -> ClipboardOffer {
 
 /// REQUEST's image type from the general pasteboard, bounded by its limit.
 pub(super) fn read_image(request: &ImageRequest) -> ImageRead {
+    autoreleasepool(|_| read_image_in_pool(request))
+}
+
+fn read_image_in_pool(request: &ImageRequest) -> ImageRead {
     let Some(uti) = appkit_type_for_mime(request.mime()) else {
         return ImageRead::NotOffered;
     };
