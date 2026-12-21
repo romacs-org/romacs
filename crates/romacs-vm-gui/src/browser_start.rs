@@ -538,14 +538,14 @@ mod tests {
 
     type ExchangeResult = (Result<String, HandshakeError>, Option<(u16, Vec<u8>)>);
 
-    fn peer_exchange(peer_classes: Vec<romacs_record::ClassRange>, presentation: &Presentation, expect_startup: bool) -> ExchangeResult {
+    fn peer_exchange(peer_classes: &[romacs_record::ClassRange], presentation: &Presentation, expect_startup: bool) -> ExchangeResult {
         let (session, mut peer) = UnixStream::pair().expect("pair");
         // A live helper keeps its socket through the handshake. On Darwin,
         // changing SO_RCVTIMEO after the peer closes fails even with Ready queued.
         std::thread::scope(|scope| {
             let thread = scope.spawn(|| {
                 let mut hello = Vec::new();
-                Hello { epoch: 0, pid: 1, classes: peer_classes.clone() }.record().encode_into(&mut hello);
+                Hello { epoch: 0, pid: 1, classes: peer_classes.to_vec() }.record().encode_into(&mut hello);
                 peer.write_all(&hello).expect("peer hello");
                 let mut dec = Decoder::default();
                 let until = Instant::now() + Duration::from_secs(5);
@@ -576,24 +576,24 @@ mod tests {
         let dmabuf = Presentation::Dmabuf(proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf"));
 
         // Legacy v6 peer: Headless (no startup request) and Dmabuf (Request::Display) work; Shm is refused.
-        let (res, rec) = peer_exchange(vec![proto::class()], &Presentation::Headless, false);
+        let (res, rec) = peer_exchange(&[proto::class()], &Presentation::Headless, false);
         assert!(res.is_ok() && rec.is_none(), "{res:?} {rec:?}");
-        let (res, rec) = peer_exchange(vec![proto::class()], &dmabuf, true);
+        let (res, rec) = peer_exchange(&[proto::class()], &dmabuf, true);
         assert!(res.is_ok(), "{res:?}");
         let (kind, payload) = rec.expect("v6 display record");
         assert_eq!(kind, proto::kind::DISPLAY);
         let req = proto::Request::decode(kind, &payload).expect("decode").expect("request");
         assert_eq!(Presentation::from_startup_request(proto::VERSION, req), Ok(dmabuf.clone()));
-        let (res, _) = peer_exchange(vec![proto::class()], &Presentation::Shm, false);
+        let (res, _) = peer_exchange(&[proto::class()], &Presentation::Shm, false);
         let Err(HandshakeError::Incompatible(err)) = res else { panic!("expected v6 shm refusal: {res:?}") };
         assert!(err.contains("v6") && err.contains("v7") && err.contains("shared-memory"), "{err}");
 
         // v7 peers (both 6..=7 and 7..=7): Headless sends no startup request; Shm sends Request::SoftwareDisplay; Dmabuf sends Request::Display.
         for peer in [vec![proto::control_class()], vec![proto::presentation_class()]] {
-            let (res, rec) = peer_exchange(peer.clone(), &Presentation::Headless, false);
+            let (res, rec) = peer_exchange(&peer, &Presentation::Headless, false);
             assert!(res.is_ok() && rec.is_none(), "{res:?} {rec:?}");
             for mode in [&Presentation::Shm, &dmabuf] {
-                let (res, rec) = peer_exchange(peer.clone(), mode, true);
+                let (res, rec) = peer_exchange(&peer, mode, true);
                 assert!(res.is_ok(), "{res:?}");
                 let (kind, payload) = rec.expect("v7 startup record");
                 let req = proto::Request::decode(kind, &payload).expect("decode").expect("request");
@@ -605,7 +605,7 @@ mod tests {
         for bad in [5, 8] {
             let peer = vec![romacs_record::ClassRange::new(proto::CLASS, proto::NAME, bad..=bad)];
             for mode in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
-                let (res, _) = peer_exchange(peer.clone(), mode, false);
+                let (res, _) = peer_exchange(&peer, mode, false);
                 assert!(matches!(res, Err(HandshakeError::Incompatible(_))), "{res:?}");
             }
         }

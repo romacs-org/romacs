@@ -66,8 +66,10 @@ pub(crate) fn sandboxed_renderers(group: u32) -> Vec<(u32, bool, String)> {
 mod macos {
     use std::ffi::{c_char, c_int};
 
+    // UNSAFE(no safe binding for sandbox_check in the workspace)
+    // SAFETY: the signature matches the Darwin sandbox.h variadic declaration.
     unsafe extern "C" {
-        /// libsystem_sandbox's query: with no operation, 1 when PID runs
+        /// `libsystem_sandbox`'s query: with no operation, 1 when PID runs
         /// under a sandbox profile, 0 when not, -1 when it cannot say.
         fn sandbox_check(pid: c_int, operation: *const c_char, filter: c_int, ...) -> c_int;
     }

@@ -188,8 +188,8 @@ impl Frames {
         };
         // The bound starts once the pixels are in the region.
         let deadline = Instant::now() + ACK_BOUND;
-        if let Some(map) = prepared.map {
-            self.link.send(seq, SURFACE_CLASS, surface::REGION_MAP, &map.encode(), &[pictures.region_fd(slot)], deadline)?;
+        if let Some((map, fd)) = prepared.map {
+            self.link.send(seq, SURFACE_CLASS, surface::REGION_MAP, &map.encode(), &[fd], deadline)?;
         }
         self.link.send(seq, SURFACE_CLASS, surface::SHM_PAINT, &prepared.paint.encode(), &[], deadline)?;
         pictures.sent(slot, page, seq);

@@ -88,8 +88,8 @@ struct Slot {
 }
 
 /// A paint ready to send, after the map of its region when that is new.
-pub(super) struct Prepared {
-    pub map: Option<RegionMap>,
+pub(super) struct Prepared<'a> {
+    pub map: Option<(RegionMap, BorrowedFd<'a>)>,
     pub paint: ShmPaint,
 }
 
@@ -139,20 +139,12 @@ impl Software {
         }
     }
 
-    /// The descriptor of SLOT's region, to send with its map.
-    ///
-    /// # Panics
-    /// SLOT holds no region: [`Software::prepare`] made it.
-    pub fn region_fd(&self, slot: usize) -> BorrowedFd<'_> {
-        self.slots[slot].as_ref().map(|slot| slot.region.fd()).expect("a prepared slot has a region")
-    }
-
     /// Put PAGE's picture in SLOT, free, as paint SEQ; `None` when PAGE
     /// shows nothing or its picture is larger than a region may be.
     ///
     /// # Errors
     /// The system refused a new region.
-    pub fn prepare(&mut self, slot: usize, page: u64, seq: u64) -> io::Result<Option<Prepared>> {
+    pub fn prepare(&mut self, slot: usize, page: u64, seq: u64) -> io::Result<Option<Prepared<'_>>> {
         let Some(entry) = self.pages.get(&page) else { return Ok(None) };
         let Some(view) = &entry.view else { return Ok(None) };
         let Some(len) = frame_len(view.width, view.height).filter(|len| *len <= MAX_REGION) else { return Ok(None) };
@@ -176,7 +168,8 @@ impl Software {
             width: view.width, height: view.height, stride: view.width * PIXEL_BYTES,
             format: PixelFormat::Bgra8Srgb,
         };
-        Ok(Some(Prepared { map: fresh.then_some(RegionMap { region, size: capacity as u64 }), paint }))
+        let map = fresh.then(|| (RegionMap { region, size: capacity as u64 }, kept.region.fd()));
+        Ok(Some(Prepared { map, paint }))
     }
 
     /// SLOT's picture went as PAGE's paint SEQ: it is held until acked.
