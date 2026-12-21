@@ -1,5 +1,6 @@
 //! Bounded snapshot and sequence-delta queries over `RingStore`.
 
+use super::classify::claude_block_ids;
 use super::{HostState, RingEntry, RingStore, RingTurn};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap};
@@ -10,7 +11,7 @@ use std::path::Path;
 pub enum SnapshotQuery {
     /// Full retained ring snapshot (cold chat open / attachment), optionally capped at `upto`.
     Full { upto: Option<u64> },
-    /// Metadata only (`logEnd`, `logPath`, `seq`, `firstSeq`, etc.) with zero records.
+    /// Metadata only (`logEnd`, `logPath`, `seq`, `firstSeq`, `selections`, etc.) with zero records.
     MetaOnly,
     /// Bounded sequence delta `(after, upto]` plus minimal active-turn context.
     Delta { after: u64, upto: u64 },
@@ -122,6 +123,17 @@ impl TurnAnchors {
 
     pub(super) fn note_item_start(&mut self, id: String, seq: u64) {
         self.open_items.insert(id, seq);
+    }
+
+    /// Claude's calls and their results are items too: a result's page
+    /// needs its call.
+    pub(super) fn note_claude_calls(&mut self, seq: u64, payload: &Json) {
+        for id in claude_block_ids(payload, "tool_use", "id") {
+            self.note_item_start(id.to_owned(), seq);
+        }
+        for id in claude_block_ids(payload, "tool_result", "tool_use_id") {
+            self.note_item_end(id, seq);
+        }
     }
 
     pub(super) fn note_reasoning_delta(&mut self, id: String, seq: u64) {
@@ -366,7 +378,8 @@ impl RingStore {
         let (log_end, boundary_uuid) = self.snapshot_boundary();
         let first_seq = self.snapshot_first_seq();
         let mut meta = self.snapshot_meta(log_end, boundary_uuid.as_deref(), first_seq);
-        if matches!(query, SnapshotQuery::Full { upto: None }) && !self.native_selections.is_empty() {
+        let lists_selections = matches!(query, SnapshotQuery::Full { upto: None } | SnapshotQuery::MetaOnly);
+        if lists_selections && !self.native_selections.is_empty() {
             meta["selections"] = json!(self.native_selections);
         }
         let lines = match query {
