@@ -7796,9 +7796,6 @@ TRIM-LEFT and TRIM-RIGHT default to \"[ \\t\\n\\r]+\"."
 (defconst regexp-unmatchable "\\`a\\`"
   "Standard regexp guaranteed not to match any string at all.")
 
-(defvar romacs--hook-query-tag nil
-  "Catch tag for a hook confirmation interrupted by fatal display loss.")
-
 (defun run-hook-query-error-with-timeout (hook)
   "Run HOOK, catching errors, and querying the user about whether to continue.
 After an error, continue if the display is lost or the user does
