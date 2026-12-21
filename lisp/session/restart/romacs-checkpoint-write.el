@@ -146,9 +146,27 @@ permission for group or others."
   "FILE's text, or nil when it cannot be read."
   (ignore-errors (with-temp-buffer (insert-file-contents file) (buffer-string))))
 
+(defun romacs-checkpoint--proc-info (pid)
+  "Return local PID's liveness, zombie status and numeric start token.
+Use Linux clock ticks or Darwin microseconds since the epoch."
+  (let* ((default-directory temporary-file-directory)
+         (stat (unless (eq system-type 'darwin)
+                 (romacs-checkpoint--parse-stat
+                  (romacs-checkpoint--read-file (format "/proc/%d/stat" pid)))))
+         (attrs (and (not stat) (natnump pid) (process-attributes pid)))
+         (state (or (plist-get stat :state) (alist-get 'state attrs)))
+         (start (alist-get 'start attrs)))
+    ;; Darwin may list a live process without disclosing its attributes.
+    (list :alive (or (and state t)
+                     (and (eq system-type 'darwin) (memq pid (list-system-processes)) t))
+          :zombie (equal state "Z")
+          :proc-start (or (plist-get stat :start)
+                          (and (eq system-type 'darwin) start
+                               (number-to-string (car (time-convert start 1000000))))))))
+
 (defun romacs-checkpoint--proc-start (pid)
-  "PID's start time in clock ticks since boot, as a string, or nil."
-  (plist-get (romacs-checkpoint--parse-stat (romacs-checkpoint--read-file (format "/proc/%d/stat" pid))) :start))
+  "Return PID's start token as a string, or nil."
+  (plist-get (romacs-checkpoint--proc-info pid) :proc-start))
 
 (defun romacs-checkpoint--boot-id ()
   "This boot's id, or nil."

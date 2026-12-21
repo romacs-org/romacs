@@ -30,27 +30,8 @@ from its environment."
   :group 'warm-restart
   :type '(repeat string))
 
-(defun warm-restart--launch-flags (argv)
-  "The launch flags of ARGV, this process's arguments: the options that
-choose how a session starts, without files, forms or an image."
-  (let ((plain '("--loadup" "--gnu-lisp" "--no-gnu-lisp" "-Q" "-q" "--no-init" "-no-init-file"
-                 "--no-init-file" "--live" "--trace-latency" "--trace-scene"))
-        (valued '("--world-store" "--geometry" "--wayland" "--gc-floor"))
-        flags)
-    (while argv
-      (let ((arg (pop argv)))
-        (cond ((member arg plain) (push arg flags))
-              ((and (member arg valued) argv) (push arg flags) (push (pop argv) flags))
-              ((equal arg "--") (setq argv nil)))))
-    (nreverse flags)))
-
-(defun warm-restart--argv ()
-  "This process's command line."
-  (with-temp-buffer
-    (set-buffer-multibyte nil)
-    (insert-file-contents-literally "/proc/self/cmdline")
-    (mapcar (lambda (arg) (decode-coding-string arg 'utf-8))
-            (split-string (buffer-string) "\0" t))))
+(defvar romacs--restart-flags nil
+  "Repeatable launch options kept by the GUI command-line parser.")
 
 (defun romacs-restart--command ()
   "The successor's program and arguments, and whether it chooses its runtime."
@@ -59,7 +40,7 @@ choose how a session starts, without files, forms or an image."
     (if given
         (cons (cons (expand-file-name (car given)) (cdr given)) t)
       (cons (cons (expand-file-name invocation-name invocation-directory)
-                  (warm-restart--launch-flags (cdr (warm-restart--argv))))
+                  romacs--restart-flags)
             nil))))
 
 (defvar romacs-restart-environment nil
@@ -112,7 +93,7 @@ rollback, as the restore consumes it."
                      :record (expand-file-name (concat id ".json") dir)
                      :requester (or romacs-restart-requester :null)
                      :old (list :pid (emacs-pid) :exe (expand-file-name invocation-name invocation-directory)
-                                :flags (vconcat (warm-restart--launch-flags (cdr (warm-restart--argv)))))
+                                :flags (vconcat romacs--restart-flags))
                      :target (list :exe (car command) :flags (vconcat (cdr command)) :set set
                                    :unset (if own-runtime (vconcat romacs-restart-unset-environment) []))
                      :deadlines romacs-restart-deadlines))))
@@ -175,8 +156,9 @@ outside this process's unit."
 (defun romacs-restart--start (command image log)
   "Run COMMAND restoring IMAGE once this process is gone, detached, its
 output to LOG: the successor of a session that is no server."
-  (apply #'call-process "setsid" nil 0 nil "-f" "sh" "-c"
-         (concat "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; shift; "
+  ;; The VM starts call-process children in their own session.
+  (apply #'call-process "/bin/sh" nil 0 nil "-c"
+         (concat "while kill -0 \"$1\" 2>/dev/null; do sleep 0.02; done; shift; "
                  "exec \"$@\" >>\"$0\" 2>&1 </dev/null")
          log (number-to-string (emacs-pid)) (append command (list "--restore" image))))
 
@@ -197,10 +179,10 @@ this session's runtime (ROMACS_RUNTIME_ROOT, ROMACS_LISP_DIR)."
                (unless (file-exists-p path) (user-error "Not a build directory: %s has no %s" target
                                                        (file-name-nondirectory path))))
              (unless (file-executable-p binary) (user-error "%s is not executable" binary))
-             (list (cons binary (warm-restart--launch-flags (cdr (warm-restart--argv))))
+             (list (cons binary romacs--restart-flags)
                    (concat "ROMACS_RUNTIME_ROOT=" target))))
           ((file-executable-p target)
-           (cons (cons target (warm-restart--launch-flags (cdr (warm-restart--argv))))
+           (cons (cons target romacs--restart-flags)
                  ;; This session's own executable keeps this session's runtime.
                  (and (file-equal-p target (expand-file-name invocation-name invocation-directory))
                       (cl-loop for var in '("ROMACS_RUNTIME_ROOT" "ROMACS_LISP_DIR")

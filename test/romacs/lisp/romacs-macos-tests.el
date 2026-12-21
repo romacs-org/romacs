@@ -68,6 +68,10 @@ whichever name was set."
     (setcdr (cdr policy) policy)
     (should (memq (romacs--set-modifier-policy policy nil nil nil nil nil) '(nil t)))))
 
+(ert-deftest romacs-macos-open-and-save-as-use-file-prompts ()
+  (should (eq (lookup-key global-map [?\s-o]) #'find-file))
+  (should (eq (lookup-key global-map [?\s-S]) #'write-file)))
+
 (ert-deftest romacs-macos-quit-event-runs-the-power-off-command ()
   (should (eq (lookup-key global-map [ns-power-off]) #'romacs-macos-power-off))
   (should (eq (lookup-key global-map [?\s-q]) #'save-buffers-kill-emacs)))
