@@ -342,6 +342,24 @@ has what it was restored from."
       (should (vc-status-worktrees-at-point))
       (should-not (romacs-desktop-view-recipe)))))
 
+(ert-deftest vc-desktop-status-held-by-a-dead-write-is-read-by-its-key ()
+  "The worktrees came while a write ran that nothing is heard of again."
+  (vc-desktop-tests--with-repo
+    (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root))))
+      (vc-desktop-tests--after-status 'vc-status-worktrees--start-work
+        (vc-desktop-tests--show view)
+        (while (or (vc-change-busy-p) (null held)) (accept-process-output nil 0.02))
+        (setq vc-change--writing t)
+        (release))
+      (while (vc-status-worktrees-busy-p) (accept-process-output nil 0.02))
+      (should (romacs-desktop-view-recipe))
+      (vc-desktop-tests--reading 1 'status
+        (call-interactively (key-binding "g"))
+        (vc-status-tests--settle view))
+      (should-not vc-change--writing)
+      (should (vc-status-worktrees-at-point))
+      (should-not (romacs-desktop-view-recipe)))))
+
 (ert-deftest vc-desktop-status-lets-go-when-its-worktrees-cannot-be-read ()
   (vc-desktop-tests--with-repo
     (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root))))

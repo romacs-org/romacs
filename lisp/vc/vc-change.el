@@ -650,7 +650,7 @@ it is called (`vc-change--write-calls')."
 (defun vc-change-release-write ()
   "A refresh asked for by hand: end a write that holds this buffer with
 none of its backend calls running, its git over or never started; one
-whose git still runs keeps the buffer."
+whose git still runs keeps the buffer.  Return whether it ended one."
   (when (and (eq vc-change--writing t) (zerop vc-change--write-calls))
     (setq vc-change--writing 'done)))
 

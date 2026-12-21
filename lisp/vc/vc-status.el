@@ -327,8 +327,10 @@ its rows have come, else what shows."
   "Read the status again; the buffer keeps showing the last one until the
 new one comes, folds and point kept."
   (interactive nil vc-status-mode)
-  (when (called-interactively-p 'any) (vc-change-release-write))
-  (unless (romacs-desktop-view-refill) (vc-status--read (vc-status--kept))))
+  (unless (if (and (called-interactively-p 'any) (vc-change-release-write))
+              (romacs-desktop-view-supersede) ; What came during the write was let pass.
+            (romacs-desktop-view-refill))
+    (vc-status--read (vc-status--kept))))
 
 (defun vc-status--read (state)
   "Read the status for `vc-status-refresh', STATE kept."

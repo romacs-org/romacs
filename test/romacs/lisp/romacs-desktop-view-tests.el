@@ -10,7 +10,7 @@
 (require 'romacs-desktop-view)
 
 (defvar romacs-desktop-view-tests--filled nil "The fills run so far: (BUFFER-NAME WHAT HOW), newest first.")
-(defvar romacs-desktop-view-tests--failure nil "The error text the toy's fill signals, or nil.")
+(defvar romacs-desktop-view-tests--failure nil "The error text the toy's fill signals, `quit', or nil.")
 (defvar romacs-desktop-view-tests--late nil "Whether the toy's data comes only later, by `romacs-desktop-view-tests--answer'.")
 (defvar-local romacs-desktop-view-tests--what nil)
 (defvar-local romacs-desktop-view-tests--row nil)
@@ -29,6 +29,7 @@
 (defun romacs-desktop-view-tests--fill (what how)
   "Show WHAT with point on row HOW."
   (push (list (buffer-name) what how) romacs-desktop-view-tests--filled)
+  (when (eq romacs-desktop-view-tests--failure 'quit) (signal 'quit nil))
   (when romacs-desktop-view-tests--failure (error "%s" romacs-desktop-view-tests--failure))
   (setq romacs-desktop-view-tests--what what
         romacs-desktop-view-tests--row how)
@@ -180,6 +181,18 @@
         (should (length= romacs-desktop-view-tests--filled 2))
         (romacs-desktop-view-tests--answer)
         (should-not (romacs-desktop-view-refill))
+        (should-not (romacs-desktop-view-recipe))))))
+
+(ert-deftest romacs-desktop-view-quit-while-filling-is-read-by-its-key ()
+  (romacs-desktop-view-tests--with
+    (let ((buffer (romacs-desktop-view-tests--restore record)) (romacs-desktop-view-tests--failure 'quit))
+      (warm-restart--activate)
+      (should (eq 'quit (condition-case nil (romacs-desktop-view-tests--show buffer) (quit 'quit))))
+      (with-current-buffer buffer
+        (should (equal (romacs-desktop-view-recipe) '("fruit" . 7)))
+        (setq romacs-desktop-view-tests--failure nil)
+        (call-interactively (key-binding "g"))
+        (should (length= romacs-desktop-view-tests--filled 2))
         (should-not (romacs-desktop-view-recipe))))))
 
 (ert-deftest romacs-desktop-view-claimed-buffer-waits-no-more ()

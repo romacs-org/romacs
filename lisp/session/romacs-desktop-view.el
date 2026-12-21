@@ -114,7 +114,8 @@ of MODE.  REFRESH is the command named to try again when FILL fails."
   (condition-case err
       (funcall (romacs-desktop-view--of-mode :fill)
                (car romacs-desktop-view--recipe) (cdr romacs-desktop-view--recipe))
-    (error (romacs-desktop-view-explain (error-message-string err)))))
+    (error (romacs-desktop-view-explain (error-message-string err)))
+    (quit (romacs-desktop-view-fail) (signal 'quit nil))))
 
 (defun romacs-desktop-view-refill ()
   "Whether this buffer is read by its recipe: when a window shows it, or
