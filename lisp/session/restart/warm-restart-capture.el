@@ -147,8 +147,8 @@ a reset refuses as a restart does."
 
 (defun warm-restart--carried-string (string)
   "STRING with only the `warm-restart-buffer-properties' that are data,
-each secret's characters starred (`warm-restart--redacted')."
-  (let ((out (warm-restart--redacted string)))
+each secret's characters starred (`warm-restart-redacted')."
+  (let ((out (warm-restart-redacted string)))
     (dolist (prop warm-restart-buffer-properties)
       (let ((pos 0))
         (while (< pos (length string))
@@ -311,13 +311,13 @@ blobs (`warm-restart--starred-copy'), killed once it is written.")
 
 (defun warm-restart--starred-copy (buffer)
   "A staging buffer holding BUFFER's whole text, each secret's characters
-starred one for one (`warm-restart--redacted')."
+starred one for one (`warm-restart-redacted')."
   (let ((stage (generate-new-buffer " *warm-restart staged*" t))
         (text (with-current-buffer buffer (save-restriction (widen) (buffer-string)))))
     (when warm-restart--staging (push stage (car warm-restart--staging)))
     (with-current-buffer stage
       (set-buffer-multibyte (buffer-local-value 'enable-multibyte-characters buffer))
-      (insert (warm-restart--redacted text)))
+      (insert (warm-restart-redacted text)))
     stage))
 
 (defun warm-restart--companion (buffer label header blobs)
