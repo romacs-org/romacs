@@ -158,8 +158,10 @@ where the chat reads and acts on SESSION, this editor by default
       (when (eq romacs-agent-log--filled 'filling)
         (unwind-protect (romacs-agent-log--clear)
           (setq romacs-agent-log--filled nil))))
+    ;; Its stored children are found among every recorded session: its
+    ;; header lists them once they are, and the chat shows meanwhile.
     (when (romacs-agent-log--commands-p)
-      (romacs-agent-ui--summarize-children romacs-agent-log--session))
+      (romacs-agent-ui--children-changed romacs-agent-log--session))
     (romacs-agent-log--separator t)
     (romacs-agent-log--activity-refresh)
     (romacs-agent-log--header-show)
