@@ -11,6 +11,8 @@ use crate::shaping::ShapedLine;
 use romacs_layout_input::cluster::{cluster_end, is_composition_joiner};
 use romacs_layout_input::{FaceRun, InlineImage, LineNumbers, Slice, Stretch, TextView, WindowSnapshot};
 use std::borrow::Cow;
+mod prefixes;
+pub(crate) use prefixes::{Decoration, PrefixRun, Script as PrefixScript};
 use std::cell::OnceCell;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -73,6 +75,7 @@ pub(crate) struct LineText {
     /// Each with its byte counted from the line's start.
     pub(crate) images: Box<[InlineImage]>,
     pub(crate) flips: Box<[usize]>,
+    pub(crate) prefixes: Box<[PrefixRun]>,
     /// The line numbers' labels inside it, past its first byte: where a
     /// buffer line starts that a hidden newline joined to this one, and
     /// how many glyphs its label has. A row from there on starts after a
@@ -141,6 +144,7 @@ impl LineText {
     /// per byte when resolved. The cache charges shaping on first use.
     pub(crate) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.text.len() + self.runs.len() * std::mem::size_of::<Run>()
+            + self.prefixes.iter().map(PrefixRun::bytes).sum::<usize>()
             + self.levels.as_ref().map_or(0, Levels::bytes) + size_of_val(&*self.objects)
             + self.faces.len() * (std::mem::size_of::<usize>() + std::mem::size_of::<Shows>())
             + self.shows.iter().map(|shows| shows.wide.len() * 4).sum::<usize>()
@@ -167,6 +171,7 @@ pub(crate) struct LineView {
     pub(crate) stretches: Vec<Stretch>,
     pub(crate) images: Vec<InlineImage>,
     pub(crate) flips: Vec<usize>,
+    prefixes: Vec<PrefixRun>,
     pub(crate) labels: Vec<(usize, u16)>,
     pub(crate) extend: Option<u16>,
     pub(crate) newline: Option<u16>,
@@ -199,6 +204,7 @@ impl LineView {
         self.end = end;
         self.raw.clear();
         self.flips.clear();
+        self.prefixes.clear();
         self.labels.clear();
         self.runs.clear();
         self.faces.clear();
@@ -255,6 +261,7 @@ impl LineView {
         self.reset(start, end, has_newline, table, kept.faces, kept.fonts)?;
         self.direction = direction;
         self.set_objects(objects);
+        self.read_prefixes(text_view.prefixes(), table, kept.faces, kept.fonts)?;
         slices.clear();
         text_view.slices(start..end, slices);
         let text = crate::query::slices_to_text(slices, &mut self.raw);
@@ -309,6 +316,7 @@ impl LineView {
         for byte in self.raw.iter().chain(&self.flips) { hasher.write_usize(*byte); }
         for stretch in &self.stretches { hasher.write_usize(stretch.byte); }
         self.labels.hash(&mut hasher);
+        if !self.prefixes.is_empty() { self.prefixes.hash(&mut hasher); }
         for image in &self.images { hasher.write_usize(image.byte); }
         hasher.finish()
     }
@@ -317,7 +325,7 @@ impl LineView {
     pub(crate) fn is(&self, text: &str, line: &LineText) -> bool {
         line.direction == self.direction && *line.objects == *self.objects && *line.text == *text && *line.runs == *self.runs && (line.extend, line.newline) == (self.extend, self.newline)
             && line.faces.len() == self.faces.len() && line.faces.iter().zip(&self.faces).all(|(a, b)| Rc::ptr_eq(a, b))
-            && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.labels == *self.labels
+            && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.labels == *self.labels && *line.prefixes == *self.prefixes
     }
 
     /// A contextual line with its final visible byte limited for measurement.
@@ -332,7 +340,7 @@ impl LineView {
     /// This line, owned, its characters TEXT.
     pub(crate) fn own(&self, text: &str) -> Result<LineText, String> {
         let mut line = LineText {
-            extent: text.len(), direction: self.direction, levels: self.direction.levels(text, &self.objects)?,
+            prefixes: self.prefixes.as_slice().into(), extent: text.len(), direction: self.direction, levels: self.direction.levels(text, &self.objects)?,
             objects: self.objects.as_slice().into(), shaped: OnceCell::new(),
             text: text.into(), runs: self.runs.as_slice().into(), faces: self.faces.as_slice().into(), raw: self.raw.as_slice().into(),
             stretches: self.stretches.as_slice().into(), images: self.images.as_slice().into(), flips: self.flips.as_slice().into(), labels: self.labels.as_slice().into(),
@@ -340,7 +348,7 @@ impl LineView {
             ghostly: false,
         };
         (line.shows, line.simple) = shows(&line)?;
-        line.simple &= line.levels.is_none();
+        line.simple &= line.levels.is_none() && line.prefixes.is_empty();
         line.ghostly = line.shows.iter().skip(1).any(|shows| !shows.used);
         romacs_layout_input::cancel::check()?;
         Ok(line)
@@ -384,6 +392,7 @@ fn shows(line: &LineText) -> Result<(Box<[Shows]>, bool), String> {
         }
     }
     if let Some(slot) = line.newline { escape(&mut shows[slot as usize], '\n', false); }
+    for run in &line.prefixes { run.show(&mut shows); }
     for shows in &mut shows {
         shows.wide.sort_unstable();
         shows.wide.dedup();
@@ -500,6 +509,7 @@ impl<'a> Lines<'a> {
         view.reset(start, end, newline.is_some(), table, faces, fonts)?;
         view.direction = Direction::new(&snapshot.bidi, snapshot.bidi.at(start));
         view.set_objects(snapshot.bidi.objects());
+        view.read_prefixes(&snapshot.prefixes, table, faces, fonts)?;
         if let Some(numbers) = &snapshot.line_numbers {
             while let Some(label) = numbers.labels.get(self.label).filter(|label| label.0 <= end) {
                 if label.0 > start { view.labels.push((label.0 - start, u16::try_from(label.1.len()).unwrap_or(u16::MAX))); }

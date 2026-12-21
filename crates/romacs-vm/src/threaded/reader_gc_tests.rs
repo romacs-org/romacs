@@ -166,7 +166,9 @@ fn native_calls_keep_funcall_semantics_under_stress() {
     let strings: Vec<Value> = (0..10).map(|n| vm.make_lisp_string(format!("s{n}").into_bytes(), true)).collect();
     let concat = vm.intern("concat");
     let joined = vm.reader_call(concat, &strings).unwrap();
-    assert_eq!(vm.bytes_value(joined).unwrap(), b"s0s1s2s3s4s5s6s7s8s9");
+    let joined = vm.str_view(joined).unwrap();
+    assert!(joined.multibyte);
+    assert_eq!(joined.bytes, b"s0s1s2s3s4s5s6s7s8s9");
     assert_eq!(call(&mut vm, "nc-auto", ints(21..22)).unwrap(), "(loaded 42)");
     std::fs::remove_dir_all(dir).unwrap();
 }

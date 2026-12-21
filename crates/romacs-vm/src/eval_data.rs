@@ -453,7 +453,7 @@ impl Vm {
             graph.nesting -= 1;
             graph.path.pop();
         }
-        body.map(|body| prefix + &body)
+        if prefix.is_empty() { body } else { body.map(|body| prefix + &body) }
     }
 
     fn print_string_text(&self, view: lstring::StrView<'_>, quoted: bool, options: &PrintOptions) -> Result<String> {

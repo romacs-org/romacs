@@ -543,3 +543,25 @@ fn truncated_publication_falls_back_for_hidden_point_and_substitutions() {
         assert!(paint.glyphs == full.glyphs, "{edit}: painted glyphs");
     }
 }
+
+#[test]
+fn remote_prefix_does_not_publish_a_multi_megabyte_line() {
+    let mut h = hosted();
+    for truncate in ["nil", "t"] {
+        h.eval(&format!(r#"(progn (erase-buffer) (delete-all-overlays)
+            (setq noninteractive nil truncate-partial-width-windows nil word-wrap nil truncate-lines {truncate})
+            (insert (make-string 2097152 ?x) "\nremote")
+            (add-text-properties (- (point-max) 6) (point-max) '(line-prefix "!" wrap-prefix "~"))
+            (goto-char 1) (set-window-start nil 1))"#));
+        for start in [1, 1_000_001] {
+            if truncate == "t" && start > 1 { break; }
+            h.eval(&format!("(progn (goto-char {start}) (set-window-start nil {start}))"));
+            let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
+            let shown = frame.windows[0].snapshot.text.utf8.len();
+            assert!(shown < 16_384, "truncate-lines {truncate} start {start} published {shown}");
+            if truncate == "t" {
+                assert!(h.paint().glyphs.iter().any(|g| g.0 == '!' && g.5 == GlyphRowRole::Text));
+            }
+        }
+    }
+}

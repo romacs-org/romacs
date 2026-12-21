@@ -138,6 +138,7 @@ impl Leaf<'_> {
             if fontify.is_none() && steps.tick() { self.quittable(Leaf::native_poll)?; }
             let start = values.len();
             for &(node, index) in &m.captures {
+                if fontify.is_none() && steps.tick() { self.quittable(Leaf::native_poll)?; }
                 let slot = index as usize;
                 if names.len() <= slot { names.resize(slot + 1, None); }
                 let name = *names[slot].get_or_insert_with(|| {
@@ -282,10 +283,13 @@ impl Leaf<'_> {
     /// Run TASK's predicates from where it stopped.
     fn ts_capture_run(&mut self, task: Value) -> R<Next> {
         let compiled = self.ts_capture_state(task).compiled.clone();
+        let query = self.ts_capture_state(task).fontify.is_none();
+        let mut steps = crate::quit::Steps::default();
         loop {
+            if query && steps.tick() { self.quittable(Leaf::native_poll)?; }
             let (at, predicate, matches_len) = { let s = self.ts_capture_state(task); (s.at, s.predicate, s.matches.len()) };
             if at >= matches_len || self.ts_fontify_boundary(task, at) {
-                return Ok(self.ts_capture_finish(task));
+                return self.ts_capture_finish(task);
             }
             let (pattern, start, count) = self.ts_capture_state(task).matches[at];
             let predicates = &compiled.predicates[pattern as usize];
@@ -331,30 +335,32 @@ impl Leaf<'_> {
         Ok(Next::Call { f: eval, args: vec![form, Value::TRUE], task })
     }
 
-    fn ts_capture_finish(&mut self, task: Value) -> Next {
+    fn ts_capture_finish(&mut self, task: Value) -> R<Next> {
         if self.ts_capture_state(task).fontify.is_some() {
-            return Next::Done(task);
+            return Ok(Next::Done(task));
         }
         let flags = self.ts_task(task).values[CAPTURE_FLAGS].integer_value().unwrap_or(0);
         let (node_only, grouped) = (flags & 1 != 0, flags & 2 != 0);
-        let (matches, passed) = {
-            let s = self.ts_capture_state(task);
-            (s.matches.clone(), s.passed.clone())
-        };
-        let values = self.ts_task(task).values.clone();
-        let mut out = Vec::new();
-        for i in passed {
-            let (_, start, count) = matches[i];
-            let mut items = Vec::with_capacity(count);
-            for pair in values[start..start + 2 * count].chunks(2) {
-                items.push(if node_only { pair[1] } else { self.cons(pair[0], pair[1]) });
+        // Build backwards directly from the task. No bulk clone or final
+        // list conversion separates the last poll from returning to Lisp.
+        let mut steps = crate::quit::Steps::default();
+        let mut out = Value::NIL;
+        let len = self.ts_capture_state(task).passed.len();
+        for index in (0..len).rev() {
+            if steps.tick() { self.quittable(Leaf::native_poll)?; }
+            let (_, start, count) = {
+                let s = self.ts_capture_state(task);
+                s.matches[s.passed[index]]
+            };
+            let mut items = if grouped { Value::NIL } else { out };
+            for at in (start..start + 2 * count).step_by(2).rev() {
+                if steps.tick() { self.quittable(Leaf::native_poll)?; }
+                let values = &self.ts_task(task).values;
+                let item = if node_only { values[at + 1] } else { self.cons(values[at], values[at + 1]) };
+                items = self.cons(item, items);
             }
-            if grouped {
-                out.push(self.list(&items));
-            } else {
-                out.extend(items);
-            }
+            out = if grouped { self.cons(items, out) } else { items };
         }
-        Next::Done(self.list(&out))
+        Ok(Next::Done(out))
     }
 }

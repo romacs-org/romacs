@@ -443,7 +443,7 @@ What the replay folded is kept, so the next start reads on from there."
                         (setq ran t ended nil))
                        ((and (not (eq (gethash "exit" record :absent) :absent)) (or ran (not launching)))
                         (setq ended t)))
-                 (romacs-agent--record session record))
+                 (romacs-agent--record-from-disk session record))
        (romacs-agent-journal-start session))
       (when (and (not ended)
                  (let ((status (romacs-agent--read-status session)))

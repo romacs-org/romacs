@@ -613,7 +613,7 @@ fn look(stall: &mut Option<Stall>, busy: &mut busy::Watch, startup: u64, flush: 
         // A poll may have answered between the first collect and the enqueue.
         done.collect();
         let line = record(&done, ended.end - ended.since, ended.since == startup, Some(&ended));
-        crate::stderr::line(&format!("romacs-stall: {line}"));
+        crate::stderr::diagnostic_line(&format!("romacs-stall: {line}"));
         romacs_vm::host::note_stall(line);
     }
     romacs_vm::host::note_ongoing_stall(running(stall, busy, startup, span::read()));
@@ -637,7 +637,7 @@ fn running(stall: &mut Option<Stall>, busy: &mut busy::Watch, startup: u64, span
     let watched = stall.get_or_insert_with(|| Stall { since, ..Stall::default() });
     watch(watched, span, ran);
     let line = record(watched, ran, since == startup, None);
-    if said(&mut watched.said, ran) { crate::stderr::line(&format!("romacs-stall: {line}")); }
+    if said(&mut watched.said, ran) { crate::stderr::diagnostic_line(&format!("romacs-stall: {line}")); }
     Some(line)
 }
 

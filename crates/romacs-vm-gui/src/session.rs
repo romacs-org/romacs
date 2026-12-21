@@ -18,7 +18,7 @@ mod transport;
 /// Stable across passes and shared with Lisp's nested reads.
 struct Session<'a> {
     options: &'a cli::Session,
-    sender: &'a PaintSender,
+    sender: &'a Arc<PaintSender>,
     host: &'a Rc<RefCell<prompt::Shared>>,
     engine: Rc<RefCell<romacs_layout::LayoutEngine>>,
     images: residency::Shared,
@@ -40,7 +40,6 @@ impl View {
 struct CommandLoop<'a> {
     session: Session<'a>,
     view: View,
-    first: u64,
     previous: Shown,
     trigger: trigger::Trigger,
     waits: TurnWaits,
@@ -58,14 +57,25 @@ pub(super) fn evaluate(
     let (mut vm, carry) = world::initialize_vm(restored, isolate_world, evaluator.quit.take(), options.launch)?;
     let session = Session::install(&mut vm, sender, host, options, &evaluator.display, evaluator.size)?;
     let size = if options.live {
-        lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size)?
+        lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size)
     } else {
         vm.eval_source(if options.g1 { include_str!("../g1.el") } else { SCENE })?;
-        evaluator.size
+        Ok(evaluator.size)
     };
-    lisp::listen(&mut vm, host, &options.server, size)?;
-    let commands = session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)?;
-    commands.run(&mut vm)
+    // User init can edit files and read from the display before the
+    // listener starts. Its errors need the same recovery decision.
+    let result = size.and_then(|size| {
+        lisp::listen(&mut vm, host, &options.server, size)?;
+        session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)
+    }).and_then(|commands| commands.run(&mut vm));
+    // A failed paint can beat the end of the input stream and even the
+    // render loop's return. The command receiver is already gone then.
+    let clean = result.as_ref().is_ok_and(|end| end.status == 0);
+    if options.live && (crate::display_loss::pending() || crate::display_loss::lost_during_termination()
+        || (!clean && sender.disconnected())) {
+        crate::display_loss::save(&mut vm)?;
+    }
+    result
 }
 
 impl<'a> Session<'a> {
@@ -86,6 +96,7 @@ impl<'a> Session<'a> {
         let (native_ready, waker) = { let w = host_wait::HostWake::default(); (w.ready(), w.waker()) };
         install_display_host(vm, display, sender, images.clone(), waker.clone())?;
         if live {
+            crate::display_loss::install(vm.quit_signal(), waker.clone());
             sender.on_render(waker.clone()); vm.set_background_wake(waker.clone()); vm.set_echo_area_host(true);
             romacs_vm::host::catch_termination_signals(waker.clone()).map_err(|e| e.to_string())?;
             vm.set_browser_host(Some(Box::new(browser_service::Service::new(waker.clone()).with_frames(sender.clone()))));
@@ -125,34 +136,35 @@ impl<'a> Session<'a> {
         startup::mark_phase("initial-frame");
         let mut paint_timings = None;
         host.borrow_mut().trace = tracing().then(latency::Trace::default);
-        // A window asked for at the server's start is the session's first: it
-        // gets the first paint, as a session's window does.
-        let early = early_window.take().map(|ready| ready.recv_timeout(std::time::Duration::from_secs(30)).map_err(|e| e.to_string()).and_then(|r| r));
-        if let Some(Err(error)) = &early { eprintln!("romacs: server window: {error}"); }
-        if let (Some(Ok(())), Some(server)) = (&early, host.borrow_mut().server.as_mut()) { server.shown = true; }
+        // A startup prompt used this presentation. Reserve the next one
+        // before opening the server invalidates the prompt's snapshot.
+        if host.borrow().painted.is_some() { next_presentation(host)?; }
+        if let Some(ready) = early_window.take() {
+            host.borrow_mut().open_server(romacs_display_runtime::paint_host::INITIAL_FRAME, ready);
+        }
         // The session's first paint takes the window from the launch screen.
         host.borrow_mut().end_loading();
         let paints = self.paints();
         if live { roots::synchronize(vm, paints, &mut live_presentation, (&mut width, &mut height))?; }
-        let shown = host.borrow().window_shown() && host.borrow().roots.visible(initial.snapshot.id);
+        let shown = host.borrow().can_paint() && host.borrow().roots.visible(initial.snapshot.id);
         let previous = if shown {
-            let id = if host.borrow().painted.is_some() { next_presentation(host)? } else { self.last_presentation() };
-            paint(&mut self.engine.borrow_mut(), vm, paints, id, initial, if live { Wait::No } else { Wait::Rendered }, &mut paint_timings)?
+            paint(&mut self.engine.borrow_mut(), vm, paints, self.last_presentation(), initial, if live { Wait::No } else { Wait::Rendered }, &mut paint_timings)?
         } else {
             Shown { frame: initial, ends: Rc::default(), presentation: self.last_presentation(), tab_bar: Vec::new() }
         };
         title::consider(vm, self.sender, host);
-        let trigger = trigger::Trigger::new(vm, host.borrow().window_shown())?;
+        let trigger = trigger::Trigger::new(vm, shown)?;
         if live && shown { live_presentation.submitted(previous.presentation, Instant::now()); }
         if live && host.borrow().roots.active() { live_presentation.changed(); }
-        let first = previous.presentation;
-        host.borrow_mut().on_launch(first, writable.map(|current| move || world::prune(current)));
-        if live_presentation.first_settled(first) { host.borrow_mut().report_ready()?; }
+        // A windowless daemon listens immediately. The oracle transport
+        // has already waited for presentation activation.
+        let keyboard = live && (self.options.server.name.is_none() || self.options.server.frame);
+        host.borrow_mut().on_launch(keyboard.then_some(self.sender), writable.map(|current| move || world::prune(current)))?;
         let view = View { presentation: live_presentation, width, height };
         // A live command's wait parks its turn. The loop resumes it when
         // the wait ends, while other buffers stay live.
         if live { vm.set_host_parking(true); }
-        Ok(CommandLoop { session: self, view, first, previous, trigger, waits: TurnWaits::default(), paint_timings })
+        Ok(CommandLoop { session: self, view, previous, trigger, waits: TurnWaits::default(), paint_timings })
     }
 }
 

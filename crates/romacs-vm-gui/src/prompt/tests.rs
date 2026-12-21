@@ -163,21 +163,244 @@ fn only_the_prompt_roots_quits_wake_it_once_per_press() {
     assert_eq!(keys, [i64::from(b'a'), i64::from(b'b'), romacs_vm::QUIT_CHAR].map(CommandEvent::Character));
 }
 
-#[test]
-fn a_startup_prompt_releases_the_launcher_before_reading_its_answer() {
+type Count = Rc<std::cell::Cell<u32>>;
+
+fn waiting_launcher() -> (Shared, Count, Rc<std::cell::Cell<Option<u64>>>) {
     let replies = Rc::new(std::cell::Cell::new(0));
     let sent = replies.clone();
-    let mut shared = Shared {
-        launch_reply: Some(Box::new(move || { sent.set(sent.get() + 1); Ok(()) })),
-        in_flight: Some((7, std::time::Instant::now())),
+    let focus = Rc::new(std::cell::Cell::new(None));
+    let native = focus.clone();
+    let shared = Shared {
+        launch: Some(Launch {
+            focus: Box::new(move || native.get()),
+            reply: Box::new(move |_| { sent.set(sent.get() + 1); Ok(()) }),
+        }),
         ..Shared::default()
     };
+    (shared, replies, focus)
+}
+
+#[test]
+fn a_startup_prompt_releases_the_launcher_on_keyboard_focus_only() {
+    let (mut shared, replies, focus) = waiting_launcher();
     shared.settled = Some(7);
+    shared.first_paint();
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
+    assert_eq!(replies.get(), 0, "a drawn frame cannot take keys without focus");
+    shared.event_frame = Some(1);
+    note(&mut shared, &HostEvent::Focus(true));
+    note(&mut shared, &HostEvent::Focus(false));
+    focus.set(None);
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
+    assert_eq!(replies.get(), 0);
     shared.in_flight = Some((8, std::time::Instant::now()));
-    assert_eq!(shared.launch_wait().unwrap(), None);
-    assert_eq!(replies.get(), 1);
-    shared.report_ready().unwrap();
+    focus.set(Some(1));
+    note(&mut shared, &HostEvent::Focus(true));
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
+    assert_eq!(replies.get(), 1, "the prompt is waiting for the launcher's key");
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
     assert_eq!(replies.get(), 1, "the outer loop cannot announce twice");
+}
+
+#[test]
+fn neither_launch_queue_can_be_bypassed_by_the_outer_loop() {
+    let (mut shared, replies, focus) = waiting_launcher();
+    let (send, input) = crossbeam_channel::unbounded();
+    focus.set(Some(1));
+    send.send(InputEvent::WindowFocus { focused: false, emacs_frame_id: 1 }).unwrap();
+    shared.report_ready(&input).unwrap();
+    assert_eq!(replies.get(), 0, "loss still in the channel");
+    take_arrivals(&mut shared, &input, None);
+    shared.report_ready(&input).unwrap();
+    assert_eq!(replies.get(), 0, "loss in the dispatch queue");
+}
+
+#[test]
+fn focus_loss_arriving_during_the_launch_sample_blocks_ready() {
+    let (mut shared, replies, _) = waiting_launcher();
+    let (send, input) = crossbeam_channel::unbounded();
+    shared.launch.as_mut().unwrap().focus = Box::new(move || {
+        send.send(InputEvent::WindowFocus { focused: false, emacs_frame_id: 1 }).unwrap();
+        Some(1)
+    });
+    shared.report_ready(&input).unwrap();
+    assert_eq!(replies.get(), 0);
+    assert!(matches!(input.try_recv(), Ok(InputEvent::WindowFocus { focused: false, .. })));
+}
+
+#[test]
+fn queued_focus_loss_keeps_the_launcher_waiting_without_consuming_typeahead() {
+    let (mut shared, replies, focus) = waiting_launcher();
+    let (send, input) = crossbeam_channel::unbounded();
+    focus.set(Some(1));
+    shared.enqueue(root_key(1, 'b'));
+    send.send(InputEvent::WindowFocus { focused: false, emacs_frame_id: 1 }).unwrap();
+    shared.report_ready(&input).unwrap();
+    let shared = RefCell::new(shared);
+    let read = || next_event(&shared, &input, None, &crossbeam_channel::never(), Some(Duration::ZERO), &[]).unwrap();
+    assert_eq!(read(), HostEvent::Key(CommandEvent::Character(98)));
+    assert_eq!(replies.get(), 0);
+    assert_eq!(read(), HostEvent::Focus(false));
+    assert_eq!(replies.get(), 0);
+    focus.set(None);
+    assert_eq!(read(), HostEvent::Timeout);
+    assert_eq!(replies.get(), 0);
+    focus.set(Some(1));
+    send.send(InputEvent::WindowFocus { focused: true, emacs_frame_id: 1 }).unwrap();
+    take_arrivals(&mut shared.borrow_mut(), &input, None);
+    assert_eq!(read(), HostEvent::Focus(true));
+    assert_eq!(read(), HostEvent::Timeout);
+    assert_eq!(replies.get(), 1);
+    send.send(root_key(1, 'a')).unwrap();
+    assert_eq!(read(), HostEvent::Key(CommandEvent::Character(97)));
+    assert_eq!(replies.get(), 1);
+}
+
+#[test]
+fn queued_gain_from_a_retired_window_cannot_release_its_replacement() {
+    let (mut shared, replies, focus) = waiting_launcher();
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (800, 600), title: "romacs".into() });
+    let (send, ready) = crossbeam_channel::bounded(1);
+    shared.open_server(1, ready);
+    focus.set(Some(1));
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
+    assert_eq!(replies.get(), 0, "destroy still pending");
+    focus.set(None);
+    send.send(Ok(())).unwrap();
+    assert!(shared.poll_server());
+    shared.enqueue(InputEvent::WindowFocus { focused: true, emacs_frame_id: 1 });
+    let shared = RefCell::new(shared);
+    let read = || next_event(&shared, &crossbeam_channel::never(), None, &crossbeam_channel::never(), Some(Duration::ZERO), &[]).unwrap();
+    assert_eq!(read(), HostEvent::Focus(true));
+    assert_eq!(read(), HostEvent::Timeout);
+    assert_eq!(replies.get(), 0);
+    focus.set(Some(1));
+    assert_eq!(read(), HostEvent::Timeout);
+    assert_eq!(replies.get(), 1);
+}
+
+#[test]
+fn server_init_shows_keyboard_prompts_but_not_incidental_timed_reads() {
+    struct Reader {
+        shared: Shared,
+        paints: Rc<RefCell<Vec<bool>>>,
+        keys: VecDeque<i64>,
+    }
+    impl HostInput for Reader {
+        fn native_window(&mut self, _: u64, action: romacs_vm::NativeWindow) -> Option<bool> {
+            Some(action == romacs_vm::NativeWindow::Starting)
+        }
+        fn input_pending(&mut self) -> bool { false }
+        fn redisplay(&mut self, frame: HostFrame<'_>) -> Result<Vec<romacs_vm::WindowEnd>, String> {
+            let server = self.shared.server.as_mut().unwrap();
+            server.state = ServerState::Starting { frame: false };
+            assert!(!self.shared.window_shown());
+            assert!(!self.shared.can_show_prompt(&frame), "windowless daemon");
+            self.shared.server.as_mut().unwrap().state = ServerState::Starting { frame: true };
+            assert!(self.shared.window_shown());
+            self.paints.borrow_mut().push(self.shared.can_show_prompt(&frame));
+            Ok(Vec::new())
+        }
+        fn next_event(&mut self, _: Option<Duration>) -> Result<HostEvent, String> {
+            Ok(HostEvent::Key(CommandEvent::Character(self.keys.pop_front().ok_or("unexpected read")?)))
+        }
+    }
+    let mut vm = romacs_vm::Vm::new();
+    vm.set_frame_geometry(830, 590, 20, 10).unwrap();
+    vm.eval_source(r#"(condition-case nil (read-string "") (end-of-file nil))"#).unwrap();
+    let paints = Rc::new(RefCell::new(Vec::new()));
+    let server = Some(ServerWindow { state: ServerState::Hidden, size: (830, 590), title: "romacs".into() });
+    vm.set_host_input(Some(Box::new(Reader {
+        shared: Shared { server, ..Shared::default() }, paints: paints.clone(), keys: [97, 98, 99, 100, 13, 101, 102, 103, 104, 105, 106].into(),
+    })));
+    let answers = vm.eval_source(r#"(list (read-event nil t 10) (read-event "Startup key: ")
+        (read-event "Timed: " nil 10) (read-from-minibuffer "Name: ") (read-event nil t 10))"#).unwrap();
+    assert_eq!(answers.display().unwrap(), r#"(97 98 99 "d" 101)"#);
+    assert_eq!(*paints.borrow(), [false, true, true, true, true, false]);
+
+    // The timer's timed wait may still need to paint the outer read.
+    paints.borrow_mut().clear();
+    let nested = vm.eval_source(r#"(progn
+        (setq noninteractive nil inner nil romacs--startup-read-prompt nil)
+        (add-variable-watcher 'romacs--startup-read-prompt
+          (lambda (_ _ op _) (when (eq op 'let) (setq inner (read-event nil t 10)))))
+        (list (read-event "Outer: ") inner (read-key-sequence-vector "Sequence: ") inner
+              (read-event nil t 10) romacs--startup-read-prompt))"#).unwrap();
+    assert_eq!(nested.display().unwrap(), "(103 102 [105] 104 106 nil)");
+    assert_eq!(*paints.borrow(), [true, true, true, true, false]);
+}
+
+#[test]
+fn same_size_server_landing_cannot_reuse_a_startup_read_paint() {
+    let mut vm = romacs_vm::Vm::new();
+    vm.set_frame_geometry(830, 590, 20, 10).unwrap();
+    crate::startup::initialize(&mut vm).unwrap();
+    let mut shared = Shared {
+        server: Some(ServerWindow { state: ServerState::Starting { frame: true }, size: (830, 590), title: "romacs".into() }),
+        presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default()
+    };
+    assert!(!shared.can_paint());
+    let scene = |vm: &mut romacs_vm::Vm| crate::render::Shown {
+        frame: crate::render::frame(vm, false, 830, 590).unwrap(),
+        ends: Rc::default(), presentation: 7, tab_bar: vec![],
+    };
+    crate::render::record_painted(&mut shared, scene(&mut vm));
+    vm.eval_source(r#"(switch-to-buffer "*Romacs*")"#).unwrap();
+    let initial = scene(&mut vm);
+    let (send, ready) = crossbeam_channel::bounded(1);
+    shared.open_server(1, ready);
+    assert!(!shared.can_paint());
+    send.send(Ok(())).unwrap();
+    assert!(shared.poll_server());
+    assert!(shared.in_flight.is_none() && shared.painted.is_none());
+    let current = shared.painted.as_ref().map_or(0, |p| p.2);
+    let next = scene(&mut vm).frame;
+    assert!(crate::render::changed_frame(&mut vm, &initial, next, current, false).unwrap().is_some());
+}
+
+#[test]
+fn a_server_can_lose_then_retry_a_delayed_window_without_claiming_ready() {
+    let (mut shared, replies, focus) = waiting_launcher();
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (830, 590), title: "romacs".into() });
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    shared.open_server(1, rx);
+    assert_eq!(shared.watch_opening(), Some(1));
+    assert!(shared.window_shown(), "Show is accepted before the compositor answers");
+    assert!(!shared.poll_server());
+    assert!(!shared.can_paint());
+    tx.send(Err("surface creation failed".into())).unwrap();
+    assert!(!shared.poll_server());
+    assert!(!shared.window_shown());
+    assert_eq!(shared.window_results, [(1, Err("Server window failed: surface creation failed".into()))]);
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
+    assert_eq!(replies.get(), 0);
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    shared.open_server(1, rx);
+    assert_eq!(shared.watch_opening(), Some(2));
+    tx.send(Ok(())).unwrap();
+    assert!(shared.poll_server());
+    assert_eq!(shared.window_results.last(), Some(&(2, Ok(()))));
+    assert!(shared.can_paint());
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
+    assert_eq!(replies.get(), 0, "a surface alone is not focused");
+    focus.set(Some(1));
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
+    assert_eq!(replies.get(), 1);
+}
+
+#[test]
+fn an_abandoned_opening_does_not_leave_a_server_shown() {
+    let (mut shared, replies, focus) = waiting_launcher();
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (800, 600), title: "romacs".into() });
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    shared.open_server(1, rx);
+    focus.set(Some(1));
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
+    drop(tx);
+    assert!(!shared.poll_server());
+    assert!(!shared.window_shown());
+    shared.report_ready(&crossbeam_channel::never()).unwrap();
+    assert_eq!(replies.get(), 0);
 }
 
 #[test]
@@ -515,7 +738,7 @@ fn pointer_follows_the_painted_root_including_on_a_server() {
     assert_eq!(pointer_at(&shared, Some((1, (30, 40)))), None);
     assert_eq!(pointer_at(&shared, Some((0, (30, 40)))), None);
     assert_eq!(pointer_at(&shared, None), None);
-    shared.server = Some(ServerWindow { shown: true, size: (800, 600), title: "romacs".into() });
+    shared.server = Some(ServerWindow { state: ServerState::Shown, size: (800, 600), title: "romacs".into() });
     assert!(shared.window_shown());
     assert_eq!(shared.painted_id(), 2);
 }

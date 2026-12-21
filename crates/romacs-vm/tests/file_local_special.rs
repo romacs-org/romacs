@@ -21,8 +21,7 @@ const FLA: &str = ";;; fla.el --- -*- lexical-binding: t -*-
 (setq fla-r (list (fla-early) (fla-late) (fla-mac) (funcall (lambda () (let ((fla-v 4)) (fla-get)))) (let ((fla-v 5)) (fla-get)) (special-variable-p 'fla-v)))
 ";
 
-/// Loaded first: the same `flz-*` form text, compiled where nothing declared
-/// `fla-v`, must not be reused by fla.el after its declaration.
+/// Before fla.el declares `fla-v`, the getter sees no dynamic binding.
 const FLZ: &str = ";;; flz.el --- -*- lexical-binding: t -*-
 (defun flz-get () (if (boundp 'fla-v) fla-v 'unbound))
 (setq flz-1 (let ((fla-v 8)) (flz-get)))
@@ -42,6 +41,17 @@ const FLB: &str = ";;; flb.el --- -*- lexical-binding: t -*-
 (setq flb-r (list (flb-late) flb-a fla-same))
 ";
 
+fn load_vm(dir: &std::path::Path, eager: bool) -> Vm {
+    let mut vm = Vm::new();
+    vm.set_load_path(&[dir.to_path_buf()]).unwrap();
+    if eager {
+        // Select the loader's eager expansion, as GNU does once
+        // macroexp.el is loaded (src/lread.c readevalloop).
+        vm.eval_source("(defalias 'internal-macroexpand-for-load (lambda (form _full) form))").unwrap();
+    }
+    vm
+}
+
 fn run(eager: bool) -> String {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
@@ -49,13 +59,7 @@ fn run(eager: bool) -> String {
     std::fs::write(dir.join("flb.el"), FLB).unwrap();
     std::fs::write(dir.join("flz.el"), FLZ).unwrap();
     std::fs::write(dir.join("fln.el"), FLN).unwrap();
-    let mut vm = Vm::new();
-    vm.set_load_path(&[dir.to_owned()]).unwrap();
-    if eager {
-        // Select the loader's eager (source-cached) regime, as GNU does once
-        // macroexp.el is loaded (src/lread.c readevalloop).
-        vm.eval_source("(defalias 'internal-macroexpand-for-load (lambda (form _full) form))").unwrap();
-    }
+    let mut vm = load_vm(dir, eager);
     let source = "(condition-case e (progn (load \"flz\") (load \"fla\") (load \"flb\") (list fla-r flb-r flz-1 flz-2)) (error (list 'signal e)))";
     let value = vm.eval_source(source).unwrap();
     value.display().unwrap()
@@ -67,12 +71,10 @@ fn a_top_level_defvar_without_value_is_special_for_the_rest_of_its_file() {
     assert_eq!(run(false), "((unbound 2 3 4 5 nil) (unbound 7 unbound) unbound 8)");
 }
 
-/// The same, in the eager regime whose compiled forms are cached by source
-/// text: `fla-same`'s identical form must not reuse fla.el's dynamic binding
-/// in flb.el, where nothing declared `fla-v`, and `flz-2`'s must not reuse
-/// flz.el's lexical one in fla.el, where it is declared.
+/// With eager expansion the same let is dynamic inside fla.el after its
+/// declaration and lexical in both surrounding files.
 #[test]
-fn a_file_local_special_does_not_leak_through_the_source_cache() {
+fn eager_expansion_keeps_a_special_declaration_within_its_file() {
     assert_eq!(run(true), "((unbound 2 3 4 5 nil) (unbound 7 unbound) unbound 8)");
 }
 
@@ -81,43 +83,42 @@ const FLP: &str = ";;; flp.el --- -*- lexical-binding: t -*-
 (defvar flp-x)
 (setq flp-1 (funcall (lambda (flp-x) (flp-get)) 42))
 (setq flp-2 (let ((flp-x 43)) (flp-get)))
+(setq flp-env (aref (lambda () flp-x) 2))
 ";
 
-/// Same form text as FLP's two `setq`s, compiled where `flp-x` is GLOBALLY
-/// special: a different compilation context from FLP's file-local one.
+/// Repeat FLP's calls with a global value for the getter to observe.
 const FLQ: &str = ";;; flq.el --- -*- lexical-binding: t -*-
 (defvar flp-x 0)
 (setq flp-1 (funcall (lambda (flp-x) (flp-get)) 42))
 (setq flp-2 (let ((flp-x 43)) (flp-get)))
+(setq flp-env (aref (lambda () flp-x) 2))
 ";
 
-/// Eager (source-cached) VM with FLP/FLQ on its load path.
-fn cached_vm(dir: &std::path::Path) -> Vm {
-    let mut vm = Vm::new();
-    vm.set_load_path(&[dir.to_path_buf()]).unwrap();
-    vm.eval_source("(defalias 'internal-macroexpand-for-load (lambda (form _full) form))").unwrap();
-    vm
-}
-
-/// The in-memory cache must not reuse FLP's file-local compilation of a form
-/// for the identical text in FLQ, where the symbol is globally special (or the
-/// reverse): its validity key has to tell the two kinds of declaration apart.
+/// VM2-VD2: both declarations leave the argument lexical and the let
+/// dynamic. Only the global declaration supplies the getter's outer value.
 #[test]
-fn the_memory_cache_tells_a_file_local_special_from_a_global_one() {
+fn file_local_and_global_specials_leave_lambda_arguments_lexical() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
     std::fs::write(dir.join("flp.el"), FLP).unwrap();
     std::fs::write(dir.join("flq.el"), FLQ).unwrap();
-    let mut shared = cached_vm(dir);
-    let first = eval(&mut shared, "(progn (load \"flp\") (list flp-1 flp-2))");
-    let after = eval(&mut shared, "(progn (load \"flq\") (list flp-1 flp-2))");
-    // The same flq.el compiled with nothing cached from flp.el: flp-get comes
-    // from a differently spelled definition, so no flq form text is shared.
-    let mut fresh = cached_vm(dir);
-    eval(&mut fresh, "(defun flp-get () (if (boundp (quote flp-x)) flp-x (quote unbound)))");
-    let alone = eval(&mut fresh, "(progn (load \"flq\") (list flp-1 flp-2))");
-    assert_eq!(first, "(unbound 43)");
-    assert_eq!(after, alone, "flq.el reused flp.el's file-local compilation");
+    for eager in [false, true] {
+        let mut shared = load_vm(dir, eager);
+        let first = eval(&mut shared, "(progn (load \"flp\") (list flp-1 flp-2))");
+        // GNU source closures retain a file-local declaration in slot 2.
+        // GNU bytecode uses that slot for its constants (VM2-BYTECODE1).
+        assert_eq!(eval(&mut shared, "flp-env"), "(flp-x t)");
+        let after = eval(&mut shared, "(progn (load \"flq\") (list flp-1 flp-2))");
+        assert_eq!(eval(&mut shared, "flp-env"), "(t)");
+        // Load flq.el without a preceding file-local declaration.
+        let mut fresh = load_vm(dir, eager);
+        eval(&mut fresh, "(defun flp-get () (if (boundp 'flp-x) flp-x 'unbound))");
+        let alone = eval(&mut fresh, "(progn (load \"flq\") (list flp-1 flp-2))");
+        assert_eq!(eval(&mut fresh, "flp-env"), "(t)");
+        assert_eq!(first, "(unbound 43)");
+        assert_eq!(alone, "(0 43)");
+        assert_eq!(after, alone, "loading flp.el changed the result in flq.el");
+    }
 }
 
 /// time.el declares its `display-time-string-forms` variables inside a
@@ -142,8 +143,7 @@ const FNW: &str = ";;; fnw.el --- -*- lexical-binding: t -*-
 (setq fnw-r (list (fnw-late) (special-variable-p 'fnw-a)))
 ";
 
-/// Loaded after FNW: the same declaring form's text, which the eager
-/// regime's source cache hands back compiled, declares in this file too.
+/// Loaded after FNW, the same form declares `fnw-e` again in this file.
 const FNX: &str = ";;; fnx.el --- -*- lexical-binding: t -*-
 (ignore (defvar fnw-e))
 (defun fnx-late () (let ((fnw-e 7)) (fnw-get 'fnw-e)))
@@ -174,12 +174,10 @@ fn a_defvar_evaluated_at_a_files_level_is_special_for_the_rest_of_it() {
     }
 }
 
-/// The same text as a file's form and as an ordinary evaluation compiles
-/// apart: evaluated first, it must not hand the file a compilation that
-/// declares nothing; loaded first, it must not hand the evaluation one that
-/// declares for a file.  GNU: 9, then nil.
+/// The same form declares a file-local special only when run at file
+/// level, regardless of which evaluation comes first.
 #[test]
-fn a_file_level_declaration_and_an_evaluation_do_not_share_a_compilation() {
+fn only_the_file_level_form_declares_a_file_local_special() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
     std::fs::write(dir.join("fnv.el"), ";;; fnv.el --- -*- lexical-binding: t -*-

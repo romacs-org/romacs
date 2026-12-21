@@ -1,0 +1,217 @@
+#+title: Getting started with Romacs
+
+* Install on Linux
+
+The release builds run on x86_64 and aarch64 Linux with glibc 2.39 or
+newer. For a window you need Wayland or X11. Install your GPU's Vulkan
+driver for hardware acceleration. If the installer reports no hardware
+Vulkan driver, Romacs may fall back to OpenGL or slow CPU rendering.
+
+Run the installer from your own account.
+
+#+begin_src sh
+curl -fsSL https://romacs.org/install.sh | bash
+#+end_src
+
+The installer checks the archive against =SHA256SUMS=, puts the release
+under =~/.local/opt/= and adds a desktop entry and icon. It links
+=romacs=, =romacs-mcp= (editor tools over stdio) and =romacs-relay=
+(remote agent sessions) in =~/.local/bin/=. It starts no services.
+
+By default it asks before using =sudo= for missing dependencies. The
+built-in browser needs the Chromium Embedded Framework (CEF). To skip
+browser setup, append =-s -- --no-cef= after =bash=. To request it, use
+=-s -- --with-cef=. The installer can use Arch's =cef= package or download
+and verify a copy for your user.
+
+Start Romacs from your application menu or run =romacs=. If your shell
+can't find it, try =~/.local/bin/romacs= and add =~/.local/bin= to your
+=PATH=. To run Lisp without a display, use batch mode.
+
+#+begin_src sh
+romacs --batch --eval '(princ (+ 2 2))'
+#+end_src
+
+This prints =4=. There is no interactive text terminal frontend.
+The [[https://github.com/fatfingererr/romacs-windows][Windows port]] is an independent project by [[https://github.com/fatfingererr][@fatfingererr]].
+
+* Your first session
+
+On the first launch Romacs prepares a startup image of its bundled
+Lisp. Later launches can reuse it. On aarch64 this needs a kernel with
+47 or 48 bits of virtual address space. With fewer bits Romacs loads
+the Lisp from source.
+
+With no file to visit you'll see the welcome screen. Try saving a note.
+
+1. Press =f=, type a new filename such as =~/first-note.txt= and press
+   Return. In any buffer, =C-x C-f= opens the same prompt.
+2. Type a line and press =C-x C-s= to save. That's Ctrl+x followed by
+   Ctrl+s. Use =C-g= to cancel a command or dismiss a prompt.
+3. Press =C-h k= followed by =C-x C-s= to see what the keys do.
+   To run a command by name, press =M-x= (Alt+x), type its name and
+   press Return. Try =M-x help-with-tutorial=, or press =t= on the
+   welcome screen.
+4. Use =C-x C-c= to quit. Run =romacs ~/first-note.txt= to reopen the
+   file directly.
+
+** Editing styles
+
+These keys assume *Enlightened (Emacs)*, the default. On the welcome
+screen press =V= for *Evil (Vim)*, =H= for *Hybrid* or =E= for Emacs.
+Use Shift for those letters. You can also click a style. Romacs applies
+it immediately and remembers it for next time.
+
+Both Vim styles are experimental and work offline. Hybrid uses Emacs
+bindings in Insert state. Press Space in Normal state to explore the
+leader menu. In a chat press =i= to write and Escape twice to return to
+the transcript. See [[file:ui.org][editing styles and keymaps]].
+
+** Your first agent session
+
+Press =a= on the welcome screen to start a conversation. From another
+buffer, open the agent board with =C-x C-a a=, then press =c=. Choose
+a harness you have installed and signed in to. Try asking it to explain
+the current buffer. Open the board again to pick up a conversation.
+See [[file:agents.org][Agents in Romacs]] for accounts and working with several sessions.
+
+The agent workflow was inspired by [[https://github.com/pingdotgg/t3code][T3Code]].
+
+* Configure Romacs
+
+A normal graphical session adds site Lisp to the search path, loads
+the built-in defaults and reads your saved editing style into
+=romacs-editing-style=. It then activates installed packages and loads
+your =init.el= if it exists.
+
+Your init can override the saved choice, for example with
+=(setq romacs-editing-style 'emacs)=. After the init, Romacs applies
+the chosen style, runs =after-init-hook= and visits files named on the
+command line. The startup image leaves your init out, so changes take
+effect on the next launch without rebuilding anything.
+
+In a normal session press =M-:= (Alt+colon), type =user-init-file=
+and press Return to see the path.
+It's =~/.config/romacs/init.el=, or =$XDG_CONFIG_HOME/romacs/init.el=
+if =XDG_CONFIG_HOME= is an absolute path. Its directory is
+=user-emacs-directory= in Lisp.
+
+Open that file with =C-x C-f=. Try this setting on its own line.
+
+#+begin_src emacs-lisp
+(setq-default fill-column 80)
+#+end_src
+
+Press =C-x C-e= just after the closing parenthesis to evaluate it now.
+Save with =C-x C-s=. On the next launch, use =C-h v fill-column RET=
+to check the default. See [[file:gnu-emacs.org][Moving from GNU Emacs]] for bringing over existing
+Lisp, packages and key bindings.
+
+If the init stops with an error, open =*Warnings*= with =C-x b= and
+choose /Show the backtrace/. Start with =romacs -q= to edit the file
+without running it.
+
+* Upgrade
+
+Save your work, quit Romacs and run the install command again. It replaces
+the installed release in place and leaves your configuration and data
+alone. Check =~/.local/bin/romacs --version= and start a fresh session.
+If the installer reports an existing launcher it doesn't own, check where
+that launcher points before moving it aside.
+
+* Uninstall
+
+Quit Romacs and run the installer with =--uninstall=.
+
+#+begin_src sh
+curl -fsSL https://romacs.org/install.sh | bash -s -- --uninstall
+#+end_src
+
+This removes the installed build, its links and desktop integration,
+and a user-local CEF copy managed by the installer. Your init file,
+data and system packages stay in place.
+
+* Report a bug
+
+Start a fresh session from a shell. Try the same steps in each run,
+quitting between runs.
+
+#+begin_src sh
+romacs --version
+romacs
+romacs -q
+romacs -Q
+#+end_src
+
+=-q= skips your init and startup activation of your packages. It keeps
+your saved editing style, even if your init normally overrides it.
+=-Q= also ignores the saved style, skips site Lisp and leaves
+=romacs-defaults-mode= off. You start with Emacs keys and still have
+the Romacs display, stock theme and completion interface. If the problem
+only happens with your init, reduce it to the smallest example you can.
+
+Search the [[https://github.com/romacs-org/romacs/issues][Romacs issues]] first. If you don't find a match, open a
+new issue there. Include the following details.
+
+- the version above, install method and commit if built from source,
+- your Linux distribution, CPU architecture and Wayland or X11 session,
+  plus GPU and driver for a display problem,
+- the exact launch command, editing style, keys in order and a small
+  sample file or Lisp example, with any required package versions,
+- what you expected, what happened, how often and which runs reproduced it,
+- the exact error and relevant lines from =*Messages*=, =*Warnings*=
+  or the terminal. For a crash, include the last output and exit status.
+
+Remove credentials, private paths, personal messages and unrelated
+buffer text before posting.
+
+* More to try
+
+** Desktop integration for a source build
+
+The release installer does this for you. To register a source checkout
+instead, run =python3 tools/install-desktop= from the repository root.
+Keep the checkout in place while using its launcher.
+
+If =~/.local/bin/romacs= already launches an unpacked build, run
+=python3 tools/install-desktop --runtime DIR= with its root directory
+in place of =DIR=. This registers the icon and desktop entry while
+keeping your launcher. A stable symlink to the build keeps the icon
+in sync when you switch builds.
+
+** Audio and video
+
+These controls require a build with the =romacs-media= helper and
+libmpv 2. The helper is included in this source tree and absent from
+the 0.3.0 release.
+
+Open a local file with =C-x C-f= or run =M-x romacs-media-play=.
+Press =C-;= for the player menu, Space to pause or resume, =C-b= or
+=C-f= to seek and =C-p= or =C-n= to raise or lower the volume. The
+arrow keys work too. Press =f= to toggle fullscreen and =q= to quit.
+
+In Dired, mark files with =m= and press =v= to play them in listing
+order. With no marks, =v= plays the file or directory at point and
+keeps ordinary viewing for other files. Use =C-u v= for the current
+directory. Directory playback uses filename order and skips
+subdirectories. Playback advances automatically. Press =n= or =p=
+to change tracks.
+
+Move the pointer over a video to see the timeline. Hover to preview
+a timestamp, then click or drag to seek. Press =i= to show or dismiss
+the timeline and =I= to cycle between automatic, always visible and
+hidden. By default the timeline disappears after three seconds of
+inactivity or 1.5 seconds on pause. Set =romacs-media-bar-delay=,
+=romacs-media-bar-pause-delay= and =romacs-media-bar-visibility= to
+change these defaults.
+
+Use =M-x romacs-media-inline= on a media link to play it in place.
+Repeat to pause or resume. Use a prefix argument to stop. Inline
+videos use the same timeline and pointer controls.
+
+** Change Romacs while it runs
+
+Evaluate Lisp in a buffer, redefine a command or call a shared library
+with libffi. To see how a separate program can draw in a buffer, try
+[[https://github.com/romacs-org/romacs-doom][Doom in Romacs]]. One Emacs Lisp file connects the game to Romacs
+through the [[file:external-surfaces.org][external surface protocol]].

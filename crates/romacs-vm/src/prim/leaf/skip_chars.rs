@@ -30,29 +30,47 @@ struct CharacterSet {
 /// characters it spans, or None when no `:]` closes a `[:`. UNCLOSED, once
 /// set, says no `:]` is left in the set: a later `[:` searches a suffix of
 /// what this one searched, so a set of many `[:` parses in one pass.
-fn iso_class(chars: &[u32], unclosed: &mut bool) -> Option<std::result::Result<(u32, usize), Fault>> {
-    if *unclosed || chars.len() < 4 || chars[..2] != [u32::from(b'['), u32::from(b':')] { return None; }
-    let Some(end) = chars[2..].windows(2).position(|w| w == [u32::from(b':'), u32::from(b']')]).map(|at| at + 2) else {
-        *unclosed = true;
-        return None;
-    };
-    let name: String = chars[2..end].iter().filter_map(|&c| char::from_u32(c)).collect();
-    Some(romacs_regex::char_class_bit(&name)
-        .map(|bit| (bit, end + 2))
-        .ok_or_else(|| Fault::Error("Invalid ISO C character class".into())))
+fn iso_class(cx: &mut Leaf<'_>, chars: &[u32], unclosed: &mut bool) -> Result<Option<(u32, usize)>, Fault> {
+    if *unclosed || chars.len() < 4 || chars[..2] != [u32::from(b'['), u32::from(b':')] { return Ok(None); }
+    let mut steps = crate::quit::Steps::default();
+    for (i, pair) in chars[2..].windows(2).enumerate() {
+        if steps.tick() { cx.native_poll()?; }
+        if pair != [u32::from(b':'), u32::from(b']')] { continue; }
+        let mut name = String::new();
+        for &c in &chars[2..2 + i] {
+            if steps.tick() { cx.native_poll()?; }
+            if let Some(ch) = char::from_u32(c) { name.push(ch); }
+        }
+        return romacs_regex::char_class_bit(&name)
+            .map(|bit| Some((bit, i + 4)))
+            .ok_or_else(|| Fault::Error("Invalid ISO C character class".into()));
+    }
+    *unclosed = true;
+    Ok(None)
 }
 
 impl CharacterSet {
-    fn parse(string: crate::lstring::StrView<'_>) -> std::result::Result<Self, Fault> {
-        let mut chars = Vec::with_capacity(string.len());
-        chars.extend(string.chars());
+    fn parse(cx: &mut Leaf<'_>, string: Value) -> Result<Self, Fault> {
+        let (len, multibyte) = cx.string_shape(string)?;
+        let mut chars = Vec::with_capacity(len);
+        while chars.len() < len {
+            if !chars.is_empty() { cx.native_poll()?; }
+            let view = cx.string_view_from(string, chars.len())?;
+            chars.extend(view.chars().take(POLL));
+        }
+        Self::ranges(cx, &chars, multibyte)
+    }
+
+    fn ranges(cx: &mut Leaf<'_>, chars: &[u32], multibyte: bool) -> Result<Self, Fault> {
         let negate = chars.first() == Some(&u32::from(b'^'));
         let mut at = usize::from(negate);
         let mut ranges = Vec::with_capacity(chars.len());
         let (mut classes, mut case, mut unclosed) = (0, None, false);
+        let mut steps = crate::quit::Steps::default();
+        let mut bits = 0u128;
         while at < chars.len() {
-            if let Some(class) = iso_class(&chars[at..], &mut unclosed) {
-                let (bit, used) = class?;
+            if steps.tick() { cx.native_poll()?; }
+            if let Some((bit, used)) = iso_class(cx, &chars[at..], &mut unclosed)? {
                 at += used;
                 let kind = if Some(bit) == romacs_regex::char_class_bit("upper") { Case::Upper }
                     else if Some(bit) == romacs_regex::char_class_bit("lower") { Case::Lower }
@@ -76,17 +94,15 @@ impl CharacterSet {
                     at += 1;
                 }
             }
-            if start <= end { ranges.push((start, end)); }
+            if start <= end {
+                ranges.push((start, end));
+                // Bits START..=END under 128, accumulated as we parse.
+                let below = |n: u32| if n >= 128 { u128::MAX } else { (1u128 << n) - 1 };
+                bits |= below(end.saturating_add(1)) & !below(start);
+            }
         }
-        let ascii = (classes == 0 && case.is_none()).then(|| {
-            // Bits A..=B of each range under 128, as a mask: bits below B+1
-            // minus bits below A.
-            let below = |n: u32| if n >= 128 { u128::MAX } else { (1u128 << n) - 1 };
-            let bits = ranges.iter().filter(|&&(a, _)| a < 128)
-                .fold(0u128, |bits, &(a, b)| bits | (below(b.saturating_add(1)) & !below(a)));
-            if negate { !bits } else { bits }
-        });
-        Ok(Self { negate, ranges, classes, case, multibyte: string.is_multibyte(), ascii })
+        let ascii = (classes == 0 && case.is_none()).then_some(if negate { !bits } else { bits });
+        Ok(Self { negate, ranges, classes, case, multibyte, ascii })
     }
 
     /// SYNTAX is the buffer's table, present when the set has classes; CASE
@@ -191,7 +207,7 @@ fn skip_multibyte(
 
 impl Leaf<'_> {
     pub fn skip_characters(&mut self, string: Value, limit: Value, forward: bool) -> super::super::Out {
-        let set = CharacterSet::parse(self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?)?;
+        let set = CharacterSet::parse(self, string)?;
         let limit = if limit == Value::NIL { None } else { Some(self.fix_position(limit)?) };
         let source = if set.classes != 0 { Some(self.vm.word_motion_syntax()?) } else { None };
         let tables = if set.case.is_some() { Some([self.case_table(true)?, self.case_table(false)?]) } else { None };

@@ -140,9 +140,6 @@ FILE may be a base's copy outside ROOT, at its path under a lisp/."
                (cl-every (lambda (x) (and (consp x) (proper-list-p x))) options))
       (cons name options))))
 
-(defvar romacs-lint-modules--commands nil
-  "Commands visible before trusted lint loads files that could replace them.")
-
 (defun romacs-lint-modules-commands ()
   "Snapshot command names once per trusted lint batch."
   (let ((names (make-hash-table :test #'eq)))
@@ -151,24 +148,289 @@ FILE may be a base's copy outside ROOT, at its path under a lisp/."
                   (puthash name t names))))
     names))
 
-(defun romacs-lint-modules-check-accessors (form emit)
-  "Report generated accessors of FORM that replace commands via EMIT."
-  (when (and (eq (car-safe form) 'cl-defstruct) (proper-list-p form))
-    (when-let* ((spec (romacs-lint-modules-struct-spec form)))
-      (dolist (fn (romacs-lint-modules--accessors (car spec) (cdr spec) (cddr form)))
-        (when (if romacs-lint-modules--commands
-                  (gethash fn romacs-lint-modules--commands)
-                (commandp fn))
-          (funcall emit "accessor-command" "warning" fn
-                   (format "Generated accessor `%s' shadows an editor command. Rename the slot or set :conc-name." fn)))))))
+(defun romacs-lint-modules-command-p (form)
+  "Recognize mode commands and explicitly interactive functions in FORM."
+  (pcase (car-safe form)
+    ((or 'define-minor-mode 'define-globalized-minor-mode 'define-derived-mode)
+     (let ((args (cdddr form)) (enabled t))
+       (if (eq (car form) 'define-minor-mode)
+           (dotimes (_ 3)
+             (unless (keywordp (car args)) (pop args)))
+         (pop args)
+         (when (and (eq (car form) 'define-derived-mode) (not (keywordp (car args))))
+           (pop args)))
+       (while (keywordp (car args))
+         (let ((key (pop args)) (value (pop args)))
+           (when (eq key :interactive) (setq enabled value))))
+       enabled))
+    ((or 'defun 'cl-defun 'defsubst)
+     (let ((body (nthcdr 3 form)))
+       (while (or (stringp (car body)) (eq (car-safe (car body)) 'declare))
+         (setq body (cdr body)))
+       (eq (car-safe (car body)) 'interactive)))))
 
-(defun romacs-lint-modules-accessor-findings (forms)
-  "Return trusted file diagnostics for accessor collisions in FORMS."
-  (let (items)
-    (pcase-dolist (`(,line . ,form) forms)
-      (romacs-lint-modules-check-accessors
-       form (lambda (_rule _level _name message) (push (list line 'warning message) items))))
+(defun romacs-lint-modules-source (source)
+  "Read SOURCE with label definitions and named escapes made invalid.
+Let the reader distinguish active syntax from comments and literal text."
+  (unless (and (consp source) (or (null (car source)) (stringp (car source)))
+               (stringp (cdr source)))
+    (user-error "Expected (PATH . CODE) with string CODE and string or nil PATH"))
+  (let* ((code (cdr source))
+         (invalid (and (car source)
+                       (string-match-p (format "[^%c-%c]" 0 #x10ffff) code)))
+         (code (if invalid "" code))
+         (case-fold-search nil)
+         (safe (if (string-match-p "#[0-9]+=" code)
+                   (replace-regexp-in-string "#[0-9]+=" "#<=" code t t)
+                 code))
+         (safe (if (string-search "\\N{" safe) (string-replace "\\N{" "\\u{" safe) safe))
+         (line 1)
+         (parsed (romacs-lint-modules-read safe (lambda (n) (setq line n))))
+         (problem (if invalid "Expected UTF-8 Lisp source. File skipped." (cdr parsed))))
+    (when (and problem
+               (or (and (not (eq safe code))
+                        (or (string-search "unsupported # reader syntax" problem)
+                            (string-search "invalid Unicode escape" problem)))
+                   (string-search "undefined numbered reference" problem)))
+      (if (car source)
+          (setq problem "Reader labels and named character escapes are unsupported. Analysis stopped here.")
+        (user-error "Omit reader labels and named character escapes")))
+    (list (car source) line problem (romacs-lint-modules-flatten (car parsed)))))
+
+(defvar romacs-lint-modules--catalog nil
+  "Current batch's declared commands, structures and pre-load command names.")
+
+(defun romacs-lint-modules-flatten (forms)
+  "Expose definitions in unconditional top-level wrappers in FORMS."
+  (cl-loop for entry in forms for form = (cdr entry)
+           if (and (memq (car-safe form) '(progn eval-and-compile eval-when-compile))
+                   (proper-list-p form))
+           append (romacs-lint-modules-flatten
+                   (mapcar (lambda (item) (cons (car entry) item)) (cdr form)))
+           else collect entry))
+
+(defun romacs-lint-modules-catalog (files &optional snapshot)
+  "Collect commands and struct declarations across parsed FILES.
+SNAPSHOT holds commands visible before a trusted load."
+  (let ((commands (or snapshot (make-hash-table :test #'eq)))
+        (structs (make-hash-table :test #'eq)))
+    (dolist (file files)
+      (pcase-dolist (`(,_ . ,form) (nth 3 file))
+        (when (and (consp form) (proper-list-p form))
+          (cond
+           ((romacs-lint-modules-command-p form) (puthash (cadr form) t commands))
+           ((eq (car form) 'cl-defstruct)
+            (when-let* ((spec (romacs-lint-modules-struct-spec form))
+                        (name (car spec)))
+              (unless (gethash name structs) (puthash name form structs))))))))
+    (list commands structs snapshot)))
+
+(defun romacs-lint-modules--slots (form)
+  "Collect FORM's slots, following indexed includes at most once per type."
+  (let ((seen (make-hash-table :test #'eq))
+        (structs (cadr romacs-lint-modules--catalog))
+        slots)
+    (while (and form (not (gethash form seen)))
+      (puthash form t seen)
+      (let* ((body (cddr form))
+             (parent (cadr (assq :include (cdr (romacs-lint-modules-struct-spec form))))))
+        (setq slots (append (if (stringp (car body)) (cdr body) body) slots)
+              form (and parent structs (gethash parent structs)))))
+    slots))
+
+(defun romacs-lint-modules-generated (form)
+  "Return the generated (FUNCTION . ARITY) entries for struct FORM."
+  (when-let* ((spec (romacs-lint-modules-struct-spec form))
+              (name (car spec)))
+    (let ((options (cdr spec)) entries)
+      (cl-labels ((record (fn arity)
+                    (when (and fn (symbolp fn)) (push (cons fn arity) entries))))
+        (dolist (fn (romacs-lint-modules--accessors name options (romacs-lint-modules--slots form)))
+          (record fn '(1 . 1)))
+        (when (or (not (assq :type options)) (assq :named options))
+          (record (car (or (cdr (assq :predicate options))
+                           (list (intern (format "%s-p" name))))) '(1 . 1)))
+        (record (car (or (cdr (assq :copier options))
+                         (list (intern (format "copy-%s" name))))) '(1 . 1))
+        (let ((default (intern (format "make-%s" name))))
+          (dolist (option options)
+            (when (and (eq (car option) :constructor) (cdr option))
+              (if (cddr option) (record (cadr option) 'unknown)
+                (setq default (cadr option)))))
+          (record default 'unknown)))
+      (delete-dups (nreverse entries)))))
+
+(defun romacs-lint-modules-check-accessors (form emit)
+  "Report generated functions of FORM that replace commands via EMIT."
+  (when (and (eq (car-safe form) 'cl-defstruct) (proper-list-p form))
+    (dolist (entry (romacs-lint-modules-generated form))
+      (let ((fn (car entry)))
+        (when (or (and romacs-lint-modules--catalog
+                       (gethash fn (car romacs-lint-modules--catalog)))
+                  (and (not (nth 2 romacs-lint-modules--catalog)) (commandp fn)))
+          (funcall emit "accessor-command" "warning" fn
+                   (format "Generated function `%s' shadows an editor command. Rename the slot or change the generating struct option (:conc-name, :constructor, :predicate or :copier)." fn)))))))
+
+(defun romacs-lint-modules-dependencies (files)
+  "Read direct literal requires of absolute FILES as data, once per path.
+Search siblings and local Lisp directories. Never visit, load or expand."
+  (let ((file-name-handler-alist nil)
+        (seen (make-hash-table :test #'equal))
+        (paths (cl-remove-if-not (lambda (dir) (and (stringp dir) (file-name-absolute-p dir))) load-path))
+        found)
+    (dolist (file files) (puthash (car file) t seen))
+    (dolist (file files)
+      (when (and (car file) (file-name-absolute-p (car file)))
+        (let ((dirs (cons (file-name-directory (car file)) paths)))
+          (dolist (entry (nth 3 file))
+            (when-let* ((feature (car (romacs-lint-modules--features 'require (cdr entry))))
+                        (name (symbol-name feature))
+                        ((string-match-p (rx bos (+ (any alnum "_+-")) eos) name))
+                        (path (locate-file (concat name ".el") dirs '("") #'file-regular-p))
+                        ((not (gethash path seen))))
+              (puthash path t seen)
+              (when-let* ((dep (ignore-errors
+                                 (let ((coding-system-for-read 'utf-8))
+                                   (with-temp-buffer
+                                     (insert-file-contents path)
+                                     (romacs-lint-modules-source (cons path (buffer-string))))))))
+                (unless (nth 2 dep) (push dep found))))))))
+    (nreverse found)))
+
+(defvar romacs-lint--unexpanded)
+(declare-function romacs-lint--walk "romacs-lint" (form env known special emit))
+
+(defun romacs-lint-modules-events (form own)
+  "Collect events for FORM, leaving macros in OWN opaque."
+  (let ((romacs-lint--unexpanded own)
+        (special (make-hash-table :test #'eq))
+        events)
+    (romacs-lint--walk (if (eq (car-safe form) 'defun)
+                           (list 'function (cons 'lambda (cddr form)))
+                         form)
+                       nil nil special (lambda (event) (push event events)))
+    (nreverse events)))
+
+(defun romacs-lint-modules-process-buffer (form known own emit)
+  "Report unsafe process buffer uses in FORM to EMIT, respecting KNOWN and OWN."
+  (pcase form
+    (`(,(and head (or 'buffer-name 'kill-buffer 'set-buffer 'with-current-buffer))
+       (process-buffer ,proc) . ,_)
+     (unless (or (gethash 'process-buffer own) (member (cons 'process-buffer proc) known))
+       (funcall emit "process-buffer" "warning" head
+                (concat "A process can have no buffer. "
+                        (if (memq head '(kill-buffer buffer-name))
+                            "Here nil selects the current buffer. "
+                          "Switching to nil can fail. ")
+                        "Capture (process-buffer proc) once and check (buffer-live-p buf) "
+                        "before using it. Keep independent cleanup outside the guard."))))))
+
+(defun romacs-lint-modules-worker-call (form own emit)
+  "Report worker boundary mistakes in external call FORM via EMIT, respecting OWN."
+  (pcase form
+    (`(make-process . ,options)
+     (pcase (plist-get options :command)
+       (`(list ,program . ,args)
+        (when (and (proper-list-p args) (member "--batch" args) (member "--eval" args)
+                   (or (eq program 'invocation-name)
+                       (equal program '(expand-file-name invocation-name invocation-directory))
+                       (and (symbolp program) (member "-Q" args))))
+          (when-let* ((hint (get 'make-thread 'romacs-lint-hint)))
+            (funcall emit "batch-worker" "hint" 'make-process
+                     (concat "If launching Lisp, keep a subprocess for a separate startup or process boundary. "
+                             hint)))))))
+    ((or `(isolate-spawn (lambda . ,_) . ,_)
+         `(isolate-spawn (function (lambda . ,_)) . ,_))
+     (funcall emit "worker-closure" "warning" 'isolate-spawn
+              "A lexical lambda here creates a closure a worker cannot receive. \
+Pass code and data separately, e.g. (isolate-spawn '(lambda (xs) (apply #'+ xs)) xs). \
+Pass free values as arguments or :bindings. Keep live buffers in the main VM."))
+    (`(isolate-await (isolate-spawn . ,_))
+     (unless (gethash 'isolate-spawn own)
+       (funcall emit "immediate-await" "hint" 'isolate-await
+                "This caller waits for the worker. For interactive work return \
+(isolate-on-done future (lambda (done) (funcall callback (thaw (isolate-await done))))). \
+Before applying edits check buffer liveness and modification tick.")))))
+
+(defun romacs-lint-modules-batch (paths)
+  "Collect declarations before loading trusted PATHS."
+  (let* ((files (cl-loop for path in paths
+                         for file = (ignore-errors
+                                      (with-temp-buffer
+                                        (insert-file-contents path)
+                                        (romacs-lint-modules-source (cons path (buffer-string)))))
+                         when file collect file)))
+    (romacs-lint-modules-catalog (append files (romacs-lint-modules-dependencies files))
+                                 (romacs-lint-modules-commands))))
+
+(declare-function romacs-lint--guards "romacs-lint" (condition &optional negated))
+(declare-function romacs-lint--bind "romacs-lint" (name used env special emit))
+
+(defun romacs-lint-modules-shadow (name facts)
+  "Drop FACTS about the process hidden by binding NAME."
+  (if (and facts romacs-lint--unexpanded)
+      (remove (cons 'process-buffer name) facts)
+    facts))
+
+(defun romacs-lint-modules-walk-conditional (form env known special emit)
+  "Walk conditional bindings in FORM, keeping successful tests off the else path."
+  (let ((bindings (cadr form)) (success known) (body (cddr form)))
+    (when (proper-list-p bindings)
+      (when (and (memq (car form) '(if-let when-let))
+                 (<= (length bindings) 2) (not (listp (car bindings))))
+        (setq bindings (list bindings)))
+      (dolist (binding bindings)
+        (let* ((pair (and (consp binding) (cdr binding)))
+               (test (cond (pair (cadr binding)) ((consp binding) (car binding)) (t binding))))
+          (romacs-lint--walk test env success special emit)
+          (setq success (append (romacs-lint--guards test) success))
+          (when pair
+            (setq env (romacs-lint--bind (car binding) t env special emit))
+            (setq known (romacs-lint-modules-shadow (car binding) known)
+                  success (romacs-lint-modules-shadow (car binding) success)))))
+      (if (memq (car form) '(if-let if-let*))
+          (progn
+            (romacs-lint--walk (car body) env success special emit)
+            (dolist (term (cdr body)) (romacs-lint--walk term env known special emit)))
+        (dolist (term body) (romacs-lint--walk term env success special emit))))))
+
+(defun romacs-lint-modules-walk-macro (form env known special emit)
+  "Walk recognized draft FORM without expansion.  Return non-nil if handled."
+  (pcase (car form)
+    ((or 'with-current-buffer 'with-temp-buffer 'save-current-buffer)
+     (funcall emit '(state))
+     (funcall emit (list 'draft-call form known))
+     (dolist (term (cdr form)) (romacs-lint--walk term env known special emit))
+     t)
+    ((or 'when-let* 'if-let* 'and-let* 'when-let 'if-let)
+     (romacs-lint-modules-walk-conditional form env known special emit)
+     t)
+    ((or 'cl-defstruct 'defface 'declare-function 'defcustom 'defvar-local)
+     (funcall emit '(state))
+     (when (and (memq (car form) '(defcustom defvar-local)) (cddr form))
+       (romacs-lint--walk (nth 2 form) env known special emit))
+     t)))
+
+(defun romacs-lint-modules-source-findings (forms)
+  "Check original FORMS before expansion erases worker and buffer idioms."
+  (let ((own (make-hash-table :test #'eq)) items
+        (entries (romacs-lint-modules-flatten forms)))
+    (pcase-dolist (`(,_ . ,form) entries)
+      (when (and (proper-list-p form) (memq (car-safe form) '(defun cl-defun defmacro cl-defmacro)))
+        (puthash (cadr form) (if (memq (car form) '(defmacro cl-defmacro)) 'macro t) own)))
+    (pcase-dolist (`(,line . ,form) entries)
+      (cl-flet ((emit (rule level _name message)
+                  (push (list line (intern level) (format "[%s] %s" rule message)) items)))
+        (romacs-lint-modules-check-accessors form #'emit)
+        (dolist (event (condition-case nil (romacs-lint-modules-events form own)
+                         (wrong-type-argument nil)))
+          (when (eq (car event) 'draft-call)
+            (romacs-lint-modules-process-buffer (cadr event) (nth 2 event) own #'emit)
+            (romacs-lint-modules-worker-call (cadr event) own #'emit)))))
     (nreverse items)))
+
+;; The CLI may load an older romacs-lint.el as its own comparison input.
+(defalias 'romacs-lint-modules-accessor-findings #'romacs-lint-modules-source-findings)
 
 (defun romacs-lint-modules--struct-names (head slots)
   "The names (cl-defstruct HEAD . SLOTS) defines: its type, constructors,

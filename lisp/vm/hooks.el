@@ -9,6 +9,9 @@
 
 ;;; Code:
 
+(defvar romacs--hook-query-tag nil
+  "Catch tag for a hook confirmation interrupted by fatal display loss.")
+
 (defun romacs--safe-run-hooks (hook)
   "keyboard.c safe_run_hooks: run HOOK, each function under a handler that
 reports an error and removes that function from HOOK."

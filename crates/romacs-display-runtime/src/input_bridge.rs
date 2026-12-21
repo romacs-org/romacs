@@ -1,10 +1,11 @@
 //! The evaluator's side of the seam: one thread takes the render thread's
-//! two streams.  Facts (what rendered, the adapter, lost images, the
+//! input and facts.  Facts (what rendered, the adapter, lost images, the
 //! native-model renderer, the pointer, key-repeat timing) and replies to
 //! the evaluator's requests come on their own stream and are taken at once:
 //! facts kept as state the evaluator reads, replies handed to their
 //! waiters.  Input events come in order, with backpressure, and are passed
-//! on to the evaluator's queue.
+//! on to the evaluator's queue. Focus changes have a separate FIFO drained
+//! on focus input and by the launcher itself before it reports readiness.
 //!
 //! The render thread shares no memory with the evaluator for these: it only
 //! sends, so the thread here is where a transport from another process
@@ -37,6 +38,8 @@ pub enum RepeatTiming {
 /// The facts as they stand.
 #[derive(Debug, Default)]
 pub(crate) struct State {
+    focused: Option<u64>,
+    focus_rx: Option<Receiver<Fact>>,
     /// The latest drawn presentation of each frame, by frame id.
     rendered: HashMap<u64, PaintDiagnostic>,
     /// The adapter the windows draw with: whether it is a software
@@ -69,7 +72,7 @@ pub(crate) struct Facts {
     /// The requests waiting for their replies, by id.
     awaiting: Mutex<HashMap<u64, Answer>>,
     rendered: Condvar,
-    /// Called when a newer presentation of any frame has drawn, or
+    /// Called when window creation finishes, a presentation draws or
     /// the renderer lost its images: the evaluator's wait for input wakes.
     wake: OnceLock<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -88,6 +91,7 @@ enum Notice {
 /// Apply FACT to STATE: what the evaluator's waits must hear of it.
 fn apply(state: &mut State, fact: Fact) -> Notice {
     match fact {
+        Fact::KeyboardFocus(frame) => { state.focused = frame; Notice::Nothing }
         Fact::PresentationRendered { frame, presentation, unresolved_face_text_total } => {
             let latest = state.rendered.get(&frame).map_or(0, |sample| sample.presentation);
             if presentation >= latest {
@@ -122,6 +126,10 @@ fn apply(state: &mut State, fact: Fact) -> Notice {
 }
 
 impl Facts {
+    pub(crate) fn with_focus(focus: Receiver<Fact>) -> Self {
+        Self { state: Mutex::new(State { focus_rx: Some(focus), ..State::default() }), ..Self::default() }
+    }
+
     /// The facts, through a lock no panic leaves unusable: each fact is a
     /// plain value, whole after any write.
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -137,6 +145,16 @@ impl Facts {
         self.awaiting().insert(request, answer);
     }
 
+    /// The resize and the surface reply travel on different channels.
+    /// Wake after answering even if the evaluator already took the resize.
+    pub(crate) fn expect_window(self: &Arc<Self>, request: u64, answer: Answer) {
+        let facts = Arc::downgrade(self);
+        self.expect(request, Box::new(move |reply| {
+            answer(reply);
+            if let Some(facts) = facts.upgrade() && let Some(wake) = facts.wake.get() { wake(); }
+        }));
+    }
+
     /// REQUEST was never sent: no reply will come.
     pub(crate) fn forget(&self, request: u64) {
         self.awaiting().remove(&request);
@@ -146,6 +164,9 @@ impl Facts {
     /// so its waiter sees its channel close at once, not at its deadline.
     fn abandon(&self) {
         self.awaiting().clear();
+        let mut state = self.state();
+        state.focus_rx = None;
+        state.focused = None;
     }
 
     /// Keep FACT, or hand a reply to its waiter.
@@ -173,6 +194,23 @@ impl Facts {
     pub(crate) fn model_renderer(&self) -> bool { self.state().model_renderer }
 
     pub(crate) fn browser_display(&self) -> Option<(u64, Vec<(u32, u64)>)> { self.state().browser_display.clone() }
+
+    /// Drain under the same lock as the bridge so no loss can be between
+    /// dequeue and application when the launcher samples native focus.
+    pub(crate) fn focused_frame(&self) -> Option<u64> {
+        let mut state = self.state();
+        loop {
+            match state.focus_rx.as_ref()?.try_recv() {
+                Ok(fact) => { apply(&mut state, fact); }
+                Err(crossbeam_channel::TryRecvError::Empty) => return state.focused,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    state.focused = None;
+                    state.focus_rx = None;
+                    return None;
+                }
+            }
+        }
+    }
 
     pub(crate) fn pointer(&self) -> Option<(u64, (i32, i32))> { self.state().pointer }
 
@@ -210,10 +248,11 @@ impl Facts {
 pub(crate) fn spawn(
     input: Receiver<InputEvent>,
     facts: Receiver<Fact>,
+    focus: Receiver<Fact>,
     capacity: usize,
     cutoff: Arc<InputCutoff>,
 ) -> std::io::Result<(Arc<Facts>, Receiver<InputEvent>)> {
-    let kept = Arc::new(Facts::default());
+    let kept = Arc::new(Facts::with_focus(focus));
     let (tx, rx) = crossbeam_channel::bounded(capacity);
     let bridge = kept.clone();
     std::thread::Builder::new()
@@ -284,6 +323,8 @@ fn run(
             }
         } else if index == read {
             if let Ok(event) = ready.recv(input) {
+                let inner = match &event { InputEvent::Tracked { event, .. } => event.as_ref(), other => other };
+                if matches!(inner, InputEvent::WindowFocus { .. }) { let _ = kept.focused_frame(); }
                 if !accept_input(&mut held, out, cutoff, event) { return kept.abandon(); }
             } else {
                 input_open = false;
@@ -323,7 +364,7 @@ mod tests {
         let (input, input_rx) = crossbeam_channel::unbounded();
         let (facts, facts_rx) = crossbeam_channel::unbounded();
         let cutoff = Arc::new(InputCutoff::default());
-        let (kept, out) = spawn(input_rx, facts_rx, capacity, cutoff.clone()).unwrap();
+        let (kept, out) = spawn(input_rx, facts_rx, crossbeam_channel::never(), capacity, cutoff.clone()).unwrap();
         ((input, facts, kept, out), cutoff)
     }
 
@@ -347,6 +388,22 @@ mod tests {
         assert_eq!(kept.take_lost_images(), (vec![7], true));
         assert_eq!(kept.take_lost_images(), (vec![], false), "taken once");
         assert_eq!(kept.take_key_repeats().repeats, 1);
+    }
+
+    #[test]
+    fn window_completion_wakes_after_delivering_the_answer_even_without_a_paint() {
+        let kept = Arc::new(Facts::default());
+        let (send, receive) = crossbeam_channel::unbounded();
+        let (woke, answers) = crossbeam_channel::unbounded();
+        assert!(kept.on_render(Arc::new(move || woke.send(receive.try_recv()).unwrap())));
+        for (request, result) in [(1, Ok(())), (2, Err("surface".to_owned()))] {
+            let tx = send.clone();
+            kept.expect_window(request, Box::new(move |answer| tx.send(answer).unwrap()));
+            let reply = Reply::Done(result);
+            kept.take(Fact::Reply { request, reply: reply.clone() });
+            assert_eq!(answers.try_recv(), Ok(Ok(reply)));
+        }
+        assert!(answers.is_empty());
     }
 
     /// A wait for a render is answered per frame, by the frame's latest

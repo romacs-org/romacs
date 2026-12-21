@@ -82,12 +82,12 @@ impl PaintHost {
         }
         let event_loop = render_thread::build_render_event_loop(display)?;
         let proxy = event_loop.create_proxy();
-        let (EmacsComms { cmd_tx, input_rx, facts_rx }, mut render) = ThreadComms::new().split();
+        let (EmacsComms { cmd_tx, input_rx, facts_rx, focus_rx }, mut render) = ThreadComms::new().split();
         let input_cutoff = std::sync::Arc::new(crate::thread_comm::InputCutoff::default());
         // The evaluator reads the render thread's events through its bridge.
         let (facts, input_rx) = crate::input_bridge::spawn(
             input_rx,
-            facts_rx,
+            facts_rx, focus_rx,
             crate::thread_comm::INPUT_CHANNEL_CAPACITY,
             input_cutoff.clone(),
         )
@@ -104,12 +104,9 @@ impl PaintHost {
         let busy_completion_watch = render.busy_completion_watch.clone();
         #[cfg(target_os = "linux")]
         let external_bindings = render.external_bindings.clone();
-        #[cfg(target_os = "linux")]
-        let browser_stream = external_bindings.new_stream();
         Ok((
             Self {
-                event_loop,
-                render,
+                event_loop, render,
                 size: InitialWindowSize { width, height },
                 title,
             },
@@ -122,9 +119,9 @@ impl PaintHost {
                 busy_completion_watch,
                 input_cutoff,
                 #[cfg(target_os = "linux")]
-                external_bindings,
+                browser_stream: external_bindings.new_stream(),
                 #[cfg(target_os = "linux")]
-                browser_stream,
+                external_bindings,
             },
         ))
     }
@@ -146,13 +143,7 @@ impl PaintHost {
     /// inside `AppKit`'s wait on a request to quit, which the loop cannot
     /// return through (`crate::app_quit`).
     pub fn run(self, end: render_thread::SessionEnd) -> ! {
-        render_thread::run_render_loop_current_thread(
-            self.event_loop,
-            self.render,
-            self.size,
-            self.title,
-            end,
-        )
+        render_thread::run_render_loop_current_thread(self.event_loop, self.render, self.size, self.title, end)
     }
 }
 
@@ -175,14 +166,14 @@ pub fn trace_origin() -> Option<std::time::Instant> {
 pub(crate) fn trace_drawn(frame: u64, presentation: u64, drawn: romacs_display_protocol::frame_time::EventTime) {
     if let Some(start) = TRACE_START.get() {
         let since = drawn.saturating_since(romacs_display_protocol::frame_time::EventTime::from_observed_instant(*start));
-        eprintln!("{{\"diagnostic\":\"drawn\",\"frame\":{frame},\"presentation\":{presentation},\"drawn_ns\":{}}}", since.as_nanos());
+        crate::diagnostic_line(&serde_json::json!({"diagnostic":"drawn","frame":frame,"presentation":presentation,"drawn_ns":since.as_nanos()}));
     }
 }
 /// Under the latency trace, one line as a GPU startup PHASE ends:
 /// `romacs-gpu: {"phase": PHASE, "ms": since the trace was enabled}`.
 pub(crate) fn trace_gpu(phase: &str) {
     if let Some(start) = TRACE_START.get() {
-        eprintln!("romacs-gpu: {{\"phase\":\"{phase}\",\"ms\":{:.1}}}", start.elapsed().as_secs_f64() * 1000.0);
+        render_thread::frame_stats::write_message(format_args!("romacs-gpu: {{\"phase\":\"{phase}\",\"ms\":{:.1}}}", start.elapsed().as_secs_f64() * 1000.0));
     }
 }
 
@@ -193,6 +184,10 @@ pub(crate) fn take_busy_completion_watch(watch: &std::sync::atomic::AtomicBool) 
 }
 
 impl PaintSender {
+    /// Whether the renderer has gone, even if its final input is still queued.
+    #[must_use]
+    pub fn disconnected(&self) -> bool { self.commands.disconnected() }
+
     /// The evaluator finished its turn or is waiting for input. Wake the
     /// render loop if its busy mark can otherwise sleep until the next burst.
     pub fn evaluator_idle(&self) {
@@ -201,12 +196,17 @@ impl PaintSender {
         }
     }
 
+    #[must_use]
+    pub fn focused_frame(&self) -> Option<u64> {
+        self.facts.focused_frame()
+    }
+
     fn next_request(&self) -> u64 {
         self.requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
     }
 
-    /// Call WAKE, from the input bridge, when a presentation of any frame
-    /// newer than any before it has rendered: a paint's completion then ends a wait
+    /// Call WAKE from the input bridge after a window opens or fails,
+    /// the device resets or a new presentation renders, ending a wait
     /// for input itself. One waiter per sender: a second registration
     /// would leave its wait unwoken, and is refused.
     ///
@@ -527,10 +527,8 @@ impl PaintSender {
         self.try_send(RenderCommand::Window(WindowCommand::SetFrameAlpha { frame, alpha, limit }))
     }
 
-    /// A server's window for FRAME, WIDTH by HEIGHT: made when none shows,
-    /// asked for the focus when one does. The receiver answers once the
-    /// window and its surface exist (or failed), within 30 s; paint the
-    /// frame after that.
+    /// Request a window for FRAME, WIDTH by HEIGHT. Keep the receiver until
+    /// the window and surface exist or fail. Completion wakes the live loop.
     ///
     /// # Errors
     /// The request could not be queued. The receiver reports creation failures.
@@ -546,7 +544,7 @@ impl PaintSender {
         let request = self.next_request();
         // A window made after its waiter gave up is destroyed, not left.
         let (commands, proxy) = (self.commands.clone(), self.proxy.clone());
-        self.facts.expect(request, Box::new(move |answer| {
+        self.facts.expect_window(request, Box::new(move |answer| {
             let made = match answer {
                 Reply::Done(made) => made,
                 other @ Reply::Text(_) => Err(format!("window realization answered {other:?}")),

@@ -287,12 +287,16 @@ impl Vm {
             // Freverse: a fresh string; unibyte exactly when chars == bytes.
             let unibyte = text.len() == text.bytes().len();
             let multibyte = !unibyte && text.is_multibyte();
-            let bytes = if multibyte {
-                self.reversed_characters::<SCOPED>(seq)?
-            } else {
-                text.bytes().iter().rev().copied().collect::<Vec<u8>>()
-            };
-            return Ok(self.make_lisp_string(bytes, multibyte));
+            if multibyte {
+                // Reordering whole internal characters preserves the count
+                // and UTF-8 validity. Avoid a full validation after the polls.
+                let chars = text.len();
+                let utf8 = matches!(self.object_if(seq), Some(data::Object::String(s) | data::Object::RawString(s)) if s.is_utf8());
+                let bytes = self.reversed_characters::<SCOPED>(seq)?;
+                return Ok(self.make_multibyte_lisp_string(bytes, chars, utf8));
+            }
+            let bytes = text.bytes().iter().rev().copied().collect::<Vec<u8>>();
+            return Ok(self.make_lisp_string(bytes, false));
         }
         if Self::image_value(seq) {
             return Err(self.refuse_read_only(seq));

@@ -14,7 +14,7 @@ fn window(text: &str, images: Vec<InlineImage>) -> WindowSnapshot {
     WindowSnapshot { underline_rules: romacs_layout_input::UnderlineRules::default(), band_stretches: romacs_layout_input::BandStretches::default(), header_line_rule: None, id: 1, width: 120,
         height: 100, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1, mode_line: None, mode_line_face: FaceHandle(0), header_line: None,
         header_line_face: FaceHandle(0), vscroll_px: 0, hscroll: romacs_layout_input::Hscroll::default(), tab_width: 8, wrap: LineWrap::Truncate,
-        cursor_off: false, cursor: romacs_layout_input::CursorKinds::default(), stretches: vec![], images, wrap_flips: vec![], line_numbers: None,
+        cursor_off: false, cursor: romacs_layout_input::CursorKinds::default(), stretches: vec![], images, wrap_flips: vec![], prefixes: vec![], line_numbers: None,
         chrome: romacs_layout_input::WindowChrome::default(), text: TextSlice { extends: vec![], raw: vec![], utf8: text.into(), face_runs: vec![] }, faces: vec![face] }
 }
 

@@ -3,7 +3,7 @@
 //! buffer's locals, and killing the buffer, write that buffer alone.
 //!
 //! The entries are (symbol, value) pairs sorted by the symbol's slot, so a
-//! lookup is a binary search and an iteration runs in slot order. A value
+//! lookup can fall back to binary search and iteration runs in slot order. A value
 //! of UNBOUND is a local binding that is void. `version` counts the changes
 //! of which symbols have an entry, never of a value: a cache of where a
 //! variable's value is (`Places`) holds while it stands.
@@ -23,6 +23,10 @@ pub(crate) fn visited() -> usize {
 #[derive(Clone, Debug, Default, romacs_snapshot::Snapshot)]
 pub(crate) struct LocalVars {
     entries: Vec<(Value, Value)>,
+    /// Slot to entry position, indexed by the low bits of the symbol index.
+    /// Collisions and positions left behind by removals are harmless: always
+    /// compare the symbol itself. Never store a second copy of a Lisp value.
+    positions: Vec<u16>,
     version: u32,
 }
 
@@ -31,7 +35,34 @@ impl LocalVars {
     /// the store next changes which symbols it holds.
     #[inline]
     pub(crate) fn find(&self, symbol: Value) -> std::result::Result<usize, usize> {
+        if !self.positions.is_empty() {
+            let at = usize::from(self.positions[self.bucket(symbol)]);
+            if self.entries.get(at).is_some_and(|entry| entry.0 == symbol) {
+                return Ok(at);
+            }
+        }
         self.entries.binary_search_by_key(&symbol.0, |&(s, _)| s.0)
+    }
+    #[inline]
+    fn bucket(&self, symbol: Value) -> usize {
+        symbol.payload() & (self.positions.len() - 1)
+    }
+    /// Rebuild only on growth. A shift can invalidate an old hint, but
+    /// checking its symbol costs less than updating a whole suffix on every
+    /// insert and removal. Small stores need no allocation.
+    fn index_insert(&mut self, at: usize, symbol: Value) {
+        let n = self.entries.len();
+        if n < 8 { return; }
+        if n > self.positions.len() && u16::try_from(n).is_ok() {
+            self.positions.resize(n.next_power_of_two() * 2, 0);
+            for (position, &(key, _)) in (0..u16::MAX).zip(&self.entries) {
+                let bucket = self.bucket(key);
+                self.positions[bucket] = position;
+            }
+        } else if let Ok(position) = u16::try_from(at) {
+            let bucket = self.bucket(symbol);
+            self.positions[bucket] = position;
+        }
     }
     /// SYMBOL's local value here, if it has one.
     #[inline]
@@ -56,6 +87,7 @@ impl LocalVars {
     pub(crate) fn insert_at(&mut self, at: usize, symbol: Value, value: Value) {
         assert!(self.entries.get(at).is_none_or(|e| e.0.0 > symbol.0) && (at == 0 || self.entries[at - 1].0.0 < symbol.0), "a stale position");
         self.entries.insert(at, (symbol, value));
+        self.index_insert(at, symbol);
         self.version = self.version.wrapping_add(1);
     }
     /// Drop SYMBOL's entry, at AT, which `find` gave.
@@ -67,9 +99,10 @@ impl LocalVars {
     /// Drop every local.
     pub(crate) fn clear(&mut self) {
         if !self.entries.is_empty() {
-            self.entries = Vec::new();
             self.version = self.version.wrapping_add(1);
         }
+        self.entries = Vec::new();
+        self.positions = Vec::new();
     }
     /// The changes of which symbols have a local here.
     pub(crate) fn version(&self) -> u32 {
@@ -77,7 +110,9 @@ impl LocalVars {
     }
     /// The bytes its entries take, with CAPACITY those allocated.
     pub(crate) fn storage_bytes(&self, capacity: bool) -> usize {
-        (if capacity { self.entries.capacity() } else { self.entries.len() }) * size_of::<(Value, Value)>()
+        let pairs = if capacity { self.entries.capacity() } else { self.entries.len() };
+        let positions = if capacity { self.positions.capacity() } else { self.positions.len() };
+        pairs * size_of::<(Value, Value)>() + positions * size_of::<u16>()
     }
     /// Each (symbol, value), in slot order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (Value, Value)> + '_ {
@@ -124,6 +159,24 @@ mod tests {
         assert_eq!(locals.find(symbol(5)), Err(2));
         assert!(!locals.contains(symbol(5)) && locals.contains(symbol(9)));
         assert_eq!(locals.iter().count(), 4);
+    }
+
+    #[test]
+    fn indexed_positions_survive_collisions_shifts_and_removals() {
+        let mut locals = LocalVars::default();
+        for slot in (0..100).rev() {
+            insert(&mut locals, slot * 512, Value::integer(slot).unwrap());
+        }
+        for slot in (0..100).step_by(2) {
+            let key = symbol(slot * 512);
+            locals.remove_at(locals.find(key).unwrap(), key);
+        }
+        for slot in 0..100 {
+            let expected = (slot % 2 == 1).then(|| Value::integer(slot).unwrap());
+            assert_eq!(locals.get(symbol(slot * 512)), expected);
+        }
+        locals.clear();
+        assert_eq!(locals.storage_bytes(true), 0);
     }
 
     #[test]

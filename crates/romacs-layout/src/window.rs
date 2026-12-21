@@ -276,6 +276,7 @@ pub(crate) fn validate(snapshot: &WindowSnapshot) -> Result<bool, String> {
     // parent is still rejected, by layout_frame's placement check.
     if snapshot.width == 0 { return Ok(true); }
     crate::validate_runs(&snapshot.text, snapshot.faces.len())?;
+    validate_prefixes(snapshot)?;
     if snapshot.stretches.windows(2).any(|w| w[0].byte >= w[1].byte)
         || snapshot.stretches.iter().any(|s| text.as_bytes().get(s.byte) != Some(&b' ')) {
         return Err("stretches out of order or not on a placeholder space".into());
@@ -300,6 +301,26 @@ pub(crate) fn validate(snapshot: &WindowSnapshot) -> Result<bool, String> {
         return Err("invalid extend face".into());
     }
     Ok(false)
+}
+
+fn validate_prefixes(snapshot: &WindowSnapshot) -> Result<(), String> {
+    let text = &snapshot.text.utf8;
+    let mut last = 0;
+    for (i, run) in snapshot.prefixes.iter().enumerate() {
+        crate::poll(i)?;
+        if run.bytes.is_empty() || run.bytes.start < last || !text.is_char_boundary(run.bytes.start)
+            || !(run.bytes.end == text.len() + 1 || text.is_char_boundary(run.bytes.end)) {
+            return Err("invalid or overlapping row prefix ranges".into());
+        }
+        last = run.bytes.end;
+        for value in [run.line.as_deref(), run.wrap.as_deref()].into_iter().flatten() {
+            if let romacs_layout_input::Prefix::Text(chars) = value
+                && chars.iter().any(|(_, face)| face.0 as usize >= snapshot.faces.len()) {
+                return Err("invalid prefix face".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Line numbers take each row's first glyphs, its line's label or as many

@@ -293,21 +293,31 @@ fn float_token(token: &str) -> Option<f64> {
 
 /// The string literal of the characters S: multibyte when UNICODE (GNU
 /// `read_string_literal`: only for a character above 127 that is not a raw byte).
-pub(super) fn string_literal(vm: &mut Vm, (s, unicode): (&[u32], bool)) -> usize {
-    let bytes = if unicode {
-        let mut bytes = Vec::with_capacity(s.len());
-        for &c in s {
-            let mut encoded = [0; 5];
-            let n = crate::lstring::char_string(c, &mut encoded);
-            bytes.extend_from_slice(&encoded[..n]);
+pub(super) fn string_literal(vm: &mut Vm, (s, unicode, poll): (&[u32], bool, bool)) -> Built {
+    let mut bytes = Vec::with_capacity(s.len());
+    let mut utf8 = true;
+    for (i, part) in s.chunks(super::parse::RUN_POLL).enumerate() {
+        if i != 0 && poll && vm.inside_quit_scope(Vm::native_poll_text).is_err() {
+            return Err(("Quit".into(), pending_signal(vm, ())));
         }
-        bytes
+        if unicode {
+            for &c in part {
+                let mut encoded = [0; 5];
+                let n = crate::lstring::char_string(c, &mut encoded);
+                bytes.extend_from_slice(&encoded[..n]);
+                utf8 &= char::from_u32(c).is_some();
+            }
+        } else {
+            // ASCII and byte8 codes both carry the original byte in the low octet.
+            bytes.extend(part.iter().copied().map(crate::lstring::low_byte));
+        }
+    }
+    let value = if unicode {
+        vm.make_multibyte_lisp_string(bytes, s.len(), utf8)
     } else {
-        // ASCII and byte8 codes both carry the original byte in the low octet.
-        s.iter().copied().map(crate::lstring::low_byte).collect()
+        vm.make_lisp_string(bytes, false)
     };
-    let value = vm.make_lisp_string(bytes, unicode);
-    keep(vm, value)
+    Ok(keep(vm, value))
 }
 /// The list or, when VECTOR, the vector of the values rooted at VALUES, a
 /// dotted list's tail rooted at TAIL.

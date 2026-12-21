@@ -183,6 +183,8 @@ impl RenderApp {
     /// it behind the capture's and the key edges' resets a loss makes.
     pub(super) fn handle_native_focus(&mut self, window_id: WindowId, focused: bool) {
         let emacs_fid = self.emacs_frame_for_window_event(window_id);
+        if focused && emacs_fid == 0 { return; }
+        self.comms.focus(emacs_fid, focused);
         self.handle_window_focus_models(emacs_fid, focused);
         if let Some(window) = self.frame_windows.get_by_winit_mut(window_id) {
             window.render.compositor.focus_animations(focused);

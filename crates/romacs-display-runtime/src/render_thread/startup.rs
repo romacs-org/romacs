@@ -92,6 +92,7 @@ struct QuitWait {
     end: Rc<Cell<Option<SessionEnd>>>,
     /// Whether the window closed while the GPU was still starting.
     gpu_cancelled: Arc<AtomicBool>,
+    server: bool,
 }
 
 /// Keep APP's shutdown cause for the loop's exit.
@@ -176,7 +177,7 @@ impl StartingApp {
         let Some(end) = wait.end.take() else { return };
         let cancelled = wait.gpu_cancelled.load(Ordering::Relaxed);
         self.phase = Phase::Stopped;
-        end_session(end, loop_result(self.outcome.replace(Outcome::Preparing), self.ended.get(), cancelled, Ok(())));
+        end_session(end, loop_result(self.outcome.replace(Outcome::Preparing), self.ended.get(), wait.server, cancelled, Ok(())));
     }
 
     /// End the loop with OUTCOME, dropping the app (which tears it down).
@@ -237,7 +238,11 @@ impl StartingApp {
 
 pub(super) fn run(event_loop: EventLoop, mut app: RenderApp, end: SessionEnd) -> ! {
     event_loop.set_control_flow(ControlFlow::Wait);
-    let outcome = Rc::new(RefCell::new(Outcome::Preparing));
+    // A server can already be evaluating client requests with no
+    // primary window. Its first GPU is not the start of its session.
+    let server = app.comms.keep_alive_without_frames;
+    let initial = if server { Outcome::Running } else { Outcome::Preparing };
+    let outcome = Rc::new(RefCell::new(initial));
     let gpu_cancelled = Arc::new(AtomicBool::new(false));
     app.gpu_startup_cancelled = gpu_cancelled.clone();
     let ended = Rc::default();
@@ -246,6 +251,7 @@ pub(super) fn run(event_loop: EventLoop, mut app: RenderApp, end: SessionEnd) ->
     let quit_wait = app.quit_delegate.clone().map(|delegate| QuitWait {
         delegate,
         end: Rc::clone(&end),
+        server,
         gpu_cancelled: Arc::clone(&gpu_cancelled),
     });
     let result = event_loop.run_app(StartingApp {
@@ -256,7 +262,7 @@ pub(super) fn run(event_loop: EventLoop, mut app: RenderApp, end: SessionEnd) ->
         #[cfg(target_os = "macos")]
         quit_wait,
     });
-    let result = loop_result(outcome.replace(Outcome::Preparing), ended.get(), gpu_cancelled.load(Ordering::Relaxed), result);
+    let result = loop_result(outcome.replace(Outcome::Preparing), ended.get(), server, gpu_cancelled.load(Ordering::Relaxed), result);
     let Some(end) = end.take() else { unreachable!("only an end that does not return takes the session's end") };
     end_session(end, result)
 }
@@ -272,9 +278,12 @@ fn end_session(end: SessionEnd, result: Result<RenderLoopExit, RenderLoopError>)
 fn loop_result(
     outcome: Outcome,
     reason: Option<super::RenderShutdownReason>,
+    server: bool,
     cancelled: bool,
     result: Result<(), winit::error::EventLoopError>,
 ) -> Result<RenderLoopExit, RenderLoopError> {
+    // Cancelling one window does not cancel a running server.
+    let cancelled = !server && cancelled;
     let successful_exit = |reason| {
         if cancelled {
             RenderLoopExit::GpuStartupCancelled
@@ -288,6 +297,9 @@ fn loop_result(
                 .err()
                 .map_or_else(|| "event loop exited".into(), |error| describe(&error)),
         )),
+        // A server can have unsaved client edits before its first Show.
+        // Give its evaluator the same recovery window as a lost connection.
+        Outcome::GpuFailed(error) if server => Err(RenderLoopError::EventLoop(error)),
         Outcome::GpuFailed(error) => Err(RenderLoopError::StartupInterrupted(error)),
         Outcome::EvaluatorExited => Ok(successful_exit(
             reason.or(Some(super::RenderShutdownReason::EvaluatorShutdown)),

@@ -6,7 +6,7 @@
 
 <p align="center">An agent-native computing environment built on an Emacs Lisp machine written in Rust.</p>
 
-<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="https://romacs.org/about">About</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/getting-started.md">Getting started</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/benchmarks.md">Benchmarks</a></p>
+<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="https://romacs.org/about">About</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/getting-started.org">Getting started</a> · <a href="https://github.com/romacs-org/romacs/blob/master/doc/benchmarks.md">Benchmarks</a></p>
 
 [![Mozart (Hardstyle Remix) playing on YouTube in the Romacs browser beside a staged Codex chat about rewriting the Linux kernel as a Romacs extension](https://romacs.org/screenshots/mozart-boot.webp)](https://romacs.org/screenshots/mozart-boot.webp)
 
@@ -20,8 +20,8 @@
 
 ## Install
 
-You'll need Linux (x86_64 or aarch64), glibc 2.39 or newer, a Vulkan driver
-and a Wayland or X11 session.
+You'll need Linux (x86_64 or aarch64), glibc 2.39 or newer and a Wayland
+or X11 session. Install your GPU's Vulkan driver for hardware acceleration.
 
 ```sh
 curl -fsSL https://romacs.org/install.sh | bash
@@ -29,12 +29,13 @@ curl -fsSL https://romacs.org/install.sh | bash
 
 Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 
-[Installation details, desktop setup and more](doc/getting-started.md)
+[Install, upgrade and uninstall](doc/getting-started.org) · [First session](doc/getting-started.org#your-first-session) ·
+[Moving from GNU Emacs](doc/gnu-emacs.org) · [Report a bug](doc/getting-started.org#report-a-bug)
 
 ## Romacs 101
 
 On the welcome screen, press `a` to start an agent session or `f` to open a file.
-Choose your [editing style](doc/getting-started.md#editing-styles) with
+Choose your [editing style](doc/getting-started.org#editing-styles) with
 `E` for Emacs (the default), `V` for Vim or `H` for Hybrid.
 
 With the default bindings, `C-x C-a a` means Ctrl+x, Ctrl+a, then a on its own.

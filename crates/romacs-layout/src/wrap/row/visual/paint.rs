@@ -68,7 +68,7 @@ impl Walk<'_> {
     }
 }
 
-fn draw_shaped(ops: &mut Vec<Op>, shaped: &crate::shaping::ShapedCell, item: &Character, x: f32, byte: Option<u32>) {
+pub(in crate::wrap::row) fn draw_shaped(ops: &mut Vec<Op>, shaped: &crate::shaping::ShapedCell, item: &Character, x: f32, byte: Option<u32>) {
     if shaped.width <= 0.0 && shaped.span.glyphs.is_empty() { return; }
     let (slot, height, lead) = (item.slot, item.height, item.step.lead);
     if lead > 0.0 {

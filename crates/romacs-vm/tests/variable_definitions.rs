@@ -153,3 +153,45 @@ fn a_symbol_interned_again_after_unintern_is_not_special_as_in_gnu() {
     assert_eq!(gnu, "(t nil nil)");
     assert_eq!(answer(&mut Vm::new(), expression), gnu);
 }
+
+/// The caller sees the outer special, while a returned closure retains the
+/// argument or the condition. A real dynamic-scope call still rebinds it.
+#[test]
+fn lexical_arguments_and_conditions_shadow_declared_specials_as_in_compiled_gnu() {
+    let source = r";;; -*- lexical-binding: t -*-
+(defvar scope-x 1)
+(defun scope-get () scope-x)
+(defun scope-param (scope-x) (list scope-x (scope-get) (lambda () scope-x)))
+(defun scope-handler ()
+  (condition-case scope-x (signal 'error '(2))
+    (error (list scope-x (scope-get) (lambda () scope-x)))))
+(defun scope-result (parts)
+  (list (car parts) (car (cdr parts)) (funcall (car (cdr (cdr parts))))))
+(defvar scope-answer
+  (list (scope-result (scope-param 2)) (scope-result (scope-handler))
+        (let ((scope-x 3)) (scope-get))
+        (eval '(funcall (lambda (scope-x) (scope-get)) 4) nil) scope-x))
+";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scope.el");
+    std::fs::write(&path, source).unwrap();
+    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(&gnu).current_dir(dir.path()).env("HOME", dir.path())
+            .args(["-Q", "--batch"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let expected = run(&["-l", "./scope.el", "--eval", "(prin1 scope-answer)"]);
+    assert_eq!(expected, "((2 1 2) ((error 2) 1 (error 2)) 3 4 1)");
+    let check = || {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.set_load_path(&[dir.path().to_path_buf()]).unwrap();
+        assert_eq!(answer(&mut vm, r#"(progn (load "scope") scope-answer)"#), expected);
+    };
+    check();
+    run(&["-f", "batch-byte-compile", "scope.el"]);
+    assert_eq!(run(&["-l", "./scope.elc", "--eval", "(prin1 scope-answer)"]), expected);
+    check();
+}

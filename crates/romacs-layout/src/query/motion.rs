@@ -82,15 +82,23 @@ impl Pass<'_, '_> {
         Ok((at, row.unwrap_or((handle.start, self.metrics0.1))))
     }
 
-    pub(super) fn rows_between(&mut self, kept: &mut Kept, from: usize, to: usize, y_limit: Option<f32>) -> Result<SpanRows, String> {
+    pub(super) fn rows_between(&mut self, kept: &mut Kept, from: usize, to: usize, y_limit: Option<f32>, row_start: bool) -> Result<SpanRows, String> {
         let mut span = SpanRows { rows: vec![], widest: 0.0, height: 0.0, end: from };
         if self.ctx.width == 0 { return Ok(span); }
         loop {
             if y_limit.is_some_and(|limit| span.height >= limit) { break; }
-            let mut handle = self.read_line(kept, span.end, to, false, None)?;
-            let mut i = 0;
+            // FROM inside a prefixed line inherits its actual row breaks.
+            // GNU subtracts the starting x only for a single-row range.
+            let head = if !row_start && span.end == from && !self.view.prefixes().is_empty() {
+                line_start(self.view, from)
+            } else { span.end };
+            let mut handle = self.read_line(kept, head, to, false, None)?;
+            let mut i = if head < from { handle.row_holding(from - head, kept)? } else { 0 };
             while let Some(row) = handle.row(i, kept)? {
-                span.widest = span.widest.max(row.pen);
+                let width = if head < from && span.rows.is_empty() && !row.continued && handle.end == to {
+                    (row.pen - handle.pen_at(&row.restart, from - head, kept)?).max(0.0)
+                } else { row.pen };
+                span.widest = span.widest.max(width);
                 span.rows.push(Row { start: handle.start + row.restart.at, y: span.height, height: row.height });
                 span.height += row.height;
                 if !row.continued { break; }
@@ -103,6 +111,12 @@ impl Pass<'_, '_> {
             if span.end >= to {
                 // A final newline leaves an empty row at TO.
                 if next.is_some() && y_limit.is_none_or(|limit| span.height < limit) {
+                    let runs = self.view.prefixes();
+                    let index = runs.partition_point(|p| p.bytes.end <= span.end);
+                    if runs.get(index).is_some_and(|p| p.bytes.contains(&span.end) && p.line.is_some()) {
+                        // A prefix gives the final empty row real geometry.
+                        continue;
+                    }
                     span.widest = span.widest.max(window::gutter(self.ctx.line_numbers, self.geom.numbers_cell, span.end).0);
                     span.rows.push(Row { start: span.end, y: span.height, height: self.metrics0.1 });
                     span.height += self.metrics0.1;

@@ -192,10 +192,8 @@ impl Vm {
         Value::reference(self.intern_generated(id) + 1, 7)
     }
 
-    /// How the compiler treats NAME, for cache validity: the two kinds of
-    /// special compile differently (a global special binds lambda parameters
-    /// dynamically, a file-local one only `let`, VM2-VD1), so a cache key must
-    /// tell them apart.
+    /// A global special needs no marker in a closure's environment, unlike
+    /// a file-local one (see `kept_specials`). Keep them distinct in cache keys.
     pub(crate) fn special_kind(&self, name: &str) -> SpecialKind {
         if self.special_name(name) {
             SpecialKind::Global

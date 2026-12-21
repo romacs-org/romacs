@@ -256,3 +256,37 @@ fn a_sqlite_batch_s_stop_is_each_step_s_own() {
         vm.mutator.quit_unwinding = false;
     }
 }
+
+/// Naming duplicate columns makes `SQLite` call its progress handler in
+/// prepare. WHERE 0 leaves too few VM instructions for a step callback.
+#[test]
+fn sqlite_quits_during_batch_prepare() {
+    let columns = vec!["1 AS a"; 1500].join(",");
+    let select = format!("SELECT * FROM (SELECT {columns}) WHERE 0");
+    for (name, prefix) in [("sqlite-execute-batch", ""), ("sqlite-pragma", "user_version; ")] {
+        let query = format!("{prefix}INSERT INTO t VALUES (1); {select}; INSERT INTO t VALUES (2)");
+        reaches(name, "(progn (setq db (sqlite-open)) (sqlite-execute db \"CREATE TABLE t(x)\"))",
+                &format!("(list db {query:?})"),
+                "(equal (sqlite-select db \"SELECT * FROM t\") '((1)))");
+    }
+}
+
+/// A syntax error in prepare belongs to the batch. The next form takes
+/// the press, and the statement after the error never runs.
+#[test]
+fn sqlite_batch_prepare_error_preserves_a_pending_press() {
+    for (name, prefix) in [("sqlite-execute-batch", ""), ("sqlite-pragma", "user_version; ")] {
+        let (mut vm, signal) = busy_vm();
+        eval(&mut vm, "(setq db (sqlite-open))");
+        let sql = format!("{prefix}CREATE TABLE t(x); SELECT FROM; INSERT INTO t VALUES (1)");
+        let call = prepare(&mut vm, name, &format!("(list db {sql:?})"));
+        assert!(signal.interrupt());
+        assert!(matches!(invoke(&mut vm, call), Ok(Value::NIL)), "{name}");
+        assert!(signal.due());
+        assert!(vm.eval_source_raw("t").is_err());
+        assert!(!signal.due());
+        vm.mutator.quit_unwinding = false;
+        vm.mutator.propagated_escape = None;
+        assert_eq!(eval(&mut vm, "(sqlite-select db \"SELECT * FROM t\")"), Value::NIL);
+    }
+}

@@ -39,9 +39,11 @@ fn quit_session(keys: &[char]) -> romacs_vm::Vm {
 
 #[test]
 fn clean_application_quit_exits_without_another_key() {
-    let mut vm = quit_session(&[]);
-    let mut waits = crate::turn_waits::TurnWaits::default();
-    let result = vm.catching(|vm| { Presentation::default().host_command_turn(vm, None, &mut waits).unwrap(); });
+    let result = std::thread::spawn(|| {
+        let mut vm = quit_session(&[]);
+        let mut waits = crate::turn_waits::TurnWaits::default();
+        Presentation::default().host_command_turn(&mut vm, None, &mut waits).unwrap();
+    }).join();
     assert_eq!(*result.expect_err("the session ended").downcast::<i32>().unwrap(), 0);
 }
 

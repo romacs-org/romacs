@@ -40,12 +40,17 @@ impl Leaf<'_> {
 
     /// `char_width`: a display-table vector entry is the sum of its glyphs'
     /// widths (a glyph code's character, or a character).
-    fn char_width_in(&self, c: u32, display: Option<Value>, rule: &crate::width_rule::WidthRule) -> std::result::Result<usize, Fault> {
+    fn char_width_in(&mut self, c: u32, display: Option<Value>, rule: &crate::width_rule::WidthRule) -> std::result::Result<usize, Fault> {
         if let Some(table) = display {
             let entry = self.vm.char_table_get(table, c as usize).map_err(Fault::Error)?;
-            if let Some(glyphs) = self.vector_slots(entry) {
-                return Ok(glyphs.iter().filter_map(|&glyph| self.glyph_char(glyph))
-                    .map(|code| rule.width(code)).sum());
+            let (mut width, mut start) = (0, 0);
+            while let Some(glyphs) = self.vector_slots(entry) {
+                let end = glyphs.len().min(start + POLL);
+                width += glyphs[start..end].iter().filter_map(|&glyph| self.glyph_char(glyph))
+                    .map(|code| rule.width(code)).sum::<usize>();
+                if end == glyphs.len() { return Ok(width); }
+                self.native_poll()?;
+                start = end;
             }
         }
         Ok(rule.width(c))
@@ -99,7 +104,10 @@ impl Leaf<'_> {
                 }
                 width += if emoji { 2 } else {
                     let mut sum = 0;
-                    for &(c, _) in &text[i..end] { sum += self.char_width_in(c, display, &rule)?; }
+                    for (n, part) in text[i..end].chunks(POLL).enumerate() {
+                        if n != 0 { self.native_poll()?; }
+                        for &(c, _) in part { sum += self.char_width_in(c, display, &rule)?; }
+                    }
                     sum
                 };
                 i = end;
@@ -154,7 +162,9 @@ impl Leaf<'_> {
         -> std::result::Result<Option<(usize, bool)>, Fault> {
         for k in 0..=3usize.min(text.len() - 1 - start) {
             let mut rules = self.vm.char_table_get(table, text[start + k].0 as usize).map_err(Fault::Error)?;
+            let mut steps = crate::quit::Steps::default();
             while let Some((item, rest)) = self.pair(rules) {
+                if steps.tick() { self.native_poll()?; }
                 rules = rest;
                 let Some(&[pattern, previous, function]) = self.vector_slots(item) else { continue };
                 if previous.index_value() != Some(k) { continue; }

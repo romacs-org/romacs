@@ -43,6 +43,7 @@ pub(crate) struct ShownText {
     pub(super) stretches: Vec<romacs_layout_input::Stretch>,
     /// The characters shown as images, in byte order.
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
+    pub(super) prefixes: Vec<romacs_layout_input::PrefixRun>,
     pub(super) wrap_flips: Vec<usize>,
     pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
     /// Which of its kept walk's marks TEXT's elements are, when one is kept
@@ -68,7 +69,7 @@ impl ShownText {
     }
     /// Borrow this `ShownText` as a `SliceView`.
     pub(crate) fn view(&self) -> romacs_layout_input::SliceView<'_> {
-        romacs_layout_input::SliceView::with_elements(&self.text, &self.stretches, &self.images, &self.wrap_flips)
+        romacs_layout_input::SliceView { prefixes: &self.prefixes, ..romacs_layout_input::SliceView::with_elements(&self.text, &self.stretches, &self.images, &self.wrap_flips) }
     }
     pub(crate) fn start_byte(&self) -> usize { self.start_byte }
     /// The display byte where buffer byte `buffer` begins in this `ShownText`.
@@ -361,10 +362,14 @@ impl Vm {
     pub(crate) fn window_text_kept(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, kept: bool, at: Option<usize>) -> Result<ShownText> {
         // Conversion consults buffer-local variables, including aliases in
         // text properties. Use the same buffer as motion and the walk key.
-        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, height, span, kept, at))
+        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, height, span, kept, at, None))
     }
 
-    fn window_text_in(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, kept: bool, at: Option<usize>) -> Result<ShownText> {
+    pub(super) fn window_text_for_query(&mut self, window: Value, span: std::ops::Range<usize>, at: Option<usize>, width: Option<u32>) -> Result<ShownText> {
+        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, 0, Some(span), true, at, width))
+    }
+
+    fn window_text_in(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, kept: bool, at: Option<usize>, width: Option<u32>) -> Result<ShownText> {
         let asked = span.clone();
         let (mut question, rows, region, mini) = self.question(window, height, span, at)?;
         let buffer = self.window(window)?.buffer;
@@ -393,7 +398,9 @@ impl Vm {
             let key = keyed.then(|| self.walk_key(window, region.as_ref(), false)).transpose()?;
             self.walk_over(window, question.shown.clone(), false, region.as_ref(), key)?.ok_or("window text unconverted")?
         };
-        let shown = self.shown_from(window, &walk, question)?;
+        let labels = question.labels;
+        let mut shown = self.shown_from(window, &walk, question)?;
+        self.row_prefixes(window, buffer, labels, width, &mut shown)?;
         if asked.is_none() { self.display_state.faces.note_shown(self.window(window)?.id, &shown); }
         self.keep_walk(window, walk)?;
         if keyed && self.display_check() { self.check_rows(window, height, asked.as_ref(), &shown)?; }
@@ -418,7 +425,11 @@ impl Vm {
                 question.at_zv &= span.end == question.shown.end;
                 question.shown = span;
             }
-            Some(Reply::Clipped(ranges)) => return self.clipped_rows(window, question, ranges).map(Some),
+            Some(Reply::Clipped(ranges)) => {
+                let mut shown = self.clipped_rows(window, question, ranges)?;
+                self.row_prefixes(window, buffer, None, None, &mut shown)?;
+                return Ok(Some(shown));
+            }
             _ => {}
         }
         Ok(None)
@@ -642,7 +653,7 @@ mod tests {
             segments: Some(segments.clone()),
             stretches: vec![],
             images: vec![],
-            wrap_flips: vec![],
+            wrap_flips: vec![], prefixes: vec![],
             line_numbers: None,
             marks: None,
         };

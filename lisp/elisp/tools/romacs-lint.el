@@ -46,12 +46,14 @@
 ;; unable to load a library after it, as the loadup bootstrap does.
 (require 'byte-opt nil t)
 ;; Beside this file, not on `load-path': an installed host's is its own.
+(let ((sibling (and load-file-name (expand-file-name "romacs-call.el" (file-name-directory load-file-name)))))
+  (require 'romacs-call (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-modules (and sibling (file-exists-p sibling) sibling)))
 
 (defconst romacs-lint--function-binders
   '(defun defmacro defsubst defalias cl-defun cl-defmacro cl-defgeneric
-     cl-defmethod define-minor-mode define-derived-mode define-inline)
+     cl-defmethod define-minor-mode define-globalized-minor-mode define-derived-mode define-inline)
   "Heads whose second element names the function a top-level form defines.")
 
 (defconst romacs-lint--binders
@@ -79,7 +81,6 @@ default `romacs-lint--binders'."
                ((consp name) (car name))))))
 
 ;;;; Walking expanded code
-
 (defvar romacs-lint--unexpanded nil
   "Draft definition table, or nil when walking expanded code.")
 
@@ -131,13 +132,16 @@ A global may be declared SPECIAL or KNOWN from a guard."
 (defun romacs-lint--walk-let (form env known special emit)
   "Walk FORM's initializers and body, then report unused bindings above ENV."
   (pcase-let* ((`(,head ,bindings . ,body) form)
-               (inner env))
+               (inner env) (facts known))
     (dolist (binding (and (proper-list-p bindings) bindings))
       (let ((name (if (consp binding) (car binding) binding)))
         (when (consp binding)
-          (romacs-lint--walk (cadr binding) (if (eq head 'let*) inner env) known special emit))
+          (if (eq head 'let*)
+              (romacs-lint--walk (cadr binding) inner facts special emit)
+            (romacs-lint--walk (cadr binding) env known special emit)))
+        (setq facts (romacs-lint-modules-shadow name facts))
         (setq inner (romacs-lint--bind name nil inner special emit))))
-    (dolist (term body) (romacs-lint--walk term inner known special emit))
+    (dolist (term body) (romacs-lint--walk term inner facts special emit))
     (while (not (eq inner env))
       (pcase-let ((`(,name ,used) (pop inner)))
         (unless (or used (string-prefix-p "_" (symbol-name name)))
@@ -240,6 +244,7 @@ events also carry original calls and unexpanded macro sites."
         (romacs-lint--walk-call (list 'cond (cons test (cddr form))) env known special emit)))
      ((and (cddr form) (memq head '(cl-defgeneric cl-defmethod cl-defun defsubst)))
       (romacs-lint--walk-definition head (cddr form) env known special emit))
+     ((romacs-lint-modules-walk-macro form env known special emit))
      ((macrop head) (funcall emit (list 'unexpanded head form known)))
      (t (funcall emit (list 'draft-call form known))
         (romacs-lint--walk-call form env known special emit)))))
@@ -259,13 +264,6 @@ events also carry original calls and unexpanded macro sites."
 
 ;;;; What the machine says of a function
 
-(defun romacs-lint--arity (function)
-  "FUNCTION's (MIN . MAX), MAX `many' when unbounded; nil when unknown.
-An autoload is not loaded to learn it."
-  (let ((definition (indirect-function function)))
-    (and definition (not (autoloadp definition)) (not (macrop definition))
-         (ignore-errors (func-arity definition)))))
-
 (defun romacs-lint--arglist-arity (arglist)
   "The (MIN . MAX) ARGLIST declares."
   (let ((min 0) (max 0) (state 'required))
@@ -277,10 +275,6 @@ An autoload is not loaded to learn it."
              ('required (setq min (1+ min) max (1+ max)))
              ('optional (setq max (1+ max)))))))
     (cons min max)))
-
-(defun romacs-lint--takes-p (arity argc)
-  "Non-nil when a function of ARITY takes ARGC arguments."
-  (and (>= argc (car arity)) (or (not (integerp (cdr arity))) (<= argc (cdr arity)))))
 
 (defun romacs-lint--similar (name)
   "The defined function whose name is nearest unknown NAME's, or nil."
@@ -367,7 +361,7 @@ ROOT is the source tree a Rust FILE is relative to."
           (format "declare-function `%s' names \"%s\", which is not on the load path; fix: name the library that defines it" function file))
          ((progn (ignore-errors (load file nil t)) (fboundp function)) nil)
          (t (format "declare-function `%s': loading \"%s\" does not define it; fix: name the library that does, or correct the name" function file)))
-        (let ((real (and (listp arglist) (romacs-lint--arity function))))
+        (let ((real (and (listp arglist) (romacs-call-arity function))))
           ;; (0 . many) is what a generic function or an advised one answers.
           (when (and real (not (equal real '(0 . many)))
                      (not (equal (romacs-lint--arglist-arity arglist)
@@ -377,9 +371,9 @@ ROOT is the source tree a Rust FILE is relative to."
 ;;;; Hints the machine holds
 
 (defun romacs-lint--call-hint (function)
-  "A hint for a call to FUNCTION, from what the machine holds, or nil."
-  (let ((declared (get function 'romacs-lint-hint)))
-    (and (stringp declared) (format "`%s': %s" function declared))))
+  "Format the caller guidance declared on FUNCTION, if any."
+  (when-let* ((hint (romacs-call-hint function)))
+    (format "`%s': %s" function hint)))
 
 (defun romacs-lint--obsolete (function)
   "What to say of a call to obsolete FUNCTION, or nil."
@@ -470,15 +464,6 @@ is one string returns it, and has none (but an inline one's is its doc)."
                ('defvar-keymap (plist-get (cddr form) :doc)))))
     (and (stringp doc) doc)))
 
-(defun romacs-lint--command-p (form)
-  "Non-nil when top-level FORM defines a command: its body, after the
-docstring and `declare', begins with `interactive'."
-  (and (memq (car-safe form) '(defun cl-defun))
-       (let ((body (nthcdr 3 form)))
-         (while (or (stringp (car body)) (eq (car-safe (car body)) 'declare))
-           (setq body (cdr body)))
-         (eq (car-safe (car body)) 'interactive))))
-
 (defun romacs-lint--undocumented (form)
   "What public definition top-level FORM makes with no docstring, or nil.
 Public is a name with no `--', or a command, which M-x offers whatever
@@ -489,7 +474,7 @@ GNU's file loads) needs no second docstring."
         (variable (memq (car-safe form) '(defvar defvar-local defconst defcustom))))
     (and (symbolp name) name
          (not (and (memq (car form) '(defvar defvar-local)) (null (cddr form))))
-         (or (not (string-search "--" (symbol-name name))) (romacs-lint--command-p form))
+         (or (not (string-search "--" (symbol-name name))) (romacs-lint-modules-command-p form))
          (not (romacs-lint--docstring form))
          (not (and variable (get name 'variable-documentation)))
          name)))
@@ -618,8 +603,8 @@ DECLARED are the functions the file declares, OWN the ones it defines."
                                                 "require its library, or correct the name")))
                     findings))))
          (t
-          (let ((arity (and argc (romacs-lint--arity name))))
-            (when (and arity (not (romacs-lint--takes-p arity argc)))
+          (let ((arity (and argc (romacs-call-arity name))))
+            (when (and arity (not (romacs-call-takes-p arity argc)))
               (push (list 'error (format "`%s' called with %d argument%s, takes %S; fix: match its argument list%s"
                                          name argc (if (= argc 1) "" "s") arity
                                          (let ((doc (ignore-errors (documentation name t))))
@@ -717,7 +702,7 @@ revision its struct layouts are held to."
         (sort
          (append
           pins
-          (romacs-lint-modules-accessor-findings forms)
+          (romacs-lint-modules-source-findings forms)
           (romacs-lint--header-findings unread load-error cookie)
           (cl-loop for (line function library arglist) in declarations
                    for untrue = (romacs-lint--declaration function library arglist root)
@@ -744,8 +729,9 @@ Snapshot commands, then load with FILES' directories first on `load-path'."
   (let* ((files (mapcar #'expand-file-name files))
          (lisp (cl-remove-if-not (lambda (file) (string-suffix-p ".el" file)) files))
          (root (and files (romacs-lint--root (car files))))
-         (load-path (append (and root (romacs-lint--source-directories root)) load-path))
-         (romacs-lint-modules--commands (and lisp (romacs-lint-modules-commands)))
+         (load-path (append (delete-dups (mapcar #'file-name-directory lisp))
+                            (and root (romacs-lint--source-directories root)) load-path))
+         (romacs-lint-modules--catalog (and lisp (romacs-lint-modules-batch lisp)))
          (unloaded (romacs-lint--load lisp)))
     (mapcar (lambda (file)
               (cons file (romacs-lint-file file base-revision (cdr (assoc file unloaded)))))

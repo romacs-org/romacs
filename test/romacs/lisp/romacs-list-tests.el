@@ -317,4 +317,69 @@ level, that colour's alone."
           (should (eq (plist-get (romacs-list-row) :id) 'first)))
       (romacs-working-stop (romacs-list--banner-id)))))
 
+(ert-deftest romacs-list-reuses-unchanged-multiline-rows-across-inserts-and-removals ()
+  (with-temp-buffer
+    (romacs-list-mode)
+    (let ((drawn nil)
+          (before '((:id a) (:id b) (:id c) (:id d)))
+          (after '((:id d :changed t) (:id b) (:id e) (:id c))))
+      (setq-local romacs-list-multiline t
+                  romacs-list-selection-bar "|"
+                  romacs-list-line-function
+                  (lambda (row width)
+                    (push (plist-get row :id) drawn)
+                    (format "%s\n%d" (plist-get row :id) width)))
+      (romacs-list-render (current-buffer) before 20)
+      (romacs-list-goto 'b)
+      (let ((inside (copy-marker (1+ (point)))))
+        (setq drawn nil)
+        (romacs-list-render (current-buffer) after 20 t)
+        (should (equal (nreverse drawn) '(d e)))
+        (should (equal (romacs-list-shown-rows) after))
+        (should (eq (romacs-list-tests--at) 'b))
+        (should (eq (char-after inside) ?b))
+        (should (equal (romacs-list-tests--lines) '(" d" " 19" " b" " 19" " e" " 19" " c" " 19" "")))
+        (let ((tick (buffer-chars-modified-tick)))
+          (romacs-list-render (current-buffer) after 20 t)
+          (should (= tick (buffer-chars-modified-tick))))
+        (setq drawn nil)
+        (romacs-list-render (current-buffer) after 21 t)
+        (should (equal (nreverse drawn) '(d b e c)))))))
+
+(ert-deftest romacs-list-reuse-replaces-empty-state-and-restores-it ()
+  (with-temp-buffer
+    (romacs-list-mode)
+    (setq-local romacs-list-empty-function (lambda () "Empty"))
+    (romacs-list-render (current-buffer) nil 20)
+    (romacs-list-render (current-buffer) '((:id one)) 20 t)
+    (should (eq (romacs-list-tests--at) 'one))
+    (romacs-list-render (current-buffer) nil 20 t)
+    (should (equal (buffer-string) "Empty\n"))
+    (should-not (romacs-list-shown-rows))))
+
+(ert-deftest romacs-list-reuse-notices-nested-text-properties ()
+  (with-temp-buffer
+    (romacs-list-mode)
+    (setq-local romacs-list-line-function (lambda (row _) (car (plist-get row :cells))))
+    (dolist (face '(bold italic))
+      (let ((row (list :id 'a :cells (list (propertize "item" 'face face)))))
+        (romacs-list-render (current-buffer) (list row) 20 t)
+        (should (eq (get-text-property (point-min) 'face) face))
+        (should (equal-including-properties (romacs-list-row) row))))))
+
+(ert-deftest romacs-list-reuse-moves-a-leading-row-down ()
+  (with-temp-buffer
+    (romacs-list-mode)
+    (let ((rows (mapcar (lambda (id) (list :id id)) '(a b c d e))) drawn)
+      (setq-local romacs-list-line-function
+                  (lambda (row _)
+                    (push (plist-get row :id) drawn)
+                    (symbol-name (car drawn))))
+      (romacs-list-render (current-buffer) rows 20)
+      (setq drawn nil)
+      (romacs-list-render (current-buffer) (append (cdr rows) (list (car rows))) 20 t)
+      (should (equal (buffer-string) "b\nc\nd\ne\na\n"))
+      (should (eq (romacs-list-tests--at) 'a))
+      (should (equal drawn '(a))))))
+
 ;;; romacs-list-tests.el ends here

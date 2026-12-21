@@ -88,6 +88,10 @@ fn monitor_request(command: &RenderCommand) -> bool {
 }
 
 impl CommandSender {
+    pub(crate) fn disconnected(&self) -> bool {
+        !self.shared.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).receiver_alive
+    }
+
     pub fn try_send(&self, command: RenderCommand) -> Result<(), TrySendError<RenderCommand>> {
         self.admit(command, None).map(drop)
     }

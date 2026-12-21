@@ -85,15 +85,18 @@ impl Leaf<'_> {
         self.cons(Value::expect_fixnum(x), Value::expect_fixnum(y))
     }
 
-    /// `romacs--native-window': ACTION `query', `show' or `hide' asked of
-    /// the host; t when its window shows after the request, nil when it
-    /// does not or the host has no native windows.
+    /// `romacs--native-window`: query, show and hide report whether the
+    /// host has accepted a window. Opening identifies an outstanding Show.
     pub(crate) fn native_window(&mut self, action: Value) -> Out {
         let action = match self.symbol_name(action).ok().as_deref() {
+            Some("opening") => {
+                let opening = self.vm.ui.with_input(crate::host_input::HostInput::window_opening).flatten();
+                return Ok(opening.map_or(Value::NIL, |id| Value::expect_fixnum(i64::from(id))));
+            }
             Some("query") => crate::NativeWindow::Query,
             Some("show") => crate::NativeWindow::Show,
             Some("hide") => crate::NativeWindow::Hide,
-            _ => return Err(crate::prim::Fault::Error("romacs--native-window: ACTION is query, show or hide".into())),
+            _ => return Err(crate::prim::Fault::Error("romacs--native-window: ACTION is query, opening, show or hide".into())),
         };
         let root = self.vm.selected_root_id();
         let shown = self.vm.ui.with_input(|host| host.native_window(root, action)).flatten();
