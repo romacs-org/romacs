@@ -241,29 +241,49 @@ before it is given up.")
     "ObjC.import('AppKit')
 function run(argv) {
     const board = $.NSPasteboard.generalPasteboard
-    const types = board.types
+    const types = board && board.types
+    if (!types || !types.count) return
     const png = types.containsObject('public.png')
     if (!png && !types.containsObject('public.tiff')) return
     if (!argv.length) return 'image/png'
 
     let data = board.dataForType(png ? 'public.png' : 'public.tiff')
-    if (!png) {
-        const rep = $.NSBitmapImageRep.imageRepWithData(data)
-        data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}))
-    }
+    if (!data || !data.length) return
+    const rep = $.NSBitmapImageRep.imageRepWithData(data)
+    if (!rep || !(rep.pixelsWide > 0 && rep.pixelsHigh > 0)) return
+    if (!png) data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}))
+    if (!data || !data.length) return
     const file = $.NSFileHandle.fileHandleForWritingAtPath(argv[0])
     file.writeData(data)
     file.closeFile
 }")
   "Probe pasteboard types only, or write PNG to the supplied staging file.")
 
+(defun romacs-attach--darwin-image-type ()
+  "Prefer desktop text without launching AppKit.  Bound the type-only
+probe for non-text offers so an unresponsive pasteboard cannot stall yank."
+  (when (string-empty-p (or (romacs--clipboard-text) ""))
+    (with-temp-buffer
+      (let ((deadline (+ (float-time) 0.5))
+            (probe (make-process :name "romacs-attach-types" :buffer (current-buffer)
+                                 :command romacs-attach--darwin-clipboard :connection-type 'pipe
+                                 :noquery t :sentinel #'ignore)))
+        (unwind-protect
+            (progn
+              (while (and (process-live-p probe) (< (float-time) deadline))
+                (accept-process-output probe 0.02 nil 1))
+              (when (and (eq (process-status probe) 'exit)
+                         (zerop (process-exit-status probe))
+                         (equal (string-trim (buffer-string)) "image/png"))
+                "image/png"))
+          (when (process-live-p probe) (delete-process probe)))))))
+
 (defun romacs-attach-clipboard-image-type ()
   "The MIME type to read the clipboard's image as, or nil for no image.
-Prefer PNG and convert macOS TIFF images to PNG when reading."
+On macOS prefer text, then PNG, converting TIFF to PNG when reading."
   (cond
    ((eq system-type 'darwin)
-    (ignore-errors
-      (car (member "image/png" (apply #'process-lines-ignore-status romacs-attach--darwin-clipboard)))))
+    (ignore-errors (romacs-attach--darwin-image-type)))
    ((executable-find "wl-paste")
     ;; The offer's types come from the compositor, not the clipboard's
     ;; owner; bounded all the same, as the command waits on them.
