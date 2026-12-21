@@ -24,7 +24,7 @@
           (let ((timeout (seq-find (lambda (timer) (memq process (timer--args timer))) timer-list)))
             (when (stringp input) (should timeout))
             (pcase action
-              ('delete (delete-process process))
+              ((pred functionp) (funcall action process))
               ('timeout (apply (timer--function timeout) (timer--args timeout))))
             (with-timeout (5 (ert-fail "Probe did not complete"))
               (while (null answers) (accept-process-output nil 0.05)))
@@ -41,13 +41,55 @@
   (should (equal '(:models nil) (romacs-agent-providers-tests--probe "{}\n{}\n"))))
 
 (ert-deftest romacs-agent-providers-probe-delete ()
-  (should (equal '(:error "ended unanswered") (romacs-agent-providers-tests--probe "" 'delete))))
+  (should (equal '(:error "ended unanswered") (romacs-agent-providers-tests--probe "" #'delete-process))))
 
 (ert-deftest romacs-agent-providers-probe-timeout ()
   (should (equal '(:error "no answer") (romacs-agent-providers-tests--probe "" 'timeout))))
 
 (ert-deftest romacs-agent-providers-probe-send-error ()
   (should (stringp (plist-get (romacs-agent-providers-tests--probe 42) :error))))
+
+(ert-deftest romacs-agent-providers-probe-pipe-error ()
+  (let ((romacs-agent--driver-table (make-hash-table)) stderr)
+    (puthash 'echo '(echo :config-variable "ECHO_HOME") romacs-agent--driver-table)
+    (cl-letf (((symbol-function 'make-pipe-process)
+               (lambda (&rest args)
+                 (setq stderr (plist-get args :buffer))
+                 (error "Probe pipe failed"))))
+      (should (equal (should-error
+                      (romacs-agent--probe-process '(:harness echo) '(:argv ("cat")) nil))
+                     '(error "Probe pipe failed"))))
+    (should (bufferp stderr))
+    (should-not (buffer-live-p stderr))))
+
+(defun romacs-agent-providers-tests--redirect (detach)
+  "Redirect a running probe's stderr to a draft, or nowhere if DETACH."
+  (with-temp-buffer
+    (insert "unsaved draft")
+    (let ((draft (current-buffer)) (spawn (symbol-function 'make-process))
+          pipe stderr answer)
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest args)
+                   (setq pipe (plist-get args :stderr)
+                         stderr (process-buffer pipe))
+                   (apply spawn args))))
+        (setq answer
+              (romacs-agent-providers-tests--probe
+               "" (lambda (process)
+                    (with-current-buffer stderr (insert "probe diagnostic\n"))
+                    (set-process-buffer pipe (unless detach draft))
+                    (delete-process process)))))
+      (should (buffer-live-p draft))
+      (should (equal "unsaved draft" (with-current-buffer draft (buffer-string))))
+      (should-not (buffer-live-p stderr))
+      (should-not (process-live-p pipe))
+      (should (equal answer '(:error "ended unanswered: probe diagnostic"))))))
+
+(ert-deftest romacs-agent-providers-probe-redirected-stderr ()
+  (romacs-agent-providers-tests--redirect nil))
+
+(ert-deftest romacs-agent-providers-probe-detached-stderr ()
+  (romacs-agent-providers-tests--redirect t))
 
 (ert-deftest romacs-agent-providers-probe-spawn-error ()
   (let ((romacs-agent--driver-table (make-hash-table))

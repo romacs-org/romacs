@@ -332,24 +332,31 @@ will not ask now is not asked, DONE told why, and stays due."
         (and line (truncate-string-to-width line 200))))))
 
 (defun romacs-agent--probe-close (errors buffer)
-  "Close the probe's ERRORS pipe and discard its private BUFFER."
+  "Close the probe's ERRORS pipe, if created, and discard its private BUFFER."
   (when (buffer-live-p buffer) (kill-buffer buffer))
-  (delete-process errors))
+  (when errors (delete-process errors)))
 
-(defun romacs-agent--probe-ended (outcome errors done)
-  "Close the probe's ERRORS pipe and call DONE with OUTCOME."
-  (let* ((buffer (process-buffer errors))
-         (said (and (eq (car outcome) :error) (romacs-agent--probe-said buffer))))
+(defun romacs-agent--probe-ended (outcome errors buffer done)
+  "Report OUTCOME to DONE after collecting stderr from BUFFER and closing ERRORS."
+  (let ((said (and (eq (car outcome) :error) (romacs-agent--probe-said buffer))))
     (romacs-agent--probe-close errors buffer)
     (when done (funcall done (if said (list :error (format "%s: %s" (cadr outcome) said)) outcome)))))
 
-(defun romacs-agent--probe-spawn (errors &rest arguments)
-  "Call `make-process' with ARGUMENTS and clean up ERRORS on failure.
-Save the stderr buffer before spawning in case the pipe loses it."
-  (let ((buffer (process-buffer errors)))
-    (condition-case err (apply #'make-process arguments)
-      (error (romacs-agent--probe-close errors buffer)
-             (signal (car err) (cdr err))))))
+(defun romacs-agent--probe-spawn (command read errors finish)
+  "Run COMMAND with stderr pipe ERRORS.
+Call FINISH on a reply from READ or exit."
+  (let ((pending ""))
+    (make-process
+     :name "romacs-agent-probe" :connection-type 'pipe :noquery t :stderr errors
+     :command command
+     :filter (lambda (process text)
+               (pcase-let ((`(,lines . ,rest) (romacs-agent--probe-lines pending text)))
+                 (setq pending rest)
+                 (when-let* ((outcome (cl-some (lambda (line) (romacs-agent--probe-read read line)) lines)))
+                   (funcall finish process outcome))))
+     :sentinel (lambda (process _event)
+                 (unless (process-live-p process)
+                   (funcall finish process (list :error "ended unanswered")))))))
 
 (defun romacs-agent--probe-process (instance probe done)
   "Return INSTANCE's discovery PROBE process and call DONE once.
@@ -357,30 +364,22 @@ A send error can complete the probe before this function returns."
   (let* ((process-environment (romacs-agent--harness-environment))
          (default-directory (expand-file-name "~/"))
          (variable (plist-get (romacs-agent--driver-of (plist-get instance :harness)) :config-variable))
-         (errors (make-pipe-process :name "romacs-agent-probe stderr" :noquery t
-                                    :buffer (generate-new-buffer " *romacs-agent-probe*" t)))
-         (pending "") (over nil) (timeout nil)
+         (command (append (romacs-agent--env-words variable (romacs-agent--config-dir instance))
+                          (plist-get probe :argv)))
+         (buffer (generate-new-buffer " *romacs-agent-probe*" t))
+         errors process over timeout
          (finish (lambda (process outcome)
                    (unless over
                      (setq over t)
                      (when timeout (cancel-timer timeout))
                      (when (process-live-p process) (delete-process process))
-                     (romacs-agent--probe-ended outcome errors done))))
-         (process
-          (romacs-agent--probe-spawn
-           errors
-           :name "romacs-agent-probe" :connection-type 'pipe :noquery t :stderr errors
-           :command (append (romacs-agent--env-words variable (romacs-agent--config-dir instance))
-                            (plist-get probe :argv))
-           :filter (lambda (process text)
-                     (pcase-let ((`(,lines . ,rest) (romacs-agent--probe-lines pending text)))
-                       (setq pending rest)
-                       (when-let* ((outcome (cl-some (lambda (line) (romacs-agent--probe-read (plist-get probe :read) line))
-                                                     lines)))
-                         (funcall finish process outcome))))
-           :sentinel (lambda (process _event)
-                       (unless (process-live-p process)
-                         (funcall finish process (list :error "ended unanswered")))))))
+                     (romacs-agent--probe-ended outcome errors buffer done)))))
+    (unwind-protect
+        (progn
+          (setq errors (make-pipe-process :name "romacs-agent-probe stderr" :noquery t
+                                          :buffer buffer :sentinel #'ignore))
+          (setq process (romacs-agent--probe-spawn command (plist-get probe :read) errors finish)))
+      (unless process (romacs-agent--probe-close errors buffer)))
     (unless over
       (condition-case err
           (progn
