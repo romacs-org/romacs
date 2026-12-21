@@ -39,7 +39,7 @@ impl Lock for Saving {
     }
 }
 /// What backs the save arena (`map_save`).
-enum Backing {
+enum SaveBacking {
     /// A memory file it maps shared, whose pages are punched out and
     /// whose image the kernel copies.
     File(OwnedFd),
@@ -49,10 +49,10 @@ enum Backing {
 }
 
 /// What backs the save arena, once it is mapped.
-static SAVE_BACKING: std::sync::Mutex<Option<Backing>> = std::sync::Mutex::new(None);
+static SAVE_BACKING: std::sync::Mutex<Option<SaveBacking>> = std::sync::Mutex::new(None);
 
 /// The backing, whatever a panic left it as: it is set once, whole.
-fn backing() -> std::sync::MutexGuard<'static, Option<Backing>> {
+fn backing() -> std::sync::MutexGuard<'static, Option<SaveBacking>> {
     SAVE_BACKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -135,7 +135,7 @@ impl Drop for Routing {
 /// Whether live images are scheduled here: where memory backs the save
 /// arena, never disk, as a session's copy holds private data. A memory
 /// file on Linux; private anonymous memory on Apple Silicon Darwin
-/// (`Backing::Private`), published as shared memory (`write_live`).
+/// (`SaveBacking::Private`), published as shared memory (`write_live`).
 pub(crate) const fn saves_possible() -> bool {
     super::sys::LIVE_SAVES
 }
@@ -194,13 +194,13 @@ fn map_save() -> Result<(), String> {
         let fd = super::sys::memory_file(c"romacs-save-arena").map_err(|e| format!("save arena: {e}"))?;
         // HOST(rustix::file, pure): in-process memory: sizing the save arena's memory file
         rustix::fs::ftruncate(&fd, reserve as u64).map_err(|e| format!("save arena: {e}"))?;
-        Backing::File(fd)
+        SaveBacking::File(fd)
     } else {
-        Backing::Private
+        SaveBacking::Private
     };
     let of = match &storage {
-        Backing::File(fd) => map::Of::File { fd: fd.as_fd(), shared: true },
-        Backing::Private => map::Of::Memory,
+        SaveBacking::File(fd) => map::Of::File { fd: fd.as_fd(), shared: true },
+        SaveBacking::Private => map::Of::Memory,
     };
     let mut locked = LockedOn::<Saving>::take();
     for _ in 0..8 {
@@ -264,8 +264,8 @@ const PIECE: usize = 32 << 20;
 fn drop_pages(base: usize, from: usize, to: usize) -> bool {
     let backing = backing();
     match backing.as_ref() {
-        Some(Backing::File(fd)) => (from..to).step_by(PIECE).all(|at| super::sys::punch(fd.as_fd(), at as u64, PIECE.min(to - at) as u64).is_ok()),
-        Some(Backing::Private) => {
+        Some(SaveBacking::File(fd)) => (from..to).step_by(PIECE).all(|at| super::sys::punch(fd.as_fd(), at as u64, PIECE.min(to - at) as u64).is_ok()),
+        Some(SaveBacking::Private) => {
             for at in (from..to).step_by(PIECE) {
                 super::sys::free_pages(base + at, PIECE.min(to - at));
             }
@@ -287,7 +287,7 @@ struct Settled {
 /// Settle the save arena as an image with FIELDS (its length set here):
 /// free blocks zeroed or punched, padding zeroed, the header's image set.
 /// Under the save arena's lock, released before any copy.
-fn settle(backing: &Backing, mut fields: ImageFields) -> std::io::Result<Settled> {
+fn settle(backing: &SaveBacking, mut fields: ImageFields) -> std::io::Result<Settled> {
     let closed = || std::io::Error::other("no save arena is open");
     let mut locked = LockedOn::<Saving>::take();
     let Some(mut heap) = locked.heap(&SAVE_ARENA) else {
@@ -295,8 +295,8 @@ fn settle(backing: &Backing, mut fields: ImageFields) -> std::io::Result<Settled
         return Err(closed());
     };
     let fd = match backing {
-        Backing::File(fd) => Some(fd.as_fd()),
-        Backing::Private => None,
+        SaveBacking::File(fd) => Some(fd.as_fd()),
+        SaveBacking::Private => None,
     };
     super::write::scrub(&mut heap, fd);
     let Some(len) = super::write::padded_len(&mut heap) else {
@@ -330,11 +330,11 @@ pub unsafe fn write_save(file: &std::fs::File, fields: ImageFields) -> std::io::
     let Some(backing) = backing.as_ref() else { return Err(std::io::Error::other("no save arena is open")) };
     let image = settle(backing, fields)?;
     match backing {
-        Backing::File(fd) => super::write::copy_extents(fd.as_fd(), file.as_fd(), image.len)?,
+        SaveBacking::File(fd) => super::write::copy_extents(fd.as_fd(), file.as_fd(), image.len)?,
         // UNSAFE(raw arena bytes, some never initialized, leave by the kernel)
         // SAFETY: the pass's copy is done, so nothing writes the arena's
         // DATA bytes, which stay mapped while it is held.
-        Backing::Private => unsafe { super::write::write_raw(image.base, image.data, file.as_fd(), image.len) }?,
+        SaveBacking::Private => unsafe { super::write::write_raw(image.base, image.data, file.as_fd(), image.len) }?,
     }
     Ok(image.len)
 }
@@ -360,11 +360,11 @@ pub unsafe fn write_live(fields: ImageFields) -> std::io::Result<std::fs::File> 
     let image = settle(backing, fields)?;
     let out = romacs_record::fixed_file(image.len as u64)?;
     match backing {
-        Backing::File(fd) => super::write::copy_extents(fd.as_fd(), out.as_fd(), image.len)?,
+        SaveBacking::File(fd) => super::write::copy_extents(fd.as_fd(), out.as_fd(), image.len)?,
         // UNSAFE(raw arena bytes, some never initialized, leave by a raw copy)
         // SAFETY: as `write_save`'s: the arena's DATA bytes are mapped and
         // nothing writes them.
-        Backing::Private => unsafe { super::write::copy_mapped(image.base, image.data, out.as_fd(), image.len) }?,
+        SaveBacking::Private => unsafe { super::write::copy_mapped(image.base, image.data, out.as_fd(), image.len) }?,
     }
     Ok(std::fs::File::from(out))
 }
