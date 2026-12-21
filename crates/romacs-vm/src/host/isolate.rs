@@ -46,7 +46,13 @@ pub fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
     let kind = rustix::net::SocketType::SEQPACKET;
     #[cfg(target_os = "macos")]
     let kind = rustix::net::SocketType::DGRAM;
-    super::platform::socketpair(kind, true).map_err(os)
+    let (parent, worker) = super::platform::socketpair(kind, true).map_err(os)?;
+    // Darwin defaults to a 4 KiB receive queue. Allow a burst of 64
+    // inline jobs with space for the kernel's address records.
+    // The parent never waits for space. Replies already wait for it.
+    #[cfg(target_os = "macos")]
+    rustix::net::sockopt::set_socket_recv_buffer_size(&worker, 128 * 1024).map_err(os)?;
+    Ok((parent, worker))
 }
 
 /// What a send to a worker passes: no SIGPIPE (macOS's sockets carry
