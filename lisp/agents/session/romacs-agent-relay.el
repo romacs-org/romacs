@@ -368,10 +368,8 @@ when writing it failed.  Sessions without a directory are local."
   (or relaunch (romacs-agent-cancelled session) (null (romacs-agent-dir session))
       (romacs-agent-stopped session)))
 
-(defun romacs-agent--stop-detached (session relaunch)
-  "Stop SESSION's verified supervisor for Stop, cancellation or RELAUNCH.
-Recheck the marker after reading the host, since another editor clears
-it before publishing a replacement."
+(defun romacs-agent--verified-host (session)
+  "Return SESSION's supervisor record only while its PID names its socket."
   (when-let* ((socket (romacs-agent-host-socket session))
               ((file-exists-p socket))
               (dir (romacs-agent-dir session))
@@ -380,8 +378,19 @@ it before publishing a replacement."
               ((not (gethash "notesOnly" host)))
               ((integerp pid))
               ((romacs-agent-tools--host-pid-p pid host socket)))
+    host))
+
+(defun romacs-agent--tracked-darwin-p (session)
+  "Whether SESSION is tracked by its supervisor record on macOS."
+  (and (eq system-type 'darwin) (plist-get (romacs-agent-options session) :tracked)))
+
+(defun romacs-agent--stop-detached (session relaunch)
+  "Stop SESSION's verified supervisor for Stop, cancellation or RELAUNCH.
+Recheck the marker after reading the host, since another editor clears
+it before publishing a replacement."
+  (when-let* ((host (romacs-agent--verified-host session)))
     (or (not (romacs-agent--stop-current-p session relaunch))
-        (romacs-agent--term-detached pid (gethash "harness" host)))))
+        (romacs-agent--term-detached (gethash "pid" host) (gethash "harness" host)))))
 
 (defun romacs-agent--stop-action (cancelled attached state tries)
   "Choose how to stop a supervisor in STATE, or nil to let the request expire.
@@ -456,7 +465,11 @@ supervisor and what it started (`romacs-agent--term-detached').
 RELAUNCH requests an internal restart without a stop marker."
   (if-let* ((unit (romacs-agent-unit session)))
       (call-process "systemctl" nil 0 nil "--user" "stop" unit)
-    (romacs-agent--try-stop session (romacs-agent-connection session) nil relaunch)))
+    ;; A restored service session can have a verified host before attachment.
+    (unless (and (romacs-agent--tracked-darwin-p session)
+                 (not (process-live-p (romacs-agent-connection session)))
+                 (romacs-agent--stop-detached session relaunch))
+      (romacs-agent--try-stop session (romacs-agent-connection session) nil relaunch))))
 
 (defun romacs-agent--stop-then (session then)
   "Stop SESSION's harness, then call THEN: once its unit is gone, as the

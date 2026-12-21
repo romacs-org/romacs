@@ -512,9 +512,10 @@ ANSWERS to its questions.  A request is answered once
 (defun romacs-agent-service--start (rpc params)
   "`agents/start': a session started in directory CWD under PROVIDER
 \(an instance's name; the default by default), with MODEL, EFFORT,
-TITLE and PARENT when given, sent PROMPT when given.  Its host runs in a
-unit of its own, never untracked.  Its id is kept once it is made, so a
-repeat after the service stops names it."
+TITLE and PARENT when given, sent PROMPT when given.  Its host is tracked
+by a user unit or, on macOS, by its verified supervisor record.
+Its id is kept once it is made, so a repeat after the service stops
+names it."
   (romacs-agent-service--command
    rpc "agents/start" params
    (lambda ()
@@ -566,7 +567,8 @@ queued at DEADLINE (a repeat then reads it again,
 (defun romacs-agent-service--launch-state (session)
   "How SESSION's start comes out: written, refused, or `waiting'."
   (let ((id (romacs-agent-id session)))
-    (cond ((or (romacs-agent-unit session) (romacs-agent--per-turn-p session))
+    (cond ((or (romacs-agent-unit session) (romacs-agent--per-turn-p session)
+               (and (romacs-agent--tracked-darwin-p session) (romacs-agent--verified-host session)))
            (romacs-agent-rpc-object "state" "written" "id" id))
           ((memq (romacs-agent-state session) '(unstarted ended))
            (list 'error -32012 "not-live"
