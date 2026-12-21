@@ -779,7 +779,9 @@ mod extended_acl {
     /// `acl_set_file`. An errno `acl_errno_valid` rejects answers nil.
     pub(super) fn set_access_acl(cx: &mut Leaf<'_>, path: &std::path::Path, absname: Value, acl_string: Value) -> Next {
         let bytes = cx.string_bytes(acl_string)?;
-        let text = std::ffi::CString::new(bytes.split(|&b| b == 0).next().unwrap_or_default()).expect("split at the first NUL");
+        let prefix = bytes.split(|&b| b == 0).next().unwrap_or_default();
+        let text = std::ffi::CString::new(prefix)
+            .map_err(|e| errno(cx, "Converting ACL", &[absname], &std::io::Error::from(e)))?;
         let acl = match host::Acl::from_text(&text) {
             Ok(acl) => acl,
             Err(e) if acl_errno_valid(&e) => return Err(errno(cx, "Converting ACL", &[absname], &e)),
