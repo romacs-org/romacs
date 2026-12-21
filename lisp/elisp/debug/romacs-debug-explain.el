@@ -143,28 +143,68 @@ The pair counts non-rest parameters even for an &rest definition."
                         "The buffer")
             (or (romacs-debug-explain--name major-mode) "unknown mode"))))
 
-(defun romacs-debug-explain--range (start end)
-  "Report a position outside the accessible part of the current buffer."
-  (when (and (integer-or-marker-p start) (integer-or-marker-p end)
-             (not (and (<= (point-min) start (point-max))
-                       (<= (point-min) end (point-max)))))
-    (list :cause (format "%s allowed positions %d to %d%s."
-                         (romacs-debug-explain--buffer) (point-min) (point-max)
-                         (if (buffer-narrowed-p)
-                             (format " (narrowed from 1 to %d)" (1+ (buffer-size))) ""))
-          :next "Check both endpoints against (point-min) and (point-max) in the source buffer.")))
+(defun romacs-debug-explain--target (callee args)
+  "Return the buffer operand of CALLEE from evaluated ARGS, if known."
+  (pcase callee
+    ((or 'delete-region 'buffer-substring 'buffer-substring-no-properties)
+     (current-buffer))
+    ('insert-buffer-substring
+     (when (or (bufferp (car args)) (stringp (car args)))
+       (get-buffer (car args))))
+    ((or 'put-text-property 'set-text-properties)
+     (let ((tail (nthcdr (if (eq callee 'put-text-property) 3 2) args)))
+       (when (consp tail)
+         (let ((object (cadr tail)))
+           (cond ((null object) (current-buffer))
+                 ((bufferp object) object))))))))
 
-(defun romacs-debug-explain--bounds (callee arguments start end)
-  "Check CALLEE and its ARGUMENTS before treating START and END as positions."
-  (cond
-   ((and (eq callee 'narrow-to-region) (integer-or-marker-p start) (integer-or-marker-p end))
-    (list :cause (format "%s has full bounds 1 to %d."
-                         (romacs-debug-explain--buffer) (1+ (buffer-size)))
-          :next "Check the requested restriction against the full buffer bounds."))
-   ((or (memq callee '(buffer-substring buffer-substring-no-properties insert-buffer-substring))
-        (and (eq callee 'put-text-property) (consp (nthcdr 3 arguments))
-             (null (nth 4 arguments))))
-    (romacs-debug-explain--range start end))))
+(defun romacs-debug-explain--position (value)
+  "Return VALUE as a position without printing marker contents."
+  (if (markerp value) (marker-position value) (and (integerp value) value)))
+
+(defun romacs-debug-explain--range (buffer start end &optional full)
+  "Explain START and END outside BUFFER's accessible or FULL bounds."
+  (when-let* (((buffer-live-p buffer))
+              (from (romacs-debug-explain--position start))
+              (to (romacs-debug-explain--position end)))
+    (with-current-buffer buffer
+      (let ((low (if full 1 (point-min)))
+            (high (if full (1+ (buffer-size)) (point-max))))
+        (unless (and (<= low from high) (<= low to high))
+          (list :cause (format "%s: requested %d to %d, %s %d to %d%s."
+                               (romacs-debug-explain--buffer) from to
+                               (if full "full bounds" "allowed positions") low high
+                               (if (and (not full) (buffer-narrowed-p))
+                                   (format " (narrowed from 1 to %d)" (1+ (buffer-size))) ""))
+                :next (if full "Check the requested restriction against the full buffer bounds."
+                        "Check both endpoints against (point-min) and (point-max) in the source buffer.")))))))
+
+(defun romacs-debug-explain--requested (callee args buffer)
+  "Describe the region requested by CALLEE with ARGS targeting BUFFER."
+  (when-let* (((memq callee '(delete-region put-text-property set-text-properties)))
+              ((eq buffer (romacs-debug-explain--target callee args)))
+              (from (romacs-debug-explain--position (car args)))
+              (to (romacs-debug-explain--position (cadr args))))
+    (format ", requested %d to %d" from to)))
+
+(defun romacs-debug-explain--text (callee args)
+  "Describe the requested edit in CALLEE without inferring it from point."
+  (let* ((edit (memq callee '(delete-region put-text-property set-text-properties)))
+         (output (memq callee '(princ prin1 print write-char terpri)))
+         (stream (and output (or (if (eq callee 'terpri) (car args) (cadr args))
+                                 standard-output)))
+         (buffer (cond (edit (romacs-debug-explain--target callee args))
+                       ((markerp stream) (marker-buffer stream))
+                       (output stream)
+                       (t (current-buffer)))))
+    (when (buffer-live-p buffer)
+      (list :cause
+            (concat "text-read-only was signaled in "
+                    (with-current-buffer buffer (romacs-debug-explain--buffer))
+                    (if callee (romacs-debug-explain--requested callee args buffer)
+                      (format " with point at %d" (point)))
+                    ".")
+            :next "Inspect the read-only property at the edit position and choose a writable region."))))
 
 (defun romacs-debug-explain--summary (definition)
   "Read a short first line stored on DEFINITION without running Lisp."
@@ -207,17 +247,20 @@ Return :cause, :next and optional :guide strings in a plist, or nil."
   (ignore-errors
     (pcase err
       (`(buffer-read-only ,buffer)
-       (when (and (eq buffer (current-buffer)) buffer-read-only)
-         (list :cause (format "%s had buffer-read-only enabled." (romacs-debug-explain--buffer))
-               :next "Check (current-buffer) at the write and select the intended writable buffer.")))
-      ('(text-read-only)
-       (list :cause (format "text-read-only was signaled in %s with point at %d."
-                            (romacs-debug-explain--buffer) (point))
-             :next "Inspect the read-only property at the edit position and choose a writable region."))
+       (when (and (buffer-live-p buffer) (buffer-local-value 'buffer-read-only buffer))
+         (list :cause (format "%s had buffer-read-only enabled%s."
+                              (with-current-buffer buffer (romacs-debug-explain--buffer))
+                              (or (romacs-debug-explain--requested callee arguments buffer) ""))
+               :next (if (eq buffer (current-buffer))
+                         "Check (current-buffer) at the write and select the intended writable buffer."
+                       "Check the write target and select the intended writable buffer."))))
+      ('(text-read-only) (romacs-debug-explain--text callee arguments))
       (`(args-out-of-range ,buffer ,start ,end)
-       (when (eq buffer (current-buffer)) (romacs-debug-explain--range start end)))
+       (romacs-debug-explain--range buffer start end))
       (`(args-out-of-range ,start ,end)
-       (romacs-debug-explain--bounds callee arguments start end))
+       (if (eq callee 'narrow-to-region)
+           (romacs-debug-explain--range (current-buffer) start end t)
+         (romacs-debug-explain--range (romacs-debug-explain--target callee arguments) start end)))
       (`(wrong-number-of-arguments ,target ,count)
        (romacs-debug-explain--arity target count callee))
       ('(void-function nil) (romacs-debug-explain--nil-call callee arguments))

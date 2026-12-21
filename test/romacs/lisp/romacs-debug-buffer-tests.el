@@ -1,0 +1,73 @@
+;;; romacs-debug-buffer-tests.el --- Buffer attribution at signal time -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'ert)
+(require 'romacs-debug-explain)
+
+(ert-deftest romacs-debug-buffer-property-target ()
+  (with-temp-buffer
+    (insert "abcdef")
+    (narrow-to-region 3 5)
+    (let ((source (current-buffer)))
+      (with-temp-buffer
+        (dolist (call '((put-text-property 1 4 face bold)
+                        (set-text-properties 1 4 (face bold))))
+          (let* ((err '(args-out-of-range 1 4))
+                 (args (append (cdr call) (list source)))
+                 (cause (plist-get (romacs-debug-explain err (car call) args) :cause)))
+            (should (string-search (buffer-name source) cause))
+            (should (string-search "requested 1 to 4" cause))
+            (should (string-search "3 to 5 (narrowed from 1 to 7)" cause))
+            (should-not (romacs-debug-explain err (car call) (append (cdr call) '("abc"))))
+            (should-not (romacs-debug-explain err (car call) '(1 4)))
+            (should-not (romacs-debug-explain '(args-out-of-range 3 4) (car call)
+                                              (append '(3 4) (cddr args))))))))))
+
+(ert-deftest romacs-debug-buffer-read-only-output ()
+  (with-temp-buffer
+    (setq buffer-read-only t)
+    (let* ((target (current-buffer))
+           (err (list 'buffer-read-only target)))
+      (with-temp-buffer
+        (let ((hint (romacs-debug-explain err 'princ (list "x" target))))
+          (should (string-search (buffer-name target) (plist-get hint :cause)))
+          (should-not (string-search (buffer-name) (plist-get hint :cause))))
+        (let ((hint (romacs-debug-explain err 'put-text-property (list 2 4 'face 'bold target))))
+          (should (string-search "requested 2 to 4" (plist-get hint :cause))))
+        (dolist (stream (list target (with-current-buffer target (point-marker))))
+          (let* ((hint (romacs-debug-explain '(text-read-only) 'princ (list "x" stream)))
+                 (cause (plist-get hint :cause)))
+            (should (string-search (buffer-name target) cause))
+            (should-not (string-search "point" cause))))
+        (should-not (romacs-debug-explain (list 'buffer-read-only (current-buffer))))))))
+
+(ert-deftest romacs-debug-buffer-requested-edit ()
+  (with-temp-buffer
+    (insert "abcdef")
+    (let ((target (current-buffer)))
+      (dolist (call (list '(delete-region 2 4)
+                          (list 'put-text-property 2 4 'face 'bold target)
+                          (list 'set-text-properties 2 4 nil target)))
+        (with-current-buffer (if (eq (car call) 'delete-region) target (get-buffer "*scratch*"))
+          (let ((cause (plist-get (romacs-debug-explain '(text-read-only) (car call) (cdr call)) :cause)))
+            (should (string-search (buffer-name target) cause))
+            (should (string-search "requested 2 to 4" cause))
+            (should-not (string-search "point" cause)))))
+      (should-not (romacs-debug-explain '(text-read-only) 'set-text-properties '(2 4 nil "abcd"))))))
+
+(ert-deftest romacs-debug-buffer-narrowed-source ()
+  (with-temp-buffer
+    (insert "abcdef")
+    (narrow-to-region 3 5)
+    (let ((source (current-buffer)))
+      (with-temp-buffer
+        (dolist (arg (list source (buffer-name source)))
+          (let ((hint (romacs-debug-explain '(args-out-of-range 1 4)
+                                            'insert-buffer-substring (list arg 1 4))))
+            (should (string-search "3 to 5 (narrowed from 1 to 7)" (plist-get hint :cause)))))
+        (should-not (romacs-debug-explain '(args-out-of-range 1 4) 'substring '("abc" 1 4)))))))
+
+(provide 'romacs-debug-buffer-tests)
+;;; romacs-debug-buffer-tests.el ends here
