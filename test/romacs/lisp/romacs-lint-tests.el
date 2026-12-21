@@ -309,17 +309,28 @@ machine's state under it is not."
 
 (ert-deftest romacs-lint-tests-worker-hints ()
   "A worker hint depends on the bodies of later definitions in the file."
-  (let* ((definition "(defun romacs-lint-tests--%s (x)
-  (or (stringp x) (symbolp x) (floatp x) (integerp x)
-      (and (consp x) (eq (car x) (romacs-lint-tests--%s x)))))")
+  (let* ((definition "(defun romacs-lint-tests--%s (xs)
+  (let ((n 0))
+    (while xs (setq n (+ n (romacs-lint-tests--%s (car xs))) xs (cdr xs)))
+    n))")
          (findings (romacs-lint-tests--lint
                     romacs-lint-tests--cookie
                     (format definition "one" "pure")
                     (format definition "two" "state")
-                    "(defun romacs-lint-tests--pure (x) (cdr x))"
-                    "(defun romacs-lint-tests--state (x) (or (cdr x) fill-column))")))
+                    "(defun romacs-lint-tests--pure (x) (1+ x))"
+                    "(defun romacs-lint-tests--state (x) (+ x fill-column))")))
     (should (= (length findings) 1))
-    (should (string-prefix-p "hint: in romacs-lint-tests--one: Worker candidate from observed calls" (car findings)))))
+    (should (string-prefix-p "hint: in romacs-lint-tests--one: Worker candidate" (car findings)))))
+
+(ert-deftest romacs-lint-tests-worker-quiet ()
+  (let ((items (romacs-lint-tests--lint
+                romacs-lint-tests--cookie
+                "(defun romacs-lint-tests--tiny (x)
+                   (or (stringp x) (symbolp x) (floatp x) (integerp x)
+                       (and (consp x) (eq (car x) (cdr x)))))"
+                "(defun romacs-lint-tests--closure (xs)
+                   (lambda () (while xs (setq xs (cdr xs)))))")))
+    (should-not (romacs-lint-tests--some "Worker candidate" items))))
 
 (defun romacs-lint-tests--events (form &rest specials)
   "Return the events of expanded FORM in a file declaring SPECIALS."
