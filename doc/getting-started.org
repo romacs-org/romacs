@@ -41,11 +41,12 @@ Mac releases are planned after v0.3.1. Once the latest release includes
 =romacs-aarch64-macos.tar.gz=, use a native arm64 shell and [[https://brew.sh/][Homebrew]].
 
 #+begin_src sh
-brew install fontconfig freetype
 curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef --with-mpv
 ~/.local/bin/romacs
 #+end_src
 
+Romacs needs Homebrew’s =fontconfig= and =freetype= to start. If they are
+missing, the installer offers to install them and stops if you decline.
 For audio and video, =--with-mpv= installs Homebrew’s =mpv= formula.
 Use =--no-mpv= to skip it. Uninstalling Romacs leaves Homebrew packages in place.
 

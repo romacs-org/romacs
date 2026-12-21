@@ -1518,9 +1518,20 @@ class MacInstallerTests(unittest.TestCase):
             stub(self.bin, 'uname', 'case $1 in -m) echo arm64 ;; *) echo Darwin ;; esac\n')
         self.mpv = self.home / 'libmpv.2.dylib'
         self.calls = self.home / 'brew-calls'
+        # The installer's /opt/homebrew, with the font libraries it requires.
+        self.brew = self.home / 'homebrew'
+        self.fonts = (self.brew / 'opt/fontconfig/lib/libfontconfig.1.dylib',
+                      self.brew / 'opt/freetype/lib/libfreetype.6.dylib')
+        for library in self.fonts:
+            library.parent.mkdir(parents=True)
+            library.write_text('arm64')
         stub(self.bin, 'lipo', 'test "$2 $3" = "-verify_arch arm64" && grep -q arm64 "$1"\n')
         stub(self.bin, 'brew', 'echo "$*" >> "$HOME/brew-calls"\n'
-             'echo arm64 > "$HOME/libmpv.2.dylib"\n')
+             'case "$*" in\n'
+             '*mpv) echo arm64 > "$HOME/libmpv.2.dylib" ;;\n'
+             '*) for library in opt/fontconfig/lib/libfontconfig.1 opt/freetype/lib/libfreetype.6; do\n'
+             '     echo arm64 > "$HOME/homebrew/$library.dylib"; done ;;\n'
+             'esac\n')
         self.cef = self.home / '.local/share/romacs/cef'
         self.framework = 'Chromium Embedded Framework.framework'
         self.archive = self.root / 'mac.tar.bz2'
@@ -1541,10 +1552,47 @@ class MacInstallerTests(unittest.TestCase):
         script = SCRIPT_BYTES
         for directory in (b'/opt/homebrew/lib', b'/usr/local/lib'):
             script = script.replace(directory + b'/libmpv.2.dylib', b'"$HOME/libmpv.2.dylib"')
+        script = script.replace(b'/opt/homebrew', b'"$HOME"/homebrew')
         result = subprocess.run(['/bin/bash', '-s', '--', *args], input=script,
                                 env=self.env, capture_output=True, start_new_session=True, timeout=30)
         self.assertEqual(result.returncode, status, result.stderr)
         return result.stdout + result.stderr
+
+    def answer(self, text):
+        tty = self.root / 'answers'
+        tty.write_text(text)
+        self.env['ROMACS_TTY'] = str(tty)
+
+    def test_missing_fonts_stop_the_install_unless_accepted(self):
+        for library in self.fonts:
+            library.unlink()
+        nothing_installed = self.home / '.local/opt'
+        self.assertIn(b'brew install fontconfig freetype', self.install('--no-cef', '--no-mpv', status=1))
+        self.answer('n\n')
+        self.assertIn(b'then run this again', self.install('--no-cef', '--no-mpv', status=1))
+        self.assertFalse(self.calls.exists() or nothing_installed.exists())
+        self.answer('y\n')
+        self.install('--no-cef', '--no-mpv')
+        self.assertEqual(self.calls.read_text(), 'install fontconfig freetype\n')
+        self.assertTrue((self.home / '.local/bin/romacs').is_file())
+        self.install('--yes', '--no-cef', '--no-mpv')
+        self.assertEqual(self.calls.read_text(), 'install fontconfig freetype\n')
+
+    def test_yes_installs_fonts_from_the_native_homebrew_outside_path(self):
+        self.fonts[0].write_text('x86_64')
+        native = stub(self.brew / 'bin', 'brew', (self.bin / 'brew').read_text().split('\n', 1)[1])
+        stub(self.bin, 'brew', 'exit 1\n')
+        self.install('--yes', '--no-cef', '--no-mpv')
+        self.assertTrue(native.exists() and self.fonts[0].read_text().strip() == 'arm64')
+
+    def test_failed_font_install_installs_nothing(self):
+        self.fonts[1].unlink()
+        for body in ('exit 1\n', 'exit 0\n'):
+            stub(self.bin, 'brew', body)
+            self.assertIn(b'did not provide the arm64 font libraries',
+                          self.install('--yes', '--no-cef', '--no-mpv', status=1))
+        self.assertFalse((self.home / '.local/opt').exists())
+        self.install('--uninstall')
 
     def test_media_install_is_independent_and_survives_uninstall(self):
         self.install('--no-cef', '--with-mpv')

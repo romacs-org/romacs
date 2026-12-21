@@ -71,8 +71,8 @@ cef_old=''
 work=''
 min_glibc=2.39
 
-# Each target selects its release and checksum-pinned minimal CEF build together.
-default_cef_version=''
+# Every target pins the same CEF release, each by its own archive's checksum.
+default_cef_version='158.0.7+g8900448+chromium-158.0.8127.108'
 default_cef_url=''
 default_cef_sha256=''
 
@@ -224,7 +224,6 @@ init_platform() {
             platform=linux
             arch=$machine
             integration+=("$desktop_file" "$icon_file")
-            default_cef_version='158.0.7+g8900448+chromium-158.0.8127.108'
             if [ "$arch" = x86_64 ]; then
                 cef_target=linux64
                 default_cef_sha256=c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085
@@ -236,8 +235,7 @@ init_platform() {
             platform=macos
             arch=aarch64
             cef_target=macosarm64
-            default_cef_version='151.3.11+gd08600e+chromium-151.0.7922.47'
-            default_cef_sha256=b3814cffbd3ed44e7eddd4801fcac25c8094b8a9275d52a8907eaf9d64812316 ;;
+            default_cef_sha256=45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647 ;;
         Darwin/*) die "experimental macOS releases require Apple Silicon and a native arm64 shell." ;;
         Linux/*) die "releases are x86_64 and aarch64 only; this is $machine. See README.md to build from source." ;;
         *) die "no release for $system on $machine." ;;
@@ -253,10 +251,6 @@ check_platform() {
         for tool in curl tar gzip mktemp shasum perl; do
             command -v "$tool" >/dev/null || die "the installer needs $tool."
         done
-        if [ ! -e /opt/homebrew/opt/fontconfig/lib/libfontconfig.1.dylib ] ||
-           [ ! -e /opt/homebrew/opt/freetype/lib/libfreetype.6.dylib ]; then
-            warn "Romacs needs Homebrew font libraries. Install them with: brew install fontconfig freetype"
-        fi
         return 0
     fi
     detect_distro
@@ -454,16 +448,45 @@ missing_from_list() {
     done
 }
 
+# Install Homebrew formulae "$@". A shell without Homebrew's PATH still has
+# the arm64 prefix, and an Intel brew on PATH would install the wrong libraries.
+brew_install() {
+    local brew=/opt/homebrew/bin/brew
+    [ -x "$brew" ] || brew=$(command -v brew) || return 1
+    "$brew" install "$@" </dev/null
+}
+
+mac_library_native() {
+    [ -f "$1" ] && lipo "$1" -verify_arch arm64 >/dev/null 2>&1
+}
+
 # Keep the search order in sync with romacs-media's library_name.
 mac_mpv_present() {
     local library
     for library in /opt/homebrew/lib/libmpv.2.dylib /usr/local/lib/libmpv.2.dylib; do
         if [ -f "$library" ]; then
-            lipo "$library" -verify_arch arm64 >/dev/null 2>&1
-            return $?
+            mac_library_native "$library"
+            return
         fi
     done
     return 1
+}
+
+# The two Homebrew libraries the release links (tools/ci/smoke-release).
+mac_fonts_present() {
+    mac_library_native /opt/homebrew/opt/fontconfig/lib/libfontconfig.1.dylib &&
+        mac_library_native /opt/homebrew/opt/freetype/lib/libfreetype.6.dylib
+}
+
+install_mac_fonts() {
+    local command='brew install fontconfig freetype'
+    mac_fonts_present && return 0
+    warn "Romacs needs Homebrew's font libraries to start."
+    confirm_yes "Run '$command'?" || die "run '$command', then run this again."
+    if ! brew_install fontconfig freetype || ! mac_fonts_present; then
+        die "Homebrew did not provide the arm64 font libraries. Install Homebrew from https://brew.sh, run '$command', then run this again."
+    fi
+    ok "Font libraries installed"
 }
 
 setup_mpv() {
@@ -474,7 +497,7 @@ setup_mpv() {
         say "Skipping media setup (pass --with-mpv to install libmpv)"
         return 0
     fi
-    if command -v brew >/dev/null && brew install mpv </dev/null && mac_mpv_present; then
+    if brew_install mpv && mac_mpv_present; then
         ok "Media runtime installed"
         return 0
     fi
@@ -1283,6 +1306,8 @@ main() {
     if [ "$platform" = linux ]; then
         check_tools
         install_libraries
+    else
+        install_mac_fonts
     fi
     work=$(mktemp -d)
     fetch_release "$work"
