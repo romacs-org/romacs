@@ -28,5 +28,41 @@
             (should (equal (mapcar path (plist-get plan :records)) (list d c b a)))))
       (delete-directory dir t))))
 
+(ert-deftest romacs-live-source-files-keep-the-first-of-each-path ()
+  (let* ((tree (file-name-as-directory (make-temp-file "live-tree-" t)))
+         (outside (make-temp-file "live-outside-" nil ".el" "(provide 'outside)"))
+         (a (expand-file-name "lisp/a.el" tree))
+         (b (expand-file-name "lisp/b.el" tree))
+         (default-directory (expand-file-name "lisp/" tree)))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "etc/romacs-runtime-epoch.d" tree) t)
+          (make-directory (expand-file-name "lisp" tree))
+          (with-temp-file a (insert "(provide 'a)"))
+          (with-temp-file b (insert "(provide 'b)"))
+          (pcase-let ((`(,label ,names ,epochs ,read)
+                       (romacs-live--files-candidates (list b "a.el" outside a "./b.el" outside))))
+            (should (equal label "3 files"))
+            (should (equal names (list "lisp/b.el" "lisp/a.el" outside)))
+            (should (= (length epochs) 4))
+            (should (equal (cdr (funcall read "lisp/a.el")) "(provide 'a)"))
+            (should (equal (cdr (funcall read outside)) "(provide 'outside)"))
+            (should-error (funcall read "lisp/missing.el"))))
+      (delete-file outside)
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-source-paths-merge-session-entries-once ()
+  (let* ((kept (copy-sequence "lisp/b.el"))
+         (request (list :build nil
+                        :ledger (list (list "lisp/b.el" "blob" "file" nil)
+                                      (list "/elsewhere/c.el" "blob" "file" nil)
+                                      (list "lisp/d.el" "blob" "file" nil))
+                        :retired (list (cons "lisp/d.el" "old") (cons "lisp/a.el" "old")
+                                       (cons "lisp/e.el" "old"))))
+         (paths (car (romacs-live--survey-paths (list "lisp/c.el" kept "README.md") nil request nil))))
+    (should (equal paths (list "lisp/a.el" "lisp/b.el" "lisp/c.el" "lisp/d.el" "lisp/e.el")))
+    (should (memq kept paths))
+    (should (equal (car (romacs-live--survey-paths (list kept) nil request t)) (list kept)))))
+
 (provide 'romacs-live-source-tests)
 ;;; romacs-live-source-tests.el ends here

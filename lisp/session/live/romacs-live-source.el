@@ -193,16 +193,18 @@ READ returns (BLOB . BYTES) for a path, or nil if absent."
 
 (defun romacs-live--files-candidates (files)
   "Candidates from explicit FILES as (LABEL NAMES EPOCHS READ)."
-  (let (paths epochs)
+  (let ((seen (make-hash-table :test #'equal)) paths epochs)
     (dolist (file files)
       (let* ((file (expand-file-name file)) (tree (romacs-live--tree-of file))
              (key (if tree (file-relative-name file tree) file)))
         (when tree (push (romacs-live--tree-epoch tree) epochs))
-        (unless (assoc key paths) (push (cons key file) paths))))
+        (unless (gethash key seen)
+          (puthash key file seen)
+          (push (cons key file) paths))))
     (setq paths (nreverse paths))
     (list (if (cdr paths) (format "%d files" (length paths)) (file-name-nondirectory (cdar paths)))
           (mapcar #'car paths) epochs
-          (lambda (path) (romacs-live--read-file (cdr (assoc path paths)))))))
+          (lambda (path) (romacs-live--read-file (gethash path seen))))))
 
 (defun romacs-live--text (bytes)
   (and bytes (decode-coding-string bytes 'utf-8)))
@@ -248,9 +250,13 @@ They may have returned to the build's contents, absent from the diff."
              (push name paths))
             ((string-prefix-p "crates/" name) (cl-incf rust))))
     (unless explicit
-      (dolist (entry (append (plist-get request :ledger) (plist-get request :retired)))
-        (when (string-prefix-p "lisp/" (car entry))
-          (cl-pushnew (car entry) paths :test #'equal))))
+      (let ((seen (make-hash-table :test #'equal)))
+        (dolist (path paths) (puthash path t seen))
+        (dolist (entry (append (plist-get request :ledger) (plist-get request :retired)))
+          (let ((path (car entry)))
+            (when (and (string-prefix-p "lisp/" path) (not (gethash path seen)))
+              (puthash path t seen)
+              (push path paths))))))
     (list (sort paths #'string<) (nreverse refusals)
           (when (> rust 0)
             (list (format "%d Rust files differ from build %s: Lisp that needs them waits for an install"
