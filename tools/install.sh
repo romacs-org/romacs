@@ -52,6 +52,7 @@ esac
 cef_dir=$data_home/romacs/cef
 cef_marker=.romacs-installer-managed
 launcher=$bin/romacs
+mac_app=$HOME/Applications/Romacs.app
 companions=(romacs-mcp romacs-relay)
 install_lock=$HOME/.local/.romacs-install.lock
 desktop_path=applications/romacs.desktop
@@ -236,7 +237,7 @@ init_platform() {
             arch=aarch64
             cef_target=macosarm64
             default_cef_sha256=45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647 ;;
-        Darwin/*) die "experimental macOS releases require Apple Silicon and a native arm64 shell." ;;
+        Darwin/*) die "Romacs requires Apple Silicon. On an M-series Mac, open Terminal without Rosetta and run the installer again." ;;
         Linux/*) die "releases are x86_64 and aarch64 only; this is $machine. See README.md to build from source." ;;
         *) die "no release for $system on $machine." ;;
     esac
@@ -481,6 +482,9 @@ mac_fonts_present() {
 install_mac_fonts() {
     local command='brew install fontconfig freetype'
     mac_fonts_present && return 0
+    if [ ! -x /opt/homebrew/bin/brew ] && ! command -v brew >/dev/null; then
+        die "Install Homebrew from https://brew.sh first. Then open a new Terminal window and run the Romacs installer again."
+    fi
     warn "Romacs needs Homebrew's font libraries to start."
     confirm_yes "Run '$command'?" || die "run '$command', then run this again."
     if ! brew_install fontconfig freetype || ! mac_fonts_present; then
@@ -569,6 +573,7 @@ cef_search_paths() {
         local dir
         local -a dirs=()
         IFS=':' read -r -a dirs <<<"$ROMACS_CEF_SEARCH_PATH"
+        [ "${#dirs[@]}" -gt 0 ] || return 0
         for dir in "${dirs[@]}"; do
             [ -n "$dir" ] && printf '%s\n' "$dir"
         done
@@ -811,6 +816,7 @@ place_release() {
             integration+=("$bin/$helper")
         fi
     done
+    if [ "$platform" = macos ]; then stage_mac_app "$staging/$name"; fi
     for i in "${!integration[@]}"; do
         if [ -e "${integration[i]}" ] || [ -L "${integration[i]}" ]; then
             cp -P -- "${integration[i]}" "$staging/saved.$i"
@@ -829,7 +835,53 @@ place_release() {
     done
     if [ "$platform" = linux ]; then install_desktop; fi
     release_committed=1
+    if [ "$platform" = macos ]; then install_mac_app; fi
     ok "Installed to $(tilde "$prefix")"
+}
+
+# Keep the bundle with the release so upgrades and rollback switch both
+# together. Finder starts with a minimal PATH and no project directory.
+stage_mac_app() {
+    local contents=$1/Romacs.app/Contents
+    mkdir "$1/Romacs.app" "$contents" "$contents/MacOS"
+    cat >"$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Romacs</string>
+  <key>CFBundleIdentifier</key><string>org.romacs.Romacs</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>Romacs</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+    printf '%s' "$data_home" >"$contents/data-home"
+    cat >"$contents/MacOS/Romacs" <<'LAUNCH'
+#!/bin/sh
+set -e
+here=$(dirname "$(realpath "$0")")
+case ${XDG_DATA_HOME:-} in
+    /*) ;;
+    *) XDG_DATA_HOME=$(cat "$here/../data-home"); export XDG_DATA_HOME ;;
+esac
+cd "$HOME"
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+exec "$here/../../../bin/romacs" "$@"
+LAUNCH
+    chmod 0755 "$contents/MacOS/Romacs"
+}
+
+mac_app_is_ours() {
+    [ -L "$mac_app" ] && [ "$(readlink "$mac_app")" = "$prefix/Romacs.app" ]
+}
+
+install_mac_app() {
+    mac_app_is_ours && return 0
+    if [ -e "$mac_app" ] || [ -L "$mac_app" ]; then
+        warn "~/Applications/Romacs.app already exists. The installer left it alone."
+    elif ! mkdir -p "$HOME/Applications" ||
+         ! perl -e 'symlink $ARGV[0], $ARGV[1] or die "$!\n"' "$prefix/Romacs.app" "$mac_app"; then
+        warn "Could not create the Finder shortcut. You can still start Romacs from Terminal."
+    fi
 }
 
 install_desktop() {
@@ -1179,6 +1231,7 @@ path_advice() {
 }
 
 report_session() {
+    if [ "$platform" = macos ] && mac_app_is_ours; then return 0; fi
     bin_on_path || warn "$(tilde "$bin") isn't on your PATH; add it with: $(path_advice)"
     [ "$platform" = linux ] || return 0
     [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] || warn "set WAYLAND_DISPLAY or DISPLAY to open a Romacs window."
@@ -1194,10 +1247,23 @@ print_cheatsheet() {
     if [ "$platform" = linux ]; then
         ok "Romacs is ready. Start it from your app launcher, or run:"
     else
-        ok "Start Romacs from your terminal:"
+        if mac_app_is_ours; then
+            ok "In Finder, press Shift-Command-G, enter ~/Applications and press Return. Double-click Romacs."
+            say "You can also start Romacs from Terminal:"
+        else
+            ok "Start Romacs from Terminal:"
+        fi
     fi
     printf '\n    %s%s%s\n\n' "$c_bold" "$run" "$c_reset"
     printf '  %sThe first start prepares its startup image.%s\n' "$c_dim" "$c_reset"
+    if [ "$platform" = macos ]; then
+        say "Press Command-O to open a file, Command-S to save and Command-Q to quit."
+        if find_cef_runtime >/dev/null; then
+            say "For the browser, press Control-X, then W, then O."
+        fi
+        say "For an agent, press Control-X, then Control-A."
+        return 0
+    fi
     printf '  %sC-x w o%s   open a URL in the built-in browser\n' "$c_bold" "$c_reset"
     printf '  %sC-x C-a%s   open the Romacs agent\n' "$c_bold" "$c_reset"
 }
@@ -1234,6 +1300,7 @@ remove_desktop_files() {
 uninstall() {
     lock_install
     local helper
+    if [ "$platform" = macos ] && mac_app_is_ours; then rm -f -- "$mac_app"; fi
     if ! link_is_ours romacs && [ ! -e "$prefix" ]; then
         if other_arch_installed || ! managed_cef; then
             ok "Romacs isn't installed in $(tilde "$opt"); nothing to remove."

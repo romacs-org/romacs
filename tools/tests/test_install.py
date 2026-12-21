@@ -7,6 +7,7 @@ import io
 import os
 from pathlib import Path
 import platform
+import plistlib
 import pty
 import select
 import shutil
@@ -1619,9 +1620,68 @@ class MacInstallerTests(unittest.TestCase):
         stub(self.bin, 'brew', 'exit 0\n')
         self.assertIn(b'did not provide libmpv', self.install('--with-mpv', '--no-cef', status=1))
 
+    def test_finder_launch_update_and_removal(self):
+        app = self.home / 'Applications/Romacs.app'
+        for _ in range(2):
+            out = self.install('--no-cef', '--no-mpv')
+            self.assertIn(b'~/Applications', out)
+            self.assertIn(b'Command-O', out)
+            self.assertNotIn(b'For the browser', out)
+            info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+            self.assertEqual(info['CFBundlePackageType'], 'APPL')
+            program = app / 'Contents/MacOS' / info['CFBundleExecutable']
+            subprocess.run([program, 'a file'], env=dict(HOME=str(self.home), PATH='/usr/bin:/bin'),
+                           cwd='/', check=True)
+        self.assertEqual((self.home / 'romacs-calls').read_text(), 'a file\na file\n')
+        self.install('--uninstall')
+        self.assertFalse(app.is_symlink() or app.exists())
+
+    def test_finder_keeps_the_installed_data_home_unless_overridden(self):
+        data = self.home / "User's $data"
+        self.env['XDG_DATA_HOME'] = str(data)
+        self.install('--with-cef', '--no-mpv')
+        self.assertTrue((data / 'romacs/cef' / self.framework).is_dir())
+        app = self.home / 'Applications/Romacs.app'
+        program = app / 'Contents/MacOS/Romacs'
+        (app.resolve().parent / 'bin/romacs').write_text('#!/bin/sh\nprintenv XDG_DATA_HOME\n')
+        env = dict(HOME=str(self.home), PATH='/usr/bin:/bin')
+        self.assertEqual(subprocess.check_output([program], env=env, text=True), f'{data}\n')
+        env['XDG_DATA_HOME'] = '/override'
+        self.assertEqual(subprocess.check_output([program], env=env, text=True), '/override\n')
+
+    def test_missing_homebrew_has_a_next_step(self):
+        self.fonts[0].unlink()
+        (self.bin / 'brew').unlink()
+        (self.bin / 'shasum').symlink_to(shutil.which('shasum'))
+        self.env['PATH'] = f'{self.bin}:/usr/bin:/bin'
+        self.assertIn(b'https://brew.sh', self.install('--yes', status=1))
+        self.assertFalse((self.home / 'Applications').exists())
+
+    def test_manual_finder_alias_survives_an_install_and_uninstall(self):
+        app = self.home / 'Applications/Romacs.app'
+        app.parent.mkdir()
+        app.symlink_to(self.home / 'Other.app')
+        self.env['ROMACS_CEF_SEARCH_PATH'] = ':'
+        out = self.install('--no-cef', '--no-mpv')
+        self.assertIn(b'Start Romacs from Terminal', out)
+        self.assertNotIn(b'For the browser', out)
+        self.install('--uninstall')
+        self.assertEqual(app.readlink(), self.home / 'Other.app')
+
+    def test_existing_finder_app_is_left_alone(self):
+        app = self.home / 'Applications/Romacs.app'
+        app.mkdir(parents=True)
+        note = app / 'mine'
+        note.write_text('keep')
+        self.assertIn(b'left it alone', self.install('--no-cef', '--no-mpv'))
+        self.install('--uninstall')
+        self.assertEqual(note.read_text(), 'keep')
+        self.assertEqual(list(app.iterdir()), [note])
+
     def test_install_upgrade_and_remove(self):
         out = self.install('--yes')
         self.assertIn(b'macOS (experimental)', out)
+        self.assertIn(b'For the browser', out)
         for word in (b'Vulkan', b'WAYLAND_DISPLAY', b'glibc'):
             self.assertNotIn(word, out)
         launcher = self.home / '.local/bin/romacs'
