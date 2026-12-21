@@ -156,6 +156,11 @@ pub enum Reply {
     Done(Result<(), String>),
     /// Clipboard text, its absence, or why it could not be read.
     Text(Result<Option<String>, String>),
+    /// The MIME types the clipboard owner offers (empty: nothing offered).
+    Offers(Result<Vec<String>, String>),
+    /// Clipboard image bytes, `None` when that type is not offered; an
+    /// image over the request's limit is an error.
+    Image(Result<Option<Vec<u8>>, String>),
 }
 
 /// What the render thread tells the evaluator's input bridge on its own
@@ -379,12 +384,30 @@ pub(crate) enum ClipboardCommand {
         expires_at: Instant,
         request: u64,
     },
+    /// Probe the offered types; distinct from `GetText`, which keeps text
+    /// precedence for ordinary yanks.
+    Offers {
+        selection: ClipboardSelection,
+        expires_at: Instant,
+        request: u64,
+    },
+    /// Read one offered `image/*` type, at most MAX_BYTES.
+    ReadImage {
+        selection: ClipboardSelection,
+        mime: String,
+        max_bytes: usize,
+        expires_at: Instant,
+        request: u64,
+    },
 }
 
 impl ClipboardCommand {
     pub(crate) fn is_expired(&self) -> bool {
         let expires_at = match self {
-            Self::SetText { expires_at, .. } | Self::GetText { expires_at, .. } => expires_at,
+            Self::SetText { expires_at, .. }
+            | Self::GetText { expires_at, .. }
+            | Self::Offers { expires_at, .. }
+            | Self::ReadImage { expires_at, .. } => expires_at,
         };
         Instant::now() >= *expires_at
     }

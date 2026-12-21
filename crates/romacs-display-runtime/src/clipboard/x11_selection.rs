@@ -1,0 +1,282 @@
+//! CLIPBOARD offer probes and image reads over the X11 core protocol.
+//!
+//! arboard answers text on X11 but decodes images to RGBA and never exposes
+//! the owner's targets, so offers and raw image bytes come from this reader.
+//! It owns a private connection on the clipboard worker thread and makes one
+//! input-only requestor window per operation, so an abandoned transfer (a
+//! limit passed mid-INCR, a stalled owner) leaves nothing behind for the next.
+
+use super::image::{BoundedBytes, ClipboardOffer, ImageRead, ImageRequest, x11_target_mime};
+
+use std::time::Instant;
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use x11rb::connection::Connection;
+use x11rb::protocol::Event;
+use x11rb::protocol::xproto::{
+    Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, Property, Window,
+    WindowClass,
+};
+use x11rb::rust_connection::RustConnection;
+
+struct Atoms {
+    clipboard: Atom,
+    targets: Atom,
+    incr: Atom,
+    property: Atom,
+}
+
+pub(super) struct X11SelectionReader {
+    connection: RustConnection,
+    root: Window,
+    atoms: Atoms,
+}
+
+impl X11SelectionReader {
+    /// Connect to DISPLAY, or `$DISPLAY` for `None`.
+    pub(super) fn connect(display: Option<&str>) -> Result<Self, String> {
+        let (connection, screen) =
+            RustConnection::connect(display).map_err(|err| format!("X11 clipboard connect: {err}"))?;
+        let root = connection.setup().roots[screen].root;
+        let intern = |name: &[u8]| -> Result<Atom, String> {
+            Ok(connection
+                .intern_atom(false, name)
+                .map_err(x11_error)?
+                .reply()
+                .map_err(x11_error)?
+                .atom)
+        };
+        let atoms = Atoms {
+            clipboard: intern(b"CLIPBOARD")?,
+            targets: intern(b"TARGETS")?,
+            incr: intern(b"INCR")?,
+            property: intern(b"ROMACS_CLIPBOARD")?,
+        };
+        Ok(Self {
+            connection,
+            root,
+            atoms,
+        })
+    }
+
+    /// The MIME types the CLIPBOARD owner offers by DEADLINE; empty without
+    /// an owner.
+    pub(super) fn offer(&self, deadline: Instant) -> Result<ClipboardOffer, String> {
+        let names = self.with_requestor(|window| self.target_names(window, deadline))?;
+        Ok(ClipboardOffer::from_names(
+            names.iter().map(String::as_str),
+            x11_target_mime,
+        ))
+    }
+
+    /// REQUEST's image type from the CLIPBOARD owner, bounded by its limit
+    /// and abandoned at DEADLINE.
+    pub(super) fn read_image(
+        &self,
+        request: &ImageRequest,
+        deadline: Instant,
+    ) -> Result<ImageRead, String> {
+        self.with_requestor(|window| {
+            // Ask with the owner's own spelling of the target.
+            let Some(name) = self
+                .target_names(window, deadline)?
+                .into_iter()
+                .find(|name| request.matches(name))
+            else {
+                return Ok(ImageRead::NotOffered);
+            };
+            let target = self
+                .connection
+                .intern_atom(false, name.as_bytes())
+                .map_err(x11_error)?
+                .reply()
+                .map_err(x11_error)?
+                .atom;
+            if !self.convert(window, target, deadline)? {
+                return Ok(ImageRead::NotOffered);
+            }
+            self.take_property(window, request, &name, deadline)
+        })
+    }
+
+    /// Run OPERATION with a fresh requestor window, destroyed afterwards.
+    fn with_requestor<T>(
+        &self,
+        operation: impl FnOnce(Window) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let window = self.connection.generate_id().map_err(x11_error)?;
+        self.connection
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                window,
+                self.root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                x11rb::COPY_FROM_PARENT,
+                &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+            )
+            .map_err(x11_error)?;
+        let result = operation(window);
+        let _ = self.connection.destroy_window(window);
+        let _ = self.connection.flush();
+        result
+    }
+
+    /// The owner's target names; empty when there is no owner.
+    fn target_names(&self, window: Window, deadline: Instant) -> Result<Vec<String>, String> {
+        if !self.convert(window, self.atoms.targets, deadline)? {
+            return Ok(Vec::new());
+        }
+        let reply = self
+            .connection
+            .get_property(true, window, self.atoms.property, AtomEnum::ATOM, 0, 4096)
+            .map_err(x11_error)?
+            .reply()
+            .map_err(x11_error)?;
+        let atoms: Vec<Atom> = reply.value32().map(Iterator::collect).unwrap_or_default();
+        // Pipeline the name lookups: one round trip for all of them.
+        let cookies = atoms
+            .iter()
+            .map(|atom| self.connection.get_atom_name(*atom).map_err(x11_error))
+            .collect::<Result<Vec<_>, _>>()?;
+        cookies
+            .into_iter()
+            .map(|cookie| {
+                cookie
+                    .reply()
+                    .map(|reply| String::from_utf8_lossy(&reply.name).into_owned())
+                    .map_err(x11_error)
+            })
+            .collect()
+    }
+
+    /// Ask the CLIPBOARD owner to put TARGET on WINDOW's property: whether
+    /// it did (`false`: no owner, or it refused the target).
+    fn convert(&self, window: Window, target: Atom, deadline: Instant) -> Result<bool, String> {
+        self.connection
+            .convert_selection(
+                window,
+                self.atoms.clipboard,
+                target,
+                self.atoms.property,
+                x11rb::CURRENT_TIME,
+            )
+            .map_err(x11_error)?;
+        self.connection.flush().map_err(x11_error)?;
+        let notify = self.wait_for(deadline, |event| match event {
+            Event::SelectionNotify(notify)
+                if notify.requestor == window && notify.selection == self.atoms.clipboard =>
+            {
+                Some(notify.property)
+            }
+            _ => None,
+        })?;
+        Ok(notify != x11rb::NONE)
+    }
+
+    /// The converted bytes (target NAME) on WINDOW's property, read whole or
+    /// by INCR.
+    fn take_property(
+        &self,
+        window: Window,
+        request: &ImageRequest,
+        name: &str,
+        deadline: Instant,
+    ) -> Result<ImageRead, String> {
+        let too_large = ImageRead::TooLarge {
+            limit: request.limit(),
+        };
+        let words = limit_words(request.limit());
+        let reply = self
+            .connection
+            .get_property(false, window, self.atoms.property, AtomEnum::ANY, 0, words)
+            .map_err(x11_error)?
+            .reply()
+            .map_err(x11_error)?;
+        if reply.type_ != self.atoms.incr {
+            let _ = self.connection.delete_property(window, self.atoms.property);
+            if reply.bytes_after > 0 {
+                return Ok(too_large);
+            }
+            return Ok(request.answer(name, reply.value));
+        }
+        // INCR: the value is a lower bound on the size.  Deleting the
+        // property asks for the first chunk; an empty chunk ends it.
+        let announced = reply.value32().and_then(|mut size| size.next()).unwrap_or(0);
+        if !usize::try_from(announced).is_ok_and(|size| size <= request.limit()) {
+            return Ok(too_large);
+        }
+        let mut bytes = BoundedBytes::new(request.limit());
+        self.connection
+            .delete_property(window, self.atoms.property)
+            .map_err(x11_error)?;
+        loop {
+            self.connection.flush().map_err(x11_error)?;
+            self.wait_for(deadline, |event| match event {
+                Event::PropertyNotify(notify)
+                    if notify.window == window
+                        && notify.atom == self.atoms.property
+                        && notify.state == Property::NEW_VALUE =>
+                {
+                    Some(())
+                }
+                _ => None,
+            })?;
+            let chunk = self
+                .connection
+                .get_property(true, window, self.atoms.property, AtomEnum::ANY, 0, words)
+                .map_err(x11_error)?
+                .reply()
+                .map_err(x11_error)?;
+            if chunk.bytes_after > 0 || bytes.extend(&chunk.value).is_err() {
+                return Ok(too_large);
+            }
+            if chunk.value.is_empty() {
+                return Ok(request.answer(name, bytes.into_bytes()));
+            }
+        }
+    }
+
+    /// The first event ACCEPT accepts, before DEADLINE.
+    fn wait_for<T>(
+        &self,
+        deadline: Instant,
+        mut accept: impl FnMut(&Event) -> Option<T>,
+    ) -> Result<T, String> {
+        loop {
+            while let Some(event) = self.connection.poll_for_event().map_err(x11_error)? {
+                if let Some(found) = accept(&event) {
+                    return Ok(found);
+                }
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("X11 clipboard owner did not answer in time".to_owned());
+            }
+            let timeout = Timespec::try_from(remaining).map_err(|err| err.to_string())?;
+            let mut fds = [PollFd::new(self.connection.stream(), PollFlags::IN)];
+            match poll(&mut fds, Some(&timeout)) {
+                Ok(_) | Err(rustix::io::Errno::INTR) => {}
+                Err(err) => return Err(format!("X11 clipboard poll: {err}")),
+            }
+        }
+    }
+}
+
+/// GetProperty's length, in 32-bit units, that reads one byte past LIMIT,
+/// so `bytes_after` tells an oversized value apart from one that fits.
+fn limit_words(limit: usize) -> u32 {
+    u32::try_from(limit / 4 + 1).unwrap_or(u32::MAX)
+}
+
+fn x11_error(err: impl std::fmt::Display) -> String {
+    format!("X11 clipboard: {err}")
+}
+
+#[cfg(test)]
+#[path = "tests/x11_selection_test.rs"]
+mod tests;

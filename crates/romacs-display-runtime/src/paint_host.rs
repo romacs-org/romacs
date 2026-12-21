@@ -237,7 +237,49 @@ impl PaintSender {
             |expires_at, request| ClipboardCommand::GetText { selection: ClipboardSelection::Clipboard, expires_at, request },
             |reply| match reply {
                 Reply::Text(text) => text,
-                other @ Reply::Done(_) => Err(format!("clipboard read answered {other:?}")),
+                other => Err(format!("clipboard read answered {other:?}")),
+            },
+        )
+    }
+
+    /// The MIME types the CLIPBOARD owner offers, as the display names them
+    /// (Wayland and X11 spellings kept, parameters included; AppKit types
+    /// mapped to MIME).  Empty when nothing is offered.  Reads no content.
+    ///
+    /// # Errors
+    /// As for `clipboard_text`, or the display cannot probe offers.
+    pub fn clipboard_offers(&self) -> Result<Vec<String>, String> {
+        romacs_display_protocol::call_count::count("sender.clipboard_offers");
+        self.clipboard_request(
+            |expires_at, request| ClipboardCommand::Offers { selection: ClipboardSelection::Clipboard, expires_at, request },
+            |reply| match reply {
+                Reply::Offers(offers) => offers,
+                other => Err(format!("clipboard offer probe answered {other:?}")),
+            },
+        )
+    }
+
+    /// The CLIPBOARD owner's bytes for MIME, an offered `image/*` type, at
+    /// most `MAX_IMAGE_BYTES`; `Ok(None)` when it is not offered.  Bytes are
+    /// the owner's, except that AppKit answers a PNG request from a TIFF-only
+    /// pasteboard by converting it.
+    ///
+    /// # Errors
+    /// MIME is not an image type, the image exceeds the limit, or as for
+    /// `clipboard_text`.
+    pub fn clipboard_image(&self, mime: &str) -> Result<Option<Vec<u8>>, String> {
+        romacs_display_protocol::call_count::count("sender.clipboard_image");
+        self.clipboard_request(
+            |expires_at, request| ClipboardCommand::ReadImage {
+                selection: ClipboardSelection::Clipboard,
+                mime: mime.to_owned(),
+                max_bytes: crate::clipboard::MAX_IMAGE_BYTES,
+                expires_at,
+                request,
+            },
+            |reply| match reply {
+                Reply::Image(image) => image,
+                other => Err(format!("clipboard image read answered {other:?}")),
             },
         )
     }
@@ -259,7 +301,7 @@ impl PaintSender {
             },
             |reply| match reply {
                 Reply::Done(done) => done,
-                other @ Reply::Text(_) => Err(format!("clipboard write answered {other:?}")),
+                other => Err(format!("clipboard write answered {other:?}")),
             },
         )
     }
@@ -538,7 +580,7 @@ impl PaintSender {
         self.facts.expect_window(request, Box::new(move |answer| {
             let made = match answer {
                 Reply::Done(made) => made,
-                other @ Reply::Text(_) => Err(format!("window realization answered {other:?}")),
+                other => Err(format!("window realization answered {other:?}")),
             };
             if reply.send(made.clone()).is_err() && made.is_ok() {
                 let _ = commands.try_send(RenderCommand::Window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(frame) }));
