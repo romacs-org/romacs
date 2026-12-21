@@ -582,9 +582,11 @@ and ends as this server lets go."
                           (list "--notes-only"))))
     (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
     (puthash id t romacs-agent--note-hosts)
-    (make-process :name (format "romacs-agent-notes-%s" (romacs-agent--key id)) :noquery t
-                  :connection-type 'pipe :buffer nil :command (cons "setsid" (cons "--fork" command))
-                  :sentinel #'ignore)
+    (if (eq system-type 'darwin)
+        (apply #'call-process (car command) nil 0 nil (cdr command))
+      (make-process :name (format "romacs-agent-notes-%s" (romacs-agent--key id)) :noquery t
+                    :connection-type 'pipe :buffer nil :command (cons "setsid" (cons "--fork" command))
+                    :sentinel #'ignore))
     (romacs-agent--notes-connect session romacs-agent--launch-tries)))
 
 (defun romacs-agent--notes-connect (session tries)

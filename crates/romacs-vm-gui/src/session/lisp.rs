@@ -28,6 +28,9 @@ pub(super) fn initialize(
     if launch == startup::Launch::Loadup && let Err(error) = vm.eval_source("(romacs-usage-log-start)") {
         diagnostic_line(&format!("romacs: usage log: {error}"));
     }
+    let flags: Vec<_> = options.restart.flags.iter().map(|arg| startup::lisp_string(arg)).collect();
+    vm.eval_source(&format!("(setq romacs--restart-flags '({}))", flags.join(" ")))?;
+    if options.restart.restoring { vm.eval_source("(setq romacs-checkpoint--inhibit-recovery t)")?; }
     startup::before_init(vm, launch, options.init == cli::Init::Quick)?;
     // The user's settings, packages, init and what runs after it are
     // Lisp that may not end: C-g quits it, as GNU's startup lets it

@@ -262,6 +262,10 @@ fn a_reply_is_kept_private_and_whole() {
 
 #[test]
 fn a_server_is_found_by_its_name_and_image_alone() {
+    let args = b"romacs\0--serve\0work\0--restore\0/a b.image";
+    assert!(serves_image(args, "work", "/a b.image"));
+    assert!(!serves_image(args, "work", "b.image"));
+    assert!(!serves_image(args, "other", "/a b.image"));
     assert_eq!(server_pid("no-such-server", "/no/such.image"), None);
 }
 

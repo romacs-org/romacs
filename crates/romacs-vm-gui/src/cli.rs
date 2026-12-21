@@ -78,9 +78,16 @@ pub(super) struct Server {
     pub landing: bool,
 }
 
+#[derive(Default)]
+pub(super) struct Restart {
+    pub restoring: bool,
+    pub flags: Vec<String>,
+}
+
 pub(super) struct Session {
     pub launch: startup::Launch,
     pub init: Init,
+    pub restart: Restart,
     pub server: Server,
     pub socket: Option<String>,
     pub geometry: Option<(u32, u32)>,
@@ -95,7 +102,7 @@ impl Default for Session {
         // Standalone launches keep the workspace default. Loading loadup.el
         // unconditionally raised median launch-to-ready from 0.13s to 0.95s.
         Self {
-            launch: startup::Launch::Workspace, init: Init::User, server: Server::default(),
+            launch: startup::Launch::Workspace, init: Init::User, restart: Restart::default(), server: Server::default(),
             socket: None, geometry: None, live: true, g1: false, force_gc: false, floor: None,
         }
     }
@@ -250,7 +257,7 @@ pub(super) fn parse(arguments: Vec<String>) -> Result<Command, String> {
             "--isolate" => isolate_worker::run(std::iter::once(arg).chain(remaining).collect()).err()
                 .map(|error| exit::Exit::new("isolate-error", error, 1)),
             _ => {
-                if !options.apply(&arg, &mut remaining)? { batch_line::take_action(&mut actions, arg, &mut remaining); }
+                options.take(arg, &mut remaining, &mut actions)?;
                 continue;
             }
         };
@@ -282,13 +289,22 @@ fn dispatch(options: Options, actions: Vec<String>, batch: bool) -> Result<Comma
 }
 
 impl Options {
+    fn take(&mut self, arg: String, remaining: &mut Args, actions: &mut Vec<String>) -> Result<(), String> {
+        if !self.apply(&arg, remaining)? {
+            // Init may run checkpoint recovery before the queued actions.
+            let name = arg.split('=').next().unwrap_or_default();
+            self.session.restart.restoring |= startup::StartupOption::parse(name) == Some(startup::StartupOption::Restore);
+            batch_line::take_action(actions, arg, remaining);
+        }
+        Ok(())
+    }
+
     /// Take ARG when it is a session option, with its value from REMAINING.
     fn apply(&mut self, arg: &str, remaining: &mut Args) -> Result<bool, String> {
         let session = &mut self.session;
         match arg {
             "--world-build" => self.worlds.build = true,
             "--world-census" => self.worlds.census = true,
-            "--world-store" => self.worlds.store = Some(std::path::absolute(remaining.next().ok_or("missing world store")?).map_err(|e| e.to_string())?),
             "--world-reset" => self.worlds.reset = Some(false),
             "--world-reset=all" => self.worlds.reset = Some(true),
             "--serve" => {
@@ -298,6 +314,25 @@ impl Options {
             }
             "--serve-frame" => session.server.frame = true,
             "--serve-landing" => session.server.landing = true,
+            "--gc-between-snapshot-and-paint" => session.force_gc = true,
+            "--g1" => session.g1 = true,
+            _ => return self.launch_option(arg, remaining),
+        }
+        Ok(true)
+    }
+
+    /// Keep repeatable switches with their operands. Actions, including
+    /// --restore, and one-shot server and build options never enter this list.
+    fn launch_option(&mut self, arg: &str, remaining: &mut Args) -> Result<bool, String> {
+        let session = &mut self.session;
+        let mut operands = Vec::new();
+        let mut remaining = remaining.inspect(|value| operands.push(value.clone()));
+        match arg {
+            "--world-store" => {
+                let store = std::path::absolute(remaining.next().ok_or("missing world store")?).map_err(|e| e.to_string())?;
+                operands = vec![store.to_str().ok_or("world store path is not UTF-8")?.to_owned()];
+                self.worlds.store = Some(store);
+            }
             "--wayland" => { session.socket = Some(remaining.next().ok_or("missing socket")?); session.live = false; }
             "--geometry" => session.geometry = Some(parse_geometry(&remaining.next().ok_or("missing geometry WIDTHxHEIGHT")?)?),
             "--live" => session.live = true,
@@ -311,13 +346,13 @@ impl Options {
                 let value = remaining.next().ok_or("missing GC floor")?;
                 session.floor = Some(value.parse::<usize>().map_err(|e| e.to_string())?);
             }
-            "--gc-between-snapshot-and-paint" => session.force_gc = true,
-            "--g1" => session.g1 = true,
             "--gnu-lisp" => session.launch = startup::Launch::GnuOnly,
             "--loadup" => session.launch = startup::Launch::Loadup,
             "--no-gnu-lisp" => session.launch = startup::Launch::Workspace,
             _ => return Ok(false),
         }
+        session.restart.flags.push(arg.to_owned());
+        session.restart.flags.extend(operands);
         Ok(true)
     }
 }
@@ -390,6 +425,32 @@ mod tests {
         assert_eq!(options.session.socket.as_deref(), Some("probe"));
         assert_eq!(options.session.launch, startup::Launch::Loadup);
         assert_eq!(options.session.geometry, Some((900, 640)));
+    }
+
+    #[test]
+    fn restart_repeats_launch_options_without_one_shot_flags() {
+        let args = ["--loadup", "--quick", "--serve-frame", "--geometry", "900x640", "--g1",
+                    "--wayland", "probe", "--live", "--gc-floor", "123"];
+        let Command::Session(options) = parse(args.map(str::to_owned).into()).unwrap() else { panic!("expected a session") };
+        assert_eq!(options.session.restart.flags, ["--loadup", "--quick", "--geometry", "900x640",
+                                                   "--wayland", "probe", "--live", "--gc-floor", "123"]);
+    }
+
+    #[test]
+    fn only_a_restore_action_inhibits_startup_recovery() {
+        for (extra, restoring) in [
+            (vec!["--restore", "file"], true), (vec!["--restore=file"], true),
+            (vec!["--", "--restore", "--loadup"], false), (vec!["-l", "--restore"], false),
+        ] {
+            let mut options = Options::default();
+            let mut actions = Vec::new();
+            let mut args = ["--world-store", "store", "--eval", "--live"].into_iter().chain(extra)
+                .map(str::to_owned).collect::<Vec<_>>().into_iter();
+            while let Some(arg) = args.next() { options.take(arg, &mut args, &mut actions).unwrap(); }
+            assert_eq!(options.session.restart.restoring, restoring);
+            let store = std::path::absolute("store").unwrap();
+            assert_eq!(options.session.restart.flags, ["--world-store", store.to_str().unwrap()]);
+        }
     }
 
     #[test]

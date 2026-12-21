@@ -81,7 +81,9 @@ const LISP: &str = r#"(progn
           t))))
   (defun romacs--echo-settle ()
     (let ((message (current-message)))
-      (cond ((null message) (setq romacs--echo-starting nil)
+      ;; A parked command can settle while the prompt owns this window.
+      (cond ((> (minibuffer-depth) 0) (setq romacs--echo-starting nil))
+            ((null message) (setq romacs--echo-starting nil)
              ;; None after none tells nothing, as the same message again
              ;; keeps its display.
              (and romacs--echo-shown (romacs--echo-display nil)))
@@ -226,6 +228,24 @@ mod tests {
         crate::test_home::private_home(&mut vm, "echo-read");
         crate::startup::resume_loadup(&mut vm, boot.launch, loadup).unwrap();
         vm
+    }
+
+    #[test]
+    fn settling_a_parked_command_preserves_the_active_prompt() {
+        crate::evaluator::on_evaluator(|| {
+            let mut vm = gnu_echo_read();
+            show(&mut vm, "old").unwrap();
+            begin(&mut vm).unwrap();
+            clear(&mut vm).unwrap();
+            vm.eval_source(r#"(setq romacs--minibuf-level 1)
+                (with-current-buffer (window-buffer (minibuffer-window))
+                  (erase-buffer) (insert "Find file: ~/"))"#).unwrap();
+            show_current_message(&mut vm).unwrap();
+            assert_eq!(text(&mut vm).unwrap(), "Find file: ~/");
+            vm.eval_source("(setq romacs--minibuf-level 0)").unwrap();
+            show_current_message(&mut vm).unwrap();
+            assert_eq!(text(&mut vm).unwrap(), "");
+        });
     }
 
     #[test]

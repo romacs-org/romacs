@@ -139,6 +139,16 @@ impl Record {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn alive(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else { return false };
+    romacs_vm::host::process_state(pid).map_or_else(
+        || romacs_vm::host::process_ids().is_ok_and(|ids| ids.contains(&pid)),
+        |(state, _)| state != Some(b'Z'),
+    )
+}
+
+#[cfg(target_os = "linux")]
 fn alive(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .is_ok_and(|stat| stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()) != Some("Z"))
@@ -171,6 +181,7 @@ fn wait_until(deadline: Instant, mut done: impl FnMut() -> bool) -> bool {
 
 /// The server unit's state, or None without a user manager.
 fn unit_state(server: &str) -> Option<String> {
+    if !cfg!(target_os = "linux") { return None; }
     let out = romacs_vm::host::child("systemctl").args(["--user", "show", "-p", "ActiveState", "--value", &crate::client::unit(server)])
         .stdin(std::process::Stdio::null()).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
@@ -320,13 +331,22 @@ fn lisp_string(printed: &str) -> Option<String> {
 /// command line says: the server an attempt started, found whether or not
 /// it answers (a restart's image path names one restart alone).
 fn server_pid(server: &str, image: &str) -> Option<u32> {
-    std::fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
+    #[cfg(target_os = "macos")]
+    let processes = romacs_vm::host::process_ids().ok()?.into_iter().filter_map(|pid| {
+        Some((u32::try_from(pid).ok()?, romacs_vm::host::process_arguments(pid)?))
+    });
+    #[cfg(target_os = "linux")]
+    let processes = std::fs::read_dir("/proc").ok()?.flatten().filter_map(|entry| {
         let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
-        let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
-        let args: Vec<&[u8]> = cmdline.split(|b| *b == 0).collect();
-        let matches_name = args.windows(2).any(|pair| pair[0] == b"--serve" && pair[1] == server.as_bytes());
-        (matches_name && args.contains(&image.as_bytes())).then_some(pid)
-    })
+        Some((pid, std::fs::read(entry.path().join("cmdline")).ok()?))
+    });
+    processes.filter(|(_, args)| serves_image(args, server, image)).map(|(pid, _)| pid).next()
+}
+
+fn serves_image(cmdline: &[u8], server: &str, image: &str) -> bool {
+    let args: Vec<_> = cmdline.split(|b| *b == 0).collect();
+    args.windows(2).any(|pair| pair == [b"--serve".as_slice(), server.as_bytes()])
+        && args.windows(2).any(|pair| pair == [b"--restore".as_slice(), image.as_bytes()])
 }
 
 /// Start SIDE as the server, restoring IMAGE, and judge it: None when it

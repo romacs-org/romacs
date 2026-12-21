@@ -78,6 +78,18 @@ turns, and its journal's file; a state root of its own."
   "The seq of the record SESSION's records hold at PLACE."
   (car (romacs-agent-events-tests--seqs session place)))
 
+(defun romacs-agent-events-tests--notes-command (session)
+  "Capture the notes-only host command for SESSION without spawning it."
+  (let (command)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest args) (setq command (plist-get args :command)) nil))
+              ((symbol-function 'call-process)
+               (lambda (program _in _out _display &rest args)
+                 (setq command (cons program args)) nil))
+              ((symbol-function 'romacs-agent--notes-connect) #'ignore))
+      (romacs-agent--launch-notes session))
+    command))
+
 (ert-deftest romacs-agent-events-read-as-the-journal-was ()
   ;; Imported by an earlier build: the same records, the same tail,
   ;; notes and places, read from SQLite; a host run for it, a harness's
@@ -112,9 +124,8 @@ turns, and its journal's file; a state root of its own."
                (command (romacs-agent--host-command session '("claude") nil nil)))
            (should (cl-search floor command :test #'equal))
            (should-not (member "--store" command))
-           (cl-letf (((symbol-function 'make-process) (lambda (&rest args) (setq command (plist-get args :command)) nil))
-                     ((symbol-function 'romacs-agent--notes-connect) #'ignore))
-             (romacs-agent--launch-notes session))
+           (setq command (romacs-agent-events-tests--notes-command session))
+           (should (member "--notes-only" command))
            (should (cl-search floor command :test #'equal))
            (should-not (member "--ring" command)))
          (remhash (romacs-agent-id session) romacs-agent--note-hosts)

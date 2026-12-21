@@ -111,14 +111,6 @@ files directly.  Return `check-hash' if the file's contents must decide."
   "NAME, a checkpoint's file name, without the claims made on it."
   (replace-regexp-in-string "\\`\\(claiming-[0-9]+-[^-]+-\\)+" "" name))
 
-(defun romacs-checkpoint--proc-info (pid)
-  "Whether PID is alive here, a zombie, and its start, as
-\(:alive FLAG :zombie FLAG :proc-start TICKS)."
-  (let* ((stat (romacs-checkpoint--parse-stat (romacs-checkpoint--read-file (format "/proc/%d/stat" pid))))
-         (state (if stat (plist-get stat :state)
-                  (alist-get 'state (and (natnump pid) (process-attributes pid))))))
-    (list :alive (and state t) :zombie (equal state "Z") :proc-start (plist-get stat :start))))
-
 (defun romacs-checkpoint--parse-header (bytes)
   "Where the form of the session image whose first BYTES, a unibyte string,
 hold its header is (session_image.rs): (START LENGTH MULTIBYTE DIGEST),
@@ -471,7 +463,6 @@ said in the echo area when called interactively."
 server adopted one, `--restore' started it, or its restore ran or waits."
   (or romacs-checkpoint--inhibit-recovery
       (member "--restore" command-line-args)
-      (member "--restore" (split-string (or (romacs-checkpoint--read-file "/proc/self/cmdline") "") "\0"))
       (bound-and-true-p warm-restart-last-report)
       (cl-some (lambda (timer) (let ((f (timer--function timer)))
                                  (and (symbolp f) (string-prefix-p "warm-restart--" (symbol-name f)))))

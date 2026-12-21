@@ -152,6 +152,7 @@ keyboard's, and is ignored."
                    ([?\s-F] . isearch-backward) ([?\s-g] . isearch-repeat-forward)
                    ([?\s-j] . exchange-point-and-mark) ([?\s-k] . kill-current-buffer)
                    ([?\s-l] . goto-line) ([?\s-m] . iconify-frame) ([?\s-n] . make-frame)
+                   ([?\s-o] . find-file) ([?\s-S] . write-file)
                    ([?\s-q] . save-buffers-kill-emacs) ([?\s-s] . save-buffer)
                    ([?\s-u] . revert-buffer) ([?\s-v] . yank) ([?\s-w] . delete-frame)
                    ([?\s-x] . kill-region) ([?\s-z] . undo)

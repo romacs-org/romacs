@@ -113,7 +113,7 @@ pub use socket::{
 };
 
 #[cfg(target_os = "macos")]
-pub use proc_table::{ProcessRecord, Task, Usage, process_ids, process_record, process_state};
+pub use proc_table::{ProcessRecord, Task, Usage, process_arguments, process_ids, process_record, process_state};
 
 pub use record::{
     Fact, FactClass, Mode, P_ENV, Pinned, Site, SiteGuard, begin_recipe, class, encoded, end_at_dump_point, enter_build, enter_record, form_site,
