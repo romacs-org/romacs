@@ -13,6 +13,8 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(require 'warm-restart-kept-out)
+
 (defvar desktop-locals-to-save)
 (declare-function romacs--session-image-read "session_image.rs" (file))
 
@@ -59,8 +61,9 @@ carried anyway.")
 
 (defvar-local warm-restart-unsaved-data-function nil
   "A function returning the text typed in this buffer and saved nowhere else.
-It returns nil or a blank string when there is none.  For a buffer its
-package carries as data (`desktop-save-buffer'), which no
+It returns nil or a blank string when there is none, and stars its secrets
+before it strips their properties (`warm-restart-redacted').  For a buffer
+its package carries as data (`desktop-save-buffer'), which no
 `buffer-modified-p' speaks for: a crash of the session restoring it gives
 this text back.")
 
@@ -188,24 +191,10 @@ three.  Shared and circular structure is walked once."
              (and good (ok tail)))))
       (ok object))))
 
-(defun warm-restart--redacted (text)
-  "TEXT, a string, without its properties, each character marked
-`romacs-secret' replaced by `*', one for one, so every position stays
-where it was."
-  (let ((pos 0) (end (length text)) pieces)
-    (while (< pos end)
-      (let ((next (or (next-single-property-change pos 'romacs-secret text) end)))
-        (push (if (get-text-property pos 'romacs-secret text)
-                  (make-string (- next pos) ?*)
-                (substring-no-properties text pos next))
-              pieces)
-        (setq pos next)))
-    (apply #'concat (nreverse pieces))))
-
 (defun warm-restart--strip (object &optional keep)
   "OBJECT with each string in it starred where it holds a secret
-\(`warm-restart--redacted') and, unless KEEP, without text properties."
-  (cond ((stringp object) (if (or (not keep) (warm-restart--secret-p object)) (warm-restart--redacted object) object))
+\(`warm-restart-redacted') and, unless KEEP, without text properties."
+  (cond ((stringp object) (if (or (not keep) (warm-restart--secret-p object)) (warm-restart-redacted object) object))
         ((proper-list-p object) (mapcar (lambda (o) (warm-restart--strip o keep)) object))
         ((consp object) (cons (warm-restart--strip (car object) keep) (warm-restart--strip (cdr object) keep)))
         (t object)))

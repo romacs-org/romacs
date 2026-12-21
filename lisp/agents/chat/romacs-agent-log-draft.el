@@ -16,6 +16,7 @@
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-render)
 (require 'romacs-agent-log-source)
+(require 'warm-restart-kept-out)
 
 (declare-function romacs-agent--uuid "romacs-agent-rpc" ())
 (declare-function romacs-agent--per-turn-p "romacs-agent-drivers" (session))
@@ -51,16 +52,25 @@ stealing focus if the user switched away)."
         ('hide (romacs-agent-composer-hide chat nil))))
     result))
 
-(defun romacs-agent-log--draft-raw ()
-  "Untrimmed composer text of this chat, wherever its composer lives."
+(defun romacs-agent-log--draft-text ()
+  "Untrimmed composer text of this chat, wherever its composer lives, with
+its properties: a secret in it is still marked `romacs-secret'."
   (if romacs-agent-log--floating
       (if (buffer-live-p romacs-agent-log--composer)
           (with-current-buffer romacs-agent-log--composer
-            (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max))))
+            (save-restriction (widen) (buffer-string)))
         "")
     (save-restriction
       (widen)
-      (buffer-substring-no-properties romacs-agent-log--input (point-max)))))
+      (buffer-substring romacs-agent-log--input (point-max)))))
+
+(defun romacs-agent-log--draft-raw ()
+  "The composer's text as it is sent: `romacs-agent-log--draft-text' alone."
+  (substring-no-properties (romacs-agent-log--draft-text)))
+
+(defun romacs-agent-log--draft-saved ()
+  "The composer's text as it may reach a disk, its secrets starred."
+  (warm-restart-redacted (romacs-agent-log--draft-text)))
 
 (defun romacs-agent-log--draft ()
   "The composer's text, trimmed, all of it however the chat is narrowed."
@@ -186,7 +196,7 @@ queued message the composer holds to edit goes back in its place instead
 nothing while the draft is sent (`romacs-agent-log--sending')."
   (unless romacs-agent-log--sending
     (unless romacs-agent-log--recalled
-      (setq romacs-agent-log--draft-kept (romacs-agent-log--draft-raw)))
+      (setq romacs-agent-log--draft-kept (romacs-agent-log--draft-text)))
     (setq romacs-agent-log--recalled cells)
     (let ((text (if cells (caar cells) (or romacs-agent-log--draft-kept "")))
           (romacs-agent-log--recalling t))

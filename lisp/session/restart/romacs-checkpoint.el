@@ -211,26 +211,32 @@ warning, when their directory is no private one of this user's."
 ;;;; Recovering
 
 (defun romacs-checkpoint--claim-name (file)
-  "The name of this process's claim of FILE, in the checkpoint directory."
+  "A free name for this process's claim of FILE, in the checkpoint directory.
+One more of its prefix, which `romacs-checkpoint--original-name' takes
+off again, tells it from an earlier claim of a namesake."
   (romacs-checkpoint--own)
-  (expand-file-name (format "claiming-%d-%s-%s" (emacs-pid) romacs-checkpoint--token
-                            (romacs-checkpoint--original-name (file-name-nondirectory file)))
-                    (romacs-checkpoint--directory)))
+  (cl-loop with prefix = (format "claiming-%d-%s-" (emacs-pid) romacs-checkpoint--token)
+           with name = (romacs-checkpoint--original-name (file-name-nondirectory file))
+           for prefixes from 1
+           for claim = (expand-file-name (concat (string-join (make-list prefixes prefix)) name)
+                                         (romacs-checkpoint--directory))
+           unless (file-exists-p claim) return claim))
 
-(defun romacs-checkpoint--take (file)
-  "Rename FILE, a stale checkpoint or a restart's image, to a claim of
-this process's, stale once this process is gone; the claim.  Signal when
+(defun romacs-checkpoint--take (file &optional claim)
+  "Rename FILE, a stale checkpoint or a restart's image, to CLAIM, by
+default a free `romacs-checkpoint--claim-name': a claim of this
+process's, stale once this process is gone.  Return it.  Signal when
 FILE cannot be renamed or is no private file of this user's."
   (unless (romacs-checkpoint--trusted-file-p file) (error "%s is not a private file of yours" file))
   (romacs-checkpoint--private-directory)
-  (let ((claim (romacs-checkpoint--claim-name file)))
+  (let ((claim (or claim (romacs-checkpoint--claim-name file))))
     (rename-file file claim nil)
     claim))
 
-(defun romacs-checkpoint--claim (file)
-  "The claim of FILE (`romacs-checkpoint--take'), or nil when it cannot be
-made, as when another session claimed it first."
-  (condition-case nil (romacs-checkpoint--take file) (error nil)))
+(defun romacs-checkpoint--claim (file &optional claim)
+  "The claim of FILE, CLAIM when given (`romacs-checkpoint--take'), or nil
+when it cannot be made, as when another session claimed it first."
+  (condition-case nil (romacs-checkpoint--take file claim) (error nil)))
 
 (defun romacs-checkpoint--modified-p (buffer)
   "Non-nil when BUFFER is live and holds edits."
@@ -277,12 +283,12 @@ FILE cannot be read."
 checkpoint does; a restart's image also carries views, saved files and
 text nobody typed.  A view's record says what of its package's data is
 unsaved (`warm-restart-unsaved-data-function'); an older image's says
-nothing, and may hold some."
+nothing, and any data in it may be."
   (pcase (plist-get record :strategy)
     ;; Edited, or gone from the disk.
     ('file (plist-get record :blob))
     ('text (and (plist-get record :modified) (not (plist-get record :read-only))))
-    ('handler (or (plist-get record :unsaved) (not (plist-member record :unsaved))))))
+    ('handler (if (plist-member record :unsaved) (plist-get record :unsaved) (plist-get record :misc)))))
 
 (defun romacs-checkpoint--record-action (record)
   "Choose how to recover RECORD given its destination here and on disk.
@@ -418,7 +424,9 @@ stays.  RESULT, `:ok' nil and an `:error' if it stayed."
         (if (romacs-checkpoint--hold (romacs-checkpoint--recovered-buffers result))
             (progn (delete-file (plist-get result :file)) result)
           (append (list :ok nil :error "replacement checkpoint did not cover recovered buffers") result))
-      (error (append (list :ok nil :error (error-message-string err)) result)))))
+      ((error quit) (if (file-exists-p (plist-get result :file))
+                        (append (list :ok nil :error (error-message-string err)) result)
+                      result)))))
 
 (defun romacs-checkpoint--recover-file (file)
   "Claim stale checkpoint FILE and recover it; its result, or nil when
