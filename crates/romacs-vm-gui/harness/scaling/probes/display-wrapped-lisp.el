@@ -6,7 +6,10 @@
 ;; several edits and have their own setup, handoff and completion costs.
 ;; Three runs gave 0.038..0.066 instructions per added character per
 ;; edit.  Allow another observed spread, rounded up to a hundredth.
-(scaling-probe display-wrapped-lisp :gui t :n 262144 :k 8 :steps 20 :slope 0.10
+;; Settle `jit-lock-force-redisplay' on every step and poll at 0.4s so
+;; contended workers neither skip the follow-up redisplay nor spend
+;; extra poll wakeups inside the tight 0.10 slope budget.
+(scaling-probe display-wrapped-lisp :gui t :settle t :gap 0.4 :n 262144 :k 8 :steps 20 :slope 0.10
   :setup (let ((buffer (switch-to-buffer (get-buffer-create "scaling-wrapped-lisp"))))
            (require 'romacs-fontify)
            (erase-buffer)
