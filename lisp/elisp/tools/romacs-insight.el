@@ -42,15 +42,13 @@
         (romacs-lint--declared-variables term special)))
     (list (caar matches) (cdar matches) own special)))
 
-(defun romacs-insight--resolve (name cells)
-  "Return (PATH . ENDPOINT), saving each cell on NAME's path in CELLS."
-  (let ((next name) (budget 32) path)
-    (while (and next (symbolp next))
-      (when (zerop budget) (user-error "Cyclic or long alias from %s" name))
-      (setq budget (1- budget))
-      (push next path)
-      (setq next (puthash next (symbol-function next) cells)))
-    (cons (nreverse path) next)))
+(defun romacs-insight--resolve (name watches)
+  "Read NAME's binding and install one check per head in WATCHES if given."
+  (let ((binding (romacs-call-binding name)))
+    (unless binding (user-error "Cyclic or long alias from %s" name))
+    (when (and watches (not (gethash name watches)))
+      (puthash name (romacs-call-watch name) watches))
+    binding))
 
 (defun romacs-insight--call (path argc fn local)
   "Describe an ARGC call through PATH to FN, respecting LOCAL bindings."
@@ -66,10 +64,10 @@
     (list :name (car path) :argc argc :path path :primitive prim
           :effect (or effect 'unknown) :work (or work 'unknown) :unknown why)))
 
-(defun romacs-insight--site (head argc own cells emit)
+(defun romacs-insight--site (head argc own watches emit)
   "Report HEAD with ARGC arguments via EMIT and choose how to walk it.
-OWN holds source bindings.  CELLS records the separate image path."
-  (pcase-let* ((`(,path . ,fn) (romacs-insight--resolve head cells))
+OWN holds source bindings.  WATCHES tracks the separate image path."
+  (pcase-let* ((`(,path . ,fn) (romacs-insight--resolve head watches))
                (local (cl-some (lambda (sym) (gethash sym own)) path)))
     (cond
      ((eq local 'opaque-alias)
@@ -97,13 +95,13 @@ OWN holds source bindings.  CELLS records the separate image path."
        (when (gethash op verified) (push (list op advice) hints))))
     (nreverse hints)))
 
-(defun romacs-insight--observe (text name cells)
-  "Observe direct calls in NAME's source TEXT and record image CELLS."
+(defun romacs-insight--observe (text name watches)
+  "Observe direct calls in NAME's source TEXT and record image WATCHES."
   (pcase-let* ((`(,line ,form ,own ,special) (romacs-insight--read text name))
-               (root (car (romacs-insight--resolve name cells)))
+               (root (car (romacs-insight--resolve name watches)))
                (calls nil) (gaps nil) (state nil) (skip nil))
     (cl-labels ((visit (site env known special emit)
-                  (pcase (romacs-insight--site (car site) (length (cdr site)) own cells emit)
+                  (pcase (romacs-insight--site (car site) (length (cdr site)) own watches emit)
                     ('arguments
                      (dolist (term (cdr site)) (romacs-lint--walk term env known special emit)))
                     ('special (romacs-lint--walk-call site env known special emit))))
@@ -125,15 +123,27 @@ OWN holds source bindings.  CELLS records the separate image path."
           :loop-hints (if skip 'unchecked (romacs-insight--hints form own calls))
           :callbacks 'unknown :total-cost 'unknown :function-effect 'unknown)))
 
-(defun romacs-insight--check (source name report cells now)
-  "Compare fresh NOW with SOURCE, saved CELLS and NAME's previous REPORT."
-  (let ((edited (not (equal source now))) changed)
-    (maphash (lambda (sym fn)
-               (unless (eq fn (symbol-function sym)) (push sym changed)))
-             cells)
+(defun romacs-insight--changed-cell (change)
+  "Identify the first changed link or terminal cell in watch result CHANGE."
+  (let ((old (plist-get (plist-get change :before) :chain))
+        (new (plist-get (plist-get change :now) :chain)))
+    (while (and (cdr old) (eq (cadr old) (cadr new)))
+      (setq old (cdr old) new (cdr new)))
+    (car old)))
+
+(defun romacs-insight--check (source name report watches now)
+  "Compare fresh NOW with SOURCE, WATCHES and NAME's previous REPORT."
+  (let ((edited (not (equal source now))) changed unknown)
+    (maphash (lambda (head check)
+               (let ((result (funcall check)))
+                 (pcase (plist-get result :status)
+                   ('expired (push (romacs-insight--changed-cell result) changed))
+                   ('unknown (push head unknown)))))
+             watches)
     (cond
-     ((or edited changed) (list :status 'stale :source-changed edited :cells changed))
-     ((not (equal report (romacs-insight--observe now name (make-hash-table :test #'eq))))
+     ((or edited changed) (list :status 'stale :source-changed edited :cells (delete-dups changed)))
+     (unknown (list :status 'unknown :reason 'binding :cells unknown))
+     ((not (equal report (romacs-insight--observe now name nil)))
       '(:status stale :reason observations-changed))
      (t (list :status 'current-in-scope :coverage (plist-get report :coverage))))))
 
@@ -157,15 +167,15 @@ is `current-in-scope' for equal text, identical observed function cells
 and matching observations, `stale' for a change or `unknown' on error.
 When :coverage is `partial', omitted bodies in :gaps remain unchecked.
 It cannot detect intervening changes since restored, hidden bindings or
-transitive callees.  Alias paths are limited to 32 symbols."
+transitive callees.  Alias paths follow `romacs-call-binding' (16 cells)."
   (let* ((source (substring-no-properties text))
-         (cells (make-hash-table :test #'eq))
-         (report (save-match-data (romacs-insight--observe source name cells))))
+         (watches (make-hash-table :test #'eq))
+         (report (save-match-data (romacs-insight--observe source name watches))))
     (cons (romacs-insight--copy report)
           (lambda (now)
             (save-match-data
               (condition-case err
-                  (romacs-insight--check source name report cells now)
+                  (romacs-insight--check source name report watches now)
                 (error (list :status 'unknown :reason (car err)))))))))
 
 (provide 'romacs-insight)

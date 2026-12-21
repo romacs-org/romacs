@@ -93,6 +93,15 @@
       (fset 'ri-absent 'atom)
       (romacs-insight-tests--check r text 'stale '(ri-absent)))))
 
+(ert-deftest romacs-insight-test-watch-autoload-library ()
+  (let ((file (copy-sequence "ri-never-load"))
+        (text "(defun ri-root () (ri-lazy))"))
+    (cl-letf (((symbol-function 'ri-lazy) (list 'autoload file)))
+      (let ((r (romacs-insight-inspect text 'ri-root)))
+        (aset file 0 ?x)
+        (romacs-insight-tests--check r text 'stale '(ri-lazy))
+        (should (autoloadp (symbol-function 'ri-lazy)))))))
+
 (ert-deftest romacs-insight-test-direct-only ()
   (let* ((text "(defmacro ri-m (x) (error \"ran macro\"))
                 (defun ri-root (x) (interactive (list (point))) '(insert x) #'insert
@@ -194,7 +203,7 @@
 (ert-deftest romacs-insight-test-alias-bound ()
   (cl-letf (((symbol-function 'ri-alias) 'atom))
     (let ((text "(defun ri-root (x) (ri-alias x))"))
-      (dotimes (_ 30)
+      (dotimes (_ 14)
         (let ((next (make-symbol "link")))
           (fset next (symbol-function 'ri-alias))
           (fset 'ri-alias next)))
