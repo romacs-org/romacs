@@ -158,6 +158,7 @@ impl Vm {
     /// even when V is already selected (`record_and_return`).
     pub(crate) fn select_window_value(&mut self, v: Value, record: bool) -> Result<Value> {
         if record {
+            self.note_window_choice(v);
             self.window_state.select_count += 1;
             let count = self.window_state.select_count;
             self.window_mut(v)?.use_time = count;

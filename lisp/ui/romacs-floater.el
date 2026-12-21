@@ -184,9 +184,23 @@ buffer.  Return non-nil when FRAME was visible."
 
 ;;;; Menus that take keys
 
+(defvar romacs-floater--running nil
+  "The menu's buffer while a command typed in it runs: bound, so another
+command run while that one waits still finds the menu taking keys.")
+
+(defun romacs-floater--running-p ()
+  "Non-nil in a command typed in the menu taking keys."
+  (and romacs-floater--running (eq romacs-floater--running romacs-floater--keys-buffer)))
+
+(defun romacs-floater--keys-filter (command)
+  "COMMAND, or nil in a command of the menu taking keys, whose keys are its own."
+  (unless (romacs-floater--running-p) command))
+
 (defvar romacs-floater--keys-map
-  (let ((map (make-sparse-keymap))) (define-key map [t] #'romacs-floater-menu-key) map)
-  "Every key, while a menu takes keys.")
+  (let ((map (make-sparse-keymap)))
+    (define-key map [t] '(menu-item "" romacs-floater-menu-key :filter romacs-floater--keys-filter))
+    map)
+  "Every key, while a menu takes keys, but in its own commands.")
 
 (defvar romacs-popup-hints-inhibit nil
   "Non-nil around a `set-transient-map' whose keys another menu shows
@@ -253,18 +267,19 @@ with a help prefix (`romacs-floater-help-prefix-predicate')."
 it hides or another key is typed, then hide it with HIDE-FN called with
 BUFFER (by default `romacs-floater-hide') and call ON-EXIT, if given (the
 menu's own layers hide with it); a minibuffer is the menu's only while
-one of its commands reads it (its map set aside): one opened over the
-menu ends it.  Its layer's interaction is `transient' meanwhile."
+one of its commands reads it: one opened over the menu ends it.  Its
+layer's interaction is `transient' meanwhile."
   (unless (and (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-window))
     (when romacs-floater--keys-exit (funcall romacs-floater--keys-exit))
     (setq romacs-floater--keys-buffer buffer)
     (let ((depth (minibuffer-depth)) (romacs-popup-hints-inhibit t))
       (setq romacs-floater--keys-exit
             (set-transient-map romacs-floater--keys-map
-                               ;; On, its [t] takes any key no map above it binds.
-                               (lambda () (if (memq romacs-floater--keys-map overriding-terminal-local-map)
-                                              (and (<= (minibuffer-depth) depth) (romacs-floater--keys-window))
-                                            (> (minibuffer-depth) depth)))
+                               ;; Its [t] takes any key no map above it binds.
+                               (lambda () (if (romacs-floater--running-p)
+                                              (> (minibuffer-depth) depth)
+                                            (and (memq romacs-floater--keys-map overriding-terminal-local-map)
+                                                 (<= (minibuffer-depth) depth) (romacs-floater--keys-window))))
                                (lambda ()
                                  (when (eq romacs-floater--keys-buffer buffer)
                                    (setq romacs-floater--keys-buffer nil romacs-floater--keys-exit nil)
@@ -291,15 +306,6 @@ is nil, dismiss the menu taking keys."
   (when-let* ((buf (if buffer (get-buffer buffer) romacs-floater--keys-buffer)))
     (if (eq buf romacs-floater--keys-buffer) (romacs-floater--keys-done)
       (funcall (or hide-fn #'romacs-floater-hide) buf))))
-
-(defun romacs-floater--keys-restore (below)
-  "Put the menu's map back above BELOW, the map it lay on: a map its command
-pushed takes keys first and suspends it (`set-transient-map'); else on top."
-  (let ((cell overriding-terminal-local-map))
-    (while (and (consp (cdr cell)) (not (memq (cadr cell) (list below 'add-keymap-witness)))) (pop cell))
-    (cond ((memq romacs-floater--keys-map overriding-terminal-local-map))
-          ((consp (cdr cell)) (setcdr cell (cons romacs-floater--keys-map (cdr cell))))
-          (t (internal-push-keymap romacs-floater--keys-map 'overriding-terminal-local-map)))))
 
 (defun romacs-floater-display-in-workspace (buffer alist workspace leave)
   "Show BUFFER in WORKSPACE, the window the user works in, as ALIST asks,
@@ -413,22 +419,22 @@ else WORKSPACE, or the workspace window now."
 `romacs-floater--menu-call' does with HELP, the frame it was typed in
 the focused one meanwhile (`romacs-floater-focused-frame'); a buffer it
 shows goes to the workspace window and hides the menu.  The selection
-settles before the menu's map is back or the menu hides
-\(`romacs-floater--settle')."
+settles before the menu hides (`romacs-floater--settle').  The user may
+type in the menu, close it or open another while COMMAND waits: only
+the one it was typed in hides."
   (let* ((orig (selected-window))
          (workspace (romacs-layer-workspace-window (window-frame orig)))
-         (below (cadr (memq romacs-floater--keys-map overriding-terminal-local-map)))
+         (buffer (window-buffer menu))
          (leave nil))
-    ;; Popped, not let-bound: a dismissal or a map COMMAND pushes outlives it.
-    (internal-pop-keymap romacs-floater--keys-map 'overriding-terminal-local-map)
     (unwind-protect
-        (let ((romacs-floater--logical-frame (window-frame orig))
+        (let ((romacs-floater--running buffer)
+              (romacs-floater--logical-frame (window-frame orig))
               (display-buffer-overriding-action
                (list (romacs-floater--outside workspace menu (lambda () (setq leave t))))))
           (romacs-floater--menu-call command menu workspace help))
       (let ((left (or leave (not (romacs-floater--keys-window)))))
         (romacs-floater--settle orig workspace menu leave left)
-        (if left (romacs-floater--keys-done) (romacs-floater--keys-restore below))))))
+        (when (and left (eq buffer romacs-floater--keys-buffer)) (romacs-floater--keys-done))))))
 
 (provide 'romacs-floater)
 ;;; romacs-floater.el ends here

@@ -9,6 +9,8 @@ mod saving;
 mod fifo_write;
 #[path = "parked_turns/prompt_waits.rs"]
 mod prompt_waits;
+#[path = "parked_turns/temporary_window.rs"]
+mod temporary_window;
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 #[path = "support/own_test.rs"]

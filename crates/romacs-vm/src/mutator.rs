@@ -205,6 +205,10 @@ pub(crate) struct Mutator {
     /// resumed in once that went (`Vm::turn_blocks_at`).
     // GC_CLASS(Free)
     pub(crate) turn_window: Option<crate::turn_selection::Selection>,
+    /// The id of the window this turn last selected for the user, not for a
+    /// while with NORECORD (`Vm::note_window_choice`).
+    // GC_CLASS(Free)
+    pub(crate) turn_chose: Option<u64>,
     /// Window configurations this turn took and has not yet restored, as
     /// `save-window-excursion` holds one (`Vm::turn_blocks_at`).
     // GC_CLASS(Free)
@@ -310,6 +314,7 @@ impl Mutator {
             rooted_write: false,
             parkable: false,
             turn_window: None,
+            turn_chose: None,
             window_configs: 0,
             command_point: (0, Value::NIL),
             force_quit_count: 0,
