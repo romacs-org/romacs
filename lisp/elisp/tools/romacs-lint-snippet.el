@@ -143,6 +143,7 @@ DECLARED is what the form's source declares dynamic, as returned by
     (dolist (entry (nth 3 file))
       (let* ((form (cdr entry))
              (definition (romacs-lint-snippet--definition form)))
+        (romacs-lint-complexity-index-alias form own)
         (cond
          (definition
           (unless (gethash (car definition) own)
@@ -224,8 +225,6 @@ include :file.  Line numbers refer to top-level forms."
         (romacs-lint-snippet--index (list dep) own))
       (dolist (dep auto)
         (condition-case nil (romacs-lint-snippet--index (list dep) own) (user-error nil)))
-      (romacs-lint-definitions-aliases
-       (cl-loop for file in (append files explicit auto) append (nth 3 file)) own)
       (setq comparisons (romacs-lint-snippet--compare observations own live))
       (dolist (file files)
         (pcase-dolist (`(,_ . ,form) (nth 3 file))

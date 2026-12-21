@@ -33,8 +33,6 @@
 (require 'subr-x)
 (let ((file (and load-file-name (expand-file-name "romacs-lint-callback.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-callback (and file (file-exists-p file) file)))
-(let ((file (and load-file-name (expand-file-name "romacs-lint-definitions.el" (file-name-directory load-file-name)))))
-  (require 'romacs-lint-definitions (and file (file-exists-p file) file)))
 (let ((file (and load-file-name (expand-file-name "romacs-lint-complexity.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-complexity (and file (file-exists-p file) file)))
 
@@ -309,8 +307,7 @@ Search siblings and local Lisp directories. Never visit, load or expand."
 (declare-function romacs-lint--walk "romacs-lint" (form env known special emit))
 
 (defun romacs-lint-modules-events (form own &optional special)
-  "Collect events for FORM, leaving macros in OWN opaque.
-SPECIAL is a table of the variables its source declares dynamic."
+  "Collect events for FORM with SPECIAL variables, macros in OWN opaque."
   (let ((romacs-lint--unexpanded own)
         (special (or special (make-hash-table :test #'eq)))
         events)
@@ -481,9 +478,20 @@ skip JSON whitespace and signal json-trailing-content unless at eobp.")))))
 
 (defun romacs-lint-modules-source-findings (forms)
   "Check original FORMS before expansion erases worker and buffer idioms."
-  (let* ((entries (romacs-lint-modules-flatten forms))
-         (own (romacs-lint-definitions-index entries))
-         items)
+  (let ((own (make-hash-table :test #'eq)) items
+        (entries (romacs-lint-modules-flatten forms)))
+    (pcase-dolist (`(,_ . ,form) entries)
+      (when (and (consp form) (proper-list-p form))
+        (pcase (car form)
+          ((or 'defmacro 'cl-defmacro) (puthash (cadr form) 'macro own))
+          ((or 'defun 'cl-defun 'defsubst 'cl-defsubst 'define-inline)
+           (puthash (cadr form) (or (and (cddr form) (romacs-lint-callback-arglist (nth 2 form)))
+                                    'unknown) own))
+          ('cl-defgeneric (puthash (cadr form) 'unknown own))
+          ('cl-defstruct
+           (dolist (entry (romacs-lint-modules-generated form))
+             (unless (gethash (car entry) own) (puthash (car entry) (cdr entry) own))))))
+      (romacs-lint-complexity-index-alias form own))
     (pcase-dolist (`(,line . ,form) entries)
       (cl-flet ((emit (rule level _name message)
                   (push (list line (intern level) (format "[%s] %s" rule message)) items)))

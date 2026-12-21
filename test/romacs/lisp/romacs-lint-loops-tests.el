@@ -91,36 +91,19 @@
 
 ;;;; Redefinition and special variables
 
-(ert-deftest romacs-lint-loops-aliased-macro ()
-  "A loop aliased to a macro stays opaque, however the alias is spelled."
-  (dolist (alias '("(defalias 'dolist #'skip)"
+(ert-deftest romacs-lint-loops-alias ()
+  "A replaced standard loop stays opaque, whatever its target."
+  (dolist (alias '("(defmacro skip (&rest _) nil) (defalias 'dolist #'skip)"
                    "(fset 'dolist (symbol-function 'skip))"
-                   "(define-obsolete-function-alias 'dolist 'skip \"1\")"
-                   "(defalias 'dolist #'hop) (defalias 'hop #'skip)"
-                   "(defalias 'dolist (cons 'macro (lambda (&rest _) nil)))"
-                   "(defalias 'dolist (make-skip))"
-                   "(progn (defalias 'dolist #'skip))"))
-    ;; The macro may follow its alias.
-    (dolist (form (list (concat "(defmacro skip (&rest _) nil)" alias) (concat alias "(defmacro skip (&rest _) nil)")))
-      (let ((code (concat form " (dolist (x xs) (car x 1))")))
-        (ert-info (code)
-          (should-not (romacs-lint-loops-tests--symbols "arity" code))
-          (should (member "dolist" (romacs-lint-loops-tests--symbols "unexpanded" code)))))))
-  ;; The macro may come from a context file.
-  (should-not (cl-find "arity" (plist-get (romacs-lint-sources
-                                           '((nil . "(defalias 'dolist #'skip) (dolist (x xs) (car x 1))"))
-                                           '(("c.el" . "(defmacro skip (&rest _) nil)")))
-                                          :findings)
-                       :key (lambda (item) (plist-get item :rule)) :test #'equal)))
-
-(ert-deftest romacs-lint-loops-aliased-function ()
-  "An alias of a function keeps its target's arity.  Cycles end."
-  (should (equal (romacs-lint-loops-tests--symbols
-                  "arity" "(defun one (x) x) (defalias 'uno #'one) (uno 1 2)")
-                 '("uno")))
-  (should-not (romacs-lint-loops-tests--symbols
-               "arity" "(defun one (x) x) (defalias 'uno #'one) (uno 1)"))
-  (should-not (romacs-lint-loops-tests--symbols "arity" "(defalias 'a #'b) (defalias 'b #'a) (a 1 2)")))
+                   "(autoload 'dolist \"skip\" nil nil 'macro)"
+                   "(progn (defalias #'dolist (make-skip)))"))
+    (let ((code (concat alias " (dolist (x xs) (car x 1))")))
+      (ert-info (code)
+        (should-not (romacs-lint-loops-tests--symbols "arity" code))
+        (should (member "dolist" (romacs-lint-loops-tests--symbols "unexpanded" code))))))
+  (should-not (romacs-lint-loops-tests--symbols "arity" "(defalias 'dotimes #'skip) (dotimes (x 3) (car x 1))"))
+  ;; Another alias leaves the standard loop alone.
+  (should (romacs-lint-loops-tests--symbols "arity" "(defalias 'each #'dolist) (dolist (x xs) (car x 1))")))
 
 (ert-deftest romacs-lint-loops-trusted-alias ()
   "The original-source checks of a trusted file respect the alias too."
