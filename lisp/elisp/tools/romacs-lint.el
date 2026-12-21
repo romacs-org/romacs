@@ -637,7 +637,7 @@ declared variables, declared functions and own definitions."
     (pcase-dolist (`(,kind ,variable) events)
       (pcase kind
         ('free (push (list 'warning (format "`%s' is a free variable; fix: `defvar' it, or bind it" variable)) findings))
-        ('accumulator (push (list 'warning (format "`%s': %s" variable romacs-lint-binding-message)) findings))
+        ('accumulator (push (list 'hint (format "`%s': %s" variable romacs-lint-binding-message)) findings))
         ('unused (push (list 'warning (format "lexical variable `%s' is never used; fix: drop it or name it `_%s'; if a callee reads it, it is dynamic: add (defvar %s)" variable variable variable)) findings))))
     (let ((calls (cl-remove-if-not (lambda (event) (memq (car event) '(call function))) events)))
       (cons (mapcar (lambda (finding) (list line (car finding) (concat where (cadr finding))))

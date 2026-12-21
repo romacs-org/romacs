@@ -15,8 +15,8 @@
 (require 'romacs-lint)
 (require 'romacs-lint-snippet)
 
-(defun romacs-lint-binding-tests--warnings (&rest lines)
-  "Lint a lexical file of LINES; return its accumulator warnings."
+(defun romacs-lint-binding-tests--hints (&rest lines)
+  "Lint a lexical file of LINES; return its accumulator hints."
   (let ((file (make-temp-file "romacs-lint-binding-" nil ".el"
                               (string-join (cons ";;; x.el --- x  -*- lexical-binding: t -*-" lines) "\n"))))
     (unwind-protect
@@ -27,13 +27,13 @@
 
 (ert-deftest romacs-lint-binding-accumulator ()
   "The package linter's incident: `features' collected provided names."
-  (let ((found (romacs-lint-binding-tests--warnings
+  (let ((found (romacs-lint-binding-tests--hints
                 "(defun trial-provided (forms)"
                 "  (let ((seen 0) features)"
                 "    (dolist (form forms) (push (cadr form) features) (setq seen (1+ seen)))"
                 "    (list seen features)))")))
     (should (equal (length found) 1))
-    (should (string-match-p "\\`warning: in trial-provided: `features': Global special variable bound" (car found)))
+    (should (string-match-p "\\`hint: in trial-provided: `features': Global special variable bound" (car found)))
     (should (string-match-p "fix: give the local a name of its own" (car found)))))
 
 (ert-deftest romacs-lint-binding-forms ()
@@ -41,7 +41,7 @@
   (dolist (body '("(let* ((features nil)) (cl-pushnew 'a features) features)"
                   "(let ((load-path (list \"/a\"))) (setq load-path (cons \"/b\" load-path)) load-path)"
                   "(let ((features ())) (mapc (lambda (x) (push x features)) '(a b)) features)"))
-    (should (romacs-lint-binding-tests--warnings (format "(defun trial () %s)" body)))))
+    (should (romacs-lint-binding-tests--hints (format "(defun trial () %s)" body)))))
 
 (ert-deftest romacs-lint-binding-intentional ()
   "Deliberate dynamic bindings are left alone."
@@ -58,9 +58,9 @@
                   ;; Quoted data and an inner lexical name.
                   "(let ((features nil)) (list '(setq features 1)))"
                   "(let ((provided nil)) (push 'a provided) provided)"))
-    (should-not (romacs-lint-binding-tests--warnings (format "(defun trial () %s)" body))))
+    (should-not (romacs-lint-binding-tests--hints (format "(defun trial () %s)" body))))
   ;; The file declares the variable it binds for its callees.
-  (should-not (romacs-lint-binding-tests--warnings
+  (should-not (romacs-lint-binding-tests--hints
                "(defvar trial-acc nil \"Collected by `trial-visit'.\")"
                "(defun trial-visit (x) (push x trial-acc))"
                "(defun trial () (let ((trial-acc nil)) (setq trial-acc (list 0)) (trial-visit 1) trial-acc))")))
@@ -81,10 +81,10 @@
            collect (list (plist-get item :level) (plist-get item :symbol))))
 
 (ert-deftest romacs-lint-binding-draft ()
-  "Drafts see the advisory without expansion, place macros included."
+  "Drafts see the non-failing hint without expansion, place macros included."
   (should (equal (romacs-lint-binding-tests--draft
                   "(defun trial (forms) (let (features) (dolist (f forms) (push f features)) features))")
-                 '(("warning" "features"))))
+                 '(("hint" "features"))))
   (dolist (code '("(let ((features nil)) (cl-pushnew 'a features) features)"
                   "(let ((features nil)) (setf features (cons 1 features)) features)"
                   "(let ((load-path nil)) (add-to-list 'load-path \"/a\") load-path)"))

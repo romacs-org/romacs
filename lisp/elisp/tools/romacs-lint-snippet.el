@@ -84,7 +84,7 @@ DECLARED holds the variables the sources declare dynamic."
         ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
         ('accumulator
          (unless (gethash (cadr event) declared)
-           (funcall emit "special-accumulator" "warning" (cadr event) romacs-lint-binding-message)))
+           (funcall emit "special-accumulator" "hint" (cadr event) romacs-lint-binding-message)))
         ('draft-call
          (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit))
         ('unexpanded
