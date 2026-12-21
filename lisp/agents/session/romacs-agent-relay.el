@@ -449,13 +449,20 @@ failed and marked the session ended before its supervisor listened."
                      (romacs-agent--listening-p socket))))
           relaunch))))))
 
+(defun romacs-agent--stop-command (unit)
+  "The user manager command that retires UNIT before its name is reused."
+  (if (eq system-type 'darwin)
+      (list "/bin/launchctl" "remove" unit)
+    (list "systemctl" "--user" "stop" unit)))
+
 (defun romacs-agent--stop-harness (session &optional relaunch)
   "Stop SESSION's current harness without changing its stop or watch
-records: its unit (its cgroup, everything in it), or, run detached, its
+records: its managed job or, run detached, its
 supervisor and what it started (`romacs-agent--term-detached').
 RELAUNCH requests an internal restart without a stop marker."
   (if-let* ((unit (romacs-agent-unit session)))
-      (call-process "systemctl" nil 0 nil "--user" "stop" unit)
+      (let ((command (romacs-agent--stop-command unit)))
+        (apply #'call-process (car command) nil 0 nil (cdr command)))
     (romacs-agent--try-stop session (romacs-agent-connection session) nil relaunch)))
 
 (defun romacs-agent--stop-then (session then)
@@ -463,7 +470,7 @@ RELAUNCH requests an internal restart without a stop marker."
 next run takes the unit's name; at once when it ran detached."
   (if-let* ((unit (romacs-agent-unit session)))
       (make-process :name "romacs-agent-restart" :noquery t :connection-type 'pipe
-                    :command (list "systemctl" "--user" "stop" unit)
+                    :command (romacs-agent--stop-command unit)
                     :sentinel (lambda (process _event) (unless (process-live-p process) (funcall then))))
     (romacs-agent--stop-harness session t)
     (funcall then)))
