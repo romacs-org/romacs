@@ -1,0 +1,258 @@
+;;; romacs-authenticator.el --- Time-based codes from pass  -*- lexical-binding: t -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; `romacs-authenticator' lists accounts in the otp/ folder of pass.
+;; Reveal a code for up to two time steps or copy the current code.
+;; Enroll an account from a setup key, an otpauth URI or a QR image.
+
+;;; Code:
+
+(require 'romacs-pass)
+(require 'romacs-key-hint)
+(require 'hl-line)
+
+(defvar warm-restart-regenerable)
+
+(defgroup romacs-authenticator nil
+  "Time-based one-time passwords in the otp/ folder of pass.
+To encrypt separately, use pass init -p otp KEY before enrolling."
+  :group 'romacs-pass)
+
+(defface romacs-authenticator-code '((t :inherit bold))
+  "A revealed one-time password.")
+
+(defface romacs-authenticator-time '((t :weight normal))
+  "Seconds remaining in the current time step.")
+
+(defvar romacs-authenticator--writing nil)
+(defvar-local romacs-authenticator--request nil)
+(defvar-local romacs-authenticator--timer nil)
+(defvar-local romacs-authenticator--codes nil)
+(defvar-local romacs-authenticator--overlay nil)
+
+(defun romacs-authenticator--entry ()
+  (get-text-property (line-beginning-position) 'romacs-authenticator-entry))
+
+(defun romacs-authenticator--account ()
+  (or (romacs-authenticator--entry) (user-error "Select an account first")))
+
+(defun romacs-authenticator--hide ()
+  (setq romacs-authenticator--request nil)
+  (dolist (item romacs-authenticator--codes) (clear-string (car item)))
+  (setq romacs-authenticator--codes nil)
+  (when romacs-authenticator--timer
+    (cancel-timer romacs-authenticator--timer)
+    (setq romacs-authenticator--timer nil))
+  (when romacs-authenticator--overlay
+    (delete-overlay romacs-authenticator--overlay)
+    (setq romacs-authenticator--overlay nil)))
+
+(defun romacs-authenticator--display (code remaining)
+  (let ((split (/ (length code) 2)))
+    (romacs-pass--secret
+     (concat (propertize (concat (substring code 0 split) " " (substring code split))
+                         'face 'romacs-authenticator-code)
+             (propertize (format "  %2ds" remaining)
+                         'face (if (<= remaining 5) 'warning 'romacs-authenticator-time))))))
+
+(defun romacs-authenticator--tick (buffer request start)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (eq request romacs-authenticator--request)
+        (let* ((now (floor (float-time)))
+               (item (seq-find (lambda (pair) (< now (cdr pair))) romacs-authenticator--codes)))
+          (if (or (not item) (< now start) (>= now (cdr request))
+                  (not (get-buffer-window buffer t)))
+              (romacs-authenticator--hide)
+            (overlay-put romacs-authenticator--overlay 'display
+                         (romacs-authenticator--display (car item) (- (cdr item) now)))))))))
+
+(defun romacs-authenticator--window (text now)
+  (pcase (romacs-pass--otp text now)
+    ('nil (user-error "No time-based code for this account"))
+    (`(,code . ,valid) (cons (romacs-pass--secret code) (+ now valid)))))
+
+(defun romacs-authenticator--unlock (request)
+  (let ((buffer (current-buffer)))
+    (romacs-pass-with-entry (car request)
+      (lambda (text) (romacs-authenticator--show buffer request text)))))
+
+(defun romacs-authenticator--show (buffer request text)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (and (eq request romacs-authenticator--request)
+                 (get-buffer-window buffer t))
+        (let* ((now (floor (float-time)))
+               (first (romacs-authenticator--window text now)))
+          (setq romacs-authenticator--codes
+                (if (< (cdr first) (cdr request))
+                    (list first (romacs-authenticator--window text (cdr first)))
+                  (list first))
+                romacs-authenticator--timer
+                (run-at-time t 1 #'romacs-authenticator--tick buffer request now))
+          (romacs-authenticator--tick buffer request now)
+          (message nil))))))
+
+(defun romacs-authenticator-reveal ()
+  "Toggle the selected code for up to a minute while visible.
+Show at most two successive codes.  Wipe the setup key after one unlock."
+  (interactive nil romacs-authenticator-mode)
+  (let* ((entry (romacs-authenticator--account))
+         (same (equal entry (car romacs-authenticator--request)))
+         (request (cons entry (+ 60 (floor (float-time))))))
+    (romacs-authenticator--hide)
+    (unless same
+      (setq romacs-authenticator--request request
+            romacs-authenticator--overlay
+            (make-overlay (- (line-end-position) 7) (line-end-position)))
+      (overlay-put romacs-authenticator--overlay 'face 'romacs-authenticator-code)
+      (romacs-authenticator--unlock request))))
+
+(defun romacs-authenticator-copy ()
+  "Copy a freshly calculated code for the account at point."
+  (interactive nil romacs-authenticator-mode)
+  (romacs-pass-otp (romacs-authenticator--account)))
+
+(defun romacs-authenticator--render (&rest _)
+  (romacs-authenticator--hide)
+  (let ((at (romacs-authenticator--entry))
+        (inhibit-read-only t)
+        pos)
+    (erase-buffer)
+    (insert "\n")
+    (let* ((entries (seq-filter (lambda (entry) (string-prefix-p "otp/" entry))
+                                (romacs-pass-entries)))
+           (width (min 32 (apply #'max 14 (mapcar #'string-width entries)))))
+      (dolist (entry entries)
+        (when (equal entry at) (setq pos (point)))
+        (let ((name (substring entry 4)))
+          (insert (propertize
+                   (concat "  " name (make-string (max 3 (- width (string-width name))) ?\s)
+                           (propertize "••• •••" 'display (propertize "••• •••" 'face 'shadow)))
+                   'romacs-authenticator-entry entry)
+                  "\n"))))
+    (when (= (point) 2)
+      (insert (propertize "  No accounts yet. Add a setup key or scan a QR image."
+                          'face 'shadow)))
+    (goto-char (or pos (1+ (point-min))))
+    (hl-line-highlight)))
+
+(defun romacs-authenticator--save (name uri)
+  (let ((entry (concat "otp/" name))
+        (buffer (current-buffer))
+        (case-fold-search nil))
+    (when (and romacs-authenticator--writing (process-live-p romacs-authenticator--writing))
+      (user-error "Wait for the previous account to finish saving"))
+    (unless (and (string-match-p "\\`[[:alnum:]][[:alnum:] @_.+-]*\\'" name)
+                 (not (romacs-pass-entry-p entry)))
+      (user-error "Use a new account name without slashes, starting with a letter or digit"))
+    (unless (and (string-match-p "\\`otpauth://totp/[^\r\n]+\\'" uri)
+                 (ignore-errors (romacs-pass--otp uri 0)))
+      (user-error "Invalid TOTP setup key or URI"))
+    (setq romacs-authenticator--writing
+          (romacs-pass--write-reported
+           entry (concat "TOTP\n" uri "\n")
+           (lambda ()
+             (when (buffer-live-p buffer)
+               (with-current-buffer buffer
+                 (when (derived-mode-p 'romacs-authenticator-mode)
+                   (romacs-authenticator--render))))
+             (message "Added %s" name))))))
+
+(defun romacs-authenticator-add (name)
+  "Enroll NAME from a base32 key or a complete otpauth TOTP URI."
+  (interactive (list (read-string "Account name: ")) romacs-authenticator-mode)
+  (let* ((input (read-passwd "Setup key or otpauth URI: "))
+         (uri (if (string-prefix-p "otpauth://" input) input
+                (concat "otpauth://totp/account?secret=" input))))
+    (unwind-protect (romacs-authenticator--save name uri)
+      (unless (eq uri input) (clear-string uri))
+      (clear-string input))))
+
+(defun romacs-authenticator--decode (name command)
+  (let ((buffer (current-buffer))
+        (errors (generate-new-buffer " *authenticator QR errors*"))
+        (chunks nil))
+    (make-process
+     :name "authenticator-qr" :buffer nil :noquery t :connection-type 'pipe
+     :command (append '("timeout" "10") command)
+     :coding 'utf-8 :stderr errors
+     :filter (lambda (_process chunk) (push chunk chunks))
+     :sentinel
+     (lambda (process _event)
+       (unless (process-live-p process)
+         (unwind-protect
+             (when (buffer-live-p buffer)
+               (with-current-buffer buffer
+                 (when (derived-mode-p 'romacs-authenticator-mode)
+                   (unless (romacs-pass--succeeded-p process)
+                     (user-error "Could not read QR image"))
+                   (let* ((raw (apply #'concat (reverse chunks)))
+                          (uri (string-trim raw)))
+                     (unwind-protect (romacs-authenticator--save name uri)
+                       (clear-string uri)
+                       (clear-string raw))))))
+           (kill-buffer errors)
+           (mapc #'clear-string chunks)))))))
+
+(defun romacs-authenticator-scan (name file)
+  "Enroll NAME from one QR code in local image FILE using zbarimg.
+With a prefix argument, read a PNG from the clipboard instead."
+  (interactive (list (read-string "Account name: ")
+                     (unless current-prefix-arg (read-file-name "QR image: " nil nil t)))
+               romacs-authenticator-mode)
+  (when (and file (file-remote-p file)) (user-error "Choose a local QR image"))
+  (unless (executable-find "zbarimg") (user-error "Install zbarimg to scan QR images"))
+  (romacs-authenticator--decode
+   name (if file
+            (list "zbarimg" "--nodbus" "--quiet" "--raw" (expand-file-name file))
+          (let ((reader (if (getenv "WAYLAND_DISPLAY")
+                            "wl-paste --type image/png"
+                          "xclip -selection clipboard -t image/png -o")))
+            (list "sh" "-c" (concat reader " | zbarimg --nodbus --quiet --raw -"))))))
+
+(defvar-keymap romacs-authenticator-mode-map
+  :doc "Keys for time-based accounts."
+  :parent special-mode-map
+  "RET" #'romacs-authenticator-copy
+  "v" #'romacs-authenticator-reveal
+  "a" #'romacs-authenticator-add
+  "s" #'romacs-authenticator-scan
+  "n" #'next-line
+  "p" #'previous-line)
+
+(define-derived-mode romacs-authenticator-mode special-mode "Authenticator"
+  "Encrypted time-based accounts.  Search with isearch.
+\\{romacs-authenticator-mode-map}"
+  (setq-local revert-buffer-function #'romacs-authenticator--render
+              truncate-lines t
+              warm-restart-regenerable "time-based accounts")
+  (setq-local cursor-type nil)
+  (hl-line-mode 1)
+  (add-hook 'kill-buffer-hook #'romacs-authenticator--hide nil t)
+  (add-hook 'change-major-mode-hook #'romacs-authenticator--hide nil t)
+  (add-hook 'quit-window-hook #'romacs-authenticator--hide nil t)
+  (setq header-line-format
+        (romacs-key-hints '((romacs-authenticator-copy . "copy")
+                            (romacs-authenticator-reveal . "show/hide")
+                            (romacs-authenticator-add . "add")
+                            (romacs-authenticator-scan . "scan QR")
+                            (revert-buffer . "reload"))
+                          nil nil "  ")))
+
+;;;###autoload
+(defun romacs-authenticator ()
+  "List time-based accounts in the otp/ folder of pass without decrypting.
+Use \\[romacs-authenticator-add] in the list to import a key or otpauth URI.
+The folder inherits the store's GPG recipients by default.  Use
+pass init -p otp KEY before enrollment to choose a separate recipient.
+Access follows GPG and agent caching, just as for other pass entries."
+  (interactive)
+  (pop-to-buffer "*Authenticator*")
+  (unless (derived-mode-p 'romacs-authenticator-mode) (romacs-authenticator-mode))
+  (romacs-authenticator--render))
+
+(provide 'romacs-authenticator)
+;;; romacs-authenticator.el ends here

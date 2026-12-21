@@ -74,6 +74,103 @@
     ("web/otp" . "web-secret\notpauth://totp/Example:me?secret=JBSWY3DPEHPK3PXP&issuer=Example\n"))
   "A store's entries, as (NAME . TEXT).")
 
+;;;; Authenticator
+
+(require 'romacs-authenticator)
+
+(defconst romacs-pass-tests--uri "otpauth://totp/demo?secret=JBSWY3DPEHPK3PXP")
+
+(ert-deftest romacs-authenticator-rollover ()
+  (dolist (sample '((59 "996554" . 1) (60 "602287" . 30)
+                    (89 "602287" . 1) (90 "143627" . 30)))
+    (should (equal (romacs-pass--otp romacs-pass-tests--uri (car sample)) (cdr sample))))
+  (should (equal (romacs-pass--otp
+                  "otpauth://totp/rfc?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8"
+                  1111111109)
+                 '("07081804" . 1))))
+
+(ert-deftest romacs-authenticator-copy-after-unlock ()
+  (let* ((time 59.9) callback delay
+         (kill-ring nil) (kill-ring-yank-pointer nil)
+         (romacs-pass--copies nil) (interprogram-cut-function nil))
+    (cl-letf (((symbol-function 'romacs-pass-with-entry)
+               (lambda (_entry done) (setq callback done)))
+              ((symbol-function 'float-time) (lambda (&rest _) time))
+              ((symbol-function 'run-at-time)
+               (lambda (seconds _repeat fn &rest _)
+                 (when (eq fn 'romacs-pass--forget) (setq delay seconds)))))
+      (romacs-pass-otp "otp/slow")
+      (let ((slow callback))
+        (romacs-pass-otp "otp/demo")
+        (setq time 60.25)
+        (funcall callback romacs-pass-tests--uri)
+        (funcall slow "otpauth://totp/slow?secret=JBSWY3DP")
+        (should (= (length kill-ring) 1)))
+      (should (equal (car kill-ring) "602287"))
+      (should (= delay 29.75))
+      (setq time 89.875)
+      (funcall callback romacs-pass-tests--uri)
+      (should (= delay 0.125))
+      (romacs-pass--forget-all))))
+
+(ert-deftest romacs-authenticator-private-view ()
+  (let (pending (now 59))
+    (cl-letf (((symbol-function 'romacs-pass-entries)
+               (lambda () '("private/mail" "otp/A" "otp/B")))
+              ((symbol-function 'romacs-pass-with-entry)
+               (lambda (_entry done) (push done pending)))
+              ((symbol-function 'float-time) (lambda (&rest _) now)))
+      (save-window-excursion
+        (unwind-protect
+            (progn
+              (romacs-authenticator)
+              (should-not pending)
+              (should-not (string-match-p "mail" (buffer-string)))
+              (should-error (insert "oops") :type 'buffer-read-only)
+              (should (eq (key-binding (kbd "RET")) #'romacs-authenticator-copy))
+              (romacs-authenticator-reveal)
+              (forward-line 1)
+              (romacs-authenticator-reveal)
+              (funcall (cadr pending) romacs-pass-tests--uri)
+              (should-not romacs-authenticator--timer)
+              (funcall (car pending) romacs-pass-tests--uri)
+              (let ((shown (overlay-get romacs-authenticator--overlay 'display)))
+                (should (string-match-p "996 554 +1s" shown))
+                (should (get-text-property 0 'romacs-secret shown))
+                (should-not (string-match-p "996 554" (buffer-string))))
+              (setq now 60)
+              (romacs-authenticator--tick (current-buffer) romacs-authenticator--request 59)
+              (should (= 2 (length pending)))
+              (should (string-match-p "602 287 +30s" (overlay-get romacs-authenticator--overlay 'display)))
+              (let ((codes romacs-authenticator--codes))
+                (setq now 90)
+                (romacs-authenticator--tick (current-buffer) romacs-authenticator--request 59)
+                (dolist (pair codes) (should (romacs-pass-tests--wiped-p (car pair)))))
+              (revert-buffer nil t)
+              (should (equal (romacs-authenticator--entry) "otp/B"))
+              (should-not romacs-authenticator--timer)
+              (should-not romacs-authenticator--overlay))
+          (kill-buffer "*Authenticator*"))))))
+
+(ert-deftest romacs-authenticator-enrollment ()
+  (romacs-pass-tests--with-store nil
+    (should-error (romacs-authenticator--save "../bad" romacs-pass-tests--uri))
+    (should-error (romacs-authenticator--save "bad" "otpauth://hotp/x?secret=AAAA"))
+    (should-error (romacs-authenticator--save "bad" "otpauth://totp/x?secret=!!!"))
+    (should-error (romacs-authenticator--save "bad" (concat romacs-pass-tests--uri "\nextra")))
+    (let ((input (copy-sequence romacs-pass-tests--uri)))
+      (cl-letf (((symbol-function 'read-passwd) (lambda (&rest _) input)))
+        (romacs-authenticator-add "Demo"))
+      (should (romacs-pass-tests--wiped-p input)))
+    (romacs-pass-tests--wait (lambda () (not (process-live-p romacs-authenticator--writing))))
+    (should-error (romacs-authenticator--save "Demo" romacs-pass-tests--uri))
+    (should (equal (romacs-pass-read "otp/Demo") (concat "TOTP\n" romacs-pass-tests--uri "\n")))
+    (cl-letf (((symbol-function 'read-passwd) (lambda (&rest _) (copy-sequence "JBSWY3DPEHPK3PXP"))))
+      (romacs-authenticator-add "Raw"))
+    (romacs-pass-tests--wait (lambda () (not (process-live-p romacs-authenticator--writing))))
+    (should (equal (romacs-pass--otp (romacs-pass-read "otp/Raw") 59) '("996554" . 1)))))
+
+
 ;;;; The store
 
 (ert-deftest romacs-pass-lists-and-reads-the-store ()

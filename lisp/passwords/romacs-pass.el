@@ -278,17 +278,22 @@ A failure is reported in the echo area instead."
 (defvar romacs-pass--copies nil
   "The copies in the kill ring and clipboard not yet forgotten, newest first.")
 
-(defun romacs-pass--copy (secret what)
+(defun romacs-pass--copy (secret what &optional expires)
   "Put a copy of SECRET in the kill ring and clipboard for a while.
 WHAT names it in the message.  The copy leaves both, and is wiped,
-after `romacs-pass-clear-seconds', or when Romacs exits before then."
+after `romacs-pass-clear-seconds', or earlier at Unix time EXPIRES or exit."
   (let ((copy (romacs-pass--secret (copy-sequence secret)))
         (kill-do-not-save-duplicates nil))
     (kill-new copy)
     (push copy romacs-pass--copies)
     (add-hook 'kill-emacs-hook #'romacs-pass--forget-all)
-    (run-at-time romacs-pass-clear-seconds nil #'romacs-pass--forget copy)
-    (message "Copied %s; cleared in %s s" what romacs-pass-clear-seconds)))
+    (let ((delay (if expires
+                     (min romacs-pass-clear-seconds (- expires (float-time)))
+                   romacs-pass-clear-seconds)))
+      (if (<= delay 0)
+          (progn (romacs-pass--forget copy) (message "Copy cleared"))
+        (run-at-time delay nil #'romacs-pass--forget copy)
+        (message "Copied %s (clears in %ds)" what (ceiling delay))))))
 
 (defun romacs-pass--forget-all ()
   "Forget every copy not yet forgotten: Romacs exits, and its timers with it."
@@ -340,18 +345,26 @@ Unless NEW, it must name an entry."
                (romacs-pass--wipe-data data)))))
   nil)
 
+(defvar romacs-pass--otp-request nil
+  "Identity of the latest request to copy a one-time code.")
+
 ;;;###autoload
 (defun romacs-pass-otp (entry)
-  "Copy ENTRY's current one-time code for `romacs-pass-clear-seconds'.
+  "Copy ENTRY's current one-time code until expiry or clipboard cleanup.
 The code is computed from the entry's `otpauth://totp/' URI."
   (interactive (list (romacs-pass-read-entry "Copy one-time code: ")))
-  (romacs-pass-with-entry
-   entry (lambda (text)
-           (pcase (romacs-pass--otp text (floor (float-time)))
-             ('nil (message "%s has no otpauth:// URI" entry))
-             (`(,code . ,valid)
-              (unwind-protect (romacs-pass--copy code (format "%s's code (valid %d s)" entry valid))
-                (clear-string code))))))
+  (let ((request (list entry)))
+    (setq romacs-pass--otp-request request)
+    (romacs-pass-with-entry
+     entry (lambda (text)
+             (when (eq request romacs-pass--otp-request)
+               (let ((now (floor (float-time))))
+                 (pcase (romacs-pass--otp text now)
+                   ('nil (message "%s has no otpauth:// URI" entry))
+                   (`(,code . ,valid)
+                    (unwind-protect
+                        (romacs-pass--copy code (string-remove-prefix "otp/" entry) (+ now valid))
+                      (clear-string code)))))))))
   nil)
 
 ;;;###autoload
