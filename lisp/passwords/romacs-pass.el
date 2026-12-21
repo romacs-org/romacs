@@ -345,20 +345,26 @@ Unless NEW, it must name an entry."
                (romacs-pass--wipe-data data)))))
   nil)
 
+(defvar romacs-pass--otp-request nil
+  "Identity of the latest request to copy a one-time code.")
+
 ;;;###autoload
 (defun romacs-pass-otp (entry)
   "Copy ENTRY's current one-time code until expiry or clipboard cleanup.
 The code is computed from the entry's `otpauth://totp/' URI."
   (interactive (list (romacs-pass-read-entry "Copy one-time code: ")))
-  (romacs-pass-with-entry
-   entry (lambda (text)
-           (let ((now (floor (float-time))))
-             (pcase (romacs-pass--otp text now)
-               ('nil (message "%s has no otpauth:// URI" entry))
-               (`(,code . ,valid)
-                (unwind-protect
-                    (romacs-pass--copy code (format "%s's code" entry) (+ now valid))
-                  (clear-string code)))))))
+  (let ((request (list entry)))
+    (setq romacs-pass--otp-request request)
+    (romacs-pass-with-entry
+     entry (lambda (text)
+             (when (eq request romacs-pass--otp-request)
+               (let ((now (floor (float-time))))
+                 (pcase (romacs-pass--otp text now)
+                   ('nil (message "%s has no otpauth:// URI" entry))
+                   (`(,code . ,valid)
+                    (unwind-protect
+                        (romacs-pass--copy code (format "%s's code" entry) (+ now valid))
+                      (clear-string code)))))))))
   nil)
 
 ;;;###autoload

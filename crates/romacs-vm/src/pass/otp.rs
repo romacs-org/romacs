@@ -40,7 +40,7 @@ pub(crate) fn parse(uri: &str) -> Result<Totp, String> {
                 _ => return Err(format!("unknown algorithm: {}", value.as_str())),
             },
             "digits" => totp.digits = value.parse().ok().filter(|d| (6..=10).contains(d)).ok_or("digits is not 6 to 10")?,
-            "period" => totp.period = value.parse().ok().filter(|&p| p > 0).ok_or("period is not a positive number of seconds")?,
+            "period" => totp.period = value.parse::<u32>().ok().filter(|&p| p > 0).map(u64::from).ok_or("period must be 1 to 4294967295 seconds")?,
             _ => {}
         }
     }
@@ -142,6 +142,7 @@ mod tests {
         assert!(parse("otpauth://totp/x?issuer=nobody").unwrap_err().contains("no secret"));
         assert!(parse("otpauth://totp/x?secret=not*base32").unwrap_err().contains("base32"));
         assert!(parse("otpauth://totp/x?secret=JBSWY3DP&digits=4").unwrap_err().contains("digits"));
+        assert!(parse("otpauth://totp/x?secret=JBSWY3DP&period=18446744073709551615").unwrap_err().contains("period"));
         assert!(parse("https://example.org").is_err());
     }
 }
