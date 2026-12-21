@@ -247,14 +247,17 @@
 
 (defun romacs-agent-relaunch-tests--selection-wait (system tracked body)
   "Call BODY with a stopped selection restart on SYSTEM, TRACKED or not.
-BODY gets the session, a setter for whether its host lives, the queued
-timers and the resumed sessions."
+BODY runs for each harness and gets the session, a setter for whether
+its host lives, the queued timers, a clearer for them and the resumed
+sessions."
   (romacs-agent-relaunch-tests--with-runtime
    (lambda (_root)
+    (dolist (harness '(claude codex agy))
      (let* ((system-type system)
-            (session (romacs-agent-relaunch-tests--mock-verified "select-wait" tracked))
+            (session (romacs-agent-relaunch-tests--mock-verified (format "select-wait-%s" harness) tracked))
             (socket (romacs-agent-host-socket session))
             (alive t) timers resumed)
+       (setf (romacs-agent-harness session) harness (romacs-agent-provider session) (symbol-name harness))
        (romacs-agent--manifest session nil)
        (setf (romacs-agent-pending-selection session)
              (list :state 'restarting :stopped t :restart (list 'restart) :model "b"))
@@ -269,7 +272,7 @@ timers and the resumed sessions."
                  (romacs-agent--resume-function (lambda (s) (push s resumed))))
          (funcall body session (lambda (v) (setq alive v))
                   (lambda () timers) (lambda () (setq timers nil))
-                  (lambda () resumed)))))))
+                  (lambda () resumed))))))))
 
 (defun romacs-agent-relaunch-tests--tick (timers clear)
   "Run the one queued timer in TIMERS, cleared by CLEAR."
@@ -320,10 +323,10 @@ timers and the resumed sessions."
              ('expired
               (dotimes (_ 2) (romacs-agent-relaunch-tests--tick timers clear))
               (should (= (length raised) 1))
-              (should-not (plist-get (romacs-agent-pending-selection session) :awaiting))
-              ;; The next settling looks again.
-              (romacs-agent--settle session)
-              (should (= (length (funcall timers)) 1)))
+              (should-not (funcall timers))
+              ;; Nothing stranded: it waits armed, as one restored does.
+              (should (equal (romacs-agent-pending-selection session) '(:state armed :model "b")))
+              (should (equal (gethash "model" (gethash "switch" (romacs-agent--manifest-of session))) "b")))
              ('replaced
               (setf (romacs-agent-pending-selection session)
                     (plist-put (romacs-agent-pending-selection session) :restart (list 'restart)))
@@ -335,6 +338,31 @@ timers and the resumed sessions."
               (should-not (funcall timers))))
            (unless (eq mode 'expired) (should-not raised))
            (should-not (funcall resumed))))))))
+
+;; A relaunch whose connection is already gone still waits for the old run.
+(ert-deftest romacs-agent-relaunch-darwin-dead-connection-stops-first ()
+  (romacs-agent-relaunch-tests--with-runtime
+   (lambda (_root)
+     (let* ((system-type 'darwin)
+            (session (romacs-agent-relaunch-tests--mock-verified "dead-conn" t))
+            (socket (romacs-agent-host-socket session))
+            (alive t) termed timers resumed)
+       (unwind-protect
+           (cl-letf (((symbol-function 'signal-process)
+                      (lambda (pid sig) (when (eq sig 'TERM) (push pid termed)) (if alive 0 1)))
+                     ((symbol-function 'process-attributes)
+                      (lambda (_pid) (and alive `((state . "S") (args . ,socket)))))
+                     ((symbol-function 'run-at-time)
+                      (lambda (_time _repeat fn &rest args) (push (cons fn args) timers) nil))
+                     ((symbol-function 'romacs-agent-resume) (lambda (s) (push s resumed))))
+             (romacs-agent--relaunch session)
+             (should-not resumed)
+             (should termed)
+             (should (gethash session romacs-agent--relaunching))
+             (setq alive nil)
+             (romacs-agent-relaunch-tests--tick (lambda () timers) (lambda () (setq timers nil)))
+             (should (equal resumed (list session))))
+         (remhash session romacs-agent--relaunching))))))
 
 (ert-deftest romacs-agent-relaunch-host-pid-ignores-zombie ()
   (let ((host (romacs-mcp--object "pid" 2147483647))

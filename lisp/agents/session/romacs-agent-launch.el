@@ -477,7 +477,7 @@ with the conversation it leaves, and its next message tells it
   "Run SESSION's harness anew, its conversation where its journal now has
 it (a rollback's, a renewal's): stopped first when it runs.  BEFORE, when
 given, is called just before the resume."
-  (if (not (process-live-p (romacs-agent-connection session)))
+  (if (romacs-agent--relaunch-gone-p session)
       (progn (when before (funcall before)) (romacs-agent-resume session))
     ;; Held from here: nothing more goes to the run it ends, attached still
     ;; while it stops (its exit, or the resume, starts the next run's state).

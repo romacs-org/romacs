@@ -289,8 +289,8 @@ Asked to another account while at its limit, it goes on there first
 (defun romacs-agent--await-restart-exit (session)
   "Look again for SESSION's stopped supervisor to exit, once per restart:
 its connection closed before a tracked macOS supervisor exited.  The
-wait ends with the restart it belongs to, or a cancellation or settling;
-expired, the next settling looks again."
+wait ends with the restart it belongs to, or a cancellation or settling.
+Expired, the selection waits armed again, as one restored does."
   (let* ((switch (romacs-agent-pending-selection session))
          (restart (plist-get switch :restart)))
     (unless (eq (plist-get switch :awaiting) restart)
@@ -302,8 +302,11 @@ expired, the next settling looks again."
        (lambda () (romacs-agent--restarted session))
        (lambda ()
          (setf (romacs-agent-pending-selection session)
-               (plist-put (romacs-agent-pending-selection session) :awaiting nil))
-         (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the selection: stop it to go on")))))))
+               (cons :state (cons 'armed (romacs-agent--without (romacs-agent-pending-selection session)
+                                                                '(:state :stopped :restart :awaiting :waiting)))))
+         (romacs-agent--keep-switch session)
+         (romacs-agent--changed session)
+         (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the selection: stop it, then resume it")))))))
 
 (defun romacs-agent--restarted (session)
   "Resume SESSION on its selection, once its harness and its unit are gone
