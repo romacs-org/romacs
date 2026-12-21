@@ -18,10 +18,12 @@ HINT = "lisp/session/b.el:3: hint: in k: `syntax-ppss': served another way"
 
 
 class EnvironmentTest(unittest.TestCase):
-    def installed_environment(self, file, root=lint.ROOT, **overrides):
+    def installed_environment(self, file, root=lint.ROOT, *, worlds=True, **overrides):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(lint.os.environ, overrides, clear=True):
             binary = Path(tmp) / 'bin/romacs-vm-gui'
-            binary.with_suffix('.worlds').mkdir(parents=True)
+            (Path(tmp) / 'share/romacs/lisp').mkdir(parents=True)
+            if worlds:
+                binary.with_suffix('.worlds').mkdir(parents=True)
             options = ['--root', str(lint.ROOT)] if root != lint.ROOT else []
             with patch.object(lint.subprocess, 'run') as run:
                 run.return_value = lint.subprocess.CompletedProcess([], 0, 'romacs-lint: 1 file, 0 errors', '')
@@ -39,6 +41,11 @@ class EnvironmentTest(unittest.TestCase):
         env = self.installed_environment(Path('/tmp/extension.el'))
         self.assertNotIn('ROMACS_RUNTIME_ROOT', env)
         self.assertNotIn('ROMACS_LISP_DIR', env)
+
+    def test_installed_without_worlds(self):
+        for overrides in ({}, {'ROMACS_RUNTIME_ROOT': '/explicit'}):
+            env = self.installed_environment(Path('/tmp/extension.el'), worlds=False, **overrides)
+            self.assertNotIn('ROMACS_LISP_DIR', env)
 
     def test_checkout_respects_each_explicit_runtime_setting(self):
         for runtime, lisp in (('/runtime', None), (None, '/lisp'), ('/runtime', '/lisp')):
@@ -72,13 +79,29 @@ class BoundaryReportingTest(unittest.TestCase):
         self.assertEqual(lint.reportable([self.upper.replace(' (in f)', ''), self.lower.replace('in f: ', '')]),
                          [self.lower.replace('in f: ', '')])
 
+    def test_pair_each_owner_named_by_one_use(self):
+        use = self.lower.replace('lisp/b.el', 'lisp/b.el, lisp/c.el')
+        other = self.upper.replace('lisp/b.el', 'lisp/c.el')
+        self.assertEqual(lint.reportable([self.upper, use, other]), [use])
+
+    def test_cli_keeps_a_new_require_when_the_use_is_old(self):
+        import contextlib
+        import io
+        import sys
+        output = io.StringIO()
+        runs = [([[self.lower], [self.upper]], ''), ([[self.lower], []], '')]
+        files = [str(lint.ROOT / 'tools/romacs-lint'), __file__]
+        with (patch.object(sys, 'argv', ['lint', '--binary', sys.executable, '--base', 'HEAD', *files]),
+              patch.object(lint, 'base_files', return_value=files),
+              patch.object(lint, 'lint_each', side_effect=runs), contextlib.redirect_stdout(output)):
+            self.assertEqual(lint.main(), 1)
+        self.assertEqual(output.getvalue().splitlines()[0], self.upper)
+
     def test_keep_unmatched_require_warnings(self):
         for old, new in [('in f', 'in g'), ('a.el', 'c.el'), ('b.el', 'd.el'), ("`x'", "`y'")]:
             lines = [self.lower.replace(old, new), self.upper]
             self.assertEqual(lint.reportable(lines), lines)
         self.assertEqual(lint.reportable([self.upper, self.lower, self.upper]), [self.lower, self.upper])
-        fresh = lint.added([self.lower, self.upper], [self.lower])
-        self.assertEqual(lint.reportable(fresh), [self.upper])
 
 
 class AddedTest(unittest.TestCase):

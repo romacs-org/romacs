@@ -69,8 +69,9 @@ def environment(binary, home, *, checkout=False):
         env[key] = str(directory)
     # Lint prepends the checkout to load-path, even for a base copy. Start
     # with those same libraries, leaving runtime discovery to the host.
-    installed = (binary.parent / (binary.name + '.worlds')).is_dir()
-    if not installed or (checkout and 'ROMACS_RUNTIME_ROOT' not in env):
+    installed = ((binary.parent.parent / 'share/romacs/lisp').is_dir()
+                 or (binary.parent / (binary.name + '.worlds')).is_dir())
+    if (checkout or not installed) and 'ROMACS_RUNTIME_ROOT' not in env:
         env.setdefault('ROMACS_LISP_DIR', str(ROOT / 'lisp'))
     return env
 
@@ -119,8 +120,9 @@ def reportable(lines: list[str]) -> list[str]:
             continue
         text = finding['text'].partition('; fix: ')[0]
         if match := UPWARD.fullmatch(text):
-            caller, symbol, owner = match.groups()
-            uses[finding['file'], owner, symbol, caller] += 1
+            caller, symbol, owners = match.groups()
+            for owner in owners.split(', '):
+                uses[finding['file'], owner, symbol, caller] += 1
         elif match := BELOW.fullmatch(text):
             user, symbol, caller = match.groups()
             requires[i] = user, finding['file'], symbol, caller
