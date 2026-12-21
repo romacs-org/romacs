@@ -26,11 +26,14 @@ rustix = { workspace = true, features = ["process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
 # The display's endpoint: the pure-Rust server backend, no libwayland.
 wayland-server = { version = "=0.31.14", default-features = false }
 wayland-protocols = { version = "=0.32.13", features = ["server"] }
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 # The tests play the display, which asks Vulkan what its GPU samples.
 ash = "=0.38.0"
 # The X11 run's private Xvfb.

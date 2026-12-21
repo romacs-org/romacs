@@ -1,4 +1,5 @@
-//! Link the helper against a stub `libcef.so`, built here from the
+//! macOS loads the staged framework after setting up the subprocess sandbox.
+//! Linux links the helper against a stub `libcef.so`, built here from the
 //! bindings, so that building it needs no CEF and no network.
 //!
 //! The stub defines every `cef_*` function the vendored bindings declare
@@ -21,7 +22,9 @@ const OWN: &[&str] = &["cef_version_info"];
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let out = PathBuf::from(std::env::var("OUT_DIR")?);
-    let bindings = manifest.join("../vendor/cef-dll-sys/src/bindings/linux_gnu.rs");
+    let mac = std::env::var("CARGO_CFG_TARGET_OS")? == "macos";
+    let file = if mac { "darwin.rs" } else { "linux_gnu.rs" };
+    let bindings = manifest.join("../vendor/cef-dll-sys/src/bindings").join(file);
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed={}", bindings.display());
     let text = std::fs::read_to_string(&bindings).map_err(|error| format!("reading {}: {error}", bindings.display()))?;
@@ -29,6 +32,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     names.extend(OWN.iter().map(|name| (*name).to_owned()));
     names.sort();
     names.dedup();
+    if mac {
+        cocoa(&names);
+        return Ok(());
+    }
     let source = out.join("libcef-stub.c");
     std::fs::write(&source, stub(&names))?;
     let library = out.join("libcef.so");
@@ -37,6 +44,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo::rustc-link-arg-bin=romacs-browser=-Wl,-rpath,$ORIGIN");
     println!("cargo::rustc-env=ROMACS_BROWSER_STUB_LIBCEF={}", library.display());
     Ok(())
+}
+
+/// Allow lazy lookup of exactly the CEF imports. Chained fixups would
+/// resolve them before main, before the sandbox can load the framework.
+fn cocoa(names: &[String]) {
+    let source = "src/bin/romacs-browser/application.m";
+    println!("cargo::rerun-if-changed={source}");
+    cc::Build::new().file(source).flag("-fobjc-arc").compile("application");
+    println!("cargo::rustc-link-lib=framework=AppKit");
+    println!("cargo::rustc-link-arg-bin=romacs-browser=-Wl,-no_fixup_chains");
+    for name in names {
+        println!("cargo::rustc-link-arg-bin=romacs-browser=-Wl,-U,_{name}");
+    }
 }
 
 /// The `cef_*` functions an extern block of TEXT declares.

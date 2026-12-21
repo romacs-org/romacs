@@ -201,15 +201,20 @@ wrap_render_handler! {
             info.available_rect = info.rect.clone();
             1
         }
-        /// A headless page paints in memory, which only says it painted.
+        /// A page paints in memory when headless, which only says it
+        /// painted, or for a software helper, which sends its pixels.
         fn on_paint(&self, _browser: Option<&mut Browser>, type_: PaintElementType, _dirty_rects: Option<&[Rect]>,
-                    _buffer: *const u8, _width: ::std::os::raw::c_int, _height: ::std::os::raw::c_int) {
-            if *type_.as_ref() == sys::cef_paint_element_type_t::PET_VIEW {
+                    buffer: *const u8, width: ::std::os::raw::c_int, height: ::std::os::raw::c_int) {
+            let view = *type_.as_ref() == sys::cef_paint_element_type_t::PET_VIEW;
+            crate::paint::send_software(self.page, view, buffer, width, height);
+            if view {
                 crate::requests::painted(self.page);
             }
         }
-        /// Paints come as shared textures, and only to a framed helper. A
-        /// popup widget's paint goes where its rect last placed it.
+        /// Paints come as shared textures, and only to an accelerated
+        /// helper, on Linux. A popup widget's paint goes where its rect
+        /// last placed it.
+        #[cfg(target_os = "linux")]
         fn on_accelerated_paint(&self, _browser: Option<&mut Browser>, type_: PaintElementType,
                                 _dirty_rects: Option<&[Rect]>, info: Option<&AcceleratedPaintInfo>) {
             let Some(info) = info else { return };

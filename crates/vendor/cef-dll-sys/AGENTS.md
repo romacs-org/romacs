@@ -1,6 +1,6 @@
 # crates/vendor/cef-dll-sys
-cef-rs's `cef-dll-sys` at CEF 151, cut to x86-64 and aarch64 Linux and the CEF API floor
-(15100); `ROMACS.md` says what was taken and changed.
+cef-rs's `cef-dll-sys` at CEF 151, cut to x86-64 and aarch64 Linux and
+macOS and the CEF API floor (15100); `ROMACS.md` says what was taken and changed.
 
 ## Boundary
 - Its one user is `crates/romacs-browser`, the browser helper. Nothing else
@@ -14,6 +14,8 @@ cef-rs's `cef-dll-sys` at CEF 151, cut to x86-64 and aarch64 Linux and the CEF A
   removed here, with its layout assertion.
 
 ## Tests
+- `cargo test --offline -p cef-dll-sys --lib` checks that every bindings file,
+  Linux's and macOS's, is cut to 15100.
 - `cargo test --offline -p romacs-browser --test layout` holds every size
   and offset bindgen asserted to the C headers at 15100, and
   `--test helper` runs the helper against `/usr/lib/cef` when it is there.

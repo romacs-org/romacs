@@ -16,6 +16,7 @@ fn every_request_reads_back() {
         Request::Shutdown,
         Request::PopupIds { base: 3 << 32 },
         Request::Display { render_node: 0xe280, formats: vec![(0x3432_5241, 0), (0x3432_5258, 0x0200_0000_1876_7b03)] },
+        Request::SoftwareDisplay,
         Request::Key { page: 9, key: 0x41, mods: modifier::SHIFT | modifier::CONTROL, text: String::new(), commands: vec![] },
         Request::Key { page: 9, key: 0x41, mods: modifier::CONTROL, text: String::new(), commands: vec!["moveToBeginningOfLine".into()] },
         Request::Key { page: 9, key: 0, mods: 0, text: "λ".into(), commands: vec![] },
@@ -223,4 +224,85 @@ fn a_prompts_text_is_bounded_at_a_character() {
     let cut = prompt::bounded(&long);
     assert!(cut.len() <= prompt::MAX_TEXT && cut.chars().all(|c| c == 'é'));
     assert_eq!(prompt::bounded("short"), "short");
+}
+
+#[test]
+fn dmabuf_display_validates_formats() {
+    let valid = DmabufDisplay::from_raw(0, vec![(0x3432_5241, 0), (0x3432_5258, 7)]).expect("valid");
+    assert_eq!(valid.render_node(), 0);
+    assert_eq!(valid.raw_formats(), vec![(0x3432_5241, 0), (0x3432_5258, 7)]);
+    assert_eq!(DmabufDisplay::new(1, vec![]), Err(DisplayError::EmptyFormats));
+    assert_eq!(DmabufDisplay::from_raw(1, vec![(0, 0)]), Err(DisplayError::InvalidFourcc));
+    let too_many = vec![DmabufFormat { fourcc: 0x3432_5241, modifier: 0 }; MAX_DMABUF_FORMATS + 1];
+    assert_eq!(DmabufDisplay::new(1, too_many), Err(DisplayError::TooManyFormats(MAX_DMABUF_FORMATS + 1)));
+}
+
+#[test]
+fn software_display_and_dmabuf_display_startup_requests_validate_and_round_trip() {
+    let dmabuf = DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0), (0x3432_5258, 0x0200_0000_1876_7b03)]).expect("dmabuf");
+    let (sk, sp) = Request::SoftwareDisplay.encode();
+    assert_eq!((sk, sp.as_slice()), (kind::SOFTWARE_DISPLAY, &[][..]));
+    assert_eq!(Request::decode(sk, &sp), Ok(Some(Request::SoftwareDisplay)));
+    assert_eq!(Presentation::from_startup_request(PRESENTATION_VERSION, Request::SoftwareDisplay), Ok(Presentation::Shm));
+    assert_eq!(
+        Presentation::from_startup_request(VERSION, Request::SoftwareDisplay),
+        Err(PresentationError::UnsupportedVersion { version: VERSION, presentation: "shm" })
+    );
+    let raw = Request::Display { render_node: dmabuf.render_node(), formats: dmabuf.raw_formats() };
+    assert_eq!(Presentation::from_startup_request(VERSION, raw.clone()), Ok(Presentation::Dmabuf(dmabuf.clone())));
+    assert_eq!(Presentation::from_startup_request(PRESENTATION_VERSION, raw), Ok(Presentation::Dmabuf(dmabuf)));
+    assert_eq!(
+        Presentation::from_startup_request(PRESENTATION_VERSION, Request::Display { render_node: 1, formats: vec![] }),
+        Err(PresentationError::Display(DisplayError::EmptyFormats))
+    );
+    assert_eq!(
+        Presentation::from_startup_request(PRESENTATION_VERSION, Request::Shutdown),
+        Err(PresentationError::UnexpectedRequest { version: PRESENTATION_VERSION })
+    );
+}
+
+#[test]
+fn control_negotiation_retains_v6_linux_and_gates_shm_on_v7() {
+    let dmabuf = Presentation::Dmabuf(DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf"));
+    let v5 = [romacs_record::ClassRange::new(CLASS, NAME, 5..=5)];
+    let v6 = [class()];
+    let v6_v7 = [control_class()];
+    let v7 = [presentation_class()];
+    let v8 = [romacs_record::ClassRange::new(CLASS, NAME, 8..=8)];
+
+    // Legacy v6 peer supports Headless and Dmabuf, and is explicitly refused for Shm.
+    assert_eq!(Presentation::Headless.agree_control(&v6), Ok(VERSION));
+    assert_eq!(dmabuf.agree_control(&v6), Ok(VERSION));
+    let shm_v6 = Presentation::Shm.agree_control(&v6).expect_err("v6 cannot do shm");
+    assert!(shm_v6.contains("v6") && shm_v6.contains("v7") && shm_v6.contains("shared-memory"), "{shm_v6}");
+
+    // v7 peers negotiate v7 for every presentation mode.
+    for peer in [&v6_v7, &v7] {
+        assert_eq!(Presentation::Headless.agree_control(peer), Ok(PRESENTATION_VERSION));
+        assert_eq!(Presentation::Shm.agree_control(peer), Ok(PRESENTATION_VERSION));
+        assert_eq!(dmabuf.agree_control(peer), Ok(PRESENTATION_VERSION));
+    }
+
+    // Incompatible versions and missing/renamed classes are rejected explicitly.
+    let renamed = [romacs_record::ClassRange::new(CLASS, "other", 6..=7)];
+    for presentation in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
+        assert!(presentation.agree_control(&v5).is_err());
+        assert!(presentation.agree_control(&v8).is_err());
+        assert!(presentation.agree_control(&[]).is_err());
+        assert!(presentation.agree_control(&renamed).is_err());
+    }
+
+    // Startup request selection enforces agreed version semantics.
+    assert_eq!(Presentation::Headless.startup_request(VERSION), Ok(None));
+    assert_eq!(Presentation::Headless.startup_request(PRESENTATION_VERSION), Ok(None));
+    assert_eq!(Presentation::Shm.startup_request(VERSION), Err(PresentationError::UnsupportedVersion { version: VERSION, presentation: "shm" }));
+    assert_eq!(Presentation::Shm.startup_request(PRESENTATION_VERSION), Ok(Some(Request::SoftwareDisplay)));
+    let req6 = dmabuf.startup_request(VERSION).expect("v6 dmabuf").expect("request");
+    assert_eq!(Presentation::from_startup_request(VERSION, req6), Ok(dmabuf.clone()));
+    let req7 = dmabuf.startup_request(PRESENTATION_VERSION).expect("v7 dmabuf").expect("request");
+    assert_eq!(Presentation::from_startup_request(PRESENTATION_VERSION, req7), Ok(dmabuf));
+
+    // Frame class v5 and popup wire contract remain unchanged.
+    assert_eq!(FRAME_VERSION, 5);
+    assert_eq!(frame_class(), romacs_record::ClassRange::new(FRAME_CLASS, FRAME_NAME, 5..=5));
 }

@@ -44,27 +44,42 @@ impl Sender {
 
 /// The helper's side of receiving.
 pub struct Receiver {
+    version: u16,
     stream: UnixStream,
     decoder: Decoder,
 }
 
 impl Receiver {
     /// The next record, or `None` once the stream ends or breaks.
-    fn record(&mut self) -> Option<Record> {
+    fn record(stream: &mut UnixStream, decoder: &mut Decoder) -> Option<Record> {
         let mut buffer = [0u8; 16 << 10];
         loop {
-            match self.decoder.pop() {
+            match decoder.pop() {
                 Ok(Some(record)) => return Some(record),
                 Ok(None) => {}
                 Err(_) => return None,
             }
-            match self.stream.read(&mut buffer) {
+            match stream.read(&mut buffer) {
                 Ok(0) => return None,
-                Ok(count) => self.decoder.push(&buffer[..count]),
+                Ok(count) => decoder.push(&buffer[..count]),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => return None,
             }
         }
+    }
+
+    /// Consume the first record on a framed connection. A headless
+    /// session instead starts directly with page requests.
+    ///
+    /// # Errors
+    /// The first message is incompatible with the negotiated protocol.
+    pub fn presentation(&mut self) -> Result<romacs_browser_proto::Presentation, String> {
+        let request = Self::record(&mut self.stream, &mut self.decoder)
+            .filter(|record| record.class == romacs_browser_proto::CLASS)
+            .and_then(|record| Request::decode(record.kind, &record.payload).ok().flatten())
+            .ok_or("display-missing: expected an initial browser control record")?;
+        romacs_browser_proto::Presentation::from_startup_request(self.version, request)
+            .map_err(|error| format!("display-missing: {error}"))
     }
 
     /// The session's next request, or `None` once the session is gone.
@@ -72,7 +87,7 @@ impl Receiver {
     /// passed over.
     pub fn next_request(&mut self) -> Option<Request> {
         loop {
-            let record = self.record()?;
+            let record = Self::record(&mut self.stream, &mut self.decoder)?;
             if record.class != romacs_browser_proto::CLASS {
                 continue;
             }
@@ -88,16 +103,17 @@ impl Receiver {
 ///
 /// # Errors
 /// The stream fails, or the session does not speak this helper's version.
-pub fn hello(stream: UnixStream) -> Result<(Sender, Receiver), String> {
-    let ours = Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::class()] };
+pub fn hello(mut stream: UnixStream) -> Result<(Sender, Receiver), String> {
+    let ours = Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::control_class()] };
     let mut bytes = Vec::new();
     ours.record().encode_into(&mut bytes);
     let mut writer = stream.try_clone().map_err(|error| format!("control socket: {error}"))?;
     writer.write_all(&bytes).map_err(|error| format!("sending the hello: {error}"))?;
-    let mut receiver = Receiver { stream, decoder: Decoder::default() };
-    let first = receiver.record().ok_or("the session closed the control socket before its hello")?;
+    let mut decoder = Decoder::default();
+    let first = Receiver::record(&mut stream, &mut decoder).ok_or("the session closed the control socket before its hello")?;
     let theirs = Hello::read(&first).map_err(|error| format!("the session's hello: {error}"))?;
-    romacs_record::hello::agree(&romacs_browser_proto::class(), &theirs.classes).version()?;
+    let version = romacs_record::hello::agree(&romacs_browser_proto::control_class(), &theirs.classes).version()?;
+    let receiver = Receiver { version, stream, decoder };
     Ok((Sender { stream: writer, seq: 0 }, receiver))
 }
 
@@ -110,6 +126,29 @@ mod tests {
         let mut bytes = Vec::new();
         Hello { epoch: 0, pid: 1, classes }.record().encode_into(&mut bytes);
         bytes
+    }
+
+    #[test]
+    fn only_a_negotiated_software_display_consumes_the_first_record() {
+        use romacs_browser_proto::{CLASS, Presentation, class, control_class};
+        let startup = |range, request: Request| {
+            let (helper, mut session) = UnixStream::pair().expect("pair");
+            let mut wire = session_hello(vec![range]);
+            let (kind, payload) = request.encode();
+            romacs_record::record::encode(1, CLASS, kind, &payload, &mut wire);
+            romacs_record::record::encode(2, CLASS, kind::SHUTDOWN, &[], &mut wire);
+            session.write_all(&wire).expect("write");
+            let (_, mut receiver) = hello(helper).expect("hello");
+            let target = receiver.presentation();
+            assert_eq!(receiver.next_request(), Some(Request::Shutdown));
+            target
+        };
+        assert_eq!(startup(control_class(), Request::SoftwareDisplay), Ok(Presentation::Shm));
+        assert!(startup(class(), Request::SoftwareDisplay).is_err());
+        assert!(startup(control_class(), Request::Shutdown).is_err());
+        assert!(matches!(startup(class(), Request::Display {
+            render_node: 1, formats: vec![(1, 0)],
+        }), Ok(Presentation::Dmabuf(_))));
     }
 
     #[test]
