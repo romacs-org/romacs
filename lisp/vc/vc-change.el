@@ -828,17 +828,18 @@ endpoint itself when it is no revision."
   (cons (seq-count #'vc-change--reviewed-p vc-change--files) (length vc-change--files)))
 
 (defun vc-change-record-progress ()
-  "Record this view's files under `vc-change-progress-name' in the marks
-file, for the review list's row to count; a record that holds them
-already is left as it is."
-  (when-let* ((name vc-change-progress-name)
-              ((and vc-change--files (not vc-change--error) (not (vc-change-busy-p))))
-              (file (vc-change--marks-file))
-              (id (vc-change-target-id))
-              ((stringp id))
-              (keys (mapcar #'vc-change--review-key vc-change--files)))
-    (unless (equal (assoc name (plist-get (vc-change-marks-read file) :changes)) (cons name (cons id keys)))
-      (vc-change-marks-update file (lambda (marks) (vc-change-marks-record marks name id keys))))))
+  "Record changed files under `vc-change-progress-name' for the review list.
+Report a failed save without interrupting the view that requested it."
+  (condition-case err
+      (when-let* ((name vc-change-progress-name)
+                  ((and vc-change--files (not vc-change--error) (not (vc-change-busy-p))))
+                  (file (vc-change--marks-file))
+                  (id (vc-change-target-id))
+                  ((stringp id))
+                  (keys (mapcar #'vc-change--review-key vc-change--files)))
+        (unless (equal (assoc name (plist-get (vc-change-marks-read file) :changes)) (cons name (cons id keys)))
+          (vc-change-marks-update file (lambda (marks) (vc-change-marks-record marks name id keys)))))
+    (error (message "Recording review progress: %s" (error-message-string err)) nil)))
 
 (defun vc-change--open-files ()
   "The files whose sections are unfolded."
@@ -863,7 +864,7 @@ what a revert checks, and a working-tree file's reviewed mark is kept by."
   (let ((root (vc-change-root vc-change--change)))
     (setq vc-change--files (mapcar (lambda (entry) (vc-change-fingerprint entry root)) files) vc-change--error error))
   (when (derived-mode-p 'vc-change-mode)
-    (vc-change--read-marks) (with-demoted-errors "Recording the change's files: %S" (vc-change-record-progress)))
+    (vc-change--read-marks) (vc-change-record-progress))
   (vc-change--render)
   (pcase-let ((`(,open . ,at) vc-change--keep) (sections (romacs-sections-roots)))
     (when-let* ((reopen (if (and vc-change-unfold-limit (<= (length sections) vc-change-unfold-limit))
@@ -893,8 +894,7 @@ what a revert checks, and a working-tree file's reviewed mark is kept by."
            (when (and (not error) info (equal resolved-base (car (plist-get info :parents))))
              (setq vc-change--commit info)
              (vc-change--replace-header))
-           (when (derived-mode-p 'vc-change-mode)
-             (with-demoted-errors "Recording the change's files: %S" (vc-change-record-progress)))))))))
+           (when (derived-mode-p 'vc-change-mode) (vc-change-record-progress))))))))
 
 (defun vc-change-toggle-message ()
   "Toggle showing the commit message body in a single-commit change view."

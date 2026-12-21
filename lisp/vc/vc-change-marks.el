@@ -93,12 +93,25 @@ read here; empty marks when it is missing or unreadable."
   (condition-case nil
       (let ((time (vc-change-marks--time file))
             (cached (gethash file vc-change-marks--cache)))
-        (cond ((null time) (vc-change-marks-empty))
-              ((equal (car cached) time) (cdr cached))
-              (t (let ((marks (vc-change-marks-parse (vc-change-marks--text file))))
-                   (puthash file (cons time marks) vc-change-marks--cache)
-                   marks))))
+        (if (and cached (equal (car cached) time))
+            (cdr cached)
+          (let ((marks (if time (vc-change-marks-parse (vc-change-marks--text file))
+                         (vc-change-marks-empty))))
+            (puthash file (cons time marks) vc-change-marks--cache)
+            marks)))
     (file-error (vc-change-marks-empty))))
+
+(defun vc-change-marks--publish (file marks)
+  "Publish saved MARKS to views holding FILE's reviewed table."
+  (let ((shared (plist-get (cdr (gethash file vc-change-marks--cache)) :reviewed))
+        (fresh (plist-get marks :reviewed)))
+    (when (and shared (not (eq shared fresh)))
+      (clrhash shared)
+      (maphash (lambda (key value) (puthash key value shared)) fresh)
+      (plist-put marks :reviewed shared)))
+  (puthash file (cons (vc-change-marks--time file) marks) vc-change-marks--cache)
+  (run-hook-with-args 'vc-change-marks-changed-functions file)
+  marks)
 
 (defun vc-change-marks-write (file marks)
   "Write MARKS to FILE whole: to a file beside it first, then renamed over
@@ -110,9 +123,7 @@ it, so a reader never sees half of it."
         (progn (write-region (vc-change-marks-print marks) nil temp nil 'silent)
                (rename-file temp file t))
       (error (ignore-errors (delete-file temp)) (signal (car err) (cdr err)))))
-  (puthash file (cons (vc-change-marks--time file) marks) vc-change-marks--cache)
-  (run-hook-with-args 'vc-change-marks-changed-functions file)
-  marks)
+  (vc-change-marks--publish file marks))
 
 (defun vc-change-marks--for-update (file)
   "Read FILE independently of any view.  Only a missing file starts empty."

@@ -7,6 +7,10 @@
 (require 'ert-x)
 (require 'vc-change-marks)
 
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (cl-letf (((symbol-function 'ert-set-test) #'ignore))
+    (require 'vc-change-marks-tests)))
+
 (defmacro romacs-marks-read-tests--with-file (&rest body)
   (declare (indent 0))
   `(ert-with-temp-directory dir :suffix "-reviewed"
@@ -79,6 +83,38 @@
     (let ((marks (vc-change-marks-read file)))
       (should (gethash '("new" . "2") (plist-get marks :reviewed)))
       (should (equal (vc-change-marks-progress marks "topic" "id") '(1 . 1))))))
+
+(ert-deftest romacs-marks-read-reopening-with-truncated-progress ()
+  (vc-change-marks-tests--with-repo
+    (let ((tree (expand-file-name "feat" scratch)))
+      (vc-change-marks-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (vc-change-marks-tests--commit tree "c.txt" "c\n" "feature c")
+      (let* ((review (vc-change-marks-tests--review root))
+             (id (list 'worktree tree))
+             (view (vc-change-marks-tests--opened review id))
+             (file (vc-change-marks-file 'Git root))
+             (broken "(:reviewed ((\"c.txt\" . \"1\""))
+        (write-region broken nil file nil 'silent)
+        (clrhash vc-change-marks--cache)
+        (should (eq view (vc-change-marks-tests--opened review id)))
+        (should-error (vc-change-marks-tests--mark view "c.txt") :type 'user-error)
+        (should (equal broken (romacs-marks-read-tests--bytes file)))))))
+
+(ert-deftest romacs-marks-read-open-views-share-successful-toggles ()
+  (dolist (existing '(nil t))
+    (vc-change-marks-tests--with-repo
+      (when existing
+        (vc-change-marks-update (vc-change-marks-file 'Git root) #'romacs-marks-read-tests--mark))
+      (let ((first (vc-change-marks-tests--view root "HEAD~1" "HEAD"))
+            (second (vc-change-marks-tests--view root "HEAD~1" "main")))
+        (vc-change-marks-tests--mark first "a.txt")
+        (with-current-buffer second
+          (goto-char (point-min))
+          (vc-change-next-unreviewed)
+          (should (equal (plist-get (romacs-section-data (vc-change--entry-at-point)) :file)
+                         "b.txt")))
+        (vc-change-marks-tests--mark second "a.txt")
+        (should-not (vc-change-marks-tests--reviewed first))))))
 
 (provide 'romacs-marks-read-tests)
 ;;; romacs-marks-read-tests.el ends here
