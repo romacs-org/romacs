@@ -7,6 +7,7 @@
 ;; the oracle, on results (by `eq'), stops and signalled errors.
 
 (require 'ert)
+(require 'cl-lib)
 (require 'vc-annotate)
 
 (defun romacs-vc-tail-tests--oracle (threshold a-list)
@@ -70,6 +71,39 @@
   (let ((map (list (cons 1 'a) (cons 2 'b) (cons 9 'c))))
     (setcdr (last map) map)
     (should (eq (vc-annotate-compcar 5 map) (nth 2 map)))))
+
+(defvar romacs-vc-tail-tests--steps 0
+  "List cells indexed through `romacs-vc-tail-tests--nthcdr'.")
+
+(defun romacs-vc-tail-tests--nthcdr (n list)
+  "Count N indexing steps, then return `nthcdr' of N and LIST."
+  (setq romacs-vc-tail-tests--steps (+ romacs-vc-tail-tests--steps n))
+  (nthcdr n list))
+
+(defun romacs-vc-tail-tests--nth (n list)
+  "Count N indexing steps, then return `nth' of N and LIST."
+  (car (romacs-vc-tail-tests--nthcdr n list)))
+
+(defun romacs-vc-tail-tests--counted ()
+  "The library's `vc-annotate-compcar', its indexing counted.
+Functions bind primitives when defined, so count in a copy of the source."
+  (with-temp-buffer
+    (insert-file-contents (find-library-name "vc-annotate"))
+    (re-search-forward "^(defun vc-annotate-compcar ")
+    (goto-char (match-beginning 0))
+    (let ((form (read (current-buffer))))
+      (setf (cadr form) 'romacs-vc-tail-tests--compcar)
+      (eval (cl-sublis '((nthcdr . romacs-vc-tail-tests--nthcdr)
+                         (nth . romacs-vc-tail-tests--nth))
+                       form)
+            t))))
+
+(ert-deftest romacs-vc-tail-walks-each-cell-once ()
+  "A miss on 64 cells indexes at most 64 cells, not 64*63/2."
+  (let ((map (mapcar #'list (number-sequence 1 64)))
+        (romacs-vc-tail-tests--steps 0))
+    (should-not (funcall (romacs-vc-tail-tests--counted) 65 map))
+    (should (<= romacs-vc-tail-tests--steps (length map)))))
 
 (ert-deftest romacs-vc-tail-handles-long-lists ()
   (let ((map (mapcar #'list (number-sequence 1 100000))))
