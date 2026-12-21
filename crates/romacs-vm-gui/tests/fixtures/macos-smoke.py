@@ -34,15 +34,19 @@ def wait_for_frame(editor, log):
     raise RuntimeError(f"No focused, painted editor frame ({metal=}, {ready=}, {latest=})")
 
 
-def run(binary, home, installed):
+def run(binary, home, installed, restore):
     probe = home / "probe.txt"
     probe.write_bytes(b"original\n")
     log = home / "editor.log"
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("ROMACS_", "XDG_", "EMACS"))}
-    env.update(HOME=str(home), ROMACS_DIAGNOSTICS="1", ROMACS_WORLD="off")
+    env.update(HOME=str(home), ROMACS_DIAGNOSTICS="1")
+    if not restore:
+        env["ROMACS_WORLD"] = "off"
     if not installed:
         env.update(ROMACS_RUNTIME_ROOT=str(Path.cwd()), ROMACS_LISP_DIR=str(Path.cwd() / "lisp"))
+    if restore:
+        subprocess.run([binary, "--loadup", "--world-build"], env=env, check=True, timeout=180)
     command = [binary, "--loadup", "-Q", probe, "-l", Path(__file__).with_suffix(".el")]
     with log.open("wb") as output, subprocess.Popen(
             command, env=env, stdout=output, stderr=subprocess.STDOUT) as editor:
@@ -56,6 +60,11 @@ def run(binary, home, installed):
                        json.loads(line.removeprefix("romacs-exit: "))["reason"] == "kill-emacs"
                        for line in log.read_text(errors="replace").splitlines()):
                 raise RuntimeError("Missing kill-emacs exit record")
+            if restore and not any(
+                    json.loads(line.removeprefix("romacs-world: ")).get("mode") == "restored"
+                    for line in log.read_text(errors="replace").splitlines()
+                    if line.startswith("romacs-world: ")):
+                raise RuntimeError("The GUI did not restore its prepared world")
             if probe.read_bytes() != b"Saved on macOS\noriginal\n":
                 raise RuntimeError("Unexpected saved file contents")
         except BaseException:
@@ -65,6 +74,7 @@ def run(binary, home, installed):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as directory:
-        run(sys.argv[1], Path(directory), "--installed" in sys.argv[2:])
-    print("Metal frame painted, Command-S saved and Command-Q exited")
+    for restore in (False, True):
+        with tempfile.TemporaryDirectory() as directory:
+            run(sys.argv[1], Path(directory).resolve(), "--installed" in sys.argv[2:], restore)
+        print(f"Metal frame painted, Command-S saved and Command-Q exited ({restore=})")

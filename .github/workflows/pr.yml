@@ -97,15 +97,12 @@ jobs:
       # The runner has no pinned GNU. Run the host-layer tests that do
       # not need the oracle or its source tree.
       # Two tests that assume a thread is scheduled within a few milliseconds
-      # are skipped too: a runner's few cores miss that window. Worker VMs
-      # need SOCK_SEQPACKET, which macOS lacks, so the worker pool's test is
-      # skipped until macOS has worker VMs.
+      # are skipped too: a runner's few cores miss that window.
       - name: Test the VM's library and its host-layer integration tests
         run: |
           cargo test --locked -p romacs-vm --lib -- \
             --skip forwarded::forwarded_tests::c_specials_cite_their_defvar_and_are_localizable \
             --skip gc_mark::tests::a_workers_panic_reaches_the_coordinator \
-            --skip isolate::wait::tests::changing_the_pool_wakes_only_the_waits_that_saw_the_old_descriptors \
             --skip map_keymap_tests::map_keymap_real_autoload_top_and_embedded \
             --skip prim::prims::invisible::tests::invisible_gnu_oracle \
             --skip prim::prims::key_description::tests::key_description_gnu_oracle
@@ -148,6 +145,8 @@ jobs:
       - name: Check the GUI layer and test its macOS code
         run: |
           cargo check --locked --all-targets -p romacs-display-protocol -p romacs-display-runtime -p romacs-vm-gui
+          cargo test --locked -p romacs-vm-gui --test world_build --test compiled_lisp_no_world \
+            --test compiled_lisp_world_key --test isolates_gnu -- --test-threads=1
           cargo test --locked -p romacs-display-protocol --lib -- modifier_policy::
           cargo test --locked -p romacs-display-runtime --lib -- app_quit:: macos_app:: \
             render_thread::modifier_sides:: render_thread::bootstrap::composite_alpha_tests:: \

@@ -18,9 +18,10 @@
 
 (defun romacs--isolate-zygotes-p ()
   "Whether pooled jobs run on forked workers here (`isolate-zygotes')."
-  (if (eq isolate-zygotes 'world)
-      (and (eq isolate-boot 'world) isolate-world t)
-    isolate-zygotes))
+  (and (not (eq system-type 'darwin))
+       (if (eq isolate-zygotes 'world)
+           (and (eq isolate-boot 'world) isolate-world t)
+         isolate-zygotes)))
 
 (defun romacs--isolate-input-variables ()
   "The variables a zygote's preparation read: the inherited ones, but
