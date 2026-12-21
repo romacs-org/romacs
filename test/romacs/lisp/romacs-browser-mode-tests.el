@@ -6,7 +6,8 @@
 ;; The pure parts (URLs, history, labels, key states) run anywhere.  The
 ;; page tests run the real helper on the system's CEF, headless: the
 ;; helper named by ROMACS_BROWSER_TEST_HELPER (else `romacs-browser'
-;; beside Romacs) and a CEF at /usr/lib/cef; without them they skip.
+;; beside Romacs) and a CEF runtime.  ROMACS_TEST_CEF requires a real
+;; run.  Otherwise use /usr/lib/cef when installed.
 
 ;;; Code:
 
@@ -924,15 +925,21 @@ the history in it; skip without CEF."
   (declare (indent 0))
   `(let* ((dir (make-temp-file "romacs-browser-mode-tests" t))
           (romacs-browser-helper-program (romacs-browser-tests--cef-helper))
-          (romacs-browser-cef-path '("/usr/lib/cef"))
+          (existing-pages (romacs-mode-buffers 'romacs-browser-mode))
+          (romacs-browser-cef-path (list (or (getenv "ROMACS_TEST_CEF") "/usr/lib/cef")))
           (romacs-browser-history-file (expand-file-name "history" dir))
           (romacs-browser--history nil)
           (romacs-browser--history-cells (make-hash-table :test #'equal))
           (romacs-browser--history-loaded nil))
-     (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
+     (if (getenv "ROMACS_TEST_CEF")
+         (should romacs-browser-helper-program)
+       (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef")))
      (unless romacs-browser-helper-program (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)"))
      (romacs-browser-shutdown)
      (unwind-protect (progn ,@body)
+       ;; A failed assertion must not leave a page for the next popup test.
+       (dolist (page (romacs-mode-buffers 'romacs-browser-mode))
+         (unless (memq page existing-pages) (kill-buffer page)))
        (romacs-browser-shutdown)
        (romacs-browser--take-events)
        (delete-directory dir t))))
