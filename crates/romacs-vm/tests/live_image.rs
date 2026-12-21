@@ -4,13 +4,16 @@
 //! VM is the same after a pass, completed or abandoned. A worker of the
 //! image runs none of the session's sentinels or exit hooks, and an image
 //! is due again only once a feature is loaded.
-
-// Linux's: live images are written from the world arena, which macOS does not have (src/world/arena.rs).
-#![cfg(target_os = "linux")]
+//!
+//! On Linux the image is a file; on Darwin a private memory file. Either
+//! way the child is handed it as a worker is: queued first on its socket,
+//! its standard input here (`isolate_hand_live_image`), and taken from it
+//! without a wait (`isolate_take_live_image`).
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use romacs_vm::Vm;
 use romacs_vm::world::arena::{self, Arena};
-use romacs_vm::world::save::Stepped;
+use romacs_vm::world::save::{Published, Stepped, Written};
 use serde_json::{Value as Json, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -94,7 +97,7 @@ fn ask(vm: &mut Vm, dir: &Path) {
 /// Step the pass VM was asked for until its image is written: the steps
 /// it took, and the image. The state is read past Lisp, which would end
 /// the pass.
-fn pass(vm: &mut Vm, budget: Duration) -> (usize, Json) {
+fn pass(vm: &mut Vm, budget: Duration) -> (usize, Written) {
     let previous = vm.live_image_last().map(|last| last.generation);
     let mut steps = 0;
     let start = Instant::now();
@@ -103,27 +106,68 @@ fn pass(vm: &mut Vm, budget: Duration) -> (usize, Json) {
         assert_ne!(stepped, Stepped::Abandoned, "{}", eval(vm, "(romacs--live-image-state)"));
         steps += usize::from(stepped != Stepped::Idle);
         if let Some(last) = vm.live_image_last().filter(|last| Some(last.generation) != previous) {
-            return (steps, json!({"file": last.path, "generation": last.generation}));
+            return (steps, last.clone());
         }
         assert!(start.elapsed() < Duration::from_mins(1), "no image: {}", eval(vm, "(romacs--live-image-state)"));
     }
 }
 
-/// A child of this test binary in ROLE.
-fn child(role: &str, image: &Json) -> Command {
+/// Run a child of this test binary in ROLE, handed the image WRITTEN as a
+/// worker is: on the socket that is its standard input, queued before it
+/// starts. Its output.
+fn child(role: &str, written: &Written, tz: Option<&str>) -> std::process::Output {
+    use std::os::fd::AsFd;
+    let (ours, theirs) = romacs_vm::host::socketpair().unwrap();
+    let file = match &written.image {
+        Published::File(path) => std::fs::File::open(path).unwrap(),
+        Published::Private(file) => file.try_clone().unwrap(),
+    };
+    romacs_vm::isolate_hand_live_image(ours.as_fd(), written.generation, file.as_fd()).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", NAME, "--nocapture", "--test-threads=1"]).env(ROLE, role).env("ROMACS_LIVE_IMAGE", image.to_string());
-    command
+    let image = json!({"generation": written.generation});
+    command.args(["--exact", NAME, "--nocapture", "--test-threads=1"]).env(ROLE, role).env("ROMACS_LIVE_IMAGE", image.to_string())
+        .stdin(std::process::Stdio::from(theirs));
+    if let Some(tz) = tz {
+        command.env("TZ", tz);
+    }
+    let output = command.output().unwrap();
+    drop(ours);
+    output
+}
+
+/// Whether the session still holds the image WRITTEN: its file is there,
+/// or someone but this test holds its private descriptor.
+fn held(written: &Written) -> bool {
+    match &written.image {
+        Published::File(path) => path.exists(),
+        Published::Private(file) => std::sync::Arc::strong_count(file) > 1,
+    }
+}
+
+/// The worker's side of IMAGE: taken from the socket on standard input as
+/// a worker takes it, mapped as a worker maps it, and its VM restored.
+fn restored(image: &Json) -> Vm {
+    use std::os::fd::AsFd;
+    let generation = u32::try_from(image["generation"].as_u64().unwrap()).unwrap();
+    let key = romacs_vm::world::save::live_key(&WORLD, generation);
+    let socket = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
+    let file = romacs_vm::isolate_take_live_image(socket.as_fd(), generation).unwrap().expect("the image queued first");
+    assert!(romacs_vm::isolate_take_live_image(socket.as_fd(), generation).unwrap().is_none(), "one image is handed");
+    // Darwin's adoption checks the key of the copy it maps.
+    #[cfg(target_os = "macos")]
+    assert_eq!(arena::adopt_live(&file, &key), arena::Restore::Mapped);
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(arena::image_key(&file), Some(key), "the image of this world at this generation");
+        assert_eq!(arena::adopt(&file), arena::Restore::Mapped);
+    }
+    romacs_vm::world::image::restore::<()>(&key).unwrap().0
 }
 
 /// The worker's side: adopt the image, as a worker would, and say what it
 /// holds.
 fn adopt(image: &Json) {
-    let file = std::fs::File::open(image["file"].as_str().unwrap()).unwrap();
-    assert_eq!(arena::adopt(&file), arena::Restore::Mapped);
-    let generation = u32::try_from(image["generation"].as_u64().unwrap()).unwrap();
-    let key = romacs_vm::world::save::live_key(&WORLD, generation);
-    let (mut vm, ()) = romacs_vm::world::image::restore::<()>(&key).unwrap();
+    let mut vm = restored(image);
     // As the image holds it, before this process makes its own state.
     let counts = counts(&vm);
     vm.live_reinit();
@@ -152,11 +196,7 @@ fn adopt(image: &Json) {
 /// A worker adopting an image captured while memory profiling was on must
 /// restore with profiling off and enter closures cleanly on the fast path.
 fn adopt_profiled(image: &Json) {
-    let file = std::fs::File::open(image["file"].as_str().unwrap()).unwrap();
-    assert_eq!(arena::adopt(&file), arena::Restore::Mapped);
-    let generation = u32::try_from(image["generation"].as_u64().unwrap()).unwrap();
-    let key = romacs_vm::world::save::live_key(&WORLD, generation);
-    let (mut vm, ()) = romacs_vm::world::image::restore::<()>(&key).unwrap();
+    let mut vm = restored(image);
     vm.live_reinit();
     let out = eval(
         &mut vm,
@@ -199,7 +239,7 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     let (steps, image) = pass(&mut vm, Duration::ZERO);
     assert!(steps > 10, "a pass in steps: {steps}");
     assert_eq!(counts(&vm), before, "the VM is as it was after a pass");
-    let output = child("adopt", &image).env("TZ", "GMT0").output().unwrap();
+    let output = child("adopt", &image, Some("GMT0"));
     assert_eq!(eval(&mut vm, "(car (current-time-zone 0))"), "19800", "the session keeps its override");
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{text}{}", String::from_utf8_lossy(&output.stderr));
@@ -242,9 +282,9 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     ask(&mut vm, &dir);
     let (_, next) = pass(&mut vm, Duration::from_millis(1));
     eval(&mut vm, "(profiler-memory-stop)");
-    assert!(next["generation"].as_u64() > image["generation"].as_u64());
-    assert!(Path::new(image["file"].as_str().unwrap()).exists(), "the image before the last is kept");
-    let profiled = child("adopt_profiled", &next).output().unwrap();
+    assert!(next.generation > image.generation);
+    assert!(held(&image), "the image before the last is kept");
+    let profiled = child("adopt_profiled", &next, None);
     let profiled_text = String::from_utf8_lossy(&profiled.stdout);
     assert!(profiled.status.success(), "{profiled_text}{}", String::from_utf8_lossy(&profiled.stderr));
     let profiled_out = profiled_text
@@ -254,8 +294,12 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     assert_eq!(profiled_out, "(nil 42 42)");
     ask(&mut vm, &dir);
     let (_, third) = pass(&mut vm, Duration::from_millis(1));
-    assert!(!Path::new(image["file"].as_str().unwrap()).exists() && Path::new(next["file"].as_str().unwrap()).exists(),
-            "two images are kept: {third}");
+    assert!(!held(&image) && held(&next), "two images are kept: {third:?}");
+    // Darwin's are private memory: nothing of the session's is written to
+    // the images directory.
+    if cfg!(target_os = "macos") {
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|entry| !entry.file_name().to_string_lossy().starts_with("live-")));
+    }
     eval(&mut vm, "(delete-process live-sleeper)");
     drop(vm);
     // One save arena a process: the next VM's passes after this one's.
@@ -282,5 +326,7 @@ fn due(dir: &Path) {
     assert!(vm.live_image_due().is_some_and(|left| left > Duration::from_secs(20)), "due once the delay has passed");
 }
 
+// Linux's: a resumed session is captured into sealed memfds.
+#[cfg(target_os = "linux")]
 #[path = "support/resume.rs"]
 mod resume;

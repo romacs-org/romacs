@@ -270,3 +270,31 @@ fn disconnected_datagram_is_a_dead_peer() {
     let error = std::io::Error::from_raw_os_error(libc::EDESTADDRREQ);
     assert!(matches!(peer::send_error(&error), FreezeError::PeerGone));
 }
+
+/// A live image handed at spawn is the first packet on the worker's socket,
+/// taken without waiting; nothing queued is a world boot; a first packet
+/// that is no image of the generation asked for is an error, never skipped.
+#[test]
+fn a_handed_live_image_is_taken_whole_or_refused() {
+    use std::io::{Read, Seek, Write};
+    let mut image = tempfile::tempfile().unwrap();
+    image.write_all(b"image bytes").unwrap();
+    let (ours, theirs) = crate::host::socketpair().unwrap();
+    hand_live_image(ours.as_fd(), 7, image.as_fd()).unwrap();
+    let mut handed = take_live_image(theirs.as_fd(), 7).unwrap().expect("the queued image");
+    let mut bytes = Vec::new();
+    handed.rewind().unwrap();
+    handed.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"image bytes");
+    assert!(take_live_image(theirs.as_fd(), 7).unwrap().is_none(), "nothing more is queued");
+
+    let refused = |packet: &[u8], fd: Option<BorrowedFd<'_>>| {
+        let (ours, theirs) = crate::host::socketpair().unwrap();
+        crate::host::send_packet(ours.as_fd(), packet, fd, || Ok(false)).unwrap();
+        take_live_image(theirs.as_fd(), 7).unwrap_err()
+    };
+    assert!(refused(b"romacs-live-image\n6", Some(image.as_fd())).contains("generation 7"), "a stale generation");
+    assert!(refused(b"romacs-live-image\n7", None).contains("generation 7"), "no descriptor");
+    assert!(refused(&packet(Kind::Job, 1, 0, b"x"), None).contains("generation 7"), "a frame of the spawner's");
+    assert!(refused(&[b'x'; 64], None).contains("larger"), "a packet past the bound");
+}

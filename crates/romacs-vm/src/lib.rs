@@ -160,7 +160,7 @@ mod frozen;
 mod function_codec;
 mod isolate;
 mod keeper;
-pub use isolate::{refuse as isolate_refuse, set_build_id as isolate_set_build_id, worker_socket as isolate_worker_socket};
+pub use isolate::{LIVE_IMAGE_FD as ISOLATE_LIVE_IMAGE_FD, hand_live_image as isolate_hand_live_image, refuse as isolate_refuse, set_build_id as isolate_set_build_id, take_live_image as isolate_take_live_image, worker_socket as isolate_worker_socket};
 mod request_code;
 mod macro_record;
 pub use gc::HeapStats;

@@ -23,8 +23,9 @@ fn live_image_start(cx, dir: Value, world_key: Value) {
 
 // The live images' state: a plist of :asked and :running (t or nil),
 // :abandoned (how many passes ended without an image), :why (why the last
-// did, or nil) and :last, the last image written: a plist of its :file,
-// :at, :generation and :pass, the pass's :steps and their CPU time's
+// did, or nil) and :last, the last image written: a plist of its :file
+// (nil for a :private one, handed to a worker by descriptor), :at,
+// :generation and :pass, the pass's :steps and their CPU time's
 // :cpu-p50-us, :cpu-p99-us and :cpu-max-us.
 defsubr! { name = "romacs--live-image-state", gnu = "romacs:live-image", effect = Reads,
 fn live_image_state(cx) -> Value {

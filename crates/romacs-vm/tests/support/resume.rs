@@ -54,7 +54,7 @@ fn base(socket: &UnixStream) {
     eval(&mut vm, "(setq holder (list nil) table (make-hash-table) finalized 0)");
     ask(&mut vm, dir.path());
     let (_, image) = pass(&mut vm, Duration::from_millis(1));
-    let file = File::open(image["file"].as_str().unwrap()).unwrap();
+    let file = File::open(image.image.file().expect("Linux writes live images as files")).unwrap();
     let key = romacs_vm::world::save::live_key(&WORLD, 1);
     assert_eq!(arena::image_key(&file), Some(key));
     send_all(socket, &[0], &[file.as_fd()]).unwrap();

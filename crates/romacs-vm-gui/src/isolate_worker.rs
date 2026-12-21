@@ -4,6 +4,9 @@
 //! `--live-image FILE GENERATION` too, the live image of its spawner's
 //! session made from that world at that write generation
 //! (lisp/vm/live-image.el), or the world when that image cannot be had;
+//! `--live-image-fd GENERATION` in its place takes that image from the
+//! first packet on FD, queued there by its spawner before it started
+//! (`romacs_vm::isolate_take_live_image`), where images are private memory;
 //! `--source` runs the GNU loadup chain from source, `--bare` is a VM with
 //! `*scratch*` current and the Lisp prelude alone (`Vm::bare_worker`);
 //! `--compiled-store DIR` loads compiled Lisp from the store its spawner
@@ -12,7 +15,16 @@
 use romacs_vm::Vm;
 use std::path::PathBuf;
 
-enum Boot { World(PathBuf, [u8; 32]), Live { image: PathBuf, generation: u32, store: PathBuf, key: [u8; 32] }, Source, Bare }
+enum Boot { World(PathBuf, [u8; 32]), Live { image: LiveImage, generation: u32, store: PathBuf, key: [u8; 32] }, Source, Bare }
+
+/// Where a live image boot finds its image.
+#[derive(Debug, PartialEq, Eq)]
+enum LiveImage {
+    /// A file, opened by name (`--live-image`).
+    File(PathBuf),
+    /// Handed by descriptor on the worker's socket (`--live-image-fd`).
+    Handed,
+}
 
 /// HEX, 64 hexadecimal digits, as a key.
 fn key(hex: &str) -> Result<[u8; 32], String> {
@@ -40,7 +52,11 @@ fn parse(args: Vec<String>) -> Result<Start, String> {
             "--live-image" => {
                 let file = PathBuf::from(args.next().ok_or("missing live image")?);
                 let generation = args.next().ok_or("missing generation")?.parse::<u32>().map_err(|e| e.to_string())?;
-                live = Some((file, generation));
+                if live.replace((LiveImage::File(file), generation)).is_some() { return Err("one live image at most".into()); }
+            }
+            romacs_vm::ISOLATE_LIVE_IMAGE_FD => {
+                let generation = args.next().ok_or("missing generation")?.parse::<u32>().map_err(|e| e.to_string())?;
+                if live.replace((LiveImage::Handed, generation)).is_some() { return Err("one live image at most".into()); }
             }
             "--compiled-store" => compiled = Some(PathBuf::from(args.next().ok_or("missing compiled store")?)),
             "--source" => boot = Some(Boot::Source),
@@ -96,7 +112,7 @@ fn boot_vm(boot: Boot, socket: std::os::fd::OwnedFd) -> Result<(Vm, &'static str
             Ok((vm, _carry)) => Ok((world_ready(*vm)?, "world", socket)),
             Err(reason) => refused(socket, format!("isolate world unavailable: {reason}")),
         },
-        Boot::Live { image, generation, store, key } => match super::world::map_live(&image, &romacs_vm::world::save::live_key(&key, generation)) {
+        Boot::Live { image, generation, store, key } => match map_live(image, generation, &key, &socket)? {
             Ok(()) => match super::world::restore_live(&key, generation) {
                 Ok(vm) => Ok((live_ready(*vm)?, "live", socket)),
                 // Mapped, the image is this process's: it cannot adopt its
@@ -111,6 +127,22 @@ fn boot_vm(boot: Boot, socket: std::os::fd::OwnedFd) -> Result<(Vm, &'static str
             }
         },
     }
+}
+
+/// Map IMAGE, the live image of world KEY at GENERATION: opened by name, or
+/// taken from SOCKET where its spawner queued it. Why not, before anything
+/// is mapped: nothing handed, or no image of that world at that generation.
+/// An error for a first packet on SOCKET that is no such image.
+fn map_live(image: LiveImage, generation: u32, key: &[u8; 32], socket: &std::os::fd::OwnedFd) -> Result<Result<(), String>, String> {
+    use std::os::fd::AsFd;
+    let live = romacs_vm::world::save::live_key(key, generation);
+    Ok(match image {
+        LiveImage::File(file) => super::world::map_live(&file, &live),
+        LiveImage::Handed => match romacs_vm::isolate_take_live_image(socket.as_fd(), generation)? {
+            Some(handed) => super::world::map_live_file(&handed, &live),
+            None => Err("no live image was handed".into()),
+        },
+    })
 }
 
 /// REASON said to the spawner on SOCKET, and returned.
@@ -172,8 +204,14 @@ mod tests {
         // A live image's worker is given the world it falls back to.
         let start = parse(args(&["--isolate", "0", "--live-image", "/i", "3", "--world", "/w", &key])).unwrap();
         assert!(matches!(start.boot, Boot::Live { ref image, generation: 3, ref store, key: k }
-                         if image == std::path::Path::new("/i") && store == std::path::Path::new("/w") && k == [0xab; 32]));
+                         if *image == LiveImage::File("/i".into()) && store == std::path::Path::new("/w") && k == [0xab; 32]));
         assert!(parse(args(&["--isolate", "0", "--live-image", "/i", "3", "--source"])).is_err());
+        // One handed on the socket, where images are private memory.
+        let start = parse(args(&["--isolate", "0", "--world", "/w", &key, "--live-image-fd", "4"])).unwrap();
+        assert!(matches!(start.boot, Boot::Live { image: LiveImage::Handed, generation: 4, .. }));
+        assert!(parse(args(&["--isolate", "0", "--live-image-fd", "4", "--bare"])).is_err());
+        assert!(parse(args(&["--isolate", "0", "--world", "/w", &key, "--live-image-fd", "4", "--live-image", "/i", "4"])).is_err());
+        assert!(parse(args(&["--isolate", "0", "--world", "/w", &key, "--live-image-fd"])).is_err());
         assert!(parse(args(&["--isolate", "0", "--bare", "--compiled-store"])).is_err());
     }
 }

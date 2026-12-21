@@ -68,14 +68,16 @@ impl Leaf<'_> {
         ])
     }
 
-    /// WRITTEN as a plist: its file, time, generation and pass.
+    /// WRITTEN as a plist: its file (nil for a private image, :private t,
+    /// which a worker receives by descriptor), time, generation and pass.
     fn written_plist(&mut self, written: &crate::world::save::Written) -> Value {
         let pass = &written.pass;
         let [p50, p99, max] = pass.cpu.map(|us| count(u64::from(us)));
         let pass = self.plist(&[(":steps", count(pass.steps as u64)), (":cpu-p50-us", p50), (":cpu-p99-us", p99), (":cpu-max-us", max)]);
-        let file = self.string(&written.path.to_string_lossy());
+        let file = written.image.file().map_or(Value::NIL, |path| self.string(&path.to_string_lossy()));
+        let private = Value::from_bool(file == Value::NIL);
         let at = written.at.duration_since(std::time::UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64());
         let at = self.float(at);
-        self.plist(&[(":file", file), (":at", at), (":generation", count(u64::from(written.generation))), (":pass", pass)])
+        self.plist(&[(":file", file), (":private", private), (":at", at), (":generation", count(u64::from(written.generation))), (":pass", pass)])
     }
 }
