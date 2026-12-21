@@ -391,7 +391,7 @@ fn write(copy: Copy, asked: &Asked, generation: u32, replaced: Option<PathBuf>, 
     // Off a busy machine's CPUs while the session's threads want them: a
     // profile on a saturated host saw the session's threads wait on the run
     // queue behind the writer.
-    crate::host::lower_priority(crate::host::Priority::Idle);
+    crate::host::lower_thread_priority(crate::host::Priority::Idle);
     let published = publish(copy, &asked.dir, generation, live_key(&asked.world, generation), sweep);
     drop(closing);
     let image = published?;

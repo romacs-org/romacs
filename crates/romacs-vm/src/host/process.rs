@@ -144,19 +144,30 @@ pub enum Priority {
     Worker,
 }
 
-/// Lower the calling thread to PRIORITY; the threads and processes it
-/// starts afterwards inherit it, so a process calls it at the start of
-/// main. Best effort.
-// HOST(escape): lowers this thread's niceness and I/O class, which its children inherit: no inverse
+/// Lower this process to PRIORITY: called at the start of main, whose
+/// threads and children inherit it. Best effort.
+// HOST(escape): lowers this process's niceness and I/O class, which its children inherit: no inverse
 pub fn lower_priority(priority: Priority) {
-    const IOPRIO_CLASS_BE: libc::c_long = 2;
-    const IOPRIO_CLASS_IDLE: libc::c_long = 3;
-    let (nice, io) = match priority {
-        Priority::Idle => (19, IOPRIO_CLASS_IDLE << 13),
-        Priority::Worker => (10, (IOPRIO_CLASS_BE << 13) | 7),
-    };
-    let _ = rustix::process::setpriority_process(None, nice);
-    sys::set_io_priority(io);
+    let _ = rustix::process::setpriority_process(None, niceness(priority));
+    sys::step_back(priority);
+}
+
+/// Lower the calling thread alone to PRIORITY. Best effort. Niceness is a
+/// thread's on Linux and the whole process's on macOS, where a thread has a
+/// quality of service instead.
+// HOST(escape): lowers this thread's priority, which what it starts inherits: no inverse
+pub fn lower_thread_priority(priority: Priority) {
+    #[cfg(target_os = "linux")]
+    lower_priority(priority);
+    #[cfg(target_os = "macos")]
+    sys::step_thread_back(priority);
+}
+
+fn niceness(priority: Priority) -> i32 {
+    match priority {
+        Priority::Idle => 19,
+        Priority::Worker => 10,
+    }
 }
 
 /// Name the calling thread NAME (the kernel keeps 15 bytes). On a

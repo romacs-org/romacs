@@ -244,7 +244,7 @@ pub(crate) fn close_save() {
     // HOST(pure): starts a thread of this process, no outside resource (rule 5)
     let reset = std::thread::Builder::new().name("romacs-save-arena".into()).spawn(move || {
         // As the writer's: the session's threads first.
-        crate::host::lower_priority(crate::host::Priority::Idle);
+        crate::host::lower_thread_priority(crate::host::Priority::Idle);
         let emptied = drop_pages(base, HEADER_BYTES, used - base);
         *self::hold() = Hold::Free { emptied };
     });
