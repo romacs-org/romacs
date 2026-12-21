@@ -18,6 +18,36 @@ HINT = "lisp/session/b.el:3: hint: in k: `syntax-ppss': served another way"
 
 
 class EnvironmentTest(unittest.TestCase):
+    def installed_environment(self, file, root=lint.ROOT, **overrides):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(lint.os.environ, overrides, clear=True):
+            binary = Path(tmp) / 'bin/romacs-vm-gui'
+            binary.with_suffix('.worlds').mkdir(parents=True)
+            options = ['--root', str(lint.ROOT)] if root != lint.ROOT else []
+            with patch.object(lint.subprocess, 'run') as run:
+                run.return_value = lint.subprocess.CompletedProcess([], 0, 'romacs-lint: 1 file, 0 errors', '')
+                lint.lint_each(binary, options, [file], 10, root)
+                return run.call_args.kwargs['env']
+
+    def test_checkout_and_base_copy_start_with_the_lisp_the_linter_will_search(self):
+        for root in (lint.ROOT, Path('/tmp/base-copy')):
+            with self.subTest(root=root):
+                env = self.installed_environment(root / 'lisp/languages/lean/lean-goal.el', root)
+                self.assertEqual(env.get('ROMACS_LISP_DIR'), str(lint.ROOT / 'lisp'))
+                self.assertNotIn('ROMACS_RUNTIME_ROOT', env)
+
+    def test_external_file_keeps_the_installed_lisp(self):
+        env = self.installed_environment(Path('/tmp/extension.el'))
+        self.assertNotIn('ROMACS_RUNTIME_ROOT', env)
+        self.assertNotIn('ROMACS_LISP_DIR', env)
+
+    def test_checkout_respects_each_explicit_runtime_setting(self):
+        for runtime, lisp in (('/runtime', None), (None, '/lisp'), ('/runtime', '/lisp')):
+            with self.subTest(runtime=runtime, lisp=lisp):
+                settings = {'ROMACS_RUNTIME_ROOT': runtime, 'ROMACS_LISP_DIR': lisp}
+                overrides = {key: value for key, value in settings.items() if value}
+                env = self.installed_environment(lint.ROOT / 'lisp/projects/project.el', **overrides)
+                self.assertEqual({key: env.get(key) for key in settings}, settings)
+
     def test_installed_host_discovers_its_runtime_unless_explicit(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(lint.os.environ, {}, clear=True):
             binary = Path(tmp) / 'bin/romacs-vm-gui'

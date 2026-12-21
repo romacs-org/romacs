@@ -24,8 +24,9 @@ the base gives no result for has every finding counted new. Exit 1 when an
 error or a warning is shown, else 2 when a file was left unjudged (the check
 is incomplete, never passed), else 0.
 
-An installed host (one beside its `romacs-vm-gui.worlds`) restores its batch
-world, so a run takes about a second; a build's host boots from source.
+Installed hosts use the checkout's Lisp for checkout files and base copies
+unless ROMACS_RUNTIME_ROOT or ROMACS_LISP_DIR is set. They can restore their
+batch world when the Lisp tree matches.
 """
 import argparse
 from collections import Counter
@@ -58,16 +59,18 @@ def merge_base(root, trunk):
     return found.stdout.strip() if found.returncode == 0 else None
 
 
-def environment(binary, home):
-    """The host's environment: a private HOME, and its installation's world when it has one."""
+def environment(binary, home, *, checkout=False):
+    """Give the host a private HOME and the Lisp tree it will search."""
     env = {k: v for k, v in os.environ.items() if k not in SCRUBBED}
     env.update(HOME=str(home), TMPDIR=str(home))
     for key in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME'):
         directory = home / key.lower()
         directory.mkdir()
         env[key] = str(directory)
-    # An installed host finds share/romacs beside bin/ or a tree around the executable.
-    if not (binary.parent / (binary.name + '.worlds')).is_dir():
+    # Lint prepends the checkout to load-path, even for a base copy. Start
+    # with those same libraries, leaving runtime discovery to the host.
+    installed = (binary.parent / (binary.name + '.worlds')).is_dir()
+    if not installed or (checkout and 'ROMACS_RUNTIME_ROOT' not in env):
         env.setdefault('ROMACS_LISP_DIR', str(ROOT / 'lisp'))
     return env
 
@@ -181,8 +184,8 @@ def named_from(line, home, root):
     return path + line[len(found['file']):]
 
 
-def lint(binary, arguments, timeout, root=ROOT):
-    """Run the host's lint with ARGUMENTS in a private home, its working
+def lint(binary, options, file, timeout, root=ROOT):
+    """Run the host's lint on FILE with OPTIONS in a private home, its working
     directory too: (STATUS, OUTPUT, ERRORS), each finding's file given from
     ROOT. The lint loads the file it judges, which may be the lint itself in
     another version, so the launcher, not the Lisp, says where a file is.
@@ -192,7 +195,8 @@ def lint(binary, arguments, timeout, root=ROOT):
     command = [str(binary), '-Q', '--batch', '-l', str(lisp_layout.library(ROOT, 'romacs-lint')), '-f', 'romacs-lint-batch']
     with tempfile.TemporaryDirectory(prefix='romacs-lint-') as home:
         try:
-            done = subprocess.run(command + arguments, env=environment(binary, Path(home)), cwd=home,
+            env = environment(binary, Path(home), checkout=Path(file).is_relative_to(root))
+            done = subprocess.run([*command, *options, str(file)], env=env, cwd=home,
                                   capture_output=True, text=True, errors='replace', timeout=timeout)
         except subprocess.TimeoutExpired:
             return None, '', f'no result within {timeout:g}s\n', 'timeout'
@@ -211,7 +215,7 @@ def lint_each(binary, options, files, timeout, root=ROOT, jobs=4):
     if not files:
         return [], ''
     with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(files)))) as pool:
-        runs = list(pool.map(lambda file: lint(binary, [*options, str(file)], timeout, root), files))
+        runs = list(pool.map(lambda file: lint(binary, options, file, timeout, root), files))
     errors = ''.join(errors for _, _, errors, _ in runs)
     return [findings(output) if cause is None else cause for _, output, _, cause in runs], errors
 
