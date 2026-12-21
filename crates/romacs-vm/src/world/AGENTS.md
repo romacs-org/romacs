@@ -7,8 +7,8 @@ World builds, capture and restore, and idle copies for workers
   from the save arena only inside a step, on the VM's thread. Anything that
   runs between two steps (a call, an allocation, a collection, a function
   definition) abandons the pass and drops its arena whole.
-- Schedule a live image only where memory files can back the save arena.
-  Elsewhere workers start from the world.
+- Keep private worker snapshots in memory. Darwin copies its anonymous
+  save arena into unlinked shared memory for the worker.
 - When an image is due is native and allocates nothing: idle for the
   delay and a feature loaded since the last image; one refused as it began
   is tried again only after a collection. Lisp runs only as a pass begins,

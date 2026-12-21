@@ -127,7 +127,7 @@ fn fits(image: &Header, size: i64) -> bool {
 /// only of a file whose size no peer can change, as a copy from one that
 /// shrank would fault.
 fn live_source(fd: BorrowedFd<'_>, stat: &rustix::fs::Stat) -> Result<map::Shared, Restore> {
-    if !super::sys::fixed_size(stat) {
+    if !romacs_record::is_fixed(fd) {
         return Err(Restore::Format);
     }
     let len = usize::try_from(stat.st_size).map_err(|_| Restore::Format)?;
@@ -328,7 +328,7 @@ fn an_image_must_fill_its_file_and_fit_its_address_window() {
 
 #[cfg(test)]
 mod live {
-    use super::super::{sys, write};
+    use super::super::write;
     use super::{Header, MAGIC, WINDOW, admits, live_source, map};
     use std::os::fd::AsFd;
 
@@ -351,7 +351,7 @@ mod live {
         let page = map::os_page();
         let (len, data, key) = (4 * page, 2 * page + 64, [9; 32]);
         let source = image(len, data, key);
-        let shm = sys::shared_memory(len).unwrap();
+        let shm = romacs_record::fixed_file(len as u64).unwrap();
         // UNSAFE(the writers take raw arena addresses)
         // SAFETY: SOURCE's bytes are this test's, and nothing writes them.
         unsafe { write::copy_mapped(source.as_ptr() as usize, write::touched(source.as_ptr() as usize, source.as_ptr() as usize + data, len), shm.as_fd(), len) }.unwrap();

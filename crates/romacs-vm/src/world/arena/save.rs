@@ -356,7 +356,7 @@ pub unsafe fn write_live(fields: ImageFields) -> std::io::Result<std::fs::File> 
     let backing = backing();
     let Some(backing) = backing.as_ref() else { return Err(std::io::Error::other("no save arena is open")) };
     let image = settle(backing, fields)?;
-    let out = super::sys::live_file(image.len)?;
+    let out = romacs_record::fixed_file(image.len as u64)?;
     match backing {
         Backing::File(fd) => super::write::copy_extents(fd.as_fd(), out.as_fd(), image.len)?,
         // UNSAFE(raw arena bytes, some never initialized, leave by a raw copy)
@@ -378,9 +378,11 @@ fn a_live_image_is_published_in_a_fresh_memory_file_of_its_length() {
     let held = SAVE_ARENA.published().map(|arena| (arena.base, arena.reserve));
     close_save();
     let file = published.unwrap();
-    let len = usize::try_from(file.metadata().unwrap().len()).unwrap();
+    // HOST(rustix::file, pure): inspect the published image size and link count
+    let stat = rustix::fs::fstat(&file).unwrap();
+    let len = usize::try_from(stat.st_size).unwrap();
     assert!(len > 0 && len.is_multiple_of(map::os_page()) && held.is_some_and(|(_, reserve)| len < reserve));
     assert_eq!(super::restore::image_key(&file), Some([5; 32]));
     // No name anywhere: a memfd has no directory entry.
-    assert!(rustix::fs::fstat(&file).unwrap().st_nlink <= 1);
+    assert!(stat.st_nlink <= 1);
 }

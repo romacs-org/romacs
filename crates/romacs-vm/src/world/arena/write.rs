@@ -159,7 +159,7 @@ pub(super) unsafe fn write_raw(base: usize, data: usize, to: BorrowedFd<'_>, len
     let mut done = 0;
     while done < data {
         let at = libc::off_t::try_from(done).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-        // HOST(libc::pwrite, thread, escape): writes an explicit session image file the caller opened
+        // HOST(thread, escape): writes an explicit session image file the caller opened
         // UNSAFE(a slice of arena bytes would read padding no value initialized; the kernel reads them)
         // SAFETY: BASE+DONE..BASE+DATA is readable by the contract.
         let n = unsafe { libc::pwrite(to.as_raw_fd(), (base + done) as *const libc::c_void, data - done, at) };

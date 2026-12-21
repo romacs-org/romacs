@@ -4,7 +4,7 @@ use std::os::fd::{BorrowedFd, OwnedFd};
 
 /// World mappings require a supported 64-bit address layout.
 #[must_use]
-pub fn images_possible() -> bool {
+pub const fn images_possible() -> bool {
     cfg!(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))
 }
 
@@ -13,95 +13,12 @@ pub(super) const MEMORY_FILES: bool = cfg!(target_os = "linux");
 
 /// Whether live images can be made here (`save::saves_possible`): where
 /// world images can, the save arena being memory on both.
-pub(super) const LIVE_SAVES: bool = cfg!(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")));
+pub(super) const LIVE_SAVES: bool = images_possible();
 
 /// Whether a live image is restored by copying it out of a shared mapping
 /// (`restore::adopt_live`): where a memory file cannot be mapped private,
 /// as Darwin's POSIX shared memory cannot (`EINVAL`).
 pub(super) const LIVE_COPIES: bool = cfg!(target_os = "macos");
-
-/// A fresh unlinked memory file of exactly LEN bytes for a live image
-/// (`save::write_live`): a memfd here, written by the kernel.
-#[cfg(target_os = "linux")]
-pub(super) fn live_file(len: usize) -> std::io::Result<OwnedFd> {
-    let fd = memory_file(c"romacs-live-image")?;
-    // HOST(rustix::file, pure): in-process memory: sizing the live image's unlinked memory file
-    rustix::fs::ftruncate(&fd, len as u64)?;
-    Ok(fd)
-}
-
-/// A fresh unlinked POSIX shared memory object of exactly LEN bytes for a
-/// live image (`save::write_live`): Darwin has no memfd, and its shared
-/// memory takes one size only, so it is sized once here.
-#[cfg(target_os = "macos")]
-pub(super) fn live_file(len: usize) -> std::io::Result<OwnedFd> {
-    shared_memory(len)
-}
-
-/// A fresh POSIX shared memory object of exactly LEN bytes, close-on-exec
-/// (`shm_open` sets `FD_CLOEXEC`), whose name exists only between its open
-/// and its unlink. Nothing on disk. Compiled everywhere so Linux tests the
-/// path Darwin takes.
-#[cfg_attr(all(target_os = "linux", not(test)), expect(dead_code, reason = "Darwin's live image file; Linux tests it"))]
-pub(super) fn shared_memory(len: usize) -> std::io::Result<OwnedFd> {
-    use std::os::fd::FromRawFd;
-    const PREFIX: &[u8] = b"/romacs-live-";
-    const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-    // Darwin allows 31 bytes of name: the prefix and 16 random letters.
-    let mut name = [0_u8; 30];
-    for _ in 0..8 {
-        let mut entropy = [0_u8; 16];
-        if !random(&mut entropy) {
-            return Err(std::io::Error::other("no entropy for a live image name"));
-        }
-        name[..PREFIX.len()].copy_from_slice(PREFIX);
-        for (slot, byte) in name[PREFIX.len()..29].iter_mut().zip(entropy) {
-            *slot = ALPHABET[usize::from(byte & 31)];
-        }
-        name[29] = 0;
-        let flags = libc::O_CREAT | libc::O_EXCL | libc::O_RDWR;
-        // HOST(libc::shm_open, acquisition): a live image's private shared memory, unlinked below
-        // UNSAFE(rustix's shm is not a feature of this crate, and Darwin's shm_open is variadic)
-        // SAFETY: NAME is NUL-terminated; the mode is passed as c_uint, which
-        // is mode_t on Linux and the promoted variadic argument on Darwin.
-        let raw = unsafe { libc::shm_open(name.as_ptr().cast(), flags, 0o600 as libc::c_uint) };
-        if raw < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.raw_os_error() == Some(libc::EEXIST) {
-                continue;
-            }
-            return Err(error);
-        }
-        // UNSAFE(a descriptor from a libc call is adopted unsafely)
-        // SAFETY: shm_open returned a fresh descriptor this call alone owns.
-        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        // HOST(libc::shm_unlink, escape): drop the name before anything is written
-        // UNSAFE(as shm_open's)
-        // SAFETY: NAME is NUL-terminated.
-        if unsafe { libc::shm_unlink(name.as_ptr().cast()) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        // HOST(rustix::file, pure): the one size Darwin's shared memory takes
-        rustix::fs::ftruncate(&fd, len as u64)?;
-        return Ok(fd);
-    }
-    Err(std::io::Error::from_raw_os_error(libc::EEXIST))
-}
-
-/// Whether FD's file keeps the size STAT gives it: Darwin's shared memory,
-/// which has no file type and takes one size only. A file a peer may still
-/// shrink could fault a copy from it.
-#[cfg(target_os = "macos")]
-pub(super) fn fixed_size(stat: &rustix::fs::Stat) -> bool {
-    rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Unknown
-}
-
-/// Linux copies no live image from a shared mapping (`LIVE_COPIES`); a
-/// regular file of the right size passes for tests.
-#[cfg(target_os = "linux")]
-pub(super) fn fixed_size(stat: &rustix::fs::Stat) -> bool {
-    rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::RegularFile
-}
 
 /// Let the system take the whole OS pages of AT..AT+LEN when it needs
 /// them (`MADV_FREE`): they may keep their bytes, so the caller treats
