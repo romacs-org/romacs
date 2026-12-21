@@ -281,3 +281,6 @@ fn due(dir: &Path) {
     eval(&mut vm, "(progn (setq romacs-live-image-idle-delay 30) (romacs--set-idle t) t)");
     assert!(vm.live_image_due().is_some_and(|left| left > Duration::from_secs(20)), "due once the delay has passed");
 }
+
+#[path = "support/resume.rs"]
+mod resume;
