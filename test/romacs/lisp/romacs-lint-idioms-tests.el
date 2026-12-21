@@ -84,6 +84,7 @@
                   "(while xs (setq xs (append (list x) xs)))"
                   "(dolist (x xs) (let ((s x)) (setq s (concat s suffix))))"
                   "(dotimes (i n) (let ((i 0)) (nth i xs)))"
+                  "(dolist (x xs) (let ((next (list x))) (nconc tail next) (setq tail next)))"
                   "(while more (looking-back re (line-beginning-position)))"
                   "(while more (buffer-substring (point) (1+ (point))))"
                   "(while more (let ((start (point))) (forward-line) (buffer-substring start (point))))"))

@@ -1,6 +1,12 @@
 ;;; romacs-lint-complexity.el --- Repeated work in loops -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Inspect original loop syntax without expanding or executing user macros.
+;; Join updates and uses in the nearest loop regardless of their order.
+;; Sequence types and buffer ranges can depend on runtime values, so these
+;; findings are hints for review.
+
 ;;; Code:
 (require 'cl-lib)
 
@@ -62,9 +68,16 @@
                "may rescan the buffer; fix: bound the search or match forward"
              "may copy overlapping ranges; fix: advance the start or extract once"))))
 
-(defun romacs-lint-complexity--walk (form own emit &optional visit test locals)
+(defun romacs-lint-complexity--advance-p (form next)
+  "Does NEXT move the tail to the chunk just linked by FORM?"
+  (and (eq (car form) 'nconc) (symbolp (cadr form))
+       (nth 2 form) (symbolp (nth 2 form)) (null (nthcdr 3 form))
+       (equal next (list 'setq (cadr form) (nth 2 form)))))
+
+(defun romacs-lint-complexity--walk (form own emit &optional visit test locals next)
   "Walk executable FORM with OWN definitions and EMIT.
-VISIT sees the nearest loop's operations, TEST context and LOCALS."
+VISIT sees the nearest loop's operations, TEST context and LOCALS.
+NEXT follows FORM."
   (when (and (consp form) (proper-list-p form))
     (let ((op (car form)))
       (cond
@@ -80,13 +93,14 @@ VISIT sees the nearest loop's operations, TEST context and LOCALS."
               (romacs-lint-complexity--walk (car-safe (cdr-safe binding)) own emit visit test locals))
             (dolist (binding bindings)
               (push (if (consp binding) (car binding) binding) locals)))
-          (dolist (child (cddr form))
-            (romacs-lint-complexity--walk child own emit visit test locals))))
+          (cl-loop for (child after) on (cddr form)
+                   do (romacs-lint-complexity--walk child own emit visit test locals after))))
        (t
-        (when (and visit (not (gethash op own))) (funcall visit form test locals))
+        (when (and visit (not (gethash op own)) (not (romacs-lint-complexity--advance-p form next)))
+          (funcall visit form test locals))
         (when (consp op) (romacs-lint-complexity--walk op own emit visit test locals))
-        (dolist (child (cdr form))
-          (romacs-lint-complexity--walk child own emit visit test locals)))))))
+        (cl-loop for (child after) on (cdr form)
+                 do (romacs-lint-complexity--walk child own emit visit test locals after)))))))
 
 (defun romacs-lint-complexity--body (form own emit visit record)
   "Walk repeated portions of FORM with OWN, EMIT, VISIT and RECORD."
@@ -102,7 +116,7 @@ VISIT sees the nearest loop's operations, TEST context and LOCALS."
         (when (and (eq op 'cl-loop) (memq child '(for as and))
                    (memq (cadr body) '(from upfrom downfrom below to downto upto)))
           (funcall record 'index (car body) op))
-        (romacs-lint-complexity--walk child own emit visit test)
+        (romacs-lint-complexity--walk child own emit visit test nil (car body))
         (setq test (and (eq op 'cl-loop) (memq child '(while until))))))))
 
 (defun romacs-lint-complexity--loop (form own emit)
