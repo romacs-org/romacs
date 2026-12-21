@@ -52,7 +52,9 @@ pub fn inotify_init() -> io::Result<OwnedFd> {
 #[cfg(target_os = "linux")]
 pub fn inotify_add_watch(fd: BorrowedFd<'_>, path: &CStr, mask: u32) -> io::Result<i32> {
     gate(|| format!("inotify watch {}", path.to_string_lossy()))?;
-    rustix::fs::inotify::add_watch(fd, path, rustix::fs::inotify::WatchFlags::from_bits_retain(mask)).map_err(os)
+    let flags = rustix::fs::inotify::WatchFlags::from_bits_retain(mask);
+    // The path's lookup waits for its disk, as an open's does.
+    super::blocking("inotify-add-watch", "acquisition", || rustix::fs::inotify::add_watch(fd, path, flags)).map_err(os)
 }
 
 /// No watch here: ENOSYS.

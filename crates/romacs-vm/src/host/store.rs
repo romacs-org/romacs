@@ -87,7 +87,7 @@ pub fn lock(fd: impl AsFd, how: Flock) -> io::Result<bool> {
         Flock::TryShared => Op::NonBlockingLockShared,
         Flock::TryExclusive => Op::NonBlockingLockExclusive,
     };
-    match rustix::fs::flock(fd, operation) {
+    match blocking("flock", "acquisition", || rustix::fs::flock(fd, operation)) {
         Ok(()) => Ok(true),
         Err(rustix::io::Errno::WOULDBLOCK) if matches!(how, Flock::TryShared | Flock::TryExclusive) => Ok(false),
         Err(error) => Err(error.into()),
@@ -130,8 +130,7 @@ pub fn open_store_file(path: impl AsRef<Path>, how: StoreOpen) -> io::Result<Fil
         StoreOpen::New => { options.write(true).create_new(true); }
         StoreOpen::Append => { options.append(true).create(true); }
     }
-    let file = options.open(path.as_ref())?;
-    regular_and_blocking(file, path.as_ref().display(), how)
+    blocking("open-store", "acquisition", || regular_and_blocking(options.open(path.as_ref())?, path.as_ref().display(), how))
 }
 
 /// Make the world store directory DIR private to its user again (0700),
@@ -142,7 +141,7 @@ pub fn open_store_file(path: impl AsRef<Path>, how: StoreOpen) -> io::Result<Fil
 /// Propagates errors changing the directory mode with `fchmod`.
 // HOST(escape): changes a file's metadata others see
 pub fn make_store_private(dir: &OwnedFd) -> io::Result<()> {
-    rustix::fs::fchmod(dir, rustix::fs::Mode::from_raw_mode(0o700)).map_err(os)
+    blocking("fchmod", "escape", || rustix::fs::fchmod(dir, rustix::fs::Mode::from_raw_mode(0o700))).map_err(os)
 }
 
 /// A world store's directory at PATH, or live images', opened, and with
@@ -160,6 +159,11 @@ pub fn make_store_private(dir: &OwnedFd) -> io::Result<()> {
 /// their permissions. A world build refuses creation with `EPERM`.
 // HOST(acquisition): makes a file or directory name
 pub fn open_store_dir(path: &Path, create: bool) -> io::Result<OwnedFd> {
+    blocking("open-store-dir", "acquisition", || walk_store_dir(path, create))
+}
+
+/// `open_store_dir`'s walk, from `/` down.
+fn walk_store_dir(path: &Path, create: bool) -> io::Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags};
     use std::os::unix::ffi::OsStrExt;
     let fail = |why: String| io::Error::new(io::ErrorKind::PermissionDenied, why);
@@ -218,7 +222,7 @@ pub fn store_dir_is_empty(dir: BorrowedFd<'_>) -> io::Result<bool> {
     let copy = rustix::io::fcntl_dupfd_cloexec(dir, 0).map_err(os)?;
     let mut buffer = Vec::with_capacity(8192);
     let mut entries = rustix::fs::RawDir::new(&copy, buffer.spare_capacity_mut());
-    while let Some(Ok(entry)) = entries.next() {
+    while let Some(Ok(entry)) = blocking("readdir", "pure", || entries.next()) {
         let name = entry.file_name().to_bytes();
         if name != b"." && name != b".." {
             return Ok(false);
@@ -235,7 +239,8 @@ pub fn store_dir_is_empty(dir: BorrowedFd<'_>) -> io::Result<bool> {
 // HOST(pure): reads a world store's regular file or directory, never blocking on what is no file
 #[cfg(target_os = "macos")]
 pub fn store_dir_is_empty(dir: BorrowedFd<'_>) -> io::Result<bool> {
-    for entry in rustix::fs::Dir::read_from(dir).map_err(os)? {
+    let mut entries = blocking("opendir", "pure", || rustix::fs::Dir::read_from(dir)).map_err(os)?;
+    while let Some(entry) = blocking("readdir", "pure", || entries.next()) {
         let entry = entry.map_err(os)?;
         let name = entry.file_name().to_bytes();
         if name != b"." && name != b".." {
@@ -262,8 +267,10 @@ pub fn open_store_file_at(dir: BorrowedFd<'_>, name: &str, how: StoreOpen) -> io
         StoreOpen::Append => OFlags::WRONLY | OFlags::CREATE | OFlags::APPEND,
     };
     let cname = std::ffi::CString::new(name).map_err(io::Error::other)?;
-    let file = File::from(rustix::fs::openat(dir, &*cname, flags, rustix::fs::Mode::from_raw_mode(0o600)).map_err(os)?);
-    regular_and_blocking(file, name, how)
+    blocking("open-store", "acquisition", || {
+        let file = File::from(rustix::fs::openat(dir, &*cname, flags, rustix::fs::Mode::from_raw_mode(0o600)).map_err(os)?);
+        regular_and_blocking(file, name, how)
+    })
 }
 
 /// FILE, once it is a regular file, with `O_NONBLOCK` cleared and, for a
@@ -286,8 +293,9 @@ fn regular_and_blocking(file: File, name: impl std::fmt::Display, how: StoreOpen
 // HOST(pure): reads a world store's regular file or directory, never blocking on what is no file
 pub fn read_store_file(path: impl AsRef<Path>) -> io::Result<String> {
     use std::io::Read;
+    let mut file = open_store_file(path, StoreOpen::Read)?;
     let mut text = String::new();
-    open_store_file(path, StoreOpen::Read)?.read_to_string(&mut text)?;
+    blocking("read-store", "pure", || file.read_to_string(&mut text))?;
     Ok(text)
 }
 
@@ -300,7 +308,8 @@ pub fn read_store_file(path: impl AsRef<Path>) -> io::Result<String> {
 // HOST(acquisition): writes a whole file, creating it when absent (`write-region` to a new file)
 pub fn write_store_file(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
     use std::io::Write;
-    open_store_file(path, StoreOpen::Write { create: true, truncate: true })?.write_all(bytes.as_ref())
+    let mut file = open_store_file(path, StoreOpen::Write { create: true, truncate: true })?;
+    blocking("write-store", "acquisition", || file.write_all(bytes.as_ref()))
 }
 
 /// A memfd holding BYTES, sealed against writing, shrinking and growing
