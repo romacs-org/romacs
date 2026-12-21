@@ -258,10 +258,12 @@ A parent:ID term matches threads directly delegated by session ID."
   (romacs-agent-board--redraw t))
 
 (defun romacs-agent-board--revert (&rest _)
-  "Draw the board again, resetting its window; list transcripts when Settled."
+  "Draw the board again, resetting its window; list transcripts when Settled.
+The store is read again after it paints."
   (setq romacs-agent-board--window-size nil)
   (when romacs-agent-board--settled (romacs-agent-history-list))
-  (romacs-agent-board--redraw t))
+  (romacs-agent-board--redraw t)
+  (romacs-agent-board--refresh-soon (current-buffer)))
 
 (defun romacs-agent-board-close ()
   "Close the agent board drawer or window."
@@ -405,8 +407,10 @@ A parent:ID term matches threads directly delegated by session ID."
        (not noninteractive)))
 
 (defun romacs-agent-board--show ()
-  "Show or refresh the agent board without toggling an open drawer closed."
-  (romacs-agent-know-sessions)
+  "Show or refresh the agent board without toggling an open drawer closed.
+It paints from the sessions known and the last store read, keeping rows
+still drawn, then knows new sessions and reads the store."
+  (unless (romacs-agent-board--after-paint-p) (romacs-agent-know-sessions))
   (let* ((buffer (romacs-agent-board--buffer))
          (drawer (romacs-agent-board--use-drawer-p))
          (action (if drawer
@@ -419,7 +423,8 @@ A parent:ID term matches threads directly delegated by session ID."
     (with-current-buffer buffer
       (setq romacs-agent-board--window-size nil)
       (when romacs-agent-board--settled (romacs-agent-history-list))
-      (romacs-agent-board--render buffer))
+      (romacs-agent-board--render buffer nil t)
+      (romacs-agent-board--refresh-soon buffer))
     (when window
       (set-window-start window (with-current-buffer buffer (point-min)) t)
       (unless (frame-parameter (window-frame window) 'no-accept-focus)

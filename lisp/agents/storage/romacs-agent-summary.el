@@ -155,6 +155,15 @@ unloaded root sessions via `romacs-agent-index-window'."
            (sessions (hash-table-values romacs-agent--sessions)))
       (romacs-agent-summary--entries-of sessions rows))))
 
+(defun romacs-agent-summary-with-rows (rows)
+  "Every loaded session's summary, then those of store ROWS whose sessions
+are not loaded now, as `romacs-agent-summary' lists them: ROWS were read
+earlier (`romacs-agent-index-window'), and nothing is read from disk."
+  (romacs-agent-summary--still)
+  (let ((rows (cl-remove-if (lambda (row) (gethash (car row) romacs-agent--sessions)) rows)))
+    (mapcar (lambda (entry) (romacs-agent-summary--kept nil entry))
+            (romacs-agent-summary--entries-of (hash-table-values romacs-agent--sessions) rows))))
+
 (cl-defmethod romacs-agent-summary--entries (_source id)
   "This editor's own (`romacs-agent-summary--own')."
   (romacs-agent-summary--own id))
