@@ -73,7 +73,7 @@ DECLARED is what the form's source declares dynamic, as returned by
 `romacs-lint-snippet--declared'."
   (romacs-lint-modules-check-top-level form own emit)
   (let ((events (condition-case nil
-                    (romacs-lint-modules-events form own)
+                    (romacs-lint-modules-events form own (and (hash-table-p declared) declared))
                   (wrong-type-argument
                    (funcall emit "malformed" "error" (if (symbolp (car-safe form)) (car-safe form) 'read)
                             "Check binding and assignment syntax. Variable names must be symbols.")
@@ -84,7 +84,7 @@ DECLARED is what the form's source declares dynamic, as returned by
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
         ('accumulator
-         (unless (or (eq declared t) (gethash (cadr event) declared))
+         (unless (eq declared t)
            (funcall emit "special-accumulator" "hint" (cadr event) romacs-lint-binding-message)))
         ('draft-call
          (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit live))
@@ -92,7 +92,7 @@ DECLARED is what the form's source declares dynamic, as returned by
          (romacs-lint-modules-process-buffer (nth 2 event) (nth 3 event) own emit)
          (setq opaque t)
          (funcall emit "unexpanded" "hint" (cadr event) "Macro body unchecked. Keep the idiom. Use tools/romacs-lint for trusted files."))))
-    (when (and name (not opaque))
+    (when (and name (not opaque) (not (eq declared t)))
       (when-let* ((calls (romacs-lint--inner-callees events))
                   ((not (cl-some (lambda (fn) (gethash fn own)) calls)))
                   (hint (romacs-lint--worker-hint form (romacs-lint--call-index (list (cons name calls))))))
@@ -192,7 +192,7 @@ Record live SIGNATURES separately so draft macros retain their walk rules."
 
 (defun romacs-lint-snippet--declared (source file)
   "What SOURCE, parsed as FILE, declares dynamic: a table of the variables
-it `defvar's or `defconst's, as the file lint keeps, or t when its cookie
+its definitions declare, as the file lint keeps, or t when its cookie
 asks for dynamic binding and every `let' binds dynamically."
   (if (equal (romacs-lint--cookie (cdr source)) "nil")
       t
@@ -224,6 +224,8 @@ include :file.  Line numbers refer to top-level forms."
         (romacs-lint-snippet--index (list dep) own))
       (dolist (dep auto)
         (condition-case nil (romacs-lint-snippet--index (list dep) own) (user-error nil)))
+      (romacs-lint-definitions-aliases
+       (cl-loop for file in (append files explicit auto) append (nth 3 file)) own)
       (setq comparisons (romacs-lint-snippet--compare observations own live))
       (dolist (file files)
         (pcase-dolist (`(,_ . ,form) (nth 3 file))

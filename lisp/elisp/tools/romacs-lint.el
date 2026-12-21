@@ -222,15 +222,17 @@ events also carry original calls and unexpanded macro sites."
 
 (defun romacs-lint--loop-let (form)
   "Return a `let' scoped like standard `dolist' or `dotimes' FORM, or nil.
-Only `dotimes' binds its variable around the result.  The caller checks
-that the head is not redefined.  A malformed FORM gives nil."
+A `dotimes' result has a binding of its own, a `dolist' result none.
+The caller checks that the head is not redefined.  A malformed FORM
+gives nil."
   (pcase form
     (`(,(and head (or 'dolist 'dotimes)) (,(and var (pred symbolp)) ,input . ,result) . ,body)
      (when (and (proper-list-p body) (proper-list-p result) (null (cdr result))
                 var (not (eq var t)) (not (keywordp var)))
-       (if (or (null result) (eq head 'dotimes))
-           `(let ((,var ,input)) ,@body ,@result)
-         `(let () (let ((,var ,input)) ,@body) ,@result))))))
+       (let ((loop `(let ((,var ,input)) ,@body)))
+         (cond ((null result) loop)
+               ((eq head 'dotimes) `(let () ,loop (let ((,var 0)) ,@result)))
+               (t `(let () ,loop ,@result))))))))
 
 (defun romacs-lint--walk-application (head form env known special emit)
   "Walk FORM as a call or a recognized draft definition with HEAD."
@@ -253,9 +255,10 @@ that the head is not redefined.  A malformed FORM gives nil."
         (romacs-lint--walk-call form env known special emit)))))
 
 (defun romacs-lint--declared-variables (form into)
-  "Put each variable expanded FORM declares with `defvar' in table INTO."
+  "Put each variable FORM declares dynamic in table INTO.
+A draft FORM still has the macros that expand to `defvar'."
   (when (and (consp form) (proper-list-p form))
-    (if (and (memq (car form) '(defvar defconst)) (symbolp (cadr form)))
+    (if (and (memq (car form) '(defvar defconst defcustom defvar-local)) (symbolp (cadr form)))
         (puthash (cadr form) t into)
       (unless (eq (car form) 'quote)
         (dolist (part form) (romacs-lint--declared-variables part into))))))

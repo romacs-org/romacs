@@ -83,9 +83,76 @@
 
 (ert-deftest romacs-lint-loops-never-expands ()
   "Drafts are walked without running the loop macros."
+  ;; The lint's own source expands on its first run.
+  (romacs-lint-loops-tests--symbols "arity" "(dolist (x xs) (car x 1))")
   (cl-letf (((symbol-function 'macroexpand-all) (lambda (&rest _) (error "Expanded")))
             ((symbol-function 'macroexpand-1) (lambda (&rest _) (error "Expanded"))))
     (should (romacs-lint-loops-tests--symbols "arity" "(dolist (x xs) (car x 1))"))))
+
+;;;; Redefinition and special variables
+
+(ert-deftest romacs-lint-loops-aliased-macro ()
+  "A loop aliased to a macro stays opaque, however the alias is spelled."
+  (dolist (alias '("(defalias 'dolist #'skip)"
+                   "(fset 'dolist (symbol-function 'skip))"
+                   "(define-obsolete-function-alias 'dolist 'skip \"1\")"
+                   "(defalias 'dolist #'hop) (defalias 'hop #'skip)"
+                   "(defalias 'dolist (cons 'macro (lambda (&rest _) nil)))"
+                   "(defalias 'dolist (make-skip))"
+                   "(progn (defalias 'dolist #'skip))"))
+    ;; The macro may follow its alias.
+    (dolist (form (list (concat "(defmacro skip (&rest _) nil)" alias) (concat alias "(defmacro skip (&rest _) nil)")))
+      (let ((code (concat form " (dolist (x xs) (car x 1))")))
+        (ert-info (code)
+          (should-not (romacs-lint-loops-tests--symbols "arity" code))
+          (should (member "dolist" (romacs-lint-loops-tests--symbols "unexpanded" code)))))))
+  ;; The macro may come from a context file.
+  (should-not (cl-find "arity" (plist-get (romacs-lint-sources
+                                           '((nil . "(defalias 'dolist #'skip) (dolist (x xs) (car x 1))"))
+                                           '(("c.el" . "(defmacro skip (&rest _) nil)")))
+                                          :findings)
+                       :key (lambda (item) (plist-get item :rule)) :test #'equal)))
+
+(ert-deftest romacs-lint-loops-aliased-function ()
+  "An alias of a function keeps its target's arity.  Cycles end."
+  (should (equal (romacs-lint-loops-tests--symbols
+                  "arity" "(defun one (x) x) (defalias 'uno #'one) (uno 1 2)")
+                 '("uno")))
+  (should-not (romacs-lint-loops-tests--symbols
+               "arity" "(defun one (x) x) (defalias 'uno #'one) (uno 1)"))
+  (should-not (romacs-lint-loops-tests--symbols "arity" "(defalias 'a #'b) (defalias 'b #'a) (a 1 2)")))
+
+(ert-deftest romacs-lint-loops-trusted-alias ()
+  "The original-source checks of a trusted file respect the alias too."
+  (cl-flet ((findings (&rest forms)
+              (romacs-lint-modules-source-findings (mapcar (lambda (form) (cons 1 form)) forms))))
+    (let ((loop '(dolist (x xs) (mapcar #'cons x))))
+      (should (findings loop))
+      (should-not (findings '(defmacro skip (&rest _) nil) '(defalias 'dolist #'skip) loop)))))
+
+(ert-deftest romacs-lint-loops-accumulator ()
+  "A `dotimes' result reads its own binding, not the one the body grew."
+  (cl-flet ((hints (code) (romacs-lint-loops-tests--symbols "special-accumulator" code)))
+    (should-not (hints "(dotimes (tab-width 3 tab-width) (setq tab-width (1+ tab-width)))"))
+    (should-not (hints "(dolist (tab-width xs tab-width) (setq tab-width (1+ tab-width)))"))
+    (should (hints "(dotimes (tab-width 3) (setq tab-width (1+ tab-width)) (print tab-width))"))))
+
+(ert-deftest romacs-lint-loops-declared-special ()
+  "A loop variable the draft declares special is machine state."
+  (skip-unless (and (fboundp 'isolate-spawn) (fboundp 'romacs--subr-effect)))
+  (cl-flet ((hints (declaration &optional cookie)
+              (cl-loop for item across
+                       (plist-get (romacs-lint-sources
+                                   (list (cons "a.el" (concat ";;; a.el --- a  -*- lexical-binding: " (or cookie "t") " -*-\n" declaration
+                                                              "(defun draft (xs) (dolist (draft-foo xs) (car draft-foo))"
+                                                              " (while xs (setq xs (cdr xs))))"))))
+                                  :findings)
+                       when (equal (plist-get item :rule) "worker-candidate") collect (plist-get item :symbol))))
+    (should (equal (hints "") '("draft")))
+    (should-not (hints "" "nil"))
+    (dolist (declaration '("(defvar draft-foo 8)" "(defvar draft-foo)" "(defconst draft-foo 8)"
+                           "(defcustom draft-foo 8 \"D.\" :type 'integer)" "(defvar-local draft-foo 8)"))
+      (ert-info (declaration) (should-not (hints declaration))))))
 
 (provide 'romacs-lint-loops-tests)
 ;;; romacs-lint-loops-tests.el ends here
