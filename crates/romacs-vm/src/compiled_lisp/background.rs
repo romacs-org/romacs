@@ -16,7 +16,7 @@
 use super::{BACKGROUND, Config, Configured, Path, PathBuf, compile_command, configured, host, lisp_files, store};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, Once, OnceLock};
+use std::sync::{Mutex, MutexGuard, Once, OnceLock, PoisonError};
 use std::time::Duration;
 
 /// How many times as long as a compile took the worker rests after one no
@@ -38,6 +38,11 @@ static MISSES: Mutex<Option<Misses>> = Mutex::new(None);
 struct Misses {
     queue: VecDeque<(PathBuf, Vec<String>)>,
     waiting: std::collections::HashSet<PathBuf>,
+}
+
+/// The files that wait. A panic while one was queued leaves the queue usable.
+fn misses() -> MutexGuard<'static, Option<Misses>> {
+    MISSES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn base() -> std::time::Instant {
@@ -66,7 +71,7 @@ fn idleness() -> Option<Duration> {
 /// PATH was loaded from source on `LOAD_PATH` for want of an artifact: the
 /// worker compiles it first.
 pub(super) fn note_miss(path: &Path, load_path: &[String]) {
-    let mut misses = MISSES.lock().unwrap();
+    let mut misses = misses();
     let Misses { queue, waiting } = misses.get_or_insert_default();
     if waiting.insert(path.to_owned()) {
         queue.push_back((path.to_owned(), load_path.to_vec()));
@@ -133,7 +138,7 @@ fn run(load_path: &[String]) {
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
-        let missed = MISSES.lock().unwrap().as_ref().is_some_and(|misses| !misses.queue.is_empty());
+        let missed = misses().as_ref().is_some_and(|misses| !misses.queue.is_empty());
         match turn(missed, !queue.is_empty(), rested.saturating_duration_since(host::monotonic())) {
             // A miss is compiled whatever the store holds: the load found no
             // artifact whose inputs hold. A candidate only when its key has none.
@@ -154,7 +159,7 @@ fn run(load_path: &[String]) {
 /// The file that has waited longest for its compile, with its load's
 /// `load-path`.
 fn take_miss() -> Option<(PathBuf, Vec<String>)> {
-    let mut misses = MISSES.lock().unwrap();
+    let mut misses = misses();
     let Misses { queue, waiting } = misses.as_mut()?;
     let next = queue.pop_front()?;
     waiting.remove(&next.0);
