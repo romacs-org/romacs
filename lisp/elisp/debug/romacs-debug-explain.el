@@ -22,6 +22,22 @@
       (setq value (cdr value) left (1- left)))
     (and (> left 0) (consp value) (eq symbol (car value)))))
 
+(defun romacs-debug-explain--hook-typo (name)
+  "Suggest a uniquely defined adjacent transposition of hook callback NAME.
+Only probe existing symbols. Never scan or populate the obarray."
+  (when (<= 4 (length name) 48)
+    (let ((i 1) match)
+      (while (and (< i (length name)) (not (eq match t)))
+        (let* ((a (aref name (1- i))) (b (aref name i))
+               (other (and (/= a b)
+                           (intern-soft (concat (substring name 0 (1- i))
+                                                (string b a) (substring name (1+ i))))))
+               (definition (and other (symbol-function other))))
+          (when (or (closurep definition) (subrp definition))
+            (setq match (if match t other))))
+        (setq i (1+ i)))
+      (and match (not (eq match t)) (symbol-name match)))))
+
 (defun romacs-debug-explain--hook (symbol callee arguments)
   "Find a hook passed to CALLEE that actually lists missing SYMBOL."
   (when (memq callee '(run-hooks run-hook-with-args run-hook-with-args-until-success
@@ -50,7 +66,10 @@
       (cond
        (hook
         (list :cause (format "Hook %s lists %s, which has no function definition." hook name)
-              :next (or advice (format "Check the spelling of %s in add-hook and whether its library is loaded." name))
+              :next (or advice
+                        (when-let* ((candidate (romacs-debug-explain--hook-typo name)))
+                          (format "Did you mean %s? Check the callback registered by add-hook." candidate))
+                        (format "Check the spelling of %s in add-hook and whether its library is loaded." name))
               :guide hook))
        ((and (eq symbol (car arguments))
              (memq callee '(mapcar mapc mapcan mapconcat maphash apply funcall)))
@@ -446,7 +465,8 @@ Decline when an initializer or earlier call could explain the failure."
   "Recognize a single lookup feeding nil to CALLEE in FORM."
   (when (and (eq (car-safe form) callee) (consp (cdr form)) (null (cddr form)))
     (let ((input (cadr form)))
-      (when (memq (car-safe input) '(cdr cdr-safe))
+      (when (and (memq (car-safe input) '(cdr cdr-safe))
+                 (consp (cdr input)) (null (cddr input)))
         (setq input (cadr input)))
       (when (and (memq (car-safe input) '(assq assoc alist-get plist-get gethash))
                  (null (nthcdr 6 input))
@@ -466,7 +486,9 @@ Decline when an initializer or earlier call could explain the failure."
     (list :cause (format "In mapconcat, %s failed the sequencep check (%s)."
                          (or where "a callback result or separator") (if value (type-of value) "nil"))
           :next (if where
-                    (format "Use a sequence of characters for %s in mapconcat." where)
+                    (if (and index (numberp value))
+                        "Return a string from the mapconcat callback. Use number-to-string for numbers or format for mixed values."
+                      (format "Use a sequence of characters for %s in mapconcat." where))
                   "Check the mapconcat callback results and the separator. Each must be a sequence of characters.")
           :guide "mapconcat")))
 

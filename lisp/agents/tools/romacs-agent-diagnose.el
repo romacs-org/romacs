@@ -259,6 +259,11 @@ query).")
 of a missing function, else the innermost call on FRAMES but `signal'.
 Evaluated frames print as `fn(args)' so evaluated argument values are
 distinguished from unevaluated forms `(fn args)'."
+  (when (and (eq (car err) 'wrong-type-argument) (eq (cadr err) 'sequencep)
+             (eq (car (romacs-agent-diagnose--frame-parts (car frames))) 'romacs--concat-list)
+             (eq (car (romacs-agent-diagnose--frame-parts (cadr frames))) 'mapconcat))
+    ;; Preview the public call while preserving the complete frame list.
+    (setq frames (cdr frames)))
   (cond
    ((and (eq (car err) 'void-variable) (symbolp (cadr err)))
     (romacs-agent-diagnose--print (cadr err)))

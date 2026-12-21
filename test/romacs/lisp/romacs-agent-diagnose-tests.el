@@ -466,4 +466,18 @@ error and its diagnosis as they were, within their size."
     (should (equal "funcall via (plist-get opts :on-done)" (plist-get data :failingForm)))
     (should-not (plist-get data :frames))))
 
+(ert-deftest romacs-agent-diagnose-tests-lookup-extra-operand ()
+  (dolist (fn '(cdr cdr-safe))
+    (let* ((code (format "(let ((counts '((a . 4))) (i nil)) (1+ (%s (assq 'a counts) (1+ i))))" fn))
+           (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+      (should (equal "1+(nil)" (plist-get data :failingForm)))
+      (should-not (string-search "assq" (plist-get data :nextStep))))))
+
+(ert-deftest romacs-agent-diagnose-tests-public-mapconcat ()
+  (let* ((code "(mapconcat #'identity '(\"a\" 2 \"c\") \",\")")
+         (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+    (should (string-prefix-p "mapconcat(" (plist-get data :failingForm)))
+    (should (equal "romacs--concat-list" (plist-get (car (plist-get data :frames)) :fn)))
+    (should (string-search "number-to-string" (plist-get data :nextStep)))))
+
 ;;; romacs-agent-diagnose-tests.el ends here

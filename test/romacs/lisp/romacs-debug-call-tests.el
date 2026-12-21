@@ -124,4 +124,10 @@
       (should (string-search "current signature: function." (plist-get answer :cause)))
       (should (string-search "argument 1 (function) to mapcar" (plist-get answer :next))))))
 
+(ert-deftest romacs-debug-call-hook-spelling ()
+  (cl-letf (((symbol-function 'romacs-test-done) (lambda () t)))
+    (should (equal "romacs-test-done" (romacs-debug-explain--hook-typo "romacs-test-dnoe")))
+    (cl-letf (((symbol-function 'romacs-test-ndoe) (lambda () t)))
+      (should-not (romacs-debug-explain--hook-typo "romacs-test-dnoe")))))
+
 ;;; romacs-debug-call-tests.el ends here
