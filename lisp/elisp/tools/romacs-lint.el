@@ -213,15 +213,30 @@ events also carry original calls and unexpanded macro sites."
     (`(,(and head (pred symbolp)) . ,_)
      (romacs-lint--walk-application head form env known special emit))))
 
+(defun romacs-lint--loop-let (form)
+  "Return a `let' scoped like standard `dolist' or `dotimes' FORM, or nil.
+Only `dotimes' binds its variable around the result.  The caller checks
+that the head is not redefined.  A malformed FORM gives nil."
+  (pcase form
+    (`(,(and head (or 'dolist 'dotimes)) (,(and var (pred symbolp)) ,input . ,result) . ,body)
+     (when (and (proper-list-p body) (proper-list-p result) (null (cdr result))
+                var (not (eq var t)) (not (keywordp var)))
+       (if (or (null result) (eq head 'dotimes))
+           `(let ((,var ,input)) ,@body ,@result)
+         `(let () (let ((,var ,input)) ,@body) ,@result))))))
+
 (defun romacs-lint--walk-application (head form env known special emit)
   "Walk FORM as a call or a recognized draft definition with HEAD."
-  (let ((local (and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded))))
+  (let ((local (and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded)))
+        loop)
     (cond
      ((eq local 'macro) (funcall emit (list 'unexpanded head)))
      ((or local (not romacs-lint--unexpanded)) (romacs-lint--walk-call form env known special emit))
      ((and (cdr form) (memq head '(when unless)))
       (let ((test (if (eq head 'when) (cadr form) (list 'not (cadr form)))))
         (romacs-lint--walk-call (list 'cond (cons test (cddr form))) env known special emit)))
+     ((setq loop (romacs-lint--loop-let form))
+      (romacs-lint--walk-let loop env known special emit))
      ((and (cddr form) (memq head '(cl-defgeneric cl-defmethod cl-defun defsubst)))
       (romacs-lint--walk-definition head (cddr form) env known special emit))
      ((romacs-lint-modules-walk-macro form env known special emit))
