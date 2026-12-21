@@ -10,18 +10,17 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
 
 struct Stamp {
     inode: u64,
-    modified: SystemTime,
+    modified: std::time::SystemTime,
     length: u64,
     attributes: (u32, u32, u32, u64),
     changed: (i64, i64),
 }
 
 pub(super) struct Sample {
-    since: SystemTime,
+    since: std::time::SystemTime,
     entries: HashMap<Vec<u8>, Stamp>,
 }
 
@@ -36,7 +35,7 @@ impl Sample {
             if new.modified >= self.since {
                 return IN_MODIFY;
             }
-            let since = self.since.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+            let since = self.since.duration_since(std::time::SystemTime::UNIX_EPOCH).unwrap_or_default();
             let seconds = i64::try_from(since.as_secs()).unwrap_or(i64::MAX);
             return if new.changed >= (seconds, since.subsec_nanos().into()) { IN_ATTRIB } else { 0 };
         };
@@ -58,6 +57,7 @@ impl Sample {
                 break;
             }
             let Ok(meta) = host::symlink_metadata(path.join(OsStr::from_bytes(name))) else { continue };
+            // HOST(Path::is_file, pure): inspect the metadata already returned by the host
             if !meta.is_file() || (meta.dev(), meta.ino()) != (device, inode) {
                 continue;
             }

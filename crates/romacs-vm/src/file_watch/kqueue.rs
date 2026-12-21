@@ -134,6 +134,7 @@ impl Directory {
         }
         let path = self.path.join(OsStr::from_bytes(name));
         match host::symlink_metadata(&path) {
+            // HOST(Path::is_file, pure): inspect the metadata already returned by the host
             Ok(meta) if !meta.is_file() => return Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
