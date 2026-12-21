@@ -2,7 +2,7 @@
 //! Command keys its menu takes, and its answer to a request to quit.
 //!
 //! Winit makes the application menu (About, Services, Hide, Hide Others,
-//! Quit) when AppKit finishes launching. A menu's key equivalent takes its
+//! Quit) when `AppKit` finishes launching. A menu's key equivalent takes its
 //! key before any window sees it, so while Command is not Emacs's super,
 //! the Command keys go to Emacs instead: Command+Q is M-q when
 //! `mac-command-modifier' is `meta', as GNU's NS port gives every Command
@@ -44,7 +44,7 @@ pub(crate) fn load_app_icon() -> Option<RasterizedWindowIcon> {
 }
 
 /// The menu items whose Command keys are Emacs's while Command is not
-/// super, by their action: AppKit's Hide, Hide Others and Quit.
+/// super, by their action: `AppKit`'s Hide, Hide Others and Quit.
 const MENU_KEY_ACTIONS: [&str; 3] = ["hide:", "hideOtherApplications:", "terminate:"];
 
 /// The application menu's items, each with the key it had when Romacs
@@ -56,7 +56,7 @@ pub(crate) struct MenuKeys {
 
 impl MenuKeys {
     /// The application menu's Hide, Hide Others and Quit, as winit made
-    /// them; none before AppKit made the menu, or off the main thread.
+    /// them; none before `AppKit` made the menu, or off the main thread.
     pub(crate) fn take() -> Self {
         let items = MainThreadMarker::new()
             .and_then(|mtm| NSApplication::sharedApplication(mtm).mainMenu())
@@ -65,7 +65,7 @@ impl MenuKeys {
         Self { items, released: false }
     }
 
-    /// Whether none was found: AppKit had made no menu yet.
+    /// Whether none was found: `AppKit` had made no menu yet.
     pub(crate) fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -87,7 +87,7 @@ impl MenuKeys {
 /// with its key.
 fn keyed_items(menu: &NSMenu) -> Vec<(Retained<NSMenuItem>, Retained<NSString>)> {
     let mut found = Vec::new();
-    for item in menu.itemArray().iter() {
+    for item in &menu.itemArray() {
         if let Some(submenu) = item.submenu() {
             found.extend(keyed_items(&submenu));
         }
@@ -143,7 +143,7 @@ mod quit_delegate {
     use crate::app_quit::{QuitAnswer, ask_lisp_to_quit};
     use crate::thread_comm::InputEvent;
 
-    /// Where the delegate puts a request to quit, and whether AppKit waits
+    /// Where the delegate puts a request to quit, and whether `AppKit` waits
     /// on Lisp's answer to one.
     pub(crate) struct Ivars {
         input: Sender<InputEvent>,
@@ -191,12 +191,12 @@ mod quit_delegate {
             unsafe { msg_send![super(this), init] }
         }
 
-        /// Whether AppKit waits on Lisp's answer to a request to quit.
+        /// Whether `AppKit` waits on Lisp's answer to a request to quit.
         pub(crate) fn waits(&self) -> bool {
             self.ivars().pending.get()
         }
 
-        /// Lisp ended the request AppKit waits on without ending the
+        /// Lisp ended the request `AppKit` waits on without ending the
         /// session: refuse it, so a logout stops. Nothing when none waits.
         pub(crate) fn decline(&self) {
             if self.ivars().pending.replace(false) {

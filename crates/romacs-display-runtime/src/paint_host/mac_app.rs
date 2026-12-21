@@ -40,7 +40,7 @@ impl PaintSender {
     }
 
     /// The platform's request to quit, which Lisp got as `ns-power-off`,
-    /// ended without ending the session: on macOS, AppKit's pending
+    /// ended without ending the session: on macOS, `AppKit`'s pending
     /// `terminate:` is refused, so a logout that waits on it stops
     /// (`crate::app_quit`). True: the display, which asks Lisp whether to
     /// quit, took it.

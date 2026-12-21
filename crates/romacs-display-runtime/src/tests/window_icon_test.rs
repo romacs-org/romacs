@@ -26,6 +26,7 @@ fn canonical_icon_renders_the_brush_mark_on_black_without_fonts() {
     assert_eq!(pixel_at(120, 100), [0, 0, 0, 255], "open counter");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn wayland_argb8888_preserves_premultiplied_color_in_native_byte_order() {
     let icon = RasterizedWindowIcon {
@@ -44,4 +45,11 @@ fn straight_alpha_truncates_fractional_channels_and_caps_overbright_ones() {
     assert_eq!(straight_channel(1, alpha), 1);
     assert_eq!(straight_channel(64, alpha), 127);
     assert_eq!(straight_channel(255, alpha), 255);
+}
+
+#[test]
+fn window_icon_service_shutdown_is_idempotent_before_apply() {
+    let mut service = WindowIconService::new();
+    service.shutdown();
+    service.shutdown();
 }

@@ -14,10 +14,15 @@ mod none {
 
     impl PresentationObserver {
         pub(crate) fn new() -> Self { Self }
+        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn attach(&mut self, _: winit::event_loop::OwnedDisplayHandle) {}
+        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn before_present(&mut self, _: &dyn winit::window::Window, _: u64, _: romacs_display_protocol::PresentationId, _: (u32, u32), _: f64) {}
+        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn dispatch_deadline(&mut self, _: EventTime) -> Option<EventTime> { None }
+        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn dispatch_pending(&mut self) {}
+        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn shutdown(&mut self) {}
     }
 }
@@ -61,5 +66,26 @@ impl PresentationObserver {
     }
     pub(crate) fn shutdown(&mut self) {
         self.native.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PresentationObserver;
+    use romacs_display_protocol::frame_time::observe_platform_now;
+    use std::time::Duration;
+
+    #[test]
+    fn unattached_observer_schedules_no_deadline_and_shuts_down_cleanly() {
+        let t0 = observe_platform_now();
+        let mut observer = PresentationObserver::new();
+        assert!(observer.dispatch_deadline(t0).is_none());
+        observer.dispatch_pending();
+        observer.shutdown();
+        assert!(
+            observer
+                .dispatch_deadline(t0.plus(Duration::from_millis(16)))
+                .is_none()
+        );
     }
 }

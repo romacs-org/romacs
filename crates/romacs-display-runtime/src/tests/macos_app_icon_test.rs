@@ -23,7 +23,7 @@ fn the_app_icon_is_the_mark_on_a_shaded_tile_with_a_soft_shadow() {
     assert!((1..255).contains(&shadow), "a soft shadow below the tile: alpha {shadow}");
 }
 
-/// The RGBA pixels of PNG, as AppKit will read them.
+/// The RGBA pixels of PNG, as `AppKit` will read them.
 fn load_rgba(png: &[u8]) -> Vec<u8> {
     resvg::tiny_skia::Pixmap::decode_png(png).expect("decode the PNG").take()
 }
