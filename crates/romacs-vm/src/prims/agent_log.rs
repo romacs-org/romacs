@@ -86,11 +86,16 @@ fn agent_rows_one(cx, root: Value, id: Value) {
     cx.agent_rows_one(root, id)
 }}
 
-// (romacs--agent-rows-ids ROOT PREFIX): list session IDs under ROOT matching
-// PREFIX (nil for all), using statx only (no file reads).
+// (romacs--agent-rows-ids ROOT PREFIX &optional UNRECORDED): list the ids of
+// the sessions under ROOT that begin with PREFIX, a string or a list of them
+// (nil for all), in one scan with no file reads.  With UNRECORDED, those with
+// no manifest.json yet too.  The scan runs on a worker while the caller's
+// turn waits parked; C-g gives it up.  A turn that cannot park scans nothing:
+// it gets PREFIX's matches among the names the last scan read, those gone
+// since left out, or t when that cannot answer.
 defsubr! { name = "romacs--agent-rows-ids", gnu = "romacs:agent-log", effect = Global,
-fn agent_rows_ids(cx, root: Value, prefix: Value) {
-    cx.agent_rows_ids(root, prefix)
+fn agent_rows_ids(cx, root: Value, prefix: Value; optional unrecorded: Value) -> Next {
+    cx.agent_rows_ids(root, prefix, unrecorded != Value::NIL)
 }}
 
 // (romacs--agent-rows-since ROOT PLACE): return (IDS . NEXT-PLACE) for

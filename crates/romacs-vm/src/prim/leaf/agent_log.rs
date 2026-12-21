@@ -12,6 +12,8 @@ use crate::agent_log::{Budget, Direction, Error, Format, Item, Log, Page, SeamKi
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+mod ids;
+
 type Result<T> = std::result::Result<T, Fault>;
 
 /// The transcripts open in a VM, by handle: this process's files, which an
@@ -28,12 +30,15 @@ pub(crate) struct AgentLogs {
     /// The scans turns' waits park on, given up with the VM.
     // CELL(Plain)
     scans: crate::worker_jobs::JobTickets<Scanned>,
+    /// The names the last id listing read, and the state root it listed.
+    known: Option<(PathBuf, Vec<String>)>,
     /// Per-VM bounded incremental index cache for session `romacs.jsonl` files.
     romacs_indices: RomacsIndexCache,
 }
 
 /// A rows scan's answer, as its worker leaves it.
 pub(crate) enum Scanned {
+    Ids(PathBuf, std::io::Result<rows::Listed>),
     Since(std::io::Result<(Vec<String>, SincePlace)>),
     Candidates(std::io::Result<rows::CandidatesResult>),
     All(std::io::Result<Vec<SessionRow>>),
@@ -50,6 +55,7 @@ impl super::job_wait::Parked for Scanned {
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         let failed = |e: std::io::Error| Fault::Error(format!("Agent rows: {e}"));
         match self {
+            Scanned::Ids(root, listed) => cx.agent_rows_ids_value(root, listed.map_err(failed)?),
             Scanned::Requested(rows) => cx.agent_requested_value(&rows.map_err(failed)?, args[0]),
             Scanned::All(rows) => cx.agent_rows_list(&rows.map_err(failed)?),
             Scanned::Since(since) => cx.agent_rows_since_value(since.map_err(failed)?),
@@ -361,17 +367,6 @@ impl Leaf<'_> {
         }
     }
 
-    /// List session IDs under ROOT matching optional PREFIX.
-    pub(crate) fn agent_rows_ids(&mut self, root: Value, prefix: Value) -> Out {
-        gated()?;
-        let root = self.file_name_path(root)?;
-        let prefix = self.agent_rows_opt_str(prefix)?;
-        let ids = rows::list_ids(&root, prefix.as_deref())
-            .map_err(|e| Fault::Error(format!("Agent rows: {e}")))?;
-        let vals: Vec<Value> = ids.iter().map(|s| self.string(s)).collect();
-        Ok(self.vm.list_value(&vals))
-    }
-
     fn decode_since_place(&mut self, place: Value) -> Result<Option<SincePlace>> {
         if place == Value::NIL {
             return Ok(None);
@@ -622,19 +617,19 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    fn vm() -> crate::Vm {
+    pub(super) fn vm() -> crate::Vm {
         let mut vm = crate::Vm::new();
         vm.share_quit_signal(std::sync::Arc::new(crate::QuitSignal::new()));
         vm.enter_busy();
         vm
     }
 
-    fn text(vm: &mut crate::Vm, form: &str) -> String {
+    pub(super) fn text(vm: &mut crate::Vm, form: &str) -> String {
         vm.eval_source(form).and_then(crate::Local::display).unwrap()
     }
 
     /// Three sessions, each with a manifest at its own mtime.
-    fn corpus(root: &Path) {
+    pub(super) fn corpus(root: &Path) {
         for (n, id) in ["aa000001", "bb000002", "cc000003"].iter().enumerate() {
             std::fs::create_dir_all(root.join(id)).unwrap();
             let manifest = root.join(id).join("manifest.json");
@@ -663,7 +658,7 @@ mod tests {
     }
 
     /// Resume ID until it ends, each wake its descriptor's readiness.
-    fn resumed(vm: &mut crate::Vm, id: TurnId, mut step: Step) {
+    pub(super) fn resumed(vm: &mut crate::Vm, id: TurnId, mut step: Step) {
         while let Step::Waiting(Wait::Poll { fds, .. }) = &step {
             let woke = crate::subprocess::poll(fds, Some(Duration::from_secs(10))).unwrap();
             assert!(woke.iter().any(|&r| r != 0), "the scan answered");

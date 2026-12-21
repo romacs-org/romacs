@@ -130,28 +130,17 @@ files (`romacs-agent-mark-kinds')."
 (defun romacs-agent--live-at-start ()
   "The ids of the sessions whose supervisor's socket is there, from one
 listing of the runtime directory: each socket's directory names an id's
-short form and its digest (`romacs-agent--key'), its ids found among the
-rows that begin so, or, with no such row (its session's row not written
-yet), among the recorded sessions' directories, listed once for all of
-those sockets."
-  (let ((root (romacs-agent--runtime-root)) (ids nil) (unmatched nil))
+short form and its digest (`romacs-agent--key').  The sessions, a row
+written yet or not, are looked up once for all the sockets, which may wait."
+  (let ((root (romacs-agent--runtime-root)) (keys (make-hash-table :test #'equal)) (shorts nil))
     (when (file-directory-p root)
       (dolist (key (directory-files root nil "-[0-9a-f]\\{8\\}\\'"))
         (when (file-exists-p (expand-file-name "host.sock" (expand-file-name key root)))
-          (let ((found (seq-filter (lambda (id) (equal (romacs-agent--key id) key))
-                                   (and romacs-agent-prefixed-ids
-                                        (funcall romacs-agent-prefixed-ids (substring key 0 -9))))))
-            (if found (setq ids (append found ids)) (push key unmatched))))))
-    (when (and unmatched (file-directory-p (romacs-agent--state-root)))
-      (let ((keys (make-hash-table :test #'equal)) (shorts (make-hash-table :test #'equal)))
-        (dolist (key unmatched)
           (puthash key t keys)
-          (puthash (substring key 0 -9) t shorts))
-        ;; A name's digest only when its short form is one of theirs.
-        (dolist (name (directory-files (romacs-agent--state-root) nil "\\`[0-9a-f]\\{8\\}-"))
-          (when (and (gethash (romacs-agent--short name) shorts) (gethash (romacs-agent--key name) keys))
-            (push name ids)))))
-    ids))
+          (push (substring key 0 -9) shorts))))
+    (and shorts
+         (seq-filter (lambda (id) (gethash (romacs-agent--key id) keys))
+                     (funcall romacs-agent-prefixed-ids shorts t)))))
 
 (defvar romacs-agent--rows-seen nil
   "(SESSIONS . PLACE): for the session table SESSIONS, the place in the
@@ -183,7 +172,9 @@ session stays unloaded on disk until asked for.  Else every session
 recorded (`romacs-agent--new-session-dirs').  QUICK is
 `romacs-agent--start-quick''s answer.  Either way the marks of sessions
 no longer recorded are taken off first (`romacs-agent--prune-orphan-marks')."
-  (let ((marked (romacs-agent--marked)))
+  ;; The live first: their lookup may wait, and the marks are read after it.
+  (let* ((alive (and quick (romacs-agent--live-at-start)))
+         (marked (romacs-agent--marked)))
     (romacs-agent--prune-orphan-marks marked)
     (if (not quick)
         (romacs-agent--new-session-dirs)
@@ -191,7 +182,7 @@ no longer recorded are taken off first (`romacs-agent--prune-orphan-marks')."
         ;; Every session recorded by now chosen among: a view's later look
         ;; asks only of those whose rows were written since.
         (setq romacs-agent--rows-seen (cons romacs-agent--sessions (cdr quick)))
-        (dolist (id (delete-dups (append (hash-table-keys marked) (romacs-agent--live-at-start))) dirs)
+        (dolist (id (delete-dups (append (hash-table-keys marked) alive)) dirs)
           (let ((dir (expand-file-name id (romacs-agent--state-root))))
             (unless (or (gethash id romacs-agent--sessions) (not (file-directory-p dir)))
               (push dir dirs))))))))
@@ -299,7 +290,12 @@ when next asked for.  Return how many were unloaded."
          (load (make-hash-table :test #'equal)))
     (dolist (dir (romacs-agent--to-load (mapcar #'romacs-agent-dir idle)))
       (puthash dir t load))
-    (let ((gone (seq-remove (lambda (session) (gethash (romacs-agent-dir session) load)) idle)))
+    ;; Choosing may have waited: one given work or unloaded since is left.
+    (let ((gone (seq-remove (lambda (session)
+                              (or (gethash (romacs-agent-dir session) load)
+                                  (not (eq session (gethash (romacs-agent-id session) romacs-agent--sessions)))
+                                  (romacs-agent--holds-p session)))
+                            idle)))
       (dolist (session gone)
         (romacs-agent--unpublish session)
         (romacs-agent--summary-stale (romacs-agent-id session)))
@@ -446,17 +442,19 @@ waits for no step.")
   "Know every recorded session, and attach to those whose supervisor runs.
 A server runs this at its start, so sessions survive it; a restore
 `romacs-agent-restore-soon' began ends here, at once."
-  (let ((pending romacs-agent--restore-pending) (unread nil))
+  (let ((pending romacs-agent--restore-pending) (unread nil) (before romacs-agent--restored))
     ;; Its tail tells what loads now, late loads too: once.
     (setq romacs-agent--restore-pending nil romacs-agent--restoring nil romacs-agent--late-loads nil)
     (if pending (mapc #'romacs-agent--restore-load pending)
       (condition-case nil (romacs-agent--load-new t)
         (romacs-agent-store-unread (setq unread t))))
-    (if unread
-        ;; Not restored: the store read, it goes on (`romacs-agent--restore-later').
-        (romacs-agent--restore-later)
-      (romacs-agent--restore-tail)
-      (when pending (romacs-agent--restore-progress 'done)))))
+    (cond
+     ;; Not restored: the store read, it goes on (`romacs-agent--restore-later').
+     (unread (romacs-agent--restore-later))
+     ;; Another view's restore ended while this one's choice waited.
+     ((and (not (eq before romacs-agent--restored)) (eq romacs-agent--restored romacs-agent--sessions)))
+     (t (romacs-agent--restore-tail)
+        (when pending (romacs-agent--restore-progress 'done))))))
 
 (declare-function romacs-agent-cost-start "romacs-agent-cost" ())
 
@@ -466,20 +464,26 @@ seconds of it a turn: a server's start answers its socket and shows its
 window first, and the editor answers between turns however many sessions
 are recorded.  Its progress is the `agents' stage of
 `romacs-startup-progress', a session at a time.  A server runs this at its
-start, so sessions survive it."
-  (unless romacs-agent--restore-pending
+start, so sessions survive it.  The sessions are chosen from a timer, whose
+turn can wait for a scan: a caller's own Lisp may not."
+  (unless (or romacs-agent--restore-pending romacs-agent--restoring)
     ;; Restoring as the sessions to load are chosen: one with no row yet
     ;; is listed while a start's fill runs (`romacs-agent-listed-p').
     (setq romacs-agent--restoring t)
     (require 'romacs-agent-cost)
     (romacs-agent-cost-start)
+    (run-at-time 0 nil #'romacs-agent--restore-choose)))
+
+(defun romacs-agent--restore-choose ()
+  "Choose the sessions a `romacs-agent-restore-soon' loads, then load them."
+  (when romacs-agent--restoring
     (pcase (condition-case err (pcase-let ((`(,dirs . ,quick) (romacs-agent--start-choice)))
                                  (cons 'chosen (romacs-agent--to-load dirs quick)))
              ;; Not chosen: no start under way, so the next view's asks again.
              ;; A session's queue not read (an I/O error) is no rows
              ;; unknown: chosen once it is, never every session loaded as
-             ;; unlisted.
-             (romacs-agent-store-unread
+             ;; unlisted.  A quit while the choice waited is no answer either.
+             ((romacs-agent-store-unread quit)
               (setq romacs-agent--restoring nil romacs-agent--rows-seen nil)
               (romacs-agent--restore-later)
               nil)

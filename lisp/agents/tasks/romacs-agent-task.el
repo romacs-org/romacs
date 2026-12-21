@@ -67,11 +67,13 @@ do next, and one whose plan offer waits on its user says so (planOffered)."
 taskId (`romacs-agent-tools--task'), with sentMessages, what became of
 the caller's messages to it (`romacs-agent-sent-messages')."
   (romacs-mcp-check-instance arguments)
-  (let* ((caller (romacs-agent-tools--caller))
-         (mine (and-let* ((caller) (own (romacs-agent-summary caller))) (romacs-agent-summary-messages own))))
+  (let ((caller (romacs-agent-tools--caller)))
     (romacs-agent-tools--told (romacs-agent-tools--resolve (gethash "taskId" arguments))
                               (lambda (id)
-                                (let* ((summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
+                                ;; Both read after the lookup, which may wait.
+                                (let* ((mine (and-let* ((caller) (own (romacs-agent-summary caller)))
+                                               (romacs-agent-summary-messages own)))
+                                       (summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
                                   (puthash "sentMessages"
                                            (romacs-agent-sent-messages id (romacs-agent-summary-messages summary) caller mine)
                                            task)

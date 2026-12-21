@@ -26,8 +26,10 @@ fn stopped() -> io::Error {
 pub type Stamp = (i64, i64);
 
 mod changes;
+mod ids;
 mod page;
 pub use changes::rows_since;
+pub use ids::{IdQuery, Listed, Prefixes, list_ids, recall_ids};
 
 /// A change cursor. At the floor, keys distinguish same-tick renames
 /// and appends. Keys above it also encode the exact time, for writes
@@ -182,26 +184,6 @@ fn rel_path<'a>(rel: &'a mut String, id: &str, suffix: &str) -> &'a str {
     rel.push_str(id);
     rel.push_str(suffix);
     rel.as_str()
-}
-
-/// List session directory names under `root`, optionally matching `prefix`,
-/// checking `manifest.json` presence via `statx` with zero file reads.
-///
-/// # Errors
-/// Returns an I/O error if `root` exists but cannot be opened or listed.
-pub fn list_ids(root: &Path, prefix: Option<&str>) -> io::Result<Vec<String>> {
-    let Some(root_fd) = open_root(root)? else {
-        return Ok(Vec::new());
-    };
-    let mut ids = Vec::new();
-    let mut rel = String::with_capacity(64);
-    for id in dir_names(root)? {
-        if prefix.is_none_or(|p| id.starts_with(p)) && statx_exists(&root_fd, rel_path(&mut rel, &id, "/manifest.json")) {
-            ids.push(id);
-        }
-    }
-    ids.sort();
-    Ok(ids)
 }
 
 fn host_pid(host: &Json) -> Option<u32> {
