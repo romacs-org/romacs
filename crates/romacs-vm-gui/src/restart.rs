@@ -134,6 +134,10 @@ impl Record {
             phases.push(entry);
         }
         self.json["state"] = json!(phase);
+        self.save();
+    }
+
+    fn save(&self) {
         let temporary = self.path.with_extension("json.tmp");
         if std::fs::write(&temporary, format!("{}\n", self.json)).is_ok() { let _ = std::fs::rename(&temporary, &self.path); }
     }
@@ -535,9 +539,31 @@ fn tell(side: &Side, server: &str, record: &Path) {
     let _ = run(command(side, server, &["--no-start", "-e", &form]), Duration::from_secs(30));
 }
 
-fn notify(title: &str, body: &str) {
-    let _ = romacs_vm::host::child("notify-send").env_remove("LD_LIBRARY_PATH")
-        .args(["-u", "critical", "-a", "Romacs", title, body]).status();
+/// The desktop notice that says TITLE and BODY, in the desktop's own way.
+/// The texts are arguments, never part of the script that shows them.
+fn notice(title: &str, body: &str) -> std::process::Command {
+    if cfg!(target_os = "macos") {
+        let script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv) sound name \"Basso\"\nend run";
+        let mut command = romacs_vm::host::child("/usr/bin/osascript");
+        command.args(["-e", script, "--", title, body]);
+        return command;
+    }
+    let mut command = romacs_vm::host::child("notify-send");
+    command.env_remove("LD_LIBRARY_PATH").args(["-u", "critical", "-a", "Romacs", "--", title, body]);
+    command
+}
+
+/// Tell the user, and the record how that went: with no session left, a
+/// notice that did not show is said nowhere else. The wait is bounded, as
+/// macOS can hold the first one for a permission.
+fn notify(record: &mut Record, title: &str, body: &str) {
+    let shown = match run(notice(title, body), Duration::from_secs(10)) {
+        Ok((0, _)) => json!({"shown": true}),
+        Ok((code, out)) => json!({"shown": false, "error": format!("exit {code}: {}", tail(&out))}),
+        Err(why) => json!({"shown": false, "error": why}),
+    };
+    record.json["notice"] = shown;
+    record.save();
 }
 
 /// The target, PID, failed for WHY: noted, asked what it was running
@@ -587,14 +613,14 @@ pub fn supervise(argv: &[String]) -> i32 {
             record.json["verdict"] = json!("rolled-back");
             record.note("rolled-back", json!({"seconds": record.begun.elapsed().as_secs_f64()}));
             tell(&plan.old, &plan.server, &plan.record);
-            notify("Romacs restart rolled back", &format!("{why}\nRecord: {}", plan.record.display()));
+            notify(&mut record, "Romacs restart rolled back", &format!("{why}\nRecord: {}", plan.record.display()));
             0
         }
         Some(again) => {
             record.json["verdict"] = json!("rollback-failed");
             record.note("rollback-failed", json!({"why": again}));
-            notify("Romacs restart failed", &format!("{why}; the rollback too: {again}\nImage: {}\nRecord: {}",
-                                                     plan.keep.display(), plan.record.display()));
+            notify(&mut record, "Romacs restart failed", &format!("{why}; the rollback too: {again}\nImage: {}\nRecord: {}",
+                                                                  plan.keep.display(), plan.record.display()));
             1
         }
     }
