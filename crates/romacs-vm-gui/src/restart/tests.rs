@@ -111,6 +111,22 @@ fn a_large_reply_is_read_while_the_client_writes_it() {
     assert_eq!(inspection(&out)["status"], "ok");
 }
 
+/// The supervisor may observe a session's exit but cannot reap it.
+/// Keep a process alive with a pipe until the first deadline has passed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_session_wait_distinguishes_timeout_from_exit_without_reaping() {
+    let mut child = std::process::Command::new("sh").args(["-c", "read line || exit 17"])
+        .stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let pid = child.id();
+    let early = wait_exit(pid, Duration::from_millis(10));
+    drop(child.stdin.take());
+    let ended = wait_exit(pid, Duration::from_secs(3));
+    assert_eq!(child.wait().unwrap().code(), Some(17));
+    assert!(!early);
+    assert!(ended);
+}
+
 /// A client that never answers is killed and reaped at its limit; one
 /// whose descendant holds its streams open is done when it ends, its
 /// output what it wrote by then.
