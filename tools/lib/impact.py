@@ -394,7 +394,7 @@ def includers(support, sources, tests_dir):
     return {p for p in found if '/support/' not in p and p.count('/') == tests_dir.count('/')}
 
 
-def harness_importers(changed, root):
+def harness_importers(changed, root, *, exclude=()):
     """Module stems under HARNESS_DIR that are CHANGED or transitively import it."""
     harness = root / HARNESS_DIR
     modules = {p.stem: p.read_text(errors='replace') for p in harness.glob('*.py')}
@@ -403,7 +403,7 @@ def harness_importers(changed, root):
         name = wanted.pop()
         found.add(name)
         pattern = re.compile(rf'^\s*(?:import\s+{re.escape(name)}\b|from\s+{re.escape(name)}\s+import\b)', re.M)
-        wanted |= {m for m, text in modules.items() if m not in found and pattern.search(text)}
+        wanted |= {m for m, text in modules.items() if m not in found and (m, name) not in exclude and pattern.search(text)}
     return found
 
 
@@ -420,8 +420,10 @@ def harness_users(changed, root):
 def harness_rust_tests(changed, root):
     """Rust test paths (python_tests.ELSEWHERE) owning harness test modules that import CHANGED."""
     import python_tests
+    # scaling.rs runs the verdicts and --mode batch. Only live sessions open a GUI.
+    modules = harness_importers(changed, root, exclude={('scaling_live', 'scaling_gui')})
     return sorted({python_tests.ELSEWHERE[f'{HARNESS_DIR}{m}.py']
-                   for m in harness_importers(changed, root) if f'{HARNESS_DIR}{m}.py' in python_tests.ELSEWHERE})
+                   for m in modules if f'{HARNESS_DIR}{m}.py' in python_tests.ELSEWHERE})
 
 
 # python_contract.rs exercises the GNU runner over its tree. The SVG extent

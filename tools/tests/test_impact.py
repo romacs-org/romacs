@@ -60,7 +60,8 @@ def workspace(root):
         'crates/romacs-vm/src/request_code.rs': '',
         'crates/romacs-vm/src/closure_key.rs': '',
         'crates/romacs-vm-gui/harness/live_oracle.py': '',
-        'crates/romacs-vm-gui/harness/scaling_live.py': 'import live_oracle\n',
+        **{impact.HARNESS_DIR + name: (ROOT / impact.HARNESS_DIR / name).read_text()
+           for name in ('scaling_live.py', 'scaling_gui.py', 'test_scaling_live.py')},
         'crates/romacs-vm-gui/harness/world_live.py': 'from live_oracle import stop\n',
         'crates/romacs-vm-gui/harness/display_stages_live.py': '',
         'crates/romacs-vm-gui/harness/render_stages_live.py': 'import display_stages_live\n',
@@ -495,12 +496,6 @@ class Select(unittest.TestCase):
         self.assertEqual(set(self.select('crates/romacs-vm-gui/tests/fixtures/sample.el')['files']),
                          {'romacs-vm-gui::samples'})
 
-    def test_a_harness_module_reaches_the_harnesses_that_import_it_and_the_tests_that_run_them(self):
-        found = self.select('crates/romacs-vm-gui/harness/live_oracle.py')
-        self.assertEqual(set(found['harnesses']), {'scaling', 'world'})
-        self.assertEqual(set(self.select('crates/romacs-vm-gui/harness/scaling_live.py')['files']),
-                         {'romacs-vm-gui::scaling'})
-
     def test_runtime_lisp_reaches_its_readers_the_editor_and_the_lisp_tier(self):
         found = self.select('lisp/session/x.el')
         self.assertEqual(set(found['packages']), {'romacs-vm', 'romacs-vm-gui'})
@@ -576,10 +571,11 @@ class Select(unittest.TestCase):
 
     def test_scaling_and_codegen_obey_the_same_gate(self):
         entries = (('romacs-vm-gui::all', 'scaling::batch'), ('romacs-vm-gui::scaling', 'batch'), ('romacs-vm-gui', 'unit'))
-        for path in (impact.HARNESS_DIR + 'scaling/probes/x.el', impact.HARNESS_DIR + 'scaling_live.py',
+        for path in (impact.HARNESS_DIR + 'scaling/probes/undo.el', impact.HARNESS_DIR + 'scaling_live.py',
                      'crates/romacs-vm-gui/tests/scaling.rs'):
             found = self.select(path, landing=True)
             self.assertFalse(found['everything'])
+            self.assertEqual(set(self.select(path)['files']), {'romacs-vm-gui::scaling'})
             self.assertEqual(impact.selected_nonincremental(entries, found), entries[:2])
             if not path.endswith('.rs'):
                 self.assertIn('scaling', found['harnesses'])
@@ -669,7 +665,11 @@ class Select(unittest.TestCase):
         structural = {package for package, _, _ in impact.runs(self.select('doc/x.org'), self.root, structural=True)}
         self.assertEqual(structural, {b.split('::')[0] for b in impact.STRUCTURAL})
 
-    def test_harness_only_change_reaches_no_rust_tests(self):
+    def test_scaling_driver_reaches_only_live_harnesses(self):
+        found = self.select(impact.HARNESS_DIR + 'scaling_gui.py', landing=True)
+        self.assertEqual((set(found['harnesses']), found['filter']), ({'scaling'}, ''))
+
+    def test_live_oracle_reaches_scaling_without_batch_probes(self):
         for landing in (False, True):
             with self.subTest(landing=landing):
                 found = self.select('crates/romacs-vm-gui/harness/live_oracle.py', landing=landing)

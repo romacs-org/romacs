@@ -1007,15 +1007,10 @@ class Engine(unittest.TestCase):
 
 class Launch(unittest.TestCase):
     # A recorded run's `perf script -F comm,period' and `perf report --stats', cut short.
-    SCRIPT = ('         python3    1000000 \n'
-              '      llvmpipe-0    1000000 \n'
-              '    gpu adapters    1000000 \n'
-              '      llvmpipe-1    1000000 \n'
-              '    gpu adapters    1000000 \n')
-    STATS = ('\nAggregated stats:\n'
-             '               TOTAL events:       1316\n'
-             '              SAMPLE events:       1284  (97.6%)\n'
-             'instructions:u stats:\n'
+    SCRIPT = ''.join(f'{name:>16}    1000000 \n' for name in
+                     ('python3', 'llvmpipe-0', 'gpu adapters', 'llvmpipe-1', 'gpu adapters'))
+    STATS = ('\nAggregated stats:\n               TOTAL events:       1316\n'
+             '              SAMPLE events:       1284  (97.6%)\ninstructions:u stats:\n'
              '              SAMPLE events:       1284\n')
 
     def test_llvmpipes_samples_come_off_the_whole_count(self):
@@ -1031,8 +1026,10 @@ class Launch(unittest.TestCase):
 
     def test_only_engines_that_render_through_gl_are_recorded(self):
         self.assertEqual(pb.GL_ENGINES, {'romacs', 'neomacs'})
-        self.assertEqual(pb.recorded(['emacs'], 's')[:2], ['perf', 'stat'])
-        self.assertEqual(pb.recorded(['emacs'], 's', 'd')[:2], ['perf', 'record'])
+        stat = ['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', 's', '--', 'emacs']
+        record = ['perf', 'record', '-q', '-N', '-B', '-e', 'instructions:u', '-c', '1000000', '-o', 'd', '--']
+        self.assertEqual(pb.recorded(['emacs'], 's'), stat)
+        self.assertEqual(pb.recorded(['emacs'], 's', 'd'), record + stat)
 
     @unittest.skipUnless(shutil.which('perf'), 'no perf')
     def test_a_recorded_run_and_a_stat_run_are_counted(self):
@@ -1040,8 +1037,10 @@ class Launch(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 stat = Path(directory) / 'launch.stat'
                 data = Path(directory) / 'launch.data' if recorded else None
-                ran = subprocess.run(pb.recorded([sys.executable, '-c', 'sum(range(10 ** 6))'], stat, data),
-                                     capture_output=True, text=True, timeout=60)
+                argv = pb.recorded([sys.executable, '-c', 'sum(range(10 ** 6))'], stat, data)
+                if recorded:  # Share the locked-page budget with concurrent tests and keep diagnostics.
+                    argv[argv.index('-q')] = '--mmap-pages=16'
+                ran = subprocess.run(argv, capture_output=True, text=True, timeout=60)
                 self.assertEqual(ran.returncode, 0, ran.stderr)
                 counted = pb.recorded_instructions(stat, data)
                 self.assertGreater(counted, 0)
