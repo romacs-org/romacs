@@ -82,11 +82,8 @@ jobs:
                   -p romacs-keeper -p romacs-remote)
           cargo check --locked --all-targets "${crates[@]}" -p romacs-display-runtime -p romacs-vm -p romacs-mcp
           cargo test --locked "${crates[@]}"
-      # romacs-mcp's relay transport suite (tests/transport.py) is Linux's:
-      # its fixture shuts down sockets the relay has closed, which macOS
-      # refuses. Its unit tests and the server socket lookup run.
-      - name: Test romacs-mcp
-        run: cargo test --locked -p romacs-mcp --bins --test server_socket
+      - name: Test romacs-mcp and relay transport
+        run: cargo test --locked -p romacs-mcp --bins --test server_socket --test transport
       # Test dynamic loading with the same C grammar Romacs ships.
       - name: Build the pinned C grammar for the VM tests
         run: |
