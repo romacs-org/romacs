@@ -65,10 +65,11 @@ mod save;
 mod sys;
 pub use sys::images_possible;
 mod write;
-pub(crate) use save::{Routing, close_save, open_save, saves_possible, write_save};
+pub(crate) use save::{Routing, close_save, open_save, saves_possible};
+pub use save::{write_live, write_save};
 use blocks::{allocate_with, class_size};
 pub use reclaim::{census, image_census, settle, trim};
-pub use restore::{adopt, executable_guard, heap_file, image_key, map_failure, mapped_image, restore_outcome};
+pub use restore::{adopt, adopt_live, executable_guard, heap_file, image_key, map_failure, mapped_image, restore_outcome};
 pub use write::write_image;
 
 use std::alloc::Layout;
