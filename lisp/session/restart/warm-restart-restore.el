@@ -20,6 +20,7 @@
 
 (declare-function romacs-startup-progress "animate.rs" (stage &optional label state))
 
+(declare-function romacs-usage-log-event "romacs-usage-log" (event))
 (declare-function romacs-keeper-attached-p "romacs-keeper")
 (declare-function romacs-keeper-close-orphans "romacs-keeper")
 
@@ -55,6 +56,10 @@ restore from the command loop runs."
       (push (append entry (list :wait (- start warm-restart--step-end) :seconds (- now start)))
             warm-restart--steps)
       (setq warm-restart--step-end now))))
+
+(defun warm-restart--log-event (event)
+  "Put EVENT of a restore from the command loop on the usage log's record."
+  (when (fboundp 'romacs-usage-log-event) (romacs-usage-log-event event)))
 
 (defun warm-restart--restore-parts (form then)
   "Hand each part of FORM to its reader, one after another, and call THEN
@@ -190,8 +195,9 @@ UNSEEN (`warm-restart--step-unseen') for the restore of FILE begun at
 START."
   (condition-case err
       (if (null pending)
-          (warm-restart--step-unseen file start form blobs records unseen done buffers
-                                     (nconc (warm-restart--lay-out form records buffers) problems))
+          (let ((problems (nconc (warm-restart--lay-out form records buffers) problems)))
+            (warm-restart--log-event "laid-out")
+            (warm-restart--step-unseen file start form blobs records unseen done buffers problems))
         (warm-restart--restored-one start blobs records (car pending) done buffers problems nil
                                     (lambda (done problems)
                                       (run-at-time 0 nil #'warm-restart--step file start form blobs records
@@ -242,6 +248,7 @@ the count done and the problems."
                                  (list :status (if (plist-get report :error) 'failed 'done)
                                        :done (warm-restart--accounted report) :of (plist-get report :records)
                                        :error (plist-get report :error) :seconds (plist-get report :seconds)))
+        (warm-restart--log-event (if (plist-get report :error) "restore-failed" "restored"))
         report)
     (setq warm-restart--operation nil)))
 

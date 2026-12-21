@@ -5,6 +5,7 @@
 (require 'cl-lib)
 (require 'dired)
 (require 'warm-restart)
+(require 'romacs-usage-log)
 
 ;; What `romacs-startup-progress' keeps: bound here around each restore.
 (defvar romacs-progress-state)
@@ -97,6 +98,35 @@ Dired buffer and a view whose handler takes a window; all of them gone."
       (should (= (length states) (plist-get warm-restart-last-report :records)))
       (dolist (state states) (should (equal state before)))
       (should (equal (car (warm-restart-windows-tests--state)) '("wr-left" "wr-right"))))))
+
+;;;; What the usage log says of a restore
+
+(defun warm-restart-windows-tests--logged (image)
+  "The lines the usage log keeps of IMAGE's restore from the command loop."
+  (let ((romacs-usage-log-file "unwritten") (romacs-usage-log--pending nil))
+    (warm-restart-restore-image image t)
+    (warm-restart-windows-tests--restored)
+    (mapcar (lambda (line) (json-parse-string line :object-type 'plist)) (reverse romacs-usage-log--pending))))
+
+(ert-deftest warm-restart-the-usage-log-says-when-the-windows-are-back ()
+  (warm-restart-windows-tests--with-image image
+    (let ((lines (warm-restart-windows-tests--logged image)))
+      (should (equal (mapcar (lambda (line) (plist-get line :event)) lines) '("laid-out" "restored")))
+      (should (apply #'<= (mapcar (lambda (line) (plist-get line :seconds)) lines)))
+      ;; When, and nothing of what: a buffer's name is the user's.
+      (dolist (line lines)
+        (should (equal (cl-loop for (key _) on line by #'cddr collect key) '(:kind :event :seconds)))))))
+
+(ert-deftest warm-restart-the-usage-log-says-a-restore-failed ()
+  (let* ((warm-restart-directory (make-temp-file "romacs-wr-" t))
+         (image (expand-file-name "damaged.image" warm-restart-directory))
+         (romacs-progress-state nil))
+    (unwind-protect
+        (progn
+          (write-region "no image" nil image nil 'silent)
+          (should (equal (mapcar (lambda (line) (plist-get line :event)) (warm-restart-windows-tests--logged image))
+                         '("restore-failed"))))
+      (delete-directory warm-restart-directory t))))
 
 (provide 'warm-restart-windows-tests)
 ;;; warm-restart-windows-tests.el ends here
