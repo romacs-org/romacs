@@ -504,10 +504,17 @@ pub(super) fn take_arrivals(shared: &mut Shared, input: &crossbeam_channel::Rece
 }
 
 /// Whether SHARED's queue holds input a read returns: GNU's
-/// `input-pending-p`, which counts no special event and nothing a read
-/// skips. A closed frame is not repainted, so it counts too.
+/// `input-pending-p`, which counts no special event, no resize, and
+/// nothing a read skips. A closed frame is not repainted, so it counts too.
 fn input_waits(shared: &Shared) -> bool {
-    shared.closed || shared.pending.iter().any(|event| classify(event, pointer_snapshot(shared, event), shared.pressed).is_some() && !special(event))
+    shared.closed
+        || shared.pending.iter().any(|event| {
+            !special(event)
+                && !matches!(
+                    classify(event, pointer_snapshot(shared, event), shared.pressed),
+                    None | Some(HostEvent::Resize { .. })
+                )
+        })
 }
 
 /// Whether SHARED's queue holds a key press that ends idleness.

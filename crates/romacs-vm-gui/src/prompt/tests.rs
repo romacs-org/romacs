@@ -500,6 +500,22 @@ fn special_events_are_not_pending_input() {
     assert!(!special(&InputEvent::WindowClose { emacs_frame_id: 0 }));
 }
 
+/// A queued window resize is consumed inside a read rather than returned by
+/// it, so it must not make `input-pending-p` true (which would make `sit-for`
+/// spin without ever consuming the resize or polling terminals).
+#[test]
+fn window_resize_is_not_pending_input() {
+    let mut shared = Shared::default();
+    shared.pending.push_back(InputEvent::WindowResize {
+        width: 1280,
+        height: 800,
+        scale_factor: 1.0,
+        emacs_frame_id: 0,
+    });
+    assert!(!input_waits(&shared));
+    assert!(!key_waits(&shared));
+}
+
 /// A read that first gets an event a prompt ignores (a key release)
 /// goes on watching its processes: output that arrives next ends the
 /// read at once, not at its time limit.
