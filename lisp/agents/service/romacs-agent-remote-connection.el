@@ -257,8 +257,11 @@ it, a stale one, refuses until the relay replaces it."
         (if (and (process-live-p relay) (< (float-time) deadline))
             (run-at-time 0.05 nil #'romacs-agent-remote--dial source dial deadline)
           (when (process-live-p relay) (delete-process relay))
-          (message "No relay to %s: %s" (romacs-agent-remote-name source)
-                   (with-current-buffer (process-buffer relay) (string-trim (buffer-string))))
+          (let ((buffer (process-buffer relay)))
+            (message "No relay to %s%s" (romacs-agent-remote-name source)
+                     (if (buffer-live-p buffer)
+                         (with-current-buffer buffer (concat ": " (string-trim (buffer-string))))
+                       "")))
           (romacs-agent-remote--again source))))))
 
 (defun romacs-agent-remote--lists (source)
