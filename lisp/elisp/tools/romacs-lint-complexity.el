@@ -238,5 +238,12 @@ Only use INDICES from this loop, where we can check the list updates."
   "Report potential quadratic loops in source FORM with OWN definitions via EMIT."
   (romacs-lint-complexity--walk form own emit))
 
+(defun romacs-lint-complexity-index-alias (form own)
+  "Mark a standard loop that top-level FORM aliases as an opaque macro in OWN."
+  (pcase form
+    (`(,(or 'defalias 'fset 'autoload)
+       (,(or 'quote 'function) ,(and name (or 'dolist 'dotimes))) . ,_)
+     (puthash name 'macro own))))
+
 (provide 'romacs-lint-complexity)
 ;;; romacs-lint-complexity.el ends here

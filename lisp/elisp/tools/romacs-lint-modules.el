@@ -306,10 +306,10 @@ Search siblings and local Lisp directories. Never visit, load or expand."
 (defvar romacs-lint--unexpanded)
 (declare-function romacs-lint--walk "romacs-lint" (form env known special emit))
 
-(defun romacs-lint-modules-events (form own)
-  "Collect events for FORM, leaving macros in OWN opaque."
+(defun romacs-lint-modules-events (form own &optional special)
+  "Collect events for FORM with SPECIAL variables, macros in OWN opaque."
   (let ((romacs-lint--unexpanded own)
-        (special (make-hash-table :test #'eq))
+        (special (or special (make-hash-table :test #'eq)))
         events)
     (romacs-lint--walk (if (eq (car-safe form) 'defun)
                            (list 'function (cons 'lambda (cddr form)))
@@ -490,7 +490,8 @@ skip JSON whitespace and signal json-trailing-content unless at eobp.")))))
           ('cl-defgeneric (puthash (cadr form) 'unknown own))
           ('cl-defstruct
            (dolist (entry (romacs-lint-modules-generated form))
-             (unless (gethash (car entry) own) (puthash (car entry) (cdr entry) own)))))))
+             (unless (gethash (car entry) own) (puthash (car entry) (cdr entry) own))))))
+      (romacs-lint-complexity-index-alias form own))
     (pcase-dolist (`(,line . ,form) entries)
       (cl-flet ((emit (rule level _name message)
                   (push (list line (intern level) (format "[%s] %s" rule message)) items)))
