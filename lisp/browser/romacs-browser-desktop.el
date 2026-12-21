@@ -2,6 +2,10 @@
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; A restored buffer owns its URL until a window first shows it.
+;; Only then does it need a new browser page and surface.
+
 ;;; Code:
 
 (require 'romacs-browser-view)

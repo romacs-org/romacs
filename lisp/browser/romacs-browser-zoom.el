@@ -2,6 +2,10 @@
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Remember the zoom level the browser accepted for this page.
+;; Apply it again after the restored page finishes loading.
+
 ;;; Code:
 
 (require 'romacs-browser)
