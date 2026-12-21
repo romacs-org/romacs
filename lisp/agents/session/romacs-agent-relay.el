@@ -70,14 +70,36 @@ named by the session's id (its record's directory name)."
   "Where earlier builds kept per-process endpoints: romacs/session-PID/."
   (expand-file-name "romacs/" (or (getenv "XDG_RUNTIME_DIR") temporary-file-directory)))
 
+(defvar romacs-agent--pending-routes nil
+  "Ids of sessions claimed while the endpoint was starting, oldest first.
+Their routes lead here once it listens (`romacs-agent--route-pending').")
+
 (defun romacs-agent--endpoint ()
   "This process's endpoint, started when first needed: a named server's,
-else this editor's own."
-  (unless romacs-mcp--socket
-    (let ((own (romacs-agent--own-socket)))
-      (romacs-agent--private-directory (file-name-directory own))
-      (romacs-mcp-start own)))
-  romacs-mcp--socket)
+else this editor's own.  Nil while another turn starts it (starting waits
+on I/O): the routes claimed meanwhile wait for that start to end."
+  (cond (romacs-mcp--socket)
+        (romacs-mcp--starting nil)
+        (t (romacs-mcp-start (romacs-agent--own-socket))
+           romacs-mcp--socket)))
+
+(defun romacs-agent--route-pending (socket)
+  "As the endpoint's start ends, listening at SOCKET or failed (nil), lead
+or drop the relays of sessions claimed meanwhile.  Each is taken in turn,
+so one detached while an earlier one is led is never led here; once this
+endpoint is stopped or replaced, draining stops."
+  (if (not socket)
+      (setq romacs-agent--pending-routes nil)
+    (let ((generation romacs-mcp--generation))
+      (while (and romacs-agent--pending-routes
+                  (not romacs-mcp--starting)
+                  (equal romacs-mcp--socket socket)
+                  (eql romacs-mcp--generation generation))
+        ;; No caller waits on this route: one failing spares the others.
+        (with-demoted-errors "romacs-agent: leading a relay route: %S"
+          (romacs-agent-relay-claimed (pop romacs-agent--pending-routes)))))))
+
+(add-hook 'romacs-mcp-start-functions #'romacs-agent--route-pending)
 
 (defun romacs-agent--listening-p (socket)
   "Whether something answers at SOCKET, a link followed."
@@ -88,14 +110,22 @@ else this editor's own."
     ;; Refused, absent, or a path no socket can have: nothing answers.
     (error nil)))
 
-(defun romacs-agent--lead (path)
-  "Make PATH a link to this process's endpoint, replacing a link there
-atomically (rename(2)).  Another node there (a socket) is left alone."
-  (let ((temporary (format "%s.%d" path (emacs-pid))) (delete-by-moving-to-trash nil))
-    (when (or (file-symlink-p path) (not (file-exists-p path)))
-      (when (file-symlink-p temporary) (delete-file temporary))
-      (make-symbolic-link (romacs-agent--endpoint) temporary)
-      (rename-file temporary path t))))
+(defvar romacs-agent--leading (make-hash-table :test #'equal)
+  "In-flight route publications by session ID, invalidated on detach.")
+
+(defun romacs-agent--lead (path endpoint current)
+  "Atomically lead PATH to ENDPOINT while CURRENT still holds.
+Leave a socket at PATH alone.  Concurrent turns stage distinct links."
+  (when (and (or (file-symlink-p path) (not (file-exists-p path)))
+             (funcall current))
+    (let ((temporary (make-temp-name (concat path ".")))
+          (delete-by-moving-to-trash nil))
+      (make-symbolic-link endpoint temporary)
+      (unwind-protect
+          (when (funcall current)
+            (rename-file temporary path t)
+            (setq temporary nil))
+        (when temporary (delete-file temporary))))))
 
 (defun romacs-agent--legacy-relays (session)
   "The romacs/session-PID/ endpoints SESSION's relays name, from an
@@ -134,17 +164,41 @@ nothing listening) or a link of ours to nothing that answers."
 
 (defun romacs-agent--route-here (session)
   "Lead SESSION's relay routes to this editor.
-Keep live listeners on legacy paths and replace their stale sockets."
-  (romacs-agent--private-directory (file-name-directory (romacs-agent--route session)))
-  (romacs-agent--lead (romacs-agent--route session))
+Keep live listeners on legacy paths and replace their stale sockets.
+While another turn starts the endpoint, wait for it: no route leads to an
+endpoint that may never listen."
+  (if romacs-mcp--starting
+      (unless (member (romacs-agent-id session) romacs-agent--pending-routes)
+        (setq romacs-agent--pending-routes
+              (append romacs-agent--pending-routes (list (romacs-agent-id session)))))
+    (let ((id (romacs-agent-id session)) (claim (list session)))
+      (puthash id claim romacs-agent--leading)
+      (unwind-protect
+          (when-let* ((endpoint (romacs-agent--endpoint))
+                      (generation romacs-mcp--generation))
+            (romacs-agent--publish-routes
+             session endpoint
+             (lambda ()
+               (and (eq claim (gethash id romacs-agent--leading))
+                    (eql generation romacs-mcp--generation)
+                    (equal endpoint romacs-mcp--socket)))))
+        (when (eq claim (gethash id romacs-agent--leading))
+          (remhash id romacs-agent--leading))))))
+
+(defun romacs-agent--publish-routes (session endpoint current)
+  "Lead SESSION's routes while CURRENT confirms ownership of ENDPOINT."
+  (let ((path (romacs-agent--route session)))
+    (romacs-agent--private-directory (file-name-directory path))
+    (romacs-agent--lead path endpoint current))
   (dolist (socket (romacs-agent--legacy-relays session))
     (when (and (romacs-agent--own-directory-p (file-name-directory socket))
-               (not (equal (file-symlink-p socket) romacs-mcp--socket)))
+               (not (equal (file-symlink-p socket) endpoint)))
       (let ((delete-by-moving-to-trash nil))
-        (when (and (file-exists-p socket) (not (file-symlink-p socket)) (romacs-agent--stale-p socket))
+        (when (and (file-exists-p socket) (not (file-symlink-p socket))
+                   (romacs-agent--stale-p socket) (funcall current))
           (delete-file socket))
         (when (or (not (file-exists-p socket)) (romacs-agent--stale-p socket))
-          (romacs-agent--lead socket))))))
+          (romacs-agent--lead socket endpoint current))))))
 
 (defun romacs-agent--drop-relays (id)
   "Session ID is no longer attached here: its relays' connections to this
@@ -166,7 +220,10 @@ Ignore an unloaded ID."
     (romacs-agent--route-here session)))
 
 (defun romacs-agent-relay-detached (id)
-  "Close session ID's relay connections so they reconnect through its route."
+  "Close session ID's relay connections so they reconnect through its route.
+A route it waits for is no longer led here."
+  (remhash id romacs-agent--leading)
+  (setq romacs-agent--pending-routes (delete id romacs-agent--pending-routes))
   (romacs-agent--drop-relays id))
 
 (defun romacs-agent--kept (session process)

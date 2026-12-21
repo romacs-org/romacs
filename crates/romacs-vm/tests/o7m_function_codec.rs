@@ -91,14 +91,16 @@ fn load_and_probe(source: &Path, probe: &str, expected: &str) {
 fn artifact_payload_unchanged() {
     in_private_store!(artifact_payload_unchanged, |root| {
         let (source, _, bytes) = artifact(root);
+        // concat now preserves multibyte ASCII in the generated usage string.
+        // Check its exact RLC7 node, then compare with the original unibyte
+        // fixture. Only the comparison copy changes, never the loaded file.
+        let mut original = payload(&bytes).to_vec();
+        assert_eq!(&original[41..52], b"\x03\x01\x08\n\n(fn X)");
+        original[42] = 0;
         let mut digest = String::with_capacity(64);
-        for byte in Sha256::digest(payload(&bytes)) {
+        for byte in Sha256::digest(original) {
             write!(digest, "{byte:02x}").unwrap();
         }
-        // The payload encodes each unit's function bodies and primitive Value
-        // bits (kernel table index). Deleting the call-site shadow cache (A1)
-        // dropped the unit cache count, per-body cache lists, and Op::Direct's
-        // cache operand from the wire encoding. Loading still gives (7) below.
         assert_eq!(
             digest,
             "20acbd6b5bd6670bee282fa65707c7fb3b58cfef16ae0dc1b9a0a96754a93ab0"

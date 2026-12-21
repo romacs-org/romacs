@@ -163,6 +163,8 @@ pub enum Reply {
 /// as input): unbounded, since the bridge always takes them at once.
 #[derive(Debug, Clone)]
 pub enum Fact {
+    /// Sent on the focus FIFO so readiness can drain it independently of input.
+    KeyboardFocus(Option<u64>),
     /// FRAME's PRESENTATION has drawn: the first time it has, with the
     /// window atlas's cumulative count of face text it could not resolve.
     PresentationRendered {
@@ -469,16 +471,19 @@ impl ThreadComms {
 
     /// Split into Emacs-side and Render-side handles
     pub fn split(self) -> (EmacsComms, RenderComms) {
+        let (focus_tx, focus_rx) = crossbeam_channel::unbounded();
         let emacs = EmacsComms {
+            focus_rx,
             cmd_tx: self.cmd_tx,
             input_rx: self.input_rx,
             facts_rx: self.facts_rx,
         };
 
         let render = RenderComms {
+            focus_tx,
+            focused: None,
             input_interrupt: None,
             busy_completion_watch: Arc::default(),
-            keyboard_focus: Arc::default(),
             monitors_wanted: true,
             #[cfg(target_os = "linux")]
             external_bindings: Arc::default(),
@@ -502,6 +507,7 @@ impl Default for ThreadComms {
 
 /// Emacs thread communication handle
 pub(crate) struct EmacsComms {
+    pub focus_rx: Receiver<Fact>,
     pub cmd_tx: CommandSender,
     pub input_rx: Receiver<InputEvent>,
     pub facts_rx: Receiver<Fact>,
@@ -525,14 +531,13 @@ pub trait InputInterrupt: Send + Sync {
 
 /// Render thread communication handle
 pub(crate) struct RenderComms {
+    focus_tx: Sender<Fact>,
+    focused: Option<u64>,
     pub pixel_policy: crate::render_thread::PixelPolicy,
     /// The primary window opens maximized (`PaintHost::maximize_primary`).
     pub maximize_primary: bool,
     /// The embedder's quit for a busy evaluator, when it has one.
     pub input_interrupt: Option<Arc<dyn InputInterrupt>>,
-    /// Only the render thread writes this. Unlike a queued gain, it
-    /// cannot outlive the native window that received keyboard focus.
-    pub(crate) keyboard_focus: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) busy_completion_watch: Arc<std::sync::atomic::AtomicBool>,
     /// A fresh `Fact::Monitors` is wanted: set by a query or a window's
     /// activation, taken once per event-loop pass (`render_thread::monitors`).
@@ -549,14 +554,13 @@ pub(crate) struct RenderComms {
 }
 
 impl RenderComms {
-    /// Zero is the not-yet-adopted window. Its focus is sampled at adoption.
-    pub(crate) fn focus(&self, frame: u64, focused: bool) {
-        use std::sync::atomic::Ordering;
-        if focused {
-            self.keyboard_focus.store(frame, Ordering::Release);
-        } else if self.keyboard_focus.load(Ordering::Relaxed) == frame {
-            self.keyboard_focus.store(0, Ordering::Release);
-        }
+    /// Publish only changes. A delayed loss for another window or a
+    /// retirement without a gain produces no outstanding focus fact.
+    pub(crate) fn focus(&mut self, frame: u64, focused: bool) {
+        let current = self.focused == Some(frame);
+        if frame == 0 || current == focused { return; }
+        self.focused = focused.then_some(frame);
+        let _ = self.focus_tx.send(Fact::KeyboardFocus(self.focused));
     }
 
     /// Record a pressed key's or a scroll's platform receive time in the

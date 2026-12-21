@@ -108,6 +108,8 @@
          (romacs-mcp--listener nil)
          (romacs-mcp--socket nil)
          (romacs-mcp--socket-identity nil)
+         (romacs-mcp--starting nil)
+         (romacs-agent--pending-routes nil)
          (romacs-mcp--peers nil))
     (setenv "XDG_RUNTIME_DIR" root)
     (setenv "XDG_STATE_HOME" (expand-file-name "state" root))
@@ -688,8 +690,9 @@
              (should (process-get peer 'romacs-mcp-owned)))
          (delete-process peer))))))
 
-(defun romacs-agent-relay-tests--legacy (kind)
-  "Check the old per-editor relay path in state KIND."
+(defun romacs-agent-relay-tests--legacy (kind &optional route)
+  "Check the old per-editor relay path in state KIND.
+ROUTE (default `romacs-agent--route-here') leads the session here."
   (romacs-agent-relay-tests--with-runtime
    (lambda (_root)
      (let* ((session (romacs-agent-relay-tests--session "legacy"))
@@ -708,7 +711,7 @@
                (when (eq kind 'stale) (delete-process listener))
                (should (string-prefix-p "s" (file-attribute-modes (file-attributes socket)))))
              (let ((identity (romacs-mcp--socket-id socket)))
-               (romacs-agent--route-here session)
+               (funcall (or route #'romacs-agent--route-here) session)
                (if (eq kind 'live)
                    (progn
                      (should-not (file-symlink-p socket))

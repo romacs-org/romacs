@@ -31,7 +31,6 @@ pub struct PaintSender {
     facts: std::sync::Arc<crate::input_bridge::Facts>,
     /// The last request id issued (`InputEvent::Reply`).
     requests: std::sync::atomic::AtomicU64,
-    keyboard_focus: std::sync::Arc<std::sync::atomic::AtomicU64>,
     busy_completion_watch: std::sync::Arc<std::sync::atomic::AtomicBool>,
     input_cutoff: std::sync::Arc<crate::thread_comm::InputCutoff>,
     /// The (stream, producer)→surface bindings, the render thread's.
@@ -83,12 +82,12 @@ impl PaintHost {
         }
         let event_loop = render_thread::build_render_event_loop(display)?;
         let proxy = event_loop.create_proxy();
-        let (EmacsComms { cmd_tx, input_rx, facts_rx }, mut render) = ThreadComms::new().split();
+        let (EmacsComms { cmd_tx, input_rx, facts_rx, focus_rx }, mut render) = ThreadComms::new().split();
         let input_cutoff = std::sync::Arc::new(crate::thread_comm::InputCutoff::default());
         // The evaluator reads the render thread's events through its bridge.
         let (facts, input_rx) = crate::input_bridge::spawn(
             input_rx,
-            facts_rx,
+            facts_rx, focus_rx,
             crate::thread_comm::INPUT_CHANNEL_CAPACITY,
             input_cutoff.clone(),
         )
@@ -102,7 +101,7 @@ impl PaintHost {
                 }))
                 .map_err(|error| error.to_string())?;
         }
-        let (busy_completion_watch, keyboard_focus) = (render.busy_completion_watch.clone(), render.keyboard_focus.clone());
+        let busy_completion_watch = render.busy_completion_watch.clone();
         #[cfg(target_os = "linux")]
         let external_bindings = render.external_bindings.clone();
         Ok((
@@ -117,7 +116,6 @@ impl PaintHost {
                 proxy,
                 facts,
                 requests: std::sync::atomic::AtomicU64::new(0),
-                keyboard_focus,
                 busy_completion_watch,
                 input_cutoff,
                 #[cfg(target_os = "linux")]
@@ -200,7 +198,7 @@ impl PaintSender {
 
     #[must_use]
     pub fn focused_frame(&self) -> Option<u64> {
-        std::num::NonZeroU64::new(self.keyboard_focus.load(std::sync::atomic::Ordering::Acquire)).map(std::num::NonZeroU64::get)
+        self.facts.focused_frame()
     }
 
     fn next_request(&self) -> u64 {

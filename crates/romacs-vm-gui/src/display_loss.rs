@@ -100,19 +100,23 @@ pub fn watch_x11(end: End) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 extern "C" fn x11_lost(_: *mut x11_dl::xlib::Display) -> libc::c_int {
+    // Never return or unwind into Xlib, even if cleanup panics. Native
+    // exit handlers could tear down EGL under a running render thread.
+    struct ExitOnDrop;
+    impl Drop for ExitOnDrop {
+        fn drop(&mut self) { romacs_vm::host::exit_at_once(1) }
+    }
+
     // Xlib may hold its locks on any calling thread. Never touch X or
     // join a thread here. The waker only tries a channel send. Even if
     // the evaluator needs X, the wait ends at its deadline.
     static HANDLER: std::sync::Once = std::sync::Once::new();
-    let _ = std::panic::catch_unwind(|| HANDLER.call_once(|| {
+    let _exit = ExitOnDrop;
+    HANDLER.call_once(|| {
         if let Some((end, report)) = X11.get() {
             wait(end);
             romacs_vm_gui::stderr::diagnostic(report.as_bytes());
         }
-    }));
-    // SAFETY: Xlib requires this callback to terminate the process. The
-    // evaluator has had its chance to save and reporting was attempted.
-    // UNSAFE(_exit): std::process::exit runs native exit handlers that
-    // can tear down EGL under a render thread still using the display.
-    unsafe { libc::_exit(1) }
+    });
+    1
 }

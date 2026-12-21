@@ -20,7 +20,7 @@ const CASES: &str = r#";;; -*- lexical-binding: t -*-
 (defsubst t-open-special (x) (+ x t-open-special))
 (defsubst t-open-free (x) (with-no-warnings (+ x t-open-undeclared)))
 (defsubst t-open-order (a b) (list a b))
-(defsubst t-open-dynamic (t-open-special) (t-open-read))
+(defsubst t-open-shadow (t-open-special) (list t-open-special (t-open-read)))
 (defun t-open-read () t-open-special)
 (defsubst t-open-closure (x) (lambda () x))
 (defsubst t-open-doc (x) "Doc." (1+ x))
@@ -35,7 +35,7 @@ const CASES: &str = r#";;; -*- lexical-binding: t -*-
           (let ((t-open-special 1)) (t-open-special 1))
           (t-open-free 1)
           (t-open-order (setq i (1+ i)) (setq i (* i 10)))
-          (t-open-dynamic 5) (funcall (t-open-closure 4)) (t-open-doc 1) (t-open-redefined 2) (t-open-local))))
+          (t-open-shadow 5) (funcall (t-open-closure 4)) (t-open-doc 1) (t-open-redefined 2) (t-open-local))))
 (set 't-open-undeclared 1000)
 (provide 't-open)
 "#;
@@ -77,12 +77,12 @@ fn an_open_coded_defsubst_answers_as_its_source() {
     std::fs::write(root.join("lib/t-open.el"), CASES).unwrap();
     // A sibling `.elc`: GNU would load compiled code, so Romacs does.
     std::fs::write(root.join("lib/t-open.elc"), "").unwrap();
-    // An argument named by a special variable binds it dynamically when
-    // read as source and lexically when compiled, as in GNU (its `.elc'
-    // answers 10 there): the one place the two answers differ.
+    // In both modes the sibling .elc selects GNU compiled semantics.
+    // The lexical argument is 5, while the getter sees the special's 10.
     let cases = "(progn (require 't-open) (prin1 (t-open-cases)))";
-    assert_eq!(session(&root, false, cases), "(7 (1 nil) (1 2) (1) (1 2 3) 2 1001 (1 10) 5 4 2 6 (42 9))");
-    assert_eq!(session(&root, true, cases), "(7 (1 nil) (1 2) (1) (1 2 3) 2 1001 (1 10) 10 4 2 6 (42 9))");
+    let expected = "(7 (1 nil) (1 2) (1) (1 2 3) 2 1001 (1 10) (5 10) 4 2 6 (42 9))";
+    assert_eq!(session(&root, false, cases), expected);
+    assert_eq!(session(&root, true, cases), expected);
     let artifacts = std::fs::read_dir(root.join("store")).unwrap().flatten()
         .filter(|g| g.file_name().len() == 16)
         .flat_map(|g| std::fs::read_dir(g.path()).unwrap().flatten())

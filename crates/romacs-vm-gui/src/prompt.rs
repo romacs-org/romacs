@@ -128,8 +128,9 @@ impl Shared {
     /// read earlier may already have been lost, or its window retired.
     pub fn report_ready(&mut self, input: &crossbeam_channel::Receiver<InputEvent>) -> Result<(), String> {
         if let Some(launch) = &self.launch
-            && self.pending.is_empty() && input.is_empty() && self.can_paint()
+            && self.pending.is_empty() && self.can_paint()
             && (launch.focus)().is_some_and(|id| self.roots.visible(id))
+            && input.is_empty()
             && let Some(launch) = self.launch.take()
         {
             (launch.reply)(self.presentation)?;
