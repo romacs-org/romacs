@@ -69,7 +69,7 @@ impl ThreadCpuClock {
         self.basic_info().map(|info| info.run_state == libc::TH_STATE_RUNNING)
     }
 
-    /// thread_info's basic record of the thread; None once it is gone.
+    /// `thread_info`'s basic record of the thread; None once it is gone.
     fn basic_info(&self) -> Option<libc::thread_basic_info> {
         let mut info = std::mem::MaybeUninit::<libc::thread_basic_info>::zeroed();
         let mut count = libc::THREAD_BASIC_INFO_COUNT;

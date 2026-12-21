@@ -59,9 +59,9 @@ pub fn verify_private_dir(dir: &Path) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn private_mode(_mode: rustix::fs::RawMode) -> bool { true }
 
-/// A mode with no group or other bits.
+/// A mode with no group or other bits: its low six bits are clear.
 #[cfg(target_os = "macos")]
-fn private_mode(mode: rustix::fs::RawMode) -> bool { mode & 0o077 == 0 }
+fn private_mode(mode: rustix::fs::RawMode) -> bool { mode.trailing_zeros() >= 6 }
 
 /// Refuse a Unix socket whose peer runs as another user.
 #[cfg(target_os = "linux")]

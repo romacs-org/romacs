@@ -26,6 +26,6 @@ fn the_vm_and_its_child_have_gnus_darwin_attributes() {
                    (time-less-p (cdr (assq 'start a)) nil)
                    (process-attributes -1))
         (delete-process p)))"#)
-        .and_then(|v| v.display()).unwrap();
+        .and_then(romacs_vm::Local::display).unwrap();
     assert_eq!(got, r#"((args pmem thcount rss vsize pcpu etime start nice majflt time stime utime tpgid pgrp ppid state comm group egid user euid) t t "R" t t "sleep" "/bin/sleep 30" t t nil)"#);
 }
