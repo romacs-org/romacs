@@ -83,7 +83,7 @@ impl RingStore {
 
     pub(super) fn snapshot_boundary(&self) -> (u64, Option<String>) {
         let Some(front) = self.turns.front() else {
-            return (self.verified_log_offset, None);
+            return (self.unannounced_start().unwrap_or(self.verified_log_offset), None);
         };
         let offset = self
             .turns
@@ -95,6 +95,17 @@ impl RingStore {
             .min()
             .unwrap_or(self.verified_log_offset);
         (offset, front.start_uuid.clone())
+    }
+
+    /// Where a running turn the log has begun, but the harness has not
+    /// announced here yet, starts: its records are still to come.
+    fn unannounced_start(&self) -> Option<u64> {
+        let running = |id: &str| !self.seen_uuids.contains_key(&format!("codex:done:{id}"));
+        self.seen_uuids
+            .iter()
+            .filter(|(id, _)| id.strip_prefix("codex:start:").is_some_and(running))
+            .map(|(_, &offset)| offset)
+            .min()
     }
 
     /// Scan before pruning so a turn is never dropped on a partial line.

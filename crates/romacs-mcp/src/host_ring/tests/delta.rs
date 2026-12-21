@@ -762,5 +762,15 @@ fn a_claude_results_page_has_its_call() {
     // The call still open is in every later page, one ended before it in none.
     assert_eq!(delta(&mut store, 5, 6), [2, 5, 6]);
     assert_eq!(delta(&mut store, 3, 4), [3, 4]);
+
+    // One message's calls: a page says which of them had ended before it.
+    let both = json!({"type":"assistant","message":{"content":[
+        {"type":"tool_use","id":"d","name":"Bash"},{"type":"tool_use","id":"e","name":"Bash"}]},"uuid":"de"});
+    keep_one(&mut store, 7, "out", &both);
+    keep_one(&mut store, 8, "out", &result("d"));
+    keep_one(&mut store, 9, "out", &json!({"type":"assistant","message":{"content":[]},"uuid":"f"}));
+    assert_eq!(delta(&mut store, 8, 9), [5, 7, 8, 9]);
+    keep_one(&mut store, 10, "out", &result("e"));
+    assert_eq!(delta(&mut store, 9, 10), [5, 7, 8, 10]);
     std::fs::remove_dir_all(dir).unwrap();
 }

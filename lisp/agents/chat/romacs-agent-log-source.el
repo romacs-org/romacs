@@ -33,6 +33,7 @@
 (declare-function romacs-agent-replay-record "romacs-agent-state" (copy record))
 (declare-function romacs-agent--record-note-event "romacs-agent-record" (note))
 (declare-function romacs-agent--value "romacs-agent-record" (value))
+(declare-function romacs-agent--fetch-ring "romacs-agent-journal" (session &optional query))
 (declare-function romacs-agent--live-host-p "romacs-agent-relay" (session))
 (declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
 (declare-function romacs-agent-ask-open "romacs-agent-ask" (session id questions &optional place respond))
@@ -477,7 +478,6 @@ WINDOW, when given, says which of their events to draw."
             (romacs-agent-replay-record scratch record)
           (romacs-agent-log--close-stream)
           (romacs-agent-log-draw session record))))
-    (when window (mapc draw (romacs-agent-log-ring-rest window)))
     (unless keep-stream (romacs-agent-log--close-stream))))
 
 (defun romacs-agent-log--pos-anchor (pos)
@@ -568,12 +568,13 @@ refreshes up to twice."
       (when records
         (romacs-agent-log--replay-ring session records running)))
     (setq romacs-agent-log--seq (max romacs-agent-log--seq seq))
-    (if (and (< (or depth 0) 2)
-             (> (romacs-agent-seq session) romacs-agent-log--seq))
-        (when-let* ((fresh (romacs-agent-log-ring-snapshot session)))
-          (romacs-agent-log--clear)
-          (romacs-agent-log--fill-ring session fresh (1+ (or depth 0))))
-      (romacs-agent-log--sync-asks session))))
+    (let* ((blank (and romacs-agent-log--ring (not (romacs-agent-log-ring-window-started romacs-agent-log--ring))))
+           (romacs-agent-log-ring-records (* romacs-agent-log-ring-records (if blank 2 1))))
+      (if (or blank (and (< (or depth 0) 2) (> (romacs-agent-seq session) romacs-agent-log--seq)))
+          (when-let* ((fresh (romacs-agent-log-ring-snapshot session)))
+            (romacs-agent-log--clear)
+            (romacs-agent-log--fill-ring session fresh (if blank depth (1+ (or depth 0)))))
+        (romacs-agent-log--sync-asks session)))))
 
 (defun romacs-agent-log--redraw (fill)
   "Draw the current chat afresh, by calling FILL.
@@ -587,14 +588,18 @@ Preserves the composer draft and each window's scroll position and point."
     (romacs-agent-log--header-show)))
 
 (defun romacs-agent-log--refill-ring (session)
-  "Re-fill the current chat for live ring SESSION from one atomic host snapshot."
-  (when-let* ((snap (romacs-agent-log-ring-snapshot session)))
+  "Re-fill the current chat for live ring SESSION from one atomic host snapshot:
+its last records, or all when a window shows what may be before them."
+  (when-let* ((snap (if (seq-every-p (lambda (window) (eq (cadr window) 'bottom)) (cdr (romacs-agent-log--save-windows)))
+                        (romacs-agent-log-ring-snapshot session)
+                      (romacs-agent--fetch-ring session))))
     (romacs-agent-log--redraw (lambda () (romacs-agent-log--fill-ring session snap)))))
 
 (defun romacs-agent-log--ring-to-log (session meta)
   "Go on above the ring META describes, drawn whole, to SESSION's logs."
   (setq romacs-agent-log--ring nil
-        romacs-agent-log--selections (romacs-agent-log--selection-index meta)
+        romacs-agent-log--selections (when-let* ((said (romacs-agent-log-ring-selections session)))
+                                       (romacs-agent-log--selection-index said))
         romacs-agent-log--earlier-segments (romacs-agent-log--ring-plan session meta))
   (and romacs-agent-log--earlier-segments 'transcript))
 
@@ -606,20 +611,27 @@ host no longer holds what the chat drew, its logs do: draw it afresh."
          (snap (and live (romacs-agent-log-ring-earlier session later))))
     (cond
      ((and live (null snap)) (user-error "This session's host did not answer: try again"))
-     ((not (and snap (romacs-agent-log-ring-holds-p snap (romacs-agent-log-ring-window-first later))))
+     ((not (and snap (romacs-agent-log-ring-window-started later)
+                (romacs-agent-log-ring-holds-p snap (romacs-agent-log-ring-window-first later))))
       (romacs-agent-log--redraw (lambda () (romacs-agent-log-source-fill romacs-agent-log--source session))))
      ((null (plist-get snap :records))
       (setq romacs-agent-log--from (romacs-agent-log--ring-to-log session (plist-get snap :meta)))
       (if romacs-agent-log--from (romacs-agent-log--transcript-earlier session)
         (romacs-agent-log--draw-above session nil #'ignore)))
-     (t
-      (let* ((after (plist-get snap :after))
-             (window (romacs-agent-log-ring-window (or after 0) later)))
-        (unless after (setf (romacs-agent-log-ring-window-started window) t))
-        (romacs-agent-log--draw-above
-         session (if after 'ring (romacs-agent-log--ring-to-log session (plist-get snap :meta)))
-         (lambda () (romacs-agent-log--replay-ring session (plist-get snap :records) nil window)))
-        (when after (setq romacs-agent-log--ring window)))))))
+     (t (romacs-agent-log--draw-ring-page session snap later)))))
+
+(defun romacs-agent-log--draw-ring-page (session snap later)
+  "Draw SNAP, the page of SESSION's ring before window LATER; when no
+entry begins in it, one twice as long."
+  (let* ((after (plist-get snap :after))
+         (window (romacs-agent-log-ring-window after later)))
+    (romacs-agent-log--draw-above
+     session (if after 'ring (romacs-agent-log--ring-to-log session (plist-get snap :meta)))
+     (lambda () (romacs-agent-log--replay-ring session (plist-get snap :records) nil window)))
+    (cond ((not (romacs-agent-log-ring-window-started window))
+           (let ((romacs-agent-log-ring-records (* 2 romacs-agent-log-ring-records)))
+             (romacs-agent-log--ring-earlier session)))
+          (after (setq romacs-agent-log--ring window)))))
 
 (defun romacs-agent-log--fill-journal (session)
   "Fill the current chat tail-first from SESSION's `journal.jsonl' via Rust.

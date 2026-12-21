@@ -397,6 +397,9 @@ fn codex_turn_logged_before_it_is_announced_is_pruned() {
     logged("task_started", "t2");
     keep_one(&mut store, 2, "out", &wire("turn/completed", "t1"));
     assert!(store.turns.is_empty());
+    // A chat opened now reads none of the turn still to be announced.
+    let (_, between) = store.chat_snapshot();
+    assert_eq!(between["logEnd"], second_start);
 
     keep_one(&mut store, 3, "out", &wire("turn/started", "t2"));
     let (_, running) = store.chat_snapshot();
