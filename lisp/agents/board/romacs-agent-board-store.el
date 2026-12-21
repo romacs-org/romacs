@@ -25,6 +25,10 @@ LIMIT is how many roots it asked for, 0 when none was read yet.")
   "The pending read of the store after the board paints, `reading' while
 it runs.")
 
+(defvar-local romacs-agent-board--store-stale nil
+  "Non-nil when the store may have changed since the last read: the board
+reads it after its next paint while shown.")
+
 (defvar romacs-agent-board--after-paint 'interactive
   "Whether the local board paints from its last store read and reads the
 store after it paints.  `interactive' means unless `noninteractive';
@@ -51,7 +55,19 @@ nil reads the store before every paint whose listing changed.")
 (defun romacs-agent-board--keep-unloaded (unloaded)
   "Keep UNLOADED as the last store read, outdating any read under way."
   (cl-incf romacs-agent-board--store-epoch)
-  (setq romacs-agent-board--unloaded unloaded))
+  (setq romacs-agent-board--store-stale nil
+        romacs-agent-board--unloaded unloaded))
+
+(defun romacs-agent-board--store-wanted (&optional outdated)
+  "Read the store after the board's next paint while shown.  OUTDATED: a
+read under way may have missed the change, and is read again."
+  (when outdated (cl-incf romacs-agent-board--store-epoch))
+  (setq romacs-agent-board--store-stale t))
+
+(defun romacs-agent-board--store-stop ()
+  "Cancel the board's pending store read: its buffer goes or changes mode."
+  (when (timerp romacs-agent-board--store-timer) (cancel-timer romacs-agent-board--store-timer))
+  (setq romacs-agent-board--store-timer nil))
 
 (defun romacs-agent-board--window-rows (source target)
   "SOURCE's newest TARGET unloaded roots as (SOURCE LIMIT MORE . ROWS).
@@ -71,14 +87,16 @@ a larger window is read now, as the user scrolled for it."
 
 (defun romacs-agent-board--reread-row (id)
   "Read unloaded session ID's row afresh into the last store read: one
-session's files, never the history, after a user acted on it unloaded."
+session's files, never the history, after a user acted on it unloaded.
+The window is read again after paint, refilling what settling emptied."
   (when-let* ((kept romacs-agent-board--unloaded) ((> (nth 1 kept) 0)))
     (pcase-let* ((`(,source ,limit ,more . ,rows) kept)
                  (row (romacs-agent-index-one id))
                  (rest (cl-remove id rows :key #'car :test #'equal)))
       (when (and row (null (romacs-agent-store-row-parent row)))
         (setq rest (romacs-agent-index--sort-desc (cons row rest))))
-      (romacs-agent-board--keep-unloaded (cl-list* source limit more rest)))))
+      (romacs-agent-board--keep-unloaded (cl-list* source limit more rest))))
+  (romacs-agent-board--store-wanted t))
 
 (provide 'romacs-agent-board-store)
 ;;; romacs-agent-board-store.el ends here

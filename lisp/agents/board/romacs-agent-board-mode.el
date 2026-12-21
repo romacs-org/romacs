@@ -391,7 +391,9 @@ The store is read again after it paints."
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
-  (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t))
+  (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
+  (add-hook 'change-major-mode-hook #'romacs-agent-board--store-stop nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-board--store-stop nil t))
 
 (defun romacs-agent-board--buffer ()
   "Return the board buffer, creating and initializing it if needed."
