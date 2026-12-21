@@ -540,31 +540,35 @@ mod tests {
 
     fn peer_exchange(peer_classes: Vec<romacs_record::ClassRange>, presentation: &Presentation, expect_startup: bool) -> ExchangeResult {
         let (session, mut peer) = UnixStream::pair().expect("pair");
-        let thread = std::thread::spawn(move || {
-            let mut hello = Vec::new();
-            Hello { epoch: 0, pid: 1, classes: peer_classes.clone() }.record().encode_into(&mut hello);
-            peer.write_all(&hello).expect("peer hello");
-            let mut dec = Decoder::default();
-            let until = Instant::now() + Duration::from_secs(5);
-            let session_hello = next_record(&peer, &mut dec, until).expect("session hello");
-            let theirs = Hello::read(&session_hello).expect("valid hello");
-            let agreed = peer_classes.first().and_then(|ours| romacs_record::hello::agree(ours, &theirs.classes).version().ok());
-            agreed?;
-            let got = if expect_startup {
-                let rec = next_record(&peer, &mut dec, until).expect("startup record");
-                Some((rec.kind, rec.payload))
-            } else {
-                None
-            };
-            let (kind, payload) = Push::Ready { cef: "1.0".into(), chromium: "2.0".into(), api: 15100 }.encode();
-            let mut ready = Vec::new();
-            romacs_record::record::encode(1, proto::CLASS, kind, &payload, &mut ready);
-            let _ = peer.write_all(&ready);
-            got
-        });
-        let result = handshake(&session, presentation).map(|(_, version)| version);
-        drop(session);
-        (result, thread.join().expect("peer thread"))
+        // A live helper keeps its socket through the handshake. On Darwin,
+        // changing SO_RCVTIMEO after the peer closes fails even with Ready queued.
+        std::thread::scope(|scope| {
+            let thread = scope.spawn(|| {
+                let mut hello = Vec::new();
+                Hello { epoch: 0, pid: 1, classes: peer_classes.clone() }.record().encode_into(&mut hello);
+                peer.write_all(&hello).expect("peer hello");
+                let mut dec = Decoder::default();
+                let until = Instant::now() + Duration::from_secs(5);
+                let session_hello = next_record(&peer, &mut dec, until).expect("session hello");
+                let theirs = Hello::read(&session_hello).expect("valid hello");
+                let agreed = peer_classes.first().and_then(|ours| romacs_record::hello::agree(ours, &theirs.classes).version().ok());
+                agreed?;
+                let got = if expect_startup {
+                    let rec = next_record(&peer, &mut dec, until).expect("startup record");
+                    Some((rec.kind, rec.payload))
+                } else {
+                    None
+                };
+                let (kind, payload) = Push::Ready { cef: "1.0".into(), chromium: "2.0".into(), api: 15100 }.encode();
+                let mut ready = Vec::new();
+                romacs_record::record::encode(1, proto::CLASS, kind, &payload, &mut ready);
+                peer.write_all(&ready).expect("send Ready");
+                got
+            });
+            let result = handshake(&session, presentation).map(|(_, version)| version);
+            drop(session);
+            (result, thread.join().expect("peer thread"))
+        })
     }
 
     #[test]

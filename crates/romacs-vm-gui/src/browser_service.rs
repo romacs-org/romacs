@@ -822,76 +822,6 @@ mod tests {
         assert_eq!(presentation_from_browser_display(Some((0xe280, vec![(0x3432_5241, 0)]))), proto::Presentation::Dmabuf(valid));
     }
 
-    /// Write a minimal Python test helper under DIR that advertises control
-    /// versions `min_ver..=max_ver`, records the negotiated startup mode on
-    /// `--frames-fd` when framed, and emits `Push::Ready`.
-    fn write_versioned_helper(dir: &Path, name: &str, min_ver: u16, max_ver: u16) -> PathBuf {
-        let path = dir.join(name);
-        let script = format!(r"#!/usr/bin/env python3
-import os, struct, sys
-CLASS, DISPLAY, SOFTWARE_DISPLAY, READY = 3, 10, 17, 20
-def u16(v): return struct.pack('<H', v)
-def u32(v): return struct.pack('<I', v)
-def u64(v): return struct.pack('<Q', v)
-def text(s): b = s.encode(); return u32(len(b)) + b
-def send(sock, cls, kind, payload, seq=[0]):
-    seq[0] += 1
-    os.write(sock, u64(seq[0]) + struct.pack('<HHI', cls, kind, len(payload)) + payload)
-def read_rec(sock, buf):
-    while True:
-        if len(buf[0]) >= 16:
-            _, cls, kind, n = struct.unpack('<QHHI', buf[0][:16])
-            if len(buf[0]) >= 16 + n:
-                payload = buf[0][16:16 + n]
-                buf[0] = buf[0][16 + n:]
-                return cls, kind, payload
-        chunk = os.read(sock, 65536)
-        if not chunk: return None
-        buf[0] += chunk
-args = sys.argv[1:]
-sock = int(args[args.index('--control-fd') + 1])
-buf = [b'']
-hello = read_rec(sock, buf)
-if not hello: sys.exit(2)
-magic_hash = hello[2][:16]
-p = hello[2][30:]
-s_id, s_min, s_max = struct.unpack('<HHH', p[:6])
-our_hello = magic_hash + u64(0) + u32(os.getpid()) + u16(1) + u16(CLASS) + u16({min_ver}) + u16({max_ver}) + text('browser')
-send(sock, 0, 0, our_hello)
-low, high = max(s_min, {min_ver}), min(s_max, {max_ver})
-if s_id != CLASS or low > high:
-    print(f'version mismatch {{s_min}}-{{s_max}} vs {min_ver}-{max_ver}', file=sys.stderr)
-    sys.exit(2)
-agreed = high
-if '--frames-fd' in args:
-    frames = int(args[args.index('--frames-fd') + 1])
-    rec = read_rec(sock, buf)
-    if not rec: sys.exit(2)
-    _, kind, payload = rec
-    if kind == SOFTWARE_DISPLAY and agreed == 7 and payload == b'':
-        os.write(frames, f'v{{agreed}} shm\n'.encode())
-    elif kind == DISPLAY:
-        node, count = struct.unpack('<QI', payload[:12])
-        os.write(frames, f'v{{agreed}} dmabuf {{node}} {{count}}\n'.encode())
-    else:
-        sys.exit(2)
-send(sock, CLASS, READY, text(f'0.0.0+v{{agreed}}') + text('0.0.0.0') + u32(15100))
-while read_rec(sock, buf): pass
-");
-        std::fs::write(&path, script).expect("write helper");
-        path
-    }
-
-    fn started_with(service: &mut Service, cef: &Path, helper: &Path) -> BrowserStatus {
-        service.open(&BrowserOpen { cef_path: vec![cef.to_path_buf()], helper: Some(helper.to_path_buf()), ..open() }).expect("open");
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let status = service.status();
-            if !status.starting || Instant::now() > deadline { return status; }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
     /// A GUI with explicit Headless starts headless and says why; a batch
     /// session starts headless and says nothing.
     #[test]
@@ -916,17 +846,17 @@ while read_rec(sock, buf): pass
     #[test]
     fn a_gui_lacking_dmabuf_uses_shm_and_upgrades_when_dmabuf_appears() {
         let (dir, cef) = scratch("shm-and-upgrade");
-        let v7 = write_versioned_helper(&dir, "helper-v7.py", 6, 7);
+        std::fs::write(cef.join("STUB-VERSION"), "7").expect("version ceiling");
         let display = Arc::new(Display::new(proto::Presentation::Shm));
         let mut gui = service(&dir, Some(display.clone()));
-        let status = started_with(&mut gui, &cef, &v7);
+        let status = started(&mut gui, &cef);
         assert!(status.running && status.headless.is_none() && status.cef_version.as_deref() == Some("0.0.0+v7 (Chromium 0.0.0.0)"), "{status:?}");
         gui.shutdown();
         let dmabuf = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf");
         display.set(proto::Presentation::Dmabuf(dmabuf));
-        let status = started_with(&mut gui, &cef, &v7);
+        let status = started(&mut gui, &cef);
         assert!(status.running && status.headless.is_none(), "{status:?}");
-        assert_eq!(*display.seen.lock().expect("lines"), ["v7 shm", "v7 dmabuf 57984 1"]);
+        assert_eq!(*display.seen.lock().expect("lines"), ["shm", "display 57984 0x34325241:0x0"]);
         drop(gui);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -936,23 +866,23 @@ while read_rec(sock, buf): pass
     #[test]
     fn a_legacy_v6_helper_runs_headless_and_dmabuf_but_rejects_shm() {
         let (dir, cef) = scratch("v6-compat");
-        let v6 = write_versioned_helper(&dir, "helper-v6.py", 6, 6);
+        std::fs::write(cef.join("STUB-VERSION"), "6").expect("version ceiling");
         let dmabuf = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf");
 
         let mut batch = service(&dir, None);
-        let status = started_with(&mut batch, &cef, &v6);
+        let status = started(&mut batch, &cef);
         assert!(status.running && status.cef_version.as_deref() == Some("0.0.0+v6 (Chromium 0.0.0.0)"), "{status:?}");
         drop(batch);
 
         let display = Arc::new(Display::new(proto::Presentation::Dmabuf(dmabuf)));
         let mut gui = service(&dir, Some(display.clone()));
-        let status = started_with(&mut gui, &cef, &v6);
+        let status = started(&mut gui, &cef);
         assert!(status.running && status.cef_version.as_deref() == Some("0.0.0+v6 (Chromium 0.0.0.0)"), "{status:?}");
-        assert_eq!(*display.seen.lock().expect("lines"), ["v6 dmabuf 57984 1"]);
+        assert_eq!(*display.seen.lock().expect("lines"), ["display 57984 0x34325241:0x0"]);
         gui.shutdown();
 
         display.set(proto::Presentation::Shm);
-        let status = started_with(&mut gui, &cef, &v6);
+        let status = started(&mut gui, &cef);
         assert!(!status.running && !status.starting, "{status:?}");
         let err = status.error.as_deref().unwrap_or("");
         assert!(err.contains("v6") && err.contains("v7") && err.contains("shared-memory"), "{err}");

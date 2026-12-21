@@ -52,8 +52,10 @@
                                 data
                               "~/.local/share"))))
   "Directories to look for a CEF runtime in, in order.
-Each holds `libcef.so' beside `icudtl.dat', or CEF's own `Release/' and
-`Resources/' directories.  Includes `$XDG_DATA_HOME/romacs/cef' (falling
+On macOS, point to `Chromium Embedded Framework.framework', its parent,
+or a distribution containing it under `Release/'.  On Linux, use a
+directory with `libcef.so' beside `icudtl.dat', or CEF's own `Release/'
+and `Resources/' directories.  Includes `$XDG_DATA_HOME/romacs/cef' (falling
 back to `~/.local/share/romacs/cef' when unset or relative) for
 user-local installs.  The first
 whose helper starts is used."
