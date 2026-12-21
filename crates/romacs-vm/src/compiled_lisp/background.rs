@@ -8,11 +8,20 @@
 //! has been idle long enough (`note_idle`): one compile process at a time,
 //! at the idle CPU and I/O priority, which it spawns, waits for and reaps
 //! itself. The evaluator does no work for it and is never woken by it.
+//!
+//! The files a load missed are few, and compiled back to back. The rest is a
+//! whole installation, minutes of a processor that nobody waits for: after
+//! each such compile the worker rests [`REST`] times as long as it took, so
+//! an idle session stays near idle, and a loaded machine gets longer rests.
 use super::{BACKGROUND, Config, Configured, Path, PathBuf, compile_command, configured, host, lisp_files, store};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::Duration;
+
+/// How many times as long as a compile took the worker rests after one no
+/// load asked for: a tenth of one processor.
+const REST: u32 = 9;
 
 /// When the session's present idleness began, as nanoseconds after
 /// `base()` plus one; 0 while it is not idle.
@@ -82,14 +91,41 @@ pub(crate) fn stop() {
     ENABLED.store(false, Ordering::Relaxed);
 }
 
-/// The worker: the misses, then the candidates, each compiled unless its
-/// key has an artifact already, a compile started only while enabled and
-/// the session idle. With nothing left it looks again now and then: a
-/// later load may miss. It waits out a pause (`Configured::after_compile`),
-/// and ends once no compile identity can be had.
+/// What the worker does next.
+#[derive(Debug, PartialEq)]
+enum Turn {
+    /// Compile the oldest miss, whatever rest is left.
+    Miss,
+    /// Take the next candidate.
+    Candidate,
+    /// Look again after this long.
+    Wait(Duration),
+}
+
+/// The worker's next turn: a miss waits for no rest, and one that comes up
+/// during a rest is seen within a second. With nothing to do it looks again
+/// now and then, as a later load may miss.
+fn turn(missed: bool, candidates: bool, rest: Duration) -> Turn {
+    if missed {
+        Turn::Miss
+    } else if !candidates {
+        Turn::Wait(Duration::from_secs(5))
+    } else if rest.is_zero() {
+        Turn::Candidate
+    } else {
+        Turn::Wait(rest.min(Duration::from_secs(1)))
+    }
+}
+
+/// The worker: the misses, then the candidates (`turn`), each compiled
+/// unless its key has an artifact already, a compile started only while
+/// enabled and the session idle. It waits out a pause
+/// (`Configured::after_compile`), and ends once no compile identity can be
+/// had.
 fn run(load_path: &[String]) {
     let Some(configured) = configured() else { return };
     let mut queue: VecDeque<PathBuf> = candidates(&configured.config).into();
+    let mut rested = host::monotonic();
     while !configured.stopped() {
         let delay = Duration::from_millis(DELAY_MS.load(Ordering::Relaxed));
         let waited = idleness().filter(|idle| ENABLED.load(Ordering::Relaxed) && *idle >= delay && configured.may_compile());
@@ -97,23 +133,32 @@ fn run(load_path: &[String]) {
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
-        // A miss is compiled whatever the store holds: the load found no
-        // artifact whose inputs hold. A candidate only when its key has none.
-        let missed = MISSES.lock().unwrap().as_mut().and_then(|Misses { queue, waiting }| {
-            let next = queue.pop_front()?;
-            waiting.remove(&next.0);
-            Some(next)
-        });
-        if let Some((path, searched)) = missed {
-            spawn_compile(configured, &path, &searched);
-        } else if let Some(path) = queue.pop_front() {
-            if !compiled(configured, &path) {
+        let missed = MISSES.lock().unwrap().as_ref().is_some_and(|misses| !misses.queue.is_empty());
+        match turn(missed, !queue.is_empty(), rested.saturating_duration_since(host::monotonic())) {
+            // A miss is compiled whatever the store holds: the load found no
+            // artifact whose inputs hold. A candidate only when its key has none.
+            Turn::Miss => if let Some((path, searched)) = take_miss() {
+                spawn_compile(configured, &path, &searched);
+            },
+            Turn::Candidate => if let Some(path) = queue.pop_front().filter(|path| !compiled(configured, path)) {
+                let started = host::monotonic();
                 spawn_compile(configured, &path, load_path);
-            }
-        } else {
-            std::thread::sleep(Duration::from_secs(5));
+                let ended = host::monotonic();
+                rested = ended + ended.saturating_duration_since(started) * REST;
+            },
+            Turn::Wait(time) => std::thread::sleep(time),
         }
     }
+}
+
+/// The file that has waited longest for its compile, with its load's
+/// `load-path`.
+fn take_miss() -> Option<(PathBuf, Vec<String>)> {
+    let mut misses = MISSES.lock().unwrap();
+    let Misses { queue, waiting } = misses.as_mut()?;
+    let next = queue.pop_front()?;
+    waiting.remove(&next.0);
+    Some(next)
 }
 
 /// The files compiled loads used before, most recent first, then every
@@ -160,5 +205,20 @@ fn spawn_compile(configured: &Configured, path: &Path, load_path: &[String]) {
         // HOST(block): waits for the child to end
         let status = child.wait().ok();
         configured.after_compile(status);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_compile_no_load_asked_for_waits_out_a_rest() {
+        let (none, rest) = (Duration::ZERO, Duration::from_millis(2700));
+        assert_eq!(turn(true, true, rest), Turn::Miss);
+        assert_eq!(turn(false, true, none), Turn::Candidate);
+        assert_eq!(turn(false, true, rest), Turn::Wait(Duration::from_secs(1)), "a miss meanwhile is seen within a second");
+        assert_eq!(turn(false, true, Duration::from_millis(300)), Turn::Wait(Duration::from_millis(300)));
+        assert_eq!(turn(false, false, none), Turn::Wait(Duration::from_secs(5)));
     }
 }

@@ -15,7 +15,10 @@
 ;;
 ;; A host thread does that work (compiled_lisp/background.rs): one compile
 ;; process at a time, at the idle CPU and I/O priority, started only once
-;; the session has been idle `romacs-precompile-idle-delay' seconds.  It
+;; the session has been idle `romacs-precompile-idle-delay' seconds.  The
+;; files loads read from source are compiled one after another; after any
+;; other it rests nine times as long as the compile took, so filling the
+;; store takes about a tenth of one processor.  It
 ;; never touches the Lisp heap, and the session does no work for it
 ;; between keys or while idle.  This file is its switch; the primitive
 ;; `romacs-compiled-lisp-stats' says what the session's loads took.  Not
