@@ -80,7 +80,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub struct Config {
@@ -295,6 +295,7 @@ const WITHDRAWN: &str = "not executed: Romacs was busy past the reply timeout an
 
 struct Relay {
     state: Mutex<State>,
+    upstream_ready: Condvar,
     stdout: Mutex<std::io::Stdout>,
     config: Config,
     incarnation: String,
@@ -725,6 +726,7 @@ impl Relay {
         Self::probe(&mut state);
         Self::send_held(&mut state);
         drop(state);
+        self.upstream_ready.notify_one();
         let relay = self.clone();
         std::thread::spawn(move || relay.write_lines(waiting, stream));
         let relay = self.clone();
@@ -741,7 +743,10 @@ impl Relay {
 pub fn main(config: Config) -> ! {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let incarnation = format!("{}-{now}", std::process::id());
-    let relay = Arc::new(Relay { state: Mutex::default(), stdout: Mutex::new(std::io::stdout()), config, incarnation, inspections: AtomicUsize::new(0) });
+    let relay = Arc::new(Relay {
+        state: Mutex::default(), upstream_ready: Condvar::new(),
+        stdout: Mutex::new(std::io::stdout()), config, incarnation, inspections: AtomicUsize::new(0),
+    });
     let keeper = relay.clone();
     // Reconnect for as long as the harness runs (`retry_after`), at once
     // when the socket path is replaced, and watch the calls' reply timeout.
@@ -762,11 +767,11 @@ pub fn main(config: Config) -> ! {
             std::thread::sleep(if connected { TICK } else { TICK.min(retry_after(failures, keeper.lock().refusals)) });
         }
     });
-    // The first connection, before any line: a harness starts with Romacs up.
-    for _ in 0..40 {
-        if relay.connected() { break; }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // Give the first connection one startup window. Repeated sleeps accumulate
+    // scheduler delays and can exhaust the harness timeout before we read stdin.
+    drop(relay.upstream_ready.wait_timeout_while(relay.lock(), Duration::from_secs(2), |state| {
+        state.upstream.is_none()
+    }));
     read_harness(&relay);
     std::process::exit(0)
 }
