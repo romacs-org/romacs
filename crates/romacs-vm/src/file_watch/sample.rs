@@ -30,6 +30,79 @@ pub(super) const SAMPLE_BATCH_LIMIT: usize = 1_280;
 const QUIET_BATCHES_BEFORE_BACKOFF: u32 = 16;
 /// Maximum timer ticks between batches on a long-idle directory (1 s at 250 ms/tick).
 const MAX_IDLE_STRIDE: u32 = 4;
+/// Maximum consecutive timer-driven refresh retries under sustained `EMFILE`/`ENFILE`.
+pub(super) const MAX_REFRESH_RETRIES: u32 = 16;
+/// Maximum timer ticks between refresh retries under persistent pressure (2 s at 250 ms/tick).
+const MAX_REFRESH_RETRY_STRIDE: u32 = 8;
+
+/// Outcome of recording descriptor pressure during a directory refresh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RefreshRetryOutcome {
+    Scheduled,
+    Exhausted,
+}
+
+/// Pure bounded retry scheduler for directory refreshes deferred by `EMFILE`/`ENFILE`.
+///
+/// The first retry runs on the next timer tick (`stride = 1`, 250 ms) so temporary
+/// pressure delivers structural changes promptly; persistent pressure backs off
+/// exponentially up to `MAX_REFRESH_RETRY_STRIDE` and bounds timer attempts by
+/// `MAX_REFRESH_RETRIES` before returning [`RefreshRetryOutcome::Exhausted`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct RefreshRetry {
+    pending: bool,
+    attempts: u32,
+    stride: u32,
+    skip_remaining: u32,
+}
+
+impl RefreshRetry {
+    pub(super) const fn is_pending(&self) -> bool {
+        self.pending
+    }
+
+    pub(super) const fn clear(&mut self) {
+        self.pending = false;
+        self.attempts = 0;
+        self.stride = 0;
+        self.skip_remaining = 0;
+    }
+
+    /// Record a refresh failure due to `EMFILE`/`ENFILE`. Only timer-driven
+    /// retries consume the bounded attempt budget so event bursts cannot exhaust it.
+    pub(super) fn on_pressure(&mut self, from_timer: bool) -> RefreshRetryOutcome {
+        if !self.pending {
+            self.pending = true;
+            self.attempts = 0;
+            self.stride = 1;
+            self.skip_remaining = 0;
+            return RefreshRetryOutcome::Scheduled;
+        }
+        if !from_timer {
+            return RefreshRetryOutcome::Scheduled;
+        }
+        self.attempts = self.attempts.saturating_add(1);
+        if self.attempts >= MAX_REFRESH_RETRIES {
+            self.clear();
+            return RefreshRetryOutcome::Exhausted;
+        }
+        self.stride = (self.stride.max(1) * 2).min(MAX_REFRESH_RETRY_STRIDE);
+        self.skip_remaining = self.stride.saturating_sub(1);
+        RefreshRetryOutcome::Scheduled
+    }
+
+    /// Advance one timer tick; returns `true` when a deferred refresh should retry now.
+    pub(super) const fn on_timer_tick(&mut self) -> bool {
+        if !self.pending {
+            return false;
+        }
+        if self.skip_remaining > 0 {
+            self.skip_remaining -= 1;
+            return false;
+        }
+        true
+    }
+}
 
 /// Strategy for observing in-place child changes under a directory watch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

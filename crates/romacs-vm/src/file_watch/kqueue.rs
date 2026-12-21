@@ -2,7 +2,10 @@
 //! directory listing for moves and replacements, open event-only descriptors
 //! for children within descriptor budgets, and fall back to bounded fair
 //! sampling when a directory is wide or descriptors are scarce.
-use super::sample::{CHILD_LIMIT, CoverPlan, SAMPLE_BATCH_LIMIT, Sample, cover_plan, is_fd_pressure, probe_batch};
+use super::sample::{
+    CHILD_LIMIT, CoverPlan, RefreshRetry, RefreshRetryOutcome, SAMPLE_BATCH_LIMIT, Sample, cover_plan,
+    is_fd_pressure, probe_batch,
+};
 use super::snapshot::{Changes, Listing};
 use super::table::{IN_ATTRIB, IN_DELETE_SELF, IN_MODIFY, IN_UNMOUNT, Spec, Table, Target};
 use super::worker::{Shared, State, deliver, drain_eventfd};
@@ -35,6 +38,8 @@ struct Directory {
     deferred_files: BTreeSet<Vec<u8>>,
     serial: u32,
     sample: Option<Sample>,
+    refresh_retry: RefreshRetry,
+    timer_active: bool,
 }
 
 impl Backend {
@@ -65,6 +70,8 @@ impl Backend {
             deferred_files: BTreeSet::new(),
             serial: 0,
             sample: None,
+            refresh_retry: RefreshRetry::default(),
+            timer_active: false,
         };
         self.next = next;
         self.dirs.insert(wd, dir);
@@ -76,7 +83,7 @@ impl Backend {
     }
 
     pub(super) fn remove(&mut self, wd: i32) {
-        if self.dirs.remove(&wd).is_some_and(|dir| dir.sample.is_some()) {
+        if self.dirs.remove(&wd).is_some_and(|dir| dir.timer_active) {
             let _ = vnode::timer(&self.queue, wd, false);
         }
     }
@@ -85,9 +92,10 @@ impl Backend {
         if let Some(dir) = self.dirs.get_mut(&wd) {
             dir.deferred_files.retain(|name| table.watches_file(wd, name));
             let need_sample = table.watches_directory(wd) || !dir.deferred_files.is_empty();
-            if !need_sample && dir.sample.take().is_some() {
-                let _ = vnode::timer(&self.queue, wd, false);
+            if !need_sample {
+                dir.sample = None;
             }
+            let _ = dir.sync_timer(&self.queue, wd);
             if dir.sample.is_some() || !table.watches_directory(wd) {
                 dir.retain(|name| table.watches_file(wd, name));
             }
@@ -197,6 +205,7 @@ impl Backend {
         let explicit: Vec<Vec<u8>> = {
             let Some(dir) = self.dirs.get_mut(&wd) else { return Ok(()) };
             let before = dir.replace_listing(next);
+            dir.clear_refresh_retry(&self.queue, wd);
             changes.compare(wd, &before, &dir.listing);
             table
                 .watched_files(wd)
@@ -250,14 +259,43 @@ impl Directory {
         before
     }
 
+    fn sync_timer(&mut self, queue: &OwnedFd, wd: i32) -> io::Result<()> {
+        let want = self.sample.is_some() || self.refresh_retry.is_pending();
+        if want == self.timer_active {
+            return Ok(());
+        }
+        vnode::timer(queue, wd, want)?;
+        self.timer_active = want;
+        Ok(())
+    }
+
+    fn note_refresh_pressure(&mut self, queue: &OwnedFd, wd: i32, from_timer: bool) -> RefreshRetryOutcome {
+        let outcome = self.refresh_retry.on_pressure(from_timer);
+        if outcome == RefreshRetryOutcome::Scheduled && self.sync_timer(queue, wd).is_err() {
+            self.refresh_retry.clear();
+            return RefreshRetryOutcome::Exhausted;
+        }
+        outcome
+    }
+
+    fn clear_refresh_retry(&mut self, queue: &OwnedFd, wd: i32) {
+        if self.refresh_retry.is_pending() {
+            self.refresh_retry.clear();
+            let _ = self.sync_timer(queue, wd);
+        }
+    }
+
     fn enable_sampling(&mut self, queue: &OwnedFd, wd: i32, next_gen: &mut u64) -> io::Result<()> {
         if self.sample.is_some() {
             return Ok(());
         }
         let generation = *next_gen;
         *next_gen = generation.wrapping_add(1);
-        vnode::timer(queue, wd, true)?;
         self.sample = Some(Sample::new(generation));
+        if let Err(err) = self.sync_timer(queue, wd) {
+            self.sample = None;
+            return Err(err);
+        }
         Ok(())
     }
 
@@ -401,18 +439,37 @@ pub(super) fn watch_loop(state: &State, queue: &OwnedFd, control: &File) {
 fn dispatch(shared: &mut Shared, state: &State, events: &[(i32, u32, u32)]) {
     let mut records = Vec::new();
     let mut dirty = HashSet::new();
+    let mut timer_retries = HashSet::new();
     for &(wd, token, notes) in events {
+        if token == vnode::TIMER {
+            if let Some(dir) = shared.backend.dirs.get_mut(&wd)
+                && dir.refresh_retry.on_timer_tick()
+            {
+                dirty.insert(wd);
+                timer_retries.insert(wd);
+            }
+            continue;
+        }
         if let Some(dir) = shared.backend.dirs.get(&wd) {
             observe(dir, wd, token, notes, &mut records, &mut dirty);
         }
     }
     let mut changes = Changes::default();
     for &wd in &dirty {
-        if let Err(error) = shared.backend.refresh_dir(wd, &shared.table, &mut changes)
-            && !is_fd_pressure(&error)
-        {
-            let mask = if error.kind() == io::ErrorKind::NotFound { IN_DELETE_SELF } else { IN_UNMOUNT };
-            records.push(Record { wd, mask, cookie: 0, name: Vec::new() });
+        if let Err(error) = shared.backend.refresh_dir(wd, &shared.table, &mut changes) {
+            let terminal = if is_fd_pressure(&error) {
+                let from_timer = timer_retries.contains(&wd);
+                let Backend { queue, dirs, .. } = &mut shared.backend;
+                dirs.get_mut(&wd).is_none_or(|dir| {
+                    dir.note_refresh_pressure(queue, wd, from_timer) == RefreshRetryOutcome::Exhausted
+                })
+            } else {
+                true
+            };
+            if terminal {
+                let mask = if error.kind() == io::ErrorKind::NotFound { IN_DELETE_SELF } else { IN_UNMOUNT };
+                records.push(Record { wd, mask, cookie: 0, name: Vec::new() });
+            }
         }
     }
     changes.emit(&mut records);
@@ -581,6 +638,70 @@ mod tests {
         for id in ids {
             watch.remove(id);
         }
+        assert!(watch.is_empty());
+    }
+
+    #[test]
+    fn refresh_retries_after_temporary_descriptor_pressure_and_delivers_changes() {
+        use rustix::process::{Resource, getrlimit, setrlimit};
+        if !crate::alone_tests::in_child() {
+            return;
+        }
+        let mut limit = getrlimit(Resource::Nofile);
+        limit.current = Some(64);
+        setrlimit(Resource::Nofile, limit).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let before = dir.join("before");
+        let after = dir.join("after");
+        fs::write(&before, "x").unwrap();
+
+        let mut watch = FileWatch::default();
+        let dir_id = subscribe(&mut watch, dir, None);
+        // Keep an explicit watch on "before" so shedding opportunistic directory
+        // children frees zero descriptors, forcing refresh_dir to hit EMFILE.
+        let file_id = subscribe(&mut watch, dir, Some(b"before"));
+
+        let mut held = Vec::new();
+        loop {
+            match File::open("/dev/null") {
+                Ok(file) => held.push(file),
+                Err(err) if is_fd_pressure(&err) => break,
+                Err(err) => panic!("unexpected open error while exhausting descriptors: {err}"),
+            }
+        }
+
+        // rename(2) opens no file descriptor while triggering kqueue NOTE_WRITE on dir.
+        fs::rename(&before, &after).unwrap();
+
+        let wait_limit = Instant::now() + Duration::from_secs(3);
+        loop {
+            let pending = {
+                let shared = watch.worker.as_ref().unwrap().state.lock();
+                let wd = shared.table.directory_of(dir_id).unwrap();
+                let entry = &shared.backend.dirs[&wd];
+                entry.refresh_retry.is_pending() && entry.timer_active
+            };
+            if pending {
+                break;
+            }
+            assert!(Instant::now() < wait_limit, "expected refresh_retry to arm under EMFILE");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Release pressure with no further filesystem events; timer retry must deliver the rename.
+        drop(held);
+        expect_event(&mut watch, dir_id, Action::Renamed, &before);
+        assert!(watch.valid(dir_id));
+        assert!(!watch.valid(file_id));
+        {
+            let shared = watch.worker.as_ref().unwrap().state.lock();
+            let wd = shared.table.directory_of(dir_id).unwrap();
+            let entry = &shared.backend.dirs[&wd];
+            assert!(!entry.refresh_retry.is_pending());
+            assert!(!entry.timer_active);
+        }
+        watch.remove(dir_id);
         assert!(watch.is_empty());
     }
 
