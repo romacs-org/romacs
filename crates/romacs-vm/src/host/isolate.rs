@@ -1,4 +1,4 @@
-//! Isolate worker processes (`isolate.rs`): their seqpacket control sockets,
+//! Isolate worker processes (`isolate.rs`): their packet control sockets,
 //! passed descriptors, isolate and user signals, zygote/mark-twin forks, and
 //! thread/process inspection helpers.
 use std::ffi::OsString;
@@ -24,30 +24,27 @@ pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
     set_blocking(fd, false)
 }
 
-/// Whether this system can run worker VMs: their channel is a unix
-/// `SOCK_SEQPACKET` pair, which macOS lacks.
+/// Whether this system can run worker VMs.
 // HOST(pure): a constant of the system it was built for
 #[must_use]
 pub fn workers_possible() -> bool {
-    cfg!(target_os = "linux")
+    cfg!(any(target_os = "linux", target_os = "macos"))
 }
 
-/// A connected pair of close-on-exec, nonblocking `SOCK_SEQPACKET` sockets:
-/// one packet per `send_packet`, received whole or not at all; a full
-/// buffer makes a send fail with `WouldBlock` rather than wait. macOS has
-/// no unix `SOCK_SEQPACKET`, so there worker VMs are refused here, before
-/// any process starts.
+/// A close-on-exec nonblocking packet channel. Darwin lacks seqpacket:
+/// connected local datagrams preserve packet boundaries and `SCM_RIGHTS`,
+/// while the process watches supply the death notifications.
 ///
 /// # Errors
-/// A world build returns `EPERM` and macOS returns `Unsupported`. Otherwise
-/// returns the error creating the socket pair.
-// HOST(acquisition): a pipe, socket pair, eventfd or pty: a descriptor made
+/// A world build returns `EPERM`. Otherwise returns the socket setup error.
+// HOST(acquisition): a socket pair made
 pub fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
     gate(|| "socketpair".into())?;
-    if !workers_possible() {
-        return Err(io::Error::new(io::ErrorKind::Unsupported, "worker VMs are not available on this system yet (no SOCK_SEQPACKET)"));
-    }
-    super::platform::socketpair(rustix::net::SocketType::SEQPACKET, true).map_err(os)
+    #[cfg(target_os = "linux")]
+    let kind = rustix::net::SocketType::SEQPACKET;
+    #[cfg(target_os = "macos")]
+    let kind = rustix::net::SocketType::DGRAM;
+    super::platform::socketpair(kind, true).map_err(os)
 }
 
 /// What a send to a worker passes: no SIGPIPE (macOS's sockets carry
@@ -72,7 +69,40 @@ const RECEIVE: rustix::net::RecvFlags = rustix::net::RecvFlags::empty();
 // HOST(escape): a packet to an isolate worker: a send
 pub fn send_packet(socket: BorrowedFd<'_>, bytes: &[u8], fd: Option<BorrowedFd<'_>>) -> io::Result<()> {
     gate(|| "sendmsg".into())?;
+    #[cfg(target_os = "macos")]
+    if bytes.len() > 1024 && fd.is_none() {
+        return send_large(socket, bytes);
+    }
     sendmsg_packet(socket, bytes, fd)
+}
+
+/// Keep datagrams below Darwin's local datagram limit. A one-byte
+/// envelope (shorter than any frame) carries the entire larger packet
+/// in a private file unlinked before writing. The sender never writes again.
+#[cfg(target_os = "macos")]
+fn send_large(socket: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::fd::AsFd;
+    let template = std::env::temp_dir().join("romacs-isolate-XXXXXX");
+    let (path, mut file) = sys::temp_file(template.as_os_str().as_encoded_bytes())?;
+    rustix::fs::unlink(path.as_slice()).map_err(os)?;
+    file.write_all(bytes)?;
+    sendmsg_packet(socket, &[0], Some(file.as_fd()))
+}
+
+/// Copy the packet into owned memory before decoding. The file is not
+/// sealed and must never back a mapped frozen region.
+#[cfg(target_os = "macos")]
+fn read_large(fd: OwnedFd) -> io::Result<Vec<u8>> {
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::from(fd);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "expected a regular isolate packet file"));
+    }
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// `send_packet`'s sendmsg.
@@ -88,12 +118,14 @@ fn sendmsg_packet(socket: BorrowedFd<'_>, bytes: &[u8], fd: Option<BorrowedFd<'_
         match rustix::net::sendmsg(socket, &[io::IoSlice::new(bytes)], &mut control, SEND) {
             Ok(_) => return Ok(()),
             Err(rustix::io::Errno::INTR) => {}
+            #[cfg(target_os = "macos")]
+            Err(rustix::io::Errno::NOBUFS) => return Err(io::ErrorKind::WouldBlock.into()),
             Err(error) => return Err(os(error)),
         }
     }
 }
 
-/// One packet from SOCKET, up to CAPACITY bytes, with the descriptors passed
+/// One packet from SOCKET, with up to CAPACITY inline bytes and descriptors passed
 /// beside it (close-on-exec); None once the peer has closed. A packet the
 /// buffer cannot hold whole is an error, never a prefix.
 ///
@@ -123,6 +155,14 @@ pub fn recv_packet(socket: BorrowedFd<'_>, capacity: usize) -> io::Result<Option
         return Err(io::Error::new(io::ErrorKind::InvalidData, "isolate packet larger than its buffer"));
     }
     bytes.truncate(received.bytes);
+    #[cfg(target_os = "macos")]
+    {
+        for fd in &fds { rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC).map_err(os)?; }
+        if bytes == [0] {
+            let [fd]: [OwnedFd; 1] = fds.try_into().map_err(|_| io::ErrorKind::InvalidData)?;
+            return Ok(Some((read_large(fd)?, Vec::new())));
+        }
+    }
     Ok(Some((bytes, fds)))
 }
 
@@ -379,7 +419,8 @@ pub fn take_terminate_quit() -> bool {
 /// `princ` to t) is no one's, and this process's may be a session's log.
 /// It runs this process's runtime tree, named to it as `ROMACS_RUNTIME_ROOT`,
 /// wherever PROGRAM lies: workers are accepted by build, not by place.
-/// Its pid; the caller reaps.
+/// Its pid and exit watch. The caller reaps. On Darwin a datagram
+/// socket has no EOF, so the watch is mandatory.
 /// Spawned, never forked, as a world builder is (`World::start_builder`):
 /// no `pre_exec`, so no driver's atfork handler runs.
 ///
@@ -387,11 +428,19 @@ pub fn take_terminate_quit() -> bool {
 /// A world build returns `EPERM`. Otherwise propagates errors starting the
 /// worker with its control socket.
 // HOST(acquisition): starts a child process (a spawn)
-pub fn spawn_isolate(program: &Path, args: &[OsString], socket: OwnedFd) -> io::Result<i32> {
+pub fn spawn_isolate(program: &Path, args: &[OsString], socket: OwnedFd) -> io::Result<(i32, Option<OwnedFd>)> {
     let mut command = command(program)?;
     command.arg("--isolate").arg("0").args(args).stdin(socket).stdout(std::process::Stdio::null());
     if let Ok(root) = super::env::found_runtime() { command.env("ROMACS_RUNTIME_ROOT", root); }
-    Ok(command.spawn()?.id().cast_signed())
+    let mut child = command.spawn()?;
+    let pid = child.id().cast_signed();
+    let watch = super::process::pidfd_open(pid);
+    if cfg!(target_os = "macos") && watch.is_none() {
+        child.kill()?;
+        child.wait()?;
+        return Err(io::Error::other("cannot watch isolate worker exit"));
+    }
+    Ok((pid, watch))
 }
 
 /// End this process now with CODE: no destructor, atexit handler or
@@ -435,6 +484,7 @@ pub fn other_threads() -> io::Result<Vec<i32>> {
 /// restoring the signal mask.
 // HOST(acquisition): starts a child process (a spawn)
 pub fn fork_isolate() -> io::Result<i32> {
+    if cfg!(target_os = "macos") { return Err(io::ErrorKind::Unsupported.into()); }
     // Every signal is blocked across the fork: the parent puts its mask back
     // at once, the child only at the end of `forked_child_reset`, so a signal
     // sent the child meanwhile (its spawner's held SIGTERM, at the fork

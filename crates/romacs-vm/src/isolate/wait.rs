@@ -194,7 +194,7 @@ mod tests {
         assert!(!ready(wake(&first)));
         let (ours, _theirs) = crate::host::socketpair().unwrap();
         let fd = ours.as_raw_fd();
-        let id = pool.add_worker(ours, 0, Some(7));
+        let id = pool.add_worker(ours, 0, None, Some(7));
         drop(first);
         assert!(ready(wake(&second)));
         let later = pool.parked_wait(None).unwrap();
