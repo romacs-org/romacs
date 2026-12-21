@@ -11,6 +11,7 @@
 
 (defvar romacs-desktop-view-tests--filled nil "The fills run so far: (BUFFER-NAME WHAT HOW), newest first.")
 (defvar romacs-desktop-view-tests--failure nil "The error text the toy's fill signals, or nil.")
+(defvar romacs-desktop-view-tests--late nil "Whether the toy's data comes only later, by `romacs-desktop-view-tests--answer'.")
 (defvar-local romacs-desktop-view-tests--what nil)
 (defvar-local romacs-desktop-view-tests--row nil)
 
@@ -31,8 +32,14 @@
   (when romacs-desktop-view-tests--failure (error "%s" romacs-desktop-view-tests--failure))
   (setq romacs-desktop-view-tests--what what
         romacs-desktop-view-tests--row how)
+  (unless romacs-desktop-view-tests--late (romacs-desktop-view-tests--answer)))
+
+(defun romacs-desktop-view-tests--answer ()
+  "The toy's data came."
   (romacs-desktop-view-settle)
-  (let ((inhibit-read-only t)) (erase-buffer) (insert (format "%s at %s" what how))))
+  (let ((inhibit-read-only t))
+    (erase-buffer)
+    (insert (format "%s at %s" romacs-desktop-view-tests--what romacs-desktop-view-tests--row))))
 
 (romacs-desktop-view-define 'romacs-desktop-view-tests-mode
   :save (lambda () (and romacs-desktop-view-tests--what
@@ -44,6 +51,7 @@
   "BODY with `record', a toy view of \"fruit\" at row 7 saved and killed."
   (declare (indent 0) (debug t))
   `(let ((romacs-desktop-view-tests--filled nil) (romacs-desktop-view-tests--failure nil)
+         (romacs-desktop-view-tests--late nil)
          (warm-restart-activate-functions nil) (before (buffer-list)))
      (unwind-protect
          (save-window-excursion
@@ -153,8 +161,55 @@
     (let ((buffer (romacs-desktop-view-tests--restore record)))
       (warm-restart--activate)
       (should (with-current-buffer buffer (romacs-desktop-view-refill)))
+      (should-not romacs-desktop-view-tests--filled)
       (romacs-desktop-view-tests--show buffer)
       (should (length= romacs-desktop-view-tests--filled 1)))))
+
+(ert-deftest romacs-desktop-view-is-read-once-until-its-data-comes ()
+  (romacs-desktop-view-tests--with
+    (let ((buffer (romacs-desktop-view-tests--restore record)) (romacs-desktop-view-tests--late t))
+      (warm-restart--activate)
+      (romacs-desktop-view-tests--show buffer)
+      (with-current-buffer buffer
+        (call-interactively (key-binding "g"))
+        (should (length= romacs-desktop-view-tests--filled 1))
+        ;; A read that ended with nothing is started again by the key.
+        (romacs-desktop-view-fail)
+        (should (equal (romacs-desktop-view-recipe) '("fruit" . 7)))
+        (call-interactively (key-binding "g"))
+        (should (length= romacs-desktop-view-tests--filled 2))
+        (romacs-desktop-view-tests--answer)
+        (should-not (romacs-desktop-view-refill))
+        (should-not (romacs-desktop-view-recipe))))))
+
+(ert-deftest romacs-desktop-view-claimed-buffer-waits-no-more ()
+  (romacs-desktop-view-tests--with
+    (dolist (early '(t nil))
+      (let ((runs 0) (buffer (generate-new-buffer "*claimed*")) (warm-restart-passive t))
+        (with-current-buffer buffer
+          (romacs-desktop-view-when-shown (lambda () (cl-incf runs)))
+          (when early (should (romacs-desktop-view-claim))))
+        (setq warm-restart-passive nil)
+        (warm-restart--activate)
+        (unless early (with-current-buffer buffer (should (romacs-desktop-view-claim))))
+        (romacs-desktop-view-tests--show buffer)
+        (should (= runs 0))
+        (should-not (with-current-buffer buffer (romacs-desktop-view-claim)))))))
+
+(ert-deftest romacs-desktop-view-fills-what-its-user-changed-it-to ()
+  (romacs-desktop-view-tests--with
+    (let ((buffer (romacs-desktop-view-tests--restore record)) (romacs-desktop-view-tests--late t))
+      (warm-restart--activate)
+      (romacs-desktop-view-tests--show buffer)
+      (with-current-buffer buffer
+        (setq romacs-desktop-view-tests--what "bread")
+        (should (romacs-desktop-view-supersede))
+        (should (equal (car romacs-desktop-view-tests--filled) '("*toy*" "bread" 7)))
+        (should (equal (romacs-desktop-view-save nil) '("bread" . 7)))
+        (romacs-desktop-view-tests--answer)
+        ;; Read, it is the mode's own to change.
+        (should-not (romacs-desktop-view-supersede))
+        (should (length= romacs-desktop-view-tests--filled 2))))))
 
 (ert-deftest romacs-desktop-view-entering-the-mode-again-drops-the-recipe ()
   (romacs-desktop-view-tests--with

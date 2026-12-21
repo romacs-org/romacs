@@ -241,6 +241,11 @@ Return (:shown :probe :more :total :active :agents :trunk)."
     (vc-status-worktrees--notify)
     (vc-status-worktrees--probe-shown gen)))
 
+(defun vc-status-worktrees--not-read ()
+  "The worktrees' query did not start: what shows of them stays, and is all."
+  (setq vc-status-worktrees--loading nil)
+  (vc-status-worktrees--notify))
+
 (defun vc-status-worktrees--start-work (buffer gen backend main trunk)
   "Start `review-work' for MAIN against TRUNK, landing into BUFFER at GEN."
   (with-current-buffer buffer
@@ -253,7 +258,7 @@ Return (:shown :probe :more :total :active :agents :trunk)."
                    (with-current-buffer buffer
                      (vc-status-worktrees--landed gen work)))))
               vc-status-worktrees--jobs)
-      (t (setq vc-status-worktrees--loading nil)))))
+      (t (vc-status-worktrees--not-read)))))
 
 (defun vc-status-worktrees--dir-trunk (directory)
   "Return the `vc-review-trunk' set by DIRECTORY's directory-local variables."
@@ -301,7 +306,7 @@ Return (:shown :probe :more :total :active :agents :trunk)."
                                  (vc-status-worktrees--start-work buffer gen backend main trunk))
                              (vc-status-worktrees--no-trunk gen))))))
                     vc-status-worktrees--jobs)
-            (t (setq vc-status-worktrees--loading nil))))))))
+            (t (vc-status-worktrees--not-read))))))))
 
 ;;;; Section helpers and actions
 

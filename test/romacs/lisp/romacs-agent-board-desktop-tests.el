@@ -130,6 +130,7 @@ what reads sessions or transcripts."
       (setq drawn nil asked 0)
       (romacs-agent-board--show)
       (should (eq (window-buffer) board))
+      (romacs--run-window-change-functions)
       (set-buffer board)
       (should (equal (romacs-agent-board--view) '(:settled t :words ("stored") :all-history t)))
       (should (equal (romacs-agent-board-desktop-tests--at) "done"))
@@ -175,6 +176,39 @@ what reads sessions or transcripts."
         (call-interactively (key-binding (match-string 1 (buffer-string)))))
       (should (equal (romacs-agent-board-desktop-tests--at) "live1"))
       (should-not (string-search "tries again" (buffer-string))))))
+
+(ert-deftest romacs-agent-board-desktop-reverting-it-unseen-reads-nothing ()
+  (romacs-agent-board-desktop-tests--with
+    (dolist (settled '(nil t))
+      (setq romacs-agent-board--settled settled)
+      (romacs-agent-board--redraw t)
+      (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
+        (setq asked 0 reads nil known 0)
+        (with-current-buffer board
+          (revert-buffer nil t)
+          (should (romacs-desktop-view-unseen-p))
+          (should-not romacs-agent-board--store-timer))
+        (should (equal (list asked reads known) '(0 nil 0)))
+        (romacs-agent-board-desktop-tests--show board)
+        (should-not (romacs-desktop-view-recipe))))))
+
+(ert-deftest romacs-agent-board-desktop-a-view-chosen-since-replaces-the-saved-one ()
+  (romacs-agent-board-desktop-tests--with
+    (setq romacs-agent-board--words '("nothing"))
+    (romacs-agent-board--redraw t)
+    (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))) (broken t)
+          (render (symbol-function 'romacs-agent-board--render)))
+      (cl-letf (((symbol-function 'romacs-agent-board--render)
+                 (lambda (&rest args) (if broken (error "No session store") (apply render args)))))
+        (romacs-agent-board-desktop-tests--show board)
+        (should (string-prefix-p "No session store.\n" (buffer-string)))
+        (cl-letf (((symbol-function 'read-from-minibuffer) (lambda (&rest _) "live")))
+          (romacs-agent-board-filter))
+        (should (equal (plist-get (cdr (romacs-desktop-view-save nil)) :words) '("live")))
+        (setq broken nil)
+        (revert-buffer nil t))
+      (should (equal romacs-agent-board--words '("live")))
+      (should-not (romacs-desktop-view-recipe)))))
 
 (ert-deftest romacs-agent-board-desktop-another-machines-board-is-not-saved ()
   (romacs-agent-board-desktop-tests--with

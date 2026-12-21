@@ -219,6 +219,11 @@ all transcripts."
 (cl-defgeneric romacs-agent-board-source-new (source cwd)
   "Start a session where SOURCE's sessions run, in directory CWD offered.")
 
+(defun romacs-agent-board--show-view (&optional listing-changed)
+  "Draw the board's view, just chosen; LISTING-CHANGED is as in
+`romacs-agent-board--redraw'."
+  (unless (romacs-desktop-view-supersede) (romacs-agent-board--redraw listing-changed)))
+
 (defun romacs-agent-board-filter ()
   "Show only threads whose title, project, provider, or model match every word.
 A parent:ID term matches threads directly delegated by session ID."
@@ -227,7 +232,7 @@ A parent:ID term matches threads directly delegated by session ID."
     (cl-flet ((filter (text)
                 (with-current-buffer board
                   (setq romacs-agent-board--words (split-string text nil t))
-                  (romacs-agent-board--redraw))))
+                  (romacs-agent-board--show-view))))
       (condition-case nil
           (filter (minibuffer-with-setup-hook
                       (lambda ()
@@ -242,7 +247,7 @@ A parent:ID term matches threads directly delegated by session ID."
   (interactive nil romacs-agent-board-mode)
   (setq romacs-agent-board--settled (not romacs-agent-board--settled))
   (when romacs-agent-board--settled (romacs-agent-history-list))
-  (romacs-agent-board--redraw t)
+  (romacs-agent-board--show-view t)
   (goto-char (point-min))
   (unless (romacs-list-row) (romacs-list-next 1))
   (dolist (win (romacs-list-windows (current-buffer)))
@@ -256,15 +261,16 @@ A parent:ID term matches threads directly delegated by session ID."
       (setq romacs-agent-board--all-history (not romacs-agent-board--all-history))
     (setq romacs-agent-board--settled t romacs-agent-board--all-history t))
   (romacs-agent-history-list)
-  (romacs-agent-board--redraw t))
+  (romacs-agent-board--show-view t))
 
 (defun romacs-agent-board--revert (&rest _)
   "Draw the board again, resetting its window; list transcripts when Settled.
 The store is read again after it paints."
-  (setq romacs-agent-board--window-size nil)
-  (when romacs-agent-board--settled (romacs-agent-history-list))
-  (romacs-agent-board--redraw t)
-  (romacs-agent-board--refresh-soon (current-buffer)))
+  (unless (romacs-desktop-view-refill)
+    (setq romacs-agent-board--window-size nil)
+    (when romacs-agent-board--settled (romacs-agent-history-list))
+    (romacs-agent-board--redraw t)
+    (romacs-agent-board--refresh-soon (current-buffer))))
 
 (defun romacs-agent-board-close ()
   "Close the agent board drawer or window."

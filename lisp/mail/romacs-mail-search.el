@@ -481,8 +481,15 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
 
 (defun romacs-mail-search--set-filter (filter)
   "Apply in-place FILTER (nil or blank clears) over the buffer's base query."
+  (let ((filter (and filter (not (string-blank-p filter)) (string-trim filter))))
+    (if (romacs-desktop-view-recipe)
+        (progn (setq romacs-mail-search--filter filter romacs-mail-search--pending nil)
+               (romacs-desktop-view-supersede))
+      (romacs-mail-search--narrow-to filter))))
+
+(defun romacs-mail-search--narrow-to (filter)
+  "Search this list's base query narrowed to FILTER, unless it shows that."
   (let* ((base (romacs-mail-search--base))
-         (filter (and filter (not (string-blank-p filter)) (string-trim filter)))
          (effective (romacs-mail-find-combine-query base filter))
          (had-view (romacs-list-rows-filter-text)))
     (setq romacs-mail-search--base-query base)
@@ -712,8 +719,8 @@ It persists in the image, as `romacs-option-save' does."
   (when-let* ((cells (plist-get (romacs-list-row) :cells))) (plist-get (aref cells 6) :subject)))
 (defun romacs-mail-search--fill (query how)
   "Search QUERY again in this restored list, narrowed as HOW says."
-  (setq romacs-mail-search--base-query query)
   (let ((filter (plist-get how :filter)))
+    (setq romacs-mail-search--base-query query romacs-mail-search--filter filter)
     (romacs-mail-search--run (romacs-mail-find-combine-query query filter) nil filter)))
 (romacs-desktop-view-define 'romacs-mail-search-mode
   :save #'romacs-mail-search--recipe :fill #'romacs-mail-search--fill :refresh #'romacs-mail-search-refresh)

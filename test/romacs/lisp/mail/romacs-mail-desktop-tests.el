@@ -196,6 +196,24 @@ message left so."
         (cons "tree" (romacs-mail-desktop-tests--tree))
         (cons "show" (romacs-mail-desktop-tests--thread))))
 
+(ert-deftest romacs-mail-desktop-reverting-asks-nothing-more-until-the-answer ()
+  (romacs-mail-desktop-tests--with
+    (pcase-dolist (`(,method . ,view) (romacs-mail-desktop-tests--views))
+      (let ((buffer (romacs-mail-desktop-tests--restart view)))
+        (romacs-mail-desktop-tests--asks 0 nil
+          (with-current-buffer buffer (revert-buffer nil t)))
+        (romacs-mail-desktop-tests--asks 1 method
+          (romacs-mail-desktop-tests--show buffer)
+          (revert-buffer nil t)
+          (set-window-buffer (split-window) buffer)
+          (romacs--run-window-change-functions)
+          (romacs-mail-desktop-tests--settled buffer))
+        (delete-other-windows)
+        ;; Read, it is read again when asked.
+        (romacs-mail-desktop-tests--asks 1 method
+          (with-current-buffer buffer (revert-buffer nil t))
+          (should (romacs-mail-tests--wait (lambda () (assoc method fake-requests)))))))))
+
 (defmacro romacs-mail-desktop-tests--holding (&rest body)
   "BODY with every request kept in `held' as (METHOD . CALLBACK), newest first."
   (declare (indent 0) (debug t))
@@ -317,7 +335,17 @@ message left so."
       (romacs-mail-desktop-tests--asks 1 "search"
         (romacs-mail-desktop-tests--show buffer)
         (romacs-mail-desktop-tests--explained buffer "no such field"))
-      (should (equal (plist-get (cdr (romacs-desktop-view-save nil)) :filter) "tag:any")))))
+      (should (equal (plist-get (cdr (romacs-desktop-view-save nil)) :filter) "tag:any"))
+      ;; The user drops the filter: the saved one is not put back.
+      (romacs-mail-desktop-tests--asks 1 "search"
+        (romacs-mail-search-clear-filter)
+        (should (romacs-mail-tests--wait (lambda () fake-requests))))
+      (romacs-mail-desktop-tests--explained buffer "no such field")
+      (should (equal (romacs-desktop-view-save nil) '("*" :filter nil :spot nil :subject nil)))
+      (setq romacs-mail-desktop-tests--error nil)
+      (call-interactively (key-binding "g"))
+      (romacs-mail-desktop-tests--settled buffer)
+      (should (equal (list romacs-mail-search--query romacs-mail-search--filter) '("*" nil))))))
 
 (ert-deftest romacs-mail-desktop-search-never-takes-another-thread-for-its-row ()
   (romacs-mail-desktop-tests--with

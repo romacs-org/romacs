@@ -14,15 +14,15 @@
 ;;
 ;;   (romacs-desktop-view-define 'foo-mode
 ;;     :save    #'foo--recipe      ; no arguments: (WHAT . HOW) or nil
-;;     :fill    #'foo--restore     ; WHAT HOW: set the locals, then refresh
+;;     :fill    #'foo--restore     ; WHAT HOW: set the locals, start the read
 ;;     :refresh #'foo-refresh)     ; the command that tries again
 ;;
 ;; with `desktop-save-buffer' set to `romacs-desktop-view-save' in its
-;; body.  The recipe stays the buffer's, and is what it saves, until the
-;; mode has the view's data and calls `romacs-desktop-view-settle'.  Until
-;; then the mode's refresh, and any command that opens the view, calls
-;; `romacs-desktop-view-refill' first.  A mode with a buffer format of its
-;; own uses `romacs-desktop-view-when-shown' alone.
+;; body.  The recipe is what the buffer saves until its read ends: in
+;; `romacs-desktop-view-settle', or without data in `-explain' or `-fail'.
+;; Until then `-refill' and `-supersede' do the reading for the mode's
+;; commands, which start a read of their own only when those return nil.
+;; A mode with a format of its own uses `-when-shown' and `-claim' alone.
 
 ;;; Code:
 
@@ -37,42 +37,41 @@
 
 ;;;; Waiting for a window
 
-(defvar-local romacs-desktop-view--fill nil
-  "The function that fills this restored buffer when a window first shows
-it, nil once it has run.")
+(defvar-local romacs-desktop-view--state nil
+  "What this restored buffer waits for: (waiting . FILL), a window to show
+it, then FILL runs; `reading', the read its fill started; `failed', its
+user to try again; or nil, nothing.")
 
 (defun romacs-desktop-view-unseen-p ()
   "Whether the current buffer was restored and still waits to be shown."
-  (and romacs-desktop-view--fill t))
+  (eq (car-safe romacs-desktop-view--state) 'waiting))
 
-(defun romacs-desktop-view--disarm ()
-  "Have the current buffer wait for no window; return the fill that waited."
-  (remove-hook 'window-buffer-change-functions #'romacs-desktop-view--shown t)
-  (prog1 romacs-desktop-view--fill (setq romacs-desktop-view--fill nil)))
-
-(defun romacs-desktop-view--fill-now ()
-  "Run the current buffer's waiting fill, if any, for the only time."
-  (when-let* ((fill (romacs-desktop-view--disarm))) (funcall fill)))
+(defun romacs-desktop-view-claim ()
+  "Have the current buffer wait for no window; return the fill that waited,
+now the caller's to run, or nil."
+  (when (romacs-desktop-view-unseen-p)
+    (remove-hook 'window-buffer-change-functions #'romacs-desktop-view--shown t)
+    (prog1 (cdr romacs-desktop-view--state) (setq romacs-desktop-view--state nil))))
 
 (defun romacs-desktop-view--shown (window)
   "Fill the current buffer if WINDOW now displays it."
   (when (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
-    (romacs-desktop-view--fill-now)))
+    (when-let* ((fill (romacs-desktop-view-claim))) (funcall fill))))
 
 (defun romacs-desktop-view--arm (buffer)
   "Fill BUFFER now if a window shows it, else when one first does."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (if (get-buffer-window buffer t)
-          (romacs-desktop-view--fill-now)
-        (when romacs-desktop-view--fill
+      (if-let* ((window (get-buffer-window buffer t)))
+          (romacs-desktop-view--shown window)
+        (when (romacs-desktop-view-unseen-p)
           (add-hook 'window-buffer-change-functions #'romacs-desktop-view--shown nil t))))))
 
 (defun romacs-desktop-view-when-shown (fill)
   "Call FILL once in the current buffer, when a window first shows it.
 While a session is being restored nothing counts as shown: a buffer
 already in a window is filled when the restore is over."
-  (setq romacs-desktop-view--fill fill)
+  (setq romacs-desktop-view--state (cons 'waiting fill))
   (let ((buffer (current-buffer)))
     (if (bound-and-true-p warm-restart-passive)
         (push (lambda () (romacs-desktop-view--arm buffer)) warm-restart-activate-functions)
@@ -83,8 +82,6 @@ already in a window is filled when the restore is over."
 (defvar-local romacs-desktop-view--recipe nil
   "The recipe, (WHAT . HOW), this buffer was restored from, until its view
 has the data (`romacs-desktop-view-settle').")
-
-(defvar romacs-desktop-view--filling nil "Non-nil while a mode's :fill runs.")
 
 (cl-defun romacs-desktop-view-define (mode &key save fill refresh)
   "Have MODE's buffers saved as recipes and filled when first shown.
@@ -105,22 +102,40 @@ of MODE.  REFRESH is the command named to try again when FILL fails."
 (defun romacs-desktop-view-settle ()
   "Drop this buffer's recipe, its view now having the data; return its HOW."
   (prog1 (cdr romacs-desktop-view--recipe)
-    (setq romacs-desktop-view--recipe nil)))
+    (setq romacs-desktop-view--recipe nil romacs-desktop-view--state nil)))
+
+(defun romacs-desktop-view-fail ()
+  "Keep the recipe this buffer has, its read having ended without data."
+  (when romacs-desktop-view--recipe (setq romacs-desktop-view--state 'failed)))
+
+(defun romacs-desktop-view--fill ()
+  "Start reading what this buffer's recipe says, explaining an error."
+  (setq romacs-desktop-view--state 'reading)
+  (condition-case err
+      (funcall (romacs-desktop-view--of-mode :fill)
+               (car romacs-desktop-view--recipe) (cdr romacs-desktop-view--recipe))
+    (error (romacs-desktop-view-explain (error-message-string err)))))
 
 (defun romacs-desktop-view-refill ()
-  "Fill this buffer from its recipe if it has one; return whether it did.
-A failure is explained in the buffer, which keeps its recipe."
-  (when (and romacs-desktop-view--recipe (not romacs-desktop-view--filling))
-    (romacs-desktop-view--disarm)
-    (condition-case err
-        (let ((romacs-desktop-view--filling t))
-          (funcall (romacs-desktop-view--of-mode :fill)
-                   (car romacs-desktop-view--recipe) (cdr romacs-desktop-view--recipe)))
-      (error (romacs-desktop-view-explain (error-message-string err))))
+  "Whether this buffer is read by its recipe: when a window shows it, or
+already, or, after a read that failed, again from now."
+  (when romacs-desktop-view--recipe
+    (when (eq romacs-desktop-view--state 'failed) (romacs-desktop-view--fill))
+    t))
+
+(defun romacs-desktop-view-supersede ()
+  "Like `romacs-desktop-view-refill', once what this buffer shows was
+changed: a read under way is started anew, from what :save says now."
+  (when romacs-desktop-view--recipe
+    (unless (romacs-desktop-view-unseen-p)
+      (setq romacs-desktop-view--recipe
+            (or (funcall (romacs-desktop-view--of-mode :save)) romacs-desktop-view--recipe))
+      (romacs-desktop-view--fill))
     t))
 
 (defun romacs-desktop-view-explain (text)
   "Show TEXT, why this view has nothing to show, and the key that retries."
+  (romacs-desktop-view-fail)
   (let ((inhibit-read-only t))
     (erase-buffer)
     (insert text (if (string-suffix-p "." text) "\n" ".\n")
@@ -187,7 +202,7 @@ has none or holds what may not be written."
         (insert "Restored.  This view is read when it is first shown."))
       (set-buffer-modified-p nil)
       (setq romacs-desktop-view--recipe recipe)
-      (romacs-desktop-view-when-shown #'romacs-desktop-view-refill))
+      (romacs-desktop-view-when-shown #'romacs-desktop-view--fill))
     buffer))
 
 (defun romacs-desktop-view-restore (_file name recipe)

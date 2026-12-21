@@ -668,7 +668,7 @@ refresh comes (`vc-change-end-write')."
       (if (not (vc-change--current-p view change))
           (setq vc-change--writing nil)
         (setq vc-change--writing 'done)
-        (funcall revert-buffer-function nil t)))))
+        (vc-change-read-changed)))))
 
 (defun vc-change--apply (view change entry patch verb keys)
   "Apply PATCH, a buffer, in ENTRY's repository, KEYS the keys of the
@@ -869,7 +869,7 @@ what a revert checks, and a working-tree file's reviewed mark is kept by."
   (when (derived-mode-p 'vc-change-mode)
     (vc-change--read-marks) (vc-change-record-progress))
   (vc-change--render)
-  (unless error (romacs-desktop-view-settle))
+  (if error (romacs-desktop-view-fail) (romacs-desktop-view-settle))
   (pcase-let ((`(,open . ,at) vc-change--keep) (sections (romacs-sections-roots)))
     (when-let* ((reopen (if (and vc-change-unfold-limit (<= (length sections) vc-change-unfold-limit))
                             sections
@@ -1004,7 +1004,7 @@ and status buffers.
           (setq default-directory root vc-change--change (vc-change--make :root root :backend-name backend :base base :target target :title title)
                 vc-change--keep (plist-get how :place)
                 vc-change-progress-name (plist-get how :progress))
-          (vc-change-refresh))
+          (vc-change--read))
   :refresh #'vc-change-refresh)
 
 ;;;; Entry points

@@ -63,8 +63,9 @@ Check page titles too, since they become saved buffer names."
               (and romacs-browser--zoom-level (list :zoom romacs-browser--zoom-level))))))
 
 (defun romacs-browser--open-pending ()
-  "Open the saved page here once.
+  "Open the saved page here once, shown or asked for by hand.
 Leave a failed start for `romacs-browser-reload'."
+  (romacs-desktop-view-claim)
   (condition-case err
       (progn
         (romacs-browser-view-open romacs-browser--pending-url
@@ -87,8 +88,7 @@ Leave a failed start for `romacs-browser-reload'."
       (setq romacs-browser--zoom-level zoom)
       (add-hook 'romacs-browser-page-functions #'romacs-browser--restore-zoom nil t))
     (romacs-browser-view-gone "Waiting to open this page.")
-    (romacs-desktop-view-when-shown
-     (lambda () (when romacs-browser--pending-url (romacs-browser--open-pending))))))
+    (romacs-desktop-view-when-shown #'romacs-browser--open-pending)))
 
 (provide 'romacs-browser-desktop)
 ;;; romacs-browser-desktop.el ends here

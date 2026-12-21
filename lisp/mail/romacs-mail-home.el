@@ -207,7 +207,7 @@ the index is built, a quiet `No tags' when none has a thread."
     (with-current-buffer buf
       (when-let* ((span (romacs-mail-home--find-span 'romacs-mail-home-tags t)))
         (let ((inhibit-read-only t)
-              (keep (or (romacs-mail-home--awaited-row) (get-text-property (point) 'romacs-mail-search-query)))
+              (keep (get-text-property (point) 'romacs-mail-search-query))
               (line (line-number-at-pos)))
           (with-silent-modifications
             (save-excursion
@@ -494,10 +494,14 @@ Preserves point on KEEP-QUERY when given, else starts on the first search."
 (defun romacs-mail-home-refresh ()
   "Refresh saved-search counts, the tags and daemon sync status."
   (interactive nil romacs-mail-home-mode)
-  (unless (romacs-desktop-view-refill)
-    (romacs-mail-home--fetch-status)
-    (romacs-mail-home--fetch-counts)
-    (romacs-mail-tags-refresh)))
+  (unless (romacs-desktop-view-refill) (romacs-mail-home--fetch)))
+
+(defun romacs-mail-home--fetch (&optional done)
+  "Ask for all the home view shows, the tags last.
+Then call DONE, if given, with the error or nil."
+  (romacs-mail-home--fetch-status)
+  (romacs-mail-home--fetch-counts)
+  (romacs-mail-tags-refresh done))
 
 (defun romacs-mail-home-next-item ()
   "Move to the next saved search or tag."
@@ -571,19 +575,20 @@ Preserves point on KEEP-QUERY when given, else starts on the first search."
 
 (defun romacs-mail-home--fill (_home row)
   "Draw the restored home view on ROW and ask for its counts.
-A tag's row waits for the tags (`romacs-mail-home--awaited-row')."
+A tag's row comes with the tags: point goes there then, if it is still
+where it was put."
   (romacs-mail-home--build row)
-  (when (or (null row) (romacs-mail-home--find-span 'romacs-mail-search-query row))
-    (romacs-desktop-view-settle))
-  (romacs-mail-home-refresh))
-
-(defun romacs-mail-home--awaited-row ()
-  "The row this view waited for the tags to show, once: nil for none, or
-when point has left the first search, where it was put."
-  (when-let* ((row (romacs-desktop-view-settle)))
-    (and (equal (get-text-property (point) 'romacs-mail-search-query)
-                (plist-get (car romacs-mail-saved-searches) :query))
-         row)))
+  (let ((home (current-buffer)) (at (get-text-property (point) 'romacs-mail-search-query)))
+    (romacs-mail-home--fetch
+     (lambda (err)
+       (when (buffer-live-p home)
+         (with-current-buffer home
+           (if err (romacs-desktop-view-fail)
+             (romacs-desktop-view-settle)
+             (when-let* ((row) ((equal at (get-text-property (point) 'romacs-mail-search-query)))
+                         (span (romacs-mail-home--find-span 'romacs-mail-search-query row)))
+               (goto-char (car span))
+               (romacs-mail-home--sync-highlight)))))))))
 
 (romacs-desktop-view-define 'romacs-mail-home-mode
   :save #'romacs-mail-home--recipe :fill #'romacs-mail-home--fill :refresh #'romacs-mail-home-refresh)

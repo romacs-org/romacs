@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'vc)
+(require 'romacs-desktop-view)
 
 (defun vc-change-cancel (handle)
   "Stop HANDLE, a backend call's stopper; a call already over is left alone."
@@ -44,6 +45,11 @@ a view of it was saved, if it is not: gone, or just inside another one."
           ((not now) (error "%s is no longer under version control" name))
           ((not (and (eq now backend) (file-equal-p (vc-call-backend now 'root root) root)))
            (error "%s is no longer a %s repository of its own" name backend)))))
+
+(defun vc-change-read-changed ()
+  "Read this view again, its repository or what it shows of it having
+changed: a restored one from the start, whatever it was reading."
+  (or (romacs-desktop-view-supersede) (funcall revert-buffer-function nil t)))
 
 (provide 'vc-change-root)
 ;;; vc-change-root.el ends here

@@ -775,7 +775,7 @@ On REFRESH keep unchanged rows of the same source and layout."
 (defun romacs-agent-board--shown ()
   "The board's buffer, while it shows and is not a restored one to fill."
   (when-let* ((buffer (get-buffer romacs-agent-board--name))
-              ((not (with-current-buffer buffer (romacs-desktop-view-unseen-p))))
+              ((not (with-current-buffer buffer (romacs-desktop-view-recipe))))
               ((romacs-list-windows buffer)))
     buffer))
 
@@ -791,9 +791,9 @@ store is read after a paint while shown, so what changed on disk shows."
 
 (defun romacs-agent-board--redraw (&optional listing-changed)
   "Draw the board, keeping unchanged rows; make the listing again when
-LISTING-CHANGED is non-nil.  A restored board is filled instead."
+LISTING-CHANGED is non-nil.  A restored one not read yet stays as it is."
   (when listing-changed (setq romacs-agent-board--listing nil))
-  (unless (or (romacs-desktop-view-unseen-p) (romacs-desktop-view-refill))
+  (unless (romacs-desktop-view-recipe)
     (romacs-agent-board--render (current-buffer) nil t)))
 
 (provide 'romacs-agent-board-view)

@@ -215,6 +215,53 @@ has what it was restored from."
       (vc-log-graph-tests--settle view)
     (vc-status-tests--settle view)))
 
+(defmacro vc-desktop-tests--reading (count fn &rest body)
+  "BODY, which calls the backend's FN COUNT times."
+  (declare (indent 2) (debug t))
+  `(let* ((calls 0) (count-one (lambda (_backend called &rest _) (when (eq called ,fn) (cl-incf calls)))))
+     (advice-add 'vc-call-backend :before count-one)
+     (unwind-protect (progn ,@body) (advice-remove 'vc-call-backend count-one))
+     (should (= calls ,count))))
+
+(ert-deftest vc-desktop-refreshing-reads-nothing-more-until-the-answer ()
+  (vc-desktop-tests--with-repo
+    (dolist (fn vc-desktop-tests--reads)
+      (let ((view (vc-desktop-tests--restored root fn)))
+        (vc-desktop-tests--starting 0 (with-current-buffer view (revert-buffer nil t)))
+        (vc-desktop-tests--reading 1 fn
+          (vc-desktop-tests--show view)
+          (revert-buffer nil t)
+          (call-interactively (key-binding "g"))
+          (vc-desktop-tests--settle view))
+        (should-not (romacs-desktop-view-recipe))
+        (vc-desktop-tests--reading 1 fn
+          (revert-buffer nil t)
+          (vc-desktop-tests--settle view))
+        (kill-buffer view)))))
+
+(ert-deftest vc-desktop-a-repository-changed-under-the-read-is-read-again ()
+  (vc-desktop-tests--with-repo
+    (dolist (fn '(status log-graph))
+      (let ((view (vc-desktop-tests--restored root fn)))
+        (vc-desktop-tests--reading 2 fn
+          (vc-desktop-tests--show view)
+          (run-hook-with-args 'vc-ops-changed-functions (vc-ops-repository root))
+          (vc-desktop-tests--settle view))
+        (should-not (romacs-desktop-view-recipe))
+        (kill-buffer view)))))
+
+(ert-deftest vc-desktop-status-stopped-is-read-by-its-key ()
+  (vc-desktop-tests--with-repo
+    (let ((view (vc-desktop-tests--restart (vc-desktop-tests--status root))))
+      (vc-desktop-tests--show view)
+      (vc-status-stop)
+      (should (romacs-desktop-view-recipe))
+      (vc-desktop-tests--reading 1 'status
+        (call-interactively (key-binding "g"))
+        (vc-status-tests--settle view))
+      (should (string-search "b.txt" (buffer-string)))
+      (should-not (romacs-desktop-view-recipe)))))
+
 (ert-deftest vc-desktop-views-never-turn-to-the-repository-around ()
   "A nested repository that is gone is not the one it was in."
   (vc-desktop-tests--with-repo
@@ -237,6 +284,90 @@ has what it was restored from."
           (with-current-buffer view (call-interactively (key-binding "g")))
           (vc-desktop-tests--settle view)
           (with-current-buffer view (should-not (romacs-desktop-view-recipe))))))))
+
+(defmacro vc-desktop-tests--after-status (fn &rest body)
+  "BODY, calls of FN made in it kept until `(release)'."
+  (declare (indent 1) (debug t))
+  `(let ((held nil) (call (symbol-function ,fn)))
+     (cl-letf (((symbol-function ,fn)
+                (lambda (&rest args) (let ((view (current-buffer))) (push (lambda () (with-current-buffer view (apply call args))) held)))))
+       (cl-flet ((release () (mapc #'funcall (nreverse held)) (setq held nil)))
+         ,@body))))
+
+(defun vc-desktop-tests--on-worktree (root &rest others)
+  "ROOT's status with point on the worktree \"other\", one of it and OTHERS."
+  (dolist (name (cons "other" others))
+    (vc-status-tests--git root "worktree" "add" "-q" "-b" name (expand-file-name (concat "../" name) root)))
+  (vc-desktop-tests--status root)
+  (romacs-sections-expand-all (list (vc-status--find 'worktrees)))
+  (romacs-desktop-view-goto
+   (romacs-section-start
+    (seq-find (lambda (s) (string-suffix-p "/other" (directory-file-name (or (plist-get (plist-get (romacs-section-data s) :worktree) :path) ""))))
+              (romacs-section-children (vc-status--find 'worktrees)))))
+  (current-buffer))
+
+(defun vc-desktop-tests--moves-to (text)
+  "Check the shown view is settled: moving to TEXT is what it saves."
+  (should-not (romacs-desktop-view-recipe))
+  (vc-desktop-tests--goto text)
+  (should (equal (nth 2 (plist-get (cdr (romacs-desktop-view-save nil)) :state)) (cons 'unstaged text))))
+
+(ert-deftest vc-desktop-status-lets-go-of-a-removed-worktree ()
+  (dolist (others '(nil ("side")))
+    (vc-desktop-tests--with-repo
+      (let ((view (vc-desktop-tests--restart (apply #'vc-desktop-tests--on-worktree root others))))
+        (vc-status-tests--git root "worktree" "remove" (expand-file-name "../other" root))
+        (vc-desktop-tests--after-status 'vc-status-worktrees--start-work
+          (vc-desktop-tests--show view)
+          (while (vc-change-busy-p) (accept-process-output nil 0.02))
+          (should held)
+          ;; Its rows are to come: nothing is given up yet.
+          (should (romacs-desktop-view-recipe))
+          (release))
+        (vc-status-tests--settle view)
+        (vc-desktop-tests--moves-to "b.txt")))))
+
+(ert-deftest vc-desktop-status-is-read-again-after-a-write-before-its-worktrees-came ()
+  (vc-desktop-tests--with-repo
+    (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root))))
+      (vc-desktop-tests--after-status 'vc-status-worktrees--start-work
+        (vc-desktop-tests--show view)
+        (while (vc-change-busy-p) (accept-process-output nil 0.02))
+        (should-not (vc-status--files 'staged))
+        (vc-status-stage-all)
+        (while (or vc-change--writing (vc-change-busy-p)) (accept-process-output nil 0.02))
+        (should (vc-status--files 'staged))
+        (release))
+      (vc-status-tests--settle view)
+      (should (vc-status-worktrees-at-point))
+      (should-not (romacs-desktop-view-recipe)))))
+
+(ert-deftest vc-desktop-status-lets-go-when-its-worktrees-cannot-be-read ()
+  (vc-desktop-tests--with-repo
+    (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root))))
+      (vc-desktop-tests--after-status 'vc-status-worktrees--start-work
+        (vc-desktop-tests--show view)
+        (while (or (vc-change-busy-p) (null held)) (accept-process-output nil 0.02))
+        (cl-letf (((symbol-function 'vc-git-review-work) (lambda (&rest _) (error "No git"))))
+          (release)))
+      (should-not (vc-status-worktrees-busy-p))
+      (vc-desktop-tests--moves-to "b.txt"))))
+
+(ert-deftest vc-desktop-status-lets-go-after-its-last-probe ()
+  "The worktrees come before the status, and their probes after it."
+  (vc-desktop-tests--with-repo
+    (let ((view (vc-desktop-tests--restart (vc-desktop-tests--on-worktree root)))
+          (probes nil) (start (symbol-function 'vc-status-worktrees--start-probe)))
+      (cl-letf (((symbol-function 'vc-status-worktrees--start-probe)
+                 (lambda (gen path run) (funcall start gen path (lambda () (push run probes) nil)))))
+        (vc-desktop-tests--after-status 'vc-status--arrived
+          (vc-desktop-tests--show view)
+          (while (or (null held) (null probes)) (accept-process-output nil 0.02))
+          (release)))
+      (should (vc-status-worktrees-busy-p))
+      (mapc #'funcall probes)
+      (vc-status-tests--settle view)
+      (vc-desktop-tests--moves-to "b.txt"))))
 
 ;;;; Changes
 
@@ -297,6 +428,69 @@ has what it was restored from."
         (vc-log-graph-tests--settle buffer)
         (should (vc-log-graph--commit-at-point))
         (should (= (point) (window-point)))))))
+
+(ert-deftest vc-desktop-log-that-lists-nothing-is-read ()
+  (vc-desktop-tests--with-repo
+    (let ((log (vc-log-graph-show root nil)))
+      (set-buffer log)
+      (vc-log-graph-tests--settle log)
+      (vc-log-filter-grep "no such message")
+      (vc-log-graph-tests--settle log)
+      (let ((view (vc-desktop-tests--restart log)))
+        (vc-desktop-tests--show view)
+        (vc-log-graph-tests--settle view)
+        (should-not (string-search "one" (buffer-string)))
+        (should-not (romacs-desktop-view-recipe))
+        (vc-log-filter-clear)
+        (vc-log-graph-tests--settle view)
+        (should (string-search "one" (buffer-string)))
+        (should-not vc-log-graph--scope)))))
+
+(ert-deftest vc-desktop-log-filter-chosen-since-replaces-the-saved-one ()
+  (vc-desktop-tests--with-repo
+    (let ((log (vc-log-graph-show root nil)) (moved (expand-file-name "moved" scratch)))
+      (set-buffer log)
+      (vc-log-graph-tests--settle log)
+      (vc-log-filter-grep "no such message")
+      (vc-log-graph-tests--settle log)
+      ;; While the restored log is still being read.
+      (let ((view (vc-desktop-tests--restart log)))
+        (vc-desktop-tests--show view)
+        (vc-log-filter-clear)
+        (vc-log-graph-tests--settle view)
+        (should (string-search "one" (buffer-string)))
+        (should-not (or vc-log-graph--scope (romacs-desktop-view-recipe)))
+        (vc-log-filter-grep "one")
+        (vc-log-graph-tests--settle view)
+        ;; And while it could not be.
+        (setq view (vc-desktop-tests--restart view))
+        (rename-file (directory-file-name root) moved)
+        (vc-desktop-tests--show view)
+        (vc-log-filter-author "nobody")
+        (vc-desktop-tests--explained view "no longer exists")
+        (should (equal (nth 2 (car (romacs-desktop-view-save nil))) '(:grep "one" :author "nobody")))
+        (rename-file moved (directory-file-name root))
+        (call-interactively (key-binding "g"))
+        (vc-log-graph-tests--settle view)
+        (should-not (string-search "one" (buffer-string)))
+        (should-not (romacs-desktop-view-recipe))
+        (vc-log-filter-clear)
+        (vc-log-graph-tests--settle view)
+        (should (string-search "one" (buffer-string)))))))
+
+(ert-deftest vc-desktop-log-that-fails-says-so-and-is-read-by-its-key ()
+  (vc-desktop-tests--with-repo
+    (let ((log (vc-log-graph-show root nil)))
+      (vc-log-graph-tests--settle log)
+      (let ((view (vc-desktop-tests--restart log)))
+        (cl-letf (((symbol-function 'vc-git-log-graph)
+                   (lambda (_root _scope _lines done) (funcall done "git died") #'ignore)))
+          (vc-desktop-tests--show view))
+        (should (romacs-desktop-view-recipe))
+        (call-interactively (key-binding "g"))
+        (vc-log-graph-tests--settle view)
+        (should (string-search "one" (buffer-string)))
+        (should-not (romacs-desktop-view-recipe))))))
 
 (provide 'vc-desktop-tests)
 ;;; vc-desktop-tests.el ends here

@@ -441,11 +441,6 @@ say as they stop goes nowhere."
                         sum (if (numberp (nth 2 column)) (nth 2 column) 0))))
     (max 8 (- (romacs-list-columns (current-buffer)) fixed (1- (length romacs-list-rows-columns))))))
 
-(defun vc-log-graph--ellipsis ()
-  "The ellipsis cut text ends in: one that takes one column's pixels, as
-the columns after it count on."
-  "…")
-
 (defun vc-log-graph--id-width (feed from)
   "The columns the short id of FEED's first commit from line FROM on
 takes, seven at least, or nil while none came."
@@ -475,6 +470,7 @@ then pages land.  A log printed before that commit came is drawn again."
   "FEED, the log's, has all its lines, or failed with ERROR: a log asked
 to go to its end goes."
   (vc-log-graph--feed-end feed error)
+  (if error (romacs-desktop-view-fail) (romacs-desktop-view-settle))
   (when error (message "Log: %s" error))
   (when vc-log-graph--to-end
     (vc-log-graph--stay)
@@ -595,7 +591,7 @@ or nil with no commit marked."
     (when (and (eq (buffer-local-value 'major-mode buffer) 'vc-log-graph-mode)
                (buffer-local-value 'vc-log-graph--root buffer)
                (equal (vc-ops-repository (buffer-local-value 'vc-log-graph--root buffer)) key))
-      (with-current-buffer buffer (vc-log-graph-refresh t)))))
+      (with-current-buffer buffer (unless (romacs-desktop-view-supersede) (vc-log-graph--list t))))))
 
 (add-hook 'vc-ops-changed-functions #'vc-log-graph--repository-changed)
 
@@ -701,7 +697,7 @@ without the rows between; any command meanwhile stays where it is."
               romacs-list-rows-slice 100
               romacs-list-rows-columns (vc-log-graph--columns 9)
               romacs-list-empty-function #'vc-log-graph--empty
-              truncate-string-ellipsis (vc-log-graph--ellipsis)
+              truncate-string-ellipsis "…" ; One column's pixels: the columns after it count on that.
               header-line-format '((:eval (vc-log-graph--header)))
               revert-buffer-function (lambda (&rest _) (vc-log-graph-refresh))
               vc-ops-revision-function #'vc-log-graph--commit-at-point
@@ -718,13 +714,14 @@ without the rows between; any command meanwhile stays where it is."
   :save (lambda ()
           (when vc-log-graph--root
             `((,vc-log-graph--root ,vc-log-graph--backend ,vc-log-graph--scope)
-              :base ,vc-log-graph--base-scope :title ,vc-log-graph--title :spot ,(romacs-list-rows-spot))))
+              :base ,vc-log-graph--base-scope :title ,vc-log-graph--title
+              :spot ,(or (romacs-list-rows-spot) (plist-get (cdr (romacs-desktop-view-recipe)) :spot)))))
   :fill (pcase-lambda (`(,root ,backend ,scope) how)
-          (vc-change-check-root root backend)
           (setq default-directory root vc-log-graph--root root
                 vc-log-graph--backend backend vc-log-graph--scope scope
                 vc-log-graph--base-scope (plist-get how :base) vc-log-graph--title (plist-get how :title))
-          (vc-log-graph-refresh (plist-get how :spot)))
+          (vc-change-check-root root backend)
+          (vc-log-graph--list (plist-get how :spot)))
   :refresh #'vc-log-graph-refresh)
 
 ;;; Opening a log

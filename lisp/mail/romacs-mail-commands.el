@@ -52,9 +52,10 @@ A plist:
 (defvar romacs-mail-tags-functions nil
   "Functions called with no argument once the tags were read anew.")
 
-(defun romacs-mail-tags-refresh ()
+(defun romacs-mail-tags-refresh (&optional done)
   "Read every tag and folder from the daemon.
-Then run `romacs-mail-tags-functions'."
+Then run `romacs-mail-tags-functions', and call DONE, if given, with the
+error or nil."
   (setq romacs-mail--tags-stale nil)
   (romacs-mail-request
    "tags" (romacs-agent-rpc-object "utc_offset" (or (car (current-time-zone)) 0))
@@ -65,7 +66,8 @@ Then run `romacs-mail-tags-functions'."
              (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h)))
                      (gethash "tags" result))
              romacs-mail--folders (append (gethash "folders" result) nil))
-       (run-hooks 'romacs-mail-tags-functions)))))
+       (run-hooks 'romacs-mail-tags-functions))
+     (when done (funcall done err)))))
 
 (defun romacs-mail-known-tags ()
   "Every tag of the index as last read, reading them anew when mail changed."
