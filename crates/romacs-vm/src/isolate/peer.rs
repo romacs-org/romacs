@@ -24,9 +24,9 @@ pub(super) const FLAG_REGION: u8 = 2;
 pub(super) const WIRE: usize = if cfg!(target_os = "macos") { 1024 } else { PACKET };
 /// The longest hello: a build identity, a boot, or a refusal's reason.
 pub(super) const HELLO_LIMIT: usize = 64 << 10;
-/// The longest frozen frame a region carries: the largest region a
-/// `romacs-record` peer may map. A sealed frame is immutable and unbounded.
-pub(super) const FROZEN_LIMIT: usize = romacs_record::surface::MAX_REGION as usize;
+/// Bound the private copy of a peer-writable frozen frame to 64 MiB.
+/// Immutable sealed frames need no copy and have no such limit.
+pub(super) const FROZEN_LIMIT: usize = 64 << 20;
 
 /// The most payload bytes a frame of KIND carries, inline or in a region:
 /// the one cap its sender and receiver both enforce.
