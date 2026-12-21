@@ -76,6 +76,7 @@ pub(super) struct PageTexture {
     pub binding: Binding,
     pub texture: wgpu::Texture,
     pub generation: u64,
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "no popup is shown where DMA-BUFs are not imported"))]
     pub popup: Option<Popup>,
 }
 
