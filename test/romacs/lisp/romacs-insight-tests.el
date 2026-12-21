@@ -233,6 +233,11 @@
     (dolist (binding '("(define-obsolete-function-alias 'ri-w 'insert \"1\")"
                        "(unless (fboundp 'zz) (defun ri-w (x) (insert x)))"
                        "(let ((k 1)) (when k (defalias 'ri-w 'insert)))"
+                       "(with-no-warnings (defun ri-w (x) (insert x)))"
+                       "(with-suppressed-warnings ((obsolete ri-w)) (defun ri-w (x) x))"
+                       "(static-if t (defun ri-w (x) x))"
+                       "(ignore-errors (defun ri-w (x) x))"
+                       "(condition-case nil (error nil) (error (defun ri-w (x) x)))"
                        "(cond (t (defmacro ri-w (x) x)))"
                        "(cl-defmethod ri-w ((x string)) x)"))
       (let* ((text (concat binding " (defun ri-root (x) (ri-w (point)))"))

@@ -12,9 +12,14 @@
   "Return possible load-time forms inside a recognized wrapper FORM."
   (when (and (consp form) (proper-list-p form))
     (pcase (car form)
-      ((or 'progn 'eval-and-compile 'eval-when-compile 'when 'unless 'if 'and 'or)
+      ((or 'progn 'eval-and-compile 'eval-when-compile 'when 'unless 'if 'and 'or
+           'static-if 'ignore-errors 'with-no-warnings)
        (cdr form))
-      ((or 'let 'let* 'with-eval-after-load) (cddr form))
+      ((or 'let 'let* 'with-eval-after-load 'with-suppressed-warnings) (cddr form))
+      ((or 'condition-case 'condition-case-unless-debug)
+       (cons (nth 2 form) (mapcan (lambda (handler)
+                                    (when (proper-list-p handler) (copy-sequence (cdr handler))))
+                                  (nthcdr 3 form))))
       ('cond (apply #'append (cl-remove-if-not #'proper-list-p (cdr form)))))))
 
 (defun romacs-insight--bindings (form own special &optional wrapped)
@@ -177,7 +182,9 @@ Exclude operators shadowed by OWN even through an alias."
 (defun romacs-insight-inspect (text name)
   "Inspect one top-level defun named NAME in TEXT.  Return (REPORT . RECHECK).
 NAME is a symbol.  Use ordinary source without reader labels or named
-character escapes.  No source forms are executed or macros expanded.
+character escapes or symbol shorthands.  No source forms are executed
+or macros expanded.  Arbitrary macro-generated definitions are outside
+the source index.
 REPORT lists syntactic :calls, conditional primitive :work, declared
 primitive :effect and :gaps.  Loop hints apply by operator.  An entry
 (OP unverified) lacks a matching primitive for the advice.  Callbacks
