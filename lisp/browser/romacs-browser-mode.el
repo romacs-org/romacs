@@ -387,6 +387,8 @@ in place of the page; a page a page opened that closed itself leaves
   (pcase type
     ((or 'crashed 'dead 'start-failed)
      (setq romacs-browser--zoom-percent 100)
+     (unless (memq #'romacs-browser--restore-zoom romacs-browser-page-functions)
+       (setq romacs-browser--zoom-level nil))
      (romacs-browser--gone type plist))
     ('closed (romacs-browser-view-gone (if (plist-get plist :itself)
                                            "The page closed itself."

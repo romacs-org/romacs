@@ -229,13 +229,35 @@
               (should (equal requests '((:level 0.5) (:delta 0.5)))))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
+(ert-deftest romacs-browser-desktop-reopened-zoom ()
+  "A fresh page after a crash no longer owns the previous zoom."
+  (romacs-browser-tests--with-stub
+    (save-window-excursion
+      (let* ((url "https://example.org/reopen")
+             (buffer (romacs-browser-make-buffer url)))
+        (unwind-protect
+            (progn
+              (switch-to-buffer buffer)
+              (romacs-browser-wait-load romacs-browser-page 10)
+              (setq romacs-browser--zoom-percent 110 romacs-browser--zoom-level 0.5)
+              (ignore-errors (romacs-browser-call romacs-browser-page "Stub.crash" nil 30))
+              (should (romacs-browser-tests--until
+                       (lambda () (string-match-p "g opens it again" (buffer-string)))))
+              (romacs-browser-reload)
+              (romacs-browser-wait-load romacs-browser-page 10)
+              (should (= romacs-browser--zoom-percent 100))
+              (should (equal (plist-get (romacs-browser-desktop-tests--record buffer) :misc)
+                             (list :url url))))
+          (kill-buffer buffer))))))
+
 (ert-deftest romacs-browser-desktop-helper-failure ()
   "A helper startup failure leaves the restored address retryable in place."
   (romacs-browser-tests--with-stub
     (save-window-excursion
       (let* ((warm-restart-activate-functions nil)
              (url "http://[::1]:8000/retry")
-             (record (romacs-browser-desktop-tests--saved url))
+             (record (plist-put (romacs-browser-desktop-tests--saved url)
+                                :misc (list :url url :zoom 0.5)))
              (buffer (romacs-browser-desktop-tests--restore record)))
         (unwind-protect
             (progn
