@@ -516,4 +516,16 @@ error and its diagnosis as they were, within their size."
            (next (plist-get (nth 2 (romacs-agent-diagnose-tests--eval code)) :nextStep)))
       (should (string-search (cdr case) next)))))
 
+(ert-deftest romacs-agent-diagnose-tests-frame-plist ()
+  (cl-letf (((symbol-function 'trial-dispatch)
+             (lambda (item opts) (funcall (plist-get opts :done) item))))
+    (let* ((code "(trial-dispatch nil '(:other 42 :done nil))")
+           (next (plist-get (nth 2 (romacs-agent-diagnose-tests--eval code)) :nextStep)))
+      (should (string-search "argument 2 (opts): :done" next))
+      (should-not (string-search ":other" next)))
+    (dolist (opts '("(:other 42)" "(:done nil :done ignore)" "(:done nil :odd)"))
+      (let* ((code (format "(trial-dispatch nil '%s)" opts))
+             (next (plist-get (nth 2 (romacs-agent-diagnose-tests--eval code)) :nextStep)))
+        (should-not (string-search "Nil fields" next))))))
+
 ;;; romacs-agent-diagnose-tests.el ends here

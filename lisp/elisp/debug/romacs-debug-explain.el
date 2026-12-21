@@ -320,12 +320,38 @@ Positions count from 1 and stop at &rest."
                          nils ", ")))
     (and nils (< (length text) 160) text)))
 
-(defun romacs-debug-explain--nil-next (name nils documented)
-  "Suggest where NAME's nil function came from given its NILS.
+(defun romacs-debug-explain--nil-fields (params args)
+  "Describe nil fields of short keyword lists passed as required ARGS.
+These are observations only.  The callback may come from elsewhere."
+  (let ((position 0) fields)
+    (while (and (< position 6) params args (not (memq (car params) '(&optional &rest))))
+      (let ((param (romacs-debug-explain--name (pop params)))
+            (items (pop args)))
+        (setq position (1+ position))
+        (when (and param (consp items) (keywordp (car items))
+                   (null (nthcdr 16 items)) (proper-list-p items))
+          (let (keys seen)
+            (while (and (consp (cdr items)) (keywordp (car items))
+                        (not (memq (car items) seen)))
+              (let ((key (pop items)))
+                (push key seen)
+                (when-let* (((null (pop items))) (field (romacs-debug-explain--name key)))
+                  (push field keys))))
+            (when (and (null items) keys)
+              (push (format "argument %d (%s): %s" position param
+                            (string-join (nreverse keys) ", ")) fields))))))
+    (when fields
+      (let ((text (string-join (nreverse fields) "; ")))
+        (and (< (length text) 150) text)))))
+
+(defun romacs-debug-explain--nil-next (name nils fields documented)
+  "Suggest where NAME's nil function came from given its NILS and FIELDS.
 DOCUMENTED is (TARGET . SUMMARY) when the definition has a docstring."
   (let ((positions (romacs-debug-explain--nil-list nils "argument %d (%s)")))
     (concat
-     (cond (positions
+     (cond (fields
+            (format "Nil fields in %s, %s. Verify the callback lookup. A nil field can be unrelated." name fields))
+           (positions
             (format "Check whether %s to %s supplies the callback. Trace the function value before calling it."
                     positions name))
            (name (format "Check the function values %s looks up, such as a missing plist-get key." name))
@@ -341,16 +367,16 @@ through its alias chain."
                  (romacs-debug-explain--name callee)))
          (resolved (and name (romacs-debug-explain--resolve callee)))
          (definition (cdr resolved))
-         (nils (romacs-debug-explain--nil-arguments
-                (romacs-call-parameters definition 16) arguments))
+         (params (romacs-call-parameters definition 16))
+         (nils (romacs-debug-explain--nil-arguments params arguments))
+         (fields (romacs-debug-explain--nil-fields params arguments))
          (names (romacs-debug-explain--nil-list nils "%2$s"))
          (owner (romacs-debug-explain--name (car resolved)))
          (summary (and owner (romacs-debug-explain--summary definition))))
     (list :cause (concat "The function to call was nil."
                          (when names
                            (format " Nil arguments to %s by current signature: %s." name names)))
-          :next (romacs-debug-explain--nil-next
-                 name nils (and summary (cons owner summary)))
+          :next (romacs-debug-explain--nil-next name nils fields (and summary (cons owner summary)))
           :guide name)))
 
 (defun romacs-debug-explain--type (callee args predicate value)
@@ -367,7 +393,7 @@ through its alias chain."
                    ((and (eq callee 'concat) (eq predicate 'characterp))
                     "Check the elements inside each sequence passed to concat. Each must be a character.")
                    (value (format "Check which value in %s should satisfy %s." name test))
-                   (t (format "Trace the nil in %s. Check for an absent key or an unset variable." name)))
+                   (t (format "Check for a literal nil in the call to %s, then trace any variable or lookup supplying nil." name)))
             :guide name))))
 
 (defun romacs-debug-explain (err &optional callee arguments)
