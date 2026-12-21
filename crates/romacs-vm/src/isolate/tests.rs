@@ -14,7 +14,7 @@ fn packet(kind: Kind, generation: u64, flags: u8, body: &[u8]) -> Vec<u8> {
 }
 
 fn assert_refused(peer: &mut Peer, sender: &OwnedFd, packet: &[u8], fd: Option<BorrowedFd<'_>>, reason: &str) {
-    crate::host::send_packet(sender.as_fd(), packet, fd).unwrap();
+    crate::host::send_packet(sender.as_fd(), packet, fd, || Ok(false)).unwrap();
     let error = peer.receive(&mut |_| panic!("unexpected process report"))
         .err().unwrap_or_else(|| panic!("accepted {reason}"));
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
@@ -49,7 +49,7 @@ fn wire_generations_must_fit_a_nonnegative_fixnum() {
         for generation in [max + 1, u64::MAX] {
             assert_refused(peer, &sender, &packet(kind, generation, 0, body), None, "generation");
         }
-        crate::host::send_packet(sender.as_fd(), &packet(kind, max, 0, body), None).unwrap();
+        crate::host::send_packet(sender.as_fd(), &packet(kind, max, 0, body), None, || Ok(false)).unwrap();
         assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame));
         let value = vm.isolate_take(0).unwrap();
         let [tag, generation, _] = vm.list_values(value).unwrap().try_into().unwrap();
@@ -128,8 +128,8 @@ fn a_peer_dead_with_our_frame_unread_still_delivers_its_last_frames() {
     let (ours, theirs) = crate::host::socketpair().unwrap();
     let mut peer = Peer::new(ours);
     peer.send(Kind::Interrupt, 7, &Payload::None, Delivery::Now).unwrap();
-    crate::host::send_packet(theirs.as_fd(), &packet(Kind::Memory, 0, 0, &[]), None).unwrap();
-    crate::host::send_packet(theirs.as_fd(), &packet(Kind::Child, 0, 0, &42_i32.to_le_bytes()), None).unwrap();
+    crate::host::send_packet(theirs.as_fd(), &packet(Kind::Memory, 0, 0, &[]), None, || Ok(false)).unwrap();
+    crate::host::send_packet(theirs.as_fd(), &packet(Kind::Child, 0, 0, &42_i32.to_le_bytes()), None, || Ok(false)).unwrap();
     drop(theirs);
     let mut reported = Vec::new();
     let mut report = |report| if let Report::Child(pid, _) = report { reported.push(pid) };
@@ -139,4 +139,26 @@ fn a_peer_dead_with_our_frame_unread_still_delivers_its_last_frames() {
     assert_eq!(peer.inbox.iter().map(|frame| frame.kind).collect::<Vec<_>>(), [Kind::Memory]);
     assert_eq!(reported, [42]);
     assert!(peer.closed);
+}
+
+#[test]
+fn disconnected_datagram_is_a_dead_peer() {
+    let error = std::io::Error::from_raw_os_error(libc::EDESTADDRREQ);
+    assert!(matches!(peer::send_error(&error), FreezeError::PeerGone));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_large_packet_keeps_its_exact_length_and_rejects_an_oversized_span() {
+    let (receiver, sender) = crate::host::socketpair().unwrap();
+    let bytes = vec![42; 131_073];
+    crate::host::send_packet(sender.as_fd(), &bytes, None, || Ok(false)).unwrap();
+    let (got, fds) = crate::host::recv_packet(receiver.as_fd(), PACKET).unwrap().unwrap();
+    assert_eq!(got, bytes);
+    assert!(fds.is_empty());
+    let region = romacs_record::RegionWriter::create(8).unwrap();
+    let mut invalid = [0xff; 9];
+    invalid[0] = 0;
+    crate::host::send_packet(sender.as_fd(), &invalid, Some(region.fd()), || Ok(false)).unwrap();
+    assert!(crate::host::recv_packet(receiver.as_fd(), PACKET).is_err());
 }

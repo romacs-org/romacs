@@ -1,7 +1,7 @@
 //! Isolates' leaf primitives (vm-concurrency design §4): the substrate
 //! lisp/vm/isolate.el's `isolate-*` API runs on. Not in GNU
 //! (ledger/divergences VM2-ISOLATE). Peer 0 is a worker's parent.
-use super::{Fault, Integer, Value};
+use super::{Fault, Value};
 use crate::prim::leaf::natural_number;
 use crate::repr::low_word;
 
@@ -57,11 +57,12 @@ fn isolate_take(cx, isolate: Value) {
     cx.isolate_take(natural_number(isolate)?)
 }}
 
-// (romacs--isolate-signal ID SIGNAL): SIGNAL (a number) to worker ID; one
+// (romacs--isolate-signal ID SIGNAL): SIGNAL (a number or signal name) to worker ID; one
 // its zygote has not reported yet gets the last asked once it is.
 defsubr! { name = "romacs--isolate-signal", gnu = "romacs:isolate", effect = Global,
-fn isolate_signal(cx, isolate: Value, signal: Integer) {
-    cx.isolate_signal(natural_number(isolate)?, low_word(signal.0.cast_unsigned()).cast_signed())
+fn isolate_signal(cx, isolate: Value, signal: Value) {
+    let signal = super::system_process::signal_number(cx, signal)?;
+    cx.isolate_signal(natural_number(isolate)?, signal)
 }}
 
 // (romacs--isolate-reap ID): worker ID's wait status once it exited, else nil.

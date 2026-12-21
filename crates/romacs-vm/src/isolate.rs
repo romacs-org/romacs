@@ -91,6 +91,9 @@ impl Worker {
     /// It ended as EXIT: published as one Died frame.
     fn die(&mut self, exit: Exit) {
         self.status = Some(exit);
+        // All final packets were drained before publishing death. Darwin
+        // datagrams have no EOF and can keep reporting a hangup.
+        if cfg!(target_os = "macos") { self.peer.closed = true; }
         let payload = match exit { Exit::Status(status) => Payload::Status(status), Exit::Unknown => Payload::None };
         self.peer.inbox.push_back(Frame { kind: Kind::Died, generation: 0, payload });
     }
@@ -634,8 +637,12 @@ pub fn refuse(socket: OwnedFd, reason: &str) -> std::result::Result<(), String> 
     let _ = crate::host::set_nonblocking(socket.as_fd());
     let mut peer = Peer::new(socket);
     peer.send_hello(&format!("{REFUSED}\n{}", reason.replace('\n', " ")))?;
-    while !peer.closed {
-        crate::subprocess::poll(&[(peer.socket.as_raw_fd(), libc::POLLIN)], None).map_err(|e| e.to_string())?;
+    let mut fds = vec![(peer.socket.as_raw_fd(), libc::POLLIN)];
+    if let Some(wake) = crate::host::isolate_wake_fd() { fds.push((wake, libc::POLLIN)); }
+    while !peer.closed && !crate::host::terminate_pending() {
+        let ready = crate::subprocess::poll(&fds, None).map_err(|e| e.to_string())?;
+        if ready.get(1).is_some_and(|events| *events != 0) { crate::host::drain_isolate_wake(); }
+        if crate::host::terminate_pending() { break; }
         peer.receive(&mut |_| {}).map_err(|e| e.to_string())?;
         peer.inbox.retain(|frame| matches!(frame.payload, Payload::Socket(_)));
     }

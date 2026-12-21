@@ -62,47 +62,35 @@ const RECEIVE: rustix::net::RecvFlags = rustix::net::RecvFlags::CMSG_CLOEXEC;
 const RECEIVE: rustix::net::RecvFlags = rustix::net::RecvFlags::empty();
 
 /// Send BYTES as one packet on SOCKET, passing FD with `SCM_RIGHTS` when present.
+/// WAIT decides whether to retry a full queue, keeping the prepared packet.
 ///
 /// # Errors
-/// A world build returns `EPERM`. Propagates `sendmsg` errors after retrying
-/// interruptions, including `WouldBlock` on a full queue.
+/// A world build returns `EPERM`. Propagates region, wait and send errors,
+/// including `WouldBlock` if WAIT declines a retry.
 // HOST(escape): a packet to an isolate worker: a send
-pub fn send_packet(socket: BorrowedFd<'_>, bytes: &[u8], fd: Option<BorrowedFd<'_>>) -> io::Result<()> {
+pub fn send_packet(socket: BorrowedFd<'_>, bytes: &[u8], fd: Option<BorrowedFd<'_>>, mut wait: impl FnMut() -> io::Result<bool>) -> io::Result<()> {
     gate(|| "sendmsg".into())?;
+    // Darwin's local datagrams are small. A nine-byte envelope (shorter
+    // than any frame) names the exact length before page rounding.
     #[cfg(target_os = "macos")]
-    if bytes.len() > 1024 && fd.is_none() {
-        return send_large(socket, bytes);
+    let (mut region, mut envelope);
+    #[cfg(target_os = "macos")]
+    let (bytes, fd) = if bytes.len() > 1024 && fd.is_none() {
+        let capacity = bytes.len().checked_next_multiple_of(8).ok_or(io::ErrorKind::InvalidInput)?;
+        region = romacs_record::RegionWriter::create(capacity)?;
+        let span = region.put(bytes).ok_or(io::ErrorKind::InvalidInput)?;
+        envelope = [0u8; 9];
+        envelope[1..].copy_from_slice(&span.len.to_le_bytes());
+        (envelope.as_slice(), Some(region.fd()))
+    } else {
+        (bytes, fd)
+    };
+    loop {
+        match sendmsg_packet(socket, bytes, fd) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock && wait()? => {}
+            result => return result,
+        }
     }
-    sendmsg_packet(socket, bytes, fd)
-}
-
-/// Keep datagrams below Darwin's local datagram limit. A one-byte
-/// envelope (shorter than any frame) carries the entire larger packet
-/// in a private file unlinked before writing. The sender never writes again.
-#[cfg(target_os = "macos")]
-fn send_large(socket: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    use std::os::fd::AsFd;
-    let template = std::env::temp_dir().join("romacs-isolate-XXXXXX");
-    let (path, mut file) = sys::temp_file(template.as_os_str().as_encoded_bytes())?;
-    rustix::fs::unlink(path.as_slice()).map_err(os)?;
-    file.write_all(bytes)?;
-    sendmsg_packet(socket, &[0], Some(file.as_fd()))
-}
-
-/// Copy the packet into owned memory before decoding. The file is not
-/// sealed and must never back a mapped frozen region.
-#[cfg(target_os = "macos")]
-fn read_large(fd: OwnedFd) -> io::Result<Vec<u8>> {
-    use std::io::{Read, Seek};
-    let mut file = std::fs::File::from(fd);
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "expected a regular isolate packet file"));
-    }
-    file.rewind()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 /// `send_packet`'s sendmsg.
@@ -158,9 +146,13 @@ pub fn recv_packet(socket: BorrowedFd<'_>, capacity: usize) -> io::Result<Option
     #[cfg(target_os = "macos")]
     {
         for fd in &fds { rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC).map_err(os)?; }
-        if bytes == [0] {
+        if let [0, length @ ..] = bytes.as_slice() {
+            use std::os::fd::AsFd;
+            let len = u64::from_le_bytes(length.try_into().map_err(|_| io::ErrorKind::InvalidData)?);
             let [fd]: [OwnedFd; 1] = fds.try_into().map_err(|_| io::ErrorKind::InvalidData)?;
-            return Ok(Some((read_large(fd)?, Vec::new())));
+            let reader = romacs_record::RegionReader::open(fd.as_fd())?;
+            let packet = reader.copy(romacs_record::Span { offset: 0, len }).map_err(io::Error::other)?;
+            return Ok(Some((packet, Vec::new())));
         }
     }
     Ok(Some((bytes, fds)))
@@ -436,7 +428,9 @@ pub fn spawn_isolate(program: &Path, args: &[OsString], socket: OwnedFd) -> io::
     let pid = child.id().cast_signed();
     let watch = super::process::pidfd_open(pid);
     if cfg!(target_os = "macos") && watch.is_none() {
-        child.kill()?;
+        if let Err(error) = child.kill() && error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(error);
+        }
         child.wait()?;
         return Err(io::Error::other("cannot watch isolate worker exit"));
     }

@@ -89,7 +89,7 @@ fn receive_frozen(bytes: &[u8], flags: u8, fds: &mut Vec<OwnedFd>) -> Payload {
 pub(super) fn send_error(error: &io::Error) -> FreezeError {
     match error.kind() {
         io::ErrorKind::WouldBlock => FreezeError::QueueFull,
-        _ if matches!(error.raw_os_error(), Some(libc::EPIPE | libc::ECONNRESET | libc::ENOTCONN)) => FreezeError::PeerGone,
+        _ if matches!(error.raw_os_error(), Some(libc::EPIPE | libc::ECONNRESET | libc::ENOTCONN | libc::EDESTADDRREQ)) => FreezeError::PeerGone,
         _ => FreezeError::Failed(format!("isolate send: {error}")),
     }
 }
@@ -258,28 +258,27 @@ pub(super) enum Delivery {
 const REPORT_WAIT: Duration = Duration::from_secs(1);
 
 fn deliver(socket: BorrowedFd<'_>, bytes: &[u8], fd: Option<BorrowedFd<'_>>, delivery: Delivery) -> io::Result<()> {
-    loop {
-        let blocked = match crate::host::send_packet(socket, bytes, fd) {
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => error,
-            result => return result,
-        };
+    let mut backoff = Duration::from_millis(1);
+    crate::host::send_packet(socket, bytes, fd, || {
         let timeout = match delivery {
-            Delivery::Now => return Err(blocked),
-            Delivery::Reply if crate::host::terminate_pending() => return Err(blocked),
+            Delivery::Now => return Ok(false),
+            Delivery::Reply if crate::host::terminate_pending() => return Ok(false),
             Delivery::Reply => Duration::from_millis(200),
             Delivery::Until(deadline) => deadline.saturating_duration_since(crate::host::monotonic()),
         };
-        if timeout.is_zero() { return Err(blocked); }
+        if timeout.is_zero() { return Ok(false); }
         // Local datagram writability does not track the peer's queue.
         if cfg!(target_os = "macos") {
-            std::thread::sleep(timeout.min(Duration::from_millis(2)));
-            continue;
+            std::thread::sleep(timeout.min(backoff));
+            backoff = (backoff * 2).min(Duration::from_millis(32));
+            return Ok(true);
         }
         let ready = crate::subprocess::poll(&[(socket.as_raw_fd(), libc::POLLOUT)], Some(timeout))?;
         if matches!(delivery, Delivery::Reply) && ready.first().is_some_and(|r| r & (libc::POLLERR | libc::POLLHUP) != 0) {
-            return Err(blocked);
+            return Ok(false);
         }
-    }
+        Ok(true)
+    })
 }
 
 /// The fixed exit status of a job child that grew past its budget: a
