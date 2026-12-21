@@ -135,7 +135,7 @@ the outermost admission's answers have gone out (`romacs-agent--held')."
   (let* ((id (romacs-agent--submit-item-id scope (plist-get intent :draft-id)))
          (draft (list 'pending (romacs-agent-id session) digest))
          (failed "The admission was cut short: not sent"))
-    (unless romacs-agent--held (setq romacs-agent--held (list nil nil nil nil)))
+    (unless romacs-agent--held (setq romacs-agent--held (romacs-agent--hold-make)))
     (unwind-protect
         (let ((romacs-agent--admitting (1+ romacs-agent--admitting)))
           (puthash id draft romacs-agent--submit-drafts)
@@ -145,8 +145,9 @@ the outermost admission's answers have gone out (`romacs-agent--held')."
               (waiting (reverse (cdddr draft))))
           (setcdr (cddr draft) nil)
           (funcall answer settled)
-          (dolist (each waiting) (push (cons each (copy-sequence settled)) (nth 2 romacs-agent--held)))
-          (cl-pushnew session (car romacs-agent--held))
+          (dolist (each waiting)
+            (push (cons each (copy-sequence settled)) (romacs-agent--hold-answers romacs-agent--held)))
+          (cl-pushnew session (romacs-agent--hold-sessions romacs-agent--held))
           (when (zerop romacs-agent--admitting) (romacs-agent--release-later)))))))
 
 (defun romacs-agent--submit-known (draft intent session-id id digest)
@@ -256,7 +257,8 @@ whose harness ended (`romacs-agent--ended-p') is `closed', nothing done
                     (setq answered t)
                     ;; Held, it goes out with the answers held, before their observers.
                     (if romacs-agent--held
-                        (push (cons callback result) (nth 2 romacs-agent--held))
+                        (push (cons callback result)
+                              (romacs-agent--hold-answers romacs-agent--held))
                       (romacs-agent-submit-answer callback result))))))
       (unwind-protect
           (pcase (romacs-agent--submit-step scope session-id intent)
