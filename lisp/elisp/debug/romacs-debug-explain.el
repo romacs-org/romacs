@@ -237,20 +237,22 @@ symbol is explained by the invoked name through its current alias chain."
 
 (defun romacs-debug-explain--text (callee args)
   "Describe the requested edit in CALLEE without inferring it from point."
-  (let* ((edit (romacs-debug-explain--edit-p callee))
+  (let* ((callee (or (car (romacs-debug-explain--resolve callee)) callee))
+         (edit (romacs-debug-explain--edit-p callee))
          (output (memq callee '(princ prin1 print write-char terpri)))
          (stream (and output (or (if (eq callee 'terpri) (car args) (cadr args))
                                  standard-output)))
          (buffer (cond (edit (romacs-debug-explain--target callee args))
                        ((markerp stream) (marker-buffer stream))
                        (output stream)
-                       (t (current-buffer)))))
+                       ((memq callee '(nil insert insert-and-inherit insert-char self-insert-command))
+                        (current-buffer)))))
     (when (buffer-live-p buffer)
       (list :cause
             (concat "text-read-only was signaled in "
                     (with-current-buffer buffer (romacs-debug-explain--buffer))
-                    (if callee (romacs-debug-explain--requested callee args buffer)
-                      (format " with point at %d" (point)))
+                    (cond (edit (romacs-debug-explain--requested callee args buffer))
+                          ((not output) (format " with point at %d" (point))))
                     ".")
             :next "Inspect the read-only property at the edit position and choose a writable region."))))
 
@@ -309,13 +311,29 @@ through its alias chain."
          (nils (romacs-debug-explain--nil-arguments
                 (romacs-call-parameters definition 16) arguments))
          (names (romacs-debug-explain--nil-list nils "%2$s"))
-         (summary (romacs-debug-explain--summary definition)))
+         (owner (romacs-debug-explain--name (car resolved)))
+         (summary (and owner (romacs-debug-explain--summary definition))))
     (list :cause (concat "The function to call was nil."
                          (when names
                            (format " Nil arguments to %s by current signature: %s." name names)))
           :next (romacs-debug-explain--nil-next
-                 name nils (and summary (cons (romacs-debug-explain--name (car resolved)) summary)))
+                 name nils (and summary (cons owner summary)))
           :guide name)))
+
+(defun romacs-debug-explain--type (callee args predicate value)
+  "Identify VALUE by position only if it matches one argument of CALLEE."
+  (when-let* ((test (romacs-debug-explain--name predicate))
+              (name (romacs-debug-explain--name callee)))
+    (let ((pos (and (not (eq callee 'romacs--concat-list))
+                    (null (nthcdr 16 args)) (memq value args))))
+      (list :cause (format "In %s, the %s check failed for %s%s."
+                           name test (if value (format "a value of type %s" (type-of value)) "nil")
+                           (if (and pos (not (memq value (cdr pos))))
+                               (format " (matches argument %d)" (1+ (- (length args) (length pos)))) ""))
+            :next (if value
+                      (format "Check the argument order for %s and which value should satisfy %s." name test)
+                    (format "Trace where %s received nil. Check for an absent key or an unset variable before using the result." name))
+            :guide name))))
 
 (defun romacs-debug-explain (err &optional callee arguments)
   "Explain ERR in its signaling buffer, given CALLEE and evaluated ARGUMENTS.
@@ -328,8 +346,8 @@ Return :cause, :next and optional :guide strings in a plist, or nil."
                               (with-current-buffer buffer (romacs-debug-explain--buffer))
                               (or (romacs-debug-explain--requested callee arguments buffer) ""))
                :next (if (eq buffer (current-buffer))
-                         "Check (current-buffer) at the write. If the target is correct, check why its mode protects edits."
-                       "Check the explicit write target and its read-only mode before editing."))))
+                         "Verify (current-buffer) and why it is protected. For an authorized update, bind inhibit-read-only only around that edit."
+                       "The explicit target differs from (current-buffer). Verify it first. For an authorized update, bind inhibit-read-only only around that edit."))))
       ('(text-read-only) (romacs-debug-explain--text callee arguments))
       (`(args-out-of-range ,buffer ,start ,end)
        (romacs-debug-explain--range buffer start end))
@@ -341,42 +359,68 @@ Return :cause, :next and optional :guide strings in a plist, or nil."
        (romacs-debug-explain--arity target count callee))
       ('(void-function nil) (romacs-debug-explain--nil-call callee arguments))
       (`(wrong-type-argument ,predicate ,value)
-       (when-let* ((test (romacs-debug-explain--name predicate))
-                   (name (romacs-debug-explain--name callee)))
-         (list :cause (format "In %s, the %s check failed for a value of type %s."
-                              name test (type-of value))
-               :next (format "Inspect the arguments to %s and check which value should satisfy %s." name test)
-               :guide name)))
+       (romacs-debug-explain--type callee arguments predicate value))
       (`(void-function ,symbol) (romacs-debug-explain--function symbol callee arguments))
       (`(search-failed . ,_) (romacs-debug-explain--search callee))
       (`(void-variable ,symbol) (romacs-debug-explain--variable symbol)))))
 
-(defun romacs-debug-explain--lookup (form)
-  "Name a possible callback in FORM without printing values or evaluating it.
-Inspect only the final expression under a few short enclosing forms."
+(defun romacs-debug-explain--simple-p (value)
+  "Whether VALUE is atomic or a literal in the enclosing expression."
+  (or (atom value) (memq (car value) '(quote function))))
+
+(defun romacs-debug-explain--simple-args-p (args)
+  "Accept a few simple operands without nested calls."
+  (and (null (nthcdr 8 args))
+       (cl-every (lambda (arg)
+                   (or (romacs-debug-explain--simple-p arg)
+                       (pcase arg
+                         (`(plist-get ,(pred symbolp) ,(pred keywordp)) t))))
+                 args)))
+
+(defun romacs-debug-explain--expression (form)
+  "Return a single expression under a bounded set of simple wrappers.
+Decline when an initializer or earlier call could explain the failure."
   (let ((depth 4))
     (while (and (> depth 0) (memq (car-safe form) '(progn let let*)))
-      (let ((body (if (eq (car form) 'progn) (cdr form) (cddr form))))
-        ;; Batch debugging can prepend a literal option assignment.
+      (setq depth (1- depth))
+      (let* ((binding (not (eq (car form) 'progn)))
+             (vars (and binding (cadr form)))
+             (body (if binding (cddr form) (cdr form))))
         (when (and (eq (car-safe (car body)) 'setq)
                    (memq (nth 2 (car body)) '(nil t)) (null (nthcdr 3 (car body))))
           (setq body (cdr body)))
-        (setq depth (1- depth) form (and (null (cdr body)) (car body)))))
-    (when (memq (car-safe form) '(funcall apply))
-      (pcase (cadr form)
-        (`(plist-get ,var ,key)
-         (when-let* (((keywordp key))
-                     (field (romacs-debug-explain--name key))
-                     (source (romacs-debug-explain--name var)))
-           (format "The enclosing form includes a lookup of %s in %s. Check that the key is present and holds a function."
-                   field source)))
-        ((and (pred symbolp) var)
-         (when-let* ((name (romacs-debug-explain--name var)))
-           (format "The enclosing form references %s as a callback. Check its binding at the call." name)))))))
+        (setq form
+              (and (null (cdr body)) (null (nthcdr 8 vars))
+                   (cl-every (lambda (var)
+                               (or (symbolp var)
+                                   (romacs-debug-explain--simple-p (cadr var))
+                                   (and (eq (car-safe (cadr var)) 'list)
+                                        (romacs-debug-explain--simple-args-p (cdadr var)))))
+                             vars)
+                   (car body)))))
+    form))
+
+(defun romacs-debug-explain--lookup (form)
+  "Describe the callback operand of FORM without evaluating it."
+  (when (and (memq (car-safe form) '(funcall apply))
+             (romacs-debug-explain--simple-args-p (cddr form)))
+    (pcase (cadr form)
+      (`(plist-get ,var ,key)
+       (when-let* (((keywordp key))
+                   (field (romacs-debug-explain--name key))
+                   (source (romacs-debug-explain--name var)))
+         (format "Check %s in %s. The %s callback lookup must return a function."
+                 field source (car form))))
+      ((and (pred symbolp) var)
+       (when-let* ((name (romacs-debug-explain--name var)))
+         (format "The enclosing form references %s as a callback. Check its binding at the call." name))))))
 
 (defun romacs-debug-explain--caller (err callee caller args)
   "Describe CALLER's callback contract when ARGS identify CALLEE."
   (cond
+   ((and (eq caller 'apply) (eq (car args) callee)
+         (eq (car err) 'wrong-type-argument))
+    "Check the argument order in apply. If you used apply-partially, its fixed arguments precede the later ones.")
    ((and (eq (car err) 'wrong-number-of-arguments)
          (romacs-debug-explain--name callee)
          (memq caller '(mapcar mapc mapcan mapconcat))
@@ -390,18 +434,32 @@ Inspect only the final expression under a few short enclosing forms."
               hook caller (nth 2 err) (if (eq (nth 2 err) 1) "" "s"))))
    ((and (eq caller 'mapconcat) (eq callee 'romacs--concat-list)
          (eq (car err) 'wrong-type-argument) (eq (cadr err) 'sequencep))
-    (if (and (consp (cddr args)) (eq (nth 2 args) (nth 2 err)))
-        "Check the separator passed to mapconcat. Supply a sequence of characters."
-      "Check the results of the mapconcat callback. Each must be a sequence of characters."))))
+    "Check the mapconcat callback results and the separator. Each must be a sequence of characters.")))
+
+(defun romacs-debug-explain--nil-input (callee form)
+  "Recognize a single lookup feeding nil to CALLEE in FORM."
+  (when (and (eq (car-safe form) callee) (consp (cdr form)) (null (cddr form)))
+    (let ((input (cadr form)))
+      (when (memq (car-safe input) '(cdr cdr-safe))
+        (setq input (cadr input)))
+      (when (memq (car-safe input) '(assq assoc alist-get plist-get gethash))
+        (format "Check the key used by %s before calling %s. Distinguish a missing entry from a stored nil."
+                (car input) callee)))))
 
 (defun romacs-debug-explain-context (err callee args caller caller-args)
-  "Explain ERR in CALLEE with evaluated ARGS and its immediate CALLER and CALLER-ARGS."
+  "Explain ERR in CALLEE with evaluated ARGS.
+CALLER and CALLER-ARGS describe the immediate calling frame."
   (let* ((evaluator (eq callee 'eval))
          (hint (romacs-debug-explain err (unless evaluator callee) (unless evaluator args)))
          (next (and hint (ignore-errors
-                           (if (and evaluator (equal err '(void-function nil)))
-                               (romacs-debug-explain--lookup (car args))
-                             (romacs-debug-explain--caller err callee caller caller-args))))))
+                           (cond
+                            ((and evaluator (equal err '(void-function nil)))
+                             (romacs-debug-explain--lookup (romacs-debug-explain--expression (car args))))
+                            ((and (eq caller 'eval) (eq (car err) 'wrong-type-argument)
+                                  (null (nth 2 err)) (equal args '(nil)))
+                             (romacs-debug-explain--nil-input
+                              callee (romacs-debug-explain--expression (car caller-args))))
+                            (t (romacs-debug-explain--caller err callee caller caller-args)))))))
     (if next (plist-put hint :next next) hint)))
 
 (provide 'romacs-debug-explain)

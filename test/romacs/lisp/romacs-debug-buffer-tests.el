@@ -72,5 +72,17 @@
             (should (string-search "3 to 5 (narrowed from 1 to 7)" (plist-get hint :cause)))))
         (should-not (romacs-debug-explain '(args-out-of-range 1 4) 'substring '("abc" 1 4)))))))
 
+(ert-deftest romacs-debug-buffer-output-alias ()
+  (let ((alias (make-symbol "show-out")) (err '(text-read-only)))
+    (fset alias 'princ)
+    (with-temp-buffer
+      (let ((target (current-buffer)))
+        (with-temp-buffer
+          (let ((cause (plist-get (romacs-debug-explain err alias (list "hi" target)) :cause)))
+            (should (string-search (buffer-name target) cause))
+            (should-not (string-search (buffer-name) cause)))
+          (should-not (romacs-debug-explain err 'unknown-writer))
+          (should (string-search "point at 1" (plist-get (romacs-debug-explain err 'insert) :cause))))))))
+
 (provide 'romacs-debug-buffer-tests)
 ;;; romacs-debug-buffer-tests.el ends here

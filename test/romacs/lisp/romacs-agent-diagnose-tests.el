@@ -437,4 +437,22 @@ error and its diagnosis as they were, within their size."
          (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
     (should-not (string-search "decoy" (plist-get data :nextStep)))))
 
+(ert-deftest romacs-agent-diagnose-ambiguous-inputs ()
+  (dolist (code '("(let ((cfg '(:cb identity)) (value (funcall nil))) (funcall (plist-get cfg :cb) value))"
+                  "(let ((cfg '(:cb identity))) (funcall (plist-get cfg :cb) (funcall nil)))"))
+    (let ((data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+      (should (equal (plist-get data :error) "void-function"))
+      (should-not (string-search ":cb" (plist-get data :nextStep)))))
+  (let ((data (nth 2 (romacs-agent-diagnose-tests--eval "(mapconcat #'identity '(2) 2)"))))
+    (should (string-search "callback results and the separator" (plist-get data :nextStep)))
+    (should-not (string-search "argument 2" (plist-get data :likelyCause))))
+  (let* ((code "(let ((counts '((a . 1)))) (1+ (cdr (assq 'b counts))))")
+         (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+    (should (string-search "failed for nil" (plist-get data :likelyCause)))
+    (should (string-search "assq" (plist-get data :nextStep))))
+  (let* ((code "(mapcar (apply-partially #'substring 1) '(\"apple\"))")
+         (data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+    (should (string-search "matches argument 1" (plist-get data :likelyCause)))
+    (should (string-search "apply-partially" (plist-get data :nextStep)))))
+
 ;;; romacs-agent-diagnose-tests.el ends here
