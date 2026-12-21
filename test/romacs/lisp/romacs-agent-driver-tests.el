@@ -109,7 +109,10 @@ detached fallback)."
   "The harness HARNESS's launch in CALLS: its environment holds no parent
 harness's, orchestrator's or editor launch variable, and its command
 line's `env' sets only its own configuration variable."
-  (let* ((launch (cl-find-if (lambda (call) (member (car call) '("setsid" "systemd-run"))) calls :from-end nil))
+  (let* ((launch (cl-find-if (lambda (call)
+                               (member (file-name-nondirectory (car call))
+                                       '("setsid" "systemd-run" "romacs-agent-host")))
+                             calls))
          (environment (nth 2 launch))
          (args (nth 1 launch))
          (env-words (let ((tail (member "env" args))) (seq-take tail 3)))
@@ -124,16 +127,19 @@ line's `env' sets only its own configuration variable."
     launch))
 
 (ert-deftest romacs-agent-children-inherit-no-harness-variables ()
-  (dolist (systemd '(t nil))
-    (dolist (case '((claude nil) (codex "/home/x/.codex-second")))
+  (dolist (systemd '(t nil darwin))
+    (dolist (case '((claude nil) (codex "/home/x/.codex-second") (agy "/home/x/.gemini")))
       (romacs-agent-driver-test--launched systemd
-        (let* ((harness (car case)) (config-dir (cadr case))
+        (let* ((system-type (if (eq systemd 'darwin) 'darwin 'gnu/linux))
+               (harness (car case)) (config-dir (cadr case))
                (session (romacs-agent-driver-test--session root harness config-dir)))
           (romacs-agent--launch session (romacs-agent--argv session nil))
           (let* ((launch (romacs-agent-driver-test--check calls harness config-dir))
                  (args (nth 1 launch)))
-            (should (equal (car launch) (if systemd "systemd-run" "setsid")))
-            (when systemd
+            (should (equal (file-name-nondirectory (car launch))
+                           (cond ((eq systemd 'darwin) "romacs-agent-host")
+                                 (systemd "systemd-run") (t "setsid"))))
+            (when (eq systemd t)
               ;; The unit unsets them from the user manager's environment
               ;; too, and is given none of them by name.
               (let ((unset (cl-find-if (lambda (a) (string-prefix-p "--property=UnsetEnvironment=" a)) args)))

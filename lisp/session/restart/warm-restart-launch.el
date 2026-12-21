@@ -128,7 +128,7 @@ file."
   "Start PLAN's supervisor for server SERVER, this build's own binary,
 outside this process's unit."
   (let ((program (expand-file-name invocation-name invocation-directory)))
-    (if (getenv "INVOCATION_ID")
+    (if (and (eq system-type 'gnu/linux) (getenv "INVOCATION_ID"))
         (unless (zerop (apply #'call-process "systemd-run" nil nil nil
                               (append (list "--user" "--quiet" "--collect"
                                             (format "--unit=romacs-restart-%s-%d" server (emacs-pid))
@@ -138,7 +138,7 @@ outside this process's unit."
                                       (romacs-restart--environment-arguments)
                                       (list "--" program "--restart-supervise" plan))))
           (error "systemd-run could not start the restart's supervisor"))
-      (call-process "setsid" nil 0 nil "-f" program "--restart-supervise" plan))))
+      (call-process program nil 0 nil "--restart-supervise" plan))))
 
 (defun romacs-restart--summary (record)
   "One line saying how RECORD's restart ended."

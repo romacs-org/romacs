@@ -387,11 +387,13 @@ to it."
     ;; Arguments (paths, a directory) go out as UTF-8, whatever the locale:
     ;; the supervisor reads UTF-8.  The harness gets the editor's
     ;; environment but for the editor's own launch variables.
-    (if (zerop (let* ((coding-system-for-write 'utf-8-unix)
-                      ;; Named from the editor's environment, before it is cleared.
-                      (dropped (romacs-agent--dropped-variables))
-                      (process-environment (romacs-agent--harness-environment)))
-                 (apply #'call-process "systemd-run" nil nil nil
+    (if (and (not (eq system-type 'darwin))
+             (let* ((coding-system-for-write 'utf-8-unix)
+                    ;; Named from the editor's environment, before it is cleared.
+                    (dropped (romacs-agent--dropped-variables))
+                    (process-environment (romacs-agent--harness-environment)))
+               (zerop
+                (apply #'call-process "systemd-run" nil nil nil
                       (append (list "--user" "--quiet" "--collect" (concat "--unit=" unit)
                                     "--slice=romacs-agents.slice"
                                     (concat "--working-directory=" (expand-file-name default-directory)))
@@ -400,7 +402,7 @@ to it."
                               (list (concat "--property=UnsetEnvironment="
                                             (string-join dropped " ")))
                               (romacs-agent--environment-arguments)
-                              (cons "--" command)))))
+                              (cons "--" command))))))
         (setf (romacs-agent-unit session) unit)
       ;; A session the agents service started is tracked, or not started:
       ;; said as a launch that failed is.
@@ -408,7 +410,9 @@ to it."
         (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
       (let ((coding-system-for-write 'utf-8-unix)
             (process-environment (romacs-agent--harness-environment)))
-        (apply #'call-process "setsid" nil 0 nil "--fork" command))
+        (if (eq system-type 'darwin)
+            (apply #'call-process (car command) nil 0 nil (cdr command))
+          (apply #'call-process "setsid" nil 0 nil "--fork" command)))
       (setf (romacs-agent-unit session) nil))
     ;; It numbers its records from now on: notes wait for it to attach.
     (puthash (romacs-agent-id session) (romacs-agent-seq session) romacs-agent--launched)

@@ -115,7 +115,7 @@ pub fn process_record(pid: i32) -> Option<ProcessRecord> {
         start: i128::from(bsd.pbi_start_tvsec) * 1_000_000_000 + i128::from(bsd.pbi_start_tvusec) * 1000,
         usage: usage(pid),
         task: task(pid),
-        args: arguments(pid),
+        args: process_arguments(pid).map(|mut args| { join_arguments(&mut args); args }),
     })
 }
 
@@ -207,8 +207,10 @@ fn terminal_name(dev: u32) -> Option<Vec<u8>> {
 }
 
 /// The `KERN_PROCARGS2` sysctl of PID: its argument count, executable path
-/// and arguments, the arguments joined by spaces as GNU joins them.
-fn arguments(pid: i32) -> Option<Vec<u8>> {
+/// and arguments. Keep NUL separators so a supervisor can match whole arguments.
+// HOST(pure): a query of the kernel's process table
+#[must_use]
+pub fn process_arguments(pid: i32) -> Option<Vec<u8>> {
     let mut buffer = vec![0_u8; usize::try_from(super::sys::sysconf(libc::_SC_ARG_MAX)).ok()?];
     let mut len = buffer.len();
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
@@ -216,13 +218,13 @@ fn arguments(pid: i32) -> Option<Vec<u8>> {
     // SAFETY: MIB is its 3 integers; BUFFER is LEN bytes, which the call
     // writes at most, setting LEN to what it wrote.
     let read = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buffer.as_mut_ptr().cast(), &raw mut len, std::ptr::null_mut(), 0) };
-    (read == 0 && len > 0).then(|| joined_arguments(&buffer[..len.min(buffer.len())])).flatten()
+    (read == 0 && len > 0).then(|| argument_bytes(&buffer[..len.min(buffer.len())])).flatten()
 }
 
 /// sysdep.c's reading of a `KERN_PROCARGS2` record: past the argument count
 /// and the executable path and its padding NULs, as many NUL-ended
-/// strings as the count says, each NUL but the last a space.
-fn joined_arguments(record: &[u8]) -> Option<Vec<u8>> {
+/// strings as the count says.
+fn argument_bytes(record: &[u8]) -> Option<Vec<u8>> {
     let count = usize::try_from(i32::from_ne_bytes(record.get(..4)?.try_into().ok()?)).ok()?;
     let rest = &record[4..];
     let path_end = rest.iter().position(|&c| c == 0).map_or(rest.len(), |at| at + 1);
@@ -235,8 +237,11 @@ fn joined_arguments(record: &[u8]) -> Option<Vec<u8>> {
     }
     let mut args = rest[..end].to_vec();
     if args.last() == Some(&0) { args.pop(); }
-    for c in &mut args { if *c == 0 { *c = b' '; } }
     Some(args)
+}
+
+fn join_arguments(args: &mut [u8]) {
+    for c in args { if *c == 0 { *c = b' '; } }
 }
 
 #[cfg(test)]
@@ -247,8 +252,11 @@ mod tests {
     fn arguments_are_read_past_the_path_and_joined() {
         let mut record = 2_i32.to_ne_bytes().to_vec();
         record.extend_from_slice(b"/bin/sh\0\0\0sh\0-c\0HOME=/x\0");
-        assert_eq!(joined_arguments(&record).unwrap(), b"sh -c");
-        assert_eq!(joined_arguments(b"\x01"), None);
+        let mut args = argument_bytes(&record).unwrap();
+        assert_eq!(args, b"sh\0-c");
+        join_arguments(&mut args);
+        assert_eq!(args, b"sh -c");
+        assert_eq!(argument_bytes(b"\x01"), None);
     }
 
     #[test]
