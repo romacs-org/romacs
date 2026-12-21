@@ -16,9 +16,10 @@
 (require 'romacs-agent-drivers)
 
 (defconst romacs-agent--runtime-note
-  "You are running inside Romacs, an Emacs-compatible editor, through its agent client.  \
-The user reads your replies as Markdown in an editor buffer: name files by absolute path, \
-which the user can follow as links.  The romacs_* tools act on the user's live editor \
+  "You are running inside Romacs through its agent client.  Romacs is a programmable environment for the browser, mail, \
+documents, terminals, editing and agents.  Extensions can use any language, with Emacs Lisp as the glue.  \
+The user reads your replies as Markdown in a buffer: name files by absolute path, \
+which the user can follow as links.  The romacs_* tools act on the user's live Romacs \
 session, its buffers, windows and state: treat it as their real work.  \
 If the user ends a message with /settle on its own line, call romacs_settle only once the work is complete, before your final reply.  \
 If the user's last line is /contact ID, use romacs_task_send once with that full taskId and the requested message.  \
