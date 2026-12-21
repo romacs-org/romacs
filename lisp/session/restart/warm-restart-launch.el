@@ -83,15 +83,23 @@ and the check before either all run this."
     (list side (file-attribute-file-identifier file) (file-attribute-modification-time file))))
 
 (defvar romacs-restart--checked nil
-  "While a checked build is restarted into, its `romacs-restart--identity'.")
+  "During a restart, the `romacs-restart--identity' it began with.")
+
+(defvar warm-restart--request nil
+  "The pending request, a plist, or nil.")
+
+(defvar warm-restart--running nil
+  "The request that restarts now, nil when a command does.")
 
 (defun romacs-restart--side-to-launch ()
-  "The side a restart starts now: the one checked, when it is as it was."
-  (if (null romacs-restart--checked) (romacs-restart--side)
-    (let ((side (car romacs-restart--checked)))
-      (unless (equal romacs-restart--checked (romacs-restart--identity side))
-        (error "%s changed after it was checked" (plist-get side :exe)))
-      side)))
+  "The side a restart starts now, asked just before it does.
+Refuse when the request it is for ended, or its build was replaced."
+  (let ((side (car romacs-restart--checked)))
+    (unless (or (null warm-restart--running) (eq warm-restart--running warm-restart--request))
+      (error "The request to restart was cancelled or replaced by another"))
+    (unless (equal romacs-restart--checked (romacs-restart--identity side))
+      (error "%s was replaced during the restart" (plist-get side :exe)))
+    side))
 
 (defun romacs-restart--own-side-p (side)
   "Whether SIDE is this process's own build: its program file, not one that

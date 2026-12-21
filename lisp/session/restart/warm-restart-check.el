@@ -7,6 +7,9 @@
 ;; starts and has a world to start from, in a process of its own.  A
 ;; missing world is built and asked about again.  Reading the world also
 ;; brings the program and its image into memory before they are needed.
+;;
+;; Ending a check ends the builder of its world too, except an older
+;; build's: that builder has a process group of its own and ends by itself.
 
 ;;; Code:
 

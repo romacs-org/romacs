@@ -208,6 +208,23 @@ esac\n"
        (lambda () (and (warm-restart-check-test--gone-p builder) (warm-restart-check-test--gone-p waiter))))
       (should-not told))))
 
+(ert-deftest warm-restart-check-leaves-no-process-when-the-session-exits ()
+  ;; A batch session ends without closing its processes.
+  (warm-restart-check-test--with warm-restart-check-test--building
+    (let ((file (expand-file-name "builder" target)))
+      (should (zerop (call-process
+                      (expand-file-name invocation-name invocation-directory) nil nil nil "--batch" "--eval"
+                      (format "%S" `(progn (require 'warm-restart)
+                                           (setq romacs--restart-flags '("--loadup"))
+                                           (warm-restart-request :target ,target)
+                                           (with-timeout (20 (kill-emacs 1))
+                                             (while (not (file-exists-p ,file)) (accept-process-output nil 0.02)))
+                                           (kill-emacs 0))))))
+      (let ((builder (with-temp-buffer (insert-file-contents file) (read (current-buffer)))))
+        (unwind-protect
+            (warm-restart-check-test--until (lambda () (warm-restart-check-test--gone-p builder)))
+          (unless (warm-restart-check-test--gone-p builder) (signal-process builder 'KILL)))))))
+
 (ert-deftest warm-restart-check-retires-a-request-whose-check-cannot-be-ended ()
   (warm-restart-check-test--with "sleep 60\n"
     (warm-restart-request :target target :delay 0 :force t)
@@ -243,7 +260,52 @@ esac\n"
       (warm-restart-request :target target :delay 0 :force t :failed (lambda (why) (push why told)))
       (warm-restart-check-test--until (lambda () told)))
     (should-not restarted)
-    (should (string-match-p "changed" (car told)))))
+    (should (string-match-p "replaced" (car told)))))
+
+(ert-deftest warm-restart-check-refuses-the-running-build-once-replaced ()
+  ;; M-x romacs-restart into this session's own build, rebuilt while the
+  ;; image is written.
+  (warm-restart-check-test--with "exit 0\n"
+    (let ((romacs-restart-command (list (expand-file-name "romacs-vm-gui" target) "--loadup")))
+      (cl-letf (((symbol-function 'romacs-restart--own-side-p) #'always)
+                ((symbol-function 'warm-restart-write)
+                 (lambda (&rest _)
+                   (delete-file (car romacs-restart-command))
+                   (warm-restart-check-test--write target warm-restart-check-test--broken)
+                   "image")))
+        (should (string-match-p "replaced" (cadr (should-error (romacs-restart t) :type 'user-error)))))
+      (should-not (or restarted warm-restart--request)))))
+
+(ert-deftest warm-restart-check-starts-nothing-for-a-request-that-ended ()
+  ;; Cancelled, or replaced by another, while the handover hooks wait.
+  (dolist (end (list (lambda (_) (warm-restart-cancel)) (lambda (build) (warm-restart-request :target build :delay 60))))
+    (warm-restart-check-test--with "exit 0\n"
+      (let* ((ended nil) (romacs-mcp-admission-paused nil)
+             (warm-restart-before-handover-functions
+              (list (lambda () (funcall end target) (setq ended warm-restart-last-result)))))
+        (warm-restart-request :target target :delay 0 :force t :failed (lambda (why) (push why told)))
+        (warm-restart-check-test--until (lambda () (and ended (not romacs-mcp-admission-paused))))
+        (should-not (or restarted told))
+        ;; What became of it, or of the next one, is still said.
+        (should (equal ended warm-restart-last-result))))))
+
+(ert-deftest warm-restart-check-lets-tool-calls-run-after-a-failed-look ()
+  ;; What is in the way is asked once with calls paused, and its error
+  ;; ends the request.
+  (dolist (looks '(("busy" error) (error)))
+    (warm-restart-check-test--with "exit 0\n"
+      (let* ((romacs-mcp-admission-paused nil) (paused 0) (left looks)
+             (ready (lambda ()
+                      (when romacs-mcp-admission-paused (setq paused (1+ paused)))
+                      (pcase (and romacs-mcp-admission-paused (pop left))
+                        ('error (error "Not now")) ((and why (pred stringp)) (list why))))))
+        (warm-restart-request :target target :delay 0 :force t :ready ready
+                              :failed (lambda (why) (push why told)))
+        (warm-restart-check-test--until (lambda () (and (> paused 0) (not romacs-mcp-admission-paused))))
+        (should (= 1 paused))
+        (should-not restarted)
+        (if (stringp (car looks)) (should (equal '("busy") (plist-get warm-restart-last-result :obstacles)))
+          (should (equal '("Not now") told)))))))
 
 (ert-deftest warm-restart-check-and-launch-share-the-request-s-environment ()
   (warm-restart-check-test--with "exit 0\n"
