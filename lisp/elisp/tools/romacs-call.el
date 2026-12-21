@@ -6,6 +6,33 @@
 
 ;;; Code:
 
+(defun romacs-call-cost (function)
+  "Describe work done by the current primitive behind FUNCTION, or nil.
+Return a plist with a :work category and :guidance for callers.
+These are algorithmic properties of specific inputs, not timings.
+Resolve aliases on every query and leave autoloads dormant."
+  (let ((definition (indirect-function function)))
+    (when (subrp definition)
+      (pcase (subr-name definition)
+        ((or "nth" "nthcdr" "elt")
+         '(:work list-index :guidance
+           "Indexing a list walks from its head. Use dolist for one pass or a vector with aref for repeated indexing."))
+        ("length"
+         '(:work list-length :guidance
+           "Counting a list walks its spine. Cache an invariant length or test the remaining tail."))
+        ((or "member" "memq" "memql" "assoc" "assq")
+         '(:work list-search :guidance
+           "A miss scans the list. For repeated searches consider a hash table with matching equality and duplicate handling."))
+        ("append"
+         '(:work copy-prefix :guidance
+           "Copies all but the last sequence and shares the last argument. For repeated tail insertion use push and reverse once."))
+        ("nconc"
+         '(:work splice :guidance
+           "Walks and can mutate nonfinal lists. Only splice lists you own. Repeated tail insertion can be quadratic."))
+        ("concat"
+         '(:work string-build :guidance
+           "Repeatedly concatenating a growing string can copy a quadratic amount of text. Collect pieces and join once."))))))
+
 (defun romacs-call-arity (function)
   "Return FUNCTION's (MIN . MAX), or nil for macros, autoloads and unknowns."
   (let ((definition (indirect-function function)))
