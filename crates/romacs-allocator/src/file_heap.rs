@@ -554,9 +554,12 @@ fn readers() -> usize {
     for (poll, reader) in polls.iter_mut().zip(readers.iter()) {
         poll.fd = reader.as_ref().map_or(-1, AsRawFd::as_raw_fd);
     }
-    if polls.iter().any(|poll| poll.fd >= 0) {
-        // SAFETY: `polls` is CHILDREN live entries; the kernel skips a negative descriptor.
-        unsafe { libc::poll(polls.as_mut_ptr(), CHILDREN as libc::nfds_t, 0) };
+    // A count past `nfds_t` polls nothing, so every reader stays alive.
+    if let Ok(count) = libc::nfds_t::try_from(polls.len())
+        && polls.iter().any(|poll| poll.fd >= 0)
+    {
+        // SAFETY: `polls` is COUNT live entries; the kernel skips a negative descriptor.
+        unsafe { libc::poll(polls.as_mut_ptr(), count, 0) };
     }
     let mut alive = 0;
     for (poll, reader) in polls.iter().zip(readers.iter_mut()).filter(|(poll, _)| poll.fd >= 0) {

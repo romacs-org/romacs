@@ -380,7 +380,7 @@ impl Plan<'_> {
             if let Err(error) = rustix::process::chdir(self.cwd.as_c_str()) { fail(report, error.raw_os_error()); }
             rustix::process::umask(crate::sys::mode(self.spec.umask));
             for &(resource, soft, hard) in &self.spec.limits {
-                check(report, libc::setrlimit(resource as _, &libc::rlimit { rlim_cur: soft, rlim_max: hard }));
+                check(report, libc::setrlimit(crate::sys::resource(resource), &libc::rlimit { rlim_cur: soft, rlim_max: hard }));
             }
             let mut mask: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&raw mut mask);

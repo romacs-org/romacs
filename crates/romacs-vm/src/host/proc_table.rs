@@ -49,11 +49,11 @@ pub struct Task {
     pub virtual_size: u64,
     pub resident_size: u64,
     pub threads: i64,
-    /// hw.memsize, if it answers.
+    /// `hw.memsize`, if it answers.
     pub physical_memory: Option<u64>,
 }
 
-/// <mach/mach_time.h>'s `mach_timebase_info_data_t`: Mach time units are
+/// `<mach/mach_time.h>`'s `mach_timebase_info_data_t`: Mach time units are
 /// NUMER/DENOM nanoseconds.
 #[repr(C)]
 struct Timebase {
@@ -70,7 +70,10 @@ unsafe extern "C" {
     fn mach_timebase_info(info: *mut Timebase) -> libc::kern_return_t;
 }
 
-/// proc_listallpids(3): every process's id, in the kernel's order.
+/// `proc_listallpids(3)`: every process's id, in the kernel's order.
+///
+/// # Errors
+/// What `proc_listallpids` reports when it cannot count the processes.
 // HOST(pure): a query of the kernel's process table
 pub fn process_ids() -> io::Result<Vec<i32>> {
     // UNSAFE(no crate wraps libproc: proc_listallpids is the C library's)
@@ -136,7 +139,7 @@ fn c_bytes(field: &[libc::c_char]) -> Vec<u8> {
     field.iter().take_while(|&&c| c != 0).map(|&c| c.cast_unsigned()).collect()
 }
 
-/// proc_pidinfo's BSD record of PID, a zombie's too.
+/// `proc_pidinfo`'s BSD record of PID, a zombie's too.
 fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let size = c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
@@ -146,7 +149,7 @@ fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
     unsafe { (libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) == size).then(|| info.assume_init()) }
 }
 
-/// proc_pidinfo's task record of PID: its memory and threads.
+/// `proc_pidinfo`'s task record of PID: its memory and threads.
 fn task(pid: i32) -> Option<Task> {
     let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::zeroed();
     let size = c_int::try_from(size_of::<libc::proc_taskinfo>()).ok()?;
@@ -162,7 +165,7 @@ fn task(pid: i32) -> Option<Task> {
     })
 }
 
-/// proc_pid_rusage's CPU times of PID, converted from Mach time units to
+/// `proc_pid_rusage`'s CPU times of PID, converted from Mach time units to
 /// nanoseconds, and its page-ins.
 fn usage(pid: i32) -> Option<Usage> {
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v0>::zeroed();
@@ -180,7 +183,7 @@ fn usage(pid: i32) -> Option<Usage> {
     Some(Usage { user: nanos(info.ri_user_time), system: nanos(info.ri_system_time), pageins: info.ri_pageins })
 }
 
-/// The file name of PID's executable, from proc_pidpath.
+/// The file name of PID's executable, from `proc_pidpath`.
 fn executable_name(pid: i32) -> Option<Vec<u8>> {
     let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // UNSAFE(no crate wraps libproc: proc_pidpath is the C library's)
@@ -190,7 +193,7 @@ fn executable_name(pid: i32) -> Option<Vec<u8>> {
     path.rsplit(|&c| c == b'/').next().map(<[u8]>::to_vec)
 }
 
-/// devname_r(3) of character device DEV.
+/// `devname_r(3)` of character device DEV.
 fn terminal_name(dev: u32) -> Option<Vec<u8>> {
     let mut name = [0 as libc::c_char; 64];
     // UNSAFE(the libc crate declares no devname_r)

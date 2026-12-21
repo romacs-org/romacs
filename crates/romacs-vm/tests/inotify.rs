@@ -72,7 +72,7 @@ fn inotify_watches_and_events_match_gnu() {
     assert_eq!(got, GNU);
 }
 
-/// Without inotify a watch is refused with `file-notify-error', and no
+/// Without inotify a watch is refused with `file-notify-error`, and no
 /// descriptor is made.
 #[cfg(target_os = "macos")]
 #[test]
@@ -80,7 +80,7 @@ fn a_watch_is_refused_without_inotify() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let got = vm.eval_source(r#"(condition-case e (inotify-add-watch "/" '(create) #'ignore) (error e))"#)
-        .and_then(|v| v.display()).unwrap();
+        .and_then(romacs_vm::Local::display).unwrap();
     assert_eq!(got, r#"(file-notify-error "File watching is not available" "Function not implemented")"#);
 }
 
