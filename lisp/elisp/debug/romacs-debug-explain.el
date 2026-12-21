@@ -93,7 +93,7 @@ Only probe existing symbols. Never scan or populate the obarray."
              (buffer-narrowed-p))
     (list :cause (format "%s was narrowed to %d through %d, with point at %d (full bounds 1 to %d)."
                          (romacs-debug-explain--buffer) (point-min) (point-max) (point) (1+ (buffer-size)))
-          :next "Check direction and limit. To search the whole buffer, use (save-restriction (widen) (goto-char (point-min)) ...) for forward searches, or start at (point-max) for backward searches.")))
+          :next "Check direction and limit. To restart within the restriction, use (goto-char (point-min)) for forward searches. For the whole buffer, use (save-restriction (widen) (goto-char (point-min)) ...) for forward searches, or start at (point-max) for backward searches.")))
 
 (defun romacs-debug-explain--variable (symbol)
   "Explain the binding of SYMBOL in the current buffer."
@@ -211,7 +211,7 @@ symbol is explained by the invoked name through its current alias chain."
       (memq callee romacs-debug-explain--property-edits)))
 
 (defun romacs-debug-explain--target (callee args)
-  "Return the buffer operand of CALLEE from evaluated ARGS, if known."
+  "Return the buffer or string operand of CALLEE from evaluated ARGS, if known."
   (pcase callee
     ((or 'delete-region 'delete-and-extract-region 'buffer-substring 'buffer-substring-no-properties)
      (current-buffer))
@@ -223,7 +223,17 @@ symbol is explained by the invoked name through its current alias chain."
        (when (consp tail)
          (let ((object (cadr tail)))
            (cond ((null object) (current-buffer))
-                 ((bufferp object) object))))))))
+                 ((or (bufferp object) (stringp object)) object))))))))
+
+(defun romacs-debug-explain--edit-range (target start end)
+  "Report bounds for a buffer or string TARGET given START and END."
+  (if (not (stringp target))
+      (romacs-debug-explain--range target start end)
+    (let ((size (length target)))
+      (when (and (integerp start) (integerp end)
+                 (not (and (<= 0 start size) (<= 0 end size))))
+        (list :cause (format "String property range %d to %d exceeds bounds 0 to %d." start end size)
+              :next "Use zero-based endpoints from 0 through (length string).")))))
 
 (defun romacs-debug-explain--position (value)
   "Return VALUE as a position without printing marker contents."
@@ -379,7 +389,7 @@ Return :cause, :next and optional :guide strings in a plist, or nil."
       (`(args-out-of-range ,start ,end)
        (if (eq callee 'narrow-to-region)
            (romacs-debug-explain--range (current-buffer) start end t)
-         (romacs-debug-explain--range (romacs-debug-explain--target callee arguments) start end)))
+         (romacs-debug-explain--edit-range (romacs-debug-explain--target callee arguments) start end)))
       (`(wrong-number-of-arguments ,target ,count)
        (romacs-debug-explain--arity target count callee))
       ('(void-function nil) (romacs-debug-explain--nil-call callee arguments))
@@ -425,14 +435,21 @@ Decline when an initializer or earlier call could explain the failure."
                    (car body)))))
     (cons form bindings)))
 
-(defun romacs-debug-explain--plist-state (bindings var key)
-  "Describe KEY only in a single literal initializer for VAR in BINDINGS."
+(defun romacs-debug-explain--literal-state (bindings var key kind)
+  "Describe KEY in a short literal plist or alist of KIND bound to VAR."
   (pcase bindings
     (`((,name (quote ,items)))
      (when (and (eq name var) (listp items) (null (nthcdr 32 items))
-                (proper-list-p items) (zerop (% (length items) 2)))
-       (cond ((not (plist-member items key)) " The literal plist omits this key.")
-             ((null (plist-get items key)) " The literal plist explicitly sets this key to nil."))))))
+                (proper-list-p items))
+       (pcase kind
+         ('plist
+          (when (zerop (% (length items) 2))
+            (cond ((not (plist-member items key)) " The literal plist omits this key.")
+                  ((null (plist-get items key)) " The literal plist explicitly sets this key to nil."))))
+         ('alist
+          (let ((entry (assq key items)))
+            (cond ((not entry) " The literal alist omits this key. Supply it or use alist-get with a suitable default.")
+                  ((null (cdr entry)) " The literal alist stores nil for this key. Check that value before use.")))))))))
 
 (defun romacs-debug-explain--lookup (form bindings)
   "Describe the callback operand of FORM and its BINDINGS without evaluation."
@@ -446,7 +463,7 @@ Decline when an initializer or earlier call could explain the failure."
          (list :cause "The function to call was nil."
                :site (format "%s via (plist-get %s %s)" (car form) source field)
                :next (format "Check %s in %s.%s The %s callback lookup must return a function."
-                             field source (or (romacs-debug-explain--plist-state bindings var key) "")
+                             field source (or (romacs-debug-explain--literal-state bindings var key 'plist) "")
                              (car form))
                :guide "plist-get")))
       ((and (pred symbolp) var)
@@ -455,12 +472,17 @@ Decline when an initializer or earlier call could explain the failure."
                :site (format "%s via %s" (car form) name)
                :next (format "The enclosing form references %s as a callback. Check its binding at the call." name)))))))
 
-(defun romacs-debug-explain--caller (err callee caller args)
-  "Describe CALLER's callback contract when ARGS identify CALLEE."
+(defun romacs-debug-explain--caller (err callee caller args guide)
+  "Describe CALLER's contract if ARGS and the verified arity GUIDE identify CALLEE."
   (cond
    ((and (eq caller 'apply) (eq (car args) callee) (nth 2 err)
          (eq (car err) 'wrong-type-argument))
-    "Check the argument order in apply. If you used apply-partially, its fixed arguments precede the later ones.")
+    "Check the argument order in apply. If you used apply-partially, its fixed arguments come first. Use a lambda to put the mapped element first.")
+   ((and (eq (car err) 'wrong-number-of-arguments)
+         (not (and guide (equal guide (romacs-debug-explain--name callee))
+                   (or (not (subrp (cadr err)))
+                       (eq (cadr err) (symbol-function callee))))))
+    nil)
    ((and (eq (car err) 'wrong-number-of-arguments)
          (romacs-debug-explain--name callee)
          (memq caller '(mapcar mapc mapcan mapconcat))
@@ -473,8 +495,8 @@ Decline when an initializer or earlier call could explain the failure."
       (format "Check the callback signature for %s. %s supplied %d argument%s."
               hook caller (nth 2 err) (if (eq (nth 2 err) 1) "" "s"))))))
 
-(defun romacs-debug-explain--nil-input (callee form)
-  "Recognize a single lookup feeding nil to CALLEE in FORM."
+(defun romacs-debug-explain--nil-input (callee form bindings)
+  "Recognize a single lookup feeding nil to CALLEE in FORM with BINDINGS."
   (when (and (eq (car-safe form) callee) (consp (cdr form)) (null (cddr form)))
     (let ((input (cadr form)))
       (when (and (memq (car-safe input) '(cdr cdr-safe))
@@ -485,8 +507,12 @@ Decline when an initializer or earlier call could explain the failure."
                  (cl-every #'romacs-debug-explain--simple-p (cdr input)))
         (let ((key (pcase (cadr input)
                      (`(quote ,symbol) (romacs-debug-explain--name symbol)))))
-          (format "Check the key%s used by %s before calling %s. Distinguish a missing entry from a stored nil."
-                  (if key (format " `%s'" key) "") (car input) callee))))))
+          (format "Check the key%s used by %s before calling %s.%s"
+                  (if key (format " `%s'" key) "") (car input) callee
+                  (or (and key (eq (car input) 'assq) (symbolp (nth 2 input))
+                           (romacs-debug-explain--literal-state
+                            bindings (nth 2 input) (cadadr input) 'alist))
+                      " Distinguish a missing entry from a stored nil.")))))))
 
 (defun romacs-debug-explain--mapconcat (args value)
   "Identify VALUE among the callback results or separator in join ARGS."
@@ -525,9 +551,9 @@ CALLER and CALLER-ARGS describe the immediate calling frame."
                  (when-let* ((next
                               (if (and (eq caller 'eval) (eq (car err) 'wrong-type-argument)
                                        (null (nth 2 err)) (equal args '(nil)))
-                                  (romacs-debug-explain--nil-input
-                                   callee (car (romacs-debug-explain--expression (car caller-args))))
-                                (romacs-debug-explain--caller err callee caller caller-args))))
+                                  (let ((context (romacs-debug-explain--expression (car caller-args))))
+                                    (romacs-debug-explain--nil-input callee (car context) (cdr context)))
+                                (romacs-debug-explain--caller err callee caller caller-args (plist-get hint :guide)))))
                    (plist-put hint :next next))))))
         hint)))
 

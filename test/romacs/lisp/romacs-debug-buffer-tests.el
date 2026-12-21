@@ -20,7 +20,10 @@
             (should (string-search (buffer-name source) cause))
             (should (string-search "requested 1 to 4" cause))
             (should (string-search "3 to 5 (narrowed from 1 to 7)" cause))
-            (should-not (romacs-debug-explain err (car call) (append (cdr call) '("abc"))))
+            (let ((string-args (append (cdr call) '("abc"))))
+              (should (equal "String property range 1 to 4 exceeds bounds 0 to 3."
+                             (plist-get (romacs-debug-explain err (car call) string-args) :cause)))
+              (should-not (romacs-debug-explain '(args-out-of-range 0 3) (car call) string-args)))
             (should-not (romacs-debug-explain err (car call) '(1 4)))
             (should-not (romacs-debug-explain '(args-out-of-range 3 4) (car call)
                                               (append '(3 4) (cddr args))))))))))

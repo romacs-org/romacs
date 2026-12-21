@@ -352,7 +352,8 @@ error and its diagnosis as they were, within their size."
       (should (equal (plist-get data :error) "args-out-of-range"))
       (if (equal target "")
           (should (string-search "positions 1 to 1" (plist-get data :likelyCause)))
-        (should-not (plist-get data :likelyCause))))))
+        (should (equal "String property range 1 to 15 exceeds bounds 0 to 3."
+                       (plist-get data :likelyCause)))))))
 
 (ert-deftest romacs-agent-diagnose-manual-text-error ()
   "Point at signal time need not be the position of a failed edit."
@@ -497,5 +498,22 @@ error and its diagnosis as they were, within their size."
       (if (cdr case)
           (should (string-search (cdr case) next))
         (should-not (string-search "literal plist" next))))))
+
+(ert-deftest romacs-agent-diagnose-tests-resignalled-arity ()
+  (cl-letf (((symbol-function 'trial-unary)
+             (lambda (x)
+               (condition-case err (apply #'cons (list x))
+                 (error (signal (car err) (cdr err)))))))
+    (dolist (code '("(mapcar #'trial-unary '(1))"
+                    "(let ((h (make-symbol \"trial\"))) (set h '(trial-unary)) (run-hook-with-args h 1))"))
+      (let ((data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+        (should (string-search "cons" (plist-get data :likelyCause)))
+        (should (string-search "required parameters" (plist-get data :nextStep)))))))
+
+(ert-deftest romacs-agent-diagnose-tests-literal-alist ()
+  (dolist (case '(("((a . 1))" . "omits") ("((b . nil))" . "stores nil")))
+    (let* ((code (format "(let ((counts '%s)) (1+ (cdr (assq 'b counts))))" (car case)))
+           (next (plist-get (nth 2 (romacs-agent-diagnose-tests--eval code)) :nextStep)))
+      (should (string-search (cdr case) next)))))
 
 ;;; romacs-agent-diagnose-tests.el ends here
