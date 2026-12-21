@@ -64,7 +64,7 @@ impl RenderApp {
     }
 
     pub(super) fn retire_window(&mut self, frame: u64) {
-        self.comms.cmd_rx.focus(frame, false);
+        self.comms.focus(frame, false);
         let captured = self.surface_pointers.capture.is_some_and(|capture| {
             self.frame_windows.event_frame_for_winit(capture.window_id) == Some(frame)
         });

@@ -27,8 +27,6 @@ use std::sync::Weak;
 struct Pending {
     queue: VecDeque<RenderCommand>,
     receiver_alive: bool,
-    /// Current receiver state. A queued focus gain can outlive its window.
-    focused_frame: Option<u64>,
     shutdown: bool,
 }
 struct Shared {
@@ -60,7 +58,6 @@ pub(crate) fn command_channel(capacity: usize) -> (CommandSender, CommandReceive
         pending: Mutex::new(Pending {
             queue: VecDeque::new(),
             receiver_alive: true,
-            focused_frame: None,
             shutdown: false,
         }),
         space: Condvar::new(),
@@ -91,10 +88,6 @@ fn monitor_request(command: &RenderCommand) -> bool {
 }
 
 impl CommandSender {
-    pub(crate) fn focused_frame(&self) -> Option<u64> {
-        self.shared.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).focused_frame
-    }
-
     pub(crate) fn disconnected(&self) -> bool {
         !self.shared.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).receiver_alive
     }
@@ -253,16 +246,6 @@ fn startup_command(command: &RenderCommand, daemon: bool) -> bool {
 }
 
 impl CommandReceiver {
-    /// Zero is the not-yet-adopted window. Its focus is sampled at adoption.
-    pub(crate) fn focus(&self, frame: u64, focused: bool) {
-        let mut pending = self.shared.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if focused {
-            pending.focused_frame = (frame != 0).then_some(frame);
-        } else if pending.focused_frame == Some(frame) {
-            pending.focused_frame = None;
-        }
-    }
-
     /// Mark captures waiting at the instant of an escape, keeping their
     /// place in order. A newer capture can still supersede a queued one.
     pub(crate) fn refuse_captures(&self, staged: &mut VecDeque<RenderCommand>, reason: &'static str) {
@@ -391,7 +374,6 @@ impl Drop for CommandReceiver {
         let commands = {
             let mut pending = self.shared.pending.lock().unwrap();
             pending.receiver_alive = false;
-            pending.focused_frame = None;
             pending.shutdown = false;
             std::mem::take(&mut pending.queue)
         };

@@ -24,21 +24,50 @@ pub(super) fn make_test_app() -> RenderApp {
 fn keyboard_focus_belongs_to_the_adopted_window_until_retirement() {
     use crate::thread_comm::InputEvent;
     let (emacs, render) = ThreadComms::new().split();
+    let facts = crate::input_bridge::Facts::with_focus(emacs.focus_rx);
     let mut app = RenderApp::new(render, 800, 600, "test".to_string());
     let window = winit::window::WindowId::from_raw(2);
     app.frame_windows.primary_winit_id = Some(window);
     app.handle_native_focus(window, true);
-    assert_eq!(emacs.cmd_tx.focused_frame(), None);
+    assert_eq!(facts.focused_frame(), None);
     assert!(emacs.input_rx.is_empty(), "no synthetic gain for bootstrap id zero");
     app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
     app.handle_native_focus(window, true);
-    assert_eq!(emacs.cmd_tx.focused_frame(), Some(1));
+    assert_eq!(facts.focused_frame(), Some(1));
     app.retire_window(1);
-    assert_eq!(emacs.cmd_tx.focused_frame(), None);
+    assert_eq!(facts.focused_frame(), None);
     let gain = emacs.input_rx.try_recv().unwrap();
     let gain = match gain { InputEvent::Tracked { event, .. } => *event, other => other };
     assert!(matches!(gain, InputEvent::WindowFocus { focused: true, emacs_frame_id: 1 }));
     assert!(emacs.input_rx.is_empty());
+}
+
+#[test]
+fn keyboard_focus_tracks_the_current_window_only_while_connected() {
+    let (emacs, mut render) = ThreadComms::new().split();
+    let facts = crate::input_bridge::Facts::with_focus(emacs.focus_rx);
+    render.focus(1, true);
+    render.focus(2, true);
+    render.focus(1, false);
+    assert_eq!(facts.focused_frame(), Some(2));
+    drop(render);
+    assert_eq!(facts.focused_frame(), None);
+}
+
+#[test]
+fn queued_focus_gain_cannot_release_the_launcher_after_loss_or_retirement() {
+    for retire in [false, true] {
+        let (emacs, render) = ThreadComms::new().split();
+        let facts = crate::input_bridge::Facts::with_focus(emacs.focus_rx);
+        let mut app = RenderApp::new(render, 800, 600, "test".to_string());
+        let window = winit::window::WindowId::from_raw(2);
+        app.frame_windows.primary_winit_id = Some(window);
+        app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
+        app.handle_native_focus(window, true);
+        if retire { app.retire_window(1); } else { app.handle_native_focus(window, false); }
+        assert!(!emacs.input_rx.is_empty());
+        assert_eq!(facts.focused_frame(), None);
+    }
 }
 
 #[test]

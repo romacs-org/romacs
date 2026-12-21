@@ -82,12 +82,12 @@ impl PaintHost {
         }
         let event_loop = render_thread::build_render_event_loop(display)?;
         let proxy = event_loop.create_proxy();
-        let (EmacsComms { cmd_tx, input_rx, facts_rx }, mut render) = ThreadComms::new().split();
+        let (EmacsComms { cmd_tx, input_rx, facts_rx, focus_rx }, mut render) = ThreadComms::new().split();
         let input_cutoff = std::sync::Arc::new(crate::thread_comm::InputCutoff::default());
         // The evaluator reads the render thread's events through its bridge.
         let (facts, input_rx) = crate::input_bridge::spawn(
             input_rx,
-            facts_rx,
+            facts_rx, focus_rx,
             crate::thread_comm::INPUT_CHANNEL_CAPACITY,
             input_cutoff.clone(),
         )
@@ -198,7 +198,7 @@ impl PaintSender {
 
     #[must_use]
     pub fn focused_frame(&self) -> Option<u64> {
-        self.commands.focused_frame()
+        self.facts.focused_frame()
     }
 
     fn next_request(&self) -> u64 {

@@ -216,6 +216,19 @@ fn neither_launch_queue_can_be_bypassed_by_the_outer_loop() {
 }
 
 #[test]
+fn focus_loss_arriving_during_the_launch_sample_blocks_ready() {
+    let (mut shared, replies, _) = waiting_launcher();
+    let (send, input) = crossbeam_channel::unbounded();
+    shared.launch.as_mut().unwrap().focus = Box::new(move || {
+        send.send(InputEvent::WindowFocus { focused: false, emacs_frame_id: 1 }).unwrap();
+        Some(1)
+    });
+    shared.report_ready(&input).unwrap();
+    assert_eq!(replies.get(), 0);
+    assert!(matches!(input.try_recv(), Ok(InputEvent::WindowFocus { focused: false, .. })));
+}
+
+#[test]
 fn queued_focus_loss_keeps_the_launcher_waiting_without_consuming_typeahead() {
     let (mut shared, replies, focus) = waiting_launcher();
     let (send, input) = crossbeam_channel::unbounded();
