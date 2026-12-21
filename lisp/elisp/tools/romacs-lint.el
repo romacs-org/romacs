@@ -91,6 +91,11 @@ default `romacs-lint--binders'."
     (`(,(or 'not 'null) ,inner) (romacs-lint--guards inner (not negated)))
     (`(,(or 'fboundp 'functionp) (,(or 'quote 'function) ,(and name (pred symbolp))))
      (unless negated (list (cons 'function name))))
+    ;; VM2-THREAD1 keeps main-thread bound to nil for fallback branches.
+    ((or 'main-thread `(featurep 'threads))
+     (unless negated
+       (mapcar (lambda (fn) (cons 'function fn))
+               '(make-thread thread-join current-thread thread-live-p))))
     (`(boundp (quote ,(and name (pred symbolp))))
      (unless negated (list (cons 'variable name))))
     ((or `(process-buffer ,proc) `(buffer-live-p (process-buffer ,proc)))

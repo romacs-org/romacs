@@ -10,6 +10,17 @@
   (mapcar (lambda (item) (plist-get item :rule))
           (plist-get (romacs-lint-sources (list (cons nil code)) context) :findings)))
 
+(ert-deftest romacs-lint-idioms-thread-guards ()
+  (dolist (code '("(if main-thread (list host port (current-thread)) (cons host port))"
+                  "(when (featurep 'threads) (make-thread #'ignore))"
+                  "(unless (not main-thread) (thread-join job))"))
+    (should-not (romacs-lint-idioms-tests--rules code)))
+  (dolist (code '("(when (boundp 'main-thread) (make-thread #'ignore))"
+                  "(unless (featurep 'threads) (make-thread #'ignore))"
+                  "(if main-thread (current-thread) (current-thread))"
+                  "(when main-thread (misspelled-worker))"))
+    (should (romacs-lint-idioms-tests--rules code))))
+
 (ert-deftest romacs-lint-idioms-term ()
   (should (member "retired-term" (romacs-lint-idioms-tests--rules "(require 'term)")))
   (dolist (code '("(require 'term nil t)" "(require 'term/xterm)"
