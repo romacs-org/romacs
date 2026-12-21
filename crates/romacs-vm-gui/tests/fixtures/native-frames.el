@@ -400,11 +400,9 @@ Append the answer to `nf-buf-2', which the new frame shows."
 ;;; Scenario `progress'
 
 (defconst nf-gate-script
-  (concat "d=$1; mark() { printf '%s\n' \"$2\" > \"$d/$1.part\" && mv \"$d/$1.part\" \"$d/$1\"; }; "
-          "mark child-started pid=$$; i=0; "
-          "while [ ! -e \"$d/gate\" ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done; "
-          "[ -e \"$d/gate\" ] || exit 7; mark child-done gate=open; printf ok")
-  "A child that waits, at most about 30 seconds, for the file `gate'.")
+  (expand-file-name "native-frames-gate.sh" (file-name-directory load-file-name))
+  "A child that waits, at most about 30 seconds, for the file `gate'.
+One SIGINT ends it, as a C-g's stop of `call-process' expects.")
 
 (defun nf-prompt-state ()
   "The open prompt's depth and text, and whether its window is selected."
@@ -446,7 +444,7 @@ runs and no key is taken, so keys typed meanwhile queue in order."
   (let ((dir (expand-file-name name nf-dir)))
     (make-directory dir t)
     (save-window-excursion
-      (call-process "sh" nil nil nil "-c" nf-gate-script "nf-gate" dir))))
+      (call-process "sh" nil nil nil nf-gate-script dir))))
 
 (defun nf-await-key ()
   "Spin, at most 10 seconds, until a key is queued; return whether one is."
@@ -498,7 +496,7 @@ runs and no key is taken, so keys typed meanwhile queue in order."
     ;; Post-command hooks normally inhibit quit. This wait accepts it.
     (let ((status (condition-case nil
                       (let ((inhibit-quit nil))
-                        (call-process "sh" nil nil nil "-c" nf-gate-script "nf-gate" nf-dir))
+                        (call-process "sh" nil nil nil nf-gate-script nf-dir))
                     (quit 'quit))))
       (nf-write-whole "prompt-resumed"
                       (nf-kv `(("status" . ,status)
@@ -515,7 +513,7 @@ runs and no key is taken, so keys typed meanwhile queue in order."
                                        ("text" . ,(buffer-string))
                                        ("selected_frame_id" . ,(nf-safe-selected-frame-id))
                                        ,@(nf-native))))
-  (let ((status (call-process "sh" nil t nil "-c" nf-gate-script "nf-gate" nf-dir)))
+  (let ((status (call-process "sh" nil t nil nf-gate-script nf-dir)))
     (setq nf-a-done t)
     (nf-write-whole
      "a-done"
