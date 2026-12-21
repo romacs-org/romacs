@@ -49,5 +49,33 @@
 (ert-deftest romacs-agent-providers-probe-send-error ()
   (should (stringp (plist-get (romacs-agent-providers-tests--probe 42) :error))))
 
+(ert-deftest romacs-agent-providers-probe-spawn-error ()
+  (let ((romacs-agent--driver-table (make-hash-table))
+        (romacs-agent--models-probes (make-hash-table :test #'equal))
+        (instance '(:name "echo" :harness echo :program "cat")))
+    (puthash 'echo (list 'echo :config-variable "ECHO_HOME"
+                         :models-probe (lambda (_) '(:argv ("cat") :input "")))
+             romacs-agent--driver-table)
+    (dolist (action '(attached detached killed))
+      (with-temp-buffer
+        (insert "unsaved draft")
+        (let ((draft (current-buffer)) pipe stderr answers)
+          (remhash "echo" romacs-agent--models-probes)
+          (cl-letf (((symbol-function 'make-process)
+                     (lambda (&rest args)
+                       (setq pipe (plist-get args :stderr)
+                             stderr (process-buffer pipe))
+                       (pcase action
+                         ('detached (set-process-buffer pipe nil))
+                         ('killed (kill-buffer stderr)))
+                       (error "Probe spawn failed"))))
+            (should-not (romacs-agent--probe-models instance (lambda (answer) (push answer answers)))))
+          (should (buffer-live-p draft))
+          (should (equal "unsaved draft" (with-current-buffer draft (buffer-string))))
+          (should (equal answers '((:error "Probe spawn failed"))))
+          (should (numberp (gethash "echo" romacs-agent--models-probes)))
+          (should-not (process-live-p pipe))
+          (should-not (buffer-live-p stderr)))))))
+
 (provide 'romacs-agent-providers-tests)
 ;;; romacs-agent-providers-tests.el ends here

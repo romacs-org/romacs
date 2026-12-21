@@ -5,6 +5,38 @@
 (require 'ert)
 (require 'romacs-agent-remote)
 
+(defun romacs-agent-remote-tests--failed-dial (state)
+  "Check for a retry and return the message with the relay buffer in STATE."
+  (with-temp-buffer
+    (insert "  connection refused\n")
+    (let* ((relay (make-pipe-process :name "test-relay" :buffer (current-buffer)
+                                     :noquery t :sentinel #'ignore))
+           (dial (list 'dial))
+           (source (romacs-agent-remote--make :name "far" :relay relay :dial dial))
+           report)
+      (unwind-protect
+          (progn
+            (pcase state
+              ('detached (set-process-buffer relay nil))
+              ('killed (kill-buffer (current-buffer))))
+            (cl-letf (((symbol-function 'romacs-agent-client-connect) #'ignore)
+                      ((symbol-function 'message)
+                       (lambda (&rest args) (setq report (apply #'format args)))))
+              (romacs-agent-remote--dial source dial 0))
+            (should (memq (romacs-agent-remote-retry source) timer-list))
+            report)
+        (romacs-agent-remote--cancel-retry source)
+        (when (process-live-p relay) (delete-process relay))))))
+
+(ert-deftest romacs-agent-remote-retries-with-detached-relay-buffer ()
+  (should (equal (romacs-agent-remote-tests--failed-dial 'detached) "No relay to far")))
+
+(ert-deftest romacs-agent-remote-retries-with-killed-relay-buffer ()
+  (should (equal (romacs-agent-remote-tests--failed-dial 'killed) "No relay to far")))
+
+(ert-deftest romacs-agent-remote-reports-relay-output-on-retry ()
+  (should (equal (romacs-agent-remote-tests--failed-dial 'live) "No relay to far: connection refused")))
+
 (defun romacs-agent-remote-tests--compact-after-switch (from to)
   "Return the chat's progress for /compact after switching FROM to TO."
   (let* ((client (romacs-agent-client--make))

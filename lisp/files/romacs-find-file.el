@@ -74,6 +74,14 @@ claim the complete GNU Elisp editing environment."
         (signal 'error (list "Filename mode is not callable" mode)))
       (funcall mode))))
 
+(defun romacs-find-file--setup-mode-line ()
+  "Install the workspace mode line when the GUI requests it."
+  (when (and (boundp 'romacs-gui-preserve-mode-line)
+             (not romacs-gui-preserve-mode-line))
+    (make-local-variable 'mode-line-format)
+    (setq mode-line-format
+          '("  " (:eval (if (romacs-gui-dirty-p) "*" "-")) " %b   |   Rum / VM"))))
+
 (defun romacs-find-file--visit-local (file &optional name)
   "Visit expanded local FILE without selecting a window.
 Reuse native filename/inode identity without rereading dirty text or resetting
@@ -105,16 +113,15 @@ not created until saved.  Failed fresh visits are removed before signalling."
                   (when romacs-find-file-mode-function
                     (funcall romacs-find-file-mode-function))
                   (run-hooks 'find-file-hook))
-                (unless romacs-gui-preserve-mode-line
-                  (make-local-variable 'mode-line-format)
-                  (setq mode-line-format '("  " (:eval (if (romacs-gui-dirty-p) "*" "-")) " %b   |   Rum / VM"))))
+                (romacs-find-file--setup-mode-line))
               (unless (buffer-live-p buffer)
                 (signal 'error (list "File visit hook killed its buffer" file)))
               (setq completed t))
           (when (and (not completed) (buffer-live-p buffer))
             (with-current-buffer buffer (setq buffer-file-name nil))
             (let ((kill-buffer-query-functions nil) (kill-buffer-hook nil)) (kill-buffer buffer))))))
-    (unless (memq buffer romacs-gui-visits)
+    (when (and (boundp 'romacs-gui-visits)
+               (not (memq buffer romacs-gui-visits)))
       (setq romacs-gui-visits (cons buffer romacs-gui-visits)))
     buffer))
 
