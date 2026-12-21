@@ -18,9 +18,8 @@
 ;;
 ;; `romacs-restart' writes an image, ends this process and starts the next
 ;; one with `--restore IMAGE'.  `warm-restart-plan' says, as data, what an
-;; image would carry and why each other buffer is not carried; processes,
-;; terminals and network connections end with the process for now, and
-;; are listed.
+;; image would carry and why each other buffer is not carried.  The
+;; keeper holds resources for the new session to reclaim.
 ;;
 ;; Packages take part without loading this file:
 ;; - `warm-restart-blocker-functions' (global or buffer-local) name why a
@@ -95,7 +94,7 @@ the minibuffer histories."
 :buffers lists (:name NAME :strategy STRATEGY :reason REASON :modified
 FLAG :unsaved FLAG) per buffer, internal ones aside, :unsaved when it
 holds unsaved typed text (`warm-restart-unsaved-p'); :processes lists the
-processes, which end with this process."
+live processes."
   (list :buffers (cl-loop for buffer in (buffer-list)
                           for entry = (with-current-buffer buffer (warm-restart--classify))
                           when entry
@@ -186,7 +185,10 @@ The kill ring's secrets (`warm-restart--secret-p') are left out."
 ;;;###autoload
 (defun warm-restart-write (&optional plan file)
   "Write a session image of PLAN (default: `warm-restart-plan') to FILE.
-Return FILE.  Signal `warm-restart-blocked' when a buffer is blocked."
+Return FILE.  Signal `warm-restart-blocked' during restore or when a
+buffer is blocked."
+  (when (eq warm-restart--operation 'restore)
+    (signal 'warm-restart-blocked (list (warm-restart--obstacle))))
   (let* ((plan (warm-restart--fresh-plan (or plan (warm-restart-plan))))
          (blocked (warm-restart--entries plan 'blocked))
          (file (or file (warm-restart--image-name))))
@@ -240,7 +242,7 @@ the problems so far."
   "Restore the image a restart of server SERVER left, when this server was
 started by someone else (a launcher) before the restart's successor."
   (let ((record (warm-restart-pending-file server)))
-    (when (file-exists-p record)
+    (when (and (not warm-restart--operation) (file-exists-p record))
       (let ((image (with-temp-buffer (insert-file-contents record) (buffer-string))))
         (delete-file record)
         (when (file-exists-p image) (warm-restart-restore-image image))))))
@@ -254,15 +256,26 @@ session serves, a record a turn of the command loop
 kept as restored.image, or left where it is when any carried text may
 not have arrived."
   (interactive (list (read-file-name "Session image: " (warm-restart--directory) nil t)))
-  (if startup
-      (progn (run-at-time 0 nil #'warm-restart--restore-later file) nil)
-    (warm-restart--claim-pending file)
-    (let* ((start (float-time))
-           (state (condition-case err
-                      (pcase-let ((`(,form . ,blobs) (warm-restart--read file)))
-                        (warm-restart--apply form blobs))
-                    (error (list :error (error-message-string err))))))
-      (warm-restart--report file start state))))
+  (warm-restart--begin 'restore)
+  (let (scheduled)
+    (unwind-protect
+        (if startup
+            (progn
+              (run-at-time 0 nil #'warm-restart--restore-later file)
+              (setq scheduled t)
+              nil)
+          (warm-restart--restore-now file))
+      (unless scheduled (setq warm-restart--operation nil)))))
+
+(defun warm-restart--restore-now (file)
+  "Apply FILE synchronously and return its restore report."
+  (warm-restart--claim-pending file)
+  (let* ((start (float-time))
+         (state (condition-case err
+                    (pcase-let ((`(,form . ,blobs) (warm-restart--read file)))
+                      (warm-restart--apply form blobs))
+                  (error (list :error (error-message-string err))))))
+    (warm-restart--report file start state)))
 
 ;;;; Commands
 
@@ -348,13 +361,18 @@ processes, not names, as a name freed meanwhile may be taken again."
 ;;;###autoload
 (defun romacs-restart (&optional force)
   "Restart into a new process, carrying this session.
-Write a session image, run `kill-emacs-hook' so packages save their
-state, start the new process with `--restore IMAGE', and exit.  A blocked
-buffer refuses the restart and names why.  Processes, terminals and
-network connections are not carried yet: when one would ask before
-`kill-emacs', so does this, unless FORCE.  See `romacs-restart-command'
-for running a newer build."
+Write a session image, start the supervisor, run `kill-emacs-hook'
+and exit.  The successor restores the image and can reclaim children
+and descriptors held by the keeper.  Unless FORCE, ask about processes
+that would query on exit.  A blocked buffer or an ongoing restore always
+prevents restart.  See `romacs-restart-command' for running a newer build."
   (interactive)
+  (warm-restart--begin 'restart)
+  (unwind-protect (warm-restart--handover force)
+    (setq warm-restart--operation nil)))
+
+(defun warm-restart--handover (force)
+  "Hand this session to the supervisor, skipping process questions if FORCE."
   (let ((asked (warm-restart--confirm (warm-restart-plan) force nil)) plan)
     ;; What the successor reads is on disk before it starts, and before
     ;; its supervisor's deadline runs.
@@ -447,7 +465,8 @@ is done in the background meanwhile.")
 (defun warm-restart--obstacles (request)
   "Why REQUEST cannot restart now, as strings; nil when it can."
   (let ((ready (plist-get request :ready)))
-    (cond ((not (current-idle-time)) (list "a command is running"))
+    (cond (warm-restart--operation (list (warm-restart--obstacle)))
+          ((not (current-idle-time)) (list "a command is running"))
           ((or (> (minibuffer-depth) 0) (> (recursion-depth) 0)) (list "the minibuffer or a recursive edit is open"))
           ((and ready (funcall ready)))
           ((and (fboundp 'romacs-mcp-in-flight-p) (romacs-mcp-in-flight-p)) (list "a Romacs tool call is in flight"))
