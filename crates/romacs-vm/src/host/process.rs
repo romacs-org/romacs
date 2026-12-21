@@ -113,6 +113,25 @@ pub fn process_alive(pid: u32, started: Option<u64>) -> bool {
     romacs_keeper::process::alive(pid, started)
 }
 
+/// Raise the soft descriptor limit a Mac session starts with: launchd gives
+/// 256, which open files, their watches, shells and workers use up. 10240
+/// is `OPEN_MAX`, what macOS lets a process ask for; children inherit it, as
+/// a loop over every possible descriptor stays short at that. Linux's 1024
+/// stays, for the children that still use select.
+// HOST(escape): raises this process's descriptor limit, which its children inherit
+pub fn raise_descriptor_limit() {
+    if cfg!(target_os = "macos") {
+        romacs_keeper::process::raise_descriptor_limit(Some(10_240));
+    }
+}
+
+/// How many descriptors this process may open; `None` is no limit.
+// HOST(pure): a query of this process's own limit
+#[cfg(target_os = "macos")]
+pub(crate) fn descriptor_limit() -> Option<u64> {
+    rustix::process::getrlimit(rustix::process::Resource::Nofile).current
+}
+
 /// How far a background process steps back from the session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {

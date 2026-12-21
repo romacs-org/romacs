@@ -1,10 +1,12 @@
 //! A vnode reports changes to itself, without child names. Keep an ordered
 //! directory listing for moves and replacements, open event-only descriptors
 //! for children within descriptor budgets, and fall back to bounded fair
-//! sampling when a directory is wide or descriptors are scarce.
+//! sampling when a directory is wide or descriptors are scarce. All of them
+//! together, files watched by name too, hold at most half of what the process
+//! may open ([`Queue`]): the rest is for its files, shells and workers.
 use super::sample::{
     CHILD_LIMIT, CoverPlan, RefreshRetry, RefreshRetryOutcome, SAMPLE_BATCH_LIMIT, Sample, cover_plan,
-    is_fd_pressure, probe_batch,
+    is_fd_pressure, probe_batch, share,
 };
 use super::snapshot::{Changes, Listing};
 use super::table::{IN_ATTRIB, IN_DELETE_SELF, IN_MODIFY, IN_UNMOUNT, Spec, Table, Target};
@@ -22,8 +24,36 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+/// The watcher's kqueue and the descriptors open for it.
+struct Queue {
+    fd: Arc<OwnedFd>,
+    /// One reference besides this for each [`Watched`].
+    held: Arc<()>,
+}
+
+/// A vnode descriptor counted against its queue's share while it is open.
+struct Watched {
+    file: File,
+    _held: Arc<()>,
+}
+
+impl Queue {
+    /// Watch PATH. Past the share this is refused as the system refuses a
+    /// descriptor over its limit, so both take the one way out of pressure.
+    fn watch(&self, path: &Path, wd: i32, token: u32) -> io::Result<Watched> {
+        if Arc::strong_count(&self.held) > share(host::descriptor_limit()) {
+            return Err(io::Error::from_raw_os_error(libc::EMFILE));
+        }
+        Ok(Watched { file: vnode::watch(&self.fd, path, wd, token)?, _held: Arc::clone(&self.held) })
+    }
+
+    fn timer(&self, wd: i32, on: bool) -> io::Result<()> {
+        vnode::timer(&self.fd, wd, on)
+    }
+}
+
 pub(super) struct Backend {
-    queue: Arc<OwnedFd>,
+    queue: Queue,
     dirs: HashMap<i32, Directory>,
     next: i32,
     sample_gen: u64,
@@ -31,9 +61,9 @@ pub(super) struct Backend {
 
 struct Directory {
     path: PathBuf,
-    file: File,
+    file: Watched,
     listing: Listing,
-    children: HashMap<Vec<u8>, (u32, File)>,
+    children: HashMap<Vec<u8>, (u32, Watched)>,
     names: HashMap<u32, Vec<u8>>,
     deferred_files: BTreeSet<Vec<u8>>,
     serial: u32,
@@ -45,7 +75,7 @@ struct Directory {
 impl Backend {
     pub(super) fn start(control: &File) -> io::Result<(Self, Arc<OwnedFd>)> {
         let queue = Arc::new(vnode::queue(control)?);
-        Ok((Self { queue: Arc::clone(&queue), dirs: HashMap::new(), next: 1, sample_gen: 1 }, queue))
+        Ok((Self { queue: Queue { fd: Arc::clone(&queue), held: Arc::default() }, dirs: HashMap::new(), next: 1, sample_gen: 1 }, queue))
     }
 
     pub(super) fn add(&mut self, table: &Table, spec: &Spec) -> io::Result<(i32, u32)> {
@@ -59,7 +89,7 @@ impl Backend {
         let next = wd.checked_add(1).ok_or_else(|| io::Error::other("watch IDs exhausted"))?;
         let path = PathBuf::from(OsStr::from_bytes(bytes));
         let file = self.watch_with_shed(table, &path, wd, 0)?;
-        let device = host::file_metadata(&file)?.dev();
+        let device = host::file_metadata(&file.file)?.dev();
         let listing = self.list_with_shed(table, &path, device)?;
         let dir = Directory {
             path,
@@ -84,7 +114,7 @@ impl Backend {
 
     pub(super) fn remove(&mut self, wd: i32) {
         if self.dirs.remove(&wd).is_some_and(|dir| dir.timer_active) {
-            let _ = vnode::timer(&self.queue, wd, false);
+            let _ = self.queue.timer(wd, false);
         }
     }
 
@@ -178,11 +208,11 @@ impl Backend {
         freed
     }
 
-    fn watch_with_shed(&mut self, table: &Table, path: &Path, wd: i32, token: u32) -> io::Result<File> {
-        match vnode::watch(&self.queue, path, wd, token) {
+    fn watch_with_shed(&mut self, table: &Table, path: &Path, wd: i32, token: u32) -> io::Result<Watched> {
+        match self.queue.watch(path, wd, token) {
             Ok(file) => Ok(file),
             Err(e) if is_fd_pressure(&e) && self.shed_directory_children(table) => {
-                vnode::watch(&self.queue, path, wd, token)
+                self.queue.watch(path, wd, token)
             }
             Err(e) => Err(e),
         }
@@ -199,7 +229,7 @@ impl Backend {
     fn refresh_dir(&mut self, wd: i32, table: &Table, changes: &mut Changes) -> io::Result<()> {
         let (path, device) = {
             let Some(dir) = self.dirs.get(&wd) else { return Ok(()) };
-            (dir.path.clone(), host::file_metadata(&dir.file)?.dev())
+            (dir.path.clone(), host::file_metadata(&dir.file.file)?.dev())
         };
         let next = self.list_with_shed(table, &path, device)?;
         let explicit: Vec<Vec<u8>> = {
@@ -259,17 +289,17 @@ impl Directory {
         before
     }
 
-    fn sync_timer(&mut self, queue: &OwnedFd, wd: i32) -> io::Result<()> {
+    fn sync_timer(&mut self, queue: &Queue, wd: i32) -> io::Result<()> {
         let want = self.sample.is_some() || self.refresh_retry.is_pending();
         if want == self.timer_active {
             return Ok(());
         }
-        vnode::timer(queue, wd, want)?;
+        queue.timer(wd, want)?;
         self.timer_active = want;
         Ok(())
     }
 
-    fn note_refresh_pressure(&mut self, queue: &OwnedFd, wd: i32, from_timer: bool) -> RefreshRetryOutcome {
+    fn note_refresh_pressure(&mut self, queue: &Queue, wd: i32, from_timer: bool) -> RefreshRetryOutcome {
         let outcome = self.refresh_retry.on_pressure(from_timer);
         if outcome == RefreshRetryOutcome::Scheduled && self.sync_timer(queue, wd).is_err() {
             self.refresh_retry.clear();
@@ -278,14 +308,14 @@ impl Directory {
         outcome
     }
 
-    fn clear_refresh_retry(&mut self, queue: &OwnedFd, wd: i32) {
+    fn clear_refresh_retry(&mut self, queue: &Queue, wd: i32) {
         if self.refresh_retry.is_pending() {
             self.refresh_retry.clear();
             let _ = self.sync_timer(queue, wd);
         }
     }
 
-    fn enable_sampling(&mut self, queue: &OwnedFd, wd: i32, next_gen: &mut u64) -> io::Result<()> {
+    fn enable_sampling(&mut self, queue: &Queue, wd: i32, next_gen: &mut u64) -> io::Result<()> {
         if self.sample.is_some() {
             return Ok(());
         }
@@ -301,7 +331,7 @@ impl Directory {
 
     fn cover_directory(
         &mut self,
-        queue: &OwnedFd,
+        queue: &Queue,
         wd: i32,
         table: &Table,
         global_dir_children: usize,
@@ -330,7 +360,7 @@ impl Directory {
         self.enable_sampling(queue, wd, next_gen)
     }
 
-    fn open_child(&mut self, queue: &OwnedFd, wd: i32, name: &[u8]) -> io::Result<()> {
+    fn open_child(&mut self, queue: &Queue, wd: i32, name: &[u8]) -> io::Result<()> {
         if self.children.contains_key(name) {
             return Ok(());
         }
@@ -347,7 +377,7 @@ impl Directory {
             .filter(|&n| n != vnode::TIMER)
             .ok_or_else(|| io::Error::other("vnode registration tokens exhausted"))?;
         self.serial = token;
-        match vnode::watch(queue, &path, wd, token) {
+        match queue.watch(&path, wd, token) {
             Ok(file) => {
                 self.names.insert(token, name.to_vec());
                 self.children.insert(name.to_vec(), (token, file));
@@ -600,6 +630,49 @@ mod tests {
         fs::write(dir.join("0"), "new").unwrap();
         expect_event(&mut watch, explicit, Action::Changed, &dir.join("0"));
         watch.remove(explicit);
+        assert!(watch.is_empty());
+    }
+
+    /// Files watched by name are as many as the user opens: past the share
+    /// they are sampled, and the session can still open what it needs.
+    #[test]
+    fn many_explicit_watches_leave_descriptors_and_still_deliver() {
+        use rustix::process::{Resource, getrlimit, setrlimit};
+        if !crate::alone_tests::in_child() {
+            return;
+        }
+        let mut limit = getrlimit(Resource::Nofile);
+        limit.current = Some(256);
+        setrlimit(Resource::Nofile, limit).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut watch = FileWatch::default();
+        let mut files = Vec::new();
+        for i in 0..300 {
+            let dir = tmp.path().join(format!("d{}", i % 20));
+            fs::create_dir_all(&dir).unwrap();
+            let name = format!("f{i}");
+            fs::write(dir.join(&name), "x").unwrap();
+            files.push((subscribe(&mut watch, &dir, Some(name.as_bytes())), dir.join(name)));
+        }
+        let open = fs::read_dir("/dev/fd").unwrap().count();
+        assert!(open < 160, "{open} descriptors open under a limit of 256");
+        let held: Vec<File> = (0..80).map(|_| File::open("/dev/null").unwrap()).collect();
+        drop(held);
+        for at in [0, 150, 299] {
+            let (id, path) = &files[at];
+            fs::write(path, "changed").unwrap();
+            expect_event(&mut watch, *id, Action::Changed, path);
+        }
+        // What a closed file held serves another.
+        for (id, _) in &files[..200] {
+            watch.remove(*id);
+        }
+        let again = subscribe(&mut watch, tmp.path(), Some(b"d0"));
+        assert!(watch.valid(again));
+        watch.remove(again);
+        for (id, _) in &files[200..] {
+            watch.remove(*id);
+        }
         assert!(watch.is_empty());
     }
 
