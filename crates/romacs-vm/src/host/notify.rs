@@ -126,7 +126,7 @@ pub(crate) mod vnode {
     use super::{OwnedFd, gate, io};
     use crate::host::darwin::kevent;
     use std::fs::File;
-    use std::os::fd::{AsRawFd, RawFd};
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     use std::path::Path;
 
@@ -135,40 +135,61 @@ pub(crate) mod vnode {
         gate(|| "kqueue".into())?;
         let queue = rustix::event::kqueue::kqueue()?;
         rustix::io::fcntl_setfd(&queue, rustix::io::FdFlags::CLOEXEC)?;
-        register(&queue, control, libc::EVFILT_READ, 0, 0)?;
+        register(&queue, control, libc::EVFILT_READ, 0, 0, 0)?;
         Ok(queue)
     }
 
     // HOST(acquisition): closing this event-only descriptor removes its filter
-    pub(crate) fn watch(queue: &OwnedFd, path: &Path, wd: i32, directory: bool) -> io::Result<File> {
+    pub(crate) fn watch(queue: &OwnedFd, path: &Path, wd: i32, token: u32) -> io::Result<File> {
         gate(|| format!("vnode watch {}", path.display()))?;
-        let flags = if directory { libc::O_DIRECTORY } else { libc::O_NOFOLLOW };
-        let file = File::options().read(true).custom_flags(libc::O_EVTONLY | flags).open(path)?;
-        let notes = libc::NOTE_WRITE | libc::NOTE_EXTEND | libc::NOTE_ATTRIB | libc::NOTE_LINK
+        let flags = if token == 0 { libc::O_DIRECTORY } else { libc::O_NOFOLLOW };
+        let file = File::options().read(true).custom_flags(libc::O_EVTONLY | libc::O_NONBLOCK | flags).open(path)?;
+        let notes = libc::NOTE_WRITE | libc::NOTE_EXTEND | libc::NOTE_ATTRIB
             | libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_REVOKE;
-        register(queue, &file, libc::EVFILT_VNODE, notes, wd)?;
+        let notes = if token == 0 { notes } else { notes | libc::NOTE_LINK };
+        register(queue, &file, libc::EVFILT_VNODE, notes, wd, token)?;
         Ok(file)
     }
 
-    fn register(queue: &OwnedFd, file: &File, filter: i16, fflags: u32, wd: i32) -> io::Result<()> {
+    // The upper half identifies the directory, the lower half the registration
+    // within it. Zero is the parent vnode and MAX is its metadata timer.
+    fn tag(wd: i32, token: u32) -> *mut libc::c_void {
+        std::ptr::without_provenance_mut((wd.cast_unsigned() as usize) << 32 | token as usize)
+    }
+
+    pub(crate) const TIMER: u32 = u32::MAX;
+
+    // HOST(acquisition): schedule or cancel metadata sampling on this private queue
+    pub(crate) fn timer(queue: &OwnedFd, wd: i32, enable: bool) -> io::Result<()> {
+        let change = libc::kevent {
+            ident: usize::try_from(wd).map_err(io::Error::other)?,
+            filter: libc::EVFILT_TIMER,
+            flags: if enable { libc::EV_ADD } else { libc::EV_DELETE },
+            fflags: 0, data: 250, udata: tag(wd, TIMER),
+        };
+        kevent(queue, &[change], &mut []).map(|_| ())
+    }
+
+    fn register(queue: &OwnedFd, file: &File, filter: i16, fflags: u32, wd: i32, token: u32) -> io::Result<()> {
         let change = libc::kevent {
             ident: usize::try_from(file.as_raw_fd()).map_err(io::Error::other)?,
             filter, flags: libc::EV_ADD | libc::EV_CLEAR, fflags, data: 0,
-            udata: std::ptr::without_provenance_mut(usize::try_from(wd).map_err(io::Error::other)?),
+            udata: tag(wd, token),
         };
         kevent(queue, &[change], &mut []).map(|_| ())
     }
 
     // HOST(take): wait for vnode changes or the control FIFO, consuming ready events
-    pub(crate) fn wait(queue: &OwnedFd) -> io::Result<Vec<(i32, RawFd, u32)>> {
+    pub(crate) fn wait(queue: &OwnedFd) -> io::Result<Vec<(i32, u32, u32)>> {
         let mut events = [libc::kevent {
             ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: std::ptr::null_mut(),
         }; 64];
         let count = kevent(queue, &[], &mut events)?;
         events[..count].iter().map(|event| {
-            let wd = i32::try_from(event.udata.addr()).map_err(io::Error::other)?;
-            let fd = RawFd::try_from(event.ident).map_err(io::Error::other)?;
-            Ok((wd, fd, event.fflags))
+            let tag = event.udata.addr();
+            let wd = i32::try_from(tag >> 32).map_err(io::Error::other)?;
+            let token = u32::try_from(tag & u32::MAX as usize).map_err(io::Error::other)?;
+            Ok((wd, token, event.fflags))
         }).collect()
     }
 }

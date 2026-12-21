@@ -5,6 +5,8 @@
 mod inotify;
 #[cfg(target_os = "macos")]
 mod kqueue;
+#[cfg(target_os = "macos")]
+mod sample;
 #[cfg(any(test, target_os = "macos"))]
 mod snapshot;
 mod worker;

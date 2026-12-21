@@ -180,8 +180,11 @@ impl FileWatch {
     }
 
     fn ensure_worker(&mut self) -> io::Result<()> {
-        if self.worker.is_some() {
-            return Ok(());
+        if let Some(worker) = &self.worker {
+            if !worker.state.stop.load(Ordering::Acquire) || !worker.state.lock().deliveries.is_empty() {
+                return Ok(());
+            }
+            self.stop_worker();
         }
         let main_wake = std::fs::File::from(crate::host::eventfd()?);
         // HOST(pure): in-process: a duplicate in this process's own descriptor table
@@ -250,6 +253,27 @@ mod tests {
     use super::*;
     use crate::file_watch::table::{Client, Target};
     use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn stopped_reader_without_deliveries_restarts_on_add() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut watch = FileWatch::default();
+        watch.ensure_worker().unwrap();
+        let previous = Arc::clone(&watch.worker.as_ref().unwrap().state);
+        previous.stop.store(true, Ordering::Release);
+        let id = watch
+            .add(Spec {
+                target: Target::Directory(dir.path().as_os_str().as_bytes().to_vec()),
+                change: true,
+                attributes: false,
+                client: Client::Callback,
+            })
+            .unwrap();
+        assert!(watch.valid(id));
+        assert!(!Arc::ptr_eq(&previous, &watch.worker.as_ref().unwrap().state));
+        watch.remove(id);
+        assert!(watch.is_empty());
+    }
 
     #[test]
     fn watch_ids_never_recycle_across_worker_restarts() {
