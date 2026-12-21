@@ -43,6 +43,9 @@
 (ert-deftest romacs-eshell-columns-signals-on-malformed-entries ()
   (should-error (eshell-ls-find-column-lengths '("plain")) :type 'wrong-type-argument)
   (should (equal (romacs-eshell-columns-tests--layout 10 []) '([12])))
+  (let ((files [("a") ("b")]))
+    (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 1)))
+      (should (eq (cdr (eshell-ls-find-column-lengths files)) files))))
   (should (equal (should-error (eshell-ls-find-column-lengths [("a") ("b")]))
                  '(wrong-type-argument listp [("a") ("b")]))))
 
