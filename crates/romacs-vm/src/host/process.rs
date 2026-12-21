@@ -104,7 +104,6 @@ pub fn die_with_parent(parent: u32) {
     #[cfg(target_os = "macos")]
     let armed = watch_parent(parent.cast_signed());
     if let Err(why) = bound_to(parent, armed, std::os::unix::process::parent_id()) {
-        // HOST(escape): stdout and stderr are sends another process reads
         eprintln!("romacs: {why}");
         std::process::exit(1);
     }
@@ -123,6 +122,7 @@ fn bound_to(parent: u32, armed: io::Result<()>, now: u32) -> Result<(), String> 
 ///
 /// # Errors
 /// PARENT cannot be watched, or the thread cannot start.
+// HOST(escape): the thread signals this process, which may end it
 #[cfg(target_os = "macos")]
 pub(crate) fn watch_parent(parent: i32) -> io::Result<()> {
     when_ended(pidfd_open(parent), || { let _ = kill(pid().cast_signed(), libc::SIGTERM); })
@@ -134,7 +134,6 @@ pub(crate) fn watch_parent(parent: i32) -> io::Result<()> {
 fn when_ended(pidfd: Option<OwnedFd>, then: impl FnOnce() + Send + 'static) -> io::Result<()> {
     use rustix::event::{PollFd, PollFlags, poll};
     let pidfd = pidfd.ok_or_else(|| io::Error::other("no descriptor for its end"))?;
-    // HOST(pure): starts a thread of this process, no outside resource (rule 5)
     std::thread::Builder::new().name("romacs-parent".into()).spawn(move || {
         while poll(&mut [PollFd::new(&pidfd, PollFlags::IN)], None) == Err(rustix::io::Errno::INTR) {}
         then();
