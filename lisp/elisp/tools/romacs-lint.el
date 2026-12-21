@@ -71,6 +71,9 @@ default `romacs-lint--binders'."
                ((consp name) (car name))))))
 
 ;;;; Walking expanded code
+(defvar romacs-lint--direct-site nil
+  "Optional application visitor with the arguments of `romacs-lint--walk'.")
+
 (defvar romacs-lint--unexpanded nil
   "Draft definition table, or nil when walking expanded code.")
 
@@ -185,14 +188,17 @@ events also carry original calls and unexpanded macro sites."
     ((or (pred atom) (guard (not (proper-list-p form)))) nil)
     (`(,(or 'quote 'romacs-lint--quiet) . ,_) nil)
     (`(interactive . ,arguments)
-     (when (consp (car arguments)) (romacs-lint--walk (car arguments) env known special emit)))
+     (cond (romacs-lint--direct-site (funcall emit '(omitted interactive)))
+           ((consp (car arguments)) (romacs-lint--walk (car arguments) env known special emit))))
     ((and (guard romacs-lint--unexpanded) `(declare . ,_)) nil)
     ((and (guard romacs-lint--unexpanded) `(lambda ,arglist . ,body))
-     (romacs-lint--walk-lambda arglist body env known special emit))
+     (if romacs-lint--direct-site (funcall emit '(omitted lambda))
+       (romacs-lint--walk-lambda arglist body env known special emit)))
     (`(function (lambda ,arglist . ,body))
-     (funcall emit '(enter))
-     (romacs-lint--walk-lambda arglist body env known special emit)
-     (funcall emit '(leave)))
+     (if romacs-lint--direct-site (funcall emit '(omitted function))
+       (funcall emit '(enter))
+       (romacs-lint--walk-lambda arglist body env known special emit)
+       (funcall emit '(leave))))
     (`(function ,(and name (pred symbolp))) (funcall emit (list 'function name known)))
     (`(function . ,_) nil)
     (`(,(or 'let 'let*) ,_ . ,_) (romacs-lint--walk-let form env known special emit))
@@ -209,7 +215,8 @@ events also carry original calls and unexpanded macro sites."
      (when rest (romacs-lint--walk (car rest) env known special emit)))
     (`((lambda ,arglist . ,body) . ,arguments)
      (dolist (term arguments) (romacs-lint--walk term env known special emit))
-     (romacs-lint--walk-lambda arglist body env known special emit))
+     (if romacs-lint--direct-site (funcall emit '(omitted immediate-lambda))
+       (romacs-lint--walk-lambda arglist body env known special emit)))
     (`(,(and head (pred symbolp)) . ,_)
      (romacs-lint--walk-application head form env known special emit))))
 
@@ -230,6 +237,7 @@ that the head is not redefined.  A malformed FORM gives nil."
   (let ((local (and romacs-lint--unexpanded (gethash head romacs-lint--unexpanded)))
         loop)
     (cond
+     (romacs-lint--direct-site (funcall romacs-lint--direct-site form env known special emit))
      ((eq local 'macro) (funcall emit (list 'unexpanded head)))
      ((or local (not romacs-lint--unexpanded)) (romacs-lint--walk-call form env known special emit))
      ((and (cdr form) (memq head '(when unless)))
