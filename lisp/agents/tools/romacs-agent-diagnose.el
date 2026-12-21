@@ -137,6 +137,7 @@ Retain a safe :cause even when an optional :next or :guide is rejected."
               (cause (romacs-agent-diagnose--clip (plist-get said :cause) limit))
               ((or (null (plist-get said :next)) (stringp (plist-get said :next)))))
     (list :cause cause
+          :site (romacs-agent-diagnose--clip (plist-get said :site) limit)
           :next (romacs-agent-diagnose--clip (plist-get said :next) limit)
           :guide (romacs-agent-diagnose--clip (plist-get said :guide) 96))))
 
@@ -291,7 +292,7 @@ a macro called as a function."
                         frames))
          (found (cl-some (lambda (pattern) (funcall pattern err pairs)) romacs-agent-diagnose-patterns)))
     (list :error (car err) :data (romacs-agent-diagnose--print-all (cdr err))
-          :form (romacs-agent-diagnose--form err frames) :frames pairs
+          :form (or (romacs-agent-diagnose--form err frames) (plist-get found :site)) :frames pairs
           :cause (plist-get found :cause) :next (plist-get found :next) :guide (plist-get found :guide))))
 
 (defun romacs-agent-diagnose--json (err found frames)
