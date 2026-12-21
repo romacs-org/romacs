@@ -157,10 +157,11 @@ impl BoundedBytes {
     }
 }
 
-/// The MIME spelling of an X11 selection target, or `None` for targets that
-/// name no content (`TARGETS`, `TIMESTAMP`, ...).
+/// The MIME spelling of a selection target, or `None` for targets that name
+/// no content (`TARGETS`, `TIMESTAMP`, ...).  X11 and Wayland owners both
+/// offer the legacy X11 text targets, so every Linux offer goes through this.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn x11_target_mime(name: &str) -> Option<String> {
+pub(super) fn selection_target_mime(name: &str) -> Option<String> {
     match name {
         "UTF8_STRING" => Some("text/plain;charset=utf-8".to_owned()),
         "STRING" | "TEXT" => Some("text/plain".to_owned()),

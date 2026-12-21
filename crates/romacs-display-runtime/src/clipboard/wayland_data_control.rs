@@ -17,7 +17,7 @@
 //! device, takes the selection the compositor sends on creation, transfers
 //! it and destroys every object it was given.
 
-use super::image::{BoundedBytes, ClipboardOffer, ImageRead, ImageRequest};
+use super::image::{BoundedBytes, ClipboardOffer, ImageRead, ImageRequest, selection_target_mime};
 use super::text_policy::{TextMime, TextRead};
 use crate::wayland_guest::Guest;
 
@@ -170,13 +170,15 @@ impl DataControlReader {
         })
     }
 
-    /// The MIME types the CLIPBOARD owner offers; empty without an owner.
+    /// The MIME types the CLIPBOARD owner offers, legacy text targets named
+    /// as MIME; empty without an owner.
     pub(super) fn offer(&mut self) -> Result<ClipboardOffer, String> {
         self.with_selection(|_, selection| {
             let mimes = selection.map(offer_mimes).unwrap_or_default();
-            Ok(ClipboardOffer::from_names(mimes.iter().map(String::as_str), |mime| {
-                Some(mime.to_owned())
-            }))
+            Ok(ClipboardOffer::from_names(
+                mimes.iter().map(String::as_str),
+                selection_target_mime,
+            ))
         })
     }
 
@@ -275,9 +277,9 @@ impl Drop for DataControlReader {
 }
 
 /// READER's bytes until EOF, or `None` once they pass LIMIT (the read stops
-/// there and the owner sees its pipe close).
-fn read_to_end_before(
-    reader: &mut std::io::PipeReader,
+/// there and the owner sees its pipe close).  Shared with `wl_paste`.
+pub(super) fn read_to_end_before(
+    reader: &mut (impl Read + AsFd),
     deadline: Instant,
     limit: usize,
 ) -> Result<Option<Vec<u8>>, String> {
@@ -286,14 +288,14 @@ fn read_to_end_before(
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err("data-control transfer timed out".to_owned());
+            return Err("clipboard transfer timed out".to_owned());
         }
         let timeout = Timespec::try_from(remaining).map_err(|err| err.to_string())?;
         let mut fds = [PollFd::new(reader, PollFlags::IN)];
         match poll(&mut fds, Some(&timeout)) {
             Ok(0) | Err(rustix::io::Errno::INTR) => continue,
             Ok(_) => {}
-            Err(err) => return Err(format!("data-control poll: {err}")),
+            Err(err) => return Err(format!("clipboard transfer poll: {err}")),
         }
         match reader.read(&mut chunk) {
             Ok(0) => return Ok(Some(bytes.into_bytes())),
@@ -303,7 +305,7 @@ fn read_to_end_before(
                 }
             }
             Err(err) if err.kind() == ErrorKind::Interrupted => {}
-            Err(err) => return Err(format!("data-control read: {err}")),
+            Err(err) => return Err(format!("clipboard transfer read: {err}")),
         }
     }
 }

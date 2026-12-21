@@ -6,7 +6,7 @@
 //! input-only requestor window per operation, so an abandoned transfer (a
 //! limit passed mid-INCR, a stalled owner) leaves nothing behind for the next.
 
-use super::image::{BoundedBytes, ClipboardOffer, ImageRead, ImageRequest, x11_target_mime};
+use super::image::{BoundedBytes, ClipboardOffer, ImageRead, ImageRequest, selection_target_mime};
 
 use std::time::Instant;
 
@@ -65,7 +65,7 @@ impl X11SelectionReader {
         let names = self.with_requestor(|window| self.target_names(window, deadline))?;
         Ok(ClipboardOffer::from_names(
             names.iter().map(String::as_str),
-            x11_target_mime,
+            selection_target_mime,
         ))
     }
 
