@@ -838,11 +838,12 @@ to use, and each member of which is the width of that column
 \(including spacing)."
   (let* ((numcols 1)
 	 (width 0)
+	 (entries (vconcat files))
 	 (widths
-	  (mapcar
-           (lambda (file)
-             (+ 2 (length (car file))))
-	   files))
+	  (cl-map 'vector
+                  (lambda (file)
+                    (+ 2 (length (car file))))
+	          entries))
 	 (max-width (+ (window-body-width nil 'remap) 2))
 	 col-widths
 	 colw)
@@ -851,7 +852,6 @@ to use, and each member of which is the width of that column
     (while numcols
       (let* ((rows (ceiling (/ (length widths)
 			       (float numcols))))
-	     (w widths)
 	     (len (* rows numcols))
 	     (index 0)
 	     (i 0))
@@ -865,7 +865,8 @@ to use, and each member of which is the width of that column
 		(setq i 0 index (1+ index)))
 	    (aset colw i
 		  (max (aref colw i)
-		       (or (nth (+ (* i rows) index) w) 0)))
+		       (let ((k (+ (* i rows) index)))
+                         (if (< k (length widths)) (aref widths k) 0))))
 	    (setq len (1- len) i (1+ i)))
 	  (setq i 0)
 	  (while (< i numcols)
@@ -884,18 +885,11 @@ to use, and each member of which is the width of that column
       (setq numcols (length col-widths))
       (let* ((rows (ceiling (/ (length widths)
 			       (float numcols))))
-	     (len (* rows numcols))
-	     (newfiles (make-list len nil))
-	     (index 0)
-	     (i 0)
-	     (j 0))
-	(while (< j len)
-	  (if (= i numcols)
-	      (setq i 0 index (1+ index)))
-	  (setcar (nthcdr j newfiles)
-		  (nth (+ (* i rows) index) files))
-	  (setq j (1+ j) i (1+ i)))
-	(cons col-widths newfiles)))))
+	     newfiles)
+	(dotimes (j (* rows numcols))
+	  (let ((k (+ (* (% j numcols) rows) (/ j numcols))))
+	    (push (and (< k (length entries)) (aref entries k)) newfiles)))
+	(cons col-widths (nreverse newfiles))))))
 
 (defun eshell-ls-decorated-name (file)
   "Return FILE, possibly decorated."
