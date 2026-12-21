@@ -8,15 +8,31 @@
 ;;; Code:
 (require 'romacs-lint-snippet)
 
-(defun romacs-insight--binding (form own special)
-  "Record FORM's extra bindings in OWN and SPECIAL and return its function name."
+(defun romacs-insight--wrapped (form)
+  "Return possible load-time forms inside a recognized wrapper FORM."
+  (when (and (consp form) (proper-list-p form))
+    (pcase (car form)
+      ((or 'progn 'eval-and-compile 'eval-when-compile 'when 'unless 'if 'and 'or)
+       (cdr form))
+      ((or 'let 'let* 'with-eval-after-load) (cddr form))
+      ('cond (apply #'append (cl-remove-if-not #'proper-list-p (cdr form)))))))
+
+(defun romacs-insight--bindings (form own special &optional wrapped)
+  "Record extra bindings in OWN and SPECIAL and return function names.
+Treat definitions in WRAPPED code as possible replacements only."
   (pcase form
     (`(,(or 'defvar 'defvar-local 'defcustom 'defconst) ,(and name (pred symbolp)) . ,_)
      (puthash name t special) nil)
-    (`(,(or 'defalias 'fset 'autoload) (,(or 'quote 'function) ,(and name (pred symbolp))) . ,_)
-     (puthash name 'opaque-alias own) name)
-    (`(cl-defsubst ,name . ,_) name)
-    (_ (romacs-lint--name form romacs-lint--function-binders))))
+    (`(,(or 'defalias 'fset 'autoload 'define-obsolete-function-alias)
+       (,(or 'quote 'function) ,(and name (pred symbolp))) . ,_)
+     (puthash name 'opaque-alias own) (list name))
+    (_ (if-let* ((name (romacs-lint--name form (cons 'cl-defsubst romacs-lint--function-binders))))
+           (progn
+             (when (or wrapped (eq (car form) 'cl-defmethod))
+               (puthash name 'opaque-binding own))
+             (list name))
+         (mapcan (lambda (item) (romacs-insight--bindings item own special t))
+                 (romacs-insight--wrapped form))))))
 
 (defun romacs-insight--read (text name)
   "Select one direct top-level defun NAME and index bindings in TEXT."
@@ -32,14 +48,11 @@
     (let ((forms (romacs-lint-modules-flatten entries)))
       (romacs-lint-snippet--index (list (list nil nil nil forms)) own)
       (dolist (entry forms)
-        (when (eq name (romacs-insight--binding (cdr entry) own special))
+        (when (memq name (romacs-insight--bindings (cdr entry) own special))
           (push entry matches))))
     (unless (and name (= 1 (length matches)) (eq (cadar matches) 'defun)
                  (memq (car matches) entries))
       (user-error "Expected one direct defun of %s" name))
-    (dolist (term (cdddr (cdar matches)))
-      (when (memq (car-safe term) '(defvar defconst))
-        (romacs-lint--declared-variables term special)))
     (list (caar matches) (cdar matches) own special)))
 
 (defun romacs-insight--resolve (name watches)
@@ -72,8 +85,9 @@ OWN holds source bindings.  WATCHES tracks the separate image path."
                (local (cl-some (lambda (sym) (gethash sym own)) path))
                (loop (and (not local) (macrop fn) (romacs-lint--loop-let form))))
     (cond
-     ((eq local 'opaque-alias)
-      (funcall emit (list 'source-alias head :image-path path)) nil)
+     ((memq local '(opaque-alias opaque-binding))
+      (funcall emit (list (if (eq local 'opaque-alias) 'source-alias 'source-binding)
+                          head :image-path path)) nil)
      (loop (funcall emit (list 'surface-macro path)) loop)
      ((or (eq local 'macro) (and (not local) (macrop fn)))
       (let ((surface (and (not local) (memq head '(when unless)))))
@@ -86,16 +100,19 @@ OWN holds source bindings.  WATCHES tracks the separate image path."
           (funcall emit (list 'omitted 'unresolved-arguments path)) nil)))))
 
 (defun romacs-insight--hints (form own calls)
-  "Restrict loop hints for FORM to matching primitive CALLS outside OWN."
-  (let ((verified (make-hash-table :test #'eq)) hints)
+  "Mark loop findings for FORM without matching primitive CALLS as unverified.
+Exclude operators shadowed by OWN even through an alias."
+  (let ((seen (make-hash-table :test #'eq)) hints)
     (dolist (call calls)
       (let ((op (plist-get call :name)))
-        (when (equal (symbol-name op) (plist-get call :primitive))
-          (puthash op t verified))))
+        (unless (eq (plist-get call :unknown) 'source-binding)
+          (puthash op (if (equal (symbol-name op) (plist-get call :primitive))
+                          'verified 'unverified) seen))))
     (romacs-lint-complexity-check
      form own
      (lambda (_rule _level op advice)
-       (when (gethash op verified) (push (list op advice) hints))))
+       (when-let* ((status (gethash op seen)))
+         (push (list op (if (eq status 'verified) advice status)) hints))))
     (nreverse hints)))
 
 (defun romacs-insight--observe (text name watches)
@@ -114,7 +131,7 @@ OWN holds source bindings.  WATCHES tracks the separate image path."
                     ('call (push (cadr event) calls))
                     ('state (unless state (push '(state-access) gaps) (setq state t)))
                     ('surface-macro (push event gaps))
-                    ((or 'source-alias 'unexpanded 'omitted)
+                    ((or 'source-alias 'source-binding 'unexpanded 'omitted)
                      (push event gaps) (setq skip t)))))
       (let ((romacs-lint--unexpanded own)
             (romacs-lint--direct-site #'visit))
@@ -162,7 +179,8 @@ OWN holds source bindings.  WATCHES tracks the separate image path."
 NAME is a symbol.  Use ordinary source without reader labels or named
 character escapes.  No source forms are executed or macros expanded.
 REPORT lists syntactic :calls, conditional primitive :work, declared
-primitive :effect and :gaps.  Loop hints apply by operator.  Callbacks
+primitive :effect and :gaps.  Loop hints apply by operator.  An entry
+(OP unverified) lacks a matching primitive for the advice.  Callbacks
 and arguments of unresolved heads are outside the walk.  Total cost,
 function effect and the link between source and image remain unverified.
 
