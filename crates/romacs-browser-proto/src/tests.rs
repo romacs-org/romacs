@@ -181,7 +181,7 @@ mod stage {
         }
         let copied = staged.join(HELPER).symlink_metadata().unwrap();
         assert!(copied.file_type().is_file(), "the helper is a copy, not a link");
-        assert_eq!(stage(&runtime, &helper, &root.join("stage")).unwrap(), staged, "a second call reuses it");
+        assert_eq!(*stage(&runtime, &helper, &root.join("stage")).unwrap(), *staged, "a second call reuses it");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -197,7 +197,7 @@ mod stage {
         let before = stage(&runtime, &helper, &root.join("stage")).unwrap();
         touch(&flat.join("chrome_100_percent.pak"));
         let after = stage(&runtime, &helper, &root.join("stage")).unwrap();
-        assert_ne!(after, before, "the new file gets a new stage");
+        assert_ne!(*after, *before, "the new file gets a new stage");
         assert!(after.join("chrome_100_percent.pak").symlink_metadata().is_ok(), "and is linked in it");
         std::fs::remove_dir_all(root).unwrap();
     }

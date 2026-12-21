@@ -45,7 +45,7 @@ fn no_partials(stage_root: &Path) {
     let partials: Vec<_> = std::fs::read_dir(stage_root)
         .expect("read stage root")
         .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with(".partial-"))
+        .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
         .collect();
     assert!(partials.is_empty(), "leftover partial directories: {partials:?}");
 }
@@ -175,7 +175,7 @@ fn macos_framework_stages_app_and_all_helper_bundles_with_copied_framework() {
         assert!(from_helper_fw.join(SANDBOX_DYLIB).is_file());
     }
 
-    assert_eq!(stage(&runtime, &helper, &stage_root).expect("reuse"), staged);
+    assert_eq!(*stage(&runtime, &helper, &stage_root).expect("reuse"), *staged);
     no_partials(&stage_root);
     std::fs::remove_dir_all(root).expect("cleanup");
 }
@@ -246,7 +246,7 @@ fn macos_stage_invalidates_on_in_place_framework_and_helper_changes() {
     let future = SystemTime::now() + Duration::from_secs(10);
     std::fs::OpenOptions::new().write(true).open(&sandbox).expect("open").set_modified(future).expect("set_modified");
     let after_sandbox = stage(&runtime, &helper, &stage_root).expect("after sandbox");
-    assert_ne!(after_sandbox, initial, "in-place sandbox overwrite triggers restage");
+    assert_ne!(*after_sandbox, *initial, "in-place sandbox overwrite triggers restage");
     assert_eq!(std::fs::read(after_sandbox.join("../Frameworks").join(FRAMEWORK).join(SANDBOX_DYLIB)).expect("read"), b"FAKE-SANDBOX-DYLIB");
 
     // Atomic same-length replacement (new inode) of a nested dylib.
@@ -254,31 +254,31 @@ fn macos_stage_invalidates_on_in_place_framework_and_helper_changes() {
     write_exec(&egl_tmp, b"FAKE-EGL");
     std::fs::rename(&egl_tmp, fw.join("Libraries/libEGL.dylib")).expect("atomic replace");
     let after_egl = stage(&runtime, &helper, &stage_root).expect("after egl");
-    assert_ne!(after_egl, after_sandbox, "atomic dylib replacement triggers restage");
+    assert_ne!(*after_egl, *after_sandbox, "atomic dylib replacement triggers restage");
     assert_eq!(std::fs::read(after_egl.join("../Frameworks").join(FRAMEWORK).join("Libraries/libEGL.dylib")).expect("read"), b"FAKE-EGL");
 
     // Nested resource addition.
     write_file(&fw.join("Resources/en.lproj/extra.pak"), b"pak");
     let after_resource = stage(&runtime, &helper, &stage_root).expect("after resource");
-    assert_ne!(after_resource, after_egl, "nested resource addition triggers restage");
+    assert_ne!(*after_resource, *after_egl, "nested resource addition triggers restage");
 
     // Internal relative symlink retargeting.
     write_file(&fw.join("Versions/B/Data.bin"), b"version-b");
     std::fs::remove_file(fw.join("Versions/Current")).expect("rm link");
     std::os::unix::fs::symlink("B", fw.join("Versions/Current")).expect("repoint link");
     let after_link = stage(&runtime, &helper, &stage_root).expect("after link");
-    assert_ne!(after_link, after_resource, "repointed internal symlink triggers restage");
+    assert_ne!(*after_link, *after_resource, "repointed internal symlink triggers restage");
     assert_eq!(std::fs::read(after_link.join("../Frameworks").join(FRAMEWORK).join("Sub/data_link")).expect("read"), b"version-b");
 
     // Main framework binary update.
     write_exec(&fw.join(FRAMEWORK_BINARY), b"fake-cef-dylib-upgraded");
     let after_fw_bin = stage(&runtime, &helper, &stage_root).expect("after fw bin");
-    assert_ne!(after_fw_bin, after_link, "framework dylib update triggers restage");
+    assert_ne!(*after_fw_bin, *after_link, "framework dylib update triggers restage");
 
     // Helper binary update.
     write_file(&helper, b"helper-v2-longer");
     let after_helper = stage(&runtime, &helper, &stage_root).expect("after helper");
-    assert_ne!(after_helper, after_fw_bin, "helper binary update triggers restage");
+    assert_ne!(*after_helper, *after_fw_bin, "helper binary update triggers restage");
 
     std::fs::remove_dir_all(root).expect("cleanup");
 }
@@ -305,7 +305,7 @@ fn macos_stage_handles_symlinked_framework_and_concurrent_calls() {
         .collect();
     let paths: Vec<_> = handles.into_iter().map(|h| h.join().expect("thread")).collect();
     for path in &paths {
-        assert_eq!(path, &paths[0]);
+        assert_eq!(**path, *paths[0]);
         assert!(path.join(HELPER).is_file());
         let staged_fw = path.join("../Frameworks").join(FRAMEWORK);
         assert!(staged_fw.symlink_metadata().expect("staged fw").file_type().is_dir(), "copied as real dir even from symlinked source");
@@ -333,5 +333,88 @@ fn macos_stage_cleans_up_partial_directory_on_failure() {
 
     let entries: Vec<_> = std::fs::read_dir(&stage_root).expect("read stage root").collect();
     assert!(entries.is_empty(), "failed stage leaves no partial directories");
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+/// macOS empties a temporary directory file by file: whatever of a stage
+/// went, or was cut short, the next start makes the stage whole again.
+#[test]
+fn macos_stage_repairs_whatever_is_missing_or_cut_short() {
+    let root = scratch("repair");
+    let fw = root.join(FRAMEWORK);
+    make_framework(&fw);
+    let helper = root.join("bin").join(HELPER);
+    write_file(&helper, b"helper");
+    let (stage_root, runtime) = (root.join("stage"), Runtime::at(&fw).expect("runtime"));
+    let staged = stage(&runtime, &helper, &stage_root).expect("initial");
+    let contents = staged.parent().expect("Contents").to_path_buf();
+    let framework = contents.join("Frameworks").join(FRAMEWORK);
+    let gpu = contents.join("Frameworks/romacs-browser Helper (GPU).app/Contents");
+    let kept = staged.join("kept");
+    for damaged in [
+        framework.join(FRAMEWORK_BINARY), framework.join(SANDBOX_DYLIB), framework.join("Resources/en.lproj/locale.pak"),
+        framework.join("Versions/Current"), gpu.join("Info.plist"), gpu.join("MacOS/romacs-browser Helper (GPU)"),
+        contents.join("Info.plist"), staged.join(HELPER),
+    ] {
+        write_file(&kept, b"of the old stage");
+        std::fs::remove_file(&damaged).expect("damage");
+        let again = stage(&runtime, &helper, &stage_root).expect("repair");
+        assert_eq!(*again, *staged);
+        assert!(damaged.symlink_metadata().is_ok(), "{} is back", damaged.display());
+        assert!(!kept.exists(), "made anew, not patched");
+    }
+    std::fs::write(framework.join(FRAMEWORK_BINARY), b"cut").expect("truncate");
+    std::fs::remove_dir_all(framework.join("Sub")).expect("a directory goes");
+    drop(stage(&runtime, &helper, &stage_root).expect("repair"));
+    assert_eq!(std::fs::read(framework.join(FRAMEWORK_BINARY)).expect("read"), b"fake-cef-dylib");
+    assert!(framework.join("Sub/data_link").exists());
+
+    write_file(&kept, b"of the whole stage");
+    drop(stage(&runtime, &helper, &stage_root).expect("reuse"));
+    assert!(kept.exists(), "a whole stage is kept");
+    no_partials(&stage_root);
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn linux_stage_repairs_a_lost_link_or_helper() {
+    let root = scratch("repair-linux");
+    let cef = root.join("cef");
+    for name in ["libcef.so", "icudtl.dat", "locales/en.pak"] {
+        write_file(&cef.join(name), b"cef");
+    }
+    let helper = root.join("bin").join(HELPER);
+    write_file(&helper, b"helper");
+    let (stage_root, runtime) = (root.join("stage"), Runtime::Flat(cef.clone()));
+    let staged = stage(&runtime, &helper, &stage_root).expect("initial");
+    for name in ["icudtl.dat", "locales", HELPER] {
+        std::fs::remove_file(staged.join(name)).expect("damage");
+        assert_eq!(*stage(&runtime, &helper, &stage_root).expect("repair"), *staged);
+        assert!(staged.join(name).exists(), "{name} is back");
+    }
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+/// A stage goes once no session leases it: never a running session's, nor
+/// one an older build named, whose session holds no lease.
+#[test]
+fn another_builds_stage_goes_with_its_last_lease() {
+    let root = scratch("sweep");
+    let fw = root.join(FRAMEWORK);
+    make_framework(&fw);
+    let helper = root.join("bin").join(HELPER);
+    write_file(&helper, b"helper-v1");
+    let (stage_root, runtime) = (root.join("stage"), Runtime::at(&fw).expect("runtime"));
+    let older = stage_root.join("0123456789abcdef");
+    std::fs::create_dir_all(&older).expect("an older build's stage");
+    let first = stage(&runtime, &helper, &stage_root).expect("v1");
+    let first_dir = first.to_path_buf();
+    write_file(&helper, b"helper-v2-longer");
+    let second = stage(&runtime, &helper, &stage_root).expect("v2");
+    assert!(first_dir.join(HELPER).exists(), "leased");
+    drop(first);
+    let again = stage(&runtime, &helper, &stage_root).expect("v2 again");
+    assert!(!first_dir.exists(), "swept");
+    assert!(second.join(HELPER).exists() && again.join(HELPER).exists() && older.exists());
     std::fs::remove_dir_all(root).expect("cleanup");
 }

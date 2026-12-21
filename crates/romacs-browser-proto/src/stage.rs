@@ -29,6 +29,7 @@
 
 pub mod darwin;
 
+use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -102,52 +103,124 @@ fn linux_at(dir: &Path) -> Option<Runtime> {
 #[must_use]
 pub fn find(dirs: &[PathBuf]) -> Vec<Runtime> { dirs.iter().filter_map(|dir| Runtime::at(dir)).collect() }
 
-/// The staged directory for RUNTIME and the helper at HELPER, under ROOT,
-/// made if it is not there yet; the helper to execute is `romacs-browser`
-/// in it. One per runtime and helper build: the name changes when either
-/// does.
+/// What a stage's directory name starts with. Older builds named one by its
+/// hash alone and hold no lease on it, so [`sweep`] leaves those.
+const STAGED: &str = "stage-";
+/// The one stage being made, and the damaged one it replaces, under the
+/// root's lock.
+const PARTIAL: &str = ".staging";
+const RETIRED: &str = ".retired";
+
+/// A staged helper's directory, leased: while this lives, no session's
+/// [`stage`] removes the directory, so it lives as long as the helper.
+#[derive(Debug)]
+pub struct Staged {
+    dir: PathBuf,
+    /// A shared lock on the stage, which the kernel drops with the session.
+    _lease: File,
+}
+
+impl std::ops::Deref for Staged {
+    type Target = Path;
+
+    fn deref(&self) -> &Path { &self.dir }
+}
+
+/// The staged directory for RUNTIME and the helper at HELPER, under ROOT;
+/// the helper to execute is `romacs-browser` in it. One per runtime and
+/// helper build: the name changes when either does. It is made if it is
+/// not there, and again if anything of it is missing or cut short (macOS
+/// empties its temporary directories file by file). The stages of other
+/// builds that no session leases go.
 ///
-/// For Linux runtimes this is `<root>/<hash>` containing `romacs-browser`.
-/// For macOS [`Runtime::Framework`] runtimes this is
-/// `<root>/<hash>/romacs-browser.app/Contents/MacOS`, with a copied
+/// For Linux runtimes this is `<root>/stage-<hash>` containing
+/// `romacs-browser`. For macOS [`Runtime::Framework`] runtimes this is
+/// `<root>/stage-<hash>/romacs-browser.app/Contents/MacOS`, with a copied
 /// `../Frameworks/Chromium Embedded Framework.framework` and the suffixed
 /// helper bundles beside it.
 ///
 /// # Errors
-/// ROOT cannot be written, HELPER or the runtime cannot be read, or a macOS
-/// framework contains an escaping symlink or unsupported entry.
-pub fn stage(runtime: &Runtime, helper: &Path, root: &Path) -> io::Result<PathBuf> {
-    // The partial directory is one per call: two services in a process
-    // (tests) may stage the same runtime at once.
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = root.join(key(runtime, helper)?);
-    let target = staged_dir(runtime, &dir);
-    if target.join(HELPER).is_file() {
-        return Ok(target);
-    }
+/// ROOT cannot be written or locked, HELPER or the runtime cannot be read,
+/// or a macOS framework contains an escaping symlink or unsupported entry.
+pub fn stage(runtime: &Runtime, helper: &Path, root: &Path) -> io::Result<Staged> {
+    let name = format!("{STAGED}{}", key(runtime, helper)?);
     std::fs::create_dir_all(root)?;
-    let call = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let partial = root.join(format!(".partial-{}-{call}", std::process::id()));
-    if partial.exists() {
-        std::fs::remove_dir_all(&partial)?;
+    // One stager or sweeper at a time, in any process: this lock ends with ROOT's handle.
+    let locked = File::open(root)?;
+    locked.lock()?;
+    let dir = root.join(&name);
+    if !intact(runtime, helper, &dir)? {
+        make(runtime, helper, root, &dir)?;
     }
+    let lease = File::open(&dir)?;
+    lease.lock_shared()?;
+    sweep(root, &name);
+    Ok(Staged { dir: staged_dir(runtime, &dir), _lease: lease })
+}
+
+/// Make the stage DIR under the locked ROOT, in place of a damaged one. A
+/// helper still running on the damaged one keeps the files it has open,
+/// and finds the new ones by name.
+fn make(runtime: &Runtime, helper: &Path, root: &Path, dir: &Path) -> io::Result<()> {
+    let (partial, retired) = (root.join(PARTIAL), root.join(RETIRED));
+    remove(&partial)?;
+    remove(&retired)?;
     std::fs::create_dir(&partial)?;
-    if let Err(error) = populate(runtime, helper, &partial) {
-        let _ = std::fs::remove_dir_all(&partial);
-        return Err(error);
-    }
-    match std::fs::rename(&partial, &dir) {
-        Ok(()) => Ok(target),
-        // Another session staged the same directory first: use theirs.
-        Err(_) if target.join(HELPER).is_file() => {
-            std::fs::remove_dir_all(&partial)?;
-            Ok(target)
+    let made = populate(runtime, helper, &partial).and_then(|()| {
+        if dir.exists() {
+            std::fs::rename(dir, &retired)?;
         }
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(&partial);
-            Err(error)
+        std::fs::rename(&partial, dir)
+    });
+    if made.is_err() {
+        let _ = remove(&partial);
+    }
+    let _ = remove(&retired);
+    made
+}
+
+/// Remove the directory DIR, if it is there.
+fn remove(dir: &Path) -> io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Remove what the locked ROOT holds of stages no session leases, but KEEP:
+/// a framework's copy is some 300 MB. Best effort; the next stage tries again.
+fn sweep(root: &Path, keep: &str) {
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let stale = name != keep && name.to_str().is_some_and(|name| name.starts_with(STAGED));
+        if stale && File::open(entry.path()).is_ok_and(|stage| stage.try_lock().is_ok()) {
+            let _ = remove(&entry.path());
         }
     }
+}
+
+/// Whether DIR holds everything [`populate`] puts there, by the entries'
+/// metadata: no file's bytes are read.
+fn intact(runtime: &Runtime, helper: &Path, dir: &Path) -> io::Result<bool> {
+    match runtime {
+        Runtime::Flat(_) | Runtime::Split { .. } => {
+            for part in runtime.linux_parts() {
+                for entry in std::fs::read_dir(part)? {
+                    if dir.join(entry?.file_name()).symlink_metadata().is_err() {
+                        return Ok(false);
+                    }
+                }
+            }
+            same_length(helper, &dir.join(HELPER))
+        }
+        Runtime::Framework(framework) => darwin::intact(framework, helper, dir),
+    }
+}
+
+/// Whether COPY is a file as long as the file at SOURCE.
+fn same_length(source: &Path, copy: &Path) -> io::Result<bool> {
+    let expected = std::fs::metadata(source)?.len();
+    Ok(copy.symlink_metadata().is_ok_and(|meta| meta.is_file() && meta.len() == expected))
 }
 
 fn staged_dir(runtime: &Runtime, dir: &Path) -> PathBuf {
