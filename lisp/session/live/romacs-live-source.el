@@ -193,17 +193,17 @@ READ returns (BLOB . BYTES) for a path, or nil if absent."
 
 (defun romacs-live--files-candidates (files)
   "Candidates from explicit FILES as (LABEL NAMES EPOCHS READ)."
-  (let ((seen (make-hash-table :test #'equal)) paths epochs)
+  (let ((seen (make-hash-table :test #'equal)) names epochs)
     (dolist (file files)
       (let* ((file (expand-file-name file)) (tree (romacs-live--tree-of file))
              (key (if tree (file-relative-name file tree) file)))
         (when tree (push (romacs-live--tree-epoch tree) epochs))
         (unless (gethash key seen)
           (puthash key file seen)
-          (push (cons key file) paths))))
-    (setq paths (nreverse paths))
-    (list (if (cdr paths) (format "%d files" (length paths)) (file-name-nondirectory (cdar paths)))
-          (mapcar #'car paths) epochs
+          (push key names))))
+    (setq names (nreverse names))
+    (list (if (cdr names) (format "%d files" (length names)) (file-name-nondirectory (gethash (car names) seen)))
+          names epochs
           (lambda (path) (romacs-live--read-file (gethash path seen))))))
 
 (defun romacs-live--text (bytes)
@@ -216,13 +216,42 @@ READ returns (BLOB . BYTES) for a path, or nil if absent."
   (and root (string-prefix-p "lisp/" path)
        (romacs-live--read-file (expand-file-name (substring path 5) root))))
 
-(defun romacs-live--survey-file (path read root request)
-  "Compare PATH from READ with REQUEST's session and installed Lisp ROOT.
+(defconst romacs-live--index-paths 100
+  "More paths than this share one walk of the session's lists.
+Fewer search them natively, which costs less than building the table.")
+
+(defun romacs-live--session-records (paths request)
+  "Each of PATHS' (LEDGER RETIRED LOADED) in REQUEST's session, in order:
+its first `:ledger' entry as `assoc' finds it, its first `:retired' one
+when that entry holds nothing, and whether `:loaded' has it."
+  (let ((ledger (plist-get request :ledger)) (retired (plist-get request :retired))
+        (loaded (plist-get request :loaded)))
+    (if (<= (length paths) romacs-live--index-paths)
+        (mapcar (lambda (path)
+                  (let ((stored (assoc path ledger)))
+                    (list stored (and (not (cdr stored)) (assoc path retired)) (and (member path loaded) t))))
+                paths)
+      (let ((index (make-hash-table :test #'equal :size (length paths))))
+        (dolist (path paths) (puthash path (list nil nil nil) index))
+        (dolist (entry ledger)
+          (let ((slot (gethash (car-safe entry) index)))
+            (when (and slot (not (car slot))) (setcar slot entry))))
+        (dolist (entry retired)
+          (let ((slot (gethash (car-safe entry) index)))
+            (when (and slot (not (cdar slot)) (not (cadr slot))) (setcar (cdr slot) entry))))
+        (dolist (path loaded)
+          (let ((slot (gethash path index)))
+            (when slot (setcar (cddr slot) t))))
+        (mapcar (lambda (path) (gethash path index)) paths)))))
+
+(defun romacs-live--survey-file (path read root session)
+  "Compare PATH from READ with its SESSION record and installed Lisp ROOT.
+SESSION is PATH's (LEDGER RETIRED LOADED) from `romacs-live--session-records'.
 A partial load is retried.  A retired file loads again if it returns,
 even when its text matches the build."
   (let* ((installed (romacs-live--installed-file path root))
-         (stored (cdr (assoc path (plist-get request :ledger))))
-         (previous (and (not stored) (cdr (assoc path (plist-get request :retired)))))
+         (stored (cdr (nth 0 session)))
+         (previous (and (not stored) (cdr (nth 1 session))))
          (base (or (car stored) (car installed)))
          (got (funcall read path)))
     (unless (if previous (null got)
@@ -234,7 +263,7 @@ even when its text matches the build."
                     (cond ((and file (file-regular-p file)) (romacs-live--bytes file))
                           (previous (error "%s: retired copy missing. Run romacs-restart before reloading" path))
                           (t (cdr installed))))
-              :loaded (and (member path (plist-get request :loaded)) t))))))
+              :loaded (nth 2 session))))))
 
 (defun romacs-live--survey-paths (names epochs request explicit)
   "Classify NAMES and EPOCHS for REQUEST into (PATHS REFUSALS WARNINGS).
@@ -289,7 +318,8 @@ session loaded).  The value is a plist:
                     (romacs-live--survey-paths names epochs request explicit)))
         (list :label label
               :files (cl-loop for path in paths
-                              for file = (romacs-live--survey-file path read root request)
+                              for session in (romacs-live--session-records paths request)
+                              for file = (romacs-live--survey-file path read root session)
                               when file collect file)
               :refusals refusals :warnings warnings)))))
 
