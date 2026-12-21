@@ -1,278 +1,42 @@
 //! The helper binary, run as a session runs it: staged beside a CEF
 //! runtime, with a control socket.
 //!
-//! What needs a real CEF runs when `/usr/lib/cef/libcef.so` exists and says
-//! `skipped:` otherwise; a framed helper needs a GPU Vulkan samples
-//! DMA-BUFs on as well, and its X11 run the private Xvfb of
-//! `romacs_infra::display` (its tools from `ROMACS_DISPLAY_TOOLS` or `PATH`).
-//! The ABI and loader refusals run everywhere: their libcef is the
-//! build's stub, or none.
+//! What needs a real CEF runs on the runtime `support/runtime.rs` chooses:
+//! `ROMACS_TEST_CEF` names, and so requires, one; unset, Linux's
+//! `/usr/lib/cef` or `skipped:`. The framed journeys are Linux's
+//! (`support/framed.rs`). The ABI and loader refusals run on Linux: their
+//! libcef is the build's ELF stub, or none.
 
+#[cfg(target_os = "linux")]
 #[path = "support/formats.rs"]
 mod formats;
+#[cfg(target_os = "linux")]
+#[path = "support/framed.rs"]
+mod framed;
 #[path = "support/http.rs"]
 mod http;
-use http::http_serve;
+#[path = "support/processes.rs"]
+mod processes;
+#[path = "support/runtime.rs"]
+mod runtime;
+#[path = "support/session.rs"]
+mod session;
 
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::os::fd::AsFd;
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::io::Write;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use romacs_browser_proto::stage::{self, Runtime};
-use romacs_browser_proto::{Ask, Dialog, DownloadStatus, FRAME_CLASS, FileMode, Go, POPUP_BASE, PageEvent, PageState, PopupDisposition, Push, Request, Viewport, exit, frame};
-use romacs_infra::display::DisplaySession;
-use romacs_record::{Decoder, Hello};
+use http::{http_response, http_serve, http_server, http_trickle};
+use processes::{group_alive, leftovers, sandboxed_renderers};
+use romacs_browser_proto::{Ask, Dialog, DownloadStatus, FileMode, Go, POPUP_BASE, PageEvent, PageState, PopupDisposition, Push, Request, Viewport, exit};
+use runtime::cef;
+use session::{BOUND, Session, answered, evaluate_call, evaluate_on, fixture, next_prompt, page_with, scratch, shut, spawn, staged, value_of, viewport, wait};
 
-const CEF: &str = "/usr/lib/cef";
-/// Bound on any one wait: CEF starts in about a second, and much later on a
-/// loaded host.
-const BOUND: Duration = Duration::from_mins(1);
-
-fn helper() -> &'static Path { Path::new(env!("CARGO_BIN_EXE_romacs-browser")) }
-
-/// A fresh directory for TEST under the target's scratch space, emptied of
-/// the last run's.
-fn scratch(test: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("romacs-browser").join(test);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch directory");
-    dir
-}
-
-fn cef() -> Option<Runtime> {
-    let runtime = Runtime::at(Path::new(CEF));
-    if runtime.is_none() {
-        // Straight to stderr, which the test harness does not capture: a
-        // skip must never read as a pass of the body.
-        let _ = writeln!(std::io::stderr(), "skipped: no CEF at {CEF}");
-    }
-    runtime
-}
-
-/// Children spawned, and helpers staged, one at a time. The session's end
-/// of a socket pair is inheritable only while its helper is being spawned,
-/// so no other child keeps it open; and a helper being copied into its
-/// staged directory is open for writing, so a child forked meanwhile holds
-/// it open and its exec fails with ETXTBSY.
-static SPAWN: Mutex<()> = Mutex::new(());
-
-fn staged(runtime: &Runtime, root: &Path) -> PathBuf {
-    let _guard = SPAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    stage::stage(runtime, helper(), root).expect("staged")
-}
-
-/// How a test starts the helper: headless by default.
-#[derive(Default)]
-struct Launch<'a> {
-    /// Framed, with a frame socket the test plays the display on.
-    frames: bool,
-    /// An X server to leave it beside, as an X11 session would.
-    x: Option<&'a DisplaySession>,
-}
-
-/// The helper staged in DIR, run on PROFILE with a control socket, headless,
-/// in a process group of its own, away from any display.
-fn spawn(dir: &Path, profile: &Path) -> (Child, Session) {
-    let (child, session, _) = spawn_with(dir, profile, &Launch::default());
-    (child, session)
-}
-
-/// The session's end of a new socket pair, and the helper's, inheritable
-/// as a number. Call it holding [`SPAWN`].
-fn inheritable_pair() -> (UnixStream, UnixStream, String) {
-    let (ours, theirs) = UnixStream::pair().expect("socket pair");
-    rustix::io::fcntl_setfd(theirs.as_fd(), rustix::io::FdFlags::empty()).expect("inheritable");
-    let fd = std::os::fd::AsRawFd::as_raw_fd(&theirs).to_string();
-    (ours, theirs, fd)
-}
-
-/// As [`spawn`], as LAUNCH says; and the test's end of the frame socket.
-fn spawn_with(dir: &Path, profile: &Path, launch: &Launch<'_>) -> (Child, Session, Option<UnixStream>) {
-    let guard = SPAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (ours, theirs, fd) = inheritable_pair();
-    let mut command = Command::new(dir.join(stage::HELPER));
-    command.args(["--control-fd", &fd, "--profile"]).arg(profile);
-    for name in ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XDG_SESSION_TYPE"] {
-        command.env_remove(name);
-    }
-    if let Some(x) = launch.x {
-        for (name, value) in x.env() {
-            if value.is_empty() {
-                command.env_remove(name);
-            } else {
-                command.env(name, value);
-            }
-        }
-        command.env("XDG_SESSION_TYPE", "x11");
-    }
-    let frames = launch.frames.then(inheritable_pair);
-    match &frames {
-        Some((_, _, frames_fd)) => command.args(["--frames-fd", frames_fd]),
-        None => command.arg("--headless"),
-    };
-    let child = command.process_group(0).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().expect("spawn the helper");
-    // The helper's ends close here, before another child can inherit them.
-    let display = frames.map(|(display, _, _)| display);
-    drop((theirs, guard));
-    (child, Session::new(ours), display)
-}
-
-/// The test's side of the control socket.
-struct Session {
-    stream: UnixStream,
-    decoder: Decoder,
-    seq: u64,
-}
-
-impl Session {
-    fn new(stream: UnixStream) -> Self {
-        let mut bytes = Vec::new();
-        Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::class()] }.record().encode_into(&mut bytes);
-        let mut session = Self { stream, decoder: Decoder::default(), seq: 0 };
-        session.stream.write_all(&bytes).expect("send the hello");
-        session
-    }
-
-    fn send(&mut self, request: &Request) {
-        let (kind, payload) = request.encode();
-        self.seq += 1;
-        let mut bytes = Vec::new();
-        romacs_record::record::encode(self.seq, romacs_browser_proto::CLASS, kind, &payload, &mut bytes);
-        self.stream.write_all(&bytes).expect("send a request");
-    }
-
-    /// The next record, the helper's hello included; `None` at EOF.
-    fn record(&mut self, deadline: Instant) -> Option<romacs_record::Record> {
-        let mut buffer = [0u8; 16 << 10];
-        loop {
-            if let Some(record) = self.decoder.pop().expect("well-formed records") {
-                return Some(record);
-            }
-            let left = deadline.checked_duration_since(Instant::now()).expect("the helper answered within the bound");
-            self.stream.set_read_timeout(Some(left)).expect("timeout");
-            match self.stream.read(&mut buffer) {
-                Ok(0) => return None,
-                Ok(count) => self.decoder.push(&buffer[..count]),
-                Err(error) => panic!("reading the control socket: {error}"),
-            }
-        }
-    }
-
-    /// The value of EXPRESSION, evaluated in page 1 as call REQUEST; `None`
-    /// if it failed (a page between documents, say) or the helper is gone.
-    fn evaluate(&mut self, request: u64, expression: &str) -> Option<serde_json::Value> {
-        let params = serde_json::json!({ "expression": expression, "returnByValue": true, "userGesture": true }).to_string();
-        self.send(&Request::Call { page: 1, request, method: "Runtime.evaluate".into(), params });
-        let deadline = Instant::now() + BOUND;
-        loop {
-            let record = self.record(deadline)?;
-            let Ok(Some(Push::Reply { request: answered, ok, result })) = Push::decode(record.kind, &record.payload) else { continue };
-            if answered == request {
-                if !ok {
-                    return None;
-                }
-                return serde_json::from_str::<serde_json::Value>(&result).ok().map(|value| value["result"]["value"].clone());
-            }
-        }
-    }
-
-    /// A frame can arrive before we read the previous navigation's end.
-    fn wait_for_load(&mut self, page: u64, load: u32) {
-        let end = self.until(&format!("page {page} load {load}"), |push| {
-            matches!(push, Push::Event { page: p, load: n, .. } if (*p, *n) == (page, load))
-        });
-        assert!(matches!(end, Push::Event { event: PageEvent::LoadFinished, .. }), "{end:?}");
-    }
-
-    /// Pushes until one that FOUND accepts, which is returned.
-    fn until(&mut self, what: &str, mut found: impl FnMut(&Push) -> bool) -> Push {
-        let deadline = Instant::now() + BOUND;
-        loop {
-            let record = self.record(deadline).unwrap_or_else(|| panic!("the helper closed the socket waiting for {what}"));
-            if record.class != romacs_browser_proto::CLASS {
-                assert!(Hello::read(&record).is_ok(), "a record of another class: {record:?}");
-                continue;
-            }
-            let push = Push::decode(record.kind, &record.payload).expect("a push").expect("a known push");
-            println!("push {push:?}");
-            if found(&push) {
-                return push;
-            }
-        }
-    }
-}
-
-/// CHILD's status, within the bound; its stderr when it ends.
-fn wait(child: &mut Child) -> (Option<i32>, String) {
-    let deadline = Instant::now() + BOUND;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("wait") {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "the helper did not end within {BOUND:?}");
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let mut stderr = String::new();
-    child.stderr.take().map(|mut pipe| pipe.read_to_string(&mut stderr));
-    (status.code(), stderr)
-}
-
-/// The processes of process group GROUP still alive.
-fn group(group: u32) -> Vec<u32> {
-    let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
-    entries
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|stat| {
-                // pid (comm) state ppid pgrp ...: comm may hold spaces.
-                let rest = &stat[stat.rfind(')')? + 2..];
-                rest.split(' ').nth(2)?.parse::<u32>().ok()
-            }) == Some(group)
-        })
-        .collect()
-}
-
-/// The sandboxed processes of process group GROUP, whose browser process is
-/// BROWSER: each forked inside the sandbox's user namespace (not the
-/// browser's) into a pid namespace of its own, as the sandboxed zygote forks
-/// each renderer; the zygote itself, which made the namespace, is not one. Sandboxed means seccomp's filter mode, no new
-/// privileges, and a network namespace of its own.
-fn sandbox_report(group_id: u32, browser: u32) -> Vec<(u32, bool, String)> {
-    let ns = |pid: u32, name: &str| std::fs::read_link(format!("/proc/{pid}/ns/{name}")).map(|link| link.display().to_string()).unwrap_or_default();
-    let field = |status: &str, name: &str| status.lines().find_map(|line| line.strip_prefix(name)).map_or("?", str::trim).to_owned();
-    group(group_id)
-        .into_iter()
-        .filter_map(|pid| {
-            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-            let parent = field(&status, "PPid:").parse::<u32>().ok()?;
-            let renderer = ns(pid, "user") != ns(browser, "user") && ns(pid, "user") == ns(parent, "user") && ns(pid, "pid") != ns(parent, "pid");
-            renderer.then(|| {
-                let (seccomp, no_new_privs) = (field(&status, "Seccomp:"), field(&status, "NoNewPrivs:"));
-                let own_net = ns(pid, "net") != ns(browser, "net");
-                let sandboxed = seccomp == "2" && no_new_privs == "1" && own_net;
-                (pid, sandboxed, format!("Seccomp {seccomp}, NoNewPrivs {no_new_privs}, own user and pid namespaces, own net namespace: {own_net}"))
-            })
-        })
-        .collect()
-}
-
-fn fixture(dir: &Path, name: &str, title: &str) -> String {
-    let path = dir.join(name);
-    std::fs::write(&path, format!("<!doctype html><title>{title}</title><p>{title}</p>")).expect("fixture");
-    format!("file://{}", path.display())
-}
-
-fn viewport() -> Viewport { Viewport { width: 800, height: 600, scale: 1.0 } }
-
+/// The ELF stub the binary links: Linux's alone.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_stub_libcef_is_refused_by_its_abi() {
+    use romacs_browser_proto::stage::Runtime;
     let dir = scratch("abi");
     let runtime = dir.join("runtime");
     std::fs::create_dir_all(&runtime).expect("runtime");
@@ -286,8 +50,13 @@ fn a_stub_libcef_is_refused_by_its_abi() {
     assert!(stderr.contains("does not serve CEF API 15100"), "{stderr}");
 }
 
+/// Linux's loader names `libcef.so`; macOS's framework loader is the
+/// helper's to come.
+#[cfg(target_os = "linux")]
 #[test]
 fn no_libcef_stops_the_loader() {
+    use romacs_browser_proto::stage;
+    use session::{SPAWN, helper};
     let dir = scratch("loader");
     {
         let _guard = SPAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -320,12 +89,12 @@ fn a_page_opens_answers_navigates_and_closes() {
     assert!(ok, "{result}");
     assert_eq!(value["result"]["value"], 2, "{result}");
 
-    // A renderer being forked is in its namespaces a moment before its
-    // seccomp filter: look again, within a bound, until every one has both.
+    // A renderer is confined a moment after it starts (on Linux, in its
+    // namespaces before its seccomp filter): look again, within a bound.
     let pid = child.id();
     let deadline = Instant::now() + Duration::from_secs(10);
     let renderers = loop {
-        let renderers = sandbox_report(pid, pid);
+        let renderers = sandboxed_renderers(pid);
         if (!renderers.is_empty() && renderers.iter().all(|(_, sandboxed, _)| *sandboxed)) || Instant::now() > deadline {
             break renderers;
         }
@@ -347,10 +116,10 @@ fn a_page_opens_answers_navigates_and_closes() {
     println!("exit {code:?}: {stderr}");
     assert_eq!(code, Some(0), "{stderr}");
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !group(pid).is_empty() && Instant::now() < deadline {
+    while group_alive(pid) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(group(pid), Vec::<u32>::new(), "processes left in the helper's group");
+    assert!(!group_alive(pid), "processes left in the helper's group:\n{}", leftovers(pid));
 }
 
 #[test]
@@ -368,199 +137,6 @@ fn a_second_helper_on_a_profile_in_use_is_refused() {
     assert!(stderr.contains("profile-locked:") && stderr.contains(&profile.display().to_string()), "{stderr}");
     session.send(&Request::Shutdown);
     assert_eq!(wait(&mut first).0, Some(0));
-}
-
-/// The test's side of a frame socket: it plays the display runtime, keeps
-/// each paint and when it came, and acks them while `ack` holds.
-struct Display {
-    paints: Arc<Mutex<Vec<(Instant, frame::Paint)>>>,
-    /// Descriptors that came beside the paints.
-    fds: Arc<Mutex<usize>>,
-    ack: Arc<AtomicBool>,
-}
-
-impl Display {
-    fn play(stream: UnixStream) -> Self {
-        let display = Self { paints: Arc::default(), fds: Arc::default(), ack: Arc::new(AtomicBool::new(true)) };
-        let (paints, fds, ack) = (display.paints.clone(), display.fds.clone(), display.ack.clone());
-        let mut bytes = Vec::new();
-        Hello { epoch: 0, pid: std::process::id(), classes: vec![romacs_browser_proto::frame_class()] }.record().encode_into(&mut bytes);
-        (&stream).write_all(&bytes).expect("the display's hello");
-        std::thread::spawn(move || {
-            let (mut decoder, mut buffer) = (Decoder::default(), vec![0u8; 16 << 10]);
-            loop {
-                let mut arrived = Vec::new();
-                match romacs_record::channel::receive(&stream, &mut buffer, &mut arrived) {
-                    Ok(0) | Err(_) => return,
-                    Ok(count) => decoder.push(&buffer[..count]),
-                }
-                *fds.lock().expect("fds") += arrived.len();
-                while let Some(record) = decoder.pop().expect("well-formed frames") {
-                    if record.class != FRAME_CLASS || record.kind != frame::PAINT {
-                        continue;
-                    }
-                    let paint = frame::Paint::decode(&record.payload).expect("a paint");
-                    if ack.load(Ordering::SeqCst) {
-                        let mut bytes = Vec::new();
-                        romacs_record::record::encode(paint.seq, FRAME_CLASS, frame::ACK, &frame::ack(paint.page, paint.seq), &mut bytes);
-                        let _ = (&stream).write_all(&bytes);
-                    }
-                    paints.lock().expect("paints").push((Instant::now(), paint));
-                }
-            }
-        });
-        display
-    }
-
-    fn count(&self) -> usize { self.paints.lock().expect("paints").len() }
-
-    /// The paints that came over the next SPAN.
-    fn over(&self, span: Duration) -> u32 {
-        let before = self.count();
-        std::thread::sleep(span);
-        u32::try_from(self.count() - before).unwrap_or(u32::MAX)
-    }
-
-    /// Wait, within the bound, for a paint after the COUNT-th.
-    fn after(&self, count: usize) {
-        let deadline = Instant::now() + BOUND;
-        while self.count() <= count {
-            assert!(Instant::now() < deadline, "no paint within {BOUND:?}");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    /// Say what the paints were, and check each is a DMA-BUF with an
-    /// explicit modifier in a fourcc the display named.
-    fn check(&self, formats: &[(u32, u64)]) {
-        let paints = self.paints.lock().expect("paints");
-        let first = &paints.first().expect("a paint").1;
-        let fourcc = String::from_utf8_lossy(&first.format.to_le_bytes()).into_owned();
-        println!("paint: {}x{} {fourcc} modifier {:#018x} planes {:?}", first.width, first.height, first.modifier, first.planes);
-        let planes: usize = paints.iter().map(|(_, paint)| paint.planes.len()).sum();
-        assert_eq!(*self.fds.lock().expect("fds"), planes, "a descriptor beside each plane");
-        for (_, paint) in paints.iter() {
-            assert_ne!(paint.modifier, formats::MOD_INVALID, "{paint:?}");
-            assert!(formats.contains(&(paint.format, paint.modifier)), "a format the display did not name: {paint:?}");
-            assert!(!paint.planes.is_empty() && paint.width > 0 && paint.height > 0, "{paint:?}");
-        }
-    }
-}
-
-/// The GPU the display side names, or a visible skip.
-fn gpu() -> Option<(u64, Vec<(u32, u64)>)> {
-    let found = formats::display();
-    if found.is_none() {
-        let _ = writeln!(std::io::stderr(), "skipped: no render node Vulkan samples DMA-BUFs on");
-    }
-    found
-}
-
-/// A page whose square slides back and forth while its URL ends in `#anim`.
-fn animation(dir: &Path) -> String {
-    let path = dir.join("anim.html");
-    let html = "<!doctype html><title>Animation</title><style>body{margin:0;background:white}\
-                #anim{position:absolute;left:20px;top:20px;width:80px;height:80px;background:#004080}\
-                #anim:target{animation:slide 1s linear infinite alternate}@keyframes slide{to{transform:translateX(400px)}}</style>\
-                <div id=anim></div>";
-    std::fs::write(&path, html).expect("fixture");
-    format!("file://{}#anim", path.display())
-}
-
-/// A framed helper staged in DIR, its display told of NODE and FORMATS, and
-/// ready; LAUNCH says which display it is left beside.
-fn framed(dir: &Path, runtime: &Runtime, (node, formats): &(u64, Vec<(u32, u64)>), x: Option<&DisplaySession>) -> (Child, Session, Display) {
-    let staged = staged(runtime, &dir.join("staged"));
-    let (child, mut session, frames) = spawn_with(&staged, &dir.join("profile"), &Launch { frames: true, x });
-    let display = Display::play(frames.expect("a frame socket"));
-    session.send(&Request::Display { render_node: *node, formats: formats.clone() });
-    session.until("Ready", |push| matches!(push, Push::Ready { .. }));
-    (child, session, display)
-}
-
-/// The count after `dropped=` in the helper's last words.
-fn dropped(stderr: &str) -> u64 {
-    stderr.lines().find_map(|line| line.strip_prefix("frames: ")).and_then(|line| line.split_once("dropped=")).and_then(|(_, n)| n.trim().parse().ok())
-        .unwrap_or_else(|| panic!("no frame counts in: {stderr}"))
-}
-
-#[test]
-fn a_framed_page_paints_at_its_rate_only_while_it_changes_and_shows() {
-    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
-    let dir = scratch("framed");
-    let (mut child, mut session, display) = framed(&dir, &runtime, &gpu, None);
-    let moving = animation(&dir);
-    session.send(&Request::Open { page: 1, url: moving.clone(), viewport: viewport(), hidden: false, load: 1 });
-    session.wait_for_load(1, 1);
-    display.after(0);
-    let rate = f64::from(display.over(Duration::from_secs(5))) / 5.0;
-    println!("animated: {rate:.2} paints/s at 120");
-    assert!(rate >= 30.0, "an animated page painted {rate:.2} a second");
-    display.check(&gpu.1);
-
-    session.send(&Request::Navigate { page: 1, url: fixture(&dir, "still.html", "Still"), load: 2 });
-    session.wait_for_load(1, 2);
-    std::thread::sleep(Duration::from_secs(1));
-    let still = display.over(Duration::from_secs(5));
-    println!("still: {still} paints over 5 s");
-    assert_eq!(still, 0);
-
-    session.send(&Request::Navigate { page: 1, url: moving, load: 3 });
-    session.wait_for_load(1, 3);
-    display.after(display.count());
-    session.send(&Request::Hidden { page: 1, hidden: true });
-    std::thread::sleep(Duration::from_millis(500));
-    let hidden = display.over(Duration::from_secs(5));
-    println!("hidden: {hidden} paints over 5 s");
-    assert_eq!(hidden, 0);
-
-    // Unacked, each paint waits out the bound and is dropped, and CEF goes on.
-    display.ack.store(false, Ordering::SeqCst);
-    session.send(&Request::Hidden { page: 1, hidden: false });
-    display.after(display.count());
-    let unacked = display.over(Duration::from_secs(3));
-    println!("unacked: {unacked} paints over 3 s");
-    assert!(unacked >= 10, "CEF stopped painting without acks: {unacked} in 3 s");
-    session.send(&Request::Shutdown);
-    let (code, stderr) = wait(&mut child);
-    println!("exit {code:?}: {stderr}");
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(dropped(&stderr) >= u64::from(unacked), "{stderr}");
-}
-
-#[test]
-fn a_framed_page_paints_beside_an_x_display() {
-    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
-    let dir = scratch("framed-x11");
-    let x = match romacs_infra::display::start_xvfb(&dir.join("xvfb")) {
-        Ok(x) => x,
-        Err(error) => return drop(writeln!(std::io::stderr(), "skipped: no private Xvfb: {error}")),
-    };
-    let (mut child, mut session, display) = framed(&dir, &runtime, &gpu, Some(&x));
-    session.send(&Request::Open { page: 1, url: animation(&dir), viewport: viewport(), hidden: false, load: 1 });
-    display.after(0);
-    let rate = f64::from(display.over(Duration::from_secs(2))) / 2.0;
-    let on = x.env().iter().find(|(name, _)| name == "DISPLAY").map_or("?", |(_, value)| value.as_str());
-    println!("beside X display {on}: {rate:.2} paints/s");
-    display.check(&gpu.1);
-    session.send(&Request::Shutdown);
-    let (code, stderr) = wait(&mut child);
-    println!("exit {code:?}: {stderr}");
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(rate >= 30.0, "{rate:.2} paints a second");
-}
-
-#[test]
-fn a_framed_helper_needs_its_display_first() {
-    let Some(runtime) = cef() else { return };
-    let dir = scratch("framed-display-first");
-    let staged = staged(&runtime, &dir.join("staged"));
-    let (mut child, mut session, _frames) = spawn_with(&staged, &dir.join("profile"), &Launch { frames: true, x: None });
-    session.send(&Request::Open { page: 1, url: "about:blank".into(), viewport: viewport(), hidden: false, load: 1 });
-    let (code, stderr) = wait(&mut child);
-    println!("exit {code:?}: {stderr}");
-    assert_eq!(code, Some(exit::INIT), "{stderr}");
-    assert!(stderr.contains("display-missing:"), "{stderr}");
 }
 
 /// The Chrome Web Store's "Add to Chrome" calls `chrome.webstorePrivate`,
@@ -664,38 +240,6 @@ fn text_commits_into_password_and_text_inputs() {
     assert_eq!(code, Some(0), "{stderr}");
 }
 
-/// A minimal single-response loopback HTTP server counting GET hits until `stop` is set.
-fn http_server(body: &'static str) -> (String, Arc<AtomicUsize>, Arc<AtomicBool>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("loopback listener");
-    listener.set_nonblocking(true).expect("nonblocking");
-    let port = listener.local_addr().expect("addr").port();
-    let hits = Arc::new(AtomicUsize::new(0));
-    let stop = Arc::new(AtomicBool::new(false));
-    let (hits_bg, stop_bg) = (Arc::clone(&hits), Arc::clone(&stop));
-    std::thread::spawn(move || {
-        while !stop_bg.load(Ordering::Acquire) {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    hits_bg.fetch_add(1, Ordering::SeqCst);
-                    let mut buf = [0u8; 1024];
-                    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
-                    let _ = stream.read(&mut buf);
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    let _ = stream.write_all(resp.as_bytes());
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(_) => break,
-            }
-        }
-    });
-    (format!("http://127.0.0.1:{port}/"), hits, stop)
-}
-
 #[test]
 fn close_during_bootstrap_keeps_helper_alive() {
     let Some(runtime) = cef() else { return };
@@ -765,61 +309,6 @@ fn reload_stop_and_history_during_bootstrap() {
     session.send(&Request::Shutdown);
     let (code, stderr) = wait(&mut child);
     stop.store(true, Ordering::Release);
-    assert_eq!(code, Some(0), "{stderr}");
-}
-
-fn http_response(status: &str, headers: &str, body: &str) -> String {
-    format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
-}
-
-/// Page 1 of a fresh helper in DIR, open at a document with BODY, loaded.
-fn page_with(dir: &Path, runtime: &Runtime, body: &str) -> (Child, Session) {
-    let staged = staged(runtime, &dir.join("staged"));
-    let (child, mut session) = spawn(&staged, &dir.join("profile"));
-    session.until("Ready", |push| matches!(push, Push::Ready { .. }));
-    let path = dir.join("page.html");
-    std::fs::write(&path, format!("<!doctype html><title>Asks</title>{body}")).expect("fixture");
-    session.send(&Request::Open { page: 1, url: format!("file://{}", path.display()), viewport: viewport(), hidden: false, load: 1 });
-    session.wait_for_load(1, 1);
-    (child, session)
-}
-
-fn evaluate_call(session: &mut Session, request: u64, expression: &str) { evaluate_on(session, 1, request, expression); }
-
-/// Evaluate EXPRESSION in PAGE as call REQUEST, as a user's gesture.
-fn evaluate_on(session: &mut Session, page: u64, request: u64, expression: &str) {
-    let params = serde_json::json!({ "expression": expression, "returnByValue": true, "userGesture": true }).to_string();
-    session.send(&Request::Call { page, request, method: "Runtime.evaluate".into(), params });
-}
-
-/// The value of call REQUEST, which must succeed.
-fn value_of(session: &mut Session, request: u64) -> serde_json::Value {
-    let Push::Reply { ok, result, .. } = session.until("the reply", |push| matches!(push, Push::Reply { request: r, .. } if *r == request)) else { unreachable!() };
-    assert!(ok, "{result}");
-    serde_json::from_str::<serde_json::Value>(&result).expect("JSON")["result"]["value"].clone()
-}
-
-/// The next prompt of page 1: its id and what it asks.
-fn next_prompt(session: &mut Session) -> (u64, Ask) {
-    let Push::Prompt { prompt, ask, .. } = session.until("a prompt", |push| matches!(push, Push::Prompt { page: 1, .. })) else { unreachable!() };
-    (prompt, ask)
-}
-
-/// EXPRESSION's value as call REQUEST, its one prompt answered OK with VALUES;
-/// what the prompt asked, and the value.
-fn answered(session: &mut Session, request: u64, expression: &str, ok: bool, values: &[&str]) -> (Ask, serde_json::Value) {
-    evaluate_call(session, request, expression);
-    let (prompt, ask) = next_prompt(session);
-    session.send(&Request::PromptReply { prompt, ok, values: values.iter().map(|v| (*v).to_owned()).collect() });
-    let Push::Reply { ok, result, .. } = session.until("the reply", |push| matches!(push, Push::Reply { request: r, .. } if *r == request)) else { unreachable!() };
-    assert!(ok, "{result}");
-    let value: serde_json::Value = serde_json::from_str(&result).expect("JSON");
-    (ask, value["result"]["value"].clone())
-}
-
-fn shut(mut child: Child, mut session: Session) {
-    session.send(&Request::Shutdown);
-    let (code, stderr) = wait(&mut child);
     assert_eq!(code, Some(0), "{stderr}");
 }
 
@@ -932,32 +421,6 @@ fn a_refused_download_is_canceled() {
     assert_eq!(session.evaluate(12, "1+1"), Some(serde_json::json!(2)), "the page lives on");
     stop.store(true, Ordering::Release);
     shut(child, session);
-}
-
-/// A loopback server whose download sends its first bytes of many, then
-/// holds on until `stop` is set. Each connection is its own: Chromium may
-/// open one ahead that asks nothing.
-fn http_trickle() -> (String, Arc<AtomicBool>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("loopback listener");
-    let port = listener.local_addr().expect("addr").port();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stopped = Arc::clone(&stop);
-    std::thread::spawn(move || {
-        for mut stream in listener.incoming().map_while(Result::ok) {
-            let stopped = Arc::clone(&stopped);
-            std::thread::spawn(move || {
-                let mut buf = [0u8; 4096];
-                if stream.read(&mut buf).unwrap_or(0) == 0 { return }
-                let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"slow.bin\"\r\nContent-Length: 1000000\r\n\r\n";
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(&[0u8; 1000]);
-                while !stopped.load(Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-            });
-        }
-    });
-    (format!("http://127.0.0.1:{port}/slow.bin"), stop)
 }
 
 #[test]
@@ -1158,32 +621,6 @@ fn a_popup_asks_and_blocks_as_any_page() {
     evaluate_on(&mut session, POPUP, 13, "document.title");
     assert_eq!(value_of(&mut session, 13), serde_json::json!("blocked"), "a popup outlives its opener");
     stop.store(true, Ordering::Release);
-    shut(child, session);
-}
-
-/// A popup starts hidden, so its first paints may come before the session
-/// binds a surface for it: shown, even a still one paints again.
-#[test]
-fn a_framed_popup_paints_once_shown() {
-    let (Some(runtime), Some(gpu)) = (cef(), gpu()) else { return };
-    let dir = scratch("framed-popup");
-    let (child, mut session, display) = framed(&dir, &runtime, &gpu, None);
-    let still = fixture(&dir, "still.html", "Still");
-    session.send(&Request::Open { page: 1, url: still.clone(), viewport: viewport(), hidden: false, load: 1 });
-    session.wait_for_load(1, 1);
-    evaluate_call(&mut session, 11, &format!("open({}, 'p', 'width=300,height=200') !== null", serde_json::json!(still)));
-    session.until("the popup", |push| matches!(push, Push::PopupOpened { page: POPUP, .. }));
-    session.wait_for_load(POPUP, 1);
-    std::thread::sleep(Duration::from_millis(500));
-    let popup_paints = || display.paints.lock().expect("paints").iter().filter(|(_, paint)| paint.page == POPUP).count();
-    let before = popup_paints();
-    session.send(&Request::Hidden { page: POPUP, hidden: false });
-    let deadline = Instant::now() + BOUND;
-    while popup_paints() <= before {
-        assert!(Instant::now() < deadline, "the shown popup never painted");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    display.check(&gpu.1);
     shut(child, session);
 }
 
