@@ -97,5 +97,29 @@
   (should-not (romacs-lint-binding-tests--draft
                "(defvar features) (defun trial () (let (features) (push 'a features) features))")))
 
+(defconst romacs-lint-binding-tests--incident
+  "(defun trial (forms) (let (features) (dolist (f forms) (push f features)) features))"
+  "The package linter's incident as a draft.")
+
+(defun romacs-lint-binding-tests--sources (sources &optional context)
+  "(FILE LEVEL) of each accumulator finding for SOURCES and CONTEXT."
+  (cl-loop for item across (plist-get (romacs-lint-sources sources context) :findings)
+           when (equal (plist-get item :rule) "special-accumulator")
+           collect (list (plist-get item :file) (plist-get item :level))))
+
+(ert-deftest romacs-lint-binding-sources-per-file ()
+  "Each source answers for its own cookie and declarations."
+  (let ((lexical (concat ";;; a.el --- a  -*- lexical-binding: t -*-\n" romacs-lint-binding-tests--incident))
+        (declares ";;; b.el --- b  -*- lexical-binding: t -*-\n(defvar features)\n"))
+    (should (equal (romacs-lint-binding-tests--sources (list (cons "a.el" lexical) (cons "b.el" declares)))
+                   '(("a.el" "hint"))))
+    (should (equal (romacs-lint-binding-tests--sources (list (cons "a.el" lexical)) (list (cons "b.el" declares)))
+                   '(("a.el" "hint"))))
+    (should-not (romacs-lint-binding-tests--sources
+                 (list (cons "d.el" (concat ";;; d.el --- d  -*- lexical-binding: nil -*-\n"
+                                            romacs-lint-binding-tests--incident)))))
+    (should-not (romacs-lint-binding-tests--sources
+                 (list (cons "c.el" (concat declares romacs-lint-binding-tests--incident)))))))
+
 (provide 'romacs-lint-binding-tests)
 ;;; romacs-lint-binding-tests.el ends here
