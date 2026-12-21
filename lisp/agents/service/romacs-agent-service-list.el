@@ -300,11 +300,22 @@ too big for one message, that it is stale, and they ask for what changed."
                                   (romacs-agent-service--refresh)))))))
 
 (defun romacs-agent-service--reconcile-ids ()
-  "Queue ids whose membership or summary changed outside the event stream."
-  (let* ((ids (romacs-agent-index-ids))
-         (list romacs-agent-service--list)
-         (texts (romacs-agent-service--list-texts list))
-         dirty)
+  "Queue ids whose membership or summary changed outside the event stream.
+The scan may wait: a service stopped or started again meanwhile is left
+alone, and no other check starts.  One that could not scan is due again."
+  (let ((list romacs-agent-service--list) (before romacs-agent-service--whole-at) (ids nil))
+    (setq romacs-agent-service--whole-at (float-time))
+    (unwind-protect (setq ids (ignore-error romacs-agent-store-unread (romacs-agent-index-ids)))
+      (when (and (not ids) (eq list romacs-agent-service--list))
+        (setq romacs-agent-service--whole-at before)))
+    (when (and ids list (eq list romacs-agent-service--list))
+      (romacs-agent-service--reconcile-with ids list))))
+
+(defun romacs-agent-service--reconcile-with (ids list)
+  "Queue what differs between LIST and the recorded IDS, a table, and the
+loaded sessions as they are now."
+  (let ((texts (romacs-agent-service--list-texts list))
+        dirty)
     (romacs-agent-summary--still)
     (maphash (lambda (id _) (puthash id t ids)) romacs-agent--sessions)
     (maphash (lambda (id _)

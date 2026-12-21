@@ -22,7 +22,7 @@
 (declare-function romacs--agent-rows-one "crates/romacs-vm/src/prims/agent_log.rs"
                   (root id))
 (declare-function romacs--agent-rows-ids "crates/romacs-vm/src/prims/agent_log.rs"
-                  (root prefix))
+                  (root prefix &optional unrecorded))
 (declare-function romacs--agent-rows-since "crates/romacs-vm/src/prims/agent_log.rs"
                   (root place))
 (declare-function romacs--agent-rows-requested "crates/romacs-vm/src/prims/agent_log.rs"
@@ -164,9 +164,20 @@ The scan can wait.  Read the live children after it returns."
   "All unloaded `romacs-agent' records newest first; with PARENT, its children."
   (mapcar #'romacs-agent-store--row-of (romacs-agent-index-unloaded parent)))
 
+(defun romacs-agent-index--read-ids (prefix &optional unrecorded)
+  "The answer of `romacs--agent-rows-ids' to PREFIX and UNRECORDED.
+Its scan may wait.  Signal `romacs-agent-store-unread' where this turn
+cannot wait for one and sessions came or went since the last."
+  (let ((ids (romacs--agent-rows-ids (romacs-agent--state-root) prefix unrecorded)))
+    (if (listp ids) ids
+      (signal 'romacs-agent-store-unread
+              (list (romacs-agent--state-root)
+                    "session ids cannot be looked up while a prompt or nested call waits; use a full id or try again")))))
+
 (defun romacs-agent-index-ids ()
-  "Hash table of all recorded session ids on disk, using `statx' only."
-  (let* ((ids (romacs--agent-rows-ids (romacs-agent--state-root) nil))
+  "Hash table of all recorded session ids on disk, using `statx' only.
+Its scan may wait (`romacs-agent-index--read-ids')."
+  (let* ((ids (romacs-agent-index--read-ids nil))
          (table (make-hash-table :test #'equal :size (length ids))))
     (dolist (id ids) (puthash id t table))
     table))
@@ -175,9 +186,11 @@ The scan can wait.  Read the live children after it returns."
   "Whether session directory DIR has a readable `manifest.json'."
   (file-readable-p (expand-file-name "manifest.json" dir)))
 
-(defun romacs-agent-index-prefixed-ids (short)
-  "Recorded session ids on disk beginning with SHORT, using `statx' only."
-  (romacs--agent-rows-ids (romacs-agent--state-root) short))
+(defun romacs-agent-index-prefixed-ids (prefix &optional unrecorded)
+  "Recorded session ids beginning with PREFIX, a string or a list of them.
+With UNRECORDED, those whose manifest is not written yet too.  One scan
+answers for every prefix, and may wait (`romacs-agent-index--read-ids')."
+  (romacs-agent-index--read-ids prefix unrecorded))
 
 (defun romacs-agent-index-now ()
   "Wall-clock (SEC . NSEC) stamp one second before now for startup watermarks."
@@ -236,8 +249,9 @@ is asked for (`romacs-agent-get').")
 listing has (`romacs-agent-listed-p'), as a table, in one asking.")
 
 (defvar romacs-agent-prefixed-ids #'romacs-agent-index-prefixed-ids
-  "When non-nil, a function of an id's short form (`romacs-agent--short'):
-the ids with a row that begin with it.")
+  "When non-nil, a function of ids' short forms (`romacs-agent--short'), a
+list, and whether to include sessions with no row yet: the ids that begin
+with one of them.  Its answer may wait.")
 
 (defvar romacs-agent-rows-since #'romacs-agent-index-since
   "When non-nil, a function of a place in the listing (nil for its end now):

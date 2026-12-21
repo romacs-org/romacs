@@ -19,6 +19,7 @@
 (require 'romacs-agent)
 (require 'romacs-agent-store)
 (require 'romacs-agent-index)
+(require 'romacs-agent-api)
 (require 'romacs-agent-summary)
 (require 'romacs-agent-board)
 (require 'romacs-agent-agy)
@@ -368,6 +369,27 @@
         (set-file-times (expand-file-name "status.json" d2) (seconds-to-time (+ disk-sec 10)))
         (should (equal (car (romacs-agent-index-since place))
                        '("bb000002-0000-4000-8000-000000000002")))))))
+
+(ert-deftest romacs-agent-index-prefix-lookup-follows-its-wait ()
+  (romacs-agent-index-tests--with-no-sqlite
+    (let ((old "aa000001-0000-4000-8000-000000000001") (new "aa000002-0000-4000-8000-000000000002"))
+      (romacs-agent-index-tests--seed root 1 'claude 'idle :id old :at 1700000010 :status "idle")
+      (should (equal (romacs-agent-api--prefixed "aa0000") (list old)))
+      ;; Recorded after a scan, found by the next.
+      (romacs-agent-index-tests--seed root 2 'claude 'idle :id new :at 1700000020 :status "idle")
+      (should (equal (sort (romacs-agent-api--prefixed "aa0000") #'string<) (list old new)))
+      (cl-letf (((symbol-function 'romacs--agent-rows-ids)
+                 (lambda (&rest _) (puthash "aa000003" t romacs-agent--sessions) (list old))))
+        ;; Loaded while the scan waited.
+        (should (equal (sort (romacs-agent-api--prefixed "aa0000") #'string<) (list old "aa000003"))))
+      (remhash "aa000003" romacs-agent--sessions)
+      ;; No scan where the turn cannot wait: said so, never none.
+      (cl-letf (((symbol-function 'romacs--agent-rows-ids) (lambda (&rest _) t)))
+        (should-error (romacs-agent-index-prefixed-ids "aa") :type 'romacs-agent-store-unread)
+        (should-error (romacs-agent-index-ids) :type 'romacs-agent-store-unread)
+        (should-error (romacs-agent-find "aa0000") :type 'romacs-agent-store-unread)
+        (cl-letf (((symbol-function 'romacs-agent-api--matching) (lambda (&rest _) (list old))))
+          (should (equal (romacs-agent-api--id "A title") old)))))))
 
 (ert-deftest romacs-agent-index-request-id-survives-loading ()
   (pcase-dolist (`(,current ,legacy) '(("client" nil) ("client" "old") (:null "old") (17 "old")))
