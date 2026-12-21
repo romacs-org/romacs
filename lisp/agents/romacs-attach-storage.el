@@ -236,15 +236,40 @@ failure is the copy's."
   "How long reading the clipboard, or comparing a file with it, may take
 before it is given up.")
 
+(defconst romacs-attach--darwin-clipboard
+  '("/usr/bin/osascript" "-l" "JavaScript" "-e"
+    "ObjC.import('AppKit')
+function run(argv) {
+    const board = $.NSPasteboard.generalPasteboard
+    const types = board.types
+    const png = types.containsObject('public.png')
+    if (!png && !types.containsObject('public.tiff')) return
+    if (!argv.length) return 'image/png'
+
+    let data = board.dataForType(png ? 'public.png' : 'public.tiff')
+    if (!png) {
+        const rep = $.NSBitmapImageRep.imageRepWithData(data)
+        data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}))
+    }
+    const file = $.NSFileHandle.fileHandleForWritingAtPath(argv[0])
+    file.writeData(data)
+    file.closeFile
+}")
+  "Probe pasteboard types only, or write PNG to the supplied staging file.")
+
 (defun romacs-attach-clipboard-image-type ()
-  "The MIME type to read the clipboard's image as, image/png when it is
-offered (a screenshot's own type), or nil when the clipboard holds none."
-  (when (executable-find "wl-paste")
+  "The MIME type to read the clipboard's image as, or nil for no image.
+Prefer PNG and convert macOS TIFF images to PNG when reading."
+  (cond
+   ((eq system-type 'darwin)
+    (ignore-errors
+      (car (member "image/png" (apply #'process-lines-ignore-status romacs-attach--darwin-clipboard)))))
+   ((executable-find "wl-paste")
     ;; The offer's types come from the compositor, not the clipboard's
     ;; owner; bounded all the same, as the command waits on them.
     (let ((types (process-lines-ignore-status "timeout" "1" "wl-paste" "--list-types")))
       (or (car (member "image/png" types))
-          (seq-find (lambda (type) (string-prefix-p "image/" type)) types)))))
+          (seq-find (lambda (type) (string-prefix-p "image/" type)) types))))))
 
 (defun romacs-attach--image-extension (type)
   "The file name extension of an image of MIME TYPE, with its dot."
@@ -316,7 +341,9 @@ compared with `cmp'."
                                 (romacs-attach--save-owned
                                  read directory (format-time-string (concat "clipboard-%Y-%m-%d_%H-%M-%S" extension)))))))))
     (romacs-attach--run
-     (list "sh" "-c" "exec wl-paste --type \"$1\" > \"$2\"" "sh" type read)
+     (if (eq system-type 'darwin)
+         (append romacs-attach--darwin-clipboard (list read))
+       (list "sh" "-c" "exec wl-paste --type \"$1\" > \"$2\"" "sh" type read))
      (lambda (ok)
        (let ((size (and ok (file-attribute-size (file-attributes read)))))
          (if (and size (> size 0))
