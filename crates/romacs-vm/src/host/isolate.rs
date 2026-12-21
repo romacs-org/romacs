@@ -15,6 +15,8 @@ use super::record::{Fact, building, gate, p_read};
 use super::store::set_blocking;
 use super::sys;
 
+mod footprint;
+
 /// FD nonblocking: a worker's inherited control socket.
 ///
 /// # Errors
@@ -619,13 +621,13 @@ pub fn thread_affinity(tid: i32) -> Option<(u32, u64)> {
 // HOST(pure): a process, user or system query
 pub fn thread_affinity(_tid: i32) -> Option<(u32, u64)> { None }
 
-/// PID's proportional set size, in kilobytes (`/proc/PID/smaps_rollup`);
-/// None once it is gone.
+/// PID's memory in kilobytes: its proportional set size on Linux, its
+/// physical footprint on macOS. None when there is no reading, the process
+/// gone or the system refusing; never a zero standing in for one.
 // HOST(pure): a process, user or system query
 #[must_use]
 pub fn process_pss(pid: i32) -> Option<u64> {
-    let rollup = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?;
-    rollup.lines().find_map(|line| line.strip_prefix("Pss:")?.split_whitespace().next()?.parse().ok())
+    footprint::kilobytes(pid)
 }
 
 /// Wait at GATE, a pipe's read end, until one byte arrives (true) or the
