@@ -269,12 +269,10 @@ reset."
         (and (numberp resets) (> resets now)))))
 
 (defun romacs-agent-watch--orphan-p (task)
-  "Whether TASK's parent was stopped or cancelled.  A parent no longer
-recorded anywhere orphans nothing: a root task's watches go on, and so do
-those of a settled parent's tasks, whose results wait for it."
+  "Whether TASK's recorded parent stopped, cancelled or settled."
   (when-let* ((parent (plist-get (romacs-agent-options task) :parent))
               (session (romacs-agent-get parent)))
-    (romacs-agent-watch--ended-p session)))
+    (romacs-agent-watch--stopped-p session)))
 
 (defun romacs-agent-watch--reassessment-p (watch &optional unit)
   "Whether WATCH is a Forge one-shot for UNIT, or any unit if omitted."
@@ -456,10 +454,13 @@ at once; report what changed."
 (add-hook 'romacs-agent-restored-hook #'romacs-agent-watch--restore)
 
 (defun romacs-agent-watch--settled (session event)
-  "SESSION was settled (EVENT): its watches end, as a stop's do.  One not
-loaded (`romacs-agent-settle-recorded') has its kept watches and their
-mark removed from its directory, never loaded for that."
+  "On settlement EVENT, retire SESSION's watches and delegated timers."
   (when (and (eq (plist-get event :type) 'settled) (romacs-agent-settled-p session) (romacs-agent-dir session))
+    (dolist (child (romacs-agent-children session))
+      (let* ((id (romacs-agent-id child))
+             (intervals (seq-filter (lambda (w) (plist-get w :interval)) (gethash id romacs-agent-watch--watches))))
+        (romacs-agent-watch--unschedule id)
+        (when intervals (romacs-agent-watch--forget id intervals))))
     (if (eq (gethash (romacs-agent-id session) romacs-agent--sessions) session)
         (romacs-agent-watch-stop session)
       (romacs-agent-watch--write session nil))))
@@ -665,7 +666,7 @@ default the whole file): entries new under it are sent to the task as they appea
 (an id: a line rewritten is not new), until stopped: a queue's \"To decide\" section wakes you as it fills. stop \
 true ends the watch named. Or tick an interval: interval (a name, unique on the task; again replaces it), \
 everySeconds (at least 60), prompt (sent to the task on each tick; a busy task's tick waits a period), maxTicks \
-(optional cap); it ends when the task or its parent stops. Watches outlive a Romacs restart."
+(optional cap); it ends when the task or its parent stops or settles. Watches outlive a Romacs restart."
  (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("unit" . "string") ("output" . "string")
                        ("file" . "string") ("section" . "string") ("interval" . "string")
                        ("everySeconds" . "integer") ("prompt" . "string") ("maxTicks" . "integer")

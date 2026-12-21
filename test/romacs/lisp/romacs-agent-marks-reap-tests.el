@@ -241,10 +241,10 @@ socket, as a supervisor's does."
       (should-not (gethash a romacs-agent-watch--watches))
       (should-not (file-exists-p (expand-file-name "watches.json" live-dir)))
       (should-not (romacs-agent-marks-reap-tests--marked-p a 'watches))
-      ;; Settled, it watches nothing more; its parent settled orphans none.
+      ;; Settlement also ends intervals delegated to a child.
       (should (romacs-agent-watch--stopped-p session))
       (let ((task (romacs-agent--make :id "t" :options (list :parent a))))
-        (should-not (romacs-agent-watch--orphan-p task)))
+        (should (romacs-agent-watch--orphan-p task)))
       ;; One not loaded: its kept watches go from its directory alone.
       (romacs-agent--write-json (expand-file-name "watches.json" cold-dir) [])
       (romacs-agent-mark b 'watches t)

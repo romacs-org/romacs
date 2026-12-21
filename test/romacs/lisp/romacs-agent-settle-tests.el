@@ -8,6 +8,7 @@
 (require 'romacs-agent)
 (require 'romacs-agent-log)
 (require 'romacs-agent-settle)
+(require 'romacs-agent-watch)
 
 (defmacro romacs-agent-settle-tests--with (&rest body)
   "Run BODY with a private root, a child and a controlled timer queue."
@@ -42,6 +43,33 @@
                 (lambda (_ _repeat fn &rest args)
                   (when (eq fn 'romacs-agent-settle--finish) (push (cons fn args) later)))))
        (unwind-protect (progn ,@body) (delete-directory dir t)))))
+
+(ert-deftest romacs-agent-settle-retires-delegated-timers ()
+  (dolist (driver '(codex claude agy))
+    (romacs-agent-settle-tests--with
+      (ignore write request drain)
+      (let ((romacs-agent-watch--schedules (make-hash-table :test #'equal))
+            (romacs-agent-watch--timer nil)
+            (romacs-agent-event-functions '(romacs-agent-watch--settled)))
+        (setf (romacs-agent-harness child) driver (romacs-agent-state root) 'idle
+              (romacs-agent-state child) 'idle)
+        (romacs-agent--index child)
+        (romacs-agent-watch--watch
+         (romacs-mcp--object "taskId" "child" "interval" "audit" "everySeconds" 600 "prompt" "Review"))
+        (romacs-agent-watch--schedule-tool
+         (romacs-mcp--object "action" "create" "taskId" "child" "everySeconds" 600 "prompt" "Check"))
+        (let ((saved (gethash "child" romacs-agent-watch--watches))
+              (jobs '((:unit "check.service") (:file "notes"))))
+          (should saved)
+          (should (gethash "child" romacs-agent-watch--schedules))
+          (should (romacs-agent-settle-recorded "root"))
+          (should-not (gethash "child" romacs-agent-watch--schedules))
+          (should-not (gethash "child" romacs-agent-watch--watches))
+          (should-not (file-exists-p (romacs-agent-watch--file child)))
+          ;; A pre-fix watch restored alongside unrelated file and unit watches.
+          (romacs-agent-watch--set child (append jobs saved) t)
+          (romacs-agent-watch--check-intervals (romacs-agent-watch--all) (+ (float-time) 700))
+          (should (equal (gethash "child" romacs-agent-watch--watches) jobs)))))))
 
 (ert-deftest romacs-agent-settle-user-only ()
   (romacs-agent-settle-tests--with

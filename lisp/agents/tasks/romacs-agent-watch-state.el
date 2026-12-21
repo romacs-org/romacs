@@ -35,15 +35,11 @@ TIME :ticks N :max-ticks MAX).  KEYS are the first words of the entries
 already there.  VERSION records the file last checked here and is kept only
 in memory.  TIME is a `float-time' the next tick is due; MAX may be nil.")
 
-(defun romacs-agent-watch--ended-p (session)
-  "Whether SESSION has been cancelled or explicitly stopped."
-  (or (romacs-agent-cancelled session)
-      (and (romacs-agent-stopped session) (not (romacs-agent-reaped-p session)))))
-
 (defun romacs-agent-watch--stopped-p (session)
-  "Whether SESSION's watches are over: it has been cancelled, explicitly
-stopped or settled (`romacs-agent-settled-p')."
-  (or (romacs-agent-watch--ended-p session) (romacs-agent-settled-p session)))
+  "Whether SESSION was cancelled, explicitly stopped or settled."
+  (or (romacs-agent-cancelled session)
+      (and (romacs-agent-stopped session) (not (romacs-agent-reaped-p session)))
+      (romacs-agent-settled-p session)))
 
 (defun romacs-agent-watch-unit (session)
   "Return SESSION's oldest watched unit, or nil if no unit is watched."
