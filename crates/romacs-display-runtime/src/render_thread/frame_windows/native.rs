@@ -12,6 +12,10 @@ use winit::window::{
 use crate::render_thread::state::ImeCursorArea;
 use romacs_display_protocol::{DeviceScale, SurfaceState};
 
+/// Whether a window is created to show what is behind it: on macOS only once
+/// a frame needs it (`GuiFrameNativeWindowState::show_behind`).
+pub(in crate::render_thread) const SHOWS_BEHIND: bool = !cfg!(target_os = "macos");
+
 /// Native window/surface state for a top-level GUI frame.
 pub(crate) struct GuiFrameNativeWindowState {
     pub window: Arc<dyn Window>,
@@ -24,6 +28,8 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
+    /// Whether the window shows what is behind it (`Self::show_behind`).
+    shows_behind: bool,
 }
 
 impl GuiFrameNativeWindowState {
@@ -43,6 +49,18 @@ impl GuiFrameNativeWindowState {
             height: surface_config.height,
             surface_config,
             scale_factor,
+            shows_behind: SHOWS_BEHIND,
+        }
+    }
+
+    /// Show what is behind the window, as a translucent frame needs, or
+    /// not. macOS draws the title bar on the window's own background: a
+    /// window made to show what is behind it has none, and the title would
+    /// lie over the windows below. Elsewhere the frame alone decides.
+    pub(in crate::render_thread) fn show_behind(&mut self, shows: bool) {
+        if cfg!(target_os = "macos") && self.shows_behind != shows {
+            self.window.set_transparent(shows);
+            self.shows_behind = shows;
         }
     }
 
