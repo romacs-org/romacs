@@ -71,6 +71,8 @@ pub use fs::output::{
 };
 #[cfg(target_os = "macos")]
 pub use fs::case_sensitive;
+#[cfg(target_os = "macos")]
+pub use fs::acl::{Acl, descriptor_acl, extended_acl_text, set_descriptor_acl, set_extended_acl};
 #[cfg(target_os = "linux")]
 pub use fs::{directory_flags, filesystem_type};
 
