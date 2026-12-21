@@ -403,9 +403,9 @@ Return :cause, :next and optional :guide strings in a plist, or nil."
                  args)))
 
 (defun romacs-debug-explain--expression (form)
-  "Return a single expression under a bounded set of simple wrappers.
+  "Return (EXPRESSION . BINDINGS) for a single call under simple wrappers.
 Decline when an initializer or earlier call could explain the failure."
-  (let ((depth 4))
+  (let ((depth 4) bindings)
     (while (and (> depth 0) (memq (car-safe form) '(progn let let*)))
       (setq depth (1- depth))
       (let* ((binding (not (eq (car form) 'progn)))
@@ -414,8 +414,8 @@ Decline when an initializer or earlier call could explain the failure."
         (when (and (eq (car-safe (car body)) 'setq)
                    (memq (nth 2 (car body)) '(nil t)) (null (nthcdr 3 (car body))))
           (setq body (cdr body)))
-        (setq form
-              (and (null (cdr body)) (null (nthcdr 8 vars))
+        (setq bindings (and binding (null (cdddr form)) vars)
+              form (and (null (cdr body)) (null (nthcdr 8 vars))
                    (cl-every (lambda (var)
                                (or (symbolp var)
                                    (romacs-debug-explain--simple-p (cadr var))
@@ -423,10 +423,19 @@ Decline when an initializer or earlier call could explain the failure."
                                         (romacs-debug-explain--simple-args-p (cdadr var)))))
                              vars)
                    (car body)))))
-    form))
+    (cons form bindings)))
 
-(defun romacs-debug-explain--lookup (form)
-  "Describe the callback operand of FORM without evaluating it."
+(defun romacs-debug-explain--plist-state (bindings var key)
+  "Describe KEY only in a single literal initializer for VAR in BINDINGS."
+  (pcase bindings
+    (`((,name (quote ,items)))
+     (when (and (eq name var) (listp items) (null (nthcdr 32 items))
+                (proper-list-p items) (zerop (% (length items) 2)))
+       (cond ((not (plist-member items key)) " The literal plist omits this key.")
+             ((null (plist-get items key)) " The literal plist explicitly sets this key to nil."))))))
+
+(defun romacs-debug-explain--lookup (form bindings)
+  "Describe the callback operand of FORM and its BINDINGS without evaluation."
   (when (and (memq (car-safe form) '(funcall apply))
              (romacs-debug-explain--simple-args-p (cddr form)))
     (pcase (cadr form)
@@ -436,8 +445,9 @@ Decline when an initializer or earlier call could explain the failure."
                    (source (romacs-debug-explain--name var)))
          (list :cause "The function to call was nil."
                :site (format "%s via (plist-get %s %s)" (car form) source field)
-               :next (format "Check %s in %s. The %s callback lookup must return a function."
-                             field source (car form))
+               :next (format "Check %s in %s.%s The %s callback lookup must return a function."
+                             field source (or (romacs-debug-explain--plist-state bindings var key) "")
+                             (car form))
                :guide "plist-get")))
       ((and (pred symbolp) var)
        (when-let* ((name (romacs-debug-explain--name var)))
@@ -506,7 +516,8 @@ CALLER and CALLER-ARGS describe the immediate calling frame."
              (ignore-errors
                (cond
                 ((and evalp (equal err '(void-function nil)))
-                 (romacs-debug-explain--lookup (romacs-debug-explain--expression (car args))))
+                 (let ((context (romacs-debug-explain--expression (car args))))
+                   (romacs-debug-explain--lookup (car context) (cdr context))))
                 ((and (eq caller 'mapconcat) (eq callee 'romacs--concat-list)
                       (eq (car err) 'wrong-type-argument) (eq (cadr err) 'sequencep))
                  (romacs-debug-explain--mapconcat args (nth 2 err)))
@@ -515,7 +526,7 @@ CALLER and CALLER-ARGS describe the immediate calling frame."
                               (if (and (eq caller 'eval) (eq (car err) 'wrong-type-argument)
                                        (null (nth 2 err)) (equal args '(nil)))
                                   (romacs-debug-explain--nil-input
-                                   callee (romacs-debug-explain--expression (car caller-args)))
+                                   callee (car (romacs-debug-explain--expression (car caller-args))))
                                 (romacs-debug-explain--caller err callee caller caller-args))))
                    (plist-put hint :next next))))))
         hint)))

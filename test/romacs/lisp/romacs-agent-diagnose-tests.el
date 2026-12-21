@@ -487,4 +487,15 @@ error and its diagnosis as they were, within their size."
       (should-not (string-search "matches argument" (plist-get data :likelyCause)))
       (should (string-search "elements inside" (plist-get data :nextStep))))))
 
+(ert-deftest romacs-agent-diagnose-tests-literal-callback-key ()
+  (dolist (case '((" '(:done nil)" . "explicitly sets")
+                  (" '(:other nil)" . "omits")
+                  (" (list :done nil)" . nil)))
+    (let* ((code (format "(let ((opts%s)) (funcall (plist-get opts :done) nil))" (car case)))
+           (next (plist-get (nth 2 (romacs-agent-diagnose-tests--eval code)) :nextStep)))
+      (should (string-search ":done in opts" next))
+      (if (cdr case)
+          (should (string-search (cdr case) next))
+        (should-not (string-search "literal plist" next))))))
+
 ;;; romacs-agent-diagnose-tests.el ends here
