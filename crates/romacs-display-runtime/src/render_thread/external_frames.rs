@@ -111,7 +111,11 @@ impl RenderApp {
         let frames = &mut self.external_frames;
         frames.generation += 1;
         let (device, queue) = ((*gpu.device).clone(), (*gpu.queue).clone());
+        #[cfg(target_os = "linux")]
         let display = romacs_dmabuf::display(&device).map(|display| (display.render_node, display.formats));
+        // No DMA-BUF is imported here: the browser is told of no display.
+        #[cfg(not(target_os = "linux"))]
+        let display = None;
         frames.shared.set_gpu(Some(Gpu { device, queue, generation: frames.generation }));
         self.comms.tell(crate::thread_comm::Fact::BrowserDisplay(display));
     }

@@ -2,8 +2,8 @@
 //!
 //! A stream is a socket to one peer: the browser helper's frame socket, or
 //! one Lisp connected (`romacs-surface-connect-stream`). Each attached
-//! stream has its own import thread, whose hello offers two classes and
-//! which reads whichever the peer sends:
+//! stream has its own import thread, whose hello offers the classes below
+//! and which reads whichever the peer sends:
 //!
 //! - `browser-frames` ([`romacs_browser_proto::FRAME_CLASS`]): the
 //!   helper's accelerated paints of a page, as DMA-BUF planes, its popup
@@ -27,18 +27,23 @@
 //! sees one.
 //!
 //! A page's popup widget comes as paints of its own, at its place in the
-//! view, acked the same way, and a hide when it closes: [`popup`] draws it
+//! view, acked the same way, and a hide when it closes: `popup` draws it
 //! over the page's texture and keeps the view under it, so a hide shows
 //! the page again at once.
+//!
+//! DMA-BUFs are imported on Linux alone. Elsewhere the hello offers only
+//! `surface-frames`, and a DMA-BUF paint is read with its descriptors,
+//! which close, then acked as dropped: shared memory is the one way in.
 
 mod importer;
+#[cfg(target_os = "linux")]
 mod popup;
 mod reader;
 mod regions;
 mod shared;
 
 pub(crate) use shared::{Binding, Gpu, Install, Key, Shared, StreamId};
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 use shared::lock;
 
 use std::os::unix::net::UnixStream;
@@ -61,10 +66,10 @@ static DROPPED: AtomicU64 = AtomicU64::new(0);
 /// thread: sampled twice they give the paints per second.
 pub fn paint_counts() -> (u64, u64) { (IMPORTED.load(Ordering::Relaxed), DROPPED.load(Ordering::Relaxed)) }
 
-/// The stream the tests' peers paint on, and their producer KEY.
-#[cfg(any(test, feature = "browser-testing"))]
+/// The stream the browser tests' peers paint on, and their producer KEY.
+#[cfg(all(target_os = "linux", any(test, feature = "browser-testing")))]
 const STREAM: StreamId = StreamId(1);
-#[cfg(any(test, feature = "browser-testing"))]
+#[cfg(all(target_os = "linux", any(test, feature = "browser-testing")))]
 fn key(producer: u64) -> Key { Key { stream: STREAM, producer } }
 
 /// The ack a paint gets, in its class.
@@ -153,11 +158,11 @@ fn ack_of(event: &Event) -> Option<Ack> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
 #[cfg(test)]
 mod shm_tests;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) mod helper_tests;
-#[cfg(any(test, feature = "browser-testing"))]
+#[cfg(all(target_os = "linux", any(test, feature = "browser-testing")))]
 pub mod testing;

@@ -41,8 +41,11 @@ pub(super) enum Event {
     Invalid(Option<(u64, u64)>, String),
 }
 
-/// The classes a frame socket's display speaks, in its hello.
-pub(super) fn classes() -> Vec<ClassRange> { vec![surface_class(), frame_class()] }
+/// The classes a frame socket's display speaks, in its hello: the
+/// browser's only where its DMA-BUFs are imported.
+pub(super) fn classes() -> Vec<ClassRange> {
+    if cfg!(target_os = "linux") { vec![surface_class(), frame_class()] } else { vec![surface_class()] }
+}
 
 pub(super) struct Reader<'a> {
     stream: &'a UnixStream,
