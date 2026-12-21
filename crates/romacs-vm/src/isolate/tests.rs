@@ -1,9 +1,10 @@
 //! Frames over a real worker socket.
-use super::peer::{FLAG_SEALED, PACKET, Received};
+use super::peer::{FLAG_REGION, FLAG_SEALED, FROZEN_LIMIT, HELLO_LIMIT, PACKET, Received, WIRE, Wire, wire};
 #[cfg(target_os = "linux")]
 use super::peer::Report;
 use super::*;
 use crate::frozen::INLINE_LIMIT;
+use std::sync::Arc;
 
 fn packet(kind: Kind, generation: u64, flags: u8, body: &[u8]) -> Vec<u8> {
     let mut packet = vec![kind as u8];
@@ -59,21 +60,141 @@ fn wire_generations_must_fit_a_nonnegative_fixnum() {
 }
 
 #[test]
-fn text_packets_must_fit_inline_and_carry_no_flags_or_descriptor() {
+fn text_packets_must_fit_their_limit_and_carry_no_stray_flags_or_descriptor() {
     let (receiver, sender) = crate::host::socketpair().unwrap();
     let mut peer = Peer::new(receiver);
-    let extra_byte = vec![b'x'; INLINE_LIMIT + 1];
+    // Darwin's datagrams cannot carry these whole: no peer can send them there.
     #[cfg(target_os = "linux")]
-    let truncated = vec![b'x'; PACKET];
+    {
+        let extra_byte = vec![b'x'; INLINE_LIMIT + 1];
+        let truncated = vec![b'x'; PACKET];
+        assert_refused(&mut peer, &sender, &packet(Kind::Text, 0, 0, &extra_byte), None, "inline limit");
+        assert_refused(&mut peer, &sender, &packet(Kind::Text, 0, 0, &truncated), None, "larger than its buffer");
+    }
+    let over = crate::host::packet_region(&[b'x'; INLINE_LIMIT + 1]).unwrap();
+    let over_len = ((INLINE_LIMIT + 1) as u64).to_le_bytes();
     for (body, flags, fd, reason) in [
-        (extra_byte.as_slice(), 0, None, "inline limit"),
-        #[cfg(target_os = "linux")]
-        (truncated.as_slice(), 0, None, "larger than its buffer"),
-        (b"text", FLAG_SEALED, None, "must be inline"),
-        (b"text", 0, Some(sender.as_fd()), "must be inline"),
+        (b"text".as_slice(), FLAG_SEALED, None, "must be inline or a region"),
+        (b"text", FLAG_SEALED | FLAG_REGION, None, "flags"),
+        (b"text", 0, Some(sender.as_fd()), "must be inline or a region"),
+        (&over_len, FLAG_REGION, Some(over.as_fd()), "exceeds its kind's limit"),
+        (&over_len, FLAG_REGION, None, "without one descriptor"),
     ] {
         assert_refused(&mut peer, &sender, &packet(Kind::Text, 0, flags, body), fd, reason);
     }
+}
+
+/// What PAYLOAD of KIND arrives as at another peer, sent by a peer
+/// dropped, with its socket, before the frame is read.
+fn crossed(kind: Kind, payload: &Payload) -> Payload {
+    let (receiver, sender) = crate::host::socketpair().unwrap();
+    let mut peer = Peer::new(receiver);
+    Peer::new(sender).send(kind, 3, payload, Delivery::Now).unwrap();
+    assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame));
+    let frame = peer.inbox.pop_front().unwrap();
+    assert_eq!((frame.kind, frame.generation), (kind, 3));
+    frame.payload
+}
+
+fn crossed_text(kind: Kind, text: String) {
+    match crossed(kind, &Payload::Text(text.clone())) {
+        Payload::Text(got) => assert_eq!(got, text),
+        _ => panic!("{} frame of {} bytes did not arrive as text", kind.name(), text.len()),
+    }
+}
+
+fn crossed_frozen(bytes: &[u8]) -> Arc<Vec<u8>> {
+    match crossed(Kind::Message, &Payload::Frozen(Backing::Inline(Arc::new(bytes.to_vec())))) {
+        Payload::Frozen(Backing::Inline(got)) => got,
+        _ => panic!("a frozen frame of {} bytes did not arrive as private bytes", bytes.len()),
+    }
+}
+
+#[test]
+fn one_packet_up_to_the_budget_and_a_region_past_it() {
+    let at = |len| Payload::Text("x".repeat(len));
+    for budget in [1024, PACKET] {
+        let fits = at(budget - 10);
+        let over = at(budget - 9);
+        assert!(matches!(wire(Kind::Hello, &fits, budget).unwrap(), Wire::Packet { flags: 0, fd: None, body } if body.len() == budget - 10));
+        assert!(matches!(wire(Kind::Hello, &over, budget).unwrap(), Wire::Region(body) if body.len() == budget - 9));
+        let frozen = Payload::Frozen(Backing::Inline(Arc::new(vec![0; budget - 9])));
+        assert!(matches!(wire(Kind::Message, &frozen, budget).unwrap(), Wire::Region(_)));
+    }
+    let sealed = Payload::Frozen(Backing::Sealed(Arc::new(std::fs::File::open("/dev/null").unwrap())));
+    assert!(matches!(wire(Kind::Result, &sealed, 0).unwrap(), Wire::Packet { flags: FLAG_SEALED, fd: Some(_), .. }));
+    assert!(matches!(wire(Kind::Text, &at(INLINE_LIMIT + 1), WIRE), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
+    assert!(matches!(wire(Kind::Hello, &at(HELLO_LIMIT + 1), WIRE), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
+    let huge = Payload::Frozen(Backing::Inline(Arc::new(vec![0; FROZEN_LIMIT + 1])));
+    assert!(matches!(wire(Kind::Job, &huge, WIRE), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
+}
+
+#[test]
+fn text_hello_and_frozen_frames_cross_at_every_size() {
+    for len in [0, WIRE.min(INLINE_LIMIT) - 10, WIRE.min(INLINE_LIMIT) - 9, INLINE_LIMIT] {
+        crossed_text(Kind::Text, "t".repeat(len));
+    }
+    for len in [WIRE - 9, PACKET, HELLO_LIMIT] {
+        crossed_text(Kind::Hello, "h".repeat(len));
+    }
+    for len in [1, WIRE - 10, WIRE - 9, INLINE_LIMIT, 131_073] {
+        let bytes: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        assert_eq!(*crossed_frozen(&bytes), bytes);
+    }
+}
+
+/// A region frame's bytes are private once read: forwarded after its
+/// sender and its region are gone, they arrive whole.
+#[test]
+fn a_frozen_region_forwards_after_its_sender_is_gone() {
+    let bytes: Vec<u8> = (0..100_000_u32).map(|i| (i % 253) as u8).collect();
+    let first = crossed_frozen(&bytes);
+    assert_eq!(*crossed_frozen(&first), bytes);
+}
+
+#[test]
+fn malformed_region_frames_are_refused_or_unreadable() {
+    let (receiver, sender) = crate::host::socketpair().unwrap();
+    let mut peer = Peer::new(receiver);
+    let region = crate::host::packet_region(&[7; 64]).unwrap();
+    let past_end = 1_000_000_u64.to_le_bytes();
+    let unsealed = std::fs::File::open("/dev/null").unwrap();
+    for (kind, flags, body, fd, reason) in [
+        (Kind::Message, FLAG_SEALED | FLAG_REGION, [0; 8], None, "flags"),
+        (Kind::Message, 4, [0; 8], None, "flags"),
+        (Kind::Bye, FLAG_REGION, [0; 8], Some(region.as_fd()), "without a payload"),
+        (Kind::Hello, FLAG_SEALED, [0; 8], None, "must be inline or a region"),
+        (Kind::Hello, FLAG_REGION, ((HELLO_LIMIT + 1) as u64).to_le_bytes(), Some(region.as_fd()), "exceeds its kind's limit"),
+        (Kind::Text, FLAG_REGION, 64_u64.to_le_bytes(), Some(unsealed.as_fd()), "unreadable"),
+    ] {
+        assert_refused(&mut peer, &sender, &packet(kind, 0, flags, &body), fd, reason);
+    }
+    for (body, fd, reason) in [
+        (past_end.as_slice(), Some(region.as_fd()), "unreadable"),
+        (&((FROZEN_LIMIT + 1) as u64).to_le_bytes(), Some(region.as_fd()), "exceeds its kind's limit"),
+        (&past_end, None, "without one descriptor"),
+        (&past_end[..4], Some(region.as_fd()), "without its length"),
+        (&64_u64.to_le_bytes(), Some(unsealed.as_fd()), "unreadable"),
+    ] {
+        crate::host::send_packet(sender.as_fd(), &packet(Kind::Result, 5, FLAG_REGION, body), fd, || Ok(false)).unwrap();
+        assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame));
+        let frame = peer.inbox.pop_front().unwrap();
+        assert!(matches!(frame.payload, Payload::Unreadable(got) if got.contains(reason)), "{reason}");
+    }
+}
+
+/// A region the peer can still write is never sealed data, whatever
+/// the frame's flags claim.
+#[test]
+fn a_region_sent_as_sealed_is_refused_at_its_read() {
+    let (receiver, sender) = crate::host::socketpair().unwrap();
+    let mut peer = Peer::new(receiver);
+    let region = crate::host::packet_region(&[7; 64]).unwrap();
+    crate::host::send_packet(sender.as_fd(), &packet(Kind::Message, 1, FLAG_SEALED, &[]), Some(region.as_fd()), || Ok(false)).unwrap();
+    peer.receive(&mut |_| unreachable!()).unwrap();
+    let Payload::Frozen(Backing::Sealed(file)) = peer.inbox.pop_front().unwrap().payload else { panic!("not a sealed frame") };
+    let error = crate::host::read_sealed(&file).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
 }
 
 #[test]
@@ -110,14 +231,17 @@ fn a_worker_text_reply_waits_for_socket_space() {
         crate::host::recv_packet(parent.as_fd(), PACKET).unwrap().unwrap();
     }
     let sent = result.recv_timeout(Duration::from_secs(5));
-    let reply = crate::host::recv_packet(parent.as_fd(), PACKET);
+    let mut parent = Peer::new(parent);
+    let reply = parent.receive(&mut |_| unreachable!());
+    let frame = parent.inbox.pop_front();
     drop(parent);
     worker.join().unwrap();
     assert_eq!(was_waiting, Err(RecvTimeoutError::Timeout));
     assert_eq!(sent, Ok(true));
-    let (bytes, fds) = reply.unwrap().unwrap();
-    assert!(fds.is_empty());
-    assert_eq!(bytes, packet(Kind::Text, 17, 0, &[b'y'; INLINE_LIMIT]));
+    assert!(matches!(reply.unwrap(), Received::Frame));
+    let frame = frame.unwrap();
+    assert_eq!((frame.kind, frame.generation), (Kind::Text, 17));
+    assert!(matches!(frame.payload, Payload::Text(text) if text == "y".repeat(INLINE_LIMIT)));
 }
 
 /// A peer that dies with a frame of ours unread: the reset comes first,
@@ -145,20 +269,4 @@ fn a_peer_dead_with_our_frame_unread_still_delivers_its_last_frames() {
 fn disconnected_datagram_is_a_dead_peer() {
     let error = std::io::Error::from_raw_os_error(libc::EDESTADDRREQ);
     assert!(matches!(peer::send_error(&error), FreezeError::PeerGone));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_large_packet_keeps_its_exact_length_and_rejects_an_oversized_span() {
-    let (receiver, sender) = crate::host::socketpair().unwrap();
-    let bytes = vec![42; 131_073];
-    crate::host::send_packet(sender.as_fd(), &bytes, None, || Ok(false)).unwrap();
-    let (got, fds) = crate::host::recv_packet(receiver.as_fd(), PACKET).unwrap().unwrap();
-    assert_eq!(got, bytes);
-    assert!(fds.is_empty());
-    let region = romacs_record::RegionWriter::create(8).unwrap();
-    let mut invalid = [0xff; 9];
-    invalid[0] = 0;
-    crate::host::send_packet(sender.as_fd(), &invalid, Some(region.fd()), || Ok(false)).unwrap();
-    assert!(crate::host::recv_packet(receiver.as_fd(), PACKET).is_err());
 }
