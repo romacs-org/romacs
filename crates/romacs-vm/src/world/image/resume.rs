@@ -28,7 +28,16 @@ pub fn capture(vm: &Vm, file: std::fs::File, key: [u8; 32], budget: Duration, mu
     }
     arena::open_save()?;
     let _closing = Closing;
+    // After adoption ordinary allocations can go to the platform heap.
+    // Probe the same routing as the copy, and report errors outside it.
+    let routed = {
+        let _routing = arena::Routing::begin().ok_or("no save arena")?;
+        let probe = Box::new(0_u8);
+        arena::holds_save_address(std::ptr::from_ref(&*probe).addr())
+    };
+    if !routed { return Err("session capture requires the arena allocator".into()); }
     let fields = snapshot(vm, key, budget, &mut cancel)?;
+    if !arena::holds_save_address(fields.root) { return Err("session root outside save arena".into()); }
     if cancel() { return Err("cancelled before write".into()); }
     // UNSAFE(only the copier knows that the root is a settled VM in the save arena)
     // SAFETY: snapshot boxed the complete root under Routing and nothing
@@ -78,4 +87,14 @@ pub fn restore(key: &[u8; 32]) -> Result<Vm, String> {
 #[must_use]
 pub fn cons_slots(vm: &Vm) -> (usize, usize) {
     (vm.conses.len(), vm.conses.unused())
+}
+
+/// The library test binary, unlike the live image fixture, uses the system
+/// allocator. Opening an arena would not route its allocations there.
+#[test]
+fn refuses_capture_without_the_arena_allocator() {
+    assert!(!arena::serves_heap());
+    let file = tempfile::tempfile().unwrap();
+    let result = capture(&Vm::new(), file, [1; 32], Duration::ZERO, || false);
+    assert_eq!(result.unwrap_err(), "session capture requires the arena allocator");
 }
