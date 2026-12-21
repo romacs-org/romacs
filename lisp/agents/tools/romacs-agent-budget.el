@@ -16,6 +16,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-call)
 
 (defcustom romacs-agent-eval-budget 0
   "Milliseconds an agent's `romacs_eval' may run before it is quit, as
@@ -36,17 +37,6 @@ more. budgetMs")
      "a call that waits in it answers only once the wait ends, and an agent call's \
 budgetMs quits it: start a timer (run-at-time), a process sentinel or a worker VM \
 \(isolate-spawn) and return")
-
-(put 'make-thread 'romacs-lint-hint
-     "For CPU work bind future to (isolate-spawn '(lambda (xs offset) (+ offset (apply #'+ xs))) xs offset). \
-Pass a quoted lambda and its snapshot arguments separately, never a closure or live buffer. \
-Prefer a self-contained loop. Put :require '(feature) after arguments for libraries. Test cold startup. \
-In batch tests pump isolate-poll or await the future. With lexical binding this returns the future and calls back on the submitting VM: \
-(isolate-on-done future (lambda (done) (funcall callback (thaw (isolate-await done)))))")
-
-(put 'thread-join 'romacs-lint-hint
-     "For a worker future use isolate-on-done to return immediately. \
-Call isolate-await inside the callback and thaw a result before modifying it.")
 
 (put 'accept-process-output 'romacs-lint-hint
      "If polling for completion in an interactive command, return the process \

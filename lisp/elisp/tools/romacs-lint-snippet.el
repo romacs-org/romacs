@@ -26,8 +26,8 @@
     (format "Got %d arguments, expected %s%s." argc (romacs-call-range arity)
             (if args (format " for %S" (cons name args)) ""))))
 
-(defun romacs-lint-snippet--missing (name)
-  "Suggest a public API for unresolved NAME after exact guidance."
+(defun romacs-lint-snippet--guidance (name)
+  "Return specific guidance for unresolved NAME, if available."
   (or (romacs-lint--call-hint name)
       (and (string-match-p "\\`\\(?:romacs-\\)?\\(?:async\\|worker\\|isolate\\)\\(?:-\\|\\'\\)"
                            (symbol-name name))
@@ -36,7 +36,11 @@
                                                      (zero-or-more (+ alpha) "-"))
                                "session" (or "-" eos))
                            (symbol-name name))
-           (get 'romacs-agent-list 'romacs-lint-discovery))
+           (get 'romacs-agent-list 'romacs-lint-discovery))))
+
+(defun romacs-lint-snippet--missing (name)
+  "Suggest a public API for unresolved NAME after exact guidance."
+  (or (romacs-lint-snippet--guidance name)
       "Unknown to the lint worker. Check the name or library. With full access, include the name in image to check the live session."))
 
 (defun romacs-lint-snippet--call (event own targets live emit)
@@ -61,11 +65,11 @@
                  (romacs-lint-snippet--arity-message name argc arity local)))
       (unless (gethash name targets)
         (when-let* ((text (romacs-lint--obsolete name))) (funcall emit "obsolete" "warning" name text))
-        (when-let* ((text (romacs-lint--call-hint name))) (funcall emit "owner-hint" "hint" name text)))))))
+        (when-let* ((text (romacs-lint--call-hint name local))) (funcall emit "owner-hint" "hint" name text)))))))
 
 (defun romacs-lint-snippet--form (form own targets live emit)
   "Check FORM with OWN, TARGETS and LIVE signatures, passing findings to EMIT."
-  (romacs-lint-modules-check-accessors form emit)
+  (romacs-lint-modules-check-top-level form own emit)
   (let ((events (condition-case nil
                     (romacs-lint-modules-events form own)
                   (wrong-type-argument
@@ -78,8 +82,7 @@
       (pcase (car event)
         ((or 'call 'function) (romacs-lint-snippet--call event own targets live emit))
         ('draft-call
-         (romacs-lint-modules-process-buffer (cadr event) (nth 2 event) own emit)
-         (romacs-lint-modules-worker-call (cadr event) own emit))
+         (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit))
         ('unexpanded
          (romacs-lint-modules-process-buffer (nth 2 event) (nth 3 event) own emit)
          (setq opaque t)
@@ -87,7 +90,7 @@
     (when (and name (not opaque))
       (when-let* ((calls (romacs-lint--inner-callees events))
                   ((not (cl-some (lambda (fn) (gethash fn own)) calls)))
-                  (hint (romacs-lint--worker-hint name (list (cons name calls)))))
+                  (hint (romacs-lint--worker-hint form (list (cons name calls)))))
         (funcall emit "worker-candidate" "hint" name hint)))))
 
 (defun romacs-lint-snippet--extra (form own)

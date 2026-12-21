@@ -3,27 +3,13 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A lint that asks the running machine instead of guessing.  It loads
-;; each file it is given, expands every form with the macros now defined,
-;; and holds what the code names to what the machine has:
+;; Trusted file checks load libraries and expand forms on the target VM.
+;; Draft and package checks share the reader and walker without doing either.
 ;;
-;;   error    a file that does not read or load; a call to a function
-;;            nothing defines; a call with a number of arguments the
-;;            function does not take; a `declare-function' that is not
-;;            true (its file does not define the function, or its
-;;            argument list is not the function's).
-;;   warning  a free variable; an unused lexical variable; an obsolete
-;;            function; a missing or nil `lexical-binding' cookie; a
-;;            docstring line over 80 columns; a string that pins a line
-;;            of a file of this repository; in Romacs's own Lisp, a
-;;            public definition or a command with no docstring; a name
-;;            of another subsystem's `--' internals or of a higher layer
-;;            (`romacs-lint-modules', which also gives as an error a
-;;            `require' cycle among Romacs's own files).
-;;   hint     what the machine offers instead: a `romacs-lint-hint' the
-;;            owner of a better path put on the function called, work
-;;            that reaches no state and so can run in a worker, a
-;;            `cl-defstruct' whose layout left its base's.
+;; Errors identify read and load failures, invalid calls and declarations,
+;; and dependency cycles.  Warnings cover variable use, obsolete calls,
+;; documentation, line pins and subsystem boundaries.  Hints suggest native
+;; APIs, worker experiments for stateless traversals and struct repairs.
 ;;
 ;; The owner of a faster path declares it beside its definition:
 ;;
@@ -84,21 +70,8 @@ default `romacs-lint--binders'."
 (defvar romacs-lint--unexpanded nil
   "Draft definition table, or nil when walking expanded code.")
 
-(defun romacs-lint--guards (condition &optional negated)
-  "What CONDITION being true establishes: (function . F) for (fboundp \\='F),
-(variable . V) for (boundp \\='V).  With NEGATED, what its being false does."
-  (pcase condition
-    (`(,(or 'not 'null) ,inner) (romacs-lint--guards inner (not negated)))
-    (`(,(or 'fboundp 'functionp) (,(or 'quote 'function) ,(and name (pred symbolp))))
-     (unless negated (list (cons 'function name))))
-    (`(boundp (quote ,(and name (pred symbolp))))
-     (unless negated (list (cons 'variable name))))
-    ((or `(process-buffer ,proc) `(buffer-live-p (process-buffer ,proc)))
-     (and romacs-lint--unexpanded (not negated) (symbolp proc) (list (cons 'process-buffer proc))))
-    ;; All of an `and' hold when it is true, none of an `or' when it is false.
-    (`(,(and head (or 'and 'or)) . ,conditions)
-     (and (eq (eq head 'or) (and negated t)) (proper-list-p conditions)
-          (mapcan (lambda (each) (romacs-lint--guards each negated)) conditions)))))
+;; A trusted comparison may load a previous romacs-lint-modules.el.
+(defalias 'romacs-lint--guards #'romacs-lint-modules-guards)
 
 (defun romacs-lint--special-p (name special)
   "Non-nil for a dynamic NAME, global or in the file's SPECIAL declarations."
@@ -106,9 +79,10 @@ default `romacs-lint--binders'."
 
 (defun romacs-lint--bind (name used env special emit)
   "Extend ENV with NAME and its initial USED flag.
-For a SPECIAL binding, report state to EMIT and keep ENV unchanged."
+Report SPECIAL bindings to EMIT. Retain main-thread for guard checks."
   (if (romacs-lint--special-p name special)
-      (progn (funcall emit '(state)) env)
+      (progn (funcall emit '(state))
+             (if (eq name 'main-thread) (cons (list name t) env) env))
     (cons (list name used) env)))
 
 (defun romacs-lint--variable (name env known special emit)
@@ -150,7 +124,7 @@ A global may be declared SPECIAL or KNOWN from a guard."
 (defun romacs-lint--walk-call (form env known special emit)
   "Walk FORM's arguments, extending KNOWN where a test controls evaluation."
   (cl-flet ((guards (test &optional negated)
-              (append (romacs-lint--guards test negated) known)))
+              (append (romacs-lint-modules-guards test negated env) known)))
     (pcase form
       (`(cond . ,clauses)
        (dolist (clause clauses)
@@ -370,9 +344,10 @@ ROOT is the source tree a Rust FILE is relative to."
 
 ;;;; Hints the machine holds
 
-(defun romacs-lint--call-hint (function)
-  "Format the caller guidance declared on FUNCTION, if any."
-  (when-let* ((hint (romacs-call-hint function)))
+(defun romacs-lint--call-hint (function &optional resolved)
+  "Format guidance for FUNCTION, passing RESOLVED to `romacs-call-hint'."
+  ;; Trusted checks can load the base revision of romacs-call itself.
+  (when-let* ((hint (if resolved (romacs-call-hint function t) (romacs-call-hint function))))
     (format "`%s': %s" function hint)))
 
 (defun romacs-lint--obsolete (function)
@@ -384,11 +359,9 @@ ROOT is the source tree a Rust FILE is relative to."
 
 (defun romacs-lint--stateless-p (name callees &optional visiting)
   "Non-nil when function NAME reaches no machine state.
-CALLEES maps each function of the file to the functions it calls: NAME
-is stateless when each of those is a stateless function of the file, a
-primitive whose effect is `pure' or `mutates-args' (it touches what it
-is given and nothing else), or a function byte-opt.el knows as `pure'.
-VISITING are the functions being judged."
+Follow the file's CALLEES alist, skipping functions already in VISITING.
+Accept external calls classified as `pure' or `mutates-args' by the VM
+or marked `pure' by byte-opt.el."
   (let ((entry (assq name callees)))
     (if (not entry)
         (or (memq (romacs-lint--effect name) '(pure mutates-args))
@@ -399,19 +372,32 @@ VISITING are the functions being judged."
                       (romacs-lint--stateless-p callee callees (cons name visiting))))
                 (cdr entry)))))
 
-(defun romacs-lint--worker-hint (name callees)
-  "Suggest a worker experiment for NAME from CALLEES, or return nil."
-  (and (fboundp 'isolate-spawn) (fboundp 'romacs--subr-effect) (featurep 'byte-opt)
-       (> (length (cdr (assq name callees))) 7)
-       (romacs-lint--stateless-p name callees)
-       "Worker candidate from observed calls. For large inputs benchmark isolate-spawn. \
-Check definitions in the worker, pass snapshots and return changes explicitly."))
+(defun romacs-lint--input-loop-p (body args)
+  "Does BODY advance an argument in ARGS down a list in a direct loop?"
+  (cl-some
+   (lambda (form)
+     (pcase form
+       (`(,(or 'let 'let*) ,bindings . ,terms)
+        (and (proper-list-p bindings)
+             (romacs-lint--input-loop-p
+              terms (cl-loop for arg in args
+                             unless (or (memq arg bindings) (assq arg bindings)) collect arg))))
+       (`(while ,xs . ,terms)
+        (and (memq xs args) (proper-list-p terms)
+             (cl-loop for term in terms
+                      thereis (and (eq (car-safe term) 'setq) (proper-list-p term)
+                                   (equal (plist-get (cdr term) xs) `(cdr ,xs))))))))
+   (and (proper-list-p body) body)))
 
-(defun romacs-lint--worker-hints (definitions callees)
-  "Worker suggestions for DEFINITIONS, each (LINE . NAME), from CALLEES."
-  (cl-loop for (line . name) in definitions
-           for hint = (romacs-lint--worker-hint name callees)
-           when hint collect (list line 'hint (format "in %s: %s" name hint))))
+(defun romacs-lint--worker-hint (form callees)
+  "Suggest a worker experiment for FORM given CALLEES, or return nil."
+  (pcase form
+    (`(,(or 'defun 'cl-defun) ,name ,args . ,body)
+     (and (fboundp 'isolate-spawn) (fboundp 'romacs--subr-effect) (featurep 'byte-opt)
+          (proper-list-p args) (romacs-lint--input-loop-p body args)
+          (romacs-lint--stateless-p name callees)
+          "Worker candidate: measure a large batch inline and with isolate-spawn. \
+Pass inputs explicitly and handle results with isolate-on-done (VM2-ISOLATE)."))))
 
 ;;;; Struct layouts
 
@@ -597,10 +583,11 @@ DECLARED are the functions the file declares, OWN the ones it defines."
         (cond
          ((not (fboundp name))
           (unless (or (memq name declared) (memq name own))
-            (let ((near (romacs-lint--similar name)))
+            (let* ((hint (romacs-call-hint name))
+                   (near (unless hint (romacs-lint--similar name))))
               (push (list 'error (format "`%s' is not defined: not by this machine, this file, or what it requires; fix: %s"
-                                         name (if near (format "did you mean `%s'? else require its library" near)
-                                                "require its library, or correct the name")))
+                                         name (or hint (and near (format "did you mean `%s'? else require its library" near))
+                                                  "require its library, or correct the name")))
                     findings))))
          (t
           (let ((arity (and argc (romacs-call-arity name))))
@@ -666,15 +653,17 @@ declared variables, declared functions and own definitions."
 (defun romacs-lint--code-findings (forms special declared own)
   "Collect findings from FORMS, then judge worker hints with all callees known.
 SPECIAL, DECLARED and OWN are as in `romacs-lint--form-findings'."
-  (let (findings definitions calls)
+  (let (findings calls)
     (pcase-dolist (`(,line . ,form) forms)
       (pcase-let* ((`(,issues . ,callees) (romacs-lint--form-findings line form special declared own))
                    (name (romacs-lint--name form)))
         (dolist (issue issues) (push issue findings))
-        (when (memq (car-safe form) '(defun cl-defun)) (push (cons line name) definitions))
         (when name (push (cons name callees) calls))))
+    (setq calls (nreverse calls))
     (nconc (nreverse findings)
-           (romacs-lint--worker-hints (nreverse definitions) (nreverse calls)))))
+           (cl-loop for (line . form) in forms
+                    for hint = (romacs-lint--worker-hint form calls)
+                    when hint collect (list line 'hint (format "in %s: %s" (cadr form) hint))))))
 
 (defun romacs-lint-file (file &optional base-revision load-error)
   "The findings for FILE, each (LINE LEVEL TEXT), in line order.

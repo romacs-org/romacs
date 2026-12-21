@@ -32,6 +32,29 @@ the machine reads directly.
 [The manifest](bundled.json) defines the search order. [The contributor
 guide](AGENTS.md) explains how to add a library.
 
+## Review a package from the command line
+
+Pass related files together so the checker can resolve calls across them.
+
+```sh
+romacs-vm-gui -Q --batch -l romacs-lint-package -f romacs-lint-package-batch foo.el foo-extra.el
+```
+
+The command reads local UTF-8 files as data. It never visits the files,
+loads the package or expands its macros. It uses `romacs-lint-sources`,
+including the direct dependency lookup described below.
+
+Each diagnostic gives the path and starting line of the enclosing
+top-level form. Repeated advice lists additional lines. Unknown calls
+with specific guidance, such as `make-thread`, get that guidance in full.
+The summary counts other undefined references and unexpanded macro uses
+separately. Either can leave code unchecked.
+
+Exit status is 0 for a completed review with no errors (warnings and
+hints are advisory), 1 for analysis errors such as a wrong argument count,
+and 2 for missing arguments or input the checker could not read or index.
+Reader errors still allow checks on earlier forms and other files.
+
 ## Check a draft against this machine
 
 Before evaluating a snippet, pass its text as `code` to `romacs_lint`.

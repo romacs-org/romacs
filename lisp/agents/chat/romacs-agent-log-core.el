@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'json)
 (require 'seq)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-source)
@@ -667,7 +668,7 @@ key its block binds the command to."
   "VALUE, a tool's input, as indented JSON text."
   (condition-case nil
       (with-temp-buffer
-        (insert (json-serialize value :null-object nil :false-object :false))
+        (json-insert value :null-object nil :false-object :false)
         (json-pretty-print-buffer)
         (buffer-string))
     (error (format "%S" value))))

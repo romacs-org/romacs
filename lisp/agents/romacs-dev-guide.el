@@ -27,6 +27,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'romacs-call)
 
 (defconst romacs-dev-guide--effects
   '((pure . "depends on its arguments alone")
@@ -80,7 +81,7 @@
          (file (romacs-dev-guide--file symbol))
          (alias (and (symbolp (symbol-function symbol)) (symbol-function symbol)))
          (obsolete (get symbol 'byte-obsolete-info))
-         (hint (get symbol 'romacs-lint-hint)))
+         (hint (romacs-call-hint symbol)))
     (string-join
      (delq nil
            (append
@@ -91,7 +92,7 @@
                   (and obsolete (format "  obsolete%s%s" (if (nth 2 obsolete) (format " since %s" (nth 2 obsolete)) "")
                                         (let ((new (car obsolete)))
                                           (cond ((stringp new) (concat ": " new)) (new (format ": use `%s'" new)) (t "")))))
-                  (and (stringp hint) (format "  callers are told: %s" hint)))
+                  (and hint (format "  callers are told: %s" hint)))
             (mapcar (lambda (line) (concat "  " line)) (seq-take lines 16))
             (and (> (length lines) 16) (list (format "  ... %d more lines: (documentation '%s)" (- (length lines) 16) symbol)))))
      "\n")))
@@ -170,8 +171,8 @@ here."
   (let (hints (classes nil) (unclassed 0))
     (mapatoms
      (lambda (symbol)
-       (when (stringp (get symbol 'romacs-lint-hint))
-         (push (format "%s: %s" symbol (get symbol 'romacs-lint-hint)) hints))
+       (when-let* ((hint (romacs-call-hint symbol)))
+         (push (format "%s: %s" symbol hint) hints))
        (when (and (fboundp symbol) (subrp (symbol-function symbol)) (not (special-form-p symbol)))
          (let ((effect (romacs-dev-guide--effect symbol)))
            (if effect (cl-incf (alist-get effect classes 0)) (cl-incf unclassed))))))
@@ -187,25 +188,26 @@ here."
             "Ask with words for the functions whose name or docstring has them all."))
      "\n")))
 
-(defun romacs-dev-guide--function (query)
-  "The function the string QUERY names, or nil."
+(defun romacs-dev-guide--exact (query)
+  "Return the symbol QUERY names if it has a function or caller guidance."
   (let ((symbol (and (not (string-match-p "[ \t\n]" query)) (intern-soft query))))
-    (and symbol (fboundp symbol) symbol)))
+    (and symbol (or (fboundp symbol) (romacs-call-hint symbol)) symbol)))
 
 (defun romacs-dev-guide-search-p (query)
   "Non-nil when the string QUERY is answered by a search of every
 docstring, which takes seconds and is better taken in steps."
   (let ((query (string-trim query)))
-    (not (or (string-empty-p query) (romacs-dev-guide--function query)))))
+    (not (or (string-empty-p query) (romacs-dev-guide--exact query)))))
 
 (defun romacs-dev-guide (query &optional limit)
   "What this machine offers for QUERY, a string, as text: a function's name
 describes it, words search names and docstrings (at most LIMIT lines),
 and an empty QUERY gives the declared better paths."
   (let* ((query (string-trim (or query "")))
-         (symbol (romacs-dev-guide--function query)))
+         (symbol (romacs-dev-guide--exact query)))
     (cond ((string-empty-p query) (romacs-dev-guide-paths))
-          (symbol (romacs-dev-guide-describe symbol))
+          ((and symbol (fboundp symbol)) (romacs-dev-guide-describe symbol))
+          (symbol (format "%s is not defined. %s" symbol (romacs-call-hint symbol)))
           (t (romacs-dev-guide-search query limit)))))
 
 (provide 'romacs-dev-guide)
