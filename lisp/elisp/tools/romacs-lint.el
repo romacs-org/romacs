@@ -38,6 +38,8 @@
   (require 'romacs-lint-modules (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-binding.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-binding (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-worker.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-worker (and sibling (file-exists-p sibling) sibling)))
 
 (defconst romacs-lint--function-binders
   '(defun defmacro defsubst defalias cl-defun cl-defmacro cl-defgeneric
@@ -360,57 +362,6 @@ ROOT is the source tree a Rust FILE is relative to."
     (`(,new ,_ ,when)
      (format "`%s' is obsolete%s; fix: %s" function (if when (format " since %s" when) "")
              (cond ((stringp new) new) (new (format "use `%s'" new)) (t "see its docstring"))))))
-
-(defun romacs-lint--call-index (calls)
-  "Index CALLS by caller, keeping the first definition as `assq' would."
-  (let ((definitions (make-hash-table :test #'eq)))
-    (dolist (entry calls definitions)
-      (unless (gethash (car entry) definitions)
-        (puthash (car entry) entry definitions)))))
-
-(defun romacs-lint--stateless-p (name definitions)
-  "Check NAME against DEFINITIONS from `romacs-lint--call-index'.
-Visit each reachable name once, checking external calls against
-the VM and byte-opt."
-  (let ((seen (make-hash-table :test #'eq))
-        (pending (list name))
-        (ok t))
-    (while (and ok pending)
-      (let ((fn (pop pending)))
-        (unless (gethash fn seen)
-          (puthash fn t seen)
-          (if-let* ((entry (gethash fn definitions)))
-              (dolist (callee (cdr entry)) (push callee pending))
-            (setq ok (or (memq (romacs-lint--effect fn) '(pure mutates-args))
-                         (function-get fn 'pure)))))))
-    ok))
-
-(defun romacs-lint--input-loop-p (body args)
-  "Does BODY advance an argument in ARGS down a list in a direct loop?"
-  (cl-some
-   (lambda (form)
-     (pcase form
-       (`(,(or 'let 'let*) ,bindings . ,terms)
-        (and (proper-list-p bindings)
-             (romacs-lint--input-loop-p
-              terms (cl-loop for arg in args
-                             unless (or (memq arg bindings) (assq arg bindings)) collect arg))))
-       (`(while ,xs . ,terms)
-        (and (memq xs args) (proper-list-p terms)
-             (cl-loop for term in terms
-                      thereis (and (eq (car-safe term) 'setq) (proper-list-p term)
-                                   (equal (plist-get (cdr term) xs) `(cdr ,xs))))))))
-   (and (proper-list-p body) body)))
-
-(defun romacs-lint--worker-hint (form callees)
-  "Suggest a worker experiment for FORM given CALLEES, or return nil."
-  (pcase form
-    (`(,(or 'defun 'cl-defun) ,name ,args . ,body)
-     (and (fboundp 'isolate-spawn) (fboundp 'romacs--subr-effect) (featurep 'byte-opt)
-          (proper-list-p args) (romacs-lint--input-loop-p body args)
-          (romacs-lint--stateless-p name callees)
-          "Worker candidate: measure a large batch inline and with isolate-spawn. \
-Pass inputs explicitly and handle results with isolate-on-done (VM2-ISOLATE)."))))
 
 ;;;; Struct layouts
 
