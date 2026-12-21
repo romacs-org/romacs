@@ -1,5 +1,5 @@
 //! Frames over a real worker socket.
-use super::peer::{FLAG_REGION, FLAG_SEALED, FROZEN_LIMIT, HELLO_LIMIT, PACKET, Received, WIRE, Wire, wire};
+use super::peer::{FLAG_REGION, FLAG_SEALED, HELLO_LIMIT, PACKET, Received, WIRE, Wire, wire};
 #[cfg(target_os = "linux")]
 use super::peer::Report;
 use super::*;
@@ -125,8 +125,8 @@ fn one_packet_up_to_the_budget_and_a_region_past_it() {
     assert!(matches!(wire(Kind::Result, &sealed, 0).unwrap(), Wire::Packet { flags: FLAG_SEALED, fd: Some(_), .. }));
     assert!(matches!(wire(Kind::Text, &at(INLINE_LIMIT + 1), WIRE), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
     assert!(matches!(wire(Kind::Hello, &at(HELLO_LIMIT + 1), WIRE), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
-    let huge = Payload::Frozen(Backing::Inline(Arc::new(vec![0; FROZEN_LIMIT + 1])));
-    assert!(matches!(wire(Kind::Job, &huge, WIRE), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
+    let huge = Payload::Frozen(Backing::Inline(Arc::new(vec![0; (64 << 20) + 1])));
+    assert!(matches!(wire(Kind::Job, &huge, WIRE).unwrap(), Wire::Region(body) if body.len() == (64 << 20) + 1));
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn malformed_region_frames_are_refused_or_unreadable() {
     }
     for (body, fd, reason) in [
         (past_end.as_slice(), Some(region.as_fd()), "unreadable"),
-        (&((FROZEN_LIMIT + 1) as u64).to_le_bytes(), Some(region.as_fd()), "exceeds its kind's limit"),
+        (&u64::MAX.to_le_bytes(), Some(region.as_fd()), "unreadable"),
         (&past_end, None, "without one descriptor"),
         (&past_end[..4], Some(region.as_fd()), "without its length"),
         (&64_u64.to_le_bytes(), Some(unsealed.as_fd()), "unreadable"),

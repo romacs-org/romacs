@@ -13,7 +13,7 @@ rustix = { workspace = true, features = ["fs", "net"] }
 
 # A region on macOS is a POSIX shared memory object (src/sys.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
-rustix = { workspace = true, features = ["shm"] }
+rustix = { workspace = true, features = ["param", "shm"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 rustix = { workspace = true, features = ["process"] }
