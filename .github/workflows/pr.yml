@@ -142,6 +142,8 @@ jobs:
             for bin in "${entry[@]:1}"; do targets+=(--bin "$bin"); done
           done < tools/lib/release-binaries
           cargo build --locked "${targets[@]}"
+      - name: Open a Metal window and exercise Mac save and quit bindings
+        run: python3 crates/romacs-vm-gui/tests/fixtures/macos-smoke.py target/debug/romacs-vm-gui
       # The GUI layer stays compiled on macOS. Its tests run where they
       # exercise macOS's own code: the NS modifier policy and how a Mac
       # keyboard's modifiers cook by it, the request to quit, the Dock icon,
