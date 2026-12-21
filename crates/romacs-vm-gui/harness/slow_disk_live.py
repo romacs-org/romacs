@@ -26,7 +26,8 @@ still runs and is reported `known-failure'; the harness fails if it passes,
 so whoever fixes one deletes its entry here, and if any other case fails.
 
 Needs /dev/fuse and fusermount3.  With neither it stops with status 2:
-incomplete, not passed.  About a minute and a half.
+incomplete, not passed.  About two minutes; runs of one --scenario each may
+go side by side.
 
 usage: slow_disk_live.py --binary BIN --output DIR [--scenario NAME]...
 """
@@ -48,18 +49,32 @@ LIMIT = 1
 # The part of a stall the stall record must put down to file calls.
 ATTRIBUTED = .9
 # Each scenario's one call, on FILE, a file under the mount, or DIR, its directory.
+# `directory-files' waits on a worker thread while its command parks.  `menu'
+# and `after-prompt' make the same call where a command may not park today:
+# from a floating menu's command, and after a prompt that itself waited.
+# `load' looks a file up and reads it as Lisp.
 SCENARIOS = {
     'find-file': '(find-file FILE)',
     'directory-files': '(directory-files DIR)',
     'file-exists-p': '(file-exists-p FILE)',
     'file-name-case-insensitive-p': '(file-name-case-insensitive-p FILE)',
     'insert-file-contents': '(insert-file-contents FILE)',
+    'load': '(load FILE nil t t)',
+    'menu': '(directory-files DIR)',
+    'after-prompt': '(progn (minibuffer-with-setup-hook (lambda () (sleep-for .05)) (read-string "Slow: ")) (directory-files DIR))',
 }
+# What starts a scenario's command, when F5 alone does not: its keys, and
+# the text on screen before the last of them.
+STARTS = {'menu': (K('F8'), 'Run the call', ['a']), 'after-prompt': (K('F5'), 'Slow: ', K('Return'))}
 VERDICTS = ('other-buffer', 'quit', 'attribution')
 ON_EVALUATOR = 'the call waits on the evaluator thread'
 EXPECTED_FAILURES = {
     (name, verdict): ON_EVALUATOR
-    for name in ('find-file', 'file-exists-p', 'file-name-case-insensitive-p', 'insert-file-contents')
+    for name in ('find-file', 'file-exists-p', 'file-name-case-insensitive-p', 'insert-file-contents', 'load')
+    for verdict in ('other-buffer', 'quit')
+} | {
+    (name, verdict): 'the command may not park with another window selected than the one it began in'
+    for name in ('menu', 'after-prompt')
     for verdict in ('other-buffer', 'quit')
 }
 
@@ -78,7 +93,20 @@ INIT = ''';; -*- lexical-binding: t -*-
 (global-set-key [f5] #'slow-disk-command)
 (global-set-key [f6] #'slow-disk-to-a)
 (global-set-key [f7] #'slow-disk-to-b)
+(require 'romacs-popup)
+(defun slow-disk-menu ()
+  "Show a floating menu whose `a' runs the command, the menu's window selected."
+  (interactive)
+  (with-current-buffer (get-buffer-create " *slow-menu*")
+    (erase-buffer)
+    (insert "a  Run the call")
+    (use-local-map (make-sparse-keymap))
+    (local-set-key "a" #'slow-disk-command)
+    (romacs-popup-show 'panel (current-buffer) :columns 24)
+    (romacs-popup-take-keys (current-buffer))))
+(global-set-key [f8] #'slow-disk-menu)
 (defun slow-disk-prepare (form)
+  (romacs-popup-dismiss)
   (dolist (buffer (buffer-list)) (when (buffer-file-name buffer) (kill-buffer buffer)))
   (dolist (name '("slow-a" "slow-b"))
     (with-current-buffer (get-buffer-create name)
@@ -94,7 +122,7 @@ INIT = ''';; -*- lexical-binding: t -*-
 def files():
     """The mount's files: a directory of its own for each run, so no run
     finds what another left in a cache."""
-    return {f'{name}-{run}/{file}': b'on the slow disk\n'
+    return {f'{name}-{run}/{file}': b';; on the slow disk\n'
             for name in SCENARIOS for run in ('other-buffer', 'quit') for file in ('file.txt', 'second', 'third')}
 
 
@@ -104,7 +132,7 @@ class Session:
     def __init__(self, engine, disk):
         self.engine, self.disk = engine, disk
         self.log = (engine.root / 'engine.log').open('rb')
-        self.partial, self.shown, self.stalls = b'', [], []
+        self.partial, self.shown, self.stalls, self.blocks = b'', [], [], {}
 
     def read(self):
         """Take the stall records and the last frame's rows from the log."""
@@ -137,12 +165,26 @@ class Session:
         assert self.shows('slow-a: ', 10), 'buffer A is not on screen'
         self.read()
         self.stalls = []
+        self.blocks = self.block_counts()
+        first, prompt, last = STARTS.get(name, (None, None, K('F5')))
+        if first:
+            self.engine.keys(first)
+            assert self.shows(prompt, 10), f'{prompt!r} is not on screen'
         self.disk.stall(STALL)
-        self.engine.keys(K('F5'))
+        self.engine.keys(last)
         wait(lambda: self.disk.requests, 10, f'{name} to reach the disk', self.engine.process, .002)
         request = self.disk.requests[0]
         time.sleep(.3)
         return request
+
+    def block_counts(self):
+        """The waits and calls Romacs counts as made in place, by what and why."""
+        counts = self.engine.ask('(mapcar (lambda (c) (list (format "%s" (car c)) (cdr c))) (romacs-turn-blocks))', timeout=4 * STALL)
+        return {str(site): n for site, n in counts or []}
+
+    def blocked(self):
+        """Those counted since the scenario began."""
+        return {site: n - self.blocks.get(site, 0) for site, n in self.block_counts().items() if n > self.blocks.get(site, 0)}
 
     def finish(self):
         """Once the disk is back: how the command went (outcome, seconds, end)."""
@@ -205,7 +247,7 @@ def scenario(session, name):
         request, stalled, result = run(session, name)
         seen = attribution(session, request['arrived'])
         attributed = {'stalls': attributed['stalls'] + seen['stalls'], 'pass': attributed['pass'] and seen['pass']}
-        results[verdict] = {**result, 'waited': f"{request['op']} on {request['name']}", 'disk_held_s': request.get('seconds')}
+        results[verdict] = {**result, 'in_place': session.blocked(), 'waited': f"{request['op']} on {request['name']}", 'disk_held_s': request.get('seconds')}
         if not stalled:
             results[verdict]['error'] = 'the stall did not hold the command'
         elif verdict == 'other-buffer' and not result['pass'] and not seen['stalls']:

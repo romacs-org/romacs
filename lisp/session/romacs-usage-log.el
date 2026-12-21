@@ -31,14 +31,21 @@
 ;;       loops' total, their redisplays' total and the longest of the two
 ;;       together, written with the counts at T.  A redisplay is charged to its
 ;;       command at the next command's start, or at a write after it ran.
-;;   {"kind":"blocks","command":C,"mode":M,"site":S,"n":N}
+;;   {"kind":"blocks","command":C,"mode":M,"site":S,"why":W,"n":N}
 ;;       waits command C's turn, ending in major mode M, blocked on in place
-;;       N times at site S,
-;;       where it could not park (`romacs-turn-blocks': `read' a prompt's
-;;       or prefix key's read, `read-timed' a `sit-for', `minibuffer',
-;;       `window-excursion', ...), taken as it ends; without "command" and "mode",
-;;       every turn's (timers' and hooks' too), since the last write.
-;;       Written with the counts, when any.
+;;       N times, where it could not park (`romacs-turn-blocks'), taken as
+;;       it ends; without "command" and "mode", every turn's (timers' and
+;;       hooks' too), since the last write.  Written with the counts, when
+;;       any.  S is what waited: `read' a prompt's or prefix key's read,
+;;       `read-timed' a `sit-for', `process', `call-process',
+;;       `directory-files' a listing read in place, ...  W is what kept the
+;;       turn from parking: `prompt' a minibuffer being read,
+;;       `selected-window' another window selected than the turn began in,
+;;       `window-excursion', `pattern' a regexp only the VM can match; it is
+;;       absent where the wait never parks or runs nested in native code.
+;;       Logs from before 2026-12-21 have no "why": there the site itself
+;;       is `minibuffer' (either of the first two) or `window-excursion'
+;;       when one of these refused the park, and what waited is not said.
 ;;   {"kind":"gaps","bounds_ms":[1,2,4,...,32768],"counts":[N0,N1,...]}
 ;;       how long the session waited from a command's end (its last
 ;;       `post-command-hook' function) to the next command's start, as
@@ -187,11 +194,11 @@ counts in its bucket, one at least the last in the bucket after it.")
 command starts.")
 
 (defvar romacs-usage-log--blocks (make-hash-table :test 'equal)
-  "(COMMAND MODE SITE), names, to how often COMMAND's turn, ending in MODE,
-blocked at SITE, since the last write.")
+  "(COMMAND MODE (SITE . WHY)) to how often COMMAND's turn, ending in MODE,
+blocked at SITE for WHY, since the last write.  COMMAND and MODE are names.")
 
 (defvar romacs-usage-log--blocks-seen nil
-  "Every turn's blocks, (SITE . N), as the last write saw them.")
+  "Every turn's blocks, ((SITE . WHY) . N), as the last write saw them.")
 
 (defvar romacs-usage-log--timer nil)
 
@@ -271,24 +278,30 @@ charged."
   (when (fboundp 'romacs-turn-blocks)
     (dolist (site (romacs-turn-blocks t))
       (let ((key (list (romacs-usage-log--name real-this-command)
-                       (romacs-usage-log--name major-mode) (symbol-name (car site)))))
+                       (romacs-usage-log--name major-mode) (car site))))
         (puthash key (+ (cdr site) (gethash key romacs-usage-log--blocks 0)) romacs-usage-log--blocks)))))
+
+(defun romacs-usage-log--blocks-line (block n &optional command mode)
+  "The `blocks' line of N blocks at BLOCK, (SITE . WHY), in COMMAND's MODE."
+  (json-serialize
+   (append '(:kind "blocks") (and command (list :command command :mode mode))
+           (list :site (symbol-name (car block)))
+           (and (cdr block) (list :why (symbol-name (cdr block))))
+           (list :n n))))
 
 (defun romacs-usage-log--blocks-lines ()
   "The `blocks' lines since the last write: by command, then every turn's."
   (let ((lines nil))
     (maphash (lambda (key n)
-               (push (json-serialize (list :kind "blocks" :command (nth 0 key) :mode (nth 1 key)
-                                           :site (nth 2 key) :n n))
-                     lines))
+               (push (romacs-usage-log--blocks-line (nth 2 key) n (nth 0 key) (nth 1 key)) lines))
              romacs-usage-log--blocks)
     (clrhash romacs-usage-log--blocks)
     (when (fboundp 'romacs-turn-blocks)
       (let ((now (romacs-turn-blocks)))
         (dolist (site now)
-          (let ((n (- (cdr site) (or (cdr (assq (car site) romacs-usage-log--blocks-seen)) 0))))
+          (let ((n (- (cdr site) (or (cdr (assoc (car site) romacs-usage-log--blocks-seen)) 0))))
             (when (> n 0)
-              (push (json-serialize (list :kind "blocks" :site (symbol-name (car site)) :n n)) lines))))
+              (push (romacs-usage-log--blocks-line (car site) n) lines))))
         (setq romacs-usage-log--blocks-seen now)))
     lines))
 
