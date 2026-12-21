@@ -37,7 +37,7 @@ use crate::browser_link::{self, Link, Owned, Retired, lock, wire};
 pub use crate::browser_link::Shutdown;
 use crate::browser_log::{self, BrowserLog};
 use crate::browser_mirror::Mirror;
-use crate::browser_start::{self, Framed, Helper, Start};
+use crate::browser_start::{self, Helper, Start, Target};
 
 /// What the reader thread and the session share.
 struct Shared {
@@ -73,11 +73,14 @@ enum Job {
     Start { open: BrowserOpen, generation: u64 },
 }
 
-/// The display a GUI session's helper paints for.
+/// The display a GUI session's helper presents to.
 pub trait Frames: Send + Sync {
-    /// The renderer's DRM render node and the (fourcc, modifier) pairs it
-    /// imports; None while it has no device that imports DMA-BUFs.
-    fn display(&self) -> Option<(u64, Vec<(u32, u64)>)>;
+    /// How the helper should present frames for this display: validated
+    /// DMA-BUF formats when the renderer imports them, shared memory
+    /// (`surface-frames` v1) otherwise, or headless when presentation is
+    /// disabled. Queried afresh on each start so late device initialization
+    /// is never treated as permanent lack of DMA-BUF support.
+    fn presentation(&self) -> proto::Presentation;
     /// Hand the display end of a helper's frame socket to the display,
     /// which reads the helper's paints from it.
     ///
@@ -86,10 +89,19 @@ pub trait Frames: Send + Sync {
     fn attach(&self, stream: UnixStream) -> Result<(), String>;
 }
 
-/// The window's renderer: it imports the helper's frames and reads its
-/// paints.
+/// Map a GUI display's raw `(render_node, formats)` DMA-BUF fact to a typed
+/// [`proto::Presentation`]: validated DMA-BUF when available, else shared memory.
+pub(crate) fn presentation_from_browser_display(display: Option<(u64, Vec<(u32, u64)>)>) -> proto::Presentation {
+    match display.and_then(|(node, formats)| proto::DmabufDisplay::from_raw(node, formats).ok()) {
+        Some(dmabuf) => proto::Presentation::Dmabuf(dmabuf),
+        None => proto::Presentation::Shm,
+    }
+}
+
+/// The window's renderer: it imports DMA-BUF frames when its device reports
+/// validated formats, and uses shared-memory frames otherwise.
 impl Frames for romacs_display_runtime::paint_host::PaintSender {
-    fn display(&self) -> Option<(u64, Vec<(u32, u64)>)> { self.browser_display() }
+    fn presentation(&self) -> proto::Presentation { presentation_from_browser_display(self.browser_display()) }
 
     fn attach(&self, stream: UnixStream) -> Result<(), String> {
         self.reattach_external_frames(self.browser_stream(), stream)?.then_some(()).ok_or_else(|| "the display's channel is full".to_owned())
@@ -253,13 +265,16 @@ fn start(open: &BrowserOpen, shared: &Shared, owned: &Arc<Mutex<Owned>>, generat
         owned.waiting = child.and_then(|child| Some((child.pid, child.pidfd.try_clone().ok()?)));
     };
     let wanted = || matches!(lock(owned).link, Link::Starting(_)) && shared.mirror().generation == generation;
-    let display = frames.and_then(Frames::display);
-    let headless = frames.is_some() && display.is_none();
     let attach = |stream| frames.ok_or_else(|| "no display".to_owned())?.attach(stream);
-    let painting = display.map(|(render_node, formats)| Framed { render_node, formats, attach: &attach });
+    let target = match frames.map(Frames::presentation) {
+        None | Some(proto::Presentation::Headless) => Target::Headless,
+        Some(proto::Presentation::Shm) => Target::Shm { attach: &attach },
+        Some(proto::Presentation::Dmabuf(display)) => Target::Dmabuf { display, attach: &attach },
+    };
+    let headless = frames.is_some() && matches!(target, Target::Headless);
     let mut helper = browser_start::start(&Start { cef_path: &open.cef_path, helper: &helper, profile: &profile, temporary_profile: open.profile.is_none(),
                                                    stage_root: &place.root.join("stage"), temporary: &temporary, waiting: &waiting, wanted: &wanted,
-                                                   framed: painting, log: &place.log })?;
+                                                   target, log: &place.log })?;
     if headless {
         helper.headless = Some(HEADLESS.to_owned());
     }
@@ -646,15 +661,20 @@ mod tests {
     /// The stand-in helper of romacs-browser-tests.el, which needs no CEF.
     const STUB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test/romacs/lisp/romacs-browser-resources/stub-helper.py");
 
-    /// A display with DISPLAY, which keeps the line each frame socket it
-    /// is handed carries: the stub writes there the display it was told.
+    /// A display with a mutable [`proto::Presentation`], which keeps the line
+    /// each frame socket it is handed carries.
     struct Display {
-        display: Option<(u64, Vec<(u32, u64)>)>,
+        presentation: Mutex<proto::Presentation>,
         seen: Mutex<Vec<String>>,
     }
 
+    impl Display {
+        fn new(presentation: proto::Presentation) -> Self { Self { presentation: Mutex::new(presentation), seen: Mutex::default() } }
+        fn set(&self, presentation: proto::Presentation) { *self.presentation.lock().expect("presentation") = presentation; }
+    }
+
     impl Frames for Display {
-        fn display(&self) -> Option<(u64, Vec<(u32, u64)>)> { self.display.clone() }
+        fn presentation(&self) -> proto::Presentation { self.presentation.lock().expect("presentation").clone() }
 
         fn attach(&self, stream: UnixStream) -> Result<(), String> {
             use std::io::BufRead;
@@ -700,7 +720,8 @@ mod tests {
     #[test]
     fn a_gui_start_tells_the_helper_its_display_and_hands_over_its_frames() {
         let (dir, cef) = scratch("framed");
-        let display = Arc::new(Display { display: Some((0xe280, vec![(0x3432_5241, 0), (0x3432_5241, 0x0100_0000_0000_0001)])), seen: Mutex::default() });
+        let dmabuf = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0), (0x3432_5241, 0x0100_0000_0000_0001)]).expect("dmabuf");
+        let display = Arc::new(Display::new(proto::Presentation::Dmabuf(dmabuf)));
         let mut service = service(&dir, Some(display.clone()));
         for _ in 0..2 {
             let status = started(&mut service, &cef);
@@ -721,7 +742,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     impl Frames for Importing {
-        fn display(&self) -> Option<(u64, Vec<(u32, u64)>)> { Some(self.0.display()) }
+        fn presentation(&self) -> proto::Presentation { presentation_from_browser_display(Some(self.0.display())) }
 
         fn attach(&self, stream: UnixStream) -> Result<(), String> {
             self.0.attach(stream);
@@ -790,13 +811,93 @@ mod tests {
         assert!(landed, "no paint of page {page} was imported within a minute: {status:?}");
     }
 
-    /// A GUI session whose renderer cannot import yet starts its helper
-    /// headless and says why; a batch session's starts headless and says
-    /// nothing.
+    /// Mapping the display's raw DMA-BUF fact: lacking DMA-BUF or receiving
+    /// invalid formats uses SHM; validated formats use DMA-BUF.
+    #[test]
+    fn gui_display_fact_maps_missing_or_invalid_dmabuf_to_shm() {
+        assert_eq!(presentation_from_browser_display(None), proto::Presentation::Shm);
+        assert_eq!(presentation_from_browser_display(Some((0xe280, vec![]))), proto::Presentation::Shm);
+        assert_eq!(presentation_from_browser_display(Some((0xe280, vec![(0, 0)]))), proto::Presentation::Shm);
+        let valid = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("valid");
+        assert_eq!(presentation_from_browser_display(Some((0xe280, vec![(0x3432_5241, 0)]))), proto::Presentation::Dmabuf(valid));
+    }
+
+    /// Write a minimal Python test helper under DIR that advertises control
+    /// versions `min_ver..=max_ver`, records the negotiated startup mode on
+    /// `--frames-fd` when framed, and emits `Push::Ready`.
+    fn write_versioned_helper(dir: &Path, name: &str, min_ver: u16, max_ver: u16) -> PathBuf {
+        let path = dir.join(name);
+        let script = format!(r"#!/usr/bin/env python3
+import os, struct, sys
+CLASS, DISPLAY, SOFTWARE_DISPLAY, READY = 3, 10, 17, 20
+def u16(v): return struct.pack('<H', v)
+def u32(v): return struct.pack('<I', v)
+def u64(v): return struct.pack('<Q', v)
+def text(s): b = s.encode(); return u32(len(b)) + b
+def send(sock, cls, kind, payload, seq=[0]):
+    seq[0] += 1
+    os.write(sock, u64(seq[0]) + struct.pack('<HHI', cls, kind, len(payload)) + payload)
+def read_rec(sock, buf):
+    while True:
+        if len(buf[0]) >= 16:
+            _, cls, kind, n = struct.unpack('<QHHI', buf[0][:16])
+            if len(buf[0]) >= 16 + n:
+                payload = buf[0][16:16 + n]
+                buf[0] = buf[0][16 + n:]
+                return cls, kind, payload
+        chunk = os.read(sock, 65536)
+        if not chunk: return None
+        buf[0] += chunk
+args = sys.argv[1:]
+sock = int(args[args.index('--control-fd') + 1])
+buf = [b'']
+hello = read_rec(sock, buf)
+if not hello: sys.exit(2)
+magic_hash = hello[2][:16]
+p = hello[2][30:]
+s_id, s_min, s_max = struct.unpack('<HHH', p[:6])
+our_hello = magic_hash + u64(0) + u32(os.getpid()) + u16(1) + u16(CLASS) + u16({min_ver}) + u16({max_ver}) + text('browser')
+send(sock, 0, 0, our_hello)
+low, high = max(s_min, {min_ver}), min(s_max, {max_ver})
+if s_id != CLASS or low > high:
+    print(f'version mismatch {{s_min}}-{{s_max}} vs {min_ver}-{max_ver}', file=sys.stderr)
+    sys.exit(2)
+agreed = high
+if '--frames-fd' in args:
+    frames = int(args[args.index('--frames-fd') + 1])
+    rec = read_rec(sock, buf)
+    if not rec: sys.exit(2)
+    _, kind, payload = rec
+    if kind == SOFTWARE_DISPLAY and agreed == 7 and payload == b'':
+        os.write(frames, f'v{{agreed}} shm\n'.encode())
+    elif kind == DISPLAY:
+        node, count = struct.unpack('<QI', payload[:12])
+        os.write(frames, f'v{{agreed}} dmabuf {{node}} {{count}}\n'.encode())
+    else:
+        sys.exit(2)
+send(sock, CLASS, READY, text(f'0.0.0+v{{agreed}}') + text('0.0.0.0') + u32(15100))
+while read_rec(sock, buf): pass
+");
+        std::fs::write(&path, script).expect("write helper");
+        path
+    }
+
+    fn started_with(service: &mut Service, cef: &Path, helper: &Path) -> BrowserStatus {
+        service.open(&BrowserOpen { cef_path: vec![cef.to_path_buf()], helper: Some(helper.to_path_buf()), ..open() }).expect("open");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let status = service.status();
+            if !status.starting || Instant::now() > deadline { return status; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A GUI with explicit Headless starts headless and says why; a batch
+    /// session starts headless and says nothing.
     #[test]
     fn a_start_with_no_display_that_imports_is_headless() {
         let (dir, cef) = scratch("headless");
-        let display = Arc::new(Display { display: None, seen: Mutex::default() });
+        let display = Arc::new(Display::new(proto::Presentation::Headless));
         let mut gui = service(&dir, Some(display.clone()));
         let status = started(&mut gui, &cef);
         assert!(status.running && status.headless.as_deref() == Some(HEADLESS) && status.note.is_none() && status.cef_version.as_deref().is_some_and(|v| v.starts_with("0.0.0+stub ")), "{status:?}");
@@ -806,6 +907,56 @@ mod tests {
         let status = started(&mut batch, &cef);
         assert!(status.running && status.note.is_none() && status.headless.is_none() && status.cef_version.as_deref().is_some_and(|v| v.starts_with("0.0.0+stub ")), "{status:?}");
         drop(batch);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A GUI lacking DMA-BUF negotiates SHM on a v7 helper, attaches its frame
+    /// socket without marking the session headless, and later picks up DMA-BUF
+    /// on restart once the renderer reports validated formats.
+    #[test]
+    fn a_gui_lacking_dmabuf_uses_shm_and_upgrades_when_dmabuf_appears() {
+        let (dir, cef) = scratch("shm-and-upgrade");
+        let v7 = write_versioned_helper(&dir, "helper-v7.py", 6, 7);
+        let display = Arc::new(Display::new(proto::Presentation::Shm));
+        let mut gui = service(&dir, Some(display.clone()));
+        let status = started_with(&mut gui, &cef, &v7);
+        assert!(status.running && status.headless.is_none() && status.cef_version.as_deref() == Some("0.0.0+v7 (Chromium 0.0.0.0)"), "{status:?}");
+        gui.shutdown();
+        let dmabuf = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf");
+        display.set(proto::Presentation::Dmabuf(dmabuf));
+        let status = started_with(&mut gui, &cef, &v7);
+        assert!(status.running && status.headless.is_none(), "{status:?}");
+        assert_eq!(*display.seen.lock().expect("lines"), ["v7 shm", "v7 dmabuf 57984 1"]);
+        drop(gui);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A legacy v6 Linux helper still runs Headless and DMA-BUF, and is
+    /// rejected explicitly when the session requires SHM.
+    #[test]
+    fn a_legacy_v6_helper_runs_headless_and_dmabuf_but_rejects_shm() {
+        let (dir, cef) = scratch("v6-compat");
+        let v6 = write_versioned_helper(&dir, "helper-v6.py", 6, 6);
+        let dmabuf = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf");
+
+        let mut batch = service(&dir, None);
+        let status = started_with(&mut batch, &cef, &v6);
+        assert!(status.running && status.cef_version.as_deref() == Some("0.0.0+v6 (Chromium 0.0.0.0)"), "{status:?}");
+        drop(batch);
+
+        let display = Arc::new(Display::new(proto::Presentation::Dmabuf(dmabuf)));
+        let mut gui = service(&dir, Some(display.clone()));
+        let status = started_with(&mut gui, &cef, &v6);
+        assert!(status.running && status.cef_version.as_deref() == Some("0.0.0+v6 (Chromium 0.0.0.0)"), "{status:?}");
+        assert_eq!(*display.seen.lock().expect("lines"), ["v6 dmabuf 57984 1"]);
+        gui.shutdown();
+
+        display.set(proto::Presentation::Shm);
+        let status = started_with(&mut gui, &cef, &v6);
+        assert!(!status.running && !status.starting, "{status:?}");
+        let err = status.error.as_deref().unwrap_or("");
+        assert!(err.contains("v6") && err.contains("v7") && err.contains("shared-memory"), "{err}");
+        drop(gui);
         let _ = std::fs::remove_dir_all(dir);
     }
 
