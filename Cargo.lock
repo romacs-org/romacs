@@ -3371,6 +3371,7 @@ dependencies = [
  "cc",
  "cef",
  "data-encoding",
+ "libc",
  "romacs-browser-proto",
  "romacs-infra",
  "romacs-record",

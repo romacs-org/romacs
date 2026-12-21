@@ -5,7 +5,7 @@ Chromium runs it again as each subprocess.
 
 ## Boundary
 - Romacs ships no CEF or Widevine CDM: it uses the user's. Only the binary
-  links libcef (to the build's stub); library and tests name none of its symbols.
+  loads CEF (Linux stub link, macOS staged framework via application.m).
 - Records and staging (`stage`) are `crates/romacs-browser-proto`'s; the
   bindings `crates/vendor/cef` and `crates/vendor/cef-dll-sys`.
 - No GPU code: the Wayland endpoint (`crates/romacs-browser/src/display.rs`)
@@ -15,7 +15,7 @@ Chromium runs it again as each subprocess.
 - `romacs-browser --control-fd N --profile DIR` and `--headless` or
   `--frames-fd M`; the rest is CEF's. Exits: `romacs_browser_proto::exit`.
   Stderr lines start `profile-locked:`, `init-failed:`, `display-missing:`
-  (a framed helper's first request was no `Display`), `display-failed:`,
+  (missing `Display` or `SoftwareDisplay`), `display-failed:`,
   or `frames-closed:`.
 - The first libcef call in every process is `cef_api_hash(15100, 0)`.
 - A reply over a record's size is sent as a failed call saying so.
@@ -28,20 +28,20 @@ Chromium runs it again as each subprocess.
   waiting, the state before the end says loading ended.
 - A framed page paints at most 120 a second, a popup widget at its last
   `OnPopupSize` origin; each waits 50 ms at most for its ack, else is dropped.
-  A failed frame socket closes for good; at exit: `frames: sent= acked= dropped=`.
+  Software paints compose popups here and reuse surface-frames v1 regions only after ack.
 
 ## Tests
 - `cargo test --offline -p romacs-browser`: units, the staged helper (`crates/romacs-browser/tests/helper.rs`);
   lacking `/usr/lib/cef`, a Vulkan GPU or an Xvfb (`ROMACS_TEST_XVFB`) prints `skipped:`.
 
 ## Traps
-- libcef must come before libc in the binary's needed list (`ffi.rs`'s
+- On Linux libcef must come before libc in the binary's needed list (`ffi.rs`'s
   `#[link]`): its `close` finds libc's through `dlsym(RTLD_NEXT)`.
 - No CEF call while the UI thread's state is borrowed (`state::with`): CEF
   calls handlers back from inside its calls.
 - Copying the helper while another thread forks can fail its exec with
   ETXTBSY: stage and spawn under one lock.
-- `PR_SET_PDEATHSIG` fires when the spawning thread ends: spawn from a
+- Linux `PR_SET_PDEATHSIG` fires when the spawning thread ends: spawn from a
   thread that lives as long as the session.
 - Chromium drops input to a document it has not painted: `hold.rs` holds a
   page's input, and all after it, from a main-frame load start to its paint.

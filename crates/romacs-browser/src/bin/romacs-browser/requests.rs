@@ -137,7 +137,7 @@ fn perform(request: Request) {
         Request::Shutdown => end(),
         // A display arrives only before CEF starts, from a session that
         // gave a frame socket; once pages run it changes nothing.
-        Request::Display { .. } | Request::Hidden { .. } => {}
+        Request::SoftwareDisplay | Request::Display { .. } | Request::Hidden { .. } => {}
         Request::Key { page, .. } | Request::Text { page, .. } | Request::Mouse { page, .. } => give(page, &request),
         Request::PromptReply { prompt, ok, values } => crate::prompts::reply(prompt, ok, &values),
         Request::Download { download, action } => crate::downloads::act(download, action),
@@ -278,10 +278,10 @@ fn open(page: u64, url: &str, viewport: Viewport, hidden: bool, load: u32) {
             (entry.bootstrap_blank, entry.bootstrap_url) = (bootstrap, bootstrap.then(|| url.to_owned()));
             helper.pages.insert(page, entry);
         }
-        fresh.then(|| (helper.frames.is_some(), helper.blocker.state()))
+        fresh.then(|| (helper.painting(), helper.blocker.state()))
     }).flatten();
-    let Some((framed, blocker_state)) = setup else { return };
-    let (window, settings) = windowless(framed);
+    let Some((painting, blocker_state)) = setup else { return };
+    let (window, settings) = windowless(painting);
     let mut page_client = client::client(page, blocker_state, page_host, blocked_count);
     let open_url = if bootstrap { "about:blank" } else { url };
     let made = cef::browser_host_create_browser_sync(
@@ -348,19 +348,19 @@ pub fn init_page_scripts(page: u64, url: &str, initial_host: &str, bootstrap: bo
     }
 }
 
-/// A page's window and settings: a framed one paints into shared textures,
+/// A page’s window and settings. A visible page paints
 /// at most [`FRAME_RATE`] a second.
-fn windowless(framed: bool) -> (WindowInfo, BrowserSettings) {
+fn windowless(painting: state::Painting) -> (WindowInfo, BrowserSettings) {
     let (mut window, mut settings) = (WindowInfo::default(), BrowserSettings::default());
-    make_windowless(&mut window, &mut settings, framed);
+    make_windowless(&mut window, &mut settings, painting);
     (window, settings)
 }
 
 /// Make WINDOW and SETTINGS a page's, as [`windowless`] says.
-pub fn make_windowless(window: &mut WindowInfo, settings: &mut BrowserSettings, framed: bool) {
-    *window = window.clone().set_as_windowless(0);
-    window.shared_texture_enabled = i32::from(framed);
-    if framed {
+pub fn make_windowless(window: &mut WindowInfo, settings: &mut BrowserSettings, painting: state::Painting) {
+    *window = window.clone().set_as_windowless(Default::default());
+    window.shared_texture_enabled = i32::from(painting == state::Painting::Accelerated);
+    if painting != state::Painting::Headless {
         settings.windowless_frame_rate = FRAME_RATE;
     }
 }

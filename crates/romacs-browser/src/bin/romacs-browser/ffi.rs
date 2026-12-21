@@ -15,7 +15,7 @@ use std::os::fd::{FromRawFd, OwnedFd};
 // directory of each `-lNAME` it resolves to the rpath (nixpkgs' bintools
 // wrapper, with NIX_STORE unset) would otherwise point the binary at the
 // stub.
-#[link(name = "libcef.so", kind = "dylib", modifiers = "+verbatim")]
+#[cfg_attr(target_os = "linux", link(name = "libcef.so", kind = "dylib", modifiers = "+verbatim"))]
 // SAFETY: UNSAFE(a libcef export the bindings leave out; no crate in Cargo.lock declares it)
 // the signature is `cef_version_info.h`'s.
 unsafe extern "C" {
@@ -56,12 +56,39 @@ pub fn version_info() -> [i32; 8] {
 /// # Errors
 /// FD is not open.
 pub fn adopt(fd: i32) -> std::io::Result<OwnedFd> {
-    // HOST(/proc/self/fd, pure): asks whether the descriptor is open, before
-    // anything owns it.
-    std::fs::symlink_metadata(format!("/proc/self/fd/{fd}"))?;
+    // HOST(fcntl, pure): validate the inherited number before taking ownership.
+    // SAFETY: UNSAFE(rustix requires an already valid borrowed descriptor)
+    // F_GETFD takes no third argument and reports EBADF for an invalid fd.
+    if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
     // SAFETY: UNSAFE(adopting an inherited descriptor by number; no crate in Cargo.lock can)
     // FD is open, checked above before any thread ran, and the session
     // started the helper with its control socket there for this process
     // alone.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+#[cfg(target_os = "macos")]
+// SAFETY: UNSAFE(AppKit and the scoped CEF sandbox have no safe Rust bindings)
+// Signatures match application.m, with C bool and no borrowed arguments.
+unsafe extern "C" {
+    fn romacs_load_framework() -> bool;
+    fn romacs_application();
+}
+
+#[cfg(target_os = "macos")]
+pub fn load_framework() {
+    // SAFETY: UNSAFE(the staged framework must be loaded before any CEF call)
+    // Called once from main, before dispatching to CEF or starting threads.
+    if !unsafe { romacs_load_framework() } {
+        std::process::exit(romacs_browser_proto::exit::INIT);
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn application() {
+    // SAFETY: UNSAFE(CEF requires an NSApplication implementing CefAppProtocol)
+    // Only the browser process calls this once, on its main thread.
+    unsafe { romacs_application() }
 }

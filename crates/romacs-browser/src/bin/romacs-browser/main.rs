@@ -6,7 +6,7 @@
 //! In every process the first call into libcef checks its ABI
 //! ([`romacs_browser::abi`]); then CEF's `execute_process` runs a
 //! subprocess to its end. The browser process greets the session; a framed
-//! one then reads the display it draws for and serves its Wayland endpoint
+//! one negotiates shared memory or an accelerated Wayland endpoint
 //! ([`gui`]), a headless one draws nowhere. It initialises CEF windowless
 //! with the profile and the sandbox, says it is ready, and runs CEF's
 //! message loop on its main thread (CEF's UI thread) until the session asks
@@ -38,11 +38,13 @@ use std::ptr::null_mut;
 
 // cef-rs's wrap macros name its traits and types unqualified.
 use cef::*;
-use romacs_browser::args::Mode;
 use romacs_browser::{abi, args, control, widevine};
 use romacs_browser_proto::{Push, Request, exit};
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    ffi::load_framework();
+
     let hash = ffi::api_hash(abi::API, 0);
     if hash.as_deref() != Some(abi::HASH) {
         eprintln!("{}", abi::refusal(hash.as_deref(), ffi::version_info()).unwrap_or_default());
@@ -68,6 +70,9 @@ fn main() {
 /// its command line.
 fn browser(ours: &args::Args, mut cef_argv: Vec<OsString>) -> i32 {
     // The helper ends with the session that started it.
+    #[cfg(target_os = "macos")]
+    ffi::application();
+    #[cfg(target_os = "linux")]
     let _ = rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM));
     let channel = ffi::adopt(ours.control_fd).map(UnixStream::from).map_err(|error| format!("no control socket at {}: {error}", ours.control_fd))
         .and_then(control::hello);
@@ -78,29 +83,27 @@ fn browser(ours: &args::Args, mut cef_argv: Vec<OsString>) -> i32 {
             return exit::USAGE;
         }
     };
-    let gui = match ours.mode {
-        Mode::Headless => None,
-        Mode::Frames(fd) => match gui::start(fd, &mut receiver) {
-            Ok(gui) => Some(gui),
-            Err(error) => {
-                eprintln!("{error}");
-                return exit::INIT;
-            }
-        },
+    let gui = match gui::start(ours.mode, &mut receiver) {
+        Ok(gui) => gui,
+        Err(error) => {
+            eprintln!("{error}");
+            return exit::INIT;
+        }
     };
     match &gui {
         Some(gui) => cef_argv.extend(gui.switches.iter().map(OsString::from)),
         None => cef_argv.extend(args::HEADLESS.map(OsString::from)),
     }
-    let (frames, endpoint) = gui.map(|gui| (gui.frames, gui.endpoint)).unzip();
     widevine(&ours.profile);
     let main_args = CefArgs::new(cef_argv);
     if cef::initialize(Some(main_args.get()), Some(&settings(&ours.profile)), Some(&mut HelperApp::new()), null_mut()) != 1 {
         eprintln!("{}", init_failure(cef::get_exit_code(), &ours.profile));
         return exit::INIT;
     }
-    run(sender, frames, receiver);
-    drop(endpoint);
+    match gui {
+        Some(gui) => run(sender, Some(gui.frames), receiver),
+        None => run(sender, None, receiver),
+    }
     0
 }
 
