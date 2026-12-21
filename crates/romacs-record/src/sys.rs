@@ -76,16 +76,12 @@ pub(crate) fn is_fixed(fd: BorrowedFd<'_>) -> bool {
     rustix::fs::fstat(fd).is_ok_and(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Unknown && stat.st_size > 0)
 }
 
-/// The size of the file `fixed_file(CAPACITY)` makes: CAPACITY on Linux.
-#[cfg(target_os = "linux")]
-pub(crate) fn fixed_size(capacity: u64) -> Option<u64> {
-    Some(capacity)
-}
-
-/// The kernel sizes a shared memory object to whole pages.
-#[cfg(target_os = "macos")]
-pub(crate) fn fixed_size(capacity: u64) -> Option<u64> {
-    capacity.checked_next_multiple_of(rustix::param::page_size() as u64)
+/// File sizes are exact on Linux and rounded to whole pages on Darwin.
+pub(crate) fn size_alignment() -> u64 {
+    #[cfg(target_os = "linux")]
+    { 1 }
+    #[cfg(target_os = "macos")]
+    { rustix::param::page_size() as u64 }
 }
 
 /// Whether the first LEN bytes of the file STAT describes have pages behind

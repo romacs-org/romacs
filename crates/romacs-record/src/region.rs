@@ -229,7 +229,7 @@ impl RegionReader {
     pub fn open_exact(fd: BorrowedFd<'_>, len: usize) -> io::Result<Self> {
         let invalid = |reason| io::Error::new(io::ErrorKind::InvalidData, reason);
         let size = sealed_len(fd)?;
-        let capacity = (len as u64).checked_next_multiple_of(ALIGN).and_then(crate::sys::fixed_size);
+        let capacity = (len as u64).checked_next_multiple_of(ALIGN.max(crate::sys::size_alignment()));
         if len == 0 || capacity != Some(size as u64) {
             return Err(invalid("region is not the size of its payload"));
         }
