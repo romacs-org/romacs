@@ -4,6 +4,7 @@
 ;;; Code:
 (require 'ert)
 (require 'romacs-lint-snippet)
+(require 'romacs-lint-complexity)
 
 (defun romacs-lint-idioms-tests--rules (code &optional context)
   "Collect rule names for CODE with optional CONTEXT sources."
@@ -90,6 +91,56 @@
                   "(while more (let ((start (point))) (forward-line) (buffer-substring start (point))))"))
     (ert-info (code)
       (should-not (member "complexity" (romacs-lint-idioms-tests--rules code))))))
+
+(ert-deftest romacs-lint-idioms-loop-costs ()
+  (dolist (code '("(while xs (take (min n (length xs)) xs) (setq xs (nthcdr n xs)))"
+                  "(dolist (x xs) (when (< (length seen) limit) (push x seen)))"
+                  "(dolist (x xs) (cl-pushnew x seen :test #'equal))"
+                  "(dolist (x xs) (add-to-list 'seen x))"
+                  "(dotimes (i n) (dolist (x xs) (nth i rows)))"
+                  "(while more (dolist (x xs) (elt rows i)) (cl-incf i))"
+                  "(dotimes (i n) (dotimes (j m) (nth j rows)))"
+                  "(while more (push (buffer-substring at next) parts) (setq at (1+ at)))"))
+    (ert-info (code)
+      (should (= 1 (cl-count "complexity" (romacs-lint-idioms-tests--rules code) :test #'equal)))
+      (should (string-match-p "; fix: " (caddar (romacs-lint-modules-source-findings
+                                                (list (cons 1 (read code))))))))))
+
+(ert-deftest romacs-lint-idioms-loop-cost-controls ()
+  (dolist (code '("(while (< i (length [1 2])) (cl-incf i))"
+                  "(while (< i (length \"abc\")) (cl-incf i))"
+                  "(while (< i (length runs)) (aref runs i) (cl-incf i))"
+                  "(while (< i (length text)) (string-match re text i) (cl-incf i))"
+                  "(while (< i (length s)) (substring s i) (cl-incf i))"
+                  "(while more (push (buffer-substring-no-properties at next) parts) (setq at next))"
+                  "(while more (buffer-substring at next) (setq at next))"
+                  "(dolist (x xs) (length (car x)))"
+                  "(dolist (x '(a b c)) (cl-pushnew x vars))"
+                  "(dolist (x '(a b)) (add-to-list 'modes x))"
+                  "(while more (when (null buf) (setq buf (fetch)) (length buf)) (pop buf))"
+                  "(while (< i (length s)) (get-text-property i 'face s) (cl-incf i))"
+                  "(dotimes (i n) (dolist (i rows) (nth i xs)))"
+                  "(dotimes (i n) (let ((i 0)) (while more (nth i rows))))"
+                  "(dolist (x xs) (let (seen) (cl-pushnew x seen)))"
+                  "(defun cl-pushnew (a b) nil) (dolist (x xs) (cl-pushnew x seen))"))
+    (ert-info (code)
+      (should-not (member "complexity" (romacs-lint-idioms-tests--rules code))))))
+
+(ert-deftest romacs-lint-idioms-loop-advice ()
+  (pcase-dolist
+      (`(,form ,operation ,fix)
+       '(((while xs (take (min n (length xs)) xs) (setq xs (nthcdr n xs))) length "remaining count")
+         ((dolist (x xs) (push x seen) (length seen)) length "maintain a count")
+         ((dolist (x xs) (cl-pushnew x seen)) cl-pushnew "hash table")
+         ((dotimes (i size) (dolist (row rows) (nth i row))) nth "vector")))
+    (let (hints)
+      (romacs-lint-complexity-check
+       form (make-hash-table :test #'eq)
+       (lambda (rule level op message)
+         (should (equal (list rule level op) (list "complexity" "hint" operation)))
+         (push message hints)))
+      (should (= (length hints) 1))
+      (should (string-match-p fix (car hints))))))
 
 (provide 'romacs-lint-idioms-tests)
 ;;; romacs-lint-idioms-tests.el ends here
