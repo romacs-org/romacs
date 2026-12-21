@@ -63,34 +63,48 @@ const RECEIVE: rustix::net::RecvFlags = rustix::net::RecvFlags::empty();
 
 /// Send BYTES as one packet on SOCKET, passing FD with `SCM_RIGHTS` when present.
 /// WAIT decides whether to retry a full queue, keeping the prepared packet.
+/// The caller sizes the packet for the socket (`isolate/peer.rs`).
 ///
 /// # Errors
-/// A world build returns `EPERM`. Propagates region, wait and send errors,
+/// A world build returns `EPERM`. Propagates wait and send errors,
 /// including `WouldBlock` if WAIT declines a retry.
 // HOST(escape): a packet to an isolate worker: a send
 pub fn send_packet(socket: BorrowedFd<'_>, bytes: &[u8], fd: Option<BorrowedFd<'_>>, mut wait: impl FnMut() -> io::Result<bool>) -> io::Result<()> {
     gate(|| "sendmsg".into())?;
-    // Darwin's local datagrams are small. A nine-byte envelope (shorter
-    // than any frame) names the exact length before page rounding.
-    #[cfg(target_os = "macos")]
-    let (mut region, mut envelope);
-    #[cfg(target_os = "macos")]
-    let (bytes, fd) = if bytes.len() > 1024 && fd.is_none() {
-        let capacity = bytes.len().checked_next_multiple_of(8).ok_or(io::ErrorKind::InvalidInput)?;
-        region = romacs_record::RegionWriter::create(capacity)?;
-        let span = region.put(bytes).ok_or(io::ErrorKind::InvalidInput)?;
-        envelope = [0u8; 9];
-        envelope[1..].copy_from_slice(&span.len.to_le_bytes());
-        (envelope.as_slice(), Some(region.fd()))
-    } else {
-        (bytes, fd)
-    };
     loop {
         match sendmsg_packet(socket, bytes, fd) {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock && wait()? => {}
             result => return result,
         }
     }
+}
+
+/// A region no process can resize holding BYTES, for a frame too large for
+/// one packet: its descriptor, which a send passes to the peer. The peer
+/// can still write the region, so its bytes are never sealed data.
+///
+/// # Errors
+/// A world build returns `EPERM`. Propagates the region's creation errors.
+// HOST(acquisition, internal): a shared memory region, which leaves the process only through a frame's send
+pub fn packet_region(bytes: &[u8]) -> io::Result<OwnedFd> {
+    gate(|| "packet region".into())?;
+    let capacity = bytes.len().max(1).checked_next_multiple_of(8).ok_or(io::ErrorKind::InvalidInput)?;
+    let mut region = romacs_record::RegionWriter::create(capacity)?;
+    region.put(bytes).ok_or(io::ErrorKind::InvalidInput)?;
+    region.fd().try_clone_to_owned()
+}
+
+/// The first LEN bytes of the region FD a peer passed, copied out: the
+/// peer may write the region at any time, so nothing reads it in place.
+///
+/// # Errors
+/// `PermissionDenied` for a descriptor that could be resized, `InvalidData`
+/// for a LEN of zero or past the region's end, or the mapping's error.
+// HOST(pure): maps a passed region read-only for one copy, unmapped on return
+pub fn read_packet_region(fd: BorrowedFd<'_>, len: u64) -> io::Result<Vec<u8>> {
+    let size = usize::try_from(len).map_err(|_| io::ErrorKind::InvalidData)?;
+    let reader = romacs_record::RegionReader::open_len(fd, size)?;
+    reader.copy(romacs_record::Span { offset: 0, len }).map_err(io::Error::other)
 }
 
 /// `send_packet`'s sendmsg.
@@ -146,14 +160,6 @@ pub fn recv_packet(socket: BorrowedFd<'_>, capacity: usize) -> io::Result<Option
     #[cfg(target_os = "macos")]
     {
         for fd in &fds { rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC).map_err(os)?; }
-        if let [0, length @ ..] = bytes.as_slice() {
-            use std::os::fd::AsFd;
-            let len = u64::from_le_bytes(length.try_into().map_err(|_| io::ErrorKind::InvalidData)?);
-            let [fd]: [OwnedFd; 1] = fds.try_into().map_err(|_| io::ErrorKind::InvalidData)?;
-            let reader = romacs_record::RegionReader::open(fd.as_fd())?;
-            let packet = reader.copy(romacs_record::Span { offset: 0, len }).map_err(io::Error::other)?;
-            return Ok(Some((packet, Vec::new())));
-        }
     }
     Ok(Some((bytes, fds)))
 }

@@ -2,6 +2,7 @@
 //! process table. A frame waits in the inbox for Lisp to take it.
 use super::{Result, Value, hello};
 use crate::frozen::{Backing, FreezeError, INLINE_LIMIT};
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
@@ -12,7 +13,30 @@ const HEADER: usize = 10;
 /// A packet buffer: the header, an inline frozen encoding, and slack for
 /// hello.
 pub(super) const PACKET: usize = INLINE_LIMIT + 1024;
+/// The frozen encoding is a Linux memfd sealed against writes: immutable.
 pub(super) const FLAG_SEALED: u8 = 1;
+/// The payload is in a region the peer can still write (`romacs-record`):
+/// the body is its length, a u64, and the region rides beside it. Copied
+/// out before it is read, never taken as sealed.
+pub(super) const FLAG_REGION: u8 = 2;
+/// The largest packet sent whole. Darwin's local datagrams hold 2048 bytes
+/// (`net.local.dgram.maxdgram`), with room kept for a descriptor.
+pub(super) const WIRE: usize = if cfg!(target_os = "macos") { 1024 } else { PACKET };
+/// The longest hello: a build identity, a boot, or a refusal's reason.
+pub(super) const HELLO_LIMIT: usize = 64 << 10;
+/// The longest frozen frame a region carries: the largest region a
+/// `romacs-record` peer may map. A sealed frame is immutable and unbounded.
+pub(super) const FROZEN_LIMIT: usize = romacs_record::surface::MAX_REGION as usize;
+
+/// The most payload bytes a frame of KIND carries, inline or in a region:
+/// the one cap its sender and receiver both enforce.
+fn limit(kind: Kind) -> usize {
+    match kind {
+        Kind::Text => INLINE_LIMIT,
+        Kind::Hello => HELLO_LIMIT,
+        _ => FROZEN_LIMIT,
+    }
+}
 
 /// Frame kinds. `fork` (spawner to zygote: make a child, whose socket
 /// rides beside the frame), `forked` (zygote to spawner: its pid and
@@ -70,20 +94,49 @@ fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 
-fn receive_text(bytes: &[u8], flags: u8, fds: &[OwnedFd]) -> io::Result<Payload> {
-    if flags != 0 || !fds.is_empty() {
-        return Err(invalid("Isolate text frame must be inline"));
+/// A region frame's payload: its length checked against KIND's limit,
+/// then copied out of the one descriptor beside it.
+fn receive_region(kind: Kind, body: &[u8], fds: &mut Vec<OwnedFd>) -> std::result::Result<Vec<u8>, &'static str> {
+    let len = <[u8; 8]>::try_from(body).map(u64::from_le_bytes).map_err(|_| "region frame without its length")?;
+    let [fd] = std::mem::take(fds).try_into().map_err(|_| "region frame without one descriptor")?;
+    if usize::try_from(len).map_or(true, |len| len > limit(kind)) {
+        return Err("region frame exceeds its kind's limit");
     }
-    let text = inline_text(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    Ok(Payload::Text(text.to_owned()))
+    crate::host::read_packet_region(fd.as_fd(), len).map_err(|_| "region frame's descriptor is unreadable")
 }
 
+/// A text or hello frame's string: inline with no descriptor, or a region.
+fn receive_text(kind: Kind, body: &[u8], flags: u8, fds: &mut Vec<OwnedFd>) -> io::Result<Payload> {
+    let region;
+    let bytes = match flags {
+        0 if fds.is_empty() => body,
+        FLAG_REGION => {
+            region = receive_region(kind, body, fds).map_err(invalid)?;
+            &region
+        }
+        _ => return Err(invalid("Isolate text or hello frame must be inline or a region")),
+    };
+    let text = match kind {
+        Kind::Text => inline_text(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?.to_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    Ok(Payload::Text(text))
+}
+
+/// A frozen frame: inline bytes, a sealed memfd taken as it is, or a
+/// region copied into private bytes, which forward after the sender is gone.
 fn receive_frozen(bytes: &[u8], flags: u8, fds: &mut Vec<OwnedFd>) -> Payload {
-    if flags & FLAG_SEALED == 0 {
-        return Payload::Frozen(Backing::Inline(Arc::new(bytes.to_vec())));
+    match flags {
+        FLAG_SEALED => {
+            let Some(fd) = fds.pop() else { return Payload::Unreadable("sealed frame without a descriptor") };
+            Payload::Frozen(Backing::Sealed(Arc::new(std::fs::File::from(fd))))
+        }
+        FLAG_REGION => match receive_region(Kind::Message, bytes, fds) {
+            Ok(bytes) => Payload::Frozen(Backing::Inline(Arc::new(bytes))),
+            Err(reason) => Payload::Unreadable(reason),
+        },
+        _ => Payload::Frozen(Backing::Inline(Arc::new(bytes.to_vec()))),
     }
-    let Some(fd) = fds.pop() else { return Payload::Unreadable("sealed frame without a descriptor") };
-    Payload::Frozen(Backing::Sealed(Arc::new(std::fs::File::from(fd))))
 }
 
 pub(super) fn send_error(error: &io::Error) -> FreezeError {
@@ -114,6 +167,33 @@ fn packet(kind: Kind, generation: u64, flags: u8, body: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// How a frame crosses the socket: one packet, with a descriptor beside it
+/// when its payload has one, or a region for a body too large for one.
+#[derive(Debug)]
+pub(super) enum Wire<'a> {
+    Packet { flags: u8, body: Cow<'a, [u8]>, fd: Option<BorrowedFd<'a>> },
+    Region(&'a [u8]),
+}
+
+/// How PAYLOAD of KIND crosses in packets of at most BUDGET bytes. A body
+/// past KIND's limit is refused here, before any send.
+pub(super) fn wire(kind: Kind, payload: &Payload, budget: usize) -> io::Result<Wire<'_>> {
+    let (body, flags, fd): (&[u8], _, _) = match payload {
+        Payload::Status(status) => return Ok(Wire::Packet { flags: 0, body: Cow::Owned(status.to_le_bytes().into()), fd: None }),
+        Payload::None => (&[], 0, None),
+        Payload::Text(text) => (text.as_bytes(), 0, None),
+        Payload::Frozen(Backing::Inline(inline)) => (inline, 0, None),
+        Payload::Frozen(Backing::Sealed(file)) => (&[], FLAG_SEALED, Some(file.as_fd())),
+        Payload::Socket(socket) => (&[], 0, Some(socket.as_fd())),
+        Payload::Unreadable(reason) => return Err(invalid(reason)),
+    };
+    let spills = matches!(payload, Payload::Text(_) | Payload::Frozen(Backing::Inline(_)));
+    if spills && body.len() > limit(kind) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("Isolate {} frame exceeds its {}-byte limit", kind.name(), limit(kind))));
+    }
+    Ok(if spills && HEADER + body.len() > budget { Wire::Region(body) } else { Wire::Packet { flags, body: Cow::Borrowed(body), fd } })
+}
+
 pub(super) struct Frame {
     pub(super) kind: Kind,
     pub(super) generation: u64,
@@ -134,6 +214,13 @@ fn decode(bytes: &[u8], fds: &mut Vec<OwnedFd>) -> io::Result<Incoming> {
     if generation > Value::MAX_FIXNUM as u64 {
         return Err(invalid("isolate frame generation is outside the fixnum range"));
     }
+    if flags & !(FLAG_SEALED | FLAG_REGION) != 0 || flags == FLAG_SEALED | FLAG_REGION {
+        return Err(invalid("unknown isolate frame flags"));
+    }
+    let carries = matches!(kind, Kind::Hello | Kind::Text | Kind::Job | Kind::Result | Kind::Error | Kind::Message);
+    if flags & FLAG_REGION != 0 && !carries {
+        return Err(invalid("region frame of a kind without a payload"));
+    }
     let mut ints = body.as_chunks::<4>().0.iter().copied().map(i32::from_le_bytes);
     let mut int = || ints.next().ok_or_else(|| invalid("short report frame"));
     let payload = match kind {
@@ -142,8 +229,7 @@ fn decode(bytes: &[u8], fds: &mut Vec<OwnedFd>) -> io::Result<Incoming> {
         Kind::Forked => return Ok(Incoming::Report(Report::Forked { id: generation, pid: int()?, pidfd: fds.pop() })),
         Kind::Reaped => return Ok(Incoming::Report(Report::Reaped { pid: int()?, status: int()? })),
         Kind::Fork => Payload::Socket(fds.pop().ok_or_else(|| invalid("fork frame without a socket"))?),
-        Kind::Hello => Payload::Text(String::from_utf8_lossy(body).into_owned()),
-        Kind::Text => receive_text(body, flags, fds)?,
+        Kind::Hello | Kind::Text => receive_text(kind, body, flags, fds)?,
         Kind::Bye | Kind::Interrupt | Kind::Memory => Payload::None,
         Kind::Job | Kind::Result | Kind::Error | Kind::Message => receive_frozen(body, flags, fds),
         Kind::Died => unreachable!("never sent"),
@@ -175,17 +261,18 @@ impl Peer {
         self.send(Kind::Hello, 0, &Payload::Text(hello(boot)), Delivery::Reply).map_err(|e| e.to_string())
     }
 
+    /// Send PAYLOAD as a frame of KIND. A region is made once, before
+    /// any retry, and closed after the send: the peer holds its own.
     pub(super) fn send(&self, kind: Kind, generation: u64, payload: &Payload, delivery: Delivery) -> io::Result<()> {
-        let (body, flags, fd): (&[u8], _, _) = match payload {
-            Payload::None => (&[], 0, None),
-            Payload::Text(text) => (text.as_bytes(), 0, None),
-            Payload::Status(status) => (&status.to_le_bytes(), 0, None),
-            Payload::Frozen(Backing::Inline(inline)) => (inline, 0, None),
-            Payload::Frozen(Backing::Sealed(file)) => (&[], FLAG_SEALED, Some(file.as_fd())),
-            Payload::Socket(socket) => (&[], 0, Some(socket.as_fd())),
-            Payload::Unreadable(reason) => return Err(invalid(reason)),
+        let region;
+        let (bytes, fd) = match wire(kind, payload, WIRE)? {
+            Wire::Packet { flags, body, fd } => (packet(kind, generation, flags, &body), fd),
+            Wire::Region(body) => {
+                region = crate::host::packet_region(body)?;
+                (packet(kind, generation, FLAG_REGION, &(body.len() as u64).to_le_bytes()), Some(region.as_fd()))
+            }
         };
-        deliver(self.socket.as_fd(), &packet(kind, generation, flags, body), fd, delivery)
+        deliver(self.socket.as_fd(), &bytes, fd, delivery)
     }
 
     pub(super) fn report_fork(&self, id: u64, pid: i32, pidfd: Option<BorrowedFd<'_>>) -> io::Result<()> {
