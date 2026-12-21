@@ -38,8 +38,7 @@ impl Backing {
     }
 }
 
-/// Frozen regions by id. Slot zero is reserved for the executable image
-/// and stays empty. A new or restored VM starts with that slot alone.
+/// Frozen regions by id. Slot zero is reserved and stays empty. A new or restored VM starts with that slot alone.
 ///
 /// The table grows to the most regions ever live at once and is never
 /// truncated, so a sum over its slots costs every slot ever used. What
@@ -126,7 +125,7 @@ impl Regions {
         }
     }
 
-    /// The executable image always lives. A minor also keeps every
+    /// The reserved slot is always marked. A minor also keeps every
     /// region older than this collection interval.
     pub(crate) fn initial_marks(&self, minor: bool) -> Vec<bool> {
         let mut marks = vec![minor; self.slots.len()];
@@ -156,7 +155,7 @@ impl Regions {
         self.age();
     }
 
-    /// Object indices start at one. Region zero belongs to the executable image.
+    /// Object indices start at one. Region zero is reserved.
     pub(crate) fn object(&self, payload: usize) -> Option<&Object> {
         let id = region_of(payload);
         if id == 0 { return None; }
@@ -201,7 +200,7 @@ impl Regions {
         self.live() == 0
     }
 
-    /// Attached regions, excluding empty slots and the executable image.
+    /// Attached regions, excluding empty slots.
     pub(super) fn live(&self) -> usize {
         self.totals.regions
     }

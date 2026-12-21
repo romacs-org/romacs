@@ -3,8 +3,8 @@
 //!
 //! A frozen value is a `Value` with the `IMAGE` bit (never a private index)
 //! whose payload names a region (12 bits, `REGION_SHIFT`) and an index in it.
-//! Region 0 is the attached executable image (`image.rs`); regions 1 and up
-//! are the ones this module makes. A region is a decoded, read-only segment
+//! Region 0 is reserved and never attached; regions 1 and up are the ones
+//! this module makes. A region is a decoded, read-only segment
 //! of the VM: its conses, objects and resolved symbols, built once when the
 //! region's bytes are attached (`attach`), so every accessor that is total
 //! over private objects is total over frozen ones through `Vm::object`,
@@ -56,7 +56,7 @@ pub(crate) const IMAGE: usize = 1 << 60;
 const REGION_SHIFT: u32 = 48;
 const REGION_BITS: u32 = 12;
 const INDEX_MASK: usize = (1 << REGION_SHIFT) - 1;
-/// Ids `0..MAX_REGIONS`; 0 is the executable image.
+/// Ids `0..MAX_REGIONS`; 0 is reserved.
 const MAX_REGIONS: usize = 1 << REGION_BITS;
 /// Linux backs this many encoded bytes or more with a sealed memfd.
 pub(crate) const INLINE_LIMIT: usize = 4096;
@@ -83,8 +83,8 @@ pub(crate) fn region_of(payload: usize) -> usize {
 }
 
 impl Value {
-    /// Frozen references name a nonzero region. The executable image uses
-    /// region zero, and immediates have no region regardless of their bits.
+    /// Frozen references name a nonzero region. Region zero is reserved, and
+    /// immediates have no region regardless of their bits.
     pub(crate) fn is_frozen(self) -> bool {
         Vm::image_value(self) && region_of(self.payload()) != 0
     }

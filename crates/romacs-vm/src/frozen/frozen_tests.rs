@@ -28,7 +28,7 @@ fn immediates_freeze_to_themselves() {
     assert_eq!(vm.freeze(Value::integer(7).unwrap()).ok(), Some(Value::integer(7).unwrap()));
     assert!(!Value::TRUE.is_frozen());
     assert!(!Value::expect_fixnum(-1).is_frozen());
-    // A reference into the executable image (region zero) is not frozen.
+    // A reference into the reserved region zero is not frozen.
     assert!(!Value::reference(IMAGE, 3).is_frozen());
     assert!(!Value::reference(IMAGE | 1, 0).is_frozen());
 }
@@ -47,7 +47,7 @@ fn frozen_lookups_distinguish_missing_regions_from_bad_indices() -> Result<()> {
     assert_eq!(vm.regions.cons_pair(base | 1), Err("frozen cons index out of range".into()));
 
     vm.collect(&mut []);
-    // The executable image, a swept slot and a slot never allocated.
+    // The reserved slot, a swept slot and a slot never allocated.
     for missing in [IMAGE, base, IMAGE | ((MAX_REGIONS - 1) << REGION_SHIFT)] {
         assert!(vm.regions.object(missing | 1).is_none());
         assert_eq!(vm.regions.cons_pair(missing), Err("frozen region is not attached".into()));

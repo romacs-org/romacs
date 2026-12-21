@@ -264,7 +264,7 @@ struct Closure {
 
 // What a world image may hold of a VM (`world::safe`): every field, each
 // SnapshotSafe or, at rest, checked by `world_quiescent`: the hosts, the
-// children and jobs, the mapped code image, the tracking, the lowered code
+// children and jobs, the frozen regions, the tracking, the lowered code
 // (function pointers), the suspended engines (pointers into it), the
 // compiled patterns (their SIMD searchers hold function pointers) and the
 // idle clock reading (process-relative). The restoring process remakes the

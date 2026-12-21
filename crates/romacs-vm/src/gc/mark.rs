@@ -176,8 +176,8 @@ impl Vm {
             // hide a missing trace from the independent marker.
             |i| !self.gc.stress.verify && self.objects.marked(i), || due(1)).is_some()
     }
-    /// Start with the executable image, the regions and symbols a minor
-    /// keeps, and the char-table nodes held by traversal cursors.
+    /// Start with the regions and symbols a minor keeps, and the char-table
+    /// nodes held by traversal cursors.
     fn initial_mark_state(&mut self, purpose: MarkFor, pending: &mut Vec<Value>) -> MarkState {
         let undo_strong = matches!(purpose, MarkFor::Only { keep_weak: true } | MarkFor::Minor);
         let minor = matches!(purpose, MarkFor::Minor);

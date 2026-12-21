@@ -8,7 +8,7 @@
 //!
 //! No image is captured, naming the field, unless the VM is at rest (Q) and
 //! holds nothing of the process beyond its heap (X): no host attachment,
-//! child, job, code image, lowered code, compiled pattern or local
+//! child, job, frozen region, lowered code, compiled pattern or local
 //! time-zone rule, and no object holding a resource (`Object::
 //! foreign_resource`). These are the fields and variants the VM's
 //! `SnapshotSafe` listing names as at rest (`world::safe`).
