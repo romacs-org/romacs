@@ -832,66 +832,45 @@ to use, and each member of which is the width of that column
     (cons (or col-widths (vector max-width)) files)))
 
 (defun eshell-ls-find-column-lengths (files)
-  "Find the best fitting column lengths for FILES.
-It will be returned as a vector, whose length is the number of columns
-to use, and each member of which is the width of that column
-\(including spacing)."
-  (let* ((numcols 1)
-	 (width 0)
-	 (widths
-	  (vconcat
-	   (mapcar
-            (lambda (file)
-              (+ 2 (length (car file))))
-	    files)))
-	 (max-width (+ (window-body-width nil 'remap) 2))
-	 col-widths
-	 colw)
-
-    ;; refine it based on the following rows
-    (while numcols
-      (let* ((rows (ceiling (/ (length widths)
-			       (float numcols))))
-	     (len (* rows numcols))
-	     (index 0)
-	     (i 0))
-	(setq width 0)
-	(unless (or (= rows 0)
-		    (<= (/ (length widths) (float rows))
-			(float (1- numcols))))
-	  (setq colw (make-vector numcols 0))
-	  (while (> len 0)
-	    (if (= i numcols)
-		(setq i 0 index (1+ index)))
-	    (aset colw i
-		  (max (aref colw i)
-		       (let ((k (+ (* i rows) index)))
-                         (if (< k (length widths)) (aref widths k) 0))))
-	    (setq len (1- len) i (1+ i)))
-	  (setq i 0)
-	  (while (< i numcols)
-	    (setq width (+ width (aref colw i))
-		  i (1+ i))))
-	(if (>= width max-width)
-	    (setq numcols nil)
-	  (if colw
-	      (setq col-widths colw))
-	  (if (>= numcols (length widths))
-	      (setq numcols nil)
-	    (setq numcols (1+ numcols))))))
-
-    (if (not col-widths)
-	(cons (vector max-width) files)
-      (setq numcols (length col-widths))
-      (let* ((rows (ceiling (/ (length widths)
-			       (float numcols))))
-	     (entries (if (listp files) (vconcat files)
-			(signal 'wrong-type-argument (list 'listp files))))
-	     newfiles)
-	(dotimes (j (* rows numcols))
-	  (let ((k (+ (* (% j numcols) rows) (/ j numcols))))
-	    (push (and (< k (length entries)) (aref entries k)) newfiles)))
-	(cons col-widths (nreverse newfiles))))))
+  "Return column widths including spacing and FILES in display order.
+Fill each column downwards.  If no layout fits, keep FILES unchanged."
+  (let* ((widths (vconcat (mapcar (lambda (file) (+ 2 (length (car file)))) files)))
+         (count (length widths))
+         (max-width (+ (window-body-width nil 'remap) 2))
+         (numcols 1)
+         best)
+    (while (<= numcols count)
+      (let ((rows (ceiling count numcols)))
+        ;; Skip layouts whose last column would be empty.
+        (when (< (* rows (1- numcols)) count)
+          (let ((columns (make-vector numcols 0))
+                (total 0))
+            (dotimes (column numcols)
+              (let* ((i (* rows column))
+                     (end (min (+ i rows) count))
+                     (width 0))
+                (while (< i end)
+                  (setq width (max width (aref widths i))
+                        i (1+ i)))
+                (aset columns column width)
+                (setq total (+ total width))))
+            (if (< total max-width)
+                (setq best columns)
+              (setq numcols count)))))
+      (setq numcols (1+ numcols)))
+    (if (not best)
+        (cons (vector max-width) files)
+      (unless (listp files)
+        (signal 'wrong-type-argument (list 'listp files)))
+      (let* ((entries (vconcat files))
+             (columns (length best))
+             (rows (ceiling count columns))
+             result)
+        (dotimes (row rows)
+          (dotimes (column columns)
+            (let ((i (+ row (* column rows))))
+              (push (and (< i count) (aref entries i)) result))))
+        (cons best (nreverse result))))))
 
 (defun eshell-ls-decorated-name (file)
   "Return FILE, possibly decorated."
