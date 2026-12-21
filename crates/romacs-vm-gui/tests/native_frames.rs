@@ -672,6 +672,41 @@ fn wayland_peer_edits_during_prompt_wait() { run_prompt_wait("wayland", start_wa
 #[test]
 fn x11_peer_edits_during_prompt_wait() { run_prompt_wait("x11", start_x11); }
 
+/// C-g at a gated `call-process` sends SIGINT once and waits in place for
+/// the child (a second C-g's SIGKILL aside). The fixture's child must end
+/// on that one signal even when only its shell takes it, as when it lands
+/// between the fork and exec of the shell's `sleep`; otherwise
+/// `PromptWake::Quit` hangs until the gate opens.
+#[test]
+fn gate_child_ends_on_the_sigint_its_shell_alone_takes() {
+    let dir = tempfile::tempdir().expect("gate dir");
+    let script = romacs_infra::crate_root!().join("tests/fixtures/native-frames-gate.sh");
+    let mut child = std::process::Command::new("sh").arg(&script).arg(dir.path()).spawn().expect("spawn gate child");
+    let started = dir.path().join("child-started");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !started.exists() {
+        assert!(std::time::Instant::now() < deadline, "the gate child never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Well inside its loop, waiting on a `sleep` the signal never reaches.
+    std::thread::sleep(Duration::from_millis(100));
+    let pid = rustix::process::Pid::from_child(&child);
+    rustix::process::kill_process(pid, rustix::process::Signal::INT).expect("SIGINT the gate shell");
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll gate child") { break Some(status); }
+        if std::time::Instant::now() >= deadline { break None; }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let Some(status) = status else {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("the gate child ran on after its SIGINT");
+    };
+    assert_eq!(status.code(), Some(130), "the INT trap ended it: {status:?}");
+    assert!(!dir.path().join("child-done").exists());
+}
+
 #[derive(Clone, Copy)]
 enum PromptWake { Child, Quit }
 
