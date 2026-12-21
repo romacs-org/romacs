@@ -304,20 +304,13 @@ fn ours(world: &World, key: &[u8; 32]) -> Result<(), String> {
     if world.key == *key { Ok(()) } else { Err(format!("{} is not the world of this executable and Lisp tree", hex(key))) }
 }
 
-/// In a worker isolate: map the live image FILE of its spawner's session
-/// (`romacs_vm::world::save`), whose key is KEY. Refused when FILE cannot be
-/// opened, is no image of this format or has another key, before anything
-/// is mapped: the worker may then adopt its world instead.
-pub fn map_live(file: &Path, key: &[u8; 32]) -> Result<(), String> {
-    let image = romacs_vm::host::open_store_file(file, romacs_vm::host::StoreOpen::Read).map_err(|e| format!("{}: {e}", file.display()))?;
-    map_live_file(&image, key).map_err(|why| format!("{}: {why}", file.display()))
-}
-
-/// `map_live` of the live image IMAGE holds, opened by name or handed by
-/// descriptor (`romacs_vm::isolate_take_live_image`). Its spawner can still
-/// write a handed image: where it cannot be mapped private (Darwin's shared
-/// memory), it is copied, never aliased (`arena::adopt_live`).
-pub fn map_live_file(image: &std::fs::File, key: &[u8; 32]) -> Result<(), String> {
+/// In a worker isolate: map the live image IMAGE its spawner's session
+/// handed it (`romacs_vm::isolate_take_live_image`), whose key is KEY.
+/// Refused when it is no image of this format or has another key, before
+/// anything is mapped: the worker may then adopt its world instead. Where
+/// it cannot be mapped private (Darwin's shared memory) its spawner can
+/// still write it, so it is copied, never aliased (`arena::adopt_live`).
+pub fn map_live(image: &std::fs::File, key: &[u8; 32]) -> Result<(), String> {
     match romacs_vm::world::arena::adopt_live(image, key) {
         romacs_vm::world::arena::Restore::Format => Err("not the image of this world at this generation".into()),
         romacs_vm::world::arena::Restore::Mapped => Ok(()),

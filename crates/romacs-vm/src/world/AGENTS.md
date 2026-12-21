@@ -7,8 +7,9 @@ World builds, capture and restore, and idle copies for workers
   from the save arena only inside a step, on the VM's thread. Anything that
   runs between two steps (a call, an allocation, a collection, a function
   definition) abandons the pass and drops its arena whole.
-- Keep private worker snapshots in memory. Darwin copies its anonymous
-  save arena into unlinked shared memory for the worker.
+- A live image is an unlinked memory file, sealed on Linux, that only its
+  session holds and hands to a worker by descriptor. Never give it a name:
+  the kernel frees it with its last holder, so a crash leaves nothing.
 - When an image is due is native and allocates nothing: idle for the
   delay and a feature loaded since the last image; one refused as it began
   is tried again only after a collection. Lisp runs only as a pass begins,
@@ -23,8 +24,7 @@ World builds, capture and restore, and idle copies for workers
 - A worker runs nothing of the session's process: its processes read as
   killed with no sentinel or filter, its exit hooks are gone. The image
   before the last stays while a worker may start from it, and one that
-  cannot open its image boots from the world, which stays. A session
-  removes its images as it ends; the next sweeps those of dead ones.
+  is handed no image boots from the world, which stays.
 
 ## Tests
 - `cargo test -p romacs-vm --test live_image`: a copy in steps, the VM
@@ -56,5 +56,5 @@ World builds, capture and restore, and idle copies for workers
   addresses in one step doubled a pass's longest step (measured).
 - A copy reads cells and locks in place (`try_borrow`, `try_lock`): it
   dirtied no measurable page of the world's image over a pass.
-- Images go to /dev/shm, in memory, never synced: on a compressed,
-  encrypted disk their write-out took a CPU from typing (measured).
+- Images stay in memory: on a compressed, encrypted disk their write-out
+  took a CPU from typing (measured).

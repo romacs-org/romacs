@@ -34,13 +34,10 @@
   (run-at-time 6 nil #'macos-smoke-worker))
 
 (defun macos-smoke-worker ()
-  "Verify that a fresh worker sees the private image, including our value."
+  "Verify that a fresh worker sees the live image, including our value."
   (condition-case failure
       (if (not (romacs--live-image-for '(macos-smoke-captured)))
           (run-at-time 6 nil #'macos-smoke-worker)
-        (let ((last (romacs--live-image-last)))
-          (unless (and (plist-get last :private) (null (plist-get last :file)))
-            (error "Expected a private in-memory image, got %S" last)))
         (setq macos-smoke-value 'changed)
         (unless (eq 'captured
                     (isolate-await

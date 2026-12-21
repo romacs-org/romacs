@@ -4,7 +4,7 @@ use crate::prim::{Next, Step};
 use std::time::Duration;
 
 impl Leaf<'_> {
-    /// With LIVE, a generation, the worker is handed this session's private
+    /// With LIVE, a generation, the worker is handed this session's
     /// live image of it when the session holds one (`Vm::live_image_handoff`):
     /// a generation it does not hold, or a stale one, hands nothing.
     pub(crate) fn isolate_start(&mut self, program: Value, args: Value, live: Value) -> Out {
