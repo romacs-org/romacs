@@ -2950,6 +2950,8 @@ CALS (DocBook DTD):
 	  (erase-buffer)))
     (save-excursion
       (let ((starting-cell (table--probe-cell))
+	    (col-seen (make-hash-table))
+	    (row-seen (make-hash-table))
 	    cell origin-cell tail-cell col-list row-list (n 0) i)
 	;; first analyze the table structure and prepare:
 	;; 1. origin cell (left up corner cell)
@@ -2958,8 +2960,11 @@ CALS (DocBook DTD):
 	;; 4. row boundary list
 	(setq origin-cell starting-cell)
 	(setq tail-cell starting-cell)
-	(setq col-list (cons (car (table--get-coordinate (car starting-cell))) nil))
-	(setq row-list (cons (cdr (table--get-coordinate (car starting-cell))) nil))
+	(let ((lu-coordinate (table--get-coordinate (car starting-cell))))
+	  (setq col-list (list (car lu-coordinate)))
+	  (setq row-list (list (cdr lu-coordinate)))
+	  (puthash (car lu-coordinate) t col-seen)
+	  (puthash (cdr lu-coordinate) t row-seen))
 	(setq i 0)
 	(let ((wheel [?- ?\\ ?| ?/]))
 	  (while
@@ -2978,10 +2983,12 @@ CALS (DocBook DTD):
 	    (if (> (cdr cell) (cdr tail-cell))
 		(setq tail-cell cell))
 	    (let ((lu-coordinate (table--get-coordinate (car cell))))
-	      (unless (memq (car lu-coordinate) col-list)
-		(setq col-list (cons (car lu-coordinate) col-list)))
-	      (unless (memq (cdr lu-coordinate) row-list)
-		(setq row-list (cons (cdr lu-coordinate) row-list))))))
+	      (unless (gethash (car lu-coordinate) col-seen)
+		(puthash (car lu-coordinate) t col-seen)
+		(push (car lu-coordinate) col-list))
+	      (unless (gethash (cdr lu-coordinate) row-seen)
+		(puthash (cdr lu-coordinate) t row-seen)
+		(push (cdr lu-coordinate) row-list)))))
 	(setq col-list (sort col-list #'<))
 	(setq row-list (sort row-list #'<))
 	(message "Generating source...")
@@ -3229,15 +3236,18 @@ Currently this method is for LaTeX only."
 	 (x0 (car lu-coord))
 	 (x1 (car rb-coord))
 	 (y  (cdr lu-coord))
-	 (y1 (cdr rb-coord)))
+	 (y1 (cdr rb-coord))
+	 (row-borders (make-hash-table)))
+    (dolist (row row-list)
+      (puthash row t row-borders))
     (while (<= y y1)
-      (let* ((border-p (memq (1+ y) row-list))
+      (let* ((border-p (gethash (1+ y) row-borders))
 	     (border-char-list
 	      (mapcar (lambda (x)
 			(if border-p (char-after (table--goto-coordinate (cons x y)))
 			  (char-before (table--goto-coordinate (cons x y)))))
 		      col-list))
-	     start i c)
+	     start i c chars cols)
 	(if border-p
 	    ;; horizontal cell border processing
 	    (if (and (table--cell-horizontal-char-p (car border-char-list))
@@ -3245,7 +3255,8 @@ Currently this method is for LaTeX only."
 		(with-current-buffer dest-buffer
 		  (insert "\\hline\n"))
 	      (setq i 0)
-	      (while (setq c (nth i border-char-list))
+	      (setq chars border-char-list)
+	      (while (setq c (car chars))
 		(if (and start (not (table--cell-horizontal-char-p c)))
 		    (progn
 		      (with-current-buffer dest-buffer
@@ -3253,7 +3264,8 @@ Currently this method is for LaTeX only."
 		      (setq start nil)))
 		(if (and (not start) (table--cell-horizontal-char-p c))
 		    (setq start i))
-		(setq i (1+ i)))
+		(setq i (1+ i))
+		(setq chars (cdr chars)))
 	      (if start
 		  (with-current-buffer dest-buffer
 		    (insert (format "\\cline{%d-%d}\n" (1+ start) i)))))
@@ -3287,14 +3299,16 @@ Currently this method is for LaTeX only."
                           (insert line)))
                       (setq first-p nil)
                       (setq span 1)
-                      (setq start (nth i col-list))))))
+                      (setq start (car cols))))))
 	    (setq start x0)
-	    (setq i 1)
-	    (while (setq c (nth i border-char-list))
+	    (setq chars (cdr border-char-list))
+	    (setq cols (cdr col-list))
+	    (while (setq c (car chars))
 	      (if (eq c table-cell-vertical-char)
-		  (funcall insert-column start (1- (nth i col-list)))
+		  (funcall insert-column start (1- (car cols)))
 		(setq span (1+ span)))
-	      (setq i (1+ i)))
+	      (setq chars (cdr chars))
+	      (setq cols (cdr cols)))
 	    (funcall insert-column start x1))
 	  (with-current-buffer dest-buffer
 	    (insert (if (eq (char-before) ?\s) "" " ") "\\\\\n"))))

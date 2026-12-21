@@ -84,16 +84,13 @@ Return (FORMATTED . PREFIXES), where PREFIXES is the prefix used on each line."
 (defun romacs-markdown-code--point-offset (before prefixes formatted)
   "Character offset into FORMATTED corresponding to BEFORE in the edit buffer,
 given per-line PREFIXES."
-  (let* ((lines (split-string before "\n"))
-         (row (1- (length lines)))
-         (col (length (car (last lines)))))
-    (if (>= row (length prefixes))
+  (let ((lines (split-string before "\n")))
+    (if (>= (1- (length lines)) (length prefixes))
         (length formatted)
-      (let ((offset 0) (i 0))
-        (while (< i row)
-          (setq offset (+ offset (length (nth i prefixes)) (length (nth i lines)) 1)
-                i (1+ i)))
-        (+ offset (length (nth row prefixes)) col)))))
+      (let ((offset 0))
+        (while (cdr lines)
+          (setq offset (+ offset (length (pop prefixes)) (length (pop lines)) 1)))
+        (+ offset (length (car prefixes)) (length (car lines)))))))
 
 (defun romacs-markdown-code--fence-info (start)
   "The fence character and count of the opening fence at START: (CHAR . LEN)."

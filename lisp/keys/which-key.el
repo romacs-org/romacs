@@ -2052,10 +2052,13 @@ that width."
                   col-keys))))
 
 (defun which-key--partition-list (n list)
-  "Partition LIST into N-sized sublists."
+  "Partition LIST into N-sized sublists.
+Signal `args-out-of-range' if LIST is non-empty and N is not positive."
+  (when (and list (< n 1))
+    (signal 'args-out-of-range (list n)))
   (let (res)
     (while list
-      (setq res (cons (cl-subseq list 0 (min n (length list))) res)
+      (setq res (cons (take n list) res)
             list (nthcdr n list)))
     (nreverse res)))
 
@@ -2106,10 +2109,11 @@ as well as metadata."
 Will try to find the best number of rows and columns using the
 given dimensions and the length and widths of ITEMS.  Use VERTICAL
 if the ITEMS are laid out vertically and the number of columns
-should be minimized."
-  (let ((result (which-key--list-to-pages
-                 keys available-lines available-width))
-        (min-lines (or min-lines 0))
+should be minimized.  Return nil when no line is available."
+  (let ((result (and (> available-lines 0)
+                     (which-key--list-to-pages
+                      keys available-lines available-width)))
+        (min-lines (max (or min-lines 0) 1))
         found prev-result)
     (if (or (null result)
             vertical
@@ -2123,7 +2127,8 @@ should be minimized."
               prev-result result
               result (which-key--list-to-pages
                       keys available-lines available-width)
-              found (> (which-key--pages-num-pages result) 1)))
+              found (or (null result)
+                        (> (which-key--pages-num-pages result) 1))))
       (if found prev-result result))))
 
 (defun which-key--create-pages (keys &optional prefix-keys prefix-title)

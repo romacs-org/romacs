@@ -22,6 +22,22 @@
 (declare-function romacs--proc-make "process.rs" (name))
 (declare-function romacs--proc-set "process.rs" (proc slot value))
 
+(defvar tramp-version)
+
+(defun romacs-remote--inside-emacs (inside-emacs version)
+  "Return INSIDE-EMACS tagged once with \",tramp:VERSION\", as TRAMP does."
+  (let ((tag (concat ",tramp:" version)))
+    (concat (string-replace tag "" inside-emacs) tag)))
+
+(defun romacs-remote--process-environment ()
+  "Return the environment additions for a remote process started now.
+Only INSIDE_EMACS crosses to the remote host, tagged with `tramp-version'
+as GNU TRAMP tags it."
+  (require 'tramp)
+  (list (concat "INSIDE_EMACS="
+                (romacs-remote--inside-emacs
+                 (or (getenv "INSIDE_EMACS") emacs-version) tramp-version))))
+
 (defun romacs-remote--read-infile (infile)
   "Read local or remote INFILE as raw unibyte string, or return nil."
   (when infile
@@ -58,7 +74,9 @@
          (want-out (not (or (null buffer) (eql buffer 0))))
          (want-err (or (eq buffer t) (bufferp buffer) (stringp buffer)
                        (and (consp buffer) (not (null (cadr buffer))))))
-         (res (romacs--remote-exec dir program args nil stdin want-out want-err))
+         (res (romacs--remote-exec dir program args
+                                   (romacs-remote--process-environment)
+                                   stdin want-out want-err))
          (status (nth 0 res))
          (stdout (nth 1 res))
          (stderr (nth 2 res)))
@@ -104,7 +122,8 @@
     (let ((coding (plist-get contact :coding)))
       (romacs--proc-set proc 'decode (if (consp coding) (car coding) (or coding coding-system-for-read 'utf-8-unix)))
       (romacs--proc-set proc 'encode (if (consp coding) (cdr coding) (or coding coding-system-for-write 'utf-8-unix))))
-    (romacs--remote-proc-spawn proc (expand-file-name default-directory) command nil
+    (romacs--remote-proc-spawn proc (expand-file-name default-directory) command
+                               (romacs-remote--process-environment)
                                (and use-pty 80) (and use-pty 24) stderrproc)
     proc))
 

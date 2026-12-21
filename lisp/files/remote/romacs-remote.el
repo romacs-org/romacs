@@ -104,14 +104,16 @@
   (or (nth 4 (romacs-remote-parse filename)) filename))
 
 (defun romacs-remote--file-remote-p (file &optional identification connected)
-  "Handle `file-remote-p' for FILE with IDENTIFICATION and CONNECTED."
+  "Handle `file-remote-p' for FILE with IDENTIFICATION and CONNECTED.
+CONNECTED `never' answers from the name alone, as for a glob or regexp.
+The local name is FILE's tail and keeps its text properties."
   (when-let* ((parts (romacs-remote-parse file)))
-    (when (or (not connected) (romacs--remote-connected-p file))
+    (when (or (memq connected '(nil never)) (romacs--remote-connected-p file))
       (pcase identification
         ('method (nth 0 parts))
         ('user (nth 1 parts))
         ('host (nth 2 parts))
-        ('localname (nth 4 parts))
+        ('localname (substring file (- (length file) (length (nth 4 parts)))))
         (_ (nth 5 parts))))))
 
 (defun romacs-remote--expand-file-name (name &optional default-dir)

@@ -631,8 +631,7 @@ Prepend remote identification of `default-directory', if any."
 The original list is not affected.  If the result is only one element
 long, it will be returned itself, rather than returning a one-element
 list."
-  (let ((flist (list t))
-	valid p listified)
+  (let (kept valid p listified)
     (unless (listp entries)
       (setq entries (list entries)
 	    listified t))
@@ -645,10 +644,11 @@ list."
 	    (setq p nil valid nil))
 	  (setq p (cdr p)))
 	(when valid
-	  (nconc flist (list entry)))))
+	  (push entry kept))))
+    (setq kept (nreverse kept))
     (if listified
-	(cadr flist)
-      (cdr flist))))
+	(car kept)
+      kept)))
 
 (defun eshell-user-login-name ()
   "Return the connection-aware value of the user's login name.

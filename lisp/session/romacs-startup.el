@@ -94,9 +94,9 @@ keep it when ANSWER is non-nil and that buffer is current."
   (let ((buffers romacs-gui-visits) (live nil))
     (while buffers
       (when (buffer-live-p (car buffers))
-        (setq live (append live (list (car buffers)))))
+        (setq live (cons (car buffers) live)))
       (setq buffers (cdr buffers)))
-    (setq romacs-gui-visits live)))
+    (setq romacs-gui-visits (nreverse live))))
 (defun romacs-gui-kill-confirmed (buffer)
   "Kill captured BUFFER if live, honoring native query vetoes."
   (unwind-protect
