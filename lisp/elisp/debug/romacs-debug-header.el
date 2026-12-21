@@ -33,6 +33,8 @@
                     (cause (plist-get hint :cause))
                     (next (plist-get hint :next)))
           (concat "  " (substring-no-properties cause)
+                  (when-let* ((site (plist-get hint :site)))
+                    (concat "\n  Enclosing call: " (substring-no-properties site)))
                   "\n  Next: " (substring-no-properties next) "\n"))))))
 
 (defun romacs-debug-header (args buffer)

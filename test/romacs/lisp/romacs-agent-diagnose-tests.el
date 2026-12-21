@@ -480,4 +480,11 @@ error and its diagnosis as they were, within their size."
     (should (equal "romacs--concat-list" (plist-get (car (plist-get data :frames)) :fn)))
     (should (string-search "number-to-string" (plist-get data :nextStep)))))
 
+(ert-deftest romacs-agent-diagnose-tests-concat-element ()
+  (dolist (code '("(concat nil '(nil))" "(concat '(nil) nil)"))
+    (let ((data (nth 2 (romacs-agent-diagnose-tests--eval code))))
+      (should (string-search "characterp" (plist-get data :likelyCause)))
+      (should-not (string-search "matches argument" (plist-get data :likelyCause)))
+      (should (string-search "elements inside" (plist-get data :nextStep))))))
+
 ;;; romacs-agent-diagnose-tests.el ends here

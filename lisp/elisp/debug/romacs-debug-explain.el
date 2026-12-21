@@ -70,7 +70,7 @@ Only probe existing symbols. Never scan or populate the obarray."
                         (when-let* ((candidate (romacs-debug-explain--hook-typo name)))
                           (format "Did you mean %s? Check the callback registered by add-hook." candidate))
                         (format "Check the spelling of %s in add-hook and whether its library is loaded." name))
-              :guide hook))
+              :guide (symbol-name callee)))
        ((and (eq symbol (car arguments))
              (memq callee '(mapcar mapc mapcan mapconcat maphash apply funcall)))
         (list :cause (format "%s received %s as its callback, but that symbol has no function definition."
@@ -93,7 +93,7 @@ Only probe existing symbols. Never scan or populate the obarray."
              (buffer-narrowed-p))
     (list :cause (format "%s was narrowed to %d through %d, with point at %d (full bounds 1 to %d)."
                          (romacs-debug-explain--buffer) (point-min) (point-max) (point) (1+ (buffer-size)))
-          :next "Check the direction and limit. For a whole-buffer search, use (save-restriction (widen) ...) around the search.")))
+          :next "Check direction and limit. To search the whole buffer, use (save-restriction (widen) (goto-char (point-min)) ...) for forward searches, or start at (point-max) for backward searches.")))
 
 (defun romacs-debug-explain--variable (symbol)
   "Explain the binding of SYMBOL in the current buffer."
@@ -344,18 +344,20 @@ through its alias chain."
           :guide name)))
 
 (defun romacs-debug-explain--type (callee args predicate value)
-  "Identify VALUE by position only if it matches one argument of CALLEE."
+  "Match VALUE only for calls that check their operands directly."
   (when-let* ((test (romacs-debug-explain--name predicate))
               (name (romacs-debug-explain--name callee)))
-    (let ((pos (and (not (eq callee 'romacs--concat-list))
+    (let ((pos (and (memq callee '(substring substring-no-properties aref aset car cdr 1+ 1- + - * /))
                     (null (nthcdr 16 args)) (memq value args))))
       (list :cause (format "In %s, the %s check failed for %s%s."
                            name test (if value (format "a value of type %s" (type-of value)) "nil")
                            (if (and pos (not (memq value (cdr pos))))
                                (format " (matches argument %d)" (1+ (- (length args) (length pos)))) ""))
-            :next (if value
-                      (format "Check the argument order for %s and which value should satisfy %s." name test)
-                    (format "Trace where %s received nil. Check for an absent key or an unset variable before using the result." name))
+            :next (cond
+                   ((and (eq callee 'concat) (eq predicate 'characterp))
+                    "Check the elements inside each sequence passed to concat. Each must be a character.")
+                   (value (format "Check which value in %s should satisfy %s." name test))
+                   (t (format "Trace the nil in %s. Check for an absent key or an unset variable." name)))
             :guide name))))
 
 (defun romacs-debug-explain (err &optional callee arguments)
@@ -471,8 +473,10 @@ Decline when an initializer or earlier call could explain the failure."
       (when (and (memq (car-safe input) '(assq assoc alist-get plist-get gethash))
                  (null (nthcdr 6 input))
                  (cl-every #'romacs-debug-explain--simple-p (cdr input)))
-        (format "Check the key used by %s before calling %s. Distinguish a missing entry from a stored nil."
-                (car input) callee)))))
+        (let ((key (pcase (cadr input)
+                     (`(quote ,symbol) (romacs-debug-explain--name symbol)))))
+          (format "Check the key%s used by %s before calling %s. Distinguish a missing entry from a stored nil."
+                  (if key (format " `%s'" key) "") (car input) callee))))))
 
 (defun romacs-debug-explain--mapconcat (args value)
   "Identify VALUE among the callback results or separator in join ARGS."
@@ -487,7 +491,8 @@ Decline when an initializer or earlier call could explain the failure."
                          (or where "a callback result or separator") (if value (type-of value) "nil"))
           :next (if where
                     (if (and index (numberp value))
-                        "Return a string from the mapconcat callback. Use number-to-string for numbers or format for mixed values."
+                        (format "Convert %s to a string. Use number-to-string for numbers or format for mixed values."
+                                where)
                       (format "Use a sequence of characters for %s in mapconcat." where))
                   "Check the mapconcat callback results and the separator. Each must be a sequence of characters.")
           :guide "mapconcat")))

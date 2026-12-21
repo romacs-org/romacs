@@ -78,5 +78,12 @@
         (setf (backtrace-frame-evald caller) nil)
         (should-not (string-search "mapcar" (romacs-debug-header--hint err source frame)))))))
 
+(ert-deftest romacs-debug-header-enclosing-call ()
+  (let* ((frame (backtrace-make-frame :evald t :fun 'eval
+                                      :args '((funcall (plist-get opts :on-done) nil 3))))
+         (backtrace-frames (list frame))
+         (hint (romacs-debug-header--hint '(void-function nil) (current-buffer) frame)))
+    (should (string-search "Enclosing call: funcall via (plist-get opts :on-done)" hint))))
+
 (provide 'romacs-debug-header-tests)
 ;;; romacs-debug-header-tests.el ends here
