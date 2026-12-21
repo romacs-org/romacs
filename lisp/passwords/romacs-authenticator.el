@@ -5,6 +5,7 @@
 
 (require 'romacs-pass)
 (require 'romacs-key-hint)
+(require 'hl-line)
 
 (defvar warm-restart-regenerable)
 
@@ -16,12 +17,13 @@ To encrypt separately, use pass init -p otp KEY before enrolling."
 (defface romacs-authenticator-code '((t :inherit (bold default)))
   "A revealed one-time password.")
 
-(defface romacs-authenticator-time '((t :inherit shadow))
+(defface romacs-authenticator-time '((t :inherit default))
   "Seconds remaining in the current time step.")
 
 (defvar romacs-authenticator--writing nil)
 (defvar-local romacs-authenticator--request nil)
 (defvar-local romacs-authenticator--timer nil)
+(defvar-local romacs-authenticator--codes nil)
 (defvar-local romacs-authenticator--overlay nil)
 
 (defun romacs-authenticator--entry ()
@@ -32,6 +34,8 @@ To encrypt separately, use pass init -p otp KEY before enrolling."
 
 (defun romacs-authenticator--hide ()
   (setq romacs-authenticator--request nil)
+  (dolist (item romacs-authenticator--codes) (clear-string (car item)))
+  (setq romacs-authenticator--codes nil)
   (when romacs-authenticator--timer
     (cancel-timer romacs-authenticator--timer)
     (setq romacs-authenticator--timer nil))
@@ -47,22 +51,22 @@ To encrypt separately, use pass init -p otp KEY before enrolling."
              (propertize (format "  %2ds" remaining)
                          'face (if (<= remaining 5) 'warning 'romacs-authenticator-time))))))
 
-(defun romacs-authenticator--tick (buffer request code start end)
+(defun romacs-authenticator--tick (buffer request start)
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (when (eq request romacs-authenticator--request)
-        (let ((now (floor (float-time))))
-          (cond
-           ((or (< now start) (not (get-buffer-window buffer t)) (>= now (cdr request)))
-            (romacs-authenticator--hide))
-           ((>= now end)
-            (cancel-timer romacs-authenticator--timer)
-            (setq romacs-authenticator--timer nil)
-            (overlay-put romacs-authenticator--overlay 'display nil)
-            (romacs-authenticator--unlock request))
-           (t
+        (let* ((now (floor (float-time)))
+               (item (seq-find (lambda (pair) (< now (cdr pair))) romacs-authenticator--codes)))
+          (if (or (not item) (< now start) (>= now (cdr request))
+                  (not (get-buffer-window buffer t)))
+              (romacs-authenticator--hide)
             (overlay-put romacs-authenticator--overlay 'display
-                         (romacs-authenticator--display code (- end now))))))))))
+                         (romacs-authenticator--display (car item) (- (cdr item) now)))))))))
+
+(defun romacs-authenticator--window (text now)
+  (pcase (romacs-pass--otp text now)
+    ('nil (user-error "No time-based code for this account"))
+    (`(,code . ,valid) (cons (romacs-pass--secret code) (+ now valid)))))
 
 (defun romacs-authenticator--unlock (request)
   (let ((buffer (current-buffer)))
@@ -75,18 +79,19 @@ To encrypt separately, use pass init -p otp KEY before enrolling."
       (when (and (eq request romacs-authenticator--request)
                  (get-buffer-window buffer t))
         (let* ((now (floor (float-time)))
-               (otp (romacs-pass--otp text now)))
-          (unless otp (user-error "No time-based code for this account"))
-          (let ((code (romacs-pass--secret (car otp)))
-                (end (+ now (cdr otp))))
-            (setq romacs-authenticator--timer
-                  (run-at-time t 1 #'romacs-authenticator--tick buffer request code now end))
-            (romacs-authenticator--tick buffer request code now end)
-            (message nil)))))))
+               (first (romacs-authenticator--window text now)))
+          (setq romacs-authenticator--codes
+                (if (< (cdr first) (cdr request))
+                    (list first (romacs-authenticator--window text (cdr first)))
+                  (list first))
+                romacs-authenticator--timer
+                (run-at-time t 1 #'romacs-authenticator--tick buffer request now))
+          (romacs-authenticator--tick buffer request now)
+          (message nil))))))
 
 (defun romacs-authenticator-reveal ()
   "Toggle the selected code for up to a minute while visible.
-Decrypt anew at each rollover so no setup key waits in a timer."
+Show at most two successive codes.  Wipe the setup key after one unlock."
   (interactive nil romacs-authenticator-mode)
   (let* ((entry (romacs-authenticator--account))
          (same (equal entry (car romacs-authenticator--request)))
@@ -123,7 +128,8 @@ Decrypt anew at each rollover so no setup key waits in a timer."
     (when (bobp)
       (insert (propertize "  No accounts yet. Add a setup key or scan a QR image."
                           'face 'shadow)))
-    (goto-char (or pos (point-min)))))
+    (goto-char (or pos (point-min)))
+    (hl-line-highlight)))
 
 (defun romacs-authenticator--save (name uri)
   (let ((entry (concat "otp/" name))
@@ -215,12 +221,19 @@ With a prefix argument, read a PNG from the clipboard instead."
   (setq-local revert-buffer-function #'romacs-authenticator--render
               truncate-lines t
               warm-restart-regenerable "time-based accounts")
+  (setq-local hl-line-range-function
+              (lambda ()
+                (cons (line-beginning-position)
+                      (if (romacs-authenticator--entry)
+                          (- (line-end-position) 8)
+                        (line-beginning-position)))))
+  (hl-line-mode 1)
   (add-hook 'kill-buffer-hook #'romacs-authenticator--hide nil t)
   (add-hook 'change-major-mode-hook #'romacs-authenticator--hide nil t)
   (add-hook 'quit-window-hook #'romacs-authenticator--hide nil t)
   (setq header-line-format
         (romacs-key-hints '((romacs-authenticator-copy . "copy")
-                            (romacs-authenticator-reveal . "toggle")
+                            (romacs-authenticator-reveal . "show/hide")
                             (romacs-authenticator-add . "add")
                             (romacs-authenticator-scan . "scan QR")
                             (revert-buffer . "reload"))
