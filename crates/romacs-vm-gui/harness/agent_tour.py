@@ -137,6 +137,10 @@ def tour(work, delegate_target):
         # Saved in the live image, never in a file.
         ('romacs_option_save', {'name': 'kill-ring-max', 'value': '62'},
          lambda t: '62' in t and '"persists":"image"' in t),
+        # Refused, and says why: checked before delegation so a wake from the
+        # delegated task's follow-up turn cannot deliver a message first.
+        ('romacs_task_reply', {'messageId': 'm-none', 'text': 'hello'},
+         lambda t: 'No message m-none' in t and 'no received message ids' in t),
         ('romacs_delegate_task', {'task': delegate_target['task'], 'role': 'review', 'mode': 'wait',
                                   'target': delegate_target['target'], 'clientRequestId': 'tour-review'},
          lambda t: '"completed"' in t and 'APPROVE' in t),
@@ -155,9 +159,6 @@ def tour(work, delegate_target):
         ('romacs_task_answer', {'taskId': '<the same taskId>', 'requestId': 'r-none'},
          lambda t: 'No such approval request' in t),
         ('romacs_task_cancel', {'taskId': '<the same taskId>'}, lambda t: '"cancelled"' in t),
-        # Refused, and says why: the tour's session received no message.
-        ('romacs_task_reply', {'messageId': 'm-none', 'text': 'hello'},
-         lambda t: 'No message m-none' in t and 'no received message ids' in t),
     ]
 
 
