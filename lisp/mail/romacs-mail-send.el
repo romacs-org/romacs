@@ -402,6 +402,7 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   (romacs-mode-menu-register 'romacs-mail-compose-minor-mode
                              'romacs-mail-compose-minor-mode-map))
 
+;;;###autoload
 (define-minor-mode romacs-mail-compose-minor-mode
   "Minor mode giving `message-mode' buffers Romacs Mail keys and chrome."
   :lighter nil
@@ -440,13 +441,33 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   (setq romacs-mail-send--pending-draft
         (buffer-substring-no-properties (point-min) (point-max))))
 
-(defun romacs-mail-send--setup-buffer (&optional kind)
-  "Configure the current `message-mode' buffer to send through `romacs-mail'.
-KIND is `compose', `reply', `reply-all', or `forward'."
+(defun romacs-mail-send--setup-transport ()
+  "Use the Romacs outbox and keep an editable draft for retry."
   (setq-local message-send-mail-function #'romacs-mail-send-it
               message-fcc-handler-function #'ignore
               gnus-message-archive-group nil)
-  (add-hook 'message-send-hook #'romacs-mail-send--capture-draft -90 t)
+  (add-hook 'message-send-hook #'romacs-mail-send--capture-draft -90 t))
+
+(defun romacs-mail-send--restore-compose (locals)
+  "Restore compose keys and a Romacs draft's send state from LOCALS."
+  (if-let* ((kind (alist-get 'romacs-mail-send--kind locals)))
+      (progn
+        (when (eq (alist-get 'message-send-mail-function locals) #'romacs-mail-send-it)
+          (romacs-mail-send--setup-transport))
+        (romacs-mail-send--style-buffer kind))
+    (romacs-mail-compose-minor-mode 1)))
+
+(add-to-list 'desktop-minor-mode-handlers
+             '(romacs-mail-compose-minor-mode . romacs-mail-send--restore-compose))
+
+(defun romacs-mail-send--setup-buffer (&optional kind)
+  "Configure the current `message-mode' buffer to send through `romacs-mail'.
+KIND is `compose', `reply', `reply-all', or `forward'."
+  (romacs-mail-send--setup-transport)
+  (make-local-variable 'desktop-locals-to-save)
+  (dolist (var '(message-send-mail-function romacs-mail-send--kind
+                 romacs-mail-send--replied-message-id))
+    (cl-pushnew var desktop-locals-to-save))
   (save-excursion
     (save-restriction
       (message-narrow-to-headers)
