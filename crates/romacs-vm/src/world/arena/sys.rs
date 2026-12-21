@@ -21,7 +21,6 @@ pub(super) fn memory_file(name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> 
 /// inside the allocator, before any heap allocation is possible.
 #[cfg(target_os = "macos")]
 pub(super) fn memory_file(name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> {
-    use rustix::fs::{Mode, OFlags};
     if name != c"romacs-world" {
         return Err(rustix::io::Errno::NOSYS);
     }
@@ -34,9 +33,9 @@ pub(super) fn memory_file(name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> 
         *slot = b"abcdefghijklmnopqrstuvwxyz234567"[usize::from(byte & 31)];
     }
     let path = std::ffi::CStr::from_bytes_with_nul(&path).map_err(|_| rustix::io::Errno::INVAL)?;
-    let flags = OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::RDWR;
+    let flags = rustix::fs::OFlags::CREATE | rustix::fs::OFlags::EXCL | rustix::fs::OFlags::CLOEXEC | rustix::fs::OFlags::RDWR;
     // HOST(rustix::file, acquisition): private sparse backing for the builder's first allocation
-    let fd = rustix::fs::open(path, flags, Mode::RUSR | Mode::WUSR)?;
+    let fd = rustix::fs::open(path, flags, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)?;
     // HOST(rustix::file, escape): remove the empty backing before any data is written
     rustix::fs::unlink(path)?;
     Ok(fd)
