@@ -290,8 +290,7 @@ loop reports one (cmd_error), and the loop goes on."
 
 ;; inotify is the Linux kernel's, as the host says.  Elsewhere the
 ;; `inotify-*' functions stay defined but their descriptor calls fail with
-;; ENOSYS, and filenotify.el, finding no feature, reports that it has no
-;; file notification library.
+;; ENOSYS.  On macOS filenotify.el uses the native vnode watcher.
 (when (romacs--inotify-available-p)
   (provide 'inotify))
 
