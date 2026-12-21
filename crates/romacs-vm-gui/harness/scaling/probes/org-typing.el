@@ -12,8 +12,9 @@
 ;; the chrome keeps, which a 4N document has more of.
 (defvar org-presentation)
 (defvar org-display--active)
+(defvar romacs-fontify-isolate)
 
-(scaling-probe org-typing :gui t :n 1100 :k 4 :steps 20 :budget 0.1
+(scaling-probe org-typing :gui t :settle t :n 1100 :k 4 :steps 20 :budget 0.1
   :setup (progn
            (require 'org)
            (setq org-presentation t)
@@ -28,6 +29,10 @@
                  (insert "#+begin_src emacs-lisp\n(+ 1 2)\n#+end_src\n| a | b |\n|---+---|\n| 1 | 2 |\n\n")
                  (setq i (1+ i))))
              (org-mode)
+             ;; Measure foreground typing alone: N=1100 lies below
+             ;; `romacs-fontify-isolate-size' (64 KiB) while 4N=4400 lies above
+             ;; it, so worker handoff would otherwise run only at 4N.
+             (setq-local romacs-fontify-isolate nil)
              (unless (bound-and-true-p org-display--active)
                (error "org-typing: Org presentation is not active (org-display--active is %s)"
                       (if (boundp 'org-display--active) org-display--active "unbound")))
