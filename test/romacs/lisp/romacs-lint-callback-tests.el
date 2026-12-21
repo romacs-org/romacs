@@ -115,5 +115,16 @@
     (ert-info (code)
       (should-not (romacs-lint-callback-tests--findings code)))))
 
+(ert-deftest romacs-lint-callback-source-alias ()
+  "Do not apply a host signature to a callback replaced in source."
+  (cl-letf (((symbol-function 'draft-step) (lambda (x y) (cons x y))))
+    (let ((call "(mapcar #'draft-step '(a b))"))
+      (should (romacs-lint-callback-tests--findings (concat "(defalias 'unrelated #'identity) " call)))
+      (dolist (alias '("(defalias 'draft-step #'identity)" "(fset 'draft-step 'identity)"
+                       "(define-obsolete-function-alias 'draft-step 'identity \"1\")"))
+        (let ((code (concat alias " " call)))
+          (should-not (romacs-lint-callback-tests--findings code))
+          (should-not (romacs-lint-modules-source-findings (car (romacs-lint-modules-read code)))))))))
+
 (provide 'romacs-lint-callback-tests)
 ;;; romacs-lint-callback-tests.el ends here

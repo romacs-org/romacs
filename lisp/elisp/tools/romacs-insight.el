@@ -28,8 +28,11 @@ Treat definitions in WRAPPED code as possible replacements only."
   (pcase form
     (`(,(or 'defvar 'defvar-local 'defcustom 'defconst) ,(and name (pred symbolp)) . ,_)
      (puthash name t special) nil)
-    (`(,(or 'defalias 'fset 'autoload 'define-obsolete-function-alias)
-       (,(or 'quote 'function) ,(and name (pred symbolp))) . ,_)
+    ((and `(cl-defstruct . ,_) (guard wrapped))
+     (let ((names (mapcar #'car (romacs-lint-modules-generated form))))
+       (dolist (name names) (puthash name 'opaque-binding own))
+       names))
+    ((app romacs-call-source-alias (and name (pred identity)))
      (puthash name 'opaque-alias own) (list name))
     (_ (if-let* ((name (romacs-lint--name form (cons 'cl-defsubst romacs-lint--function-binders))))
            (progn

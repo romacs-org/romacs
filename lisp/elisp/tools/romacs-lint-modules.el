@@ -491,7 +491,7 @@ skip JSON whitespace and signal json-trailing-content unless at eobp.")))))
           ('cl-defstruct
            (dolist (entry (romacs-lint-modules-generated form))
              (unless (gethash (car entry) own) (puthash (car entry) (cdr entry) own))))))
-      (romacs-lint-complexity-index-alias form own))
+      (romacs-call-index-alias form own))
     (pcase-dolist (`(,line . ,form) entries)
       (cl-flet ((emit (rule level _name message)
                   (push (list line (intern level) (format "[%s] %s" rule message)) items)))

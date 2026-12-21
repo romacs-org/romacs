@@ -96,6 +96,7 @@
   (dolist (alias '("(defmacro skip (&rest _) nil) (defalias 'dolist #'skip)"
                    "(fset 'dolist (symbol-function 'skip))"
                    "(autoload 'dolist \"skip\" nil nil 'macro)"
+                   "(define-obsolete-function-alias 'dolist 'skip \"1\")"
                    "(progn (defalias #'dolist (make-skip)))"))
     (let ((code (concat alias " (dolist (x xs) (car x 1))")))
       (ert-info (code)
@@ -136,6 +137,20 @@
     (dolist (declaration '("(defvar draft-foo 8)" "(defvar draft-foo)" "(defconst draft-foo 8)"
                            "(defcustom draft-foo 8 \"D.\" :type 'integer)" "(defvar-local draft-foo 8)"))
       (ert-info (declaration) (should-not (hints declaration))))))
+
+(ert-deftest romacs-lint-loops-global-write ()
+  "A worker cannot publish a global variable back to the main VM."
+  (dolist (body '("(defvar draft-cache x)" "(defconst draft-cache x)" "(atom x)"))
+    (let* ((code (format ";;; demo.el --- Test -*- lexical-binding: t -*-\n(defun draft-loop (xs)
+  (while xs (dolist (x (car xs)) %s) (setq xs (cdr xs))))" body))
+           (file (make-temp-file "draft-loop" nil ".el" code)))
+      (unwind-protect
+          (progn
+            (should (eq (equal body "(atom x)")
+                        (and (romacs-lint-loops-tests--symbols "worker-candidate" code) t)))
+            (unless (equal body "(atom x)")
+              (should-not (string-match-p "Worker candidate" (prin1-to-string (romacs-lint-files (list file)))))))
+        (delete-file file)))))
 
 (provide 'romacs-lint-loops-tests)
 ;;; romacs-lint-loops-tests.el ends here

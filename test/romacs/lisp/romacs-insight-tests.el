@@ -252,7 +252,8 @@
     (should (eq (symbol-function 'ri-w) 'atom))))
 
 (ert-deftest romacs-insight-test-body-declarations ()
-  (dolist (text '("(defun ri-root () (defconst ri-var 3))"
+  (dolist (text '("(defun ri-root () (condition-case case-fold-search t (error case-fold-search)))"
+                  "(defun ri-root () (defconst ri-var 3))"
                   "(defun ri-root () (let () (defvar ri-var) (let ((ri-var 1)) ri-var)))"))
     (should (member '(state-access) (plist-get (car (romacs-insight-inspect text 'ri-root)) :gaps))))
   (let ((text "(defun ri-root () '(defvar ri-var))"))
@@ -282,6 +283,14 @@
     (should (equal (assq 'add-to-list hints) '(add-to-list unverified)))
     (should-not (assq 'looking-back (plist-get (car (romacs-insight-inspect shadowed 'ri-root))
                                               :loop-hints)))))
+
+(ert-deftest romacs-insight-test-incomplete-bindings ()
+  (cl-letf (((symbol-function 'ri-st-a) #'atom))
+    (dolist (text '("(when t (cl-defstruct ri-st a)) (defun ri-root (x) (ri-st-a x))"
+                    "(defun ri-root (x) (let ((a (insert x)) . b) (atom x)))"))
+      (let ((report (car (romacs-insight-inspect text 'ri-root))))
+        (should (plist-get report :gaps))
+        (should (eq (plist-get report :loop-hints) 'unchecked))))))
 
 (provide 'romacs-insight-tests)
 ;;; romacs-insight-tests.el ends here

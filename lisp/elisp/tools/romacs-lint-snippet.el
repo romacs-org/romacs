@@ -143,7 +143,7 @@ DECLARED is what the form's source declares dynamic, as returned by
     (dolist (entry (nth 3 file))
       (let* ((form (cdr entry))
              (definition (romacs-lint-snippet--definition form)))
-        (romacs-lint-complexity-index-alias form own)
+        (romacs-call-index-alias form own)
         (cond
          (definition
           (unless (gethash (car definition) own)
