@@ -103,7 +103,7 @@ fn a_page_opens_answers_navigates_and_closes() {
     for (renderer, sandboxed, report) in &renderers {
         println!("sandbox: renderer {renderer} sandboxed={sandboxed}: {report}");
     }
-    assert!(!renderers.is_empty() && renderers.iter().all(|(_, sandboxed, _)| *sandboxed), "renderers not sandboxed: {renderers:?}");
+    assert!(!renderers.is_empty() && renderers.iter().all(|(_, sandboxed, _)| *sandboxed), "renderers not sandboxed: {renderers:?}\nthe helper's group:\n{}", leftovers(pid));
 
     let second = fixture(&dir, "second.html", "Second fixture");
     session.send(&Request::Navigate { page: 1, url: second, load: 2 });
