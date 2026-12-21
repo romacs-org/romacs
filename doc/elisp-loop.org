@@ -21,6 +21,59 @@ This file is that loop, step by step, and what each step does underneath.
 Agents run the same loop with the MCP tools =romacs_live_update= and
 =romacs_live_test=, and a reset with =romacs_restart_request= and =fresh=.
 
+* Check a draft before loading it
+
+Ask =romacs_dev_guide= for a function by name. For example, =elt= on
+a list walks from the head, while a vector allows direct indexing. The
+guide follows the current definition. Lisp callers can ask for the work
+category and advice with =(romacs-call-cost 'elt)= after loading
+=romacs-call=. A nil answer means the cost is unknown.
+
+Give =romacs_lint= a draft, or run the same check in Lisp.
+
+#+begin_src emacs-lisp
+(require 'romacs-lint-snippet)
+(romacs-lint-code "(mapcar #'cons '(1 2))")
+(romacs-lint-code "(defun visit (xs)
+  (dotimes (i (length xs)) (message \"%s\" (nth i xs))))")
+#+end_src
+
+The first callback receives one argument. To pair each element with nil,
+use =(lambda (x) (cons x nil))=. The second draft repeatedly walks a
+list. Use =(dolist (x xs) (message "%s" x))= for a single pass.
+Check the returned =:findings= for assumptions and unchecked macros.
+For a trusted file, =python3 tools/romacs-lint FILE= also loads libraries
+and expands macros.
+
+Before changing a list builder, check who owns the input and who keeps
+a reference to the result. For instance, =append= shares its last
+argument. Replacing it with =nconc= can change the caller's list even
+when the returned values compare equal. Test identity with =eq=, check
+inputs after the call and measure work as the input doubles.
+
+** Recheck a definition in the same VM
+
+Use =romacs-call-watch= to watch one live binding. To inspect the direct
+calls in a draft without loading it, keep the report and its recheck
+function together.
+
+#+begin_src emacs-lisp
+(require 'romacs-insight)
+(let* ((draft "(defun pick (xs) (nth 2 xs))")
+       (inspection (romacs-insight-inspect draft 'pick)))
+  (list (plist-get (car inspection) :calls)
+        (funcall (cdr inspection) draft)
+        (funcall (cdr inspection) "(defun pick (xs) (car xs))")))
+#+end_src
+
+The first recheck should say =current-in-scope= and the edit should
+return =stale=. Pass fresh text from the same origin each time. Inspect
+=:coverage= and =:gaps= before using the result. A partial walk can
+miss calls inside an opaque macro. An unknown effect gives no evidence
+of purity. The check cannot establish that the draft is loaded, follow
+all callbacks or detect changes undone before the next observation.
+Discard the closure when finished so it can release old definitions.
+
 * Debugging the running image
 
 Enable =M-x toggle-debug-on-error= and evaluate =(buffer-read-only)=.
