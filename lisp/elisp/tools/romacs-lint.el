@@ -613,10 +613,11 @@ DECLARED are the functions the file declares, OWN the ones it defines."
         (cond
          ((not (fboundp name))
           (unless (or (memq name declared) (memq name own))
-            (let ((near (romacs-lint--similar name)))
+            (let* ((hint (romacs-call-hint name))
+                   (near (unless hint (romacs-lint--similar name))))
               (push (list 'error (format "`%s' is not defined: not by this machine, this file, or what it requires; fix: %s"
-                                         name (if near (format "did you mean `%s'? else require its library" near)
-                                                "require its library, or correct the name")))
+                                         name (or hint (and near (format "did you mean `%s'? else require its library" near))
+                                                  "require its library, or correct the name")))
                     findings))))
          (t
           (let ((arity (and argc (romacs-call-arity name))))
