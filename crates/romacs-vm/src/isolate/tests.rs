@@ -96,8 +96,8 @@ fn crossed(kind: Kind, payload: &Payload) -> Payload {
     frame.payload
 }
 
-fn crossed_text(kind: Kind, text: String) {
-    match crossed(kind, &Payload::Text(text.clone())) {
+fn crossed_text(kind: Kind, text: &str) {
+    match crossed(kind, &Payload::Text(text.to_owned())) {
         Payload::Text(got) => assert_eq!(got, text),
         _ => panic!("{} frame of {} bytes did not arrive as text", kind.name(), text.len()),
     }
@@ -132,13 +132,13 @@ fn one_packet_up_to_the_budget_and_a_region_past_it() {
 #[test]
 fn text_hello_and_frozen_frames_cross_at_every_size() {
     for len in [0, WIRE.min(INLINE_LIMIT) - 10, WIRE.min(INLINE_LIMIT) - 9, INLINE_LIMIT] {
-        crossed_text(Kind::Text, "t".repeat(len));
+        crossed_text(Kind::Text, &"t".repeat(len));
     }
     for len in [WIRE - 9, PACKET, HELLO_LIMIT] {
-        crossed_text(Kind::Hello, "h".repeat(len));
+        crossed_text(Kind::Hello, &"h".repeat(len));
     }
     for len in [1, WIRE - 10, WIRE - 9, INLINE_LIMIT, 131_073] {
-        let bytes: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        let bytes: Vec<u8> = (0..251).cycle().take(len).collect();
         assert_eq!(*crossed_frozen(&bytes), bytes);
     }
 }
