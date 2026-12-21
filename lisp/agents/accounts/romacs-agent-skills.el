@@ -97,7 +97,9 @@ Never start discovery.  Treat the returned list as read-only."
    (lambda (future)
      (unless (romacs-agent-skills--entry-expiry entry)
        (funcall finish
-                (condition-case err (isolate-await future)
+                ;; Thawed: the skills are kept, and a frozen value kept
+                ;; refuses the session's next live image.
+                (condition-case err (thaw (isolate-await future))
                   (error (list :error (error-message-string err)))))))))
 
 (defun romacs-agent-skills--run (entry instance request finish)

@@ -94,7 +94,9 @@ and the idle pooled workers of its features retired; or refused
         ((not (eq (gethash (aref zygote 2) romacs--isolate-zygotes) zygote))
          (romacs--isolate-end (aref zygote 1)))
         (t
-         (let ((value (aref future 4)))
+         ;; Thawed: the record outlives the reply, and a frozen value kept
+         ;; refuses the session's next live image.
+         (let ((value (thaw (aref future 4))))
            ;; However large: what it holds its children share, where
            ;; workers of their own would each hold a copy (romacs#396).
            (aset zygote 6 (car value))
@@ -117,7 +119,7 @@ jobs running on pooled workers and told so (`isolate-future-degraded').
 When it is still REQUIRE's zygote it is refused for the rest of the
 session, and `isolate-error-functions' hears it as
 `isolate-zygote-refused' with (REASON)."
-  (let* ((value (aref future 4))
+  (let* ((value (thaw (aref future 4)))
          (reason (if (eq (aref future 3) 'error) (list (car value) (nth 1 value))
                    (list (aref future 3))))
          (current (eq (gethash (aref zygote 2) romacs--isolate-zygotes) zygote)))

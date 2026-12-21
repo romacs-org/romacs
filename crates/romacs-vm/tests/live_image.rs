@@ -206,8 +206,8 @@ fn act_in_role() -> bool {
     true
 }
 
-fn scratch() -> PathBuf {
-    let scratch = std::env::temp_dir().join(format!("romacs-live-image-{}", std::process::id()));
+fn scratch(name: &str) -> PathBuf {
+    let scratch = std::env::temp_dir().join(format!("romacs-live-image-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).unwrap();
     scratch
@@ -218,7 +218,7 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     if act_in_role() {
         return;
     }
-    let dir = scratch();
+    let dir = scratch("session");
     let mut vm = session(&dir);
     assert_eq!(eval(&mut vm, "(progn (set-time-zone-rule 19800) (car (current-time-zone 0)))"), "19800");
     ask(&mut vm);
@@ -285,8 +285,9 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     assert!(!held(&image) && held(&next), "two images are kept: {third:?}");
     eval(&mut vm, "(delete-process live-sleeper)");
     drop(vm);
-    // One save arena a process: the next VM's passes after this one's.
+    // One save arena a process: the next VMs' passes after this one's.
     due();
+    after_a_zygote(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -307,6 +308,44 @@ fn due() {
     assert_eq!(vm.live_image_due(), Some(Duration::ZERO), "a feature loaded makes the next due");
     eval(&mut vm, "(progn (setq romacs-live-image-idle-delay 30) (romacs--set-idle t) t)");
     assert!(vm.live_image_due().is_some_and(|left| left > Duration::from_secs(20)), "due once the delay has passed");
+}
+
+/// A VM whose zygote is ready, having loaded a file of DIR's to prepare.
+fn session_with_zygote(dir: &Path) -> Vm {
+    let feature = dir.join("live-image-zygote.el");
+    std::fs::write(&feature, ";;; -*- lexical-binding: t -*-\n(provide 'live-image-zygote)\n").unwrap();
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let ready = eval(&mut vm, &format!("(progn (setq isolate-worker-program {:?} isolate-pool-size 2 isolate-zygotes t)
+        (push {:?} load-path)
+        (isolate-zygote '(live-image-zygote))
+        (let ((end (+ (float-time) 60)) (zygote (gethash '(live-image-zygote) romacs--isolate-zygotes)))
+          (while (and (eq (aref zygote 3) 'preparing) (< (float-time) end)) (romacs--isolate-pump 0.02))
+          (list (aref zygote 3) (and (member {:?} (aref zygote 6)) t))))",
+        env!("CARGO_BIN_EXE_romacs-vm-isolate"), dir.to_str().unwrap(), feature.to_str().unwrap()));
+    assert_eq!(ready, "(ready t)", "the zygote records the file it loaded");
+    vm
+}
+
+/// What a ready zygote keeps of its worker's reply, the files it loaded,
+/// is the session's own: no region stays attached for it.
+#[test]
+fn a_ready_zygote_keeps_no_frozen_region() {
+    let dir = scratch("zygote");
+    let mut vm = session_with_zygote(&dir);
+    let regions = eval(&mut vm, "(progn (garbage-collect) (romacs--frozen-regions))");
+    eval(&mut vm, "(isolate-kill-all)");
+    assert_eq!(regions, "nil");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A session with a ready zygote that loaded files still makes its next
+/// live image.
+fn after_a_zygote(dir: &Path) {
+    let mut vm = session_with_zygote(dir);
+    ask(&mut vm);
+    pass(&mut vm, Duration::from_millis(1));
+    eval(&mut vm, "(isolate-kill-all)");
 }
 
 // Linux's: a resumed session is captured into sealed memfds.
