@@ -59,6 +59,35 @@
        (run-hooks 'message-send-hook)
        (should (equal romacs-mail-send--pending-draft (buffer-string)))))))
 
+(ert-deftest romacs-mail-restart-transport-without-compose-keys ()
+  (romacs-mail-restart-tests--roundtrip
+   (lambda (&rest args)
+     (apply #'romacs-mail-compose args)
+     (romacs-mail-compose-minor-mode -1))
+   (lambda ()
+     (should-not romacs-mail-compose-minor-mode)
+     (should (eq message-send-mail-function #'romacs-mail-send-it))
+     (should (memq #'romacs-mail-send--capture-draft message-send-hook))
+     (should (eq message-fcc-handler-function #'ignore))
+     (should-not gnus-message-archive-group))))
+
+(defun romacs-mail-restart-tests--intercept-reply ()
+  (should (eq message-send-mail-function #'romacs-mail-send-it))
+  (let ((romacs-mail-send--pending-draft nil)
+        (draft (buffer-string))
+        dispatched)
+    (cl-letf (((default-value 'message-send-mail-function)
+               (lambda () (ert-fail "Send buffer lost the Romacs transport")))
+              ((symbol-function 'romacs-mail-send--spool-path) #'ignore)
+              ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
+              ((symbol-function 'romacs-mail-send--dispatch-spool)
+               (lambda (_path _from text target)
+                 (setq dispatched (list text target)))))
+      (run-hooks 'message-send-hook)
+      (message-send-mail))
+    (should (equal (car dispatched) draft))
+    (should (equal (cadr dispatched) "original@example.invalid"))))
+
 (ert-deftest romacs-mail-restart-keeps-reply-target ()
   (romacs-mail-restart-tests--roundtrip
    (lambda (&rest _)
@@ -69,7 +98,8 @@
    (lambda ()
      (let ((context (romacs-mail-send-context)))
        (should (equal (plist-get context :mode) "reply"))
-       (should (equal (plist-get context :replied-id) "original@example.invalid"))))))
+       (should (equal (plist-get context :replied-id) "original@example.invalid")))
+     (romacs-mail-restart-tests--intercept-reply))))
 
 (ert-deftest romacs-mail-restart-respects-draft-transport-override ()
   (romacs-mail-restart-tests--roundtrip
