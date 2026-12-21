@@ -303,9 +303,34 @@ machine's state under it is not."
   (skip-unless (fboundp 'romacs--subr-effect))
   (should (eq (romacs--subr-effect (symbol-function 'subr-arity)) 'pure))
   (should (eq (romacs--subr-effect (symbol-function 'romacs--rust-definition)) 'reads))
-  (should (romacs-lint--stateless-p 'outer '((outer inner subr-arity) (inner subr-name outer))))
-  (should-not (romacs-lint--stateless-p 'outer '((outer inner) (inner romacs--rust-definition))))
-  (should-not (romacs-lint--stateless-p 'outer '((outer inner subr-arity) (inner romacs-lint--state)))))
+  (should (romacs-lint--stateless-p 'outer (romacs-lint--call-index '((outer inner subr-arity) (inner subr-name outer)))))
+  (should-not (romacs-lint--stateless-p 'outer (romacs-lint--call-index '((outer inner) (inner romacs--rust-definition)))))
+  (should-not (romacs-lint--stateless-p 'outer (romacs-lint--call-index '((outer inner subr-arity) (inner romacs-lint--state))))))
+
+(ert-deftest romacs-lint-tests-stateless-shared ()
+  "A shared callee needs one check per query, even under recursion."
+  (let ((calls '((root a b) (a c d) (b c d) (c a elt) (d elt)))
+        (count 0))
+    (cl-letf (((symbol-function 'romacs-lint--effect)
+               (lambda (name)
+                 (should (eq name 'elt))
+                 (setq count (1+ count))
+                 'pure)))
+      (should (romacs-lint--stateless-p 'root (romacs-lint--call-index calls)))
+      (should (= count 1)))
+    (should-not (romacs-lint--stateless-p 'root (romacs-lint--call-index (cons '(d romacs-lint--state) calls))))))
+
+(ert-deftest romacs-lint-tests-worker-index ()
+  "Independent candidate loops share the file's index."
+  (let ((build (symbol-function 'romacs-lint--call-index))
+        (count 0))
+    (cl-letf (((symbol-function 'romacs-lint--call-index)
+               (lambda (calls) (setq count (1+ count)) (funcall build calls))))
+      (should (= 2 (length (romacs-lint-tests--lint
+                            romacs-lint-tests--cookie
+                            "(defun walk-a (xs) (while xs (elt xs 0) (setq xs (cdr xs))))"
+                            "(defun walk-b (xs) (while xs (elt xs 0) (setq xs (cdr xs))))"))))
+      (should (= count 1)))))
 
 (ert-deftest romacs-lint-tests-worker-hints ()
   "A worker hint depends on the bodies of later definitions in the file."

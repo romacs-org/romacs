@@ -357,20 +357,29 @@ ROOT is the source tree a Rust FILE is relative to."
      (format "`%s' is obsolete%s; fix: %s" function (if when (format " since %s" when) "")
              (cond ((stringp new) new) (new (format "use `%s'" new)) (t "see its docstring"))))))
 
-(defun romacs-lint--stateless-p (name callees &optional visiting)
-  "Non-nil when function NAME reaches no machine state.
-Follow the file's CALLEES alist, skipping functions already in VISITING.
-Accept external calls classified as `pure' or `mutates-args' by the VM
-or marked `pure' by byte-opt.el."
-  (let ((entry (assq name callees)))
-    (if (not entry)
-        (or (memq (romacs-lint--effect name) '(pure mutates-args))
-            ;; byte-opt.el's word for a function no defsubr classifies.
-            (function-get name 'pure))
-      (cl-every (lambda (callee)
-                  (or (eq callee name) (memq callee visiting)
-                      (romacs-lint--stateless-p callee callees (cons name visiting))))
-                (cdr entry)))))
+(defun romacs-lint--call-index (calls)
+  "Index CALLS by caller, keeping the first definition as `assq' would."
+  (let ((definitions (make-hash-table :test #'eq)))
+    (dolist (entry calls definitions)
+      (unless (gethash (car entry) definitions)
+        (puthash (car entry) entry definitions)))))
+
+(defun romacs-lint--stateless-p (name definitions)
+  "Check NAME against DEFINITIONS from `romacs-lint--call-index'.
+Visit each reachable name once, checking external calls against
+the VM and byte-opt."
+  (let ((seen (make-hash-table :test #'eq))
+        (pending (list name))
+        (ok t))
+    (while (and ok pending)
+      (let ((fn (pop pending)))
+        (unless (gethash fn seen)
+          (puthash fn t seen)
+          (if-let* ((entry (gethash fn definitions)))
+              (dolist (callee (cdr entry)) (push callee pending))
+            (setq ok (or (memq (romacs-lint--effect fn) '(pure mutates-args))
+                         (function-get fn 'pure)))))))
+    ok))
 
 (defun romacs-lint--input-loop-p (body args)
   "Does BODY advance an argument in ARGS down a list in a direct loop?"
@@ -659,7 +668,7 @@ SPECIAL, DECLARED and OWN are as in `romacs-lint--form-findings'."
                    (name (romacs-lint--name form)))
         (dolist (issue issues) (push issue findings))
         (when name (push (cons name callees) calls))))
-    (setq calls (nreverse calls))
+    (setq calls (romacs-lint--call-index (nreverse calls)))
     (nconc (nreverse findings)
            (cl-loop for (line . form) in forms
                     for hint = (romacs-lint--worker-hint form calls)
