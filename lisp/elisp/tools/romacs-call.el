@@ -6,6 +6,89 @@
 
 ;;; Code:
 
+(declare-function romacs--load-source-stamp "prims/load_progress.rs" (file))
+
+(defun romacs-call-binding (symbol)
+  "Return (CHAIN . DEFINITION) following up to 16 cells from SYMBOL.
+CHAIN ends with the target.  DEFINITION is the live cell, nil if
+missing.  Return nil for a cycle or longer chain.  Never autoload."
+  (let ((cell symbol) (remaining 16) chain)
+    (while (and cell (symbolp cell) (> remaining 0))
+      (push cell chain)
+      (setq cell (symbol-function cell)
+            remaining (1- remaining)))
+    (and chain (or (null cell) (not (symbolp cell)))
+         (cons (nreverse chain) cell))))
+
+(defun romacs-call--signature (symbol definition)
+  "Classify SYMBOL's terminal DEFINITION without invoking it."
+  (cond ((null definition) 'missing)
+        ((autoloadp definition) 'autoload)
+        ((macrop definition) 'macro)
+        ((special-form-p symbol) 'special)
+        (t (func-arity definition))))
+
+(defun romacs-call-signature (symbol)
+  "Return SYMBOL's arity or missing, autoload, macro, special or unknown.
+Resolve aliases without loading a library.  Accept nil for a missing name."
+  (condition-case nil
+      (romacs-call--signature symbol (and symbol (indirect-function symbol)))
+    (error 'unknown)))
+
+(defun romacs-call--source (file)
+  "Identify the VM's selected source for autoload FILE, up to 1 MiB."
+  (let ((stamp (romacs--load-source-stamp file)))
+    (list :library (substring-no-properties file) :path (car stamp) :sha256 (cdr stamp))))
+
+(defun romacs-call--observe (symbol source)
+  "Capture SYMBOL's binding and optional SOURCE evidence."
+  (save-match-data
+    (condition-case err
+        (let ((binding (romacs-call-binding symbol)))
+          (if (null binding)
+              (list nil :unknown 'alias-limit)
+            (let* ((cell (cdr binding))
+                   (signature (if (eq (car-safe cell) 'keymap) 'keymap
+                                (romacs-call--signature symbol cell))))
+              (cons cell
+                    (append (list :chain (car binding) :signature signature)
+                            (when (eq signature 'autoload)
+                              (if source (romacs-call--source (cadr cell))
+                                (list :library (substring-no-properties (cadr cell))))))))))
+      (error (list nil :unknown (car err))))))
+
+(defun romacs-call--report (before now)
+  "Compare private observations BEFORE and NOW and return detached data."
+  (let* ((old (cdr before)) (new (cdr now))
+         (reason (cond ((or (plist-get old :unknown) (plist-get new :unknown)) 'unknown)
+                       ((not (equal (plist-get old :chain) (plist-get new :chain))) 'alias)
+                       ((not (equal (plist-get old :signature) (plist-get new :signature))) 'signature)
+                       ((not (eq (car before) (car now))) 'binding)
+                       ((not (equal old new)) 'autoload))))
+    (list :status (cond ((eq reason 'unknown) 'unknown) (reason 'expired) (t 'same-now))
+          :reason reason
+          :before (romacs-call--copy old) :now (romacs-call--copy new))))
+
+(defun romacs-call--copy (facts)
+  "Copy FACTS including mutable strings for the caller."
+  (mapcar (lambda (item) (if (stringp item) (copy-sequence item) item))
+          (copy-tree facts)))
+
+;;;###autoload
+(defun romacs-call-watch (symbol &optional source)
+  "Return a zero-argument check of SYMBOL's current function binding.
+Call it before relying on an observation, in this VM.  The report
+compares :before and :now with :status same-now, expired or unknown.
+Check alias symbols, terminal identity, signature and autoload name.
+With SOURCE, also resolve dormant autoloads through the VM and hash
+up to 1 MiB of local source.  Lookup failures give unknown.
+No code is loaded from the target.  This holds the original binding
+until discarded.  It cannot detect intervening changes since undone,
+in-place edits to function bodies, keymaps or captured state."
+  (unless (and symbol (symbolp symbol)) (signal 'wrong-type-argument (list 'symbolp symbol)))
+  (let ((before (romacs-call--observe symbol source)))
+    (lambda () (romacs-call--report before (romacs-call--observe symbol source)))))
+
 (defun romacs-call-arity (function)
   "Return FUNCTION's (MIN . MAX), or nil for macros, autoloads and unknowns."
   (let ((definition (indirect-function function)))

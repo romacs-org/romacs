@@ -23,10 +23,11 @@
                                    "arguments" (apply #'romacs-mcp--object fields)) t))
 
 (defun romacs-mcp-dev-tests--lint (&rest fields)
-  "Drive deferred lint requests with FIELDS in batch.
+  "Drive lint with FIELDS or finish an already admitted :pending request.
 Use a prepared worker like a session.  The suite owns the cold boot
 timeout.  Check that scheduled Lisp runs during a pending request."
-  (let ((reply (apply #'romacs-mcp-dev-tests--lint-request fields))
+  (let ((reply (if (eq (car fields) :pending) (cadr fields)
+                 (apply #'romacs-mcp-dev-tests--lint-request fields)))
         (isolate-zygotes t) result tick timer)
     (if (not (eq (car-safe reply) 'romacs-mcp--deferred)) reply
       (unwind-protect
@@ -124,11 +125,15 @@ timeout.  Check that scheduled Lisp runs during a pending request."
           (should-not (romacs-mcp-lint--job-pages job))
           (should (zerop (hash-table-count romacs-mcp-lint--reports))))))))
 
-(defun romacs-mcp-dev-tests--report (&rest fields)
-  "Return the parsed lint report for FIELDS."
+(defun romacs-mcp-dev-tests--report-text (&rest fields)
+  "Return the encoded lint page for FIELDS."
   (let ((reply (apply #'romacs-mcp-dev-tests--lint fields)))
     (should (eq :false (gethash "isError" reply)))
-    (json-parse-string (gethash "text" (aref (gethash "content" reply) 0)))))
+    (gethash "text" (aref (gethash "content" reply) 0))))
+
+(defun romacs-mcp-dev-tests--report (&rest fields)
+  "Return the parsed lint report for FIELDS."
+  (json-parse-string (apply #'romacs-mcp-dev-tests--report-text fields)))
 
 (ert-deftest romacs-mcp-dev-tests-lint-image-keeps-checks ()
   (let ((romacs-mcp-tools nil) (romacs-mcp-full-access t))
@@ -141,13 +146,52 @@ timeout.  Check that scheduled Lisp runs during a pending request."
         (should (seq-some (lambda (item) (equal (gethash "rule" item) rule)) items))))))
 
 (ert-deftest romacs-mcp-dev-tests-lint-image-autoload ()
+  (let ((romacs-mcp-tools nil) (romacs-mcp-full-access t)
+        (file (make-temp-file "trial-lazy-" nil ".el" "(defun trial-lazy () t)")))
+    (romacs-mcp-enable-dev-tools)
+    (unwind-protect
+        (cl-letf (((symbol-function 'trial-lazy) (list 'autoload file nil nil nil)))
+          (let ((items (gethash "findings" (romacs-mcp-dev-tests--report "image" ["trial-lazy"]))))
+            (should (equal "autoload" (gethash "live" (aref items 0))))
+            (should (autoloadp (symbol-function 'trial-lazy)))))
+      (delete-file file))))
+
+(ert-deftest romacs-mcp-dev-tests-lint-image-subscribers ()
+  "Share the worker, recheck each first delivery and keep served pages frozen."
+  (let ((romacs-mcp-tools nil) (romacs-mcp-full-access t)
+        (romacs-mcp-lint--jobs (make-hash-table :test #'equal))
+        (romacs-mcp--output-limit 2048)
+        (names ["car" "trial-score" "trial-later" "cdr" "cons" "list"]))
+    (romacs-mcp-enable-dev-tools)
+    (cl-letf (((symbol-function 'trial-score) (lambda (x) x))
+              ((symbol-function 'trial-later) (lambda () nil)))
+      (let* ((first (romacs-mcp-dev-tests--lint-request "image" names))
+             (second (romacs-mcp-dev-tests--lint-request "image" names)))
+        (should (eq (car first) 'romacs-mcp--deferred))
+        (should (eq (car second) 'romacs-mcp--deferred))
+        (should (= 1 (hash-table-count romacs-mcp-lint--jobs)))
+        (fset 'trial-score (lambda (_x) (error "Never run")))
+        (let* ((cursor (gethash "nextCursor" (romacs-mcp-dev-tests--report :pending first)))
+               (page (romacs-mcp-dev-tests--report-text "cursor" (should cursor))))
+          (fset 'trial-score (lambda (_x _y) nil))
+          (fset 'trial-later (lambda (_x) nil))
+          (let ((err (should-error (romacs-mcp-dev-tests--lint :pending second)
+                                   :type 'user-error)))
+            (should (string-match-p "trial-score.*from 1 to 2.*retry" (cadr err))))
+          (let ((romacs-mcp-full-access nil))
+            (should (eq t (gethash "isError" (romacs-mcp-dev-tests--lint "cursor" cursor)))))
+          (should (equal page (romacs-mcp-dev-tests--report-text "cursor" cursor))))))))
+
+(ert-deftest romacs-mcp-dev-tests-lint-image-new-definition ()
   (let ((romacs-mcp-tools nil) (romacs-mcp-full-access t))
     (romacs-mcp-enable-dev-tools)
-    (cl-letf (((symbol-function 'trial-lazy) '(autoload "trial-missing-library" nil nil nil)))
-      (let ((items (gethash "findings" (romacs-mcp-dev-tests--report "image" ["trial-lazy"]))))
-        (should (equal "autoload" (gethash "live" (aref items 0))))
-        (should (autoloadp (symbol-function 'trial-lazy)))))))
-
+    (should-not (fboundp 'trial-new))
+    (let ((pending (romacs-mcp-dev-tests--lint-request "image" ["trial-new"])))
+      (should (eq (car pending) 'romacs-mcp--deferred))
+      (cl-letf (((symbol-function 'trial-new) (lambda () nil)))
+        (let ((err (should-error (romacs-mcp-dev-tests--lint :pending pending)
+                                 :type 'user-error)))
+          (should (string-match-p "trial-new.*from missing to 0.*retry" (cadr err))))))))
 
 (ert-deftest romacs-mcp-dev-tests-lint-image ()
   (let ((romacs-mcp-tools nil) (romacs-mcp-full-access t))

@@ -115,7 +115,31 @@ Values include exact counts, ranges such as `1..many`, `missing`, `autoload`,
 `macro`, `special`, `unknown` and `unindexed` (no source declaration).
 These summaries have no source line. Direct calls use indexed source
 first, then a known live signature, then the lint worker's definition.
-Compare again after redefinition. Equal arities say nothing about bodies.
+Before delivering the first page to each caller, the main VM rechecks
+the requested signatures. If one changed, retry the request. A cursor
+continues the frozen report. Equal arities say nothing about bodies.
+
+For a stronger check within one VM, keep a function binding across an
+operation and ask what changed. This example catches a replacement with
+the same arity.
+
+```elisp
+(require 'romacs-call)
+(let ((target (make-symbol "score")))
+  (fset target (lambda (x) (1+ x)))
+  (let ((check (romacs-call-watch target)))
+    (fset target (lambda (x) (1- x)))
+    (funcall check)))  ; :status expired, :reason binding
+```
+
+Compare `:before` and `:now`. Only `same-now` confirms the observed
+fields still match. Changes undone between calls and edits inside a
+keymap or closure can go undetected. Keep
+the check only as long as needed, since it holds the original function.
+For a dormant autoload, `(romacs-call-watch 'my-command t)` also
+checks the source path selected by the VM and its byte digest without
+loading the library. A missing path is nil. A read error, a file over
+1 MiB or a chain longer than 16 cells yields `unknown`.
 
 The lint worker runs with lint libraries. Its environment can differ from
 both a cold worker and the session's last saved image. A `worker-definition`
