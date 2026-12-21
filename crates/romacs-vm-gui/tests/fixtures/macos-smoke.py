@@ -54,7 +54,7 @@ def run(binary, home, installed, restore):
             with log.open(errors="replace") as lines:
                 wait_for_frame(editor, lines)
             (home / "painted").touch()
-            if editor.wait(timeout=20) != 0:
+            if editor.wait(timeout=80 if restore else 20) != 0:
                 raise RuntimeError(f"Editor exited with status {editor.returncode}")
             if not any(line.startswith("romacs-exit: ") and
                        json.loads(line.removeprefix("romacs-exit: "))["reason"] == "kill-emacs"

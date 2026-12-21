@@ -84,7 +84,9 @@ fn compile_logs(dir: &Path) -> Vec<PathBuf> {
 fn a_store_through_a_symlink_starts_no_compile() {
     use std::os::unix::ffi::OsStrExt;
     let root = fresh("symlink");
-    let store = root.join("link").join(std::ffi::OsStr::from_bytes(b"store-\xff"));
+    // APFS rejects invalid UTF-8 before the compiler can check the symlink.
+    let name = if cfg!(target_os = "macos") { b"store".as_slice() } else { b"store-\xff" };
+    let store = root.join("link").join(std::ffi::OsStr::from_bytes(name));
     let (written, stderr) = session(&root, &store, None);
     let compiles: Vec<&str> = stderr.lines().filter(|line| line.starts_with("romacs-compiled-lisp: {\"compile\"")).collect();
     assert!(compiles.is_empty(), "the session started compile processes: {compiles:?}");

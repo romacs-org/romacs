@@ -11,6 +11,11 @@
         (unless (and (eq (key-binding [?\s-s]) 'save-buffer)
                      (eq (key-binding [?\s-q]) 'save-buffers-kill-emacs))
           (error "Unexpected Command-S or Command-Q binding"))
+        (unless (getenv "ROMACS_WORLD")
+          (unless (and (eq isolate-boot 'world) isolate-world
+                       (isolate-await
+                        (isolate-spawn '(lambda () (eq isolate-boot 'world))) 60))
+            (error "Worker did not restore the editor's world")))
         (insert "Saved on macOS\n")
         (call-interactively (key-binding [?\s-s]))
         (when (buffer-modified-p) (error "Save left the buffer modified"))
