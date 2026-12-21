@@ -3,12 +3,14 @@
 # A pushed `v*` tag, which must name the workspace version, builds and
 # smoke-tests the Linux and Apple Silicon archives,
 # combines their SHA256SUMS, and creates a permanent release marked latest.
+# Master pushes rehearse all three builds without publishing.
 # Manual runs rehearse the Apple Silicon build without publishing.
 name: release
 
 on:
   workflow_dispatch:
   push:
+    branches: [master]
     tags: ['v*']
 
 permissions:
@@ -16,7 +18,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
 jobs:
   build:
