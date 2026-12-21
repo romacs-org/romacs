@@ -8,6 +8,9 @@ pub fn images_possible() -> bool {
     cfg!(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))
 }
 
+/// Whether `memory_file` works here (`save::saves_possible`).
+pub(super) const MEMORY_FILES: bool = cfg!(target_os = "linux");
+
 /// A memory file named NAME, close-on-exec.
 #[cfg(target_os = "linux")]
 pub(super) fn memory_file(name: &std::ffi::CStr) -> rustix::io::Result<OwnedFd> {
@@ -98,3 +101,8 @@ pub(super) const NO_REPLACE: rustix::mm::MapFlags = rustix::mm::MapFlags::FIXED_
 /// (`map::map`).
 #[cfg(target_os = "macos")]
 pub(super) const NO_REPLACE: rustix::mm::MapFlags = rustix::mm::MapFlags::empty();
+
+#[test]
+fn live_image_memory_files_capability_matches_memory_file() {
+    assert_eq!(memory_file(c"romacs-capability-test").is_ok(), MEMORY_FILES);
+}
