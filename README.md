@@ -63,14 +63,22 @@ Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 
 ### Experimental macOS support
 
-Experimental support starts after v0.3.1. We test on Apple Silicon with
-macOS 15. Once the latest release includes `romacs-aarch64-macos.tar.gz`,
-run these commands in a native arm64 shell to install Romacs with its browser.
+Experimental Mac support starts after v0.3.1. We test on Apple Silicon
+with macOS 15. Check **About This Mac** in the Apple menu for an M-series
+chip. Intel Macs are unsupported.
+
+Once the latest release includes `romacs-aarch64-macos.tar.gz`, install
+[Homebrew](https://brew.sh/) if needed. Open a new Terminal window and run
+the following command to install Romacs with web browsing and media playback.
 
 ```sh
 curl -fsSL https://romacs.org/install.sh | bash -s -- --with-cef --with-mpv
-~/.local/bin/romacs
 ```
+
+In Finder press **Shift-Command-G**, enter `~/Applications`, press Return
+and double-click **Romacs**. You can also run `~/.local/bin/romacs` in
+Terminal. The first launch prepares a startup image. Press **Command-O**
+to open a file, **Command-S** to save and **Command-Q** to quit.
 
 Romacs needs Homebrew's `fontconfig` and `freetype` to start. If they are
 missing, the installer offers to install them and stops if you decline.
