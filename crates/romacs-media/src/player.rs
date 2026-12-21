@@ -37,6 +37,17 @@ struct Param(c_int, Handle);
 
 const END: Param = Param(0, null_mut());
 
+fn library_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        ["/opt/homebrew/lib/libmpv.2.dylib", "/usr/local/lib/libmpv.2.dylib"]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).is_file())
+            .unwrap_or("libmpv.2.dylib")
+    } else {
+        "libmpv.so.2"
+    }
+}
+
 macro_rules! bindings {
     ($($name:ident ($($arg:ty),*) $(-> $ret:ty)?;)+) => {
         struct Api {
@@ -47,7 +58,7 @@ macro_rules! bindings {
 
         impl Api {
             fn load() -> Result<Self, String> {
-                let name = if cfg!(target_os = "macos") { "libmpv.2.dylib" } else { "libmpv.so.2" };
+                let name = library_name();
                 // SAFETY: UNSAFE(no safe optional mpv bindings in workspace). Trust installed
                 // libmpv major 2. Signatures below match its ABI and Api owns the library.
                 unsafe {
