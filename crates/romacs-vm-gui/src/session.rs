@@ -54,7 +54,8 @@ pub(super) fn evaluate(
 ) -> Result<exit::Exit, String> {
     let options = &evaluator.session;
     let world::Boot { restored, isolate_world, store_problem, writable } = boot;
-    let (mut vm, carry) = world::initialize_vm(restored, isolate_world, evaluator.quit.take(), options.launch)?;
+    let (vm, carry) = world::initialize_vm(restored, isolate_world, evaluator.quit.take(), options.launch)?;
+    let mut vm = romacs_vm::SessionVm::new(vm);
     let session = Session::install(&mut vm, sender, host, options, &evaluator.display, evaluator.size)?;
     let size = if options.live {
         lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size)
