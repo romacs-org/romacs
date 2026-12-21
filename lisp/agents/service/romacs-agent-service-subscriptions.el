@@ -109,52 +109,66 @@ open answers, whatever the editor has folded so far."
 
 ;;; Event size limits
 
-(defun romacs-agent-service--pointer (path key)
-  "PATH, a JSON Pointer, and KEY below it (~ and / escaped)."
-  (concat path "/" (replace-regexp-in-string "/" "~1" (replace-regexp-in-string "~" "~0" key t t) t t)))
+(defun romacs-agent-service--pointer (keys)
+  "KEYS, the way to a value, the innermost first, as a JSON Pointer (~ and /
+escaped; a key of a vector is its index)."
+  (mapconcat (lambda (key)
+               (concat "/" (if (integerp key) (number-to-string key)
+                             (string-replace "/" "~1" (string-replace "~" "~0" key)))))
+             (reverse keys) ""))
 
-(defun romacs-agent-service--cut (value limit cut path)
-  "VALUE, a sent event's or a part of one at PATH (a JSON Pointer), with
-each string over LIMIT bytes cut to its first LIMIT; each cut's pointer
-and length pushed to CUT, a cons whose car holds them."
-  (cond ((and (stringp value) (> (string-bytes value) limit))
-         (push (cons path (string-bytes value)) (car cut))
-         (let ((end (min (length value) limit)))
-           (while (> (string-bytes (substring value 0 end)) limit)
-             (setq end (- end (max 1 (/ (- (string-bytes (substring value 0 end)) limit) 4)))))
-           (substring value 0 end)))
+(defun romacs-agent-service--cut-string (text limit)
+  "The start of TEXT, as many whole characters as fit LIMIT bytes, or a
+few less."
+  (let ((end (min (length text) limit)))
+    (while (> (string-bytes (substring text 0 end)) limit)
+      (setq end (- end (max 1 (/ (- (string-bytes (substring text 0 end)) limit) 4)))))
+    (substring text 0 end)))
+
+(defun romacs-agent-service--cut (value limit cut keys)
+  "VALUE, a sent event's or a part of one at KEYS (the innermost first),
+with each string over LIMIT bytes cut to its first LIMIT; each cut's
+pointer and length pushed to CUT, a cons whose car holds them.  VALUE
+itself when nothing in it is cut: only what holds a cut is copied, and
+only a cut is named."
+  (cond ((stringp value)
+         (if (<= (string-bytes value) limit) value
+           (push (cons (romacs-agent-service--pointer keys) (string-bytes value)) (car cut))
+           (romacs-agent-service--cut-string value limit)))
         ((hash-table-p value)
-         (let ((copy (make-hash-table :test #'equal :size (hash-table-count value))))
+         (let ((copy nil))
            (maphash (lambda (key item)
-                      (puthash key (romacs-agent-service--cut item limit cut (romacs-agent-service--pointer path key)) copy))
+                      (let ((sent (romacs-agent-service--cut item limit cut (cons key keys))))
+                        (unless (eq sent item)
+                          (puthash key sent (or copy (setq copy (copy-hash-table value)))))))
                     value)
-           copy))
+           (or copy value)))
         ((vectorp value)
-         (let ((i -1))
-           (vconcat (mapcar (lambda (item)
-                              (romacs-agent-service--cut item limit cut (romacs-agent-service--pointer
-                                                                       path (number-to-string (cl-incf i)))))
-                            value))))
+         (let ((copy nil))
+           (dotimes (i (length value))
+             (let ((sent (romacs-agent-service--cut (aref value i) limit cut (cons i keys))))
+               (unless (eq sent (aref value i))
+                 (aset (or copy (setq copy (copy-sequence value))) i sent))))
+           (or copy value)))
         (t value)))
 
 (defun romacs-agent-service--truncate (object limit)
-  "Copy OBJECT with strings cut to LIMIT bytes, recording their full lengths."
+  "OBJECT with strings cut to LIMIT bytes, recording their full lengths: a
+copy when any is."
   (let* ((cut (list nil))
-         (sent (romacs-agent-service--cut object limit cut "")))
+         (sent (romacs-agent-service--cut object limit cut nil)))
     (when (car cut)
       (let ((lengths (make-hash-table :test #'equal)))
         (pcase-dolist (`(,path . ,bytes) (car cut)) (puthash path bytes lengths))
         (puthash "truncated" lengths sent)))
     sent))
 
-(defun romacs-agent-service--sendable-p (events)
-  "Whether EVENTS can be sent as a notification's: within the unit's limit,
-and encodable where they stand in it (a harness's JSON may nest too deep)."
-  (condition-case nil
-      (<= (string-bytes (json-serialize (romacs-agent-rpc-notification
-                                         "agents/event" (romacs-agent-rpc-object "events" events))))
-          romacs-agent-service--unit-limit)
-    (error nil)))
+(defun romacs-agent-service--unit-bytes (events)
+  "The bytes of EVENTS as a notification's, or nil when they cannot be
+encoded where they stand in it (a harness's JSON may nest too deep)."
+  (ignore-errors
+    (string-bytes (json-serialize (romacs-agent-rpc-notification
+                                   "agents/event" (romacs-agent-rpc-object "events" events))))))
 
 (defun romacs-agent-service--asked (session events)
   "EVENTS with what the protocol says of SESSION's requests: the run each
@@ -176,13 +190,15 @@ event with a cut string naming each by its JSON Pointer under `truncated',
 with the length it had.  A unit still over, or not encodable, is
 `oversize': its events are not sent."
   (or (ignore-errors
-        (let ((unit (romacs-agent-wire-unit (if session (romacs-agent-service--asked session events) events))))
-          (cl-loop for limit in (list romacs-agent-service--string-limit 8192 1024)
-                   for bounded = (vconcat (mapcar (lambda (event)
-                                                    (romacs-agent-service--truncate event limit))
-                                                  unit))
-                   when (romacs-agent-service--sendable-p bounded)
-                   return bounded)))
+        (let* ((unit (romacs-agent-wire-unit (if session (romacs-agent-service--asked session events) events)))
+               (bytes (romacs-agent-service--unit-bytes unit)))
+          ;; Smaller whole than one string may be: nothing in it is cut.
+          (if (and bytes (<= bytes romacs-agent-service--string-limit)) unit
+            (cl-loop for limit in (list romacs-agent-service--string-limit 8192 1024)
+                     for bounded = (vconcat (mapcar (lambda (event) (romacs-agent-service--truncate event limit)) unit))
+                     for size = (romacs-agent-service--unit-bytes bounded)
+                     when (and size (<= size romacs-agent-service--unit-limit))
+                     return bounded))))
       'oversize))
 
 ;;; Live events
