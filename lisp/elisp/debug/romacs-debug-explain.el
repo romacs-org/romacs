@@ -320,38 +320,12 @@ Positions count from 1 and stop at &rest."
                          nils ", ")))
     (and nils (< (length text) 160) text)))
 
-(defun romacs-debug-explain--nil-fields (params args)
-  "Describe nil fields of short keyword lists passed as required ARGS.
-These are observations only.  The callback may come from elsewhere."
-  (let ((position 0) fields)
-    (while (and (< position 6) params args (not (memq (car params) '(&optional &rest))))
-      (let ((param (romacs-debug-explain--name (pop params)))
-            (items (pop args)))
-        (setq position (1+ position))
-        (when (and param (consp items) (keywordp (car items))
-                   (null (nthcdr 16 items)) (proper-list-p items))
-          (let (keys seen)
-            (while (and (consp (cdr items)) (keywordp (car items))
-                        (not (memq (car items) seen)))
-              (let ((key (pop items)))
-                (push key seen)
-                (when-let* (((null (pop items))) (field (romacs-debug-explain--name key)))
-                  (push field keys))))
-            (when (and (null items) keys)
-              (push (format "argument %d (%s): %s" position param
-                            (string-join (nreverse keys) ", ")) fields))))))
-    (when fields
-      (let ((text (string-join (nreverse fields) "; ")))
-        (and (< (length text) 150) text)))))
-
-(defun romacs-debug-explain--nil-next (name nils fields documented)
-  "Suggest where NAME's nil function came from given its NILS and FIELDS.
+(defun romacs-debug-explain--nil-next (name nils documented)
+  "Suggest where NAME's nil function came from given its NILS.
 DOCUMENTED is (TARGET . SUMMARY) when the definition has a docstring."
   (let ((positions (romacs-debug-explain--nil-list nils "argument %d (%s)")))
     (concat
-     (cond (fields
-            (format "Nil fields in %s, %s. Verify the callback lookup. A nil field can be unrelated." name fields))
-           (positions
+     (cond (positions
             (format "Check whether %s to %s supplies the callback. Trace the function value before calling it."
                     positions name))
            (name (format "Check the function values %s looks up, such as a missing plist-get key." name))
@@ -367,16 +341,16 @@ through its alias chain."
                  (romacs-debug-explain--name callee)))
          (resolved (and name (romacs-debug-explain--resolve callee)))
          (definition (cdr resolved))
-         (params (romacs-call-parameters definition 16))
-         (nils (romacs-debug-explain--nil-arguments params arguments))
-         (fields (romacs-debug-explain--nil-fields params arguments))
+         (nils (romacs-debug-explain--nil-arguments
+                (romacs-call-parameters definition 16) arguments))
          (names (romacs-debug-explain--nil-list nils "%2$s"))
          (owner (romacs-debug-explain--name (car resolved)))
          (summary (and owner (romacs-debug-explain--summary definition))))
     (list :cause (concat "The function to call was nil."
                          (when names
                            (format " Nil arguments to %s by current signature: %s." name names)))
-          :next (romacs-debug-explain--nil-next name nils fields (and summary (cons owner summary)))
+          :next (romacs-debug-explain--nil-next
+                 name nils (and summary (cons owner summary)))
           :guide name)))
 
 (defun romacs-debug-explain--type (callee args predicate value)
@@ -498,6 +472,27 @@ Decline when an initializer or earlier call could explain the failure."
                :site (format "%s via %s" (car form) name)
                :next (format "The enclosing form references %s as a callback. Check its binding at the call." name)))))))
 
+(defun romacs-debug-explain--argument-lookup (callee args context hint)
+  "Relate one nil argument of CALLEE to a simple lookup in CONTEXT.
+Keep HINT's diagnosis.  A nil argument need not be the callback."
+  (let ((form (car context)))
+    (when (and callee (eq (car-safe form) callee)
+               (romacs-debug-explain--simple-args-p (cdr form))
+               (null (nthcdr 8 args)) (= (length args) (length (cdr form)))
+               (= (cl-count nil args) 1))
+      (let* ((pos (cl-position nil args))
+             (operand (nth (1+ pos) form)))
+        (pcase operand
+          (`(plist-get ,var ,key)
+           (when-let* (((keywordp key))
+                       (field (romacs-debug-explain--name key))
+                       (source (romacs-debug-explain--name var))
+                       (name (romacs-debug-explain--name callee)))
+             (plist-put hint :next
+                        (format "Argument %d to %s came from (plist-get %s %s).%s Check whether it supplies the callback."
+                                (1+ pos) name source field
+                                (or (romacs-debug-explain--literal-state (cdr context) var key 'plist) ""))))))))))
+
 (defun romacs-debug-explain--caller (err callee caller args guide)
   "Describe CALLER's contract if ARGS and the verified arity GUIDE identify CALLEE."
   (cond
@@ -531,11 +526,13 @@ Decline when an initializer or earlier call could explain the failure."
       (when (and (memq (car-safe input) '(assq assoc alist-get plist-get gethash))
                  (null (nthcdr 6 input))
                  (cl-every #'romacs-debug-explain--simple-p (cdr input)))
-        (let ((key (pcase (cadr input)
-                     (`(quote ,symbol) (romacs-debug-explain--name symbol)))))
+        (let* ((operand (if (eq (car input) 'plist-get) (nth 2 input) (cadr input)))
+               (key (pcase operand
+                      ((pred keywordp) (romacs-debug-explain--name operand))
+                      (`(quote ,symbol) (romacs-debug-explain--name symbol)))))
           (format "Check the key%s used by %s before calling %s.%s"
                   (if key (format " `%s'" key) "") (car input) callee
-                  (or (and key (eq (car input) 'assq) (symbolp (nth 2 input))
+                  (or (and key (consp operand) (eq (car input) 'assq) (symbolp (nth 2 input))
                            (romacs-debug-explain--literal-state
                             bindings (nth 2 input) (cadadr input) 'alist))
                       " Distinguish a missing entry from a stored nil.")))))))
@@ -570,6 +567,9 @@ CALLER and CALLER-ARGS describe the immediate calling frame."
                 ((and evalp (equal err '(void-function nil)))
                  (let ((context (romacs-debug-explain--expression (car args))))
                    (romacs-debug-explain--lookup (car context) (cdr context))))
+                ((and (eq caller 'eval) (equal err '(void-function nil)))
+                 (romacs-debug-explain--argument-lookup
+                  callee args (romacs-debug-explain--expression (car caller-args)) hint))
                 ((and (eq caller 'mapconcat) (eq callee 'romacs--concat-list)
                       (eq (car err) 'wrong-type-argument) (eq (cadr err) 'sequencep))
                  (romacs-debug-explain--mapconcat args (nth 2 err)))
