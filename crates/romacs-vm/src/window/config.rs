@@ -3,7 +3,7 @@
 //! persistent parameters; `set-window-configuration` rebuilds that tree from
 //! the same objects, reviving windows deleted since, as GNU does.
 use super::{Fault, Fringes, Object, Out, Result, SELECTED, Value, Vm, Window, WindowKind, Windows, internal};
-use crate::{HashMap, coordinates::CharOffset};
+use crate::HashMap;
 
 #[derive(Clone, romacs_snapshot::Snapshot)]
 pub(crate) struct SavedWindow {
@@ -247,19 +247,15 @@ impl Vm {
             Ok(v) if v != Value::NIL => v.as_integer()?,
             _ => 1,
         };
-        let Object::Buffer(b) = self.object(buffer)? else { return Value::integer(n) };
-        let r = b.accessible();
-        let (low, high) = (b.char_of_byte(r.start)?.position(), b.char_of_byte(r.end)?.position());
+        let (low, high) = self.text(buffer)?.bounds()?;
         Value::integer(n.clamp(low, high))
     }
     /// Point of the current buffer to POSITION (goto-char, already clipped).
     fn config_goto(&mut self, position: Value) -> Result<()> {
         let n = position.as_integer()?;
-        let buffer = self.buffer_cell();
-        if let Object::Buffer(b) = self.object_mut(buffer)? {
-            let at = CharOffset::from_position(n).ok_or("index out of range")?;
-            b.point = b.byte_of_char(at)?;
-        }
+        let mut text = self.text_mut(self.buffer_cell())?;
+        let at = text.read().byte_of_position(n)?;
+        text.set_point(at);
         Ok(())
     }
     fn config_marker(&mut self, marker: Value, buffer: Value, position: Value) -> Result<Value> {
@@ -565,5 +561,21 @@ mod tests {
                   (window-configuration-equal-p saved (current-window-configuration)))",
         );
         assert_eq!(same, Ok(Value::TRUE));
+    }
+
+    /// A unibyte buffer is a buffer: a window showing one can be asked to
+    /// repaint, and a restored one's point stays in its accessible text.
+    #[test]
+    fn a_unibyte_buffer_s_window_repaints_and_restores_like_any_other() {
+        let mut vm = Vm::new();
+        vm.set_frame_geometry(400, 200, 20, 10).unwrap();
+        let mut run = |form: &str| vm.eval_source_raw(form).unwrap();
+        run("(progn (set-buffer (get-buffer-create \"bytes\")) (set-buffer-multibyte nil) (insert \"12345678\"))");
+        assert_eq!(run("(force-window-update (get-buffer \"bytes\"))"), Value::NIL, "no window shows it");
+        run("(progn (set-window-buffer nil \"bytes\") (set-window-point nil 8))");
+        assert_eq!(run("(force-window-update (get-buffer \"bytes\"))"), Value::TRUE);
+        run("(progn (setq saved (current-window-configuration)) (set-window-buffer nil (get-buffer-create \"other\")) \
+              (set-buffer \"bytes\") (narrow-to-region 1 4) (set-window-configuration saved))");
+        assert_eq!(run("(window-point)").integer_value(), Some(4));
     }
 }
