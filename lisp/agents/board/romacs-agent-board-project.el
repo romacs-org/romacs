@@ -24,6 +24,9 @@ and an amber near what waits for the user.")
 (defvar-local romacs-agent-board--project nil
   "The abbreviated directory of the only project shown, or nil for all.")
 
+(defvar-local romacs-agent-board--project-row nil
+  "The row the only project shown was chosen on, among those of the others.")
+
 (defun romacs-agent-board--with-hues (rows)
   "Return ROWS, those of a project carrying its face as :hue.
 A project keeps its hue while the board lives, wherever its rows move.
@@ -70,11 +73,11 @@ ROWS are all one project's, which the total counts already."
         (when (<= (string-width line) room) (setq best line))))
     best))
 
-(defun romacs-agent-board--project-heading (rows)
-  "The narrowed project of ROWS, in its hue, or the empty string."
+(defun romacs-agent-board--project-heading ()
+  "The only project shown, in its hue, or the empty string.  Its label is
+the one it had beside the others: alone, nothing tells it from a namesake."
   (if-let* ((cwd romacs-agent-board--project))
-      (propertize (or (plist-get (cl-find cwd rows :key (lambda (row) (plist-get row :cwd)) :test #'equal) :project)
-                      (file-name-nondirectory cwd))
+      (propertize (or (plist-get romacs-agent-board--project-row :project) (file-name-nondirectory cwd))
                   'face (gethash cwd romacs-agent-board--project-hues) 'help-echo cwd)
     ""))
 

@@ -239,12 +239,13 @@ A parent:ID term matches threads directly delegated by session ID."
 (defun romacs-agent-board-narrow-project ()
   "Show only the threads of this item's project, or all of them again."
   (interactive nil romacs-agent-board-mode)
-  (let ((id (plist-get (romacs-list-row) :id)))
+  (let ((row (romacs-list-row)))
     (setq romacs-agent-board--project
           (unless romacs-agent-board--project
-            (or (plist-get (romacs-list-row) :cwd) (user-error "No project on this line"))))
+            (or (plist-get row :cwd) (user-error "No project on this line")))
+          romacs-agent-board--project-row (and romacs-agent-board--project row))
     (romacs-agent-board--redraw)
-    (romacs-list-goto id)
+    (romacs-list-goto (plist-get row :id))
     (romacs-list-highlight)))
 
 (defun romacs-agent-board-toggle-settled ()

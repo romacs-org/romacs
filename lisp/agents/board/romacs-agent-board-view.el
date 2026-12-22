@@ -340,7 +340,7 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
                                             'face 'romacs-agent-board-header)
                             (if machine (propertize (concat " · " machine) 'face 'romacs-popup-also) "")
                             (if romacs-agent-board--project
-                                (concat (propertize " › " 'face 'romacs-popup-also) (romacs-agent-board--project-heading rows))
+                                (concat (propertize " › " 'face 'romacs-popup-also) (romacs-agent-board--project-heading))
                               "")
                             (if romacs-agent-board--words
                                 (concat "  " (propertize (concat "/ " (string-join romacs-agent-board--words " "))
@@ -384,6 +384,14 @@ machine's, or this one's when the user asked for no window."
   (or (null romacs-agent-board-window-limit)
       (not (romacs-agent-log-local-source-p source))))
 
+(defun romacs-agent-board--project-recorded ()
+  "The only project shown as its sessions record it: abbreviated, a
+directory may not expand back to it (`directory-abbrev-alist')."
+  (let ((row romacs-agent-board--project-row))
+    (or (if-let* ((summary (plist-get row :summary))) (romacs-agent-summary-cwd summary)
+          (plist-get (plist-get row :item) :cwd))
+        (expand-file-name romacs-agent-board--project))))
+
 (defun romacs-agent-board--scope (source)
   "What the view shown lists of SOURCE, as (LIMIT GROUP WORDS) for
 `romacs-agent-summary-window', or nil for all another machine has."
@@ -392,7 +400,7 @@ machine's, or this one's when the user asked for no window."
                (or romacs-agent-board--window-size romacs-agent-board-window-limit))
           (and romacs-agent-board--settled 'settled)
           (if romacs-agent-board--project
-              (cons (list (expand-file-name romacs-agent-board--project)) romacs-agent-board--words)
+              (cons (list (romacs-agent-board--project-recorded)) romacs-agent-board--words)
             romacs-agent-board--words))))
 
 (defun romacs-agent-board--list (source scope)
@@ -453,10 +461,10 @@ another machine's, listed for every view at once, always do."
 On REFRESH keep unchanged rows of the same source and layout."
   (with-current-buffer buffer
     (let* ((source romacs-agent-board-source)
+           (listing (romacs-agent-board--listing source))
            (rows (romacs-agent-board--with-hues
                   (romacs-agent-board--in-order
-                   (romacs-agent-board--listing-rows (romacs-agent-board--listing source)
-                                                     (romacs-agent-board--view))
+                   (romacs-agent-board--listing-rows listing (romacs-agent-board--view))
                    (list source romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project))))
            (width (or columns (romacs-list-columns buffer)))
            (glyphs (cons romacs-agent-glyphs romacs-agent-glyph-alist))
@@ -468,12 +476,17 @@ On REFRESH keep unchanged rows of the same source and layout."
             romacs-list-banner (not romacs-agent-board--settled)
             romacs-agent-board--footer-cache nil)
       (romacs-list-render buffer rows width reuse)
-      (romacs-agent-board--show-news rows)
-      (unless reuse (setq romacs-agent-board--drawn-glyphs (romacs-agent-board--glyph-snapshot)))
-      (setq romacs-agent-board--drawn-source source
-            header-line-format (romacs-agent-board--header width rows))
-      (force-mode-line-update)
-      (when (or romacs-agent-board--unread (romacs-agent-board--history-wanted-p)) (romacs-agent-board--catch-up)))))
+      ;; Another turn may have held the board, a filter being typed, and the
+      ;; draw have waited for it: these ROWS are then of the view before.
+      (if (not (eq listing (cddr romacs-agent-board--listing)))
+          (romacs-agent-board--render buffer columns)
+        (romacs-agent-board--show-news rows)
+        (unless reuse (setq romacs-agent-board--drawn-glyphs (romacs-agent-board--glyph-snapshot)))
+        (setq romacs-agent-board--drawn-source source
+              header-line-format (romacs-agent-board--header width rows))
+        (force-mode-line-update)
+        (when (or romacs-agent-board--unread (romacs-agent-board--history-wanted-p))
+          (romacs-agent-board--catch-up))))))
 
 (defun romacs-agent-board--catch-up ()
   "Know what others recorded once the current board has painted, and draw it."
