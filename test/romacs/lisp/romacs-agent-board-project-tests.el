@@ -49,9 +49,9 @@
         (should (equal (chips rows 40) "gnosis 1  romacs 2  forge 1"))
         (should (eq (get-text-property 0 'face (romacs-agent-board--project-chips rows 40))
                     (plist-get (car rows) :hue)))
-        (should (equal (chips rows 26) "gnosis 1  romacs 2  +1"))
-        (should (equal (chips rows 12) "gnosis 1  +2"))
-        (should (equal (chips rows 11) ""))
+        (should (equal (chips rows 26) "gnosis 1  romacs 2 +1"))
+        (should (equal (chips rows 11) "gnosis 1 +2"))
+        (should (equal (chips rows 10) ""))
         (should (equal (chips (last rows 2) 40) ""))
         ;; One project: the header's total says it.
         (should (equal (chips (list (nth 1 rows) (nth 2 rows)) 40) ""))))))

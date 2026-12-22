@@ -361,7 +361,7 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
          (right (concat (if rollup (concat rollup (propertize " · " 'face 'romacs-agent-dim)) "") summary))
          (room (max 8 (- width (string-width right) 3)))
          (chips (if (or romacs-agent-board--words romacs-agent-board--project) ""
-                  (romacs-agent-board--project-chips rows (- room (string-width raw-title) 2))))
+                  (romacs-agent-board--project-chips rows (- room (string-width raw-title) 3))))
          (title (romacs-truncate (if (string-empty-p chips) raw-title (concat raw-title "  " chips)) room)))
     (romacs-agent-board--align-right title right width 1)))
 

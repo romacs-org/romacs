@@ -66,7 +66,7 @@ ROWS are all one project's, which the total counts already."
          (shown "") (best ""))
     (while (and left (<= (string-width shown) room))
       (setq shown (concat shown (if (string-empty-p shown) "" "  ") (romacs-agent-board--project-chip (pop left))))
-      (let ((line (if left (concat shown (propertize (format "  +%d" (length left)) 'face 'romacs-popup-also)) shown)))
+      (let ((line (if left (concat shown (propertize (format " +%d" (length left)) 'face 'romacs-popup-also)) shown)))
         (when (<= (string-width line) room) (setq best line))))
     best))
 
