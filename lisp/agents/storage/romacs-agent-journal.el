@@ -725,7 +725,8 @@ Return non-nil when an existing stop marker was removed."
   (when-let* ((dir (romacs-agent-dir session)))
     (let ((file (expand-file-name "stopped" dir)))
       (if stopped
-          (with-temp-file file (when (eq stopped 'reaped) (insert "reaped")))
+          ;; Replaced whole, as every file of a session is: none reads half of it.
+          (romacs-mcp-write-private file (lambda () (when (eq stopped 'reaped) (insert "reaped"))))
         (when (file-exists-p file)
           (delete-file file)
           t)))))

@@ -625,7 +625,8 @@ machine's, or this one's when the user asked for no window."
 
 (defun romacs-agent-board--list (source scope)
   "SOURCE's sessions of SCOPE, prepared (`romacs-agent-board--prepare').
-Transcripts come after the last settled thread, or once all are asked for."
+Transcripts come after the last settled thread, or once all are asked for;
+another machine's, listed for every view at once, always do."
   (let* ((romacs-agent-index-held (romacs-agent-board--now-p))
          (listed (if scope (apply #'romacs-agent-summary-window scope)
                    (list :summaries (romacs-agent-summary nil source) :more 0))))
@@ -634,7 +635,9 @@ Transcripts come after the last settled thread, or once all are asked for."
     (unless romacs-agent-index-held (romacs-agent-board--list-history))
     (romacs-agent-board--prepare
      (plist-get listed :summaries)
-     (and (or romacs-agent-board--all-history (zerop romacs-agent-board--more-sessions))
+     (and (or (null scope)
+              (and romacs-agent-board--settled
+                   (or romacs-agent-board--all-history (zerop romacs-agent-board--more-sessions))))
           (ignore-error romacs-agent-store-unread (romacs-agent-board-source-history source))))))
 
 (defun romacs-agent-board--listing (source)

@@ -118,7 +118,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     ;; The Settled view too.
     (setq unread t)
     (romacs-agent-board-toggle-settled)
-    (should-not (romacs-agent-board-store-tests--ids))
+    (should (equal (romacs-agent-board-store-tests--ids) '(reading)))
     (romacs-agent-board-store-tests--after-paint)
     (should (equal (romacs-agent-board-store-tests--ids) '("done")))))
 
@@ -186,7 +186,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (should (equal (romacs-agent-board-store-tests--ids) '("task")))
     (setq romacs-agent-board--words nil)
     (romacs-agent-board-toggle-settled)
-    (should (equal (romacs-agent-board-store-tests--ids) '("done")))))
+    (should (equal (romacs-agent-board-store-tests--ids) '("done" reading)))))
 
 (ert-deftest romacs-agent-board-store-window-grows-and-refills ()
   (romacs-agent-board-store-tests--with
@@ -217,7 +217,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (romacs-agent-board--show)
     (pcase-dolist (`(,settled ,words ,drawn ,then)
                    '((nil nil ("live2" "live1" "live0") ("live2" "live1" "live0" "kept" "other"))
-                     (nil ("Kept") nil ("kept")) (nil ("live1") ("live1") ("live1")) (t nil (reading) ("done"))))
+                     (nil ("Kept") nil ("kept")) (nil ("live 1") ("live1") ("live1")) (t nil (reading) ("done"))))
       (setq unread t romacs-agent-board--settled settled romacs-agent-board--words words)
       (romacs-agent-board--redraw t)
       (should (equal (romacs-agent-board-store-tests--ids) drawn))

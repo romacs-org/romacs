@@ -1,0 +1,145 @@
+;;; romacs-agent-index-window-tests.el --- The windowed board against the full read -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+;; Over random stores, as made and as changed since, the board lists from
+;; the index's few rows what it lists from every session read anew: where
+;; the system tells of each change, and where the files are compared.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'romacs-agent-board)
+(require 'romacs-agent-test-index)
+
+(defun romacs-agent-index-window-tests--any (&rest values)
+  "One of VALUES, by chance."
+  (nth (random (length values)) values))
+
+(defun romacs-agent-index-window-tests--seed (root n)
+  "Write session N in ROOT anew with chance facts, a fifth of them loaded."
+  (let* ((session (romacs-agent-test-index-seed
+                   root n (romacs-agent-index-window-tests--any 'claude 'codex) 'idle
+                   :status (romacs-agent-index-window-tests--any nil "idle" "idle" "ended" "unstarted" "ask" "running")
+                   :marker (romacs-agent-index-window-tests--any nil nil nil 'stopped 'cancelled)
+                   ;; Few times, so that some are the same.
+                   :at (+ 1700000000 (random 12))
+                   :seen (romacs-agent-index-window-tests--any nil 0 4 6) :done (romacs-agent-index-window-tests--any 0 4 6)
+                   :input 5 :settled (romacs-agent-index-window-tests--any nil nil -1 3 6)
+                   :failed (zerop (random 8))
+                   :parent (and (> n 2) (zerop (random 2))
+                                ;; Some deeper; now and then one no store has.
+                                (romacs-agent-test-index-id (if (zerop (random 9)) 999 (random (min n (if (zerop (random 2)) 3 12))))))
+                   :title (romacs-agent-index-window-tests--any "Fix parser" "fix ΚΌΣΜΟΣ" "κόσμος φωσφόρος" "ΦΩΣ parent:tips" "Other")))
+         (id (romacs-agent-id session)) (owed (expand-file-name (format "marks/%s.owed" id) root)))
+    ;; Its file may still say when it was to resume.
+    (when (zerop (random 6)) (romacs-agent--manifest-put session "resumeAt" 1700009999.0))
+    (if (zerop (random 5)) (write-region "" nil owed nil 'silent) (delete-file owed))
+    (if (zerop (random 5)) (puthash id session romacs-agent--sessions) (remhash id romacs-agent--sessions))))
+
+(defun romacs-agent-index-window-tests--change (root count)
+  "Write some of the COUNT sessions of ROOT anew, remove one and add one."
+  (dotimes (_ 6)
+    (let ((n (random count)))
+      (delete-directory (expand-file-name (romacs-agent-test-index-id n) root) t)
+      (romacs-agent-index-window-tests--seed root n)))
+  (let ((id (romacs-agent-test-index-id (1- count))))
+    (delete-directory (expand-file-name id root) t)
+    (remhash id romacs-agent--sessions))
+  (romacs-agent-index-window-tests--seed root count))
+
+(defun romacs-agent-index-window-tests--threads (rows quiet)
+  "The threads of ROWS as (ID KEY CHILDREN), CHILDREN left out unless QUIET:
+the plain active list reads no quiet child."
+  (cl-loop for row in rows
+           when (eq (plist-get row :kind) 'thread)
+           collect (list (plist-get row :id) (plist-get row :key)
+                         (and quiet (sort (copy-sequence (plist-get row :children)) #'string<)))))
+
+(defun romacs-agent-index-window-tests--drawn (limit settled words)
+  "The board's threads in the view of SETTLED and WORDS, listing LIMIT
+unloaded roots, or with nil every one; the number left out is the cdr."
+  (with-temp-buffer
+    (romacs-agent-board-mode)
+    (let ((romacs-agent-board-window-limit limit))
+      (setq romacs-agent-board--settled settled romacs-agent-board--words words
+            romacs-agent-board--history-stale nil)
+      (romacs-agent-board--redraw t)
+      (cons (romacs-agent-index-window-tests--threads (romacs-list-shown-rows) (or settled words))
+            romacs-agent-board--more-sessions))))
+
+(defun romacs-agent-index-window-tests--page (full always limit)
+  "FULL's rows a window of LIMIT shows: those of ALWAYS and the first LIMIT others."
+  (cl-loop for row in full
+           when (or (assoc (car row) always) (>= (cl-decf limit) 0)) collect row))
+
+(defconst romacs-agent-index-window-tests--views
+  (cl-loop for settled in '(nil t) append
+           (mapcar (lambda (words) (cons settled words))
+                   `(nil ("fix") ("κόσμος") ("κόσμοσ") ("φωσ") ("φως") ("Parent:tips") ("FIX" "codex")
+                         ("parent:none") (,(concat "parent:" (romacs-agent-test-index-id 1)) "fix")
+                         ,@(cl-loop for n below 6 collect (list (concat "parent:" (romacs-agent-test-index-id n)))))))
+  "The views compared, as (SETTLED . WORDS).")
+
+(defun romacs-agent-index-window-tests--pages ()
+  "What the board draws of each view at each limit, as an alist."
+  (cl-loop for (settled . words) in romacs-agent-index-window-tests--views collect
+           (cons (cons settled words)
+                 (mapcar (lambda (limit) (cons limit (romacs-agent-index-window-tests--drawn limit settled words)))
+                         '(nil 99 0 1 3)))))
+
+(defun romacs-agent-index-window-tests--check (pages root)
+  "Whether PAGES are what a full read of ROOT, by another name, lists."
+  (let ((other (directory-file-name (concat (directory-file-name root) "-again")))
+        (romacs-agent--summaries (make-hash-table :test #'equal)))
+    (make-symbolic-link (directory-file-name root) other t)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent--state-root) (lambda () (file-name-as-directory other))))
+          (let ((every (romacs-agent-summary nil)))
+            (pcase-dolist (`((,settled . ,words) . ,drawn) pages)
+              (ert-info ((format "settled %s, words %S" settled words))
+                (let ((full (romacs-agent-index-window-tests--threads
+                             (romacs-agent-board-rows every nil (list :settled settled :words words)) (or settled words)))
+                      (always (cadr (assq 0 drawn))))
+                  (dolist (limit '(nil 99)) (should (equal (alist-get limit drawn) (cons full 0))))
+                  (dolist (limit '(1 3))
+                    (let ((page (romacs-agent-index-window-tests--page full always limit)))
+                      (should (equal (alist-get limit drawn) (cons page (- (length full) (length page))))))))))))
+      (delete-file other))))
+
+(defun romacs-agent-index-window-tests--compare-stores (watched seeds)
+  "Compare SEEDS random stores, and each once changed; WATCHED or not."
+  (dotimes (seed seeds)
+    (random (format "window-%s" seed))
+    (romacs-agent-test-index-with-no-sqlite
+      (let ((marks (expand-file-name "marks" root)))
+        (make-directory marks)
+        ;; A directory nobody may read cannot be watched, so the store is not.
+        (unless watched (set-file-modes marks #o300))
+        (unwind-protect
+            (ert-info ((format "seed %s, watched %s" seed watched))
+              (dotimes (n 26) (romacs-agent-index-window-tests--seed root n))
+              (let ((made (romacs-agent-index-window nil 'all)))
+                (romacs-agent-index-window-tests--change root 26)
+                (romacs-agent-index-compare)
+                (let ((romacs-agent-index-held t))
+                  (should (eq (plist-get (romacs-agent-index-window 0) :stale) (unless watched 'comparing))))
+                (romacs-agent-index-compare t)
+                (let ((changed (romacs-agent-index-window nil 'all)))
+                  (should-not (equal made changed))
+                  (romacs-agent-index-window-tests--check (romacs-agent-index-window-tests--pages) root)
+                  ;; The other name's store took its place: this is read whole anew.
+                  (should (equal (romacs-agent-index-window nil 'all) changed)))))
+          (set-file-modes marks #o700))))))
+
+(ert-deftest romacs-agent-index-window-lists-what-the-full-read-does ()
+  (romacs-agent-index-window-tests--compare-stores t 24))
+
+(ert-deftest romacs-agent-index-window-lists-what-the-full-read-does-unwatched ()
+  (skip-unless (/= (user-uid) 0))
+  (romacs-agent-index-window-tests--compare-stores nil 24))
+
+(provide 'romacs-agent-index-window-tests)
+;;; romacs-agent-index-window-tests.el ends here
