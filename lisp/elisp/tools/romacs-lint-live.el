@@ -54,11 +54,19 @@ starts with its base's, which is not its own.")
                             "\\(?:[] \t\n()'`\"[]\\|\\'\\)")
                     text)))
 
+(defun romacs-lint-live--unloaded-p (text)
+  "Whether TEXT requires a library this session has not loaded."
+  (let ((start 0) (case-fold-search nil) found)
+    (while (and (not found) (string-match "(require '\\([^] \t\n()'\"]+\\)" text start))
+      (setq start (match-end 0)
+            found (not (featurep (intern (match-string 1 text))))))
+    found))
+
 (defun romacs-lint-live--undefined (text)
-  "A function telling whether a name used in TEXT is no function's, or nil.
-It is nil unless this session has loaded the file: only then does it know
-what the file uses."
-  (when (romacs-lint-live--loaded-p)
+  "A function telling whether a name used in TEXT is surely no function's.
+It is nil unless this session has loaded the file and all it requires:
+only then does it know what the file uses."
+  (when (and (romacs-lint-live--loaded-p) (not (romacs-lint-live--unloaded-p text)))
     (let ((buffer (current-buffer)) (index 'unread))
       (lambda (name)
         (and (not (fboundp (intern-soft name)))
@@ -69,8 +77,8 @@ what the file uses."
                               (lambda ()
                                 (when (buffer-live-p buffer)
                                   (with-current-buffer buffer (when flymake-mode (flymake-start))))))))
-               (and (not (eq index 'pending))
-                    (not (and index (gethash name index))))))))))
+               ;; Without the index, a library may define it.
+               (and (hash-table-p index) (not (gethash name index)))))))))
 
 (defun romacs-lint-live--true-p (finding undefined)
   "Whether FINDING, the lint worker's, is to be marked in this session.
@@ -94,7 +102,7 @@ UNDEFINED is as `romacs-lint-live--undefined' returns it."
 (defun romacs-lint-live--draft-arguments (symbol text)
   "The arguments TEXT defines SYMBOL, a name, to take, in a list, or nil."
   (let ((case-fold-search nil))
-    (when (string-match (concat "^[ \t]*(\\(?:cl-\\)?def[^ \t\n]*[ \t\n]+" (regexp-quote symbol) "[ \t\n]+(") text)
+    (when (string-match (concat "^[ \t]*(\\(?:cl-\\)?def\\(?:un\\|subst\\|macro\\|generic\\)[ \t\n]+" (regexp-quote symbol) "[ \t\n]+(") text)
       (ignore-errors (list (car (read-from-string text (1- (match-end 0)))))))))
 
 (defun romacs-lint-live--arguments (finding text)
@@ -252,19 +260,21 @@ read, then from the text of then."
     (romacs-lint-live--start romacs-lint-live--check)))
 (put 'romacs-lint-live-flymake 'flymake-always-safe t)
 
-(defun romacs-lint-live--turn-on ()
-  "Check this buffer as it is edited, if its options say so."
-  (remove-hook 'hack-local-variables-hook #'romacs-lint-live--turn-on t)
-  (when (and romacs-lint-live (not flymake-mode) (not (bound-and-true-p global-flycheck-mode)))
-    (flymake-mode 1)))
+(defun romacs-lint-live--heed-locals ()
+  "Leave this buffer unchecked if its local variables say so."
+  (remove-hook 'hack-local-variables-hook #'romacs-lint-live--heed-locals t)
+  (unless romacs-lint-live (flymake-mode -1)))
 
 ;;;###autoload
 (defun romacs-lint-live-setup ()
-  "Check this buffer as it is edited, once its local variables are known.
+  "Check this buffer as it is edited.
 Only a visited file is checked, not text a program reads in a buffer of
-its own."
-  (when (and buffer-file-name (not noninteractive) (not (string-prefix-p " " (buffer-name))))
-    (add-hook 'hack-local-variables-hook #'romacs-lint-live--turn-on nil t)))
+its own.  A mode hook may still turn `flymake-mode' off, and the file's
+local variables `romacs-lint-live'."
+  (when (and romacs-lint-live buffer-file-name (not noninteractive) (not (string-prefix-p " " (buffer-name)))
+             (not (bound-and-true-p global-flycheck-mode)))
+    (flymake-mode 1)
+    (add-hook 'hack-local-variables-hook #'romacs-lint-live--heed-locals nil t)))
 
 (provide 'romacs-lint-live)
 ;;; romacs-lint-live.el ends here

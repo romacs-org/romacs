@@ -69,7 +69,7 @@
 
 (ert-deftest romacs-lint-live-names-the-function ()
   (romacs-lint-live-tests--here
-    (romacs-lint-live-tests--start "(cons 1)\n(defun live-own (one &optional two) (list one two))\n(live-own)\n(defun live-bare () 1)\n(live-bare 1)\n(car")
+    (romacs-lint-live-tests--start "(cons 1)\n(defvar live-own (list 1))\n(defun live-own (one &optional two) (list one two))\n(live-own)\n(defun live-bare () 1)\n(live-bare 1)\n(car")
     (romacs-lint-live-tests--answer)
     (should (equal '("car is not closed." "cons takes (CAR CDR), got 1."
                      "live-bare takes no arguments, got 1."
@@ -143,6 +143,7 @@
       (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (apply #'format-message args) said))))
         (cl-letf (((symbol-function 'isolate-await) (lambda (&rest _) (error "Worker lost"))))
           (flymake-start) (romacs-lint-live-tests--answer)
+          (should (equal '((:error 1 "car")) (romacs-lint-live-tests--marks)))
           (flymake-start) (romacs-lint-live-tests--answer))
         ;; One that cannot even start, asked for while another reads.
         (flymake-start) (flymake-start)
@@ -202,9 +203,9 @@
 (ert-deftest romacs-lint-live-takes-no-prose-for-code ()
   (romacs-lint-live-tests--here
     (romacs-lint-live-tests--start
-     "(car 1 2)\n(defun live-p (x)\n  \"Doc:\n(car x y) is not (cdr).\"\n  (list x)\n\n(defun live-q () (cdr))\n")
+     "(car 1 2)\n(defun live-p (x)\n  \"Doc:\n(car x y) is not (cdr).\n(default is (car a b))\"\n  (list x)\n\n(defun live-q () (cdr))\n")
     (romacs-lint-live-tests--answer)
-    (should (equal '((:error 1 "car") (:error 2 "live-p") (:error 7 "cdr")) (romacs-lint-live-tests--marks)))))
+    (should (equal '((:error 1 "car") (:error 2 "live-p") (:error 8 "cdr")) (romacs-lint-live-tests--marks)))))
 
 (ert-deftest romacs-lint-live-undefined-only-where-sure ()
   "A call is to no function only if nothing here or in a library may define it."
@@ -213,7 +214,8 @@
     (cl-letf (((symbol-function 'romacs-lint-live--loaded-p) (lambda () loaded)))
       (dolist (case '(("(live-none 1)" "live-none") ("(mapcar #'live-none nil)" "live-none")
                       ("(live-in-library 1)") ("(live-maker live-made)\n(live-made 1)" "live-maker")
-                      ("(live-new 1)\n(defun live-new (") ("(live-none 1)\n(defun live-z" "live-none")))
+                      ("(live-new 1)\n(defun live-new (") ("(live-none 1)\n(defun live-z" "live-none")
+                      ("(live-none 1)\n(defun live-l () (require 'live-unloaded) (live-l2))")))
         (romacs-lint-live-tests--here
           (romacs-lint-live-tests--start (car case))
           (romacs-lint-live-tests--answer)
@@ -224,6 +226,19 @@
           (flymake-start) (romacs-lint-live-tests--answer)
           (should-not (cl-find :warning (romacs-lint-live-tests--marks) :key #'car))
           (setq loaded t)))
+      ;; Unknown until the index is made, then marked.
+      (let ((index romacs-help-index) ready)
+        (cl-letf (((symbol-function 'romacs-help-index-then)
+                   (lambda (function) (or romacs-help-index (progn (setq ready function) 'pending)))))
+          (setq romacs-help-index nil)
+          (romacs-lint-live-tests--here
+            (romacs-lint-live-tests--start "(live-none 1)")
+            (romacs-lint-live-tests--answer)
+            (should-not (romacs-lint-live-tests--marks))
+            (setq romacs-help-index index)
+            (funcall ready)
+            (romacs-lint-live-tests--answer)
+            (should (equal '((:warning 1 "live-none")) (romacs-lint-live-tests--marks))))))
       (romacs-lint-live-tests--here
         (romacs-lint-live-tests--start "(s-none 1)\n")
         (setq-local read-symbol-shorthands '(("s-" . "live-")))
@@ -243,7 +258,8 @@
                     (kill-buffer))))))
     (should (on-p "live.el"))
     (should-not (on-p " *live*"))
-    (should-not (on-p "live.el" "(car 1)\n;; Local Variables:\n;; romacs-lint-live: nil\n;; End:\n"))
+    (should-not (on-p "live.el" (concat "(car 1)\n;; Local " "Variables:\n;; romacs-lint-live: nil\n;; End:\n")))
+    (let ((emacs-lisp-mode-hook (list (lambda () (flymake-mode -1))))) (should-not (on-p "live.el")))
     (let ((romacs-lint-live nil)) (should-not (on-p "live.el")))))
 
 (ert-deftest romacs-lint-live-sends-no-remote-name ()

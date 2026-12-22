@@ -19,7 +19,7 @@
   "How many forms may fail to read before a text is given up.
 Each unclosed one is read to the end of the text.")
 
-(defconst romacs-lint-read--resume "^([^][ \t\n()\"';]*\\(?:def\\|require\\|provide\\)[^][ \t\n()\"';]*[ \t\n]"
+(defconst romacs-lint-read--resume "^(\\(?:\\(?:cl-\\|ert-\\)?def\\(?:un\\|macro\\|subst\\|alias\\|var\\|const\\|custom\\|face\\|group\\|ine-\\|struct\\|class\\|type\\|generic\\|method\\|test\\)[^][ \t\n()\"';]*\\|require\\|provide\\)[ \t\n]"
   "Where a text goes on after a form that does not end.
 Any other paren at the start of a line may be prose in a docstring.")
 
