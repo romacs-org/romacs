@@ -5,8 +5,7 @@
 //! needs to know about its host goes through plain-Rust traits:
 //!
 //! - [`SyntaxLookup`]: syntax classes (per character and, for `syntax-table`
-//!   text properties, per position), categories, word boundaries, and the
-//!   identities/ticks host caches are keyed by;
+//!   text properties, per position) and categories;
 //! - [`CaseTable`]: a case-canon table, wrapped in a [`CaseTranslation`];
 //! - [`EmacsText`]: a pattern's bytes and multibyteness;
 //! - [`host::set_quit_probe`]: the per-thread `C-g` poll.
