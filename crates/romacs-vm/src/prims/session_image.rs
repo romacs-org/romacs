@@ -74,8 +74,8 @@ fn session_image_write(cx, file: Value, form: Value, buffers: Value) {
 }}
 
 // Have the session image FILE removed, and every image of it still on its
-// way dropped, whose tickets are then unknown. Return a ticket as
-// `romacs--session-image-write' does.
+// way dropped; their tickets, and those of its earlier ones, are then
+// unknown. Return a ticket as `romacs--session-image-write' does.
 defsubr! { name = "romacs--session-image-remove", gnu = "romacs:session-image", effect = Global,
 fn session_image_remove(cx, file: Value) {
     let ticket = SESSION.remove(cx.file_name_path(file)?);

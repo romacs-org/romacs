@@ -1810,7 +1810,7 @@ and wait for it to end."
         (progn
           (cl-letf (((symbol-function 'romacs--session-image-settle) #'ignore)
                     ((symbol-function 'romacs-restart--spawn) (lambda (&rest _) (setq spawned t))))
-            (should (string-match-p "does not take the session image"
+            (should (string-match-p "has not taken the session image"
                                     (error-message-string (should-error (romacs-restart t))))))
           (should-not (or spawned warm-restart--operation))
           (sleep-for 0.2)

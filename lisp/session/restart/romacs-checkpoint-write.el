@@ -276,7 +276,7 @@ buffer is kept out (`romacs-checkpoint--kept-out') or blocked."
 (defun romacs-checkpoint--assess (buffer)
   "BUFFER's part in a checkpoint: (entry . PLAN-ENTRY), carried as
 `warm-restart-plan' lays an entry out; (lost . NOTE), an unsaved buffer
-it leaves out; or nil."
+it leaves out; or nil, as when BUFFER's base carries its text."
   (when (with-current-buffer buffer (warm-restart-unsaved-p))
     (let ((why (romacs-checkpoint--excluded buffer))
           (class (with-current-buffer buffer (warm-restart--classify))))
@@ -419,9 +419,11 @@ With BACKGROUND, do not wait for the disk; else log one it does not remove."
            (ticket (and file (romacs--session-image-remove file))))
       (when file
         (setq romacs-checkpoint--writing (list ticket nil nil nil))
-        (unless (or background (romacs-checkpoint--collect t))
-          (romacs-checkpoint--log "the disk has not removed the checkpoint, which the next session may recover: %s" file)))
-      (setq romacs-checkpoint--file nil romacs-checkpoint--last-signature nil romacs-checkpoint--last-ids nil))))
+        ;; This session's until it is gone: a removal that fails is tried again.
+        (setq romacs-checkpoint--file file romacs-checkpoint--last-signature nil romacs-checkpoint--last-ids nil)
+        (unless background (ignore-error quit (romacs-checkpoint--collect t))
+          (when romacs-checkpoint--file
+            (romacs-checkpoint--log "the disk has not removed the checkpoint, which the next session may recover: %s" file)))))))
 
 ;;;; Writing it
 
@@ -445,7 +447,7 @@ Write this session's checkpoint when an unsaved buffer's text changed
 since the last one, delete it when none is left, and do nothing
 otherwise.  Return (:status written, cleared or skipped :file FILE
 :buffers COUNT :ids IDS), IDS those of the buffers the checkpoint
-holds.  The status is `failed', which was said, when the disk did not take
+holds.  The status is `failed', which was said, when the disk did not do
 it, and `writing' while it has not yet: from Lisp, with BACKGROUND, that
 is not waited for."
   (interactive)
@@ -458,7 +460,9 @@ is not waited for."
              (count (length (plist-get scan :entries))))
         (pcase (romacs-checkpoint--decide signature romacs-checkpoint--last-signature
                                           (and romacs-checkpoint--file t))
-          ('clear (romacs-checkpoint--clear background) (list :status 'cleared :file nil :buffers 0 :ids nil))
+          ('clear (romacs-checkpoint--clear background)
+                  (list :status (cond (romacs-checkpoint--writing 'writing) (romacs-checkpoint--file 'failed) (t 'cleared))
+                        :file romacs-checkpoint--file :buffers 0 :ids nil))
           ('skip (list :status 'skipped :file romacs-checkpoint--file :buffers count :ids romacs-checkpoint--last-ids))
           (_ (let ((ids (romacs-checkpoint--write-image scan signature)))
                (list :status (cond ((or background (not (romacs-checkpoint--collect t))) 'writing)

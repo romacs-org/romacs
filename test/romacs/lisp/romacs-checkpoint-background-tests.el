@@ -126,6 +126,32 @@ its checkpoint directory its own."
       (sleep-for 0.2)
       (should-not (rcb--files)))))
 
+(ert-deftest romacs-checkpoint-background-the-end-waits-for-a-removal-on-its-way ()
+  (rcb--with
+    (romacs-checkpoint-now)
+    ;; The disk is at another image as the save has the checkpoint removed.
+    (romacs--session-image-write (expand-file-name "other" root) (make-string 32000000 ?x) nil)
+    (with-current-buffer rcb-draft (set-buffer-modified-p nil))
+    (romacs-checkpoint--after-save)
+    (let ((romacs-checkpoint--exit-confirmed t)) (romacs-checkpoint--at-exit))
+    (should-not (rcb--files))
+    (should-not romacs-checkpoint--writing)))
+
+(ert-deftest romacs-checkpoint-background-a-removal-that-fails-is-tried-again ()
+  (skip-unless (/= (user-uid) 0))
+  (dolist (again (list #'romacs-checkpoint-now
+                       (lambda () (let ((romacs-checkpoint--exit-confirmed t)) (romacs-checkpoint--at-exit)))))
+    (rcb--with
+      (romacs-checkpoint-now)
+      (with-current-buffer rcb-draft (set-buffer-modified-p nil))
+      (set-file-modes romacs-checkpoint-directory #o500)
+      (let ((inhibit-message t))
+        (should (eq (plist-get (romacs-checkpoint-now) :status) 'failed)))
+      (should (rcb--files))
+      (set-file-modes romacs-checkpoint-directory #o700)
+      (funcall again)
+      (should-not (rcb--files)))))
+
 (ert-deftest romacs-checkpoint-background-a-failure-is-said-once-and-tried-again ()
   (skip-unless (/= (user-uid) 0))
   (rcb--with
@@ -242,9 +268,20 @@ its checkpoint directory its own."
       (let ((romacs-checkpoint--exit-confirmed t) (file romacs-checkpoint--file))
         (should (string-search file (rcb--logged (romacs-checkpoint--at-exit))))))
     ;; The one on its way neither outlives the removal nor is followed.
-    (should-not romacs-checkpoint--file)
     (sleep-for 0.3)
-    (should-not (rcb--files))))
+    (should-not (rcb--files))
+    ;; Known to be gone only now.
+    (should (romacs-checkpoint--collect))
+    (should-not romacs-checkpoint--file)))
+
+(ert-deftest romacs-checkpoint-background-a-key-ends-the-wait-not-the-exit ()
+  (rcb--with
+    (romacs-checkpoint-now)
+    (let ((romacs-checkpoint--exit-confirmed t) (file romacs-checkpoint--file) (inhibit-message t))
+      (cl-letf (((symbol-function 'romacs--session-image-settle)
+                 (lambda (_ticket &optional seconds) (when (and seconds (> seconds 1)) (signal 'quit nil)))))
+        (let ((logged (rcb--logged (should-not (condition-case nil (ignore (romacs-checkpoint--at-exit)) (quit 'quit))))))
+          (should (string-search file logged)))))))
 
 (ert-deftest romacs-checkpoint-background-the-mode-off-writes-nothing-more ()
   (rcb--with

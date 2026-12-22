@@ -63,7 +63,7 @@ struct Queue {
     last: u64,
     waiting: VecDeque<Job>,
     running: Option<Running>,
-    ended: BTreeMap<u64, Outcome>,
+    ended: BTreeMap<u64, (PathBuf, Outcome)>,
     thread: bool,
 }
 
@@ -94,11 +94,12 @@ impl Writer {
         self.post(self.lock(), image.file.clone(), Box::new(move |writer| writer.place(&image)))
     }
 
-    /// Queue the removal of FILE, dropping every image of it not there yet;
-    /// its ticket.
+    /// Queue the removal of FILE, dropping every image of it not there yet
+    /// and what became of its earlier ones; its ticket.
     pub(crate) fn remove(&'static self, file: PathBuf) -> Result<u64> {
         let mut queue = self.lock();
         queue.waiting.retain(|job| job.file != file);
+        queue.ended.retain(|_, (ended, _)| *ended != file);
         if let Some(running) = queue.running.as_mut().filter(|running| running.file == file) { running.dropped = true; }
         self.post(queue, file.clone(), Box::new(move |_| removed(&file)))
     }
@@ -124,7 +125,7 @@ impl Writer {
                 .unwrap_or_else(|_| Err(Error::other("the image writer failed")));
             let mut queue = self.lock();
             if queue.running.take().is_some_and(|running| !running.dropped) {
-                queue.ended.insert(ticket, outcome.map_err(|error| Failure { file, error }));
+                queue.ended.insert(ticket, (file.clone(), outcome.map_err(|error| Failure { file, error })));
             }
             drop(queue);
             self.changed.notify_all();
@@ -150,7 +151,7 @@ impl Writer {
     /// Write IMAGE to a temporary file beside its own, sync it and rename it
     /// over.
     fn place(&self, image: &Image) -> Result<Landed> {
-        let parent = image.file.parent().unwrap_or(Path::new("."));
+        let parent = directory(&image.file);
         // HOST(thread): the session image thread, which holds no Vm
         let (name, mut file) = host::temp_file(&parent.join(".session-XXXXXX"))?;
         let temporary = Temporary(name);
@@ -171,7 +172,7 @@ impl Writer {
     /// `Unknown` for a ticket never given, dropped or taken before.
     pub(crate) fn take(&self, ticket: u64) -> std::result::Result<Option<Outcome>, Unknown> {
         let mut queue = self.lock();
-        let outcome = queue.ended.remove(&ticket);
+        let outcome = queue.ended.remove(&ticket).map(|(_, outcome)| outcome);
         if outcome.is_none() && !queue.holds(ticket) { return Err(Unknown); }
         Ok(outcome)
     }
@@ -198,12 +199,17 @@ impl Drop for Temporary {
     fn drop(&mut self) { let _ = host::remove_file(&self.0); }
 }
 
+/// FILE's directory, `.` for a bare name.
+fn directory(file: &Path) -> &Path {
+    file.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
 fn removed(file: &Path) -> Result<Landed> {
     // HOST(thread): the session image thread, which holds no Vm
     match host::remove_file(file) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
         // HOST(thread): the session image thread, which holds no Vm
-        _ => Ok(Landed { size: 0, uncertain: host::sync_dir(file.parent().unwrap_or(Path::new("."))).err() }),
+        _ => Ok(Landed { size: 0, uncertain: host::sync_dir(directory(file)).err() }),
     }
 }
 
@@ -336,6 +342,27 @@ mod tests {
         ended(writer, writer.write(image(&file, "next")).unwrap()).unwrap();
         assert!(holds(&file, "next"));
         ended(writer, writer.remove(dir.path().join("other")).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_removal_forgets_what_became_of_the_file_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, other) = (dir.path().join("s.image"), dir.path().join("other"));
+        let writer = writer();
+        let written = writer.write(image(&file, "x")).unwrap();
+        let kept = writer.write(image(&other, "x")).unwrap();
+        writer.wait(kept, Duration::from_secs(20));
+        let removal = writer.remove(file).unwrap();
+        assert!(writer.take(written).is_err(), "nobody asks for it any more");
+        assert!(ended(writer, kept).is_ok());
+        ended(writer, removal).unwrap();
+        assert!(writer.lock().ended.is_empty());
+    }
+
+    #[test]
+    fn a_bare_name_is_in_the_current_directory() {
+        assert_eq!(directory(Path::new("s.image")), Path::new("."));
+        assert_eq!(directory(Path::new("/a/s.image")), Path::new("/a"));
     }
 
     #[test]
