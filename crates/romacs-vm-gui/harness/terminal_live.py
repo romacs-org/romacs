@@ -137,10 +137,11 @@ def check_editor_prefix(process, keys, control, shell, visible, capture, trace, 
                 records = record['points']
         return len(records)
 
+    unsplit = windows()
     control('x')
     keys('2')
-    scenes.wait(lambda: windows() >= 2 or received.exists(), timeout, 'C-x split or leaked child bytes', process)
-    assert windows() >= 2, 'NATIVE_C_X_PREFIX_MUST_STAY_IN_EDITOR'
+    scenes.wait(lambda: windows() > unsplit or received.exists(), timeout, 'C-x split or leaked child bytes', process)
+    assert windows() == unsplit + 1, 'NATIVE_C_X_PREFIX_MUST_STAY_IN_EDITOR'
     control('x')
     keys('b')
     visible('Switch to buffer')
