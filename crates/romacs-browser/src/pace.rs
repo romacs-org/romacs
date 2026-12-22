@@ -155,7 +155,7 @@ impl Upkeep {
     /// again with when to post the next repaint. An element is owed until a
     /// paint of it is acked, since the one asked for may never come; it
     /// waits behind the other meanwhile. A popup is owed nothing unless
-    /// `popup_shows`.
+    /// `popup_shows`, painted apart from the view.
     #[must_use]
     pub fn repainting(self, popup_shows: bool) -> (Self, Option<(Element, i64)>) {
         let owed = if popup_shows { self.owed } else { self.owed.without(Element::Popup) };
@@ -165,6 +165,12 @@ impl Upkeep {
         let repaints = self.repaints.saturating_add(1);
         (Self { owed: owed.with(element), repaint_posted: true, repaints, ..self }, Some((element, delay(repaints))))
     }
+
+    /// The upkeep once the posted repaint runs for a page that is hidden,
+    /// of which CEF paints nothing: it is owed the same, and the end of its
+    /// first paint once shown posts the next.
+    #[must_use]
+    pub fn paused(self) -> Self { Self { repaint_posted: false, ..self } }
 }
 
 /// How long until the next repaint, after REPAINTS with no paint acked.
@@ -289,6 +295,13 @@ mod tests {
         let page = page.after(Popup, &Acked).0.after(View, &Acked).0;
         assert_eq!(repaints(page, true, 1), [Some(Popup)]);
         assert_eq!(repaints(page.after(Popup, &Acked).0, true, 1), [None], "it is drawn now");
+    }
+
+    #[test]
+    fn a_hidden_page_is_owed_the_same_with_no_repaint_posted() {
+        let page = shown(&[(Popup, Late), (View, Skipped)]).paused();
+        let (page, due) = page.after(View, &Acked);
+        assert_eq!((due.repaint, repaints(page, true, 1)), (Some(100), vec![Some(Popup)]));
     }
 
     #[test]

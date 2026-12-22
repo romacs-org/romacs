@@ -153,8 +153,14 @@ fn settle(page: u64, element: Element, outcome: Option<Outcome>) {
 /// the display is still behind; and post the next repaint.
 fn repaint(page: u64) {
     let due = state::with(|helper| {
+        // A software picture holds the popup already.
+        let apart = helper.painting() == state::Painting::Accelerated;
         let entry = helper.pages.get_mut(&page)?;
-        let (upkeep, due) = entry.upkeep.repainting(entry.popup.is_some());
+        if entry.hold.hidden() {
+            entry.upkeep = entry.upkeep.paused();
+            return None;
+        }
+        let (upkeep, due) = entry.upkeep.repainting(apart && entry.popup.is_some());
         entry.upkeep = upkeep;
         Some((due?, helper.frames_for(page)?.retry_hide(page)))
     });

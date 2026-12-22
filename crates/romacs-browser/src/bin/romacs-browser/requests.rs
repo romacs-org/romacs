@@ -91,6 +91,9 @@ fn carry(request: Request) {
             let hold = state::with(|helper| helper.pages.get_mut(&page).and_then(|entry| entry.hold.set_hidden(hidden))).flatten();
             if let Some(host) = host(page) {
                 host.was_hidden(i32::from(hidden));
+                if !hidden {
+                    watch::repaint(page, &host);
+                }
             }
             if let Some(hold) = hold { arm(page, hold); }
         }

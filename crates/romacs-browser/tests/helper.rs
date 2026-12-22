@@ -21,6 +21,8 @@ mod processes;
 mod runtime;
 #[path = "support/session.rs"]
 mod session;
+#[path = "support/software.rs"]
+mod software;
 
 use std::io::Write;
 use std::sync::atomic::Ordering;

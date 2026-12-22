@@ -45,7 +45,7 @@ pub fn set_rate(page: u64, host: &BrowserHost) {
 
 /// Have HOST paint PAGE's view again, and its popup widget if one shows,
 /// while a surface shows them.
-fn repaint(page: u64, host: &BrowserHost) {
+pub fn repaint(page: u64, host: &BrowserHost) {
     let popup_shows = state::with(|helper| {
         helper.frames_for(page)?;
         Some(helper.pages.get(&page)?.popup.is_some())

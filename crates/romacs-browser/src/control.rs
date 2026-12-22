@@ -56,10 +56,11 @@ pub struct Receiver {
 }
 
 /// What REQUEST of a session that never says [`Request::Watched`] says
-/// besides: a page it shows is watched.
+/// besides: a page it shows is watched, and stays so. One it hides keeps
+/// its surface, and CEF paints nothing of it meanwhile.
 fn implied(request: &Request) -> Option<Request> {
     match request {
-        Request::Open { page, hidden, .. } | Request::Hidden { page, hidden } => Some(Request::Watched { page: *page, watched: !hidden }),
+        Request::Open { page, hidden: false, .. } | Request::Hidden { page, hidden: false } => Some(Request::Watched { page: *page, watched: true }),
         _ => None,
     }
 }
@@ -215,9 +216,9 @@ mod tests {
     fn a_page_an_older_session_shows_is_watched() {
         let open = |page, hidden| Request::Open { page, url: "about:blank".into(), viewport: Viewport { width: 8, height: 8, scale: 1.0 }, hidden, load: 1 };
         let hidden = |page, hidden| Request::Hidden { page, hidden };
-        let watched = |page, watched| Request::Watched { page, watched };
+        let watched = |page| Request::Watched { page, watched: true };
         let said = [open(1, false), hidden(1, true), hidden(2, false), Request::Close { page: 1 }];
-        let old = [open(1, false), watched(1, true), hidden(1, true), watched(1, false), hidden(2, false), watched(2, true), Request::Close { page: 1 }];
+        let old = [open(1, false), watched(1), hidden(1, true), hidden(2, false), watched(2), Request::Close { page: 1 }];
         for range in [romacs_browser_proto::class(), romacs_browser_proto::presentation_class()] {
             assert_eq!(heard(range, &said), old);
         }
