@@ -37,11 +37,24 @@ class BootstrapReaders(unittest.TestCase):
     def test_frontier_checks_cover_the_failed_batch(self):
         for path in (SUBR, FILES):
             flags, rule = quick_runs(path)['romacs-vm']
-            for name in ('custom_bootstrap', 'ert_require_chain', 'real_ert_load'):
+            self.assertIn('test(=file_name_handlers_match_gnu)', rule)
+            self.assertIn('test(=subr_cold_frontier_is_pinned)', rule)
+            for name in ('bootstrap_descriptors', 'custom_bootstrap', 'ert_require_chain', 'real_ert_load'):
                 self.assertIn(name, flags)
                 self.assertIn('romacs-vm::' + name, rule)
             self.assertNotIn('all', flags)
-        self.assertIn('bootstrap_descriptors', quick_runs(SUBR)['romacs-vm'][0])
+
+    def test_frontier_filters_name_existing_tests(self):
+        for target, test in impact.FRONTIERS.items():
+            source = ROOT / 'crates/romacs-vm/tests' / (target + '.rs')
+            self.assertRegex(source.read_text(), rf'(?m)^#\[test\]\n(?://.*\n)*fn {test}\(\)')
+
+    def test_inventory_edit_keeps_vm_checks(self):
+        for name in ('ert', 'harnesses'):
+            path = f'tools/lib/nonincremental_{name}.txt'
+            self.assertIn(f'tools/tests/test_nonincremental_{name}.py', impact.python_files([path], quick=True))
+            other = {path, VM_SOURCE} - impact.QUICK_TOOLS.keys()
+            self.assertEqual(quick_runs(*other), quick_runs(VM_SOURCE))
 
     def test_instruction_inventories(self):
         for path, suite in [('test/romacs/lisp/foo.el', 'ert'), ('tools/lib/nonincremental_ert.txt', 'ert'),
@@ -58,7 +71,7 @@ class BootstrapReaders(unittest.TestCase):
                 self.assertEqual(runs.keys(), wanted.keys())
                 for package, (flags, rule) in runs.items():
                     self.assertEqual('--lib' in flags, bool(wanted[package]))
-                    self.assertEqual(sorted(re.findall(r'test\(=([^)]+)\)', rule)), sorted(wanted[package]))
+                    self.assertEqual(sorted(re.findall(r'test\(=([^)]*::[^)]+)\)', rule)), sorted(wanted[package]))
                     self.assertNotIn('kind(', rule)
 
     def test_a_reader_joins_the_other_runs_of_its_package(self):
@@ -68,7 +81,7 @@ class BootstrapReaders(unittest.TestCase):
         self.assertIn('test(=', rule)
         self.assertIn('quit_async', rule)
         # The whole unit target already holds the reader.
-        self.assertNotIn('test(=', quick_runs(SUBR, VM_SOURCE)['romacs-vm'][1])
+        self.assertNotIn('test(=regexp::', quick_runs(SUBR, VM_SOURCE)['romacs-vm'][1])
 
     def test_each_reader_is_a_test_of_its_package(self):
         for path, readers in impact.BOOTSTRAP_READERS.items():

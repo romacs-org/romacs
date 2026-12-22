@@ -236,6 +236,8 @@ PYTHON_ONLY = {
 # The fast loop can test the gate itself without recursively running a gate.
 # These paths still reach everything for acceptance.
 QUICK_TOOLS = {
+    'tools/lib/nonincremental_ert.txt': ('test_nonincremental_ert',),
+    'tools/lib/nonincremental_harnesses.txt': ('test_nonincremental_harnesses',),
     'tools/lib/smells.py': ('test_smells', 'test_smells_functions'),
     'Makefile': ('test_module_ert', 'test_gate_changed', 'test_gate_evidence'),
     'tools/test-ert': ('test_module_ert', 'test_impact'),
@@ -252,8 +254,8 @@ QUICK_TOOLS = {
 }
 # Python suites that judge the tree's layout, and the paths they judge, for the edit loop.
 QUICK_LAYOUT = (
-    (re.compile(r'^(?:test/.*\.el|tools/lib/nonincremental_ert\.txt)$'), 'test_nonincremental_ert'),
-    (re.compile(r'^(?:crates/romacs-vm-gui/harness/.*_live\.py|tools/lib/nonincremental_harnesses\.txt)$'),
+    (re.compile(r'^test/.*\.el$'), 'test_nonincremental_ert'),
+    (re.compile(r'^crates/romacs-vm-gui/harness/.*_live\.py$'),
      'test_nonincremental_harnesses'),
     (re.compile(r'^lisp/'), 'test_lisp_layout'),
     (re.compile(r'^(?:ARCHITECTURE\.md|Cargo\.toml|crates/[^/]+/Cargo\.toml)$'), 'test_architecture_map'),
@@ -269,7 +271,12 @@ QUICK_INVENTORIES = {
 # TEST): forms cut out of the file by name, or its first screen. The edit loop
 # runs them for that file alone. Integration tests that only use the file as a
 # sample (syntax_corpus, isolates_gnu, compiled_lisp_world_key) wait for the gate.
-FRONTIERS = ('custom_bootstrap', 'ert_require_chain', 'real_ert_load')
+FRONTIERS = {
+    'bootstrap_descriptors': 'subr_cold_frontier_is_pinned',
+    'custom_bootstrap': 'custom_loads_and_files_frontier_is_pinned',
+    'ert_require_chain': 'ordered_real_ert_dependency_frontier',
+    'real_ert_load': 'file_name_handlers_match_gnu',
+}
 WORKSPACE_FORMS = ('romacs-vm-gui', 'startup::tests::runtime_tree::a_workspace_runs_the_lisp_of_the_tree_it_was_given')
 BOOTSTRAP_READERS = {
     'lisp/elisp/subr.el': (
@@ -697,7 +704,7 @@ def quick_units(targets, whole, readers):
     return flags, ['kind(lib) | kind(bin) | kind(proc-macro)'] if flags else []
 
 
-def quick_files(root, package, targets, names):
+def quick_files(root, package, targets, names, bootstrap=False):
     """(cargo flags, filter terms) of PACKAGE's live test files among NAMES, in
     their folded targets, the source rules in their own."""
     folded = test_modules.package(root, package)[0] if names and package in test_modules.PACKAGES else {}
@@ -705,14 +712,18 @@ def quick_files(root, package, targets, names):
     homes = {}
     for name in sorted(names):
         if name in folded or name in live:
-            standalone = package == 'romacs-vm' and name in (*FRONTIERS, 'bootstrap_descriptors')
-            target = name if standalone or f'{package}::{name}' in SOURCE_RULES else folded.get(name, name)
+            target = name if f'{package}::{name}' in SOURCE_RULES else folded.get(name, name)
             homes.setdefault(target, []).append(name)
     flags, terms = [], []
     for target, held in sorted(homes.items()):
         flags += ['--test', target]
         modules = f" & test(/^({'|'.join(held)})::/)" if held != [target] else ''
         terms.append(f'binary_id(={package}::{target}){modules}')
+    if bootstrap and package == 'romacs-vm':
+        for name, test in FRONTIERS.items():
+            if name not in names:  # A directly selected file already runs in full.
+                flags += ['--test', name]
+                terms.append(f'binary_id(={package}::{name}) & test(={test})')
     return flags, terms
 
 
@@ -726,10 +737,9 @@ def quick_runs(paths, root, metadata):
         return [], []
     targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
     readers, files = {}, {}
-    if BOOTSTRAP_READERS.keys() & set(paths):
-        files['romacs-vm'] = set(FRONTIERS)
-        if 'lisp/elisp/subr.el' in paths:
-            files['romacs-vm'].add('bootstrap_descriptors')
+    bootstrap = bool(BOOTSTRAP_READERS.keys() & set(paths))
+    if bootstrap:
+        files['romacs-vm'] = set()
     for package, test in sorted({reader for path in paths for reader in BOOTSTRAP_READERS.get(path, ())}):
         readers.setdefault(package, []).append(test)
     rules = [rule for rule in SOURCE_RULES if rule.split('::')[0] in answer['packages']]
@@ -739,7 +749,7 @@ def quick_runs(paths, root, metadata):
     runs, missing = [], []
     for package in sorted(answer['packages'].keys() | files.keys() | readers.keys()):
         units, unit_terms = quick_units(targets[package], package in answer['packages'], readers.get(package))
-        tests, test_terms = quick_files(root, package, targets[package], files.get(package, ()))
+        tests, test_terms = quick_files(root, package, targets[package], files.get(package, ()), bootstrap)
         if units or tests:
             everything = package in answer['packages'] and not tests
             runs.append((package, units + tests, 'all()' if everything else ' | '.join(unit_terms + test_terms)))
