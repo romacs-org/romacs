@@ -23,6 +23,13 @@ Each unclosed one is read to the end of the text.")
   "Where a text goes on after a form that does not end.
 Any other paren at the start of a line may be prose in a docstring.")
 
+(defun romacs-lint-read-next-name (text start)
+  "The name the form defines at which TEXT, unclosed from START, goes on.
+Nil when there is no such form."
+  (let ((case-fold-search nil))
+    (and (string-match (concat romacs-lint-read--resume "[ \t\n]*'?\\(\\(?:\\sw\\|\\s_\\)+\\)") text start)
+         (match-string 1 text))))
+
 (defun romacs-lint-read--next-form ()
   "Move to the next top-level form; nil when there is none."
   (while (progn (skip-chars-forward " \t\n\f\r") (eq (char-after) ?\;)) (forward-line))

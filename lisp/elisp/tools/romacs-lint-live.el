@@ -19,6 +19,7 @@
 (require 'flymake)
 (require 'romacs-call)
 (require 'romacs-help-index)
+(require 'romacs-lint-read)
 
 (declare-function isolate-spawn "isolate" (function &rest args))
 (declare-function isolate-on-done "isolate" (future callback))
@@ -123,7 +124,12 @@ more of it than this."
      (pcase (plist-get finding :rule)
        ("read"
         (let ((why (string-remove-prefix (format "the form at line %d: " (plist-get finding :line)) said)))
-          (if (equal why "the file ends inside it") " is not closed." (format " does not read: %s." why))))
+          (if (equal why "the file ends inside it")
+              (concat " is not closed"
+                      (when-let* ((next (romacs-lint-read-next-name text (plist-get finding :beg))))
+                        (concat " before " (propertize next 'face 'bold)))
+                      ".")
+            (format " does not read: %s." why))))
        ("undefined" " is not defined.")
        ((and "arity" (guard argc) (let `(,arguments) (romacs-lint-live--arguments finding text)))
         (format " got %d argument%s, takes %s." argc (if (= argc 1) "" "s")

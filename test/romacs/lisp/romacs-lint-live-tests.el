@@ -76,6 +76,13 @@
                      "live-own got 0 arguments, takes (ONE &optional TWO).")
                    (sort (mapcar #'flymake-diagnostic-message (flymake-diagnostics)))))))
 
+(ert-deftest romacs-lint-live-says-where-a-form-should-end ()
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(defun live-open ()\n  (list 1)\n\n(defun live-next () 1)\n")
+    (romacs-lint-live-tests--answer)
+    (should (equal '("live-open is not closed before live-next.")
+                   (mapcar #'flymake-diagnostic-message (flymake-diagnostics))))))
+
 (ert-deftest romacs-lint-live-problem-comes-before-signature ()
   "With point on a marked call, its problem shows and not its arguments."
   (romacs-lint-live-tests--here
