@@ -416,22 +416,18 @@ When MARK-READ is non-nil, remove `unread' if any message shown is unread."
   "Refresh all open thread buffers after daemon reconnect."
   (romacs-mail-show--refresh-buffers nil))
 
-(defun romacs-mail-show--on-resize (_frame)
-  "Refit thread header strips when a thread buffer's window width changes."
-  (dolist (buf (buffer-list))
-    (when (buffer-live-p buf)
-      (with-current-buffer buf
-        (when (and (derived-mode-p 'romacs-mail-show-mode)
-                   romacs-mail-show--messages
-                   (not romacs-mail-show--rendering)
-                   (get-buffer-window buf))
-          (let ((w (romacs-mail-show--window-width)))
-            (when (and romacs-mail-show--last-width (/= w romacs-mail-show--last-width))
-              (romacs-mail-show--render))))))))
+(defun romacs-mail-show--resized (window)
+  "Refit the header strips of the thread in WINDOW when its width changes."
+  (with-current-buffer (window-buffer window)
+    (when (and romacs-mail-show--messages
+               (not romacs-mail-show--rendering)
+               romacs-mail-show--last-width
+               (get-buffer-window)
+               (/= (romacs-mail-show--window-width) romacs-mail-show--last-width))
+      (romacs-mail-show--render))))
 
 (add-hook 'romacs-mail-changed-functions #'romacs-mail-show--on-changed)
 (add-hook 'romacs-mail-reconnect-functions #'romacs-mail-show--on-reconnect)
-(add-hook 'window-size-change-functions #'romacs-mail-show--on-resize)
 
 ;;; Commands
 
@@ -727,7 +723,8 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               truncate-lines nil
               romacs-mail-target-function #'romacs-mail-show--target
               romacs-mail-show--body-cache (make-hash-table :test #'eql)
-              revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh))))
+              revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
+  (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t))
 
 ;;;###autoload
 (defun romacs-mail-show (thread-id &optional query single terms)
