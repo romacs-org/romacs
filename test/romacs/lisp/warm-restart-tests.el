@@ -1356,9 +1356,9 @@ and wait for it to end."
                    `(((:buffers 12 :records 12 :seconds 0.5) message "Session restored: 12 buffers")
                      ((:buffers 1 :records 1) message "Session restored: 1 buffer")
                      ((:buffers 12 :records 12 :lost ((:buffer "a") (:buffer "b") (:buffer "c")))
-                      message "Session restored: 12 buffers\n3 not brought back: M-x warm-restart-report")
+                      message "Session restored: 12 buffers\n3 left out: M-x warm-restart-report")
                      ((:buffers 2 :records 2 :lost ((:buffer "a" :unsaved t)) :problems ((:part x :reason "y")))
-                      message "Session restored: 2 buffers\n1 not brought back, 1 problem: M-x warm-restart-report\nUnsaved text not carried: a")
+                      message "Session restored: 2 buffers\n1 problem: M-x warm-restart-report\nUnsaved text not carried: a")
                      ((:error "Bad image.") warning ,(concat "Session not restored: Bad image." kept))
                      ((:error "Bad image" :file "/nonexistent/x.image") warning "Session not restored: Bad image. (M-x warm-restart-report).")
                      ((:error "Quit" :buffers 3) warning ,(concat "Session restored in part: Quit." kept))
@@ -1368,7 +1368,10 @@ and wait for it to end."
         (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (list 'message (apply #'format args)) said)))
                   ((symbol-function 'display-warning) (lambda (_type text &rest _) (push (list 'warning text) said))))
           (warm-restart--announce (append report (list :file image))))
-        (should (equal said (list (list how text))))))
+        (should (equal said (list (list how text))))
+        ;; A toast shows two rows, this wide at its default width.
+        (when (eq how 'message)
+          (should (<= (apply #'max (mapcar #'string-width (seq-take (split-string text "\n") 2))) 39)))))
     (delete-file image)))
 
 (ert-deftest warm-restart-a-stopped-restore-says-how-far-it-came ()
