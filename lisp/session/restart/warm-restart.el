@@ -243,12 +243,13 @@ stays, and the report's :file names it, when any may not have arrived."
 
 (defun warm-restart--restore-now (file)
   "Apply FILE synchronously and return its restore report."
-  (let* ((start (float-time)) (image (romacs-checkpoint--image file))
-         (state (condition-case err
-                    (pcase-let ((`(,form . ,blobs) (warm-restart--read (warm-restart--claim image))))
-                      (warm-restart--apply form blobs))
-                  ((error quit) (list :error (error-message-string err))))))
-    (warm-restart--report image start state)))
+  (warm-restart--locally
+    (let* ((start (float-time)) (image (romacs-checkpoint--image file))
+           (state (condition-case err
+                      (pcase-let ((`(,form . ,blobs) (warm-restart--read (warm-restart--claim image))))
+                        (warm-restart--apply form blobs))
+                    ((error quit) (list :error (error-message-string err))))))
+      (warm-restart--report image start state))))
 
 ;;;; Commands
 

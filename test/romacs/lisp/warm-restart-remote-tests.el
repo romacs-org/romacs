@@ -57,7 +57,8 @@ alone answers is answered; all else asks the host."
      (unwind-protect (progn ,@body)
        (dolist (buffer (list ,@(mapcar #'car buffers)))
          (when (buffer-live-p buffer)
-           (with-current-buffer buffer (set-buffer-modified-p nil))
+           ;; Its lock is let go where `~/' is this machine's.
+           (with-current-buffer buffer (setq default-directory "/") (set-buffer-modified-p nil))
            (kill-buffer buffer)))
        (delete-directory root t))))
 
@@ -209,5 +210,81 @@ alone answers is answered; all else asks the host."
         (with-current-buffer "*Warm Restart*"
           (should (string-search "wrr-clean" (buffer-string))))
         (kill-buffer "*Warm Restart*")))))
+
+;; The windows are laid out before the buffers none shows are back, so a
+;; remote one may be current while a local file comes back.
+(defun wrr--local-image (root)
+  "The image of a saved and an edited file under ROOT, their buffers killed,
+and a register in the first."
+  (let ((buffers (cl-loop for name in '("wrr-saved" "wrr-edited")
+                          for file = (expand-file-name name root)
+                          do (write-region (concat name " text") nil file nil 'silent)
+                          collect (find-file-noselect file))))
+    (with-current-buffer (cadr buffers) (insert "typed "))
+    (let ((register-alist (list (cons ?w (with-current-buffer (car buffers) (copy-marker 3))))))
+      (prog1 (warm-restart-write)
+        (dolist (buffer buffers)
+          (with-current-buffer buffer (set-buffer-modified-p nil))
+          (kill-buffer buffer))))))
+
+(defun wrr--back (root)
+  "What the buffers of `wrr--local-image' in ROOT hold, killing them."
+  (cl-loop for name in '("wrr-saved" "wrr-edited")
+           for buffer = (get-buffer name)
+           collect (and buffer (with-current-buffer buffer
+                                 (should (equal buffer-file-name (expand-file-name name root)))
+                                 (prog1 (buffer-string)
+                                   (setq default-directory "/") (set-buffer-modified-p nil) (kill-buffer))))))
+
+(ert-deftest warm-restart-local-files-come-back-from-a-remote-buffer ()
+  (wrr--with ((shown (generate-new-buffer "wrr-shown")))
+    (let ((register-alist nil) (image (wrr--local-image root)))
+      (with-current-buffer shown
+        (setq default-directory (concat wrr--host "/d/"))
+        (warm-restart-restore-image image)
+        (should (markerp (get-register ?w))))
+      (should-not wrr--asked)
+      (should (equal (plist-get warm-restart-last-report :problems) nil))
+      (should-not (wrr--there-p image))
+      (should (equal (wrr--back root) '("wrr-saved text" "typed wrr-edited text"))))))
+
+(ert-deftest warm-restart-later-steps-in-a-remote-window-ask-no-host ()
+  (wrr--with ((shown (generate-new-buffer "wrr-shown")))
+    (save-window-excursion
+      (let ((register-alist nil) (warm-restart-last-report nil) (warm-restart--operation 'restore)
+            (image (wrr--local-image root)))
+        (with-current-buffer shown (setq default-directory (concat wrr--host "/d/")))
+        (cl-letf (((symbol-function 'warm-restart--lay-out)
+                   (lambda (&rest _) (switch-to-buffer shown) nil)))
+          (warm-restart--restore-later image)
+          (with-timeout (10) (while (not warm-restart-last-report) (accept-process-output nil 0.01))))
+        (should-not wrr--asked)
+        (should warm-restart-last-report)
+        (should (equal (plist-get warm-restart-last-report :problems) nil))
+        (should-not (wrr--there-p image))
+        (should (markerp (get-register ?w)))
+        (should (equal (wrr--back root) '("wrr-saved text" "typed wrr-edited text")))))))
+
+(ert-deftest warm-restart-a-recovery-from-a-remote-buffer-stays-local ()
+  (wrr--with ((shown (generate-new-buffer "wrr-shown")) (draft (generate-new-buffer "wrr-draft")))
+    (with-current-buffer draft (text-mode) (insert "typed"))
+    (let* ((own (plist-get (romacs-checkpoint-now) :file)) (file (concat (file-name-directory own) "checkpoint-1-1.image")))
+      ;; As if it were another process's, and that gone.
+      (rename-file own file)
+      (romacs-checkpoint--clear)
+      (cl-letf (((symbol-function 'romacs-checkpoint--file-status) (lambda (_) 'dead)))
+        (with-current-buffer draft (set-buffer-modified-p nil))
+        (kill-buffer draft)
+        (with-current-buffer shown
+          (setq default-directory (concat wrr--host "/d/"))
+          (should (equal (romacs-checkpoint-stale) (list file)))
+          (should (plist-get (car (romacs-checkpoint-recover)) :ok))
+          (should-not wrr--asked)
+          (should (equal (with-current-buffer "wrr-draft" (buffer-string)) "typed"))
+          (setq draft (get-buffer "wrr-draft"))
+          (romacs-checkpoint-now)
+          (should (= (romacs-checkpoint-discard) 1))
+          (should-not (romacs-checkpoint-stale))
+          (should-not wrr--asked))))))
 
 ;;; warm-restart-remote-tests.el ends here
