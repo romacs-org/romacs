@@ -2,7 +2,6 @@
 //! and borrow the command loop's current presentation and geometry.
 use crate::{Evaluator, Lent, Opening, SCENE, SessionEnd, cli, exit, latency, next_presentation,
             prompt, roots, startup, title, tracing, trigger, world};
-use crate::prompt::windows;
 use crate::render::{Paints, Shown, Wait, frame, paint};
 use romacs_display_runtime::paint_host::PaintSender;
 use romacs_display_runtime::render_thread::DisplaySelection;
@@ -144,12 +143,8 @@ impl<'a> Session<'a> {
             host.borrow_mut().open_server(romacs_display_runtime::paint_host::INITIAL_FRAME, ready);
         }
         // The session's first paint takes the window from the launch screen,
-        // which a restart keeps until its windows are back.
-        if host.borrow().loading.is_some() && windows::said(vm) == windows::Windows::Awaited {
-            host.borrow_mut().await_windows(Instant::now());
-        } else {
-            host.borrow_mut().end_loading();
-        }
+        // which a restart keeps until its layout is (prompt/discard.rs).
+        if !host.borrow().screen_waits() { host.borrow_mut().end_loading(); }
         let paints = self.paints();
         if live { roots::synchronize(vm, paints, &mut live_presentation, (&mut width, &mut height))?; }
         let shown = host.borrow().can_paint() && host.borrow().roots.visible(initial.snapshot.id);

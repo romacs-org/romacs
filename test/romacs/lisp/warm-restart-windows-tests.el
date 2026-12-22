@@ -140,62 +140,47 @@ Dired buffer and a view whose handler takes a window; all of them gone."
       (dolist (name names) (when (get-buffer name) (kill-buffer name)))
       (delete-directory warm-restart-directory t))))
 
-;;;; What the host is told: the launch screen waits, and so do keys
+;;;; What the host is told: the launch screen waits, and no key acts
 
 (defun warm-restart-windows-tests--told (image during)
   "Restore IMAGE as a start does, calling DURING before each record.
 What the host reads before and after."
-  (let ((warm-restart-windows-awaited nil) (warm-restart-window-back nil) before)
+  (let ((warm-restart-windows-awaited nil) before)
     (cl-letf* ((real (symbol-function 'warm-restart--restore-one))
                ((symbol-function 'warm-restart--restore-one)
                 (lambda (record &rest args) (funcall during record) (apply real record args))))
       (warm-restart-restore-image image t)
-      (setq before (list warm-restart-windows-awaited warm-restart-window-back))
+      (setq before warm-restart-windows-awaited)
       (warm-restart-windows-tests--restored))
-    (list before (list warm-restart-windows-awaited (and warm-restart-window-back t)))))
+    (list before warm-restart-windows-awaited)))
 
 (ert-deftest warm-restart-the-host-is-told-when-the-windows-are-back ()
   (warm-restart-windows-tests--with-image image
-    (let* ((states nil)
-           (told (warm-restart-windows-tests--told
-                  image (lambda (record)
-                          (push (list (plist-get record :name) warm-restart-windows-awaited (and warm-restart-window-back t))
-                                states)))))
-      (should (equal told '((t nil) (nil t))))
-      (should (equal (cdr (assoc "wr-left" states)) '(t nil)))
+    (let ((states nil))
+      (should (equal (warm-restart-windows-tests--told
+                      image (lambda (record) (push (cons (plist-get record :name) warm-restart-windows-awaited) states)))
+                     '(t nil)))
+      (should (equal (assoc "wr-left" states) '("wr-left" . t)))
       ;; Before the buffers no window shows.
-      (should (equal (cdr (assoc "wr-view" states)) '(nil t))))))
-
-(ert-deftest warm-restart-the-host-is-told-when-the-window-is-another-s ()
-  ;; The selected window's buffer cannot come back: what was typed for it
-  ;; must not run in the one shown instead.
-  (warm-restart-windows-tests--with-image image
-    (should (equal (warm-restart-windows-tests--told
-                    image (lambda (record) (when (equal (plist-get record :name) "wr-left") (error "Unreadable"))))
-                   '((t nil) (nil nil))))))
+      (should (equal (assoc "wr-view" states) '("wr-view" . nil))))))
 
 (ert-deftest warm-restart-the-host-is-told-when-a-restore-stops ()
   (warm-restart-windows-tests--with-image image
-    (should (equal (warm-restart-windows-tests--told image (lambda (_) (signal 'quit nil))) '((t nil) (nil nil))))
+    (should (equal (warm-restart-windows-tests--told image (lambda (_) (signal 'quit nil))) '(t nil)))
     (should (plist-get warm-restart-last-report :error))))
 
-(ert-deftest warm-restart-dropped-keys-are-said-past-the-restarts-messages ()
+(ert-deftest warm-restart-dropped-keys-are-said-once-past-the-restarts-messages ()
   ;; "Session restored" and the restart's verdict follow within the second.
-  (let (now later)
-    (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (cons message-log-max (apply #'format args)) now)))
-              ((symbol-function 'run-with-idle-timer) (lambda (&rest args) (setq later args))))
-      (warm-restart-typed-dropped 1)
-      (warm-restart-typed-dropped 12)
-      (should (equal (mapcar #'car now) '(nil nil)))
-      (should (string-prefix-p "Dropped 1 key typed" (cdadr now)))
-      (should (string-prefix-p "Dropped 12 keys typed" (cdar now)))
-      (setq now nil)
-      (pcase-let ((`(,seconds ,repeat ,function . ,args) later))
-        (should (and (> seconds 0) (not repeat)))
-        (apply function args))
-      ;; This one *Messages* keeps.
-      (should (caar now))
-      (should (string-prefix-p "Dropped 12 keys typed" (cdar now))))))
+  (dolist (case '((1 . "Ignored 1 key typed during the restart") (12 . "Ignored 12 keys typed during the restart")))
+    (let (now later)
+      (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (apply #'format args) now)))
+                ((symbol-function 'run-with-idle-timer) (lambda (&rest args) (push args later))))
+        (warm-restart-typed-dropped (car case))
+        (should-not now)
+        (pcase-let ((`((,seconds ,repeat ,function . ,args)) later))
+          (should (and (> seconds 0) (not repeat)))
+          (apply function args))
+        (should (equal now (list (cdr case))))))))
 
 (ert-deftest warm-restart-a-restore-says-its-progress-in-one-place ()
   ;; The progress card has it, once the restore is slow; the echo area

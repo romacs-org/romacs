@@ -1,16 +1,15 @@
 //! End-of-pass redisplay and wait policy for a live session.
 use super::CommandLoop;
-use crate::{cycle_ended, echo, exit, host_wait, next_presentation, pass_done, presentation, queue,
+use crate::{cycle_ended, echo, exit, host_wait, next_presentation, pass_done, presentation, prompt, queue,
             quit, roots, run_non_command, service_unread_yield, shutdown_editor, timers};
-use crate::prompt::windows;
 use crate::render::{Wait, changed_frame, paint};
+use romacs_display_protocol::frame_time::observe_platform_now;
 use romacs_vm::Vm;
 use romacs_vm_gui::live_image;
 use std::time::{Duration, Instant};
 
 impl CommandLoop<'_> {
     pub(super) fn after_batch(&mut self, vm: &mut Vm, unread_budget: usize) -> Result<Option<exit::Exit>, String> {
-        self.settle_windows(vm)?;
         let host = self.session.host;
         let sender = self.session.sender;
         let paints = self.session.paints();
@@ -19,6 +18,7 @@ impl CommandLoop<'_> {
         roots::synchronize(vm, paints, &mut self.view.presentation, (&mut self.view.width, &mut self.view.height))?;
         let retired = roots::retire_selected(paints, &mut self.view.presentation, &self.previous);
         if retired { host.borrow_mut().first_paint(); }
+        self.settle_layout(vm)?;
         host.borrow_mut().report_ready(sender.input())?;
         // Pixels landed, a parse a window waits on did, a spell check
         // changed what a window marks, a publication left images to
@@ -45,16 +45,19 @@ impl CommandLoop<'_> {
         Ok(None)
     }
 
-    /// Whether a restart's windows are back (prompt/windows.rs): the launch
-    /// screen gives way to them, and what was typed meanwhile runs there.
-    fn settle_windows(&mut self, vm: &mut Vm) -> Result<(), String> {
+    /// Whether a planned restart's layout is on screen (prompt/discard.rs):
+    /// the launch screen gives way to it, and typing acts again.
+    fn settle_layout(&mut self, vm: &mut Vm) -> Result<(), String> {
         let host = self.session.host;
-        if host.borrow().awaits_windows() {
-            let said = windows::said(vm);
-            if host.borrow_mut().settle_windows(said, Instant::now()) { self.view.presentation.changed(); }
-        }
-        let dropped = host.borrow_mut().take_typed_dropped();
-        if dropped > 0 { windows::say_dropped(vm, dropped)?; echo::sync_current_message(vm)?; }
+        if !host.borrow().discards() { return Ok(()); }
+        let sender = self.session.sender;
+        prompt::take_arrivals(&mut host.borrow_mut(), sender.input(), Some(sender.input_cutoff()));
+        let awaited = vm.variable_non_nil("warm-restart-windows-awaited") == Some(true);
+        let now = observe_platform_now();
+        if host.borrow_mut().layout_awaited(awaited, now) { self.view.presentation.changed(); }
+        let paint = (self.view.presentation.in_flight().is_none(), self.view.presentation.pending());
+        let dropped = host.borrow_mut().layout_shown(paint, now).unwrap_or(0);
+        if dropped > 0 { vm.eval_source(&format!("(warm-restart-typed-dropped {dropped})"))?; }
         Ok(())
     }
 
@@ -167,7 +170,7 @@ impl CommandLoop<'_> {
         if vm.take_quit_key() { host.borrow_mut().enqueue(quit::quit_key(vm.selected_root_id())); return None; }
         // A live image's pass steps here first, while nothing else is due.
         let next = timers::sooner(self.view.presentation.wait(presentation::render_stall()), delay);
-        let next = timers::sooner(next, host.borrow().windows_wait(Instant::now()));
+        let next = timers::sooner(next, host.borrow().discard_wait());
         let turn = self.waits.deadline().map(|deadline| deadline.saturating_duration_since(Instant::now()));
         match live_image::wait(vm, sender.input(), &self.session.native_ready, timers::sooner(next, turn), &processes) {
             host_wait::Wake::Input(event) => if !sender.input_discarded(&event) { host.borrow_mut().enqueue(event); },

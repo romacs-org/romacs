@@ -266,6 +266,7 @@ impl HostInput for Counted<Box<dyn HostInput>> {
         fn pointer(&mut self) -> Option<(i32, i32)>;
         fn take_key_repeats(&mut self) -> Option<romacs_display_protocol::key_repeat_log::KeyRepeatCounts>;
         fn top_level_frames(&mut self) -> bool;
+        fn asks(&mut self, prompt: Option<u64>);
         fn event_frame(&mut self) -> Option<u64>;
         fn focus_frame(&mut self, frame: u64);
         fn keep_reading(&mut self);

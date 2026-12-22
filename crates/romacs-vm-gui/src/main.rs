@@ -361,7 +361,8 @@ impl Evaluator {
         let boot = world::boot(store);
         // What both loops share (prompt.rs), the launch screen with it: a
         // startup that fails keeps its screen (`hold_failed_startup`).
-        let host = std::rc::Rc::new(std::cell::RefCell::new(prompt::Shared { presentation: 1, loading, ..Default::default() }));
+        let discard = (loading.is_some() && self.session.restart.restoring).then(prompt::Discard::default);
+        let host = std::rc::Rc::new(std::cell::RefCell::new(prompt::Shared { presentation: 1, loading, discard, ..Default::default() }));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             session::evaluate(&mut self, &sender, boot, &host)
         }));

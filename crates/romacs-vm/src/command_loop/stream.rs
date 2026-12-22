@@ -268,6 +268,8 @@ pub(crate) struct Reads {
     /// The reader's Lisp calls so far: a map taken at one count is current
     /// while the count stays (no Lisp ran since).
     pub(super) callouts: u64,
+    /// The reads outside a key sequence that asked for input so far.
+    pub(crate) asked: u64,
 }
 
 impl Reads {
