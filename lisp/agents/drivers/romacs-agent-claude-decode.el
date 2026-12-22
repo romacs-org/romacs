@@ -82,7 +82,8 @@
                                                    (gethash "request_id" line) (gethash "request" line)))
               ("control_response"
                (romacs-agent--claude-control-response (gethash "response" line) (plist-get context :state)
-                                                      (plist-get context :selection) (plist-get context :approval)))
+                                                      (plist-get context :selection) (plist-get context :approval)
+                                                      (plist-get context :interrupted)))
               ("rate_limit_event" (romacs-agent--claude-rate-limit-event line))
               ((or "custom-title" "ai-title" "summary")
                (when-let* ((title (or (romacs-agent--value (gethash "customTitle" line))
@@ -300,8 +301,17 @@ its account refused a request of the turn
                              :state (list :owed (append (plist-get state :owed)
                                                         (list (list :line (format "romacs-mode-default-%s" id) "default")))))))))))
 
-(defun romacs-agent--claude-control-response (response state selection approval)
-  "Decode RESPONSE with driver STATE and its known SELECTION or APPROVAL."
+(defun romacs-agent--claude-started (answer cut)
+  "Decode ANSWER, what Claude Code says to `initialize'.  CUT: it was
+resumed for a message, and does not go on with the turn its end cut."
+  (let ((models (and (hash-table-p answer) (romacs-agent--claude-models answer))))
+    (append (when models (list (list :type 'model-inventory :models models)))
+            (list (list :type 'handshake :state (list :initialized t)))
+            (when cut (list (list :type 'done :error t :interrupted t :reason "Cut short when Claude Code stopped"))))))
+
+(defun romacs-agent--claude-control-response (response state selection approval interrupted)
+  "Decode RESPONSE with driver STATE and its known SELECTION or APPROVAL.
+INTERRUPTED says a prior turn was cut."
   (let ((id (gethash "request_id" response))
         (subtype (gethash "subtype" response)))
     (when id
@@ -309,10 +319,7 @@ its account refused a request of the turn
        (selection
         (list (list :type 'selection-ack :request-id id :ok (equal subtype "success"))))
        ((equal id (plist-get state :initialize))
-        (let* ((answer (gethash "response" response))
-               (models (and (hash-table-p answer) (romacs-agent--claude-models answer))))
-          (append (when models (list (list :type 'model-inventory :models models)))
-                  '((:type handshake :state (:initialized t))))))
+        (romacs-agent--claude-started (gethash "response" response) (and interrupted (plist-get state :for-message))))
        (approval
         (list (list :type 'approval-withdrawn :request-id id)))
        ((string-prefix-p "romacs-usage-" id) (list (romacs-agent--claude-usage-answer response)))

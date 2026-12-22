@@ -145,8 +145,8 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
           (process (make-process :name "romacs-reap-fixture" :command '("cat") :noquery t)))
       (unwind-protect
           (cl-letf (((symbol-function 'romacs-agent--input) (lambda (_s text &rest _) (push text written)))
-                    ((symbol-function 'romacs-agent-resume) (lambda (s) (push s resumed)))
-                    ((symbol-function 'romacs-agent--continue) (lambda (s) (push s continued) s)))
+                    ((symbol-function 'romacs-agent-resume) (lambda (s &optional _) (push s resumed)))
+                    ((symbol-function 'romacs-agent--continue) (lambda (s &optional _) (push s continued) s)))
             ;; Stopping, its harness still attached: kept for after.
             (romacs-agent--set-stopped review t)
             (setf (romacs-agent-connection review) process
@@ -180,7 +180,7 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
          (resumed nil))
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent-resume)
-                   (lambda (s) (push (plist-get (romacs-agent-options s) :model) resumed)))
+                   (lambda (s &optional _) (push (plist-get (romacs-agent-options s) :model) resumed)))
                   ((symbol-function 'romacs-agent-stop) (lambda (s) (romacs-agent--set-stopped s t)))
                   ((symbol-function 'romacs-agent--manifest) #'ignore)
                   ((symbol-function 'romacs-agent--note) #'ignore)

@@ -25,7 +25,8 @@
 ;;; Upper-layer dispatch seam
 
 (defvar romacs-agent--resume-function nil
-  "Function called with (SESSION) to resume a stopped or restarted session.")
+  "Function called with (SESSION &optional MESSAGE) to resume a stopped or
+restarted session, for a message when MESSAGE is non-nil.")
 
 ;;; Writing lines
 
@@ -295,7 +296,7 @@ under way."
              (not (gethash session romacs-agent--relaunching))
              (not (process-live-p (romacs-agent-connection session)))
              (not (eq (romacs-agent-state session) 'starting)))
-    (funcall romacs-agent--resume-function session)))
+    (funcall romacs-agent--resume-function session t)))
 
 (defun romacs-agent--sentinel (process _event)
   "PROCESS, an attachment, ended: once its records waiting are handled

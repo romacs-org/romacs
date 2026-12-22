@@ -602,7 +602,7 @@ error event raised on a session, newest first, and `sent' each line written."
                                                                 (push (plist-get event :text) said))))))
     ;; Its stop answered, the old attachment there past its wait.
     (cl-letf (((symbol-function 'romacs-agent--stop-then) #'ignore)
-              ((symbol-function 'romacs-agent-resume) (lambda (_) (setq resumed t))))
+              ((symbol-function 'romacs-agent-resume) (lambda (&rest _) (setq resumed t))))
       (romacs-agent--relaunch session)
       (romacs-agent--resume-when-gone session 0))
     (should-not resumed)
@@ -1277,7 +1277,7 @@ error event raised on a session, newest first, and `sent' each line written."
 (defmacro romacs-agent-queue-tests--resuming (resumed &rest body)
   "BODY with each session the resume rule resumes pushed onto RESUMED."
   (declare (indent 1))
-  `(let ((romacs-agent--resume-function (lambda (session) (push session ,resumed))))
+  `(let ((romacs-agent--resume-function (lambda (session &optional _) (push session ,resumed))))
      (cl-letf (((symbol-function 'romacs-agent-relay-detached) #'ignore)
                ((symbol-function 'romacs-agent--held-host) #'ignore))
        ,@body)))

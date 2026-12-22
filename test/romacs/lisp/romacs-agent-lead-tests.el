@@ -68,7 +68,7 @@ runs: harnesses are never started."
                   (push (list session (equal (cadr argv) "resume")) launched)
                   (romacs-agent--manifest session argv)))
                ((symbol-function 'romacs-agent--attach) #'ignore)
-               ((symbol-function 'romacs-agent--continue) (lambda (session) (push session continued) session))
+               ((symbol-function 'romacs-agent--continue) (lambda (session &optional _) (push session continued) session))
                ((symbol-function 'romacs-agent--input) (lambda (session text &rest _) (push (cons session text) sent)))
                ((symbol-function 'romacs-agent-tools--deliver)
                 (lambda (_session text done &rest _) (push text delivered) (funcall done)))
