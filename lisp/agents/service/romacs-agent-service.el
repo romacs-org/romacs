@@ -117,7 +117,7 @@ session's fold."
   (condition-case err
       (let ((id (romacs-agent-id session)))
         (when (romacs-agent-service--listening-p)
-          (push id romacs-agent-service--dirty)
+          (unless (equal id (car romacs-agent-service--dirty)) (push id romacs-agent-service--dirty))
           (romacs-agent-service--refresh-soon))
         (romacs-agent-service--unit-event id session event))
     (error (message "romacs-agent-service: %s" (error-message-string err)))))

@@ -297,16 +297,26 @@ Its key follows its parent's, so the rows above it are made first
 
 ;;; Refresh and notify
 
+(defun romacs-agent-service--take-dirty ()
+  "Take the first `romacs-agent-service--refresh-most' dirty sessions, each
+once.  The rest is not looked at: a refresh costs what it takes, however
+many wait."
+  (let ((seen (make-hash-table :test #'equal)) (taken nil))
+    (while (and romacs-agent-service--dirty (< (hash-table-count seen) romacs-agent-service--refresh-most))
+      (let ((id (pop romacs-agent-service--dirty)))
+        (unless (gethash id seen)
+          (puthash id t seen)
+          (push id taken))))
+    (nreverse taken)))
+
 (defun romacs-agent-service--refresh ()
   "Check the dirty sessions, `romacs-agent-service--refresh-most' at a time.
 Tell watchers what changed and each session's subscribers its row."
   (when (timerp romacs-agent-service--refresh-timer) (cancel-timer romacs-agent-service--refresh-timer))
   (setq romacs-agent-service--refresh-timer nil)
   (when-let* ((list romacs-agent-service--list))
-    (let* ((dirty (delete-dups (copy-sequence romacs-agent-service--dirty)))
-           (taken (take romacs-agent-service--refresh-most dirty)))
-      (when (setq romacs-agent-service--dirty (nthcdr romacs-agent-service--refresh-most dirty))
-        (romacs-agent-service--refresh-soon))
+    (let ((taken (romacs-agent-service--take-dirty)))
+      (when romacs-agent-service--dirty (romacs-agent-service--refresh-soon))
       (pcase-let ((`(,revision ,changed ,removed)
                    (condition-case err
                        (romacs-agent-service--apply list (romacs-agent-service--rows-of list taken))
@@ -341,8 +351,9 @@ too big for one message, that it is stale, and they ask for what changed."
 (defun romacs-agent-service--check-loaded (list)
   "Queue the sessions loaded, and those waiting on one, now and when LIST
 last checked them: what they say can change with no write of theirs."
-  (let ((loaded (append (hash-table-keys romacs-agent--sessions) (hash-table-keys romacs-agent-ui--unloaded-waiting))))
-    (setq romacs-agent-service--dirty (append loaded (romacs-agent-service--list-loaded list) romacs-agent-service--dirty))
+  (let ((loaded (append (hash-table-keys romacs-agent--sessions) (hash-table-keys romacs-agent-ui--unloaded-waiting)))
+        (gone (cl-remove-if #'romacs-agent-loaded (romacs-agent-service--list-loaded list))))
+    (setq romacs-agent-service--dirty (append loaded gone romacs-agent-service--dirty))
     (setf (romacs-agent-service--list-loaded list) loaded)))
 
 (defun romacs-agent-service--catch-up ()
