@@ -160,8 +160,9 @@ impl Leaf<'_> {
         let mut named = (wait_proc != Value::NIL && just_this).then_some(wait_proc);
         let mut tail = if named.is_some() { Value::NIL } else { self.process_alist() };
         while let Some(proc) = named.take().or_else(|| self.next_process(&mut tail).map(|(_, p)| p)) {
-            let Some(channel) = self.channel(proc) else { continue };
-            for ((fd, events), wake) in channel.interests(just_this && proc == wait_proc, proc == send_proc) {
+            let exit = self.child_exit_fd(proc).map(|fd| ((fd, libc::POLLIN), Wake::Child));
+            let channel = self.channel(proc).map(|c| c.interests(just_this && proc == wait_proc, proc == send_proc));
+            for ((fd, events), wake) in channel.into_iter().flatten().chain(exit) {
                 if Some(fd) != shared && self.vm.owner_turns.reserves_channel(fd) { continue; }
                 if matches!(wake, Wake::Read) && proc != wait_proc && proc != send_proc && self.output_holder(proc, idle).is_some() {
                     continue;

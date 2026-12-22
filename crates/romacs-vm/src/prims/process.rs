@@ -317,11 +317,10 @@ impl SignalTarget {
         let pid = match self {
             Self::Pid(pid) => pid,
             Self::Child(proc) => {
-                let child = cx.process(proc)?;
-                // Once deactivated this may be a remote or reused PID.
-                if !child.alive { return Ok(false); }
+                if !cx.process(proc)?.alive { return Ok(false); }
                 if let Some(sent) = cx.remote_try_signal(proc, signo) { return Ok(sent); }
-                super::system_process::process_id(cx, Value::expect_fixnum(child.pid))?
+                let Some(pid) = cx.local_child(proc) else { return Ok(false); };
+                pid
             }
         };
         Ok(crate::host::kill(pid, signo).is_ok())

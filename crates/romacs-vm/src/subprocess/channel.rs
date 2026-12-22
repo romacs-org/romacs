@@ -15,6 +15,7 @@ pub(crate) enum Wake {
     Connect,
     /// A non-blocking client's TLS handshake can go on.
     Handshake,
+    /// The process's local child has exited (`Table::children`).
     Child,
 }
 
@@ -45,10 +46,6 @@ pub(crate) struct Channel {
     pub child_stdin: Option<OwnedFd>,
     /// `open_fd[SUBPROCESS_STDOUT]`: write end lent to a child as stderr.
     pub child_stdout: Option<OwnedFd>,
-    /// A Linux pidfd: readable when the child exits (GNU's SIGCHLD wakeup).
-    pub pidfd: Option<OwnedFd>,
-    /// The local child's PID and process group, zero for bridges and other non-children.
-    pub pid: i32,
     /// GNU `decoding_buf`: undecoded bytes held over to the next read.
     pub carryover: Vec<u8>,
     /// Per-channel UTF-16 streaming decoder state across reads.
@@ -107,8 +104,7 @@ impl Channel {
             let wake = if sending { Wake::Writable } else if self.writer == Writer::Waits { Wake::Write } else { return None };
             self.unwritten().then_some(((fd.as_raw_fd(), libc::POLLOUT), wake))
         });
-        let exit = self.pidfd.as_ref().map(|fd| ((fd.as_raw_fd(), libc::POLLIN), Wake::Child));
-        [self.input_interest(explicit), output, exit].into_iter().flatten()
+        [self.input_interest(explicit), output].into_iter().flatten()
     }
 
     pub(crate) fn plaintext_pending(&mut self) -> bool {
