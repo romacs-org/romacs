@@ -153,9 +153,7 @@ fn loadup_autoloads_bundled_package_commands_without_loading_them() {
     let owned = runtime_of(&dir).unwrap().to_path_buf();
     let (gnu_only, loadup) = on_evaluator(move || {
         let query = |vm: &mut Vm, form: &str| vm.eval_source(form).and_then(romacs_vm::Local::display).unwrap_or_else(|e| format!("ERR {e}"));
-        let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::GNU_ONLY);
-        resume_loadup(&mut vm, Launch::GnuOnly, loadup).unwrap();
-        let gnu_only = query(&mut vm, "(list (fboundp 'gnosis-dashboard) (featurep 'romacs-bundled-autoloads))");
+        // First: its world, when this test builds it, then holds no other VM.
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
         private_home(&mut vm, "autoloads");
         let started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
@@ -167,6 +165,9 @@ fn loadup_autoloads_bundled_package_commands_without_loading_them() {
                                                (equal (locate-file-internal \"{library}\" load-path '(\".el\")) {file})
                                                (and (assoc {file} load-history) t))"))
         });
+        let (mut vm, gnu_chain) = crate::test_world::chain(crate::test_world::Boot::GNU_ONLY);
+        resume_loadup(&mut vm, Launch::GnuOnly, gnu_chain).unwrap();
+        let gnu_only = query(&mut vm, "(list (fboundp 'gnosis-dashboard) (featurep 'romacs-bundled-autoloads))");
         (gnu_only, loadup)
     });
     assert_eq!(gnu_only, "(nil nil)", "--gnu-lisp activates no bundled package");
