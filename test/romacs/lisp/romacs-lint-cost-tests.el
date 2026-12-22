@@ -92,5 +92,83 @@
       (should (= 2 (length hints)))
       (should (cl-some (lambda (hint) (string-match-p "`nthcdr'.*on `xs'" hint)) hints)))))
 
+;;;; Loops that only look repeated
+
+(ert-deftest romacs-lint-cost-advancing-copies ()
+  "Copies overlap only when their start stays put."
+  (dolist (form '(;; romacs-agent-term-wait--unwrap-region
+                  (while (< pos end)
+                    (let ((next (or (next-single-property-change pos 'wrap nil end) end)))
+                      (unless (get-text-property pos 'wrap)
+                        (push (buffer-substring-no-properties pos next) chunks))
+                      (setq pos next)))
+                  ;; romacs-list--tick
+                  (while (setq at (text-property-not-all at (point-max) 'live nil))
+                    (let ((end (next-single-property-change at 'live nil (point-max))))
+                      (buffer-substring-no-properties at end)
+                      (setq at (+ at (length cell)))))
+                  ;; The next start is a step past the end of this copy.
+                  (while (setq e (search-forward "," nil t)) (push (buffer-substring p e) out) (setq p (1+ e)))
+                  (while (setq e (search-forward "," nil t)) (push (buffer-substring p e) out) (setq p (+ e 1)))
+                  ;; romacs-icons-dired--fontify
+                  (while (< (point) end)
+                    (when-let* ((name (move)) (stop (move-end)))
+                      (buffer-substring-no-properties name stop))
+                    (forward-line 1))
+                  ;; romacs-agent-log-attach--write
+                  (dolist (link links)
+                    (pcase-let ((`(,beg ,end ,file) link))
+                      (buffer-substring beg end)))))
+    (ert-info ((prin1-to-string form))
+      (should-not (romacs-lint-cost-tests--hints form))))
+  (dolist (form '((while (re-search-forward "x" nil t) (push (buffer-substring start (point)) out))
+                  (dolist (end ends) (push (buffer-substring start end) out))
+                  (dolist (end ends) (push (buffer-substring (point-min) end) out))
+                  ;; The end stays, or the start hardly moves.
+                  (while more (push (buffer-substring p (point-max)) out) (setq p (next p)))
+                  (while more (let ((p (next))) (push (buffer-substring p (point-max)) out)))
+                  (while more (push (buffer-substring p end) out) (setq p (1+ p)))
+                  (while more (push (buffer-substring p end) out) (setq p (+ p 1)))
+                  (while more (push (buffer-substring p end) out) (setq p (+ 1 p)))
+                  (while more (setq p (or p (point))) (push (buffer-substring p end) out))
+                  (while more (setq p (point-min)) (push (buffer-substring p end) out))))
+    (ert-info ((prin1-to-string form))
+      (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
+
+(ert-deftest romacs-lint-cost-short-searches ()
+  "A walk up a chain of parents and a loop over windows search short lists."
+  (dolist (form '(;; romacs-agent-tools--under-p
+                  (while (and id (not (member id seen))) (push id seen) (setq id (parent id)))
+                  ;; romacs-layer-anchored-window
+                  (while (and window (not (memq window seen)))
+                    (setq window (anchor (car (push window seen)))))
+                  (dolist (x xs) (let* ((seen (list x)) (old (memq x seen))) (print old)) (push x seen))
+                  ;; romacs-agent-log--headers-refresh
+                  (dolist (window (window-list-1 nil 'nomini 'visible))
+                    (let ((buffer (window-buffer window)))
+                      (unless (memq buffer seen) (push buffer seen))))))
+    (ert-info ((prin1-to-string form))
+      (should-not (romacs-lint-cost-tests--hints form))))
+  (dolist (form '((dolist (id ids) (unless (member id seen) (push id seen)))
+                  (while ids (let ((id (pop ids))) (unless (member id seen) (push id seen))))
+                  ;; recentf, info-look and url-util rewrite the key they were given.
+                  (while (setq item (pop items))
+                    (setq item (downcase item))
+                    (unless (member item seen) (push item seen)))
+                  (while more (setq n (1+ n)) (unless (memq n seen) (push n seen)))
+                  ;; Siblings are as many as they like, unlike parents.
+                  (while node (unless (memq node seen) (push node seen)) (setq node (next-sibling node)))
+                  (while node (unless (memq node seen) (push node seen)) (setq node (cddr node)))
+                  (while node (unless (memq node seen) (push node seen)) (setq node (dom-next node)))
+                  (while node (unless (memq node seen) (push node seen)) (setq node (tree-sibling-after node)))
+                  ;; `let' binds `seen' for its body alone.
+                  (dolist (x xs) (let ((seen (list x)) (old (memq x seen))) (print old)) (push x seen))
+                  ;; Two keys an item add up over the items.
+                  (dolist (i items)
+                    (dolist (k '(:a :b))
+                      (let ((v (plist-get i k))) (unless (member v seen) (push v seen)))))))
+    (ert-info ((prin1-to-string form))
+      (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
+
 (provide 'romacs-lint-cost-tests)
 ;;; romacs-lint-cost-tests.el ends here

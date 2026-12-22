@@ -6,14 +6,42 @@
 ;; Join updates and uses in the nearest loop regardless of their order.
 ;; A lookup can depend on an enclosing loop's index.  Only forward the
 ;; unresolved index, so other evidence stays with the loop that supplied it.
+;; Copied text overlaps only when its start stays put while the loop runs.
+;; A list of names seen on the way up a chain of parents stays short, when
+;; each name comes only from the one before it.
 ;; Sequence types and buffer ranges can depend on runtime values, so these
 ;; findings are hints for review.
 
 ;;; Code:
 (require 'cl-lib)
 
+(defun romacs-lint-complexity--mentions-p (name form)
+  "Does FORM name NAME anywhere?"
+  (let (found)
+    (while (and (consp form) (not found))
+      (setq found (romacs-lint-complexity--mentions-p name (pop form))))
+    (or found (eq form name))))
+
+(defun romacs-lint-complexity--step-p (var value)
+  "Does VALUE leave VAR in place, or a fixed count or a fixed place away?"
+  (pcase value
+    ((or (pred integerp) '(point-min) `(or ,(pred (eq var)) . ,_) `(,(or '1+ '1-) ,(pred (eq var)))
+         `(,(or '+ '-) ,(pred (eq var)) ,(pred integerp)) `(+ ,(pred integerp) ,(pred (eq var))))
+     t)))
+
+(defun romacs-lint-complexity--parent-p (var value)
+  "Is VALUE what VAR leads to, as a parent or an alias, and no next item?"
+  (and (consp value) (not (romacs-lint-complexity--step-p var value))
+       (romacs-lint-complexity--mentions-p var value)
+       (not (and (symbolp (car value))
+                 (string-match-p "next\\|prev\\|sibling\\|c[ad]*dr\\'\\|forward\\|backward" (symbol-name (car value)))))))
+
 (defun romacs-lint-complexity--update (var value own record)
   "Record facts about VAR assigned VALUE, respecting definitions in OWN."
+  (when (and var (symbolp var))
+    ;; A start a fixed step on can still copy most of the text again.
+    (unless (romacs-lint-complexity--step-p var value) (funcall record 'assign var nil))
+    (funcall record (if (romacs-lint-complexity--parent-p var value) 'chain 'fresh) var nil))
   (when (and var (symbolp var) (consp value) (proper-list-p value))
     (let ((op (car value)) (args (cdr value)))
       (cond
@@ -74,7 +102,7 @@ TEST marks a repeated condition."
            (funcall record 'grow var op)
            (funcall record 'unique var op))))
       ((or 'cl-incf 'cl-decf) (funcall record 'index (car args) op))
-      ((or 'member 'assoc 'memq 'assq) (funcall record 'search (cadr args) op))
+      ((or 'member 'assoc 'memq 'assq) (funcall record 'search (cadr args) op (car args)))
       ('looking-back
        (when (or (null (cadr args)) (equal (cadr args) '(point-min)) (nth 2 args))
          (funcall record 'scan nil op)))
@@ -83,7 +111,8 @@ TEST marks a repeated condition."
                  (equal (car args) 1)
                  (and (symbolp (car args))
                       (or (symbolp (cadr args)) (equal (cadr args) '(point)))))
-         (funcall record 'scan (car args) op)))
+         ;; Up to a fixed end, a start that moves still copies the rest again.
+         (funcall record 'scan (if (equal (cadr args) '(point-max)) '(point-max) (car args)) op)))
       (_ (romacs-lint-complexity--sequence op args test record)))))
 
 (defun romacs-lint-complexity--advice (kind op)
@@ -118,17 +147,35 @@ TEST marks a repeated condition."
       (unless (and var (memq var names))
         (funcall record kind var op (and seq (not (memq seq names)) seq))))))
 
+(defun romacs-lint-complexity--pattern-names (pattern)
+  "The names `pcase' PATTERN binds, or a symbol PATTERN itself."
+  (pcase pattern
+    ((pred symbolp) (list pattern))
+    (`(,'\, ,(and name (pred symbolp))) (list name))
+    ((pred consp) (append (romacs-lint-complexity--inner-names (car pattern))
+                          (romacs-lint-complexity--inner-names (cdr pattern))))))
+
+(defun romacs-lint-complexity--inner-names (part)
+  "The names unquoted in PART of a pattern."
+  (and (consp part) (romacs-lint-complexity--pattern-names part)))
+
+(defconst romacs-lint-complexity--binders
+  '(let let* pcase-let pcase-let* when-let* if-let* and-let* when-let if-let)
+  "Heads that bind names for one iteration, each from (NAME-OR-PATTERN VALUE).")
+
 (defun romacs-lint-complexity--let (form own emit record test)
   "Visit bindings in evaluation order and hide iteration-local names."
   (let ((bindings (cadr form)) names)
     (when (proper-list-p bindings)
       (dolist (binding bindings)
-        (romacs-lint-complexity--walk (car-safe (cdr-safe binding)) own emit
-                                      (if (eq (car form) 'let*)
-                                          (romacs-lint-complexity--without record names)
-                                        record)
+        (romacs-lint-complexity--walk (car (last (and (proper-list-p binding) binding))) own emit
+                                      (if (memq (car form) '(let pcase-let))
+                                          record
+                                        (romacs-lint-complexity--without record names))
                                       test)
-        (when record (push (if (consp binding) (car binding) binding) names))))
+        (when record
+          (setq names (append (romacs-lint-complexity--pattern-names (if (consp binding) (car binding) binding))
+                              names)))))
     (let ((inner (romacs-lint-complexity--without record names)))
       (cl-loop for (child after) on (cddr form)
                do (romacs-lint-complexity--walk child own emit inner test after)))))
@@ -145,7 +192,7 @@ NEXT follows FORM."
         (dolist (child (cddr form)) (romacs-lint-complexity--walk child own emit)))
        ((and (memq op '(while dolist dotimes cl-loop)) (not (gethash op own)))
         (romacs-lint-complexity--loop form own emit record))
-       ((memq op '(let let*))
+       ((and (memq op romacs-lint-complexity--binders) (not (gethash op own)))
         (romacs-lint-complexity--let form own emit record test))
        (t
         (when (and record (not (gethash op own)) (not (romacs-lint-complexity--advance-p form next)))
@@ -175,10 +222,10 @@ The sequence or count expression runs in OUTER before the binding."
         (setq test (and (eq op 'cl-loop) (memq child '(while until))))))))
 
 (defun romacs-lint-complexity--fixed-p (form)
-  "Recognize literal iteration counts and fixed registration lists."
+  "Recognize literal iteration counts, fixed lists and the windows on show."
   (let ((source (car-safe (cdr-safe (cadr form)))))
     (pcase (car form)
-      ('dolist (eq (car-safe source) 'quote))
+      ('dolist (memq (car-safe source) '(quote window-list window-list-1 frame-list)))
       ('dotimes (integerp source)))))
 
 (defun romacs-lint-complexity--tail-uses (tails reads indices changed)
@@ -193,46 +240,57 @@ Only use INDICES from this loop, where we can check the list updates."
         (push (list 'tail (cdr pair) 'nthcdr) uses)))
     uses))
 
+(defun romacs-lint-complexity--report (cost var op loop emit)
+  "Pass EMIT the advice for COST of OP on VAR, repeated by LOOP."
+  (when-let* ((advice (romacs-lint-complexity--advice cost op)))
+    (funcall emit "complexity" "hint" op
+             (format "`%s' in `%s'%s %s" op loop
+                     (if (and var (symbolp var)) (format " on `%s'" var) "") advice))))
+
+(defun romacs-lint-complexity--resolve (use facts fixed outer)
+  "The cost of USE in a loop where FACTS hold, or nil when it is none.
+USE is (KIND NAME OP SEQUENCE) and FACTS maps a kind of update to the names
+it touches.  FIXED says the loop's turns are few.  Pass OUTER what only the
+loop around this one can tell."
+  (pcase-let ((`(,kind ,var ,op ,seq) use))
+    (cl-flet ((is (fact name) (memq name (gethash fact facts))))
+      (pcase kind
+        ('lookup (if (is 'index var) kind
+                   (when (and outer (not (is 'bound var))) (funcall outer kind var op))
+                   nil))
+        ('unique (unless fixed kind))
+        ('search (and (is 'grow var) (or (is 'fresh seq) (not (is 'chain seq)))
+                      ;; A few items a turn still add up over the turns of OUTER.
+                      (if (not fixed) kind
+                        (when outer (funcall outer 'grow var op) (funcall outer kind var op seq))
+                        nil)))
+        ('scan (and (or (null var) (not (or (is 'assign var) (is 'bound var)))) kind))
+        ((or 'length 'body-length)
+         (cond ((and (eq kind 'body-length) (is 'replace var)) nil)
+               ((is 'shrink var) 'shrink)
+               ((is 'grow var) 'grow)
+               ((is 'array var) nil)
+               ((eq kind 'length) kind)))
+        (_ kind)))))
+
 (defun romacs-lint-complexity--loop (form own emit outer)
   "Join uses with updates in FORM, forwarding free index uses to OUTER."
-  (let (indices bound growing shrinking replaced arrays uses tails reads)
-    (cl-labels
-        ((record (kind var op &optional seq)
-           (pcase kind
-             ('index (when (and var (symbolp var)) (push var indices)))
-             ('bound (push var bound))
-             ('grow (when (and var (symbolp var)) (push var growing)))
-             ('shrink (when (and var (symbolp var)) (push var shrinking)))
-             ('replace (push var replaced))
-             ('array (when (and var (symbolp var)) (push var arrays)))
-             ('tail (when seq (push (cons var seq) tails)))
-             (_
-              (when (and seq (symbolp seq) (symbolp var)) (push (cons var seq) reads))
-              (push (list kind var op) uses))))
-         (resolve (kind var op)
-           (pcase kind
-             ('lookup (if (memq var indices) kind
-                        (when (and outer (not (memq var bound))) (funcall outer kind var op))
-                        nil))
-             ('unique (unless (romacs-lint-complexity--fixed-p form) kind))
-             ('search (and (memq var growing) kind))
-             ((or 'length 'body-length)
-              (cond ((and (eq kind 'body-length) (memq var replaced)) nil)
-                    ((memq var shrinking) 'shrink)
-                    ((memq var growing) 'grow)
-                    ((memq var arrays) nil)
-                    ((eq kind 'length) kind)))
-             (_ kind))))
-      (romacs-lint-complexity--body form own emit #'record outer)
-      (when (and tails (not (romacs-lint-complexity--fixed-p form)))
-        (let ((changed (append bound shrinking replaced)))
-          (setq uses (append (romacs-lint-complexity--tail-uses tails reads indices changed) uses))))
-      (pcase-dolist (`(,kind ,var ,op) (nreverse uses))
-        (when-let* ((cost (resolve kind var op))
-                    (advice (romacs-lint-complexity--advice cost op)))
-          (funcall emit "complexity" "hint" op
-                   (format "`%s' in `%s'%s %s" op (car form)
-                           (if (and var (symbolp var)) (format " on `%s'" var) "") advice)))))))
+  (let ((facts (make-hash-table :test #'eq)) (fixed (romacs-lint-complexity--fixed-p form)) uses tails reads)
+    (cl-flet ((record (kind var op &optional seq)
+                (pcase kind
+                  ((or 'index 'bound 'grow 'shrink 'replace 'assign 'chain 'fresh 'array)
+                   (when (and var (symbolp var)) (push var (gethash kind facts))))
+                  ('tail (when seq (push (cons var seq) tails)))
+                  (_
+                   (when (and seq (symbolp seq) (symbolp var)) (push (cons var seq) reads))
+                   (push (list kind var op seq) uses)))))
+      (romacs-lint-complexity--body form own emit #'record outer))
+    (when (and tails (not fixed))
+      (let ((changed (append (gethash 'bound facts) (gethash 'shrink facts) (gethash 'replace facts))))
+        (setq uses (append (romacs-lint-complexity--tail-uses tails reads (gethash 'index facts) changed) uses))))
+    (dolist (use (nreverse uses))
+      (when-let* ((cost (romacs-lint-complexity--resolve use facts fixed outer)))
+        (romacs-lint-complexity--report cost (nth 1 use) (nth 2 use) (car form) emit)))))
 
 (defun romacs-lint-complexity-check (form own emit)
   "Report potential quadratic loops in source FORM with OWN definitions via EMIT."

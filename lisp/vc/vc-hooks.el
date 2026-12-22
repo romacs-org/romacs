@@ -940,6 +940,7 @@ current, and kill the buffer that visits the link."
 (defvar vc--visit-cache nil
   "Dynamic cell (FILE . DATA) bound during `vc-refresh-state' for one visit.")
 
+(put 'vc-refresh-state 'romacs-lint-cost '(process . "runs the version control program and waits for it"))
 (defun vc-refresh-state ()
   "Refresh the VC state of the current buffer's file.
 
