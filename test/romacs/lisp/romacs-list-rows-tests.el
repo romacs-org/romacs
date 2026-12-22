@@ -335,6 +335,33 @@ whether the row named was written before that or not."
         (romacs-list--shown-in (selected-window))
         (dolist (title '("named" "untold")) (should (string-search title (buffer-string))))))))
 
+(ert-deftest romacs-list-rows-shown-again-narrowed-is-drawn-once-widened ()
+  "All of it, not only the row named while it was hidden."
+  (pcase-let ((`(,db . ,source) (romacs-list-rows-tests--db 90)))
+    (romacs-list-rows-tests--with source
+      (romacs-list-rows-grow)
+      (sqlite-execute db "update item set title = 'named' where id = 5")
+      (romacs-rows-changed source '(5))
+      (sqlite-execute db "update item set title = 'untold' where id = 8")
+      (narrow-to-region (point-min) (pos-bol 3))
+      (romacs-list--shown-in (selected-window))
+      (widen)
+      (romacs-list-rows--turn (current-buffer))
+      (dolist (title '("named" "untold")) (should (string-search title (buffer-string)))))))
+
+(ert-deftest romacs-list-rows-names-go-when-the-list-is-drawn ()
+  "A row named after a draw is written alone, whatever was named before it."
+  (pcase-let ((`(,db . ,source) (romacs-list-rows-tests--db 900)))
+    (romacs-list-rows-tests--with source
+      (sqlite-execute db "update item set kind = 'x'")
+      (romacs-rows-changed source (number-sequence 0 199))
+      (romacs-list--shown-in (selected-window))
+      (should-not romacs-list-rows--named)
+      (romacs-list-rows-grow)
+      (romacs-rows-changed source '(5))
+      (should (= 1 (romacs-list-rows-tests--reads (romacs-list-rows--turn (current-buffer)))))
+      (should (= 900 (plist-get romacs-list-rows--ends :rows))))))
+
 (ert-deftest romacs-list-rows-many-named-rows-are-drawn-again ()
   "More than are worth looking for: the list is drawn, their names let go."
   (let* ((rows (romacs-list-rows-tests--rows 300)) (source (romacs-rows-sequence rows)))

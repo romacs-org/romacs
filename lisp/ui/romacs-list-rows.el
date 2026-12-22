@@ -323,7 +323,7 @@ before ANCHOR matches."
   (widen)
   (let ((draw (lambda () (romacs-list-rows--show anchor place :id id :first first :again again :top top)))
         (done nil))
-    (setq romacs-list-rows--due (cons draw (or again (setq again draw))))
+    (setq romacs-list-rows--due (cons draw (or again (setq again draw))) romacs-list-rows--named nil)
     (when (eq romacs-list-rows--rests t) (setq romacs-list-rows--rests nil))
     (unwind-protect
         (progn
@@ -567,8 +567,9 @@ narrowed list only when ASKED: it is widened."
             ;; Not drawn yet: from the start.
             (funcall (cdr romacs-list-rows--due))
           (romacs-list-rows--show-spots (romacs-list-rows--window-spots)))
-      (unless romacs-list-rows--due
-        (setq romacs-list-rows--due (cons #'romacs-list-rows-redraw #'romacs-list-rows-redraw))))))
+      (when (memq (car romacs-list-rows--due) '(nil romacs-list-rows--renew))
+        (setq romacs-list-rows--due (cons #'romacs-list-rows-redraw #'romacs-list-rows-redraw)
+              romacs-list-rows--named nil)))))
 
 ;;; Rows as they were, or changed in place
 
