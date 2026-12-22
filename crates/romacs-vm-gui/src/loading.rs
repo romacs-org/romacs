@@ -137,7 +137,7 @@ impl Report {
     /// says LABEL on its own line.  COUNT is how many it did, and of how many.
     fn step(&mut self, stage: &str, label: &str, failed: bool, count: Option<(u32, u32)>) {
         if stage == "restore" && let (Some(share), Some((done, of))) = (&mut self.restored, count) {
-            *share = share.max(f64::from(done) / f64::from(of.max(1)));
+            *share = share.max(if done >= of { 1.0 } else { f64::from(done) / f64::from(of) });
         }
         let n = self.counts.entry(stage.to_owned()).or_insert(0);
         *n += 1;
@@ -174,7 +174,7 @@ impl Report {
     fn now(&self) -> Now {
         let elapsed = self.failed.as_ref().map_or_else(|| self.began.elapsed().as_secs_f64(), |(at, _)| *at);
         let paced = fraction(&self.expected, &self.seen, elapsed);
-        let filled = self.restored.map_or(paced, |share| f64::midpoint(paced, CAP * share));
+        let filled = self.restored.map_or(paced, |share| paced / 2.0 + share * (1.0 - paced / 2.0));
         Now { reduced: self.reduced, label: self.label.clone(), filled, steps: self.steps.clone(),
               error: self.failed.as_ref().map(|(_, error)| error.clone()) }
     }
@@ -214,7 +214,7 @@ fn after(phase: &str) -> Option<&'static str> {
         "session-lisp" => "Loading your init",
         "user-init" => "Finishing startup",
         "finish-loadup" => "Starting the session",
-        "server" => "Drawing",
+        "server" => "Opening windows",
         _ => return None,
     })
 }
