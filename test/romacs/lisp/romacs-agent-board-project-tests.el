@@ -1,0 +1,87 @@
+;;; romacs-agent-board-project-tests.el --- Projects told apart on the board  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+(require 'ert)
+(require 'cl-lib)
+(require 'romacs-agent)
+(require 'romacs-agent-board)
+
+(defun romacs-agent-board-project-tests--row (id cwd &optional key)
+  "A thread's row named ID of project directory CWD in state KEY."
+  (list :kind 'thread :id id :cwd cwd :project (file-name-nondirectory cwd) :key (or key 'idle)))
+
+(defun romacs-agent-board-project-tests--hues (rows)
+  "The hue of each of ROWS on this buffer's board."
+  (mapcar (lambda (row) (plist-get row :hue)) (romacs-agent-board--with-hues rows)))
+
+(ert-deftest romacs-agent-board-project-hues-differ-and-stay ()
+  (with-temp-buffer
+    (let* ((rows (cl-loop for name in '("romacs" "gnosis" "forge" "nix" "tracker" "site" "dotfiles")
+                          collect (romacs-agent-board-project-tests--row name (concat "~/src/" name))))
+           (hues (romacs-agent-board-project-tests--hues rows)))
+      ;; As many projects as hues: none shares one, none looks like an error.
+      (should (= (length (delete-dups (copy-sequence hues))) (length rows)))
+      (should-not (memq (aref romacs-ui-hue-faces 0) hues))
+      ;; Reordered, with one more project before them, each keeps its own.
+      (should (equal (cdr (romacs-agent-board-project-tests--hues
+                           (cons (romacs-agent-board-project-tests--row "new" "~/src/new") (reverse rows))))
+                     (reverse hues))))))
+
+(ert-deftest romacs-agent-board-project-hue-is-left-off-other-rows ()
+  (with-temp-buffer
+    (should (equal (romacs-agent-board--with-hues '((:kind more :id more :count 3)))
+                   '((:kind more :id more :count 3))))))
+
+(ert-deftest romacs-agent-board-project-chips-count-the-busiest-first ()
+  (with-temp-buffer
+    (let ((rows (romacs-agent-board--with-hues
+                 (list (romacs-agent-board-project-tests--row "a" "~/src/gnosis")
+                       (romacs-agent-board-project-tests--row "b" "~/src/romacs")
+                       (romacs-agent-board-project-tests--row "c" "~/src/romacs")))))
+      (let ((chips (romacs-agent-board--project-chips rows 40)))
+        (should (equal (substring-no-properties chips) "romacs 2  gnosis 1  "))
+        (should (eq (get-text-property 0 'face chips) (plist-get (nth 1 rows) :hue))))
+      (should (equal (substring-no-properties (romacs-agent-board--project-chips rows 14)) "romacs 2  +1 "))
+      (should (equal (romacs-agent-board--project-chips rows 5) ""))
+      ;; One project: the header's total says it.
+      (should (equal (romacs-agent-board--project-chips (cdr rows) 40) "")))))
+
+(ert-deftest romacs-agent-board-project-news-is-a-state-that-concerns-the-user ()
+  (cl-flet ((row (id key) (romacs-agent-board-project-tests--row id "/p" key)))
+    (let ((before (romacs-agent-board--states-of
+                   (list (row "a" 'working) (row "b" 'working) (row "c" 'approval)))))
+      (should-not (romacs-agent-board--news (list (row "a" 'working) (row "c" 'question)) before))
+      (should-not (romacs-agent-board--news (list (row "a" 'idle)) before))
+      ;; A thread not drawn before is no news.
+      (should-not (romacs-agent-board--news (list (row "new" 'approval)) before))
+      (dolist (key '(approval question failed limited completed))
+        (should (equal (plist-get (romacs-agent-board--news (list (row "c" 'approval) (row "b" key)) before) :id)
+                       "b"))))))
+
+(ert-deftest romacs-agent-board-project-key-narrows-and-widens ()
+  (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+        (romacs-agent--summaries (make-hash-table :test #'equal))
+        (romacs-agent--children (make-hash-table :test #'equal))
+        (romacs-agent-event-functions nil))
+    (cl-loop for (id . cwd) in '(("a" . "~/src/one/") ("b" . "~/src/two/") ("c" . "~/src/one/"))
+             for age from 1
+             do (puthash id (romacs-agent--make :id id :harness 'claude :provider "claude" :title id :state 'idle
+                                                :cwd (expand-file-name cwd) :last-time (- (float-time) age))
+                         romacs-agent--sessions))
+    (with-temp-buffer
+      (romacs-agent-board-mode)
+      (cl-letf (((symbol-function 'romacs-list-columns) (lambda (_) 80)))
+        (romacs-agent-board--redraw)
+        (cl-flet ((ids () (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
+          (should (equal (ids) '("a" "b" "c")))
+          (should (string-search "one 2  two 1" (substring-no-properties header-line-format)))
+          (romacs-list-goto "c")
+          (call-interactively (keymap-lookup romacs-agent-board-mode-map "."))
+          (should (equal (ids) '("a" "c")))
+          (should (equal (plist-get (romacs-list-row) :id) "c"))
+          (call-interactively (keymap-lookup romacs-agent-board-mode-map "."))
+          (should (equal (ids) '("a" "b" "c")))
+          (should (equal (plist-get (romacs-list-row) :id) "c")))))))
+
+;;; romacs-agent-board-project-tests.el ends here

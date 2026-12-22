@@ -475,7 +475,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (should (eq (get-text-property 0 'face (romacs-agent-board-title (funcall by-id "archived" t))) 'romacs-agent-board-settled))
         (let* ((ask-row (funcall by-id "ask"))
                (lines (split-string (substring-no-properties (romacs-agent-board--line ask-row 54)) "\n")))
-          (should (string-prefix-p (concat (romacs-agent-glyph 'chip-you) " Approve build") (car lines)))
+          (should (string-prefix-p (concat (romacs-agent-glyph 'chip-you) " ▌Approve build") (car lines)))
           (should (string-search "approval" (cadr lines))))
         (let ((archived-mark (romacs-agent-board-state (funcall by-id "archived" t))))
           (should (equal (substring-no-properties archived-mark) (romacs-agent-glyph 'board-settled)))

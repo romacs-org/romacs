@@ -236,6 +236,18 @@ A parent:ID term matches threads directly delegated by session ID."
                     (read-from-minibuffer "Filter: " (string-join before " "))))
         (quit (filter (string-join before " ")))))))
 
+(defun romacs-agent-board-narrow-project ()
+  "Show only the threads of this item's project, or all of them again."
+  (interactive nil romacs-agent-board-mode)
+  (let ((id (plist-get (romacs-list-row) :id)))
+    (setq romacs-agent-board--words
+          (unless romacs-agent-board--words
+            (list (romacs-agent-board--project-term
+                   (or (plist-get (romacs-list-row) :cwd) (user-error "No project on this line"))))))
+    (romacs-agent-board--redraw)
+    (romacs-list-goto id)
+    (romacs-list-highlight)))
+
 (defun romacs-agent-board-toggle-settled ()
   "Switch between the active todo inbox and the Settled view."
   (interactive nil romacs-agent-board-mode)
@@ -321,6 +333,7 @@ The store is read again after it paints."
                   (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
                   (when (and finished (> finished 0))
                     (cons 'romacs-agent-board-settle-finished (format "settle %d" finished)))
+                  (cons 'romacs-agent-board-narrow-project (if romacs-agent-board--words "all" "project"))
                   '(romacs-agent-board-toggle-settled . "settled")
                   (when romacs-agent-board--settled-undo '(romacs-agent-board-undo-settle . "undo"))
                   '(romacs-agent-board-filter . "filter")
@@ -356,6 +369,7 @@ The store is read again after it paints."
   "r" #'romacs-agent-board-resume "h" #'romacs-agent-board-history
   "s" #'romacs-agent-board-settle "S" #'romacs-agent-board-settle-finished
   "u" #'romacs-agent-board-undo-settle "/" #'romacs-agent-board-filter
+  "." #'romacs-agent-board-narrow-project
   "M-RET" #'romacs-agent-board-toggle-settled
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
@@ -371,7 +385,8 @@ The store is read again after it paints."
   romacs-agent-board-interrupt "Interrupt" romacs-agent-board-stop "Stop"
   :group "Settle" romacs-agent-board-settle "Settle session"
   romacs-agent-board-settle-finished "Settle finished" romacs-agent-board-undo-settle "Undo settle"
-  :group "Board" romacs-agent-board-filter "Filter" romacs-agent-board-toggle-settled "Show active or settled")
+  :group "Board" romacs-agent-board-filter "Filter"
+  romacs-agent-board-narrow-project "This project, or all" romacs-agent-board-toggle-settled "Show active or settled")
 (define-derived-mode romacs-agent-board-mode romacs-list-mode "Agents"
   "The agent board: every unsettled thread across projects, urgent first.
 \\{romacs-agent-board-mode-map}"

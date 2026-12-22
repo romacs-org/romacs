@@ -649,7 +649,8 @@ red.
 - Chips: =romacs-ui-chip= and =romacs-ui-chip-{accent,info,...}=: tone text
   at 4.5:1, a box of the tone mixed into the background at 2:1.
 - Hues: =romacs-ui-hue-faces=, 8 Oklch hues 45° apart (20° to 335°) at
-  5.5:1: they tell keys apart and mean nothing.  On a light background a
+  5.5:1: they tell keys apart and mean nothing.  =romacs-ui-hue-assign= keeps keys shown
+  together apart, where =romacs-ui-hue-face= goes by the hash alone.  On a light background a
   hue the gamut leaves under chroma 0.1 at 5.5:1 (teal) reads at 4.5:1,
   lighter, so lightness keeps it from its neighbours.
 - Structure: =romacs-ui-kv-label=, =romacs-ui-section-heading=,
@@ -742,5 +743,7 @@ which keeps a =romacs-ui-section-heading= chevron true.
 - *Lists and agents:* =romacs-list='s group rules are GPU rules over their
   =─= text; =romacs-list-rule= and =romacs-agent-rule= inherit =romacs-ui-rule=.
   =romacs-list-empty-mark=, an animation ID, puts a compact Romacs mark before
-  a list's empty text: the agents board's "All settled" carries it.  Live
+  a list's empty text: the agents board's "All settled" carries it.  On
+  the board a project keeps one hue: a rail down each of its cards, its name
+  and its count in the header.  Live
   session state keeps =romacs-working='s spinners, its one indication.
