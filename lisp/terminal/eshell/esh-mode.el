@@ -655,7 +655,7 @@ newline."
 	  (let (input)
 	    (eshell-condition-case err
 		(progn
-		  (setq input (buffer-substring-no-properties
+		  (setq input (romacs-input-text
 			       eshell-last-output-end (1- (point))))
 		  (run-hook-with-args 'eshell-expand-input-functions
 				      eshell-last-output-end (1- (point)))
@@ -663,7 +663,7 @@ newline."
 			      eshell-last-output-end (1- (point)))))
 		    (when cmd
 		      (eshell-update-markers eshell-last-output-end)
-		      (setq input (buffer-substring-no-properties
+		      (setq input (romacs-input-text
 				   eshell-last-input-start
 				   (1- eshell-last-input-end)))
 		      (run-hooks 'eshell-input-filter-functions)
@@ -951,7 +951,7 @@ If USE-CURRENT-REGION is non-nil, return the current region."
       (let ((inhibit-field-text-motion)
             (end (point)))
         (beginning-of-line)
-        (buffer-substring-no-properties (point) end)))))
+        (romacs-input-text (point) end)))))
 
 (defun eshell-copy-old-input ()
   "Insert after prompt old input at point as new input to be edited."

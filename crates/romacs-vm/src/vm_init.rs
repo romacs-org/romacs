@@ -209,6 +209,8 @@ impl Vm {
             self.declare_special_raw(name, Value::NIL);
         }
         self.declare_special_raw("print-quoted", Value::TRUE);
+        self.declare_special_raw("print-secrets", Value::TRUE);
+        self.declare_special_raw("romacs--secret-answers", Value::expect_fixnum(0));
         self.declare_special_raw("standard-output", Value::TRUE);
         // xdisp.c: GNU ERT uses the native log limit when collecting results.
         self.declare_special_raw("message-log-max", Value::expect_fixnum(1000));

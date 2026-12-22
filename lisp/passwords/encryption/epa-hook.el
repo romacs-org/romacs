@@ -75,6 +75,12 @@ May either be a string or a list of strings.")
   "Non-nil once EPA decrypted text into this buffer.")
 (put 'epa-file--decrypted 'permanent-local t)
 
+(defun romacs-decrypted-buffer-p ()
+  "Whether EPA or org-crypt ever decrypted text into the current buffer.
+Both flags survive a mode change, and an indirect buffer's base has them."
+  (with-current-buffer (or (buffer-base-buffer) (current-buffer))
+    (or epa-file--decrypted (bound-and-true-p org-crypt--decrypted))))
+
 (defvar epa-file-handler
   (cons epa-file-name-regexp 'epa-file-handler))
 

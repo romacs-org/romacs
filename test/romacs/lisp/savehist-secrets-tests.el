@@ -24,6 +24,11 @@ ONLY the additional ones when non-nil."
                (with-temp-buffer (insert-file-contents savehist-file) (buffer-string)))
       (delete-file savehist-file))))
 
+(defun savehist-secrets-tests--answer (read edit)
+  "What READ returns, its minibuffer edited by the function EDIT."
+  (cl-letf (((symbol-function 'romacs--recursive-edit-1) edit))
+    (let ((executing-kbd-macro t)) (funcall read))))
+
 (defun savehist-secrets-tests--value (text symbol)
   "What the saved file TEXT sets SYMBOL to, or `unsaved'."
   (with-temp-buffer
@@ -39,11 +44,12 @@ ONLY the additional ones when non-nil."
   ;; values stay, entry for entry.
   (let* ((secret (savehist-secrets-tests--secret "hunter2"))
          (cycle (list "round" secret))
-         (table (make-hash-table)) (itself (propertize "itself" 'note secret))
+         (table (make-hash-table)) (itself (propertize "itself" 'note secret)) (chars (make-char-table 'savehist))
          (entries (list "first" secret (concat "pass " secret) (vector "v" secret) (cons "user" secret)
                         (list 'login (list 'quote (cons secret "x"))) (vector (list (cons 1 secret)))
-                        (propertize "shown" 'display secret) table cycle itself "last")))
+                        (propertize "shown" 'display secret) table chars cycle itself "last")))
     (puthash 'password secret table)
+    (aset chars ?a secret)
     (nconc cycle cycle)
     (put-text-property 0 1 'whole itself itself)
     (dolist (additional '(nil t))
@@ -55,6 +61,97 @@ ONLY the additional ones when non-nil."
         (should (eq savehist-secrets-tests--a entries))
         (should (= (length entries) (length cells)))
         (should (cl-every #'eq entries cells))))))
+
+(ert-deftest savehist-secrets-a-second-save-writes-the-same ()
+  (let* ((secret (savehist-secrets-tests--secret "hunter2")) (print-continuous-numbering t) (print-number-table nil)
+         (shared (list "shared" "twice"))
+         (savehist-secrets-tests--a (list "first" secret (list shared shared) secret "last")))
+    (dotimes (_ 2)
+      (should (equal (savehist-secrets-tests--value (savehist-secrets-tests--saved nil '(savehist-secrets-tests--a)) 'savehist-secrets-tests--a)
+                     (list "first" (list shared shared) "last"))))))
+
+(ert-deftest savehist-secrets-an-answer-restored-by-history-commands-is-left-out ()
+  (let ((secret (savehist-secrets-tests--secret "hunter2")))
+    (dolist (away (list (lambda () (previous-history-element 1))
+                        (lambda () (previous-matching-history-element "safe" 1))))
+      (let ((savehist-secrets-tests--a '("safe")))
+        (should (equal (savehist-secrets-tests--answer
+                        (lambda () (read-string "Run: " nil 'savehist-secrets-tests--a))
+                        (lambda () (insert "mysql -p" secret) (funcall away) (next-history-element 1)))
+                       "mysql -phunter2"))
+        (let ((text (savehist-secrets-tests--saved '(savehist-secrets-tests--a) nil)))
+          (should-not (string-search "hunter2" text))
+          (should (equal (savehist-secrets-tests--value text 'savehist-secrets-tests--a) '("safe"))))))))
+
+(ert-deftest savehist-secrets-a-call-whose-arguments-held-one-is-left-out ()
+  ;; The reader makes a new string of the answer, without its mark.
+  (let* ((typed (lambda (&rest texts) (lambda () (delete-minibuffer-contents) (apply #'insert texts))))
+         (secret (savehist-secrets-tests--secret "hunter2"))
+         (calls (list (lambda () (call-interactively #'eval-expression t))
+                      (lambda () (call-interactively (lambda (form n) (interactive (list (read--expression "Form: ") (read-number "Number: "))) (list form n)) t))
+                      (lambda () (call-interactively (lambda (text n) (interactive "sText: \nsNumber: ") (list text n)) t))
+                      (lambda () (edit-and-eval-command "Edit: " '(length "a")))
+                      (lambda () (repeat-complex-command 1)))))
+    (dolist (call calls)
+      (let ((command-history (list '(ignore 1))) (read-expression-history nil) (minibuffer-history nil)
+            (numbers 0) (eval-expression-debug-on-error nil))
+        ;; The first answer is the form, any later one a number.
+        (cl-flet ((form (&rest texts)
+                    (setq numbers 0)
+                    (lambda () (funcall (if (= (cl-incf numbers) 1) (apply typed texts) (funcall typed "7"))))))
+          (savehist-secrets-tests--answer call (form "(length \"" secret "\")"))
+          (should (equal command-history '((ignore 1))))
+          (should-not (string-search "hunter2" (savehist-secrets-tests--saved '(command-history) nil)))
+          (savehist-secrets-tests--answer call (form "(length \"plain\")"))
+          (should (string-search "plain" (savehist-secrets-tests--saved '(command-history) nil))))))))
+
+(ert-deftest savehist-secrets-a-call-is-recorded-after-one-that-was-left-out ()
+  ;; However the call that read the secret ended, the next one is its own.
+  (let* ((secret (savehist-secrets-tests--secret "hunter2")) (command-history nil) (minibuffer-history nil)
+         (run (lambda (form edit)
+                (savehist-secrets-tests--answer
+                 (lambda () (call-interactively (eval `(lambda (a) (interactive (list ,form)) a) t) t)) edit)))
+         (read '(read-string "A: ")) (insert-secret (lambda () (insert secret)))
+         (recorded (lambda ()
+                     (setq command-history nil)
+                     (funcall run read (lambda () (insert "plain")))
+                     (should (= (length command-history) 1)))))
+    (funcall run read insert-secret)
+    (should-not command-history)
+    (funcall recorded)
+    ;; An error in the interactive form, after the read.
+    (should-error (funcall run `(progn ,read (error "No")) insert-secret))
+    (funcall recorded)
+    ;; A quit during the read, once a first answer held one.
+    (let ((reads 0))
+      (should (eq (condition-case nil
+                      (funcall run `(progn ,read ,read)
+                               (lambda () (if (= (cl-incf reads) 1) (insert secret) (signal 'quit nil))))
+                    (quit 'quit))
+                  'quit)))
+    (funcall recorded)
+    ;; A command run while the outer one reads: the inner call leaves both
+    ;; out, though the outer answer has no secret.
+    (let ((enable-recursive-minibuffers t))
+      (setq command-history nil)
+      (should (equal (funcall run read (lambda ()
+                                         (funcall run read insert-secret)
+                                         (goto-char (point-max))
+                                         (insert "plain")))
+                     "plain"))
+      (should-not command-history))
+    (funcall recorded)))
+
+(ert-deftest savehist-secrets-only-a-refused-value-is-taken-apart ()
+  (let ((looked 0) (refused (symbol-function 'savehist--refused-p)))
+    (cl-letf (((symbol-function 'savehist--refused-p) (lambda (entry) (cl-incf looked) (funcall refused entry))))
+      (dolist (case (list (list (list "one" "two" (propertize "three" 'face 'bold)) 0)
+                          (list (list "one" (current-buffer)) 0)
+                          (list (list "one" (savehist-secrets-tests--secret "hunter2")) 2)))
+        (setq looked 0)
+        (let ((savehist-secrets-tests--a (car case)))
+          (savehist-secrets-tests--saved nil '(savehist-secrets-tests--a)))
+        (should (= looked (cadr case)))))))
 
 (ert-deftest savehist-secrets-a-bounded-variable-keeps-its-newest-others ()
   (let* ((secret (savehist-secrets-tests--secret "hunter2"))
@@ -74,6 +171,16 @@ ONLY the additional ones when non-nil."
         (should-not (string-search "hunter2" text))
         (should (eq (savehist-secrets-tests--value text 'savehist-secrets-tests--a) 'unsaved))
         (should (equal (savehist-secrets-tests--value text 'savehist-secrets-tests--b) [1 "kept"]))))))
+
+(ert-deftest savehist-secrets-a-print-that-is-refused-costs-its-variable-alone ()
+  ;; Whatever `savehist-printable' said of it without printing it.
+  (let ((savehist-secrets-tests--a (list (savehist-secrets-tests--secret "hunter2"))) (savehist-secrets-tests--b [1 "kept"]))
+    (cl-letf (((symbol-function 'savehist-printable) #'always))
+      (dolist (variables '((savehist-secrets-tests--a savehist-secrets-tests--b) (savehist-secrets-tests--b savehist-secrets-tests--a)))
+        (let ((text (savehist-secrets-tests--saved nil variables)))
+          (should-not (string-search "hunter2" text))
+          (should (eq (savehist-secrets-tests--value text 'savehist-secrets-tests--a) 'unsaved))
+          (should (equal (savehist-secrets-tests--value text 'savehist-secrets-tests--b) [1 "kept"])))))))
 
 (ert-deftest savehist-secrets-a-variable-asked-for-is-saved-without-the-histories ()
   ;; Listed as a history too, as Romacs's defaults list `command-history'.

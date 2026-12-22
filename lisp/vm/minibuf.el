@@ -205,6 +205,17 @@ File completion uses `lambda' for this read and nil for a nested read."
               (put-text-property 1 (point) key value)))))))
   (point))
 
+(defun romacs-input-text (beg end)
+  "The text from BEG to END without properties, marked secret if any of it is.
+What saves input to restore it, or to put it in a history, takes it so."
+  (let ((text (buffer-substring-no-properties beg end)))
+    (if (text-property-not-all beg end 'romacs-secret nil) (propertize text 'romacs-secret t) text)))
+
+(defvar romacs--secret-answers 0
+  "How many minibuffer answers held text marked `romacs-secret'.
+A command during whose reading of arguments it grew is not recorded in
+`command-history': what was read from the answer has no mark.")
+
 (defun romacs--minibuf-read-input (buffer prompt keymap initial pos input-method)
   "Run the command loop for PROMPT and return the answer from BUFFER."
   (let ((prompt-end (romacs--minibuf-insert-prompt prompt)))
@@ -222,9 +233,13 @@ File completion uses `lambda' for this read and nil for a nested read."
         (setq buffer-undo-list nil)))
     (romacs--recursive-edit-1)
     (set-buffer buffer)
+    ;; Romacs: an answer holding a secret (a password yanked into it) stays
+    ;; marked, so its history is not written with it.
+    (when (text-property-not-all prompt-end (point-max) 'romacs-secret nil)
+      (setq romacs--secret-answers (1+ romacs--secret-answers)))
     (if minibuffer-allow-text-properties
         (buffer-substring prompt-end (point-max))
-      (buffer-substring-no-properties prompt-end (point-max)))))
+      (romacs-input-text prompt-end (point-max)))))
 
 (defun romacs--minibuf-end-command (buffer keys prefix)
   "Run the exit hook in BUFFER before restoring the caller's KEYS and PREFIX."

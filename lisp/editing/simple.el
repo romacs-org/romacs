@@ -2172,7 +2172,8 @@ this command arranges for all errors to enter the debugger."
   "Prompting with PROMPT, let user edit COMMAND and eval result.
 COMMAND is a Lisp expression.  Let user edit that expression in
 the minibuffer, then read and evaluate the result."
-  (let ((command
+  (let* ((secrets romacs--secret-answers)
+         (command
 	 (let ((print-level nil)
 	       (minibuffer-history-sexp-flag (1+ (minibuffer-depth))))
 	   (unwind-protect
@@ -2185,7 +2186,8 @@ the minibuffer, then read and evaluate the result."
              (when (stringp (car command-history))
                (pop command-history))))))
 
-    (add-to-history 'command-history command)
+    (when (= secrets romacs--secret-answers)
+      (add-to-history 'command-history command))
     (eval command)))
 
 (defun repeat-complex-command (arg)
@@ -2200,6 +2202,7 @@ You can use the minibuffer history commands \
 to get different commands to edit and resubmit."
   (interactive "p")
   (let ((elt (nth (1- arg) command-history))
+	(secrets romacs--secret-answers)
 	newcmd)
     (if elt
 	(progn
@@ -2218,7 +2221,8 @@ to get different commands to edit and resubmit."
                     (when (stringp (car command-history))
                       (pop command-history)))))
 
-          (add-to-history 'command-history newcmd)
+          (when (= secrets romacs--secret-answers)
+            (add-to-history 'command-history newcmd))
           (apply #'funcall-interactively
 		 (car newcmd)
 		 (mapcar (lambda (e) (eval e t)) (cdr newcmd))))
@@ -2917,7 +2921,7 @@ See also `minibuffer-history-case-insensitive-variables'."
     (if (and (zerop minibuffer-history-position)
 	     (null minibuffer-text-before-history))
 	(setq minibuffer-text-before-history
-	      (minibuffer-contents-no-properties)))
+	      (romacs-input-text (minibuffer-prompt-end) (point-max))))
     (let ((history (minibuffer-history-value))
 	  (case-fold-search
 	   (if (isearch-no-upper-case-p regexp t) ; assume isearch.el is dumped
@@ -3057,7 +3061,7 @@ the Nth entry of \"future history.\""
     (if (and (zerop minibuffer-history-position)
 	     (null minibuffer-text-before-history))
 	(setq minibuffer-text-before-history
-	      (minibuffer-contents-no-properties)))
+	      (romacs-input-text (minibuffer-prompt-end) (point-max))))
     (if (< nabs minimum)
 	(user-error (if minibuffer-default
                         "End of defaults; no next item"

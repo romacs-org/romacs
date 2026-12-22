@@ -4836,6 +4836,21 @@ if it's an autoloaded macro."
 ;; Why here in subr.el rather than in simple.el?  --Stef
 
 (defvar yank-handled-properties)
+;; Romacs: what the password store and decrypted buffers mark as secret.
+(defvar print-secrets t
+  "How to print text whose `romacs-secret' property is non-nil.
+t prints it as any text, `star' prints a `*' for each character, without
+the property, and nil signals `print-secret' in place of the whole print.
+Code that writes Lisp data to a file binds this to `star' or nil.
+It governs the Lisp printer, not the %s of a string in `format'.")
+
+(defun romacs-secret-string-p (string)
+  "Non-nil when any of STRING is marked as a secret (`romacs-secret')."
+  (text-property-not-all 0 (length string) 'romacs-secret nil string))
+
+;; What is typed after an inserted secret is no part of it.
+(add-to-list 'text-property-default-nonsticky '(romacs-secret . t))
+
 (defvar yank-excluded-properties)
 
 (defun remove-yank-excluded-properties (start end)

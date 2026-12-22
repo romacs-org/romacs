@@ -544,7 +544,7 @@ final line without a backslash."
              ;; Make sure we're in an input rather than output field.
              (not (setq field-prop (get-char-property
                                     (setq bof (field-beginning)) 'field))))
-        (field-string-no-properties bof)
+        (romacs-input-text (field-beginning bof) (field-end bof))
       (comint-bol)
       (let ((start (point)))
         (cond ((or comint-use-prompt-regexp
@@ -558,7 +558,7 @@ final line without a backslash."
                    (goto-char (line-end-position 2)))))
               (t
                (goto-char (field-end))))
-        (buffer-substring-no-properties start (point))))))
+        (romacs-input-text start (point))))))
 
 ;;;###autoload
 (defun split-string-shell-command (string)
