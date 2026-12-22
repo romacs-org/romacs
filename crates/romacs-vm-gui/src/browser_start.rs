@@ -206,12 +206,10 @@ pub(crate) fn classify(status: Option<Status>, stderr: &str) -> Failure {
     }
 }
 
-/// The helper PROGRAM started with PROFILE for START's presentation target,
-/// ready; a framed one's frame socket is handed to its display.
-fn attempt(start: &Start<'_>, staged: &Arc<stage::Staged>, profile: &Path, is_temporary: bool, cef_dir: &Path) -> Result<Helper, Failure> {
-    let presentation = start.target.presentation();
-    let program = staged.join(stage::HELPER);
-    let mut child = spawn_helper(&program, profile, &presentation).map_err(|e| {
+/// The helper PROGRAM on PROFILE and CEF_DIR, spawned, while the session
+/// still wants START.
+fn launch(start: &Start<'_>, program: &Path, profile: &Path, presentation: &Presentation, cef_dir: &Path) -> Result<spawn::Child, Failure> {
+    let child = spawn_helper(program, profile, presentation).map_err(|e| {
         start.log.write("start", &format!("spawn-failed helper={} cef={} error={e}", start.helper.display(), cef_dir.display()));
         Failure::Other(format!("cannot start {}: {e}", program.display()))
     })?;
@@ -219,6 +217,15 @@ fn attempt(start: &Start<'_>, staged: &Arc<stage::Staged>, profile: &Path, is_te
         end(&child, Duration::ZERO);
         return Err(Failure::Other(GIVEN_UP.into()));
     }
+    Ok(child)
+}
+
+/// The helper PROGRAM started with PROFILE for START's presentation target,
+/// ready; a framed one's frame socket is handed to its display.
+fn attempt(start: &Start<'_>, staged: &Arc<stage::Staged>, profile: &Path, is_temporary: bool, cef_dir: &Path) -> Result<Helper, Failure> {
+    let presentation = start.target.presentation();
+    let program = staged.join(stage::HELPER);
+    let mut child = launch(start, &program, profile, &presentation, cef_dir)?;
     // Kept ends in the spec's order: stderr, control, frames.
     let frame_end = presentation.uses_frame_socket().then(|| UnixStream::from(child.fds.remove(2)));
     let stream = UnixStream::from(child.fds.remove(1));
