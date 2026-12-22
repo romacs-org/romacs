@@ -51,7 +51,8 @@ impl MailClient {
     /// Send one JSON-RPC request and wait for its matching reply (skipping interleaved events).
     ///
     /// # Errors
-    /// Returns `MailError` if I/O fails or the daemon returns a JSON-RPC error.
+    /// Returns `MailError` if I/O fails or the daemon returns a JSON-RPC error,
+    /// `MailError::Unconfirmed` when a written `send` gets no reply.
     pub fn call(&mut self, method: &str, params: &Value) -> Result<Value, MailError> {
         let id = self.next_id;
         self.next_id += 1;
@@ -65,7 +66,18 @@ impl MailClient {
         req.push('\n');
         self.writer.write_all(req.as_bytes())?;
         self.writer.flush()?;
+        let reply = self.read_reply(id).map_err(|err| match method {
+            "send" => MailError::Unconfirmed(format!("no reply to the request, the mail may have been sent: {err}")),
+            _ => err,
+        })?;
+        match reply.get("error") {
+            Some(err) => Err(decode_rpc_error(err)),
+            None => Ok(reply.get("result").cloned().unwrap_or(Value::Null)),
+        }
+    }
 
+    /// The daemon's reply to request `id`, past the events before it.
+    fn read_reply(&mut self, id: u64) -> Result<Value, MailError> {
         loop {
             let line = match read_bounded_line(&mut self.reader, MAX_LINE_BYTES)? {
                 ReadLineResult::Line(l) => l,
@@ -77,13 +89,9 @@ impl MailClient {
                 }
             };
             let msg: Value = serde_json::from_str(&line)?;
-            if msg.get("id").and_then(Value::as_u64) != Some(id) {
-                continue;
+            if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                return Ok(msg);
             }
-            if let Some(err) = msg.get("error") {
-                return Err(decode_rpc_error(err));
-            }
-            return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
         }
     }
 }
@@ -110,5 +118,39 @@ fn decode_rpc_error(err: &Value) -> MailError {
         "smtp" => MailError::Smtp(message),
         "unconfirmed" => MailError::Unconfirmed(message),
         _ => MailError::Internal(message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    /// The error of request METHOD, which a daemon reads and answers with ANSWER before it goes.
+    fn answered(method: &str, answer: &'static str) -> MailError {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("mail.sock");
+        let listener = UnixListener::bind(&path).expect("bind");
+        let daemon = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let hello = json!({"hello": "romacs-mail", "version": [1, 1], "capabilities": [], "max_line": 1024, "index": "i"});
+            writeln!(stream, "{hello}").expect("hello");
+            let mut input = BufReader::new(stream.try_clone().expect("clone"));
+            read_bounded_line(&mut input, MAX_LINE_BYTES).expect("request");
+            stream.write_all(answer.as_bytes()).expect("answer");
+        });
+        let err = MailClient::connect(&path).expect("connect").call(method, &json!({})).expect_err("no result");
+        daemon.join().expect("daemon");
+        err
+    }
+
+    #[test]
+    fn only_a_send_without_a_reply_is_unconfirmed() {
+        for cut in ["", "{\"id\":"] {
+            assert_eq!(answered("send", cut).kind(), "unconfirmed", "{cut:?}");
+            assert_ne!(answered("tag", cut).kind(), "unconfirmed", "{cut:?}");
+        }
+        let refused = "{\"id\":1,\"error\":{\"message\":\"no\",\"data\":{\"kind\":\"refused\"}}}\n";
+        assert_eq!(answered("send", refused).kind(), "refused");
     }
 }
