@@ -38,10 +38,6 @@ impl Machine<'_> {
         if mode == Mode::Lazy { return self.lazy_exit::<false>(pc, lo, lo, true); }
         let hi = self.pass(class, lo, if max == 0 { usize::MAX } else { usize::from(max - min) })?;
         self.matcher.fuel -= (hi - d).cast_signed() as i64;
-        // A later start in the run a match begins with has only some of the
-        // same exits. A loop may come back to it further on: that says
-        // nothing of the starts there.
-        if self.program.leading_run == Some(pc) && d == self.matcher.at { self.matcher.skip.1 = hi; }
         if mode == Mode::Possessive || hi == lo { return Ok(Some(hi)); }
         let Some(at) = self.exit_below(pc, lo, hi)? else { return Ok(None) };
         if at > lo { self.push(pc, at, lo)?; }

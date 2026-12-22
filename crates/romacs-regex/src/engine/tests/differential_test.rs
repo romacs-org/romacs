@@ -103,7 +103,6 @@ fn match_at(subject: &Subject<'_>, pos: usize) -> Result<Option<(usize, MatchReg
                     first as usize
                 }
                 Inst::Jump(to) => to as usize,
-                Inst::Arrive => next,
                 Inst::Save(slot) | Inst::Open(slot) => { slots[slot as usize] = d; next }
                 Inst::Check { slot, exit } => if slots[slot as usize] == d { exit as usize } else { next },
                 Inst::Zero(slot) => { slots[slot as usize] = 0; next }

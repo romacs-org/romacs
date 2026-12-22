@@ -27,9 +27,6 @@ pub(crate) enum Inst {
     Run { class: u32, min: u16, max: u16, mode: Mode },
     Split { first: u32, second: u32 },
     Jump(u32),
-    /// The program's first instruction but for `Save`s, which a loop comes
-    /// back to. An earlier arrival at the same position has failed.
-    Arrive,
     Save(u32),
     /// Leave the loop if its body was already entered at this position.
     Check { slot: u32, exit: u32 },
@@ -120,8 +117,6 @@ pub(crate) struct Program {
     /// reached again before its first visit has failed.
     pub(crate) reentrant: bool,
     pub(crate) backrefs: bool,
-    /// The unbounded one-character loop every match begins with.
-    pub(crate) leading_run: Option<usize>,
     pub(crate) posix: bool,
     pub(crate) groups: usize,
     pub(crate) slots: usize,
@@ -255,7 +250,7 @@ fn first_sets(draft: &Draft, fold: Option<&Fold<'_>>) -> Vec<First> {
                 // Both are asked only before the end of the text.
                 Inst::Assert(Assertion::LineEnd) => First::new(1 << b'\n', false).and(next(pc + 1)),
                 Inst::Assert(Assertion::TextEnd) | Inst::Fail => First::default(),
-                Inst::Assert(_) | Inst::Arrive | Inst::Save(_) | Inst::Open(_) | Inst::Zero(_) | Inst::Inc { .. } => next(pc + 1),
+                Inst::Assert(_) | Inst::Save(_) | Inst::Open(_) | Inst::Zero(_) | Inst::Inc { .. } => next(pc + 1),
                 Inst::Backref(_) | Inst::Match => First::ALL,
             };
             changed |= new != first[pc];
@@ -296,31 +291,11 @@ fn counted_loops(insts: &[Inst], slots: usize) -> Vec<Counted> {
     }).collect()
 }
 
-fn leading_run(insts: &[Inst]) -> Option<usize> {
-    let start = insts.iter().position(|inst| !matches!(inst, Inst::Save(_) | Inst::Arrive))?;
-    let plain = !insts.iter().any(|inst| matches!(inst, Inst::Backref(_)));
-    (plain && matches!(insts[start], Inst::Run { max: 0, .. })).then_some(start)
-}
-
-/// Put `Arrive` where a loop comes back to the start of a match, provided
-/// that failures can be recorded on arrival.
-fn mark_arrivals(insts: &mut Vec<Inst>) {
-    let holds = !insts.iter().any(|inst| matches!(inst, Inst::Backref(_) | Inst::Open(_)));
-    let degree = in_degrees(insts);
-    let saves = insts.iter().take_while(|inst| matches!(inst, Inst::Save(_))).count();
-    let Some(lead) = (0..=saves).find(|&pc| holds && degree[pc] > 1) else { return };
-    for to in insts.iter_mut().flat_map(|inst| inst.target().into_iter().flatten()) {
-        if *to as usize > lead { *to += 1; }
-    }
-    insts.insert(lead, Inst::Arrive);
-}
-
 impl Program {
     pub(super) fn finish(mut draft: Draft, fold: Option<&Fold<'_>>) -> Self {
         draft.insts.extend([Inst::Match, Inst::Fail]);
         resolve(&mut draft.insts);
         draft.insts = join_literals(draft.insts);
-        mark_arrivals(&mut draft.insts);
         let first = first_sets(&draft, fold);
         for pc in 0..draft.insts.len() {
             if let Inst::Run { class, mode: mode @ Mode::Greedy, .. } = &mut draft.insts[pc]
@@ -340,7 +315,6 @@ impl Program {
         let mut program = Self {
             reentrant: has(|inst| matches!(inst, Inst::Open(_))),
             backrefs: has(|inst| matches!(inst, Inst::Backref(_))),
-            leading_run: leading_run(&draft.insts),
             nodes: Vec::new(),
             stars: Vec::new(),
             counters: Vec::new(),
