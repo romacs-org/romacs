@@ -230,6 +230,16 @@ defined on either side, and what comes after it."
     (list (cons 'bytes (romacs-agent-markdown-stream-tests--ascii-chunks
                         "[r]: /u\n\n```elisp\n(a\n \"b\n`c\")\n```\n\n[it][r]\n\n~~~\nx\n~~~\n" 1))))))
 
+;; Until its closing line comes, front matter is Markdown, a fence in it too.
+(ert-deftest romacs-agent-markdown-stream-front-matter-closes-over-a-fence ()
+  "A line that closes front matter makes the open fence before it YAML."
+  (romacs-agent-markdown-stream-tests--check-cases
+   '((closes "---\ntitle: example\n~~~elisp\n(foo)" "\n---\n**outside**")
+     (closes-later "---\ntitle: example\n~~~elisp\n" "(a)\n" "(b)\n" "...\n" "**outside**\n")
+     (closes-in-a-whole-reply "---\n[r]: /u\n```sh\na\n" "b\n" "---\n" "[it][r]\n")
+     (closed-before "---\na: b\n---\n```sh\na\n" "---\n" "b\n" "```\n**t**\n")
+     (a-rule "---\n\n```sh\na\n" "---\n" "b\n" "```\n**t**\n"))))
+
 (defconst romacs-agent-markdown-stream-tests--code
   '((rust . "use std::fmt;\n\n/// A point.\n#[derive(Debug)]\npub struct Point { x: i32 }\n\nimpl Point {\n    pub fn new(x: i32) -> Self {\n        let s = \"a \\\" b\";\n        /* a\n           comment */\n        match x { 0 => Self { x }, _ => Self { x: s.len() as i32 } }\n    }\n}\n")
     (python . "import os\n\nclass A(Base):\n    \"\"\"Doc\n    string.\"\"\"\n    @property\n    def f(self, x: int = 3) -> str:\n        return f\"{x} of {self.y!r}\"\n\nfor i in range(3):\n    print(i, end='')\n")

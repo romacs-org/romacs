@@ -96,13 +96,23 @@ written again."
     (setq romacs-agent-log-faces--current (set-marker (or romacs-agent-log-faces--current (make-marker)) from)
           romacs-agent-log-faces--end (set-marker (or romacs-agent-log-faces--end (make-marker)) end))))
 
+(defun romacs-agent-log-faces--front-matter-open-p (blocks)
+  "Whether the reply just faced, BLOCKS read from it, opens with front
+matter not closed yet: a line that closes it makes all before it YAML."
+  (pcase (car blocks)
+    (`(rule ,start . ,_)
+     (and (= start romacs-agent-log-faces--current)
+          (save-excursion (goto-char start) (looking-at-p "---[ \t]*\n[ \t]*[^ \t\n]"))))))
+
 (defun romacs-agent-log-faces--open-fence ()
   "The fence the reply, just faced, ends in (`romacs-agent-log-faces--fence')."
-  (let ((end (romacs-agent-log-faces--line-end (marker-position romacs-agent-log-faces--end))))
-    (pcase (car (last (romacs-markdown-blocks romacs-agent-log-faces--current end)))
+  (let* ((end (romacs-agent-log-faces--line-end (marker-position romacs-agent-log-faces--end)))
+         (blocks (romacs-markdown-blocks romacs-agent-log-faces--current end)))
+    (pcase (car (last blocks))
       (`(code ,start ,_ . ,plist)
        (let ((body (plist-get plist :body)))
          (and (eql (plist-get plist :depth) 0) (= (cdr body) end)
+              (not (romacs-agent-log-faces--front-matter-open-p blocks))
               ;; Without its face, code already coloured is not known.
               (alist-get 'code-block romacs-markdown-faces)
               (save-excursion (goto-char start) (forward-line 0) (looking-at-p romacs-agent-log-faces--fence-mark))
