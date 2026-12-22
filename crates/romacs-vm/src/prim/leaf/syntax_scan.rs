@@ -521,14 +521,10 @@ impl Leaf<'_> {
         // A `syntax-table' property may name a table or a mutable cons cell.
         let prop_writes = if properties {
             let text = buffer_text(&self.vm.objects[index]);
-            let generation = text.syntax_unset_cache().1;
-            if text.syntax.borrow().watched_prop_gen != generation {
-                let stop = self.native_stop();
-                if view::watch_syntax_properties(text, &self.vm.store_pool, &mut self.vm.conses, &stop).is_err() {
-                    self.native_poll()?;
-                    return Ok(None);
-                }
-                text.syntax.borrow_mut().watched_prop_gen = generation;
+            let stop = self.vm.native_stop();
+            if view::watch_syntax_properties(text, &self.vm.store_pool, &mut self.vm.conses, &stop).is_err() {
+                self.native_poll()?;
+                return Ok(None);
             }
             (self.vm.char_table_writes(), self.vm.conses.watch.stores(crate::list_index::Kind::Syntax as usize))
         } else {
