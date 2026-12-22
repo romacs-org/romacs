@@ -279,14 +279,21 @@ is the session's once whole.  A job asked for since ends this.  TAKING is
 emptied as it is read: a timer that ran may be kept, its arguments too."
   (if (not (eq taking romacs-help-index--taking))
       (setcar taking nil)
-    (let ((end (+ (float-time) romacs-help-index--step)) (index (cdr taking)))
-      (while (when (car taking)
-               (pcase-let ((`(,definition . ,names) (car (read-from-string (pop (car taking))))))
-                 (dolist (name names) (push definition (gethash name index))))
-               (< (float-time) end))))
-    (if (car taking)
-        (run-at-time 0.01 nil #'romacs-help-index--take taking)
-      (setq romacs-help-index (cdr taking) romacs-help-index--taking nil))))
+    (condition-case err
+        (let ((end (+ (float-time) romacs-help-index--step)) (index (cdr taking)))
+          (while (when (car taking)
+                   (pcase-let ((`(,definition . ,names) (car (read-from-string (pop (car taking))))))
+                     (dolist (name names) (push definition (gethash name index))))
+                   (< (float-time) end)))
+          (if (car taking)
+              (run-at-time 0.01 nil #'romacs-help-index--take taking)
+            (setq romacs-help-index index romacs-help-index--taking nil)))
+      ((error quit) (setcar taking nil) (romacs-help-index--fail err)))))
+
+(defun romacs-help-index--fail (err)
+  "The latest job ended with ERR: a later listing asks again."
+  (setq romacs-help-index-last-error err romacs-help-index--asked nil
+        romacs-help-index--taking nil))
 
 (defun romacs-help-index--done (future)
   "FUTURE, a job making the index, has resolved: take its index."
@@ -295,10 +302,9 @@ emptied as it is read: a timer that ran may be kept, its arguments too."
     (condition-case err
         (let ((pieces (isolate-await future 0)))
           (setq romacs-help-index--taking
-                (cons pieces (make-hash-table :test 'equal :size (* 20 (length pieces)))))
-          (romacs-help-index--take romacs-help-index--taking))
-      ;; A later listing asks again.
-      ((error quit) (setq romacs-help-index-last-error err romacs-help-index--asked nil)))))
+                (cons pieces (make-hash-table :test 'equal :size (* 20 (length pieces))))))
+      ((error quit) (romacs-help-index--fail err)))
+    (when romacs-help-index--taking (romacs-help-index--take romacs-help-index--taking))))
 
 (provide 'romacs-help-index)
 ;;; romacs-help-index.el ends here

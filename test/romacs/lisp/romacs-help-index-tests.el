@@ -244,6 +244,17 @@ the session's next live image."
         (should-not (cadr left))
         (should (eq romacs-help-index 'kept))))))
 
+(ert-deftest romacs-help-index-asks-again-after-a-step-fails ()
+  "A piece that cannot be read, in whichever step, ends the job: the next
+listing asks again, and nothing of the reply is kept."
+  (let ((romacs-help-index 'kept) (romacs-help-index--step 0.0) (romacs-help-index--taking nil)
+        (romacs-help-index--asked '(("a") ("/"))) (romacs-help-index-last-error nil))
+    (should (= 2 (romacs-help-index-tests--take '("((face . \"a\") \"b\")" "((face" "((face . \"a\") \"c\")"))))
+    (should (eq (car romacs-help-index-last-error) 'end-of-file))
+    (should-not romacs-help-index--asked)
+    (should-not romacs-help-index--taking)
+    (should (eq romacs-help-index 'kept))))
+
 (defun romacs-help-index-tests--wait ()
   "Wait for the job making the index, then until its index is taken."
   (isolate-await romacs-help-index--future 60)
