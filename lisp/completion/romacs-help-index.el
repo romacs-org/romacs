@@ -11,9 +11,9 @@
 ;; loading them.  A worker VM makes it (`romacs-help-index-pieces'), so the
 ;; main VM never waits: the first help listing asks for it
 ;; (`romacs-help-index-request') and lists without it until it arrives, as
-;; text the main VM reads in short steps (`romacs-help-index--take').  Kept
-;; as the frozen table a worker could send, it would refuse every later live
-;; image of the session, and one copy of that takes a fifth of a second.
+;; text the main VM reads in short steps (`romacs-help-index--take'): the
+;; same index sent as one frozen table took it 56 to 90 ms to decode, all
+;; at once.
 ;; The worker keeps it in a file under the user's cache directory, keyed
 ;; by each source's name, size and modification time, and reads it from
 ;; there while no source changed; a library registered since, or a
@@ -280,7 +280,9 @@ emptied as it is read: a timer that ran may be kept, its arguments too."
   (if (not (eq taking romacs-help-index--taking))
       (setcar taking nil)
     (condition-case err
-        (let ((end (+ (float-time) romacs-help-index--step)) (index (cdr taking)))
+        (let ((end (+ (float-time) romacs-help-index--step)) (index (cdr taking))
+              ;; A timer runs in the user's buffer, whose shorthands are not the text's.
+              (read-symbol-shorthands nil))
           (while (when (car taking)
                    (pcase-let ((`(,definition . ,names) (car (read-from-string (pop (car taking))))))
                      (dolist (name names) (push definition (gethash name index))))

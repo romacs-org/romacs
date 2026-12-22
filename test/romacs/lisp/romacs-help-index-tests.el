@@ -207,8 +207,7 @@ steps it took.  Nothing here outlives the reply."
 
 (ert-deftest romacs-help-index-is-taken-in-steps-and-kept-as-the-sessions-own ()
   "The index read from a worker's pieces is the one the worker made.  It
-takes many steps, and no frozen region stays for it, which would refuse
-the session's next live image."
+takes many steps, and nothing of the reply stays once it is read."
   (let ((before (progn (garbage-collect) (mapcar #'car (romacs--frozen-regions))))
         (cache (make-temp-file "romacs-help-index-cache-"))
         (libraries '("battery" "apropos" "python"))
@@ -254,6 +253,16 @@ listing asks again, and nothing of the reply is kept."
     (should-not romacs-help-index--asked)
     (should-not romacs-help-index--taking)
     (should (eq romacs-help-index 'kept))))
+
+(ert-deftest romacs-help-index-is-read-with-no-buffers-shorthands ()
+  "The steps run in whichever buffer the user is in: a source's symbol
+shorthands do not rename what the pieces hold."
+  (let ((romacs-help-index nil) (romacs-help-index-last-error nil))
+    (with-temp-buffer
+      (setq-local read-symbol-shorthands '(("fa" . "other-fa")))
+      (romacs-help-index-tests--take '("((face . \"a\") \"b\")")))
+    (should-not romacs-help-index-last-error)
+    (should (equal (gethash "b" romacs-help-index) '((face . "a"))))))
 
 (defun romacs-help-index-tests--wait ()
   "Wait for the job making the index, then until its index is taken."
