@@ -32,6 +32,10 @@ session's full title comes with the session.")
   "Seconds one page of the list makes rows for, past its first row; the
 first page, which lists every session before that, a third of it.")
 
+(defconst romacs-agent-service--refresh-most 100
+  "The most sessions one refresh checks, some 40 ms: the rest wait for the
+next, soon after.")
+
 (cl-defstruct (romacs-agent-service--list (:constructor romacs-agent-service--list-make) (:copier nil))
   "The session list as served: its REVISION; each id's ROW, and in TEXTS
 the (SUMMARY . JSON) it was made from and compared by; the revision
@@ -241,50 +245,62 @@ CHANGED REMOVED), or nil when nothing changed."
       ;; Another reader may have begun it while the store was read.
       (unless (romacs-agent-service--list-unmade list)
         (let ((unmade (make-hash-table :test #'equal :size (length outline)))
-              (rows (romacs-agent-service--list-rows list)))
+              (children (romacs-agent-service--list-children list)))
+          ;; A row a command's answer made was shown to no reader.
+          (dolist (table (list (romacs-agent-service--list-rows list) (romacs-agent-service--list-texts list)
+                               (romacs-agent-service--list-since list) (romacs-agent-service--list-removed list) children))
+            (clrhash table))
           (cl-flet ((know (id parent)
-                      (unless (gethash id rows)
-                        (puthash id parent unmade)
-                        (when parent
-                          (romacs-agent-service--index-child (romacs-agent-service--list-children list) id nil parent)))))
+                      (puthash id parent unmade)
+                      (when parent (romacs-agent-service--index-child children id nil parent))))
             (maphash (lambda (id session) (know id (plist-get (romacs-agent-options session) :parent)))
                      romacs-agent--sessions)
-            (pcase-dolist (`(,id ,parent . ,_) outline)
+            (pcase-dolist (`(,id . ,parent) outline)
               (unless (gethash id romacs-agent--sessions) (know id parent))))
           ;; The revision a reader holds with nothing is 0.
           (cl-incf (romacs-agent-service--list-revision list))
           (setf (romacs-agent-service--list-unmade list) unmade
                 (romacs-agent-service--list-loaded list) (hash-table-keys romacs-agent--sessions)))))))
 
+(defun romacs-agent-service--make-row (list id)
+  "Make the row of session ID, one LIST knows as unmade.
+One gone or moved since it was known is a change: told, not made here."
+  (let ((summary (romacs-agent-summary id)))
+    (if (not (and summary (equal (romacs-agent-summary-parent summary) (romacs-agent-service--under list id))))
+        (progn (push id romacs-agent-service--dirty)
+               (romacs-agent-service--refresh-soon))
+      (let ((row (romacs-agent-service-row summary)))
+        (puthash id (cons summary (romacs-agent-service--render list id row)) (romacs-agent-service--list-texts list))
+        (puthash id (romacs-agent-service--list-revision list) (romacs-agent-service--list-since list))
+        (remhash id (romacs-agent-service--list-unmade list))
+        (puthash id row (romacs-agent-service--list-rows list))))))
+
 (defun romacs-agent-service--row (list id)
   "Session ID's row in LIST, made now when it is not yet; nil when unknown.
-One gone or moved since it was known is a change: told, not made here."
-  (or (gethash id (romacs-agent-service--list-rows list))
-      (when (romacs-agent-service--unmade-p list id)
-        (let ((summary (romacs-agent-summary id)))
-          (if (not (and summary (equal (romacs-agent-summary-parent summary) (romacs-agent-service--under list id))))
-              (progn (push id romacs-agent-service--dirty)
-                     (romacs-agent-service--refresh-soon)
-                     nil)
-            (let ((row (romacs-agent-service-row summary)))
-              (puthash id (cons summary (romacs-agent-service--render list id row)) (romacs-agent-service--list-texts list))
-              (puthash id (romacs-agent-service--list-revision list) (romacs-agent-service--list-since list))
-              (remhash id (romacs-agent-service--list-unmade list))
-              (puthash id row (romacs-agent-service--list-rows list))))))))
+Its key follows its parent's, so the rows above it are made first: a
+parent's later change is then seen against the one its key was made from."
+  (let ((above nil) (at id))
+    (while (and at (romacs-agent-service--unmade-p list at) (not (member at above)))
+      (push at above)
+      (setq at (romacs-agent-service--under list at)))
+    (dolist (id above) (romacs-agent-service--make-row list id))
+    (gethash id (romacs-agent-service--list-rows list))))
 
 ;;; Refresh and notify
 
 (defun romacs-agent-service--refresh ()
-  "Check the dirty sessions for row changes.
+  "Check the dirty sessions, `romacs-agent-service--refresh-most' at a time.
 Tell watchers what changed and each session's subscribers its row."
   (when (timerp romacs-agent-service--refresh-timer) (cancel-timer romacs-agent-service--refresh-timer))
   (setq romacs-agent-service--refresh-timer nil)
   (when-let* ((list romacs-agent-service--list))
-    (let ((taken (prog1 romacs-agent-service--dirty (setq romacs-agent-service--dirty nil))))
+    (let* ((dirty (delete-dups (copy-sequence romacs-agent-service--dirty)))
+           (taken (take romacs-agent-service--refresh-most dirty)))
+      (when (setq romacs-agent-service--dirty (nthcdr romacs-agent-service--refresh-most dirty))
+        (romacs-agent-service--refresh-soon))
       (pcase-let ((`(,revision ,changed ,removed)
                    (condition-case err
-                       (romacs-agent-service--apply
-                        list (romacs-agent-service--rows-of list (delete-dups (copy-sequence taken))))
+                       (romacs-agent-service--apply list (romacs-agent-service--rows-of list taken))
                      ((error quit)
                       (setq romacs-agent-service--dirty (append taken romacs-agent-service--dirty))
                       (signal (car err) (cdr err))))))
@@ -360,7 +376,7 @@ LIST has just come to know them, or as they are now."
   (if (hash-table-empty-p (romacs-agent-service--list-rows list))
       (cl-loop for id being the hash-keys of (romacs-agent-service--list-unmade list) collect id)
     (append (cl-loop for id being the hash-keys of romacs-agent--sessions collect id)
-            (cl-loop for (id) in (romacs-agent-index-outline)
+            (cl-loop for (id . _) in (romacs-agent-index-outline)
                      unless (gethash id romacs-agent--sessions) collect id))))
 
 (defun romacs-agent-service--watch (rpc params)

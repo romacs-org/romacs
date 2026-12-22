@@ -1,1 +1,1 @@
-Agent session rows: romacs--agent-rows-outline lists every session as id, parent, directory and time.
+Agent session rows: romacs--agent-rows-outline lists every session with its parent, and romacs--agent-rows-directories each directory they worked in with its latest time.

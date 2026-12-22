@@ -15,7 +15,8 @@
 ;; The list: its rows by id and its revision.
 ;; One watch at a time reads the list: its pages are staged apart and
 ;; the rows and revision published together once it is whole, then the
-;; notifications that came meanwhile are applied.  A gap or a stale
+;; notifications that came meanwhile are applied.  The first list's first
+;; page shows at once, with no revision yet.  A gap or a stale
 ;; notice is answered by watching again from the revision held, once the
 ;; watch under way, if any, is done.
 

@@ -274,8 +274,7 @@ from a client, of which none is defined, is ignored."
   (romacs-agent-service-catalog-projects
    (nconc (cl-loop for session being the hash-values of romacs-agent--sessions
                    collect (cons (romacs-agent-cwd session) (romacs-agent-last-time session)))
-          (cl-loop for (id _ cwd last) in (romacs-agent-index-outline)
-                   unless (gethash id romacs-agent--sessions) collect (cons cwd last)))))
+          (romacs-agent-index-directories))))
 
 (defun romacs-agent-service--providers-list (_rpc _params)
   "`agents/providers.list': enabled instances and the models they offer."

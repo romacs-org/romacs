@@ -906,9 +906,9 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   handshake.  The master's socket is in the agents' runtime directory;
   where its name would not fit a socket's, there is no master.  When the
   pipe ends the client connects again, after 0.25 s, doubled each time
-  up to 30 s until the machine answers; it says hello and watches the
-  list and the sessions it follows afresh.  A service that has not
-  listed the sessions 20 s after the connection is made, or that leaves
+  up to 30 s until the machine has listed its sessions; it says hello and watches the
+  list and the sessions it follows afresh.  A service that has sent
+  no part of its list 20 s after the connection is made, or that leaves
   a check unanswered 20 s, is given up on the same way: a live ssh link
   does not mean a live service.  The check is a request any service
   answers at once; =agents/ping=, an unknown method, is refused at once.  ssh's

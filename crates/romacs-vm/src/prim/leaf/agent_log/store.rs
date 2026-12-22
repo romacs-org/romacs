@@ -14,8 +14,9 @@ pub(crate) enum Query {
     /// The newest of a parent's children, or of every session.
     Rows(Option<String>, usize),
     Named(Name, String),
-    /// What every session is, in little.
+    /// Every session and its parent.
     Outline,
+    Directories,
     Since(Option<i64>),
     Ids(IdQuery),
     /// By parent and request.
@@ -72,6 +73,11 @@ impl Leaf<'_> {
     pub(crate) fn agent_rows_outline(&mut self, root: Value, now: Value) -> Next {
         let wait = self.agent_rows_wait(now)?;
         self.agent_ask(root, Query::Outline, Value::NIL, wait)
+    }
+
+    pub(crate) fn agent_rows_directories(&mut self, root: Value, now: Value) -> Next {
+        let wait = self.agent_rows_wait(now)?;
+        self.agent_ask(root, Query::Directories, Value::NIL, wait)
     }
 
     pub(crate) fn agent_rows_named(&mut self, root: Value, kind: Value, name: Value, now: Value) -> Next {
@@ -197,6 +203,7 @@ impl Leaf<'_> {
                 self.agent_rows_list(&rows)
             }
             Query::Outline => Ok(self.agent_outline(index)),
+            Query::Directories => Ok(self.agent_directories(index)),
             Query::Named(kind, name) => Ok(self.agent_ids_list(&index.named(*kind, name))),
             Query::Since(place) => {
                 let ids = self.agent_ids_list(&place.map(|place| index.since(place)).unwrap_or_default());
@@ -211,19 +218,25 @@ impl Leaf<'_> {
         }
     }
 
-    /// INDEX's sessions as (ID PARENT CWD LAST-TIME), newest first. Many
-    /// share a parent or a directory, so those strings are shared.
+    /// INDEX's sessions as (ID . PARENT), newest first, a parent's string
+    /// shared by its children.
     fn agent_outline(&mut self, index: &Index) -> Value {
-        let mut shared: HashMap<&str, Value> = HashMap::new();
+        let mut parents: HashMap<&str, Value> = HashMap::new();
         let mut rows = Vec::new();
         for row in index.outline() {
-            let [parent, cwd] = [&row.parent, &row.cwd].map(|text| {
-                text.as_deref().map_or(Value::NIL, |text| *shared.entry(text).or_insert_with(|| self.string(text)))
-            });
-            let last = row.last_time.map_or(Value::NIL, |time| self.float(time));
+            let parent = row.parent.as_deref().map_or(Value::NIL, |id| *parents.entry(id).or_insert_with(|| self.string(id)));
             let id = self.string(&row.id);
-            rows.push(self.vm.list_value(&[id, parent, cwd, last]));
+            rows.push(self.cons(id, parent));
         }
+        self.vm.list_value(&rows)
+    }
+
+    /// Each directory INDEX's sessions worked in, as (CWD . LAST-TIME).
+    fn agent_directories(&mut self, index: &Index) -> Value {
+        let rows: Vec<Value> = index.directories().into_iter().map(|(cwd, last)| {
+            let (cwd, last) = (self.string(cwd), self.float(last));
+            self.cons(cwd, last)
+        }).collect();
         self.vm.list_value(&rows)
     }
 

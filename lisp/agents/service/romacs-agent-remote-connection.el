@@ -324,10 +324,12 @@ one attempt waits at a time."
                                      (romacs-agent-remote--open source)))))))
 
 (defun romacs-agent-remote--rows-changed (client _changed _removed)
-  "CLIENT's list changed: its machine answers, so a connection that ends
-is tried again soon; the board shows it again when it shows that machine."
+  "CLIENT's list changed: the board shows it when it shows that machine.
+Once the list is whole its machine answers, and a connection that ends is
+tried again soon."
   (when-let* ((source (romacs-agent-remote--of client)))
-    (setf (romacs-agent-remote-delay source) romacs-agent-remote--retry-first)
+    (when (romacs-agent-client-revision client)
+      (setf (romacs-agent-remote-delay source) romacs-agent-remote--retry-first))
     (when (eq source romacs-agent-remote--source) (romacs-agent-board--refresh))))
 
 (add-hook 'romacs-agent-client-rows-functions #'romacs-agent-remote--rows-changed)

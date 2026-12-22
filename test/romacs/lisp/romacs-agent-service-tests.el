@@ -38,6 +38,7 @@ and `wait' waiting until its form holds (5 s at most)."
           (romacs-agent-client-rows-functions nil)
           (now (float-time)))
      (cl-letf (((symbol-function 'romacs-agent-index-outline) #'ignore)
+               ((symbol-function 'romacs-agent-index-directories) #'ignore)
                ((symbol-function 'romacs-agent-index-one) #'ignore))
        (cl-flet ((mk (id state &rest fields)
                    (apply #'romacs-agent-service-tests--make id state now fields)))
@@ -67,7 +68,7 @@ pages make, then what the next look at those loaded finds."
 
 (defun romacs-agent-service-tests--outline (rows)
   "The outline (`romacs-agent-index-outline') of store ROWS."
-  (mapcar (lambda (row) (list (nth 0 row) (nth 7 row) (nth 6 row) (nth 9 row))) rows))
+  (mapcar (lambda (row) (cons (nth 0 row) (nth 7 row))) rows))
 
 (defun romacs-agent-service-tests--raw (socket)
   "A raw connection to SOCKET whose lines are kept, in order, under its
@@ -327,6 +328,61 @@ rows sent already or not made yet: it ends with what a later reader gets."
         (maphash (lambda (id row) (should (equal (json-serialize row) (json-serialize (gethash id later))))) held)
         (should (= 2 (gethash "children" (gethash "p1" held))))
         (should (= 2 (gethash "children" (gethash "p2" held))))))))
+
+(ert-deftest romacs-agent-service-a-key-follows-a-parent-settled-while-paged ()
+  "A child's row sent, its parent settled before that one's own page: the
+child's key is told changed."
+  (romacs-agent-service-tests--with-lock-store
+    (romacs-agent-service-tests--write-manifest "p")
+    (romacs-agent-service-tests--write-manifest "k" "p")
+    ;; The child the newer one, so sent first.
+    (dolist (file (directory-files (expand-file-name "p" (romacs-agent--state-root)) t "json\\'"))
+      (set-file-times file 1000))
+    (romacs-agent-service-start socket)
+    (let* ((romacs-agent-service--page-time -1) (peer (romacs-agent-service-tests--lock-peer)) (first nil))
+      (setq romacs-agent-service--peers (list peer))
+      (let ((held (romacs-agent-service-tests--mirror
+                   peer
+                   (lambda (page rows)
+                     (when (= page 1)
+                       (setq first (gethash "id" (aref rows 0)))
+                       (romacs-agent-service-tests--write-manifest "p" nil -1)
+                       (romacs-agent-service--row romacs-agent-service--list "p")
+                       (romacs-agent-service--poll-store romacs-agent-service--generation))))))
+        (should (equal first "k"))
+        (dolist (id '("p" "k")) (should (equal (gethash "key" (gethash id held)) "settled")))))))
+
+(ert-deftest romacs-agent-service-a-row-made-before-any-reader-is-made-again ()
+  "A command answers with its session's row while nobody reads the list:
+the first reader's is made anew, with its children counted."
+  (romacs-agent-service-tests--with
+    (let ((lead (mk "lead" 'idle)))
+      (mk "kid" 'idle :options '(:parent "lead"))
+      (romacs-agent-service-start socket)
+      (romacs-agent-service--row-result "lead" t)
+      (setf (romacs-agent-title lead) "Later")
+      (romacs-agent--summary-stale "lead")
+      (let ((client (romacs-agent-client-connect socket)))
+        (should (wait (romacs-agent-client-revision client)))
+        (let ((row (gethash "lead" (romacs-agent-client-rows client))))
+          (should (equal (gethash "title" row) "Later"))
+          (should (= (gethash "children" row) 1)))))))
+
+(ert-deftest romacs-agent-service-refreshes-many-a-part-at-a-time ()
+  "More sessions changed than one refresh checks: the next ones tell the
+rest, each once."
+  (romacs-agent-service-tests--with
+    (let ((romacs-agent-service--refresh-most 2) (sessions (mapcar (lambda (i) (mk (format "s%d" i) 'idle)) (number-sequence 1 5))))
+      (romacs-agent-service-start socket)
+      (let ((client (romacs-agent-client-connect socket)) (told nil))
+        (should (wait (romacs-agent-client-revision client)))
+        (add-hook 'romacs-agent-client-rows-functions (lambda (_ changed _removed) (push changed told)))
+        (dolist (session sessions)
+          (setf (romacs-agent-title session) "Again")
+          (romacs-agent--changed session))
+        (should (wait (= (length (apply #'append told)) 5)))
+        (should (equal (mapcar #'length (reverse told)) '(2 2 1)))
+        (should (equal (sort (apply #'append told) #'string<) '("s1" "s2" "s3" "s4" "s5")))))))
 
 (ert-deftest romacs-agent-service-pages-a-list ()
   ;; A list over the reply's budget comes in pages of whole rows, at least
@@ -693,7 +749,7 @@ rows sent already or not made yet: it ends with what a later reader gets."
   "Return an RPC ready for a watch request."
   (romacs-agent-rpc-make nil (romacs-agent-service--peer-make :hello t)))
 
-(defun romacs-agent-service-tests--write-manifest (id &optional parent)
+(defun romacs-agent-service-tests--write-manifest (id &optional parent settled)
   "Write minimal ring manifest, host, and status for session ID under state root."
   (let* ((dir (expand-file-name id (romacs-agent--state-root)))
          (obj (romacs-mcp--object "id" id "harness" "claude" "seenSeq" 1))
@@ -701,6 +757,7 @@ rows sent already or not made yet: it ends with what a later reader gets."
          (status (romacs-mcp--object "state" "idle" "harness" "claude" "hostRun" "test-run" "seq" 1 "doneSeq" 1)))
     (when parent
       (puthash "options" (romacs-mcp--object "parent" parent) obj))
+    (when settled (puthash "settledSeq" settled obj))
     (make-directory dir t)
     (romacs-agent--write-json (expand-file-name "manifest.json" dir) obj)
     (romacs-agent--write-json (expand-file-name "host.json" dir) host)
@@ -858,6 +915,12 @@ itself."
           (should (equal (romacs-agent-service--project-of (expand-file-name "plain" root))
                          (expand-file-name "plain" root)))
           (should-not (romacs-agent-service--project-of (expand-file-name "gone" root)))
+          (let ((romacs-agent-service--project-of (make-hash-table :test #'equal)) (gone (expand-file-name "gone" root)))
+            (should-not (romacs-agent-service--project-kept gone 1.0))
+            (make-directory gone)
+            ;; Looked for again once a session worked there.
+            (should-not (romacs-agent-service--project-kept gone 1.0))
+            (should (equal (romacs-agent-service--project-kept gone 2.0) gone)))
           (should (equal (romacs-agent-service--project-of "/ssh:far:/srv/x") "/ssh:far:/srv/x")))
       (delete-directory root t))))
 

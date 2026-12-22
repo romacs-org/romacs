@@ -24,6 +24,7 @@
 (declare-function romacs--agent-rows-all "crates/romacs-vm/src/prims/agent_log.rs"
                   (root parent loaded &optional limit now))
 (declare-function romacs--agent-rows-outline "crates/romacs-vm/src/prims/agent_log.rs" (root &optional now))
+(declare-function romacs--agent-rows-directories "crates/romacs-vm/src/prims/agent_log.rs" (root &optional now))
 (declare-function romacs--agent-rows-named "crates/romacs-vm/src/prims/agent_log.rs"
                   (root kind name &optional now))
 (declare-function romacs--agent-rows-one "crates/romacs-vm/src/prims/agent_log.rs" (root id))
@@ -77,9 +78,13 @@ LIMIT, no more than that many."
    (romacs--agent-rows-all (romacs-agent--state-root) parent romacs-agent--sessions limit (romacs-agent-index--now))))
 
 (defun romacs-agent-index-outline ()
-  "Every recorded session, loaded or not, as (ID PARENT CWD LAST-TIME),
-newest first: what a view of them all starts from, before their rows."
+  "Every recorded session, loaded or not, as (ID . PARENT), newest first:
+what a view of them all starts from, before their rows."
   (romacs-agent-index--read (romacs--agent-rows-outline (romacs-agent--state-root) (romacs-agent-index--now))))
+
+(defun romacs-agent-index-directories ()
+  "Each directory recorded sessions worked in, as (CWD . LAST-TIME)."
+  (romacs-agent-index--read (romacs--agent-rows-directories (romacs-agent--state-root) (romacs-agent-index--now))))
 
 (defun romacs-agent-index-unloaded-sessions (&optional parent)
   "The `romacs-agent' records of `romacs-agent-index-unloaded' for PARENT."
