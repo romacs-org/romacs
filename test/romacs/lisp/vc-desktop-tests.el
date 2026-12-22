@@ -49,6 +49,8 @@ for it by what happens in its repository."
       (setq restored (gethash (plist-get record :id) buffers))
       (vc-desktop-tests--events root)
       (accept-process-output nil 0.02))
+    ;; Nor is it read twice when shown: it has nothing that could be stale.
+    (should-not (buffer-local-value 'vc-ops-stale restored))
     (should (eq (buffer-local-value 'major-mode restored) (plist-get record :mode)))
     (should (equal (buffer-local-value 'default-directory restored) root))
     (should (equal (plist-get (vc-desktop-tests--record restored) :misc) (plist-get record :misc)))

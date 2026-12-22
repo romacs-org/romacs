@@ -392,6 +392,8 @@ A write under way is never stopped; the read after one is, ending it."
   (when-let* ((file (and buffer-file-name (expand-file-name buffer-file-name))))
     (dolist (buffer vc-status--buffers)
       (when (and (buffer-live-p buffer)
+                 ;; One restored and not shown yet is read once it is.
+                 (buffer-local-value 'vc-change--change buffer)
                  (string-prefix-p (buffer-local-value 'default-directory buffer) file))
         (vc-ops-view-changed buffer)))))
 
