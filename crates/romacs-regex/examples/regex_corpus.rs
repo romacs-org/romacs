@@ -18,7 +18,7 @@ fn main() {
         if each { sum = 0; }
         let forward = way == "f";
         let mut at = if forward { 0 } else { text.len() };
-        while way != "c" {
+        if way != "c" { loop {
             let range = if forward { (text.len() - at).cast_signed() } else { -at.cast_signed() };
             let Some((_, r)) = re_search(&pattern, &text, at, range, &DefaultSyntaxLookup, 0) else { break };
             for (s, e) in r.start.iter().zip(&r.end) {
@@ -34,7 +34,7 @@ fn main() {
                 at = s - 1;
                 while text[at] & 0xC0 == 0x80 { at -= 1; }
             }
-        }
+        } }
         let overflow = take_matcher_error().is_some();
         sum = sum.wrapping_mul(31).wrapping_add(u64::from(overflow));
         if each { println!("{n} {sum}{}", if overflow { " overflow" } else { "" }); }

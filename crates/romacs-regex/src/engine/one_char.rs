@@ -73,7 +73,7 @@ impl<'a> Fold<'a> {
     }
 
     /// Whether a character past ASCII might fold into it.
-    fn from_wide(&self) -> bool {
+    fn takes_wide(&self) -> bool {
         self.table.table.is_some()
     }
 
@@ -93,7 +93,7 @@ impl<'a> Fold<'a> {
 /// The bytes that can begin a literal whose folded text starts with LEAD.
 pub(crate) fn literal_first(lead: u8, fold: Option<&Fold<'_>>) -> First {
     if lead < 0x80 {
-        First::new(Fold::ascii_of(fold, u32::from(lead)), fold.is_some_and(Fold::from_wide))
+        First::new(Fold::ascii_of(fold, u32::from(lead)), fold.is_some_and(Fold::takes_wide))
     } else {
         First::new(fold.map_or(0, |fold| fold.wide), true)
     }
@@ -126,7 +126,7 @@ impl Class {
         };
         let high = match &kind {
             Kind::Union(of) => of.iter().any(|class| class.first.has(0x80)),
-            Kind::Char(c) => *c >= 0x80 || fold.is_some_and(Fold::from_wide),
+            Kind::Char(c) => *c >= 0x80 || fold.is_some_and(Fold::takes_wide),
             _ => true,
         };
         let first = First::new(possible, high);

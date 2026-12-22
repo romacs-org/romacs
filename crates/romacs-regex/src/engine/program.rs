@@ -353,10 +353,10 @@ impl Program {
     fn number_states(&mut self) {
         let loops = counted_loops(&self.insts);
         let degree = in_degrees(&self.insts);
-        for pc in 0..self.insts.len() {
+        for (pc, &paths) in degree.iter().enumerate().take(self.insts.len()) {
             let after_bounded = pc > 0 && matches!(self.insts[pc - 1], Inst::Run { max: 1.., .. });
             let star = matches!(self.insts[pc], Inst::Run { max: 0, .. });
-            let joined = (degree[pc] > 1 || after_bounded) && !matches!(self.insts[pc], Inst::Fail);
+            let joined = (paths > 1 || after_bounded) && !matches!(self.insts[pc], Inst::Fail);
             let node = self.node(joined, pc, &loops);
             self.nodes.push(node);
             let node = self.node(star, pc, &loops);
