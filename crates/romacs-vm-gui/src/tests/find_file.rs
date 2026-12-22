@@ -79,20 +79,26 @@ fn find_file_new_file_noselect_and_dirty_identity() {
     );
 }
 
+/// Press KEYS as commands and answer the last one's outcome.
+fn press(vm: &mut romacs_vm::Vm, keys: &[i64]) -> Option<romacs_vm::CommandOutcome> {
+    let mut commands = command::Commands::default();
+    let mut presentation = presentation::Presentation::default();
+    let mut outcome = None;
+    for &code in keys {
+        outcome = presentation
+            .command(vm, &mut commands, CommandEvent::Character(code))
+            .unwrap();
+    }
+    outcome
+}
+
 #[test]
-fn find_file_interactive_completion_and_abort() {
+fn find_file_interactive_completion() {
     let fixture = Fixture::new("interactive");
     std::fs::write(fixture.root.join("completion λ.txt"), "visited\n").unwrap();
     let mut vm = fixture.vm();
     let seen = attach(&mut vm, "comp\t\r");
-    let mut commands = command::Commands::default();
-    let mut presentation = presentation::Presentation::default();
-    let mut outcome = None;
-    for code in [24, 6] {
-        outcome = presentation
-            .command(&mut vm, &mut commands, CommandEvent::Character(code))
-            .unwrap();
-    }
+    let outcome = press(&mut vm, &[24, 6]);
     assert!(
         outcome.as_ref().is_some_and(|o| o.signal.is_none()),
         "FIND_FILE_REAL_CXCF_DISPATCH: {outcome:?}"
@@ -109,7 +115,14 @@ fn find_file_interactive_completion_and_abort() {
         "FIND_FILE_RENDERED_PROMPT_AND_COMPLETION: {:?}",
         seen.borrow()
     );
-    vm.eval_source("(insert \"dirty\") (setq before-buffer (current-buffer) before-point (point) before-window (selected-window))").unwrap();
+}
+
+#[test]
+fn find_file_abort_preserves_the_document() {
+    let fixture = Fixture::new("abort");
+    std::fs::write(fixture.root.join("completion λ.txt"), "visited\n").unwrap();
+    let mut vm = fixture.vm();
+    vm.eval_source("(find-file \"completion λ.txt\") (insert \"dirty\") (setq before-buffer (current-buffer) before-point (point) before-window (selected-window))").unwrap();
     attach(&mut vm, "absent\u{7}");
     assert_eq!(
         printed(
@@ -134,27 +147,26 @@ fn find_file_interactive_completion_and_abort() {
     );
 }
 
-#[test]
-fn switch_buffer_native_entry_completion_history_cancel_and_programmatic() {
-    let fixture = Fixture::new("buffers");
+/// Two visited files: alpha, edited at its point, then beta, shown.
+fn two_buffers(fixture: &Fixture) -> romacs_vm::Vm {
     std::fs::write(fixture.root.join("alpha λ.txt"), "Alpha\n").unwrap();
     std::fs::write(fixture.root.join("beta.txt"), "Beta\n").unwrap();
     let mut vm = fixture.vm();
+    vm.eval_source("(find-file \"alpha λ.txt\") (goto-char 3) (insert \"dirty\") (setq alpha (current-buffer) alpha-point (point)) (find-file \"beta.txt\") (goto-char 2) (setq beta (current-buffer) beta-point (point))").unwrap();
+    vm
+}
+
+#[test]
+fn switch_buffer_native_entry_completes_and_preserves_the_buffer() {
+    let fixture = Fixture::new("buffers");
+    let mut vm = two_buffers(&fixture);
     assert_eq!(
         printed(&mut vm, "(key-binding [24 98])"),
         "switch-to-buffer",
         "BUFFER_SWITCH_PUBLIC_BINDING"
     );
-    vm.eval_source("(find-file \"alpha λ.txt\") (goto-char 3) (insert \"dirty\") (setq alpha (current-buffer) alpha-point (point)) (find-file \"beta.txt\") (goto-char 2) (setq beta (current-buffer) beta-point (point))").unwrap();
     let seen = attach(&mut vm, "alpha\t\r");
-    let mut commands = command::Commands::default();
-    let mut presentation = presentation::Presentation::default();
-    let mut outcome = None;
-    for code in [24, 98] {
-        outcome = presentation
-            .command(&mut vm, &mut commands, CommandEvent::Character(code))
-            .unwrap();
-    }
+    let outcome = press(&mut vm, &[24, 98]);
     assert!(
         outcome.as_ref().is_some_and(|o| o.signal.is_none()),
         "BUFFER_SWITCH_NATIVE_ENTRY: {outcome:?}"
@@ -172,11 +184,6 @@ fn switch_buffer_native_entry_completion_history_cancel_and_programmatic() {
         "BUFFER_SWITCH_COMPLETED_NAME: {:?}", seen.borrow()
     );
     assert_eq!(
-        printed(&mut vm, "(length buffer-name-history)"),
-        "1",
-        "BUFFER_SWITCH_HISTORY_RECORDED"
-    );
-    assert_eq!(
         printed(
             &mut vm,
             "(progn (switch-to-buffer beta) (list (eq beta (window-buffer (selected-window))) (= beta-point (point)) (buffer-modified-p)))"
@@ -184,6 +191,20 @@ fn switch_buffer_native_entry_completion_history_cancel_and_programmatic() {
         "(t t nil)",
         "BUFFER_SWITCH_PROGRAMMATIC_SHARED_DISPLAY_ENGINE"
     );
+}
+
+#[test]
+fn switch_buffer_history_is_recalled_and_outlasts_a_cancel() {
+    let fixture = Fixture::new("buffer-history");
+    let mut vm = two_buffers(&fixture);
+    attach(&mut vm, "alpha\t\r");
+    press(&mut vm, &[24, 98]);
+    assert_eq!(
+        printed(&mut vm, "(length buffer-name-history)"),
+        "1",
+        "BUFFER_SWITCH_HISTORY_RECORDED"
+    );
+    vm.eval_source("(switch-to-buffer beta)").unwrap();
     attach(&mut vm, "alpha\u{7}");
     assert_eq!(
         printed(
@@ -213,6 +234,52 @@ fn switch_buffer_native_entry_completion_history_cancel_and_programmatic() {
         std::fs::read_to_string(fixture.root.join("alpha λ.txt")).unwrap(),
         "Alpha\n"
     );
+}
+
+#[test]
+fn find_file_history_is_recalled_and_outlasts_a_cancel() {
+    let fixture = Fixture::new("history");
+    std::fs::create_dir(fixture.root.join("sub dir")).unwrap();
+    std::fs::write(fixture.root.join("sub dir/notes λ.txt"), "nested").unwrap();
+    let mut vm = fixture.vm();
+    vm.eval_source("(setq start (current-buffer))").unwrap();
+    attach(&mut vm, "sub\tno\t\r");
+    let visit = "(progn (call-interactively 'find-file) (buffer-string))";
+    assert_eq!(printed(&mut vm, visit), "\"nested\"", "FIND_FILE_NESTED_DIRECTORY_COMPLETION");
+    let history = printed(&mut vm, "file-name-history");
+    assert_eq!(printed(&mut vm, "(length file-name-history)"), "1", "FIND_FILE_HISTORY_RECORDED: {history}");
+    vm.eval_source("(switch-to-buffer start)").unwrap();
+    attach(&mut vm, "\u{1b}p\r");
+    assert_eq!(printed(&mut vm, visit), "\"nested\"", "FIND_FILE_HISTORY_RECALLED");
+    assert_eq!(printed(&mut vm, "file-name-history"), history, "FIND_FILE_HISTORY_DEDUPLICATED");
+    attach(&mut vm, "zz\u{7}");
+    assert_eq!(
+        printed(&mut vm, "(condition-case e (call-interactively 'find-file) (quit 'cancelled))"),
+        "cancelled"
+    );
+    assert_eq!(printed(&mut vm, "file-name-history"), history, "FIND_FILE_ABORT_DOES_NOT_ADD_HISTORY");
+}
+
+/// C-x C-s over a file another program wrote since the visit asks first:
+/// no keeps the disk's bytes and the edits, yes writes the edits.
+#[test]
+fn saving_over_an_external_write_asks_first() {
+    let fixture = Fixture::new("superseded");
+    let file = fixture.root.join("shared.txt");
+    std::fs::write(&file, "first\n").unwrap();
+    let mut vm = fixture.vm();
+    vm.eval_source("(find-file \"shared.txt\") (insert \"local \")").unwrap();
+    std::fs::write(&file, "external writer\n").unwrap();
+    let seen = attach(&mut vm, "no\r");
+    press(&mut vm, &[24, 19]);
+    assert!(seen.borrow().iter().any(|s| s.contains("Save anyway?")), "SUPERSESSION_ASKS: {:?}", seen.borrow());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "external writer\n", "REFUSAL_KEEPS_DISK");
+    assert_eq!(printed(&mut vm, "(list (buffer-string) (buffer-modified-p))"), "(\"local first\\n\" t)", "REFUSAL_KEEPS_EDITS");
+    attach(&mut vm, "yes\r");
+    let outcome = press(&mut vm, &[24, 19]);
+    assert!(outcome.as_ref().is_some_and(|o| o.signal.is_none()), "CONSENT_SAVES: {outcome:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "local first\n");
+    assert_eq!(printed(&mut vm, "(list (buffer-modified-p) (verify-visited-file-modtime))"), "(nil t)");
 }
 
 #[test]
