@@ -632,13 +632,19 @@ another machine's, listed for every view at once, always do."
                    (list :summaries (romacs-agent-summary nil source) :more 0))))
     (setq romacs-agent-board--more-sessions (plist-get listed :more)
           romacs-agent-board--unread (plist-get listed :unread))
-    (unless romacs-agent-index-held (romacs-agent-board--list-history))
+    (when (and (not romacs-agent-index-held) (romacs-agent-board--list-history))
+      (setq romacs-agent-board--listing nil))
     (romacs-agent-board--prepare
      (plist-get listed :summaries)
      (and (or (null scope)
               (and romacs-agent-board--settled
                    (or romacs-agent-board--all-history (zerop romacs-agent-board--more-sessions))))
-          (ignore-error romacs-agent-store-unread (romacs-agent-board-source-history source))))))
+          (romacs-agent-board--history source)))))
+
+(defun romacs-agent-board--history (source)
+  "SOURCE's transcripts, those of the listing before when only the view changed."
+  (or (and (eq (car romacs-agent-board--listing) source) (nth 6 romacs-agent-board--listing))
+      (ignore-error romacs-agent-store-unread (romacs-agent-board-source-history source))))
 
 (defun romacs-agent-board--listing (source)
   "Return the current listing from SOURCE, made once after a change."

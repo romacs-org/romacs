@@ -19,6 +19,8 @@
 (require 'romacs-agent-history-read)
 (require 'romacs-agent-source)
 
+(declare-function romacs--release-claim "crates/romacs-vm/src/prims/turn_claims.rs" (buffer))
+
 (defvar romacs-agent-board-source romacs-agent-log-local
   "Whose sessions the board shows and opens: this editor's or a remote's.")
 
@@ -41,15 +43,18 @@
   "Whether the board paints what is held rather than wait for the store."
   (not noninteractive))
 
+(defun romacs-agent-board--history-p ()
+  "Whether the view shown lists this machine's transcripts."
+  (and romacs-agent-board--settled (romacs-agent-log-local-source-p romacs-agent-board-source)))
+
 (defun romacs-agent-board--history-wanted-p ()
   "Whether the view shown has transcripts to be listed."
-  (and romacs-agent-board--settled romacs-agent-board--history-stale
-       (romacs-agent-log-local-source-p romacs-agent-board-source)))
+  (and romacs-agent-board--history-stale (romacs-agent-board--history-p)))
 
 (defun romacs-agent-board--reading-p ()
   "Whether what the board shows is still being read."
   (or (eq romacs-agent-board--unread 'reading)
-      (and (romacs-agent-board--history-wanted-p) (not romacs-agent-board--history-listed))))
+      (and (not romacs-agent-board--history-listed) (romacs-agent-board--history-p))))
 
 (defun romacs-agent-board--list-history ()
   "List the transcripts the current board wants; non-nil when that changed
@@ -82,12 +87,14 @@ REDRAW in it when that, or what was read meanwhile, changed it."
 (defun romacs-agent-board--know (buffer redraw)
   "Wait for the store, load the sessions recorded since the last look, and
 list the transcripts the board BUFFER wants, calling REDRAW there after
-each that showed more: what was read waits for no session to load."
+each that showed more: what was read waits for no session to load.  The
+board drawn is no longer this turn's, which holds up no key as it waits."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer (setq romacs-agent-board--know-timer nil))
     (cl-flet ((draw-if (changed)
                 (when (romacs-agent-board--buffer-p buffer)
-                  (with-current-buffer buffer (when (funcall changed) (funcall redraw))))))
+                  (with-current-buffer buffer (when (funcall changed) (funcall redraw)))
+                  (romacs--release-claim buffer))))
       (ignore-error romacs-agent-store-unread (romacs-agent-index-compare t))
       (draw-if (lambda () romacs-agent-board--unread))
       (let ((loaded (hash-table-count romacs-agent--sessions)))

@@ -32,7 +32,7 @@ fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
     text(&mut vm, "(setq loaded (make-hash-table :test #'equal))");
     let forms = [
         all(&held),
-        named(&format!("(car (cdr (romacs--agent-rows-window {held:?} loaded 2)))")),
+        named(&format!("(car (cdr (romacs--agent-rows-window {held:?} (list loaded) 2)))")),
         format!("(car (romacs--agent-rows-since {held:?} 0))"),
         format!("(romacs--agent-rows-requested {held:?} nil \"r\" loaded)"),
     ];
@@ -42,7 +42,7 @@ fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
         assert!(matches!(step, Step::Waiting(_)), "{form} parked its turn: {step:?}");
         waits.push((TurnId(n), step));
     }
-    assert_eq!(text(&mut vm, &format!("(romacs--agent-rows-window {held:?} loaded 2 nil t)")), "t", "told now");
+    assert_eq!(text(&mut vm, &format!("(romacs--agent-rows-window {held:?} (list loaded) 2 nil t)")), "t", "told now");
     assert_eq!(text(&mut vm, &format!("(nth 0 (romacs--agent-rows-one {held:?} \"bb000002\"))")), "\"bb000002\"");
     assert_eq!(text(&mut vm, &format!("(integerp (romacs--agent-rows-place {held:?}))")), "t");
     assert_eq!(vm.resume_turn(TurnId(5), Woke::Quit).unwrap(), Step::Done);
@@ -67,7 +67,7 @@ fn a_held_answer_is_the_last_look_s_until_the_store_is_read_again() {
     corpus(&held);
     let mut vm = vm();
     text(&mut vm, "(setq loaded nil)");
-    let window = |now: &str| format!("(let ((w (romacs--agent-rows-window {held:?} loaded nil 'all {now}))) \
+    let window = |now: &str| format!("(let ((w (romacs--agent-rows-window {held:?} (list loaded) nil 'all {now}))) \
                                       (if (consp w) (list (length (car (cdr w))) (car (nthcdr 7 w))) w))");
     assert_eq!(text(&mut vm, &window("'held")), "t", "nothing yet");
     let step = asking(&mut vm, 1, "rows", &all(&held));

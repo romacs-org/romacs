@@ -64,10 +64,13 @@ pub(crate) struct Store {
     /// Changes were missed: nothing is answered until it is looked at again.
     pub(super) lost: bool,
     reading: Option<Reading>,
-    /// When the last look began, and the clock at the first.
-    pub(super) looked: Option<std::time::Instant>,
+    /// When the last look began.
+    looked: Option<std::time::Instant>,
+    /// When it was over: a slow one stands as long as any.
+    pub(super) seen: Option<std::time::Instant>,
     /// When a view last asked for a look where the store is not watched.
     wanted: Option<std::time::Instant>,
+    /// The clock when the first look began.
     first: i64,
     pub(super) hosts_at: Option<std::time::Instant>,
     /// The sessions read, for a test to count.
@@ -186,7 +189,7 @@ impl Store {
     fn current(&self, since: Option<std::time::Instant>, age: Duration) -> bool {
         self.index.is_some() && !self.lost
             && (self.feed.is_some()
-                || self.looked.is_some_and(|looked| looked.elapsed() < age && since.is_none_or(|since| looked >= since)))
+                || (self.seen.is_some_and(|seen| seen.elapsed() < age) && since.is_none_or(|since| self.looked >= Some(since))))
     }
 
     fn start(&mut self, inline: bool) -> io::Result<()> {
@@ -222,11 +225,13 @@ impl Store {
                 #[cfg(test)]
                 self.reads.extend(scan.read.iter().map(|(id, _)| id.clone()));
                 self.feed = scan.feed.take();
-                index.absorb(scan, fresher);
+                // Watched, whatever moved since it was read is told next.
+                let none = HashSet::new();
+                index.absorb(scan, if self.feed.is_some() { &none } else { fresher });
             }
             (Look::Again(_), None) => return,
         }
-        (self.looked, self.lost) = (Some(began), false);
+        (self.looked, self.seen, self.lost) = (Some(began), Some(crate::host::monotonic()), false);
     }
 
     /// Read again what was written since the last question, and end what a

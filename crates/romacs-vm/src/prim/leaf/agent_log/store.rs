@@ -4,14 +4,14 @@
 //! but for a prefix's ids, which the names and a stat for each match tell.
 use super::super::Kind;
 use super::{Fault, Leaf, Next, Out, Result, Scanned, Step, Value, gated, number, rows};
-use rows::index::{Group, Index, Name, State, Store, Term, queue_behind};
+use rows::index::{Beside, Group, Index, Name, State, Store, Term, queue_behind};
 use rows::{IdQuery, Prefixes};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub(crate) enum Query {
-    /// The first of a group that a filter's words match.
-    Window(Group, usize, Vec<Term>),
+    /// The first of a group that a filter's words match, with those busy.
+    Window(Group, usize, Vec<Term>, HashSet<String>),
     /// The newest of a parent's children, or of every session.
     Rows(Option<String>, usize),
     Named(Name, String),
@@ -55,7 +55,7 @@ fn at_most(limit: Value) -> Result<usize> {
 pub(super) fn failed(error: &std::io::Error) -> Fault { Fault::Error(format!("Agent rows: {error}")) }
 
 impl Leaf<'_> {
-    pub(crate) fn agent_rows_window(&mut self, root: Value, skip: Value, limit: Value, [group, now, words]: [Value; 3]) -> Next {
+    pub(crate) fn agent_rows_window(&mut self, root: Value, beside: Value, limit: Value, [group, now, words]: [Value; 3]) -> Next {
         let group = match self.symbol_name_ref(group)? {
             "nil" => Group::Open,
             "settled" => Group::Settled,
@@ -68,7 +68,11 @@ impl Leaf<'_> {
         let wait = self.agent_rows_wait(now)?;
         let words = self.list_elements(words)?.into_iter()
             .map(|word| Ok(Term::from(self.string_text(word)?.as_str()))).collect::<Result<_>>()?;
-        self.agent_ask(root, Query::Window(group, at_most(limit)?, words), skip, wait)
+        let (loaded, busy) = if beside == Value::NIL { (Value::NIL, Value::NIL) } else {
+            self.pair(beside).ok_or(Fault::Wrong("consp", beside))?
+        };
+        let busy = self.agent_rows_ids_of(busy)?;
+        self.agent_ask(root, Query::Window(group, at_most(limit)?, words, busy), loaded, wait)
     }
 
     pub(crate) fn agent_rows_all(&mut self, root: Value, parent: Value, skip: Value, limit: Value, now: Value) -> Next {
@@ -211,8 +215,9 @@ impl Leaf<'_> {
 
     fn agent_answer_from(&mut self, index: &Index, query: &Query, skip: Value, behind: &str) -> Out {
         match query {
-            Query::Window(group, limit, words) => {
-                let window = index.window(*group, *limit, words, &self.agent_rows_exclude(skip)?);
+            Query::Window(group, limit, words, busy) => {
+                let beside = Beside { loaded: self.agent_rows_ids_of(skip)?, busy: busy.clone() };
+                let window = index.window(*group, *limit, words, &beside);
                 let rows = self.agent_rows_list(&window.rows)?;
                 let behind = self.intern(behind);
                 Ok(self.plist(&[(":rows", rows), (":more", number(window.more as u64)?),
@@ -264,7 +269,7 @@ impl Leaf<'_> {
     /// Whether SKIP, a list of ids or a table, has an id. A table is asked
     /// for the few matched, not read: it may hold every session loaded.
     fn agent_rows_skips(&mut self, skip: Value) -> Result<impl FnMut(&str) -> bool> {
-        let listed = if self.kind(skip) == Kind::HashTable { None } else { Some(self.agent_rows_exclude(skip)?) };
+        let listed = if self.kind(skip) == Kind::HashTable { None } else { Some(self.agent_rows_ids_of(skip)?) };
         Ok(move |id: &str| {
             if let Some(ids) = &listed { return ids.contains(id); }
             let key = self.string(id);

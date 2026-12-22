@@ -1,1 +1,1 @@
-Agent session rows: romacs--agent-rows-window takes a filter's words, has the settled roots as a group, orders the others by how urgent they are and counts what it leaves out; romacs--agent-rows-compare has an unwatched store looked at now.
+Agent session rows: romacs--agent-rows-window takes a filter's words and the sessions busy through others, has the settled roots as a group, orders the others by how urgent they are and counts what it leaves out; romacs--agent-rows-compare has an unwatched store looked at now.

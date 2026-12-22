@@ -14,7 +14,7 @@ mod store;
 mod view;
 use scan::{Known, Read, Scan, Stamps};
 pub(crate) use store::{State, Store, queue_behind};
-pub(crate) use view::Term;
+pub(crate) use view::{Beside, Term};
 
 /// A row's time as a key that sorts as the time does.
 fn time_key(time: Option<f64>) -> i64 {

@@ -58,24 +58,26 @@ fn agent_journal_inputs(cx, path: Value, ids: Value) {
 // current with what any process writes. Until it is read, the caller's turn
 // waits parked, and C-g ends its wait; a turn that cannot park gets t.
 
-// (romacs--agent-rows-window ROOT LOADED LIMIT &optional GROUP NOW WORDS):
+// (romacs--agent-rows-window ROOT BESIDE LIMIT &optional GROUP NOW WORDS):
 // return (:rows ROWS :more MORE :total N :stale STALE), ROWS the LIMIT first
-// of GROUP (every one for nil), newest first, but for the keys of LOADED, a
-// table or a list. GROUP is nil for the root sessions not settled, of which
-// the most urgent and then the newest are first, or for the newest of others
-// `settled', `roots', settled or not, `delegated', `active', those at work
-// or asking, or `all'. Of roots, ROWS has every session waiting on the user,
-// and those above it, too. WORDS, strings, are what GROUP's sessions must
-// each hold in their title, directory, provider or model, in any case;
-// `parent:ID' there lists ID's children instead of roots. The settled, and
-// those WORDS choose, come with what is open under them. MORE is how many
-// were left out, N how many GROUP has besides LOADED, whatever the WORDS.
-// With NOW, get t rather than wait, unless NOW is `held': then the answer
-// is as the store was last read, STALE being `reading' if it is being read
-// again and `comparing' if it is looked at for changes meanwhile, else nil.
+// of GROUP (every one for nil), newest first. BESIDE is (LOADED . BUSY), each
+// a list of ids or a table by them: those left out, and those not loaded that
+// wait on a worker, which no file of theirs says. GROUP is nil for the root
+// sessions not settled, of which the most urgent and then the newest are
+// first, or for the newest of others `settled', `roots', settled or not,
+// `delegated', `active', those at work or asking, or `all'. Of roots, ROWS has
+// every session waiting on the user or busy, and those above it, too. WORDS,
+// strings, are what GROUP's sessions must each hold in their title, directory,
+// provider or model, in any case; `parent:ID' there lists ID's children
+// instead of roots. The settled, and those WORDS choose, come with what is
+// open under them. MORE is how many were left out, N how many GROUP has
+// besides LOADED, whatever the WORDS. With NOW, get t rather than wait, unless
+// NOW is `held': then the answer is as the store was last read, STALE being
+// `reading' if it is being read again and `comparing' if it is looked at for
+// changes meanwhile, else nil.
 defsubr! { name = "romacs--agent-rows-window", gnu = "romacs:agent-log", effect = Global,
-fn agent_rows_window(cx, root: Value, loaded: Value, limit: Value; optional group: Value, now: Value, words: Value) -> Next {
-    cx.agent_rows_window(root, loaded, limit, [group, now, words])
+fn agent_rows_window(cx, root: Value, beside: Value, limit: Value; optional group: Value, now: Value, words: Value) -> Next {
+    cx.agent_rows_window(root, beside, limit, [group, now, words])
 }}
 
 // (romacs--agent-rows-compare ROOT &optional WAIT): where the files under

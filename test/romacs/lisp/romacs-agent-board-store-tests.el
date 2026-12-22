@@ -254,6 +254,46 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (should (member "old" (romacs-agent-board-store-tests--ids)))
     (should-not (romacs-agent-board--reading-p))))
 
+(ert-deftest romacs-agent-board-store-reads-on-with-the-board-let-go ()
+  "What it waits for next holds up no key of the board it drew."
+  (romacs-agent-board-store-tests--with
+    (let ((ours nil) (waits 0) (redraw (symbol-function 'romacs-agent-board--redraw)))
+      (cl-letf (((symbol-function 'romacs-agent-board--redraw) (lambda (&rest args) (setq ours t) (apply redraw args)))
+                ((symbol-function 'romacs--release-claim)
+                 (lambda (buffer) (should (eq buffer (current-buffer))) (setq ours nil)))
+                ((symbol-function 'romacs-agent-history-list)
+                 (lambda ()
+                   (cl-incf waits)
+                   (should-not ours)
+                   ;; A key meanwhile draws a board that still says it reads.
+                   (setq romacs-agent-board--words '("none"))
+                   (funcall redraw)
+                   (should (string-search "reading" header-line-format))
+                   (should-not (string-search "Nothing is settled" (buffer-string))))))
+        (setq unread t new (lambda () (cl-incf waits) (should-not ours)))
+        (romacs-agent-board--show)
+        (setq romacs-agent-board--settled t)
+        (romacs-agent-board-store-tests--after-paint)
+        (should (= waits 2))
+        (should-not ours)
+        (should (string-search "Nothing is settled" (buffer-string)))))))
+
+(ert-deftest romacs-agent-board-store-a-filter-key-reads-no-transcript-again ()
+  (romacs-agent-board-store-tests--with
+    (setq listed (list '(:path "/t/one.jsonl" :id "o" :harness claude :title "First one" :cwd "/p/" :mtime 1e9)))
+    (romacs-agent-board--show)
+    (romacs-agent-board-toggle-settled)
+    (romacs-agent-board-store-tests--after-paint)
+    (let ((read 0) (items (symbol-function 'romacs-agent-history-items)))
+      (cl-letf (((symbol-function 'romacs-agent-history-items) (lambda (&rest args) (cl-incf read) (apply items args))))
+        (dolist (word '("f" "fi" "first"))
+          (setq romacs-agent-board--words (list word))
+          (romacs-agent-board--redraw)
+          (should (equal (romacs-agent-board-store-tests--ids) '("/t/one.jsonl"))))
+        (should (= read 0))
+        (romacs-agent-board--revert)
+        (should (= read 1))))))
+
 (ert-deftest romacs-agent-board-store-opening-and-refreshing-look-for-changes ()
   "Where the system tells of none, an event does not."
   (romacs-agent-board-store-tests--with

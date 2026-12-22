@@ -45,13 +45,12 @@ pub(super) fn opened(root: &Path) -> Store {
     store
 }
 
-pub(super) fn none() -> HashSet<String> { HashSet::new() }
 
 pub(super) fn listed(rows: Vec<SessionRow>) -> Vec<String> { rows.into_iter().map(|row| row.id).collect() }
 
 fn window(store: &mut Store, root: &Path, limit: usize) -> Vec<String> {
     ready(store, root);
-    listed(store.index().unwrap().window(Group::Open, limit, &[], &none()).rows)
+    listed(store.index().unwrap().window(Group::Open, limit, &[], &Beside::default()).rows)
 }
 
 fn children(store: &mut Store, root: &Path, parent: &str) -> Vec<String> {
@@ -217,7 +216,7 @@ fn a_lost_or_absent_feed_compares_and_reads_only_what_moved() {
     assert_eq!(requested(&mut store, root, Some("s01"), "ask-s06").as_deref(), Some("s06"), "none is said only of a look since");
     store.feed = None;
     manifest(root, "s07", "claude", Some("s01"), None);
-    store.looked = Instant::now().checked_sub(Duration::from_mins(1));
+    store.seen = Instant::now().checked_sub(Duration::from_mins(1));
     assert_eq!(children(&mut store, root, "s01"), ["s07", "s06", "s05"], "too old to answer from");
     assert!(store.reads.iter().all(|id| ["s05", "s06", "s07"].contains(&id.as_str())), "{:?}", store.reads);
 }
@@ -276,15 +275,15 @@ fn a_window_holds_what_waits_the_sessions_above_it_and_the_newest_roots() {
     let mut store = opened(root);
     assert_eq!(window(&mut store, root, 2), ["r5", "r4", "r3", "child"]);
     let index = store.index().unwrap();
-    let skip = ["r4", "child", "unknown"].map(str::to_owned).into();
+    let skip = Beside { loaded: ["r4", "child", "unknown"].map(str::to_owned).into(), ..Beside::default() };
     let skipped = |group, limit| { let w = index.window(group, limit, &[], &skip); (listed(w.rows).join(" "), w.more, w.total) };
     assert_eq!(skipped(Group::Open, 2), ("r3 r2".into(), 2, 4));
     assert_eq!(skipped(Group::Roots, 2), ("r5 r3".into(), 3, 5));
     assert_eq!(skipped(Group::All, 2), ("r5 r3".into(), 4, 6));
     assert_eq!(skipped(Group::Delegated, 2), ("quiet".into(), 0, 1));
     assert_eq!(skipped(Group::Active, 2), (String::new(), 0, 0));
-    assert_eq!(index.window(Group::Open, 5, &[], &none()).more, 0);
-    assert_eq!(listed(index.rows(None, 3, |id| skip.contains(id))), ["r5", "r3", "r2"]);
+    assert_eq!(index.window(Group::Open, 5, &[], &Beside::default()).more, 0);
+    assert_eq!(listed(index.rows(None, 3, |id| skip.loaded.contains(id))), ["r5", "r3", "r2"]);
     assert!(index.row("quiet").unwrap().owed);
     let ids = |prefixes: Option<&[&str]>, unrecorded| {
         let prefixes = prefixes.map(|texts| super::super::Prefixes::new(texts.iter().map(ToString::to_string).collect()));
@@ -327,7 +326,7 @@ fn a_kept_index_says_what_a_new_one_does() {
         let (kept, anew) = (store.index().unwrap(), fresh.index().unwrap());
         assert_eq!(kept.rows(None, 30, |_| false), anew.rows(None, 30, |_| false), "step {step}");
         for group in [Group::All, Group::Open, Group::Settled, Group::Roots, Group::Delegated] {
-            let window = |index: &Index| { let w = index.window(group, 4, &[], &none()); (w.rows, w.more, w.total) };
+            let window = |index: &Index| { let w = index.window(group, 4, &[], &Beside::default()); (w.rows, w.more, w.total) };
             assert_eq!(window(kept), window(anew), "step {step}: {group:?}");
         }
         for n in 0..24 {

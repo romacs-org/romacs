@@ -231,7 +231,7 @@ impl Leaf<'_> {
     }
 
     /// The ID strings of a Lisp list, or a table's keys.
-    fn agent_rows_exclude(&self, value: Value) -> Result<HashSet<String>> {
+    fn agent_rows_ids_of(&self, value: Value) -> Result<HashSet<String>> {
         if value == Value::NIL {
             return Ok(HashSet::new());
         }

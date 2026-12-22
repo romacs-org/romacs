@@ -32,12 +32,14 @@
                    :parent (and (> n 2) (zerop (random 2))
                                 ;; Some deeper; now and then one no store has.
                                 (romacs-agent-test-index-id (if (zerop (random 9)) 999 (random (min n (if (zerop (random 2)) 3 12))))))
-                   :title (romacs-agent-index-window-tests--any "Fix parser" "fix ΚΌΣΜΟΣ" "κόσμος φωσφόρος" "ΦΩΣ parent:tips" "Other")))
+                   :title (romacs-agent-index-window-tests--any "Fix parser" "fix ΚΌΣΜΟΣ" "κόσμος φωσφόρος" "ΦΩΣ parent:tips" "ΦΩΣ.old" "Other")))
          (id (romacs-agent-id session)) (owed (expand-file-name (format "marks/%s.owed" id) root)))
     ;; Its file may still say when it was to resume.
     (when (zerop (random 6)) (romacs-agent--manifest-put session "resumeAt" 1700009999.0))
     (if (zerop (random 5)) (write-region "" nil owed nil 'silent) (delete-file owed))
-    (if (zerop (random 5)) (puthash id session romacs-agent--sessions) (remhash id romacs-agent--sessions))))
+    (if (zerop (random 5)) (puthash id session romacs-agent--sessions) (remhash id romacs-agent--sessions))
+    ;; Some not loaded wait on a worker that is.
+    (romacs-agent-ui--put-unloaded-waiting id (and (not (gethash id romacs-agent--sessions)) (zerop (random 9))))))
 
 (defun romacs-agent-index-window-tests--change (root count)
   "Write some of the COUNT sessions of ROOT anew, remove one and add one."
@@ -47,7 +49,8 @@
       (romacs-agent-index-window-tests--seed root n)))
   (let ((id (romacs-agent-test-index-id (1- count))))
     (delete-directory (expand-file-name id root) t)
-    (remhash id romacs-agent--sessions))
+    (remhash id romacs-agent--sessions)
+    (romacs-agent-ui--put-unloaded-waiting id nil))
   (romacs-agent-index-window-tests--seed root count))
 
 (defun romacs-agent-index-window-tests--threads (rows quiet)
@@ -70,15 +73,33 @@ unloaded roots, or with nil every one; the number left out is the cdr."
       (cons (romacs-agent-index-window-tests--threads (romacs-list-shown-rows) (or settled words))
             romacs-agent-board--more-sessions))))
 
+(defun romacs-agent-index-window-tests--always (every)
+  "The ids of EVERY session's summaries a view shows whatever its limit: the
+loaded, and those that wait on the user or a worker with all above them."
+  (let ((parents (make-hash-table :test #'equal)) (always (hash-table-keys romacs-agent--sessions)))
+    (dolist (summary every) (puthash (romacs-agent-summary-id summary) (romacs-agent-summary-parent summary) parents))
+    (dolist (summary every)
+      (let ((id (romacs-agent-summary-id summary)) (climbed nil))
+        (when (and (not (gethash id romacs-agent--sessions))
+                   (or (gethash id romacs-agent-ui--unloaded-waiting)
+                       (and (not (eql (romacs-agent-summary-settled-seq summary) -1))
+                            (or (romacs-agent-summary-failed summary)
+                                (memq (romacs-agent-summary-state summary) '(starting running waiting-approval))))))
+          (while (and id (not (member id climbed)) (not (gethash id romacs-agent--sessions)))
+            (push id climbed)
+            (setq id (gethash id parents)))
+          (setq always (append climbed always)))))
+    always))
+
 (defun romacs-agent-index-window-tests--page (full always limit)
   "FULL's rows a window of LIMIT shows: those of ALWAYS and the first LIMIT others."
   (cl-loop for row in full
-           when (or (assoc (car row) always) (>= (cl-decf limit) 0)) collect row))
+           when (or (member (car row) always) (>= (cl-decf limit) 0)) collect row))
 
 (defconst romacs-agent-index-window-tests--views
   (cl-loop for settled in '(nil t) append
            (mapcar (lambda (words) (cons settled words))
-                   `(nil ("fix") ("κόσμος") ("κόσμοσ") ("φωσ") ("φως") ("Parent:tips") ("FIX" "codex")
+                   `(nil ("fix") ("κόσμος") ("κόσμοσ") ("φωσ") ("φως") ("φως.old") ("Parent:tips") ("FIX" "codex")
                          ("parent:none") (,(concat "parent:" (romacs-agent-test-index-id 1)) "fix")
                          ,@(cl-loop for n below 6 collect (list (concat "parent:" (romacs-agent-test-index-id n)))))))
   "The views compared, as (SETTLED . WORDS).")
@@ -97,14 +118,13 @@ unloaded roots, or with nil every one; the number left out is the cdr."
     (make-symbolic-link (directory-file-name root) other t)
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent--state-root) (lambda () (file-name-as-directory other))))
-          (let ((every (romacs-agent-summary nil)))
+          (let* ((every (romacs-agent-summary nil)) (always (romacs-agent-index-window-tests--always every)))
             (pcase-dolist (`((,settled . ,words) . ,drawn) pages)
               (ert-info ((format "settled %s, words %S" settled words))
                 (let ((full (romacs-agent-index-window-tests--threads
-                             (romacs-agent-board-rows every nil (list :settled settled :words words)) (or settled words)))
-                      (always (cadr (assq 0 drawn))))
+                             (romacs-agent-board-rows every nil (list :settled settled :words words)) (or settled words))))
                   (dolist (limit '(nil 99)) (should (equal (alist-get limit drawn) (cons full 0))))
-                  (dolist (limit '(1 3))
+                  (dolist (limit '(0 1 3))
                     (let ((page (romacs-agent-index-window-tests--page full always limit)))
                       (should (equal (alist-get limit drawn) (cons page (- (length full) (length page))))))))))))
       (delete-file other))))

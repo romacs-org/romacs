@@ -1,4 +1,4 @@
-use super::super::tests::{listed, manifest, none, opened, publish, status};
+use super::super::tests::{listed, manifest, opened, publish, status};
 use super::super::{Group, State, Store};
 use super::*;
 use serde_json::{Value as Json, json};
@@ -23,10 +23,12 @@ impl Sessions {
     fn store(&self) -> Store { opened(self.0.path()) }
 }
 
+fn loaded(ids: &[&str]) -> Beside { Beside { loaded: ids.iter().map(|id| (*id).to_owned()).collect(), ..Beside::default() } }
+
 /// The ids of the first LIMIT of GROUP that WORDS match beside SKIP, and how many were left out.
 fn ask(store: &Store, skip: &[&str], group: Group, limit: usize, words: &[&str]) -> (String, usize) {
     let words: Vec<Term> = words.iter().map(|word| Term::from(*word)).collect();
-    let window = store.index().unwrap().window(group, limit, &words, &skip.iter().map(|id| (*id).to_owned()).collect());
+    let window = store.index().unwrap().window(group, limit, &words, &loaded(skip));
     (listed(window.rows).join(" "), window.more)
 }
 
@@ -104,6 +106,19 @@ fn attention_comes_with_its_ancestors_beside_the_window() {
     assert_eq!(ask(&store, &[], Group::Open, 1, &[]), is("open3 asks mid top", 3));
     // One loaded elsewhere is left to it, and ends the walk.
     assert_eq!(ask(&store, &["mid"], Group::Open, 1, &[]), is("open3 asks", 3));
+    // One that waits on a loaded worker is named: no file of its own says so.
+    let busy = |id: &str| store.index().unwrap().window(Group::Open, 1, &[], &Beside { busy: HashSet::from([id.to_owned()]), ..Beside::default() });
+    let window = busy("open0");
+    assert_eq!((listed(window.rows).join(" "), window.more), is("open3 open0 asks mid top", 2));
+    assert_eq!(listed(busy("gone").rows).join(" "), "open3 asks mid top");
+}
+
+/// As `downcase': Unicode's rule has no word end before a dot and a letter.
+#[test]
+fn a_capital_sigma_is_lowered_by_the_word_it_ends() {
+    for (text, lowered) in [("ΦΆΚΕΛΟΣ.old", "φάκελος.old"), ("ΟΣ_Σ ΣΟΣ", "ος_σ σος"), ("ΣΣ1 ΑΣ", "σσ1 ας"), ("PLAIN Ä", "plain ä")] {
+        assert_eq!(lower(text), lowered);
+    }
 }
 
 /// A settled thread comes with what is open under it: all but the settled,
@@ -128,17 +143,26 @@ fn a_settled_root_comes_with_what_is_open_under_it() {
     let mut store = opened(root);
     assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
     let index = store.index().unwrap();
-    let ids = |group, words: &[Term], skip: &HashSet<String>| {
+    let ids = |group, words: &[Term], skip: &Beside| {
         let mut ids = listed(index.window(group, usize::MAX, words, skip).rows);
         ids.sort();
         ids
     };
-    assert_eq!(ids(Group::Settled, &[], &none()), ["over", "over-asks", "over-deep", "over-done", "over-owes", "over-unstarted"]);
-    assert_eq!(ids(Group::Open, &[Term::from("kept")], &none()), ["kept", "kept-done", "over", "over-asks", "over-deep", "over-done", "over-owes", "over-unstarted"]);
-    assert_eq!(ids(Group::Open, &[Term::from("parent:over")], &none()), ["over", "over-asks", "over-deep", "over-done", "over-owes", "over-unstarted"]);
-    assert_eq!(ids(Group::Active, &[], &none()), ["over-asks", "over-runs"], "settled or not");
-    let rows = ids(Group::Settled, &[], &HashSet::from(["over-loaded".to_owned()]));
+    assert_eq!(ids(Group::Settled, &[], &loaded(&[])), ["over", "over-asks", "over-deep", "over-done", "over-owes", "over-unstarted"]);
+    assert_eq!(ids(Group::Open, &[Term::from("kept")], &loaded(&[])), ["kept", "kept-done", "over", "over-asks", "over-deep", "over-done", "over-owes", "over-unstarted"]);
+    assert_eq!(ids(Group::Open, &[Term::from("parent:over")], &loaded(&[])), ["over", "over-asks", "over-deep", "over-done", "over-owes", "over-unstarted"]);
+    assert_eq!(ids(Group::Active, &[], &loaded(&[])), ["over-asks", "over-runs"], "settled or not");
+    let rows = ids(Group::Settled, &[], &loaded(&["over-loaded"]));
     assert!(rows.contains(&"over-waits".to_owned()) && !rows.contains(&"over-loaded".to_owned()), "above a loaded one: {rows:?}");
+    // What ended well under the settled is done, but not one that waits on
+    // a worker, nor then what ended under it.
+    let busy = Beside { busy: HashSet::from(["over-done".to_owned()]), ..Beside::default() };
+    fs::remove_dir_all(root.join("over-asks")).unwrap();
+    let mut store = opened(root);
+    assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
+    let index = store.index().unwrap();
+    let under = |beside| listed(index.window(Group::Settled, usize::MAX, &[], beside).rows).contains(&"over-deep".to_owned());
+    assert_eq!((under(&loaded(&[])), under(&busy)), (false, true));
 }
 
 #[test]
