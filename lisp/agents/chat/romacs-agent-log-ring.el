@@ -130,7 +130,7 @@ what a subagent did in this page is under its call here too."
 (defun romacs-agent-log-ring--after (first end)
   "The seq a page ending at END reads after, of a ring holding FIRST on;
 nil when it reads all that is before END."
-  (let ((after (- end romacs-agent-log-ring-records)))
+  (let ((after (- end (max 1 romacs-agent-log-ring-records))))
     (and (integerp first) (<= first after) after)))
 
 (defun romacs-agent-log-ring-holds-p (snap seq)

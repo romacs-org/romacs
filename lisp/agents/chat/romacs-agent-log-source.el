@@ -569,12 +569,13 @@ refreshes up to twice."
         (romacs-agent-log--replay-ring session records running)))
     (setq romacs-agent-log--seq (max romacs-agent-log--seq seq))
     (let* ((blank (and romacs-agent-log--ring (not (romacs-agent-log-ring-window-started romacs-agent-log--ring))))
-           (romacs-agent-log-ring-records (* romacs-agent-log-ring-records (if blank 2 1))))
-      (if (or blank (and (< (or depth 0) 2) (> (romacs-agent-seq session) romacs-agent-log--seq)))
-          (when-let* ((fresh (romacs-agent-log-ring-snapshot session)))
-            (romacs-agent-log--clear)
-            (romacs-agent-log--fill-ring session fresh (if blank depth (1+ (or depth 0)))))
-        (romacs-agent-log--sync-asks session)))))
+           (romacs-agent-log-ring-records (* (max 1 romacs-agent-log-ring-records) (if blank 2 1)))
+           (behind (and (< (or depth 0) 2) (> (romacs-agent-seq session) romacs-agent-log--seq)))
+           (fresh (and (or blank behind) (romacs-agent-log-ring-snapshot session))))
+      ;; Unanswered, what is drawn stands: the line above it asks again.
+      (if (null fresh) (romacs-agent-log--sync-asks session)
+        (romacs-agent-log--clear)
+        (romacs-agent-log--fill-ring session fresh (if blank depth (1+ (or depth 0))))))))
 
 (defun romacs-agent-log--redraw (fill)
   "Draw the current chat afresh, by calling FILL.
@@ -629,7 +630,7 @@ entry begins in it, one twice as long."
      session (if after 'ring (romacs-agent-log--ring-to-log session (plist-get snap :meta)))
      (lambda () (romacs-agent-log--replay-ring session (plist-get snap :records) nil window)))
     (cond ((not (romacs-agent-log-ring-window-started window))
-           (let ((romacs-agent-log-ring-records (* 2 romacs-agent-log-ring-records)))
+           (let ((romacs-agent-log-ring-records (* 2 (max 1 romacs-agent-log-ring-records))))
              (romacs-agent-log--ring-earlier session)))
           (after (setq romacs-agent-log--ring window)))))
 
