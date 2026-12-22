@@ -374,7 +374,10 @@ fn serves_image(cmdline: &[u8], server: &str, image: &str) -> bool {
 /// How an attempt at starting a server ended.
 #[derive(Debug, PartialEq)]
 enum Outcome {
-    Up,
+    /// Its build serves: in the process this attempt started, or in
+    /// another's (OWN false), a launcher's that came first, whose restore of
+    /// the image nothing says.
+    Up { own: bool },
     /// Why it is not up; no other session serves.
     Failed(String),
     /// What says that another session serves, which this restart did not
@@ -385,7 +388,7 @@ enum Outcome {
 /// Start SIDE as the server, restoring IMAGE, and judge it.
 fn attempt(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Record) -> Outcome {
     let (failed, answered) = judge(plan, side, image, label, record);
-    let Some(why) = failed else { return Outcome::Up };
+    let Some(why) = failed else { return Outcome::Up { own: answered.is_some_and(|pid| started(pid, &plan.server, image)) } };
     // One that answered, or one that does not yet, or no more, in the unit.
     let other = answered.into_iter().chain(unit_pid(&plan.server)).find(|&pid| alive(pid) && !started(pid, &plan.server, image));
     match other {
@@ -676,12 +679,12 @@ pub fn supervise(argv: &[String]) -> i32 {
     let mut record = Record::begin(plan.record.clone(), json);
     if !await_end(&plan, Path::new(path), &mut record) { return 0; }
     let why = match attempt(&plan, &plan.target, &plan.image, "target", &mut record) {
-        Outcome::Up => {
+        Outcome::Up { own } => {
             record.json["verdict"] = json!("verified");
             record.note("verified", json!({"seconds": record.begun.elapsed().as_secs_f64()}));
             // Nothing rolls back from here, and the restore reads its own
             // file: no reader is left for a copy of every unsaved text.
-            let _ = std::fs::remove_file(&plan.keep);
+            if own { let _ = std::fs::remove_file(&plan.keep); }
             tell(&plan.target, &plan.server, &plan.record);
             return 0;
         }
@@ -690,7 +693,7 @@ pub fn supervise(argv: &[String]) -> i32 {
     };
     give_up(&plan, &mut record, &why);
     match attempt(&plan, &plan.old, &plan.keep, "rollback", &mut record) {
-        Outcome::Up => {
+        Outcome::Up { .. } => {
             record.json["verdict"] = json!("rolled-back");
             record.note("rolled-back", json!({"seconds": record.begun.elapsed().as_secs_f64()}));
             tell(&plan.old, &plan.server, &plan.record);

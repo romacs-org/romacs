@@ -443,3 +443,19 @@ fn the_kept_image_goes_once_nothing_rolls_back() {
         assert_eq!(std::fs::metadata(staged.dir.join("r1.json")).unwrap().permissions().mode() & 0o777, 0o600);
     }
 }
+
+/// Another session of the target's own build serves, a launcher's: that is
+/// the restart verified, but it may not have restored the image, so the
+/// copy stays.
+#[test]
+fn the_kept_image_stays_when_another_session_serves() {
+    let mut other = Running::new();
+    let staged = Staged::new("same-build", "exit 0", Running::ended());
+    staged.answers(other.0.id(), staged.dir.join("client").to_str().unwrap());
+    std::fs::write(staged.dir.join("r1.keep"), "text").unwrap();
+    let code = staged.supervise();
+    assert!(other.goes_on(), "the other session was ended");
+    let record = staged.record();
+    assert_eq!((code, record["verdict"].as_str()), (0, Some("verified")), "{record}");
+    assert_eq!(staged.read("r1.keep"), "text", "the text may be nowhere else");
+}
