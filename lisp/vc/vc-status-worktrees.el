@@ -20,12 +20,12 @@
 (require 'vc-change)
 (require 'vc-change-marks)
 (require 'vc-ops)
+(require 'vc-review-probe)
 
 (declare-function vc-status "vc-status" (&optional directory))
 (declare-function vc-log-graph-show "vc-log-graph" (root scope &optional title))
 (declare-function vc-review "vc-review" ())
 (defvar vc-review-owner-functions nil)
-(defvar vc-review-trunk nil)
 (defvar vc-status--data)
 
 (defcustom vc-status-worktree-limit 8
@@ -38,9 +38,10 @@ Worktrees owned by a live agent are always shown."
 (defvar-local vc-status-worktrees--action 0 "Action counter dropping stale review openings.")
 (defvar-local vc-status-worktrees--jobs nil "Running backend handles for worktree queries.")
 (defvar-local vc-status-worktrees--loading nil "Non-nil while `review-work' is in flight.")
-(defvar-local vc-status-worktrees--running 0 "Count of in-flight worktree probes.")
+(defvar-local vc-status-worktrees--queue nil "The queue asking the worktrees their state (vc-review-probe.el).")
+(defvar-local vc-status-worktrees--error nil "Why the last listing failed, or nil.")
 (defvar-local vc-status-worktrees--raw nil "The last listing `review-work' gave: a plist.")
-(defvar-local vc-status-worktrees--trunk nil "Resolved trunk branch name.")
+(defvar-local vc-status-worktrees--trunk nil "The trunk the last good listing is against.")
 (defvar-local vc-status-worktrees--main-root nil "Main worktree root directory.")
 (defvar-local vc-status-worktrees--probes nil
   "Hash table of worktree paths to what each last said: a plist of its
@@ -115,24 +116,21 @@ A state kept in PROBES takes no other worktree's turn to be asked."
 (defun vc-status-worktrees-busy-p (&optional buffer)
   "Return non-nil while BUFFER (default current) has worktree queries running."
   (with-current-buffer (or buffer (current-buffer))
-    (or vc-status-worktrees--loading (> vc-status-worktrees--running 0))))
+    (or vc-status-worktrees--loading (vc-review-probe-busy-p vc-status-worktrees--queue))))
 
 (defun vc-status-worktrees-summary ()
-  "Return the current buffer's computed worktree summary plist, or nil."
+  "Return the current buffer's computed worktree summary plist, or nil:
+what `vc-status-worktrees-select' gave for the last good listing, with an
+:error, why the listing after it failed."
   vc-status-worktrees--summary)
-
-(defun vc-status-worktrees--kill-handle (handle)
-  "Stop HANDLE, a process, function stopper, or list of them."
-  (dolist (item (ensure-list handle))
-    (cond ((functionp item) (funcall item))
-          ((and (processp item) (process-live-p item)) (delete-process item)))))
 
 (defun vc-status-worktrees-stop ()
   "Cancel all in-flight worktree queries, actions and timers in this buffer."
   (cl-incf vc-status-worktrees--gen)
   (cl-incf vc-status-worktrees--action)
-  (setq vc-status-worktrees--loading nil vc-status-worktrees--running 0)
-  (mapc #'vc-status-worktrees--kill-handle vc-status-worktrees--jobs)
+  (setq vc-status-worktrees--loading nil)
+  (vc-review-probe-stop vc-status-worktrees--queue)
+  (mapc #'vc-review-cancel vc-status-worktrees--jobs)
   (setq vc-status-worktrees--jobs nil)
   (when (timerp vc-status-worktrees--timer)
     (cancel-timer vc-status-worktrees--timer)
@@ -154,19 +152,22 @@ A state kept in PROBES takes no other worktree's turn to be asked."
             (puthash path owner table)))))
     table))
 
+(defun vc-status-worktrees--selection ()
+  "Select from the last good listing with the owners, probes and marks known now."
+  (let* ((root (vc-change-root vc-change--change))
+         (main (or vc-status-worktrees--main-root root))
+         (worktrees (plist-get vc-status-worktrees--raw :worktrees)))
+    (vc-status-worktrees-select worktrees root vc-status-worktrees--trunk
+                                (vc-status-worktrees--resolve-owners worktrees)
+                                vc-status-worktrees--probes
+                                (vc-status-worktrees--marks (vc-change-backend-name vc-change--change) main)
+                                vc-status-worktree-limit)))
+
 (defun vc-status-worktrees--recompute ()
-  "Recompute `vc-status-worktrees--summary' from raw data, owners and probes."
-  (when vc-status-worktrees--raw
-    (let* ((backend (vc-change-backend-name vc-change--change))
-           (root (vc-change-root vc-change--change))
-           (main (or vc-status-worktrees--main-root root))
-           (worktrees (plist-get vc-status-worktrees--raw :worktrees))
-           (owners (vc-status-worktrees--resolve-owners worktrees))
-           (marks (vc-status-worktrees--marks backend main)))
-      (setq vc-status-worktrees--summary
-            (vc-status-worktrees-select worktrees root vc-status-worktrees--trunk
-                                        owners vc-status-worktrees--probes marks
-                                        vc-status-worktree-limit)))))
+  "Recompute `vc-status-worktrees--summary' from what is known now."
+  (setq vc-status-worktrees--summary
+        (append (and vc-status-worktrees--error (list :error vc-status-worktrees--error))
+                (and vc-status-worktrees--raw (vc-status-worktrees--selection)))))
 
 (defun vc-status-worktrees--notify ()
   "Invoke `vc-status-worktrees--on-change' if set."
@@ -193,86 +194,70 @@ A state kept in PROBES takes no other worktree's turn to be asked."
     (puthash path entry vc-status-worktrees--probes))
   (vc-status-worktrees--notify-soon))
 
-(defun vc-status-worktrees--start-probe (gen path failed fn args answer)
-  "Ask backend function FN with ARGS about the worktree PATH under GEN.
-ANSWER turns what it calls back with into PATH's probe properties; FAILED
-is those of a query that cannot start."
-  (let* ((buffer (current-buffer))
-         (land (lambda (value)
-                 (when (buffer-live-p buffer)
-                   (with-current-buffer buffer
-                     (when (eql gen vc-status-worktrees--gen)
-                       (cl-decf vc-status-worktrees--running)
-                       (vc-status-worktrees--record-probe path (funcall answer value))))))))
-    (cl-incf vc-status-worktrees--running)
-    (condition-case nil
-        (push (apply #'vc-call-backend (vc-change-backend-name vc-change--change) fn (append args (list land)))
-              vc-status-worktrees--jobs)
-      (t (when (eql gen vc-status-worktrees--gen)
-           (cl-decf vc-status-worktrees--running)
-           (vc-status-worktrees--record-probe path failed))))))
+(defun vc-status-worktrees--probes-of (row)
+  "ROW's probes that the backend can answer."
+  (let ((backend (vc-change-backend-name vc-change--change)))
+    (seq-filter (lambda (probe)
+                  (if (eq (car probe) 'dirty)
+                      (vc-find-backend-function backend 'review-dirty)
+                    (and vc-status-worktrees--trunk (vc-find-backend-function backend 'review-counts))))
+                (vc-review-probes-of row))))
 
-(defun vc-status-worktrees--probe-row (gen backend main trunk row)
-  "Ask for ROW's dirty state and, on a detached head, its counts under GEN."
-  (let ((path (plist-get row :path)) (head (plist-get row :head)))
-    (when (vc-find-backend-function backend 'review-dirty)
-      (vc-status-worktrees--start-probe
-       gen path '(:dirty unknown) 'review-dirty (list main path)
-       (lambda (state) (list :dirty (or state 'clean)))))
-    (when (and trunk head (not (plist-get row :branch)) (vc-find-backend-function backend 'review-counts))
-      (vc-status-worktrees--start-probe
-       gen path '(:ahead nil :behind nil) 'review-counts (list main trunk head)
-       (lambda (counts) (list :ahead (plist-get counts :ahead) :behind (plist-get counts :behind)))))))
-
-(defun vc-status-worktrees--probe-shown (gen)
-  "Ask the candidate rows' worktrees for their state again under GEN.
+(defun vc-status-worktrees--probe-shown ()
+  "Ask the candidate rows' worktrees for their state again.
 Their last answers stand until then; those of any other worktree go."
-  (let ((backend (vc-change-backend-name vc-change--change))
-        (main (or vc-status-worktrees--main-root (vc-change-root vc-change--change)))
-        (rows (plist-get vc-status-worktrees--summary :probe))
+  (let ((rows (plist-get vc-status-worktrees--summary :probe))
         (last vc-status-worktrees--probes))
-    (setq vc-status-worktrees--probes (make-hash-table :test #'equal))
+    (setq vc-status-worktrees--probes (make-hash-table :test #'equal)
+          vc-status-worktrees--queue
+          (vc-review-probe-queue-make (vc-change-backend-name vc-change--change)
+                                      (or vc-status-worktrees--main-root (vc-change-root vc-change--change))
+                                      vc-status-worktrees--trunk #'vc-status-worktrees--record-probe))
     (dolist (row rows)
       (when-let* ((path (plist-get row :path)) (entry (and last (gethash path last))))
         (puthash path entry vc-status-worktrees--probes)))
-    (dolist (row rows)
-      (vc-status-worktrees--probe-row gen backend main vc-status-worktrees--trunk row))))
+    (vc-review-probe-add vc-status-worktrees--queue (mapcan #'vc-status-worktrees--probes-of rows))))
 
-(defun vc-status-worktrees--landed (gen work)
-  "Apply WORK from `review-work' if GEN is still current.
-A listing that failed leaves the last one."
-  (when (eql gen vc-status-worktrees--gen)
-    (setq vc-status-worktrees--loading nil)
-    (unless (plist-get work :error) (setq vc-status-worktrees--raw work))
+(defun vc-status-worktrees--landed (work &optional trunk)
+  "Apply WORK, `review-work' against TRUNK.  A listing that failed leaves
+the last good one and its trunk, and says why."
+  (let ((gen vc-status-worktrees--gen))
+    (setq vc-status-worktrees--loading nil
+          vc-status-worktrees--error (plist-get work :error))
+    (unless vc-status-worktrees--error
+      (setq vc-status-worktrees--raw work vc-status-worktrees--trunk trunk))
     (vc-status-worktrees--recompute)
     (vc-status-worktrees--notify)
-    (vc-status-worktrees--probe-shown gen)))
+    ;; Either may have refreshed: the probes are the newer listing's then.
+    (when (eql gen vc-status-worktrees--gen) (vc-status-worktrees--probe-shown))))
 
-(defun vc-status-worktrees--start-work (buffer gen backend main trunk)
-  "Start `review-work' for MAIN against TRUNK, landing into BUFFER at GEN."
-  (with-current-buffer buffer
-    (setq vc-status-worktrees--trunk trunk)
-    (condition-case nil
-        (push (vc-call-backend
-               backend 'review-work main trunk
-               (lambda (work)
-                 (when (buffer-live-p buffer)
-                   (with-current-buffer buffer
-                     (vc-status-worktrees--landed gen work)))))
+(defun vc-status-worktrees--while-current (function)
+  "A callback applying FUNCTION in this buffer, unless a newer refresh came."
+  (let ((buffer (current-buffer)) (gen vc-status-worktrees--gen))
+    (lambda (value)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (when (eql gen vc-status-worktrees--gen) (funcall function value)))))))
+
+(defun vc-status-worktrees--query (fn args land)
+  "Ask backend function FN with ARGS; LAND gets its answer in this buffer,
+unless a newer refresh came.  A query that cannot start is a failed listing."
+  (let ((answer (vc-status-worktrees--while-current land))
+        (failed (vc-status-worktrees--while-current #'vc-status-worktrees--landed)))
+    (condition-case failure
+        (push (apply #'vc-call-backend (vc-change-backend-name vc-change--change) fn (append args (list answer)))
               vc-status-worktrees--jobs)
-      (t (setq vc-status-worktrees--loading nil)))))
+      (error (funcall failed (list :error (error-message-string failure))))
+      (quit (setq vc-status-worktrees--loading nil)
+            (signal 'quit nil)))))
 
-(defun vc-status-worktrees--dir-trunk (directory)
-  "Return the `vc-review-trunk' set by DIRECTORY's directory-local variables."
-  (with-temp-buffer
-    (setq default-directory (file-name-as-directory directory))
-    (hack-dir-local-variables-non-file-buffer)
-    (and (local-variable-p 'vc-review-trunk) vc-review-trunk)))
-
-(defun vc-status-worktrees--no-trunk (gen)
-  "Clear stale worktree state when no trunk was found under GEN."
-  (when (eql gen vc-status-worktrees--gen)
+(defun vc-status-worktrees--list (main trunk)
+  "List MAIN's worktrees against TRUNK; without one, clear what was listed."
+  (if trunk
+      (vc-status-worktrees--query 'review-work (list main trunk)
+                                  (lambda (work) (vc-status-worktrees--landed work trunk)))
     (setq vc-status-worktrees--loading nil
+          vc-status-worktrees--error nil
           vc-status-worktrees--raw nil
           vc-status-worktrees--probes nil
           vc-status-worktrees--summary nil)
@@ -282,34 +267,25 @@ A listing that failed leaves the last one."
   "Refresh worktree information asynchronously; call ON-CHANGE on updates."
   (vc-status-worktrees-stop)
   (setq vc-status-worktrees--on-change on-change)
-  (let* ((backend (vc-change-backend-name vc-change--change))
+  (let* ((gen vc-status-worktrees--gen)
+         (backend (vc-change-backend-name vc-change--change))
          (root (vc-change-root vc-change--change)))
     (when (and (vc-find-backend-function backend 'review-work)
                (vc-find-backend-function backend 'review-trunk))
-      (let* ((buffer (current-buffer))
-             (gen vc-status-worktrees--gen)
-             (main (or (ignore-error vc-not-supported
+      (let* ((main (or (ignore-error vc-not-supported
                          (vc-call-backend backend 'review-main-root root))
                        root))
-             (configured (or (and (boundp 'vc-review-trunk) vc-review-trunk)
-                             (vc-status-worktrees--dir-trunk root)
-                             (vc-status-worktrees--dir-trunk main))))
-        (setq vc-status-worktrees--main-root (file-name-as-directory (expand-file-name main))
-              vc-status-worktrees--loading t)
-        (if configured
-            (vc-status-worktrees--start-work buffer gen backend main configured)
-          (condition-case nil
-              (push (vc-call-backend
-                     backend 'review-trunk main
-                     (lambda (trunk)
-                       (when (buffer-live-p buffer)
-                         (with-current-buffer buffer
-                           (if trunk
-                               (when (eql gen vc-status-worktrees--gen)
-                                 (vc-status-worktrees--start-work buffer gen backend main trunk))
-                             (vc-status-worktrees--no-trunk gen))))))
-                    vc-status-worktrees--jobs)
-            (t (setq vc-status-worktrees--loading nil))))))))
+             ;; One set in this buffer wins over the directories' and the option.
+             (trunk (or (and (local-variable-p 'vc-review-trunk) vc-review-trunk)
+                        (vc-review-named-trunk root main))))
+        ;; Looking them up can run Lisp that refreshes: the newer one goes on.
+        (when (eql gen vc-status-worktrees--gen)
+          (setq vc-status-worktrees--main-root (file-name-as-directory (expand-file-name main))
+                vc-status-worktrees--loading t)
+          (if trunk
+              (vc-status-worktrees--list main trunk)
+            (vc-status-worktrees--query 'review-trunk (list main)
+                                        (lambda (found) (vc-status-worktrees--list main found)))))))))
 
 ;;;; Section helpers and actions
 
@@ -317,11 +293,6 @@ A listing that failed leaves the last one."
   "Return the worktree row plist at point, or nil."
   (when-let* ((section (romacs-sections-at)))
     (plist-get (romacs-section-data section) :worktree)))
-
-(defun vc-status-worktrees-more-at-point-p ()
-  "Return non-nil when point is on the `+N more worktrees' row."
-  (when-let* ((section (romacs-sections-at)))
-    (plist-get (romacs-section-data section) :worktrees-more)))
 
 (defun vc-status-worktrees--require ()
   "Return the worktree row at point, or signal a `user-error'."

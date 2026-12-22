@@ -40,23 +40,10 @@
 (require 'vc-change)
 (require 'vc-log-graph)
 (require 'vc-ops)
+(require 'vc-review-probe)
 (require 'vc-review-view)
 
 (declare-function vc-status "vc-status" (&optional directory))
-
-;;;###autoload
-(put 'vc-review-trunk 'safe-local-variable #'stringp)
-(defcustom vc-review-trunk nil
-  "The branch work is reviewed against, or nil to find it: the one the
-origin's HEAD names, else main, else master.  A directory may set it in
-its .dir-locals.el."
-  :type '(choice (const :tag "Find it" nil) string)
-  :group 'vc-review)
-
-(defcustom vc-review-probe-limit 8
-  "How many worktrees are asked at once whether they have uncommitted changes."
-  :type 'natnum
-  :group 'vc-review)
 
 (defvar vc-review-owner-functions nil
   "Functions naming who works in a worktree, for its row's owner column.
@@ -83,8 +70,7 @@ nil; the first string wins.  Called once per worktree per refresh.")
 `modified', `untracked', `clean', `unknown' or `pending' while asked; a
 detached one's :counts, `pending' or `done', with :ahead and :behind.  A
 probe whose key is missing is not asked yet.")
-(defvar-local vc-review--queue nil "Probes waiting to run: (dirty PATH) or (counts PATH REV).")
-(defvar-local vc-review--running 0 "Worktree state queries running.")
+(defvar-local vc-review--queue nil "The queue asking the worktrees shown their state (vc-review-probe.el).")
 (defvar-local vc-review--owners-p nil "Whether some worktree has an owner.")
 (defvar-local vc-review--origin nil
   "In a change view opened from a review list: (:list :id :branch
@@ -186,7 +172,7 @@ rows hold: worktrees, branches, and those with changes once known."
 
 (defun vc-review--live-p (_rows)
   "Whether the banner moves: while the work is read or worktrees asked."
-  (or vc-review--loading (> vc-review--running 0) (and vc-review--queue t)))
+  (or vc-review--loading (vc-review-probe-busy-p vc-review--queue)))
 
 ;;; Asking
 
@@ -206,10 +192,8 @@ processes a call starts later to it."
 timers."
   (cl-incf vc-review--generation)
   (cl-incf vc-review--action)
-  (setq vc-review--queue nil)
-  (dolist (handle vc-review--jobs)
-    (dolist (p (ensure-list handle))
-      (when (and (processp p) (process-live-p p)) (delete-process p))))
+  (vc-review-probe-stop vc-review--queue)
+  (mapc #'vc-review-cancel vc-review--jobs)
   (setq vc-review--jobs nil)
   (when (consp vc-review--timers)
     (dolist (timer (list (car vc-review--timers) (cdr vc-review--timers)))
@@ -234,7 +218,8 @@ the shown worktrees' state anew."
   (setq vc-review--work (if (plist-get work :error) work (vc-review--owned work))
         vc-review--loading nil
         vc-review--probes (make-hash-table :test #'equal)
-        vc-review--queue nil)
+        vc-review--queue (vc-review-probe-queue-make vc-review--backend vc-review--root vc-review--trunk
+                                                     #'vc-review--learnt #'vc-review--shown-paths #'vc-review--unmark))
   (vc-review--draw)
   (vc-review--onto-row)
   (vc-review--probe-soon (current-buffer)))
@@ -270,8 +255,8 @@ the new ones come."
   (interactive nil vc-review-mode)
   (let ((generation (cl-incf vc-review--generation))
         (buffer (current-buffer)))
-    (setq vc-review--loading t
-          vc-review--queue nil)
+    (setq vc-review--loading t)
+    (vc-review-probe-stop vc-review--queue)
     (unless vc-review--probes (setq vc-review--probes (make-hash-table :test #'equal)))
     (vc-review--draw)
     (vc-review--with-trunk
@@ -305,46 +290,17 @@ the new ones come."
   (puthash path (append props (gethash path vc-review--probes)) vc-review--probes)
   (vc-review--redraw-soon))
 
-(defun vc-review--ask (probe)
-  "Run PROBE, (dirty PATH) or (counts PATH REV); record its answer."
-  (let* ((buffer (current-buffer)) (generation vc-review--generation) (path (nth 1 probe))
-         (then (lambda (props)
-                 (when (buffer-live-p buffer)
-                   (with-current-buffer buffer
-                     (cl-decf vc-review--running)
-                     (when (eql generation vc-review--generation) (vc-review--learnt path props))
-                     (vc-review--pump))))))
-    (cl-incf vc-review--running)
-    (vc-review--track
-     (pcase probe
-       (`(dirty ,_) (vc-call-backend vc-review--backend 'review-dirty vc-review--root path
-                                     (lambda (state) (funcall then (list :dirty (or state 'clean))))))
-       (`(counts ,_ ,rev) (vc-call-backend vc-review--backend 'review-counts vc-review--root vc-review--trunk rev
-                                           (lambda (counts) (funcall then (append counts (list :counts 'done))))))))))
+(defun vc-review--probe-key (probe)
+  "The property of a worktree's probes PROBE answers."
+  (if (eq (car probe) 'dirty) :dirty :counts))
 
-(defun vc-review--pump ()
-  "Run the waiting probes, `vc-review-probe-limit' at once.  A probe whose
-worktree scrolled out of view is dropped, to be asked when it shows again."
-  (let ((shown 'unknown))
-    (while (and vc-review--queue (< vc-review--running vc-review-probe-limit))
-      (let ((probe (pop vc-review--queue)))
-        (when (eq shown 'unknown) (setq shown (vc-review--shown-paths)))
-        (if (member (nth 1 probe) shown)
-            (vc-review--ask probe)
-          (vc-review--unmark (nth 1 probe) (if (eq (car probe) 'dirty) :dirty :counts)))))))
-
-(defun vc-review--unmark (path key)
-  "Forget that PATH's probe KEY is pending: it is asked when it shows again."
-  (let ((left (cl-loop for (k v) on (gethash path vc-review--probes) by #'cddr
-                       unless (and (eq k key) (eq v 'pending)) append (list k v))))
+(defun vc-review--unmark (probe)
+  "Forget that PROBE is pending, its worktree scrolled out of view: it is
+asked when it shows again."
+  (let* ((path (nth 1 probe)) (key (vc-review--probe-key probe))
+         (left (cl-loop for (k v) on (gethash path vc-review--probes) by #'cddr
+                        unless (and (eq k key) (eq v 'pending)) append (list k v))))
     (if left (puthash path left vc-review--probes) (remhash path vc-review--probes))))
-
-(defun vc-review--probes-of (row known)
-  "The probes ROW, a worktree's, needs beyond KNOWN, what its probes
-learnt or wait on: its state, and a detached head's counts."
-  (append (unless (plist-member known :dirty) (list (list 'dirty (plist-get row :path))))
-          (and (not (plist-get row :branch)) (plist-get row :head) (not (plist-member known :counts))
-               (list (list 'counts (plist-get row :path) (plist-get row :head))))))
 
 (defun vc-review--probe-shown (buffer)
   "Probe the worktrees BUFFER's windows show, not asked yet."
@@ -352,18 +308,17 @@ learnt or wait on: its state, and a detached head's counts."
     (with-current-buffer buffer
       (setcdr vc-review--timers nil)
       (when (and vc-review--work (not vc-review--loading) (not (plist-get vc-review--work :error)))
-        (dolist (window (romacs-list-windows buffer))
-          (dolist (row (vc-review--window-worktrees window))
-            (let* ((path (plist-get row :path))
-                   (known (gethash path vc-review--probes))
-                   (probes (vc-review--probes-of row known)))
-              (when probes
-                (puthash path (append (mapcan (lambda (p) (list (if (eq (car p) 'dirty) :dirty :counts) 'pending))
-                                              probes)
-                                      known)
-                         vc-review--probes)
-                (setq vc-review--queue (append vc-review--queue probes))))))
-        (vc-review--pump)))))
+        (let ((asked nil))
+          (dolist (window (romacs-list-windows buffer))
+            (dolist (row (vc-review--window-worktrees window))
+              (let* ((path (plist-get row :path))
+                     (known (gethash path vc-review--probes))
+                     (probes (vc-review-probes-of row known)))
+                (when probes
+                  (puthash path (append (mapcan (lambda (p) (list (vc-review--probe-key p) 'pending)) probes) known)
+                           vc-review--probes)
+                  (setq asked (append asked probes))))))
+          (vc-review-probe-add vc-review--queue asked))))))
 
 (defun vc-review--probe-soon (buffer)
   "Ask BUFFER's shown worktrees' state shortly: a scroll's window start is
@@ -695,13 +650,6 @@ the next work to review.
   (add-hook 'keymap-popup-open-hook #'vc-review--note-row nil t)
   (add-hook 'kill-buffer-hook #'vc-review--stop nil t))
 
-(defun vc-review--dir-trunk (directory)
-  "The `vc-review-trunk' DIRECTORY's directory-local variables set, or nil."
-  (with-temp-buffer
-    (setq default-directory (file-name-as-directory directory))
-    (hack-dir-local-variables-non-file-buffer)
-    (and (local-variable-p 'vc-review-trunk) vc-review-trunk)))
-
 (defun vc-review--buffer (root backend)
   "The review list of ROOT, a BACKEND repository's main worktree, made
 once: its directory-local variables are ROOT's."
@@ -725,8 +673,7 @@ branches with commits the trunk (`vc-review-trunk') lacks, for review."
          (root (vc-call-backend backend 'root default-directory))
          ;; One list per repository, from whichever of its worktrees.
          (main (or (ignore-error vc-not-supported (vc-call-backend backend 'review-main-root root)) root))
-         ;; The trunk the invoking directory names, else the main worktree's.
-         (trunk (or (vc-review--dir-trunk default-directory) (vc-review--dir-trunk main)))
+         (trunk (vc-review-named-trunk default-directory main))
          (buffer (vc-review--buffer main backend))
          (from default-directory))
     (pop-to-buffer buffer)
