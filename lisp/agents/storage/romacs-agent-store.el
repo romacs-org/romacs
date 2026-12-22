@@ -145,14 +145,11 @@ from the bytes before alone, or nil."
                   ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,config-dir ,native . ,_)
                 row)
                (harness (intern (if (and (stringp harness) (not (string-empty-p harness))) harness "unknown"))))
-    (romacs-agent--make :id id :dir dir :harness harness :provider provider :model model
-                        :title title :cwd cwd :config-dir config-dir
-                        :options (append (and parent (list :parent parent)) (and effort (list :effort effort))
-                                         (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
-                        :state (intern (or state "detached")) :last-time last :cost cost
-                        :input-seq input :done-seq (or done 0) :seen-seq seen :settled-seq settled
-                        :failed (eql failed 1) :permission-mode mode :context-used used
-                        :context-window window :plan-offer offer :harness-session native)))
+    (romacs-agent--make-of-row
+     id dir harness provider model title cwd config-dir
+     (append (and parent (list :parent parent)) (and effort (list :effort effort))
+             (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
+     (intern (or state "detached")) last cost input (or done 0) seen settled (eql failed 1) mode used window offer native)))
 
 ;;; Messages waiting in a session's queue (romacs#287)
 

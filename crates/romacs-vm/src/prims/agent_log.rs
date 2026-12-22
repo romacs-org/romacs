@@ -82,6 +82,22 @@ fn agent_rows_all(cx, root: Value, parent: Value, loaded: Value; optional limit:
     cx.agent_rows_all(root, parent, loaded, limit, now)
 }}
 
+// (romacs--agent-rows-outline ROOT &optional NOW): every session under ROOT
+// as (ID . PARENT), newest first: what a list of them all starts from. NOW
+// is as for `romacs--agent-rows-window'.
+defsubr! { name = "romacs--agent-rows-outline", gnu = "romacs:agent-log", effect = Global,
+fn agent_rows_outline(cx, root: Value; optional now: Value) -> Next {
+    cx.agent_rows_outline(root, now)
+}}
+
+// (romacs--agent-rows-directories ROOT &optional NOW): each directory the
+// sessions under ROOT worked in as (CWD . LAST-TIME), the latest of any
+// there. NOW is as for `romacs--agent-rows-window'.
+defsubr! { name = "romacs--agent-rows-directories", gnu = "romacs:agent-log", effect = Global,
+fn agent_rows_directories(cx, root: Value; optional now: Value) -> Next {
+    cx.agent_rows_directories(root, now)
+}}
+
 // (romacs--agent-rows-named ROOT KIND NAME &optional NOW): the ids of the
 // sessions under ROOT of that very NAME, by KIND their `title', their
 // harness's id of the `conversation', or the transcript they were an `import'

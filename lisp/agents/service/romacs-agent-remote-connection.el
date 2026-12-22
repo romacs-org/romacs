@@ -295,8 +295,8 @@ A CLIENT ended already, or whose service stops answering
     (romacs-agent-remote--check client source nil)))
 
 (defun romacs-agent-remote--check (client source asked)
-  "Close CLIENT, SOURCE's, when its service has not answered: its list not
-watched, or ASKED, a check's (ANSWERED), still unanswered, after
+  "Close CLIENT, SOURCE's, when its service has not answered: no part of
+its list come, or ASKED, a check's (ANSWERED), still unanswered, after
 `romacs-agent-remote--answer-within' seconds; else ask a request any
 service answers at once (an unknown method's refusal answers it too),
 and check again that long later, for as long as CLIENT is SOURCE's.  A
@@ -304,7 +304,7 @@ live ssh link does not make a live service."
   (run-at-time romacs-agent-remote--answer-within nil
                (lambda ()
                  (when (and (eq client (romacs-agent-remote-client source)) (romacs-agent-client-live-p client))
-                   (if (or (not (romacs-agent-client-revision client)) (and asked (not (car asked))))
+                   (if (or (not (romacs-agent-client-answered-p client)) (and asked (not (car asked))))
                        (romacs-agent-client-close client)
                      (let ((answered (list nil)))
                        (romacs-agent-client-request client "agents/ping" (romacs-agent-rpc-object)
@@ -324,10 +324,12 @@ one attempt waits at a time."
                                      (romacs-agent-remote--open source)))))))
 
 (defun romacs-agent-remote--rows-changed (client _changed _removed)
-  "CLIENT's list changed: its machine answers, so a connection that ends
-is tried again soon; the board shows it again when it shows that machine."
+  "CLIENT's list changed: the board shows it when it shows that machine.
+Once the list is whole its machine answers, and a connection that ends is
+tried again soon."
   (when-let* ((source (romacs-agent-remote--of client)))
-    (setf (romacs-agent-remote-delay source) romacs-agent-remote--retry-first)
+    (when (romacs-agent-client-revision client)
+      (setf (romacs-agent-remote-delay source) romacs-agent-remote--retry-first))
     (when (eq source romacs-agent-remote--source) (romacs-agent-board--refresh))))
 
 (add-hook 'romacs-agent-client-rows-functions #'romacs-agent-remote--rows-changed)

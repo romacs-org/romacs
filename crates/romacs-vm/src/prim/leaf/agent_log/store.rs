@@ -6,6 +6,7 @@ use super::super::Kind;
 use super::{Fault, Leaf, Next, Out, Result, Scanned, Step, Value, gated, number, rows};
 use rows::index::{Group, Index, Name, State, Store, queue_behind};
 use rows::{IdQuery, Prefixes};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub(crate) enum Query {
@@ -13,6 +14,9 @@ pub(crate) enum Query {
     /// The newest of a parent's children, or of every session.
     Rows(Option<String>, usize),
     Named(Name, String),
+    /// Every session and its parent.
+    Outline,
+    Directories,
     Since(Option<i64>),
     Ids(IdQuery),
     /// By parent and request.
@@ -64,6 +68,16 @@ impl Leaf<'_> {
     pub(crate) fn agent_rows_all(&mut self, root: Value, parent: Value, skip: Value, limit: Value, now: Value) -> Next {
         let (parent, wait) = (self.agent_rows_opt_str(parent)?, self.agent_rows_wait(now)?);
         self.agent_ask(root, Query::Rows(parent, at_most(limit)?), skip, wait)
+    }
+
+    pub(crate) fn agent_rows_outline(&mut self, root: Value, now: Value) -> Next {
+        let wait = self.agent_rows_wait(now)?;
+        self.agent_ask(root, Query::Outline, Value::NIL, wait)
+    }
+
+    pub(crate) fn agent_rows_directories(&mut self, root: Value, now: Value) -> Next {
+        let wait = self.agent_rows_wait(now)?;
+        self.agent_ask(root, Query::Directories, Value::NIL, wait)
     }
 
     pub(crate) fn agent_rows_named(&mut self, root: Value, kind: Value, name: Value, now: Value) -> Next {
@@ -188,6 +202,8 @@ impl Leaf<'_> {
                 let rows = index.rows(parent.as_deref(), *limit, self.agent_rows_skips(skip)?);
                 self.agent_rows_list(&rows)
             }
+            Query::Outline => Ok(self.agent_outline(index)),
+            Query::Directories => Ok(self.agent_directories(index)),
             Query::Named(kind, name) => Ok(self.agent_ids_list(&index.named(*kind, name))),
             Query::Since(place) => {
                 let ids = self.agent_ids_list(&place.map(|place| index.since(place)).unwrap_or_default());
@@ -200,6 +216,28 @@ impl Leaf<'_> {
                 Ok(self.opt_str(id.as_deref()))
             }
         }
+    }
+
+    /// INDEX's sessions as (ID . PARENT), newest first, a parent's string
+    /// shared by its children.
+    fn agent_outline(&mut self, index: &Index) -> Value {
+        let mut parents: HashMap<&str, Value> = HashMap::new();
+        let mut rows = Vec::new();
+        for row in index.outline() {
+            let parent = row.parent.as_deref().map_or(Value::NIL, |id| *parents.entry(id).or_insert_with(|| self.string(id)));
+            let id = self.string(&row.id);
+            rows.push(self.cons(id, parent));
+        }
+        self.vm.list_value(&rows)
+    }
+
+    /// Each directory INDEX's sessions worked in, as (CWD . LAST-TIME).
+    fn agent_directories(&mut self, index: &Index) -> Value {
+        let rows: Vec<Value> = index.directories().into_iter().map(|(cwd, last)| {
+            let (cwd, last) = (self.string(cwd), self.float(last));
+            self.cons(cwd, last)
+        }).collect();
+        self.vm.list_value(&rows)
     }
 
     /// Whether SKIP, a list of ids or a table, has an id. A table is asked

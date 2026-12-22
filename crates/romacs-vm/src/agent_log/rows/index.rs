@@ -237,6 +237,20 @@ impl Index {
         self.groups[group as usize].iter().rev().filter_map(|(_, id)| Some((id.as_str(), self.row(id)?)))
     }
 
+    /// Every session, newest first.
+    pub(crate) fn outline(&self) -> impl Iterator<Item = &SessionRow> { self.newest(Group::All).map(|(_, row)| row) }
+
+    /// Each directory sessions worked in and when one last did, by name.
+    pub(crate) fn directories(&self) -> BTreeMap<&str, f64> {
+        let mut last = BTreeMap::new();
+        for row in self.outline() {
+            let Some(cwd) = row.cwd.as_deref() else { continue };
+            let time = last.entry(cwd).or_insert(0.0_f64);
+            *time = time.max(row.last_time.unwrap_or(0.0));
+        }
+        last
+    }
+
     /// The delegated sessions not done with (`SessionRow::done`).
     fn open(&self) -> Vec<&str> {
         let mut todo: Vec<(&str, bool)> = self.newest(Group::Roots).map(|(id, row)| (id, row.settled())).collect();

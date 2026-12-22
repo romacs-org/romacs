@@ -131,6 +131,18 @@
       (accept-process-output nil 0.02))
     (should (funcall pred))))
 
+(defun romacs-agent-index-tests--wait-state (id state)
+  "Wait until session ID's own host has written its status and its row says STATE.
+A session seeded idle says so before its host has said anything."
+  (let ((dir (expand-file-name id (romacs-agent--state-root))))
+    (romacs-agent-index-tests--wait
+     (lambda ()
+       (let ((host (romacs-agent--read-json (expand-file-name "host.json" dir)))
+             (status (romacs-agent--read-json (expand-file-name "status.json" dir))))
+         (and host status (stringp (gethash "hostRun" host))
+              (equal (gethash "hostRun" host) (gethash "hostRun" status))
+              (eq state (romacs-agent-state (romacs-agent-index-session id)))))))))
+
 (defun romacs-agent-index-tests--start-real-host (dir socket script)
   "Launch real `romacs-agent-host' (non-ring) for DIR and SOCKET running python SCRIPT."
   (make-directory (file-name-directory socket) t)
@@ -182,15 +194,13 @@
             (process-send-string client "{\"attach\":{\"from\":0}}\n")
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "method" "initialize" "id" "initialize:1"))
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "method" "thread/start" "id" "thread/start:2"))
-            (romacs-agent-index-tests--wait
-             (lambda () (eq (romacs-agent-state (romacs-agent-index-session id)) 'idle)))
+            (romacs-agent-index-tests--wait-state id 'idle)
             (let ((meta (romacs-agent--read-json (expand-file-name "host.json" dir))))
               (should-not (eq (gethash "ring" meta) t))
               (should (stringp (gethash "hostRun" meta))))
             (should (equal (romacs-agent-model (romacs-agent-index-session id)) "gpt-5.4"))
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "method" "turn/start" "id" "turn/start:3" "params" (romacs-mcp--object "input" [])))
-            (romacs-agent-index-tests--wait
-             (lambda () (eq (romacs-agent-state (romacs-agent-index-session id)) 'waiting-approval)))
+            (romacs-agent-index-tests--wait-state id 'waiting-approval)
             (let ((row (assoc id (plist-get (romacs-agent-index-window 16) :rows))))
               (should row)
               (should (equal (nth 2 row) "codex"))
@@ -236,14 +246,12 @@
             (process-send-string client "{\"attach\":{\"from\":0}}\n")
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "jsonrpc" "2.0" "method" "initialize" "id" "initialize:1"))
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "jsonrpc" "2.0" "method" "session/new" "id" "session/new:2"))
-            (romacs-agent-index-tests--wait
-             (lambda () (eq (romacs-agent-state (romacs-agent-index-session id)) 'idle)))
+            (romacs-agent-index-tests--wait-state id 'idle)
             (let ((meta (romacs-agent--read-json (expand-file-name "host.json" dir))))
               (should-not (eq (gethash "ring" meta) t))
               (should (stringp (gethash "hostRun" meta))))
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "jsonrpc" "2.0" "method" "session/prompt" "id" "session/prompt:3" "params" (romacs-mcp--object "prompt" [])))
-            (romacs-agent-index-tests--wait
-             (lambda () (eq (romacs-agent-state (romacs-agent-index-session id)) 'waiting-approval)))
+            (romacs-agent-index-tests--wait-state id 'waiting-approval)
             (let ((row (assoc id (plist-get (romacs-agent-index-window 16) :rows))))
               (should row)
               (should (equal (nth 2 row) "agy"))
@@ -842,7 +850,7 @@ as a board of every session recorded would."
                             (lambda () (and (file-exists-p sock) (file-exists-p (expand-file-name "host.json" dir)))))
                            (setq client (make-network-process :name "parity-cli" :family 'local :service sock :noquery t :filter #'ignore))
                            (process-send-string client "{\"attach\":{\"from\":0}}\n")
-                           (romacs-agent-index-tests--wait (lambda () (eq 'idle (romacs-agent-state (romacs-agent-get id t)))))
+                           (romacs-agent-index-tests--wait-state id 'idle)
                            (romacs-agent-index-tests--send-write
                             client (romacs-mcp--object "type" "user" "uuid" "000000aa-1111-4111-8111-0000000000aa"
                                                        "message" (romacs-mcp--object "role" "user" "content" "hi")))
@@ -864,22 +872,22 @@ as a board of every session recorded would."
                              (romacs-agent-index-tests--rpc client "session/new" "session/new:2"))
                            (pcase name
                              ('agy-auth
-                              (romacs-agent-index-tests--wait (lambda () (eq 'unstarted (romacs-agent-state (romacs-agent-get id t)))))
+                              (romacs-agent-index-tests--wait-state id 'unstarted)
                               (romacs-agent-index-tests--assert-parity id dir name))
                              ('agy-steer
-                              (romacs-agent-index-tests--wait (lambda () (eq 'idle (romacs-agent-state (romacs-agent-get id t)))))
+                              (romacs-agent-index-tests--wait-state id 'idle)
                               (romacs-agent-index-tests--rpc client "session/prompt" "session/prompt:3" "prompt" [])
-                              (romacs-agent-index-tests--wait (lambda () (eq 'running (romacs-agent-state (romacs-agent-get id t)))))
+                              (romacs-agent-index-tests--wait-state id 'running)
                               (let ((first-seq (gethash "turnSeq" (romacs-agent--read-json (expand-file-name "status.json" dir)))))
                                 (romacs-agent-index-tests--rpc client "session/prompt" "session/prompt:4" "prompt" [])
                                 (romacs-agent-index-tests--wait
                                  (lambda () (> (gethash "seq" (romacs-agent--read-json (expand-file-name "status.json" dir))) (1+ first-seq))))
                                 (romacs-agent-index-tests--assert-parity id dir 'agy-steer-interim)
                                 (romacs-agent-index-tests--rpc client "fixture/finish" "fixture/finish:5")
-                                (romacs-agent-index-tests--wait (lambda () (eq 'idle (romacs-agent-state (romacs-agent-get id t)))))
+                                (romacs-agent-index-tests--wait-state id 'idle)
                                 (romacs-agent-index-tests--assert-parity id dir 'agy-steer-done)))
                              ('codex-plan-mode
-                              (romacs-agent-index-tests--wait (lambda () (eq 'idle (romacs-agent-state (romacs-agent-get id t)))))
+                              (romacs-agent-index-tests--wait-state id 'idle)
                               (romacs-agent-index-tests--rpc client "turn/start" "turn/start:3" "input" [])
                               (romacs-agent-index-tests--wait
                                ;; Its host may not have written the file yet.
@@ -894,7 +902,7 @@ as a board of every session recorded would."
                                  (lambda () (not (gethash "planOffer" (romacs-agent--read-json (expand-file-name "status.json" dir))))))
                                 (romacs-agent-index-tests--assert-parity id dir name)))
                              (_
-                              (romacs-agent-index-tests--wait (lambda () (eq 'idle (romacs-agent-state (romacs-agent-get id t)))))
+                              (romacs-agent-index-tests--wait-state id 'idle)
                               (if (eq harness 'codex)
                                   (romacs-agent-index-tests--rpc client "turn/start" "turn/start:3" "input" [])
                                 (romacs-agent-index-tests--rpc client "session/prompt" "session/prompt:3" "prompt" []))
@@ -937,14 +945,14 @@ as a board of every session recorded would."
                                                           "capabilities" (romacs-mcp--object "experimentalApi" t))
                             (romacs-agent-index-tests--rpc client (if (eq harness 'codex) "thread/start" "session/new")
                                                            (if (eq harness 'codex) "thread/start:2" "session/new:2")))
-                          (romacs-agent-index-tests--wait (lambda () (eq 'idle (romacs-agent-state (romacs-agent-get id t)))))
+                          (romacs-agent-index-tests--wait-state id 'idle)
                           (pcase harness
                             ('claude (romacs-agent-index-tests--send-write
                                       client (romacs-mcp--object "type" "user" "uuid" "000000aa-1111-4111-8111-0000000000bb"
                                                                  "message" (romacs-mcp--object "role" "user" "content" "hold"))))
                             ('codex (romacs-agent-index-tests--rpc client "turn/start" "turn/start:3" "input" []))
                             ('agy (romacs-agent-index-tests--rpc client "session/prompt" "session/prompt:3" "prompt" [])))
-                          (romacs-agent-index-tests--wait (lambda () (eq 'running (romacs-agent-state (romacs-agent-get id t)))))
+                          (romacs-agent-index-tests--wait-state id 'running)
                           (let ((romacs-agent-service--list (romacs-agent-service--list-make))
                                 (peer (romacs-agent-rpc-make nil (romacs-agent-service--peer-make)))
                                 (romacs-agent-service--peers nil)
