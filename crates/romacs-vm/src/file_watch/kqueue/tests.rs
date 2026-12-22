@@ -360,9 +360,12 @@ fn a_named_file_that_cannot_be_opened_is_sampled_and_stops_no_watch() {
     let mut watch = FileWatch::default();
     let whole = subscribe(&mut watch, &dir, None);
     let file = subscribe(&mut watch, &dir, Some(b"named"));
-    fs::write(&new, "y").unwrap();
-    fs::set_permissions(&new, fs::Permissions::from_mode(0o000)).unwrap();
+    let mut writer = File::create(&new).unwrap();
+    writer.set_permissions(fs::Permissions::from_mode(0o000)).unwrap();
     fs::rename(&new, &named).unwrap();
+    expect_event(&mut watch, file, Action::Changed, &named);
+    watch.take_deliveries();
+    std::io::Write::write_all(&mut writer, b"later").unwrap();
     expect_event(&mut watch, file, Action::Changed, &named);
     let other = dir.join("other");
     fs::write(&other, "z").unwrap();
