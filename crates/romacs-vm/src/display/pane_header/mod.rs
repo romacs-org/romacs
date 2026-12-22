@@ -189,7 +189,7 @@ impl Vm {
         let background = faces.get(face.0 as usize).ok_or("invalid band face")?.background;
         let faces = faces.iter().map(|f| Face {
             background, decor: romacs_layout_input::Decor { boxed: None, ..f.decor }, ..f.clone()
-        }).collect();
+        }).collect::<Vec<_>>().into();
         let input = self.text_measure_input(faces, text.clone())?;
         self.host_band_advances(&input)
     }

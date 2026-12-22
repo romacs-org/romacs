@@ -483,7 +483,7 @@ impl Vm {
             let filler = if shown.at_zv && end.end >= shown.text.utf8.len() {
                 let table = self.window_faces(window)?;
                 let default = self.face_table(&table).face(FaceHandle(0));
-                Some(self.face_row_height(vec![default], vec![FaceHandle(0)]).unwrap_or_else(|_| self.min_row_height()))
+                Some(self.face_row_height(vec![default].into(), vec![FaceHandle(0)]).unwrap_or_else(|_| self.min_row_height()))
             } else { None };
             numbered_row(&rows, body, filler, n)
         } else { None };
@@ -542,7 +542,7 @@ impl Vm {
         let revision = self.display_state.face_revision;
         if let Some((known, height)) = self.face_table(table).floor.get() && known == revision { return height; }
         let default = self.face_table(table).face(FaceHandle(0));
-        let height = self.face_row_height(vec![default], vec![FaceHandle(0)]).map_or(line, |height| height.clamp(1, line));
+        let height = self.face_row_height(vec![default].into(), vec![FaceHandle(0)]).map_or(line, |height| height.clamp(1, line));
         self.face_table(table).floor.set(Some((revision, height)));
         height
     }

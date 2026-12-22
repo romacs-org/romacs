@@ -309,6 +309,27 @@ pub struct Decor {
     pub boxed: Option<BoxLine>,
 }
 
+/// A window's faces, shared: one list serves every window and frame showing
+/// it. Changing one copies it first when another still holds it.
+#[derive(Clone, Debug, PartialEq, romacs_snapshot::Snapshot)]
+pub struct Faces(std::sync::Arc<Vec<Face>>);
+
+impl Faces {
+    /// Add FACE. A method of its own, so that FACE may be made from one of
+    /// these: a call through `DerefMut` borrows them before its argument.
+    pub fn push(&mut self, face: Face) { std::sync::Arc::make_mut(&mut self.0).push(face); }
+}
+impl From<Vec<Face>> for Faces {
+    fn from(faces: Vec<Face>) -> Self { Self(std::sync::Arc::new(faces)) }
+}
+impl std::ops::Deref for Faces {
+    type Target = Vec<Face>;
+    fn deref(&self) -> &Vec<Face> { &self.0 }
+}
+impl std::ops::DerefMut for Faces {
+    fn deref_mut(&mut self) -> &mut Vec<Face> { std::sync::Arc::make_mut(&mut self.0) }
+}
+
 /// A face's box (xfaces.c `realize_gui_face`): VERTICAL the left and right
 /// edges' width, HORIZONTAL the top and bottom edges', in device pixels,
 /// each drawn outside the text when positive (widening the run and the
@@ -417,8 +438,8 @@ pub struct WindowSnapshot {
     pub vscroll_px: u32,
     /// How far the window is scrolled horizontally (GNU's `w->hscroll`).
     pub hscroll: Hscroll,
-    /// `FaceHandle` indexes this owned table; entry zero is the default face.
-    pub faces: Vec<Face>,
+    /// `FaceHandle` indexes this table; entry zero is the default face.
+    pub faces: Faces,
     /// The buffer's `tab-width`, GNU's `SANE_TAB_WIDTH` (1 to 1000, else 8).
     pub tab_width: u32,
     /// How a line wider than the window shows.
@@ -685,7 +706,7 @@ pub enum LineWrap { Truncate, #[default] Window, Word }
 /// shows in the runs: another window showing a new face changes nothing here.
 fn faces_agree(a: &[Face], b: &[Face]) -> bool {
     let shared = a.len().min(b.len());
-    a[..shared] == b[..shared]
+    std::ptr::eq(a, b) || a[..shared] == b[..shared]
 }
 
 #[derive(Clone, Copy)]
@@ -742,7 +763,7 @@ pub struct MeasureInput {
     pub font_selection: FontSelectionState,
     pub font_alternatives: FontAlternativeState,
     pub fontsets: std::sync::Arc<FontsetState>,
-    pub faces: Vec<Face>,
+    pub faces: Faces,
     pub text: TextSlice,
     /// How a character no font has a glyph for shows, as the frame's.
     pub no_font: NoFont,

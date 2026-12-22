@@ -2,7 +2,7 @@
 use super::{FaceTable, Graph, OverlayCursor, WindowFaces, face_of_attrs};
 use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset, text_count}, data::Object, prim::FaceKey, properties::Key};
 use romacs_face::{Attribute, BoundedDatum, Slot as FaceSlot, Value as FaceValue};
-use romacs_layout_input::{Face, FaceHandle, FaceRun, MeasureInput, TextSlice};
+use romacs_layout_input::{FaceHandle, FaceRun, Faces, MeasureInput, TextSlice};
 use std::collections::HashMap;
 
 /// A window's face sources and the layers and realized face of its
@@ -59,11 +59,11 @@ impl ElementFaces {
 
 impl Vm {
     /// A host measurement with the same font choices as displayed text.
-    pub(super) fn measure_input(&mut self, faces: Vec<Face>, utf8: String, face_runs: Vec<FaceRun>) -> Result<MeasureInput> {
+    pub(super) fn measure_input(&mut self, faces: Faces, utf8: String, face_runs: Vec<FaceRun>) -> Result<MeasureInput> {
         self.text_measure_input(faces, TextSlice { extends: vec![], utf8, face_runs, raw: vec![] })
     }
 
-    pub(super) fn text_measure_input(&mut self, faces: Vec<Face>, text: TextSlice) -> Result<MeasureInput> {
+    pub(super) fn text_measure_input(&mut self, faces: Faces, text: TextSlice) -> Result<MeasureInput> {
         Ok(MeasureInput {
             font_selection: self.display_state.font_selection_order,
             font_alternatives: self.font_alternative_state()?,
@@ -220,7 +220,7 @@ impl Vm {
         let table = self.current_faces(window)?;
         let ft = self.face_table(&table);
         let face = self.named(ft, name).map(|h| ft.face(h)).ok_or("unknown face")?;
-        let input = self.measure_input(vec![face], c.to_string(), vec![])?;
+        let input = self.measure_input(vec![face].into(), c.to_string(), vec![])?;
         let measured = self.host_layout(&input)?;
         Ok((measured.glyphs[0].0, measured.face_heights[0]))
     }
@@ -242,13 +242,13 @@ impl Vm {
             let band = if header { self.header_line_face_name(window)? } else { self.mode_line_face_name(window)? };
             let ft = self.face_table(&table);
             let face = self.named(ft, &band).ok_or("band face required")?;
-            (ft.faces.borrow().clone(), vec![face])
+            (WindowFaces::new(ft).published(ft), vec![face])
         };
         self.face_row_height(faces, runs)
     }
     /// The height of a row in FACES whose characters are in the faces RUNS
     /// index: a space in each face asks the host for that face's row height.
-    pub(super) fn face_row_height(&mut self, faces: Vec<Face>, mut runs: Vec<FaceHandle>) -> Result<u32> {
+    pub(super) fn face_row_height(&mut self, faces: Faces, mut runs: Vec<FaceHandle>) -> Result<u32> {
         runs.sort_unstable_by_key(|face| face.0);
         runs.dedup();
         let face_runs = runs.iter().enumerate().map(|(at, &face)| FaceRun { bytes: at..at + 1, face }).collect();

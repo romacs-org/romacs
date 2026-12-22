@@ -258,7 +258,7 @@ impl DisplayState {
             return Arc::clone(&kept.shown);
         }
         let mut shown = WindowSnapshot::clone(source);
-        for face in &mut shown.faces {
+        for face in shown.faces.iter_mut() {
             if face.background == change.0 { face.background = change.1; }
         }
         let shown = Arc::new(shown);

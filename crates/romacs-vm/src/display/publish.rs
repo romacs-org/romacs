@@ -1,10 +1,10 @@
 //! Window publication, shown-window cache keys, invalidation reads,
 //! shortcut reuse, fresh band refresh, and full window rebuilds.
 use super::display_trigger::OwnBand;
-use super::{Bands, Graph, ShownText, shown_rows};
+use super::{Bands, Graph, ShownText, WindowFaces, shown_rows};
 use crate::{Result, Value, Vm, data::Object};
 use romacs_face::BoundedDatum;
-use romacs_layout_input::{BandStretches, Face, FaceHandle, TextSlice, WindowSnapshot};
+use romacs_layout_input::{BandStretches, FaceHandle, Faces, TextSlice, WindowSnapshot};
 use std::sync::Arc;
 
 /// Copies of the lists a conversion read, each with its value as read.
@@ -249,8 +249,8 @@ pub(super) struct Shown {
 }
 
 /// A reused window's bands as painted (`Vm::fresh_bands`): their text,
-/// stretches and faces, and the faces its table gained past its last
-/// publication's list.
+/// stretches and faces, and its table's list where that has grown past
+/// its last publication's.
 struct FreshBands {
     mode_line: Option<TextSlice>,
     header_line: Option<TextSlice>,
@@ -258,13 +258,13 @@ struct FreshBands {
     header_line_rule: Option<[u8; 3]>,
     mode_line_face: FaceHandle,
     header_line_face: FaceHandle,
-    added: Vec<Face>,
+    grown: Option<Faces>,
 }
 
 impl FreshBands {
     /// SNAPSHOT, a reused window's last publication, painting these bands.
     fn apply(self, snapshot: &mut Arc<WindowSnapshot>) {
-        if self.added.is_empty() && self.mode_line == snapshot.mode_line && self.header_line == snapshot.header_line
+        if self.grown.is_none() && self.mode_line == snapshot.mode_line && self.header_line == snapshot.header_line
             && self.band_stretches == snapshot.band_stretches && self.header_line_rule == snapshot.header_line_rule
             && self.mode_line_face == snapshot.mode_line_face && self.header_line_face == snapshot.header_line_face {
             return;
@@ -272,7 +272,7 @@ impl FreshBands {
         let snapshot = Arc::make_mut(snapshot);
         (snapshot.mode_line, snapshot.header_line, snapshot.band_stretches, snapshot.header_line_rule) = (self.mode_line, self.header_line, self.band_stretches, self.header_line_rule);
         (snapshot.mode_line_face, snapshot.header_line_face) = (self.mode_line_face, self.header_line_face);
-        snapshot.faces.extend(self.added);
+        if let Some(faces) = self.grown { snapshot.faces = faces; }
     }
 }
 
@@ -701,9 +701,9 @@ impl Vm {
         let mode_line_face = self.named(ft, &face).ok_or("mode-line face required")?;
         let header_line_face = self.named(ft, &header_face).ok_or("header-line face required")?;
         // The bands may have asked for faces the published list predates.
-        let known = self.display_state.previous.get(&id).map_or(0, |p| p.faces.len());
-        let added = ft.faces.borrow().get(known..).unwrap_or(&[]).to_vec();
-        Ok(Some(FreshBands { mode_line, header_line, band_stretches, header_line_rule, mode_line_face, header_line_face, added }))
+        let grown = self.display_state.previous.get(&id).filter(|p| ft.len() > p.faces.len())
+            .map(|p| WindowFaces { default: p.faces[0].clone() }.published(ft));
+        Ok(Some(FreshBands { mode_line, header_line, band_stretches, header_line_rule, mode_line_face, header_line_face, grown }))
     }
 }
 
@@ -794,6 +794,40 @@ mod tests {
                 id: fresh.id, end: len, visible_end: len + 1, body_height: 580.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
             }]).unwrap();
         }
+    }
+
+    /// An edited window publishes the face list its table has published
+    /// already, copied only when the table gains a face; another buffer's
+    /// remapped default never shows in it.
+    #[test]
+    fn a_face_list_is_copied_only_when_its_table_grows() {
+        let mut vm = Vm::new();
+        vm.set_gc_stress(0);
+        vm.install_lisp_prelude().unwrap();
+        vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+        vm.eval_source_raw(r##"(progn (setq mode-line-format nil)
+            (set-buffer (window-buffer)) (insert "one")
+            (set-window-new-pixel (selected-window) 290)
+            (setq lower (split-window-internal (selected-window) 290 nil 0.5))
+            (set-window-buffer lower (get-buffer-create "remapped"))
+            (set-buffer "remapped")
+            (set (make-local-variable 'face-remapping-alist) '((default :background "#123456")))
+            (set-buffer (window-buffer)))"##).unwrap();
+        let faces = |vm: &mut Vm, edit: &str| {
+            vm.eval_source_raw(edit).unwrap();
+            let frame = vm.frame_snapshot(800, 600).unwrap();
+            [0, 1].map(|at: usize| frame.windows[at].snapshot.faces.clone())
+        };
+        let same = |a: &[romacs_layout_input::Face], b: &[romacs_layout_input::Face]| std::ptr::eq(a, b);
+        faces(&mut vm, "nil");
+        let [first, remapped] = faces(&mut vm, r#"(insert "two")"#);
+        let [edited, _] = faces(&mut vm, r#"(insert "three")"#);
+        assert!(same(&first, &edited), "an edit showing no new face copies no list");
+        assert_ne!(first[0].background, remapped[0].background);
+        let [grown, other] = faces(&mut vm, r##"(insert (propertize "red" 'face '(:foreground "#ff0000")))"##);
+        assert!(grown.len() > first.len() && grown[..first.len()] == first[..]);
+        assert!(grown.iter().any(|face| face.foreground == [255, 0, 0]));
+        assert!(same(&remapped, &other), "another table's list stands");
     }
 
     #[test]

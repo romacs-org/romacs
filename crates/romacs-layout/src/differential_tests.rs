@@ -164,7 +164,7 @@ fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
     let (mode_line, header_line) = (band(rng), band(rng));
     WindowSnapshot { id, width: *rng.pick(&[120, 333, 600, 1000]), height: *rng.pick(&[60, 300, 700]), start_byte, point_byte, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1,
         text: TextSlice { utf8, face_runs, raw, extends }, mode_line, mode_line_face: FaceHandle(0), header_line, header_line_face: FaceHandle(1),
-        vscroll_px: if rng.chance(10) { *rng.pick(&[5, 30]) } else { 0 }, hscroll, faces, tab_width: *rng.pick(&[8, 4]), wrap, cursor_off: false,
+        vscroll_px: if rng.chance(10) { *rng.pick(&[5, 30]) } else { 0 }, hscroll, faces: faces.into(), tab_width: *rng.pick(&[8, 4]), wrap, cursor_off: false,
         cursor: CursorKinds::default(), stretches, images, wrap_flips, prefixes: vec![], line_numbers, chrome, underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None }
 }
 
@@ -698,7 +698,7 @@ fn a_tree_connector_survives_vscroll_on_a_tall_row() {
     let mut window = snapshot(&mut Rng(11), 1);
     let base = face("Liberation Mono", 14.0);
     let tall = face("Liberation Mono", 34.0);
-    window.faces = vec![base, tall];
+    window.faces = vec![base, tall].into();
     window.text = TextSlice {
         utf8: " X\nab\n".into(),
         face_runs: vec![
@@ -752,7 +752,7 @@ fn an_edge_aligned_rule_survives_a_truncating_window_without_a_fringe() {
     use romacs_layout_input::RuleStyle;
     let mut engine = crate::test_fonts::engine();
     let mut window = snapshot(&mut Rng(13), 1);
-    (window.faces, window.width, window.wrap, window.chrome) = (vec![face("Liberation Mono", 20.0)], 120, LineWrap::Truncate, WindowChrome::default());
+    (window.faces, window.width, window.wrap, window.chrome) = (vec![face("Liberation Mono", 20.0)].into(), 120, LineWrap::Truncate, WindowChrome::default());
     (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: "ab \ncd".into(), face_runs: vec![], raw: vec![], extends: vec![] }, 0, 0);
     (window.images, window.wrap_flips, window.line_numbers, window.mode_line, window.header_line) = (vec![], vec![], None, None, None);
     window.stretches = vec![Stretch { byte: 2, width: StretchWidth::AlignTo(120), tree: None, rule: Some(RuleStyle::Hairline) }];
@@ -776,7 +776,7 @@ fn a_line_of_many_faces_inks_each_glyph_its_own() {
     let mut window = snapshot(&mut Rng(37), 1);
     (window.wrap, window.height, window.width, window.start_byte, window.point_byte, window.vscroll_px) = (LineWrap::Truncate, 60, 600, 0, 0, 0);
     (window.stretches, window.images, window.wrap_flips, window.line_numbers, window.mode_line, window.header_line) = (vec![], vec![], vec![], None, None, None);
-    window.faces = (0..=FACES).map(|i| { let [r, g, b, _] = small(i).to_le_bytes(); Face { foreground: [r, g, b], ..face("Liberation Mono", 16.0) } }).collect();
+    window.faces = (0..=FACES).map(|i| { let [r, g, b, _] = small(i).to_le_bytes(); Face { foreground: [r, g, b], ..face("Liberation Mono", 16.0) } }).collect::<Vec<_>>().into();
     let utf8: String = (0..FACES).map(|i| if i >= 21_835 && i % 2 == 0 { '\u{0378}' } else { 'x' }).collect();
     let face_runs = utf8.char_indices().enumerate().map(|(i, (byte, c))| FaceRun { bytes: byte..byte + c.len_utf8(), face: FaceHandle(1 + small(i)) }).collect();
     window.text = TextSlice { utf8, face_runs, raw: vec![], extends: vec![] };
