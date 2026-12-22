@@ -2,7 +2,7 @@
 //! made into Lisp (`crate::foreign`).
 use super::{Fault, Leaf, Out, Value};
 use crate::foreign::native::{self, Signature};
-use crate::foreign::{Datum, Type, encode};
+use crate::foreign::{Datum, Encoded, Type};
 use num_bigint::BigInt;
 
 type Result<T> = std::result::Result<T, Fault>;
@@ -55,8 +55,7 @@ impl Leaf<'_> {
 
     pub(crate) fn foreign_write(&mut self, address: Value, ty: Value, value: Value, offset: Value) -> Out {
         let (ty, at) = (self.foreign_type(ty)?, self.foreign_place(address, offset)?);
-        if matches!(ty, Type::Text | Type::Bytes) { return Err(error("A string lives only for a call: write its address as :pointer")); }
-        let bytes = encode(&ty, &self.foreign_datum(value)?, &mut vec![]).map_err(error)?;
+        let bytes = Encoded::new(&ty, &self.foreign_datum(value)?).and_then(Encoded::lasting).map_err(error)?;
         foreign_effect(b"write", || { native::write_bytes(at, &bytes); Ok(()) })?;
         Ok(value)
     }

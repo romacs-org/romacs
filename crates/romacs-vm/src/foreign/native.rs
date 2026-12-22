@@ -3,7 +3,7 @@
 //! These are safe to call from the rest of the VM because the contract is
 //! the Lisp program's: it names the signature and the addresses, as a C
 //! caller does, and Romacs promises nothing about a wrong one.
-use super::{Datum, Kept, Type, decode, encode};
+use super::{Datum, Encoded, Type, decode};
 use libffi::middle::{Arg, Cif, CodePtr, Ret, Type as CType};
 use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_LAZY};
 use std::collections::HashMap;
@@ -89,22 +89,43 @@ fn aligned(bytes: &[u8]) -> Vec<u128> {
     words
 }
 
+/// What a call left: its result, of type TY, still in C's layout. It may
+/// point into the call's arguments, so it cannot outlive them.
+struct Answer<'a> {
+    ty: &'a Type,
+    out: Vec<u128>,
+    errno: i32,
+    _arguments: &'a [Encoded],
+}
+
+impl Answer<'_> {
+    fn value(&self) -> Datum {
+        texts(self.ty, decode(self.ty, &bytemuck::cast_slice(&self.out)[..self.ty.size()]))
+    }
+}
+
 /// What calling ADDRESS as SIGNATURE with ARGUMENTS gives, and the errno it
 /// left.
 pub(crate) fn call(address: usize, signature: &Signature, arguments: &[Datum]) -> Result<(Datum, i32), String> {
     if address == 0 { return Err("A foreign call to a null address".into()); }
     if arguments.len() != signature.arguments.len() { return Err(format!("{} arguments for {} types", arguments.len(), signature.arguments.len())); }
-    let mut kept = Kept::new();
-    let encoded = signature.arguments.iter().zip(arguments)
-        .map(|(ty, datum)| encode(ty, datum, &mut kept).map(|bytes| aligned(&bytes)))
-        .collect::<Result<Vec<_>, _>>()?;
+    let arguments = signature.arguments.iter().zip(arguments)
+        .map(|(ty, datum)| Encoded::new(ty, datum)).collect::<Result<Vec<_>, _>>()?;
+    let answer = invoke(address, signature, &arguments)?;
+    Ok((answer.value(), answer.errno))
+}
+
+/// Call ADDRESS, a function of SIGNATURE, with ARGUMENTS, one for each of
+/// its types.
+fn invoke<'a>(address: usize, signature: &'a Signature, arguments: &'a [Encoded]) -> Result<Answer<'a>, String> {
     let types = signature.arguments.iter().map(c_type);
     let result = c_type(&signature.result);
     let cif = match signature.fixed {
         Some(fixed) => Cif::try_new_variadic(types, fixed, result),
         None => Cif::try_new(types, result),
     }.map_err(|e| format!("A signature C cannot call: {e:?}"))?;
-    let pointers: Vec<Arg> = encoded.iter().map(|words| Arg::new(words.as_slice())).collect();
+    let words: Vec<_> = arguments.iter().map(|argument| aligned(&argument.bytes)).collect();
+    let pointers: Vec<Arg> = words.iter().map(|words| Arg::new(words.as_slice())).collect();
     let mut out = aligned(&vec![0; signature.result.size()]);
     let code = CodePtr::from_ptr(std::ptr::with_exposed_provenance(address));
     // UNSAFE(a call through a C signature known only at run time: no crate can check it)
@@ -113,8 +134,7 @@ pub(crate) fn call(address: usize, signature: &Signature, arguments: &[Datum]) -
     // program's contract.
     unsafe { cif.call_return_into(code, &pointers, Ret::new(out.as_mut_slice())) };
     let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-    drop(kept);
-    Ok((texts(&signature.result, decode(&signature.result, &bytemuck::cast_slice(&out)[..signature.result.size()])), errno))
+    Ok(Answer { ty: &signature.result, out, errno, _arguments: arguments })
 }
 
 /// DATUM of type TY with each `char *`'s address replaced by its text.

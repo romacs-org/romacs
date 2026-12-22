@@ -21,6 +21,12 @@
   (should (equal (getenv "HOME") (romacs-foreign-tests--getenv "HOME")))
   (should-not (romacs-foreign-tests--getenv "ROMACS_FOREIGN_NO_SUCH_VARIABLE")))
 
+(ert-deftest romacs-foreign-reads-a-result-inside-an-argument ()
+  "`strchr' points into its argument, which lives until the result is read."
+  (let ((text (concat (make-string 100 ?a) "bc")))
+    (should (equal "bc" (car (foreign-call '(nil . "strchr") :string [:string :int] text ?b))))
+    (should-not (car (foreign-call '(nil . "strchr") :string [:string :int] text ?z)))))
+
 (ert-deftest romacs-foreign-returns-a-struct ()
   (should (equal '(3 2) (romacs-foreign-tests--div 17 5))))
 
@@ -37,6 +43,24 @@
     (should (= 1.5 (foreign-read place :double 8)))
     (foreign-write-bytes place "abc")
     (should (equal "abc" (foreign-read-bytes place 3)))))
+
+(ert-deftest romacs-foreign-memory-takes-no-string ()
+  "A string's copy ends with the write, so its address is never stored."
+  (with-foreign-memory ((place (foreign-size '(:struct :int (:struct :string :bytes)))))
+    (let ((type '(:struct :int (:struct :string :bytes))))
+      (dolist (strings '(("abc" nil) (nil "abc") (nil "")))
+        (should-error (foreign-write place type (list 7 strings)))
+        (should (equal '(0 (nil nil)) (foreign-read place type))))
+      (should-error (foreign-write place :string "abc"))
+      ;; An address is the caller's to keep alive.
+      (with-foreign-memory ((text 4))
+        (foreign-write-bytes text "abc")
+        (foreign-write place type (list 7 (list text nil)))
+        (should (equal '(7 ("abc" nil)) (foreign-read place type)))
+        (foreign-write place :string text)
+        (should (equal "abc" (foreign-read place :string)))
+        (foreign-write place :string nil)
+        (should-not (foreign-read place :string))))))
 
 (ert-deftest romacs-foreign-gives-errno ()
   (pcase-let ((`(,result . ,errno) (foreign-call '(nil . "close") :int [:int] -1)))
