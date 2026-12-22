@@ -37,6 +37,7 @@
             (romacs-agent--children (make-hash-table :test #'equal))
             (romacs-agent--submit-drafts (make-hash-table :test #'equal))
             (romacs-agent--held nil)
+            (romacs-agent-contact nil)
             (romacs-agent--advance-function nil)
             (romacs-agent--dispatching nil)
             (romacs-agent-tools--copies (make-hash-table :test #'equal))
@@ -106,6 +107,28 @@
           (should (equal (plist-get (plist-get received :from) :session) (romacs-agent-id peer)))
           (should (equal (gethash "taskId" (romacs-agent-answer sender reply-id "Thanks." "auto"))
                          (romacs-agent-id peer))))))))
+
+(ert-deftest romacs-agent-contact-unasked-between-independent-sessions ()
+  (should (eq (default-value 'romacs-agent-contact) t))
+  (romacs-agent-contact-tests--with
+    (let ((romacs-agent-contact t))
+      (let* ((ack (romacs-agent-contact-tests--send peer))
+             (got (romacs-agent-received-message peer (gethash "messageId" ack))))
+        (should (equal (gethash "delivery" ack) "sent"))
+        (should (equal (plist-get got :kind) "external"))
+        (should-not (plist-get (plist-get got :from) :by-user)))
+      ;; Again, queued, and to another: no permission is spent.
+      (should (equal (gethash "delivery" (romacs-agent-contact-tests--send peer "mode" "queue")) "queued"))
+      (should (equal (gethash "delivery" (romacs-agent-contact-tests--send other)) "sent"))
+      (let ((count (length wires)))
+        (should-error (romacs-agent-contact-tests--send peer "mode" "interrupt") :type 'user-error)
+        (should-error (romacs-agent-contact-tests--send sender) :type 'user-error)
+        ;; A task speaks through its lead, and is spoken to through it.
+        (setf (romacs-agent-options other) (list :parent (romacs-agent-id peer)))
+        (should-error (romacs-agent-contact-tests--send other) :type 'user-error)
+        (let ((romacs-mcp--active (list :peer (romacs-agent-connection other))))
+          (should-error (romacs-agent-contact-tests--send sender) :type 'user-error))
+        (should (= (length wires) count))))))
 
 (ert-deftest romacs-agent-contact-only-the-chosen-pair-and-mode ()
   (romacs-agent-contact-tests--with

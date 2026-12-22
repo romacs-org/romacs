@@ -320,6 +320,25 @@ known."
            'send)
           (t 'owner))))
 
+(defcustom romacs-agent-contact t
+  "Whether an agent may message an independent session unasked.
+Non-nil: a session no other delegated may write to any other such, to
+settle who lands first or who owns shared work.  What it says is input
+there, never the user's word.  Nil: only to the session your message's
+last line names, as /contact ID, once."
+  :type 'boolean :group 'romacs-agent)
+
+(defun romacs-agent-tools--contact-p (sender task arguments)
+  "Whether `romacs-agent-contact' lets SENDER write to TASK by ARGUMENTS.
+Both are independent, and TASK's turn is not SENDER's to cut short."
+  (when (and romacs-agent-contact sender (not (eq sender task))
+             (not (plist-get (romacs-agent-options sender) :parent))
+             (not (plist-get (romacs-agent-options task) :parent)))
+    (when (equal (romacs-agent-tools--send-mode arguments) "interrupt")
+      (user-error "Session %s is independent: send with mode auto or queue, its turn is not yours to interrupt"
+                  (romacs-agent-id task)))
+    t))
+
 (defun romacs-agent-tools--take-contact (sender task arguments)
   "Consume SENDER's permission for one introduction to TASK by ARGUMENTS.
 Claim it before delivery can wait or let another call through."
@@ -366,7 +385,7 @@ and the message's id and number."
       record)))
 
 (defun romacs-agent-tools--send (arguments)
-  "Send ARGUMENTS' message to the caller's task, sibling or chosen contact.
+  "Send ARGUMENTS' message to the caller's task, sibling or a contact.
 Copy a sibling message to the common parent."
   (romacs-mcp-check-instance arguments)
   (let* ((caller (romacs-agent-tools--caller))
@@ -374,7 +393,8 @@ Copy a sibling message to the common parent."
          (sender (and caller (romacs-agent-get caller)))
          (target (romacs-agent-summary-held task)))
     (pcase (romacs-agent-tools--send-route target caller (and sender (romacs-agent-summary-held sender)))
-      ('reply (unless (romacs-agent-tools--take-contact sender task arguments)
+      ('reply (unless (or (romacs-agent-tools--contact-p sender task arguments)
+                          (romacs-agent-tools--take-contact sender task arguments))
                 (user-error "You cannot send messages to session %s. %s"
                             (romacs-agent-id task)
                             (or (romacs-agent-tools--reply-route sender target) "Please ask the user."))))

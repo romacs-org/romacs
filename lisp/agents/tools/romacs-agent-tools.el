@@ -525,8 +525,9 @@ they hold as the log grows."
  "romacs_task_send"
  "Delivery: mode auto (default) starts an idle task, steers a running steerable turn at its next tool \
 boundary, or queues behind it (while starting, waiting on approval, or unsteerable). Send a message to a task you delegated, or to another task of your own parent (your parent gets a copy with its \
-next wake, never woken for it). Between independent root sessions, only the user's final line /contact ID permits one \
-attempt for this request to that exact taskId, mode auto without inReplyTo. A failed delivery spends the attempt. \
+next wake, never woken for it). An independent root session may message another one about work they share, any mode but interrupt, unless the user \
+set romacs-agent-contact to nil: then only the user's final line /contact ID permits one \
+attempt for this request to that exact taskId, mode auto without inReplyTo, and a failed delivery spends it. \
 Use romacs_task_reply for replies. \
 The recipient reads a <romacs-message> naming you, and \
 answers as its last line says: your own task by its turn's reply when that wakes you (wake end or all), else by romacs_task_reply; inReplyTo links this one to a message it answers. An idle task gets \
