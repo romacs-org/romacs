@@ -266,7 +266,7 @@ fn a_server_is_found_by_its_name_and_image_alone() {
     assert!(serves_image(args, "work", "/a b.image"));
     assert!(!serves_image(args, "work", "b.image"));
     assert!(!serves_image(args, "other", "/a b.image"));
-    assert_eq!(server_pid("no-such-server", "/no/such.image"), None);
+    assert_eq!(server_pid("no-such-server", Path::new("/no/such.image")), None);
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn a_printed_lisp_string_reads_back() {
 /// A restart in a directory of its own, both sides one script as the
 /// client: asked to start, it runs SERVER with the arguments a server
 /// has, its pid in `pid`; asked for its health, it answers with `health`.
-struct Staged { dir: PathBuf }
+struct Staged { dir: PathBuf, plan: Json }
 
 impl Staged {
     fn new(name: &str, server: &str, old_pid: u32) -> Self {
@@ -299,7 +299,13 @@ impl Staged {
                           "record": dir.join("r1.json"), "old": old, "target": side,
                           "deadlines": {"exit": 5, "start": 1, "ready": 2}});
         std::fs::write(dir.join("r1.plan.json"), plan.to_string()).unwrap();
-        Staged { dir }
+        Staged { dir, plan }
+    }
+
+    /// The health the script answers: process PID, which runs EXE.
+    fn answers(&self, pid: u32, exe: &str) {
+        let health = json!({"pid": pid, "exe": exe, "window": true, "init": true, "restore": "done"}).to_string();
+        std::fs::write(self.dir.join("health"), format!("{health:?}\n")).unwrap();
     }
 
     fn supervise(&self) -> i32 { supervise(&["--restart-supervise".into(), self.dir.join("r1.plan.json").display().to_string()]) }
@@ -316,6 +322,11 @@ struct Running(std::process::Child);
 
 impl Running {
     fn new() -> Self { Running(std::process::Command::new("sleep").arg("60").spawn().unwrap()) }
+    fn ended() -> u32 {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        child.id()
+    }
     fn goes_on(&mut self) -> bool { self.0.try_wait().unwrap().is_none() }
 }
 
@@ -341,4 +352,50 @@ fn a_withdrawn_restart_leaves_the_session_alone() {
     assert_eq!(staged.read("asked"), "", "a build was started");
     assert_eq!((code, staged.record()["state"].as_str()), (0, Some("withdrawn")));
     assert!(begun.elapsed() < Duration::from_secs(4));
+}
+
+/// The server was restarted into another build before the supervisor of
+/// the restart before had judged it: that session goes on, nothing is
+/// rolled back over it, and it is told, for the one that asked.
+#[test]
+fn a_restart_stands_down_before_another_session() {
+    let mut newer = Running::new();
+    let staged = Staged::new("elsewhere", "exit 0", Running::ended());
+    staged.answers(newer.0.id(), "/newer/romacs-vm-gui");
+    let begun = Instant::now();
+    let code = staged.supervise();
+    assert!(newer.goes_on(), "the newer session was ended");
+    let (record, asked) = (staged.record(), staged.read("asked"));
+    assert_eq!((code, record["verdict"].as_str()), (0, Some("superseded")));
+    assert!(record["failed"].as_str().unwrap().contains(&format!("process {}", newer.0.id())), "{record}");
+    assert!(!asked.contains("r1.keep"), "rolled back: {asked}");
+    assert!(asked.lines().last().unwrap().contains("romacs-restart-verdict"), "not told: {asked}");
+    assert!(begun.elapsed() < Duration::from_secs(plan(&staged.plan).unwrap().ready.as_secs() + 5));
+}
+
+/// The target it started is ended whether it answers as a wrong program
+/// or does not answer, and nothing else is.
+#[test]
+fn a_failed_target_is_ended() {
+    for answers in [true, false] {
+        let started = "sh -c 'echo $$ >pid; exec sh -c \"sleep 20; :\" x --serve \"$1\" --restore \"$2\"' x \"$2\" \"$image\" >/dev/null 2>&1 &\n\
+                       while [ ! -s pid ]; do sleep 0.01; done";
+        let staged = Staged::new(if answers { "wrong" } else { "hung" }, started, 0);
+        let (plan, mut record) = (plan(&staged.plan).unwrap(), Record::begin(staged.dir.join("r1.json"), json!({})));
+        let answering = std::thread::spawn({
+            let staged = Staged { dir: staged.dir.clone(), plan: Json::Null };
+            move || {
+                while answers && staged.read("pid").trim().is_empty() { std::thread::sleep(Duration::from_millis(10)); }
+                if answers { staged.answers(staged.read("pid").trim().parse().unwrap(), "/wrong/program"); }
+                std::mem::forget(staged);
+            }
+        });
+        let Outcome::Failed(why) = attempt(&plan, &plan.target, &plan.image, "target", &mut record) else { panic!("not failed") };
+        answering.join().unwrap();
+        let pid = staged.read("pid").trim().parse().unwrap();
+        assert!(alive(pid), "the target ended by itself");
+        assert_eq!(why.starts_with("identity"), answers, "{why}");
+        give_up(&plan, &mut record, &why);
+        assert!(!alive(pid), "the target goes on");
+    }
 }

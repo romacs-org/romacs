@@ -694,7 +694,7 @@ romacs_restart_status reads the record."
 (romacs-mcp-register-tool
  "romacs_restart_status"
  "A restart's record, the newest when restart (its id) is omitted: its plan, each phase with its time, the \
-checks that failed and the verdict (verified, rolled-back, rollback-failed). With restart omitted, request is \
+checks that failed and the verdict (verified, rolled-back, rollback-failed, superseded by another session). With restart omitted, request is \
 this process's last request, null when it made none: its status (scheduled, deferred, expired, restarting, \
 cancelled, failed), target (null: the session's own restart command), what it waits for (obstacles), error (null \
 unless failed) and check, null once it ended for another reason: checking, building (its world), rechecking, ready \
