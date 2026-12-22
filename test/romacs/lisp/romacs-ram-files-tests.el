@@ -105,6 +105,24 @@ whose true name is outside /dev/shm."
        (delete-directory runtime t)
        (delete-directory (file-name-directory image) t)))))
 
+;; Saved, then its file deleted: the buffer held the only copy, so a restart
+;; that leaves it out must not pass it off as left out by design.
+(ert-deftest romacs-ram-files-tests-a-left-out-text-whose-file-is-gone-is-at-risk ()
+  (romacs-ram-files-tests--isolated
+   (let* ((runtime (make-temp-file "romacs-ram-files-" t))
+          (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
+          (file (expand-file-name "entry.txt" runtime))
+          (secret (progn (write-region "text" nil file nil 'silent) (find-file-noselect file)))
+          (unsaved (lambda () (plist-get (seq-find (lambda (e) (equal (plist-get e :buffer) "entry.txt"))
+                                                   (warm-restart--omissions (warm-restart-plan) nil nil))
+                                         :unsaved))))
+     (unwind-protect
+         (progn (should-not (funcall unsaved))
+                (delete-file file)
+                (should (funcall unsaved)))
+       (kill-buffer secret)
+       (delete-directory runtime t)))))
+
 ;; The memory-only directories are named by $XDG_RUNTIME_DIR and /dev/shm,
 ;; and a file under either, through links or not, stays off the disk.  Each
 ;; case asserts what only the hook sets, a local `backup-inhibited' (GNU's

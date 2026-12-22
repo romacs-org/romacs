@@ -1355,10 +1355,19 @@ and wait for it to end."
     (pcase-dolist (`(,report ,how ,text)
                    `(((:buffers 12 :records 12 :seconds 0.5) message "Session restored: 12 buffers")
                      ((:buffers 1 :records 1) message "Session restored: 1 buffer")
-                     ((:buffers 12 :records 12 :lost ((:buffer "a") (:buffer "b") (:buffer "c")))
-                      message "Session restored: 12 buffers\n3 not restored: M-x warm-restart-report")
-                     ((:buffers 12 :records 12 :lost ,(make-list 12 '(:buffer "a")))
-                      message "Session restored: 12 buffers\n12 not restored M-x warm-restart-report")
+                     ;; Left out by design, at every restart: the report alone lists it.
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :reason "generated buffer") (:process "b" :reason "ends")))
+                      message "Session restored: 12 buffers")
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :unsaved t) (:buffer "b")))
+                      message "Session restored: 12 buffers\nUnsaved text not carried: a\nSee M-x warm-restart-report")
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :failed t) (:buffer "b")))
+                      message "Session restored: 12 buffers\nSome could not be saved: a\nSee M-x warm-restart-report")
+                     ((:buffers 12 :records 12 :lost ((:register "a") (:register "C-b") (:buffer "b")))
+                      message "Session restored: 12 buffers\nRegisters not carried: a, C-b\nSee M-x warm-restart-report")
+                     ((:buffers 12 :records 12 :companions ((:buffer "a" :carried-in "a (transcript)")))
+                      message "Session restored: 12 buffers\nThe text of a carried in a (transcript)\nSee M-x warm-restart-report")
+                     ((:buffers 12 :records 12 :lost ((:buffer "b")) :problems ((:part x :reason "y") (:part z :reason "y")))
+                      message "Session restored: 12 buffers\n2 problems: M-x warm-restart-report")
                      ((:buffers 2 :records 2 :lost ((:buffer "a" :unsaved t)) :problems ((:part x :reason "y")))
                       message "Session restored: 2 buffers\nUnsaved text not carried: a\n1 problem: M-x warm-restart-report")
                      ((:error "Bad image.") warning ,(concat "Session not restored: Bad image." kept))
@@ -1387,6 +1396,10 @@ and wait for it to end."
         (warm-restart--stopped (romacs-checkpoint--image "/nonexistent/x.image") (float-time) '(a b) done '(quit))))
     (should (equal said '("Session restored in part: stopped after 1 of 2 buffers: Quit.\nSee M-x warm-restart-report"
                           "Session not restored: stopped after 0 of 2 buffers: Quit.\nSee M-x warm-restart-report")))))
+
+(ert-deftest warm-restart-a-register-that-is-not-data-is-named ()
+  (let ((register-alist (list (cons ?a "text") (cons ?w (list (current-window-configuration) (point-marker))) (cons ?\C-b (selected-window)))))
+    (should (equal (mapcar (lambda (e) (plist-get e :register)) (plist-get (warm-restart--globals) :lost)) '("w" "C-b")))))
 
 (ert-deftest warm-restart-a-register-in-a-left-out-shell-file-goes-by-its-file ()
   ;; A shell's file buffer the image leaves out: its register names the

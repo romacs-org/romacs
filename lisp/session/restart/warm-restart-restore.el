@@ -385,35 +385,32 @@ the report."
 
 (defun warm-restart--announce (report)
   "Say what REPORT's restore did; a failure is a warning, which shows.
-Either way it names each buffer whose unsaved text the image left out."
-  (let* ((lost (length (plist-get report :lost)))
-         (unsaved (cl-loop for entry in (plist-get report :lost)
-                           when (plist-get entry :unsaved) collect (plist-get entry :buffer)))
-         (unsaved (if unsaved (format "\nUnsaved text not carried: %s" (string-join unsaved ", ")) ""))
-         (failed (cl-loop for entry in (plist-get report :lost)
-                          when (plist-get entry :failed) collect (plist-get entry :buffer)))
-         (unsaved (concat unsaved
-                          (mapconcat (lambda (c) (format "\nThe text of %s carried in %s" (plist-get c :buffer) (plist-get c :carried-in)))
-                                     (plist-get report :companions) "")
-                          (if failed (format "\nSome could not be saved: %s" (string-join failed ", ")) "")))
-         (problems (length (plist-get report :problems)))
-         ;; One of them: a toast's row has 39 columns.  Buffers are left out
-         ;; of most restarts; a problem is news.
-         (news (cond ((> problems 0) (format (ngettext "%d problem" "%d problems" problems) problems))
-                     ((> lost 0) (format "%d not restored" lost))))
+Either way it names what of the user's the image left out or moved.
+What is left out by design, at every restart, only the report lists."
+  (let* ((named (lambda (words key what)
+                  (when-let* ((names (cl-loop for entry in (plist-get report :lost)
+                                              when (plist-get entry key) collect (format "%s" (plist-get entry what)))))
+                    (format "\n%s: %s" words (string-join names ", ")))))
+         ;; Unsaved text first: a toast shows two rows.
+         (news (concat (funcall named "Unsaved text not carried" :unsaved :buffer)
+                       (mapconcat (lambda (c) (format "\nThe text of %s carried in %s" (plist-get c :buffer) (plist-get c :carried-in)))
+                                  (plist-get report :companions) "")
+                       (funcall named "Some could not be saved" :failed :buffer)
+                       (funcall named "Registers not carried" :register :register)))
+         (count (length (plist-get report :problems)))
+         (problems (and (> count 0) (format (ngettext "%d problem" "%d problems" count) count)))
          (report-key (substitute-command-keys "\\[warm-restart-report]"))
          (error (plist-get report :error)) (buffers (or (plist-get report :buffers) 0)))
     (if (warm-restart--keep-p report)
         (display-warning 'warm-restart
                          (format "Session %s: %s.\n%s%s%s"
                                  (if (and error (= buffers 0)) "not restored" "restored in part")
-                                 (string-remove-suffix "." (or error news "not every buffer is back"))
-                                 (if (file-exists-p (plist-get report :file)) "Your saved session is kept: " "See ") report-key unsaved))
-      ;; Unsaved text first: a toast shows two rows.
-      (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers)
-               unsaved
-               ;; From ten not restored on, the colon does not fit the row.
-               (if news (concat "\n" news (if (length< news 15) ": " " ") report-key) "")))))
+                                 (string-remove-suffix "." (or error problems "not every buffer is back"))
+                                 (if (file-exists-p (plist-get report :file)) "Your saved session is kept: " "See ") report-key news))
+      (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers) news
+               (cond (problems (concat "\n" problems ": " report-key))
+                     ((string-empty-p news) "")
+                     (t (concat "\nSee " report-key)))))))
 
 (defun warm-restart-typed-dropped (n)
   "Say, once the user pauses, that N keys typed during the restart did
