@@ -193,11 +193,11 @@ fn a_search_repeated_many_times_quits() {
     }
 }
 
-/// So does one bracket expression of many members, its folded ranges too.
+/// So does one bracket expression: a second and more of folding wide ranges.
 #[test]
 fn compiling_a_long_set_quits() {
     let (mut vm, signal) = busy_vm();
-    eval(&mut vm, "(defvar quit-async-set (concat \"[\" (make-string 30000000 ?É) \"]\"))");
+    eval(&mut vm, "(defvar quit-async-set (concat \"[\" (apply #'concat (make-list 1000 \"é-\\U0010ffff\")) \"]\"))");
     assert_eq!(quit_into(&mut vm, &signal,
         "(let ((case-fold-search t)) (condition-case nil (progn (string-match quit-async-set \"é\") 'done) (quit 'quit)))"), "quit");
 }
