@@ -3528,9 +3528,16 @@ def history(args, base):
         text = lambda form: parity_live.read_sexp(a.eval(form))
         board = ('(list (substring-no-properties header-line-format) '
                  '(buffer-substring-no-properties (point-min) (point-max)))')
-        home, settled = text(f'(progn (romacs-agents) (with-current-buffer "*romacs-agents*" '
-                             f'(prog1 (list {board} (progn (romacs-agent-board-toggle-settled) {board})) '
-                             '(romacs-agent-board-close))))')
+        on_board = lambda form: text(f'(with-current-buffer "*romacs-agents*" {form})')
+        # Each view paints first, and reads the store and the transcripts after it.
+        read = lambda: until(lambda: a.eval('(with-current-buffer "*romacs-agents*" (romacs-agent-board--reading-p))') == 'nil',
+                             15, 'the board read')
+        a.eval('(romacs-agents)')
+        read()
+        home = on_board(board)
+        a.eval('(with-current-buffer "*romacs-agents*" (romacs-agent-board-toggle-settled))')
+        read()
+        settled = on_board(f'(prog1 {board} (romacs-agent-board-close))')
         item = lambda ident: (f'(or (seq-find (lambda (i) (equal (plist-get i :id) {lisp_text(ident)})) '
                               f'(romacs-agent-history-items)) (error "Missing transcript %s" {lisp_text(ident)}))')
         views = {}

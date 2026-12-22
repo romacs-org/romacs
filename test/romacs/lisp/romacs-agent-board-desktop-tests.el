@@ -139,13 +139,29 @@ the readings of sessions and transcripts."
       (should (eq (window-buffer) board))
       (romacs--run-window-change-functions)
       (set-buffer board)
+      (romacs-agent-board-store-tests--after-paint)
       (should (equal (romacs-agent-board--view)
-                     `(:settled t :words ("stored") :project ,project :all-history t)))
+                     `(:settled t :words ("stored") :reading nil :project ,project :all-history t)))
       (should (equal (romacs-agent-board-desktop-tests--at) "done"))
       (should (string-search "Settled" header-line-format))
       (let ((before listed))
         (romacs--run-window-change-functions)
         (should (= listed before))))))
+
+(ert-deftest romacs-agent-board-desktop-settled-returns-to-its-row-not-the-top ()
+  (romacs-agent-board-desktop-tests--with
+    (setq romacs-agent-board--settled t
+          stored (mapcar (lambda (i) (romacs-agent-board-store-tests--row (format "d%d" i) (- 9e8 i) t)) '(0 1 2)))
+    (romacs-agent-board--redraw t)
+    (romacs-agent-board-store-tests--after-paint)
+    (romacs-agent-board-desktop-tests--goto "d2")
+    (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
+      (setq unread 'stale stored (butlast stored))
+      (romacs-agent-board-desktop-tests--show board)
+      (should (equal (romacs-agent-board-desktop-tests--at) "d0"))
+      (setq stored (append stored (list (romacs-agent-board-store-tests--row "d2" 8e8 t))))
+      (romacs-agent-board-store-tests--after-paint)
+      (should (equal (romacs-agent-board-desktop-tests--at) "d2")))))
 
 ;; A full view has read everything: no later read brings the row.
 (ert-deftest romacs-agent-board-desktop-saves-the-row-the-user-moved-to ()

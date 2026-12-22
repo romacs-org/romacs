@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 /// Rename TEXT into place, as every writer of a session's files does.
-fn publish(root: &Path, file: &str, text: &str) {
+pub(super) fn publish(root: &Path, file: &str, text: &str) {
     let path = root.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let temp = path.with_extension("tmp");
@@ -14,13 +14,13 @@ fn publish(root: &Path, file: &str, text: &str) {
     fs::rename(temp, path).unwrap();
 }
 
-fn manifest(root: &Path, id: &str, harness: &str, parent: Option<&str>, settled: Option<i64>) {
+pub(super) fn manifest(root: &Path, id: &str, harness: &str, parent: Option<&str>, settled: Option<i64>) {
     let text = json!({"id": id, "harness": harness, "title": id, "created": 100.0, "seenSeq": 3, "settledSeq": settled,
                       "options": {"parent": parent, "clientRequestId": format!("ask-{id}")}});
     publish(root, &format!("{id}/manifest.json"), &text.to_string());
 }
 
-fn status(root: &Path, id: &str, harness: &str, state: &str, updated: f64, host: &Json) {
+pub(super) fn status(root: &Path, id: &str, harness: &str, state: &str, updated: f64, host: &Json) {
     let run = "r1";
     let mut host = host.clone();
     host["hostRun"] = json!(run);
@@ -44,20 +44,18 @@ fn ready(store: &mut Store, root: &Path) {
     ready_since(store, root, cfg!(not(target_os = "linux")).then(Instant::now));
 }
 
-fn opened(root: &Path) -> Store {
+pub(super) fn opened(root: &Path) -> Store {
     let mut store = Store::default();
     ready(&mut store, root);
     store.reads.clear();
     store
 }
 
-fn none() -> HashSet<String> { HashSet::new() }
-
-fn listed(rows: Vec<SessionRow>) -> Vec<String> { rows.into_iter().map(|row| row.id).collect() }
+pub(super) fn listed(rows: Vec<SessionRow>) -> Vec<String> { rows.into_iter().map(|row| row.id).collect() }
 
 fn window(store: &mut Store, root: &Path, limit: usize) -> Vec<String> {
     ready(store, root);
-    listed(store.index().unwrap().window(Group::Recent, limit, &none()).rows)
+    listed(store.index().unwrap().window(Group::Open, limit, &[], &Beside::default()).rows)
 }
 
 fn children(store: &mut Store, root: &Path, parent: &str) -> Vec<String> {
@@ -324,15 +322,15 @@ fn a_window_holds_what_waits_the_sessions_above_it_and_the_newest_roots() {
     let mut store = opened(root);
     assert_eq!(window(&mut store, root, 2), ["r5", "r4", "r3", "child"]);
     let index = store.index().unwrap();
-    let skip = ["r4", "child", "unknown"].map(str::to_owned).into();
-    let skipped = |group, limit| { let w = index.window(group, limit, &skip); (listed(w.rows).join(" "), w.more, w.total) };
-    assert_eq!(skipped(Group::Recent, 2), ("r3 r2".into(), true, 4));
-    assert_eq!(skipped(Group::Roots, 2), ("r5 r3".into(), true, 5));
-    assert_eq!(skipped(Group::All, 2), ("r5 r3".into(), true, 6));
-    assert_eq!(skipped(Group::Delegated, 2), ("quiet".into(), false, 1));
-    assert_eq!(skipped(Group::Active, 2), (String::new(), false, 0));
-    assert!(!index.window(Group::Recent, 5, &none()).more);
-    assert_eq!(listed(index.rows(None, 3, |id| skip.contains(id))), ["r5", "r3", "r2"]);
+    let skip = Beside { loaded: ["r4", "child", "unknown"].map(str::to_owned).into(), ..Beside::default() };
+    let skipped = |group, limit| { let w = index.window(group, limit, &[], &skip); (listed(w.rows).join(" "), w.more, w.total) };
+    assert_eq!(skipped(Group::Open, 2), ("r3 r2".into(), 2, 4));
+    assert_eq!(skipped(Group::Roots, 2), ("r5 r3".into(), 3, 5));
+    assert_eq!(skipped(Group::All, 2), ("r5 r3".into(), 4, 6));
+    assert_eq!(skipped(Group::Delegated, 2), ("quiet".into(), 0, 1));
+    assert_eq!(skipped(Group::Active, 2), (String::new(), 0, 0));
+    assert_eq!(index.window(Group::Open, 5, &[], &Beside::default()).more, 0);
+    assert_eq!(listed(index.rows(None, 3, |id| skip.loaded.contains(id))), ["r5", "r3", "r2"]);
     assert!(index.row("quiet").unwrap().owed);
     let ids = |prefixes: Option<&[&str]>, unrecorded| {
         let prefixes = prefixes.map(|texts| super::super::Prefixes::new(texts.iter().map(ToString::to_string).collect()));
@@ -343,36 +341,6 @@ fn a_window_holds_what_waits_the_sessions_above_it_and_the_newest_roots() {
     assert_eq!((ids(None, false).len(), ids(None, true).len()), (8, 9));
     fs::remove_file(root.join("marks/quiet.owed")).unwrap();
     assert!(!store.one(root, "quiet").unwrap().unwrap().owed);
-}
-
-/// Every root comes with what is open under it: all but the settled, and what
-/// ended well under them with no end owed.
-#[test]
-fn every_root_comes_with_what_is_open_under_it() {
-    let tmp = TempDir::new().unwrap();
-    let root = tmp.path();
-    fs::create_dir(root.join("marks")).unwrap();
-    for (id, parent, settled, state) in [
-        ("kept", None, None, "idle"), ("kept-done", Some("kept"), None, "idle"), ("kept-settled", Some("kept"), Some(-1), "idle"),
-        ("over", None, Some(-1), "idle"), ("over-done", Some("over"), None, "idle"), ("over-owes", Some("over"), None, "idle"),
-        ("over-deep", Some("over-done"), None, "idle"), ("over-asks", Some("over-deep"), None, "ask"),
-        ("over-runs", Some("over"), Some(-1), "running"),
-        ("over-waits", Some("over"), None, "idle"), ("over-loaded", Some("over-waits"), None, "idle"),
-    ] {
-        manifest(root, id, "codex", parent, settled);
-        status(root, id, "codex", state, 1.0, &json!({}));
-    }
-    fs::write(root.join("marks/over-owes.owed"), "").unwrap();
-    publish(root, "over-unstarted/manifest.json", r#"{"id": "over-unstarted", "options": {"parent": "over"}}"#);
-    let mut store = opened(root);
-    assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
-    let index = store.index().unwrap();
-    let ids = |group, limit| { let mut ids = listed(index.window(group, limit, &none()).rows); ids.sort(); ids };
-    assert_eq!(ids(Group::Roots, usize::MAX), ["kept", "kept-done", "over", "over-asks", "over-deep", "over-done", "over-owes", "over-unstarted"]);
-    assert_eq!(ids(Group::Active, usize::MAX), ["over-asks", "over-runs"], "settled or not");
-    let loaded = HashSet::from(["over-loaded".to_owned()]);
-    let rows = listed(index.window(Group::Roots, usize::MAX, &loaded).rows);
-    assert!(rows.contains(&"over-waits".to_owned()) && !rows.contains(&"over-loaded".to_owned()), "above a loaded one: {rows:?}");
 }
 
 /// Any order of changes leaves what reading the store anew would say.
@@ -404,8 +372,8 @@ fn a_kept_index_says_what_a_new_one_does() {
         ready(&mut store, root);
         let (kept, anew) = (store.index().unwrap(), fresh.index().unwrap());
         assert_eq!(kept.rows(None, 30, |_| false), anew.rows(None, 30, |_| false), "step {step}");
-        for group in [Group::All, Group::Recent, Group::Roots, Group::Delegated] {
-            let window = |index: &Index| { let w = index.window(group, 4, &none()); (w.rows, w.more, w.total) };
+        for group in [Group::All, Group::Open, Group::Settled, Group::Roots, Group::Delegated] {
+            let window = |index: &Index| { let w = index.window(group, 4, &[], &Beside::default()); (w.rows, w.more, w.total) };
             assert_eq!(window(kept), window(anew), "step {step}: {group:?}");
         }
         for n in 0..24 {

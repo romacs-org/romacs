@@ -195,7 +195,9 @@ session that switched harness.  Non-nil when folded."
   "Load the session recorded in DIR, attaching when its supervisor runs."
   (let ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
     (when (and manifest (not (gethash (gethash "id" manifest) romacs-agent--sessions)))
-      (let ((session (romacs-agent--of-manifest dir manifest)))
+      (let* ((session (romacs-agent--of-manifest dir manifest))
+             ;; Looked for before the load, which removes a dead one.
+             (untold (or (file-exists-p (romacs-agent-host-socket session)) (romacs-agent--owed-p session))))
         (setf (romacs-agent-plan-offer session)
               (and-let* ((row (romacs-agent-index-session (romacs-agent-id session))))
                 (romacs-agent-plan-offer row)))
@@ -207,6 +209,9 @@ session that switched harness.  Non-nil when folded."
           ((error quit)
            (romacs-agent--unpublish session)
            (signal (car err) (cdr err))))
+        ;; Its supervisor died with no editor there to see it.  One dead
+        ;; since long, its socket gone, is told to nobody.
+        (when untold (romacs-agent--end-dead-run session))
         session))))
 
 (defun romacs-agent--unpublish (session)
@@ -283,7 +288,7 @@ supervisor runs, else its journal read on here."
                         (status (romacs-agent--read-status session)))
               (let ((st (romacs-agent--apply-status session status)))
                 (setf (romacs-agent-state session)
-                      (if (or (eq st 'ended) (romacs-agent--host-pid-gone-p session))
+                      (if (or (eq st 'ended) (romacs-agent--host-dead-p session))
                           'ended
                         (or st 'detached)))
                 t)))

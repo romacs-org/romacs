@@ -245,19 +245,20 @@ A parent:ID term matches threads directly delegated by session ID."
 (defun romacs-agent-board-narrow-project ()
   "Show only the threads of this item's project, or all of them again."
   (interactive nil romacs-agent-board-mode)
-  (let ((id (plist-get (romacs-list-row) :id)))
+  (let ((row (romacs-list-row)))
     (setq romacs-agent-board--project
           (unless romacs-agent-board--project
-            (or (plist-get (romacs-list-row) :cwd) (user-error "No project on this line"))))
+            (or (plist-get row :cwd) (user-error "No project on this line")))
+          romacs-agent-board--project-row (and romacs-agent-board--project row))
     (romacs-agent-board--show-view)
-    (romacs-list-goto id)
+    (romacs-list-goto (plist-get row :id))
     (romacs-list-highlight)))
 
 (defun romacs-agent-board-toggle-settled ()
   "Switch between the active todo inbox and the Settled view."
   (interactive nil romacs-agent-board-mode)
-  (setq romacs-agent-board--settled (not romacs-agent-board--settled))
-  (when romacs-agent-board--settled (romacs-agent-history-list))
+  (setq romacs-agent-board--settled (not romacs-agent-board--settled)
+        romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
   (romacs-agent-board--show-view t)
   (goto-char (point-min))
   (unless (romacs-list-row) (romacs-list-next 1))
@@ -271,14 +272,21 @@ A parent:ID term matches threads directly delegated by session ID."
   (if romacs-agent-board--settled
       (setq romacs-agent-board--all-history (not romacs-agent-board--all-history))
     (setq romacs-agent-board--settled t romacs-agent-board--all-history t))
-  (romacs-agent-history-list)
+  (setq romacs-agent-board--history-stale t)
   (romacs-agent-board--show-view t))
 
+(defun romacs-agent-board--start-over ()
+  "Have the next paint list the view from its first window, sorted anew, as
+the store is now; what must be looked for, and the transcripts, are read
+after it."
+  (setq romacs-agent-board--window-size nil romacs-agent-board--order nil
+        romacs-agent-board--history-stale t romacs-agent-board--listing nil)
+  (romacs-agent-board--compare))
+
 (defun romacs-agent-board--revert (&rest _)
-  "Draw the board again, resetting its window; list transcripts when Settled."
+  "Draw the board again, as the store is now (`romacs-agent-board--start-over')."
   (unless (romacs-desktop-view-refill)
-    (setq romacs-agent-board--window-size nil romacs-agent-board--order nil)
-    (when romacs-agent-board--settled (romacs-agent-history-list))
+    (romacs-agent-board--start-over)
     (romacs-agent-board--redraw t)
     (romacs-agent-board--catch-up)))
 
@@ -304,8 +312,7 @@ A parent:ID term matches threads directly delegated by session ID."
 (defun romacs-agent-board--maybe-grow (&optional window start)
   "Load the next board window when point or WINDOW nears the end of loaded rows."
   (when (and (not romacs-agent-board--growing)
-             romacs-agent-board--more-sessions
-             (integerp romacs-agent-board-window-limit)
+             (> romacs-agent-board--more-sessions 0)
              (not (romacs-agent-board--full-needed-p romacs-agent-board-source))
              (if window
                  (and (> start (point-min))
@@ -428,20 +435,23 @@ Another machine's is not: its connection is gone."
   (when (romacs-agent-log-local-source-p romacs-agent-board-source)
     `(board :window ,romacs-agent-board--window-size
             :row ,(romacs-agent-board--row-id)
-            ,@(romacs-agent-board--view))))
+            :settled ,romacs-agent-board--settled :words ,romacs-agent-board--words
+            :project ,romacs-agent-board--project :project-row ,(romacs-agent-board--project-saved)
+            :all-history ,romacs-agent-board--all-history)))
 
 (defun romacs-agent-board--restore (_what how)
   "Fill the board as HOW says, then know what others recorded."
   (require 'romacs-agent-board)
+  (romacs-agent-board--start-over)
   (setq romacs-agent-board--settled (plist-get how :settled)
         romacs-agent-board--words (plist-get how :words)
         romacs-agent-board--project (plist-get how :project)
+        romacs-agent-board--project-row (plist-get how :project-row)
         romacs-agent-board--all-history (plist-get how :all-history)
         romacs-agent-board--window-size (plist-get how :window))
-  (when romacs-agent-board--settled (romacs-agent-history-list))
   (romacs-agent-board--render (current-buffer))
   (let ((row (plist-get how :row)))
-    (unless (or (romacs-agent-board--return row) (not romacs-agent-board--unread))
+    (unless (or (romacs-agent-board--return row) (not (romacs-agent-board--more-to-read-p)))
       (setq romacs-agent-board--wanted (cons row (plist-get (romacs-list-row) :id)))))
   (romacs-desktop-view-settle)
   (romacs-agent-board--catch-up))
@@ -482,8 +492,7 @@ those recorded by others that want it."
          (window (display-buffer buffer action)))
     (with-current-buffer buffer
       (unless (romacs-desktop-view-refill)
-        (setq romacs-agent-board--window-size nil romacs-agent-board--order nil)
-        (when romacs-agent-board--settled (romacs-agent-history-list))
+        (romacs-agent-board--start-over)
         (romacs-agent-board--render buffer nil t)
         (romacs-agent-board--catch-up)))
     (when window
