@@ -184,6 +184,12 @@ HARNESS_RULES = (
     # Lisp changed in a worktree loaded into a running session (romacs-live-update).
     (re.compile(r'^(?:lisp/session/live/romacs-live[^/]*\.el|crates/romacs-vm-gui/harness/live_update_live\.py)'),
      'live_update'),
+    # A stalled disk beside live buffers: the host's file calls and their
+    # meter, the primitives that make them, and what may park meanwhile.
+    (re.compile(r'^(?:crates/romacs-vm/src/(?:host/(?:fs|store|blocking)(?:\.rs$|/)|park\.rs$|threaded/poll\.rs$'
+                r'|prim/leaf/fileio(?:\.rs$|/)'
+                r'|prims/(?:directory|fileio|filename|filesave|insert_file|savejourney|temp_file|write_pipe)\.rs$)'
+                r'|crates/romacs-vm-gui/harness/slow_disk(?:_live)?\.py$)'), 'slow_disk'),
 )
 EDITOR = 'romacs-vm-gui'
 HARNESS_DIR = 'crates/romacs-vm-gui/harness/'

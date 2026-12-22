@@ -275,6 +275,19 @@ fn a_printed_lisp_string_reads_back() {
     assert_eq!(lisp_string("nil"), None);
 }
 
+/// A notice's texts are whole arguments after `--`: what a failure says is
+/// never read as an option or as `AppleScript`.
+#[test]
+fn a_notice_passes_its_texts_as_arguments() {
+    let (title, body) = ("Romacs restart failed", "-e \"quoted\" & do shell script\nRecord: /r/a.json");
+    let command = notice(title, body);
+    let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+    let program = if cfg!(target_os = "macos") { "/usr/bin/osascript" } else { "notify-send" };
+    assert_eq!(command.get_program(), program);
+    assert_eq!(args[args.len() - 3..], ["--", title, body]);
+    assert!(args[..args.len() - 3].iter().all(|arg| !arg.contains("quoted")));
+}
+
 /// A restart in a directory of its own, both sides one script as the
 /// client: asked to start, it runs SERVER with the arguments a server
 /// has, its pid in `pid`; asked for its health, it answers with `health`.

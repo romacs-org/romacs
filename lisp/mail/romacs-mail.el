@@ -417,16 +417,17 @@ thread's snippets by message id, read after its `tree' reply.")
     (romacs-mail-connect)))
 
 (defun romacs-mail--spawn-daemon ()
-  "Start `romacs-mail serve' detached without blocking the main loop."
+  "Start `romacs-mail serve' detached without blocking the main loop.
+It outlives this session: with `setsid', else (macOS has none) as a
+process this one starts and does not keep."
   (when-let* ((program (romacs-mail--program)))
-    (let ((cmd (if (executable-find "setsid")
-                   (list "setsid" "--fork" program "serve")
-                 (list program "serve"))))
-      (ignore-errors
-        (make-process :name "romacs-mail-serve" :command cmd
-                      :connection-type 'pipe :noquery t
-                      :buffer nil :sentinel #'ignore))
-      t)))
+    (ignore-errors
+      (if (executable-find "setsid")
+          (make-process :name "romacs-mail-serve" :command (list "setsid" "--fork" program "serve")
+                        :connection-type 'pipe :noquery t
+                        :buffer nil :sentinel #'ignore)
+        (call-process program nil 0 nil "serve")))
+    t))
 
 (defun romacs-mail--try-socket (conn)
   "Attempt a non-blocking local socket connection for CONN; non-nil on success."
@@ -543,7 +544,10 @@ Connects and queues the request if the handshake has not finished yet."
      ((integerp id)
       (when-let* ((cb (gethash id (romacs-mail--conn-pending conn))))
         (remhash id (romacs-mail--conn-pending conn))
-        (funcall cb (gethash "result" msg) (gethash "error" msg))))
+        ;; The next message is not lost with this one.
+        (condition-case-unless-debug err
+            (funcall cb (gethash "result" msg) (gethash "error" msg))
+          (error (romacs-mail--notify (error-message-string err) 'error)))))
      ((stringp method)
       (romacs-mail--handle-event method (or (gethash "params" msg) (romacs-agent-rpc-object)))))))
 

@@ -1,12 +1,11 @@
 ;;; agent-index-window.el --- scaling probe  -*- lexical-binding: t -*-
 
-;; Unfiltered board first paint over N unloaded sessions on disk: `statx'
-;; mtime ordering reads only the visible window of manifests, so main-thread
-;; cost stays flat as total recorded sessions grow.  Measured residue is
-;; ~1,350 instructions per extra directory (`read_dir' + `statx'); a slope
-;; budget of 5,000 leaves margin for filesystem jitter and catches any
-;; regression that reads manifests or builds summaries per session (~700k/dir).
-(scaling-probe agent-index-window :n 400 :slope 5000
+;; Unfiltered board first paint over N unloaded sessions on disk, the first
+;; question of the store: its index is read on a worker and answers with the
+;; window's rows alone, so main-thread cost stays flat as recorded sessions
+;; grow.  Taking the read index over leaves next to nothing a session; a
+;; listing or a summary for each would add over 100k.
+(scaling-probe agent-index-window :n 400 :slope 1000
   :setup (progn (scaling--agent)
                 (require 'romacs-agent-index)
                 (let ((root (file-name-as-directory (make-temp-file "romacs-scale-idx-" t))))

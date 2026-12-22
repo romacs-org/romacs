@@ -459,12 +459,15 @@ window and shown in the buffer (`romacs-browser-view-open')."
 
 (defun romacs-browser-open-url (url &optional new-buffer)
   "Open URL: in this browser buffer's page, else (or with NEW-BUFFER) in a
-new browser buffer, which is shown.  Returns the buffer."
-  (if (and (not new-buffer) (derived-mode-p 'romacs-browser-mode) romacs-browser-page)
-      (progn (romacs-browser-navigate (romacs-browser--page) url) (current-buffer))
-    (let ((buffer (romacs-browser-make-buffer url)))
-      (pop-to-buffer-same-window buffer)
-      buffer)))
+new browser buffer, which is shown.  Returns the buffer.  A `mailto:'
+URL is no page: its mail is composed (`romacs-browser-compose-mail')."
+  (cond ((romacs-browser-mailto-p url) (romacs-browser-compose-mail url) (window-buffer))
+        ((and (not new-buffer) (derived-mode-p 'romacs-browser-mode) romacs-browser-page)
+         (romacs-browser-navigate (romacs-browser--page) url)
+         (current-buffer))
+        (t (let ((buffer (romacs-browser-make-buffer url)))
+             (pop-to-buffer-same-window buffer)
+             buffer))))
 
 ;;;###autoload
 (defun romacs-browser (url)

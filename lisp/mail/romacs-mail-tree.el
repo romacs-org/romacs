@@ -337,7 +337,7 @@ of the row at point."
          (shown (romacs-mail-tree--viewer-message id)))
     (require 'romacs-mail-send)
     (if shown
-        (funcall fn shown)
+        (romacs-mail-with-file shown fn)
       (romacs-mail-request
        "show" (romacs-agent-rpc-object "message" id)
        (lambda (result err)

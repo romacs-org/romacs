@@ -51,6 +51,7 @@ Startup and diagnostics:
   --compile-lisp-tree [--jobs N]  compile the installation's Lisp into its
                         compiled-Lisp store ahead of use, N at a time (default 4)
   ROMACS_WORLD=off      boot from source, without a world
+  ROMACS_WORLD_STORE=DIR  as --world-store DIR, for the worlds alone (test runners)
   ROMACS_COMPILED_LISP=on|off  load GNU-compiled-kind files through compiled
                         artifacts (default: on in a live session, off in --batch)
   ROMACS_DIAGNOSTICS=1  print each paint, message, the render thread's frame counters
@@ -183,7 +184,7 @@ impl Worlds {
         if loadup && !romacs_vm::world::store::building() {
             batch::configure_compiled_lisp(named.as_deref(), true, None);
         }
-        Ok(Some(Store { path, try_installed: named.is_none() }))
+        Ok(Some(Store { path, try_installed: named.is_none() && batch::environment_store().is_none() }))
     }
 }
 
@@ -192,8 +193,10 @@ pub(super) struct Store {
     pub try_installed: bool,
 }
 
+/// The store of a session that names none: its environment's
+/// (`ROMACS_WORLD_STORE`), else the user's.
 fn default_store() -> Option<PathBuf> {
-    world::default_store(|name| std::env::var_os(name))
+    batch::environment_store().or_else(|| world::default_store(|name| std::env::var_os(name)))
 }
 
 fn build_store(store: Option<PathBuf>) -> Result<PathBuf, String> {

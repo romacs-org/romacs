@@ -488,3 +488,10 @@ fn refresh_retry_recovers_after_temporary_pressure_and_bounds_persistent_pressur
     // Ticks 1 (+1), 3 (+2), 7 (+4), 15 (+8), 23 (+8)...
     assert_eq!(&due_ticks[..5], &[1, 3, 7, 15, 23]);
 }
+
+#[test]
+fn the_watcher_leaves_half_the_descriptors_to_the_process() {
+    assert_eq!(super::share(Some(256)), 128);
+    assert_eq!(super::share(Some(1)), 0);
+    assert_eq!(super::share(None), usize::MAX);
+}

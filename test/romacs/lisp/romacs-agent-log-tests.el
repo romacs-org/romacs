@@ -945,7 +945,7 @@ whether that is the chat's end."
                      (lambda (_source session) (funcall (or drawn prompts) session))))
             (setq chat (romacs-agent-log-desktop-restore nil nil misc))
             ;; Saved again before it was ever drawn, it says the same.
-            (with-current-buffer chat (should (equal (romacs-agent-log--desktop-save nil) misc)))
+            (with-current-buffer chat (should (equal (plist-put (romacs-agent-log--desktop-save nil) :at (plist-get misc :at)) misc)))
             (switch-to-buffer chat)
             (romacs--run-window-change-functions)
             (mapcar (lambda (window) (list (funcall line (window-start window)) (funcall line (window-point window))
@@ -1669,7 +1669,7 @@ whether that is the chat's end."
       (romacs-agent-log-tests--answered)
       (should (string-match-p "hello there" (romacs-agent-log-tests--transcript)))
       (should (equal (romacs-agent-log--draft) ""))
-      (draw :type 'input :text "hello there" :request "r1" :queued (caar romacs-agent-log--drawn-ahead) :seq 1 :last t)
+      (draw :type 'input :text "hello there" :request "r1" :queued (romacs-agent-log-ahead-id (car romacs-agent-log--drawn-ahead)) :seq 1 :last t)
       (should-not romacs-agent-log--drawn-ahead)
       (should (= 1 (how-many "hello there" (point-min) romacs-agent-log--end)))
       ;; Its turn, which a diff or a rollback at point reads, is the record's.

@@ -3,12 +3,11 @@
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::db::index::update_message_excluded_mask;
-use crate::db::search::params_to_values;
+use crate::db::search::{params_to_values, parse_for};
 use crate::db::threads::refresh_one_thread;
-use crate::maildir::{apply_flag_rename, is_archive_export_folder, plan_flag_rename};
+use crate::maildir::{FlagRenames, is_archive_export_folder, plan_flag_rename};
 use crate::model::MailError;
 use crate::query::compiler::compile_message_where;
-use crate::query::parser::parse_query;
 use rusqlite::{Connection, params};
 use rustc_hash::FxHashSet;
 use std::path::Path;
@@ -22,6 +21,8 @@ pub struct TagResult {
     pub messages_changed: u64,
     /// Sorted list of thread ids whose rollup rows were updated.
     pub changed_threads: Vec<i64>,
+    /// Why the spam filter did not learn from the change, which stands.
+    pub not_learnt: Option<String>,
 }
 
 /// Apply `add` and `remove` tags to messages matching `query` (no default spam/deleted/muted exclusion).
@@ -98,8 +99,8 @@ pub fn apply_tags_with_index(
     fast: Option<&FastIndex>,
     edit: &TagEdit<'_>,
 ) -> Result<TagResult, MailError> {
+    let expr = parse_for(conn, edit.query, edit.clock)?;
     let targets = if let Some(fi) = fast {
-        let expr = parse_query(edit.query)?;
         let matched = eval::matching(fi, conn, &expr, edit.clock, edit.shown)?;
         matched
             .iter()
@@ -119,7 +120,8 @@ pub fn apply_tags_with_index(
 }
 
 /// Apply `add` and `remove` tags to the given `(message, thread)` ids, mirroring
-/// Maildir flags as [`apply_tags`] does.
+/// Maildir flags as [`apply_tags`] does.  All change or, on an error, none:
+/// neither in the index nor on disk.
 ///
 /// # Errors
 /// Returns `MailError::Db` or `MailError::Io`.
@@ -134,6 +136,7 @@ pub fn apply_tags_to(
         return Ok(TagResult {
             messages_changed: 0,
             changed_threads: Vec::new(),
+            not_learnt: None,
         });
     }
 
@@ -148,6 +151,7 @@ pub fn apply_tags_to(
     let mut spam_retrain_msgs = Vec::new();
     let mut changed_threads = FxHashSet::default();
     let tx = conn.transaction()?;
+    let mut renames = FlagRenames::default();
     for (msg_id, thread_id) in targets {
         let (any_changed, spam_changed) = mutate_message_tags(&tx, msg_id, add, remove)?;
         if any_changed {
@@ -161,7 +165,7 @@ pub fn apply_tags_to(
     }
     if touches_maildir_flags {
         for &msg_id in &changed_msgs {
-            mirror_maildir_flags(&tx, msg_id)?;
+            mirror_maildir_flags(&tx, msg_id, &mut renames)?;
         }
     }
     let mut thread_list: Vec<i64> = changed_threads.into_iter().collect();
@@ -170,16 +174,14 @@ pub fn apply_tags_to(
         refresh_one_thread(&tx, tid)?;
     }
     tx.commit()?;
+    renames.keep();
 
-    if let Some(target) = spam_target
-        && !spam_retrain_msgs.is_empty()
-    {
-        crate::spam::retrain_messages(conn, &spam_retrain_msgs, target)?;
-    }
+    let learnt = spam_target.map_or(Ok(0), |target| crate::spam::retrain_messages(conn, &spam_retrain_msgs, target));
 
     Ok(TagResult {
         messages_changed: u64::try_from(changed_msgs.len()).unwrap_or(0),
         changed_threads: thread_list,
+        not_learnt: learnt.err().map(|err| err.to_string()),
     })
 }
 
@@ -240,7 +242,7 @@ fn mutate_message_tags(
     Ok((changed, spam_changed))
 }
 
-fn mirror_maildir_flags(tx: &Connection, msg_id: i64) -> Result<(), MailError> {
+fn mirror_maildir_flags(tx: &Connection, msg_id: i64, renames: &mut FlagRenames) -> Result<(), MailError> {
     let tags = {
         let mut stmt = tx.prepare_cached("SELECT tag FROM tags WHERE message_id = ?1")?;
         let iter = stmt.query_map([msg_id], |r| r.get::<_, String>(0))?;
@@ -268,7 +270,7 @@ fn mirror_maildir_flags(tx: &Connection, msg_id: i64) -> Result<(), MailError> {
             continue;
         }
         if let Some(new_path) = plan_flag_rename(old_path, &tags) {
-            apply_flag_rename(old_path, &new_path)?;
+            renames.apply(old_path, &new_path)?;
             let new_str = new_path.to_string_lossy();
             tx.execute(
                 "UPDATE files SET path = ?1 WHERE path = ?2",

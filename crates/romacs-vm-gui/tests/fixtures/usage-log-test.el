@@ -93,22 +93,23 @@ with MS `open', COMMAND only starts."
 (ert-deftest usage-log-charges-each-turn-s-blocks-to-its-command ()
   ;; `romacs-turn-blocks' as Romacs's host keeps it: every turn's blocks
   ;; so far, or with TAKE the running turn's since its last take.
-  (let* ((all '((read . 3))) (turn nil)
+  (let* ((all '(((read) . 3))) (turn nil)
          (lines (cl-letf (((symbol-function 'romacs-turn-blocks)
                            (lambda (&optional take) (if take (prog1 turn (setq turn nil)) all))))
                   (usage-log-test--logging file
-                    (setq turn '((window-excursion . 2) (read . 1)))
+                    (setq turn '(((process . window-excursion) . 2) ((process . prompt) . 1) ((read) . 1)))
                     (usage-log-test--command 'format-command 'text-mode)
                     (usage-log-test--command 'next-line 'text-mode)
-                    (setq all '((read . 7) (window-excursion . 2))))))
+                    (setq all '(((read) . 7) ((process . window-excursion) . 2))))))
          (blocks (usage-log-test--kind "blocks" lines)))
-    (should (member '(:kind "blocks" :command "format-command" :mode "text-mode" :site "window-excursion" :n 2) blocks))
+    (should (member '(:kind "blocks" :command "format-command" :mode "text-mode" :site "process" :why "window-excursion" :n 2) blocks))
+    (should (member '(:kind "blocks" :command "format-command" :mode "text-mode" :site "process" :why "prompt" :n 1) blocks))
     (should (member '(:kind "blocks" :command "format-command" :mode "text-mode" :site "read" :n 1) blocks))
     ;; The first write, as the log starts, has every turn's before it.
     (should (member '(:kind "blocks" :site "read" :n 3) blocks))
     (should (member '(:kind "blocks" :site "read" :n 4) blocks))
-    (should (member '(:kind "blocks" :site "window-excursion" :n 2) blocks))
-    (should (= (length blocks) 5))))
+    (should (member '(:kind "blocks" :site "process" :why "window-excursion" :n 2) blocks))
+    (should (= (length blocks) 6))))
 
 (ert-deftest usage-log-logs-a-slow-command-with-its-milliseconds ()
   (let* ((lines (usage-log-test--logging file

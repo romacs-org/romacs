@@ -1,8 +1,10 @@
 # Linux and macOS release tarballs, published with the GitHub CLI.
 #
 # A pushed `v*` tag, which must name the workspace version, builds and
-# smoke-tests the Linux and Apple Silicon archives,
+# smoke-tests the Linux and Apple Silicon archives, and requires pr.yml's
+# checks to have passed for the tagged commit (tools/ci/hosted-checks). It then
 # combines their SHA256SUMS, and creates a permanent release marked latest.
+# When those checks finish after the tag was pushed, rerun the failed jobs.
 # Master pushes rehearse all three builds without publishing.
 # Manual runs rehearse the Apple Silicon build without publishing.
 name: release
@@ -86,11 +88,27 @@ jobs:
           path: dist/${{ env.PACKAGE }}.tar.gz
           retention-days: 1
 
+  checks:
+    name: Hosted checks of this commit
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: tools/ci/hosted-checks "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
+
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
-    needs: build
+    needs: [build, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
