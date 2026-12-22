@@ -102,6 +102,16 @@ the child's watch KEY NAME."
         (should-not (file-exists-p (romacs-agent-watch--file child)))
         (should (zerop (hash-table-count romacs-agent-watch--checking)))))))
 
+(ert-deftest romacs-agent-turns-watch-a-stopped-task-s-unit-can-be-watched-once-resumed ()
+  ;; Its registration is refused when systemd answers, and leaves no key.
+  (romacs-agent-watch-tests--with
+    (setf (romacs-agent-cancelled child) t)
+    (should-error (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check") :type 'user-error)
+    (should (zerop (hash-table-count romacs-agent-watch--checking)))
+    (setf (romacs-agent-cancelled child) nil)
+    (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check")
+    (should (= 1 (length (gethash "child" romacs-agent-watch--watches))))))
+
 (ert-deftest romacs-agent-turns-watch-a-replaced-watch-reports-nothing ()
   ;; Reading the ended unit's output lets a turn watch its next run.
   (romacs-agent-watch-tests--with

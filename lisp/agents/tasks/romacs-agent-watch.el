@@ -626,18 +626,18 @@ delegated; a unit not running now is refused."
                 (or (gethash "taskId" arguments) caller (user-error "taskId is required: you are no task"))))
          (id (romacs-agent-id task)))
     (unless (equal id caller) (romacs-agent-tools--own task caller "watch for it"))
-    (if (eq (gethash "stop" arguments) t)
-        (let ((watch (romacs-agent-watch--described arguments task)))
-          (when (plist-get watch :unit)
-            (remhash (cons id (plist-get watch :unit)) romacs-agent-watch--checking))
-          (romacs-agent-watch--update task watch t))
-      (or (romacs-agent-watch--while-wanted
-           ;; Describing a file reads it, which can wait as adding it can.
-           task (lambda (wanted)
-                  (let ((watch (romacs-agent-watch--described arguments task)))
-                    (if (plist-get watch :unit) (romacs-agent-watch--register-unit task caller watch)
-                      (romacs-agent-watch--update task watch nil nil wanted)))))
-          (user-error "Task %s is stopped: it watches nothing new" id)))))
+    (cond ((eq (gethash "stop" arguments) t)
+           (let ((watch (romacs-agent-watch--described arguments task)))
+             (when (plist-get watch :unit)
+               (remhash (cons id (plist-get watch :unit)) romacs-agent-watch--checking))
+             (romacs-agent-watch--update task watch t)))
+          ((gethash "unit" arguments)   ; Added later: it keeps its own token until then.
+           (romacs-agent-watch--register-unit task caller (romacs-agent-watch--described arguments task)))
+          ((romacs-agent-watch--while-wanted
+            ;; Describing a file reads it, which can wait as adding it can.
+            task (lambda (wanted) (romacs-agent-watch--update
+                                   task (romacs-agent-watch--described arguments task) nil nil wanted))))
+          (t (user-error "Task %s is stopped: it watches nothing new" id)))))
 
 (defun romacs-agent-watch--reply (id watch stop)
   "Describe the watches now kept for task ID after acting on WATCH.
