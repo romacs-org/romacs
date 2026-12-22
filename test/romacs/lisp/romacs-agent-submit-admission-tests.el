@@ -1374,7 +1374,7 @@ newest first."
                                     'pending 'answered))))))
        (puthash "room-test" (list :time (1- now) :windows (list (romacs-agent-usage-window "five_hour" 1.0 (+ now 600))))
                 romacs-agent--room)
-       (cl-letf (((symbol-function 'romacs-agent--keep-room) #'ignore))
+       (cl-letf (((symbol-function 'romacs-agent--keep-room) (lambda (then) (funcall then nil))))
          (romacs-agent-submit-admission-tests--on-write
           (lambda (_)
             (unless noted

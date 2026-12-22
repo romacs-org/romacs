@@ -31,7 +31,7 @@ in a private state root: claude2 spent with its token lapsed, claude at
           (romacs-agent--room-loaded t)
           (romacs-agent-limits-functions nil)
           (now (float-time)))
-     (cl-letf (((symbol-function 'romacs-agent--keep-room) #'ignore))
+     (cl-letf (((symbol-function 'romacs-agent--keep-room) (lambda (then) (funcall then nil))))
        (romacs-agent-note-room "claude" (list :snapshot t :time (- now 180) :plan "max"
                                               :windows (list (romacs-agent-usage-window "five_hour" 0.95 (+ now 3600))
                                                              (romacs-agent-usage-window "seven_day" 0.40 (+ now 300000)))))

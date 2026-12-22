@@ -609,7 +609,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
     (puthash "agy-lim" session romacs-agent--sessions)
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent--check-companions) #'ignore)
-                  ((symbol-function 'romacs-agent--keep-room) #'ignore)
+                  ((symbol-function 'romacs-agent--keep-room) (lambda (then) (funcall then nil)))
                   ((symbol-function 'romacs-agent--manifest-put) #'ignore)
                   ((symbol-function 'romacs-agent-mark) #'ignore)
                   ((symbol-function 'romacs-agent--keep-soon) #'ignore)

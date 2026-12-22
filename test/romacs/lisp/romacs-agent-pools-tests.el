@@ -132,7 +132,7 @@ a time, `allow' marks it allowed."
   (romacs-agent-pools-tests--with
     (let ((writes 0) (later (+ (float-time) 3600)))
       (cl-letf* ((keep (symbol-function 'romacs-agent--keep-room))
-                 ((symbol-function 'romacs-agent--keep-room) (lambda () (cl-incf writes) (funcall keep))))
+                 ((symbol-function 'romacs-agent--keep-room) (lambda (then) (cl-incf writes) (funcall keep then))))
         (spend "claude" later 1.0)
         (allow "claude2" 2.0)
         ;; Each request's use alone is not written: a new window, or a change of status, is.
