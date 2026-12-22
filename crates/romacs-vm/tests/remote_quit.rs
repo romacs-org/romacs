@@ -36,12 +36,14 @@ fn a_remote_command_quits() {
 /// Only the change says that it may have been done.
 #[test]
 fn a_remote_file_read_or_write_quits() {
-    // Nobody opens the other end of this pipe, so the agent never gets it open.
+    // Nobody opens the other end of either pipe, so the agent never gets them open.
     let dir = tempfile::tempdir().unwrap();
-    let fifo = dir.path().join("fifo");
-    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-    let file = format!("/mock:quit:{}", fifo.display());
-    quits(&format!(r#"(romacs--remote-read-file "{file}" nil nil)"#), "nil");
-    let data = format!(r#"("Writing file {file}: it may have been done all the same")"#);
-    quits(&format!(r#"(romacs--remote-write-file "{file}" "text")"#), &data);
+    let [read, write] = ["read", "write"].map(|name| {
+        let fifo = dir.path().join(name);
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        format!("/mock:quit:{}", fifo.display())
+    });
+    quits(&format!(r#"(romacs--remote-read-file "{read}" nil nil)"#), "nil");
+    let data = format!(r#"("Writing file {write}: it may have been done all the same")"#);
+    quits(&format!(r#"(romacs--remote-write-file "{write}" "text")"#), &data);
 }

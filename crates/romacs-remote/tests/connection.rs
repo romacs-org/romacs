@@ -255,12 +255,14 @@ fn a_quit_ends_the_command_on_either_agent() {
 #[test]
 fn an_unanswered_change_says_that_it_may_be_done() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let fifo = dir.path().join("fifo");
-    assert!(Command::new("mkfifo").arg(&fifo).status().expect("mkfifo").success());
-    let path = fifo.to_string_lossy().into_owned();
-    // Nobody opens the other end, so the agent never gets it open.
-    let read = Request::ReadFile { path: path.clone(), offset: 0, max_bytes: None, if_hash_differs: None };
-    let write = Request::WriteFile { path, data: vec![b'x'], offset: None, append: false, atomic: false, mode: None };
+    // Nobody opens the other end of either, so the agent never gets them open.
+    let [read, write] = ["read", "write"].map(|name| {
+        let fifo = dir.path().join(name);
+        assert!(Command::new("mkfifo").arg(&fifo).status().expect("mkfifo").success());
+        fifo.to_string_lossy().into_owned()
+    });
+    let read = Request::ReadFile { path: read, offset: 0, max_bytes: None, if_hash_differs: None };
+    let write = Request::WriteFile { path: write, data: vec![b'x'], offset: None, append: false, atomic: false, mode: None };
     let conn = native();
     let says = |op: Request, quit: bool| {
         let error = conn.ask_within(op, Duration::from_millis(50), &mut || quit).expect_err("no answer");
