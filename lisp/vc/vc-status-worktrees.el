@@ -282,11 +282,6 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
   (when-let* ((section (romacs-sections-at)))
     (plist-get (romacs-section-data section) :worktree)))
 
-(defun vc-status-worktrees-more-at-point-p ()
-  "Return non-nil when point is on the `+N more worktrees' row."
-  (when-let* ((section (romacs-sections-at)))
-    (plist-get (romacs-section-data section) :worktrees-more)))
-
 (defun vc-status-worktrees--require ()
   "Return the worktree row at point, or signal a `user-error'."
   (or (vc-status-worktrees-at-point) (user-error "Not on a worktree")))
