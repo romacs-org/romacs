@@ -32,7 +32,7 @@ impl Vm {
     fn print_string_body(&self, value: Value, view: lstring::StrView<'_>, quoted: bool, options: &PrintOptions, depth: usize) -> Result<String> {
         let hides = options.secrets != Secrets::Shown;
         let mut properties = if quoted || hides { self.print_string_properties(value) } else { Vec::new() };
-        let marked = if hides { self.take_secret_marks(&mut properties) } else { Vec::new() };
+        let marked = if hides && !properties.is_empty() { self.take_secret_marks(&mut properties) } else { Vec::new() };
         if !quoted { properties.clear(); }
         let mut out = if marked.is_empty() {
             self.print_string_text(view, view.chars(), quoted, options)?
