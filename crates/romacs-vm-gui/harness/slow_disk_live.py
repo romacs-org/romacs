@@ -84,7 +84,7 @@ JOURNEYS = {
     'menu-reopened-quit': ([K('F9'), C('f')], [K('F7'), K('F9'), C('g'), ['z']], ('slow-a: ', 'slow-b: z', 'slow-c: ', 'slow-b', None)),
 }
 # The call each waits in where it waits on the evaluator, as `blocked_by' names it.
-WAITS_IN = {'find-file': 'entry-type', 'file-exists-p': 'access', 'file-name-case-insensitive-p': 'entry-type',
+WAITS_IN = {'find-file': 'probe', 'file-exists-p': 'access', 'file-name-case-insensitive-p': 'entry-type',
             'insert-file-contents': 'open', 'load': 'probe',
             **dict.fromkeys(('directory-files', 'menu', 'after-prompt', *JOURNEYS), 'opendir')}
 ON_EVALUATOR = 'the call waits on the evaluator thread'
