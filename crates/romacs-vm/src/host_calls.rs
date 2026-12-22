@@ -77,7 +77,7 @@ const SIDES: &[(&str, Side)] = &[
     ("input.clipboard_offers", Through), ("input.clipboard_image", Through), ("input.display_animates", Through),
     ("input.window_opening", Own), ("input.native_window", Through), ("input.monitors", Through), ("input.pointer", Through), ("input.take_key_repeats", Through),
     ("input.top_level_frames", Through), ("input.focus_frame", Through), ("input.event_frame", Through),
-    ("input.peer_scene", Own), ("input.redisplay_peer", Through), ("input.keep_reading", Own),
+    ("input.peer_scene", Own), ("input.redisplay_peer", Through), ("input.keep_reading", Own), ("input.asks", Own),
     ("input.discard_input", Through), ("input.display_lost", Cross),
     // prompt.rs: a list kept for the next wait, and the images' own flag;
     // the keys' latency records, a diagnostic written only under
