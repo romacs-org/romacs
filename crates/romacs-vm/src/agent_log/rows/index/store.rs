@@ -13,7 +13,7 @@ use rustix::fd::OwnedFd;
 use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long an unwatched store's answers stand before it is looked at again.
 const SAMPLED: Duration = Duration::from_secs(10);
@@ -43,7 +43,7 @@ enum Look {
 struct Reading {
     // CELL(Plain)
     ticket: Ticket<io::Result<Look>>,
-    began: Instant,
+    began: std::time::Instant,
     /// Those read again since it began, which it must not take back.
     fresher: HashSet<String>,
 }
@@ -66,9 +66,9 @@ pub(crate) struct Store {
     // CELL(Plain)
     reading: Option<Reading>,
     /// When the last look began, and the clock at the first.
-    pub(super) looked: Option<Instant>,
+    pub(super) looked: Option<std::time::Instant>,
     first: i64,
-    pub(super) hosts_at: Option<Instant>,
+    pub(super) hosts_at: Option<std::time::Instant>,
     /// The sessions read, for a test to count.
     #[cfg(test)]
     pub(crate) reads: Vec<String>,
@@ -107,7 +107,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an I/O error if ROOT exists but cannot be read.
-    pub(crate) fn ask(&mut self, root: &Path, since: Option<Instant>, inline: bool) -> io::Result<State> {
+    pub(crate) fn ask(&mut self, root: &Path, since: Option<std::time::Instant>, inline: bool) -> io::Result<State> {
         if !self.open(root)? { return Ok(State::Ready); }
         self.take_look()?;
         self.catch_up();
@@ -161,7 +161,7 @@ impl Store {
     }
 
     /// Whether the index answers now, none older than AGE where unwatched.
-    fn current(&self, since: Option<Instant>, age: Duration) -> bool {
+    fn current(&self, since: Option<std::time::Instant>, age: Duration) -> bool {
         self.index.is_some() && !self.lost
             && (self.feed.is_some()
                 || self.looked.is_some_and(|looked| looked.elapsed() < age && since.is_none_or(|since| looked >= since)))
@@ -169,7 +169,7 @@ impl Store {
 
     fn start(&mut self, inline: bool) -> io::Result<()> {
         let Some(root) = self.root.as_ref().map(|root| root.path.clone()) else { return Ok(()) };
-        let (began, first) = (Instant::now(), clock());
+        let (began, first) = (crate::host::monotonic(), clock());
         let known = self.index.as_ref().map(Index::known);
         if known.is_none() { self.first = first; }
         if inline {
@@ -189,7 +189,7 @@ impl Store {
         Ok(())
     }
 
-    fn adopt(&mut self, look: Look, began: Instant, fresher: &HashSet<String>) {
+    fn adopt(&mut self, look: Look, began: std::time::Instant, fresher: &HashSet<String>) {
         match (look, &mut self.index) {
             (Look::First(index, feed), _) => {
                 #[cfg(test)]
@@ -225,7 +225,7 @@ impl Store {
 
     fn end_hosts(&mut self) {
         let Some(index) = &mut self.index else { return };
-        self.hosts_at = Some(Instant::now());
+        self.hosts_at = Some(crate::host::monotonic());
         let ended: Vec<String> = index.hosts().filter(|(_, host)| !runs(Some(**host))).map(|(id, _)| id.clone()).collect();
         for id in ended { index.end(&id); }
     }

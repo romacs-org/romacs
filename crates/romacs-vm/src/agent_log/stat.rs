@@ -62,6 +62,7 @@ pub(super) fn watchable<P: rustix::path::Arg + Copy>(dir: impl AsFd + Copy, path
         | rustix::fs::StatxFlags::INO | rustix::fs::StatxFlags::SIZE;
     // HOST(rustix::file, pure): reads agent session metadata without opening the file
     let st = rustix::fs::statx(dir, path, rustix::fs::AtFlags::SYMLINK_NOFOLLOW, mask).ok()?;
+    // HOST(Path::is_symlink, pure): test the file type returned by statx
     if rustix::fs::FileType::from_raw_mode(u32::from(st.stx_mode)).is_symlink() {
         return at(dir, path, Want::Meta).map(|meta| (meta, false));
     }

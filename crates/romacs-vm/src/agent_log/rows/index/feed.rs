@@ -6,7 +6,7 @@
 //! an error: the caller compares every session's files instead.
 use super::super::is_candidate_name;
 // HOST(rustix::file, use-host, pure): flag types for the store's nonblocking change queue
-use rustix::fs::inotify::{CreateFlags, ReadFlags, Reader, WatchFlags};
+use rustix::fs::inotify::{CreateFlags, ReadFlags, WatchFlags};
 use rustix::io::Errno;
 use std::collections::HashMap;
 use std::io;
@@ -96,7 +96,7 @@ impl Feed {
         let mut buf = [MaybeUninit::uninit(); 8192];
         let mut moved = Vec::new();
         // HOST(rustix::file, take): consume the queued directory changes
-        let mut reader = Reader::new(&self.queue, &mut buf);
+        let mut reader = rustix::fs::inotify::Reader::new(&self.queue, &mut buf);
         loop {
             let event = match reader.next() {
                 Ok(event) => event,

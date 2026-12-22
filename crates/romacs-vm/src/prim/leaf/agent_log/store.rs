@@ -7,7 +7,6 @@ use super::{Fault, Leaf, Next, Out, Result, Scanned, Step, Value, gated, number,
 use rows::index::{Group, Index, Name, State, Store, queue_behind};
 use rows::{IdQuery, Prefixes};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 pub(crate) enum Query {
     Window(Group, usize),
@@ -25,7 +24,7 @@ pub(crate) struct Ask {
     root: PathBuf,
     query: Query,
     /// When it was asked, where an answer from before then will not do.
-    at: Option<Instant>,
+    at: Option<std::time::Instant>,
 }
 
 /// LIMIT as a count, nil for no limit.
@@ -111,7 +110,7 @@ impl Leaf<'_> {
     fn agent_ask(&mut self, root: Value, query: Query, skip: Value, wait: bool) -> Next {
         gated()?;
         // Missed, a request asked again would start a second session.
-        let at = matches!(query, Query::Requested(..)).then(Instant::now);
+        let at = matches!(query, Query::Requested(..)).then(crate::host::monotonic);
         self.agent_answer(Ask { root: self.file_name_path(root)?, query, at }, skip, wait)
     }
 
