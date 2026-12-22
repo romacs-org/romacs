@@ -22,11 +22,12 @@
                         (delq nil (list "/dev/shm" (getenv "XDG_RUNTIME_DIR")))))))
 
 (defun romacs-ram-files-p (file &optional directories)
-  "Non-nil when FILE's true name is under one of DIRECTORIES.
+  "Non-nil when FILE, a full name, has its true name under one of DIRECTORIES.
 DIRECTORIES defaults to `romacs-ram-files-directories'.  A file a file
 name handler serves (a remote one) never is: its handler is not called."
   (unless (find-file-name-handler file 'file-truename)
-    (let ((true (file-truename file)))
+    ;; From a remote `default-directory' `~/' would be the host's.
+    (let ((true (let ((default-directory "/")) (file-truename file))))
       (seq-some (lambda (directory) (string-prefix-p directory true))
                 (or directories (romacs-ram-files-directories))))))
 

@@ -57,7 +57,8 @@ alone answers is answered; all else asks the host."
      (unwind-protect (progn ,@body)
        (dolist (buffer (list ,@(mapcar #'car buffers)))
          (when (buffer-live-p buffer)
-           (with-current-buffer buffer (set-buffer-modified-p nil))
+           ;; Its lock is let go where `~/' is this machine's.
+           (with-current-buffer buffer (setq default-directory "/") (set-buffer-modified-p nil))
            (kill-buffer buffer)))
        (delete-directory root t))))
 
