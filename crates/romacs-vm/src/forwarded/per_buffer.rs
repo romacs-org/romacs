@@ -197,11 +197,10 @@ impl PerBuffer {
         [FILE_NAME, FILE_TRUENAME].into_iter().any(|i| self.get(i).is_some_and(|v| v != Value::NIL))
     }
 
-    /// Forget the visited file's identity and modification time, as a
+    /// Forget the visited file's truename and modification time, as a
     /// buffer that visits nothing has them.
     pub(crate) fn reset_visit(&mut self) {
         self.modtime = VisitedModtime::default();
-        self.file_identity = None;
         self.truename = None;
     }
     pub(crate) fn set_editor_mark(&mut self, marker: Value) { self.editor_mark = Some(marker); }

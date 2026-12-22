@@ -1780,6 +1780,8 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
         assert!(next <= Instant::now() + std::time::Duration::from_millis(500));
         assert!(start.elapsed().as_secs() < 60, "the timer never ran in a timed read");
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        // The host gives the ripe timer a turn before it resumes the read.
+        while vm.run_timer_turn(TurnId(3)).unwrap().is_some() {}
         let peer = vm.resume_command_turn(TurnId(1), Woke::Polled(vec![])).unwrap();
         match step_of(peer) {
             Ok(Wait::Poll { deadline: Some(at), fds }) if fds.is_empty() => next = at,

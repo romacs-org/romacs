@@ -173,14 +173,6 @@ impl Leaf<'_> {
         self.quittable(|cx| cx.vm.file_buffer(key))
     }
 
-    pub(crate) fn visit_candidates(&mut self, key: &crate::forwarded::VisitKey) -> std::result::Result<Vec<Value>, Fault> {
-        self.quittable(|cx| cx.vm.visit_candidates(key))
-    }
-
-    pub(crate) fn visit_name(&self, buffer: Value) -> Option<Vec<u8>> {
-        self.vm.visit_name(buffer)
-    }
-
     pub fn visit_truename(&self, buffer: Value) -> Option<Vec<u8>> {
         self.vm.visit_truename(buffer)
     }
@@ -692,10 +684,12 @@ impl Leaf<'_> {
 
     /// Directory scans and temporary names use separate pools. Even a
     /// blocked volume on every scan thread must leave a local create free.
+    /// A call on a dead mount keeps its thread until the kernel answers, a
+    /// waiting turn has one call, and four such turns stop the scans.
     pub(crate) fn directory_job(&mut self, work: impl FnOnce(Stop<'_>) -> Answer + Send + 'static,
                                 args: &[Value]) -> crate::prim::Next {
         static POOL: std::sync::OnceLock<Option<Pool>> = std::sync::OnceLock::new();
-        self.file_job(POOL.get_or_init(|| Pool::new("directory", 2)).as_ref(), work, Answer::failed, args)
+        self.file_job(POOL.get_or_init(|| Pool::new("directory", 4)).as_ref(), work, Answer::failed, args)
     }
 
     pub(crate) fn temp_file_job(&mut self, work: impl FnOnce(Stop<'_>) -> Created + Send + 'static,

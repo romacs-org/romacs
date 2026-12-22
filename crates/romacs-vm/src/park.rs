@@ -289,7 +289,7 @@ impl Vm {
             && self.window(self.selected_window_peek()).is_ok_and(|w| w.live() && w.mini)
     }
 
-    fn minibuffer_level(&self) -> i64 {
+    pub(crate) fn minibuffer_level(&self) -> i64 {
         self.known_slot_peek(Known::RomacsMinibufLevel).and_then(|slot| self.var(slot).integer_value()).unwrap_or(0)
     }
 

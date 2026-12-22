@@ -108,6 +108,7 @@ impl CommandLoop<'_> {
         prompt::take_arrivals(&mut host.borrow_mut(), sender.input(), Some(sender.input_cutoff()));
         if vm.parked_prompt().is_none() { host.borrow_mut().asks(None); }
         let mut unread_budget = presentation::UNREAD_PER_PASS;
+        let began = Instant::now();
         loop {
             if vm.parked_prompt().is_some() {
                 let Some((_, root)) = vm.blocked_prompt() else { return Ok(Batch::Parked) };
@@ -126,6 +127,7 @@ impl CommandLoop<'_> {
                 PassInput::Yield => return Ok(Batch::Yield(unread_budget)),
             };
             if let Some(end) = end { return Ok(Batch::End(end)); }
+            if live && presentation::pass_spent(began.elapsed(), &queue(host)) { return Ok(Batch::Yield(0)); }
         }
     }
 
