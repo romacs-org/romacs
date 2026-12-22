@@ -182,6 +182,34 @@
         (should-error (romacs-mail-forward msg) :type 'user-error)
         (should (equal buffers (buffer-list)))))))
 
+;; Decoded headers are shorter than those of the file.
+(ert-deftest romacs-mail-an-answer-has-nothing-of-the-file-s-own-body ()
+  (ert-with-temp-directory dir
+    (dolist (file '(("Decoded." . "Content-Type: multipart/mixed; boundary=\"RAW\"\n\n--RAW\nContent-Type: text/plain\n\nRAW text of it.\n--RAW--\n")
+                    ("Decoded." . "Content-Type: text/plain\nContent-Transfer-Encoding: base64\n\nUkFX\n")
+                    ("" . "Content-Type: application/pdf\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename=\"RAW.pdf\"\n\nUkFX\n")
+                    ("" . "\n")))
+      (let* ((path (file-name-concat dir "a:2,S"))
+             (msg (romacs-agent-rpc-object "message_id" "x@example.org" "from" "Άννα <ann@example.org>" "to" "me@example.org"
+                                           "subject" "Γεια" "body" (car file) "path" path)))
+        (write-region (concat "Message-ID: <x@example.org>\nFrom: =?UTF-8?B?zobOvc69zrE=?= <ann@example.org>\n"
+                              "To: me@example.org\nSubject: =?UTF-8?B?zpPOtc65zrE=?=\n" (cdr file))
+                      nil path nil 'silent)
+        (dolist (answer '(romacs-mail-reply romacs-mail-forward))
+          (ert-info ((format "%s %S" answer file))
+            (save-window-excursion
+              (funcall answer msg)
+              (unwind-protect
+                  (progn
+                    (should (string-search "Γεια" (message-fetch-field "Subject")))
+                    (should (string-search "Άννα" (buffer-string)))
+                    (goto-char (point-min))
+                    (search-forward mail-header-separator)
+                    (should (eq (string-search "Decoded." (car file))
+                                (and (search-forward "Decoded." nil t) 0)))
+                    (should-not (string-match-p "RAW\\|UkFX\\|Content-T" (buffer-string))))
+                (let ((kill-buffer-query-functions nil)) (set-buffer-modified-p nil) (kill-buffer))))))))))
+
 (ert-deftest romacs-mail-an-answer-that-fails-holds-up-no-other ()
   (let* ((conn (romacs-mail--conn-make))
          (process (make-pipe-process :name "romacs-mail-test" :noquery t))
