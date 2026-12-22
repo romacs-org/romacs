@@ -47,7 +47,8 @@ struct Stored {
 
 /// What a world's manifest says of it, a key naming one recipe for good, and
 /// whether its executable was missing. Read before the store is locked, so
-/// a slow disk an executable is on holds no launch back.
+/// under the lock only a world about to go for a missing executable is
+/// looked at again: a slow disk holds a launch back for no other.
 pub(super) struct Described {
     family: String,
     exe: PathBuf,

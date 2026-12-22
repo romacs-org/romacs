@@ -539,6 +539,21 @@ fn tempfile_lock(world: &World) -> std::fs::File {
     std::fs::File::create(world.store.join("handed.lock")).unwrap()
 }
 
+/// PRUNE deletes the worlds of KEYS, which are in order, and no other. A child
+/// that another test's thread forks holds, until it runs its program, every
+/// lock this process has open, one a prune just took among them: that
+/// world's lock then reads as held, so it stays for the next prune.
+fn assert_prunes(prune: impl Fn() -> std::io::Result<Vec<String>>, keys: &[String]) {
+    let start = std::time::Instant::now();
+    let mut deleted = prune().unwrap();
+    while deleted.len() < keys.len() && start.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        deleted.extend(prune().unwrap());
+    }
+    deleted.sort();
+    assert_eq!(deleted, keys);
+}
+
 #[test]
 fn pruning_deletes_an_old_worlds_files_and_spares_one_in_use() {
     let dir = marked_store("prune");
@@ -561,7 +576,7 @@ fn pruning_deletes_an_old_worlds_files_and_spares_one_in_use() {
     // A restored process maps HELD: it holds its use lock shared.
     let in_use = std::fs::File::open(dir.join(format!("{held}.use"))).unwrap();
     assert!(host::lock(&in_use, host::Flock::Shared).unwrap());
-    assert_eq!(current.prune().unwrap(), std::slice::from_ref(&old));
+    assert_prunes(|| current.prune(), std::slice::from_ref(&old));
     let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     assert!(!names.iter().any(|n| n.starts_with(&old)), "{names:?}");
     assert_eq!(names.iter().filter(|n| n.starts_with(&held)).count(), 6);
@@ -590,8 +605,8 @@ fn a_world_being_built_counts_in_its_familys_bound() {
     }
     // A batch builder's prune leaves the GUI's family alone, even a
     // world of it unused for over a week, which `prune` deletes.
-    assert_eq!(current.prune_family().unwrap(), ["b".repeat(64)]);
-    assert_eq!(current.prune().unwrap(), ["f".repeat(64)]);
+    assert_prunes(|| current.prune_family(), &["b".repeat(64)]);
+    assert_prunes(|| current.prune(), &["f".repeat(64)]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -635,9 +650,9 @@ fn pruning_deletes_the_unused_worlds_of_a_missing_executable_only() {
         file
     };
     let busy = (lock("d", "use", host::Flock::Shared), lock("e", "lock", host::Flock::Exclusive));
-    assert_eq!(current.prune_family().unwrap(), ["b".repeat(64)]);
+    assert_prunes(|| current.prune_family(), &["b".repeat(64)]);
     drop(busy);
-    assert_eq!(current.prune_family().unwrap(), ["d".repeat(64), "e".repeat(64)], "once no process holds them");
+    assert_prunes(|| current.prune_family(), &["d".repeat(64), "e".repeat(64)]); // once no process holds them
     std::fs::set_permissions(builds.join("locked"), PermissionsExt::from_mode(0o700)).unwrap();
     let _ = std::fs::remove_dir_all(&builds);
     let _ = std::fs::remove_dir_all(&current.store);
@@ -655,7 +670,7 @@ fn pruning_looks_again_before_it_deletes() {
     std::fs::write(&linked, "").unwrap();
     let mark = std::fs::File::options().write(true).open(current.store.join(format!("{}.use", "c".repeat(64)))).unwrap();
     mark.set_modified(host::clock()).unwrap();
-    assert_eq!(current.prune_described(&described, true, MOST_WORLDS).unwrap(), ["d".repeat(64)]);
+    assert_prunes(|| current.prune_described(&described, true, MOST_WORLDS), &["d".repeat(64)]);
     let _ = std::fs::remove_dir_all(&builds);
     let _ = std::fs::remove_dir_all(&current.store);
 }
@@ -672,7 +687,7 @@ fn pruning_keeps_a_world_whose_lock_it_cannot_open() {
     std::fs::set_permissions(&mark, PermissionsExt::from_mode(0o400)).unwrap();
     // The other has no lock at all: no process ever held it.
     for suffix in ["use", "lock"] { std::fs::remove_file(current.store.join(format!("{}.{suffix}", "c".repeat(64)))).unwrap(); }
-    assert_eq!(current.prune_family().unwrap(), ["c".repeat(64)]);
+    assert_prunes(|| current.prune_family(), &["c".repeat(64)]);
     assert!(mark.exists());
     let _ = std::fs::remove_dir_all(&current.store);
 }
