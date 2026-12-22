@@ -74,12 +74,18 @@ answers do differ, for what the host tells it:
   and other case pairs when case is folded.
 - `[[:word:]]` and `[[:space:]]` read `syntax-table` text properties when
   `parse-sexp-lookup-properties` is set. GNU's classes never do.
-- `\s` before a character beyond ASCII names no syntax class. GNU reads an
-  entry its table never set, which means whitespace.
 
-One answer differs because GNU's is wrong. GNU gives nothing back from a loop
-over `\W` or `\S_` that `\_<` follows (`mutually_exclusive_one`), so
-`(string-match "\\S_*\\_<foo" "  foo")` is nil there and 0 here.
+Three answers differ because GNU's are wrong:
+
+- GNU gives nothing back from a loop over `\W` or `\S_` that `\_<` follows
+  (`mutually_exclusive_one`), so `(string-match "\\S_*\\_<foo" "  foo")` is
+  nil there and 0 here.
+- GNU's POSIX functions can answer for a pattern as an earlier search left it:
+  `posix-looking-at` with `\<\b\|\cl` on "AA" matches one character, but none
+  once `string-match` has used that pattern. Here it is always one, the longest.
+- `\s` before a character from U+0080 to U+00FF reads an entry GNU's table never
+  set, which means whitespace. Here it names no class, as other characters
+  beyond ASCII do in both.
 
 **Observable?** By code that expects the overflow error, or that relies on
 `condition-case` around a search to notice a hard pattern.
