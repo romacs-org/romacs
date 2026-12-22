@@ -1,6 +1,5 @@
 //! Frames over a real worker socket.
 use super::peer::{FLAG_REGION, FLAG_SEALED, HELLO_LIMIT, PACKET, Received, WIRE, Wire, wire};
-#[cfg(target_os = "linux")]
 use super::peer::Report;
 use super::*;
 use crate::frozen::INLINE_LIMIT;
@@ -51,7 +50,7 @@ fn wire_generations_must_fit_a_nonnegative_fixnum() {
             assert_refused(peer, &sender, &packet(kind, generation, 0, body), None, "generation");
         }
         crate::host::send_packet(sender.as_fd(), &packet(kind, max, 0, body), None, || Ok(false)).unwrap();
-        assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame));
+        assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame(_)));
         let value = vm.isolate_take(0).unwrap();
         let [tag, generation, _] = vm.list_values(value).unwrap().try_into().unwrap();
         assert_eq!(tag, vm.intern(kind.name()));
@@ -90,7 +89,7 @@ fn crossed(kind: Kind, payload: &Payload) -> Payload {
     let (receiver, sender) = crate::host::socketpair().unwrap();
     let mut peer = Peer::new(receiver);
     Peer::new(sender).send(kind, 3, payload, Delivery::Now).unwrap();
-    assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame));
+    assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame(_)));
     let frame = peer.inbox.pop_front().unwrap();
     assert_eq!((frame.kind, frame.generation), (kind, 3));
     frame.payload
@@ -177,7 +176,7 @@ fn malformed_region_frames_are_refused_or_unreadable() {
         (&64_u64.to_le_bytes(), Some(unsealed.as_fd()), "unreadable"),
     ] {
         crate::host::send_packet(sender.as_fd(), &packet(Kind::Result, 5, FLAG_REGION, body), fd, || Ok(false)).unwrap();
-        assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame));
+        assert!(matches!(peer.receive(&mut |_| unreachable!()).unwrap(), Received::Frame(_)));
         let frame = peer.inbox.pop_front().unwrap();
         assert!(matches!(frame.payload, Payload::Unreadable(got) if got.contains(reason)), "{reason}");
     }
@@ -238,7 +237,7 @@ fn a_worker_text_reply_waits_for_socket_space() {
     worker.join().unwrap();
     assert_eq!(was_waiting, Err(RecvTimeoutError::Timeout));
     assert_eq!(sent, Ok(true));
-    assert!(matches!(reply.unwrap(), Received::Frame));
+    assert!(matches!(reply.unwrap(), Received::Frame(_)));
     let frame = frame.unwrap();
     assert_eq!((frame.kind, frame.generation), (Kind::Text, 17));
     assert!(matches!(frame.payload, Payload::Text(text) if text == "y".repeat(INLINE_LIMIT)));
@@ -257,8 +256,8 @@ fn a_peer_dead_with_our_frame_unread_still_delivers_its_last_frames() {
     drop(theirs);
     let mut reported = Vec::new();
     let mut report = |report| if let Report::Child(pid, _) = report { reported.push(pid) };
-    assert!(matches!(peer.receive(&mut report).unwrap(), Received::Frame), "its memory frame");
-    assert!(matches!(peer.receive(&mut report).unwrap(), Received::Frame), "its report");
+    assert!(matches!(peer.receive(&mut report).unwrap(), Received::Frame(_)), "its memory frame");
+    assert!(matches!(peer.receive(&mut report).unwrap(), Received::Frame(_)), "its report");
     assert!(matches!(peer.receive(&mut report).unwrap(), Received::Closed), "then the close");
     assert_eq!(peer.inbox.iter().map(|frame| frame.kind).collect::<Vec<_>>(), [Kind::Memory]);
     assert_eq!(reported, [42]);
@@ -355,39 +354,58 @@ fn a_dead_worker_is_published_once_and_polled_no_more() {
     assert!(child.wait().is_err(), "the pool reaped it");
 }
 
-/// A live worker is read a batch a wait, so one that keeps sending holds no
-/// wait; a dead one to its end, its last frame before its death.
+/// A peer that sends as fast as it is read ends no drain: what its socket
+/// held at the start is read, and one packet more, the rest at the next.
+#[test]
+fn a_drain_ends_while_its_peer_keeps_sending() {
+    let (ours, theirs) = crate::host::socketpair().unwrap();
+    let mut peer = Peer::new(ours);
+    let (next, read) = (std::cell::Cell::new(0_i32), std::cell::Cell::new(0_i32));
+    let send = || {
+        crate::host::send_packet(theirs.as_fd(), &packet(Kind::Retire, 0, 0, &next.get().to_le_bytes()), None, || Ok(false)).unwrap();
+        next.set(next.get() + 1);
+    };
+    for _ in 0..3 { send(); }
+    let mut refilling = |report| {
+        assert!(matches!(report, Report::Retire(pid) if pid == read.get()), "in order");
+        read.set(read.get() + 1);
+        if next.get() < 1000 { send(); }
+    };
+    let first = peer.drain(&mut refilling).unwrap();
+    // Darwin counts more than the packets' own bytes.
+    assert!(if cfg!(target_os = "macos") { (4..100).contains(&first) } else { first == 4 }, "{first} packets");
+    peer.drain(&mut refilling).unwrap();
+    assert!(read.get() > i32::try_from(first).unwrap());
+}
+
+/// A death is published after all that came before it, however much: the
+/// child's own frames, and its zygote's report of how it ended.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_live_worker_is_read_in_batches_and_a_dead_one_to_its_end() {
+fn a_childs_death_follows_a_long_queue_of_its_zygotes_and_its_own() {
     let (mut pool, id, mut child) = sleeping_worker(true);
-    let (ours, theirs) = crate::host::socketpair().unwrap();
-    pool.workers.get_mut(&id).unwrap().peer = Peer::new(ours);
+    let (ours, zygote) = crate::host::socketpair().unwrap();
+    let parent = pool.add_worker(ours, 0, None, None);
+    let (ours, own) = crate::host::socketpair().unwrap();
+    let worker = pool.workers.get_mut(&id).unwrap();
+    (worker.zygote, worker.peer) = (Some(parent), Peer::new(ours));
+    let send = |socket: &OwnedFd, packet: &[u8]| crate::host::send_packet(socket.as_fd(), packet, None, || Ok(false)).unwrap();
     for n in 0..200 {
-        crate::host::send_packet(theirs.as_fd(), &packet(Kind::Text, n, 0, b"x"), None, || Ok(false)).unwrap();
+        send(&zygote, &packet(Kind::Retire, 0, 0, &i32::MAX.to_le_bytes()));
+        send(&own, &packet(Kind::Text, n, 0, b"x"));
     }
-    let ready = |pool: &Isolates| -> Vec<RawFd> {
-        let fds = pool.fds(None);
-        let events = crate::subprocess::poll(&fds, Some(std::time::Duration::from_secs(10))).unwrap();
-        fds.iter().zip(events).filter(|(_, events)| *events != 0).map(|((fd, _), _)| *fd).collect()
-    };
-    let now = ready(&pool);
-    assert!(pool.read_ready(&now).unwrap());
-    let batch = pool.inbox_len(id);
-    assert!((1..100).contains(&batch), "{batch} packets in one wait");
-    let now = ready(&pool);
-    assert!(pool.read_ready(&now).unwrap(), "the rest is ready at the next wait");
-    assert_eq!(pool.inbox_len(id), 2 * batch);
     child.kill().unwrap();
-    while pool.workers[&id].status.is_none() {
-        // Its death alone: its socket still holds packets.
-        let death = pool.workers[&id].pidfd.as_ref().unwrap().as_raw_fd();
-        assert_ne!(crate::subprocess::poll(&[(death, libc::POLLIN)], Some(std::time::Duration::from_secs(10))).unwrap(), [0]);
-        pool.read_ready(&[death]).unwrap();
-    }
-    let inbox = &pool.workers[&id].peer.inbox;
-    assert!(inbox.iter().take(200).map(|frame| frame.generation).eq(0..200), "every frame, in order");
-    assert_eq!((inbox.len(), inbox[200].kind), (201, Kind::Died));
+    child.wait().unwrap();
+    let report = [child.id().cast_signed().to_le_bytes(), libc::SIGKILL.to_le_bytes()];
+    send(&zygote, &packet(Kind::Reaped, 0, 0, report.as_flattened()));
+    let fds = pool.fds(None);
+    let events = crate::subprocess::poll_now(&fds).unwrap();
+    let ready: Vec<_> = fds.iter().zip(events).filter(|(_, events)| *events != 0).map(|((fd, _), _)| *fd).collect();
+    assert!(pool.read_ready(&ready).unwrap());
+    let mut inbox = std::mem::take(&mut pool.workers.get_mut(&id).unwrap().peer.inbox);
+    let death = inbox.pop_back().unwrap();
+    assert!(death.kind == Kind::Died && matches!(death.payload, Payload::Status(libc::SIGKILL)));
+    assert!(inbox.iter().map(|frame| frame.generation).eq(0..200));
 }
 
 /// The part a process of `a_worker_ends_with_its_spawner` plays.
