@@ -377,6 +377,62 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
       (should (string-match-p "Active Connections" (buffer-string))))
     (kill-buffer "*romacs-remote*")))
 
+(defmacro romacs-remote-tests--with-tailscale (script &rest body)
+  "Run BODY where the program `tailscale' is the shell SCRIPT."
+  (declare (indent 1))
+  `(let* ((bin (make-temp-file "romacs-remote-bin-" t))
+          (tailscale (expand-file-name "tailscale" bin))
+          (process-environment (cons (concat "PATH=" bin ":" (getenv "PATH")) process-environment)))
+     (unwind-protect
+         (progn (write-region (concat "#!/bin/sh\n" ,script) nil tailscale nil 'silent)
+                (set-file-modes tailscale #o700)
+                ,@body)
+       (delete-directory bin t))))
+
+(ert-deftest romacs-remote-test-dashboard-lists-tailscale-peers ()
+  "The dashboard shows the peers in what `tailscale status --json' prints."
+  (romacs-remote-tests--with-tailscale
+      "echo warning >&2
+[ \"$*\" = 'status --json' ] || exit 1
+echo '{\"Peer\": {\"k\": {\"HostName\": \"far\", \"TailscaleIPs\": [\"100.64.0.7\"], \"OS\": \"linux\", \"Online\": true}}}'\n"
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (romacs-remote)
+            (should (string-match-p "● far +100\\.64\\.0\\.7 +linux" (buffer-string))))
+        (kill-buffer "*romacs-remote*")))))
+
+(ert-deftest romacs-remote-test-tailscale-that-hangs-holds-up-nothing ()
+  "While `tailscale' does not answer, others run, and the wait has an end."
+  (romacs-remote-tests--with-tailscale "exec sleep 60\n"
+    (let* ((ran 0)
+           (romacs-remote--tailscale-timeout 0.5)
+           (timer (run-with-timer 0.05 0.05 (lambda () (setq ran (1+ ran)))))
+           (start (float-time)))
+      (unwind-protect (should-not (romacs-remote--tailscale-peers))
+        (cancel-timer timer))
+      (should (> ran 1))
+      (should (< (- (float-time) start) 10))
+      (should-not (get-process "tailscale-status")))))
+
+(ert-deftest romacs-remote-test-process-attributes-come-with-the-list ()
+  "Reading the attributes of each listed process asks the host once."
+  (let ((default-directory "/mock:local:/")
+        (fetch (symbol-function 'romacs--remote-system-processes))
+        (asked 0))
+    (cl-letf (((symbol-function 'romacs--remote-system-processes)
+               (lambda (dir) (setq asked (1+ asked)) (funcall fetch dir))))
+      (let ((pids (seq-take (list-system-processes) 20)))
+        (should pids)
+        (dolist (pid pids) (should (process-attributes pid)))
+        (should (= asked 1))
+        ;; Nothing is known of another host, nor of a process since started.
+        (let ((default-directory "/mock:other:/"))
+          (should (process-attributes (car pids))))
+        (should (= asked 2))
+        (should-not (process-attributes -1))
+        (should (= asked 3))))))
+
 (ert-deftest romacs-remote-test-watch-callback-errors-are-reported ()
   "A watch callback's error reaches the user and stops no other event."
   (let ((romacs-remote--watches (make-hash-table :test #'equal))
@@ -407,24 +463,6 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
             (should-error (file-name-all-completions "" dir) :type 'file-error)
             (should-error (vc-registered (concat dir "f")) :type 'file-error)))
       (delete-directory tmp t))))
-
-(ert-deftest romacs-remote-test-process-attributes-come-with-the-list ()
-  "Reading the attributes of each listed process asks the host once."
-  (let ((default-directory "/mock:local:/")
-        (fetch (symbol-function 'romacs--remote-system-processes))
-        (asked 0))
-    (cl-letf (((symbol-function 'romacs--remote-system-processes)
-               (lambda (dir) (setq asked (1+ asked)) (funcall fetch dir))))
-      (let ((pids (seq-take (list-system-processes) 20)))
-        (should pids)
-        (dolist (pid pids) (should (process-attributes pid)))
-        (should (= asked 1))
-        ;; Nothing is known of another host, nor of a process since started.
-        (let ((default-directory "/mock:other:/"))
-          (should (process-attributes (car pids))))
-        (should (= asked 2))
-        (should-not (process-attributes -1))
-        (should (= asked 3))))))
 
 (ert-deftest romacs-remote-test-q-batch-loads-at-first-remote-name ()
   "`emacs -Q --batch' knows remote file names, as GNU's TRAMP autoloads do.

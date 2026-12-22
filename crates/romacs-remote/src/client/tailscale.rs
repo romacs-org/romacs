@@ -122,14 +122,6 @@ pub fn parse_tailscale_peers(status: &[u8]) -> Vec<TailscalePeer> {
     list
 }
 
-/// The peers the local Tailscale daemon knows; none when it does not answer.
-pub fn discover_tailscale_peers() -> Vec<TailscalePeer> {
-    Command::new("tailscale")
-        .args(["status", "--json"])
-        .output()
-        .map_or_else(|_| Vec::new(), |out| parse_tailscale_peers(&out.stdout))
-}
-
 /// Resolve a Tailscale peer's IPv4 address by short name or DNS name.
 pub fn resolve_tailscale_ip(attempt: &Attempt, host: &str) -> Option<String> {
     let needle = host.trim_end_matches('.');

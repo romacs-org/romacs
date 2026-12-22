@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use romacs_remote::client::{Quit, RemoteManager};
-use romacs_remote::client::tailscale::{discover_ssh_config_hosts, discover_tailscale_peers};
+use romacs_remote::client::tailscale::{discover_ssh_config_hosts, parse_tailscale_peers};
 use romacs_remote_proto::msg::{ErrorCode, FileAttr, FileKind, RpcError};
 use romacs_remote_proto::path::{Hop, Method, RemotePath, expand_remote_file_name, parse_remote_path};
 
@@ -477,8 +477,8 @@ impl Leaf<'_> {
         Ok(self.list(&out))
     }
 
-    pub(crate) fn remote_tailscale_peers(&mut self) -> Out {
-        let peers = discover_tailscale_peers();
+    pub(crate) fn remote_tailscale_peers(&mut self, status: Value) -> Out {
+        let peers = parse_tailscale_peers(self.string_text(status)?.as_bytes());
         let mut out = Vec::with_capacity(peers.len());
         for p in peers {
             let k_name = self.intern(":name");
