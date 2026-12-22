@@ -14,7 +14,6 @@ VC_MARKERS = ((".git", "Git"), (".hg", "Hg"), (".svn", "SVN"), (".bzr", "Bzr"))
 _write_lock = threading.Lock()
 _procs = {}
 _procs_lock = threading.Lock()
-_next_proc_id = 1
 _in_flight = {}
 _in_flight_lock = threading.Lock()
 _uid_cache = {}
@@ -316,15 +315,23 @@ class _Window:
 
     def __init__(self):
         self._owed = 0
+        self._closed = False
         self._changed = threading.Condition()
 
     def wait(self):
+        """Wait for room. False once nobody will make any."""
         with self._changed:
-            self._changed.wait_for(lambda: self._owed < PROC_WINDOW)
+            self._changed.wait_for(lambda: self._closed or self._owed < PROC_WINDOW)
+            return not self._closed
 
     def add(self, count):
         with self._changed:
             self._owed = max(0, self._owed + count)
+            self._changed.notify_all()
+
+    def close(self):
+        with self._changed:
+            self._closed = True
             self._changed.notify_all()
 
 
@@ -370,7 +377,6 @@ def _queue_input(out, rid, p):
 
 
 def _handle_proc_spawn(out, rid, p):
-    global _next_proc_id
     env = os.environ.copy()
     for k, v in p["env"]:
         env[k] = v
@@ -410,22 +416,19 @@ def _handle_proc_spawn(out, rid, p):
             start_new_session=True,
         )
     with _procs_lock:
-        pid_id = _next_proc_id
-        _next_proc_id += 1
-        entry = {"proc": proc, "master": master_fd, "input": queue.Queue(), "window": _Window(), "call": rid}
-        _procs[pid_id] = entry
+        entry = {"proc": proc, "master": master_fd, "input": queue.Queue(), "window": _Window()}
+        _procs[rid] = entry
     window = entry["window"]
     threading.Thread(target=_write_input, args=(out, entry), daemon=True).start()
 
     def _pump_fd(fd, is_err):
         try:
-            while True:
-                window.wait()
+            while window.wait():
                 data = os.read(fd, 16384)
                 if not data:
                     break
                 window.add(len(data))
-                _send_frame(out, {"Event": {"ProcOutput": {"proc_id": pid_id, "stderr": is_err, "data": base64.b64encode(data).decode("ascii")}}})
+                _send_frame(out, {"Event": {"ProcOutput": {"proc_id": rid, "stderr": is_err, "data": base64.b64encode(data).decode("ascii")}}})
         except OSError:
             pass
 
@@ -449,12 +452,12 @@ def _handle_proc_spawn(out, rid, p):
             t.join()
         rc = proc.wait()
         with _procs_lock:
-            del _procs[pid_id]
+            del _procs[rid]
             entry["input"].put(None)
-        _send_frame(out, {"Event": {"ProcExit": {"proc_id": pid_id, "exit_code": rc if rc >= 0 else None, "signal": -rc if rc < 0 else None}}})
+        _send_frame(out, {"Event": {"ProcExit": {"proc_id": rid, "exit_code": rc if rc >= 0 else None, "signal": -rc if rc < 0 else None}}})
 
     threading.Thread(target=_reaper, daemon=True).start()
-    return {"ProcSpawned": {"proc_id": pid_id, "pid": proc.pid, "tty_name": tty_name}}
+    return {"ProcSpawned": {"pid": proc.pid, "tty_name": tty_name}}
 
 
 class _Cancelled(Exception):
@@ -680,9 +683,10 @@ def main():
                     ev.proc.kill()
             # The caller will never know the process a spawn started.
             with _procs_lock:
-                started = [entry["proc"] for entry in _procs.values() if entry["call"] == cid]
-            for proc in started:
-                proc.kill()
+                entry = _procs.get(cid)
+            if entry:
+                entry["window"].close()
+                entry["proc"].kill()
             continue
         req = frame.get("Request")
         if not req:

@@ -31,7 +31,7 @@ pub enum Exit {
 }
 
 /// A handle on one process of one connection. It names no process of a
-/// later connection to the same host, whose agent counts from 1 again.
+/// later connection to the same host, whose calls count from 1 again.
 #[derive(Debug, Clone, Default)]
 pub struct RemoteProcess {
     id: u64,
@@ -79,26 +79,13 @@ pub struct Launch {
     pub separate_stderr: bool,
 }
 
-/// The events of one process: queued until its reply names it, then read by
-/// its writer. Its exit drops `tx`, and so does the connection's end.
-struct Queue {
-    tx: Option<Sender<Event>>,
-    unclaimed: Option<Receiver<Event>>,
-}
-
-#[derive(Default)]
-struct Table {
-    /// Spawns whose reply is still to come: the only unknown processes.
-    spawning: usize,
-    queues: HashMap<u64, Queue>,
-}
-
-/// The processes of one connection, or `None` once it ended.
-pub(super) struct Procs(Mutex<Option<Table>>);
+/// Where the events of each process of one connection go, or `None` once it
+/// ended. A process's exit drops its sender, and so does the connection's end.
+pub(super) struct Procs(Mutex<Option<HashMap<u64, Sender<Event>>>>);
 
 impl Default for Procs {
     fn default() -> Self {
-        Self(Mutex::new(Some(Table::default())))
+        Self(Mutex::new(Some(HashMap::new())))
     }
 }
 
@@ -111,21 +98,9 @@ impl Procs {
             _ => return Some(event),
         };
         let mut guard = lock(&self.0);
-        let Some(table) = guard.as_mut() else { return Some(event) };
-        if table.spawning > 0 {
-            table.queues.entry(id).or_insert_with(|| {
-                let (tx, rx) = unbounded();
-                Queue { tx: Some(tx), unclaimed: Some(rx) }
-            });
-        }
-        let Some(queue) = table.queues.get_mut(&id) else { return Some(event) };
-        let _ = queue.tx.as_ref().map(|tx| tx.send(event));
-        if ends {
-            queue.tx = None;
-            if queue.unclaimed.is_none() {
-                table.queues.remove(&id);
-            }
-        }
+        let queue = guard.as_mut().and_then(|queues| if ends { queues.remove(&id) } else { queues.get(&id).cloned() });
+        let Some(queue) = queue else { return Some(event) };
+        let _ = queue.send(event);
         None
     }
 
@@ -134,46 +109,23 @@ impl Procs {
         *lock(&self.0) = None;
     }
 
-    /// Expect events of a process no reply has named yet.
-    fn spawning(&self) -> Option<Spawning<'_>> {
-        lock(&self.0).as_mut()?.spawning += 1;
-        Some(Spawning(self))
+    /// The events of process ID, which is yet to be asked for.
+    fn expect(&self, id: u64) -> Option<Receiver<Event>> {
+        let (tx, rx) = unbounded();
+        lock(&self.0).as_mut()?.insert(id, tx);
+        Some(rx)
     }
-}
 
-/// While one lives, events of unknown processes are kept for its claim.
-struct Spawning<'a>(&'a Procs);
-
-impl Spawning<'_> {
-    /// The events of process ID, from its first.
-    fn claim(&self, id: u64) -> Option<Receiver<Event>> {
-        let mut guard = lock(&self.0.0);
-        let table = guard.as_mut()?;
-        let Some(queue) = table.queues.get_mut(&id) else {
-            let (tx, rx) = unbounded();
-            table.queues.insert(id, Queue { tx: Some(tx), unclaimed: None });
-            return Some(rx);
-        };
-        let rx = queue.unclaimed.take();
-        if queue.tx.is_none() {
-            table.queues.remove(&id);
-        }
-        rx
-    }
-}
-
-impl Drop for Spawning<'_> {
-    fn drop(&mut self) {
-        let mut guard = lock(&self.0.0);
-        let Some(table) = guard.as_mut() else { return };
-        table.spawning -= 1;
-        if table.spawning == 0 {
-            table.queues.retain(|_, queue| queue.unclaimed.is_none());
+    /// Process ID never started, or nobody will know it did.
+    fn forget(&self, id: u64) {
+        if let Some(queues) = lock(&self.0).as_mut() {
+            queues.remove(&id);
         }
     }
 }
 
 /// Where a process's output goes. A pipe whose reader left takes no more.
+/// The agent marks as stderr only what was asked for separately.
 struct Sink {
     stdout: Option<File>,
     stderr: Option<File>,
@@ -181,7 +133,7 @@ struct Sink {
 
 impl Sink {
     fn write(&mut self, stderr: bool, data: &[u8]) {
-        let target = if stderr && self.stderr.is_some() { &mut self.stderr } else { &mut self.stdout };
+        let target = if stderr { &mut self.stderr } else { &mut self.stdout };
         if target.as_mut().is_some_and(|file| file.write_all(data).is_err()) {
             *target = None;
         }
@@ -227,14 +179,16 @@ fn start(conn: &Arc<RemoteConn>, launch: Launch, quit: &mut Quit<'_>) -> Result<
     let (stderr_read, stderr) = if separate_stderr { pipe().map(|(r, w)| (Some(r), Some(w)))? } else { (None, None) };
     let sink = Sink { stdout: Some(stdout.into()), stderr: stderr.map(File::from) };
 
-    let spawning = conn.live.procs.spawning().ok_or_else(conn::closed)?;
-    let (id, remote_pid, tty_name) =
-        match conn.ask(Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr }, quit)? {
-            Response::ProcSpawned { proc_id, pid, tty_name } => (proc_id, pid, tty_name),
-            other => return Err(RpcError::new(ErrorCode::Io, format!("unexpected spawn reply: {other:?}"))),
-        };
+    let id = conn.next_id();
+    let events = conn.live.procs.expect(id).ok_or_else(conn::closed)?;
+    let (remote_pid, tty_name) = conn
+        .ask_as(id, Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr }, conn::CALL_TIMEOUT, quit)
+        .and_then(|answer| match answer {
+            Response::ProcSpawned { pid, tty_name } => Ok((pid, tty_name)),
+            other => Err(RpcError::new(ErrorCode::Io, format!("unexpected spawn reply: {other:?}"))),
+        })
+        .inspect_err(|_| conn.live.procs.forget(id))?;
     let process = RemoteProcess { id, conn: Arc::downgrade(conn), exit: Arc::default() };
-    let events = spawning.claim(id).ok_or_else(conn::closed)?;
     move_output(&process, sink, events)
         .and_then(|()| move_input(Arc::clone(conn), id, stdin_read.into()))
         .inspect_err(|_| {
@@ -320,30 +274,26 @@ mod tests {
     }
 
     #[test]
-    fn output_and_exit_before_the_claim_reach_its_pipe_and_close_it() {
+    fn output_and_exit_before_the_answer_reach_its_pipe_and_close_it() {
         let procs = Procs::default();
-        let spawning = procs.spawning().unwrap();
+        let events = procs.expect(1).unwrap();
         for event in [output(b"40 120\n"), output(b"PTY_OK\n"), exit(7)] {
             assert_eq!(procs.deliver(event), None);
         }
-        let (read, end) = drain(spawning.claim(1).unwrap());
+        let (read, end) = drain(events);
         assert_eq!(text(read), "40 120\nPTY_OK\n", "every early output, in order, then end of file");
         assert_eq!(end.get(), Some(&Exit::Code(7)));
-        assert!(lock(&procs.0).as_ref().unwrap().queues.is_empty());
+        assert!(lock(&procs.0).as_ref().unwrap().is_empty());
     }
 
     #[test]
     fn output_beyond_a_pipe_blocks_no_delivery_and_keeps_its_order() {
         let procs = Procs::default();
-        let spawning = procs.spawning().unwrap();
+        let (mut read, end) = drain(procs.expect(1).unwrap());
         let chunk = 16 * 1024;
-        for _ in 0..64 {
-            procs.deliver(output(&vec![b'x'; chunk]));
-        }
-        let (mut read, end) = drain(spawning.claim(1).unwrap());
         // Nobody reads the pipe yet, and each delivery still returns.
-        for _ in 0..64 {
-            procs.deliver(output(&vec![b'y'; chunk]));
+        for _ in 0..128 {
+            procs.deliver(output(&vec![b'x'; chunk]));
         }
         procs.deliver(output(b"tail"));
         procs.deliver(exit(3));
@@ -351,30 +301,31 @@ mod tests {
         let mut bytes = Vec::new();
         read.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes.len(), 128 * chunk + 4);
-        assert!(bytes[..64 * chunk].iter().all(|&b| b == b'x'));
-        assert!(bytes.ends_with(b"ytail"), "output after the claim follows the early output");
+        assert!(bytes.ends_with(b"xtail"));
         assert_eq!(end.get(), Some(&Exit::Code(3)));
     }
 
     #[test]
-    fn failed_spawns_leave_no_buffer_for_late_events() {
-        let procs = Procs::default();
-        let spawning = procs.spawning().unwrap();
-        procs.deliver(output(b"early"));
-        drop(spawning);
-        assert_eq!(procs.deliver(output(b"late")), Some(output(b"late")));
-        assert!(lock(&procs.0).as_ref().unwrap().queues.is_empty());
+    fn stderr_whose_reader_left_does_not_turn_to_stdout() {
+        let (stdout, write) = pipe().unwrap();
+        let (_, broken) = pipe().unwrap();
+        let mut sink = Sink { stdout: Some(write.into()), stderr: Some(broken.into()) };
+        for (stderr, data) in [(true, b"err1"), (true, b"err2"), (false, b"out1")] {
+            sink.write(stderr, data);
+        }
+        drop(sink);
+        assert_eq!(text(stdout.into()), "out1");
     }
 
     #[test]
     fn a_lost_connection_ends_its_processes_after_their_output() {
         let procs = Procs::default();
-        let events = procs.spawning().unwrap().claim(1).unwrap();
+        let events = procs.expect(1).unwrap();
         procs.deliver(output(b"live"));
         procs.close();
         let (read, end) = drain(events);
         assert_eq!(text(read), "live");
         assert_eq!(end.get(), Some(&Exit::Lost));
-        assert!(procs.spawning().is_none());
+        assert!(procs.expect(2).is_none());
     }
 }

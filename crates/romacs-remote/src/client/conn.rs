@@ -23,7 +23,7 @@ pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
 /// Whether whoever waits wants to stop waiting.
 pub type Quit<'a> = dyn FnMut() -> bool + 'a;
 
-const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The calls awaiting a reply, or `None` once the connection is closed: a
 /// call either finds it open and is failed by the close, or finds it closed.
@@ -206,7 +206,12 @@ impl RemoteConn {
     /// Issue OP and wait for its answer until TIMEOUT or QUIT. Then the agent
     /// is told to drop it, though it may have done some or all of it.
     pub fn ask_within(&self, op: Request, timeout: Duration, quit: &mut Quit<'_>) -> Result<Response, RpcError> {
-        let (id, answer) = self.request(op)?;
+        self.ask_as(self.next_id(), op, timeout, quit)
+    }
+
+    /// [`Self::ask_within`], as call ID.
+    pub(super) fn ask_as(&self, id: u64, op: Request, timeout: Duration, quit: &mut Quit<'_>) -> Result<Response, RpcError> {
+        let answer = self.request(id, op)?;
         let start = Instant::now();
         let answer = wait(&answer, timeout, quit).inspect_err(|_| {
             self.live.calls.forget(id);
@@ -222,26 +227,27 @@ impl RemoteConn {
     /// Send OP; its answer arrives on the receiver, which the end of the
     /// connection closes.
     pub(super) fn start(&self, op: Request) -> Result<Receiver<Response>, RpcError> {
-        self.request(op).map(|(_, answer)| answer)
+        self.request(self.next_id(), op)
     }
 
-    fn request(&self, op: Request) -> Result<(u64, Receiver<Response>), RpcError> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+    /// The id of the next call, which also names the process it starts.
+    pub(super) fn next_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn request(&self, id: u64, op: Request) -> Result<Receiver<Response>, RpcError> {
         let answer = self.live.calls.await_reply(id).ok_or_else(closed)?;
         self.rpcs_sent.fetch_add(1, Ordering::Relaxed);
         self.tx.send(Frame::Request { id, op }).map_err(|_| closed())?;
-        Ok((id, answer))
+        Ok(answer)
     }
 
     pub fn fire_and_forget(&self, op: Request) -> Result<(), RpcError> {
         if !self.is_alive() {
             return Err(closed());
         }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.rpcs_sent.fetch_add(1, Ordering::Relaxed);
-        self.tx
-            .send(Frame::Request { id, op })
-            .map_err(|_| closed())
+        self.tx.send(Frame::Request { id: self.next_id(), op }).map_err(|_| closed())
     }
 
     pub fn ping_us(&self, quit: &mut Quit<'_>) -> Result<u64, RpcError> {

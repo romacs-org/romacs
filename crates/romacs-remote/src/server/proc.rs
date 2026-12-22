@@ -8,7 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 
@@ -20,8 +20,6 @@ use rustix::termios::{Winsize, tcsetwinsize};
 use crate::lock;
 
 struct ManagedProc {
-    /// The call that started it.
-    call: u64,
     pid: i32,
     pidfd: Pidfd,
     pty_master: Option<OwnedFd>,
@@ -49,7 +47,7 @@ impl Window {
         Self { owed: Mutex::new(Some(0)), changed: Condvar::new() }
     }
 
-    /// Wait for room. False once the session ended.
+    /// Wait for room. False once nobody will make any.
     fn wait(&self) -> bool {
         let full = |owed: &mut Option<usize>| owed.is_some_and(|bytes| bytes >= PROC_WINDOW);
         self.changed.wait_while(lock(&self.owed), full).unwrap_or_else(PoisonError::into_inner).is_some()
@@ -74,20 +72,20 @@ impl Window {
     }
 }
 
+/// The processes of one session, each named by the call that started it.
 pub struct ProcManager {
-    next_id: AtomicU64,
     procs: Arc<Mutex<HashMap<u64, ManagedProc>>>,
     tx: Sender<Frame>,
 }
 
 impl ProcManager {
     pub fn new(tx: Sender<Frame>) -> Self {
-        Self { next_id: AtomicU64::new(1), procs: Arc::new(Mutex::new(HashMap::new())), tx }
+        Self { procs: Arc::new(Mutex::new(HashMap::new())), tx }
     }
 
     pub fn spawn_async(
         &self,
-        call: u64,
+        proc_id: u64,
         program: &str,
         args: &[String],
         cwd: &str,
@@ -97,18 +95,17 @@ impl ProcManager {
     ) -> Result<Response, RpcError> {
         let spec = child_spec(program, args, cwd, env, pty)?;
         let mut child = spawn::spawn(&spec).map_err(|e| RpcError::from_io(&e))?;
-        let proc_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let pid = child.pid;
 
         let (stdin, pty_master, readers) = split_child_fds(&mut child.fds, pty.is_some(), separate_stderr)?;
         let tty_name = pty_master.as_ref().and_then(pts_name);
         let window = Arc::new(Window::new());
         let input = spawn_input_writer(proc_id, stdin, pty.is_some(), self.tx.clone());
-        let managed = ManagedProc { call, pid, pidfd: child.pidfd, pty_master, input, window: Arc::clone(&window) };
+        let managed = ManagedProc { pid, pidfd: child.pidfd, pty_master, input, window: Arc::clone(&window) };
         lock(&self.procs).insert(proc_id, managed);
 
         spawn_io_pumps(proc_id, readers, &window, Arc::clone(&self.procs), self.tx.clone());
-        Ok(Response::ProcSpawned { proc_id, pid: pid.cast_unsigned(), tty_name })
+        Ok(Response::ProcSpawned { pid: pid.cast_unsigned(), tty_name })
     }
 
     /// Queue DATA, then end of file if EOF, for the process, whose own writer
@@ -149,9 +146,11 @@ impl ProcManager {
         Response::Ok
     }
 
-    /// Kill what CALL started, whose caller gave up before the answer.
-    pub fn kill_started_by(&self, call: u64) {
-        for proc_entry in lock(&self.procs).values().filter(|proc_entry| proc_entry.call == call) {
+    /// Kill process `PROC_ID`, if there is one: its caller gave up before the
+    /// answer, so nobody will take its output.
+    pub fn abandon(&self, proc_id: u64) {
+        if let Some(proc_entry) = lock(&self.procs).get(&proc_id) {
+            proc_entry.window.close();
             let _ = spawn::signal(&proc_entry.pidfd, Some(proc_entry.pid), 9);
         }
     }

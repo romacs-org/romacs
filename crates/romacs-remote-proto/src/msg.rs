@@ -514,8 +514,8 @@ pub enum Response {
     },
     FsInfo(FsInfo),
     Exec(ExecResult),
+    /// The process goes by the id of the `ProcSpawn` that asked for it.
     ProcSpawned {
-        proc_id: u64,
         pid: u32,
         tty_name: Option<String>,
     },

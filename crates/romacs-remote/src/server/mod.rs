@@ -159,7 +159,7 @@ fn write_or_refuse(writer: &mut impl Write, frame: &mut Frame, codec: Codec, com
 /// The client gave up on call ID: it takes no answer, and will never know
 /// the process a spawn started.
 fn cancel_request(ctx: &SessionCtx, id: u64) {
-    ctx.procs.kill_started_by(id);
+    ctx.procs.abandon(id);
     if let Some(flag) = lock(&ctx.in_flight).get(&id) {
         flag.store(true, Ordering::Relaxed);
     }

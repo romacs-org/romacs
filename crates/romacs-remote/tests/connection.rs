@@ -199,7 +199,7 @@ fn a_process_of_the_python_agent_holds_up_only_itself() {
     input_and_output_beyond_their_windows_arrive_whole(&conn);
 }
 
-/// Each agent counts its processes from 1, so only the connection tells an
+/// Each connection counts its calls from 1, so only the connection tells an
 /// old one from a new.
 #[test]
 fn a_lost_connection_fails_its_processes_and_spares_later_ones() {
@@ -257,26 +257,32 @@ fn a_quit_ends_the_command_on_either_agent() {
     a_quit_ends_the_command(&python());
 }
 
-/// The client gave up on a spawn whose answer was already on its way.
-fn a_process_nobody_knows_is_killed(mut reader: impl Read, mut writer: impl Write) {
+/// The client gave up on a spawn whose answer was already on its way, and
+/// takes none of the output that fills the process's window.
+fn a_process_nobody_knows_is_killed(mut reader: impl Read + Send + 'static, mut writer: impl Write) {
     let (_, codec) = read_handshake(&mut reader).expect("greeting");
     write_handshake(&mut writer, codec).expect("greeting");
-    let Launch { program, args, cwd, env, pty, separate_stderr } = launch("sleep", &["60"]);
+    let Launch { program, args, cwd, env, pty, separate_stderr } = launch("yes", &[]);
     let spawn = Request::ProcSpawn { program, args, cwd, env, pty, separate_stderr };
     write_frame(&mut writer, &Frame::Request { id: 5, op: spawn }, codec).expect("spawn");
     writer.flush().expect("flush");
-    let start = Instant::now();
-    loop {
-        match read_frame(&mut reader, codec).expect("frame") {
-            Frame::Response { id: 5, res: Response::ProcSpawned { .. } } => {
-                write_frame(&mut writer, &Frame::Cancel { id: 5 }, codec).expect("cancel");
-                writer.flush().expect("flush");
-            }
-            Frame::Event(Event::ProcExit { signal, .. }) => break assert_eq!(signal, Some(9)),
-            _ => {}
+    let mut unread = 0;
+    while unread < PROC_WINDOW {
+        if let Frame::Event(Event::ProcOutput { proc_id: 5, data, .. }) = read_frame(&mut reader, codec).expect("frame") {
+            unread += data.len();
         }
     }
-    assert!(start.elapsed() < PROMPT);
+    write_frame(&mut writer, &Frame::Cancel { id: 5 }, codec).expect("cancel");
+    writer.flush().expect("flush");
+    let (done, exit) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        while let Ok(frame) = read_frame(&mut reader, codec) {
+            if let Frame::Event(Event::ProcExit { proc_id: 5, signal, .. }) = frame {
+                let _ = done.send(signal);
+            }
+        }
+    });
+    assert_eq!(exit.recv_timeout(PROMPT), Ok(Some(9)));
 }
 
 #[test]
