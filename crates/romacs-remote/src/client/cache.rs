@@ -3,7 +3,7 @@
 //! An answer the agent calls `watched` stays valid until a pushed
 //! `CacheInvalidate` or `CacheUnwatched`, or a local mutating RPC. Only the
 //! agent knows what it watches, so anything else expires after `soft_ttl`.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -91,9 +91,10 @@ impl RemoteCache {
     /// promise of a push: each directory and what it holds.
     pub fn pushed_unwatched(&mut self, dirs: &[String]) {
         self.pushes += 1;
+        let dirs: HashSet<&Path> = dirs.iter().map(Path::new).collect();
         let lost = |path: &str| {
-            let parent = Path::new(path).parent().and_then(Path::to_str);
-            dirs.iter().any(|dir| dir == path || Some(dir.as_str()) == parent)
+            let path = Path::new(path);
+            dirs.contains(path) || path.parent().is_some_and(|parent| dirs.contains(parent))
         };
         self.stats.retain(|(path, _), _| !lost(path));
         self.dirs.retain(|path, _| !lost(path));
@@ -158,6 +159,8 @@ impl RemoteCache {
                 );
             }
         }
+        // With attributes it tells those of directories too, `..` at least.
+        let watched = watched && listing.entries.iter().all(|entry| entry.attr.is_none());
         self.dirs.insert(path.to_owned(), Cached { value: listing, inserted: now, watched });
     }
 

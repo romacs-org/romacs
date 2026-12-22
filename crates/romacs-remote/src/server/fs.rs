@@ -181,7 +181,7 @@ fn parse_colon_table(path: &str) -> FxHashMap<u32, String> {
     map
 }
 
-pub fn read_dir(path: &Path, with_attrs: bool, ids: &IdNames) -> Result<Response, RpcError> {
+pub fn read_dir(path: &Path, with_attrs: bool, watched: bool, ids: &IdNames) -> Result<Response, RpcError> {
     let rd = fs::read_dir(path).map_err(|e| RpcError::from_io(&e))?;
     let mut entries = Vec::new();
     let mut seen_u = FxHashMap::default();
@@ -211,7 +211,7 @@ pub fn read_dir(path: &Path, with_attrs: bool, ids: &IdNames) -> Result<Response
         entries,
         uid_names: seen_u.into_iter().collect(),
         gid_names: seen_g.into_iter().collect(),
-        watched: false,
+        watched,
     })
 }
 

@@ -225,7 +225,7 @@ fn handle_request(ctx: &SessionCtx, op: Request, cancelled: &AtomicBool) -> Resp
         | Request::PtyDetach { .. }
         | Request::PtyClose { .. } => handle_pty_request(ctx, op),
         Request::WatchAdd { path, watch_attributes } => handle_watch_add(ctx, &path, watch_attributes),
-        Request::WatchRemove { watch_id } => handle_watch_remove(ctx, watch_id),
+        Request::WatchRemove { watch_id } => Ok(handle_watch_remove(ctx, watch_id)),
         Request::SystemProcesses => Ok(Response::SysProcs(fs::system_processes(&ctx.ids))),
         other => handle_fs_request(ctx, other),
     };
@@ -254,18 +254,24 @@ fn handle_pty_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcErro
     }
 }
 
-/// Watch the directory naming PATH, and say whether one now does.
-fn watch_parent_for_cache(ctx: &SessionCtx, path: &Path) -> bool {
-    ctx.watcher
-        .as_ref()
-        .zip(path.parent().filter(|parent| !parent.as_os_str().is_empty()))
-        .is_some_and(|(watcher, parent)| watcher.watch_dir_for_cache(parent))
+/// Watch the directory naming PATH, before reading it, and say whether a
+/// push follows any change to what is read. With FOLLOW, none does to what a
+/// link leads to. What a directory holds changes it unseen from above.
+fn watch_for_cache(ctx: &SessionCtx, path: &Path, follow: bool) -> bool {
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let Some((watcher, parent)) = ctx.watcher.as_ref().zip(parent) else { return false };
+    watcher.watch_dir_for_cache(parent)
+        && match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() => !follow,
+            Ok(meta) if meta.is_dir() => watcher.watches_dir(path),
+            _ => true,
+        }
 }
 
 fn handle_fs_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcError> {
     match op {
         Request::Stat { path, follow_links } => {
-            let watched = watch_parent_for_cache(ctx, Path::new(&path));
+            let watched = watch_for_cache(ctx, Path::new(&path), follow_links);
             fs::stat_path(Path::new(&path), follow_links).map(|attr| Response::Stat { attr, watched })
         }
         Request::Access { path, mode } => Ok(Response::Bool(fs::access_path(Path::new(&path), mode))),
@@ -274,12 +280,12 @@ fn handle_fs_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcError
             std::fs::read_link(&path).ok().map(|p| p.to_string_lossy().into_owned()),
         )),
         Request::OpenProbe { path, find_vc } => {
-            let watched = watch_parent_for_cache(ctx, Path::new(&path));
+            let watched = watch_for_cache(ctx, Path::new(&path), false);
             fs::open_probe(Path::new(&path), find_vc).map(|probe| Response::OpenProbe { probe, watched })
         }
         Request::ReadDir { path, with_attrs, watch } => handle_read_dir(ctx, &path, with_attrs, watch),
         Request::ReadFile { path, offset, max_bytes, if_hash_differs } => {
-            let watched = watch_parent_for_cache(ctx, Path::new(&path));
+            let watched = watch_for_cache(ctx, Path::new(&path), true);
             fs::read_file(Path::new(&path), offset, max_bytes, if_hash_differs.as_deref(), watched)
         }
         Request::StatVfs { path } => fs::statvfs(Path::new(&path)),
@@ -320,16 +326,10 @@ fn handle_fs_mutation(op: Request) -> Result<Response, RpcError> {
 }
 
 fn handle_read_dir(ctx: &SessionCtx, path: &str, with_attrs: bool, watch: bool) -> Result<Response, RpcError> {
-    let mut resp = fs::read_dir(Path::new(path), with_attrs, &ctx.ids)?;
-    if watch
-        && let Some(ref w) = ctx.watcher
-    {
-        let watched = w.watch_dir_for_cache(Path::new(path));
-        if let Response::DirListing { watched: ref mut flag, .. } = resp {
-            *flag = watched;
-        }
-    }
-    Ok(resp)
+    let path = Path::new(path);
+    // Before the listing, so that no change falls between the two.
+    let watched = watch && ctx.watcher.as_ref().is_some_and(|watcher| watcher.watch_dir_for_cache(path));
+    fs::read_dir(path, with_attrs, watched, &ctx.ids)
 }
 
 fn handle_watch_add(ctx: &SessionCtx, path: &str, watch_attributes: bool) -> Result<Response, RpcError> {
@@ -339,11 +339,11 @@ fn handle_watch_add(ctx: &SessionCtx, path: &str, watch_attributes: bool) -> Res
     watcher.add_watch(Path::new(path), watch_attributes).map(Response::WatchId)
 }
 
-fn handle_watch_remove(ctx: &SessionCtx, watch_id: u64) -> Result<Response, RpcError> {
+fn handle_watch_remove(ctx: &SessionCtx, watch_id: u64) -> Response {
     if let Some(ref watcher) = ctx.watcher {
-        watcher.remove_watch(watch_id)?;
+        watcher.remove_watch(watch_id);
     }
-    Ok(Response::Ok)
+    Response::Ok
 }
 
 fn hello_response(ctx: &SessionCtx) -> Response {
