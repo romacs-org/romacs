@@ -16,6 +16,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-agent-browser)
@@ -448,19 +449,17 @@ meanwhile."
   "Run BODY with `url', a function of a file's name, over FILES, an
 alist (NAME . HTML), on the system's CEF; skip without it."
   (declare (indent 1))
-  `(progn
-     (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
-     (unless (file-executable-p (expand-file-name "romacs-browser" invocation-directory)) (ert-skip "no browser helper"))
-     (let* ((dir (make-temp-file "romacs-agent-browser" t))
-            (url (lambda (name) (concat "file://" (expand-file-name name dir))))
-            (romacs-browser-cef-path '("/usr/lib/cef")))
-       (pcase-dolist (`(,name . ,html) ,files) (write-region html nil (expand-file-name name dir)))
-       (unwind-protect (progn ,@body)
-         (dolist (page (romacs-browser-pages))
-           (when-let* ((buffer (romacs-agent-browser--buffer page))) (kill-buffer buffer)))
-         (romacs-browser-shutdown)
-         (romacs--browser-dispatch)
-         (delete-directory dir t)))))
+  `(let* ((romacs-browser-helper-program (romacs-test-cef-required))
+          (dir (make-temp-file "romacs-agent-browser" t))
+          (url (lambda (name) (concat "file://" (expand-file-name name dir))))
+          (romacs-browser-cef-path (list (romacs-test-cef-directory))))
+     (pcase-dolist (`(,name . ,html) ,files) (write-region html nil (expand-file-name name dir)))
+     (unwind-protect (progn ,@body)
+       (dolist (page (romacs-browser-pages))
+         (when-let* ((buffer (romacs-agent-browser--buffer page))) (kill-buffer buffer)))
+       (romacs-browser-shutdown)
+       (romacs--browser-dispatch)
+       (delete-directory dir t))))
 
 (ert-deftest romacs-agent-browser-upload-on-cef ()
   "Upload by ref even when a drop area hides its input."

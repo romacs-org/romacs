@@ -67,6 +67,8 @@ jobs:
       - run: cargo test --locked -p romacs-browser --lib
 
       - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world --test compile_parent
+      - name: Test the session's browser on the stand-in helper
+        run: tools/ci/browser-session target/debug/romacs-vm-gui
       - name: Test file watches and ACLs from Lisp
         run: |
           target/debug/romacs-vm-gui -Q --batch -l ert \
@@ -202,13 +204,15 @@ jobs:
           HOME="$home" XDG_DATA_HOME="$home/.local/share" ROMACS_CEF_SEARCH_PATH="$ROMACS_TEST_CEF" \
             ROMACS_RELEASES="file://$RUNNER_TEMP/releases" /bin/bash tools/install.sh --with-cef --with-mpv
           python3 -c 'import ctypes; mpv = ctypes.CDLL("/opt/homebrew/lib/libmpv.2.dylib"); assert mpv.mpv_client_api_version() >> 16 == 2'
-          HOME="$home" "$home/.local/bin/romacs" -Q --batch -l ert \
+          HOME="$home" "$home/.local/bin/romacs" -Q --batch -L test/romacs/lisp -l ert \
             -l test/romacs/lisp/romacs-browser-mode-tests.el \
             --eval '(ert-run-tests-batch-and-exit "romacs-browser-insert-types-into-a-field-cef")' \
             2>&1 | tee "$home/page.log"
           grep -Eq 'passed +1/1 +romacs-browser-insert-types-into-a-field-cef' "$home/page.log"
           echo "ROMACS_TEST_CEF=$ROMACS_TEST_CEF" >> "$GITHUB_ENV"
       # The store's page needs its server to answer; every other skip fails.
+      - name: Test the session's browser on the stand-in helper and the installed CEF
+        run: tools/ci/browser-session target/debug/romacs-vm-gui
       - name: Test the staged browser helper against the installed CEF
         shell: bash
         run: |

@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'romacs-browser-mode)
 
@@ -95,14 +96,6 @@ srv.serve_forever()
 "
   "Python script for the local dual-stack loopback HTTP test server.")
 
-(defun romacs-browser-adblock-tests--cef-helper ()
-  "Return the real `romacs-browser' helper path if present, else nil."
-  (let* ((named (getenv "ROMACS_BROWSER_TEST_HELPER"))
-         (helper (if (member named '(nil ""))
-                     (expand-file-name "romacs-browser" invocation-directory)
-                   named)))
-    (and (file-regular-p helper) (file-executable-p helper) helper)))
-
 (defun romacs-browser-adblock-tests--start-server (log-file)
   "Start the loopback HTTP test server logging to LOG-FILE; return (PROC . PORT)."
   (let* ((port-file (concat log-file ".port"))
@@ -145,18 +138,17 @@ srv.serve_forever()
   "Run BODY with a fresh real-CEF helper and local HTTP server.
 Binds `dir', `port', and `log-file' for BODY."
   (declare (indent 0))
-  `(let* ((helper (romacs-browser-adblock-tests--cef-helper))
+  `(let* ((helper (romacs-test-cef-helper))
           (dir (make-temp-file "romacs-adblock-test" t))
           (log-file (expand-file-name "requests.log" dir))
           (romacs-browser-helper-program helper)
-          (romacs-browser-cef-path '("/usr/lib/cef"))
+          (romacs-browser-cef-path (list (romacs-test-cef-directory)))
           (romacs-browser-adblock-enabled t)
           (romacs-browser-adblock-lists nil)
           (romacs-browser-adblock-disabled-sites nil)
           (romacs-browser-adblock-cache-directory (expand-file-name "cache" dir))
           (romacs-browser-adblock--synced t))
-     (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
-     (unless helper (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)"))
+     (romacs-test-cef-required)
      (romacs-browser-shutdown)
      (let* ((srv (romacs-browser-adblock-tests--start-server log-file))
             (proc (car srv))

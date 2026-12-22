@@ -6,13 +6,12 @@
 ;; Each test of a page runs twice: against the stand-in helper in
 ;; romacs-browser-resources/stub-helper.py, which needs no CEF and checks
 ;; the session's side (the service, the waits, the events), and against
-;; the real helper on the system's CEF, which needs both: the helper named
-;; by ROMACS_BROWSER_TEST_HELPER (else `romacs-browser' beside Romacs) and
-;; a CEF at /usr/lib/cef.  Without them the real tests skip.
+;; the real helper on a CEF, as romacs-test-cef.el finds them.
 
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-test-cef)
 (require 'seq)
 (require 'cl-lib)
 (require 'romacs-browser)
@@ -61,12 +60,6 @@
 (defconst romacs-browser-tests--stub (expand-file-name "stub-helper.py" romacs-browser-tests--resources)
   "The stand-in helper.")
 
-(defun romacs-browser-tests--cef-helper ()
-  "The real helper to test, or nil."
-  (let* ((named (getenv "ROMACS_BROWSER_TEST_HELPER"))
-         (helper (if (member named '(nil "")) (expand-file-name "romacs-browser" invocation-directory) named)))
-    (and (file-regular-p helper) (file-executable-p helper) helper)))
-
 (defun romacs-browser-tests--fake-cef (dir &rest marks)
   "Make DIR look like a CEF runtime, with the stand-in's MARKS in it."
   (make-directory dir t)
@@ -93,12 +86,11 @@ BODY sees `dir', a temporary directory."
   (declare (indent 1))
   `(let* ((dir (make-temp-file "romacs-browser-tests" t))
           (romacs-browser-helper-program
-           (if (eq ,kind 'stub) romacs-browser-tests--stub (romacs-browser-tests--cef-helper)))
+           (if (eq ,kind 'stub) romacs-browser-tests--stub (romacs-test-cef-helper)))
           (romacs-browser-cef-path
-           (if (eq ,kind 'stub) (list (romacs-browser-tests--fake-cef (expand-file-name "cef" dir))) '("/usr/lib/cef"))))
+           (if (eq ,kind 'stub) (list (romacs-browser-tests--fake-cef (expand-file-name "cef" dir))) (list (romacs-test-cef-directory)))))
      (when (eq ,kind 'cef)
-       (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
-       (unless romacs-browser-helper-program (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)")))
+       (romacs-test-cef-required))
      (romacs-browser-shutdown)
      (let ((opened nil))
        (unwind-protect
@@ -308,11 +300,12 @@ carry it whole."
 keeps it."
   (romacs-browser-tests--with 'stub
     (let* ((romacs-browser-cef-path (list (expand-file-name "not-cef" dir)))
-           (expected (format "The browser could not start.\nNo CEF runtime (libcef.so beside icudtl.dat) in %s.\n\
-Install your distribution's cef package (Arch: pacman -S cef), or add its directory to `romacs-browser-cef-path'."
-                             (expand-file-name "not-cef" dir)))
-           (page (romacs-browser-open-page "about:blank")))
-      (should (equal (romacs-browser-tests--start-failure page) expected))
+           (page (romacs-browser-open-page "about:blank"))
+           (expected (romacs-browser-tests--start-failure page)))
+      ;; Each system names its own runtime and how to install it.
+      (should (string-prefix-p "The browser could not start.\nNo CEF runtime (" expected))
+      (should (string-search (format ") in %s.\n" (expand-file-name "not-cef" dir)) expected))
+      (should (string-suffix-p "add its directory to `romacs-browser-cef-path'." expected))
       (should (equal (plist-get (romacs-browser-status) :error) expected))
       (should-not (plist-get (romacs-browser-status) :running))
       (should (equal (cadr (should-error (romacs-browser-call page "Runtime.evaluate" nil 5))) expected)))))
