@@ -150,6 +150,7 @@ pub fn created(page: u64, browser: &Browser) {
     let made = state::with(|helper| handles.take().map(|handles| helper.made(page, handles))).flatten();
     match made {
         Some(Ok(url)) => {
+            crate::watch::settle(page, &host);
             let initial = host_of_url(&url).unwrap_or_default();
             requests::init_page_scripts(page, &url, &initial, false, &host);
             if !initial.is_empty() {

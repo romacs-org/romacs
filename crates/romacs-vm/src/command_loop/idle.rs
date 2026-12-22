@@ -740,6 +740,7 @@ mod tests {
         fn go(&mut self, _: u64, _: crate::BrowserGo) -> Result<(), String> { Err("none".into()) }
         fn resize(&mut self, _: u64, _: u32, _: u32, _: f32) -> Result<(), String> { Err("none".into()) }
         fn set_hidden(&mut self, _: u64, _: bool) -> Result<(), String> { Err("none".into()) }
+        fn set_watched(&mut self, _: u64, _: bool) -> Result<(), String> { Err("none".into()) }
         fn focus(&mut self, _: u64, _: bool) -> Result<(), String> { Err("none".into()) }
         fn key(&mut self, _: u64, _: &crate::BrowserKey) -> Result<(), String> { Err("none".into()) }
         fn mouse(&mut self, _: u64, _: &crate::BrowserMouse) -> Result<(), String> { Err("none".into()) }

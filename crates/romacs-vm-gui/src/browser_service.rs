@@ -491,6 +491,8 @@ impl BrowserHost for Service {
 
     fn set_hidden(&mut self, page: u64, hidden: bool) -> Result<(), String> { self.send(&Request::Hidden { page: self.page(page)?, hidden }) }
 
+    fn set_watched(&mut self, page: u64, watched: bool) -> Result<(), String> { self.send(&Request::Watched { page: self.page(page)?, watched }) }
+
     fn focus(&mut self, page: u64, focused: bool) -> Result<(), String> { self.send(&Request::Focus { page: self.page(page)?, focused }) }
 
     fn key(&mut self, page: u64, key: &BrowserKey) -> Result<(), String> {
@@ -637,6 +639,7 @@ mod tests {
     use romacs_vm::BrowserEventKind;
     use std::time::Instant;
     mod turns;
+    mod watched;
     fn open() -> BrowserOpen {
         BrowserOpen { url: "about:blank".into(), width: 8, height: 8, scale: 1.0, hidden: false, cef_path: vec![], profile: None, helper: None }
     }
@@ -798,6 +801,7 @@ mod tests {
                                  profile: Some(dir.join("profile")), ..open() };
         let page = service.open(&open).expect("the open returns");
         importing.0.bind(page, 7);
+        service.set_watched(page, true).expect("the page is told of its surface");
         let deadline = Instant::now() + Duration::from_mins(1);
         let landed = loop {
             if importing.0.take_installs().contains(&(page, 7)) { break true; }
