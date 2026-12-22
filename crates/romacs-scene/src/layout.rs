@@ -21,26 +21,12 @@ use taffy::prelude::{
 use taffy::style::{AlignItems, Style};
 
 use crate::node::{
-    Align, AnchorId, Dim, Direction, Font, ImageSource, Kind, Node, NodeId, TextNode,
+    Align, AnchorId, Dim, Direction, ImageSource, Kind, Node, NodeId,
 };
 use crate::scene::Scene;
 
-/// Text measured at a width.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Measured {
-    pub size: Size,
-}
-
 /// Content measurement, supplied by the host.
-///
-/// Layout asks only for images: no node kind holds text or cells, so
-/// `text` and `cell` are never called. They stay until the page scenes that
-/// implement them drop them.
 pub trait Measure {
-    /// Shape `text`, wrapping at `max_width` when it wraps.
-    fn text(&mut self, text: &TextNode, max_width: Option<f64>) -> Measured;
-    /// The advance of one cell of a grid in `font`.
-    fn cell(&mut self, font: &Font) -> Size;
     /// An image's natural size, when known.
     fn image(&mut self, source: &ImageSource) -> Option<Size>;
 }

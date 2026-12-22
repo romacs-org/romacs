@@ -1,10 +1,9 @@
 //! Deterministic, isolated display sessions for GUI test suites.
 //!
 //! Each suite mounts the same environment: an Xvfb over loopback TCP with
-//! no `/tmp` lock, a headless labwc compositor with a private runtime
-//! directory, or a rootful Xwayland over an abstract socket, each owned by
-//! the caller's artifact root and torn down deterministically. See
-//! [`DisplaySession`] for the ownership contract.
+//! no `/tmp` lock, or a headless labwc compositor with a private runtime
+//! directory, each owned by the caller's artifact root and torn down
+//! deterministically. See [`DisplaySession`] for the ownership contract.
 
 use std::fs;
 use std::io;
@@ -308,119 +307,6 @@ fn mesa_env(prefix: &Path) -> [(&'static str, PathBuf); 3] {
     ]
 }
 
-/// A rootful Xwayland on COMPOSITOR's Wayland display, sized WIDTH by
-/// HEIGHT: an X server with the GPU (DRI3 through glamor), which an Xvfb
-/// lacks.  It takes the first display number from 90 that has no socket
-/// file and no lock in `/tmp` and whose abstract socket is free, listens
-/// only on that abstract socket, handed over with `-listenfd`, and writes
-/// nothing below `/tmp`.  The binary is `ROMACS_TEST_XWAYLAND`, else
-/// Xwayland on PATH.  Drop the session before COMPOSITOR.
-///
-/// # Errors
-///
-/// When no display number is free, Xwayland does not come up, or it made a
-/// socket file or lock in `/tmp` after all.
-#[cfg(target_os = "linux")]
-pub fn start_xwayland(
-    compositor: &DisplaySession, artifact_root: &Path, width: u32, height: u32,
-) -> io::Result<DisplaySession> {
-    let session_dir = artifact_root.join(format!("xwayland-{}", std::process::id()));
-    fs::create_dir(&session_dir)?;
-    let mut pending = PendingXvfbSession::new(session_dir.clone());
-    set_owner_only_dir_permissions(&session_dir)?;
-    let (number, listener) = claim_x_display(Path::new("/tmp"), "/tmp/.X11-unix/X")?;
-    let display = format!(":{number}");
-    let authority = session_dir.join("Xauthority");
-    add_cookie(&authority, &display)?;
-    let log_path = session_dir.join("xwayland.log");
-    let log = fs::File::create(&log_path)?;
-    let mut command = xwayland_command(compositor, &display, width, height, &listener, &authority);
-    let child = command.current_dir(&session_dir)
-        .stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log)).spawn();
-    pending.child = Some(spawned("Xwayland", child)?);
-    drop(listener);
-    let ready = match pending.child.as_mut() {
-        Some(child) => wait_for_authenticated_x11_display(child, &display, &authority, Duration::from_secs(8))?,
-        None => false,
-    };
-    if !ready {
-        return Err(io::Error::new(io::ErrorKind::TimedOut, format!(
-            "Xwayland did not come up on {display}: {}", read_log_tail(&log_path))));
-    }
-    if let Some(made) = x_display_files(Path::new("/tmp"), number).into_iter().find(|path| path.exists()) {
-        return Err(io::Error::other(format!("Xwayland made {} after all", made.display())));
-    }
-    Ok(pending.into_session(x11_client_env(display, &authority)))
-}
-
-/// The files an X server on display NUMBER would make below TMP: its
-/// socket and its lock.
-#[cfg(target_os = "linux")]
-fn x_display_files(tmp: &Path, number: u32) -> [PathBuf; 2] {
-    [tmp.join(format!(".X11-unix/X{number}")), tmp.join(format!(".X{number}-lock"))]
-}
-
-/// The first display number N from 90 with none of its files below TMP and
-/// its abstract socket, ABSTRACT followed by N (`/tmp/.X11-unix/X` as
-/// libxcb names it), bound here: the listener, which keeps the number ours.
-#[cfg(target_os = "linux")]
-fn claim_x_display(tmp: &Path, abstract_prefix: &str) -> io::Result<(u32, std::os::unix::net::UnixListener)> {
-    use std::os::linux::net::SocketAddrExt;
-    use std::os::unix::net::{SocketAddr, UnixListener};
-    for number in 90..1000 {
-        if x_display_files(tmp, number).iter().any(|path| path.exists()) {
-            continue;
-        }
-        let address = SocketAddr::from_abstract_name(format!("{abstract_prefix}{number}"))?;
-        if let Ok(listener) = UnixListener::bind_addr(&address) {
-            return Ok((number, listener));
-        }
-    }
-    Err(io::Error::other("no free X display number from 90 to 999"))
-}
-
-/// Clear `FD_CLOEXEC` on FD inside the child only, so the listener stays
-/// `O_CLOEXEC` in the parent and no concurrent spawn can inherit it.
-#[cfg(target_os = "linux")]
-fn inherit_fd_in_child(command: &mut Command, fd: std::os::fd::RawFd) {
-    use std::os::fd::BorrowedFd;
-    use std::os::unix::process::CommandExt;
-    use rustix::io::{FdFlags, fcntl_getfd, fcntl_setfd};
-    // SAFETY: UNSAFE(pre_exec clears FD_CLOEXEC on fd in the child only; no safe crate API clears CLOEXEC per-child, fd is the parent's open listener kept alive until spawn returns, and fcntl is async-signal-safe)
-    unsafe {
-        command.pre_exec(move || {
-            let borrowed = BorrowedFd::borrow_raw(fd);
-            let flags = fcntl_getfd(borrowed).map_err(io::Error::from)?;
-            fcntl_setfd(borrowed, flags & !FdFlags::CLOEXEC).map_err(io::Error::from)
-        });
-    }
-}
-
-/// Xwayland, rootful on COMPOSITOR, listening only on LISTENER as DISPLAY:
-/// given a listening descriptor it makes no socket and no lock of its own
-/// (`-nolock` is root's only), which `start_xwayland` checks.
-#[cfg(target_os = "linux")]
-fn xwayland_command(
-    compositor: &DisplaySession, display: &str, width: u32, height: u32,
-    listener: &std::os::unix::net::UnixListener, authority: &Path,
-) -> Command {
-    use std::os::fd::AsRawFd;
-    let program = std::env::var_os("ROMACS_TEST_XWAYLAND").unwrap_or_else(|| "Xwayland".into());
-    let mut command = Command::new(program);
-    command.env_clear()
-        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
-        .envs(compositor.env.iter().filter(|(key, value)| {
-            !value.is_empty() && matches!(key.as_str(), "WAYLAND_DISPLAY" | "XDG_RUNTIME_DIR")
-        }).map(|(key, value)| (key.as_str(), value.as_str())))
-        .arg(display)
-        .args(["-geometry", &format!("{width}x{height}")])
-        .args(["-listenfd", &listener.as_raw_fd().to_string()])
-        .args(["-nolisten", "unix", "-nolisten", "local", "-noreset"])
-        .arg("-auth").arg(authority);
-    inherit_fd_in_child(&mut command, listener.as_raw_fd());
-    command
-}
-
 fn start_headless_wlroots(
     artifact_root: &Path, mut command: Command, name: &str, renderer: &str,
 ) -> io::Result<DisplaySession> {
@@ -621,54 +507,5 @@ mod mesa_tests {
             ("GBM_BACKENDS_PATH", PathBuf::from("/m/lib/gbm")),
             ("LIBGL_DRIVERS_PATH", PathBuf::from("/m/lib/dri")),
         ]);
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod xwayland_tests {
-    use super::*;
-
-    /// A number whose socket file or lock exists is passed over, and so is
-    /// one whose abstract socket another holds.
-    #[test]
-    fn claim_x_display_takes_the_first_number_free_everywhere() {
-        let tmp = tempfile::tempdir().expect("temp dir");
-        fs::create_dir(tmp.path().join(".X11-unix")).expect("socket dir");
-        fs::write(tmp.path().join(".X11-unix/X90"), "").expect("socket file");
-        fs::write(tmp.path().join(".X91-lock"), "").expect("lock");
-        let prefix = format!("/romacs-infra-test-{}/X", std::process::id());
-        let (first, _held) = claim_x_display(tmp.path(), &prefix).expect("a number");
-        assert_eq!(first, 92);
-        let (second, _) = claim_x_display(tmp.path(), &prefix).expect("another number");
-        assert_eq!(second, 93);
-    }
-
-    /// `inherit_fd_in_child` passes the abstract listener only to its target
-    /// child: an unrelated child does not inherit it, and once the target
-    /// child exits and the parent drops the listener, the abstract address
-    /// is immediately free to rebind.
-    #[test]
-    fn listener_fd_is_scoped_to_child_and_releases_abstract_address_after_drop() {
-        use std::os::fd::AsRawFd;
-        use std::os::linux::net::SocketAddrExt;
-        use std::os::unix::net::{SocketAddr, UnixListener};
-        let tmp = tempfile::tempdir().expect("temp dir");
-        let prefix = format!("/romacs-infra-fdscope-{}/X", std::process::id());
-        let (number, listener) = claim_x_display(tmp.path(), &prefix).expect("claim");
-        let addr = SocketAddr::from_abstract_name(format!("{prefix}{number}")).expect("addr");
-        // An unrelated child spawned while `listener` is live must NOT inherit it.
-        let mut bystander = Command::new("sleep").arg("10").spawn().expect("bystander");
-        // The intended child inherits `listener` via `inherit_fd_in_child` and exits.
-        let mut target = Command::new("sh");
-        target.args(["-c", &format!("test -e /proc/$$/fd/{}", listener.as_raw_fd())]);
-        inherit_fd_in_child(&mut target, listener.as_raw_fd());
-        let status = target.status().expect("target");
-        assert!(status.success(), "target child inherited listen fd");
-        drop(listener);
-        // Even while `bystander` is still alive, the abstract address is free!
-        let rebound = UnixListener::bind_addr(&addr);
-        let _ = bystander.kill();
-        let _ = bystander.wait();
-        assert!(rebound.is_ok(), "abstract address released despite live bystander: {rebound:?}");
     }
 }
