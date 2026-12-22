@@ -44,18 +44,8 @@ impl DisjointSet {
 }
 
 /// Recompute `messages.thread_id` for all messages via union-find over
-/// `message_id`, `in_reply_to`, and `references_ids`, then rebuild `threads` and `thread_tags`.
-///
-/// # Errors
-/// Returns `MailError::Db` on `SQLite` failure.
-pub fn rebuild_all_threads(conn: &mut Connection) -> Result<(), MailError> {
-    let tx = conn.transaction()?;
-    rebuild_all_threads_in(&tx)?;
-    tx.commit()?;
-    Ok(())
-}
-
-/// `rebuild_all_threads` inside the caller's open transaction.
+/// `message_id`, `in_reply_to`, and `references_ids`, then rebuild `threads` and `thread_tags`,
+/// inside the caller's open transaction.
 ///
 /// # Errors
 /// Returns `MailError::Db` on `SQLite` failure.
