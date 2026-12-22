@@ -247,6 +247,24 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
       (dolist (tag '("deleted" "flagged"))
         (should (equal '("a\" or id:\"private") (romacs-mail-identity-tests--tagged tag)))))))
 
+(ert-deftest romacs-agent-mail-a-message-id-that-is-another-mail-s-name-is-its-own ()
+  "Bare it is the other's name, in brackets the stranger's Message-ID."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (let* ((mine (romacs-mail-identity-tests--name "start")) (theirs (format "<%s>" mine)))
+      (romacs-mail-e2e--write-msg root "Work/Inbox/cur" "300:2,S"
+                                  (format "Message-ID: %s\r\nFrom: Eve <eve@example.net>\r\nSubject: Stranger\r\n\r\nText.\r\n" theirs))
+      (index nil)
+      (cl-flet ((subjects (&rest arguments)
+                  (mapcar (lambda (m) (gethash "subject" m))
+                          (gethash "messages" (apply #'romacs-agent-mail-tests--ok "mail_read" arguments)))))
+        (dolist (field '("message" "message_id" "thread"))
+          (should (equal "Plans" (car (subjects field mine))))
+          (should (equal '("Stranger") (subjects field theirs)))))
+      (romacs-agent-mail-tests--ok "mail_tag" "message" theirs "action" "delete")
+      (should (equal (list mine) (romacs-mail-identity-tests--tagged "deleted")))
+      (romacs-agent-mail-tests--ok "mail_tag" "message" mine "action" "flag")
+      (should (equal '("start") (romacs-mail-identity-tests--tagged "flagged"))))))
+
 (ert-deftest romacs-agent-mail-mails-of-one-message-id-are-told-apart ()
   "The bare Message-ID is an error with a name for each, and a name is one mail."
   (romacs-mail-identity-tests--with '(("100" "mine" "Mine"))

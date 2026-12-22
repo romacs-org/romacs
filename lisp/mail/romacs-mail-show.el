@@ -578,7 +578,7 @@ the one opened from a tree.  One message shown is all: its thread is not seen."
           :tags (romacs-mail-message-tags msg)
           :all thread
           :with-message (lambda (fn) (romacs-mail-with-file msg fn))
-          :stash (list :id (gethash "message_id" msg) :from (gethash "from" msg)
+          :stash (list :id (format "<%s>" (gethash "message_id" msg)) :from (gethash "from" msg)
                        :to (gethash "to" msg) :subject (gethash "subject" msg)
                        :path (gethash "path" msg) :tags (romacs-mail-message-tags msg)
                        :query thread))))

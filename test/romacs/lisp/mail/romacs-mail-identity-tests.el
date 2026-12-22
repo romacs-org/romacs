@@ -266,6 +266,13 @@ a daemon with an empty index that the editor finds by itself."
 (ert-deftest romacs-mail-identity-a-message-id-is-only-a-name ()
   "Quotes, brackets, blanks and operators in it reach no other mail."
   (should (equal (romacs-mail-term 'id "a\" or \\id") "id:\"<a\\\" or \\\\id>\""))
+  (let ((name (concat "a\\@x~" (make-string 32 ?0))))
+    (should (equal (romacs-mail-term 'thread name) (format "thread:\"a\\\\@x~%s\"" (make-string 32 ?0))))
+    (should (equal (romacs-mail-term 'thread (format "<%s>" name)) (format "thread:\"<a\\\\@x~%s>\"" (make-string 32 ?0))))
+    (should (equal (romacs-mail-reference (concat "a@x~" (make-string 32 ?A))) (format "<a@x~%s>" (make-string 32 ?A))))
+    ;; What a desktop of before has is a Message-ID, whatever it looks like.
+    (should (equal (romacs-mail-desktop-names (list 7 name 9)) (make-list 2 (format "<%s>" name))))
+    (should (equal (romacs-mail-desktop-names (list name)) (list name))))
   (let ((names '("a\" or id:\"private" "b\\\" or *" "c or tag:inbox" "x<y" "(z")))
     (romacs-mail-identity-tests--with romacs-mail-identity-tests--theirs
       (index (cl-loop for name in names for i from 100
@@ -382,6 +389,14 @@ shown as the second's."
       (should-not (romacs-mail-identity-tests--tagged "deleted")))))
 
 ;;; All that a view shows
+
+(ert-deftest romacs-mail-identity-a-copied-message-id-is-in-brackets ()
+  "So it finds the mail it was copied from, and no other by its name."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (dolist (tree '(nil t))
+      (with-current-buffer (romacs-mail-identity-tests--open "subject:plans" tree)
+        (goto-char (point-min))
+        (should (string-match-p "\\`<[^<>]+@example\\.org>\\'" (plist-get (plist-get (romacs-mail--target) :stash) :id)))))))
 
 (ert-deftest romacs-mail-identity-all-is-not-a-tree-that-was-cut ()
   "Also when the same rows come again and the thread has others by then."

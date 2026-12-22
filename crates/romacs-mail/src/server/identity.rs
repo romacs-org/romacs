@@ -3,7 +3,7 @@
 //! mail.  Its name is always the same mail's (`db::name`), so a client that
 //! said `client` uses only those; editors of before still send numbers.
 
-use crate::db::name::{no_mail, the_mail, the_thread};
+use crate::db::name::{named, no_mail, the_mail};
 use crate::model::MailError;
 use crate::query::parser::{Expr, Term, parse_query};
 use rusqlite::Connection;
@@ -27,9 +27,9 @@ pub(super) fn thread(conn: &Connection, params: &Value) -> Result<i64, MailError
         return super::req_i64(params, "thread");
     };
     for text in &names {
-        match the_thread(conn, text) {
-            Err(MailError::NotFound(_)) => {}
-            found => return found,
+        // Mails with one Message-ID are in one thread.
+        if let Some((_, thread)) = named(conn, text)?.first() {
+            return Ok(*thread);
         }
     }
     Err(no_mail(first))
@@ -43,8 +43,8 @@ pub(super) fn refuse_numbers(params: &Value) -> Result<(), MailError> {
     };
     if params["message"].is_number() || params["thread"].is_number() || numbered("query") || numbered("change") {
         return Err(MailError::Invalid(
-            "a thread or message number can be another mail's by now: search again and use the \
-             Message-ID (thread:\"<ID>\" or id:\"<ID>\" in a query)"
+            "a thread or message number can be another mail's by now: search again and use \
+             its name (thread:\"NAME\" or id:\"NAME\" in a query)"
                 .into(),
         ));
     }

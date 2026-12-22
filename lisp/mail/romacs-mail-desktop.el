@@ -24,8 +24,8 @@
 Those saved before 2026-12-22 are (NUMBER MESSAGE-ID [NUMBER]), and the
 daemon finds the mail with that Message-ID."
   (pcase what
-    (`(,(pred integerp) ,name ,(pred integerp)) (list name name))
-    (`(,(pred integerp) ,name . ,_) (list name))
+    (`(,(pred integerp) ,id ,(pred integerp)) (list (format "<%s>" id) (format "<%s>" id)))
+    (`(,(pred integerp) ,id . ,_) (list (format "<%s>" id)))
     (_ what)))
 
 (defun romacs-mail-desktop-now (how names)

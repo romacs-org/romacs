@@ -15,6 +15,7 @@
 
 (declare-function sqlite-select "sqlite.c" (db query &optional values return-type))
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
+(declare-function romacs-mail-reference "romacs-mail" (text))
 (declare-function romacs-mail-decode-body "romacs-mail-bridge" (msg))
 
 (defvar romacs-mail-accounts)
@@ -74,13 +75,14 @@ Passed over, it would have a command change more than was asked for."
 (defun romacs-agent-mail--names (arguments field)
   "The mails ARGUMENTS give in FIELD, one or an array, as a list.
 A number is refused: by now it can be another mail's."
+  (require 'romacs-mail)
   (let ((value (romacs-mcp-arg arguments field)))
     (cl-loop for item in (if (vectorp value) (append value nil) (ensure-list value))
              unless (stringp item)
              do (user-error "%s takes the string that mail_search or mail_read gave, not a number, \
 which may be other mail by now: search again" field)
-             for name = (replace-regexp-in-string "\\`<\\(.*\\)>\\'" "\\1" (string-trim item))
-             unless (string-empty-p name) collect name)))
+             for name = (string-trim item)
+             unless (member name '("" "<>")) collect (romacs-mail-reference name))))
 
 (defun romacs-agent-mail--one-name (arguments &rest fields)
   "The one mail ARGUMENTS name in FIELDS, or nil when they give none of them."

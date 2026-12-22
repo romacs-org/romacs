@@ -383,7 +383,7 @@ Falls back to TREE's row at point when ID is nil."
                                        collect (romacs-mail-term 'id (gethash "id" shown))))))
           :with-message (let ((tree (current-buffer)) (id (gethash "id" row)))
                           (lambda (fn) (with-current-buffer tree (romacs-mail-tree--with-message fn id))))
-          :stash (list :id (romacs-mail-message-id (gethash "id" row)) :from (gethash "from" row)
+          :stash (list :id (format "<%s>" (romacs-mail-message-id (gethash "id" row))) :from (gethash "from" row)
                        :to (and shown (gethash "to" shown)) :subject (gethash "subject" row)
                        :path (and shown (gethash "path" shown))
                        :tags (romacs-mail-message-tags row) :query thread))))

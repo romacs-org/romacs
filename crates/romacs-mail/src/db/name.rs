@@ -31,17 +31,23 @@ pub fn message_id(name: &str) -> Option<&str> {
     (stamp.len() == STAMP && stamp.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(id)
 }
 
-/// SQL, and what it takes, for rows of `messages` that `text` names: every
-/// mail with that Message-ID, and the one of that name.  Whoever writes a
-/// Message-ID can make it another mail's name, so it can be both.
+/// What one pair of angle brackets around `text` holds.  An id can have
+/// brackets of its own, so no more than the pair goes.
+#[must_use]
+pub fn bracketed(text: &str) -> Option<&str> {
+    text.strip_prefix('<')?.strip_suffix('>')
+}
+
+/// SQL, and what it takes, for rows of `messages` that `text` names.  Its form
+/// alone says how, for whoever writes a Message-ID can make it another mail's
+/// name: in brackets it is a Message-ID, and else what looks like a name is
+/// one, also when its mail is gone, and other text a Message-ID.
 #[must_use]
 pub fn condition(text: &str) -> (&'static str, Vec<String>) {
-    let (sql, mut args) = with_id(text);
-    if message_id(text).is_none() {
-        return (sql, args);
+    match bracketed(text) {
+        None if message_id(text).is_some() => ("name = ?", vec![text.to_owned()]),
+        id => with_id(id.unwrap_or(text)),
     }
-    args.push(text.to_owned());
-    ("((name > ? AND name < ? AND length(name) = length(?)) OR name = ?)", args)
 }
 
 /// [`condition`] for a Message-ID alone.
@@ -75,71 +81,55 @@ fn find(conn: &Connection, (sql, args): (&str, Vec<String>)) -> Result<Vec<(i64,
 ///
 /// # Errors
 /// `MailError::NotFound` without one, `MailError::Invalid`, which names them,
-/// when there are several, or `MailError::Db`.
+/// when several have that Message-ID, or `MailError::Db`.
 pub fn the_mail(conn: &Connection, text: &str) -> Result<i64, MailError> {
     match named(conn, text)?.as_slice() {
         [] => Err(no_mail(text)),
         [(id, _)] => Ok(*id),
-        several => Err(which(conn, text, several)?),
+        several => {
+            let mut row = conn.prepare_cached("SELECT name || ' from ' || from_addr FROM messages WHERE id = ?1")?;
+            let said: Vec<String> = several.iter().take(NAMED).map(|(id, _)| row.query_row([id], |r| r.get(0))).collect::<Result<_, _>>()?;
+            let id = bracketed(text).unwrap_or(text);
+            Err(MailError::Invalid(format!("{} mails have the Message-ID <{id}>, use the name of one: {}", several.len(), said.join("; "))))
+        }
     }
-}
-
-/// The number of the one thread with what `text` names: mails with one
-/// Message-ID are in one.
-///
-/// # Errors
-/// As [`the_mail`].
-pub fn the_thread(conn: &Connection, text: &str) -> Result<i64, MailError> {
-    match named(conn, text)?.as_slice() {
-        [] => Err(no_mail(text)),
-        [(_, thread), more @ ..] if more.iter().all(|(_, other)| other == thread) => Ok(*thread),
-        several => Err(which(conn, text, several)?),
-    }
-}
-
-/// The error when `text` names `several` mails.
-fn which(conn: &Connection, text: &str, several: &[(i64, i64)]) -> Result<MailError, MailError> {
-    let mut row = conn.prepare_cached("SELECT name || ' from ' || from_addr FROM messages WHERE id = ?1")?;
-    let said: Vec<String> = several.iter().take(NAMED).map(|(id, _)| row.query_row([id], |r| r.get(0))).collect::<Result<_, _>>()?;
-    Ok(MailError::Invalid(format!("{} mails have the Message-ID <{text}>, use the name of one: {}", several.len(), said.join("; "))))
 }
 
 /// The error when `text` names no mail.
 #[must_use]
 pub fn no_mail(text: &str) -> MailError {
-    MailError::NotFound(format!("no mail has the Message-ID <{}>", message_id(text).unwrap_or(text)))
+    MailError::NotFound(format!("no mail has the Message-ID <{}>", bracketed(text).or_else(|| message_id(text)).unwrap_or(text)))
 }
 
-/// Refuse a change by `expr` when an `id:` in it names several mails, or a
-/// `thread:` several threads.
+/// Refuse a change by `expr` when an `id:` in it is of several mails.
 ///
 /// # Errors
 /// As [`the_mail`] when there are several.
 pub fn refuse_several(conn: &Connection, expr: &Expr) -> Result<(), MailError> {
-    match refuse_gone(conn, expr) {
-        Err(MailError::NotFound(_)) => Ok(()),
-        checked => checked,
-    }
-}
-
-/// [`refuse_several`], or when one names no mail.
-///
-/// # Errors
-/// As [`the_mail`], a `NotFound` only when none names several.
-pub fn refuse_gone(conn: &Connection, expr: &Expr) -> Result<(), MailError> {
-    let mut gone = Ok(());
     for term in expr.leaves() {
-        let found = match term {
-            Expr::Term(Term::Id(id)) => the_mail(conn, id),
-            Expr::Term(Term::ThreadOf(id)) => the_thread(conn, id),
-            _ => continue,
-        };
-        match found {
-            Err(err @ MailError::NotFound(_)) => gone = Err(err),
-            found => drop(found?),
+        if let Expr::Term(Term::Id(id)) = term
+            && let Err(err @ (MailError::Invalid(_) | MailError::Db(_))) = the_mail(conn, id)
+        {
+            return Err(err);
         }
     }
-    gone
+    Ok(())
+}
+
+/// Refuse a change by `expr` when an `id:` or `thread:` in it names no mail,
+/// or an `id:` several.
+///
+/// # Errors
+/// As [`the_mail`].
+pub fn refuse_gone(conn: &Connection, expr: &Expr) -> Result<(), MailError> {
+    for term in expr.leaves() {
+        match term {
+            Expr::Term(Term::Id(id)) => drop(the_mail(conn, id)?),
+            Expr::Term(Term::ThreadOf(id)) if named(conn, id)?.is_empty() => return Err(no_mail(id)),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

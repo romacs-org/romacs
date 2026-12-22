@@ -31,8 +31,9 @@
 (defconst romacs-agent-mail--name
   (romacs-mcp--object
    "anyOf" (vector (romacs-mcp--object "type" "string"))
-   "description" "A mail's name, as mail_search and mail_read give it, which no other mail has and restarts keep; \
-a Message-ID does when one mail has it")
+   "description" "A mail's name, as mail_search and mail_read give it, which no other mail has and restarts keep. \
+A Message-ID goes in angle brackets, <ID>, and does when one mail has it: its sender chose it, so bare it can be \
+another mail's name")
   "JSON schema for what names mail.
 In `anyOf' the handler sees a number, and can say what to do.")
 
@@ -88,7 +89,8 @@ all tags with thread counts, folders, saved searches, and the active mail buffer
 
 (romacs-agent-mail--tool "mail_search"
   "Search, filter, or count mail threads (newest first). Combine raw notmuch query syntax \
-(tag:, is:, from:, to:, subject:, date:today|7d..|YYYY-MM-DD..YYYY-MM-DD, folder:, id:, thread:, and/or/not, \
+(tag:, is:, from:, to:, subject:, date:today|7d..|YYYY-MM-DD..YYYY-MM-DD, folder:, id:NAME or id:\"<Message-ID>\", \
+thread: likewise, and/or/not, \
 \"phrases\") with structured filters (from, to, subject, text, tags, exclude_tags, folder, account, date, \
 unread, flagged, has_attachment, include_excluded). Default excludes spam/deleted/muted unless named or \
 include_excluded is true. hits (default true) includes matching body excerpts for text queries. count_only \

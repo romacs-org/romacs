@@ -151,7 +151,7 @@ fn numbers_are_refused_on_a_connection_that_names_mail() {
         ("filter", json!({"thread": 1, "words": ["pay"]})),
     ] {
         match client.call(method, &params) {
-            Err(MailError::Invalid(why)) => assert!(why.contains("Message-ID"), "{method}: {why}"),
+            Err(MailError::Invalid(why)) => assert!(why.contains("its name"), "{method}: {why}"),
             other => panic!("{method} {params} answered {other:?}"),
         }
     }
@@ -252,7 +252,7 @@ fn any_message_id_names_exactly_its_mail_also_after_a_rebuild() {
         let quoted = id.replace('\\', "\\\\").replace('"', "\\\"");
         for term in ["id", "thread"] {
             let tag = format!("{term}-{subject}");
-            let edit = json!({"query": format!("{term}:\"<{quoted}>\""), "add": [&tag]});
+            let edit = json!({"query": format!("{term}:\"{quoted}\""), "add": [&tag]});
             assert_eq!(client.call("tag", &edit).expect("tag")["messages"], 1, "{edit}");
             let query = edit["query"].as_str().expect("query");
             let clock = Clock { now: 1_800_000_000, utc_offset: 0 };
@@ -318,7 +318,7 @@ fn senders(client: &mut MailClient, one: &str) -> Vec<String> {
     said.push(row["from"].as_str().expect("from").to_owned());
     for who in [ANN, EVE] {
         for term in [format!("from:{who}"), who[..3].to_owned()] {
-            let query = json!({"query": format!("id:\"<{one}>\" and {term}")});
+            let query = json!({"query": format!("id:\"{one}\" and {term}")});
             if client.call("count", &query).expect("count")["count"] == 1 {
                 said.push(who.to_owned());
             }
@@ -360,7 +360,7 @@ fn two_mails_with_one_message_id_are_two_everywhere() {
             assert_eq!(thread["messages"].as_array().expect("messages").len(), 2, "one thread");
 
             // What happens to one is not the other's.
-            let edit = json!({"query": format!("id:\"<{}>\"", one_of(EVE)), "add": ["deleted"]});
+            let edit = json!({"query": format!("id:\"{}\"", one_of(EVE)), "add": ["deleted"]});
             assert_eq!(client.call("tag", &edit).expect("tag")["messages"], 1);
             assert!(mail.file(ann).exists() && !mail.file(eve).exists());
             assert_eq!(message(&mut client, &one_of(ANN))["tags"], json!(["inbox", "unread"]));
@@ -399,37 +399,38 @@ fn a_message_id_several_mails_have_changes_none() {
     assert_eq!(thread["messages"].as_array().expect("messages").len(), 2);
 }
 
-/// Whoever writes a Message-ID can make it the name of another's mail.  Then
-/// neither is changed or shown for the other, and both are found.
+/// Whoever writes a Message-ID can make it the name of another's mail.  Bare
+/// that is the other's still, and in brackets the stranger's alone.
 #[test]
-fn a_message_id_that_is_another_mails_name_changes_none() {
+fn a_message_id_that_is_another_mails_name_blocks_and_reaches_neither() {
     let mut mail = Mailbox::new();
     put_one(&mail, "1", ANN);
     let mut client = mail.start(1);
     client.call("client", &json!({})).expect("client");
-    let theirs = message(&mut client, "one@example.org")["mail"].as_str().expect("name").to_owned();
-    assert_eq!(client.call("tag", &json!({"query": format!("id:\"<{theirs}>\""), "add": ["first"]})).expect("tag")["messages"], 1);
-    mail.put("2", &id_line(&theirs), "Stranger", "text");
+    let anns = one_of(ANN);
+    let bracketed = format!("<{anns}>");
+    mail.put("2", &id_line(&anns), "Stranger", "text");
     rescanned(&mail, &mut client, 2);
-    let edit = |term: &str| json!({"query": format!("{term}:\"<{theirs}>\""), "add": ["second"]});
-    for (method, params) in [
-        ("tag", edit("id")),
-        ("tag", edit("thread")),
-        ("show", json!({"message": theirs})),
-        ("show", json!({"thread": theirs})),
-    ] {
-        match client.call(method, &params) {
-            Err(MailError::Invalid(why)) => assert!(why.contains(&format!("{theirs}~")) && why.contains(ANN), "{why}"),
-            other => panic!("{method} {params} answered {other:?}"),
+    let strangers = name(&anns, ANN, Some(1_796_292_000));
+    for (text, whose) in [(&anns, &anns), (&bracketed, &strangers), (&strangers, &strangers)] {
+        assert_eq!(message(&mut client, text)["mail"], **whose);
+        for (method, list) in [("show", "messages"), ("tree", "rows")] {
+            let thread = client.call(method, &json!({"thread": text})).expect(method);
+            assert_eq!((&thread[list][0]["mail"], thread[list].as_array().map(Vec::len)), (&json!(whose), Some(1)), "{method} {text}");
+        }
+        for term in ["id", "thread"] {
+            let query = format!("{term}:\"{text}\"");
+            let changed = client.call("tag", &json!({"query": query, "add": ["mark"]})).expect("tag");
+            assert_eq!((&changed["messages"], message(&mut client, whose)["tags"].to_string().contains("mark")), (&json!(1), true), "{query}");
+            assert_eq!(client.call("count", &json!({"query": format!("{query} and tag:mark")})).expect("count")["count"], 1, "{query}");
+            client.call("tag", &json!({"query": query, "remove": ["mark"]})).expect("tag");
         }
     }
-    for term in ["id", "thread"] {
-        let found = client.call("count", &json!({"query": format!("{term}:\"<{theirs}>\"")})).expect("count");
-        assert_eq!(found["count"], 2, "{term}");
-    }
-    let strangers = name(&theirs, "ann@example.org", Some(1_796_292_000));
-    let changed = client.call("tag", &json!({"query": format!("id:\"<{strangers}>\""), "add": ["second"]})).expect("tag");
-    assert_eq!(changed["messages"], 1);
+    // Nor is the stranger's taken for Ann's when hers is gone.
+    std::fs::remove_file(mail.file("1")).expect("remove");
+    rescanned(&mail, &mut client, 1);
+    assert!(matches!(client.call("show", &json!({"message": anns})), Err(MailError::NotFound(_))));
+    assert_eq!(message(&mut client, &bracketed)["mail"], strangers);
 }
 
 /// A sender is all its address: what a name or a quoted part looks like is not.

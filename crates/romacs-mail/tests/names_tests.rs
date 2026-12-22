@@ -382,7 +382,7 @@ fn an_upgraded_index_knows_what_one_made_anew_does() {
     let senders = [
         "ann@bank.example",
         "\"ann@bank.example,\" <\"a b\"@evil.example>",
-        "\"x <ann@bank.example>, y\" <\"a b\"@evil.example>",
+        "\"x <ann@bank.example>, y\" <\"c d\"@evil.example>",
         "\"Doe, Ann\" <ann@bank.example>, bob@bank.example",
     ];
     for (n, from) in senders.iter().enumerate() {

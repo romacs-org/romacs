@@ -1,5 +1,6 @@
 //! Pure recursive-descent parser for the notmuch query language subset.
 
+use crate::db::name;
 use crate::model::MailError;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
@@ -33,11 +34,11 @@ pub enum Term {
     Date(String),
     /// `folder:F`
     Folder(String),
-    /// `id:MESSAGE-ID`
+    /// `id:NAME` or `id:"<MESSAGE-ID>"`, as `db::name::condition` takes it.
     Id(String),
     /// `thread:N`
     Thread(i64),
-    /// `thread:"<MESSAGE-ID>"`: the thread that message is in now.
+    /// `thread:NAME` or `thread:"<MESSAGE-ID>"`: the thread that message is in now.
     ThreadOf(String),
     /// Unquoted free word.
     Text(String),
@@ -338,12 +339,6 @@ fn searchable(text: String) -> Result<String, MailError> {
     }
 }
 
-/// What one pair of angle brackets around `value` holds.  An id can have
-/// brackets of its own, so no more than the pair goes.
-fn bracketed(value: &str) -> Option<&str> {
-    value.strip_prefix('<')?.strip_suffix('>')
-}
-
 fn build_prefixed_term(key: &str, value: String) -> Result<Term, MailError> {
     let bare = match key {
         "id" | "thread" => value.trim_matches(|c: char| c.is_whitespace() || matches!(c, '<' | '>')),
@@ -367,10 +362,10 @@ fn build_prefixed_term(key: &str, value: String) -> Result<Term, MailError> {
             }
             Ok(Term::Folder(folder.to_owned()))
         }
-        "id" => Ok(Term::Id(bracketed(&value).unwrap_or(&value).to_owned())),
+        "id" => Ok(Term::Id(value)),
         "thread" => {
-            if let Some(id) = bracketed(&value) {
-                return Ok(Term::ThreadOf(id.to_owned()));
+            if name::bracketed(&value).is_some() || name::message_id(&value).is_some() {
+                return Ok(Term::ThreadOf(value));
             }
             let number = value.parse().ok().filter(|&number| number > 0);
             Ok(Term::Thread(number.ok_or_else(|| MailError::Query(format!("invalid thread id: {value}")))?))

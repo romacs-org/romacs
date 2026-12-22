@@ -237,9 +237,9 @@ fn cmd_show(args: &[String]) -> Result<(), MailError> {
     let (socket_path, rest) = split_socket_flag(args)?;
     let thread_str = rest
         .first()
-        .ok_or_else(|| MailError::Invalid("show requires the MESSAGE-ID of a message in the thread".into()))?;
+        .ok_or_else(|| MailError::Invalid("show requires NAME or '<MESSAGE-ID>' of a message in the thread".into()))?;
     let mut client = connect(&socket_path)?;
-    let res = client.call("show", &json!({ "thread": unbracketed(thread_str) }))?;
+    let res = client.call("show", &json!({ "thread": thread_str }))?;
     println!("{res}");
     Ok(())
 }
@@ -247,13 +247,13 @@ fn cmd_show(args: &[String]) -> Result<(), MailError> {
 fn cmd_part(args: &[String]) -> Result<(), MailError> {
     let (socket_path, rest) = split_socket_flag(args)?;
     if rest.len() < 2 {
-        return Err(MailError::Invalid("part requires MESSAGE-ID PART_NO".into()));
+        return Err(MailError::Invalid("part requires NAME or '<MESSAGE-ID>', and PART_NO".into()));
     }
     let part_no: i64 = rest[1]
         .parse()
         .map_err(|_| MailError::Invalid(format!("invalid part number: {}", rest[1])))?;
     let mut client = connect(&socket_path)?;
-    let res = client.call("part", &json!({ "message": unbracketed(rest[0]), "part": part_no }))?;
+    let res = client.call("part", &json!({ "message": rest[0], "part": part_no }))?;
     println!("{res}");
     Ok(())
 }
@@ -338,10 +338,6 @@ fn connect(socket_path: &Path) -> Result<MailClient, MailError> {
     let mut client = MailClient::connect(socket_path)?;
     client.call("client", &json!({}))?;
     Ok(client)
-}
-
-fn unbracketed(id: &str) -> &str {
-    id.strip_prefix('<').and_then(|id| id.strip_suffix('>')).unwrap_or(id)
 }
 
 fn split_socket_flag(args: &[String]) -> Result<(PathBuf, Vec<&str>), MailError> {

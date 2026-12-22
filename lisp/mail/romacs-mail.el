@@ -253,10 +253,17 @@ The numbers beside it are the index's own, and another mail's tomorrow."
   "The Message-ID in NAME, a mail's name: what other programs know it by."
   (replace-regexp-in-string "~[0-9a-f]\\{32\\}\\'" "" name))
 
+(defun romacs-mail-reference (text)
+  "TEXT, a mail's name or a Message-ID, as the daemon tells them apart.
+Strangers write Message-IDs and can make one another mail's name, so one
+goes in brackets."
+  (let ((case-fold-search nil))
+    (if (string-match-p "\\`<.*>\\'\\|~[0-9a-f]\\{32\\}\\'" text) text (format "<%s>" text))))
+
 (defun romacs-mail-term (field name)
   "The query term FIELD, `id' or `thread', of exactly the mail NAME.
 Strangers write Message-IDs: only so do names go into a query."
-  (format "%s:\"<%s>\"" field (replace-regexp-in-string "[\\\"]" "\\\\\\&" name t)))
+  (format "%s:\"%s\"" field (replace-regexp-in-string "[\\\"]" "\\\\\\&" (romacs-mail-reference name) t)))
 
 (defun romacs-mail-tag-thread (name add remove)
   "Apply ADD and REMOVE tag lists to the thread the mail NAME is in now."
