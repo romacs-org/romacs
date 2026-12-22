@@ -19,6 +19,7 @@ import array
 import errno
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import stat
@@ -53,6 +54,27 @@ class Unavailable(RuntimeError):
     """The machine refused the mount (a sandbox, a mount limit)."""
 
 
+def mounts_in(tree):
+    """The mount points in TREE, itself too."""
+    tree = Path(tree).resolve()
+    points = [re.sub(r'\\([0-7]{3})', lambda octal: chr(int(octal[1], 8)), line.split()[4])
+              for line in Path('/proc/self/mountinfo').read_text(errors='surrogateescape').splitlines()]
+    return [point for point in points if Path(point).is_relative_to(tree)]
+
+
+def remove_tree(tree):
+    """Remove TREE, which nothing uses any more, unless something is still
+    mounted in it.  Why it is still there, else None."""
+    for _ in range(5):  # a process just stopped can still leave a file
+        if mounted := mounts_in(tree):
+            return f'still mounted: {", ".join(mounted)}'
+        shutil.rmtree(tree, ignore_errors=True)
+        if not tree.exists():
+            return None
+        time.sleep(.2)
+    return 'files in it would not go'
+
+
 class Node:
     def __init__(self, number, path, content):
         self.number, self.path, self.content = number, path, content
@@ -69,7 +91,11 @@ class SlowDisk:
             self.add(path, content)
         self.lock, self.seconds, self.until = threading.Lock(), None, 0
         self.mount.mkdir()
-        self.fd = self.attach()
+        try:
+            self.fd = self.attach()
+        except BaseException:  # an interrupt too: a mount made by now goes
+            self.unmount(check=False)
+            raise
         self.server = threading.Thread(target=self.serve, name='slow-disk', daemon=True)
         self.server.start()
 
@@ -100,12 +126,15 @@ class SlowDisk:
             raise Unavailable(f'fusermount3 mounted nothing at {self.mount}')
         return fds[0]
 
+    def unmount(self, check=True):
+        subprocess.run(['fusermount3', '-u', '-z', '--', str(self.mount)], check=check, capture_output=not check, timeout=10)
+        self.keeper.close()
+        self.mounter.wait(timeout=10)
+
     def close(self):
         """Unmount."""
         self.release()
-        subprocess.run(['fusermount3', '-u', '-z', '--', str(self.mount)], check=True, timeout=10)
-        self.keeper.close()
-        self.mounter.wait(timeout=10)
+        self.unmount()
         self.server.join(timeout=10)
         os.close(self.fd)
 

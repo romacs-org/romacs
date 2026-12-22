@@ -23,14 +23,18 @@ stall reached nothing is an error, not a pass.
 
   attribution   every stall of the evaluator thread that the disk caused is
                 put down by the stall record's `blocked_by' to the call that
-                waited (WAITS_IN), nine tenths of the stall or more.
+                waited (WAITS_IN), nine tenths of the disk's delay or more.
+                What else kept the stall going, a page fault on a loaded
+                machine say, is no part of it.
 
 EXPECTED_FAILURES names each verdict known to fail, and why.  Such a case
 still runs and is reported `known-failure'; the harness fails if it passes,
 so whoever fixes one deletes its entry here, and if any other case fails.
 
 Needs /dev/fuse and fusermount3.  Without them, or refused the mount, it
-stops with status 2: incomplete, not passed.  About two minutes; runs of one
+stops with status 2: incomplete, not passed.  Its private tree goes when it
+ends, however it does; a run that did not pass keeps the logs in DIR/logs.
+About two minutes; runs of one
 --scenario each may go side by side.
 
 usage: slow_disk_live.py --binary BIN --output DIR [--scenario NAME]...
@@ -39,6 +43,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import sys
 import time
@@ -50,7 +55,7 @@ import slow_disk
 
 STALL = 5
 LIMIT = 1
-# The part of a stall the stall record must put down to file calls.
+# The part of the disk's delay the stall record must put down to the call.
 ATTRIBUTED = .9
 # Each scenario's one call, on FILE, a file under the mount, or DIR, its directory.
 # `directory-files' waits on a worker thread while its command parks.
@@ -392,12 +397,14 @@ def attribution(session, name, arrived):
     rows = [{'ms': s['ms'], 'cpu_ms': s.get('cpu_ms'), 'blocked_ms': s.get('blocked_ms'),
              'top': sorted(s.get('blocked_by', []), key=lambda call: -call[3])[:3],
              'state': sorted({f"{i.get('state')}/{i.get('wchan')}" for i in s.get('sample_info', []) if i.get('state')})} for s in disk]
-    return {'stalls': rows, 'pass': all(named_ms(s, WAITS_IN[name]) >= ATTRIBUTED * s['ms'] for s in disk)}
+    return {'stalls': rows, 'pass': all(attributed(s, WAITS_IN[name]) for s in disk)}
 
 
-def named_ms(stall, api):
-    """The milliseconds of STALL its record puts down to API."""
-    return sum(ms for called, _, _, ms in stall.get('blocked_by', []) if called == api)
+def attributed(stall, api):
+    """Whether STALL's record puts the disk's delay down to API: the part
+    of it that STALL covers, as a record can begin after the call did."""
+    named = sum(ms for called, _, _, ms in stall.get('blocked_by', []) if called == api)
+    return named >= ATTRIBUTED * min(stall['ms'], STALL * 1000)
 
 
 def scenario(session, name):
@@ -432,6 +439,55 @@ def report_line(name, verdict, result):
     print(f"{result['status']:16} {name:30} {verdict:13} {json.dumps(detail)}", flush=True)
 
 
+def verdicts(report):
+    return [result['status'] for results in report['scenarios'].values() for result in results.values() if 'status' in result]
+
+
+def run(args, root, home, env, report):
+    """The scenarios ARGS asks for, in the tree ROOT, into REPORT; nothing
+    runs or is mounted there after."""
+    engine, disk = None, slow_disk.SlowDisk(root / 'slow', files())
+    try:
+        init = INIT.replace('{probe}', lisp_string(str(parity_live.PROBE)))
+        engine = romacs_engine(args.binary, root, home, env, init, None, args.timeout, args.tools,
+                               args=['--trace-scene'], wait_ready=True)
+        session = Session(engine, disk)
+        for name in args.scenario or (*SCENARIOS, *JOURNEYS):
+            results = report['scenarios'][name] = (journey if name in JOURNEYS else scenario)(session, name)
+            for verdict in results:
+                results[verdict]['status'] = judge(name, verdict, results[verdict])
+                report_line(name, verdict, results[verdict])
+        report['pass'] = set(verdicts(report)) <= {'pass', 'known-failure'}
+    finally:
+        uninterrupted()
+        try:
+            disk.release()
+            if engine:
+                engine.stop()
+        finally:
+            disk.close()
+            (args.output / 'report.json').write_text(json.dumps(report, indent=1) + '\n')
+
+
+def uninterrupted():
+    """Let what ends the run finish: a second interrupt would leave the tree."""
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_IGN)
+
+
+def clear(root, logs):
+    """Remove the run's tree ROOT, half a gigabyte, its logs moved to LOGS
+    first if given."""
+    uninterrupted()
+    if logs:
+        logs.mkdir(parents=True, exist_ok=True)
+        for log in root.glob('*.log'):
+            shutil.move(log, logs / log.name)
+        print(f'logs kept in {logs}')
+    if why := slow_disk.remove_tree(root):
+        print(f'{root} is left: {why}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--binary', required=True)
@@ -448,31 +504,18 @@ def main():
         return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     root, home, env = private_tree('romacs', Path(args.work), args.tools)
-    report = {'binary': args.binary, 'root': str(root), 'stall_s': STALL, 'limit_s': LIMIT, 'scenarios': {}}
+    report = {'binary': args.binary, 'stall_s': STALL, 'limit_s': LIMIT, 'scenarios': {}, 'pass': False}
+    refused = None
     try:
-        disk = slow_disk.SlowDisk(root / 'slow', files())
-    except slow_disk.Unavailable as refused:
+        run(args, root, home, env, report)
+    except slow_disk.Unavailable as error:
+        refused = error
+    finally:
+        clear(root, None if report['pass'] or refused else args.output / 'logs')
+    if refused:
         print(f'SLOW-DISK-LIVE INCOMPLETE: {refused}')
         return 2
-    engine = None
-    try:
-        init = INIT.replace('{probe}', lisp_string(str(parity_live.PROBE)))
-        engine = romacs_engine(args.binary, root, home, env, init, None, args.timeout, args.tools,
-                               args=['--trace-scene'], wait_ready=True)
-        session = Session(engine, disk)
-        for name in args.scenario or (*SCENARIOS, *JOURNEYS):
-            results = report['scenarios'][name] = (journey if name in JOURNEYS else scenario)(session, name)
-            for verdict in results:
-                results[verdict]['status'] = judge(name, verdict, results[verdict])
-                report_line(name, verdict, results[verdict])
-    finally:
-        disk.release()
-        if engine:
-            engine.stop()
-        disk.close()
-        statuses = [r['status'] for results in report['scenarios'].values() for r in results.values() if 'status' in r]
-        report['pass'] = bool(statuses) and set(statuses) <= {'pass', 'known-failure'}
-        (args.output / 'report.json').write_text(json.dumps(report, indent=1) + '\n')
+    statuses = verdicts(report)
     for (name, verdict), why in EXPECTED_FAILURES.items():
         if report['scenarios'].get(name, {}).get(verdict, {}).get('status') == 'unexpected-pass':
             print(f'{name} {verdict} passes now: delete it from EXPECTED_FAILURES ({why})')
