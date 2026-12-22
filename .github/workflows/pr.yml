@@ -67,8 +67,6 @@ jobs:
       - run: cargo test --locked -p romacs-browser --lib
 
       - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world --test compile_parent
-      - name: Test the session's browser on the stand-in helper
-        run: tools/ci/browser-session target/debug/romacs-vm-gui
       - name: Test file watches and ACLs from Lisp
         run: |
           target/debug/romacs-vm-gui -Q --batch -l ert \
@@ -210,9 +208,9 @@ jobs:
             2>&1 | tee "$home/page.log"
           grep -Eq 'passed +1/1 +romacs-browser-insert-types-into-a-field-cef' "$home/page.log"
           echo "ROMACS_TEST_CEF=$ROMACS_TEST_CEF" >> "$GITHUB_ENV"
-      # The store's page needs its server to answer; every other skip fails.
       - name: Test the session's browser on the stand-in helper and the installed CEF
         run: tools/ci/browser-session target/debug/romacs-vm-gui
+      # The store's page needs its server to answer; every other skip fails.
       - name: Test the staged browser helper against the installed CEF
         shell: bash
         run: |
