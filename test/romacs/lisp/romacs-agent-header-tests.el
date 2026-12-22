@@ -584,6 +584,29 @@ string, an overlay."
       (setf (romacs-agent-options session) '(:plan t))
       (should (equal (shown session) '("plan" romacs-agent-mode-plan))))))
 
+;; Every harness: the mode it said, else the one it was asked for, else plan.
+(ert-deftest romacs-agent-header-and-composer-show-one-mode ()
+  (pcase-dolist (`(,harness ,asked ,said) '((claude "acceptEdits" "bypassPermissions")
+                                            (codex nil "never dangerFullAccess user")
+                                            (agy "auto" "bypass")))
+    (let ((session (romacs-agent--make :id "S-one" :harness harness :state 'idle
+                                       :options (and asked (list :mode asked)))))
+      (cl-flet ((shown ()
+                  (let ((badge (romacs-agent-composer--mode-badge session))
+                        (inputs (romacs-agent-ui--header-inputs session)))
+                    (list (plist-get inputs :mode) (and badge (intern (substring-no-properties badge)))
+                          (romacs-agent-composer--rim-face session nil)))))
+        (let ((kind (pcase harness ('claude 'edits) ('agy 'auto))))
+          (should (equal (shown) (list kind kind (pcase kind ('edits 'romacs-agent-mode-edits)
+                                                   ('auto 'romacs-agent-mode-auto) (_ 'romacs-layer-glow))))))
+        (setf (romacs-agent-permission-mode session) said)
+        (should (equal (shown) '(bypass bypass romacs-agent-mode-bypass)))
+        ;; Planning keeps the mode to go back to.
+        (setf (romacs-agent-options session) (append '(:plan t) (romacs-agent-options session)))
+        (should (equal (shown) '(plan plan romacs-layer-glow)))
+        (should (eq (get-text-property 0 'face (romacs-agent-composer--mode-badge session))
+                    'romacs-agent-composer-mode-plan))))))
+
 (ert-deftest romacs-agent-header-reports-harness-speed-separately ()
   (romacs-agent-header-tests--with
     (cl-flet ((chip () (romacs-agent-ui--chip (romacs-agent-ui--header-inputs session))))

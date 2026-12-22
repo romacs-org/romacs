@@ -15,6 +15,8 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-working)
+(require 'romacs-agent-core)
+(require 'romacs-agent-drivers)
 (require 'romacs-agent-glyphs)
 
 ;;; A state's face
@@ -83,6 +85,25 @@ user.")
 (defface romacs-agent-mode-unknown '((t :inherit shadow))
   "A chat's header: its harness's permission mode not known.")
 (defface romacs-agent-speed '((t :weight normal)) "A faster service tier reported by a harness.")
+
+;;; A session's permission mode
+
+(defun romacs-agent-ui--mode-said (session)
+  "The permission mode SESSION's harness said, else the one it was asked for."
+  (or (romacs-agent-permission-mode session) (plist-get (romacs-agent-options session) :mode)))
+
+(defun romacs-agent-ui--mode-kind (session)
+  "SESSION's permission mode as its header and composer show it, `plan' in
+plan mode (`romacs-agent-mode-kind-of'), or nil when not known."
+  (romacs-agent-mode-kind-of (romacs-agent-harness session) (romacs-agent-ui--mode-said session)
+                             (plist-get (romacs-agent-options session) :plan)))
+
+(defun romacs-agent-ui--mode-face (kind)
+  "The face of permission mode KIND (`romacs-agent-ui--mode-kind')."
+  (pcase kind
+    ('bypass 'romacs-agent-mode-bypass) ('auto 'romacs-agent-mode-auto)
+    ('ask 'romacs-agent-mode-ask) ('edits 'romacs-agent-mode-edits)
+    ('plan 'romacs-agent-mode-plan) (_ 'romacs-agent-mode-unknown)))
 
 ;;; A state's mark
 
