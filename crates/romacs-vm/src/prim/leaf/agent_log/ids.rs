@@ -1,8 +1,8 @@
 //! `romacs--agent-rows-ids`: the recorded sessions' ids, scanned for on the
-//! rows worker, or recalled from its last scan where the turn cannot wait.
+//! rows worker, or a prefix's few matched in place where the turn cannot wait.
 use super::{Fault, Leaf, Next, Out, Result, Scanned, Step, Value, gated, rows};
 use rows::{IdQuery, Listed, Prefixes};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 impl Leaf<'_> {
     /// List session ids under ROOT beginning with PREFIX, a string, a list or nil.
@@ -11,7 +11,7 @@ impl Leaf<'_> {
         let root = self.file_name_path(root)?;
         let query = IdQuery { prefixes: self.agent_id_prefixes(prefix)?, unrecorded };
         if self.agent_scan_would_block() {
-            return self.agent_ids_recalled(&root, &query).map(Step::Done);
+            return self.agent_ids_in_place(root, &query).map(Step::Done);
         }
         self.agent_rows_scan(&[], move |stop| {
             let listed = rows::list_ids(&root, &query, stop);
@@ -35,17 +35,16 @@ impl Leaf<'_> {
             && !(self.vm.may_park() && self.vm.turn_blocks_at().is_none())
     }
 
-    /// QUERY answered from the last listing of ROOT while that is current,
-    /// else t. Every id asked for is a scan's work, a stat a session.
-    fn agent_ids_recalled(&mut self, root: &Path, query: &IdQuery) -> Out {
-        let known = self.vm.agent_logs.known.as_ref().filter(|(of, _)| of == root);
-        let ids = match known {
-            Some((_, names)) if query.prefixes.is_some() => {
-                rows::recall_ids(root, names, query).map_err(|e| Fault::Error(format!("Agent rows: {e}")))?
-            }
-            _ => None,
-        };
-        Ok(ids.map_or(Value::TRUE, |ids| self.agent_ids_list(&ids)))
+    /// A prefix's sessions, from ROOT's names and a stat for each match; t
+    /// for a query that is a scan's work: every session's stat, or a
+    /// start's lookup, which can be made again.
+    fn agent_ids_in_place(&mut self, root: PathBuf, query: &IdQuery) -> Out {
+        if query.prefixes.is_none() || query.unrecorded { return Ok(Value::TRUE); }
+        let known = self.vm.agent_logs.known.take().filter(|(of, _)| *of == root);
+        let mut names = known.map(|(_, names)| names).unwrap_or_default();
+        let ids = rows::recall_ids(&root, &mut names, query);
+        self.vm.agent_logs.known = Some((root, names));
+        Ok(self.agent_ids_list(&ids.map_err(|e| Fault::Error(format!("Agent rows: {e}")))?))
     }
 
     pub(super) fn agent_rows_ids_value(&mut self, root: PathBuf, listed: Listed) -> Value {
@@ -131,28 +130,29 @@ mod tests {
         assert_eq!(text(&mut vm, &format!("(condition-case nil {} (wrong-type-argument 'type))", ask(tmp.path(), "'(7)"))), "type");
     }
 
-    /// A turn that cannot park scans nothing: a held root would hold it.
+    /// A turn that cannot park still gets a prefix's sessions as they are,
+    /// from the names alone: a scan of a held root would hold it.
     #[test]
-    fn where_the_turn_cannot_park_the_last_listing_answers() {
+    fn where_the_turn_cannot_park_a_prefix_is_answered_as_it_is_now() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let root = tmp.path().join("held-later");
-        let release = tmp.path().join("release");
+        let (root, other) = (tmp.path().join("held-root"), tmp.path().join("held-other"));
         corpus(&root);
+        corpus(&other);
         let mut vm = vm();
         vm.set_host_parking(true);
-        assert_eq!(text(&mut vm, &ask(&root, "\"aa\"")), "t", "nothing listed yet");
-        std::fs::write(&release, "").unwrap();
-        let step = vm.run_turn(TurnId(1), &format!("(setq ids {})", ask(&root, "\"zz\""))).unwrap();
-        resumed(&mut vm, TurnId(1), step);
-        std::fs::remove_file(&release).unwrap();
-        for (prefix, expected) in [("\"aa\"", "(\"aa000001\")"), ("\"dd\"", "nil"), ("nil", "t")] {
-            assert_eq!(text(&mut vm, &ask(&root, prefix)), expected, "{prefix}");
-        }
-        assert_eq!(text(&mut vm, &ask(tmp.path(), "\"aa\"")), "t", "another root");
-        // A twin recorded since: the one known is no longer the only match.
+        assert_eq!(text(&mut vm, &ask(&root, "\"aa\"")), "(\"aa000001\")", "nothing scanned yet");
         std::thread::sleep(std::time::Duration::from_millis(20));
         record(&root, "aa000004");
-        assert_eq!(text(&mut vm, &ask(&root, "\"aa\"")), "t");
+        std::fs::create_dir(root.join("aa000005")).unwrap();
+        std::fs::remove_dir_all(root.join("bb000002")).unwrap();
+        for (prefix, expected) in [
+            ("\"aa\"", "(\"aa000001\" \"aa000004\")"), ("\"bb\"", "nil"),
+            // A stat for every session, and a start's lookup, wait for a scan.
+            ("nil", "t"), ("'(\"aa\") t", "t"),
+        ] {
+            assert_eq!(text(&mut vm, &ask(&root, prefix)), expected, "{prefix}");
+        }
+        assert_eq!(text(&mut vm, &ask(&other, "\"bb\"")), "(\"bb000002\")", "another root");
     }
 
     /// The outermost engine may still not park with a window configuration
@@ -166,6 +166,6 @@ mod tests {
         vm.set_host_parking(true);
         let form = format!("(progn (current-window-configuration) (setq ids {}))", ask(&root, "\"aa\""));
         assert_eq!(vm.run_turn(TurnId(1), &form).unwrap(), Step::Done);
-        assert_eq!(text(&mut vm, "ids"), "t");
+        assert_eq!(text(&mut vm, "ids"), "(\"aa000001\")");
     }
 }

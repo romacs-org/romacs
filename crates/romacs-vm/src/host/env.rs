@@ -387,7 +387,7 @@ pub fn lisp_env(list: EnvList, name: &[u8]) {
 mod tests {
     use super::*;
     use std::time::SystemTime;
-    use super::super::fs::read_dir;
+    use super::super::read_dir;
     use super::super::record::{Pinned, begin_recipe, decoded, enter_build, leave_build};
 
     /// A copy of a development build names its tree in a file beside it:

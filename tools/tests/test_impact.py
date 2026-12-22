@@ -634,6 +634,11 @@ class Select(unittest.TestCase):
         self.assertNotIn('startup_failed', self.select('crates/romacs-vm-gui/src/fonts.rs')['harnesses'])
         self.assertIn('live_update', self.select('lisp/session/live/romacs-live.el')['harnesses'])
         self.assertIn('live_update', self.select('crates/romacs-vm-gui/harness/live_update_live.py')['harnesses'])
+        for path in ('src/host/fs.rs', 'src/host/fs/output.rs', 'src/host/blocking.rs', 'src/park.rs',
+                     'src/prims/directory.rs', 'src/prim/leaf/fileio/stream.rs'):
+            self.assertIn('slow_disk', self.select(f'crates/romacs-vm/{path}')['harnesses'], path)
+        self.assertIn('slow_disk', self.select('crates/romacs-vm-gui/harness/slow_disk.py')['harnesses'])
+        self.assertNotIn('slow_disk', self.select('crates/romacs-vm/src/parked.rs')['harnesses'])
         self.assertIn('agent', self.select('lisp/agents/service/romacs-agent-service-peer.el')['harnesses'])
         self.assertIn('agent', self.select('lisp/ui/romacs-list.el')['harnesses'])
         # A rule naming one library holds wherever the tree keeps it, and for that library alone.

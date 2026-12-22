@@ -387,9 +387,19 @@
       (cl-letf (((symbol-function 'romacs--agent-rows-ids) (lambda (&rest _) t)))
         (should-error (romacs-agent-index-prefixed-ids "aa") :type 'romacs-agent-store-unread)
         (should-error (romacs-agent-index-ids) :type 'romacs-agent-store-unread)
-        (should-error (romacs-agent-find "aa0000") :type 'romacs-agent-store-unread)
+        ;; Nor does a title answer for a prefix not looked up.
         (cl-letf (((symbol-function 'romacs-agent-api--matching) (lambda (&rest _) (list old))))
-          (should (equal (romacs-agent-api--id "A title") old)))))))
+          (should-error (romacs-agent-find "aa0000") :type 'romacs-agent-store-unread))))))
+
+(ert-deftest romacs-agent-index-a-prefix-goes-before-a-title ()
+  (romacs-agent-index-tests--with-no-sqlite
+    (let ((named "feed0001-0000-4000-8000-000000000001") (titled "ab120002-0000-4000-8000-000000000002"))
+      (romacs-agent-index-tests--seed root 1 'claude 'idle :id named :at 1700000010 :status "idle")
+      (romacs-agent-index-tests--seed root 2 'claude 'idle :id titled :at 1700000020 :status "idle")
+      (romacs-agent-rename titled "feed")
+      (cl-letf (((symbol-function 'romacs-agent-index-unloaded) (lambda (&rest _) (ert-fail "Every row read"))))
+        (should (equal (romacs-agent-info "feed" :id) named))
+        (should (equal (save-window-excursion (romacs-agent-info "feed" :id)) named))))))
 
 (ert-deftest romacs-agent-index-request-id-survives-loading ()
   (pcase-dolist (`(,current ,legacy) '(("client" nil) ("client" "old") (:null "old") (17 "old")))

@@ -32,13 +32,17 @@ fn site_counts(cx: &mut crate::prim::Leaf<'_>, counts: Vec<(&'static str, u64)>)
 // (romacs-turn-blocks): the waits a host turn blocked on in place, where it
 // could not park, as an alist of ((SITE . WHY) . N). SITE is what waited:
 // `read' and `read-timed' (a prompt, a prefix key, `sit-for'),
-// `call-process', `process', `browser', `directory-files'... WHY is what
+// `call-process', `process', `browser', or a file primitive whose calls a
+// worker makes while its turn parks: `directory-files', `file-attributes'
+// and its `account-names', `file-name-completion', `make-temp-file',
+// `write-region' to a pipe... Other file calls never park and are not
+// here (the stall record's `blocked_by' times them). WHY is what
 // kept the turn from parking (`Vm::turn_blocks_at'): `prompt', a minibuffer
 // being read, `selected-window', a window selected other than the one the
-// turn began in, `window-excursion', or `pattern', a regexp only the VM can
-// match; nil where the wait never parks or runs nested in native code.
-// With TAKE,
-// the running turn's since it last took them, which it takes (a usage log
+// turn began in, `window-excursion', `pattern', a regexp only the VM can
+// match, or `case-table', a completion only the buffer's can fold; nil
+// where the wait never parks or runs nested in native code. With TAKE, the
+// running turn's since it last took them, which it takes (a usage log
 // charges them to the command ending).
 defsubr! { name = "romacs-turn-blocks", gnu = "romacs:turns", effect = Global,
 fn turn_blocks(cx; optional take: Value) {
