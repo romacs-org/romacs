@@ -101,11 +101,12 @@ What FORM does not carry stays as it is here."
 
 (defun warm-restart--restore-registers (form buffers)
   "Restore FORM's registers, positions in BUFFERS."
-  (pcase-dolist (`(,char . ,value) (plist-get form :registers))
-    (set-register char (pcase value
-                         (`(warm-restart-position ,id ,pos) (warm-restart--marker (gethash id buffers) pos))
-                         (`(file-query ,file ,pos) (or (warm-restart--marker (find-buffer-visiting file) pos) value))
-                         (_ value)))))
+  (warm-restart--locally
+    (pcase-dolist (`(,char . ,value) (plist-get form :registers))
+      (set-register char (pcase value
+                           (`(warm-restart-position ,id ,pos) (warm-restart--marker (gethash id buffers) pos))
+                           (`(file-query ,file ,pos) (or (warm-restart--marker (find-buffer-visiting file) pos) value))
+                           (_ value))))))
 
 (defun warm-restart--load-userlock ()
   "Load userlock.el so its functions never autoload over a binding."
@@ -251,7 +252,7 @@ is the `restore' stage of `romacs-startup-progress'."
   (let ((start (float-time)) (image (romacs-checkpoint--image file)))
     (setq warm-restart--steps nil warm-restart--step-end start)
     (condition-case err
-        (pcase-let* ((`(,form . ,blobs) (warm-restart--read (warm-restart--claim image)))
+        (pcase-let* ((`(,form . ,blobs) (warm-restart--locally (warm-restart--read (warm-restart--claim image))))
                      (records (warm-restart--prepare form)))
           (romacs-startup-progress 'restore (format "Restoring buffers 0/%d" (length records))
                                    (list :status 'running :done 0 :of (length records) :seconds 0))
@@ -303,13 +304,14 @@ it to be shown; with none left, finish the restore."
   "Restore RECORD of RECORDS with BLOBS into BUFFERS, DEFER its modes when
 non-nil, say how far the restore begun at START is, and call NEXT with
 the count done and the problems."
-  (let* ((begun (float-time))
-         (problems (nconc (let ((warm-restart--defer defer)) (warm-restart--restore-one record blobs buffers)) problems)))
-    (warm-restart--timed (list :name (plist-get record :name) :mode (plist-get record :mode)) begun)
-    (romacs-startup-progress 'restore (format "Restoring buffers %d/%d" (1+ done) (length records))
-                             (list :status 'running :done (1+ done) :of (length records)
-                                   :name (plist-get record :name) :seconds (- (float-time) start)))
-    (funcall next (1+ done) problems)))
+  (warm-restart--locally
+    (let* ((begun (float-time))
+           (problems (nconc (let ((warm-restart--defer defer)) (warm-restart--restore-one record blobs buffers)) problems)))
+      (warm-restart--timed (list :name (plist-get record :name) :mode (plist-get record :mode)) begun)
+      (romacs-startup-progress 'restore (format "Restoring buffers %d/%d" (1+ done) (length records))
+                               (list :status 'running :done (1+ done) :of (length records)
+                                     :name (plist-get record :name) :seconds (- (float-time) start)))
+      (funcall next (1+ done) problems))))
 
 (defun warm-restart--stopped (image start records done err)
   "End the restore of IMAGE begun at START, stopped by ERR after DONE of RECORDS."
@@ -411,18 +413,19 @@ nothing: the restart's own messages come first.  The host calls this
 
 (defun warm-restart--report (image start state)
   "Finish STATE's restore of IMAGE begun at START; return the report."
-  (let ((report (append (list :file (or (romacs-checkpoint--image-file image) (romacs-checkpoint--image-source image)))
-                        (if (plist-get state :error) state
-                          (condition-case err (warm-restart--finish state)
-                            ((error quit) (list :error (error-message-string err))))))))
-    (setq report (append (list :seconds (- (float-time) start) :steps (reverse warm-restart--steps)) report))
-    (setq warm-restart--steps nil warm-restart--step-end nil)
-    (unless (warm-restart--keep-p report)
-      (when-let* ((problem (warm-restart--settle image state)))
-        (setq report (plist-put report :problems (cons problem (plist-get report :problems))))))
-    (setq warm-restart-last-report report)
-    (warm-restart--announce report)
-    report))
+  (warm-restart--locally
+    (let ((report (append (list :file (or (romacs-checkpoint--image-file image) (romacs-checkpoint--image-source image)))
+                          (if (plist-get state :error) state
+                            (condition-case err (warm-restart--finish state)
+                              ((error quit) (list :error (error-message-string err))))))))
+      (setq report (append (list :seconds (- (float-time) start) :steps (reverse warm-restart--steps)) report))
+      (setq warm-restart--steps nil warm-restart--step-end nil)
+      (unless (warm-restart--keep-p report)
+        (when-let* ((problem (warm-restart--settle image state)))
+          (setq report (plist-put report :problems (cons problem (plist-get report :problems))))))
+      (setq warm-restart-last-report report)
+      (warm-restart--announce report)
+      report)))
 
 (provide 'warm-restart-restore)
 ;;; warm-restart-restore.el ends here

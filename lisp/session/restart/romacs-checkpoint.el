@@ -195,18 +195,19 @@ checkpoint's host."
   "The stale checkpoints, newest first: those whose process is gone,
 claims of a recovery that did not finish included.  None, with a
 warning, when their directory is no private one of this user's."
-  (let ((directory (romacs-checkpoint--directory)))
-    (cond
-     ((not (file-directory-p directory)) nil)
-     ((not (romacs-checkpoint--trusted-dir-p directory))
-      (display-warning 'romacs-checkpoint
-                       (format "Not recovering checkpoints: %s is not a private directory of yours" directory))
-      nil)
-     (t
-      (sort (seq-filter (lambda (file) (eq (romacs-checkpoint--file-status file) 'dead))
-                        (directory-files directory t "\\`\\(checkpoint\\|claiming\\)-.*\\.image\\'"))
-            :key (lambda (file) (file-attribute-modification-time (file-attributes file)))
-            :lessp #'time-less-p :reverse t)))))
+  (warm-restart--locally
+    (let ((directory (romacs-checkpoint--directory)))
+      (cond
+       ((not (file-directory-p directory)) nil)
+       ((not (romacs-checkpoint--trusted-dir-p directory))
+        (display-warning 'romacs-checkpoint
+                         (format "Not recovering checkpoints: %s is not a private directory of yours" directory))
+        nil)
+       (t
+        (sort (seq-filter (lambda (file) (eq (romacs-checkpoint--file-status file) 'dead))
+                          (directory-files directory t "\\`\\(checkpoint\\|claiming\\)-.*\\.image\\'"))
+              :key (lambda (file) (file-attribute-modification-time (file-attributes file)))
+              :lessp #'time-less-p :reverse t))))))
 
 ;;;; Recovering
 
@@ -489,7 +490,8 @@ holds what it recovered, and kept when any of it failed.  Return the
 results, also in `romacs-checkpoint-last-report'."
   (interactive)
   (let* ((romacs-checkpoint--recovered (make-hash-table :test #'equal))
-         (results (delq nil (mapcar #'romacs-checkpoint--recover-file (romacs-checkpoint-stale)))))
+         (results (warm-restart--locally
+                    (delq nil (mapcar #'romacs-checkpoint--recover-file (romacs-checkpoint-stale))))))
     (setq romacs-checkpoint-last-report results)
     (when (called-interactively-p 'any)
       (if results (romacs-checkpoint--announce results) (message "No stale checkpoint")))
@@ -504,7 +506,7 @@ Return how many were deleted."
     (if (and stale (or (not (called-interactively-p 'any))
                        (yes-or-no-p (format "Delete %d stale checkpoint%s and the text in them? "
                                             (length stale) (if (cdr stale) "s" "")))))
-        (progn (mapc (lambda (file) (ignore-error file-missing (delete-file file))) stale)
+        (progn (warm-restart--locally (mapc (lambda (file) (ignore-error file-missing (delete-file file))) stale))
                (length stale))
       0)))
 
