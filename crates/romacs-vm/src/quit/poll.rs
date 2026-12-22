@@ -241,11 +241,16 @@ impl Vm {
         match self.maybe_quit() {
             None => Ok(()),
             Some(escape) => {
-                self.mutator.propagated_escape = Some(escape);
-                self.mutator.propagated_escape_hooked = false;
+                self.leave_escape(escape);
                 Err("Quit".into())
             }
         }
+    }
+
+    /// Leave ESCAPE in `propagated_escape`, for the caller to raise.
+    pub(crate) fn leave_escape(&mut self, escape: Escape) {
+        self.mutator.propagated_escape = Some(escape);
+        self.mutator.propagated_escape_hooked = false;
     }
 
     /// An isolate's interrupt or termination is pending

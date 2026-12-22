@@ -1,6 +1,6 @@
 //! Bounded-horizon regex search and match directly over `romacs_store::Text`
 //! chunks, eliminating the duplicate `SearchView`/`GapText` buffer copy.
-use crate::{regexp::SEARCH_MARGIN, text_access::TextRef};
+use crate::{regexp::{ArmedQuit, SEARCH_MARGIN}, text_access::TextRef};
 use romacs_regex::{self as regex, Answer, CompiledPattern, MatchRegisters, Stop, SyntaxLookup};
 use romacs_store::{Cursor, Slice, Text};
 use std::cell::RefCell;
@@ -196,14 +196,14 @@ impl<'a> Accessible<'a> {
 }
 
 impl<'a> ChunkSearch<'a> {
-    /// A search that asks QUIT whether to stop.
-    pub(super) fn new(buffer: TextRef<'a>, quit: fn() -> bool) -> Self {
+    /// A search that ARMED may stop.
+    pub(super) fn new(buffer: TextRef<'a>, armed: &ArmedQuit) -> Self {
         let visible = buffer.accessible();
         let of = Accessible {
             text: buffer.store_text(), low: visible.start.0, high: visible.end.0,
             multibyte: buffer.multibyte(), point: buffer.point().0,
         };
-        Self { of, scratch: Vec::new(), search: regex::Search::new(quit) }
+        Self { of, scratch: Vec::new(), search: regex::Search::new(armed.probe()) }
     }
 
     /// The match at `origin` (`looking-at`) that ends by `stop`.

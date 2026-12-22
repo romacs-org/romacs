@@ -1,6 +1,6 @@
 //! Search borrowed subjects in byte coordinates. Convert only positions
 //! the caller will return to Lisp or publish as match data.
-use super::{Fault, SearchResult, chunked, fixnum};
+use super::{ArmedQuit, Fault, SearchResult, chunked, fixnum};
 use crate::{Primitive, Value, coordinates::{ByteOffset, CharOffset, text_count}, lstring::StrView, text_access::TextRef};
 use romacs_regex::{self as regex, Answer, CompiledPattern, MatchRegisters, Stop, SyntaxLookup};
 
@@ -69,8 +69,8 @@ fn place_registers(registers: &mut MatchRegisters, mut at: impl FnMut(usize) -> 
 
 /// GNU `at_dot` compares text pointers. A standalone string can never
 /// contain the buffer's point.
-pub(super) fn find(pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, bytes: &[u8], from: usize) -> Answer {
-    regex::Search::new(super::regexp_quit_probe).find(pattern, whole(bytes, syntax), from, bytes.len())
+pub(super) fn find(armed: &ArmedQuit, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, bytes: &[u8], from: usize) -> Answer {
+    regex::Search::new(armed.probe()).find(pattern, whole(bytes, syntax), from, bytes.len())
 }
 
 /// All of a string's BYTES.
@@ -78,9 +78,9 @@ pub(super) fn whole<'a>(bytes: &'a [u8], syntax: &'a dyn SyntaxLookup) -> regex:
     regex::Window { text: bytes, stop: bytes.len(), more: false, syntax, point: usize::MAX }
 }
 
-pub(super) fn string_match(pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, view: StrView<'_>,
+pub(super) fn string_match(armed: &ArmedQuit, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, view: StrView<'_>,
                            origin: (usize, usize), save: bool) -> Answer {
-    let Some((at, mut registers)) = find(pattern, syntax, view.bytes, origin.0)? else { return Ok(None) };
+    let Some((at, mut registers)) = find(armed, pattern, syntax, view.bytes, origin.0)? else { return Ok(None) };
     let mut position = string_positions(view, origin);
     if save && view.multibyte && view.chars != view.bytes.len() {
         place_registers(&mut registers, &mut position);
@@ -144,9 +144,9 @@ impl BufferSearch {
     }
 
     /// What came of it, and the last match even if a later one failed.
-    pub(super) fn run(&self, text: TextRef<'_>, query: chunked::Query<'_>, save: bool)
+    pub(super) fn run(&self, armed: &ArmedQuit, text: TextRef<'_>, query: chunked::Query<'_>, save: bool)
         -> SearchResult<(Result<Outcome, Stop>, Option<MatchRegisters>)> {
-        let mut search = chunked::ChunkSearch::new(text, super::regexp_quit_probe);
+        let mut search = chunked::ChunkSearch::new(text, armed);
         let (matched, point) = search.run_repeat(query, self.looking, self.count, self.limit);
         let mut registers = matched.filter(|_| save);
         if let Some(regs) = &mut registers { place_buffer_registers(text, regs)?; }

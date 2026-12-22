@@ -15,6 +15,8 @@ mod search;
 mod matcher;
 pub(crate) use matcher::StringMatcher;
 mod plain;
+mod quit;
+pub(crate) use quit::ArmedQuit;
 pub(crate) use plain::FileNamePatterns;
 mod lines;
 pub(crate) use lines::{LineKind, LineScan};
@@ -23,6 +25,8 @@ pub(crate) mod chunked;
 mod cache_tests;
 #[cfg(test)]
 mod plain_tests;
+#[cfg(test)]
+mod quit_tests;
 
 #[cfg(test)]
 thread_local! {
@@ -389,7 +393,7 @@ impl Vm {
         };
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let found = search::string_match(compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save);
+        let found = search::string_match(&armed, compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save);
         self.regexp_quit(armed)?;
         let Some((at, registers)) = found? else { return Ok(Value::NIL) };
         if save { self.regexp_save(&registers, Value::NIL); }
@@ -425,7 +429,7 @@ impl Vm {
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
         let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
         let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase };
-        let (outcome, registers) = search.run(self.text_at(index)?, query, save)?;
+        let (outcome, registers) = search.run(&armed, self.text_at(index)?, query, save)?;
         self.regexp_quit(armed)?;
         // Even a failed repetition, or a search given up, publishes its last match.
         if let Some(registers) = registers { self.regexp_save(&registers, self.buffer_cell()); }
@@ -523,100 +527,5 @@ impl Vm {
         let (mut error, mut signal) = (None, None);
         self.regexp_call(p, start, n, &mut error, &mut signal)
             .ok_or_else(|| error.unwrap_or_else(|| "regexp error".into()))
-    }
-}
-
-/// What the matcher's quit probe reads while a search runs on this thread
-/// (`Vm::arm_regexp_quit`): one cell, set and cleared once a search.
-#[derive(Clone, Copy)]
-struct Armed {
-    /// The quit signal of the VM whose search runs, while a C-g may stop
-    /// its matcher; null otherwise.
-    quit: *const crate::QuitSignal,
-    /// The user signals `debug-on-event` named when that search began
-    /// (`Vm::debug_event_mask`): no Lisp runs inside a match to change it.
-    debug_events: u8,
-    /// For the search's extent, what an inspection reads: the matcher
-    /// touches neither, and the search runs no Lisp.
-    frames: Option<(*const crate::backtrace::Backtrace, *const Vec<crate::threaded::Frame>, *const Vec<String>)>,
-}
-impl Armed {
-    /// No search armed.
-    const fn idle() -> Self {
-        Self { quit: std::ptr::null(), debug_events: 0, frames: None }
-    }
-}
-thread_local! {
-    static ARMED: std::cell::Cell<Armed> = const { std::cell::Cell::new(Armed::idle()) };
-}
-
-/// The probe every search and compilation asks: a C-g the host counted for
-/// the searching VM, or a debug event. No while none is armed.
-fn regexp_quit_probe() -> bool {
-    let armed = ARMED.with(std::cell::Cell::get);
-    if !armed.quit.is_null() { crate::gap_probe::safepoint(None); }
-    // An inspection leaves the match alone: only a real quit stops it. Each
-    // check runs only where the search armed it, as GNU's maybe_quit tests
-    // one flag: a backtracking match polls at every failure.
-    if let Some((backtrace, frames, symbols)) = armed.frames && crate::host::inspect_pending() {
-        let generation = crate::host::inspect_generation();
-        // SAFETY: set for the extent of one search by the VM that owns them
-        // (`ArmedQuit`); nothing changes them while it matches.
-        let json = unsafe { crate::inspect::snapshot_names(&*backtrace, &*frames, &*symbols, "regexp") };
-        crate::host::inspect_publish(generation, json);
-    }
-    // SAFETY: set only for the extent of one search by the VM that owns the
-    // signal (`ArmedQuit`), which outlives the search.
-    (!armed.quit.is_null() && unsafe { (*armed.quit).due() })
-        || (armed.debug_events != 0 && crate::host::user_signal_waiting(armed.debug_events))
-}
-
-/// A search's armed quit probe, disarmed when dropped.
-pub(crate) struct ArmedQuit(bool);
-impl Drop for ArmedQuit {
-    fn drop(&mut self) {
-        if self.0 {
-            ARMED.with(|armed| armed.set(Armed::idle()));
-        }
-    }
-}
-
-impl Vm {
-    /// Let the matcher poll the host's C-g, or a debug event, during one
-    /// search, as GNU's polls `maybe_quit` at its backtrack sites: only where
-    /// the quit would be acted on, so an aborted search always ends in
-    /// `quit`. A C-g only while `inhibit-quit` is nil; a debug event
-    /// whatever it is, since `handle_user_signal` clears it.
-    fn arm_regexp_quit(&self) -> ArmedQuit {
-        let reached = self.native_quit_reached();
-        let inhibit = self.var(self.known_captured(crate::Known::InhibitQuit));
-        let presses = reached && std::sync::Arc::strong_count(&self.mutator.quit) > 1 && (inhibit == Value::NIL || inhibit == Value::UNBOUND);
-        let debug_events = if reached { self.debug_event_mask() } else { 0 };
-        let inspected = self.mutator.process_signals && crate::host::inspect_enabled();
-        if !(presses || debug_events != 0 || inspected) {
-            return ArmedQuit(false);
-        }
-        let armed = Armed {
-            quit: if presses { std::sync::Arc::as_ptr(&self.mutator.quit) } else { std::ptr::null() },
-            debug_events,
-            frames: inspected.then_some((&raw const self.mutator.backtrace, &raw const self.mutator_rest.frames, &raw const self.symbol_names)),
-        };
-        ARMED.with(|cell| cell.set(armed));
-        ArmedQuit(true)
-    }
-    /// After an ARMED search: the host's C-g or a debug event, if the
-    /// matcher may have stopped for it, as `quit`.
-    fn regexp_quit(&mut self, armed: ArmedQuit) -> std::result::Result<(), Fault> {
-        let polled = armed.0;
-        drop(armed);
-        if !polled || !(self.mutator.quit.due() || crate::host::user_signal_waiting(self.debug_event_mask())) {
-            return Ok(());
-        }
-        match self.maybe_quit() {
-            Some(crate::threaded::Escape::Signal(..)) => Err(Fault::Signal("quit", Vec::new())),
-            // A C-g `inhibit-quit' holds, which the matcher did not stop
-            // for; the next safepoint has it.
-            _ => Ok(()),
-        }
     }
 }

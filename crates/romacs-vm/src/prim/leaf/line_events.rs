@@ -22,16 +22,23 @@ impl Leaf<'_> {
         let Some(id) = self.vm.line_pattern(pattern)? else { return Ok(Value::NIL) };
         let [at, start, end] = [at, start, end].map(|p| self.vm.line_byte(index, p));
         let lines = self.vm.line_view(index, window.clone());
-        let mut scan = LineScan::new(kind, &lines, at?, start?, end?);
+        let armed = self.vm.arm_regexp_quit();
+        let mut scan = LineScan::new(&armed, kind, &lines, at?, start?, end?);
         loop {
             self.native_poll()?;
             let Some(pattern) = self.vm.line_compiled(id) else { return Ok(Value::NIL) };
             match scan.advance(&self.vm.line_view(index, window.clone()), pattern, &mut Budget::default()) {
                 Ok(true) => break,
                 Ok(false) => {}
-                Err(_) => return Ok(Value::NIL),
+                Err(_) => {
+                    // What the Lisp loop meets again, unless it was a quit.
+                    drop(armed);
+                    self.native_poll()?;
+                    return Ok(Value::NIL);
+                }
             }
         }
+        drop(armed);
         self.line_plan_value(index, scan.plan)
     }
 

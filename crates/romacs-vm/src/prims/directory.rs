@@ -73,6 +73,8 @@ impl Scan for Worker<'_> {
         let Some(compiled) = &mut self.pattern else { return Ok(true) };
         compiled.set_target_multibyte(!name.is_ascii());
         let window = regex::Window { text: name, stop: name.len(), more: false, syntax: &regex::DefaultSyntaxLookup, point: usize::MAX };
+        // No quit reaches this thread. The turn that waits for it hears a
+        // C-g and leaves it to end by `stop` before the next name.
         match regex::Search::new(|| false).find(compiled, window, 0, name.len()) {
             Ok(found) => Ok(found.is_some()),
             Err(regex::Stop::GaveUp(why)) => Err(GaveUp(why)),

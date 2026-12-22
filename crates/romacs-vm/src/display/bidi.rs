@@ -1,7 +1,7 @@
 //! The VM owns paragraph boundaries. Layout sees only direction and
 //! display bytes, whether reading the store or a materialized view.
 use super::{ByteOffset, Result, ShownText, Value, Vm};
-use crate::{data::Object, known::Known, lstring::OwnedStr, prim::Fault, properties::Key};
+use crate::{data::Object, known::Known, lstring::OwnedStr, prim::Fault, properties::Key, regexp::ArmedQuit, threaded::Escape};
 use romacs_core::bidi::{self, Direction, Paragraphs, Re};
 use romacs_layout_input::BidiPolicy;
 use std::cell::RefCell;
@@ -49,7 +49,11 @@ impl Vm {
             if !vm.bidi_object(spec) { return None; }
             Some(vm.next_property_boundary(buffer, ByteOffset(at), ByteOffset(high)).ok()?.0)
         };
-        self.with_buffer_looking_at(&patterns, replacement, |vm, text, point, looks| {
+        // Layout quits only where a caller raises what a poll leaves; its
+        // drawing goes on, as GNU's.
+        let quits = window.is_none() || self.mutator.native_quit;
+        let armed = if quits { self.arm_regexp_quit() } else { ArmedQuit::held() };
+        self.with_buffer_looking_at(armed, &patterns, replacement, |vm, text, point, looks| {
             let mut paragraphs = Paragraphs::default();
             let resolve = RefCell::new(|at: usize| {
                 let byte = at.clamp(low, high) - low;
@@ -105,6 +109,10 @@ impl Vm {
         self.set_buffer_cell(saved);
         result.map_err(|fault| match fault {
             Fault::Error(message) => message,
+            Fault::Signal(condition, data) if self.mutator.native_quit && condition == self.intern("quit") => {
+                self.leave_escape(Escape::Signal(condition, data));
+                crate::quit::ESCAPED.into()
+            }
             _ => "invalid bidi paragraph regexp".into(),
         })?
     }

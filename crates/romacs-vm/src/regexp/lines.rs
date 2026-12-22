@@ -11,7 +11,7 @@
 //! Only a pattern whose matches lie within a line and read nothing but
 //! characters is planned (`CompiledPattern::is_line_local`): its
 //! matches cannot depend on a deleted newline's properties or syntax.
-use super::{Fault, SearchResult};
+use super::{ArmedQuit, Fault, SearchResult};
 use crate::line_events::{Budget, Lines, Planned, Registers};
 use crate::{Value, Vm};
 use romacs_regex as regex;
@@ -62,10 +62,11 @@ pub(crate) struct Declined;
 enum Seek { Found((usize, usize), Registers), Absent, More }
 
 impl LineScan {
-    pub(crate) fn new(kind: LineKind, lines: &Lines<'_>, at: usize, start: usize, end: usize) -> Self {
+    /// A scan that ARMED may stop, which must outlive it.
+    pub(crate) fn new(armed: &ArmedQuit, kind: LineKind, lines: &Lines<'_>, at: usize, start: usize, end: usize) -> Self {
         Self { kind, at, end, cursor: at, start, begv: lines.low, skip: kind == LineKind::Keep, skipping: false,
                done: at >= end, window: None, scratch: Vec::new(),
-               search: regex::Search::new(super::regexp_quit_probe), plan: Planned::default() }
+               search: regex::Search::new(armed.probe()), plan: Planned::default() }
     }
 
     /// Run the loop with PATTERN until done or BUDGET is spent: whether it
