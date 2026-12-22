@@ -107,7 +107,7 @@
 ;;;; When it asks
 
 (defmacro flymake-report-tests--counting (&rest body)
-  "Run BODY where `checks' counts the checks and `(pause)' is one in editing."
+  "Run BODY where `checks' counts the checks and `(asked)' those due."
   `(flymake-report-tests--with "one two three"
      (let* ((checks 0) (flymake-no-changes-timeout 60) (here (current-buffer)))
        (cl-letf (((symbol-function 'flymake-report-tests--backend)
@@ -115,8 +115,7 @@
                  ((symbol-function 'get-buffer-window) (lambda (&rest _) (selected-window))))
          (cl-flet ((asked () (cl-count-if (lambda (timer) (and (eq (timer--function timer) #'flymake--check-idle)
                                                                (memq here (timer--args timer))))
-                                          timer-idle-list))
-                   (pause () (timer-event-handler flymake-timer)))
+                                          timer-idle-list)))
            ,@body)))))
 
 (ert-deftest flymake-report-asks-once-editing-pauses ()
@@ -129,11 +128,11 @@
    (insert "b") (delete-char -1)
    (should (= 1 (asked)))
    (should (= 0 checks))
-   (pause)
+   (timer-event-handler flymake-timer)
    (should (= 1 checks))
    (should (= 0 (asked)))
    (insert "c")
-   (pause)
+   (timer-event-handler flymake-timer)
    (should (= 2 checks))
    (insert "d")
    (flymake-mode -1)
