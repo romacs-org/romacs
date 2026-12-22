@@ -45,7 +45,7 @@ pub enum Launch {
 #[derive(Debug)]
 pub struct Started {
     pub launch: Launch,
-    pub loadup: Option<crate::loadup::Loadup>,
+    pub loadup: crate::loadup::Loadup,
     pub bindings: Vec<Binding>,
     /// True when loadup replaced `mode-line-format`'s buffer.c default "%-",
     /// with nil or any other value, which is left alone; false when the
@@ -60,11 +60,8 @@ pub struct Started {
 impl Started {
     #[must_use]
     pub fn status(&self) -> String {
-        let mut text = match &self.loadup {
-            Some(l) => l.status(),
-            None => "GNU Lisp not loaded".into(),
-        };
-        if let Some(stop) = self.loadup.as_ref().and_then(super::loadup::Loadup::gnu_would_stop) {
+        let mut text = self.loadup.status();
+        if let Some(stop) = self.loadup.gnu_would_stop() {
             let _ = write!(text, "; GNU's own dump would have stopped at {stop}");
         }
         if self.launch != Launch::GnuOnly {
@@ -438,11 +435,11 @@ pub fn start_session(vm: &mut Vm, launch: Launch, loadup: crate::loadup::Loadup,
     let gnu_mode_line = vm.eval_source("(not (equal (default-value 'mode-line-format) \"%-\"))")? != romacs_vm::Fixed::NIL;
     if launch == Launch::GnuOnly {
         vm.eval_source(GNU_SESSION_STEPS)?;
-        return Ok(Started { launch, loadup: Some(loadup), bindings: vec![], gnu_mode_line, files: vec![] });
+        return Ok(Started { launch, loadup, bindings: vec![], gnu_mode_line, files: vec![] });
     }
     let bindings = bind_journey_keys(vm)?;
     mark_phase("journey-keys");
-    Ok(Started { launch, loadup: Some(loadup), bindings, gnu_mode_line, files: vec![] })
+    Ok(Started { launch, loadup, bindings, gnu_mode_line, files: vec![] })
 }
 
 /// The launch after [`start_session`]: the GUI's extensions and the
@@ -470,7 +467,6 @@ pub fn open_workspace(vm: &mut Vm, started: Started, files: &[std::path::PathBuf
     // Without bindings.el's `mode-line-format' every buffer shows the
     // labelled stand-in, which the user's init may replace; with it, a
     // visited file keeps GNU's.
-    vm.eval_source(&format!("(setq romacs-gui-preserve-mode-line {})", if started.gnu_mode_line { "t" } else { "nil" }))?;
     if !started.gnu_mode_line {
         vm.eval_source(&format!("(set-default 'mode-line-format (append {STAND_IN_MODE_LINE} '(\"   Rum / VM\")))"))?;
     }

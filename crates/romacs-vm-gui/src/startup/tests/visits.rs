@@ -235,7 +235,7 @@ fn fileio_gui_position_columns_follow_display_cells_and_require_digits() {
         visit_startup_files(&mut vm, &[argument.into(), file.clone()]).unwrap();
         assert_eq!(printed(&mut vm, "(point)"), point, "{argument}: {text:?}");
     }
-    printed(&mut vm, "(setq romacs-gui-preserve-mode-line t) (set-default 'mode-line-format '(\"GNU sentinel\"))");
+    printed(&mut vm, "(set-default 'mode-line-format '(\"GNU sentinel\"))");
     visit_startup_files(&mut vm, std::slice::from_ref(&file)).unwrap();
     assert_eq!(printed(&mut vm, "(default-value 'mode-line-format)"), "(\"GNU sentinel\")");
     for name in ["++2", "+2:+3", "+2:", "+:3"] {

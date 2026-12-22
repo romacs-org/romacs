@@ -142,7 +142,7 @@ fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
         private_home(&mut vm, "shared-chain");
         let started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
         finish_loadup(&mut vm, &started).unwrap();
-        let loadup = started.loadup.as_ref().unwrap();
+        let loadup = &started.loadup;
         let rows: Vec<String> = loadup.rows.iter().map(|r| r.site.name.clone()).collect();
         // A nested file of the Lisp tree is named from its directory, as a row is.
         let nested: Vec<&str> = loadup.rows.iter().flat_map(|r| &r.nested).map(|n| n.0.as_str()).collect();

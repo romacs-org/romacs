@@ -67,9 +67,10 @@ pub(super) fn launch_lisp() -> impl Iterator<Item = &'static str> {
         .chain(EDITING_LISP).chain(FONTIFY_LISP)
 }
 
-/// Romacs's layers after the chain that only define ([`SESSION_DEFINITIONS`]),
-/// and its editing commands ([`EDITING_LISP`]). They read and set nothing of the process, so a world holds them with the
-/// chain (world.rs); a source boot takes them after it. 
+/// Romacs's layers after the chain that only define
+/// ([`SESSION_DEFINITIONS`]), and its editing commands ([`EDITING_LISP`]).
+/// They read and set nothing of the process, so a world holds them with
+/// the chain (world.rs); a source boot takes them after it.
 ///
 /// # Errors
 /// Returns an error if a library predicate signals, a missing GNU definition

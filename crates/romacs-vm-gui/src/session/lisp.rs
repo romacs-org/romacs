@@ -110,8 +110,8 @@ fn finish(vm: &mut Vm, sender: &PaintSender, launch: startup::Launch, started: &
 
 fn report(started: &startup::Started) {
     diagnostic_line(&format!("romacs: {}", started.status()));
-    if let Some(loadup) = started.loadup.as_ref().filter(|_| diagnostics()) {
-        for line in loadup.table().lines() { diagnostic_line(&format!("romacs-loadup: {line}")); }
+    if diagnostics() {
+        for line in started.loadup.table().lines() { diagnostic_line(&format!("romacs-loadup: {line}")); }
     }
     // Per journey key: whose command it runs. The journey judge reads these
     // so a reply can never pass a stand-in off as GNU's command.

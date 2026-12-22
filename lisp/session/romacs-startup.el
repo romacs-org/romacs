@@ -25,7 +25,6 @@
 (setq romacs-gui-quit-requested nil)
 ;; Pending confirmation consumes future GUI keys, not read-string's macro input.
 (defvar romacs-gui-pending nil)
-(defvar romacs-gui-preserve-mode-line nil)
 (declare-function romacs-checkpoint--clear "romacs-checkpoint-write" ())
 (defun romacs-gui-dirty-p ()
   (and buffer-file-name (buffer-modified-p)))
