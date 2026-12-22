@@ -40,7 +40,7 @@ enum Look {
 }
 
 /// A look under way.
-struct Reading {
+pub(super) struct Reading {
     // CELL(Plain)
     ticket: Ticket<io::Result<Look>>,
     began: std::time::Instant,
@@ -63,9 +63,9 @@ pub(crate) struct Store {
     pub(super) feed: Option<Feed>,
     /// Changes were missed: nothing is answered until it is looked at again.
     pub(super) lost: bool,
-    reading: Option<Reading>,
+    pub(super) reading: Option<Reading>,
     /// When the last look began, and the clock at the first.
-    pub(super) looked: Option<std::time::Instant>,
+    looked: Option<std::time::Instant>,
     first: i64,
     pub(super) hosts_at: Option<std::time::Instant>,
     /// The sessions read, for a test to count.
@@ -164,6 +164,15 @@ impl Store {
         self.index.is_some() && !self.lost
             && (self.feed.is_some()
                 || self.looked.is_some_and(|looked| looked.elapsed() < age && since.is_none_or(|since| looked >= since)))
+    }
+
+    /// Have TIMES `SAMPLED` gone by since the last look began, and one under
+    /// way: at one a look is due, at three the last answers no more.
+    #[cfg(test)]
+    pub(crate) fn age(&mut self, times: u32) {
+        let began = crate::host::monotonic().checked_sub(SAMPLED * times).expect("the clock runs from before the test");
+        if self.looked.is_some() { self.looked = Some(began); }
+        if let Some(reading) = &mut self.reading { reading.began = began; }
     }
 
     fn start(&mut self, inline: bool) -> io::Result<()> {
