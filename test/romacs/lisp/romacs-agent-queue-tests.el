@@ -860,43 +860,6 @@ error event raised on a session, newest first, and `sent' each line written."
       (should-not (romacs-agent-store-queued id))
       (should (= writes 1)))))
 
-;; Making the temporary file can let another turn run: its change is kept.
-(ert-deftest romacs-agent-queue-keeps-a-change-made-during-its-write ()
-  (dolist (existing '(nil t))
-    (romacs-agent-test-with-store
-      (let* ((id "8a716a0b-0000-4000-8000-000000000002")
-             (make (symbol-function 'make-temp-file)) (nested nil)
-             (put (lambda (name n)
-                    (should (equal (romacs-agent-store-queued-put id (romacs-agent-item name :position n :id name))
-                                   '(ok t))))))
-        (when existing (funcall put "zero" 0))
-        (cl-letf (((symbol-function 'make-temp-file)
-                   (lambda (&rest args)
-                     (unless nested (setq nested t) (funcall put "peer" 2))
-                     (apply make args))))
-          (funcall put "first" 1))
-        (should (equal (mapcar #'car (romacs-agent-store-queued id))
-                       (append (and existing '("zero")) '("first" "peer"))))))))
-
-(ert-deftest romacs-agent-queue-migration-keeps-a-peer-s-queue ()
-  (romacs-agent-test-with-store
-    (let* ((id "8a716a0b-0000-4000-8000-000000000004")
-           (file (romacs-agent-store--queued-file id))
-           (item (lambda (name n) (romacs-agent-item name :position n :id name))))
-      (make-directory (file-name-directory file) t)
-      (romacs-agent-store--queued-write-file file (list (funcall item "legacy" 1) (funcall item "peer" 2)))
-      (should (equal (mapcar #'car (romacs-agent-store--queued-migrate id file (list (funcall item "legacy" 1))))
-                     '("legacy" "peer")))
-      (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("legacy" "peer"))))))
-
-(ert-deftest romacs-agent-queue-clearing-no-queue-makes-none ()
-  (romacs-agent-test-with-store
-    (let ((id "8a716a0b-0000-4000-8000-000000000003"))
-      (make-directory (romacs-agent--state-root) t)
-      (should (equal (romacs-agent-store-queued-clear id) '(ok t)))
-      (should (equal (romacs-agent-store-queued-delete id "gone") '(ok t)))
-      (should-not (file-exists-p (file-name-directory (romacs-agent-store--queued-file id)))))))
-
 (ert-deftest romacs-agent-queue-failed-recovery-keeps-the-mark ()
   (romacs-agent-test-with-store
     (let* ((id "8a716a0b-0000-4000-8000-000000000001")

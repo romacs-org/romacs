@@ -87,33 +87,37 @@ from it draw again.")
       (insert-file-contents file))
     (buffer-string)))
 
+(defun vc-change-marks--share (file marks)
+  "Give MARKS the reviewed table FILE's open views hold, filled with theirs."
+  (let ((shared (plist-get (cdr (gethash file vc-change-marks--cache)) :reviewed))
+        (fresh (plist-get marks :reviewed)))
+    (when (and shared (not (eq shared fresh)))
+      (clrhash shared)
+      (maphash (lambda (key value) (puthash key value shared)) fresh)
+      (plist-put marks :reviewed shared))
+    marks))
+
 (defun vc-change-marks-read (file)
   "The marks FILE holds, read anew only when it changed since it was last
 read here; empty marks when it is missing or unreadable."
   (condition-case nil
       (let ((time (vc-change-marks--time file))
             (cached (gethash file vc-change-marks--cache)))
-        (if (and cached (or (eq (car cached) 'publishing) (equal (car cached) time)))
+        (if (and cached (equal (car cached) time))
             (cdr cached)
-          (let ((marks (if time (vc-change-marks-parse (vc-change-marks--text file))
-                         (vc-change-marks-empty))))
+          (let ((marks (vc-change-marks--share
+                        file (if time (vc-change-marks-parse (vc-change-marks--text file))
+                               (vc-change-marks-empty)))))
             (puthash file (cons time marks) vc-change-marks--cache)
             marks)))
     (file-error (vc-change-marks-empty))))
 
 (defun vc-change-marks--publish (file marks)
   "Publish saved MARKS to views holding FILE's reviewed table."
-  (let ((shared (plist-get (cdr (gethash file vc-change-marks--cache)) :reviewed))
-        (fresh (plist-get marks :reviewed)))
-    (when (and shared (not (eq shared fresh)))
-      (clrhash shared)
-      (maphash (lambda (key value) (puthash key value shared)) fresh)
-      (plist-put marks :reviewed shared)))
   ;; Asking the time can let another turn publish newer marks: they stay.
-  (let ((entry (cons 'publishing marks)) (time nil))
+  (let ((entry (cons nil (vc-change-marks--share file marks))))
     (puthash file entry vc-change-marks--cache)
-    (unwind-protect (setq time (vc-change-marks--time file))
-      (setcar entry time)))
+    (setcar entry (vc-change-marks--time file)))
   (run-hook-with-args 'vc-change-marks-changed-functions file)
   marks)
 

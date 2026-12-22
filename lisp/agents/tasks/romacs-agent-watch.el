@@ -397,11 +397,13 @@ under I/O failure."
                        (romacs-agent-watch--systemd-record watch status)))
            (output (plist-get watch :output))
            (tail (and output (romacs-agent-watch--tail output))))
-      (romacs-agent-tools--tell task (romacs-agent-watch--message watch (romacs-agent-watch--exit-text record) tail))
-      (if (and (plist-get status :invocation) (plist-get watch :invocation)
-               (not (equal (plist-get status :invocation) (plist-get watch :invocation))))
-          (romacs-agent-watch--forget id (list watch))
-        (romacs-agent-watch--finish task watch (romacs-agent-watch--forge-request unit tail record))))))
+      ;; Reading its end can let another turn stop or replace the watch.
+      (when (memq watch (gethash id romacs-agent-watch--watches))
+        (romacs-agent-tools--tell task (romacs-agent-watch--message watch (romacs-agent-watch--exit-text record) tail))
+        (if (and (plist-get status :invocation) (plist-get watch :invocation)
+                 (not (equal (plist-get status :invocation) (plist-get watch :invocation))))
+            (romacs-agent-watch--forget id (list watch))
+          (romacs-agent-watch--finish task watch (romacs-agent-watch--forge-request unit tail record)))))))
 
 (defun romacs-agent-watch--check-files (watches)
   "Poll file WATCHES in order, sharing each file's observations."
@@ -509,13 +511,14 @@ watched file may be gone)."
   "Watch WATCH for TASK and keep it in its directory.
 A unit watch replaces any earlier watch for the same unit on TASK, and
 drops its pending check unless WANTED is given: a function whose nil, once
-nothing more can wait, adds nothing.  A file watched already stays as it is."
+nothing more can wait, adds nothing, as for a task stopped meanwhile.  A
+file watched already stays as it is."
   (let ((unit (plist-get watch :unit)))
     (when (and unit (not wanted))
       (remhash (cons (romacs-agent-id task) unit) romacs-agent-watch--checking))
     (romacs-agent-watch--change
      task (lambda (watches)
-            (cond ((and wanted (not (funcall wanted))) watches)
+            (cond ((or (romacs-agent-watch--stopped-p task) (and wanted (not (funcall wanted)))) watches)
                   (unit (append (cl-remove-if (lambda (w) (or (equal (plist-get w :unit) unit)
                                                               (romacs-agent-watch--reassessment-p w unit)))
                                               watches)
@@ -545,7 +548,9 @@ A unit watch keeps the invocation it watches and the unit's CollectMode."
     (cond
      (stop (when known (romacs-agent-watch--change task (lambda (watches) (cl-remove-if same watches)))))
      ((plist-get watch :interval)
-      (romacs-agent-watch--change task (lambda (watches) (append (cl-remove-if same watches) (list watch)))))
+      (romacs-agent-watch--change
+       task (lambda (watches) (append (cl-remove-if same watches)
+                                      (unless (romacs-agent-watch--stopped-p task) (list watch))))))
      ((null unit) (romacs-agent-watch--add task watch))
      ((romacs-agent-watch--running-p (plist-get status :state))
       (when-let* ((next (romacs-agent-watch--unit-replacement watch known status)))

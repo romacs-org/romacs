@@ -83,19 +83,33 @@
     (clrhash vc-change-marks--cache)
     (should (= 2 (hash-table-count (plist-get (vc-change-marks-read file) :reviewed))))))
 
-;; Asking the file's time can let another turn read the marks.
-(ert-deftest romacs-marks-read-during-a-publish-shares-its-table ()
-  (romacs-marks-read-tests--with-file
-    (with-temp-file file (insert "(:reviewed ((a . 1)) :changes nil)\n"))
-    (let ((view (vc-change-marks-read file)) (time (symbol-function 'vc-change-marks--time)) (seen nil))
-      (cl-letf (((symbol-function 'vc-change-marks--time)
-                 (lambda (path)
-                   (unless seen
-                     (setq seen t seen (vc-change-marks-read path)))
-                   (funcall time path))))
-        (vc-change-marks-update file #'romacs-marks-read-tests--mark))
-      (should (eq (plist-get seen :reviewed) (plist-get view :reviewed)))
-      (should (eq (plist-get (vc-change-marks-read file) :reviewed) (plist-get view :reviewed))))))
+;; Asking the file's time can let another turn read or publish the marks, or quit.
+(ert-deftest romacs-marks-read-around-a-publish-shares-its-table ()
+  (dolist (case '(read-during-publish publish-during-read quit-in-publish))
+    (romacs-marks-read-tests--with-file
+      (with-temp-file file (insert "(:reviewed ((a . 1)) :changes nil)\n"))
+      (let* ((view (vc-change-marks-read file)) (table (plist-get view :reviewed))
+             (time (symbol-function 'vc-change-marks--time)) (nested nil)
+             (update (lambda () (vc-change-marks-update file #'romacs-marks-read-tests--mark))))
+        (cl-letf (((symbol-function 'vc-change-marks--time)
+                   (lambda (path)
+                     (let ((asked (funcall time path)))
+                       (unless nested
+                         (setq nested t)
+                         (pcase case
+                           ('read-during-publish (vc-change-marks-read path))
+                           ('publish-during-read (sleep-for 0.01) (funcall update))
+                           ('quit-in-publish (signal 'quit nil))))
+                       asked))))
+          (pcase case
+            ('publish-during-read (vc-change-marks-read file))
+            ('quit-in-publish (should (condition-case nil (progn (funcall update) nil) (quit t))))
+            (_ (funcall update))))
+        (should nested)
+        (should (eq (plist-get (vc-change-marks-read file) :reviewed) table))
+        (should (gethash '("new" . "2") table))
+        (vc-change-marks-update file (lambda (marks) (vc-change-marks-set marks '("new" . "2") nil)))
+        (should-not (gethash '("new" . "2") table))))))
 
 (ert-deftest romacs-marks-read-create-and-merge-despite-stale-cache ()
   (romacs-marks-read-tests--with-file
