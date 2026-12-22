@@ -6,9 +6,9 @@
 ;;; Commentary:
 ;; The local board lists the loaded sessions and, from the index of the
 ;; store (`romacs-agent-index-window'), the newest roots and what waits on
-;; the user.  The index answers at once but while an editor that just
-;; started still reads the store: the board then paints the loaded
-;; sessions, and all of them once it is read.
+;; the user.  The board never waits for the index: it paints the sessions
+;; as the store was last read, or the loaded alone in an editor that just
+;; started, and draws again once it is read.
 
 ;;; Code:
 (require 'cl-lib)
@@ -20,10 +20,10 @@
   "The pending `romacs-agent-board--know' of the board.")
 
 (defvar-local romacs-agent-board--unread nil
-  "Non-nil when the board was drawn before the store was read.")
+  "Non-nil when the store is to be read since the board was drawn.")
 
 (defun romacs-agent-board--now-p ()
-  "Whether the board paints what is known rather than wait for the store."
+  "Whether the board paints what is held rather than wait for the store."
   (not noninteractive))
 
 (defun romacs-agent-board--parents (words)
@@ -35,12 +35,11 @@
   "This editor's sessions for the board: the loaded, the LIMIT newest of
 GROUP (`romacs-agent-summary-window') and the children of PARENTS, as
 \(:summaries LIST :more MORE :unread UNREAD)."
-  (let* ((now (romacs-agent-board--now-p))
-         (window (romacs-agent-summary-window limit group now))
+  (let* ((window (romacs-agent-summary-window limit group))
          (summaries (plist-get window :summaries)))
-    (unless (plist-get window :unread)
+    (ignore-error romacs-agent-store-unread
       (dolist (parent parents)
-        (setq summaries (append summaries (romacs-agent-summaries-under parent)))))
+        (setq summaries (append (romacs-agent-summaries-under parent) summaries))))
     (list :summaries (if parents (delete-dups summaries) summaries)
           :more (plist-get window :more) :unread (plist-get window :unread))))
 

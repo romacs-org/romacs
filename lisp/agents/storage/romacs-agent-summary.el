@@ -346,14 +346,17 @@ the LIMIT newest of the others."
   (let ((rows (romacs-agent-index-unloaded nil limit)))
     (romacs-agent-summary--listed (romacs-agent-summary--loaded) rows)))
 
-(defun romacs-agent-summary-window (limit &optional group now)
+(defun romacs-agent-summary-window (limit &optional group)
   "This editor's summaries of every loaded session and of the unloaded
-ones `romacs-agent-index-window' gives for LIMIT, GROUP and NOW, as
-\(:summaries LIST :more MORE :total N); with NOW, the loaded alone and
-:unread t while the store is still being read."
-  (let ((window (romacs-agent-index-window limit group now)))
+ones `romacs-agent-index-window' gives for LIMIT and GROUP, as
+\(:summaries LIST :more MORE :total N :unread UNREAD).  UNREAD: they are
+held (`romacs-agent-index-held') and the store is to be read, the loaded
+alone before it ever was."
+  (let ((window (condition-case err (romacs-agent-index-window limit group)
+                  (romacs-agent-store-unread
+                   (if romacs-agent-index-held '(:stale t) (signal (car err) (cdr err)))))))
     (list :summaries (romacs-agent-summary--listed (romacs-agent-summary--loaded) (plist-get window :rows))
-          :more (plist-get window :more) :total (plist-get window :total) :unread (null window))))
+          :more (plist-get window :more) :total (plist-get window :total) :unread (plist-get window :stale))))
 
 ;;; A task's status, as its tools say it
 ;;

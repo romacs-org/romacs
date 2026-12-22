@@ -19,6 +19,17 @@ pub(crate) enum Query {
     Requested(Option<String>, String),
 }
 
+/// What a question does while the store is read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wait {
+    /// Its turn waits.
+    Park,
+    /// It gets t.
+    Not,
+    /// It is answered as of the last look, or gets t before the first.
+    Held,
+}
+
 /// A question as it waits for the store.
 pub(crate) struct Ask {
     root: PathBuf,
@@ -37,48 +48,54 @@ fn at_most(limit: Value) -> Result<usize> {
 pub(super) fn failed(error: &std::io::Error) -> Fault { Fault::Error(format!("Agent rows: {error}")) }
 
 impl Leaf<'_> {
-    pub(crate) fn agent_rows_window(&mut self, root: Value, skip: Value, limit: Value, group: Value, wait: bool) -> Next {
+    pub(crate) fn agent_rows_window(&mut self, root: Value, skip: Value, limit: Value, group: Value, now: Value) -> Next {
         let group = match self.symbol_name_ref(group)? {
             "nil" => Group::Recent,
             "all" => Group::All,
             "roots" => Group::Roots,
             "delegated" => Group::Delegated,
+            "active" => Group::Active,
             _ => return Err(Fault::Error("Unknown group of agent sessions".to_owned())),
         };
+        let wait = self.agent_rows_wait(now)?;
         self.agent_ask(root, Query::Window(group, at_most(limit)?), skip, wait)
     }
 
-    pub(crate) fn agent_rows_all(&mut self, root: Value, parent: Value, skip: Value, limit: Value, wait: bool) -> Next {
-        let parent = self.agent_rows_opt_str(parent)?;
+    pub(crate) fn agent_rows_all(&mut self, root: Value, parent: Value, skip: Value, limit: Value, now: Value) -> Next {
+        let (parent, wait) = (self.agent_rows_opt_str(parent)?, self.agent_rows_wait(now)?);
         self.agent_ask(root, Query::Rows(parent, at_most(limit)?), skip, wait)
     }
 
-    pub(crate) fn agent_rows_named(&mut self, root: Value, kind: Value, name: Value) -> Next {
+    pub(crate) fn agent_rows_named(&mut self, root: Value, kind: Value, name: Value, now: Value) -> Next {
         let kind = match self.symbol_name_ref(kind)? {
             "title" => Name::Title,
             "conversation" => Name::Conversation,
             "import" => Name::Import,
             _ => return Err(Fault::Error("Unknown kind of agent session name".to_owned())),
         };
-        let name = self.string_text(name)?;
-        self.agent_ask(root, Query::Named(kind, name), Value::NIL, true)
+        let (name, wait) = (self.string_text(name)?, self.agent_rows_wait(now)?);
+        self.agent_ask(root, Query::Named(kind, name), Value::NIL, wait)
+    }
+
+    fn agent_rows_wait(&self, now: Value) -> Result<Wait> {
+        Ok(match self.symbol_name_ref(now)? { "nil" => Wait::Park, "held" => Wait::Held, _ => Wait::Not })
     }
 
     pub(crate) fn agent_rows_since(&mut self, root: Value, place: Value) -> Next {
         let place = if place == Value::NIL { None } else {
             Some(place.as_integer().map_err(|_| Fault::Wrong("integerp", place))?)
         };
-        self.agent_ask(root, Query::Since(place), Value::NIL, true)
+        self.agent_ask(root, Query::Since(place), Value::NIL, Wait::Park)
     }
 
     pub(crate) fn agent_rows_ids(&mut self, root: Value, prefix: Value, unrecorded: bool) -> Next {
         let query = IdQuery { prefixes: self.agent_id_prefixes(prefix)?, unrecorded };
-        self.agent_ask(root, Query::Ids(query), Value::NIL, true)
+        self.agent_ask(root, Query::Ids(query), Value::NIL, Wait::Park)
     }
 
     pub(crate) fn agent_rows_requested(&mut self, root: Value, parent: Value, request: Value, skip: Value) -> Next {
         let query = Query::Requested(self.agent_rows_opt_str(parent)?, self.string_text(request)?);
-        self.agent_ask(root, query, skip, true)
+        self.agent_ask(root, query, skip, Wait::Park)
     }
 
     /// Session ID's row under ROOT, from its own files until the store is read.
@@ -107,27 +124,27 @@ impl Leaf<'_> {
         Ok(Some(Prefixes::new(texts)))
     }
 
-    fn agent_ask(&mut self, root: Value, query: Query, skip: Value, wait: bool) -> Next {
+    fn agent_ask(&mut self, root: Value, query: Query, skip: Value, wait: Wait) -> Next {
         gated()?;
         // Missed, a request asked again would start a second session.
         let at = matches!(query, Query::Requested(..)).then(crate::host::monotonic);
         self.agent_answer(Ask { root: self.file_name_path(root)?, query, at }, skip, wait)
     }
 
-    /// ASK's answer, leaving out SKIP, now or once the store is read; t
-    /// unless WAIT, or where this turn cannot.
-    pub(super) fn agent_answer(&mut self, ask: Ask, skip: Value, wait: bool) -> Next {
+    /// ASK's answer, leaving out SKIP, now or once the store is read, as
+    /// WAIT says; t where this turn cannot wait.
+    pub(super) fn agent_answer(&mut self, ask: Ask, skip: Value, wait: Wait) -> Next {
         // Out of the VM while Lisp values are made; no Lisp runs meanwhile.
         let mut store: Store = std::mem::take(&mut self.vm.agent_logs.store);
         let answer = match store.ask(&ask.root, ask.at, self.vm.isolate_has_parent()) {
-            Ok(State::Ready) => store.index().map(|index| self.agent_answer_from(index, &ask.query, skip)),
-            Ok(State::Reading) => None,
+            Ok(state) => store.index().filter(|_| state == State::Ready || wait == Wait::Held)
+                .map(|index| self.agent_answer_from(index, &ask.query, skip, state)),
             Err(error) => Some(Err(failed(&error))),
         };
         self.vm.agent_logs.store = store;
         if let Some(answer) = answer { return answer.map(Step::Done); }
         let Ask { root, query, at } = ask;
-        if !wait || self.agent_wait_would_block() { return self.agent_answer_in_place(&root, &query).map(Step::Done); }
+        if wait != Wait::Park || self.agent_wait_would_block() { return self.agent_answer_in_place(&root, &query).map(Step::Done); }
         // Names need no file read: one listing answers a start sooner.
         let ticket = match query {
             Query::Ids(query) => super::names()?.start(move |stop| {
@@ -158,12 +175,14 @@ impl Leaf<'_> {
         self.vm.host_parks() && !(self.vm.may_park() && self.vm.turn_blocks_at().is_none())
     }
 
-    fn agent_answer_from(&mut self, index: &Index, query: &Query, skip: Value) -> Out {
+    fn agent_answer_from(&mut self, index: &Index, query: &Query, skip: Value, state: State) -> Out {
         match query {
             Query::Window(group, limit) => {
                 let window = index.window(*group, *limit, &self.agent_rows_exclude(skip)?);
                 let rows = self.agent_rows_list(&window.rows)?;
-                Ok(self.plist(&[(":rows", rows), (":more", Value::from_bool(window.more)), (":total", number(window.total as u64)?)]))
+                let stale = Value::from_bool(state == State::Reading);
+                Ok(self.plist(&[(":rows", rows), (":more", Value::from_bool(window.more)),
+                                (":total", number(window.total as u64)?), (":stale", stale)]))
             }
             Query::Rows(parent, limit) => {
                 let rows = index.rows(parent.as_deref(), *limit, self.agent_rows_skips(skip)?);

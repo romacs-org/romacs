@@ -618,12 +618,13 @@ sessions it is of (`romacs-agent-board--scope').")
 
 (defun romacs-agent-board--list (source scope)
   "SOURCE's sessions of SCOPE, prepared (`romacs-agent-board--prepare')."
-  (let ((listed (if scope (apply #'romacs-agent-board--sessions scope)
-                  (list :summaries (romacs-agent-summary nil source)))))
+  (let* ((romacs-agent-index-held (romacs-agent-board--now-p))
+         (listed (if scope (apply #'romacs-agent-board--sessions scope)
+                   (list :summaries (romacs-agent-summary nil source)))))
     (setq romacs-agent-board--more-sessions (plist-get listed :more)
           romacs-agent-board--unread (plist-get listed :unread))
     (romacs-agent-board--prepare (plist-get listed :summaries)
-                                 (unless romacs-agent-board--unread (romacs-agent-board-source-history source)))))
+                                 (ignore-error romacs-agent-store-unread (romacs-agent-board-source-history source)))))
 
 (defun romacs-agent-board--listing (source)
   "Return the current listing from SOURCE, made once after a change."

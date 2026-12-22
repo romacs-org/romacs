@@ -59,32 +59,36 @@ fn agent_journal_inputs(cx, path: Value, ids: Value) {
 // waits parked, and C-g ends its wait; a turn that cannot park gets t.
 
 // (romacs--agent-rows-window ROOT LOADED LIMIT &optional GROUP NOW): return
-// (:rows ROWS :more MORE :total N), ROWS the LIMIT newest of GROUP (every one
-// for nil), newest first, but for the keys of LOADED, a table or a list.
-// GROUP is nil for the root sessions not settled, `roots' for the settled
-// ones too: ROWS then has every session waiting on the user, and those above
-// it, too. Or it is `delegated', or `all'. MORE says one of GROUP was left out,
-// N how many it has besides LOADED. With NOW, get t rather than wait.
+// (:rows ROWS :more MORE :total N :stale STALE), ROWS the LIMIT newest of
+// GROUP (every one for nil), newest first, but for the keys of LOADED, a
+// table or a list. GROUP is nil for the root sessions not settled, `roots'
+// for the settled ones too: ROWS then has every session waiting on the user,
+// and those above it, too, and every one of the `roots' comes with what is
+// open under them. Or it is `delegated', `active', those at work or asking,
+// or `all'. MORE says one of GROUP was left out, N how many it has besides
+// LOADED. With NOW, get t rather than wait, unless NOW is `held': then the
+// answer is as the store was last read, STALE if it is to be read again.
 defsubr! { name = "romacs--agent-rows-window", gnu = "romacs:agent-log", effect = Global,
 fn agent_rows_window(cx, root: Value, loaded: Value, limit: Value; optional group: Value, now: Value) -> Next {
-    cx.agent_rows_window(root, loaded, limit, group, now == Value::NIL)
+    cx.agent_rows_window(root, loaded, limit, group, now)
 }}
 
 // (romacs--agent-rows-all ROOT PARENT LOADED &optional LIMIT NOW): the rows
 // of the sessions under ROOT, or with PARENT of its direct children, newest
 // first, but for the keys of LOADED, a table or a list; with LIMIT, no more.
-// With NOW, get t rather than wait.
+// NOW is as for `romacs--agent-rows-window'.
 defsubr! { name = "romacs--agent-rows-all", gnu = "romacs:agent-log", effect = Global,
 fn agent_rows_all(cx, root: Value, parent: Value, loaded: Value; optional limit: Value, now: Value) -> Next {
-    cx.agent_rows_all(root, parent, loaded, limit, now == Value::NIL)
+    cx.agent_rows_all(root, parent, loaded, limit, now)
 }}
 
-// (romacs--agent-rows-named ROOT KIND NAME): the ids of the sessions under
-// ROOT of that very NAME, by KIND their `title', their harness's id of the
-// `conversation', or the transcript they were an `import' of.
+// (romacs--agent-rows-named ROOT KIND NAME &optional NOW): the ids of the
+// sessions under ROOT of that very NAME, by KIND their `title', their
+// harness's id of the `conversation', or the transcript they were an `import'
+// of. NOW is as for `romacs--agent-rows-window'.
 defsubr! { name = "romacs--agent-rows-named", gnu = "romacs:agent-log", effect = Global,
-fn agent_rows_named(cx, root: Value, kind: Value, name: Value) -> Next {
-    cx.agent_rows_named(root, kind, name)
+fn agent_rows_named(cx, root: Value, kind: Value, name: Value; optional now: Value) -> Next {
+    cx.agent_rows_named(root, kind, name, now)
 }}
 
 // (romacs--agent-rows-one ROOT ID): session ID's row under ROOT, or nil when

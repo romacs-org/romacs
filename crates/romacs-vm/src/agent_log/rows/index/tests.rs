@@ -282,6 +282,7 @@ fn a_window_holds_what_waits_the_sessions_above_it_and_the_newest_roots() {
     assert_eq!(skipped(Group::Roots, 2), ("r5 r3".into(), true, 5));
     assert_eq!(skipped(Group::All, 2), ("r5 r3".into(), true, 6));
     assert_eq!(skipped(Group::Delegated, 2), ("quiet".into(), false, 1));
+    assert_eq!(skipped(Group::Active, 2), (String::new(), false, 0));
     assert!(!index.window(Group::Recent, 5, &none()).more);
     assert_eq!(listed(index.rows(None, 3, |id| skip.contains(id))), ["r5", "r3", "r2"]);
     assert!(index.row("quiet").unwrap().owed);
@@ -294,6 +295,31 @@ fn a_window_holds_what_waits_the_sessions_above_it_and_the_newest_roots() {
     assert_eq!((ids(None, false).len(), ids(None, true).len()), (8, 9));
     fs::remove_file(root.join("marks/quiet.owed")).unwrap();
     assert!(!store.one(root, "quiet").unwrap().unwrap().owed);
+}
+
+/// Every root comes with what is open under it: all but the settled, and what
+/// ended well under them with no end owed.
+#[test]
+fn every_root_comes_with_what_is_open_under_it() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("marks")).unwrap();
+    for (id, parent, settled, state) in [
+        ("kept", None, None, "idle"), ("kept-done", Some("kept"), None, "idle"), ("kept-settled", Some("kept"), Some(-1), "idle"),
+        ("over", None, Some(-1), "idle"), ("over-done", Some("over"), None, "idle"), ("over-owes", Some("over"), None, "idle"),
+        ("over-deep", Some("over-done"), None, "idle"), ("over-asks", Some("over-deep"), None, "ask"),
+        ("over-runs", Some("over"), Some(-1), "running"),
+    ] {
+        manifest(root, id, "codex", parent, settled);
+        status(root, id, "codex", state, 1.0, &json!({}));
+    }
+    fs::write(root.join("marks/over-owes.owed"), "").unwrap();
+    let mut store = opened(root);
+    assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
+    let index = store.index().unwrap();
+    let ids = |group, limit| { let mut ids = listed(index.window(group, limit, &none()).rows); ids.sort(); ids };
+    assert_eq!(ids(Group::Roots, usize::MAX), ["kept", "kept-done", "over", "over-asks", "over-deep", "over-done", "over-owes"]);
+    assert_eq!(ids(Group::Active, usize::MAX), ["over-asks", "over-runs"], "settled or not");
 }
 
 /// Any order of changes leaves what reading the store anew would say.

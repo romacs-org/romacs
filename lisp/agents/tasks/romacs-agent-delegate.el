@@ -312,7 +312,7 @@ rows, as the store lists them."
 
 (defconst romacs-agent-tools--active-words '("running" "waiting" "watching" "working" "approval" "question")
   "The status and state words that only a session at work or waiting on its
-user has: every one not loaded is in the index's window, whatever its limit.")
+user has: every one not loaded is in the index's `active' group.")
 
 (defun romacs-agent-tools--list-scope (arguments caller upto)
   "(SUMMARIES . UNREAD): the sessions romacs_task_list's ARGUMENTS choose
@@ -325,8 +325,8 @@ one.  A filter that no order of the index answers reads the group."
          (wanted (romacs-agent-tools--list-statuses (gethash "status" arguments)))
          (titled (stringp (gethash "titleContains" arguments)))
          (active (and wanted (cl-subsetp wanted romacs-agent-tools--active-words :test #'equal)))
-         (limit (cond (active 0) ((or wanted titled) nil) (t upto)))
-         (window (romacs-agent-summary-window limit (if active 'roots group)))
+         (limit (unless (or wanted titled) upto))
+         (window (romacs-agent-summary-window limit (if active 'active group)))
          (summaries (plist-get window :summaries))
          (stored (cl-count-if (lambda (summary)
                                 (and (not (gethash (romacs-agent-summary-id summary) romacs-agent--sessions))

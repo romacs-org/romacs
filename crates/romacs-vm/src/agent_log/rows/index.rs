@@ -39,6 +39,8 @@ pub(crate) enum Group {
     Recent,
     Roots,
     Delegated,
+    /// Those at work or asking (`SessionRow::active`).
+    Active,
 }
 
 /// What a session can be found by besides its id.
@@ -58,7 +60,7 @@ pub(crate) struct Index {
     entries: BTreeMap<String, Entry>,
     children: HashMap<String, BTreeSet<String>>,
     /// The sessions of each `Group`.
-    groups: [ByTime; 4],
+    groups: [ByTime; 5],
     names: HashMap<(Name, String), BTreeSet<String>>,
     /// Those whose user is to see them wherever they are listed.
     waiting: BTreeSet<String>,
@@ -85,12 +87,10 @@ pub(crate) struct Window {
     pub total: usize,
 }
 
-fn groups(row: &SessionRow) -> &'static [Group] {
-    match &row.parent {
-        Some(_) => &[Group::All, Group::Delegated],
-        None if row.settled() => &[Group::All, Group::Roots],
-        None => &[Group::All, Group::Roots, Group::Recent],
-    }
+fn groups(row: &SessionRow) -> impl Iterator<Item = Group> {
+    let root = row.parent.is_none();
+    [(Group::All, true), (Group::Recent, root && !row.settled()), (Group::Roots, root), (Group::Delegated, !root), (Group::Active, row.active())]
+        .into_iter().filter_map(|(group, of)| of.then_some(group))
 }
 
 fn names(row: &SessionRow) -> impl Iterator<Item = (Name, String)> {
@@ -145,7 +145,7 @@ impl Index {
     fn place(&mut self, id: String, read: Read, rev: i64) {
         if let Some(row) = &read.row {
             if let Some(parent) = &row.parent { self.children.entry(parent.clone()).or_default().insert(id.clone()); }
-            for group in groups(row) { self.groups[*group as usize].insert((time_key(row.last_time), id.clone())); }
+            for group in groups(row) { self.groups[group as usize].insert((time_key(row.last_time), id.clone())); }
             for name in names(row) { self.names.entry(name).or_default().insert(id.clone()); }
             if row.wants_attention() { self.waiting.insert(id.clone()); }
             if let (Some(request), Some(time)) = (&row.request, read.stamps.manifest()) {
@@ -165,7 +165,7 @@ impl Index {
         self.hosts.remove(id);
         self.unwatched.remove(id);
         let Some(row) = read.row else { return true };
-        for group in groups(&row) { self.groups[*group as usize].remove(&(time_key(row.last_time), id.to_owned())); }
+        for group in groups(&row) { self.groups[group as usize].remove(&(time_key(row.last_time), id.to_owned())); }
         for name in names(&row) { drop_from(&mut self.names, &name, &id.to_owned()); }
         if let (Some(request), Some(time)) = (row.request, read.stamps.manifest()) {
             drop_from(&mut self.requests, &(row.parent.clone(), request), &(time, id.to_owned()));
@@ -237,8 +237,24 @@ impl Index {
         self.groups[group as usize].iter().rev().filter_map(|(_, id)| Some((id.as_str(), self.row(id)?)))
     }
 
+    /// The delegated sessions not done with (`SessionRow::done`).
+    fn open(&self) -> Vec<(&str, &SessionRow)> {
+        let mut todo: Vec<(&str, bool)> = self.newest(Group::Roots).map(|(id, row)| (id, row.settled())).collect();
+        let mut open = Vec::new();
+        while let Some((id, settled)) = todo.pop() {
+            for id in self.children.get(id).into_iter().flatten() {
+                let Some(row) = self.row(id) else { continue };
+                let done = row.done(settled);
+                if !done { open.push((id.as_str(), row)); }
+                todo.push((id, done));
+            }
+        }
+        open
+    }
+
     /// The LIMIT newest of GROUP and, of the roots, what waits on the user
-    /// with the sessions above it, but for SKIP, newest first.
+    /// with the sessions above it, but for SKIP, newest first. Every root
+    /// comes with all that is open under them.
     pub(crate) fn window(&self, group: Group, limit: usize, skip: &HashSet<String>) -> Window {
         let mut shown: HashMap<&str, &SessionRow> = HashMap::new();
         for id in self.waiting.iter().filter(|_| matches!(group, Group::Recent | Group::Roots)) {
@@ -249,6 +265,9 @@ impl Index {
                     next = row.parent.as_deref();
                 }
             }
+        }
+        if group == Group::Roots && limit == usize::MAX {
+            shown.extend(self.open().into_iter().filter(|(id, _)| !skip.contains(*id)));
         }
         let mut older = self.newest(group).filter(|(id, _)| !skip.contains(*id));
         let mut left = limit;
@@ -261,7 +280,7 @@ impl Index {
         };
         let mut rows: Vec<SessionRow> = shown.into_values().cloned().collect();
         sort_newest(&mut rows);
-        let skipped = skip.iter().filter_map(|id| self.row(id)).filter(|row| groups(row).contains(&group)).count();
+        let skipped = skip.iter().filter_map(|id| self.row(id)).filter(|row| groups(row).any(|of| of == group)).count();
         Window { rows, more, total: self.groups[group as usize].len() - skipped }
     }
 

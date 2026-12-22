@@ -609,7 +609,7 @@ depth and unwritten; what goes on, asks, failed or owes its end shows."
              (parent (and (/= 0 (mod i 3)) (romacs-agent-index-tests--id (* 3 (/ i 3)))))
              (session (romacs-agent-index-tests--seed
                        root i (nth (mod i 3) '(claude codex agy)) 'idle :parent parent :status status
-                       :at (+ 1700000000 (* 7 (mod (* i 11) 30))) :settled (and (= 0 (mod i 9)) -1))))
+                       :at (+ 1700000000 (* 7 (mod (* i 11) 30))) :settled (and (or (= 0 (mod i 6)) (= 0 (mod i 11))) -1))))
         (when (= 0 (mod i 7)) (puthash (romacs-agent-id session) session romacs-agent--sessions))))
     (dolist (caller (list nil (romacs-agent-index-tests--id 9)))
      (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
@@ -640,6 +640,40 @@ depth and unwritten; what goes on, asks, failed or owes its end shows."
                                   (lambda (summary)
                                     (member (romacs-agent-tools--status summary) '("running" "waiting" "watching"))))))))))))
 
+(ert-deftest romacs-agent-index-full-boards-are-the-whole-list-s ()
+  "The Settled view and filters show each root, and what goes on under it,
+as a board of every session recorded would."
+  (romacs-agent-index-tests--with-no-sqlite
+    (make-directory (expand-file-name "marks" root) t)
+    (let ((marks nil))
+      (dotimes (i 60)
+        (let* ((parent (and (/= 0 (mod i 4)) (romacs-agent-index-tests--id (if (= 3 (mod i 4)) (1- i) (* 4 (/ i 4))))))
+               (session (romacs-agent-index-tests--seed
+                         root i (nth (mod i 3) '(claude codex agy)) 'idle :parent parent
+                         :status (pcase (mod i 7) (0 "ask") (1 "running") (_ "idle"))
+                         :at (+ 1700000000 (* 7 (mod (* i 11) 60)))
+                         :seen 5 :failed (and (= 3 (mod i 9)) "boom") :settled (and (< (mod i 8) 5) (/= 0 (mod i 5)) (= 0 (mod i 4)) -1))))
+          (when (= 2 (mod i 9))
+            (write-region "" nil (expand-file-name (format "marks/%s.owed" (romacs-agent-id session)) root) nil 'silent))
+          (when (= 0 (mod i 13)) (puthash (romacs-agent-id session) session romacs-agent--sessions))))
+      (with-temp-buffer
+        (let ((romacs-agent-board-source romacs-agent-log-local)
+              (every (romacs-agent-summary nil)))
+          (pcase-dolist (`(,settled . ,words) `((t) (t "session") (nil "session") (nil "session 4")
+                                                (nil ,(concat "parent:" (romacs-agent-index-tests--id 20)))))
+            (setq romacs-agent-board--settled settled romacs-agent-board--words words romacs-agent-board--listing nil)
+            (cl-flet ((shown (rows) (mapcar (lambda (row)
+                                              (list (plist-get row :id) (plist-get row :key)
+                                                    (sort (mapcar #'symbol-name (plist-get row :children)) #'string<)))
+                                            rows)))
+              (let ((rows (shown (romacs-agent-board--listing-rows (romacs-agent-board--listing romacs-agent-board-source)
+                                                                   (romacs-agent-board--view)))))
+                (should rows)
+                (setq marks (append (mapcan (lambda (row) (copy-sequence (nth 2 row))) rows) marks))
+                (should (equal rows (shown (romacs-agent-board-rows every nil (romacs-agent-board--view)))))))))
+        ;; The store has each case the views tell apart.
+        (should (cl-subsetp '("completed" "failed") marks :test #'equal))))))
+
 (ert-deftest romacs-agent-index-unread-store-is-said-never-none ()
   "Where the store is not read and the turn cannot wait, nothing is none."
   (romacs-agent-index-tests--with-no-sqlite
@@ -656,7 +690,9 @@ depth and unwritten; what goes on, asks, failed or owes its end shows."
           (should-error (eval form t) :type 'romacs-agent-store-unread))
         ;; One named in full is still answered, and a board says it paints less.
         (should (romacs-agent-summary (romacs-agent-id session)))
-        (should (plist-get (romacs-agent-summary-window 4 nil t) :unread))
+        (let ((romacs-agent-index-held t))
+          (should (plist-get (romacs-agent-summary-window 4) :unread)))
+        (should-error (romacs-agent-summary-window 4) :type 'romacs-agent-store-unread)
         ;; Its rows as they were, and made again by the next batch.
         (let ((parent (romacs-agent--make :id "p" :children-rows '((:key idle))))
               (romacs-agent-ui--children-changed (make-hash-table :test #'eq)) (romacs-agent-ui--children-timer t))

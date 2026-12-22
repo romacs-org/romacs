@@ -23,7 +23,8 @@
                   (root loaded limit &optional group now))
 (declare-function romacs--agent-rows-all "crates/romacs-vm/src/prims/agent_log.rs"
                   (root parent loaded &optional limit now))
-(declare-function romacs--agent-rows-named "crates/romacs-vm/src/prims/agent_log.rs" (root kind name))
+(declare-function romacs--agent-rows-named "crates/romacs-vm/src/prims/agent_log.rs"
+                  (root kind name &optional now))
 (declare-function romacs--agent-rows-one "crates/romacs-vm/src/prims/agent_log.rs" (root id))
 (declare-function romacs--agent-rows-ids "crates/romacs-vm/src/prims/agent_log.rs"
                   (root prefix &optional unrecorded))
@@ -49,21 +50,30 @@ store is not read yet and this turn cannot wait for it."
   (when-let* ((row (romacs-agent-index-one id)))
     (romacs-agent-store--row-of row)))
 
-(defun romacs-agent-index-window (limit &optional group now)
+(defvar romacs-agent-index-held nil
+  "Bound non-nil, a window, a listing and a name are answered as the store
+was last read, never waiting; before the first read, they are unread.")
+
+(defun romacs-agent-index--now ()
+  "NOW of the index's questions, by `romacs-agent-index-held'."
+  (and romacs-agent-index-held 'held))
+
+(defun romacs-agent-index-window (limit &optional group)
   "The LIMIT newest unloaded sessions of GROUP, every one for nil, newest
-first, as (:rows ROWS :more MORE :total N).  GROUP is nil for the roots
-not settled or `roots' for the settled too: ROWS then has those waiting on
-the user and the sessions above them besides.  Or it is `delegated', or
-`all'.  MORE: one was left out; N: how many GROUP has.  With NOW, nil
-rather than wait."
-  (let ((window (romacs--agent-rows-window (romacs-agent--state-root) romacs-agent--sessions limit group now)))
-    (if (and now (eq window t)) nil (romacs-agent-index--read window))))
+first, as (:rows ROWS :more MORE :total N :stale STALE).  GROUP is nil for
+the roots not settled or `roots' for the settled too: ROWS then has those
+waiting on the user and the sessions above them besides, and with every
+root what is open under them.  Or it is `delegated', `active', those at
+work or asking, or `all'.  MORE: one was left out; N: how many GROUP has;
+STALE: held (`romacs-agent-index-held'), and to be read again."
+  (romacs-agent-index--read (romacs--agent-rows-window (romacs-agent--state-root) romacs-agent--sessions limit group
+                                                       (romacs-agent-index--now))))
 
 (defun romacs-agent-index-unloaded (&optional parent limit)
   "Every unloaded session's row, or PARENT's children's, newest first; with
 LIMIT, no more than that many."
   (romacs-agent-index--read
-   (romacs--agent-rows-all (romacs-agent--state-root) parent romacs-agent--sessions limit)))
+   (romacs--agent-rows-all (romacs-agent--state-root) parent romacs-agent--sessions limit (romacs-agent-index--now))))
 
 (defun romacs-agent-index-unloaded-sessions (&optional parent)
   "The `romacs-agent' records of `romacs-agent-index-unloaded' for PARENT."
@@ -94,7 +104,7 @@ as of one moment: what waits for the store waits before any is read."
   "The ids of the recorded sessions of that very NAME, loaded or not: by
 KIND their `title', their harness's id of the `conversation', or the
 transcript they were an `import' of."
-  (romacs-agent-index--read (romacs--agent-rows-named (romacs-agent--state-root) kind name)))
+  (romacs-agent-index--read (romacs--agent-rows-named (romacs-agent--state-root) kind name (romacs-agent-index--now))))
 
 (defun romacs-agent-index-ids ()
   "Hash table of all recorded session ids."

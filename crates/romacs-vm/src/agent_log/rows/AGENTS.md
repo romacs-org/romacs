@@ -12,6 +12,8 @@ answer from it.
 - Not read yet, the index says so (t in Lisp), never none, and never reads
   the whole store on the main VM. A turn that can wait parks; C-g ends its
   wait and leaves the look running.
+- A held question (NOW `held`) is answered as of the last look and says so
+  when one is due: a board keeps its rows and draws again after it.
 - `crates/romacs-vm/src/agent_log/rows/index/feed.rs` is drained on the asking thread, so a write made before
   a question, by any process, is in its answer.
 - An index is a process's own: read once on a worker, never in a saved

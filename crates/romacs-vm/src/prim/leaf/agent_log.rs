@@ -55,7 +55,7 @@ impl super::job_wait::Parked for Scanned {
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         match self {
             Scanned::Ids(ids) => Ok(Step::Done(cx.agent_ids_list(&ids.map_err(|error| store::failed(&error))?))),
-            Scanned::Store(ask) => cx.agent_answer(ask, args[0], true),
+            Scanned::Store(ask) => cx.agent_answer(ask, args[0], store::Wait::Park),
             Scanned::Failed => Err(Fault::Error("Agent rows: the scan failed".into())),
         }
     }

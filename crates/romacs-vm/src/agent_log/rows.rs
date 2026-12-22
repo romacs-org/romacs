@@ -179,9 +179,18 @@ impl SessionRow {
         matches!(self.state.as_str(), "starting" | "running" | "waiting-approval")
     }
 
+    /// At work, or asking its user something, settled or not.
+    pub(crate) fn active(&self) -> bool { self.busy() || self.plan_offer.is_some() }
+
     /// Whether its user is to see it wherever it is listed.
     pub(crate) fn wants_attention(&self) -> bool {
-        self.settled_seq != Some(-1) && (self.failed || self.plan_offer.is_some() || self.busy())
+        self.settled_seq != Some(-1) && (self.failed || self.active())
+    }
+
+    /// Whether nothing is left to see to, under a parent where nothing is
+    /// when SETTLED: what ended well is settled with it, its end once given.
+    pub(crate) fn done(&self, settled: bool) -> bool {
+        self.settled() || (settled && !self.failed && !self.active() && !self.owed)
     }
 }
 

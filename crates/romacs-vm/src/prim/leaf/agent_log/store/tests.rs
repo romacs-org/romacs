@@ -58,6 +58,35 @@ fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
     assert_eq!(asking(&mut vm, 9, "again", &all(&held)), Step::Done, "read, it waits no more");
 }
 
+/// Changes missed, what is held still answers a board, which is told of it;
+/// before the first look there is nothing to hold.
+#[test]
+fn a_held_answer_is_the_last_look_s_until_the_store_is_read_again() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let held = tmp.path().join("held-stale");
+    corpus(&held);
+    let mut vm = vm();
+    text(&mut vm, "(setq loaded nil)");
+    let window = |now: &str| format!("(let ((w (romacs--agent-rows-window {held:?} loaded nil 'all {now}))) \
+                                      (if (consp w) (list (length (car (cdr w))) (car (nthcdr 7 w))) w))");
+    assert_eq!(text(&mut vm, &window("'held")), "t", "nothing yet");
+    let step = asking(&mut vm, 1, "rows", &all(&held));
+    std::fs::write(tmp.path().join("release"), "").unwrap();
+    resumed(&mut vm, TurnId(1), step);
+    assert_eq!(text(&mut vm, &window("'held")), "(3 nil)");
+    std::fs::remove_file(tmp.path().join("release")).unwrap();
+    record(&held, "aa000004");
+    // Marks made anew are no session's change: all are looked at again.
+    std::fs::create_dir(held.join("marks")).unwrap();
+    assert_eq!(text(&mut vm, &window("t")), "t");
+    assert_eq!(text(&mut vm, &window("'held")), "(3 t)");
+    assert_eq!(text(&mut vm, &format!("(length (romacs--agent-rows-all {held:?} nil nil nil 'held))")), "3");
+    let step = asking(&mut vm, 2, "rows", &all(&held));
+    std::fs::write(tmp.path().join("release"), "").unwrap();
+    resumed(&mut vm, TurnId(2), step);
+    assert_eq!(text(&mut vm, &window("'held")), "(4 nil)");
+}
+
 /// Names are listed apart, so a start does not wait for every file.
 #[test]
 fn names_are_answered_while_the_store_is_read() {
