@@ -1,5 +1,7 @@
 //! Observe native stop probes without timing a thread or signal.
-use std::cell::Cell;
+use super::QuitSignal;
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 struct Polls {
@@ -9,6 +11,8 @@ struct Polls {
 
 thread_local! {
     static POLLS: Cell<Option<Polls>> = const { Cell::new(None) };
+    /// Pressed at the poll that stops ([`press`]).
+    static PRESSED: RefCell<Option<Arc<QuitSignal>>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn count<T>(stop_at: Option<usize>, walk: impl FnOnce() -> T) -> (T, usize) {
@@ -17,6 +21,14 @@ pub(crate) fn count<T>(stop_at: Option<usize>, walk: impl FnOnce() -> T) -> (T, 
 
 pub(crate) fn count_once<T>(at: usize, walk: impl FnOnce() -> T) -> (T, usize) {
     count_with(Some((at, at)), walk)
+}
+
+/// WALK with a C-g pressed on SIGNAL at poll AT, which its `native_poll` takes.
+pub(crate) fn press<T>(signal: &Arc<QuitSignal>, at: usize, walk: impl FnOnce() -> T) -> (T, usize) {
+    PRESSED.set(Some(signal.clone()));
+    let measured = count_once(at, walk);
+    PRESSED.set(None);
+    measured
 }
 
 fn count_with<T>(stops: Option<(usize, usize)>, walk: impl FnOnce() -> T) -> (T, usize) {
@@ -34,6 +46,10 @@ pub(super) fn record() -> Option<bool> {
         let mut current = polls.get()?;
         current.count += 1;
         polls.set(Some(current));
-        Some(current.stops.is_some_and(|(first, last)| (first..=last).contains(&current.count)))
+        let stop = current.stops.is_some_and(|(first, last)| (first..=last).contains(&current.count));
+        if stop {
+            PRESSED.with_borrow(|signal| signal.iter().for_each(|signal| assert!(signal.interrupt(), "a busy VM takes the press")));
+        }
+        Some(stop)
     })
 }

@@ -4,7 +4,8 @@ use crate::markdown::PARSES;
 use crate::quit::query_polls;
 use crate::{QuitSignal, Vm};
 
-/// `show' faces what redisplay would, the text without `fontified';
+/// `show' faces what redisplay would, the text without `fontified', marked
+/// first and unmarked by a quit, as `jit-lock-fontify-now' does;
 /// `cut-before' deletes as an edit JIT Lock saw; `faces' lists the buffer's
 /// faces.
 const PRELUDE: &str = r"(progn
@@ -12,9 +13,12 @@ const PRELUDE: &str = r"(progn
     (let ((inhibit-modification-hooks t) (buffer-undo-list t) pos)
       (while (setq pos (text-property-any (point-min) (point-max) 'fontified nil))
         (let ((end (or (next-single-property-change pos 'fontified) (point-max))))
-          (romacs-markdown--fontify-buffer pos end
-            '((link . link) (url . url) (code-block . code) (markup . markup) (emphasis . em)))
-          (put-text-property pos end 'fontified t))))))
+          (put-text-property pos end 'fontified t)
+          (condition-case err
+              (romacs-markdown--fontify-buffer pos end
+                '((link . link) (url . url) (code-block . code) (markup . markup) (emphasis . em)))
+            (quit (put-text-property pos end 'fontified nil)
+                  (signal (car err) (cdr err)))))))))
   (defalias 'cut-before (lambda (chars)
     (delete-region (- (point) chars) (point))
     (let ((inhibit-modification-hooks t) (buffer-undo-list t))
@@ -87,8 +91,8 @@ fn a_reparsed_block_keeps_links_to_labels_defined_elsewhere() {
     assert_eq!(eval(&mut vm, link), "link");
 }
 
-/// A C-g at any poll of a change's fontifying quits, and the next pass
-/// shows what a fresh buffer does.
+/// A C-g at any poll of a change's fontifying quits, as does one at the
+/// start of the next pass, and the pass after shows what a fresh buffer does.
 #[test]
 fn a_quit_at_any_poll_leaves_the_change_to_the_next_pass() {
     let edits = [
@@ -100,7 +104,8 @@ fn a_quit_at_any_poll_leaves_the_change_to_the_next_pass() {
     ];
     for edit in edits {
         let mut vm = vm_showing(r#""""#);
-        vm.share_quit_signal(std::sync::Arc::new(QuitSignal::new()));
+        let signal = std::sync::Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
         vm.enter_busy();
         let mut stops = 0;
         for poll in 1.. {
@@ -108,11 +113,13 @@ fn a_quit_at_any_poll_leaves_the_change_to_the_next_pass() {
             let shown = format!("(progn (kill-buffer nil) (set-buffer (get-buffer-create (symbol-name 'markdown))) (setq buffer-undo-list t) (insert {}) (show))", document("~~~\\n\\n"));
             eval(&mut vm, &shown);
             eval(&mut vm, edit);
-            let (shown, polls) = query_polls::count(Some(poll), || vm.eval_source_raw("(progn (romacs-markdown--block-at 1) (show))").map(|_| ()));
+            let pass = "(condition-case nil (progn (romacs-markdown--block-at 1) (show) 'shown) (quit 'quit))";
+            let (outcome, polls) = query_polls::press(&signal, poll, || eval(&mut vm, pass));
             if polls < poll { break; }
-            assert!(shown.is_err(), "{edit}: poll {poll} quits");
+            assert_eq!(outcome, "quit", "{edit}: poll {poll}");
             stops += 1;
-            vm.mutator.quit_unwinding = false;
+            let (outcome, _) = query_polls::press(&signal, 1, || eval(&mut vm, pass));
+            assert_eq!(outcome, "quit", "{edit}: again after poll {poll}");
             eval(&mut vm, "(show)");
             assert_eq!(eval(&mut vm, "(equal (faces) (fresh-faces))"), "t", "{edit}: after a quit at poll {poll}");
         }
