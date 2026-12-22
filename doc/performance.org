@@ -70,7 +70,9 @@ laziness, then parallelism. In practice:
   runs execute as host-parked turns under per-buffer write claims
   (=crates/romacs-vm/src/park.rs=, =crates/romacs-core/src/claims.rs=), so
   blocking I/O waits park off the native stack without stalling other
-  buffers.
+  buffers.  File metadata, directory listings and temporary files are
+  waited for in place first, up to 50 ms each time a turn runs, so quick
+  ones let no other turn in.
 - *Display / render thread (=crates/romacs-display-runtime=,
   =crates/romacs-renderer-wgpu=):* uploads glyph atlases, tessellates and
   composites immutable frame snapshots off the VM thread so GPU work does

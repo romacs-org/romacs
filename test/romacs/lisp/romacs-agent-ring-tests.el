@@ -714,8 +714,8 @@ be its last, after the reply."
        (romacs-agent-ring-tests--wait
         (lambda () (and (romacs-agent--ready-p session) (eq (romacs-agent-state session) 'idle))) 5 "ready")
        (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                  (lambda (path items)
-                    (if items (funcall save path items) (error "Disk full")))))
+                  (lambda (path items &rest more)
+                    (if items (apply save path items more) (error "Disk full")))))
          (romacs-agent-send-later session "first")
          (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "reply-first")) 5 "reply"))
        (should (= writes 1))

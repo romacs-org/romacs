@@ -338,12 +338,19 @@ relays as run never crowd out one."
     (set-process-filter peer #'romacs-mcp--filter)
     (set-process-sentinel peer #'romacs-mcp--sentinel)))
 
-(defun romacs-mcp-write-private (file insert)
+(defun romacs-mcp-private-temporary (file)
+  "Make an empty file beside FILE for `romacs-mcp-write-private'."
+  (make-temp-file (concat file ".") nil ".tmp"))
+
+(defun romacs-mcp-write-private (file insert &optional temporary)
   "Write FILE, readable only by the user, atomically: what INSERT, called
 in an empty buffer, puts there, through a temporary file of this write's
 own beside FILE, so two processes writing FILE at once never take each
-other's.  An error leaves FILE as it was, and no temporary behind."
-  (let ((temporary (make-temp-file (concat file ".") nil ".tmp")))
+other's.  An error leaves FILE as it was, and no temporary behind.
+Making the temporary file can let another turn run, nothing after it: a
+caller that reads FILE to change it makes TEMPORARY first
+(`romacs-mcp-private-temporary')."
+  (let ((temporary (or temporary (romacs-mcp-private-temporary file))))
     (condition-case err
         (progn
           (with-temp-file temporary (funcall insert))

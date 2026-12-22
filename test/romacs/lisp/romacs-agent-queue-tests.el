@@ -852,9 +852,9 @@ error event raised on a session, newest first, and `sent' each line written."
       (write-region "{\"seq\":1,\"in\":{\"romacsQueued\":\"first\",\"romacsJoined\":[\"second\",\"third\"]}}\n"
                     nil (expand-file-name "journal.jsonl" dir) nil 'silent)
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                 (lambda (path items)
+                 (lambda (path items &rest more)
                    (cl-incf writes)
-                   (funcall write-queue path items))))
+                   (apply write-queue path items more))))
         (romacs-agent--restore-queue session nil))
       (should-not (romacs-agent-queue session))
       (should-not (romacs-agent-store-queued id))
@@ -872,7 +872,7 @@ error event raised on a session, newest first, and `sent' each line written."
       (write-region "{\"seq\":1,\"in\":{\"romacsQueued\":\"sent\"}}\n"
                     nil (expand-file-name "journal.jsonl" dir) nil 'silent)
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                 (lambda (_path _items) (error "Disk full"))))
+                 (lambda (&rest _) (error "Disk full"))))
         (romacs-agent--restore-queue session nil))
       (should (file-exists-p mark))
       (should-not (romacs-agent-queue session))
@@ -895,7 +895,7 @@ error event raised on a session, newest first, and `sent' each line written."
       (romacs-agent-send-later session "retry")
       (setf (romacs-agent-state session) 'idle)
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
-                 (lambda (_path _items) (error "Disk full"))))
+                 (lambda (&rest _) (error "Disk full"))))
         (romacs-agent-queue-tests--writing sent
           (should-error (romacs-agent--dispatch session) :type 'user-error)))
       (should-not sent)
