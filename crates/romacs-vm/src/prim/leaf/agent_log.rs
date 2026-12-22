@@ -35,7 +35,7 @@ pub(crate) struct AgentLogs {
 /// What the one worker for sessions' files leaves: a scan's answer, or
 /// whether a draft was kept (`agent_draft.rs`).
 pub(crate) enum Scanned {
-    Kept(std::io::Result<()>),
+    Kept(std::io::Result<bool>),
     Since(std::io::Result<(Vec<String>, SincePlace)>),
     Candidates(std::io::Result<rows::CandidatesResult>),
     All(std::io::Result<Vec<SessionRow>>),
@@ -52,7 +52,7 @@ impl super::job_wait::Parked for Scanned {
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         let failed = |e: std::io::Error| Fault::Error(format!("Agent rows: {e}"));
         match self {
-            Scanned::Kept(kept) => kept.map(|()| Value::NIL)
+            Scanned::Kept(kept) => kept.map(Value::from_bool)
                 .map_err(|e| Fault::Error(format!("Agent draft: {e}"))),
             Scanned::Requested(rows) => cx.agent_requested_value(&rows.map_err(failed)?, args[0]),
             Scanned::All(rows) => cx.agent_rows_list(&rows.map_err(failed)?),

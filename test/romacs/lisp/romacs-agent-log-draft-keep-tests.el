@@ -193,7 +193,7 @@ timers left, those they leave too; `floating' says which."
             ('sent (with-current-buffer chat (romacs-agent-log--sent)))
             ('typed (type chat "other")))
           (later)
-          (let ((want (pcase then ('close "words") ('sent "") ('typed "other"))))
+          (let ((want (pcase then ('close "words") ('sent "") ('typed "otherwords"))))
             (should (equal (draft chat) want))
             (should (equal (kept) want))))))))
 
@@ -229,18 +229,49 @@ timers left, those they leave too; `floating' says which."
       (should (hash-table-empty-p romacs-agent-log--drafts)))))
 
 (ert-deftest romacs-agent-draft-of-an-image-waits-for-a-queued-message ()
+  ;; The message is put back, as it was or as edited, or the chat closes.
+  (dolist (then '("queued" "" close))
+    (romacs-agent-draft-tests--with
+      (let ((chat (open)) (item (romacs-agent-item "queued")) (noninteractive nil))
+        (setf (romacs-agent-queue session) (list item))
+        (with-current-buffer chat (setq romacs-agent-log-queue--editing item))
+        (unless (eq then 'close) (type chat then))
+        (with-current-buffer chat
+          (romacs-agent-log--draft-from-image "image" 3000.0)
+          (should (equal (romacs-agent-log--draft-raw) (if (stringp then) then "")))
+          (should (equal (romacs-agent-log--draft-unsent) "image")))
+        (if (eq then 'close) (progn (kill-buffer chat) (setq chat (open)))
+          (cl-letf (((symbol-function 'romacs-agent-log-queue--change) #'always)
+                    ((symbol-function 'romacs-agent-log-queue--goto) #'ignore))
+            (with-current-buffer chat (romacs-agent-log-queue-put-back)))
+          (should-not (buffer-local-value 'romacs-agent-log-queue--editing chat)))
+        (later)
+        (should (equal (draft chat) "image"))
+        (should (equal (kept) "image"))))))
+
+(ert-deftest romacs-agent-draft-a-directory-out-of-reach-is-tried-again ()
+  (skip-unless (/= (user-uid) 0))
   (romacs-agent-draft-tests--with
-    (let ((chat (open)))
-      (type chat "queued")
-      (with-current-buffer chat
-        (setq romacs-agent-log-queue--editing 'item)
-        (romacs-agent-log--draft-from-image "image" 3000.0)
-        (should (equal (romacs-agent-log--draft-raw) "queued"))
-        (romacs-agent-log--edit-draft
-         (lambda () (delete-region romacs-agent-log--input (point-max))))
-        (setq romacs-agent-log-queue--editing nil))
+    (let ((chat (open)) (inhibit-message t))
+      (setq dir (expand-file-name "in" dir))
+      (make-directory dir)
+      (setf (romacs-agent-dir session) dir)
+      (type chat "words")
+      (unwind-protect
+          (progn (set-file-modes (file-name-directory dir) 0)
+                 (later)
+                 (should-not (hash-table-empty-p romacs-agent-log--drafts)))
+        (set-file-modes (file-name-directory dir) #o700))
+      (kill-buffer chat)
       (later)
-      (should (equal (draft chat) "image")))))
+      (should (equal (kept) "words"))
+      ;; Its session deleted, there is nothing to keep it in.
+      (setq chat (open))
+      (type chat " more")
+      (delete-directory dir t)
+      (later)
+      (should (hash-table-empty-p romacs-agent-log--drafts))
+      (setq dir (file-name-directory dir)))))
 
 (ert-deftest romacs-agent-draft-of-a-chat-opened-again-at-once ()
   (romacs-agent-draft-tests--with
